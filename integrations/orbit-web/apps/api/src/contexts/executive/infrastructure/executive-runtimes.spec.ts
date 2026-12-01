@@ -153,7 +153,7 @@ test("Google Antigravity's answer runs in a HOME of its own, made where it runs 
   const cfg = { binaries: { node: "/usr/local/bin/node", agy: "agy" }, data: { home: "/data/home" }, sourceEnv: {}, governance: { deployment: "single" } } as unknown as AppConfig;
   const made = await AGY_EXECUTIVE.prepare?.({ port, sandboxed: true, config: cfg, connectionHome: "/data/connections/a/c1/agy", runId: "r1" });
   assert.deepEqual([spawned[0]?.file, spawned[0]?.args[0], spawned[0]?.cwd], ["/usr/local/bin/node", "-e", "/tmp"]);
-  assert.deepEqual([spawned[0]?.env.ORBIT_AGY_HOME, spawned[0]?.env.ORBIT_AGY_LOGIN, spawned[0]?.env.ORBIT_AGY_AGENT_NAME], ["/tmp/orbit-agy-r1", "/data/connections/a/c1/agy/.gemini/antigravity-cli/antigravity-oauth-token", "orbit-answer-r1"]);
+  assert.deepEqual([spawned[0]?.env.ORBIT_AGY_HOME, spawned[0]?.env.ORBIT_AGY_CONNECTION_HOME, spawned[0]?.env.ORBIT_AGY_AGENT_NAME], ["/tmp/orbit-agy-r1", "/data/connections/a/c1/agy", "orbit-answer-r1"], "the sign-in read from the connection's home without following a link");
   assert.match(spawned[0]?.env.ORBIT_AGY_AGENT ?? "", /\ntools: \[\]\n/);
   assert.deepEqual([made?.env.HOME, made?.cwd, made?.cleanup], ["/tmp/orbit-agy-r1", "/tmp/orbit-agy-r1/work", null], "in its sandbox's own tmpfs: nothing of the server's to remove");
 });

@@ -4,6 +4,7 @@
 // not the audit record); it ends connected only once the CLI's own status names the identity; Codex's device flow needs
 // nothing sent back; Reconnect may sign a connected one in again; the operator can switch it off.
 import assert from "node:assert/strict";
+import { readdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { after, before, describe, test } from "node:test";
 import { CONNECTION_ERRORS, type ConnectionSignIn, type RuntimeConnection } from "@orbit-web/contracts";
@@ -199,7 +200,7 @@ describe("a subscription signed in from its card (ADR 0061)", () => {
       .on(program("agy", "--version"), { run: { stdout: "1.5.14\n" } })
       // agy 1.5.14's `models`, as it prints it signed out and signed in.
       .on(program("agy", "models"), { run: (call) => (homes.has(call.env.HOME ?? "") ? { stdout: `Fetching available models...\n${AGY_MODELS}` } : { code: 1, stdout: "Fetching available models...\n", stderr: "Error: Please sign in to view available models. Launch the CLI without arguments to sign in.\n" }) })
-      .on(program("python3", "-c"), {
+      .on(program("python3", "-I", "-c"), {
         spawn: (child: FakeChild, call: Call) => {
           child.onSignal((signal) => child.exit(null, signal));
           child.stdout(`Authentication required. Please visit the URL to log in:\n  ${AGY_URL}\n\nWaiting for authentication (timeout 60s)...\nOr, paste the authorization code here and press Enter:\n`);
@@ -223,10 +224,10 @@ describe("a subscription signed in from its card (ADR 0061)", () => {
     ok(await h.send("POST", `/api/connections/${c.id}/sign-in`));
     const waiting = await eventually(() => signInOf(h, c.id), (v) => v.flow.state === "awaiting_user");
     assert.deepEqual([waiting.flow.url, waiting.flow.needsCode], [AGY_URL, true]);
-    const login = fake.callsOf(program("python3", "-c")).at(-1) as Call;
+    const login = fake.callsOf(program("python3", "-I", "-c")).at(-1) as Call;
     const home = join(h.config.data.connections, h.accountId as string, c.id, "agy");
-    assert.deepEqual(login.args.slice(2), ["agy", "-p", "Reply with the single word OK.", "--output-format", "stream-json"], "the unmodified agy, as an argument list");
-    assert.match(login.args[1] as string, /"event":"init"/, "the PTY stops agy at its first event, before any model is asked");
+    assert.deepEqual(login.args.slice(3), ["agy", "-p", "Reply with the single word OK.", "--output-format", "stream-json"], "the unmodified agy, as an argument list");
+    assert.match(login.args[2] as string, /"event":"init"/, "the PTY stops agy at its first event, before any model is asked");
     assert.equal(login.env.HOME, home, "agy keeps its login in that connection's home");
     assert.equal(login.cwd, join(home, "sign-in"), "in an empty directory of its own home, never the server's data");
 
@@ -234,8 +235,10 @@ describe("a subscription signed in from its card (ADR 0061)", () => {
     ok(await h.send("POST", `/api/connections/${c.id}/sign-in/code`, { code: "4/wrong-code-0123456789" }));
     const failed = await eventually(() => signInOf(h, c.id), (v) => v.flow.state === "failed");
     assert.match(failed.flow.message ?? "", /invalid_grant/);
+    writeFileSync(join(home, "sign-in", "os.py"), "raise SystemExit('planted')\n");
     ok(await h.send("POST", `/api/connections/${c.id}/sign-in`));
     await eventually(() => signInOf(h, c.id), (v) => v.flow.state === "awaiting_user");
+    assert.deepEqual(readdirSync(join(home, "sign-in")), [], "the directory is emptied before every sign-in: nothing left there is read");
     ok(await h.send("POST", `/api/connections/${c.id}/sign-in/code`, { code: AGY_GOOD }));
     await eventually(() => signInOf(h, c.id), (v) => v.flow.state === "connected");
     const last = fake.children.filter((x) => x.call.file === "python3" || x.call.file.endsWith("/python3")).at(-1);

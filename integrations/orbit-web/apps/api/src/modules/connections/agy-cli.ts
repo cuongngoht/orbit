@@ -68,8 +68,10 @@ export const AGY_SIGN_IN_PTY = [
   "",
 ].join("\n");
 
-// What Orbit's Python is given to run one sign-in (`program` and its `args`, RUNTIME_SPECS' login) under the PTY.
-export const underPty = (program: string, args: readonly string[]): string[] => ["-c", AGY_SIGN_IN_PTY, program, ...args];
+// What Orbit's Python is given to run one sign-in (`program` and its `args`, RUNTIME_SPECS' login) under the PTY -- in
+// ISOLATED mode (`-I`): `-c` would otherwise put the working directory first on its module path, and a file planted
+// there (`os.py`) would run as Orbit Web; `-I` also ignores every PYTHON* variable and the user's site directory.
+export const underPty = (program: string, args: readonly string[]): string[] => ["-I", "-c", AGY_SIGN_IN_PTY, program, ...args];
 
 // eslint-disable-next-line no-control-regex -- the escape character is what a colour code starts with
 const ANSI = /\u001b\[[0-9;?]*[A-Za-z]/g;

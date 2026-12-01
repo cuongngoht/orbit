@@ -8,7 +8,7 @@
 //   account above all -- is `auth_required` with `identity_already_connected`, and is never used.
 //   THE IDENTITY LINKED. Once connected, a connection is that identity's until it is disconnected: a CLI that names
 //   another one is `auth_required` (`identity_changed`); a login that is gone is `auth_required` (`login_ended`).
-import { mkdirSync } from "node:fs";
+import { mkdirSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { FALLBACK_CATALOG, type ConnectionCatalog, type ConnectionReason, type ModelCatalog, type RuntimeCapabilities, type RuntimeInstallation, type RuntimeKind } from "@orbit-web/contracts";
 import type { AppConfig } from "../../config/config.js";
@@ -116,7 +116,9 @@ export class ConnectionProbe {
     const spec = RUNTIME_SPECS[c.runtime];
     if (spec.login === null) return null;
     if (!spec.pty) return { file: this.binaryOf(c.runtime), args: spec.login, cwd: this.d.config.data.home };
+    // Emptied before every sign-in: nothing a previous run left there is read by the next.
     const cwd = join(this.configDir(c), AGY_SIGN_IN_DIR);
+    rmSync(cwd, { recursive: true, force: true });
     mkdirSync(cwd, { recursive: true, mode: 0o700 });
     return { file: this.d.config.binaries.python, args: underPty(this.binaryOf(c.runtime), spec.login), cwd };
   }

@@ -41,8 +41,8 @@ test("agy signs in under Orbit's pseudo-terminal, as an argument list, and is st
   assert.deepEqual(spec.login, ["-p", "Reply with the single word OK.", "--output-format", "stream-json"], "the unmodified CLI's print mode, which signs in first");
   assert.equal(spec.logout, null, "agy has no sign-out command: Disconnect empties its home");
   const args = underPty("/opt/agy/bin/agy", spec.login as string[]);
-  assert.deepEqual([args[0], args.slice(2)], ["-c", ["/opt/agy/bin/agy", ...(spec.login as string[])]]);
-  assert.equal(args[1], AGY_SIGN_IN_PTY);
+  assert.deepEqual([args[0], args[1], args.slice(3)], ["-I", "-c", ["/opt/agy/bin/agy", ...(spec.login as string[])]], "isolated: no working directory on the module path, no PYTHON* variable");
+  assert.equal(args[2], AGY_SIGN_IN_PTY);
   // What makes it safe: the echo is off (the code is never printed back), and agy is stopped at the success line or its
   // stream's first event -- before any model is asked, also when it was already signed in.
   assert.match(AGY_SIGN_IN_PTY, /a\[3\] &= ~termios\.ECHO/);

@@ -122,7 +122,9 @@ one; `release.mjs kind` tells the workflow which it is, and the notes say so), s
   agent says, and a chat's commands run where that home is mounted. So a research question, a CEO's answer and an
   employee's attempt run in a HOME of their own, made where they run, holding a copy of the sign-in and the run's own
   agent; a chat denies every MCP call, and Orbit clears global MCP config, hooks, plugins and settings from the home
-  before each chat's run. A step of a kind Orbit has not seen stops a tool-less answer and an employee's attempt.
+  before each chat's run -- in the chat's own sandbox, never on the server, and following no link a chat may have left
+  (the sign-in is read without following one, from inside the connection's home, or the run is refused). A step of a
+  kind Orbit has not seen stops a tool-less answer and an employee's attempt.
 - **One person's sign-in, one person's use.** Google's FAQ forbids sharing an entitlement among users. A message to a
   shared chat, or a question in a shared research workspace, on an Antigravity connection is refused to anyone but its
   own account (`entitlement_not_shared`).

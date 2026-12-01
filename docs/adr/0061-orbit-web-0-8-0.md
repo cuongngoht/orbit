@@ -86,7 +86,10 @@ stays 0.6.0, and its archive is unchanged (`integrations/` is export-ignored). I
    sandbox's private tmpfs, the model plane's working directory) by that place's own node, holding a copy of the
    sign-in and the run's agent under the run's own name -- nothing a chat could reach. A chat (which resumes its
    conversation from the home) denies every MCP call (`mcp(*)`), and Orbit removes global MCP config, hooks, plugins and
-   settings from the home before each chat's run. A step of any kind that is not words, the person's turn, a checkpoint
+   settings from the home before each chat's run -- IN the chat's sandbox, never on the server: a chat can also leave
+   LINKS there, so whatever Orbit Web reads or removes in a connection's home is walked without following one (a link
+   where a directory should be is removed, the sign-in read O_NOFOLLOW from inside the home or refused), and only where
+   the run runs, which holds this connection's places alone. A step of any kind that is not words, the person's turn, a checkpoint
    or an error stops a tool-less answer and an employee's attempt (fail closed). agy's permission rules are categories,
    not tool names: `write_file(<dir>)` refuses `edit_file` there too.
 5. Documents, screenshots and an office's work may be confidential; storing them on the server does not keep them from

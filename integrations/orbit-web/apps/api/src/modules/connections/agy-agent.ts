@@ -17,7 +17,7 @@
 //     path denies everything under it).
 //   * The turn is one stdin line (`-p= --input-format stream-json`); `--conversation <id>` resumes, in the same home.
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, renameSync, writeFileSync } from "node:fs";
+import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import type { ProcessPort } from "../../infra/process/process.port.js";
 
@@ -101,22 +101,13 @@ export const agyTurnLine = (text: string): string => `${JSON.stringify({ event: 
 // Where agy keeps a global agent in its home: `<home>/.gemini/config/agents/<name>/agent.md`.
 export const AGY_AGENTS_DIR = [".gemini", "config", "agents"] as const;
 
-// An agent named by its own content (`<prefix>-<digest>`): a changed prompt is a new agent, so one written is never
-// rewritten -- placed once, whole, in a connection's home.
+// An agent named by its own content (`<prefix>-<digest>`): a changed prompt is a new agent. What is OBSERVED (agy-split.ts)
+// is that content; a run writes it under the run's own name, in a HOME of the run's own.
 export function contentAgent(prefix: string, a: Omit<AgyAgent, "name">): AgyAgent {
   const digest = createHash("sha256").update(agyAgentFile({ ...a, name: prefix })).digest("hex").slice(0, 16);
   return { ...a, name: `${prefix}-${digest}` };
 }
 
-export function placeAgyAgent(home: string, a: AgyAgent): void {
-  const dir = join(home, ...AGY_AGENTS_DIR, a.name);
-  const path = join(dir, "agent.md");
-  if (existsSync(path)) return;
-  mkdirSync(dir, { recursive: true, mode: 0o700 });
-  const temp = `${path}.${process.pid}.${Date.now()}.tmp`;
-  writeFileSync(temp, agyAgentFile(a), { mode: 0o600 });
-  renameSync(temp, path);
-}
 
 // An answer holds no tool: nothing to approve, so nothing approved -- whatever would need a person is refused headless.
 export const AGY_TOOLLESS_SETTINGS: AgySettings = { toolPermission: "request-review", allow: [], deny: [] };
@@ -134,36 +125,57 @@ export const AGY_TOOLLESS_SETTINGS: AgySettings = { toolPermission: "request-rev
 // Where agy keeps a Google sign-in in its home (its file fallback: no keyring where Orbit Web runs).
 export const AGY_LOGIN_FILE = [".gemini", "antigravity-cli", "antigravity-oauth-token"] as const;
 
-// The script the run's own node runs: the HOME made anew (0700), the sign-in copied in (0600), the agent written, and an
-// empty working directory beside them.
-export const AGY_RUN_HOME_SCRIPT = [
+// What a chat's commands could have made of the connection's home includes LINKS: anything Orbit Web reads or removes
+// there is walked without following one (`lstat` at every step, the file itself opened O_NOFOLLOW), and only where
+// the run runs -- a run sandbox or a model plane holds this connection's places alone, so even a link followed there
+// reaches nothing of another account's.
+const NO_LINK_READ = [
   'const fs = require("node:fs");',
   'const path = require("node:path");',
+  // The connection's sign-in: a plain file, every step to it a real directory, inside the connection's home -- or none.
+  "function signIn(base) {",
+  "  let p = base;",
+  `  for (const part of ${JSON.stringify(AGY_LOGIN_FILE)}) {`,
+  "    p = path.join(p, part);",
+  '    if (fs.lstatSync(p).isSymbolicLink()) throw new Error("the sign-in is behind a link: refused");',
+  "  }",
+  '  if (!fs.lstatSync(p).isFile()) throw new Error("the sign-in is not a file: refused");',
+  "  const real = fs.realpathSync(p);",
+  '  if (!real.startsWith(fs.realpathSync(base) + path.sep)) throw new Error("the sign-in is outside the connection\'s home: refused");',
+  "  const fd = fs.openSync(p, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW);",
+  "  try { return fs.readFileSync(fd); } finally { fs.closeSync(fd); }",
+  "}",
+];
+
+// The script the run's own node runs: the HOME made anew (0700), the sign-in copied in (0600) -- read without following a
+// link, from inside the connection's home -- the agent written, and an empty working directory beside them.
+export const AGY_RUN_HOME_SCRIPT = [
+  ...NO_LINK_READ,
   "const home = process.env.ORBIT_AGY_HOME;",
+  "const given = signIn(process.env.ORBIT_AGY_CONNECTION_HOME);",
   "fs.rmSync(home, { recursive: true, force: true });",
   'const login = path.join(home, ".gemini", "antigravity-cli", "antigravity-oauth-token");',
   "fs.mkdirSync(path.dirname(login), { recursive: true, mode: 0o700 });",
-  "fs.copyFileSync(process.env.ORBIT_AGY_LOGIN, login);",
-  "fs.chmodSync(login, 0o600);",
+  "fs.writeFileSync(login, given, { mode: 0o600 });",
   'const agent = path.join(home, ".gemini", "config", "agents", process.env.ORBIT_AGY_AGENT_NAME, "agent.md");',
   "fs.mkdirSync(path.dirname(agent), { recursive: true, mode: 0o700 });",
   "fs.writeFileSync(agent, process.env.ORBIT_AGY_AGENT, { mode: 0o600 });",
   'fs.mkdirSync(path.join(home, "work"), { mode: 0o700 });',
 ].join("\n");
 
-// What that script is told: where the HOME is made, where the connection's sign-in is (as that place sees it), and the
-// agent (its name a safe path segment: agyAgentName, contentAgent).
-export function agyRunHomeEnv(o: { home: string; login: string; agent: AgyAgent }): Record<string, string> {
+// What that script is told: where the HOME is made, the connection's home (as that place sees it), and the agent (its
+// name a safe path segment: agyAgentName, contentAgent).
+export function agyRunHomeEnv(o: { home: string; connectionHome: string; agent: AgyAgent }): Record<string, string> {
   if (!/^[a-z0-9-]{1,64}$/.test(o.agent.name)) throw new Error(`not an agent name Orbit Web makes: ${o.agent.name}`);
-  return { ORBIT_AGY_HOME: o.home, ORBIT_AGY_LOGIN: o.login, ORBIT_AGY_AGENT_NAME: o.agent.name, ORBIT_AGY_AGENT: agyAgentFile(o.agent) };
+  return { ORBIT_AGY_HOME: o.home, ORBIT_AGY_CONNECTION_HOME: o.connectionHome, ORBIT_AGY_AGENT_NAME: o.agent.name, ORBIT_AGY_AGENT: agyAgentFile(o.agent) };
 }
 
 // The working directory a run in its own HOME starts in.
 export const agyRunWorkdir = (home: string): string => `${home.replace(/\/+$/, "")}/work`;
 
 // A CHAT runs in the connection's home (its conversation is resumed from there), and its commands run where that home is
-// mounted. What agy would load from there that its agent does not hold -- a global MCP server, global hooks, a plugin
-// -- Orbit Web never writes: it is removed before each chat's run, and the chat's settings deny every MCP call.
+// mounted. What agy would load from there that its agent does not hold -- a global MCP server, global hooks, a plugin,
+// settings -- Orbit Web never writes: it is removed before each chat's run, and the chat's settings deny every MCP call.
 export const AGY_HOME_CUSTOMIZATIONS = [
   [".gemini", "config", "mcp_config.json"],
   [".gemini", "config", "hooks.json"],
@@ -171,12 +183,66 @@ export const AGY_HOME_CUSTOMIZATIONS = [
   [".gemini", "antigravity-cli", "settings.json"],
 ] as const;
 
+// The script a chat's own sandbox runs before agy starts (never the server: there, a link a chat made would reach every
+// account's data): every customization above removed, the run's agent written -- each step under the home walked
+// without following a link (a link where a directory should be is removed, never followed); and, after the run, its
+// agent removed the same way.
+export const AGY_CHAT_PREP_SCRIPT = [
+  'const fs = require("node:fs");',
+  'const path = require("node:path");',
+  "const home = process.env.ORBIT_AGY_HOME;",
+  // A directory under the home, made where it is missing; a link or a file where it should be is removed first.
+  "function dirOf(parts) {",
+  "  let p = home;",
+  "  for (const part of parts) {",
+  "    p = path.join(p, part);",
+  "    let st = null;",
+  "    try { st = fs.lstatSync(p); } catch { st = null; }",
+  "    if (st !== null && !st.isDirectory()) { fs.rmSync(p, { force: true }); st = null; }",
+  "    if (st === null) fs.mkdirSync(p, { mode: 0o700 });",
+  "  }",
+  "  return p;",
+  "}",
+  // A path under the home removed; a link on the way there is removed itself, never followed.
+  "function removeUnder(parts) {",
+  "  let p = home;",
+  "  for (let i = 0; i < parts.length; i += 1) {",
+  "    p = path.join(p, parts[i]);",
+  "    let st;",
+  "    try { st = fs.lstatSync(p); } catch { return; }",
+  "    if (i < parts.length - 1 && !st.isDirectory()) { if (st.isSymbolicLink()) fs.rmSync(p, { force: true }); return; }",
+  "  }",
+  "  fs.rmSync(p, { recursive: true, force: true });",
+  "}",
+  'const agentDir = [".gemini", "config", "agents", process.env.ORBIT_AGY_AGENT_NAME];',
+  'if (process.env.ORBIT_AGY_STEP === "after") { removeUnder(agentDir); process.exit(0); }',
+  "for (const c of JSON.parse(process.env.ORBIT_AGY_SCRUB)) removeUnder(c);",
+  'const file = path.join(dirOf(agentDir), "agent.md");',
+  "fs.rmSync(file, { force: true });",
+  'fs.writeFileSync(file, process.env.ORBIT_AGY_AGENT, { mode: 0o600, flag: "wx" });',
+].join("\n");
+
+// What that script is told: the connection's home (as the sandbox sees it), the agent, and whether it is before the run
+// or after it.
+export function agyChatPrepEnv(o: { home: string; agent: AgyAgent; step: "before" | "after" }): Record<string, string> {
+  if (!/^[a-z0-9-]{1,64}$/.test(o.agent.name)) throw new Error(`not an agent name Orbit Web makes: ${o.agent.name}`);
+  return { ORBIT_AGY_HOME: o.home, ORBIT_AGY_AGENT_NAME: o.agent.name, ORBIT_AGY_AGENT: agyAgentFile(o.agent), ORBIT_AGY_SCRUB: JSON.stringify(AGY_HOME_CUSTOMIZATIONS), ORBIT_AGY_STEP: o.step };
+}
+
+// Runs one of these scripts with `node` where the run's programs run; what went wrong, or null.
+export async function runAgyScript(port: ProcessPort, o: { node: string; cwd: string; script: string; env: Record<string, string> }): Promise<string | null> {
+  const child = port.spawn(o.node, ["-e", o.script], { cwd: o.cwd, env: o.env });
+  child.closeInput();
+  const exit = await child.exited;
+  return exit.code === 0 ? null : exit.spawnError ?? (exit.signal !== null ? `stopped by ${exit.signal}` : `exit ${String(exit.code)}`);
+}
+
 // Makes a run's own HOME where its programs run (`port`): the run sandbox's private tmpfs, or with no sandbox a room of
 // the server's own (removed by the caller once the run ended). Its path -- or why it could not be made.
 export async function makeAgyRunHome(port: ProcessPort, o: { node: string; sandboxed: boolean; serverHome: string; runId: string; connectionHome: string; agent: AgyAgent }): Promise<{ home: string } | { error: string }> {
   const home = o.sandboxed ? `/tmp/orbit-agy-${o.runId}` : join(o.serverHome, "agy-runs", o.runId);
   if (!o.sandboxed) mkdirSync(join(o.serverHome, "agy-runs"), { recursive: true, mode: 0o700 });
-  const child = port.spawn(o.node, ["-e", AGY_RUN_HOME_SCRIPT], { cwd: o.sandboxed ? "/tmp" : o.serverHome, env: agyRunHomeEnv({ home, login: join(o.connectionHome, ...AGY_LOGIN_FILE), agent: o.agent }) });
+  const child = port.spawn(o.node, ["-e", AGY_RUN_HOME_SCRIPT], { cwd: o.sandboxed ? "/tmp" : o.serverHome, env: agyRunHomeEnv({ home, connectionHome: o.connectionHome, agent: o.agent }) });
   child.closeInput();
   const exit = await child.exited;
   if (exit.code === 0) return { home };

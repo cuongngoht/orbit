@@ -41,7 +41,7 @@ import { ConnectionsReader, usable, type ConnectionFacts } from "../../workforce
 import { emptyFacts, promptOf, systemPromptOf, type StreamFacts } from "../infrastructure/claude-employee.adapter.js";
 import { employeeNetworkOf, type EmployeeNetworkConfig } from "../infrastructure/employee-network.js";
 import { agyEmployeeAgent, CODEX_MODEL_FILE, EMPLOYEE_RUNTIMES, type EmployeeRuntime } from "../infrastructure/employee-runtimes.js";
-import { AGY_LOGIN_FILE, AGY_RUN_HOME_SCRIPT, agyRunHomeEnv } from "../../../modules/connections/agy-agent.js";
+import { AGY_RUN_HOME_SCRIPT, agyRunHomeEnv } from "../../../modules/connections/agy-agent.js";
 import { ToolsService } from "./tools.service.js";
 import { RunRepository, type RunRecord } from "../infrastructure/runs.repository.js";
 import { AdmissionService } from "./admission.service.js";
@@ -461,7 +461,7 @@ export class ExecutionWorker implements OnApplicationBootstrap, OnModuleDestroy 
       const names = this.tools === null ? [] : (await this.tools.list(run.id)).map((t) => t.name);
       if (names.length === 0) return this.settle(entry, run, actor, prep.plan, null, { state: "failed", detail: "Orbit's tools could not be named to Google Antigravity: nothing was run.", stoppedFor: "refused" });
       home = posix.join(handle.modelPlaneCwd, AGY_ATTEMPT_HOME);
-      const env = agyRunHomeEnv({ home, login: posix.join(handle.modelPlaneHome, ...AGY_LOGIN_FILE), agent: agyEmployeeAgent({ bridge, systemPrompt, sessionId }, names) });
+      const env = agyRunHomeEnv({ home, connectionHome: handle.modelPlaneHome, agent: agyEmployeeAgent({ bridge, systemPrompt, sessionId }, names) });
       const made = await this.runInPlane(handle, AGY_RUN_HOME_SCRIPT, env, "Google Antigravity's sign-in and agent could not be given to the model plane");
       if (made !== null) return this.settle(entry, run, actor, prep.plan, null, { state: "failed", detail: made, stoppedFor: "refused" });
     }

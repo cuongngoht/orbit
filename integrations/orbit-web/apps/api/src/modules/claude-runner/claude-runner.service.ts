@@ -17,7 +17,7 @@
 import { type BeforeApplicationShutdown, Inject, Injectable, Logger, type OnModuleInit } from "@nestjs/common";
 import { ACCEPTS_MESSAGES, effortFor, modelOf, RUNTIME_LABELS, type AnySessionEvent, type ImageRef, type RunAccepted, type SessionStatus, type Settings } from "@orbit-web/contracts";
 import { randomUUID } from "node:crypto";
-import { createWriteStream, mkdirSync, realpathSync, rmSync, writeFileSync, type WriteStream } from "node:fs";
+import { createWriteStream, mkdirSync, realpathSync, writeFileSync, type WriteStream } from "node:fs";
 import { dirname, join } from "node:path";
 import type { AppConfig } from "../../config/config.js";
 import { EventBus } from "../../core/events/event-bus.js";
@@ -44,7 +44,7 @@ import { decideOutcome, lostConversation } from "./outcome.js";
 import { StreamMapper, type InitInfo, type MappedEvent, type ResultInfo } from "./stream-mapper.js";
 import { codexChatArgs, CodexStreamMapper } from "./codex-chat.js";
 import { agyChatAgent, agyChatSettings, AgyStreamMapper } from "./agy-chat.js";
-import { AGY_AGENTS_DIR, AGY_HOME_CUSTOMIZATIONS, agyAgentFile, agyAgentName, agyRunArgs, agyTurnLine } from "../connections/agy-agent.js";
+import { AGY_CHAT_PREP_SCRIPT, agyAgentName, agyChatPrepEnv, agyRunArgs, agyTurnLine, runAgyScript } from "../connections/agy-agent.js";
 import { Transcript } from "./transcript.js";
 
 const STDERR_LIMIT = 16 * 1024;
@@ -456,34 +456,31 @@ export class ClaudeRunnerService implements OnModuleInit, BeforeApplicationShutd
     const resume = session.turns > 0;
     const prefs = await this.settings.get(session.accountId);
     const lease = await this.sandboxFor(session, runId, connection, { workspace: session.mode === "plan" ? "ro" : "rw", github: false, azure: false });
-    let agentDir: string | null = null;
     try {
       if (this.stopRequested.has(session.id)) {
         await lease.release();
         return await this.stoppedBeforeStart(session, runId, plan);
       }
       if (!lease.sandboxed) throw new Error("Google Antigravity runs a chat only in a sandbox of the run's own, and this Orbit Web runs chats without one");
-      // What agy would load from the home that its agent does not hold -- a global MCP server, hooks, a plugin, settings
-      // -- Orbit Web never writes there: whatever a chat's commands left is removed before each run (agy-agent.ts).
-      for (const p of AGY_HOME_CUSTOMIZATIONS) rmSync(join(connection.configDir, ...p), { recursive: true, force: true });
       const name = agyAgentName("chat", runId);
-      agentDir = join(connection.configDir, ...AGY_AGENTS_DIR, name);
-      mkdirSync(agentDir, { recursive: true, mode: 0o700 });
-      writeFileSync(join(agentDir, "agent.md"), agyAgentFile(agyChatAgent({ name, policy: { mode: session.mode, execute: plan.execute, webTools: prefs.webTools && plan.webTools }, note: plan.note })), { mode: 0o600 });
+      const agent = agyChatAgent({ name, policy: { mode: session.mode, execute: plan.execute, webTools: prefs.webTools && plan.webTools }, note: plan.note });
+      // Made IN the run's sandbox, never here: what agy would load that its agent does not hold is removed from the home,
+      // and the run's agent written -- every step walked without following a link (agy-agent.ts AGY_CHAT_PREP_SCRIPT).
+      const prep = (step: "before" | "after") => runAgyScript(lease.port, { node: this.config.binaries.node, cwd: "/tmp", script: AGY_CHAT_PREP_SCRIPT, env: agyChatPrepEnv({ home: connection.configDir, agent, step }) });
+      const made = await prep("before");
+      if (made !== null) throw new Error(`Google Antigravity's home could not be made ready for the run (${made})`);
       // Its file tools never reach a sign-in: this connection's home among every other, nor the control plane's rooms.
       const denied = [this.config.data.connections, connection.configDir, this.config.data.github, this.config.data.azure, this.config.data.app, this.config.data.control];
       const args = agyRunArgs({ model: session.model, agent: name, settings: agyChatSettings([...new Set(denied)]), conversationId: resume ? session.claudeSessionId : null, mode: session.mode === "plan" ? "plan" : null });
       await this.runs.start({ id: runId, sessionId: session.id, model: session.model, effort: session.effort, mode: session.mode, resumed: resume });
       const handle = lease.port.spawn(this.config.binaries.agy, args, { cwd: session.workspacePath, env: { ...agyEnv(this.config, connection.configDir), ...this.envIn(lease, plan.env) } });
-      // The run's agent is removed once its sandbox is given back.
-      const dir = agentDir;
+      // The run's agent is removed in its sandbox before the sandbox is given back.
       const held: SessionLease = { port: lease.port, sandboxed: lease.sandboxed, controlHost: lease.controlHost, release: async () => {
-        rmSync(dir, { recursive: true, force: true });
+        await prep("after").catch(() => null);
         await lease.release();
       } };
       this.attach(session, input, runId, plan, handle, new AgyStreamMapper({ runId, requestedModel: session.model, requestedEffort: session.effort, requestedMode: session.mode, resumed: resume }), held);
     } catch (err) {
-      if (agentDir !== null) rmSync(agentDir, { recursive: true, force: true });
       await lease.release();
       throw err;
     }

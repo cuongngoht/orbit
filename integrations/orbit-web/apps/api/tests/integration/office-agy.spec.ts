@@ -133,7 +133,7 @@ describe("an employee on Google Antigravity", () => {
     const file = written.find((c) => c.env.ORBIT_AGY_AGENT_NAME === name) as Call;
     assert.ok(file, "the attempt's HOME was made by the plane's own node");
     assert.equal(file.env.ORBIT_AGY_HOME, "/run/.orbit-agy-home", "in the model plane's own working directory");
-    assert.equal(file.env.ORBIT_AGY_LOGIN, "/connection/.gemini/antigravity-cli/antigravity-oauth-token", "the connection's sign-in, copied");
+    assert.equal(file.env.ORBIT_AGY_CONNECTION_HOME, "/connection", "the connection's sign-in, copied from its home (read without following a link)");
     assert.equal(run.env.HOME, "/run/.orbit-agy-home", "agy runs in that HOME, never the connection's");
     const agent = file.env.ORBIT_AGY_AGENT ?? "";
     assert.match(agent, /\ntools: \[\]\n/);

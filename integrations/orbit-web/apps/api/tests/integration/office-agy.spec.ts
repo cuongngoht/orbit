@@ -86,12 +86,12 @@ describe("an employee on Google Antigravity", () => {
     agyControl(h.fake, ["mcp_orbit_tools_submit_handoff", "list_resources", "read_resource", "manage_task"]);
     b = h.owner as Browser;
     assert.equal((await b.send("POST", "/api/office/setup", { name: "Agy office" })).status, 200);
-    // The model plane: its node writes the attempt's agent; its agy works through Orbit's tools.
+    // The model plane: its node makes the attempt's own HOME (the sign-in copied in, the agent written); its agy works
+    // through Orbit's tools.
     sandbox.cli.on(program("node", "-e"), {
       spawn: (child, call) => {
         written.push(call);
-        const name = /\/agents\/([^/]+)\/agent\.md$/.exec(call.env.ORBIT_FILE ?? "")?.[1];
-        if (name !== undefined) agents.set(name, call.env.ORBIT_CONTENT ?? "");
+        if (call.env.ORBIT_AGY_AGENT_NAME !== undefined) agents.set(call.env.ORBIT_AGY_AGENT_NAME, call.env.ORBIT_AGY_AGENT ?? "");
         child.exit(0);
       },
     });
@@ -124,17 +124,22 @@ describe("an employee on Google Antigravity", () => {
     const id = (given.body as MissionAccepted).missionId;
     const m = await eventually(async () => (await b.get(`/api/missions/${id}`)).body as MissionDetail, (x) => x.handoffs.length === 1, 15_000);
     assert.equal(m.handoffs[0]?.summary, "Done on Antigravity.");
-    // The attempt's agent, written beside the CLI by the plane's own node: no tool of agy's, the bridge each tool by name.
+    // The attempt's own HOME, made in the model plane's working directory by the plane's own node: the connection's
+    // sign-in copied in, the agent -- no tool of agy's, the bridge each tool by name -- and nothing of the connection's
+    // home (which a chat's commands could have written); agy runs there.
     const run = sandbox.cli.callsOf(program("agy", "-p=")).at(-1) as Call;
     const name = flag(run.args, "--agent") ?? "";
     assert.match(name, /^orbit-employee-[a-z0-9]{24}$/);
-    const file = written.find((c) => (c.env.ORBIT_FILE ?? "").endsWith(`/.agents/agents/${name}/agent.md`)) as Call;
-    assert.ok(file, "the agent was written into the model plane's working directory");
-    const agent = file.env.ORBIT_CONTENT ?? "";
+    const file = written.find((c) => c.env.ORBIT_AGY_AGENT_NAME === name) as Call;
+    assert.ok(file, "the attempt's HOME was made by the plane's own node");
+    assert.equal(file.env.ORBIT_AGY_HOME, "/run/.orbit-agy-home", "in the model plane's own working directory");
+    assert.equal(file.env.ORBIT_AGY_LOGIN, "/connection/.gemini/antigravity-cli/antigravity-oauth-token", "the connection's sign-in, copied");
+    assert.equal(run.env.HOME, "/run/.orbit-agy-home", "agy runs in that HOME, never the connection's");
+    const agent = file.env.ORBIT_AGY_AGENT ?? "";
     assert.match(agent, /\ntools: \[\]\n/);
     assert.match(agent, /\nexcludeDefaultComponents: true\n/);
     for (const tool of ["submit_handoff", "write_file", "shell"]) assert.ok(agent.includes(`"${tool}":{"eager":true}`), `the bridge's ${tool} named to the model`);
-    assert.equal(run.env.HOME !== undefined && run.env.AGY_CLI_DISABLE_AUTO_UPDATE, "1");
+    assert.equal(run.env.AGY_CLI_DISABLE_AUTO_UPDATE, "1");
     assert.deepEqual(JSON.parse(flag(run.args, "--settings") ?? "{}"), { toolPermission: "request-review", permissions: { allow: ["mcp(orbit_tools/*)"], deny: [] } });
     // The hand-in is recorded while the CLI still runs; the run settles once it has exited.
     const [r] = await eventually(() => h.sql("SELECT state, observed FROM workforce.runs WHERE account_id = $1 AND employee_id = $2", [h.accountId as string, e.id]), (rows) => rows[0]?.state !== "running");

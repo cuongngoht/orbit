@@ -44,7 +44,7 @@ import { decideOutcome, lostConversation } from "./outcome.js";
 import { StreamMapper, type InitInfo, type MappedEvent, type ResultInfo } from "./stream-mapper.js";
 import { codexChatArgs, CodexStreamMapper } from "./codex-chat.js";
 import { agyChatAgent, agyChatSettings, AgyStreamMapper } from "./agy-chat.js";
-import { AGY_AGENTS_DIR, agyAgentFile, agyAgentName, agyRunArgs, agyTurnLine } from "../connections/agy-agent.js";
+import { AGY_AGENTS_DIR, AGY_HOME_CUSTOMIZATIONS, agyAgentFile, agyAgentName, agyRunArgs, agyTurnLine } from "../connections/agy-agent.js";
 import { Transcript } from "./transcript.js";
 
 const STDERR_LIMIT = 16 * 1024;
@@ -463,6 +463,9 @@ export class ClaudeRunnerService implements OnModuleInit, BeforeApplicationShutd
         return await this.stoppedBeforeStart(session, runId, plan);
       }
       if (!lease.sandboxed) throw new Error("Google Antigravity runs a chat only in a sandbox of the run's own, and this Orbit Web runs chats without one");
+      // What agy would load from the home that its agent does not hold -- a global MCP server, hooks, a plugin, settings
+      // -- Orbit Web never writes there: whatever a chat's commands left is removed before each run (agy-agent.ts).
+      for (const p of AGY_HOME_CUSTOMIZATIONS) rmSync(join(connection.configDir, ...p), { recursive: true, force: true });
       const name = agyAgentName("chat", runId);
       agentDir = join(connection.configDir, ...AGY_AGENTS_DIR, name);
       mkdirSync(agentDir, { recursive: true, mode: 0o700 });

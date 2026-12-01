@@ -19,6 +19,7 @@
 import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import type { ProcessPort } from "../../infra/process/process.port.js";
 
 export type AgyMode = "plan" | null;
 
@@ -119,3 +120,65 @@ export function placeAgyAgent(home: string, a: AgyAgent): void {
 
 // An answer holds no tool: nothing to approve, so nothing approved -- whatever would need a person is refused headless.
 export const AGY_TOOLLESS_SETTINGS: AgySettings = { toolPermission: "request-review", allow: [], deny: [] };
+
+// ---- a run's own HOME ---------------------------------------------------------------------------------------------------
+//
+// What agy loads from its HOME is not all held by its agent (observed on agy 1.5.21): a global MCP server named in
+// `~/.gemini/config/mcp_config.json` is started and offered even to an agent with `tools: []` and
+// `inheritCustomizations: false` -- and a chat, whose commands run where the connection's home is mounted, could have
+// written one there. So a run of agy that is not a chat (a research question, a CEO's answer, an employee's attempt)
+// never runs in the connection's home: it gets a HOME of its own, made where it runs (a run sandbox's private tmpfs, the
+// model plane's working directory) by that place's own node, holding a copy of the connection's sign-in and the run's
+// agent -- nothing else. (Its sign-in, refreshed there, is left there: the connection keeps the one it has.)
+
+// Where agy keeps a Google sign-in in its home (its file fallback: no keyring where Orbit Web runs).
+export const AGY_LOGIN_FILE = [".gemini", "antigravity-cli", "antigravity-oauth-token"] as const;
+
+// The script the run's own node runs: the HOME made anew (0700), the sign-in copied in (0600), the agent written, and an
+// empty working directory beside them.
+export const AGY_RUN_HOME_SCRIPT = [
+  'const fs = require("node:fs");',
+  'const path = require("node:path");',
+  "const home = process.env.ORBIT_AGY_HOME;",
+  "fs.rmSync(home, { recursive: true, force: true });",
+  'const login = path.join(home, ".gemini", "antigravity-cli", "antigravity-oauth-token");',
+  "fs.mkdirSync(path.dirname(login), { recursive: true, mode: 0o700 });",
+  "fs.copyFileSync(process.env.ORBIT_AGY_LOGIN, login);",
+  "fs.chmodSync(login, 0o600);",
+  'const agent = path.join(home, ".gemini", "config", "agents", process.env.ORBIT_AGY_AGENT_NAME, "agent.md");',
+  "fs.mkdirSync(path.dirname(agent), { recursive: true, mode: 0o700 });",
+  "fs.writeFileSync(agent, process.env.ORBIT_AGY_AGENT, { mode: 0o600 });",
+  'fs.mkdirSync(path.join(home, "work"), { mode: 0o700 });',
+].join("\n");
+
+// What that script is told: where the HOME is made, where the connection's sign-in is (as that place sees it), and the
+// agent (its name a safe path segment: agyAgentName, contentAgent).
+export function agyRunHomeEnv(o: { home: string; login: string; agent: AgyAgent }): Record<string, string> {
+  if (!/^[a-z0-9-]{1,64}$/.test(o.agent.name)) throw new Error(`not an agent name Orbit Web makes: ${o.agent.name}`);
+  return { ORBIT_AGY_HOME: o.home, ORBIT_AGY_LOGIN: o.login, ORBIT_AGY_AGENT_NAME: o.agent.name, ORBIT_AGY_AGENT: agyAgentFile(o.agent) };
+}
+
+// The working directory a run in its own HOME starts in.
+export const agyRunWorkdir = (home: string): string => `${home.replace(/\/+$/, "")}/work`;
+
+// A CHAT runs in the connection's home (its conversation is resumed from there), and its commands run where that home is
+// mounted. What agy would load from there that its agent does not hold -- a global MCP server, global hooks, a plugin
+// -- Orbit Web never writes: it is removed before each chat's run, and the chat's settings deny every MCP call.
+export const AGY_HOME_CUSTOMIZATIONS = [
+  [".gemini", "config", "mcp_config.json"],
+  [".gemini", "config", "hooks.json"],
+  [".gemini", "config", "plugins"],
+  [".gemini", "antigravity-cli", "settings.json"],
+] as const;
+
+// Makes a run's own HOME where its programs run (`port`): the run sandbox's private tmpfs, or with no sandbox a room of
+// the server's own (removed by the caller once the run ended). Its path -- or why it could not be made.
+export async function makeAgyRunHome(port: ProcessPort, o: { node: string; sandboxed: boolean; serverHome: string; runId: string; connectionHome: string; agent: AgyAgent }): Promise<{ home: string } | { error: string }> {
+  const home = o.sandboxed ? `/tmp/orbit-agy-${o.runId}` : join(o.serverHome, "agy-runs", o.runId);
+  if (!o.sandboxed) mkdirSync(join(o.serverHome, "agy-runs"), { recursive: true, mode: 0o700 });
+  const child = port.spawn(o.node, ["-e", AGY_RUN_HOME_SCRIPT], { cwd: o.sandboxed ? "/tmp" : o.serverHome, env: agyRunHomeEnv({ home, login: join(o.connectionHome, ...AGY_LOGIN_FILE), agent: o.agent }) });
+  child.closeInput();
+  const exit = await child.exited;
+  if (exit.code === 0) return { home };
+  return { error: `Google Antigravity's sign-in could not be given to the run (${exit.spawnError ?? (exit.signal !== null ? `stopped by ${exit.signal}` : `exit ${String(exit.code)}`)}): nothing was run.` };
+}

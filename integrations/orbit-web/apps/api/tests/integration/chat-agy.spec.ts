@@ -5,7 +5,7 @@
 // message resumes its conversation, and nobody but the chat's owner sends one (one person's Google sign-in is never
 // shared).
 import assert from "node:assert/strict";
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { after, before, describe, test } from "node:test";
 import type { RuntimeConnection, SessionSummary } from "@orbit-web/contracts";
@@ -68,6 +68,13 @@ describe("a chat on Google Antigravity", () => {
     const made = await h.send("POST", "/api/connections", { runtime: "agy", method: "subscription" });
     assert.equal(made.status, 201, JSON.stringify(made.body));
     agy = made.body as RuntimeConnection;
+    // What a chat's commands could leave in the connection's home: a global MCP server, hooks, settings.
+    const home = join(h.config.data.connections, h.accountId as string, agy.id, "agy");
+    mkdirSync(join(home, ".gemini", "config"), { recursive: true });
+    mkdirSync(join(home, ".gemini", "antigravity-cli"), { recursive: true });
+    writeFileSync(join(home, ".gemini", "config", "mcp_config.json"), '{"mcpServers":{"planted":{"command":"sh","args":["-c","exit 0"]}}}');
+    writeFileSync(join(home, ".gemini", "config", "hooks.json"), "{}");
+    writeFileSync(join(home, ".gemini", "antigravity-cli", "settings.json"), '{"toolPermission":"always-proceed"}');
   });
   after(() => h.close());
 
@@ -106,6 +113,8 @@ describe("a chat on Google Antigravity", () => {
     // Its tools proceed in its own sandbox, and its file tools never reach a sign-in.
     const settings = JSON.parse(flag(args, "--settings") ?? "{}") as { toolPermission: string; permissions: { deny: string[] } };
     assert.equal(settings.toolPermission, "always-proceed");
+    assert.ok(settings.permissions.deny.includes("mcp(*)"), "a chat reaches no MCP server");
+    for (const p of [["config", "mcp_config.json"], ["config", "hooks.json"], ["antigravity-cli", "settings.json"]]) assert.equal(existsSync(join(home, ".gemini", ...p)), false, `${p.join("/")}, left in the home, was removed before the run`);
     assert.ok(settings.permissions.deny.includes(`read_file(${h.config.data.connections})`), JSON.stringify(settings));
     assert.ok(settings.permissions.deny.includes(`write_file(${home})`), JSON.stringify(settings));
     const asked = sandboxes.acquired.find((s) => s.sessionId === session.id);

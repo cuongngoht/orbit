@@ -103,4 +103,9 @@ test("agy's stream, folded: the bridge's calls counted, its quiet tools let be, 
   const done = agyFold(f, { event: "result", result: { status: "SUCCESS", response: "Handed in.", num_turns: 3, duration_seconds: 2.5 } });
   assert.deepEqual(done.result, { costUsd: null, turns: 3, durationMs: 2500, isError: false, subtype: "success", text: "Handed in." });
   assert.equal(agyFold(f, { event: "result", result: { status: "ERROR", error: "quota", num_turns: 0 } }).result?.isError, true);
+  // Fail closed: a kind of step nobody has seen, a tool with no name, a tool whose two names disagree.
+  assert.equal(agyFold(f, step({ step_index: 4, state: "ACTIVE", step_type: "browser_action" })).foreignTool, "browser_action");
+  assert.equal(agyFold(f, step({ step_index: 4, state: "ACTIVE", step_type: "tool" })).foreignTool, "a tool with no name");
+  assert.equal(agyFold(f, step({ step_index: 4, state: "ACTIVE", step_type: "tool", tool_name: "mcp_orbit_tools_submit_handoff", tool_info: { name: "run_command" } })).foreignTool, "run_command");
+  for (const kind of ["checkpoint", "error_message", "agent_response", "user_input"]) assert.equal(agyFold(f, step({ step_index: 5, state: "DONE", step_type: kind })).foreignTool, null, kind);
 });

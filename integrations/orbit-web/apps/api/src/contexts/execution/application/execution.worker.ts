@@ -41,7 +41,7 @@ import { ConnectionsReader, usable, type ConnectionFacts } from "../../workforce
 import { emptyFacts, promptOf, systemPromptOf, type StreamFacts } from "../infrastructure/claude-employee.adapter.js";
 import { employeeNetworkOf, type EmployeeNetworkConfig } from "../infrastructure/employee-network.js";
 import { agyEmployeeAgent, CODEX_MODEL_FILE, EMPLOYEE_RUNTIMES, type EmployeeRuntime } from "../infrastructure/employee-runtimes.js";
-import { agyAgentFile } from "../../../modules/connections/agy-agent.js";
+import { AGY_LOGIN_FILE, AGY_RUN_HOME_SCRIPT, agyRunHomeEnv } from "../../../modules/connections/agy-agent.js";
 import { ToolsService } from "./tools.service.js";
 import { RunRepository, type RunRecord } from "../infrastructure/runs.repository.js";
 import { AdmissionService } from "./admission.service.js";
@@ -453,16 +453,20 @@ export class ExecutionWorker implements OnApplicationBootstrap, OnModuleDestroy 
     }
     const bridge = { command: handle.bridgeCommand.command, args: handle.bridgeCommand.args, env: { ORBIT_TOOL_URL: spec.bridge.url, ORBIT_RUN_TOKEN: prep.token } };
     const sessionId = randomUUID();
-    // Google Antigravity: the attempt's own agent, written beside it -- each of the bridge's tools named to its model.
+    // Google Antigravity runs in a HOME of the attempt's own, made in the model plane's working directory by the plane's
+    // own node: the connection's sign-in copied in and the attempt's agent -- each of the bridge's tools named to its
+    // model -- and nothing of the connection's home, which a chat's commands could have written (agy-agent.ts).
+    let home = handle.modelPlaneHome;
     if (resolved.profile.runtime === "agy") {
       const names = this.tools === null ? [] : (await this.tools.list(run.id)).map((t) => t.name);
       if (names.length === 0) return this.settle(entry, run, actor, prep.plan, null, { state: "failed", detail: "Orbit's tools could not be named to Google Antigravity: nothing was run.", stoppedFor: "refused" });
-      const agent = agyEmployeeAgent({ bridge, systemPrompt, sessionId }, names);
-      const written = await this.writeModelFile(handle, posix.join(handle.modelPlaneCwd, ".agents", "agents", agent.name, "agent.md"), agyAgentFile(agent));
-      if (written !== null) return this.settle(entry, run, actor, prep.plan, null, { state: "failed", detail: written, stoppedFor: "refused" });
+      home = posix.join(handle.modelPlaneCwd, AGY_ATTEMPT_HOME);
+      const env = agyRunHomeEnv({ home, login: posix.join(handle.modelPlaneHome, ...AGY_LOGIN_FILE), agent: agyEmployeeAgent({ bridge, systemPrompt, sessionId }, names) });
+      const made = await this.runInPlane(handle, AGY_RUN_HOME_SCRIPT, env, "Google Antigravity's sign-in and agent could not be given to the model plane");
+      if (made !== null) return this.settle(entry, run, actor, prep.plan, null, { state: "failed", detail: made, stoppedFor: "refused" });
     }
     const args = rt.args({ model: resolved.profile.model, effort: resolved.profile.effort, webSearch: resolved.profile.webSearch, bridge, systemPrompt, sessionId, modelFile });
-    const env = rt.env(this.modelPlaneBase(handle), handle.modelPlaneHome, apiKey);
+    const env = rt.env(this.modelPlaneBase(handle), home, apiKey);
     const promptUnits = this.withStagedNames(run.orbitId, ctx.team.units, staged);
     const watched = await this.watched(entry, run, () => this.watch(entry, handle, rt, args, env, promptOf({ repositories: repositories.lines, goal: ctx.brief.goal, deliverables: ctx.brief.deliverables, criteria: ctx.brief.acceptanceCriteria, revisions: ctx.brief.revisions, answers: ctx.brief.answers, inputs: staged.filter((i) => i.origin !== "repository"), withheld: ctx.data.withheld, team: { ...ctx.team, units: promptUnits, room: room?.domain ?? null, wakeReason: run.wakeReason } }), resolved.profile.webSearch, profile.timeoutMinutes));
     if (room !== null) await this.roomAfter(handle, run, room.id);
@@ -604,12 +608,18 @@ export class ExecutionWorker implements OnApplicationBootstrap, OnModuleDestroy 
   // Orbit's model catalog entry (OpenAI Codex) or the attempt's agent (Google Antigravity), written into the model plane
   // beside the CLI (its working directory) by the plane's own node -- one program run through the plane's runner, given
   // the text in its environment. What went wrong, or null.
-  private async writeModelFile(handle: AttemptHandle, path: string, text: string): Promise<string | null> {
+  private writeModelFile(handle: AttemptHandle, path: string, text: string): Promise<string | null> {
+    return this.runInPlane(handle, WRITE_FILE, { ORBIT_FILE: path, ORBIT_CONTENT: text }, "Orbit's model entry could not be written into the model plane");
+  }
+
+  // One script of Orbit's own, run by the model plane's node in its working directory, told what it needs in its
+  // environment. What went wrong (`what`, and how it ended), or null.
+  private async runInPlane(handle: AttemptHandle, script: string, env: Record<string, string>, what: string): Promise<string | null> {
     const port = (this.provider as SandboxProvider).modelPlane(handle);
-    const child = port.spawn(handle.bridgeCommand.command, ["-e", WRITE_FILE], { cwd: handle.modelPlaneCwd, env: { ...this.modelPlaneBase(handle), ORBIT_FILE: path, ORBIT_CONTENT: text } });
+    const child = port.spawn(handle.bridgeCommand.command, ["-e", script], { cwd: handle.modelPlaneCwd, env: { ...this.modelPlaneBase(handle), ...env } });
     child.closeInput();
     const exit = await child.exited;
-    return exit.code === 0 ? null : `Orbit's model entry could not be written into the model plane (${exit.spawnError ?? (exit.signal !== null ? `stopped by ${exit.signal}` : `exit ${String(exit.code)}`)}): nothing was run.`;
+    return exit.code === 0 ? null : `${what} (${exit.spawnError ?? (exit.signal !== null ? `stopped by ${exit.signal}` : `exit ${String(exit.code)}`)}): nothing was run.`;
   }
 
   // Orbit asks an attempt to stop: the CLI first (TERM, then KILL after the grace); the planes are removed when it settles.
@@ -867,4 +877,7 @@ export class ExecutionWorker implements OnApplicationBootstrap, OnModuleDestroy 
 export type { AttemptContext, RunState };
 
 // What the model plane's node runs to write Orbit's model entry: the path and the text from its environment, nothing else.
+// Where a Google Antigravity attempt's own HOME is made, in the model plane's working directory.
+const AGY_ATTEMPT_HOME = ".orbit-agy-home";
+
 const WRITE_FILE = 'const fs = require("node:fs"); fs.mkdirSync(require("node:path").dirname(process.env.ORBIT_FILE), { recursive: true, mode: 0o700 }); fs.writeFileSync(process.env.ORBIT_FILE, process.env.ORBIT_CONTENT, { mode: 0o600 })';

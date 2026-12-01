@@ -118,6 +118,11 @@ one; `release.mjs kind` tells the workflow which it is, and the notes say so), s
   offered for employees once a Re-check observed such an agent offered Orbit's tools alone (`toolPlaneSplit`); a tool
   step that is not the bridge's is a violation. The model plane reaches the hosts agy was seen using (Cloud Code,
   oauth2, www.googleapis.com, and generativelanguage for a key); its telemetry is refused, and agy goes on.
+- **Nothing a chat leaves behind reaches another run.** agy starts a global MCP server named in its home whatever the
+  agent says, and a chat's commands run where that home is mounted. So a research question, a CEO's answer and an
+  employee's attempt run in a HOME of their own, made where they run, holding a copy of the sign-in and the run's own
+  agent; a chat denies every MCP call, and Orbit clears global MCP config, hooks, plugins and settings from the home
+  before each chat's run. A step of a kind Orbit has not seen stops a tool-less answer and an employee's attempt.
 - **One person's sign-in, one person's use.** Google's FAQ forbids sharing an entitlement among users. A message to a
   shared chat, or a question in a shared research workspace, on an Antigravity connection is refused to anyone but its
   own account (`entitlement_not_shared`).

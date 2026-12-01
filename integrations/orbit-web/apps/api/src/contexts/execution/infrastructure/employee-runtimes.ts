@@ -224,19 +224,25 @@ export function agyEmployeeAgent(o: Pick<EmployeeRunInput, "bridge" | "systemPro
 // offered can start one) and the two MCP resource readers (they reach the bridge alone).
 const AGY_QUIET_TOOLS = new Set(["manage_task", "list_resources", "read_resource"]);
 
-// One event of agy's stream-json, folded. A tool step that is not the bridge's (and not one of the quiet ones) is a
-// violation; its answer is the last thing it said; its result line ends the turn.
+// The kinds of step that are not an action: words, the person's turn, a checkpoint, an error said. Any other kind -- a
+// subagent, or one nobody has seen -- is a violation (fail closed).
+const AGY_QUIET_STEPS = new Set(["user_input", "agent_response", "checkpoint", "error_message"]);
+
+// One event of agy's stream-json, folded. A tool step is the bridge's (or one of the quiet tools) by BOTH names it
+// carries, or it is a violation; any kind of step that is not an action or a tool is one too; its answer is the last
+// thing it said; its result line ends the turn.
 export function agyFold(facts: StreamFacts, line: Json): StreamFacts {
   if (line.event === "init") return { ...facts, init: { model: null, version: null, sessionId: typeof line.conversation_id === "string" ? line.conversation_id : null, tools: [], plugins: [], mcpServers: [] } };
   if (line.event === "step_update" && isRecord(line.step_update)) {
     const s = line.step_update;
-    if (s.step_type === "subagent") return { ...facts, foreignTool: "subagent" };
-    if (s.step_type === "tool") {
-      const name = typeof s.tool_name === "string" ? s.tool_name : "a tool with no name";
-      if (name.startsWith(`mcp_${AGY_BRIDGE}_`)) return s.state === "DONE" ? { ...facts, toolCalls: facts.toolCalls + 1 } : facts;
-      return AGY_QUIET_TOOLS.has(name) ? facts : { ...facts, foreignTool: name };
-    }
-    return facts;
+    const kind = typeof s.step_type === "string" ? s.step_type : "a step with no type";
+    if (AGY_QUIET_STEPS.has(kind)) return facts;
+    if (kind !== "tool") return { ...facts, foreignTool: kind };
+    const names = [s.tool_name, isRecord(s.tool_info) ? s.tool_info.name : undefined].filter((n): n is string => typeof n === "string");
+    if (names.length === 0) return { ...facts, foreignTool: "a tool with no name" };
+    const foreign = names.find((n) => !n.startsWith(`mcp_${AGY_BRIDGE}_`) && !AGY_QUIET_TOOLS.has(n));
+    if (foreign !== undefined) return { ...facts, foreignTool: foreign };
+    return s.state === "DONE" && names.every((n) => n.startsWith(`mcp_${AGY_BRIDGE}_`)) ? { ...facts, toolCalls: facts.toolCalls + 1 } : facts;
   }
   if (line.event === "result" && isRecord(line.result)) {
     const r = line.result;

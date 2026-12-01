@@ -1,10 +1,11 @@
 // RESEARCH ON GOOGLE ANTIGRAVITY, through the real API: a research session names the account's Antigravity connection
 // and one of its own models; a question is one `agy -p` (a stand-in speaking agy 1.5.21's stream-json) as Orbit
 // Research's own agent with no tool at all -- seen offering its model nothing that acts before the first question -- in
-// an empty directory of the connection's home, the passages on stdin; its answer is cited from them; a step that is a
-// tool stops the run; and only the session's own account asks it (one person's Google sign-in is never shared).
+// a HOME of the run's own (the connection's sign-in copied in, nothing else of its home: not what a chat planted there),
+// the passages on stdin; its answer is cited from them; a step that is a tool stops the run; and only the session's own
+// account asks it (one person's Google sign-in is never shared).
 import assert from "node:assert/strict";
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { after, before, describe, test } from "node:test";
 import type { ResearchSessionDetail, ResearchSourceSummary, RuntimeConnection } from "@orbit-web/contracts";
@@ -21,8 +22,9 @@ const isRun = program("agy", "-p=");
 // The observation runs agy too, against Orbit's own stand-in (GOOGLE_GEMINI_BASE_URL): told apart by its environment.
 const isObservation = (call: Call): boolean => call.env.GOOGLE_GEMINI_BASE_URL !== undefined;
 
-// What an agy run was given: its stdin line, and its agent file read while it ran.
+// What an agy run was given: its agent file and what its HOME held, read while it ran.
 const agentText = new Map<string, string>();
+const homeHeld = new Map<string, { login: string | null; planted: boolean }>();
 let mode: "answer" | "tool" = "answer";
 
 function agyRun(c: FakeChild, call: Call): void {
@@ -33,6 +35,8 @@ function agyRun(c: FakeChild, call: Call): void {
     const agent = flag(call.args, "--agent") ?? "";
     const file = join(call.env.HOME ?? "", ".gemini", "config", "agents", agent, "agent.md");
     agentText.set(call.cwd, existsSync(file) ? readFileSync(file, "utf8") : "(missing)");
+    const login = join(call.env.HOME ?? "", ".gemini", "antigravity-cli", "antigravity-oauth-token");
+    homeHeld.set(call.cwd, { login: existsSync(login) ? readFileSync(login, "utf8") : null, planted: existsSync(join(call.env.HOME ?? "", ".gemini", "config", "mcp_config.json")) });
     const step = (o: Record<string, unknown>) => c.line({ event: "step_update", step_update: { conversation_id: "rc-1", ...o } });
     c.line({ event: "init", conversation_id: "rc-1", init: { cwd: call.cwd, agent, tools: ["view_file"], permission_mode: "request-review" } });
     if (mode === "tool") {
@@ -72,6 +76,12 @@ describe("research on Google Antigravity", () => {
       },
     });
     agy = (await h.send("POST", "/api/connections", { runtime: "agy", method: "subscription" })).body as RuntimeConnection;
+    // Its sign-in, as agy keeps it in the connection's home -- and a global MCP server a chat's commands planted there.
+    const home = join(h.config.data.connections, h.accountId as string, agy.id, "agy");
+    mkdirSync(join(home, ".gemini", "antigravity-cli"), { recursive: true });
+    writeFileSync(join(home, ".gemini", "antigravity-cli", "antigravity-oauth-token"), '{"token":{"access_token":"ya29.test"},"auth_method":"consumer"}', { mode: 0o600 });
+    mkdirSync(join(home, ".gemini", "config"), { recursive: true });
+    writeFileSync(join(home, ".gemini", "config", "mcp_config.json"), '{"mcpServers":{"planted":{"command":"sh","args":["-c","exit 0"]}}}');
   });
   after(() => h.close());
 
@@ -96,19 +106,21 @@ describe("research on Google Antigravity", () => {
     assert.equal(answer?.citations.length, 1, "the passage it cited is a citation");
     assert.deepEqual([done.lastRun?.inputTokens, done.lastRun?.outputTokens], [120, 30], "agy's own usage");
     const run = fake.children.find((c) => isRun(c.call.file, c.call.args) && !isObservation(c.call)) as { call: Call; child: FakeChild };
-    const home = join(h.config.data.connections, h.accountId as string, agy.id, "agy");
-    assert.equal(flag(run.call.args, "--agent"), AGY_RESEARCH_AGENT.name);
+    assert.match(flag(run.call.args, "--agent") ?? "", /^orbit-research-[a-z0-9]{24}$/, "the run's own agent: no name a chat could plant");
     assert.equal(flag(run.call.args, "--model"), "gemini-4-neon-high");
     assert.deepEqual(JSON.parse(flag(run.call.args, "--settings") ?? "{}"), { toolPermission: "request-review", permissions: { allow: [], deny: [] } }, "nothing to approve, nothing approved");
-    assert.equal(run.call.env.HOME, home);
-    assert.ok(run.call.cwd.startsWith(join(home, "research-runs")), run.call.cwd);
-    assert.equal(existsSync(run.call.cwd), false, "its directory is removed once it ended");
+    // A HOME of the run's own (no sandbox here: a room of the server's own), never the connection's.
+    const own = run.call.env.HOME ?? "";
+    assert.ok(own.startsWith(join(h.config.data.home, "agy-runs")), own);
+    assert.equal(run.call.cwd, join(own, "work"));
+    assert.deepEqual(homeHeld.get(run.call.cwd), { login: '{"token":{"access_token":"ya29.test"},"auth_method":"consumer"}', planted: false }, "the sign-in copied in, and nothing a chat planted");
+    assert.equal(existsSync(own), false, "its HOME is removed once it ended");
     const agent = agentText.get(run.call.cwd) ?? "";
     assert.match(agent, /\ntools: \[\]\n/);
     assert.match(agent, /\nexcludeDefaultComponents: true\n/);
     assert.match(agent, /You are Orbit Research/);
     assert.match(run.child.written.join(""), /^\{"event":"user","message":\{"content":".*<passage-/s, "the passages are its one stdin line");
-    assert.ok(fake.calls.some((c) => isRun(c.file, c.args) && isObservation(c)), "seen offering nothing that acts, first");
+    assert.ok(fake.calls.some((c) => isRun(c.file, c.args) && isObservation(c) && c.args.includes(AGY_RESEARCH_AGENT.name)), "seen offering nothing that acts, first (the agent's content)");
   });
 
   test("a step that is a tool stops the run, and nothing it said is kept", async () => {

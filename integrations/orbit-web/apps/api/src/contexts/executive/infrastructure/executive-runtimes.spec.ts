@@ -133,12 +133,27 @@ test("every strategy implements the whole interface", () => {
 test("Google Antigravity: an agent of Orbit's own with no tool -- the fixed prompt the whole of it, named by its content -- its question one stream-json line, no spending cap", () => {
   assert.deepEqual([AGY_ANSWER_AGENT.tools, AGY_ANSWER_AGENT.excludeDefaults, AGY_ANSWER_AGENT.mcp, AGY_ANSWER_AGENT.body], [[], true, null, EXECUTIVE_SYSTEM_PROMPT]);
   assert.match(AGY_ANSWER_AGENT.name, /^orbit-answer-[0-9a-f]{16}$/);
-  const args = AGY_EXECUTIVE.args({ model: "gemini-4-neon-high", effort: null, maxBudgetUsd: null, modelFile: null });
-  assert.deepEqual([args[0], args[args.indexOf("--agent") + 1], args[args.indexOf("--model") + 1]], ["-p=", AGY_ANSWER_AGENT.name, "gemini-4-neon-high"]);
+  const args = AGY_EXECUTIVE.args({ model: "gemini-4-neon-high", effort: null, maxBudgetUsd: null, modelFile: null, runId: "r-7" });
+  assert.deepEqual([args[0], args[args.indexOf("--agent") + 1], args[args.indexOf("--model") + 1]], ["-p=", "orbit-answer-r7", "gemini-4-neon-high"], "the answer's own name (observed by its content)");
+  assert.throws(() => AGY_EXECUTIVE.args({ model: "m", effort: null, maxBudgetUsd: null, modelFile: null }), /run's own id/);
   assert.deepEqual(JSON.parse(args[args.indexOf("--settings") + 1] as string), { toolPermission: "request-review", permissions: { allow: [], deny: [] } });
   assert.equal(AGY_EXECUTIVE.input?.("Hello"), '{"event":"user","message":{"content":"Hello"}}\n');
   assert.match(AGY_EXECUTIVE.refusal(config(2)) ?? "", /cannot be held to it/);
   assert.equal(agyAnswerViolation({ event: "step_update", step_update: { step_type: "agent_response", text_delta: "Hi" } }), null);
   assert.match(agyAnswerViolation({ event: "step_update", step_update: { step_type: "tool", tool_name: "manage_task" } }) ?? "", /started a tool \(manage_task\)/);
   assert.match(agyAnswerViolation({ event: "step_update", step_update: { step_type: "subagent" } }) ?? "", /started a tool/);
+  assert.match(agyAnswerViolation({ event: "step_update", step_update: { step_type: "browser_action" } }) ?? "", /started a tool \(browser_action\)/, "a kind nobody has seen stops it (fail closed)");
+  assert.equal(agyAnswerViolation({ event: "step_update", step_update: { step_type: "checkpoint" } }), null);
+  assert.match(AGY_EXECUTIVE.args({ model: "m", effort: null, maxBudgetUsd: null, modelFile: null, runId: "4F1A-9b2c" })[AGY_EXECUTIVE.args({ model: "m", effort: null, maxBudgetUsd: null, modelFile: null, runId: "4F1A-9b2c" }).indexOf("--agent") + 1] ?? "", /^orbit-answer-4f1a9b2c$/, "the answer's own name");
+});
+
+test("Google Antigravity's answer runs in a HOME of its own, made where it runs by that place's node: the sign-in copied in, the answer's agent", async () => {
+  const spawned: { file: string; args: readonly string[]; env: Record<string, string>; cwd: string }[] = [];
+  const port = { spawn: (file: string, args: readonly string[], o: { cwd: string; env: Record<string, string> }) => (spawned.push({ file, args, env: o.env, cwd: o.cwd }), { closeInput: () => undefined, exited: Promise.resolve({ code: 0, signal: null, spawnError: null }) }) } as unknown as Parameters<NonNullable<ExecutiveRuntime["prepare"]>>[0]["port"];
+  const cfg = { binaries: { node: "/usr/local/bin/node", agy: "agy" }, data: { home: "/data/home" }, sourceEnv: {}, governance: { deployment: "single" } } as unknown as AppConfig;
+  const made = await AGY_EXECUTIVE.prepare?.({ port, sandboxed: true, config: cfg, connectionHome: "/data/connections/a/c1/agy", runId: "r1" });
+  assert.deepEqual([spawned[0]?.file, spawned[0]?.args[0], spawned[0]?.cwd], ["/usr/local/bin/node", "-e", "/tmp"]);
+  assert.deepEqual([spawned[0]?.env.ORBIT_AGY_HOME, spawned[0]?.env.ORBIT_AGY_LOGIN, spawned[0]?.env.ORBIT_AGY_AGENT_NAME], ["/tmp/orbit-agy-r1", "/data/connections/a/c1/agy/.gemini/antigravity-cli/antigravity-oauth-token", "orbit-answer-r1"]);
+  assert.match(spawned[0]?.env.ORBIT_AGY_AGENT ?? "", /\ntools: \[\]\n/);
+  assert.deepEqual([made?.env.HOME, made?.cwd, made?.cleanup], ["/tmp/orbit-agy-r1", "/tmp/orbit-agy-r1/work", null], "in its sandbox's own tmpfs: nothing of the server's to remove");
 });

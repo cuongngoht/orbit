@@ -46,8 +46,15 @@ export function agyChatAgent(o: { name: string; policy: AgyChatPolicy; note: str
   return { name: o.name, description: "Orbit Web's chat agent for one message.", tools: agyChatTools(o.policy), excludeDefaults: false, mcp: null, body };
 }
 
-// The run's settings: its tools proceed (the run's own container holds them), its file tools never reach `denied`.
-export const agyChatSettings = (denied: readonly string[]): AgySettings => ({ toolPermission: "always-proceed", allow: [], deny: denied.flatMap((d) => [`read_file(${d})`, `write_file(${d})`]) });
+// The run's settings: its tools proceed (the run's own container holds them); its file tools never reach `denied` -- agy's
+// rules are categories, not tool names: `write_file(<dir>)` refuses edit_file and write_file alike under it (observed on
+// agy 1.5.21) -- and no MCP server is reached at all (`mcp(*)`): a chat has none. Its commands are held by the container
+// alone, as a Claude Code chat's are (these rules are the file tools' defence in depth).
+export const agyChatSettings = (denied: readonly string[]): AgySettings => ({ toolPermission: "always-proceed", allow: [], deny: [...denied.flatMap((d) => [`read_file(${d})`, `write_file(${d})`]), "mcp(*)"] });
+
+// What agy reports as steps that are neither words nor a tool: they say nothing to the chat. Any other kind of step is
+// shown as what it is -- a tool -- so research, which runs none, stops at it (fail closed).
+export const AGY_QUIET_STEPS = new Set(["user_input", "checkpoint"]);
 
 type Json = Record<string, unknown>;
 const isRecord = (v: unknown): v is Json => typeof v === "object" && v !== null && !Array.isArray(v);
@@ -123,14 +130,16 @@ export class AgyStreamMapper {
   }
 
   private onStep(step: Json): MappedEvent[] {
-    const type = str(step.step_type);
+    const type = str(step.step_type) ?? "a step with no type";
     if (type === "agent_response") return this.onText(this.stepId(step), step);
-    if (type === "tool" || type === "subagent") return this.onTool(this.stepId(step), step);
-    if (type === "error_message" && str(step.state) !== "ACTIVE") {
+    if (type === "error_message") {
+      if (str(step.state) === "ACTIVE") return [];
       const text = str(step.text_delta) ?? (isRecord(step.tool_info) && isRecord(step.tool_info.error) ? str(step.tool_info.error.message) : null);
       return text === null || text.trim() === "" ? [] : [{ type: "run.notice", data: { kind: "info", message: redactSecrets(text).slice(0, 500) } }];
     }
-    return [];
+    if (AGY_QUIET_STEPS.has(type)) return [];
+    // A tool, a subagent -- or a kind of step nobody has seen: said as a tool (by its own name, else its kind).
+    return this.onTool(this.stepId(step), type === "tool" ? step : { ...step, tool_name: str(step.tool_name) ?? type });
   }
 
   // A step's text, in the pieces agy sends; its DONE carries the last piece, never the whole.

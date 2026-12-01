@@ -23,8 +23,7 @@
 import { type BeforeApplicationShutdown, Inject, Injectable, Logger, type OnModuleInit } from "@nestjs/common";
 import { effortFor, modelOf, RUNTIME_LABELS, type EventDataMap, type ResearchSessionStatus, type RunAccepted } from "@orbit-web/contracts";
 import { randomUUID } from "node:crypto";
-import { mkdirSync, rmSync } from "node:fs";
-import { join } from "node:path";
+import { rmSync } from "node:fs";
 import type { AppConfig } from "../../../config/config.js";
 import { APP_CONFIG } from "../../../core/tokens.js";
 import { conflict, forbidden } from "../../../common/errors.js";
@@ -33,7 +32,7 @@ import { LineSplitter } from "../../../infra/process/lines.js";
 import type { ExitInfo, ProcessHandle } from "../../../infra/process/process.port.js";
 import { bounded, redactSecrets, tail } from "../../../infra/security/redact.js";
 import { AgyStreamMapper } from "../../claude-runner/agy-chat.js";
-import { AGY_TOOLLESS_SETTINGS, agyRunArgs, agyTurnLine, contentAgent, placeAgyAgent, type AgyAgent } from "../../connections/agy-agent.js";
+import { AGY_TOOLLESS_SETTINGS, agyAgentName, agyRunArgs, agyRunWorkdir, agyTurnLine, contentAgent, makeAgyRunHome, type AgyAgent } from "../../connections/agy-agent.js";
 import { ClaudeConnectorsService } from "../../connections/claude-connectors.service.js";
 import { ConnectionProbe } from "../../connections/probe.js";
 import { ClaudeModelsService } from "../../connections/claude-models.service.js";
@@ -55,7 +54,9 @@ import { RESEARCH_SYSTEM_PROMPT, researchArgs, type ResearchConnector } from "./
 
 // A research question on Google Antigravity: an agent of Orbit's own with no tool at all (agy-agent.ts) -- Orbit
 // Research's fixed prompt the whole of it -- OBSERVED offering its model nothing that acts on the installed binary
-// (agy-split.ts) before the first question; a step that is a tool stops the run (as any tool of a research run does).
+// (agy-split.ts, in a clean home, by this content) before the first question. It runs in a HOME of the run's own, made
+// where it runs (the run sandbox's private tmpfs): the sign-in copied in and the agent under the run's own name, nothing
+// of the connection's home a chat could have written there. A step that is a tool stops the run.
 export const AGY_RESEARCH_AGENT: AgyAgent = contentAgent("orbit-research", { description: "Orbit Research: one question, answered from the passages given.", tools: [], excludeDefaults: true, mcp: null, body: RESEARCH_SYSTEM_PROMPT });
 
 const STDERR_LIMIT = 16 * 1024;
@@ -319,30 +320,45 @@ export class ResearchRunnerService implements OnModuleInit, BeforeApplicationShu
       await lease.release();
       return this.stoppedBeforeStart(session, runId, plan);
     }
+    let agyHome: string | null = null;
+    if (connection.connection.runtime === "agy") {
+      const made = await this.agyHome(lease, connection, runId);
+      if ("error" in made) {
+        await lease.release();
+        await this.notStarted(session, runId, `The question could not be asked: ${made.error}`);
+        await this.governance.finished(plan, runId, "failed", null);
+        return;
+      }
+      agyHome = made.home;
+    }
     try {
-      this.start(session, prompt, runId, plan, effort, connectors, denied, connection, lease);
+      this.start(session, prompt, runId, plan, effort, connectors, denied, connection, lease, agyHome);
     } catch (err) {
       await lease.release();
       throw err;
     }
   }
 
-  private start(session: ResearchSessionRecord, prompt: string, runId: string, plan: RunPlan, effort: string | null, connectors: ResearchConnector[], deniedConnectors: string[], connection: RunConnection, lease: SessionLease): void {
-    const agy = connection.connection.runtime === "agy";
+  // Google Antigravity's HOME for this run, made where it runs by that place's own node (agy-agent.ts makeAgyRunHome).
+  private agyHome(lease: SessionLease, connection: RunConnection, runId: string): Promise<{ home: string } | { error: string }> {
+    return makeAgyRunHome(lease.port, { node: this.config.binaries.node, sandboxed: lease.sandboxed, serverHome: this.config.data.home, runId, connectionHome: connection.configDir, agent: { ...AGY_RESEARCH_AGENT, name: agyAgentName("research", runId) } });
+  }
+
+  private start(session: ResearchSessionRecord, prompt: string, runId: string, plan: RunPlan, effort: string | null, connectors: ResearchConnector[], deniedConnectors: string[], connection: RunConnection, lease: SessionLease, agyHome: string | null = null): void {
+    const agy = agyHome !== null;
     // The agent's HOME: a directory that exists wherever Claude Code runs. With no tool, nothing in it is read. Google
-    // Antigravity starts in an empty directory of its own home (nothing of anybody's is beside it), removed at the end.
-    const cwd = agy ? join(connection.configDir, "research-runs", runId) : this.config.data.home;
-    if (agy) {
-      mkdirSync(cwd, { recursive: true, mode: 0o700 });
-      placeAgyAgent(connection.configDir, AGY_RESEARCH_AGENT);
+    // Antigravity starts in the empty working directory of the HOME made for this run; one made outside a sandbox is
+    // removed at the end.
+    const cwd = agyHome !== null ? agyRunWorkdir(agyHome) : this.config.data.home;
+    if (agyHome !== null && !lease.sandboxed) {
       const release = lease.release;
       lease = { ...lease, release: async () => {
-        rmSync(cwd, { recursive: true, force: true });
+        rmSync(agyHome, { recursive: true, force: true });
         await release();
       } };
     }
-    const handle = agy
-      ? lease.port.spawn(this.config.binaries.agy, agyRunArgs({ model: session.model, agent: AGY_RESEARCH_AGENT.name, settings: AGY_TOOLLESS_SETTINGS, conversationId: null, mode: null }), { cwd, env: { ...agyEnv(this.config, connection.configDir), ...plan.env } })
+    const handle = agyHome !== null
+      ? lease.port.spawn(this.config.binaries.agy, agyRunArgs({ model: session.model, agent: agyAgentName("research", runId), settings: AGY_TOOLLESS_SETTINGS, conversationId: null, mode: null }), { cwd, env: { ...agyEnv(this.config, agyHome), ...plan.env } })
       : lease.port.spawn(this.config.binaries.claude, researchArgs({ model: session.model, effort, maxBudgetUsd: this.config.maxBudgetUsd, connectors, deniedConnectors }), { cwd, env: { ...claudeEnv(this.config, connection.configDir), ...connection.secretEnv, ...(connectors.length === 0 ? { ENABLE_CLAUDEAI_MCP_SERVERS: "false" } : {}), ...plan.env } });
     let resolveDone: () => void = () => undefined;
     const run: ActiveRun = {

@@ -72,7 +72,8 @@ test("a run's agent: the tools its policy and mode allow, Orbit's prompt with th
 
 test("a run's command line and settings: its turn on stdin, its own agent, its file tools never reaching a sign-in", () => {
   const settings = agyChatSettings(["/data/connections", "/data/app"]);
-  assert.deepEqual(settings, { toolPermission: "always-proceed", allow: [], deny: ["read_file(/data/connections)", "write_file(/data/connections)", "read_file(/data/app)", "write_file(/data/app)"] });
+  // `write_file(<dir>)` refuses edit_file too: agy's rules are categories, not tool names (observed on agy 1.5.21).
+  assert.deepEqual(settings, { toolPermission: "always-proceed", allow: [], deny: ["read_file(/data/connections)", "write_file(/data/connections)", "read_file(/data/app)", "write_file(/data/app)", "mcp(*)"] });
   const args = agyRunArgs({ model: "gemini-4-neon-high", agent: "orbit-chat-a", settings, conversationId: "c-1", mode: "plan" });
   assert.deepEqual(args.slice(0, 5), ["-p=", "--input-format", "stream-json", "--output-format", "stream-json"], "the prompt flag holds no prompt: the turn is the stdin line");
   assert.deepEqual(args.slice(-4), ["--mode", "plan", "--conversation", "c-1"]);
@@ -80,4 +81,13 @@ test("a run's command line and settings: its turn on stdin, its own agent, its f
   assert.ok(args.includes("--disable-slash-commands"));
   assert.equal(agyTurnLine('Say "hi"\nthen go.'), '{"event":"user","message":{"content":"Say \\"hi\\"\\nthen go."}}\n');
   assert.deepEqual(agyToolOf("edit_file", { Path: "/w/a.ts" }), { name: "Edit", title: "Edit /w/a.ts" });
+});
+
+test("a kind of step nobody has seen is said as a tool -- so research, which runs none, stops at it (fail closed); a checkpoint says nothing", () => {
+  const m = mapper();
+  assert.deepEqual(m.push(step({ step_index: 1, state: "DONE", step_type: "checkpoint" })), []);
+  const odd = m.push(step({ step_index: 2, state: "ACTIVE", step_type: "browser_action" }));
+  assert.deepEqual(odd.map((e) => (e.type === "tool.started" ? [e.type, e.data.name] : [e.type])), [["tool.started", "browser_action"]]);
+  const sub = m.push(step({ step_index: 3, state: "ACTIVE", step_type: "subagent", tool_name: "invoke_subagent" }));
+  assert.deepEqual(sub.map((e) => (e.type === "tool.started" ? e.data.name : e.type)), ["invoke_subagent"]);
 });

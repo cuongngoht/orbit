@@ -79,7 +79,16 @@ stays 0.6.0, and its archive is unchanged (`integrations/` is export-ignored). I
    The FAQ's limit on sharing an entitlement is held where Orbit Web would otherwise share one: a message to a shared
    chat, or a question in a shared research workspace, on an Antigravity connection is refused to anyone but its own
    account (`entitlement_not_shared`). Each surface is one whole task given to agy -- harness use, never a per-step
-   model proxy.
+   model proxy. One thing agy loads is NOT held by the agent (observed): a global MCP server named in the home's
+   `.gemini/config/mcp_config.json` is started and offered whatever the agent says -- and a chat's commands run where
+   the connection's home is mounted, so a chat could plant one. So a research question, a CEO's answer and an
+   employee's attempt never run in the connection's home: each gets a HOME of its own, made where it runs (a run
+   sandbox's private tmpfs, the model plane's working directory) by that place's own node, holding a copy of the
+   sign-in and the run's agent under the run's own name -- nothing a chat could reach. A chat (which resumes its
+   conversation from the home) denies every MCP call (`mcp(*)`), and Orbit removes global MCP config, hooks, plugins and
+   settings from the home before each chat's run. A step of any kind that is not words, the person's turn, a checkpoint
+   or an error stops a tool-less answer and an employee's attempt (fail closed). agy's permission rules are categories,
+   not tool names: `write_file(<dir>)` refuses `edit_file` there too.
 5. Documents, screenshots and an office's work may be confidential; storing them on the server does not keep them from
    the model's provider.
 

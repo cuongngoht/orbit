@@ -7,7 +7,7 @@
 // The Orbit plugin is loaded into a chat only when the account's owner approved it for chats, on that connection, for
 // the plugin's digest as it is now (an upgraded plugin waits for the owner's confirmation).
 import { HttpStatus, Inject, Injectable } from "@nestjs/common";
-import { AUTH_STATE_TEXT, CONNECTION_ERRORS, isChatRuntime, RUNTIME_LABELS, type PluginUseCase, type RuntimeKind } from "@orbit-web/contracts";
+import { AUTH_STATE_TEXT, CONNECTION_ERRORS, isChatRuntime, isResearchRuntime, RUNTIME_LABELS, type PluginUseCase, type RuntimeKind } from "@orbit-web/contracts";
 import type { AppConfig } from "../../config/config.js";
 import { APP_CONFIG } from "../../core/tokens.js";
 import { ApiError, notFound } from "../../common/errors.js";
@@ -65,6 +65,29 @@ export class RunConnections {
     if (c === null) throw connectionRequired();
     if (c.authState !== "connected") throw connectionUnavailable(c);
     return this.forRun(c);
+  }
+
+  // The connection a research session names (null: the account's default Claude Code connection), whatever its state --
+  // null when it has none. A named one is this account's, not removed, and of a runtime research asks, or not found.
+  async researchConnectionOf(accountId: string, connectionId: string | null): Promise<ConnectionRecord | null> {
+    if (connectionId === null) return this.claudeOf(accountId);
+    const c = await this.connections.get(accountId, connectionId);
+    if (c === null || !isResearchRuntime(c.runtime)) throw notFound("AI connection");
+    return c;
+  }
+
+  // The connection a research question is asked of now -- or the 409 that says what is missing.
+  async requireResearch(accountId: string, connectionId: string | null): Promise<RunConnection> {
+    const c = await this.researchConnectionOf(accountId, connectionId);
+    if (c === null) throw connectionRequired();
+    if (c.authState !== "connected") throw connectionUnavailable(c);
+    return this.forRun(c);
+  }
+
+  // The same, or null when it is not connected (now): a question's run, decided when it starts.
+  async readyResearch(accountId: string, connectionId: string | null): Promise<RunConnection | null> {
+    const c = await this.researchConnectionOf(accountId, connectionId).catch(() => null);
+    return c !== null && c.authState === "connected" ? this.forRun(c) : null;
   }
 
   // The connection a chat names (null: the account's default Claude Code connection), whatever its state -- null when it

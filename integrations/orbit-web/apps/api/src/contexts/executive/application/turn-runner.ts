@@ -304,7 +304,7 @@ export class TurnRunner implements ConversationDispatch, BeforeApplicationShutdo
     void this.began(a)
       .catch((err: unknown) => this.logger.warn(`The start of answer ${run.id} was not recorded: ${message(err)}`))
       .finally(() => {
-        handle.write(prompt);
+        handle.write(rt.input?.(prompt) ?? prompt);
         handle.closeInput();
       });
   }

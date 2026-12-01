@@ -355,7 +355,9 @@ describe("Settings → Appearance and Code: saved as they change", () => {
     const dialog = await screen.findByRole("dialog", { name: "Settings" });
     const ai = await within(dialog).findByLabelText("Default AI");
     expect(within(ai).getAllByRole("option").map((o) => o.textContent)).toEqual(["Claude Code", "OpenAI Codex"]);
-    expect(within(dialog).queryByText(/is not signed in/)).toBeNull();
+    // The AIs signed in are offered; the one a chat may also run on that is not signed in is said as such.
+    expect(within(dialog).queryByText(/(Claude Code|OpenAI Codex) is not signed in/)).toBeNull();
+    expect(within(dialog).getByText(/Google Antigravity is not signed in/)).toBeInTheDocument();
     await userEvent.selectOptions(ai, "codex");
     await waitFor(() => expect(patches(api)).toEqual([{ defaultRuntime: "codex" }]));
   });

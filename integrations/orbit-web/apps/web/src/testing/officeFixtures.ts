@@ -134,7 +134,6 @@ type Made = Omit<RuntimeConnection, "employeeReady" | "uses">;
 // What the server says of a connection's readiness for employees (employee-runtimes.ts employeeReadiness), for a fixture
 // that does not say it itself: connected, read from the account, with a model, its model plane held to Orbit's tools.
 function readinessOf(c: Made): RuntimeConnection["employeeReady"] {
-  if (c.runtime === "agy") return { ready: false, reason: "Google Antigravity runs no employee.", reasonCode: "runtime_not_supported" };
   if (c.auth !== "connected") return { ready: false, reason: `not connected (${c.reason ?? "its CLI says it is not signed in"})`, reasonCode: "not_connected" };
   if (c.catalog.source !== "account") return { ready: false, reason: "its models were not read from the account", reasonCode: "catalog_not_from_account" };
   if (c.catalog.models.length === 0) return { ready: false, reason: "its account offers no model", reasonCode: "no_models" };
@@ -146,8 +145,8 @@ function readinessOf(c: Made): RuntimeConnection["employeeReady"] {
 function usesOf(c: Made, employee: RuntimeConnection["employeeReady"]): RuntimeConnection["uses"] {
   const ready = { ready: true, reason: null, reasonCode: null };
   const notConnected = { ready: false, reason: `not connected (${c.reason ?? "its CLI says it is not signed in"})`, reasonCode: "not_connected" as const };
-  const chat = c.runtime === "agy" ? { ready: false, reason: "Google Antigravity runs no chat in Orbit Web.", reasonCode: "runtime_not_supported" as const } : c.auth !== "connected" ? notConnected : c.catalog.models.length === 0 ? { ready: false, reason: "its CLI listed no model", reasonCode: "no_models" as const } : ready;
-  const research = c.runtime !== "claude" ? { ready: false, reason: "Research runs on Claude Code.", reasonCode: "runtime_not_supported" as const } : !c.isDefault ? { ready: false, reason: "Research runs on the account's default Claude Code connection.", reasonCode: "not_default" as const } : c.auth !== "connected" ? notConnected : ready;
+  const chat = c.auth !== "connected" ? notConnected : c.catalog.models.length === 0 ? { ready: false, reason: "its CLI listed no model", reasonCode: "no_models" as const } : ready;
+  const research = c.runtime === "codex" ? { ready: false, reason: "Research runs on Claude Code or Google Antigravity.", reasonCode: "runtime_not_supported" as const } : c.runtime === "claude" && !c.isDefault ? { ready: false, reason: "Research runs on the account's default Claude Code connection.", reasonCode: "not_default" as const } : c.auth !== "connected" ? notConnected : ready;
   return { chat, research, employee };
 }
 

@@ -8,7 +8,7 @@
 //                               from the account, its model plane observed held to Orbit's tools)
 // A use the runtime does not have here at all is `runtime_not_supported`, so a page can leave it out instead of showing
 // it switched off. Nothing here runs a program: it reads the facts the last check recorded.
-import { CHAT_RUNTIMES, RUNTIME_LABELS, type AuthState, type CompanyActivation, type ConnectionCatalog, type ConnectionUse, type ConnectionUses, type RuntimeCapabilities, type RuntimeKind } from "@orbit-web/contracts";
+import { CHAT_RUNTIMES, isResearchRuntime, RUNTIME_LABELS, type AuthState, type CompanyActivation, type ConnectionCatalog, type ConnectionUse, type ConnectionUses, type RuntimeCapabilities, type RuntimeKind } from "@orbit-web/contracts";
 import { employeeReadiness } from "../../contexts/execution/infrastructure/employee-runtimes.js";
 
 // What a use is decided from: the connection as its last check recorded it.
@@ -37,11 +37,13 @@ function chatUse(c: UseFacts): ConnectionUse {
   return READY;
 }
 
-// A research question runs on the account's DEFAULT Claude Code connection, signed in (research-runner.service.ts).
+// A research question runs on the account's DEFAULT Claude Code connection, or on a Google Antigravity connection a
+// session names (with no tool at all), signed in (research-runner.service.ts).
 function researchUse(c: UseFacts): ConnectionUse {
-  if (c.runtime !== "claude") return not("runtime_not_supported", `Research runs on Claude Code, not ${RUNTIME_LABELS[c.runtime]}.`);
-  if (!c.isDefault) return not("not_default", "Research runs on the account's default Claude Code connection: make this one the default to use it.");
+  if (!isResearchRuntime(c.runtime)) return not("runtime_not_supported", `Research runs on Claude Code or Google Antigravity, not ${RUNTIME_LABELS[c.runtime]}.`);
+  if (c.runtime === "claude" && !c.isDefault) return not("not_default", "Research runs on the account's default Claude Code connection: make this one the default to use it.");
   if (c.auth !== "connected") return notConnected(c);
+  if (c.runtime === "agy" && c.catalog.models.length === 0) return not("no_models", "its CLI listed no model");
   return READY;
 }
 

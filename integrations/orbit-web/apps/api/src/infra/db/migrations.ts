@@ -2208,6 +2208,18 @@ CREATE TABLE security.feed (
 ALTER TABLE workforce.capacity ADD COLUMN runtime_security jsonb;
 `;
 
+// GOOGLE ANTIGRAVITY RUNS (Orbit Web 0.8.1-rc03, ADR 0061 point 4, amendment of 2026-12-02): a chat may run on an
+// Antigravity connection, and a research session names the connection it asks (null: the account's default Claude Code
+// connection, as every session before this one did).
+const ANTIGRAVITY_RUNS = String.raw`
+ALTER TABLE app.sessions DROP CONSTRAINT sessions_runtime_check;
+ALTER TABLE app.sessions ADD CONSTRAINT sessions_runtime_check CHECK (runtime IN ('claude', 'codex', 'agy'));
+
+ALTER TABLE research.research_sessions
+  ADD COLUMN runtime text NOT NULL DEFAULT 'claude' CHECK (runtime IN ('claude', 'agy')),
+  ADD COLUMN connection_id uuid;
+`;
+
 // 0.8.0 is Orbit Web's first PostgreSQL release: ONE initial migration (the owner's decision -- no database of an earlier
 // build is upgraded; `cli/db.js reset` empties one). Later releases add migrations after it.
 export const MIGRATIONS: readonly Migration[] = [
@@ -2227,5 +2239,10 @@ ${EXECUTIVE}`,
     version: 3,
     name: "runtime_security",
     sql: RUNTIME_SECURITY,
+  },
+  {
+    version: 4,
+    name: "antigravity_runs",
+    sql: ANTIGRAVITY_RUNS,
   },
 ];

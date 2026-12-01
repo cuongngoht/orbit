@@ -183,6 +183,9 @@ export interface ResearchSessionSummary {
   title: string;
   model: ModelChoice;
   effort: EffortChoice;
+  // The CLI it asks, and the account's connection it names (null: the account's default Claude Code connection).
+  runtime: ResearchRuntime;
+  connectionId: string | null;
   status: ResearchSessionStatus;
   statusReason: string | null;
   access: AccessLevel;
@@ -256,8 +259,16 @@ export interface ResearchSessionDetail extends ResearchSessionSummary {
   lastRun: ResearchRunInfo | null;
 }
 
+// The AIs a research question is asked of: Claude Code (the account's default connection, or one named), or a Google
+// Antigravity connection named -- answering with no tool at all (ADR 0061, point 4).
+export const RESEARCH_RUNTIMES = ["claude", "agy"] as const;
+export type ResearchRuntime = (typeof RESEARCH_RUNTIMES)[number];
+export const isResearchRuntime = (v: unknown): v is ResearchRuntime => typeof v === "string" && (RESEARCH_RUNTIMES as readonly string[]).includes(v);
+
 export interface CreateResearchSessionRequest {
   title?: string;
+  // The account's AI connection it asks (absent: the default Claude Code connection).
+  connectionId?: string;
   model: ModelChoice;
   effort?: EffortChoice;
   // The sources it selects; all the workspace's sources when absent.
@@ -491,7 +502,8 @@ export function cleanFileName(raw: unknown): string | null {
 
 export function checkCreateResearchSession(body: unknown): Checked<CreateResearchSessionRequest> {
   if (!isRecord(body)) return NOT_OBJECT;
-  const errors = unknownFields(body, ["title", "model", "effort", "sources", "question"]);
+  const errors = unknownFields(body, ["title", "connectionId", "model", "effort", "sources", "question"]);
+  if (body.connectionId !== undefined && (typeof body.connectionId !== "string" || !UUID.test(body.connectionId))) errors.push("connectionId must be an AI connection's id");
   const title = body.title === undefined ? undefined : cleanName(body.title, RESEARCH_LIMITS.titleLength);
   const sources = body.sources === undefined ? undefined : idList(body.sources, RESEARCH_LIMITS.selection);
   const question = body.question === undefined ? undefined : cleanText(body.question, RESEARCH_LIMITS.questionLength);
@@ -502,6 +514,7 @@ export function checkCreateResearchSession(body: unknown): Checked<CreateResearc
   if (question === null) errors.push(`question must be 1-${RESEARCH_LIMITS.questionLength} characters`);
   return checked(errors, () => ({
     model: body.model as ModelChoice,
+    ...(typeof body.connectionId === "string" ? { connectionId: body.connectionId } : {}),
     ...(title ? { title } : {}),
     ...(body.effort !== undefined ? { effort: body.effort as EffortChoice } : {}),
     ...(sources ? { sources } : {}),

@@ -146,7 +146,7 @@ function RunStart({ item }: { item: RunStartItem }) {
     <div className={s.line}>
       <Text size={200} className={s.meta}>
         {d.resumed ? t("chat.timeline.continuing") : t("chat.timeline.started")}{" "}
-        {d.runtime === "codex" ? RUNTIME_LABELS.codex : t("chat.timeline.claudeCodeVersion", { version: d.claudeCodeVersion ?? "?" })} · {d.model ?? d.requestedModel}
+        {d.runtime === "codex" || d.runtime === "agy" ? RUNTIME_LABELS[d.runtime] : t("chat.timeline.claudeCodeVersion", { version: d.claudeCodeVersion ?? "?" })} · {d.model ?? d.requestedModel}
         {/* A run of an earlier Orbit Web named no effort or mode. */}
         {d.requestedEffort ? t("chat.timeline.effortSuffix", { effort: effortLabel(d.requestedEffort) }) : ""}
         {d.requestedMode ? ` · ${MODE_LABELS[d.requestedMode]}` : ""}
@@ -159,7 +159,7 @@ function RunStart({ item }: { item: RunStartItem }) {
         </Badge>
       ) : (
         // The Orbit plugin is Claude Code's: a run of another CLI never loads it, which is nothing to warn about.
-        d.runtime !== "codex" && (
+        (d.runtime === undefined || d.runtime === "claude") && (
           <Badge appearance="tint" color="warning" size="small">
             {t("chat.timeline.orbitNotLoaded")}
           </Badge>

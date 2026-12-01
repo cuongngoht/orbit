@@ -1,14 +1,14 @@
 # syntax=docker/dockerfile:1.7
 #
-# Orbit Web 0.8.1-rc02: one image with the official Claude Code CLI, OpenAI Codex CLI, Google Antigravity CLI (agy), GitHub
+# Orbit Web 0.8.1-rc03: one image with the official Claude Code CLI, OpenAI Codex CLI, Google Antigravity CLI (agy), GitHub
 # CLI, the Azure CLI, git, the Orbit plugin (at a pinned commit of this repository), and Orbit Web's NestJS API serving
 # its React app. Built from the REPOSITORY ROOT:
 #
-#   docker build -f integrations/orbit-web/docker/Dockerfile -t orbit-web:0.8.1-rc02 .
+#   docker build -f integrations/orbit-web/docker/Dockerfile -t orbit-web:0.8.1-rc03 .
 #
 # Behind a TLS-inspecting proxy, hand its CA to the build steps that download (never kept in a layer):
 #
-#   docker build --secret id=ca,src=/path/to/ca.pem -f integrations/orbit-web/docker/Dockerfile -t orbit-web:0.8.1-rc02 .
+#   docker build --secret id=ca,src=/path/to/ca.pem -f integrations/orbit-web/docker/Dockerfile -t orbit-web:0.8.1-rc03 .
 #
 # Every input is pinned: the base image by digest, npm packages by package-lock.json and exact versions, the GitHub
 # CLI, tini and CPython release files by SHA-256 per architecture, the Antigravity CLI's release archive by SHA-512 per
@@ -23,7 +23,7 @@
 #   storage-helper  the allocator's storage helper: loop devices, XFS and btrfs tools (run privileged by the allocator
 #                   alone, with no network; never by an employee)
 #
-#   docker build -f integrations/orbit-web/docker/Dockerfile --target workstation -t orbit-web-workstation:0.8.1-rc02 .
+#   docker build -f integrations/orbit-web/docker/Dockerfile --target workstation -t orbit-web-workstation:0.8.1-rc03 .
 
 ARG NODE_IMAGE=node:24-bookworm@sha256:9d266751ca3d7fdbe651c878ffd5ad0a42fed49a18c283509267c97f025b7496
 ARG UBUNTU_IMAGE=ubuntu:24.04@sha256:9c7f200c07e3d4a03e7249d2c16bf66a51120fb876aa2242cf31451412543289
@@ -86,10 +86,10 @@ ARG TINI_SHA256_ARM64=eae1d3aa50c48fb23b8cbdf4e369d0910dfc538566bfd09df89a774aa8
 ARG CODEX_VERSION=0.169.0
 # Google Antigravity CLI (`agy`): the release archive its official installer would fetch for this version
 # (https://antigravity.google/cli/install.sh reads it from its manifest), pinned by the SHA-512 the manifest names.
-ARG AGY_VERSION=1.5.14
-ARG AGY_BUILD=5302690847260672
-ARG AGY_SHA512_AMD64=83311d3f354567612dc16c1ae2ea9b503d6f6833aa4e138d39aa229da3f3bb99b0e4d7cca0bce4796b0060d6a51d8113eb7449ed5dc0e7900bf217107ea5bff9
-ARG AGY_SHA512_ARM64=c9b29bba475f63a1a80161ae93ba72b221c7a586d9851e4d0061546704bab66d6b2760b25d716d191724fc7564f3246456ee151e28aa37af48dbcd72bdc6c463
+ARG AGY_VERSION=1.5.21
+ARG AGY_BUILD=6662629461196800
+ARG AGY_SHA512_AMD64=bc704c0539f15dcf6f9b0661a68a2a5c18d63ef5e87061b677200e0c2f44cb93ab8920fd3db609cd54b061559620734955112fdc64900ddaa7c48ad621dc06ae
+ARG AGY_SHA512_ARM64=1a8bba2c2a1397b614be1df2101c5dad3f238a56332831ff464079ddafa1e893f6b5a68fb05a0f316e50ae4b5297acba93c1ddef230bcfe1192d23c14c49623d
 RUN --mount=type=secret,id=ca,required=false \
     set -eu; \
     if [ -s /run/secrets/ca ]; then export NODE_EXTRA_CA_CERTS=/run/secrets/ca CURL_CA_BUNDLE=/run/secrets/ca; fi; \
@@ -291,7 +291,7 @@ CMD ["sleep", "infinity"]
 
 # --- the image -------------------------------------------------------------------------------------------------------
 FROM ${NODE_IMAGE}
-ARG WEB_VERSION=0.8.1-rc02
+ARG WEB_VERSION=0.8.1-rc03
 LABEL org.opencontainers.image.title="Orbit Web" \
       org.opencontainers.image.description="Self-hosted, browser-based Claude Code with the Orbit plugin." \
       org.opencontainers.image.version="${WEB_VERSION}" \

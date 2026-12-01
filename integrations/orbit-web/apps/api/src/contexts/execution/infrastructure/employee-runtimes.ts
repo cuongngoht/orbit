@@ -12,9 +12,15 @@
 //           search, text only -- so its image viewer refuses every call), Orbit's bridge the one MCP server, required
 //           and approved. Its capability `toolPlaneSplit` is "yes" only once that observation held for the account's
 //           models (modules/connections/codex-split.ts); until then its employees are refused, with that reason.
-//   agy     Google Antigravity: no non-interactive mode Orbit Web could hold to its tools is documented: refused.
+//   agy     Google Antigravity: `agy -p` as an agent of Orbit's own written into the model plane's working directory
+//           (agy-agent.ts): no tool of agy's own, Orbit's bridge its one MCP server with every tool offered by name, the
+//           bridge's calls approved, nothing of a person's or a home's inherited. Its capability `toolPlaneSplit` is "yes"
+//           only once the installed binary was OBSERVED offering such an agent's model the bridge's tools alone
+//           (modules/connections/agy-split.ts); until then its employees are refused, with that reason. A tool step
+//           that is not the bridge's is a violation (the worker stops it).
 import type { AuthState, ConnectionCatalog, EmployeeReadiness, RuntimeCapabilities, RuntimeKind } from "@orbit-web/contracts";
 import type { ConnectionFacts } from "../../workforce/infrastructure/connections.reader.js";
+import { agyAgentName, agyRunArgs, type AgyAgent, type AgySettings } from "../../../modules/connections/agy-agent.js";
 import { emptyFacts, employeeArgs, employeeEnv, foldLine, initViolation, type EmployeeRunInput, type StreamFacts } from "./claude-employee.adapter.js";
 
 type Json = Record<string, unknown>;
@@ -200,15 +206,60 @@ export const CODEX_RUNTIME: EmployeeRuntime = {
   fold: codexFold,
 };
 
+// ---- Google Antigravity: `agy -p` as an agent of Orbit's own ---------------------------------------------------------
+
+export const AGY_BRIDGE = "orbit_tools";
+
+// What the bridge's calls need: approved (headless, nothing else is -- agy refuses what would need a person).
+export const AGY_EMPLOYEE_SETTINGS: AgySettings = { toolPermission: "request-review", allow: [`mcp(${AGY_BRIDGE}/*)`], deny: [] };
+
+// The agent an attempt runs as: Orbit's system prompt the whole of it, no tool of agy's own, the bridge its one MCP
+// server -- each of its tools offered by name, its environment the bridge's -- nothing inherited. Its name is the
+// attempt's own.
+export function agyEmployeeAgent(o: Pick<EmployeeRunInput, "bridge" | "systemPrompt" | "sessionId">, tools: readonly string[]): AgyAgent {
+  return { name: agyAgentName("employee", o.sessionId), description: "An Orbit Web employee's attempt: Orbit's tools only.", tools: [], excludeDefaults: true, mcp: { name: AGY_BRIDGE, command: o.bridge.command, args: o.bridge.args, env: o.bridge.env, tools: [...tools] }, body: o.systemPrompt };
+}
+
+// What an attempt's model may be offered besides the bridge's tools: this conversation's background tasks (nothing it is
+// offered can start one) and the two MCP resource readers (they reach the bridge alone).
+const AGY_QUIET_TOOLS = new Set(["manage_task", "list_resources", "read_resource"]);
+
+// One event of agy's stream-json, folded. A tool step that is not the bridge's (and not one of the quiet ones) is a
+// violation; its answer is the last thing it said; its result line ends the turn.
+export function agyFold(facts: StreamFacts, line: Json): StreamFacts {
+  if (line.event === "init") return { ...facts, init: { model: null, version: null, sessionId: typeof line.conversation_id === "string" ? line.conversation_id : null, tools: [], plugins: [], mcpServers: [] } };
+  if (line.event === "step_update" && isRecord(line.step_update)) {
+    const s = line.step_update;
+    if (s.step_type === "subagent") return { ...facts, foreignTool: "subagent" };
+    if (s.step_type === "tool") {
+      const name = typeof s.tool_name === "string" ? s.tool_name : "a tool with no name";
+      if (name.startsWith(`mcp_${AGY_BRIDGE}_`)) return s.state === "DONE" ? { ...facts, toolCalls: facts.toolCalls + 1 } : facts;
+      return AGY_QUIET_TOOLS.has(name) ? facts : { ...facts, foreignTool: name };
+    }
+    return facts;
+  }
+  if (line.event === "result" && isRecord(line.result)) {
+    const r = line.result;
+    const ok = r.status === "SUCCESS";
+    const text = typeof (ok ? r.response : r.error) === "string" ? String(ok ? r.response : r.error).slice(0, ok ? 2000 : 500) : null;
+    const seconds = typeof r.duration_seconds === "number" ? r.duration_seconds : null;
+    return { ...facts, result: { costUsd: null, turns: typeof r.num_turns === "number" ? r.num_turns : null, durationMs: seconds === null ? null : Math.round(seconds * 1000), isError: !ok, subtype: typeof r.status === "string" ? r.status.toLowerCase() : null, text } };
+  }
+  return facts;
+}
+
 export const AGY_RUNTIME: EmployeeRuntime = {
   runtime: "agy",
   program: "agy",
-  refusal: (c) => notSplit(`Google Antigravity ("${c.label}")`, "it documents no non-interactive mode with a closed set of tools, only deny rules"),
-  args: () => [],
-  env: (base) => base,
-  isInit: () => false,
-  initViolation: () => "Google Antigravity is not run for employees.",
-  fold: (facts) => facts,
+  refusal: (c) => (c.capabilities.toolPlaneSplit === "yes" ? null : notSplit(`Google Antigravity ("${c.label}")`, `the tools its installed CLI offers an employee's model were not observed to be Orbit's alone; observed: ${c.capabilities.toolPlaneSplit}`)),
+  // The attempt's agent is written beside it first (the worker): its name is the attempt's own.
+  args: (o) => agyRunArgs({ model: o.model, agent: agyAgentName("employee", o.sessionId), settings: AGY_EMPLOYEE_SETTINGS, conversationId: null, mode: null }),
+  env: (base, home) => ({ ...base, HOME: home, BROWSER: "true", AGY_CLI_DISABLE_AUTO_UPDATE: "1" }),
+  isInit: (line) => line.event === "init",
+  // agy's first line lists the same tools whatever a run holds: what it may do is held by its agent (observed) and by
+  // every later line (agyFold).
+  initViolation: () => null,
+  fold: (facts, line) => agyFold(facts, line),
 };
 
 export const EMPLOYEE_RUNTIMES: Record<RuntimeKind, EmployeeRuntime> = { claude: CLAUDE_RUNTIME, codex: CODEX_RUNTIME, agy: AGY_RUNTIME };
@@ -218,8 +269,6 @@ export const EMPLOYEE_RUNTIMES: Record<RuntimeKind, EmployeeRuntime> = { claude:
 // connected, its models read from the account (never a fallback list), and its model plane observed held to Orbit's
 // tools.
 export function employeeReadiness(c: { runtime: RuntimeKind; label: string; auth: AuthState; reason: string | null; catalog: ConnectionCatalog; capabilities: RuntimeCapabilities }): EmployeeReadiness {
-  // Antigravity runs no employee at all (no non-interactive mode with a closed tool set): said as what the runtime is.
-  if (c.runtime === "agy") return { ready: false, reason: EMPLOYEE_RUNTIMES.agy.refusal(c), reasonCode: "runtime_not_supported" };
   if (c.auth !== "connected") return { ready: false, reason: `not connected (${c.reason ?? "its CLI says it is not signed in"})`, reasonCode: "not_connected" };
   if (c.catalog.source !== "account") return { ready: false, reason: "its models were not read from the account", reasonCode: "catalog_not_from_account" };
   if (c.catalog.models.length === 0) return { ready: false, reason: "its account offers no model", reasonCode: "no_models" };

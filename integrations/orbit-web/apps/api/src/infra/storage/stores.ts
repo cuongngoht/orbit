@@ -5,6 +5,7 @@ import type {
   AccessEntry,
   AnySessionEvent,
   ChatMessage,
+  ChatRuntime,
   DurableEventType,
   EffortChoice,
   EventDataMap,
@@ -17,6 +18,7 @@ import type {
   SessionStatus,
   SharedChat,
 } from "@orbit-web/contracts";
+import { isChatRuntime } from "@orbit-web/contracts";
 import { SYSTEM_ACCOUNT_ID } from "../accounts/stores.js";
 import { Db, jsonParam, type Row } from "../db/db.js";
 
@@ -69,7 +71,7 @@ export interface SessionRecord {
   mode: ModeChoice;
   workspacePath: string;
   // The CLI the chat runs on, and the account's connection it names (null: the default Claude Code connection).
-  runtime: "claude" | "codex";
+  runtime: ChatRuntime;
   connectionId: string | null;
   claudeSessionId: string;
   turns: number;
@@ -96,7 +98,7 @@ const sessionOf = (r: Row): SessionRecord => ({
   effort: str(r.effort) as EffortChoice,
   mode: str(r.mode) as ModeChoice,
   workspacePath: str(r.workspace_path),
-  runtime: str(r.runtime) === "codex" ? "codex" : "claude",
+  runtime: isChatRuntime(r.runtime) ? r.runtime : "claude",
   connectionId: strOrNull(r.connection_id),
   claudeSessionId: str(r.claude_session_id),
   turns: num(r.turns),

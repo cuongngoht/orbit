@@ -1,17 +1,18 @@
 # Changelog
 
-## Orbit Web 0.8.1-rc02
+## Orbit Web 0.8.1-rc03
 
 Orbit Web gains **runtime security** (ADR 0063): an independent security plane that records what an AI employee's
 programs actually do inside its attempt, prevents what the account's policy forbids, contains an attempt whose
 protection is lost, and claims nothing it did not prove on the host it runs on. It is off unless the operator adds
 `docker/compose.runtime-security.yaml`, and a new account's policy says *disabled*: without both, an attempt runs
-exactly as in 0.8.0. The plugin it bundles stays 0.6.0, unchanged. Migrations 2 and 3 are additive and applied at
+exactly as in 0.8.0. The plugin it bundles stays 0.6.0, unchanged. Migrations 2, 3 and 4 are additive and applied at
 start: a 0.8.0 database is migrated in place, and nothing is converted.
 
-**A prerelease.** `0.8.1-rc02` is the release candidate of 0.8.1: `0.8.1-rc01` (the build first tried as
-`0.8.1-beta1`) with Google Antigravity's own sign-in on top. Neither beta1 nor rc01 was published. The release
-workflow now publishes a version with a prerelease part (`x.y.z-rc02`) as a GitHub prerelease and never moves `latest` for it (`release.mjs verify --latest=true` refuses
+**A prerelease.** `0.8.1-rc03` is the release candidate of 0.8.1: `0.8.1-rc01` (the build first tried as
+`0.8.1-beta1`) with Google Antigravity's own sign-in on top (rc02), and its chats, research, CEO Chat answers and AI
+employees (rc03). Neither beta1, rc01 nor rc02 was published. The release workflow now publishes a version with a
+prerelease part (`x.y.z-rc03`) as a GitHub prerelease and never moves `latest` for it (`release.mjs verify --latest=true` refuses
 one; `release.mjs kind` tells the workflow which it is, and the notes say so), so 0.8.0 stays the latest release.
 
 ### Runtime security (ADR 0063)
@@ -93,8 +94,34 @@ one; `release.mjs kind` tells the workflow which it is, and the notes say so), s
 - **Status and models from `agy models`.** Signed out it asks for a sign-in; signed in it lists the account's models,
   which the connection shows. agy names no Google account to a program, so a connection is held to its own sign-in
   ("the Google account signed in on this connection"); Disconnect empties its home (agy has no sign-out command).
-- **Not yet:** Antigravity runs no chat, CEO Chat answer or AI employee: it has no closed set of tools a run could be
-  held to, and its runner is not built.
+
+### Google Antigravity runs chats, research, CEO Chat and AI employees (0.8.1-rc03; ADR 0061, amended 2026-12-02)
+
+- **Observed, not read.** agy 1.5.21 (the image's now, pinned by the SHA-512 its manifest names) was run in a container
+  with no network behind a recording stand-in for Google's token exchange, Cloud Code and the model, then once on a real
+  account. Its `init` line lists the same tools whatever a run holds, so nothing reads it as what a run may do. What a
+  model is OFFERED is decided by the custom agent a run is started as (`agy-agent.ts`): its `tools`, its prompt the
+  whole system prompt, nothing of a person's or a repository's inherited, and an MCP server's tools each named. A call
+  of a tool not offered is refused by agy itself.
+- **Chats.** A chat names an Antigravity connection and one of its models (Autonomous or Plan). Each message is one
+  `agy -p` in a sandbox of the run's own, as an agent written for that run alone (`agy-chat.ts`): read, edit and write
+  the workspace; run commands only where the account's policy allows execution; search the web only with the web tools
+  on; in Plan, read only. Its file tools are denied every sign-in and the control plane's rooms. The next message
+  resumes its conversation. Words only (an image is refused, saying so); never under a spending cap; never where chats
+  run without a sandbox of their own (the governed deployment).
+- **Research and CEO Chat.** A research session may name an Antigravity connection (the new AI picker); a question, and
+  a CEO's answer, run as an agent with no tool at all -- Orbit's fixed prompt the whole of it -- SEEN offering its model
+  nothing that acts on the installed binary before the first one (`agy-split.ts`: Orbit Web stands in for the model on
+  the loopback, nothing signed in). Citations are verified as before. A step that is a tool stops the run.
+- **AI employees.** An attempt runs as its own agent, written into the model plane beside the CLI: no tool of agy's,
+  Orbit's bridge its one MCP server with each of the run's tools named, the bridge's calls approved. A connection is
+  offered for employees once a Re-check observed such an agent offered Orbit's tools alone (`toolPlaneSplit`); a tool
+  step that is not the bridge's is a violation. The model plane reaches the hosts agy was seen using (Cloud Code,
+  oauth2, www.googleapis.com, and generativelanguage for a key); its telemetry is refused, and agy goes on.
+- **One person's sign-in, one person's use.** Google's FAQ forbids sharing an entitlement among users. A message to a
+  shared chat, or a question in a shared research workspace, on an Antigravity connection is refused to anyone but its
+  own account (`entitlement_not_shared`).
+- **Migration 4** widens a chat's runtime to `agy` and gives a research session its runtime and connection.
 
 ## Orbit Web 0.8.0
 

@@ -175,7 +175,7 @@ export class RunGovernanceService implements OnApplicationBootstrap {
   // A RESEARCH run, held the same way: decided under its account's policy, bound to its research workspace and session.
   // It has no tool of its own and no gateway; in the governed deployment its only way out is the egress proxy (its token
   // is the proxy's credential) and it reaches no connector.
-  async prepareResearch(subject: { accountId: string; researchWorkspaceId: string; researchSessionId: string }, runId: string, o: { startedBy: Principal; connectors: readonly RunConnector[] }): Promise<Prepared> {
+  async prepareResearch(subject: { accountId: string; researchWorkspaceId: string; researchSessionId: string }, runId: string, o: { startedBy: Principal; connectors: readonly RunConnector[]; runtime?: RuntimeKind }): Promise<Prepared> {
     const { accountId, researchWorkspaceId, researchSessionId } = subject;
     const ctx = contextOf({ kind: "system", id: "run-start", accountId });
     const scope: EnforcementScope = "ACCOUNT_RESEARCH";
@@ -202,7 +202,7 @@ export class RunGovernanceService implements OnApplicationBootstrap {
         isolation: checked.isolation,
         revision: checked.revision,
       };
-      await this.started(actx, plan, "research", binding.startedBy);
+      await this.started(actx, plan, "research", binding.startedBy, o.runtime ?? "claude");
       return { ok: true, plan };
     });
   }

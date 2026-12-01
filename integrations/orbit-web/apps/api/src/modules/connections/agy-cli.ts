@@ -1,5 +1,5 @@
 // GOOGLE ANTIGRAVITY (`agy`), as Orbit Web asks it -- pure: how its subscription is signed in from a connection's card,
-// and what `agy models` means. Read from the binary itself (agy 1.5.14 in Orbit Web's image, 1.5.20 on a Mac), never
+// and what `agy models` means. Read from the binary itself (agy 1.5.14 to 1.5.21), never
 // from documentation:
 //
 //   sign-in  agy has no sign-in command. Signed out, `agy -p` prints a Google sign-in URL and "Or, paste the authorization
@@ -7,10 +7,11 @@
 //            log in"), and it waits 60 seconds from printing the URL, whatever it is told (`--print-timeout` ends the
 //            sign-in too). So it runs under a pseudo-terminal made by Orbit's own Python (AGY_SIGN_IN_PTY: an argument
 //            list, no shell), which turns the terminal's echo off so the pasted code is never printed back.
-//            agy's print mode runs its agent with EVERY tool and no permission prompt (`permission_mode: always-proceed`:
-//            run_command, write_to_file, ...), and a sign-in must never run that beside the server's data. So the PTY
-//            stops agy at the first of "Authentication successful" and its stream's `init` event -- printed before any
-//            model is asked, also when it was already signed in -- and exits 0; the sign-in is then held to `agy models`.
+//            Unconfigured, agy's print mode runs its default agent and its every tool (a person's settings.json may even
+//            say `always-proceed`), and a sign-in must never run that beside the server's data. So the PTY stops agy at
+//            the first of "Authentication successful" and its stream's `init` event -- printed before any model is
+//            asked, also when it was already signed in -- and exits 0; the sign-in is then held to `agy models`. (What a
+//            run of agy may do is held elsewhere, by the agent it is started as: agy-agent.ts.)
 //            It runs in an empty directory of the connection's home (AGY_SIGN_IN_DIR), never the server's data.
 //   status   `agy models` in the connection's home (HOME): signed out it says "Please sign in to view available models";
 //            signed in it lists `<id>\t<label>`, one per line. agy names the signed-in Google account in no answer a
@@ -103,8 +104,9 @@ export function parseAgyModels(stdout: string): ModelOption[] | null {
     .split("\n")
     .map((line) => MODEL_LINE.exec(line.trim()))
     .filter((m): m is RegExpExecArray => m !== null)
+    // Autonomous on Antigravity: its tools proceed in the run's own sandbox (agy-chat.ts). The effort is part of the id.
     // eslint-disable-next-line no-control-regex -- a label's control characters are what is removed
-    .map((m) => ({ id: m[1] as string, label: redactSecrets((m[2] as string).replace(/[\u0000-\u001f\u007f]/g, " ").trim()).slice(0, LABEL_LIMIT), description: null, efforts: [], autoMode: false }));
+    .map((m) => ({ id: m[1] as string, label: redactSecrets((m[2] as string).replace(/[\u0000-\u001f\u007f]/g, " ").trim()).slice(0, LABEL_LIMIT), description: null, efforts: [], autoMode: true }));
   return models.length > 0 ? models : null;
 }
 

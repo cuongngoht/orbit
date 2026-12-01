@@ -11,12 +11,18 @@
 //   - mapper():    the ADAPTER: both CLIs' JSON lines become the chat's own events, so the outcome rules are shared.
 //   - violation(): a SPECIFICATION that fails closed: a line showing a tool -- or an item nobody has seen -- stops the turn.
 //
-// A runtime with no row (Antigravity) cannot answer in CEO Chat: the turn is refused as runtime_unsupported, saying why.
+//   - input():     what the CEO is asked, as the CLI reads it on stdin (Google Antigravity: one stream-json turn).
+//
+// Google Antigravity answers as an agent of Orbit's own with no tool at all (agy-agent.ts), OBSERVED offering its model
+// nothing that acts on the installed binary (agy-split.ts), once per version; a step that is a tool stops the turn. A
+// runtime with no row cannot answer in CEO Chat: the turn is refused as runtime_unsupported, saying why.
 import type { EffortChoice, ModelChoice, RuntimeKind } from "@orbit-web/contracts";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import type { AppConfig } from "../../../config/config.js";
-import { claudeEnv, codexEnv } from "../../../infra/process/env.js";
+import { agyEnv, claudeEnv, codexEnv } from "../../../infra/process/env.js";
+import { AgyStreamMapper } from "../../../modules/claude-runner/agy-chat.js";
+import { AGY_TOOLLESS_SETTINGS, agyRunArgs, agyTurnLine, contentAgent, placeAgyAgent, type AgyAgent } from "../../../modules/connections/agy-agent.js";
 import { CodexStreamMapper } from "../../../modules/claude-runner/codex-chat.js";
 import { StreamMapper, type MappedEvent, type ResultInfo } from "../../../modules/claude-runner/stream-mapper.js";
 import { CODEX_GLOBAL_INSTRUCTIONS } from "../../../modules/connections/codex-split.js";
@@ -41,7 +47,7 @@ export interface ChatStreamMapper {
 export type ToollessProof = { ok: true; modelEntry: string | null } | { ok: false; reason: string };
 
 export interface ExecutiveRuntime {
-  readonly kind: "claude" | "codex";
+  readonly kind: "claude" | "codex" | "agy";
   // What an outcome names the CLI (decideOutcome's `cli`).
   readonly label: string;
   refusal(config: AppConfig): string | null;
@@ -53,6 +59,8 @@ export interface ExecutiveRuntime {
   env(config: AppConfig, rc: RunConnection): Record<string, string>;
   mapper(o: { runId: string; model: string; effort: string | null; cwd: string }): ChatStreamMapper;
   violation(raw: Json): string | null;
+  // What is asked, as the CLI reads it on stdin (absent: the prompt's own text).
+  input?(prompt: string): string;
 }
 
 export const CLAUDE_EXECUTIVE: ExecutiveRuntime = {
@@ -96,6 +104,40 @@ export const CODEX_EXECUTIVE: ExecutiveRuntime = {
   violation: codexAnswerViolation,
 };
 
-export const EXECUTIVE_RUNTIMES: Readonly<Record<ExecutiveRuntime["kind"], ExecutiveRuntime>> = { claude: CLAUDE_EXECUTIVE, codex: CODEX_EXECUTIVE };
+// ---- Google Antigravity: an agent of Orbit's own with no tool ----------------------------------------------------------
+
+// The agent a CEO's answer runs as: Orbit's fixed prompt the whole of it, no tool, nothing inherited -- named by its
+// content (a changed prompt is a new agent).
+export const AGY_ANSWER_AGENT: AgyAgent = contentAgent("orbit-answer", { description: "The CEO's answer in Orbit Web's CEO Chat: words only.", tools: [], excludeDefaults: true, mcp: null, body: EXECUTIVE_SYSTEM_PROMPT });
+
+// What an agy answer may hold: its words. A step that is a tool -- or a subagent -- stops the turn.
+export function agyAnswerViolation(raw: Json): string | null {
+  if (raw.event !== "step_update" || !isRecord(raw.step_update)) return null;
+  const s = raw.step_update;
+  if (s.step_type !== "tool" && s.step_type !== "subagent") return null;
+  const name = typeof s.tool_name === "string" ? s.tool_name : String(s.step_type);
+  return `Google Antigravity started a tool (${name}) -- the CEO's answer has no tool, so it was stopped.`;
+}
+
+export const AGY_EXECUTIVE: ExecutiveRuntime = {
+  kind: "agy",
+  label: "Google Antigravity",
+  refusal: (config) => (config.maxBudgetUsd !== null ? "A spending cap is set for each run (ORBIT_WEB_MAX_BUDGET_USD), and Google Antigravity cannot be held to it: the CEO cannot answer on it here." : null),
+  toolless: async (probe, rc) => {
+    if (probe === null) return { ok: false, reason: "nothing here can observe Google Antigravity" };
+    const held = await probe.agyToollessProof(AGY_ANSWER_AGENT, AGY_TOOLLESS_SETTINGS);
+    if (held.split !== "yes") return { ok: false, reason: held.reason ?? "it was not observed answering with no tool" };
+    placeAgyAgent(rc.configDir, AGY_ANSWER_AGENT);
+    return { ok: true, modelEntry: null };
+  },
+  binary: (config) => config.binaries.agy,
+  args: (o) => agyRunArgs({ model: o.model, agent: AGY_ANSWER_AGENT.name, settings: AGY_TOOLLESS_SETTINGS, conversationId: null, mode: null }),
+  env: (config, rc) => agyEnv(config, rc.configDir),
+  mapper: (o) => new AgyStreamMapper({ runId: o.runId, requestedModel: o.model as ModelChoice, requestedEffort: o.effort as EffortChoice, requestedMode: "plan", resumed: false }),
+  violation: agyAnswerViolation,
+  input: agyTurnLine,
+};
+
+export const EXECUTIVE_RUNTIMES: Readonly<Record<ExecutiveRuntime["kind"], ExecutiveRuntime>> = { claude: CLAUDE_EXECUTIVE, codex: CODEX_EXECUTIVE, agy: AGY_EXECUTIVE };
 
 export const executiveRuntimeOf = (kind: RuntimeKind | string): ExecutiveRuntime | null => (Object.hasOwn(EXECUTIVE_RUNTIMES, kind) ? EXECUTIVE_RUNTIMES[kind as ExecutiveRuntime["kind"]] : null);

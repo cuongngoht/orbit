@@ -15,7 +15,10 @@ import type { AppConfig } from "../../../config/config.js";
 export const PROVIDER_HOSTS: Readonly<Record<RuntimeKind, readonly string[]>> = {
   claude: ["api.anthropic.com", "claude.ai", "console.anthropic.com", "platform.claude.com"],
   codex: ["api.openai.com", "auth.openai.com", "chatgpt.com"],
-  agy: ["generativelanguage.googleapis.com", "oauth2.googleapis.com", "accounts.google.com", "www.googleapis.com"],
+  // Observed on agy 1.5.21 (ADR 0061, point 4): a Google sign-in's token at oauth2, the account at www.googleapis.com, its
+  // models and answers at Cloud Code (the daily endpoint the consumer CLI uses, and the production one it names); a Gemini
+  // API key's at generativelanguage. Its telemetry (play.googleapis.com) is left out: refused, agy goes on.
+  agy: ["daily-cloudcode-pa.googleapis.com", "cloudcode-pa.googleapis.com", "oauth2.googleapis.com", "www.googleapis.com", "generativelanguage.googleapis.com"],
 };
 
 export interface EmployeeNetworkConfig {

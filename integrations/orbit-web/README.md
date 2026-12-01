@@ -1,4 +1,4 @@
-# Orbit Web 0.8.1-rc02
+# Orbit Web 0.8.1-rc03
 
 Orbit's **Governed Agentic Workplace** ([what it is](../../README.md)), self-hosted in Docker: a **virtual office of AI
 employees**, each working in containers of its own under the account's policy, approvals and audit record -- and,
@@ -37,7 +37,7 @@ files run the pinned `pgvector/pgvector:0.8.1-pg17` image beside it). The image 
 | git | 2.39 (Debian 12) | the base image's digest |
 | Node.js | 24 | the base image's digest (`node:24-bookworm`) |
 | Orbit plugin | the commit the image is built from (0.6.0 today) | `git archive` of that commit |
-| Orbit Web (NestJS API + React/Fluent UI v9 app) | 0.8.1-rc02 | `package-lock.json`, exact versions |
+| Orbit Web (NestJS API + React/Fluent UI v9 app) | 0.8.1-rc03 | `package-lock.json`, exact versions |
 | tini | 0.19.0 | release binary, SHA-256 per architecture |
 
 `GET /api/setup/status` (and Settings → System) reports every one of these versions, the Orbit commit included.
@@ -57,7 +57,7 @@ cd integrations/orbit-web/docker
 printf 'ORBIT_WEB_DB_PASSWORD=%s\nORBIT_WEB_POSTGRES_PASSWORD=%s\n' "$(openssl rand -hex 16)" "$(openssl rand -hex 16)" > .env
 (umask 027 && openssl rand -hex 32 > allocator.secret) && sudo chown 0:10001 allocator.secret
 (cd ../../.. && for t in workstation model-plane storage-helper; do
-  docker build -f integrations/orbit-web/docker/Dockerfile --target "$t" -t "ghcr.io/cuongngoht/orbit-web-$t:0.8.1-rc02" . ; done)
+  docker build -f integrations/orbit-web/docker/Dockerfile --target "$t" -t "ghcr.io/cuongngoht/orbit-web-$t:0.8.1-rc03" . ; done)
 docker compose up -d --build        # builds from the repository root; the plugin is `git archive HEAD`
 docker compose exec orbit-web node /opt/orbit-web/apps/api/dist/cli/governance.js owner setup-code
 open http://localhost:3000          # "Set up Orbit Web", with the code printed above
@@ -92,7 +92,7 @@ public origin, no Secure cookie setting -- and names the condition that failed. 
 person can reach.
 
 **The published images, without this repository.** [`docker/compose.published.yaml`](docker/compose.published.yaml) is
-one file that runs `ghcr.io/cuongngoht/orbit-web*:0.8.1-rc02` (linux/amd64 and linux/arm64: macOS, Windows with WSL2,
+one file that runs `ghcr.io/cuongngoht/orbit-web*:0.8.1-rc03` (linux/amd64 and linux/arm64: macOS, Windows with WSL2,
 Linux) with nothing built: the database's first-start script is written into it, and a one-shot `secret-init` service
 makes the allocator's secret in a volume. Copy it alone into an empty directory as `compose.yaml`, then
 `docker compose pull && docker compose up -d` and the setup code above; its header lists the settings a `.env` may give
@@ -108,7 +108,7 @@ docker run -d --name orbit-web --hostname orbit-web \
   -p 127.0.0.1:3000:3000 -v orbit-web-data:/data \
   -e ORBIT_WEB_DATABASE_URL=postgres://orbit:<password>@<host>:5432/orbit \
   --cap-drop ALL --security-opt no-new-privileges:true \
-  ghcr.io/cuongngoht/orbit-web:0.8.1-rc02
+  ghcr.io/cuongngoht/orbit-web:0.8.1-rc03
 ```
 
 | what | command |
@@ -383,8 +383,8 @@ provider's words it rests on, with their source:
   (`docker compose -f compose.governed.yaml exec …` in the governed deployment); `ORBIT_WEB_SIGN_IN_ON_PAGE=0` leaves
   only this way. For Google Antigravity, its [FAQ](https://antigravity.google/docs/faq) permits running the unmodified
   `agy -p` headless from another harness, but not as a raw model proxy for another agent loop, nor with one person's
-  entitlement shared, pooled or resold across users: each person signs in their own Google account, and Antigravity
-  runs no chat or employee here yet. For Claude Code, the hire step quotes Anthropic: the usage limits of the Pro, Max and
+  entitlement shared, pooled or resold across users: each person signs in their own Google account, and nobody but
+  its own account sends to a chat or asks a research session on it (`entitlement_not_shared`). For Claude Code, the hire step quotes Anthropic: the usage limits of the Pro, Max and
   Ultra plans "assume ordinary, individual usage of Claude Code and the Agent SDK" -- for autonomous employees an API
   key is recommended.
 - **An API key** (a Claude Console key; an OpenAI key, which Orbit Web hands to `codex login --with-api-key` on its
@@ -423,8 +423,13 @@ entry made Orbit's (no patch tool, no code mode, no sub-agents, no tool search, 
 `model_catalog_json`, which then is its whole catalog) -- and reads every tool the request offers the model, then asks
 for the image viewer once to see it refuse. Only a model observed that way is offered (the observation is kept per
 binary version and entry; *Re-check* makes it for the recommended model, a hire for the model chosen), and the run is
-stopped at the first item that is not Orbit's tools, a message or the search it was given. Antigravity is shown with the
-reason it does not. Both CLIs are in
+stopped at the first item that is not Orbit's tools, a message or the search it was given. **Google Antigravity** runs an
+attempt as the attempt's own agent, written into the model plane beside it: no tool of agy's own, Orbit's bridge its
+one MCP server with each of the run's tools named, the bridge's calls approved (`agy-agent.ts`). Its connection is
+offered once *Re-check* observed such an agent offered Orbit's tools alone (Orbit Web stands in for the model on the
+loopback, with a dummy Gemini key: nothing signed in, nothing leaves the server), and a tool step that is not the
+bridge's stops the run. A chat on it runs in a sandbox of the run's own as an agent of that run (the tools the policy
+and the mode allow), and research asks it as an agent with no tool at all. Both CLIs are in
 the image beside Claude Code (OpenAI Codex CLI from its npm package at an exact version, the Antigravity CLI `agy` from
 its release archive pinned by SHA-512; Settings → System names their versions), so their cards say *Installed*.
 
@@ -854,9 +859,10 @@ Office's own hire and appointment dialogs; nobody is appointed for you.
 - **Draft with AI.** In Hire's *Department & role* step and on an employee's profile, describe the job in a few words and
   the CEO drafts the title, duties, instructions, skills, languages and handoff standard. It fills empty fields, asks
   before replacing what you wrote, and can be undone; it hires nobody and never chooses the model or resources.
-- **A CEO on OpenAI Codex.** A CEO on Claude Code or OpenAI Codex answers. Codex is held to answering with no tool by an
-  observation of the installed binary and the CEO's model; a model, a connection or a spending cap it cannot be held
-  to is refused, saying why. A CEO on Antigravity cannot answer in CEO Chat (work still goes to it).
+- **A CEO on OpenAI Codex or Google Antigravity.** A CEO on Claude Code, OpenAI Codex or Google Antigravity answers.
+  Codex is held to answering with no tool by an observation of the installed binary and the CEO's model; Antigravity by
+  an agent of Orbit's own with no tool, its fixed prompt the whole system prompt, seen offering its model nothing that
+  acts on the installed binary. A model, a connection or a spending cap it cannot be held to is refused, saying why.
 
 ## Governance
 

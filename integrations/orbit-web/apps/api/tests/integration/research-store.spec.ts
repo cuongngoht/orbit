@@ -80,7 +80,7 @@ describe("research's records in PostgreSQL", () => {
     // A source of Alice's workspace named as Bob's: refused by the composite key.
     await assert.rejects(db.query("INSERT INTO research.research_sources (id, account_id, workspace_id, kind, title, state, created_by, created_at, updated_at) VALUES ($1, $2, $3, 'text', 'x', 'queued', 'x', now(), now())", [randomUUID(), bob, w.id]), /foreign key/);
     const theirs = await workspace(bob, "selector");
-    const session = await sessions.create({ id: randomUUID(), workspaceId: theirs.id, title: "s", model: "sonnet", effort: "low", draftQuestion: null, createdBy: "bob@example.com" }, []);
+    const session = await sessions.create({ id: randomUUID(), workspaceId: theirs.id, title: "s", model: "sonnet", effort: "low", runtime: "claude", connectionId: null, draftQuestion: null, createdBy: "bob@example.com" }, []);
     await assert.rejects(sessions.setSelection(session.id, [source.id]), /foreign key/, "a session of Bob's selects no source of Alice's");
   });
 
@@ -118,7 +118,7 @@ describe("research's records in PostgreSQL", () => {
   test("a citation outlives its session (and its source); a finding keeps its citations in order", async () => {
     const w = await workspace(alice, "evidence");
     const { source, revision } = await indexed(w, "Quoted", [{ text: "Quoted words." }]);
-    const session = await sessions.create({ id: randomUUID(), workspaceId: w.id, title: "s", model: "sonnet", effort: "low", draftQuestion: null, createdBy: "alice@example.com" }, [source.id]);
+    const session = await sessions.create({ id: randomUUID(), workspaceId: w.id, title: "s", model: "sonnet", effort: "low", runtime: "claude", connectionId: null, draftQuestion: null, createdBy: "alice@example.com" }, [source.id]);
     assert.deepEqual(await sessions.selection(session.id), [source.id]);
     const run = await runs.start({ id: randomUUID(), sessionId: session.id, model: "sonnet", effort: "low", questionId: null }, [{ sourceId: source.id, revisionId: revision.id, title: "Quoted" }], [{ label: "S1", chunkId: 1, sourceId: source.id, revisionId: revision.id, rank: 1, score: 0.5, match: "fts" }]);
     assert.equal(run.accountId, alice);
@@ -141,7 +141,7 @@ describe("research's records in PostgreSQL", () => {
 
   test("the journal numbers a session's events by its own counter, concurrently, and reads back what it wrote", async () => {
     const w = await workspace(alice, "journal");
-    const session = await sessions.create({ id: randomUUID(), workspaceId: w.id, title: "j", model: "sonnet", effort: "low", draftQuestion: null, createdBy: "alice@example.com" }, []);
+    const session = await sessions.create({ id: randomUUID(), workspaceId: w.id, title: "j", model: "sonnet", effort: "low", runtime: "claude", connectionId: null, draftQuestion: null, createdBy: "alice@example.com" }, []);
     const written = await Promise.all(Array.from({ length: 15 }, (_, i) => sessions.append(session.id, "research.status", { status: "ready", reason: `n${i}` }, null)));
     assert.deepEqual(written.map((e) => e.seq).sort((a, b) => (a ?? 0) - (b ?? 0)), Array.from({ length: 15 }, (_, i) => i + 1));
     assert.equal(await sessions.head(session.id), 15);
@@ -155,7 +155,7 @@ describe("research's records in PostgreSQL", () => {
     const keep = await workspace(alice, "kept");
     const { source } = await indexed(w, "Gone", [{ text: "Gone words." }]);
     const kept = await indexed(keep, "Kept", [{ text: "Kept words." }]);
-    await sessions.create({ id: randomUUID(), workspaceId: w.id, title: "s", model: "sonnet", effort: "low", draftQuestion: null, createdBy: "alice@example.com" }, [source.id]);
+    await sessions.create({ id: randomUUID(), workspaceId: w.id, title: "s", model: "sonnet", effort: "low", runtime: "claude", connectionId: null, draftQuestion: null, createdBy: "alice@example.com" }, [source.id]);
     await workspaces.delete(w.id);
     const [left] = await db.query(
       "SELECT (SELECT count(*) FROM research.research_sources WHERE workspace_id = $1) AS sources, (SELECT count(*) FROM research.research_chunks WHERE workspace_id = $1) AS chunks, (SELECT count(*) FROM research.research_sessions WHERE workspace_id = $1) AS sessions",

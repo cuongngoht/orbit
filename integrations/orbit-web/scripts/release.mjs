@@ -11,7 +11,7 @@
 //       --digests=orbit-web=sha256:…,orbit-web-workstation=sha256:…,orbit-web-model-plane=sha256:…,orbit-web-storage-helper=sha256:…
 //       [--latest=true]
 //     the release notes: that changelog section, the four images by digest, how to run them, and the plugin it bundles.
-//   node scripts/release.mjs kind --version=0.8.1-rc02
+//   node scripts/release.mjs kind --version=0.8.1-rc03
 //     prints `release` or `prerelease` (the workflow marks a prerelease as one on GitHub); exits 1 for neither.
 import { readFileSync, realpathSync } from "node:fs";
 import { dirname, join } from "node:path";

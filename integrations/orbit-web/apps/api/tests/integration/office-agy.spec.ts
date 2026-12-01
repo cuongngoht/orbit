@@ -1,0 +1,169 @@
+// AN EMPLOYEE ON GOOGLE ANTIGRAVITY, end to end through the real API: an Antigravity connection whose installed binary is
+// OBSERVED to hold an employee's agent to Orbit's tools (no tool of agy's own, Orbit's bridge its one MCP server) is
+// offered for employees; an employee is hired on it, given work, and its agy (a stand-in speaking agy 1.5.21's
+// stream-json) runs as the attempt's own agent -- written into the model plane beside it, every one of the run's tools
+// named to its model -- and hands in through Orbit's own tools. A binary seen offering tools of its own runs no employee.
+import assert from "node:assert/strict";
+import { after, before, describe, test } from "node:test";
+import { DEFAULT_PRESETS, type EmployeeDetail, type MissionAccepted, type MissionDetail, type RuntimeConnection } from "@orbit-web/contracts";
+import { SANDBOX_PROVIDER } from "../../src/contexts/execution/application/sandbox.port.js";
+import { program, type Call, type FakeChild, type FakeProcessPort } from "../../src/testing/fake-process.js";
+import { FakeSandboxProvider } from "../../src/testing/fake-sandbox.js";
+import { eventually, startHarness, type Browser, type Harness } from "../../src/testing/harness.js";
+
+const FAST = { ORBIT_WEB_SANDBOX_HOST: "127.0.0.1", ORBIT_WEB_WORKER_TICK_MS: "100", ORBIT_WEB_RUN_HEARTBEAT_MS: "300", ORBIT_WEB_RECOVERY_SWEEP_MS: "500", ORBIT_WEB_RUN_LEASE_MS: "2000", ORBIT_WEB_STOP_GRACE_MS: "300" };
+const code = (r: { body: unknown }): string | undefined => (r.body as { error?: { code?: string } } | null)?.error?.code;
+const AGY_HELP = "Usage of antigravity:\n  --agent  Agent for the current CLI session\n  --conversation  Resume a previous conversation by ID\n  --output-format  Output format for print mode\n  --print  Run a single prompt non-interactively\n";
+const flag = (args: readonly string[], name: string): string | null => (args.includes(name) ? (args[args.indexOf(name) + 1] ?? null) : null);
+
+// agy, as the control plane asks it: its version, help and models -- and the observation, which answers Orbit's
+// stand-in model with what this binary offers (`offered`).
+function agyControl(fake: FakeProcessPort, offered: string[]): void {
+  fake
+    // Never the agy of the machine running the test: a command not faked here is "not installed".
+    .on(program("agy"), { run: { code: null, spawnError: "ENOENT" } })
+    .on(program("agy", "--version"), { run: { stdout: "1.5.21\n" } })
+    .on(program("agy", "--help"), { run: { stdout: AGY_HELP } })
+    .on(program("agy", "models"), { run: { stdout: "Fetching available models...\ngemini-4-neon-high\tGemini 4 Neon (High)\n" } })
+    .on(program("agy", "-p="), {
+      run: async (call) => {
+        const base = call.env.GOOGLE_GEMINI_BASE_URL;
+        if (base === undefined) return { code: 1, stderr: "not an observation" };
+        await (await fetch(`${base}/v1beta/models/x:streamGenerateContent?alt=sse`, { method: "POST", body: JSON.stringify({ systemInstruction: { parts: [{ text: "x" }] }, tools: [{ functionDeclarations: offered.map((name) => ({ name })) }] }) })).text();
+        return { code: 0 };
+      },
+    });
+}
+
+// The attempt's agy in the model plane: it finds the bridge in the agent it was started as (written beside it), calls
+// Orbit's tools as its model would, and says so in agy's own stream.
+function scriptedAgyEmployee(agents: Map<string, string>): (child: FakeChild, call: Call) => void {
+  return (child, call) => {
+    child.onSignal((signal) => child.exit(null, signal));
+    child.onInputClosed(() => {
+      void (async () => {
+        const file = agents.get(flag(call.args, "--agent") ?? "") ?? "";
+        const servers = JSON.parse(/\nmcpServers: (.*)\n/.exec(file)?.[1] ?? "[]") as { env: { ORBIT_TOOL_URL: string; ORBIT_RUN_TOKEN: string } }[];
+        const bridge = servers[0]?.env;
+        const step = (o: Record<string, unknown>) => child.line({ event: "step_update", step_update: { conversation_id: "c-emp", ...o } });
+        child.line({ event: "init", conversation_id: "c-emp", init: { cwd: call.cwd, agent: flag(call.args, "--agent"), tools: ["view_file"], permission_mode: "request-review" } });
+        let n = 0;
+        const use = async (name: string, args: Record<string, unknown>) => {
+          n += 1;
+          step({ step_index: n, state: "ACTIVE", step_type: "tool", tool_name: `mcp_orbit_tools_${name}`, tool_info: { name: `mcp_orbit_tools_${name}`, parameters: args } });
+          const res = await fetch(`${bridge?.ORBIT_TOOL_URL}/call`, { method: "POST", headers: { "content-type": "application/json", "x-orbit-run-token": bridge?.ORBIT_RUN_TOKEN ?? "", "x-orbit-web": "1" }, body: JSON.stringify({ name, arguments: args }) });
+          step({ step_index: n, state: "DONE", step_type: "tool", tool_name: `mcp_orbit_tools_${name}`, tool_info: { name: `mcp_orbit_tools_${name}`, parameters: args, output: await res.text() } });
+        };
+        await use("write_file", { path: "/output/report.md", content: "Done on Antigravity.\n" });
+        await use("submit_handoff", { summary: "Done on Antigravity." });
+        step({ step_index: n + 1, state: "DONE", step_type: "agent_response", text_delta: "Handed in." });
+        child.line({ event: "result", result: { conversation_id: "c-emp", status: "SUCCESS", response: "Handed in.", duration_seconds: 3, num_turns: 3, usage: { input_tokens: 10, output_tokens: 5 } } });
+        child.exit(0);
+      })();
+    });
+  };
+}
+
+const hire = (b: Browser, connectionId: string) =>
+  b.send("POST", "/api/employees", {
+    name: "Linh",
+    profile: { title: "Analyst", duties: "Reports.", instructions: "", skills: [], languages: ["en"], knowledge: [], execution: { runtime: "agy", connectionId, model: "gemini-4-neon-high", effort: null, webSearch: false, orbitPlugin: false }, handoffStandard: "", reportingRule: "", canDelegate: false },
+    resources: DEFAULT_PRESETS[0]?.profile,
+    skipProbation: true,
+    skipReason: "a test employee",
+  });
+
+describe("an employee on Google Antigravity", () => {
+  let h: Harness;
+  let b: Browser;
+  let agy: RuntimeConnection;
+  const sandbox = new FakeSandboxProvider();
+  const written: Call[] = [];
+  const agents = new Map<string, string>();
+
+  before(async () => {
+    h = await startHarness({ overrides: [[SANDBOX_PROVIDER, sandbox]], env: FAST });
+    agyControl(h.fake, ["mcp_orbit_tools_submit_handoff", "list_resources", "read_resource", "manage_task"]);
+    b = h.owner as Browser;
+    assert.equal((await b.send("POST", "/api/office/setup", { name: "Agy office" })).status, 200);
+    // The model plane: its node writes the attempt's agent; its agy works through Orbit's tools.
+    sandbox.cli.on(program("node", "-e"), {
+      spawn: (child, call) => {
+        written.push(call);
+        const name = /\/agents\/([^/]+)\/agent\.md$/.exec(call.env.ORBIT_FILE ?? "")?.[1];
+        if (name !== undefined) agents.set(name, call.env.ORBIT_CONTENT ?? "");
+        child.exit(0);
+      },
+    });
+    sandbox.cli.on(program("agy", "-p="), { spawn: scriptedAgyEmployee(agents) });
+    const made = await b.send("POST", "/api/connections", { runtime: "agy", method: "subscription" });
+    assert.equal(made.status, 201, JSON.stringify(made.body));
+    agy = made.body as RuntimeConnection;
+  });
+
+  after(async () => {
+    await h?.close();
+  });
+
+  test("its binary observed holding an employee's agent to Orbit's tools, the connection is offered for employees", async () => {
+    assert.deepEqual([agy.auth, agy.catalog.source], ["connected", "account"]);
+    assert.deepEqual([agy.capabilities.start, agy.capabilities.resume, agy.capabilities.toolPlaneSplit], ["yes", "yes", "yes"]);
+    assert.deepEqual(agy.employeeReady, { ready: true, reason: null, reasonCode: null });
+    const observed = h.fake.callsOf(program("agy", "-p=")).find((c) => c.env.GOOGLE_GEMINI_BASE_URL !== undefined) as Call;
+    assert.equal(flag(observed.args, "--agent"), "orbit-employee-observation", "observed as an employee's agent");
+    assert.match(observed.env.GOOGLE_GEMINI_BASE_URL ?? "", /^http:\/\/127\.0\.0\.1:\d+$/, "its model a stand-in on the loopback");
+    assert.equal(observed.env.HTTPS_PROXY, "http://127.0.0.1:9", "nothing else leaves this machine");
+  });
+
+  test("hired on Antigravity, given work, it runs as the attempt's own agent and hands in through Orbit's tools", async () => {
+    const hired = await hire(b, agy.id);
+    assert.equal(hired.status, 201, JSON.stringify(hired.body));
+    const e = await eventually(async () => (await b.get(`/api/employees/${(hired.body as EmployeeDetail).id}`)).body as EmployeeDetail, (d) => d.sandbox.state === "READY");
+    const given = await b.send("POST", "/api/missions", { title: "A report", goal: "Write the report.", targetEmployeeId: e.id, whenBusy: "reject", deliverables: [{ name: "report.md", required: true }], acceptanceCriteria: [] }, { "idempotency-key": "agy-mission-1" });
+    assert.equal(given.status, 201, JSON.stringify(given.body));
+    const id = (given.body as MissionAccepted).missionId;
+    const m = await eventually(async () => (await b.get(`/api/missions/${id}`)).body as MissionDetail, (x) => x.handoffs.length === 1, 15_000);
+    assert.equal(m.handoffs[0]?.summary, "Done on Antigravity.");
+    // The attempt's agent, written beside the CLI by the plane's own node: no tool of agy's, the bridge each tool by name.
+    const run = sandbox.cli.callsOf(program("agy", "-p=")).at(-1) as Call;
+    const name = flag(run.args, "--agent") ?? "";
+    assert.match(name, /^orbit-employee-[a-z0-9]{24}$/);
+    const file = written.find((c) => (c.env.ORBIT_FILE ?? "").endsWith(`/.agents/agents/${name}/agent.md`)) as Call;
+    assert.ok(file, "the agent was written into the model plane's working directory");
+    const agent = file.env.ORBIT_CONTENT ?? "";
+    assert.match(agent, /\ntools: \[\]\n/);
+    assert.match(agent, /\nexcludeDefaultComponents: true\n/);
+    for (const tool of ["submit_handoff", "write_file", "shell"]) assert.ok(agent.includes(`"${tool}":{"eager":true}`), `the bridge's ${tool} named to the model`);
+    assert.equal(run.env.HOME !== undefined && run.env.AGY_CLI_DISABLE_AUTO_UPDATE, "1");
+    assert.deepEqual(JSON.parse(flag(run.args, "--settings") ?? "{}"), { toolPermission: "request-review", permissions: { allow: ["mcp(orbit_tools/*)"], deny: [] } });
+    // The hand-in is recorded while the CLI still runs; the run settles once it has exited.
+    const [r] = await eventually(() => h.sql("SELECT state, observed FROM workforce.runs WHERE account_id = $1 AND employee_id = $2", [h.accountId as string, e.id]), (rows) => rows[0]?.state !== "running");
+    assert.equal(r?.state, "succeeded");
+    assert.equal((r?.observed as { toolCalls: number }).toolCalls, 2);
+  });
+});
+
+describe("an Antigravity binary seen offering tools of its own", () => {
+  let h: Harness;
+  let b: Browser;
+
+  before(async () => {
+    h = await startHarness({ env: FAST });
+    agyControl(h.fake, ["mcp_orbit_tools_submit_handoff", "run_command", "manage_task"]);
+    b = h.owner as Browser;
+    assert.equal((await b.send("POST", "/api/office/setup", { name: "Agy office" })).status, 200);
+  });
+
+  after(async () => {
+    await h?.close();
+  });
+
+  test("its connection is not offered for employees, and a hire on it is refused with what was seen", async () => {
+    const c = (await b.send("POST", "/api/connections", { runtime: "agy", method: "subscription" })).body as RuntimeConnection;
+    assert.equal(c.capabilities.toolPlaneSplit, "no");
+    assert.equal(c.employeeReady.reasonCode, "not_held");
+    const hired = await hire(b, c.id);
+    assert.equal(hired.status, 422, JSON.stringify(hired.body));
+    assert.equal(code(hired), "runtime_cannot_run_employees");
+  });
+});

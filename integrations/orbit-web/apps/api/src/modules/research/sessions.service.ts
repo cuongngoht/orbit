@@ -11,6 +11,7 @@ import { accepted, conflict, notFound } from "../../common/errors.js";
 import { redactSecrets } from "../../infra/security/redact.js";
 import type { Owner } from "../auth/principal.js";
 import { ClaudeModelsService } from "../connections/claude-models.service.js";
+import { RunConnections } from "../connections/run-connections.js";
 import { SettingsService } from "../settings/settings.module.js";
 import { ResearchAccess } from "./access.js";
 import { ResearchRunnerService } from "./runner/research-runner.service.js";
@@ -42,6 +43,7 @@ export class ResearchSessionsService {
     @Inject(ResearchStream) private readonly stream: ResearchStream,
     @Inject(ClaudeModelsService) private readonly models: ClaudeModelsService,
     @Inject(SettingsService) private readonly settings: SettingsService,
+    @Inject(RunConnections) private readonly connections: RunConnections,
     @Inject(EventBus) private readonly bus: EventBus,
   ) {}
 
@@ -67,9 +69,13 @@ export class ResearchSessionsService {
     const w = await this.access.workspace(workspaceId, viewer);
     const req = accepted(checkCreateResearchSession(body));
     const defaults = await this.settings.get(viewer.accountId);
-    const run = await this.models.settle(viewer.accountId, { model: req.model, effort: defaults.defaultEffort, mode: null }, req.effort ? { effort: req.effort } : {});
+    // The connection it names, held to its own catalog -- or the account's default Claude Code one.
+    const named = req.connectionId === undefined ? null : await this.connections.researchConnectionOf(viewer.accountId, req.connectionId);
+    const catalog = named === null ? await this.models.catalog(viewer.accountId) : await this.models.catalogFor(viewer.accountId, named);
+    const run = this.models.settleWith(catalog, { model: req.model, effort: defaults.defaultEffort, mode: null }, req.effort ? { effort: req.effort } : {});
     const selection = req.sources === undefined ? (await this.sources.list(w.id)).map((s) => s.id) : await this.ownSources(w, req.sources);
-    const session = await this.sessions.create({ id: randomUUID(), workspaceId: w.id, title: req.title ?? researchTitle(req.question, w.name), model: run.model, effort: run.effort, draftQuestion: req.question ?? null, createdBy: viewer.email }, selection);
+    const runtime = named === null ? "claude" : named.runtime === "agy" ? "agy" : "claude";
+    const session = await this.sessions.create({ id: randomUUID(), workspaceId: w.id, title: req.title ?? researchTitle(req.question, w.name), model: run.model, effort: run.effort, runtime, connectionId: named?.id ?? null, draftQuestion: req.question ?? null, createdBy: viewer.email }, selection);
     await this.workspaces.touch(w.id);
     await this.views.notifySession(session.id);
     await this.views.notifyWorkspace(w.id);
@@ -96,7 +102,9 @@ export class ResearchSessionsService {
   async update(id: string, body: unknown, viewer: Owner): Promise<ResearchSessionSummary> {
     const { session, workspace } = await this.access.session(id, viewer);
     const change = accepted(checkUpdateResearchSession(body));
-    const run = change.model !== undefined || change.effort !== undefined ? await this.models.settle(viewer.accountId, { model: session.model, effort: session.effort, mode: null }, change) : null;
+    const named = session.connectionId === null ? null : await this.connections.researchConnectionOf(session.accountId, session.connectionId);
+    const catalog = change.model !== undefined || change.effort !== undefined ? (named === null ? await this.models.catalog(session.accountId) : await this.models.catalogFor(session.accountId, named)) : null;
+    const run = catalog !== null ? this.models.settleWith(catalog, { model: session.model, effort: session.effort, mode: null }, change) : null;
     const updated = await this.sessions.update(session.id, { ...(change.title ? { title: change.title } : {}), ...(run !== null ? { model: run.model, effort: run.effort } : {}) });
     await this.views.notifySession(session.id);
     return this.summary(updated, workspace, viewer);

@@ -53,6 +53,33 @@ stays 0.6.0, and its archive is unchanged (`integrations/` is export-ignored). I
    every tool and no permission prompt, and none of that may run beside the server's data. `agy models` is its status
    and its catalog. It names no Google account to a program, so a connection is held to its own sign-in, not to one
    Google account. agy still has no closed set of tools, so it runs no chat or employee.
+   *Amended 2026-12-02 (0.8.1-rc03):* agy 1.5.21 (now the image's, pinned by its manifest's SHA-512) was OBSERVED, not
+   read: its Linux binary in a container with no network, its only way out a recording stand-in (a test CA it alone
+   trusts) for the token exchange, Cloud Code and the model -- then one turn on a real signed-in account. Its `init`
+   line lists the same sixty tools whatever a run holds, so it is never read as what a run may do. What the model is
+   OFFERED is decided by the custom agent a run is started as (`--agent`): its `tools:` (agy's names; `[]` leaves only
+   `manage_task`, this conversation's background tasks, which nothing offered can start), its body the WHOLE system
+   prompt (`excludeDefaultComponents`), `inheritCustomizations: false` keeping a person's and a repository's skills,
+   rules, plugins, MCP servers and hooks out, and an `mcpServers` entry whose every tool is named `eager` adding those
+   tools alone (`mcp_<server>_<tool>`, plus the two resource readers that reach that server). A call of a tool not
+   offered is refused by agy itself ("unknown tool"), on the subscription and the API-key backends alike. Headless,
+   `request-review` (agy's default -- the `always-proceed` seen before was a person's settings.json) refuses what would
+   need a person, an MCP call too; `--settings` (never saved) lets a run through: an allow rule, or `always-proceed`
+   with deny rules (a directory's path denies everything under it). A repository's agent of the same name wins over a
+   global one, so every run's agent has a name of its own. `--conversation <id>` resumes; the turn is one stdin line.
+   So agy now runs: **chats** -- as an agent of the run's own (read, edit, write; commands only where the policy
+   allows execution; search only with the web tools on; Plan reads only), only in a sandbox of the run's own, its file
+   tools denied every sign-in and the control plane's rooms; **research and a CEO's answer** -- an agent with no tool
+   at all, Orbit's fixed prompt the whole of it; **employees** -- the attempt's own agent written into the model
+   plane, no tool of agy's, Orbit's bridge its one MCP server with each of the run's tools named, the bridge's calls
+   approved. A tool-less answer and an employee's model plane are held to what the installed binary was SEEN to offer
+   (Orbit Web stands in for the model on the loopback, `GOOGLE_GEMINI_BASE_URL` with a dummy key, nothing signed in),
+   once per version; a step that is any other tool stops the run. The model plane reaches the hosts observed
+   (Cloud Code, oauth2, www.googleapis.com; generativelanguage for a key); its telemetry is refused and agy goes on.
+   The FAQ's limit on sharing an entitlement is held where Orbit Web would otherwise share one: a message to a shared
+   chat, or a question in a shared research workspace, on an Antigravity connection is refused to anyone but its own
+   account (`entitlement_not_shared`). Each surface is one whole task given to agy -- harness use, never a per-step
+   model proxy.
 5. Documents, screenshots and an office's work may be confidential; storing them on the server does not keep them from
    the model's provider.
 

@@ -7,17 +7,18 @@ import type { AppConfig } from "../../../config/config.js";
 import type { MappedEvent } from "../../../modules/claude-runner/stream-mapper.js";
 import type { ConnectionProbe } from "../../../modules/connections/probe.js";
 import type { RunConnection } from "../../../modules/connections/run-connections.js";
-import { CLAUDE_EXECUTIVE, CODEX_EXECUTIVE, codexAnswerViolation, EXECUTIVE_RUNTIMES, executiveRuntimeOf, type ExecutiveRuntime } from "./executive-runtimes.js";
+import { AGY_ANSWER_AGENT, AGY_EXECUTIVE, agyAnswerViolation, CLAUDE_EXECUTIVE, CODEX_EXECUTIVE, codexAnswerViolation, EXECUTIVE_RUNTIMES, executiveRuntimeOf, type ExecutiveRuntime } from "./executive-runtimes.js";
 import { EXECUTIVE_SYSTEM_PROMPT } from "./executive-prompt.js";
 
 const config = (maxBudgetUsd: number | null): AppConfig => ({ maxBudgetUsd }) as AppConfig;
 const rc = { connection: { id: "c1", runtime: "codex", home: "/data/connections/a/c1" }, configDir: "/data/connections/a/c1/codex", secretEnv: {} } as unknown as RunConnection;
 
 test("the registry: one strategy per runtime CEO Chat can hold to answering without tools, and none for any other", () => {
-  assert.deepEqual(Object.keys(EXECUTIVE_RUNTIMES).sort(), ["claude", "codex"]);
+  assert.deepEqual(Object.keys(EXECUTIVE_RUNTIMES).sort(), ["agy", "claude", "codex"]);
   assert.equal(executiveRuntimeOf("claude"), CLAUDE_EXECUTIVE);
   assert.equal(executiveRuntimeOf("codex"), CODEX_EXECUTIVE);
-  for (const kind of ["agy", "", "toString", "__proto__", "constructor"]) assert.equal(executiveRuntimeOf(kind), null, kind);
+  assert.equal(executiveRuntimeOf("agy"), AGY_EXECUTIVE);
+  for (const kind of ["", "toString", "__proto__", "constructor"]) assert.equal(executiveRuntimeOf(kind), null, kind);
   for (const rt of Object.values(EXECUTIVE_RUNTIMES)) assert.equal(EXECUTIVE_RUNTIMES[rt.kind], rt, "each row is its own kind");
 });
 
@@ -127,4 +128,17 @@ test("Codex: a connection whose home holds global instructions (AGENTS.override.
 test("every strategy implements the whole interface", () => {
   const members: (keyof ExecutiveRuntime)[] = ["kind", "label", "refusal", "toolless", "binary", "args", "env", "mapper", "violation"];
   for (const rt of Object.values(EXECUTIVE_RUNTIMES)) for (const m of members) assert.notEqual(rt[m], undefined, `${rt.kind}.${m}`);
+});
+
+test("Google Antigravity: an agent of Orbit's own with no tool -- the fixed prompt the whole of it, named by its content -- its question one stream-json line, no spending cap", () => {
+  assert.deepEqual([AGY_ANSWER_AGENT.tools, AGY_ANSWER_AGENT.excludeDefaults, AGY_ANSWER_AGENT.mcp, AGY_ANSWER_AGENT.body], [[], true, null, EXECUTIVE_SYSTEM_PROMPT]);
+  assert.match(AGY_ANSWER_AGENT.name, /^orbit-answer-[0-9a-f]{16}$/);
+  const args = AGY_EXECUTIVE.args({ model: "gemini-4-neon-high", effort: null, maxBudgetUsd: null, modelFile: null });
+  assert.deepEqual([args[0], args[args.indexOf("--agent") + 1], args[args.indexOf("--model") + 1]], ["-p=", AGY_ANSWER_AGENT.name, "gemini-4-neon-high"]);
+  assert.deepEqual(JSON.parse(args[args.indexOf("--settings") + 1] as string), { toolPermission: "request-review", permissions: { allow: [], deny: [] } });
+  assert.equal(AGY_EXECUTIVE.input?.("Hello"), '{"event":"user","message":{"content":"Hello"}}\n');
+  assert.match(AGY_EXECUTIVE.refusal(config(2)) ?? "", /cannot be held to it/);
+  assert.equal(agyAnswerViolation({ event: "step_update", step_update: { step_type: "agent_response", text_delta: "Hi" } }), null);
+  assert.match(agyAnswerViolation({ event: "step_update", step_update: { step_type: "tool", tool_name: "manage_task" } }) ?? "", /started a tool \(manage_task\)/);
+  assert.match(agyAnswerViolation({ event: "step_update", step_update: { step_type: "subagent" } }) ?? "", /started a tool/);
 });

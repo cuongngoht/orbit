@@ -40,7 +40,9 @@ import { Outbox } from "../../shared/infrastructure/outbox.js";
 import { ConnectionsReader, usable, type ConnectionFacts } from "../../workforce/infrastructure/connections.reader.js";
 import { emptyFacts, promptOf, systemPromptOf, type StreamFacts } from "../infrastructure/claude-employee.adapter.js";
 import { employeeNetworkOf, type EmployeeNetworkConfig } from "../infrastructure/employee-network.js";
-import { CODEX_MODEL_FILE, EMPLOYEE_RUNTIMES, type EmployeeRuntime } from "../infrastructure/employee-runtimes.js";
+import { agyEmployeeAgent, CODEX_MODEL_FILE, EMPLOYEE_RUNTIMES, type EmployeeRuntime } from "../infrastructure/employee-runtimes.js";
+import { agyAgentFile } from "../../../modules/connections/agy-agent.js";
+import { ToolsService } from "./tools.service.js";
 import { RunRepository, type RunRecord } from "../infrastructure/runs.repository.js";
 import { AdmissionService } from "./admission.service.js";
 import { CONNECTION_SECRETS, type ConnectionSecrets } from "./connection-secrets.port.js";
@@ -177,6 +179,8 @@ export class ExecutionWorker implements OnApplicationBootstrap, OnModuleDestroy 
     @Optional() @Inject(ConversationRunRepository) private readonly conversationRuns: ConversationRunRepository | null = null,
     @Optional() @Inject(CONVERSATION_DISPATCH) private readonly conversations: ConversationDispatch | null = null,
     @Optional() @Inject(WorkerSignals) private readonly signals: WorkerSignals | null = null,
+    // The tools a run is offered (Google Antigravity names each of the bridge's to its model).
+    @Optional() @Inject(ToolsService) private readonly tools: ToolsService | null = null,
   ) {
     this.timings = workerTimings(config.sourceEnv);
     this.owner = signals?.owner ?? `${hostname()}:${process.pid}:${randomBytes(4).toString("hex")}`;
@@ -447,7 +451,17 @@ export class ExecutionWorker implements OnApplicationBootstrap, OnModuleDestroy 
       const written = await this.writeModelFile(handle, modelFile, resolved.modelFile);
       if (written !== null) return this.settle(entry, run, actor, prep.plan, null, { state: "failed", detail: written, stoppedFor: "refused" });
     }
-    const args = rt.args({ model: resolved.profile.model, effort: resolved.profile.effort, webSearch: resolved.profile.webSearch, bridge: { command: handle.bridgeCommand.command, args: handle.bridgeCommand.args, env: { ORBIT_TOOL_URL: spec.bridge.url, ORBIT_RUN_TOKEN: prep.token } }, systemPrompt, sessionId: randomUUID(), modelFile });
+    const bridge = { command: handle.bridgeCommand.command, args: handle.bridgeCommand.args, env: { ORBIT_TOOL_URL: spec.bridge.url, ORBIT_RUN_TOKEN: prep.token } };
+    const sessionId = randomUUID();
+    // Google Antigravity: the attempt's own agent, written beside it -- each of the bridge's tools named to its model.
+    if (resolved.profile.runtime === "agy") {
+      const names = this.tools === null ? [] : (await this.tools.list(run.id)).map((t) => t.name);
+      if (names.length === 0) return this.settle(entry, run, actor, prep.plan, null, { state: "failed", detail: "Orbit's tools could not be named to Google Antigravity: nothing was run.", stoppedFor: "refused" });
+      const agent = agyEmployeeAgent({ bridge, systemPrompt, sessionId }, names);
+      const written = await this.writeModelFile(handle, posix.join(handle.modelPlaneCwd, ".agents", "agents", agent.name, "agent.md"), agyAgentFile(agent));
+      if (written !== null) return this.settle(entry, run, actor, prep.plan, null, { state: "failed", detail: written, stoppedFor: "refused" });
+    }
+    const args = rt.args({ model: resolved.profile.model, effort: resolved.profile.effort, webSearch: resolved.profile.webSearch, bridge, systemPrompt, sessionId, modelFile });
     const env = rt.env(this.modelPlaneBase(handle), handle.modelPlaneHome, apiKey);
     const promptUnits = this.withStagedNames(run.orbitId, ctx.team.units, staged);
     const watched = await this.watched(entry, run, () => this.watch(entry, handle, rt, args, env, promptOf({ repositories: repositories.lines, goal: ctx.brief.goal, deliverables: ctx.brief.deliverables, criteria: ctx.brief.acceptanceCriteria, revisions: ctx.brief.revisions, answers: ctx.brief.answers, inputs: staged.filter((i) => i.origin !== "repository"), withheld: ctx.data.withheld, team: { ...ctx.team, units: promptUnits, room: room?.domain ?? null, wakeReason: run.wakeReason } }), resolved.profile.webSearch, profile.timeoutMinutes));
@@ -587,8 +601,9 @@ export class ExecutionWorker implements OnApplicationBootstrap, OnModuleDestroy 
     return { exit, facts, violation, stderr };
   }
 
-  // Orbit's model catalog entry, written into the model plane beside the CLI (its working directory) by the plane's own
-  // node -- one program run through the plane's runner, given the text in its environment. What went wrong, or null.
+  // Orbit's model catalog entry (OpenAI Codex) or the attempt's agent (Google Antigravity), written into the model plane
+  // beside the CLI (its working directory) by the plane's own node -- one program run through the plane's runner, given
+  // the text in its environment. What went wrong, or null.
   private async writeModelFile(handle: AttemptHandle, path: string, text: string): Promise<string | null> {
     const port = (this.provider as SandboxProvider).modelPlane(handle);
     const child = port.spawn(handle.bridgeCommand.command, ["-e", WRITE_FILE], { cwd: handle.modelPlaneCwd, env: { ...this.modelPlaneBase(handle), ORBIT_FILE: path, ORBIT_CONTENT: text } });
@@ -852,4 +867,4 @@ export class ExecutionWorker implements OnApplicationBootstrap, OnModuleDestroy 
 export type { AttemptContext, RunState };
 
 // What the model plane's node runs to write Orbit's model entry: the path and the text from its environment, nothing else.
-const WRITE_FILE = 'require("node:fs").writeFileSync(process.env.ORBIT_FILE, process.env.ORBIT_CONTENT, { mode: 0o600 })';
+const WRITE_FILE = 'const fs = require("node:fs"); fs.mkdirSync(require("node:path").dirname(process.env.ORBIT_FILE), { recursive: true, mode: 0o700 }); fs.writeFileSync(process.env.ORBIT_FILE, process.env.ORBIT_CONTENT, { mode: 0o600 })';

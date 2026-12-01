@@ -247,7 +247,7 @@ describe("a subscription signed in from its card (ADR 0061)", () => {
     assert.deepEqual([after.auth, after.identity], ["connected", "the Google account signed in on this connection"]);
     assert.equal(after.catalog.source, "account");
     assert.deepEqual(after.catalog.models.map((m) => [m.id, m.label]), [["gemini-4-neon-high", "Gemini 4 Neon (High)"], ["gemini-4-carbon-medium", "Gemini 4 Carbon (Medium)"]]);
-    assert.deepEqual([after.uses.chat.reasonCode, after.employeeReady.reasonCode], ["runtime_not_supported", "runtime_not_supported"], "Antigravity runs no chat or employee here yet");
+    assert.deepEqual([after.uses.chat.ready, after.employeeReady.reasonCode], [true, "not_held"], "Antigravity runs chats; an employee only once its model plane was seen held (not here: nothing observed it)");
     const kept = await h.sql("SELECT count(*)::int AS n FROM audit_events WHERE data::text LIKE $1 OR data::text LIKE $2", [`%${AGY_GOOD}%`, "%accounts.google.com%"]);
     assert.equal(kept[0]?.n, 0, "neither the code nor the link is in the audit record");
   });

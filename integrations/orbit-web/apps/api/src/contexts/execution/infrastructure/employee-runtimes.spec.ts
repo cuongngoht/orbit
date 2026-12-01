@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { RuntimeCapabilities } from "@orbit-web/contracts";
-import { AGY_RUNTIME, CLAUDE_RUNTIME, CODEX_EMPLOYEE_FEATURES_OFF, CODEX_RUNTIME, codexArgs, codexEnv, codexFold, emptyFacts, employeeReadiness, neutralizedCodexModel } from "./employee-runtimes.js";
+import { agyAgentFile } from "../../../modules/connections/agy-agent.js";
+import { AGY_EMPLOYEE_SETTINGS, AGY_RUNTIME, agyEmployeeAgent, agyFold, CLAUDE_RUNTIME, CODEX_EMPLOYEE_FEATURES_OFF, CODEX_RUNTIME, codexArgs, codexEnv, codexFold, emptyFacts, employeeReadiness, neutralizedCodexModel } from "./employee-runtimes.js";
 
 const caps = (toolPlaneSplit: RuntimeCapabilities["toolPlaneSplit"]): RuntimeCapabilities => ({ start: "yes", stream: "yes", cancel: "yes", resume: "yes", usage: "yes", webSearch: "yes", toolPlaneSplit, pluginObservation: "yes" });
 const input = { model: "gpt-5.5", effort: "high", webSearch: false, bridge: { command: "node", args: ["/opt/orbit-web/bridge/main.js"], env: { ORBIT_TOOL_URL: "http://orbit-web/api/runtime/tools", ORBIT_RUN_TOKEN: "t" } }, systemPrompt: "You are Ana.", sessionId: "s" };
@@ -11,7 +12,8 @@ test("an employee runs only where the installed CLI was OBSERVED to hold its mod
   assert.match(CLAUDE_RUNTIME.refusal({ label: "Claude", capabilities: caps("unknown") }) ?? "", /cannot run an AI employee here/);
   assert.match(CODEX_RUNTIME.refusal({ label: "Codex", capabilities: caps("unknown") }) ?? "", /not observed to be Orbit's alone; observed: unknown/);
   assert.equal(CODEX_RUNTIME.refusal({ label: "Codex", capabilities: caps("yes") }), null, "observed held: it runs");
-  assert.match(AGY_RUNTIME.refusal({ label: "AGY", capabilities: caps("yes") }) ?? "", /no non-interactive mode/);
+  assert.match(AGY_RUNTIME.refusal({ label: "AGY", capabilities: caps("unknown") }) ?? "", /not observed to be Orbit's alone; observed: unknown/);
+  assert.equal(AGY_RUNTIME.refusal({ label: "AGY", capabilities: caps("yes") }), null, "observed held: it runs");
 });
 
 test("whether a connection can run employees is ONE answer, with the reason a person acts on: connected, read from the account, held to Orbit's tools", () => {
@@ -23,8 +25,8 @@ test("whether a connection can run employees is ONE answer, with the reason a pe
   assert.deepEqual(of({ catalog: { ...catalog, models: [] } }), { ready: false, reason: "its account offers no model", reasonCode: "no_models" });
   assert.deepEqual(of({ capabilities: caps("unknown") }), { ready: false, reason: "its model plane is not held to Orbit's tools (Run without local tools: unknown)", reasonCode: "not_held" });
   assert.deepEqual(of({ runtime: "codex", label: "ChatGPT", capabilities: caps("unknown") }), { ready: false, reason: "its model plane is not held to Orbit's tools (Run without local tools: unknown)", reasonCode: "not_held" });
-  assert.equal(of({ runtime: "agy", label: "Gemini" }).ready, false, "Antigravity runs no employee, whatever it says");
-  assert.equal(of({ runtime: "agy", label: "Gemini", auth: "disconnected" }).reasonCode, "runtime_not_supported", "said as what the runtime is, whatever its connection");
+  assert.equal(of({ runtime: "agy", label: "Gemini" }).ready, true, "Antigravity, observed held, runs employees");
+  assert.equal(of({ runtime: "agy", label: "Gemini", capabilities: caps("unknown") }).reasonCode, "not_held");
 });
 
 test("Codex's model plane, as observed on codex-cli 0.169.0: every local executor off, Orbit's bridge required and approved, the model's own entry Orbit's", () => {
@@ -70,4 +72,35 @@ test("Codex's stream fails closed: only Orbit's tools, the messages and the aske
   assert.equal(codexFold(f, { type: "item.started", item: { id: "i7", type: "collab_tool_call", tool: "spawn_agent" } }, false).foreignTool, "collab_tool_call", "a sub-agent would run tools of its own");
   assert.equal(codexFold(f, { type: "item.started", item: { id: "i8", type: "a_new_kind" } }, false).foreignTool, "a_new_kind", "an item nobody has seen is refused");
   assert.equal(codexFold(f, { type: "turn.failed", error: { message: "quota" } }, false).result?.isError, true);
+});
+
+test("Google Antigravity's model plane, as observed on agy 1.5.21: the attempt's own agent -- no tool of agy's, the bridge each of its tools by name, its calls approved", () => {
+  const agent = agyEmployeeAgent(input, ["submit_handoff", "ask"]);
+  assert.equal(agent.name, "orbit-employee-s");
+  const file = agyAgentFile(agent);
+  assert.match(file, /\ntools: \[\]\n/);
+  assert.match(file, /\nexcludeDefaultComponents: true\n/);
+  assert.match(file, /\ninheritCustomizations: false\n/);
+  assert.match(file, /mcpServers: \[\{"name":"orbit_tools","command":"node","args":\["\/opt\/orbit-web\/bridge\/main.js"\],"env":\{"ORBIT_TOOL_URL":"http:\/\/orbit-web\/api\/runtime\/tools","ORBIT_RUN_TOKEN":"t"\},"tools":\{"submit_handoff":\{"eager":true\},"ask":\{"eager":true\}\}\}\]/);
+  assert.match(file, /---\nYou are Ana\.\n$/);
+  const args = AGY_RUNTIME.args(input);
+  assert.deepEqual([args[args.indexOf("--agent") + 1], args[args.indexOf("--model") + 1]], ["orbit-employee-s", "gpt-5.5"]);
+  assert.deepEqual(JSON.parse(args[args.indexOf("--settings") + 1] as string), { toolPermission: "request-review", permissions: { allow: ["mcp(orbit_tools/*)"], deny: [] } });
+  assert.deepEqual(AGY_EMPLOYEE_SETTINGS.allow, ["mcp(orbit_tools/*)"]);
+  assert.deepEqual(AGY_RUNTIME.env({ PATH: "/p" }, "/connection/agy", null), { PATH: "/p", HOME: "/connection/agy", BROWSER: "true", AGY_CLI_DISABLE_AUTO_UPDATE: "1" });
+});
+
+test("agy's stream, folded: the bridge's calls counted, its quiet tools let be, any other tool -- or a subagent -- a violation; its result ends the turn", () => {
+  const step = (o: Record<string, unknown>) => ({ event: "step_update", step_update: { conversation_id: "c", ...o } });
+  let f = agyFold(emptyFacts(), { event: "init", conversation_id: "c", init: { tools: ["run_command"] } });
+  assert.equal(f.init?.sessionId, "c");
+  f = agyFold(f, step({ step_index: 1, state: "ACTIVE", step_type: "tool", tool_name: "mcp_orbit_tools_submit_handoff" }));
+  f = agyFold(f, step({ step_index: 1, state: "DONE", step_type: "tool", tool_name: "mcp_orbit_tools_submit_handoff" }));
+  f = agyFold(f, step({ step_index: 2, state: "DONE", step_type: "tool", tool_name: "manage_task" }));
+  assert.deepEqual([f.toolCalls, f.foreignTool], [1, null]);
+  assert.equal(agyFold(f, step({ step_index: 3, state: "ACTIVE", step_type: "tool", tool_name: "run_command" })).foreignTool, "run_command");
+  assert.equal(agyFold(f, step({ step_index: 3, state: "ACTIVE", step_type: "subagent" })).foreignTool, "subagent");
+  const done = agyFold(f, { event: "result", result: { status: "SUCCESS", response: "Handed in.", num_turns: 3, duration_seconds: 2.5 } });
+  assert.deepEqual(done.result, { costUsd: null, turns: 3, durationMs: 2500, isError: false, subtype: "success", text: "Handed in." });
+  assert.equal(agyFold(f, { event: "result", result: { status: "ERROR", error: "quota", num_turns: 0 } }).result?.isError, true);
 });

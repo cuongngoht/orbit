@@ -17,14 +17,14 @@
 import { type BeforeApplicationShutdown, Inject, Injectable, Logger, type OnModuleInit } from "@nestjs/common";
 import { ACCEPTS_MESSAGES, effortFor, modelOf, RUNTIME_LABELS, type AnySessionEvent, type ImageRef, type RunAccepted, type SessionStatus, type Settings } from "@orbit-web/contracts";
 import { randomUUID } from "node:crypto";
-import { createWriteStream, mkdirSync, realpathSync, writeFileSync, type WriteStream } from "node:fs";
+import { createWriteStream, mkdirSync, realpathSync, rmSync, writeFileSync, type WriteStream } from "node:fs";
 import { dirname, join } from "node:path";
 import type { AppConfig } from "../../config/config.js";
 import { EventBus } from "../../core/events/event-bus.js";
 import { AGENT_PROCESS_PORT, APP_CONFIG } from "../../core/tokens.js";
-import { conflict, notFound } from "../../common/errors.js";
+import { conflict, forbidden, notFound } from "../../common/errors.js";
 import { Db } from "../../infra/db/db.js";
-import { claudeEnv, codexEnv, orbitStoreOf } from "../../infra/process/env.js";
+import { agyEnv, claudeEnv, codexEnv, orbitStoreOf } from "../../infra/process/env.js";
 import { LineSplitter } from "../../infra/process/lines.js";
 import type { ExitInfo, ProcessHandle, ProcessPort } from "../../infra/process/process.port.js";
 import { redactSecrets, tail } from "../../infra/security/redact.js";
@@ -43,6 +43,8 @@ import { claudeArgs } from "./claude-args.js";
 import { decideOutcome, lostConversation } from "./outcome.js";
 import { StreamMapper, type InitInfo, type MappedEvent, type ResultInfo } from "./stream-mapper.js";
 import { codexChatArgs, CodexStreamMapper } from "./codex-chat.js";
+import { agyChatAgent, agyChatSettings, AgyStreamMapper } from "./agy-chat.js";
+import { AGY_AGENTS_DIR, agyAgentFile, agyAgentName, agyRunArgs, agyTurnLine } from "../connections/agy-agent.js";
 import { Transcript } from "./transcript.js";
 
 const STDERR_LIMIT = 16 * 1024;
@@ -172,8 +174,9 @@ export class ClaudeRunnerService implements OnModuleInit, BeforeApplicationShutd
     if (!ACCEPTS_MESSAGES.includes(session.status)) throw conflict("workspace_failed", "This session's workspace could not be prepared; start a new chat.");
     // The chat's connection (the one it named, or the account's default Claude Code one) must be connected.
     await this.connections.requireChat(session.accountId, session.connectionId);
+    if (session.runtime === "agy") this.agyMayRun(session, images, startedBy);
     const runId = randomUUID();
-    const input = session.runtime === "codex" ? this.codexInputOf(session, runId, text, images) : this.inputOf(text, images);
+    const input = session.runtime === "codex" ? this.codexInputOf(session, runId, text, images) : session.runtime === "agy" ? { streamJson: true, data: agyTurnLine(text) } : this.inputOf(text, images);
     const messageId = randomUUID();
     // From here the session counts as running: a second message waits for this one. The message and the status are kept
     // together, before the answer, so whoever reads the session after it was accepted sees it running -- until the run
@@ -192,6 +195,13 @@ export class ClaudeRunnerService implements OnModuleInit, BeforeApplicationShutd
     }
     void this.governed(session, input, runId, startedBy);
     return { sessionId, runId };
+  }
+
+  // A message to a chat on Google Antigravity: only its owner's -- one person's Google sign-in is never used for anybody
+  // else (Google's terms forbid sharing one entitlement among users) -- and words only (no image reaches it yet).
+  private agyMayRun(session: SessionRecord, images: readonly ImageRef[], startedBy: Principal): void {
+    if (startedBy.kind !== "owner" || startedBy.accountId !== session.accountId) throw forbidden("entitlement_not_shared", "This chat runs on its owner's Google Antigravity sign-in, which only its owner may use: ask them to continue it, or start a chat of your own.");
+    if (images.length > 0) throw conflict("images_not_supported", "A chat on Google Antigravity takes words only here: send the message without its images.");
   }
 
   // The words as the prompt -- or, with images, one stream-json user message holding the words and each image as
@@ -247,9 +257,10 @@ export class ClaudeRunnerService implements OnModuleInit, BeforeApplicationShutd
         return await this.refuse(session, runId, `Governance could not decide this run, so it did not start: ${message(err)}`);
       }
       if (this.stopRequested.has(session.id)) return await this.stoppedBeforeStart(session, runId, decided.plan);
-      // OpenAI Codex takes no spending cap: where one is set, its runs are refused rather than left uncapped.
-      if (connection.connection.runtime === "codex" && this.config.maxBudgetUsd !== null) {
-        await this.refuse(session, runId, `A spending cap is set for each run (ORBIT_WEB_MAX_BUDGET_USD), and OpenAI Codex cannot be held to it: this chat cannot run here.`);
+      // OpenAI Codex and Google Antigravity take no spending cap: where one is set, their runs are refused rather than left
+      // uncapped.
+      if (connection.connection.runtime !== "claude" && this.config.maxBudgetUsd !== null) {
+        await this.refuse(session, runId, `A spending cap is set for each run (ORBIT_WEB_MAX_BUDGET_USD), and ${RUNTIME_LABELS[connection.connection.runtime]} cannot be held to it: this chat cannot run here.`);
         await this.governance.finished(decided.plan, runId, "failed", null);
         return;
       }
@@ -315,6 +326,7 @@ export class ClaudeRunnerService implements OnModuleInit, BeforeApplicationShutd
 
   private async start(session: SessionRecord, input: RunInput, runId: string, plan: RunPlan, connectors: RunConnectors, connection: RunConnection): Promise<void> {
     if (connection.connection.runtime === "codex") return this.startCodex(session, input, runId, plan, connection);
+    if (connection.connection.runtime === "agy") return this.startAgy(session, input, runId, plan, connection);
     const resume = session.turns > 0;
     // The chat's own account's preferences: whose switches hand Claude Code a sign-in.
     const prefs = await this.settings.get(session.accountId);
@@ -435,6 +447,43 @@ export class ClaudeRunnerService implements OnModuleInit, BeforeApplicationShutd
     await this.runs.start({ id: runId, sessionId: session.id, model: session.model, effort: session.effort, mode: session.mode, resumed: resume });
     const handle = lease.port.spawn(this.config.binaries.codex, args, { cwd: session.workspacePath, env: { ...codexEnv(this.config, connection.configDir), ...this.envIn(lease, plan.env) } });
     this.attach(session, input, runId, plan, handle, new CodexStreamMapper({ runId, requestedModel: session.model, requestedEffort: session.effort, requestedMode: session.mode, resumed: resume }), lease);
+  }
+
+  // A chat on Google Antigravity (agy-chat.ts): `agy -p` in the workspace, in the connection's own home, as the agent
+  // written for this run alone (its tools are what the policy and the mode allow), resuming the conversation its first
+  // run named. Only in a sandbox of the run's own: there is no confinement of agy's own Orbit Web could hold it to.
+  private async startAgy(session: SessionRecord, input: RunInput, runId: string, plan: RunPlan, connection: RunConnection): Promise<void> {
+    const resume = session.turns > 0;
+    const prefs = await this.settings.get(session.accountId);
+    const lease = await this.sandboxFor(session, runId, connection, { workspace: session.mode === "plan" ? "ro" : "rw", github: false, azure: false });
+    let agentDir: string | null = null;
+    try {
+      if (this.stopRequested.has(session.id)) {
+        await lease.release();
+        return await this.stoppedBeforeStart(session, runId, plan);
+      }
+      if (!lease.sandboxed) throw new Error("Google Antigravity runs a chat only in a sandbox of the run's own, and this Orbit Web runs chats without one");
+      const name = agyAgentName("chat", runId);
+      agentDir = join(connection.configDir, ...AGY_AGENTS_DIR, name);
+      mkdirSync(agentDir, { recursive: true, mode: 0o700 });
+      writeFileSync(join(agentDir, "agent.md"), agyAgentFile(agyChatAgent({ name, policy: { mode: session.mode, execute: plan.execute, webTools: prefs.webTools && plan.webTools }, note: plan.note })), { mode: 0o600 });
+      // Its file tools never reach a sign-in: this connection's home among every other, nor the control plane's rooms.
+      const denied = [this.config.data.connections, connection.configDir, this.config.data.github, this.config.data.azure, this.config.data.app, this.config.data.control];
+      const args = agyRunArgs({ model: session.model, agent: name, settings: agyChatSettings([...new Set(denied)]), conversationId: resume ? session.claudeSessionId : null, mode: session.mode === "plan" ? "plan" : null });
+      await this.runs.start({ id: runId, sessionId: session.id, model: session.model, effort: session.effort, mode: session.mode, resumed: resume });
+      const handle = lease.port.spawn(this.config.binaries.agy, args, { cwd: session.workspacePath, env: { ...agyEnv(this.config, connection.configDir), ...this.envIn(lease, plan.env) } });
+      // The run's agent is removed once its sandbox is given back.
+      const dir = agentDir;
+      const held: SessionLease = { port: lease.port, sandboxed: lease.sandboxed, controlHost: lease.controlHost, release: async () => {
+        rmSync(dir, { recursive: true, force: true });
+        await lease.release();
+      } };
+      this.attach(session, input, runId, plan, handle, new AgyStreamMapper({ runId, requestedModel: session.model, requestedEffort: session.effort, requestedMode: session.mode, resumed: resume }), held);
+    } catch (err) {
+      if (agentDir !== null) rmSync(agentDir, { recursive: true, force: true });
+      await lease.release();
+      throw err;
+    }
   }
 
   // Whether Codex's own sandbox can start on this host (`codex sandbox -- true`), asked once: in a container without user

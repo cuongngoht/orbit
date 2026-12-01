@@ -213,7 +213,7 @@ export function connectionsView(over: Partial<AiConnectionsView> = {}): AiConnec
       { runtime: "claude", method: "cloud", state: "blocked", note: "Bedrock, Vertex and Foundry are not verified here.", source: null },
       { runtime: "codex", method: "subscription", state: "not_verified", note: "Codex's official page could not be read: not verified.", source: null },
       { runtime: "codex", method: "api_key", state: "not_verified", note: "Codex's official page could not be read: not verified.", source: null },
-      { runtime: "agy", method: "subscription", state: "not_permitted", note: "A Google sign-in relayed for an unattended employee is not permitted by the provider's terms.", source: "https://antigravity.google/terms" },
+      { runtime: "agy", method: "subscription", state: "not_verified", note: "Google's FAQ permits the unmodified agy CLI headless from another harness; agy has no sign-in command Orbit Web could run.", source: "https://antigravity.google/docs/faq" },
       { runtime: "agy", method: "api_key", state: "supported", note: "The documented Gemini API key mode.", source: null },
     ],
     canHire: true,

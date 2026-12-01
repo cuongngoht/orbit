@@ -73,6 +73,12 @@ one; `release.mjs kind` tells the workflow which it is, and the notes say so), s
   files; three integration tests read the attempt they act for -- by its run token, or the handle a command runs in --
   instead of whichever attempt ran first, which read another employee's attempt when two ran side by side; and the
   parallel-work test waits for the assignments' own state, which the worker writes after the run's.
+- **Antigravity's subscription sign-in is *Not verified*, no longer *Not permitted*** (ADR 0061, amended). Google's
+  [Antigravity FAQ](https://antigravity.google/docs/faq) now permits running the unmodified `agy -p` headless,
+  including from another harness, though not as a raw model proxy or with entitlements shared across users. Settings →
+  AI Connections quotes it and links to it. Nothing new is offered: `agy` still has no sign-in command Orbit Web could
+  run and no closed set of tools, so no Antigravity subscription connection is created, and Antigravity still runs no
+  chat or employee.
 
 ## Orbit Web 0.8.0
 

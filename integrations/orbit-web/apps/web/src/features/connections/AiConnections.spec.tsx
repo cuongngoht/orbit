@@ -36,16 +36,16 @@ describe("Settings → AI Connections: three CLIs, each said as its own CLI says
     expect(within(codex).getByText(/the CLI is not installed on this server/)).toBeInTheDocument();
   });
 
-  test("a way of signing in that is not permitted or not verified is shown disabled, with its note and its source", async () => {
+  test("a way of signing in that is not verified is shown disabled, with its note and its source", async () => {
     fakeApi().on("GET", "/api/connections", () => connectionsView());
     renderLive(<AiConnectionsSection />);
     const agy = await card("Google Antigravity");
-    const row = within(agy).getByRole("listitem", { name: "Subscription sign-in: Not permitted" });
-    expect(row.textContent).toContain("not permitted by the provider's terms");
-    expect(within(row).getByRole("link", { name: "Source" })).toHaveAttribute("href", "https://antigravity.google/terms");
+    const row = within(agy).getByRole("listitem", { name: "Subscription sign-in: Not verified" });
+    expect(row.textContent).toContain("no sign-in command");
+    expect(within(row).getByRole("link", { name: "Source" })).toHaveAttribute("href", "https://antigravity.google/docs/faq");
     await userEvent.click(within(agy).getByRole("button", { name: "Add a connection" }));
     const form = within(agy).getByRole("form", { name: "Add a Google Antigravity connection" });
-    expect(within(form).getByRole("radio", { name: /Subscription sign-in — Not permitted/ })).toBeDisabled();
+    expect(within(form).getByRole("radio", { name: /Subscription sign-in — Not verified/ })).toBeDisabled();
     expect(within(form).getByRole("radio", { name: "API key" })).toBeEnabled();
     const codex = await card("OpenAI Codex");
     expect(within(codex).getByRole("listitem", { name: "API key: Not verified" })).toBeInTheDocument();

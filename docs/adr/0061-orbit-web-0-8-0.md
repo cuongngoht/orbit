@@ -41,6 +41,13 @@ stays 0.6.0, and its archive is unchanged (`integrations/` is export-ignored). I
    and Antigravity's terms do not permit its Google sign-in from another product. Claude Code takes an image headless
    only inside a stream-json user message, and answers its control protocol (`initialize`, `mcp_status`) calling no
    model.
+   *Amended 2026-12-01:* Google's [Antigravity FAQ](https://antigravity.google/docs/faq) now says that "running the
+   unmodified Antigravity CLI in headless mode (agy -p)—including calling it as a tool or subagent from another
+   harness—is permitted under our Terms of Service", while "repurposing the Antigravity harness as a raw model proxy for
+   an external agent loop or sharing, pooling, or reselling individual entitlements across multiple users is not
+   permitted". The terms are no longer what holds Antigravity back: its subscription sign-in is *not verified*, not
+   *not permitted*, and it is still not offered, because `agy` (1.5.20) has no sign-in command Orbit Web could run and
+   no closed set of tools a chat or an employee could be held to.
 5. Documents, screenshots and an office's work may be confidential; storing them on the server does not keep them from
    the model's provider.
 

@@ -375,8 +375,10 @@ provider's words it rests on, with their source:
   ```
 
   (`docker compose -f compose.governed.yaml exec …` in the governed deployment); `ORBIT_WEB_SIGN_IN_ON_PAGE=0` leaves
-  only this way. Google Antigravity has no sign-in Orbit Web offers (its CLI has no sign-in command, and its terms do
-  not permit its Google sign-in from another product). For Claude Code, the hire step quotes Anthropic: the usage limits of the Pro, Max and
+  only this way. Google Antigravity has no sign-in Orbit Web offers: its CLI has no sign-in command, so its
+  subscription is *Not verified*. Google's [FAQ](https://antigravity.google/docs/faq) permits running the unmodified
+  `agy -p` headless from another harness, but not as a raw model proxy for another agent loop, nor with one person's
+  entitlement shared, pooled or resold across users. For Claude Code, the hire step quotes Anthropic: the usage limits of the Pro, Max and
   Ultra plans "assume ordinary, individual usage of Claude Code and the Agent SDK" -- for autonomous employees an API
   key is recommended.
 - **An API key** (a Claude Console key; an OpenAI key, which Orbit Web hands to `codex login --with-api-key` on its

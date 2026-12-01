@@ -8,8 +8,8 @@
 //   OpenAI Codex  `codex login --device-auth` prints "Open this link … https://auth.openai.com/codex/device" and "Enter
 //                 this one-time code (expires in 15 minutes) ABCD-EFGHI": a person enters the code on OpenAI's page, and
 //                 the CLI finishes by itself. Nothing is pasted back.
-//   Antigravity   none: `agy` has no sign-in command, and its terms do not permit its Google sign-in from another product
-//                 (methods.ts).
+//   Antigravity   none: `agy` has no sign-in command (methods.ts; Google's FAQ permits the unmodified CLI headless from
+//                 another harness, but there is no sign-in to relay).
 import type { AuthMethod, RuntimeKind } from "@orbit-web/contracts";
 import type { LoginFields } from "../../common/login-flow.js";
 import { RUNTIME_SPECS } from "./runtimes.js";

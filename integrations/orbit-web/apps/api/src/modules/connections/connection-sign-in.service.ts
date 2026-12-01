@@ -24,6 +24,7 @@ import type { ProcessPort } from "../../infra/process/process.port.js";
 import type { GovernanceContext, Owner } from "../auth/principal.js";
 import { ConnectionsService } from "./connections.service.js";
 import { ConnectionProbe } from "./probe.js";
+import { agyFailure } from "./agy-cli.js";
 import { RUNTIME_SPECS } from "./runtimes.js";
 import { SIGN_IN_READERS, signsInHere, type SignInReader } from "./sign-in.js";
 
@@ -137,10 +138,9 @@ export class ConnectionSignInService {
 
   private driver(c: ConnectionRecord, reader: SignInReader, ctx: GovernanceContext): LoginDriver {
     const spec = RUNTIME_SPECS[c.runtime];
+    const command = this.probe.loginCommand(c) as NonNullable<ReturnType<ConnectionProbe["loginCommand"]>>;
     return {
-      file: this.probe.binaryOf(c.runtime),
-      args: spec.login as string[],
-      cwd: this.config.data.home,
+      ...command,
       env: this.probe.envOf(c),
       timeoutMs: this.config.limits.loginTimeoutMs,
       read: reader.read,
@@ -153,7 +153,7 @@ export class ConnectionSignInService {
         if (after.authState === "connected") return { ok: true, message: `Connected: ${spec.label} says it is signed in as ${after.identity ?? "an identity"}.` };
         return { ok: false, message: after.reason ?? `${spec.label} finished, but its own status does not say it is signed in.` };
       },
-      failure: (output, exit) => lastWords(output, exit),
+      failure: (output, exit) => (c.runtime === "agy" && exit.spawnError === null ? agyFailure(output) : null) ?? lastWords(output, exit),
     };
   }
 }

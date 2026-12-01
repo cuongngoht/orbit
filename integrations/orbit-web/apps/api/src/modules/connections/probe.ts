@@ -25,6 +25,7 @@ import { CODEX_BUNDLED_MODELS_ARGS, CODEX_MODELS_REQUEST, codexModelsOf, parseBu
 import { CODEX_BRIDGE_MAIN, observeCodexSplit, observeCodexToolless, type CodexSplit } from "./codex-split.js";
 import { neutralizedCodexModel } from "../../contexts/execution/infrastructure/employee-runtimes.js";
 import { sha256 } from "../../infra/accounts/stores.js";
+import { AGY_SIGN_IN_DIR, AGY_STATUS_ARGS, parseAgyModels, readAgyStatus, underPty } from "./agy-cli.js";
 import { supportOf } from "./methods.js";
 import {
   chatgptUnnamed,
@@ -106,6 +107,18 @@ export class ConnectionProbe {
   // The connection's config home for its runtime (made when it is not there yet).
   configDir(c: ConnectionRecord): string {
     return ensureHome(this.d.config, c.home, c.runtime);
+  }
+
+  // What signs a subscription in (RUNTIME_SPECS' login): the CLI itself -- or, for one that asks for its code only on a
+  // terminal (agy), the CLI under Orbit's own pseudo-terminal, in an empty directory of the connection's home
+  // (agy-cli.ts). An argument list, never a shell line. Null: no sign-in is offered.
+  loginCommand(c: ConnectionRecord): { file: string; args: string[]; cwd: string } | null {
+    const spec = RUNTIME_SPECS[c.runtime];
+    if (spec.login === null) return null;
+    if (!spec.pty) return { file: this.binaryOf(c.runtime), args: spec.login, cwd: this.d.config.data.home };
+    const cwd = join(this.configDir(c), AGY_SIGN_IN_DIR);
+    mkdirSync(cwd, { recursive: true, mode: 0o700 });
+    return { file: this.d.config.binaries.python, args: underPty(this.binaryOf(c.runtime), spec.login), cwd };
   }
 
   // What is installed of the three CLIs: what each said, asked again once it is older than `maxAgeMs`.
@@ -196,6 +209,7 @@ export class ConnectionProbe {
     const r = await this.d.process.run(this.binaryOf(c.runtime), spec.status, { cwd: this.d.config.data.home, env: this.envOf(c), timeoutMs: this.d.config.limits.commandTimeoutMs });
     if (r.spawnError === "ENOENT") return { ...none, auth: "error", reason: `${spec.label} is not installed on this server.`, reasonCode: "not_installed" };
     if (r.spawnError !== null || r.timedOut) return { ...none, auth: "error", reason: `${spec.label}'s status ${endedHow(r)}.`, reasonCode: null };
+    if (c.runtime === "agy") return { ...readAgyStatus(r, c.id), reasonCode: null };
     const key = c.method === "api_key" ? this.d.credentials.read(c.credentialRef) : null;
     if (c.runtime === "codex") return this.codexReading(c, r, key);
     const parsed = parseClaudeStatus(r.stdout.trim());
@@ -264,15 +278,22 @@ export class ConnectionProbe {
   }
 
   // The models this connection may use, as its own CLI says (Claude Code's control protocol; Codex's app server,
-  // codex-models.ts; no model is called). When the CLI cannot be asked: a fallback list, labelled as such (never one an
-  // employee runs on). Antigravity documents no way to list its models: none.
+  // codex-models.ts; `agy models`; no model is called). When the CLI cannot be asked: a fallback list, labelled as such
+  // (never one an employee runs on) -- none for Antigravity.
   private async catalog(c: ConnectionRecord, at: string): Promise<ConnectionCatalog> {
     if (c.runtime === "codex") return this.codexCatalog(c, at);
-    if (c.runtime !== "claude") return noCatalog(at);
+    if (c.runtime === "agy") return this.agyCatalog(c, at);
     const r = await this.d.process.run(this.binaryOf("claude"), PROBE_ARGS, { cwd: this.d.config.data.home, env: this.envOf(c), input: PROBE_REQUEST, timeoutMs: MODELS_TIMEOUT_MS, maxOutputBytes: MODELS_OUTPUT_BYTES });
     const parsed = r.spawnError === null && !r.timedOut ? parseModelCatalog(r.stdout) : null;
     if (parsed === null) return { source: "fallback", models: FALLBACK_CATALOG.models, recommended: FALLBACK_CATALOG.recommended, checkedAt: at };
     return { source: "account", models: parsed.models, recommended: parsed.recommended, checkedAt: at };
+  }
+
+  // Antigravity: `agy models` in the connection's home -- the account's own list, or nothing.
+  private async agyCatalog(c: ConnectionRecord, at: string): Promise<ConnectionCatalog> {
+    const r = await this.d.process.run(this.binaryOf("agy"), AGY_STATUS_ARGS, { cwd: this.d.config.data.home, env: this.envOf(c), timeoutMs: MODELS_TIMEOUT_MS, maxOutputBytes: MODELS_OUTPUT_BYTES });
+    const models = succeeded(r) ? parseAgyModels(r.stdout) : null;
+    return models === null ? noCatalog(at) : { source: "account", models, recommended: null, checkedAt: at };
   }
 
   // Codex: its app server's model/list in the connection's home -- or, when it cannot answer, the catalog bundled in the

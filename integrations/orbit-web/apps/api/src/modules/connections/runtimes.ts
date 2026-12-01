@@ -10,11 +10,13 @@
 //                 API key only masked (sk-…ABCDE) and a ChatGPT sign-in without an account (codex-cli 0.169.0: "Logged
 //                 in using ChatGPT"): so a ChatGPT sign-in is named by the CLI's own app server, `account/read`
 //                 (`codex app-server`, its JSON-RPC: the account's email, its workspace and the workspace's id)
-//   Antigravity   `agy --version`; it documents no status command: its connections are not offered (methods.ts)
+//   Antigravity   `agy --version`; `agy models` (HOME=<home>/agy) -- signed out it asks for a sign-in, signed in it lists
+//                 the account's models; it names no Google account (agy-cli.ts)
 import { CLAUDE_ACCOUNT_METHOD, ORBIT_WEB_VERSION, type AuthMethod, type AuthState, type Capability, type InstallationState, type RuntimeCapabilities, type RuntimeKind } from "@orbit-web/contracts";
 import { endedHow, type RunResult } from "../../infra/process/process.port.js";
 import { redactSecrets, tail } from "../../infra/security/redact.js";
 import { sha256 } from "../../infra/accounts/stores.js";
+import { AGY_SIGN_IN_PROMPT, AGY_STATUS_ARGS } from "./agy-cli.js";
 
 export const UNKNOWN_CAPABILITIES: RuntimeCapabilities = { start: "unknown", stream: "unknown", cancel: "unknown", resume: "unknown", usage: "unknown", webSearch: "unknown", toolPlaneSplit: "unknown", pluginObservation: "unknown" };
 
@@ -230,12 +232,15 @@ export interface RuntimeSpec {
   // The official sign-in of a subscription -- run from its card (connection-sign-in.service.ts) or by a person in a
   // terminal of the server (cli/connect.ts) -- null: none offered.
   login: string[] | null;
+  // Whether that sign-in asks for its code only on a terminal: then it runs under Orbit's pseudo-terminal (agy-cli.ts).
+  pty: boolean;
   logout: string[] | null;
   status: string[] | null;
 }
 
 export const RUNTIME_SPECS: Record<RuntimeKind, RuntimeSpec> = {
-  claude: { runtime: "claude", label: "Claude Code", login: ["auth", "login", "--claudeai"], logout: ["auth", "logout"], status: ["auth", "status", "--json"] },
-  codex: { runtime: "codex", label: "OpenAI Codex", login: ["login", "--device-auth"], logout: ["logout"], status: ["login", "status"] },
-  agy: { runtime: "agy", label: "Google Antigravity", login: null, logout: null, status: null },
+  claude: { runtime: "claude", label: "Claude Code", login: ["auth", "login", "--claudeai"], pty: false, logout: ["auth", "logout"], status: ["auth", "status", "--json"] },
+  codex: { runtime: "codex", label: "OpenAI Codex", login: ["login", "--device-auth"], pty: false, logout: ["logout"], status: ["login", "status"] },
+  // agy has no sign-in or sign-out command: signed out, `agy -p` signs in first (agy-cli.ts stops it there).
+  agy: { runtime: "agy", label: "Google Antigravity", login: ["-p", AGY_SIGN_IN_PROMPT, "--output-format", "stream-json"], pty: true, logout: null, status: AGY_STATUS_ARGS },
 };

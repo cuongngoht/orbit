@@ -45,9 +45,14 @@ stays 0.6.0, and its archive is unchanged (`integrations/` is export-ignored). I
    unmodified Antigravity CLI in headless mode (agy -p)—including calling it as a tool or subagent from another
    harness—is permitted under our Terms of Service", while "repurposing the Antigravity harness as a raw model proxy for
    an external agent loop or sharing, pooling, or reselling individual entitlements across multiple users is not
-   permitted". The terms are no longer what holds Antigravity back: its subscription sign-in is *not verified*, not
-   *not permitted*, and it is still not offered, because `agy` (1.5.20) has no sign-in command Orbit Web could run and
-   no closed set of tools a chat or an employee could be held to.
+   permitted". So its subscription is signed in from its card (0.8.1-rc02), read from agy 1.5.14 in the image: agy has
+   no sign-in command, but signed out `agy -p` prints a Google URL and asks for the code to be pasted back -- only on a
+   terminal, and for 60 seconds. Orbit Web runs the unmodified CLI under a pseudo-terminal of its own Python (an
+   argument list, echo off), in an empty directory of the connection's home, relays the code like Claude Code's, and
+   stops agy at "Authentication successful" or its stream's first `init` event: in print mode agy runs its agent with
+   every tool and no permission prompt, and none of that may run beside the server's data. `agy models` is its status
+   and its catalog. It names no Google account to a program, so a connection is held to its own sign-in, not to one
+   Google account. agy still has no closed set of tools, so it runs no chat or employee.
 5. Documents, screenshots and an office's work may be confidential; storing them on the server does not keep them from
    the model's provider.
 

@@ -1,6 +1,6 @@
 # Changelog
 
-## Orbit Web 0.8.1-rc01
+## Orbit Web 0.8.1-rc02
 
 Orbit Web gains **runtime security** (ADR 0063): an independent security plane that records what an AI employee's
 programs actually do inside its attempt, prevents what the account's policy forbids, contains an attempt whose
@@ -9,9 +9,9 @@ protection is lost, and claims nothing it did not prove on the host it runs on. 
 exactly as in 0.8.0. The plugin it bundles stays 0.6.0, unchanged. Migrations 2 and 3 are additive and applied at
 start: a 0.8.0 database is migrated in place, and nothing is converted.
 
-**A prerelease.** `0.8.1-rc01` is the release candidate of 0.8.1: the build first tried as `0.8.1-beta1`, which was
-never published, under the release candidate's name. The release workflow now publishes a version with a prerelease
-part (`x.y.z-rc01`) as a GitHub prerelease and never moves `latest` for it (`release.mjs verify --latest=true` refuses
+**A prerelease.** `0.8.1-rc02` is the release candidate of 0.8.1: `0.8.1-rc01` (the build first tried as
+`0.8.1-beta1`) with Google Antigravity's own sign-in on top. Neither beta1 nor rc01 was published. The release
+workflow now publishes a version with a prerelease part (`x.y.z-rc02`) as a GitHub prerelease and never moves `latest` for it (`release.mjs verify --latest=true` refuses
 one; `release.mjs kind` tells the workflow which it is, and the notes say so), so 0.8.0 stays the latest release.
 
 ### Runtime security (ADR 0063)
@@ -73,12 +73,28 @@ one; `release.mjs kind` tells the workflow which it is, and the notes say so), s
   files; three integration tests read the attempt they act for -- by its run token, or the handle a command runs in --
   instead of whichever attempt ran first, which read another employee's attempt when two ran side by side; and the
   parallel-work test waits for the assignments' own state, which the worker writes after the run's.
-- **Antigravity's subscription sign-in is *Not verified*, no longer *Not permitted*** (ADR 0061, amended). Google's
-  [Antigravity FAQ](https://antigravity.google/docs/faq) now permits running the unmodified `agy -p` headless,
-  including from another harness, though not as a raw model proxy or with entitlements shared across users. Settings →
-  AI Connections quotes it and links to it. Nothing new is offered: `agy` still has no sign-in command Orbit Web could
-  run and no closed set of tools, so no Antigravity subscription connection is created, and Antigravity still runs no
-  chat or employee.
+
+### Google Antigravity connects (0.8.1-rc02; ADR 0061, amended)
+
+- **Its terms allow it.** Google's [Antigravity FAQ](https://antigravity.google/docs/faq) permits running the
+  unmodified `agy -p` headless, including from another harness -- never as a raw model proxy for another agent loop, nor
+  with one person's entitlement shared, pooled or resold. Antigravity's subscription sign-in is *Available* (it was
+  *Not permitted*), quoting and linking the FAQ; an API key and a cloud provider stay *Not verified*.
+- **Signed in from its card, like Claude Code.** agy has no sign-in command: signed out, `agy -p` prints a Google link
+  and waits for the code a person pastes back -- but only on a terminal, and only for 60 seconds. Orbit Web runs the
+  unmodified CLI under a pseudo-terminal of its own Python (`agy-cli.ts`: an argument list, no shell line, the echo
+  off so the code is never printed back), in an empty directory of the connection's home, shows the link to the browser
+  that started it, and writes the pasted code to agy's stdin alone. The card says agy waits one minute; a sign-in that
+  ran out is started again for a new link. The terminal command (`connect.js`) runs the same.
+- **Stopped before its agent runs anything.** agy's print mode runs its agent with every tool and no permission prompt,
+  so the pseudo-terminal stops agy at "Authentication successful" or its stream's first `init` event -- which comes
+  before any model is asked, also for a connection that was already signed in -- and the sign-in is held to `agy
+  models`.
+- **Status and models from `agy models`.** Signed out it asks for a sign-in; signed in it lists the account's models,
+  which the connection shows. agy names no Google account to a program, so a connection is held to its own sign-in
+  ("the Google account signed in on this connection"); Disconnect empties its home (agy has no sign-out command).
+- **Not yet:** Antigravity runs no chat, CEO Chat answer or AI employee: it has no closed set of tools a run could be
+  held to, and its runner is not built.
 
 ## Orbit Web 0.8.0
 

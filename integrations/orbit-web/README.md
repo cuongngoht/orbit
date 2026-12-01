@@ -1,4 +1,4 @@
-# Orbit Web 0.8.1-rc01
+# Orbit Web 0.8.1-rc02
 
 Orbit's **Governed Agentic Workplace** ([what it is](../../README.md)), self-hosted in Docker: a **virtual office of AI
 employees**, each working in containers of its own under the account's policy, approvals and audit record -- and,
@@ -37,7 +37,7 @@ files run the pinned `pgvector/pgvector:0.8.1-pg17` image beside it). The image 
 | git | 2.39 (Debian 12) | the base image's digest |
 | Node.js | 24 | the base image's digest (`node:24-bookworm`) |
 | Orbit plugin | the commit the image is built from (0.6.0 today) | `git archive` of that commit |
-| Orbit Web (NestJS API + React/Fluent UI v9 app) | 0.8.1-rc01 | `package-lock.json`, exact versions |
+| Orbit Web (NestJS API + React/Fluent UI v9 app) | 0.8.1-rc02 | `package-lock.json`, exact versions |
 | tini | 0.19.0 | release binary, SHA-256 per architecture |
 
 `GET /api/setup/status` (and Settings → System) reports every one of these versions, the Orbit commit included.
@@ -57,7 +57,7 @@ cd integrations/orbit-web/docker
 printf 'ORBIT_WEB_DB_PASSWORD=%s\nORBIT_WEB_POSTGRES_PASSWORD=%s\n' "$(openssl rand -hex 16)" "$(openssl rand -hex 16)" > .env
 (umask 027 && openssl rand -hex 32 > allocator.secret) && sudo chown 0:10001 allocator.secret
 (cd ../../.. && for t in workstation model-plane storage-helper; do
-  docker build -f integrations/orbit-web/docker/Dockerfile --target "$t" -t "ghcr.io/cuongngoht/orbit-web-$t:0.8.1-rc01" . ; done)
+  docker build -f integrations/orbit-web/docker/Dockerfile --target "$t" -t "ghcr.io/cuongngoht/orbit-web-$t:0.8.1-rc02" . ; done)
 docker compose up -d --build        # builds from the repository root; the plugin is `git archive HEAD`
 docker compose exec orbit-web node /opt/orbit-web/apps/api/dist/cli/governance.js owner setup-code
 open http://localhost:3000          # "Set up Orbit Web", with the code printed above
@@ -92,7 +92,7 @@ public origin, no Secure cookie setting -- and names the condition that failed. 
 person can reach.
 
 **The published images, without this repository.** [`docker/compose.published.yaml`](docker/compose.published.yaml) is
-one file that runs `ghcr.io/cuongngoht/orbit-web*:0.8.1-rc01` (linux/amd64 and linux/arm64: macOS, Windows with WSL2,
+one file that runs `ghcr.io/cuongngoht/orbit-web*:0.8.1-rc02` (linux/amd64 and linux/arm64: macOS, Windows with WSL2,
 Linux) with nothing built: the database's first-start script is written into it, and a one-shot `secret-init` service
 makes the allocator's secret in a volume. Copy it alone into an empty directory as `compose.yaml`, then
 `docker compose pull && docker compose up -d` and the setup code above; its header lists the settings a `.env` may give
@@ -108,7 +108,7 @@ docker run -d --name orbit-web --hostname orbit-web \
   -p 127.0.0.1:3000:3000 -v orbit-web-data:/data \
   -e ORBIT_WEB_DATABASE_URL=postgres://orbit:<password>@<host>:5432/orbit \
   --cap-drop ALL --security-opt no-new-privileges:true \
-  ghcr.io/cuongngoht/orbit-web:0.8.1-rc01
+  ghcr.io/cuongngoht/orbit-web:0.8.1-rc02
 ```
 
 | what | command |
@@ -364,9 +364,15 @@ provider's words it rests on, with their source:
   starts it again. Orbit Web runs `claude auth login --claudeai` (or `codex login --device-auth`) on the server and
   shows the browser that started it the link the CLI printed: open it and sign in; for **Claude Code** paste back the
   code its page shows (it goes to the CLI's stdin and nowhere else), for **OpenAI Codex** enter the one-time code the
-  card shows on OpenAI's page -- nothing comes back. The card turns *Connected* once the CLI's own status names who it
+  card shows on OpenAI's page -- nothing comes back; for **Google Antigravity**, which has no sign-in command, Orbit Web
+  runs the unmodified `agy -p` under a pseudo-terminal of its own Python (agy asks for a code only on a terminal), in an
+  empty directory of the connection's home: open Google's link, sign in, and paste back the code within the **one
+  minute** agy waits (a sign-in that ran out is started again for a new link); the pasted code is never echoed, and agy
+  is stopped once it is signed in, before its agent -- which runs every tool without asking in print mode -- does
+  anything. The card turns *Connected* once the CLI's own status names who it
   is signed in as (for Codex, whose `login status` names no ChatGPT account, its own app server's `account/read`: the
-  email and the workspace). Another browser of the account sees that a sign-in is under way and by whom, never its link or code;
+  email and the workspace; for Antigravity, `agy models` listing the account's models -- agy names no Google account to
+  a program, so its connection is held to its own sign-in). Another browser of the account sees that a sign-in is under way and by whom, never its link or code;
   no link, code or token is kept anywhere (the audit record says that a sign-in started and how it ended). **Or** in a
   terminal of the server, where nothing of the sign-in passes through Orbit Web's pages -- the card shows the command:
 
@@ -375,10 +381,10 @@ provider's words it rests on, with their source:
   ```
 
   (`docker compose -f compose.governed.yaml exec …` in the governed deployment); `ORBIT_WEB_SIGN_IN_ON_PAGE=0` leaves
-  only this way. Google Antigravity has no sign-in Orbit Web offers: its CLI has no sign-in command, so its
-  subscription is *Not verified*. Google's [FAQ](https://antigravity.google/docs/faq) permits running the unmodified
+  only this way. For Google Antigravity, its [FAQ](https://antigravity.google/docs/faq) permits running the unmodified
   `agy -p` headless from another harness, but not as a raw model proxy for another agent loop, nor with one person's
-  entitlement shared, pooled or resold across users. For Claude Code, the hire step quotes Anthropic: the usage limits of the Pro, Max and
+  entitlement shared, pooled or resold across users: each person signs in their own Google account, and Antigravity
+  runs no chat or employee here yet. For Claude Code, the hire step quotes Anthropic: the usage limits of the Pro, Max and
   Ultra plans "assume ordinary, individual usage of Claude Code and the Agent SDK" -- for autonomous employees an API
   key is recommended.
 - **An API key** (a Claude Console key; an OpenAI key, which Orbit Web hands to `codex login --with-api-key` on its
@@ -398,8 +404,8 @@ linked); *Connection error*. A provider identity is connected to one account at 
 refused (`identity_already_connected`). Each card also shows the CLI's version, the identity, the **models** and
 **effort levels** read from the account (a fallback list is labelled as such and never used for an employee) -- Claude
 Code's from its control protocol, OpenAI Codex's from its own app server's `model/list` (the models its picker offers
-that account; when it cannot answer, the catalog bundled in the binary, labelled fallback), none for Antigravity, which
-has no command that lists them -- the runtime's capabilities as observed (Claude Code's from its `--help`; Codex's from
+that account; when it cannot answer, the catalog bundled in the binary, labelled fallback), Antigravity's from `agy
+models` (no fallback) -- the runtime's capabilities as observed (Claude Code's from its `--help`; Codex's from
 its help and the web search modes its configuration takes, asked in a scratch home where nothing is signed in), whether
 an employee can run on it and why not, and, for Claude Code, the **Orbit plugin**: loaded only for the use cases you
 approved (chats, employees), and only for the plugin's exact digest you saw -- an upgraded plugin waits for you again.
@@ -1098,7 +1104,7 @@ skills, commands and agents still load).
 browser ── React + Fluent UI v9 ── HTTP + two SSE streams ──▶ NestJS API (one origin, /api)
   ├─ PostgreSQL 17 + pgvector (pg, a bounded pool)            (every record: app · research · governance)
   ├─ claude auth … · claude plugin …                       (Claude Code CLI)
-  ├─ codex login … · codex login status · agy --version     (OpenAI Codex CLI, Antigravity CLI: a connection's sign-in)
+  ├─ codex login … · codex login status · agy -p · agy models (OpenAI Codex CLI, Antigravity CLI: a connection's sign-in)
   ├─ gh auth … · gh api … · gh repo clone                   (GitHub CLI)
   ├─ az login … · az account show · az rest … (Azure DevOps) (Azure CLI, optional)
   ├─ git clone + the one-shot credential helper (Azure Repos) · git init (no repository)

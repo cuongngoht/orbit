@@ -66,13 +66,13 @@ test("capabilities are what the binary's own --help lists: the tool plane splits
   assert.deepEqual(claudeCapabilities(null), UNKNOWN_CAPABILITIES);
 });
 
-test("which methods are offered, and on what evidence: Antigravity's headless use is permitted by its FAQ but its sign-in is not verified, and unverified ones are not offered", () => {
+test("which methods are offered, and on what evidence: Antigravity's own sign-in, on its FAQ; unverified ones are not offered", () => {
   assert.equal(METHOD_SUPPORT.length, 9, "every runtime, every method");
   const agy = supportOf("agy", "subscription");
-  assert.equal(agy.state, "not_verified");
+  assert.equal(agy.state, "supported");
   assert.match(agy.note, /agy -p/);
   assert.match(agy.note, /raw model proxy/);
-  assert.match(agy.note, /no sign-in command/);
+  assert.match(agy.note, /Each person signs in their own account/);
   assert.equal(agy.source, "https://antigravity.google/docs/faq");
   assert.equal(supportOf("agy", "api_key").state, "not_verified");
   assert.equal(supportOf("codex", "subscription").state, "supported");

@@ -63,8 +63,8 @@ export const METHOD_SUPPORT: readonly MethodSupport[] = [
   {
     runtime: "agy",
     method: "subscription",
-    state: "not_verified",
-    note: "Google's Antigravity FAQ: \"running the unmodified Antigravity CLI in headless mode (agy -p)—including calling it as a tool or subagent from another harness—is permitted under our Terms of Service. However, repurposing the Antigravity harness as a raw model proxy for an external agent loop or sharing, pooling, or reselling individual entitlements across multiple users is not permitted.\" Still not offered: `agy` has no sign-in command Orbit Web could run, and no closed set of tools it could be held to.",
+    state: "supported",
+    note: "Your own Google account, signed in with the unmodified Antigravity CLI's own sign-in from its card: Orbit Web runs it on the server, shows the Google link it prints and hands it the code you paste back within the minute agy waits, keeping none of it. Google's Antigravity FAQ: \"running the unmodified Antigravity CLI in headless mode (agy -p)—including calling it as a tool or subagent from another harness—is permitted under our Terms of Service. However, repurposing the Antigravity harness as a raw model proxy for an external agent loop or sharing, pooling, or reselling individual entitlements across multiple users is not permitted.\" Each person signs in their own account. agy names no Google account to a program, so a connection is held to its own sign-in. It runs no chat or employee here yet.",
     source: ANTIGRAVITY_FAQ,
   },
   {

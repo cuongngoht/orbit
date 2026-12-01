@@ -8,10 +8,13 @@
 //   OpenAI Codex  `codex login --device-auth` prints "Open this link … https://auth.openai.com/codex/device" and "Enter
 //                 this one-time code (expires in 15 minutes) ABCD-EFGHI": a person enters the code on OpenAI's page, and
 //                 the CLI finishes by itself. Nothing is pasted back.
-//   Antigravity   none: `agy` has no sign-in command (methods.ts; Google's FAQ permits the unmodified CLI headless from
-//                 another harness, but there is no sign-in to relay).
+//   Antigravity   no sign-in command: signed out, `agy -p` -- under Orbit's pseudo-terminal, the only way it asks for a
+//                 code (agy-cli.ts) -- prints a Google sign-in URL and "Or, paste the authorization code here and press
+//                 Enter:": a person opens the URL, signs in, and pastes back the code Google's page shows, within the 60
+//                 seconds agy waits. Written to that process's stdin and nowhere else (the terminal's echo is off).
 import type { AuthMethod, RuntimeKind } from "@orbit-web/contracts";
 import type { LoginFields } from "../../common/login-flow.js";
+import { readAgyLogin } from "./agy-cli.js";
 import { RUNTIME_SPECS } from "./runtimes.js";
 
 // eslint-disable-next-line no-control-regex -- the escape character is what a colour code starts with
@@ -41,6 +44,7 @@ export interface SignInReader {
 export const SIGN_IN_READERS: Partial<Record<RuntimeKind, SignInReader>> = {
   claude: { read: readClaudeLogin, ready: (f) => typeof f.url === "string" && f.url.length > 0 },
   codex: { read: readCodexLogin, ready: (f) => typeof f.url === "string" && f.url.length > 0 && typeof f.code === "string" && f.code.length > 0 },
+  agy: { read: readAgyLogin, ready: (f) => typeof f.url === "string" && f.url.length > 0 && f.needsCode === true },
 };
 
 // Whether a connection of this runtime and method can be signed in from its card at all (the operator's switch aside).

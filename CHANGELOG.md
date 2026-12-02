@@ -1,6 +1,6 @@
 # Changelog
 
-## Orbit Web 0.8.1-rc03
+## Orbit Web 0.8.1
 
 Orbit Web gains **runtime security** (ADR 0063): an independent security plane that records what an AI employee's
 programs actually do inside its attempt, prevents what the account's policy forbids, contains an attempt whose
@@ -9,11 +9,22 @@ protection is lost, and claims nothing it did not prove on the host it runs on. 
 exactly as in 0.8.0. The plugin it bundles stays 0.6.0, unchanged. Migrations 2, 3 and 4 are additive and applied at
 start: a 0.8.0 database is migrated in place, and nothing is converted.
 
-**A prerelease.** `0.8.1-rc03` is the release candidate of 0.8.1: `0.8.1-rc01` (the build first tried as
-`0.8.1-beta1`) with Google Antigravity's own sign-in on top (rc02), and its chats, research, CEO Chat answers and AI
-employees (rc03). Neither beta1, rc01 nor rc02 was published. The release workflow now publishes a version with a
-prerelease part (`x.y.z-rc03`) as a GitHub prerelease and never moves `latest` for it (`release.mjs verify --latest=true` refuses
-one; `release.mjs kind` tells the workflow which it is, and the notes say so), so 0.8.0 stays the latest release.
+**The release of 0.8.1.** It is what was tried as `0.8.1-beta1`, then `0.8.1-rc01`, with Google Antigravity's own
+sign-in on top (rc02) and its chats, research, CEO Chat answers and AI employees (rc03); none of those candidates was
+published. The release workflow publishes a version with a prerelease part (`x.y.z-rc03`) as a GitHub prerelease and
+never moves `latest` for it (`release.mjs verify --latest=true` refuses one; `release.mjs kind` tells the workflow
+which it is); 0.8.1 is a release, and moves `latest`.
+
+### Default read access at hire, and a mission page that reads top to bottom
+
+- **A new hire can read Azure DevOps from the start.** When Azure DevOps is connected at hire time, a newly hired
+  employee starts with read-only access to every repository (`azure.read`, `repositories: null`, `write: false`),
+  subject to the account's `connection.manage` policy and recorded in the audit log; the hire's Review step says so. A
+  temporary assistant inherits read-only Azure DevOps access capped to its engaging lead's live grant, so it never
+  holds more than its lead. Write access, GitHub and MCP servers stay off until turned on on the employee's *Access*
+  tab, where the default may be narrowed or revoked (ADR 0061, amended).
+- **The mission overview flows top to bottom**: the objective first, who is responsible now, open questions before
+  the plan, and each part with its objective and deliverables; resolved questions stay below the plan.
 
 ### Runtime security (ADR 0063)
 

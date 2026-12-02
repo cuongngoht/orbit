@@ -14,6 +14,7 @@
 //   --no-session-persistence  nothing of the run accumulates in the connection's home
 // These flags are NOT the boundary: what the CLI's own init line reports is checked (fail closed: a tool, an MCP server or
 // a plugin outside the closed list kills the process before it acts), and the tool plane is a separate container.
+import { runtimeDirIn } from "../../../infra/connections/homes.js";
 
 export const BRIDGE_SERVER = "orbit_tools";
 export const BRIDGE_PREFIX = `mcp__${BRIDGE_SERVER}__`;
@@ -76,7 +77,7 @@ export function employeeArgs(o: EmployeeRunInput): string[] {
 // The model plane's environment: the allow-listed base and what the connection's method needs, never a database URL or
 // the server's other variables. `home` is the connection's config home as the model plane sees it.
 export function employeeEnv(base: Record<string, string>, home: string, apiKey: string | null): Record<string, string> {
-  return { ...base, CLAUDE_CONFIG_DIR: `${home}/claude`, ENABLE_CLAUDEAI_MCP_SERVERS: "false", DISABLE_AUTOUPDATER: "1", CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1", ...(apiKey !== null ? { ANTHROPIC_API_KEY: apiKey } : {}) };
+  return { ...base, CLAUDE_CONFIG_DIR: runtimeDirIn(home, "claude"), ENABLE_CLAUDEAI_MCP_SERVERS: "false", DISABLE_AUTOUPDATER: "1", CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1", ...(apiKey !== null ? { ANTHROPIC_API_KEY: apiKey } : {}) };
 }
 
 // A plugin compiled into the unmodified binary (2.1.330 reports `{ path: "builtin", source: "<name>@builtin" }` for the

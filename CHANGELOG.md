@@ -118,6 +118,12 @@ one; `release.mjs kind` tells the workflow which it is, and the notes say so), s
   offered for employees once a Re-check observed such an agent offered Orbit's tools alone (`toolPlaneSplit`); a tool
   step that is not the bridge's is a violation. The model plane reaches the hosts agy was seen using (Cloud Code,
   oauth2, www.googleapis.com, and generativelanguage for a key); its telemetry is refused, and agy goes on.
+- **An employee's attempt finds the sign-in where the connection keeps it.** A model plane mounts the connection's
+  whole home, and agy keeps its sign-in in its own directory there (`agy/`), as Claude Code and Codex keep theirs in
+  `claude/` and `codex/`. The attempt looked in the home itself, found nothing, and every Antigravity attempt stopped
+  before it ran ("Google Antigravity's sign-in and agent could not be given to the model plane (exit 1)"). Every
+  runtime's directory in a connection's home now comes from one rule (`runtimeDirIn`, for the server and the model
+  plane alike), and the test runs Orbit's own script on that layout, the sign-in where a signed-in agy left it.
 - **Nothing a chat leaves behind reaches another run.** agy starts a global MCP server named in its home whatever the
   agent says, and a chat's commands run where that home is mounted. So a research question, a CEO's answer and an
   employee's attempt run in a HOME of their own, made where they run, holding a copy of the sign-in and the run's own

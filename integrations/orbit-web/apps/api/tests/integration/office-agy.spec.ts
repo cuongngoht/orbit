@@ -4,9 +4,15 @@
 // stream-json) runs as the attempt's own agent -- written into the model plane beside it, every one of the run's tools
 // named to its model -- and hands in through Orbit's own tools. A binary seen offering tools of its own runs no employee.
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
 import { after, before, describe, test } from "node:test";
 import { DEFAULT_PRESETS, type EmployeeDetail, type MissionAccepted, type MissionDetail, type RuntimeConnection } from "@orbit-web/contracts";
 import { SANDBOX_PROVIDER } from "../../src/contexts/execution/application/sandbox.port.js";
+import { homeOf, homePath } from "../../src/infra/connections/homes.js";
+import { AGY_LOGIN_FILE } from "../../src/modules/connections/agy-agent.js";
 import { program, type Call, type FakeChild, type FakeProcessPort } from "../../src/testing/fake-process.js";
 import { FakeSandboxProvider } from "../../src/testing/fake-sandbox.js";
 import { eventually, startHarness, type Browser, type Harness } from "../../src/testing/harness.js";
@@ -15,6 +21,8 @@ const FAST = { ORBIT_WEB_SANDBOX_HOST: "127.0.0.1", ORBIT_WEB_WORKER_TICK_MS: "1
 const code = (r: { body: unknown }): string | undefined => (r.body as { error?: { code?: string } } | null)?.error?.code;
 const AGY_HELP = "Usage of antigravity:\n  --agent  Agent for the current CLI session\n  --conversation  Resume a previous conversation by ID\n  --output-format  Output format for print mode\n  --print  Run a single prompt non-interactively\n";
 const flag = (args: readonly string[], name: string): string | null => (args.includes(name) ? (args[args.indexOf(name) + 1] ?? null) : null);
+// A Google sign-in, as agy keeps it in its HOME (its file fallback: no keyring where Orbit Web runs).
+const SIGN_IN = '{"token":{"access_token":"ya29.employee"},"auth_method":"consumer"}';
 
 // agy, as the control plane asks it: its version, help and models -- and the observation, which answers Orbit's
 // stand-in model with what this binary offers (`offered`).
@@ -24,7 +32,15 @@ function agyControl(fake: FakeProcessPort, offered: string[]): void {
     .on(program("agy"), { run: { code: null, spawnError: "ENOENT" } })
     .on(program("agy", "--version"), { run: { stdout: "1.5.21\n" } })
     .on(program("agy", "--help"), { run: { stdout: AGY_HELP } })
-    .on(program("agy", "models"), { run: { stdout: "Fetching available models...\ngemini-4-neon-high\tGemini 4 Neon (High)\n" } })
+    // Signed in: it lists the account's models -- and keeps its sign-in in the HOME it was run with, wherever that is.
+    .on(program("agy", "models"), {
+      run: (call) => {
+        const login = join(call.env.HOME as string, ...AGY_LOGIN_FILE);
+        mkdirSync(dirname(login), { recursive: true });
+        writeFileSync(login, SIGN_IN, { mode: 0o600 });
+        return { stdout: "Fetching available models...\ngemini-4-neon-high\tGemini 4 Neon (High)\n" };
+      },
+    })
     .on(program("agy", "-p="), {
       run: async (call) => {
         const base = call.env.GOOGLE_GEMINI_BASE_URL;
@@ -80,19 +96,30 @@ describe("an employee on Google Antigravity", () => {
   const sandbox = new FakeSandboxProvider();
   const written: Call[] = [];
   const agents = new Map<string, string>();
+  // The model plane as the allocator makes it: the connection's whole home mounted at its /connection (the fake's
+  // modelPlaneHome), and a working directory of its own at /run (its modelPlaneCwd) -- here, a directory on disk.
+  const plane = mkdtempSync(join(tmpdir(), "orbit-agy-plane-"));
+  const inPlane = (p: string): string => {
+    if (p === "/connection" || p.startsWith("/connection/")) return homePath(h.config, homeOf(h.accountId as string, agy.id)) + p.slice("/connection".length);
+    if (p === "/run" || p.startsWith("/run/")) return plane + p.slice("/run".length);
+    return p;
+  };
 
   before(async () => {
     h = await startHarness({ overrides: [[SANDBOX_PROVIDER, sandbox]], env: FAST });
     agyControl(h.fake, ["mcp_orbit_tools_submit_handoff", "list_resources", "read_resource", "manage_task"]);
     b = h.owner as Browser;
     assert.equal((await b.send("POST", "/api/office/setup", { name: "Agy office" })).status, 200);
-    // The model plane: its node makes the attempt's own HOME (the sign-in copied in, the agent written); its agy works
-    // through Orbit's tools.
+    // The model plane: its node makes the attempt's own HOME (the sign-in copied in, the agent written) -- Orbit's own
+    // script, run for real on those mounts, so a sign-in looked for anywhere but where the connection keeps it fails
+    // here as it would there; its agy works through Orbit's tools.
     sandbox.cli.on(program("node", "-e"), {
       spawn: (child, call) => {
         written.push(call);
         if (call.env.ORBIT_AGY_AGENT_NAME !== undefined) agents.set(call.env.ORBIT_AGY_AGENT_NAME, call.env.ORBIT_AGY_AGENT ?? "");
-        child.exit(0);
+        const env = Object.fromEntries(Object.entries(call.env).map(([k, v]) => [k, inPlane(v)]));
+        const ran = spawnSync(process.execPath, call.args, { cwd: plane, env, encoding: "utf8" });
+        child.exit(ran.status ?? 1);
       },
     });
     sandbox.cli.on(program("agy", "-p="), { spawn: scriptedAgyEmployee(agents) });
@@ -103,6 +130,7 @@ describe("an employee on Google Antigravity", () => {
 
   after(async () => {
     await h?.close();
+    rmSync(plane, { recursive: true, force: true });
   });
 
   test("its binary observed holding an employee's agent to Orbit's tools, the connection is offered for employees", async () => {
@@ -126,6 +154,9 @@ describe("an employee on Google Antigravity", () => {
     const given = await b.send("POST", "/api/missions", { title: "A report", goal: "Write the report.", targetEmployeeId: e.id, whenBusy: "reject", deliverables: [{ name: "report.md", required: true }], acceptanceCriteria: [] }, { "idempotency-key": "agy-mission-1" });
     assert.equal(given.status, 201, JSON.stringify(given.body));
     const id = (given.body as MissionAccepted).missionId;
+    // How the attempt ended, said in its own words when it did not succeed.
+    const [ended] = await eventually(() => h.sql("SELECT state, detail FROM workforce.runs WHERE account_id = $1 AND employee_id = $2", [h.accountId as string, e.id]), (rows) => ["succeeded", "failed", "interrupted", "cancelled"].includes(String(rows[0]?.state)), 15_000);
+    assert.equal(ended?.state, "succeeded", String(ended?.detail));
     const m = await eventually(async () => (await b.get(`/api/missions/${id}`)).body as MissionDetail, (x) => x.handoffs.length === 1, 15_000);
     assert.equal(m.handoffs[0]?.summary, "Done on Antigravity.");
     // The attempt's own HOME, made in the model plane's working directory by the plane's own node: the connection's
@@ -137,8 +168,9 @@ describe("an employee on Google Antigravity", () => {
     const file = written.find((c) => c.env.ORBIT_AGY_AGENT_NAME === name) as Call;
     assert.ok(file, "the attempt's HOME was made by the plane's own node");
     assert.equal(file.env.ORBIT_AGY_HOME, "/run/.orbit-agy-home", "in the model plane's own working directory");
-    assert.equal(file.env.ORBIT_AGY_CONNECTION_HOME, "/connection", "the connection's sign-in, copied from its home (read without following a link)");
     assert.equal(run.env.HOME, "/run/.orbit-agy-home", "agy runs in that HOME, never the connection's");
+    assert.equal(readFileSync(join(inPlane(run.env.HOME ?? ""), ...AGY_LOGIN_FILE), "utf8"), SIGN_IN, "the sign-in the connection's agy keeps, copied in (read without following a link)");
+    assert.equal(readFileSync(join(inPlane(run.env.HOME ?? ""), ".gemini", "config", "agents", name, "agent.md"), "utf8"), file.env.ORBIT_AGY_AGENT, "the attempt's agent, where agy finds it");
     const agent = file.env.ORBIT_AGY_AGENT ?? "";
     assert.match(agent, /\ntools: \[\]\n/);
     assert.match(agent, /\nexcludeDefaultComponents: true\n/);

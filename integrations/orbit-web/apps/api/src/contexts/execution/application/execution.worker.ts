@@ -27,6 +27,7 @@ import { hostname } from "node:os";
 import type { AppConfig } from "../../../config/config.js";
 import { APP_CONFIG } from "../../../core/tokens.js";
 import { Db } from "../../../infra/db/db.js";
+import { runtimeDirIn } from "../../../infra/connections/homes.js";
 import { baseEnv } from "../../../infra/process/env.js";
 import { LineSplitter } from "../../../infra/process/lines.js";
 import type { ExitInfo, ProcessHandle } from "../../../infra/process/process.port.js";
@@ -461,7 +462,7 @@ export class ExecutionWorker implements OnApplicationBootstrap, OnModuleDestroy 
       const names = this.tools === null ? [] : (await this.tools.list(run.id)).map((t) => t.name);
       if (names.length === 0) return this.settle(entry, run, actor, prep.plan, null, { state: "failed", detail: "Orbit's tools could not be named to Google Antigravity: nothing was run.", stoppedFor: "refused" });
       home = posix.join(handle.modelPlaneCwd, AGY_ATTEMPT_HOME);
-      const env = agyRunHomeEnv({ home, connectionHome: handle.modelPlaneHome, agent: agyEmployeeAgent({ bridge, systemPrompt, sessionId }, names) });
+      const env = agyRunHomeEnv({ home, connectionHome: runtimeDirIn(handle.modelPlaneHome, "agy"), agent: agyEmployeeAgent({ bridge, systemPrompt, sessionId }, names) });
       const made = await this.runInPlane(handle, AGY_RUN_HOME_SCRIPT, env, "Google Antigravity's sign-in and agent could not be given to the model plane");
       if (made !== null) return this.settle(entry, run, actor, prep.plan, null, { state: "failed", detail: made, stoppedFor: "refused" });
     }

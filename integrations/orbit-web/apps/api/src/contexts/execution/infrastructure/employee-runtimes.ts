@@ -22,6 +22,7 @@
 //           that is not the bridge's is a violation (the worker stops it).
 import type { AuthState, ConnectionCatalog, EmployeeReadiness, RuntimeCapabilities, RuntimeKind } from "@orbit-web/contracts";
 import type { ConnectionFacts } from "../../workforce/infrastructure/connections.reader.js";
+import { runtimeDirIn } from "../../../infra/connections/homes.js";
 import { agyAgentName, agyRunArgs, type AgyAgent, type AgyMode, type AgySettings } from "../../../modules/connections/agy-agent.js";
 import { emptyFacts, employeeArgs, employeeEnv, foldLine, initViolation, type EmployeeRunInput, type StreamFacts } from "./claude-employee.adapter.js";
 
@@ -163,7 +164,7 @@ export function codexToollessArgs(o: { model: string; effort: string | null; sys
   ];
 }
 
-export const codexEnv = (base: Record<string, string>, home: string, apiKey: string | null): Record<string, string> => ({ ...base, CODEX_HOME: `${home}/codex`, ...(apiKey !== null ? { CODEX_API_KEY: apiKey } : {}) });
+export const codexEnv = (base: Record<string, string>, home: string, apiKey: string | null): Record<string, string> => ({ ...base, CODEX_HOME: runtimeDirIn(home, "codex"), ...(apiKey !== null ? { CODEX_API_KEY: apiKey } : {}) });
 
 // The items an employee's Codex may show: its messages and reasoning, its plan list, its warnings (`error` items), Orbit's
 // tools -- and the provider's own search when the run was given it. Anything else, an item nobody has seen above all, is

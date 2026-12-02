@@ -271,12 +271,12 @@ export function EmployeeAvatar({
   executive = false,
 }: {
   name: string;
-  size?: "sm" | "md" | "lg";
+  size?: "xs" | "sm" | "md" | "lg";
   employeeId?: string;
   avatarStyle?: AvatarCustomization;
   executive?: boolean;
 }) {
-  const px = size === "sm" ? 32 : size === "lg" ? 48 : 38;
+  const px = size === "xs" ? 24 : size === "sm" ? 32 : size === "lg" ? 48 : 38;
   const resolvedStyle = avatarStyle ?? (employeeId ? readFloorPrefs().avatarStyles[employeeId] : undefined);
   return <ChibiPortraitAvatar name={name} size={px} seed={employeeId} avatarStyle={resolvedStyle} executive={executive} />;
 }

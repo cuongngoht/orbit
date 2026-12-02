@@ -26,6 +26,8 @@ Codex, Google Antigravity -- each with a login or an API key of its own: never t
   give it work, which it hands to the departments.
 - **[Governance](#governance)**: each account's policy, approvals and hash-chained audit record.
 
+![Orbit Web workspace for Chat / Coding and Research](docs/images/workspace-chat.png)
+
 Docker is the only thing to install. Orbit Web keeps its records in **PostgreSQL 17 with pgvector** (the compose
 files run the pinned `pgvector/pgvector:0.8.1-pg17` image beside it). The image holds:
 
@@ -701,6 +703,10 @@ files; it is refused while one of its sessions is answering.
 account is usable -- for Chat, for Research, or to run employees; each connection's card says which, and why not -- and
 nothing comes with it (no department, employee, mission or CEO). Losing the connection later only changes what can run.
 
+![Virtual office overview and live company floor](docs/images/office-floor.png)
+
+![Virtual office department rooms and AI employee desks](docs/images/office-departments.png)
+
 **Leadership** (Office → Overview): appoint a **CEO** and one **manager** per department (a member of it); replace,
 suspend, reinstate or revoke an appointment -- each numbered, versioned and kept as history. While the company has no
 CEO, **Hire CEO** hires one and appoints it in one step, or does neither (a CEO slot already held refuses it). Authority comes from an
@@ -755,9 +761,11 @@ takes (48 MiB for all of them), is not brought in, and the employee is told why.
   (`isolation_not_established`), and it is never retried with more.
 
 **Access to the account's connectors.** An employee may use the GitHub and Azure DevOps sign-ins of *Settings →
-Connectors* -- the installation's, shared -- once a person lets it, on the employee's **Access** tab: each connector off
-until turned on, then for **every repository** that sign-in reaches or **only the ones chosen** (an Azure DevOps
-project's work items and wiki come with a chosen repository's project). Its tools then include, for Azure DevOps, *read a
+Connectors* -- the installation's, shared -- managed on the employee's **Access** tab. When Azure DevOps is connected at
+hire time, newly created employees start with **read-only** Azure DevOps access across **every repository** that sign-in
+reaches (never write; temporary assistants inherit read-only Azure access capped to their engaging lead's scope), while
+GitHub stays off until turned on. On either connector a person can turn access off, allow **every repository**, or
+narrow it to **only the ones chosen** (an Azure DevOps project's work items and wiki come with a chosen repository's project). Its tools then include, for Azure DevOps, *read a
 work item* (by its URL, with its description, acceptance criteria, comments and attachments' names), *find work items*
 (WIQL), *read a wiki page* and *read a file*; for GitHub, *read an issue*, *read a pull request* and *read a file*. Orbit
 Web makes each ask itself, with the installation's sign-in (`az rest`, `gh api`), on its own side: **the sign-in never
@@ -838,6 +846,8 @@ review the mission's result, and every revision stays as it was handed in. An at
 ends at once, by design, so a lead and its part never hold one execution slot together. Taking back what a lead shared
 (*Revoke* on the mission), or moving an employee to another department, stops an attempt that held it.
 
+![Mission overview with multi-team execution plan, live ownership, and deliverables](docs/images/mission-overview.png)
+
 **Recurring work** (*Schedule*): daily, weekly, monthly or quarterly, at a local time in a time zone (a time a clock
 change skips or repeats is resolved by a stated rule), makes one mission per period whoever asks; what happens to the
 periods missed while Orbit Web was down is yours to choose (the latest, each, or none). An accepted result is
@@ -881,6 +891,8 @@ Office's own hire and appointment dialogs; nobody is appointed for you.
 Governance is the **account's**, and you -- the account's owner, signed in -- govern it. Open **Governance** in the
 sidebar: there is no second sign-in, no operator and no organization to create. It shows what your
 account owns and nothing of another account's.
+
+![Governance overview with active policy revision and verified hash-chained audit record](docs/images/governance-overview.png)
 
 - **Employee desks.** **Governance → Employee desks** lists every employee's desk -- of those in the office first,
   then of those who left -- with what its desk and cache commit of the account's storage and what was last measured in
@@ -977,6 +989,8 @@ that decided it: `observe.process`, `observe.fileless`, `prevent.exec`, `scope.w
 only when its probe held on this host (the scope canaries are proven again every 30 s); nothing is assumed from a
 kernel version.
 
+![Governance runtime security showing Tetragon host capability probes, controls, and live attempts](docs/images/runtime-security.png)
+
 **Observe or enforce.** In **Governance → Policy**, *Runtime security* sets the account's mode and its controls (a
 department may only raise them; lowering one is a high-risk change you acknowledge):
 
@@ -1005,6 +1019,8 @@ enforce its response is deterministic: the attempt's run token ends, exactly its
 back stopped, and the assignment's Retry is refused until you review the incident -- *Investigate*, *Resolve*, or
 *Authorize retry* with a reason. Nothing is deleted, and no policy changes by itself. An employee's own **Runtime
 security** tab shows what its attempts are held to and, while one runs, its containers' identities and checks.
+
+![Employee runtime security tab showing tool-plane and model-plane container checks and cleanup history](docs/images/employee-runtime-security.png)
 
 **Support.** Verified on Docker Desktop 29.9.3 (kernel 7.0.14-linuxkit, arm64): observation, scoping, prevention,
 the gate, containment on policy drift, sensor restart and sensor down. Prevention needs the BPF LSM in the kernel's

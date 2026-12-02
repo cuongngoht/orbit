@@ -6,7 +6,7 @@
 //   GET /api/repositories?source=<s>[&refresh=1]         a source's repositories (cached a few minutes)
 //   GET /api/repositories/branches?source=<s>&id=<id>    a listed repository's branches, the default first
 import { Controller, Get, Inject, Injectable, Module, Query } from "@nestjs/common";
-import { isRepositorySource, type BranchList, type Repository, type RepositoryList, type RepositoryRef, type RepositorySource, type SourcesStatus } from "@orbit-web/contracts";
+import { isRepositorySource, type BranchList, type Repository, type RepositoryList, type RepositoryRef, type RepositorySource, type SourcesStatus, type SourceState } from "@orbit-web/contracts";
 import type { AppConfig } from "../../config/config.js";
 import { APP_CONFIG } from "../../core/tokens.js";
 import { badRequest } from "../../common/errors.js";
@@ -37,6 +37,10 @@ export class SourcesService {
 
   async status(): Promise<SourcesStatus> {
     return { sources: await Promise.all([this.github.state(), this.azure.state()]) };
+  }
+
+  stateOf(source: RepositorySource): Promise<SourceState> {
+    return source === "github" ? this.github.state() : this.azure.state();
   }
 
   list(source: RepositorySource, refresh: boolean): Promise<RepositoryList> {

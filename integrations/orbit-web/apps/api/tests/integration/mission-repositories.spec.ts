@@ -54,7 +54,12 @@ describe("a mission's repositories", () => {
   const give = (goal: string, repositories: unknown) =>
     b.send("POST", "/api/missions", { title: goal, goal, targetEmployeeId: employee.id, whenBusy: "enqueue", repositories, deliverables: [{ name: "summary.md", required: true }], acceptanceCriteria: [] }, { "Idempotency-Key": `k-${goal.replace(/[^A-Za-z0-9]/g, "-")}` });
 
-  test("a repository the employee may not use is refused when the work is given", async () => {
+  test("a newly hired employee starts with default Azure DevOps read access; revoking it refuses repositories when work is given", async () => {
+    const initialAccess = (await b.get(`/api/employees/${employee.id}/access`)).body as { connectors: { connector: string; enabled: boolean; repositories: unknown; write: boolean }[] };
+    const azure = initialAccess.connectors.find((c) => c.connector === "azure");
+    assert.deepEqual(azure && { enabled: azure.enabled, repositories: azure.repositories, write: azure.write }, { enabled: true, repositories: null, write: false });
+    // Revoke the default Azure read grant to verify unauthorized repositories are refused.
+    assert.equal((await b.send("PUT", `/api/employees/${employee.id}/access`, { connectors: [{ connector: "azure", enabled: false, repositories: null }] })).status, 200);
     const r = await give("Read the web app", [{ source: "azure", id: AZURE_REPOSITORY }]);
     assert.equal(r.status, 403, JSON.stringify(r.body));
     assert.match(JSON.stringify(r.body), /Access/);
@@ -171,11 +176,14 @@ describe("CEO-routed repository attachment and per-assignee authorization (Issue
     const ceo = await hire("Eve", null, "CEO");
     const manager = await hire("Mai", dept, "Engineering Manager");
     const permitted = await hire("Nam", dept, "Permitted Engineer");
-    await hire("Linh", dept, "Unauthorized Engineer");
+    const unauthorized = await hire("Linh", dept, "Unauthorized Engineer");
 
     assert.equal((await b.send("POST", "/api/office/appointments", { role: "ceo", employeeId: ceo.id })).status, 201);
     assert.equal((await b.send("POST", "/api/office/appointments", { role: "manager", departmentId: dept, employeeId: manager.id })).status, 201);
-    // Only Nam is granted read access to the Azure repository. Neither Eve (CEO), Mai (Manager), nor Linh has a grant.
+    // Revoke default Azure read access on CEO, Manager, and Linh so only Nam retains read access to the Azure repository.
+    for (const emp of [ceo, manager, unauthorized]) {
+      assert.equal((await b.send("PUT", `/api/employees/${emp.id}/access`, { connectors: [{ connector: "azure", enabled: false, repositories: null }] })).status, 200);
+    }
     assert.equal((await b.send("PUT", `/api/employees/${permitted.id}/access`, { connectors: [{ connector: "azure", enabled: true, repositories: [AZURE_REPOSITORY] }] })).status, 200);
 
     const recordAttempt = (tag: string, t: ToolCaller) => {

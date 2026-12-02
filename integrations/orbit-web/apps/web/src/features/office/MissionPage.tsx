@@ -43,14 +43,27 @@ import {
 } from "@fluentui/react-components";
 import {
   ArrowDownload16Regular,
+  CheckmarkCircle16Regular,
   ChevronDown16Regular,
   ChevronRight16Regular,
   ChevronUp16Regular,
+  Clock16Regular,
+  Code16Regular,
+  Document16Regular,
+  Flash16Regular,
   Info16Regular,
   MoreHorizontal16Regular,
+  Organization16Regular,
+  People16Regular,
+  Person16Regular,
+  QuestionCircle16Regular,
+  Send16Regular,
   Settings16Regular,
+  Share16Regular,
+  Target16Regular,
   Warning16Regular,
 } from "@fluentui/react-icons";
+import { IconBadge, type IconTone } from "../../components/SectionIcons";
 import { Markdown } from "../../components/Markdown";
 import {
   ASSIGNMENT_STATE_TEXT,
@@ -74,7 +87,7 @@ import {
   type TeamRoomChange,
   type TimelineEntry,
 } from "@orbit-web/contracts";
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import type { OfficePage } from "../../hooks/useHashRoute";
 import { useResource } from "../../hooks/useResource";
 import { useI18n, type I18nContextValue, type MessageKey } from "../../i18n";
@@ -86,24 +99,317 @@ import { QueuedBehindCallout } from "./QueuedBehindCallout";
 import { RunDetails } from "./RunDetails";
 
 const useStyles = makeStyles({
-  overviewGrid: {
-    display: "grid",
-    gridTemplateColumns: "minmax(0, 1.35fr) minmax(0, 1fr)",
+  // Single-column top-to-bottom reading flow: goal -> who acts now -> open questions -> full-width plan -> context.
+  overviewStack: {
+    display: "flex",
+    flexDirection: "column",
     gap: "16px",
-    alignItems: "start",
-    "@media (max-width: 960px)": { gridTemplateColumns: "1fr" },
+    minWidth: 0,
   },
-  colStack: { display: "flex", flexDirection: "column", gap: "16px", minWidth: 0 },
+  sectionHeader: {
+    display: "flex",
+    alignItems: "center",
+    justifyContent: "space-between",
+    gap: "10px",
+    flexWrap: "wrap",
+    minWidth: 0,
+  },
+  sectionTitleRow: {
+    display: "flex",
+    alignItems: "center",
+    gap: "8px",
+    flexWrap: "wrap",
+    minWidth: 0,
+  },
+  cardAttention: {
+    ...shorthands.border("1px", "solid", tokens.colorPaletteDarkOrangeBorder1),
+    borderLeftWidth: "3px",
+    borderLeftColor: tokens.colorPaletteDarkOrangeForeground1,
+  },
+  heroTitle: {
+    letterSpacing: "-0.015em",
+    lineHeight: "1.3",
+  },
+  heroMetaBar: {
+    display: "flex",
+    alignItems: "center",
+    justifyContent: "space-between",
+    gap: "8px 14px",
+    flexWrap: "wrap",
+    minWidth: 0,
+  },
+  progressWrap: {
+    display: "flex",
+    flexDirection: "column",
+    gap: "6px",
+    paddingTop: "4px",
+    minWidth: 0,
+  },
   progressTrack: {
     width: "100%",
-    height: "6px",
+    height: "8px",
     borderRadius: "9999px",
     backgroundColor: tokens.colorNeutralBackground3,
     overflow: "hidden",
     display: "flex",
     gap: "2px",
   },
-  criteriaList: { marginTop: 0, marginBottom: 0, paddingLeft: "18px", display: "flex", flexDirection: "column", gap: "4px" },
+  progressLegend: {
+    display: "flex",
+    alignItems: "center",
+    justifyContent: "space-between",
+    gap: "8px",
+    flexWrap: "wrap",
+    minWidth: 0,
+  },
+  progressLegendItems: {
+    display: "flex",
+    alignItems: "center",
+    gap: "6px 12px",
+    flexWrap: "wrap",
+    minWidth: 0,
+  },
+  legendStat: {
+    display: "inline-flex",
+    alignItems: "center",
+    gap: "5px",
+    fontVariantNumeric: "tabular-nums",
+  },
+  legendDot: {
+    width: "7px",
+    height: "7px",
+    borderRadius: "9999px",
+    flexShrink: 0,
+  },
+  progressPct: {
+    fontVariantNumeric: "tabular-nums",
+    fontWeight: tokens.fontWeightSemibold,
+    color: tokens.colorNeutralForeground2,
+  },
+  // Mission brief / goal card ("What is wanted"): airy full-width objective spotlight + structured deliverables & criteria.
+  goalSpotlight: {
+    paddingTop: "14px",
+    paddingRight: "16px",
+    paddingBottom: "14px",
+    paddingLeft: "16px",
+    borderRadius: "12px",
+    backgroundColor: tokens.colorNeutralBackground2,
+    ...shorthands.border("1px", "solid", tokens.colorNeutralStroke2),
+    borderLeftWidth: "3px",
+    borderLeftColor: tokens.colorBrandStroke1,
+    minWidth: 0,
+  },
+  goalText: {
+    whiteSpace: "pre-wrap",
+    overflowWrap: "anywhere",
+    lineHeight: "1.65",
+    color: tokens.colorNeutralForeground1,
+    display: "block",
+  },
+  briefPanelsGrid: {
+    display: "grid",
+    gridTemplateColumns: "repeat(2, minmax(0, 1fr))",
+    gap: "12px",
+    alignItems: "stretch",
+    "@media (max-width: 720px)": { gridTemplateColumns: "1fr" },
+    minWidth: 0,
+  },
+  briefPanelsSingle: {
+    gridTemplateColumns: "1fr",
+  },
+  briefSubPanel: {
+    display: "flex",
+    flexDirection: "column",
+    gap: "8px",
+    paddingTop: "12px",
+    paddingRight: "14px",
+    paddingBottom: "12px",
+    paddingLeft: "14px",
+    borderRadius: "12px",
+    ...shorthands.border("1px", "solid", tokens.colorNeutralStroke2),
+    backgroundColor: tokens.colorNeutralBackground1,
+    minWidth: 0,
+  },
+  briefSubHeader: {
+    display: "flex",
+    alignItems: "center",
+    gap: "6px",
+    color: tokens.colorNeutralForeground2,
+  },
+  deliverablesList: {
+    display: "flex",
+    flexDirection: "column",
+    gap: "6px",
+    minWidth: 0,
+  },
+  deliverableRow: {
+    display: "flex",
+    alignItems: "center",
+    justifyContent: "space-between",
+    gap: "8px",
+    flexWrap: "wrap",
+    paddingTop: "6px",
+    paddingRight: "10px",
+    paddingBottom: "6px",
+    paddingLeft: "10px",
+    borderRadius: "8px",
+    backgroundColor: tokens.colorNeutralBackground2,
+    ...shorthands.border("1px", "solid", tokens.colorNeutralStroke2),
+    minWidth: 0,
+  },
+  deliverableName: {
+    display: "inline-flex",
+    alignItems: "center",
+    gap: "6px",
+    minWidth: 0,
+  },
+  deliverableIcon: {
+    color: tokens.colorNeutralForeground3,
+    flexShrink: 0,
+  },
+  criteriaList: {
+    marginTop: 0,
+    marginBottom: 0,
+    paddingLeft: 0,
+    listStyleType: "none",
+    display: "flex",
+    flexDirection: "column",
+    gap: "6px",
+    minWidth: 0,
+  },
+  criteriaItem: {
+    display: "flex",
+    alignItems: "flex-start",
+    gap: "7px",
+    fontSize: tokens.fontSizeBase200,
+    lineHeight: "1.5",
+    color: tokens.colorNeutralForeground1,
+    overflowWrap: "anywhere",
+    minWidth: 0,
+  },
+  criteriaIcon: {
+    color: tokens.colorBrandForeground1,
+    flexShrink: 0,
+    marginTop: "2px",
+  },
+  briefMetaGrid: {
+    display: "grid",
+    gridTemplateColumns: "repeat(auto-fit, minmax(min(100%, 210px), 1fr))",
+    gap: "10px 18px",
+    marginTop: 0,
+    marginRight: 0,
+    marginBottom: 0,
+    marginLeft: 0,
+    paddingTop: "12px",
+    borderTopWidth: "1px",
+    borderTopStyle: "solid",
+    borderTopColor: tokens.colorNeutralStroke2,
+    minWidth: 0,
+  },
+  briefMetaCell: {
+    display: "flex",
+    flexDirection: "column",
+    gap: "2px",
+    minWidth: 0,
+  },
+  briefMetaTerm: {
+    fontSize: tokens.fontSizeBase100,
+    fontWeight: tokens.fontWeightSemibold,
+    color: tokens.colorNeutralForeground3,
+    textTransform: "uppercase",
+    letterSpacing: "0.04em",
+  },
+  briefMetaValue: {
+    marginTop: 0,
+    marginRight: 0,
+    marginBottom: 0,
+    marginLeft: 0,
+    fontSize: tokens.fontSizeBase200,
+    color: tokens.colorNeutralForeground1,
+    overflowWrap: "anywhere",
+    minWidth: 0,
+  },
+  repoChipRow: {
+    display: "flex",
+    alignItems: "center",
+    gap: "6px",
+    flexWrap: "wrap",
+    marginTop: "2px",
+  },
+  repoChip: {
+    display: "inline-flex",
+    alignItems: "center",
+    gap: "4px",
+    paddingTop: "1px",
+    paddingRight: "7px",
+    paddingBottom: "1px",
+    paddingLeft: "7px",
+    borderRadius: "6px",
+    fontFamily: tokens.fontFamilyMonospace,
+    fontSize: tokens.fontSizeBase100,
+    color: tokens.colorNeutralForeground2,
+    backgroundColor: tokens.colorNeutralBackground3,
+    ...shorthands.border("1px", "solid", tokens.colorNeutralStroke2),
+  },
+  // Compact horizontal "Responsible now" strip.
+  responsibleEmptyCard: {
+    display: "flex",
+    alignItems: "center",
+    justifyContent: "space-between",
+    gap: "10px",
+    flexWrap: "wrap",
+    paddingTop: "11px",
+    paddingRight: "18px",
+    paddingBottom: "11px",
+    paddingLeft: "18px",
+    ...shorthands.border("1px", "solid", tokens.colorNeutralStroke2),
+    borderRadius: "14px",
+    backgroundColor: "var(--orbit-card-bg)",
+    boxShadow: "var(--orbit-soft-shadow)",
+    minWidth: 0,
+  },
+  responsibleGrid: {
+    display: "grid",
+    gridTemplateColumns: "repeat(auto-fit, minmax(min(100%, 340px), 1fr))",
+    gap: "10px",
+    listStyleType: "none",
+    marginTop: 0,
+    marginRight: 0,
+    marginBottom: 0,
+    marginLeft: 0,
+    paddingLeft: 0,
+    minWidth: 0,
+  },
+  responsibleGridSingle: {
+    gridTemplateColumns: "1fr",
+  },
+  responsibleCard: {
+    display: "flex",
+    alignItems: "flex-start",
+    gap: "10px",
+    paddingTop: "11px",
+    paddingRight: "14px",
+    paddingBottom: "11px",
+    paddingLeft: "13px",
+    borderRadius: "12px",
+    ...shorthands.border("1px", "solid", tokens.colorNeutralStroke2),
+    borderLeftWidth: "3px",
+    borderLeftColor: tokens.colorBrandStroke1,
+    backgroundColor: tokens.colorNeutralBackground2,
+    minWidth: 0,
+  },
+  responsibleCardOwner: {
+    ...shorthands.borderColor(tokens.colorPaletteDarkOrangeBorder1),
+    borderLeftColor: tokens.colorPaletteDarkOrangeForeground1,
+    backgroundColor: tokens.colorPaletteMarigoldBackground1,
+  },
+  responsibleBody: {
+    display: "flex",
+    flexDirection: "column",
+    gap: "3px",
+    flexGrow: 1,
+    minWidth: 0,
+  },
   fileRow: {
     display: "flex",
     alignItems: "center",
@@ -149,10 +455,11 @@ const useStyles = makeStyles({
     backgroundColor: tokens.colorBrandBackground2,
     fontWeight: tokens.fontWeightSemibold,
   },
+  // Full-width top-to-bottom interactive execution tree.
   planTree: {
     display: "flex",
     flexDirection: "column",
-    gap: "8px",
+    gap: "10px",
     listStyleType: "none",
     marginTop: 0,
     marginRight: 0,
@@ -161,43 +468,46 @@ const useStyles = makeStyles({
     paddingLeft: 0,
     minWidth: 0,
   },
-  // Nested children branch with vertical guide rail + subtle elbow connectors for clear hierarchy.
   treeBranch: {
     display: "flex",
     flexDirection: "column",
-    gap: "8px",
+    gap: "10px",
     listStyleType: "none",
-    marginTop: "8px",
+    marginTop: "10px",
     marginRight: 0,
     marginBottom: 0,
-    marginLeft: "17px",
-    paddingLeft: "18px",
+    marginLeft: "20px",
+    paddingLeft: "22px",
     borderLeftWidth: "2px",
     borderLeftStyle: "solid",
     borderLeftColor: tokens.colorNeutralStroke2,
     minWidth: 0,
+    "@media (max-width: 639px)": { marginLeft: "11px", paddingLeft: "14px" },
   },
-  treeBranchFlat: { marginLeft: "6px", paddingLeft: "10px" },
+  treeBranchFlat: { marginLeft: "6px", paddingLeft: "12px" },
   treeNode: { position: "relative", minWidth: 0 },
   treeNodeChild: {
     "::before": {
       content: '""',
       position: "absolute",
-      left: "-18px",
-      top: "23px",
-      width: "16px",
+      left: "-22px",
+      top: "24px",
+      width: "20px",
       height: "2px",
+      borderTopRightRadius: "2px",
+      borderBottomRightRadius: "2px",
       backgroundColor: tokens.colorNeutralStroke2,
+      "@media (max-width: 639px)": { left: "-14px", width: "12px" },
     },
   },
   treeCard: {
     display: "flex",
     flexDirection: "column",
     gap: "6px",
-    paddingTop: "10px",
-    paddingRight: "12px",
-    paddingBottom: "10px",
-    paddingLeft: "10px",
+    paddingTop: "12px",
+    paddingRight: "14px",
+    paddingBottom: "12px",
+    paddingLeft: "12px",
     borderRadius: "12px",
     ...shorthands.border("1px", "solid", tokens.colorNeutralStroke2),
     backgroundColor: tokens.colorNeutralBackground2,
@@ -212,6 +522,13 @@ const useStyles = makeStyles({
   treeCardRoot: {
     backgroundColor: "var(--orbit-card-bg)",
     ...shorthands.border("1px", "solid", tokens.colorNeutralStroke1),
+    boxShadow: "var(--orbit-soft-shadow)",
+  },
+  treeCardBranch: {
+    backgroundColor: "var(--orbit-card-bg)",
+    ...shorthands.border("1px", "solid", tokens.colorNeutralStroke2),
+    borderLeftWidth: "3px",
+    borderLeftColor: tokens.colorBrandStroke2,
   },
   treeCardAttention: {
     borderLeftWidth: "3px",
@@ -228,7 +545,7 @@ const useStyles = makeStyles({
   treeRowLayout: {
     display: "flex",
     alignItems: "flex-start",
-    gap: "6px",
+    gap: "8px",
     minWidth: 0,
   },
   treeToggleSlot: {
@@ -238,7 +555,7 @@ const useStyles = makeStyles({
     display: "inline-flex",
     alignItems: "center",
     justifyContent: "center",
-    marginTop: "1px",
+    marginTop: "0px",
   },
   treeToggleBtn: {
     minWidth: "24px",
@@ -250,8 +567,8 @@ const useStyles = makeStyles({
     paddingLeft: 0,
   },
   treeLeafDot: {
-    width: "7px",
-    height: "7px",
+    width: "8px",
+    height: "8px",
     borderRadius: "9999px",
     backgroundColor: tokens.colorNeutralStroke1,
   },
@@ -261,39 +578,151 @@ const useStyles = makeStyles({
   treeContent: {
     display: "flex",
     flexDirection: "column",
-    gap: "5px",
+    gap: "6px",
     flexGrow: 1,
     minWidth: 0,
   },
-  rowHead: { display: "flex", alignItems: "flex-start", justifyContent: "space-between", gap: "8px", minWidth: 0 },
-  rowMain: { display: "flex", alignItems: "center", gap: "8px", flexWrap: "wrap", flexGrow: 1, minWidth: 0 },
-  rowControls: { display: "flex", alignItems: "center", gap: "4px", flexShrink: 0 },
-  metaLine: { display: "flex", alignItems: "center", gap: "6px", flexWrap: "wrap", minWidth: 0 },
+  rowHead: {
+    display: "flex",
+    alignItems: "flex-start",
+    justifyContent: "space-between",
+    gap: "8px 12px",
+    flexWrap: "wrap",
+    minWidth: 0,
+  },
+  rowMain: {
+    display: "flex",
+    alignItems: "center",
+    gap: "8px",
+    flexWrap: "wrap",
+    flexGrow: 1,
+    flexBasis: "240px",
+    minWidth: 0,
+    "@media (max-width: 639px)": { flexBasis: "100%" },
+  },
+  nodeTitle: {
+    lineHeight: "1.4",
+  },
+  rowControls: {
+    display: "flex",
+    alignItems: "center",
+    gap: "6px",
+    flexShrink: 0,
+    marginLeft: "auto",
+    flexWrap: "wrap",
+    "@media (max-width: 639px)": { marginLeft: 0 },
+  },
+  branchProgressPill: {
+    display: "inline-flex",
+    alignItems: "center",
+    gap: "6px",
+    paddingTop: "2px",
+    paddingRight: "8px",
+    paddingBottom: "2px",
+    paddingLeft: "7px",
+    borderRadius: "9999px",
+    backgroundColor: tokens.colorNeutralBackground3,
+    ...shorthands.border("1px", "solid", tokens.colorNeutralStroke2),
+    fontSize: tokens.fontSizeBase100,
+    fontWeight: tokens.fontWeightSemibold,
+    fontVariantNumeric: "tabular-nums",
+    color: tokens.colorNeutralForeground2,
+    whiteSpace: "nowrap",
+    flexShrink: 0,
+  },
+  branchProgressDone: {
+    backgroundColor: tokens.colorPaletteGreenBackground1,
+    ...shorthands.borderColor(tokens.colorPaletteGreenBorder1),
+    color: tokens.colorPaletteGreenForeground1,
+  },
+  branchMiniTrack: {
+    width: "26px",
+    height: "4px",
+    borderRadius: "9999px",
+    backgroundColor: tokens.colorNeutralStroke2,
+    overflow: "hidden",
+    flexShrink: 0,
+  },
+  branchMiniFill: {
+    display: "block",
+    height: "100%",
+    borderRadius: "9999px",
+  },
+  partGoalPreview: {
+    color: tokens.colorNeutralForeground2,
+    lineHeight: "1.5",
+    overflowWrap: "anywhere",
+    display: "-webkit-box",
+    WebkitLineClamp: 2,
+    WebkitBoxOrient: "vertical",
+    overflow: "hidden",
+    minWidth: 0,
+  },
+  metaLine: { display: "flex", alignItems: "center", gap: "8px", flexWrap: "wrap", minWidth: 0 },
   deptChip: {
     display: "inline-flex",
     alignItems: "center",
     paddingTop: "1px",
-    paddingRight: "7px",
+    paddingRight: "8px",
     paddingBottom: "1px",
-    paddingLeft: "7px",
+    paddingLeft: "8px",
     borderRadius: "9999px",
     fontSize: tokens.fontSizeBase100,
     color: tokens.colorNeutralForeground2,
     backgroundColor: tokens.colorNeutralBackground3,
     ...shorthands.border("1px", "solid", tokens.colorNeutralStroke2),
   },
+  partFileChip: {
+    display: "inline-flex",
+    alignItems: "center",
+    gap: "4px",
+    paddingTop: "1px",
+    paddingRight: "7px",
+    paddingBottom: "1px",
+    paddingLeft: "6px",
+    borderRadius: "6px",
+    fontSize: tokens.fontSizeBase100,
+    color: tokens.colorNeutralForeground2,
+    backgroundColor: tokens.colorNeutralBackground1,
+    ...shorthands.border("1px", "solid", tokens.colorNeutralStroke2),
+    maxWidth: "100%",
+    overflowWrap: "anywhere",
+  },
+  depStrip: {
+    display: "inline-flex",
+    alignItems: "flex-start",
+    gap: "6px",
+    alignSelf: "flex-start",
+    paddingTop: "4px",
+    paddingRight: "9px",
+    paddingBottom: "4px",
+    paddingLeft: "8px",
+    borderRadius: "8px",
+    backgroundColor: tokens.colorNeutralBackground3,
+    color: tokens.colorNeutralForeground2,
+    fontSize: tokens.fontSizeBase200,
+    lineHeight: "1.4",
+    overflowWrap: "anywhere",
+    minWidth: 0,
+    maxWidth: "100%",
+  },
+  depIcon: {
+    flexShrink: 0,
+    marginTop: "2px",
+    color: tokens.colorNeutralForeground3,
+  },
   detailsDrawer: {
     marginTop: "4px",
-    paddingTop: "10px",
-    paddingRight: "12px",
-    paddingBottom: "10px",
-    paddingLeft: "12px",
+    paddingTop: "12px",
+    paddingRight: "14px",
+    paddingBottom: "12px",
+    paddingLeft: "14px",
     borderRadius: "10px",
     ...shorthands.border("1px", "solid", tokens.colorNeutralStroke2),
     backgroundColor: tokens.colorNeutralBackground1,
     display: "flex",
     flexDirection: "column",
-    gap: "8px",
+    gap: "10px",
     minWidth: 0,
   },
   disclosureToggle: {
@@ -336,6 +765,22 @@ const useStyles = makeStyles({
     ...shorthands.border("2px", "solid", "var(--orbit-card-bg)"),
   },
 });
+
+function SectionHeader({ icon, tone, title, extra, actions }: { icon: ReactNode; tone: IconTone; title: string; extra?: ReactNode; actions?: ReactNode }) {
+  const s = useStyles();
+  return (
+    <div className={s.sectionHeader}>
+      <div className={s.sectionTitleRow}>
+        <IconBadge icon={icon} tone={tone} size="sm" />
+        <Text weight="semibold" size={400}>
+          {title}
+        </Text>
+        {extra}
+      </div>
+      {actions}
+    </div>
+  );
+}
 
 type Go = (page: OfficePage, item?: string | null, tab?: string | null) => void;
 
@@ -885,6 +1330,9 @@ function AssignmentTreeItem({
   const friendlyDeps = a.brief.dependsOn.map((k) => titleByUnitKey.get(k) ?? k);
   const needsOwnerCallout = a.waitingOn !== null && a.waitingOn !== "team" && a.state !== "WAITING_FOR_SUBORDINATES";
   const showReasonLine = isAttention || (a.reason !== null && a.state !== "WAITING_FOR_SUBORDINATES" && a.state !== "COMPLETED");
+  const trimmedGoal = a.brief.goal.trim();
+  const showPartGoal = part && trimmedGoal !== "" && trimmedGoal !== a.title.trim();
+  const progressPct = progress !== null && progress.total > 0 ? Math.round((progress.done / progress.total) * 100) : 0;
   return (
     <li
       role="treeitem"
@@ -896,7 +1344,7 @@ function AssignmentTreeItem({
       <div
         className={mergeClasses(
           s.treeCard,
-          depth === 0 && s.treeCardRoot,
+          depth === 0 ? s.treeCardRoot : hasChildren ? s.treeCardBranch : undefined,
           isAttention ? s.treeCardAttention : isDone ? s.treeCardDone : isActive ? s.treeCardActive : undefined,
         )}
       >
@@ -922,21 +1370,25 @@ function AssignmentTreeItem({
           <div className={s.treeContent}>
             <div className={s.rowHead}>
               <div className={s.rowMain}>
-                <Text weight="semibold" size={300} className={o.wrap}>
+                <Text weight="semibold" size={300} className={mergeClasses(o.wrap, s.nodeTitle)}>
                   {a.title}
                 </Text>
-                {progress !== null && (
-                  <Badge
-                    appearance="tint"
-                    color={progress.done === progress.total ? "success" : "subtle"}
-                    size="small"
-                    style={{ borderRadius: "9999px", flexShrink: 0 }}
-                  >
-                    {t("office.mission.branchProgress", { done: progress.done, total: progress.total })}
-                  </Badge>
-                )}
               </div>
               <div className={s.rowControls}>
+                {progress !== null && (
+                  <span className={mergeClasses(s.branchProgressPill, progress.done === progress.total && s.branchProgressDone)}>
+                    <span className={s.branchMiniTrack} aria-hidden>
+                      <span
+                        className={s.branchMiniFill}
+                        style={{
+                          width: `${progressPct}%`,
+                          backgroundColor: progress.done === progress.total ? tokens.colorPaletteGreenBackground3 : tokens.colorBrandBackground,
+                        }}
+                      />
+                    </span>
+                    <span>{t("office.mission.branchProgress", { done: progress.done, total: progress.total })}</span>
+                  </span>
+                )}
                 <StateBadge text={ASSIGNMENT_STATE_TEXT[a.state]} state={a.state} />
                 <Button
                   type="button"
@@ -951,18 +1403,34 @@ function AssignmentTreeItem({
                 {part && <PartActions a={a} c={c} go={go} onInspectRun={onInspectRun} />}
               </div>
             </div>
+            {showPartGoal && (
+              <Text size={200} className={s.partGoalPreview} title={trimmedGoal}>
+                {trimmedGoal}
+              </Text>
+            )}
             <div className={s.metaLine}>
-              <EmployeeAvatar name={a.employeeName} employeeId={a.employeeId} size="sm" />
+              <EmployeeAvatar name={a.employeeName} employeeId={a.employeeId} size="xs" />
               <Link as="button" onClick={() => go("employee", a.employeeId)} style={{ fontSize: tokens.fontSizeBase200, fontWeight: 600 }}>
                 {a.employeeName}
               </Link>
               {a.pinned.departmentName && <span className={s.deptChip}>{a.pinned.departmentName}</span>}
-              {friendlyDeps.length > 0 && a.state !== "COMPLETED" && (
-                <Text size={200} className={o.muted}>
-                  · {t("office.mission.waitsForFriendly", { deps: friendlyDeps.join(", ") })}
-                </Text>
-              )}
+              {part &&
+                a.brief.deliverables.map((d) => (
+                  <span key={d.name} className={s.partFileChip}>
+                    <Document16Regular aria-hidden style={{ flexShrink: 0, color: tokens.colorNeutralForeground3 }} />
+                    <span>
+                      {d.name}
+                      {d.required ? "" : ` (${t("office.assign.optionalTag")})`}
+                    </span>
+                  </span>
+                ))}
             </div>
+            {friendlyDeps.length > 0 && a.state !== "COMPLETED" && (
+              <div className={s.depStrip}>
+                <Clock16Regular className={s.depIcon} aria-hidden />
+                <span>{t("office.mission.waitsForFriendly", { deps: friendlyDeps.join(", ") })}</span>
+              </div>
+            )}
             {(showReasonLine || needsOwnerCallout) && (
               <Text size={200} className={mergeClasses(isAttention ? o.danger : o.warn, o.wrap)}>
                 {showReasonLine ? (a.reason ?? "") : ""}
@@ -990,6 +1458,27 @@ function AssignmentTreeItem({
             {showDetails && (
               <div className={s.detailsDrawer} aria-label={t("office.mission.nodeDetailsAria", { title: a.title })}>
                 <dl className={o.dl}>
+                  {part && trimmedGoal !== "" && (
+                    <>
+                      <dt className={o.dt}>{t("office.mission.detailGoal")}</dt>
+                      <dd className={mergeClasses(o.dd, s.plain)}>{trimmedGoal}</dd>
+                    </>
+                  )}
+                  {part && a.brief.acceptanceCriteria.length > 0 && (
+                    <>
+                      <dt className={o.dt}>{t("office.mission.acceptedWhen")}</dt>
+                      <dd className={o.dd}>
+                        <ul className={s.criteriaList}>
+                          {a.brief.acceptanceCriteria.map((criterion, idx) => (
+                            <li key={`${idx}:${criterion}`} className={s.criteriaItem}>
+                              <CheckmarkCircle16Regular className={s.criteriaIcon} aria-hidden />
+                              <span>{criterion}</span>
+                            </li>
+                          ))}
+                        </ul>
+                      </dd>
+                    </>
+                  )}
                   <dt className={o.dt}>{t("office.mission.detailReviewer")}</dt>
                   <dd className={o.dd}>{facts.join(" · ")}</dd>
                   <dt className={o.dt}>{t("office.mission.detailAttempts")}</dt>
@@ -1120,17 +1609,43 @@ function ResponsibleNowCard({ m, go }: { m: MissionDetail; go: Go }) {
   const { t } = useI18n();
   const s = useStyles();
   const o = useOfficeStyles();
+  const hasOwnerAction = m.responsibleNow.some((r) => r.employeeId === null);
+  if (m.responsibleNow.length === 0) {
+    return (
+      <section className={s.responsibleEmptyCard} aria-label={t("office.mission.responsibleNow")}>
+        <div className={s.sectionTitleRow}>
+          <IconBadge icon={<People16Regular />} tone="neutral" size="sm" />
+          <Text weight="semibold" size={300}>
+            {t("office.mission.responsibleNow")}
+          </Text>
+        </div>
+        <Text size={200} className={o.muted}>
+          {t("office.mission.nobodyNow")}
+        </Text>
+      </section>
+    );
+  }
   return (
     <section className={o.card} aria-label={t("office.mission.responsibleNow")}>
-      <Text weight="semibold" size={400}>
-        {t("office.mission.responsibleNow")}
-      </Text>
-      {m.responsibleNow.length === 0 ? (
-        <Text className={o.muted}>{t("office.mission.nobodyNow")}</Text>
-      ) : (
-        <ul className={o.list} aria-label={t("office.mission.responsibleNowAria")}>
-          {m.responsibleNow.map((r, i) => (
-            <li key={`${r.assignmentId}:${i}`} className={o.item}>
+      <SectionHeader
+        icon={<Flash16Regular />}
+        tone={hasOwnerAction ? "warning" : "teal"}
+        title={t("office.mission.responsibleNow")}
+        extra={
+          <Badge appearance="tint" color={hasOwnerAction ? "warning" : "informative"} size="small" style={{ borderRadius: "9999px" }}>
+            {m.responsibleNow.length}
+          </Badge>
+        }
+      />
+      <ul className={mergeClasses(s.responsibleGrid, m.responsibleNow.length === 1 && s.responsibleGridSingle)} aria-label={t("office.mission.responsibleNowAria")}>
+        {m.responsibleNow.map((r, i) => (
+          <li key={`${r.assignmentId}:${i}`} className={mergeClasses(s.responsibleCard, r.employeeId === null && s.responsibleCardOwner)}>
+            {r.employeeId !== null ? (
+              <EmployeeAvatar name={r.name} employeeId={r.employeeId} size="sm" />
+            ) : (
+              <IconBadge icon={<Person16Regular />} tone="warning" size="md" />
+            )}
+            <div className={s.responsibleBody}>
               <Text size={300} className={o.wrap}>
                 {r.employeeId !== null ? (
                   <Link as="button" inline onClick={() => go("employee", r.employeeId)}>
@@ -1144,10 +1659,10 @@ function ResponsibleNowCard({ m, go }: { m: MissionDetail; go: Go }) {
               <Text size={200} className={mergeClasses(o.muted, s.plain)}>
                 {t("office.mission.why", { why: r.why })}
               </Text>
-            </li>
-          ))}
-        </ul>
-      )}
+            </div>
+          </li>
+        ))}
+      </ul>
     </section>
   );
 }
@@ -1228,12 +1743,23 @@ function Question({ c, asker, assignments, onDone, onLoadLatest }: { c: Clarific
 
 function Questions({ m, onDone, onLoadLatest }: { m: MissionDetail; onDone: () => void; onLoadLatest: () => void }) {
   const { t } = useI18n();
+  const s = useStyles();
   const o = useOfficeStyles();
+  const openCount = m.clarifications.filter((c) => c.state === "open").length;
   return (
-    <section className={o.card} aria-label={t("office.mission.questions")}>
-      <Text weight="semibold" size={400}>
-        {t("office.mission.questions")}
-      </Text>
+    <section className={mergeClasses(o.card, openCount > 0 && s.cardAttention)} aria-label={t("office.mission.questions")}>
+      <SectionHeader
+        icon={<QuestionCircle16Regular />}
+        tone={openCount > 0 ? "warning" : "neutral"}
+        title={t("office.mission.questions")}
+        extra={
+          openCount > 0 ? (
+            <Badge appearance="tint" color="warning" size="small" style={{ borderRadius: "9999px" }}>
+              {t("office.mission.openQuestionsCount", { count: openCount })}
+            </Badge>
+          ) : undefined
+        }
+      />
       <ul className={o.list} aria-label={t("office.mission.questionsAria")}>
         {m.clarifications.map((c) => (
           <Question key={c.id} c={c} asker={m.assignments.find((a) => a.id === c.askerAssignmentId) ?? null} assignments={m.assignments} onDone={onDone} onLoadLatest={onLoadLatest} />
@@ -1311,9 +1837,7 @@ function Shares({ m, onDone }: { m: MissionDetail; onDone: () => void }) {
   const o = useOfficeStyles();
   return (
     <section className={o.card} aria-label={t("office.mission.shares")}>
-      <Text weight="semibold" size={400}>
-        {t("office.mission.shares")}
-      </Text>
+      <SectionHeader icon={<Share16Regular />} tone="neutral" title={t("office.mission.shares")} />
       <Text size={200} className={o.muted}>
         {t("office.mission.sharesSub")}
       </Text>
@@ -1829,6 +2353,173 @@ function MissionTimeline({ items, assignments }: { items: readonly TimelineEntry
   );
 }
 
+function MissionBriefCard({
+  m,
+  latestRootHandoff,
+  showAdvanced,
+  onToggleAdvanced,
+}: {
+  m: MissionDetail;
+  latestRootHandoff: HandoffView | null;
+  showAdvanced: boolean;
+  onToggleAdvanced: () => void;
+}) {
+  const { t } = useI18n();
+  const s = useStyles();
+  const o = useOfficeStyles();
+  const creator = humanizeActor(m.createdBy, m.assignments, t);
+  const hasDeliverables = m.deliverables.length > 0;
+  const hasCriteria = m.acceptanceCriteria.length > 0;
+  const repos = m.repositories ?? [];
+  return (
+    <section className={o.card} aria-label={t("office.mission.whatIsWanted")}>
+      <SectionHeader icon={<Target16Regular />} tone="brand" title={t("office.mission.whatIsWanted")} />
+      <div className={s.goalSpotlight}>
+        <Text size={300} className={s.goalText}>
+          {m.goal}
+        </Text>
+      </div>
+      {(hasDeliverables || hasCriteria) && (
+        <div className={mergeClasses(s.briefPanelsGrid, (!hasDeliverables || !hasCriteria) && s.briefPanelsSingle)}>
+          {hasDeliverables && (
+            <div className={s.briefSubPanel}>
+              <div className={s.briefSubHeader}>
+                <Document16Regular aria-hidden />
+                <Text size={200} weight="semibold">
+                  {t("office.assign.deliverables")}
+                </Text>
+              </div>
+              <div className={s.deliverablesList} role="group" aria-label={t("office.assign.deliverables")}>
+                {m.deliverables.map((d) => {
+                  const delivered = latestRootHandoff !== null && latestRootHandoff.artifacts.some((art) => art.name === d.name);
+                  const isMissing = latestRootHandoff !== null && d.required && (!delivered || latestRootHandoff.missing.includes(d.name));
+                  return (
+                    <div key={d.name} className={s.deliverableRow}>
+                      <span className={s.deliverableName}>
+                        <Document16Regular className={s.deliverableIcon} aria-hidden />
+                        <Text size={200} weight="medium" className={o.wrap}>
+                          {d.name}
+                          {d.required ? "" : ` (${t("office.assign.optionalTag")})`}
+                        </Text>
+                      </span>
+                      {latestRootHandoff !== null && delivered && !isMissing && (
+                        <Badge appearance="tint" color="success" size="small">
+                          {t("office.mission.deliverableDelivered", { revision: latestRootHandoff.revision })}
+                        </Badge>
+                      )}
+                      {latestRootHandoff !== null && isMissing && (
+                        <Badge appearance="tint" color="danger" size="small">
+                          {t("office.mission.deliverableNotDelivered", { revision: latestRootHandoff.revision })}
+                        </Badge>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+          {hasCriteria && (
+            <div className={s.briefSubPanel}>
+              <div className={s.briefSubHeader}>
+                <CheckmarkCircle16Regular aria-hidden />
+                <Text size={200} weight="semibold">
+                  {t("office.mission.acceptedWhen")}
+                </Text>
+              </div>
+              <ul className={s.criteriaList}>
+                {m.acceptanceCriteria.map((criterion, idx) => (
+                  <li key={`${idx}:${criterion}`} className={s.criteriaItem}>
+                    <CheckmarkCircle16Regular className={s.criteriaIcon} aria-hidden />
+                    <span>{criterion}</span>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
+        </div>
+      )}
+      <dl className={s.briefMetaGrid}>
+        {m.target !== null && (
+          <div className={s.briefMetaCell}>
+            <dt className={s.briefMetaTerm}>{t("office.mission.givenTo")}</dt>
+            <dd className={s.briefMetaValue}>{givenToPlainText(t, m.target)}</dd>
+          </div>
+        )}
+        {repos.length > 0 && (
+          <div className={s.briefMetaCell}>
+            <dt className={s.briefMetaTerm}>{t("office.repos.title")}</dt>
+            <dd className={s.briefMetaValue}>
+              <div className={s.repoChipRow}>
+                {repos.map((r) => (
+                  <span key={`${r.source}:${r.fullName}:${r.branch ?? ""}`} className={s.repoChip}>
+                    <Code16Regular aria-hidden style={{ flexShrink: 0 }} />
+                    <span>
+                      {r.fullName}
+                      {r.branch === null ? "" : ` (${r.branch})`}
+                    </span>
+                  </span>
+                ))}
+              </div>
+            </dd>
+          </div>
+        )}
+        <div className={s.briefMetaCell}>
+          <dt className={s.briefMetaTerm}>{t("office.mission.created")}</dt>
+          <dd className={s.briefMetaValue} title={creator.raw ?? undefined}>
+            {t("office.mission.createdBy", { at: when(m.createdAt), by: creator.label })}
+          </dd>
+        </div>
+      </dl>
+      <Button
+        type="button"
+        size="small"
+        appearance="subtle"
+        className={s.disclosureToggle}
+        icon={showAdvanced ? <ChevronUp16Regular /> : <ChevronDown16Regular />}
+        iconPosition="after"
+        aria-expanded={showAdvanced}
+        onClick={onToggleAdvanced}
+      >
+        {showAdvanced ? t("office.mission.hideAdvancedDetails") : t("office.mission.advancedDetails")}
+      </Button>
+      {showAdvanced && (
+        <div className={s.detailsDrawer}>
+          <dl className={o.dl}>
+            {m.target !== null && (
+              <>
+                <dt className={o.dt}>{t("office.mission.detailRouting")}</dt>
+                <dd className={o.dd}>{givenToText(t, m.target)}</dd>
+              </>
+            )}
+            {!hasDeliverables && (
+              <>
+                <dt className={o.dt}>{t("office.assign.deliverables")}</dt>
+                <dd className={o.dd}>{t("office.mission.noneNamed")}</dd>
+              </>
+            )}
+            {!hasCriteria && (
+              <>
+                <dt className={o.dt}>{t("office.mission.acceptedWhen")}</dt>
+                <dd className={o.dd}>{t("office.mission.noCriteriaNamed")}</dd>
+              </>
+            )}
+            <dt className={o.dt}>{t("office.mission.acceptedBy")}</dt>
+            <dd className={o.dd}>{m.acceptanceMode === "owner_review" ? t("office.mission.ownerYou") : t("office.mission.itsManager")}</dd>
+            <dt className={o.dt}>{t("office.sources.title")}</dt>
+            <dd className={o.dd}>{m.sourceRevisionIds.length === 0 ? t("office.mission.nonePinned") : t("office.mission.sourcesPinned", { count: m.sourceRevisionIds.length })}</dd>
+            {repos.length === 0 && (
+              <>
+                <dt className={o.dt}>{t("office.repos.title")}</dt>
+                <dd className={o.dd}>{t("office.mission.none")}</dd>
+              </>
+            )}
+          </dl>
+        </div>
+      )}
+    </section>
+  );
+}
+
 export function MissionPage({ id, tab, go }: { id: string; tab: string | null; go: Go }) {
   const { t } = useI18n();
   const s = useStyles();
@@ -1873,11 +2564,13 @@ export function MissionPage({ id, tab, go }: { id: string; tab: string | null; g
   const onAdvancedTab = (ADVANCED_MISSION_TABS as readonly string[]).includes(current);
   // The root's question, when the mission lists it, is answered where the questions are.
   const rootAsked = root !== null && m.clarifications.some((c) => c.askerAssignmentId === root.id && c.state === "open" && c.addressee === "owner");
+  const hasOpenQuestions = m.clarifications.some((c) => c.state === "open");
   const doneCount = parts.filter((p) => p.state === "COMPLETED").length;
   const awaitingCount = parts.filter((p) => p.state === "AWAITING_ACCEPTANCE" || p.state === "REVIEWING").length;
   const workingCount = parts.filter((p) => p.state === "RUNNING" || p.state === "RECOVERING" || p.state === "ASSIGNED" || p.state === "ANSWERING" || p.state === "WAITING_FOR_SUBORDINATES").length;
+  const blockedCount = parts.filter((p) => p.state === "BLOCKED" || p.state === "FAILED_FINAL").length;
   const queuedCount = parts.filter((p) => p.state === "QUEUED").length;
-  const creator = humanizeActor(m.createdBy, m.assignments, t);
+  const donePct = parts.length > 0 ? Math.round((doneCount / parts.length) * 100) : 0;
   const rootRunWaiting = root?.lastRun && (root.lastRun.state === "waiting_for_resources" || root.lastRun.state === "unschedulable") ? root.lastRun : null;
   const awaitingOwnerAcceptance = root?.state === "AWAITING_ACCEPTANCE" && root.actions.includes("accept");
   const latestRootHandoff = root === null ? null : (m.handoffs.filter((h) => h.assignmentId === root.id).sort((x, y) => y.revision - x.revision)[0] ?? null);
@@ -1885,7 +2578,7 @@ export function MissionPage({ id, tab, go }: { id: string; tab: string | null; g
     <div className={o.page}>
       <section className={o.heroCard} aria-label={m.title}>
         <div className={o.between} style={{ alignItems: "flex-start" }}>
-          <Text as="h2" weight="semibold" size={600} className={mergeClasses(o.wrap, o.headingReset)}>
+          <Text as="h2" weight="semibold" size={600} className={mergeClasses(o.wrap, o.headingReset, s.heroTitle)}>
             {m.title}
           </Text>
           {m.handoffs.length > 0 && current !== "handoffs" && (
@@ -1894,46 +2587,65 @@ export function MissionPage({ id, tab, go }: { id: string; tab: string | null; g
             </Button>
           )}
         </div>
-        <div className={o.row}>
-          <StateBadge text={ASSIGNMENT_STATE_TEXT[m.assignment.state]} state={m.assignment.state} />
-          <EmployeeAvatar name={m.assignment.employeeName} employeeId={m.assignment.employeeId} size="sm" />
-          <Text size={200} className={o.wrap}>
-            {t("office.mission.heldByPrefix")}
-            <Link as="button" onClick={() => go("employee", m.assignment.employeeId)}>
-              {m.assignment.employeeName}
-            </Link>
-            {m.deadline ? t("office.work.due", { at: when(m.deadline) }) : ""}
-            {m.nextAction ? t("office.work.next", { next: m.nextAction }) : ""}
-          </Text>
+        <div className={s.heroMetaBar}>
+          <div className={o.row}>
+            <StateBadge text={ASSIGNMENT_STATE_TEXT[m.assignment.state]} state={m.assignment.state} />
+            <EmployeeAvatar name={m.assignment.employeeName} employeeId={m.assignment.employeeId} size="xs" />
+            <Text size={200} className={o.wrap}>
+              {t("office.mission.heldByPrefix")}
+              <Link as="button" onClick={() => go("employee", m.assignment.employeeId)}>
+                {m.assignment.employeeName}
+              </Link>
+              {m.deadline ? t("office.work.due", { at: when(m.deadline) }) : ""}
+              {m.nextAction ? t("office.work.next", { next: m.nextAction }) : ""}
+            </Text>
+          </div>
+          <AsOf at={mission.loadedAt} />
         </div>
         {m.assignment.state === "QUEUED" && m.queuedBehind && <QueuedBehindCallout employeeName={m.assignment.employeeName} queuedBehind={m.queuedBehind} go={go} />}
         {parts.length > 0 && (
-          <div className={o.stack} style={{ gap: "6px" }}>
+          <div className={s.progressWrap}>
             <div className={s.progressTrack} aria-hidden>
               {doneCount > 0 && <div style={{ flexGrow: doneCount, backgroundColor: tokens.colorPaletteGreenBackground3 }} />}
               {awaitingCount > 0 && <div style={{ flexGrow: awaitingCount, backgroundColor: tokens.colorPaletteMarigoldBackground3 }} />}
               {workingCount > 0 && <div style={{ flexGrow: workingCount, backgroundColor: tokens.colorBrandBackground }} />}
+              {blockedCount > 0 && <div style={{ flexGrow: blockedCount, backgroundColor: tokens.colorPaletteRedBackground3 }} />}
               {queuedCount > 0 && <div style={{ flexGrow: queuedCount, backgroundColor: tokens.colorNeutralStroke1 }} />}
             </div>
-            <div className={o.row} style={{ gap: "8px" }}>
-              <Text size={200} weight="semibold">
-                {t("office.mission.progressParts", { done: doneCount, total: parts.length })}
+            <div className={s.progressLegend}>
+              <div className={s.progressLegendItems}>
+                <Text size={200} weight="semibold" className={s.legendStat}>
+                  <span className={s.legendDot} style={{ backgroundColor: tokens.colorPaletteGreenBackground3 }} aria-hidden />
+                  {t("office.mission.progressParts", { done: doneCount, total: parts.length })}
+                </Text>
+                {awaitingCount > 0 && (
+                  <Text size={200} className={mergeClasses(o.warn, s.legendStat)}>
+                    <span className={s.legendDot} style={{ backgroundColor: tokens.colorPaletteMarigoldBackground3 }} aria-hidden />
+                    {t("office.mission.progressAwaiting", { count: awaitingCount })}
+                  </Text>
+                )}
+                {workingCount > 0 && (
+                  <Text size={200} className={mergeClasses(o.muted, s.legendStat)}>
+                    <span className={s.legendDot} style={{ backgroundColor: tokens.colorBrandBackground }} aria-hidden />
+                    {t("office.mission.progressWorking", { count: workingCount })}
+                  </Text>
+                )}
+                {blockedCount > 0 && (
+                  <Text size={200} className={mergeClasses(o.danger, s.legendStat)}>
+                    <span className={s.legendDot} style={{ backgroundColor: tokens.colorPaletteRedBackground3 }} aria-hidden />
+                    {t("office.mission.progressBlocked", { count: blockedCount })}
+                  </Text>
+                )}
+                {queuedCount > 0 && (
+                  <Text size={200} className={mergeClasses(o.muted, s.legendStat)}>
+                    <span className={s.legendDot} style={{ backgroundColor: tokens.colorNeutralStroke1 }} aria-hidden />
+                    {t("office.mission.progressQueued", { count: queuedCount })}
+                  </Text>
+                )}
+              </div>
+              <Text size={200} className={s.progressPct}>
+                {donePct}%
               </Text>
-              {awaitingCount > 0 && (
-                <Text size={200} className={o.warn}>
-                  · {t("office.mission.progressAwaiting", { count: awaitingCount })}
-                </Text>
-              )}
-              {workingCount > 0 && (
-                <Text size={200} className={o.muted}>
-                  · {t("office.mission.progressWorking", { count: workingCount })}
-                </Text>
-              )}
-              {queuedCount > 0 && (
-                <Text size={200} className={o.muted}>
-                  · {t("office.mission.progressQueued", { count: queuedCount })}
-                </Text>
-              )}
             </div>
           </div>
         )}
@@ -1954,7 +2666,6 @@ export function MissionPage({ id, tab, go }: { id: string; tab: string | null; g
             </div>
           </Callout>
         )}
-        <AsOf at={mission.loadedAt} />
       </section>
       <div className={`${o.tabStrip} orbit-hscroll`}>
         <div className={s.tabBarRow}>
@@ -2001,168 +2712,51 @@ export function MissionPage({ id, tab, go }: { id: string; tab: string | null; g
       </div>
 
       {current === "overview" && (
-        <div className={s.overviewGrid}>
-          <div className={s.colStack}>
-            <section className={o.card} aria-label={t("office.mission.plan")}>
-              <div className={o.between}>
-                <div className={o.row} style={{ gap: "8px" }}>
-                  <Text weight="semibold" size={400}>
-                    {t("office.mission.plan")}
-                  </Text>
-                  {branchIds.length > 0 && (
-                    <Button size="small" appearance="subtle" onClick={toggleAllBranches}>
-                      {allCollapsed ? t("office.mission.expandAll") : t("office.mission.collapseAll")}
-                    </Button>
-                  )}
-                </div>
-                {root && <AssignmentActions a={root} answerHere={!rootAsked} onDone={reload} onLoadLatest={reload} />}
-              </div>
-              <Plan
-                assignments={m.assignments}
-                collapsedIds={collapsedIds}
-                onToggleCollapse={toggleCollapse}
-                go={go}
-                onInspectRun={inspectRun}
-                onDone={reload}
-                onLoadLatest={reload}
-              />
+        <div className={s.overviewStack}>
+          <MissionBriefCard
+            m={m}
+            latestRootHandoff={latestRootHandoff}
+            showAdvanced={showBriefAdvanced}
+            onToggleAdvanced={() => setShowBriefAdvanced((v) => !v)}
+          />
+          <ResponsibleNowCard m={m} go={go} />
+          {hasOpenQuestions && <Questions m={m} onDone={reload} onLoadLatest={reload} />}
+          <section className={o.card} aria-label={t("office.mission.plan")}>
+            <SectionHeader
+              icon={<Organization16Regular />}
+              tone="brand"
+              title={t("office.mission.plan")}
+              extra={
+                branchIds.length > 0 ? (
+                  <Button size="small" appearance="subtle" onClick={toggleAllBranches}>
+                    {allCollapsed ? t("office.mission.expandAll") : t("office.mission.collapseAll")}
+                  </Button>
+                ) : undefined
+              }
+              actions={root ? <AssignmentActions a={root} answerHere={!rootAsked} onDone={reload} onLoadLatest={reload} /> : undefined}
+            />
+            <Plan
+              assignments={m.assignments}
+              collapsedIds={collapsedIds}
+              onToggleCollapse={toggleCollapse}
+              go={go}
+              onInspectRun={inspectRun}
+              onDone={reload}
+              onLoadLatest={reload}
+            />
+          </section>
+          {!hasOpenQuestions && m.clarifications.length > 0 && <Questions m={m} onDone={reload} onLoadLatest={reload} />}
+          {m.dataShares.length > 0 && <Shares m={m} onDone={reload} />}
+          {m.deliveries.length > 0 && (
+            <section className={o.card} aria-label={t("office.mission.deliveries")}>
+              <SectionHeader icon={<Send16Regular />} tone="neutral" title={t("office.mission.deliveries")} />
+              <ul className={o.list}>
+                {m.deliveries.map((d) => (
+                  <Delivery key={d.id} d={d} onDone={reload} />
+                ))}
+              </ul>
             </section>
-            {m.clarifications.length > 0 && <Questions m={m} onDone={reload} onLoadLatest={reload} />}
-            {m.dataShares.length > 0 && <Shares m={m} onDone={reload} />}
-            {m.deliveries.length > 0 && (
-              <section className={o.card} aria-label={t("office.mission.deliveries")}>
-                <Text weight="semibold">{t("office.mission.deliveries")}</Text>
-                <ul className={o.list}>
-                  {m.deliveries.map((d) => (
-                    <Delivery key={d.id} d={d} onDone={reload} />
-                  ))}
-                </ul>
-              </section>
-            )}
-          </div>
-          <div className={s.colStack}>
-            <ResponsibleNowCard m={m} go={go} />
-            <section className={o.card} aria-label={t("office.mission.whatIsWanted")}>
-              <Text weight="semibold" size={400}>
-                {t("office.mission.whatIsWanted")}
-              </Text>
-              <Text className={o.wrap} style={{ whiteSpace: "pre-wrap" }}>
-                {m.goal}
-              </Text>
-              <div className={o.divider} />
-              <dl className={o.dl}>
-                {m.target !== null && (
-                  <>
-                    <dt className={o.dt}>{t("office.mission.givenTo")}</dt>
-                    <dd className={o.dd}>{givenToPlainText(t, m.target)}</dd>
-                  </>
-                )}
-                {m.deliverables.length > 0 && (
-                  <>
-                    <dt className={o.dt}>{t("office.assign.deliverables")}</dt>
-                    <dd className={o.dd}>
-                      {latestRootHandoff === null ? (
-                        m.deliverables.map((d) => `${d.name}${d.required ? "" : ` (${t("office.assign.optionalTag")})`}`).join(", ")
-                      ) : (
-                        <div className={o.stack} style={{ gap: "4px" }} role="group" aria-label={t("office.assign.deliverables")}>
-                          {m.deliverables.map((d) => {
-                            const delivered = latestRootHandoff.artifacts.some((art) => art.name === d.name);
-                            const isMissing = d.required && (!delivered || latestRootHandoff.missing.includes(d.name));
-                            return (
-                              <div key={d.name} className={o.row} style={{ gap: "6px" }}>
-                                <Text size={200} className={o.wrap}>
-                                  {d.name}
-                                  {d.required ? "" : ` (${t("office.assign.optionalTag")})`}
-                                </Text>
-                                {delivered && !isMissing && (
-                                  <Badge appearance="tint" color="success" size="small">
-                                    {t("office.mission.deliverableDelivered", { revision: latestRootHandoff.revision })}
-                                  </Badge>
-                                )}
-                                {isMissing && (
-                                  <Badge appearance="tint" color="danger" size="small">
-                                    {t("office.mission.deliverableNotDelivered", { revision: latestRootHandoff.revision })}
-                                  </Badge>
-                                )}
-                              </div>
-                            );
-                          })}
-                        </div>
-                      )}
-                    </dd>
-                  </>
-                )}
-                {m.acceptanceCriteria.length > 0 && (
-                  <>
-                    <dt className={o.dt}>{t("office.mission.acceptedWhen")}</dt>
-                    <dd className={o.dd}>
-                      <ul className={s.criteriaList}>
-                        {m.acceptanceCriteria.map((criterion, idx) => (
-                          <li key={`${idx}:${criterion}`}>{criterion}</li>
-                        ))}
-                      </ul>
-                    </dd>
-                  </>
-                )}
-                {(m.repositories ?? []).length > 0 && (
-                  <>
-                    <dt className={o.dt}>{t("office.repos.title")}</dt>
-                    <dd className={o.dd}>{(m.repositories ?? []).map((r) => `${r.fullName}${r.branch === null ? "" : ` (${r.branch})`}`).join(", ")}</dd>
-                  </>
-                )}
-                <dt className={o.dt}>{t("office.mission.created")}</dt>
-                <dd className={o.dd} title={creator.raw ?? undefined}>
-                  {t("office.mission.createdBy", { at: when(m.createdAt), by: creator.label })}
-                </dd>
-              </dl>
-              <Button
-                type="button"
-                size="small"
-                appearance="subtle"
-                className={s.disclosureToggle}
-                icon={showBriefAdvanced ? <ChevronUp16Regular /> : <ChevronDown16Regular />}
-                iconPosition="after"
-                aria-expanded={showBriefAdvanced}
-                onClick={() => setShowBriefAdvanced((v) => !v)}
-              >
-                {showBriefAdvanced ? t("office.mission.hideAdvancedDetails") : t("office.mission.advancedDetails")}
-              </Button>
-              {showBriefAdvanced && (
-                <div className={s.detailsDrawer}>
-                  <dl className={o.dl}>
-                    {m.target !== null && (
-                      <>
-                        <dt className={o.dt}>{t("office.mission.detailRouting")}</dt>
-                        <dd className={o.dd}>{givenToText(t, m.target)}</dd>
-                      </>
-                    )}
-                    {m.deliverables.length === 0 && (
-                      <>
-                        <dt className={o.dt}>{t("office.assign.deliverables")}</dt>
-                        <dd className={o.dd}>{t("office.mission.noneNamed")}</dd>
-                      </>
-                    )}
-                    {m.acceptanceCriteria.length === 0 && (
-                      <>
-                        <dt className={o.dt}>{t("office.mission.acceptedWhen")}</dt>
-                        <dd className={o.dd}>{t("office.mission.noCriteriaNamed")}</dd>
-                      </>
-                    )}
-                    <dt className={o.dt}>{t("office.mission.acceptedBy")}</dt>
-                    <dd className={o.dd}>{m.acceptanceMode === "owner_review" ? t("office.mission.ownerYou") : t("office.mission.itsManager")}</dd>
-                    <dt className={o.dt}>{t("office.sources.title")}</dt>
-                    <dd className={o.dd}>{m.sourceRevisionIds.length === 0 ? t("office.mission.nonePinned") : t("office.mission.sourcesPinned", { count: m.sourceRevisionIds.length })}</dd>
-                    {(m.repositories ?? []).length === 0 && (
-                      <>
-                        <dt className={o.dt}>{t("office.repos.title")}</dt>
-                        <dd className={o.dd}>{t("office.mission.none")}</dd>
-                      </>
-                    )}
-                  </dl>
-                </div>
-              )}
-            </section>
-          </div>
+          )}
         </div>
       )}
 

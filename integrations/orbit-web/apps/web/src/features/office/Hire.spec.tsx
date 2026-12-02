@@ -331,4 +331,18 @@ describe("hiring a CEO in one step", () => {
     await userEvent.click(within(dialog).getByRole("button", { name: "Hire & appoint CEO" }));
     expect(await within(dialog).findByText(/This CEO slot has an incumbent already/)).toBeInTheDocument();
   });
+
+  test("Review step discloses default read-only Azure DevOps access when Azure DevOps is connected", async () => {
+    api().on("GET", "/api/sources", () => ({
+      sources: [
+        { source: "github", state: "not_connected", account: null },
+        { source: "azure", state: "connected", account: "octo@fabrikam.example" },
+      ],
+    }));
+    const { dialog } = await open();
+    await throughRuntime(dialog);
+    await next(dialog);
+    const choices = within(dialog).getByLabelText("Your choices");
+    expect(await within(choices).findByText("Azure DevOps — Read-only (every repository; change anytime on Access)")).toBeInTheDocument();
+  });
 });

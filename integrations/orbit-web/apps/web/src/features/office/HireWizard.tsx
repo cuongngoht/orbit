@@ -46,6 +46,7 @@ import {
   type ResourceProfile,
   type ResourceSummary,
   type RuntimeConnection,
+  type SourcesStatus,
 } from "@orbit-web/contracts";
 import { useState } from "react";
 import { ConnectionRequired, isConnectionRequired } from "../../components/ApiErrorBar";
@@ -53,7 +54,7 @@ import { settingsHref } from "../../hooks/useHashRoute";
 import { useResource } from "../../hooks/useResource";
 import { useViewport } from "../../hooks/useViewport";
 import { t as tr, useI18n, type I18nContextValue } from "../../i18n";
-import { ApiError, errorText } from "../../services/api";
+import { ApiError, errorText, get } from "../../services/api";
 import { useConnections } from "../connections/AiConnectionsSection";
 import { useExecutiveState } from "../executive/api";
 import { cpuText, sizeText } from "../resources/format";
@@ -317,6 +318,8 @@ export function HireWizard({ departments, initialDepartmentId = null, appointRol
   const presetsRead = useResource<ResourcePreset[]>(() => office.presets(), []);
   const presets: readonly ResourcePreset[] = presetsRead.data ?? (presetsRead.error ? DEFAULT_PRESETS : []);
   const [at, setAt] = useState(0);
+  const sources = useResource<SourcesStatus>(at === 4 ? () => get("/api/sources") : null, [at]);
+  const azureConnected = sources.data?.sources.some((src) => src.source === "azure" && src.state === "connected") === true;
   const [draft, setDraft] = useState<Draft>(() =>
     isCeo
       ? {
@@ -633,6 +636,12 @@ export function HireWizard({ departments, initialDepartmentId = null, appointRol
                   <dd className={o.dd}>
                     {t("office.hire.limitsSummary", { scratch: sizeText(resources.scratchStorageMiB), cache: sizeText(resources.cacheStorageMiB), pids: resources.pidsLimit, timeout: resources.timeoutMinutes })}
                   </dd>
+                  {azureConnected && (
+                    <>
+                      <dt className={o.dt}>{t("office.hire.choiceDefaultAccess")}</dt>
+                      <dd className={o.dd}>{t("office.hire.defaultAzureRead")}</dd>
+                    </>
+                  )}
                 </dl>
                 {inherited !== null && inherited.warnings.length > 0 && (
                   <MessageBar intent="warning" layout="multiline">

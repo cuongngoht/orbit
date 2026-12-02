@@ -166,7 +166,18 @@ stays 0.6.0, and its archive is unchanged (`integrations/` is export-ignored). I
    What comes back is judged by the rule a named step is held to. Anything that rule refuses stops the attempt, and so
    does a record that cannot be read or names no tool (fail closed). An attempt ends only once every such step has been
    judged. Switching agy's built-in readers off instead was tried and does not hold: agy offers them whatever an agent,
-   its MCP entry or its settings say.
+   its MCP entry or its settings say. Held further after a review of the first cut:
+   - The recorded TYPE is the step's kind: GENERIC (every tool call) a tool, PLANNER_RESPONSE the model's words,
+     USER_INPUT the person's turn, as observed. Any other type is a kind nobody has seen and stops the attempt, whatever
+     names it carries.
+   - While a step is being judged, the run's door at the tool endpoint is held: a call waits for the judgement. A
+     refused run's door is shut at once, for a named violation too, until its planes are gone, so nothing the model asks
+     lands beside a step that was never judged, or after the run was stopped for one.
+   - A run may say at most 16 steps without naming them (one was the most seen in a run). Nothing more is read once the
+     run is refused. Each read is bounded in size and time, and the judging is held to the run's own time limit: a step
+     still unjudged then stops the attempt.
+   - The record sits in the model plane, as the stream does. Both are agy's own account of what it did, and neither is
+     trusted beyond the plane that holds agy. The tools the model is offered run in the tool plane and cannot reach it.
 5. Documents, screenshots and an office's work may be confidential; storing them on the server does not keep them from
    the model's provider.
 

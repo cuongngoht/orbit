@@ -298,17 +298,23 @@ function agyUnnamed(facts: StreamFacts, index: number, s: Json): StreamFacts {
   return { ...facts, opened: { ...facts.opened, [index]: AGY_RECALLING }, unnamed: [...facts.unnamed, { index, conversationId: typeof s.conversation_id === "string" ? s.conversation_id : null, done }] };
 }
 
+// What agy's record calls a step, as its stream says a step's kind (CORTEX_STEP_TYPE; observed on agy 1.5.21, the record
+// beside the stream of four runs): every tool call -- the bridge's, its search, its resource readers -- a GENERIC step, the
+// model's words a PLANNER_RESPONSE, the person's turn a USER_INPUT. Any other type is a kind nobody has seen: a
+// violation, whatever names it carries (fail closed).
+const AGY_RECORDED_KINDS: Readonly<Record<number, string>> = { 132: "tool", 15: "agent_response", 14: "user_input" };
+
 // agy's record of a step it said without a name -- `{"type", "names"}` as the model plane's script printed it, or null when
-// it could not be read -- judged by the rule a named step is held to (agyJudged): its call counted once, whichever came
-// first, its record or the line that said it done. A record that names no tool, or none at all, is a violation (fail
-// closed). Once judged, the step is what its record says, for any later line of it.
+// it could not be read -- judged by the rule a named step is held to (agyJudged), its type its kind: its call counted
+// once, whichever came first, its record or the line that said it done. A record that could not be read is a violation
+// (fail closed), and so is a tool call that names no tool. Once judged, the step is what its record says, for any later
+// line of it.
 export function agyRecalled(facts: StreamFacts, index: number, record: string | null, webSearch: boolean): StreamFacts {
   const asked = facts.unnamed.find((u) => u.index === index);
   const rest = { ...facts, unnamed: facts.unnamed.filter((u) => u.index !== index) };
   const read = agyRecordOf(record);
   if (read === null) return { ...rest, foreignTool: "a step agy did not name, whose record could not be read" };
-  if (read.names.length === 0) return { ...rest, foreignTool: `a step agy did not name, recorded as type ${read.type} with no tool` };
-  const step: OpenedStep = { kind: "tool", names: read.names };
+  const step: OpenedStep = { kind: AGY_RECORDED_KINDS[read.type] ?? `a step agy did not name, recorded as type ${read.type}`, names: read.names };
   return agyJudged({ ...rest, opened: { ...rest.opened, [index]: step } }, step, asked?.done === true, webSearch);
 }
 

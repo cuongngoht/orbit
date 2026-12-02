@@ -153,9 +153,14 @@ test("a step agy never names is judged by agy's own record of it, by the rule a 
   assert.deepEqual([reader.foreignTool, reader.toolCalls, reader.unnamed], [null, 0, []]);
   assert.equal(agyRecalled(f, 11, record(132, "mcp_orbit_tools_shell"), false).toolCalls, 1);
   assert.deepEqual([agyRecalled(f, 11, record(132, "search_web"), true).webSearches, agyRecalled(f, 11, record(132, "search_web"), false).foreignTool], [1, "search_web"]);
-  assert.equal(agyRecalled(f, 11, record(21, "run_command"), false).foreignTool, "run_command");
-  // Fail closed: a record that names no tool, and one that could not be read or says nothing it can be read as.
-  assert.equal(agyRecalled(f, 11, record(90), false).foreignTool, "a step agy did not name, recorded as type 90 with no tool");
+  assert.equal(agyRecalled(f, 11, record(132, "run_command"), false).foreignTool, "run_command");
+  // Its type is its kind: the model's words and the person's turn are let be, as when the stream names them; a type
+  // nobody has seen is a violation whatever names it carries -- the bridge's, even.
+  for (const quiet of [record(15), record(14)]) assert.deepEqual([agyRecalled(f, 11, quiet, false).foreignTool, agyRecalled(f, 11, quiet, false).toolCalls], [null, 0]);
+  assert.equal(agyRecalled(f, 11, record(21, "mcp_orbit_tools_shell"), false).foreignTool, "a step agy did not name, recorded as type 21");
+  assert.equal(agyRecalled(f, 11, record(90), false).foreignTool, "a step agy did not name, recorded as type 90");
+  // Fail closed: a tool call that names no tool, and a record that could not be read or says nothing it can be read as.
+  assert.equal(agyRecalled(f, 11, record(132), false).foreignTool, "a tool with no name");
   for (const unread of [null, "", "not json", "{}", '{"type":132,"names":[7]}']) assert.equal(agyRecalled(f, 11, unread, false).foreignTool, "a step agy did not name, whose record could not be read", String(unread));
   // A step first said ACTIVE: its later lines wait for the same record, it is asked about once, its call counted once.
   let g = agyFold(emptyFacts(), step({ step_index: 4, state: "ACTIVE", step_type: "unknown" }));

@@ -59,12 +59,13 @@ function agyControl(fake: FakeProcessPort, offered: string[], named: string[][] 
 
 // The attempt's agy in the model plane: it reads its turn from stdin (`turns`), finds the bridge in the agent it was
 // started as (written beside it), calls Orbit's tools as its model would, and says so in agy's own stream -- keeping its
-// record of the conversation in its HOME (`home`: a model plane path, on this disk), where the step its stream says
-// without naming it is a call of `unnamed()` (null: no record of it at all). Each run a conversation of its own; a run
-// stopped does nothing more.
+// record of the conversation in its HOME (`home`: a model plane path, on this disk), where each of the `steps()` its
+// stream says without naming them is a call of `unnamed()` (null: no record of it at all). Each run a conversation of
+// its own; a run stopped does nothing more.
 interface AgyScript {
   home: (path: string) => string;
   unnamed: () => string | null;
+  steps: () => number;
   conversations: string[];
 }
 function scriptedAgyEmployee(agents: Map<string, string>, turns: string[], o: AgyScript): (child: FakeChild, call: Call) => void {
@@ -124,12 +125,13 @@ function scriptedAgyEmployee(agents: Map<string, string>, turns: string[], o: Ag
           step({ step_index: n, state: "DONE", step_type: "unknown", duration_seconds: 0.81 });
           // ... and as it can also say it: ONE nameless `unknown` line, nothing opened at its index before -- what the step
           // was is in agy's own record, and only there.
-          n += 1;
           const recorded = o.unnamed();
-          if (recorded !== null) record.step(n, AGY_STEP.GENERIC, [recorded]);
-          step({ step_index: n, state: "DONE", step_type: "unknown", duration_seconds: 5.59 });
-          // The time its next step takes, in which a run refused for it is stopped.
-          await new Promise((r) => setTimeout(r, 300));
+          for (let k = 0; k < o.steps(); k += 1) {
+            n += 1;
+            if (recorded !== null) record.step(n, AGY_STEP.GENERIC, [recorded]);
+            step({ step_index: n, state: "DONE", step_type: "unknown", duration_seconds: 5.59 });
+          }
+          // Its hand-in at once: it reaches Orbit's tools while that step is still being judged.
           await use("submit_handoff", { summary: "Done on Antigravity." });
           if (stopped) return;
           step({ step_index: n + 1, state: "DONE", step_type: "agent_response", text_delta: "Handed in." });
@@ -162,8 +164,10 @@ describe("an employee on Google Antigravity", () => {
   const turns: string[] = [];
   const named: string[][] = [];
   const conversations: string[] = [];
-  // What agy's record says the step its stream did not name was; a test sets it for its own attempt.
+  // What agy's record says the step its stream did not name was, and how many such steps it says; a test sets them for
+  // its own attempt.
   let unnamed: string | null = "list_resources";
+  let unnamedSteps = 1;
   // The model plane as the allocator makes it: the connection's whole home mounted at its /connection (the fake's
   // modelPlaneHome), and a working directory of its own at /run (its modelPlaneCwd) -- here, a directory on disk.
   const plane = mkdtempSync(join(tmpdir(), "orbit-agy-plane-"));
@@ -187,12 +191,17 @@ describe("an employee on Google Antigravity", () => {
         if (call.env.ORBIT_AGY_AGENT_NAME !== undefined) agents.set(call.env.ORBIT_AGY_AGENT_NAME, call.env.ORBIT_AGY_AGENT ?? "");
         const env = Object.fromEntries(Object.entries(call.env).map(([k, v]) => [k, inPlane(v)]));
         const ran = spawnSync(process.execPath, call.args, { cwd: plane, env, encoding: "utf8" });
-        // What it printed comes back as the plane's runner sends it: a step's record, read back.
-        if (ran.stdout !== "") child.stdout(ran.stdout);
-        child.exit(ran.status ?? 1);
+        // What it printed comes back as the plane's runner sends it -- a step's record a moment later, as from a busy
+        // plane, so what the run asks meanwhile meets its tools held.
+        const answer = (): void => {
+          if (ran.stdout !== "") child.stdout(ran.stdout);
+          child.exit(ran.status ?? 1);
+        };
+        if (call.env.ORBIT_AGY_STEP === undefined) answer();
+        else setTimeout(answer, 400);
       },
     });
-    sandbox.cli.on(program("agy", "-p="), { spawn: scriptedAgyEmployee(agents, turns, { home: inPlane, unnamed: () => unnamed, conversations }) });
+    sandbox.cli.on(program("agy", "-p="), { spawn: scriptedAgyEmployee(agents, turns, { home: inPlane, unnamed: () => unnamed, steps: () => unnamedSteps, conversations }) });
     const made = await b.send("POST", "/api/connections", { runtime: "agy", method: "subscription" });
     assert.equal(made.status, 201, JSON.stringify(made.body));
     agy = made.body as RuntimeConnection;
@@ -282,30 +291,41 @@ describe("an employee on Google Antigravity", () => {
     assert.match(agent, /\nexcludeDefaultComponents: true\n/, "and nothing else of agy's");
   });
 
-  // An attempt whose agy records the step its stream did not name as `recorded`: how its first run ended.
-  const attemptWith = async (name: string, recorded: string | null): Promise<{ state: unknown; detail: unknown }> => {
+  // An attempt whose agy says `steps` steps without naming them and records each as `recorded`: how its first run ended,
+  // and how many hand-ins it made.
+  const attemptWith = async (name: string, recorded: string | null, steps = 1): Promise<{ state: unknown; detail: unknown; handoffs: number }> => {
     unnamed = recorded;
+    unnamedSteps = steps;
     try {
       const hired = await hire(b, agy.id, { name });
       assert.equal(hired.status, 201, JSON.stringify(hired.body));
       const e = await eventually(async () => (await b.get(`/api/employees/${(hired.body as EmployeeDetail).id}`)).body as EmployeeDetail, (d) => d.sandbox.state === "READY");
       const given = await b.send("POST", "/api/missions", { title: `Work for ${name}`, goal: "Write the report.", targetEmployeeId: e.id, whenBusy: "reject", deliverables: [{ name: "report.md", required: true }], acceptanceCriteria: [] }, { "idempotency-key": `agy-unnamed-${name}` });
       assert.equal(given.status, 201, JSON.stringify(given.body));
-      const [r] = await eventually(() => h.sql("SELECT state, detail FROM workforce.runs WHERE account_id = $1 AND employee_id = $2 ORDER BY attempt_no LIMIT 1", [h.accountId as string, e.id]), (rows) => ["succeeded", "failed", "interrupted", "cancelled"].includes(String(rows[0]?.state)), 15_000);
-      return { state: r?.state, detail: r?.detail };
+      const [r] = await eventually(() => h.sql("SELECT id, state, detail FROM workforce.runs WHERE account_id = $1 AND employee_id = $2 ORDER BY attempt_no LIMIT 1", [h.accountId as string, e.id]), (rows) => ["succeeded", "failed", "interrupted", "cancelled"].includes(String(rows[0]?.state)), 15_000);
+      const [handed] = await h.sql("SELECT count(*)::int AS n FROM workforce.handoffs WHERE account_id = $1 AND run_id = $2", [h.accountId as string, String(r?.id)]);
+      return { state: r?.state, detail: r?.detail, handoffs: Number(handed?.n) };
     } finally {
       unnamed = "list_resources";
+      unnamedSteps = 1;
     }
   };
 
-  test("a step agy's stream never names that its record says was a tool of agy's own stops the run, as a named one would", async () => {
+  test("a step agy's stream never names that its record says was a tool of agy's own stops the run, as a named one would -- and what it asked meanwhile never lands", async () => {
     const r = await attemptWith("Khoa", "run_command");
-    assert.deepEqual(r, { state: "failed", detail: "The model plane used a tool Orbit Web did not give it (run_command): the run was stopped. (isolation not established)" });
+    assert.deepEqual(r, { state: "failed", detail: "The model plane used a tool Orbit Web did not give it (run_command): the run was stopped. (isolation not established)", handoffs: 0 });
   });
 
   test("a step agy's stream never names, with no record of it to read, stops the run: what could not be judged is never let be", async () => {
     const r = await attemptWith("Lan", null);
-    assert.deepEqual(r, { state: "failed", detail: "The model plane used a tool Orbit Web did not give it (a step agy did not name, whose record could not be read): the run was stopped. (isolation not established)" });
+    assert.deepEqual(r, { state: "failed", detail: "The model plane used a tool Orbit Web did not give it (a step agy did not name, whose record could not be read): the run was stopped. (isolation not established)", handoffs: 0 });
+  });
+
+  test("a run whose stream says more steps without naming them than Orbit Web reads is stopped, each read in its plane bounded", async () => {
+    const r = await attemptWith("Vy", "list_resources", 17);
+    assert.deepEqual(r, { state: "failed", detail: "The model plane used a tool Orbit Web did not give it (more than 16 steps its stream did not name): the run was stopped. (isolation not established)", handoffs: 0 });
+    // Its steps are the only ones said without a name past index 4 (3 to 19): none was read once it was refused.
+    assert.deepEqual(written.filter((c) => Number(c.env.ORBIT_AGY_STEP) >= 5).map((c) => c.env.ORBIT_AGY_STEP), []);
   });
 });
 

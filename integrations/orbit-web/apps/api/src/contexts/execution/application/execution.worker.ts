@@ -108,6 +108,10 @@ interface Active {
 // What a stop request written by the connections' hook asks for: its AI connection was disconnected or removed.
 export const CONNECTION_GONE = "disconnected";
 
+// The most steps an attempt's stream may say without naming them (each one a read in its model plane; observed: one in a
+// run at most). One more is a violation.
+const RECALLS_PER_ATTEMPT = 16;
+
 // What a stop request written by the access watch asks for: something the attempt was given to read is no longer its.
 export const ACCESS_REVOKED = "access_revoked";
 
@@ -288,6 +292,8 @@ export class ExecutionWorker implements OnApplicationBootstrap, OnModuleDestroy 
       .catch((err: unknown) => this.logger.warn(`Attempt ${runId} ended in error: ${redactSecrets(err instanceof Error ? err.message : String(err))}`))
       .finally(() => {
         if (entry.stopTimer !== null) clearTimeout(entry.stopTimer);
+        // Its door at the tool endpoint goes with it: its planes are gone, and nothing more can ask.
+        this.tools?.release(runId);
         this.active.delete(runId);
       });
   }
@@ -573,24 +579,37 @@ export class ExecutionWorker implements OnApplicationBootstrap, OnModuleDestroy 
     let facts = emptyFacts();
     let violation: string | null = null;
     let stderr = "";
+    let over = false;
+    // The run's door at the tool endpoint (ToolsService): held while a step of its own is judged, shut once it is refused.
+    const door = (verdict: Promise<string | null>): void => {
+      if (!over) this.tools?.hold(entry.runId, verdict);
+    };
     const refuse = (why: string): void => {
       if (violation !== null) return;
       violation = why;
+      door(Promise.resolve(why));
       child.kill("SIGKILL");
     };
     const foreign = (tool: string): string => `The model plane used a tool Orbit Web did not give it (${tool}): the run was stopped.`;
     // A step the stream said without naming it (Google Antigravity's can): asked of the CLI's own record, in the model
-    // plane, where the CLI keeps it in the HOME it runs in -- one at a time, in order; each judged when its record comes
-    // back, and the run judged only once every one has been (fail closed: a record not read is a violation).
+    // plane, where the CLI keeps it in the HOME it runs in -- one at a time, in order, and no more than a run may ask; each
+    // judged when its record comes back, the run's tools waiting for it; nothing more asked once the run is refused; and
+    // the run judged only once every one has been, within its time limit (fail closed: a record not read is a violation).
     const asked = new Set<number>();
     let recalls: Promise<void> = Promise.resolve();
     const recall = (step: UnnamedStep): void => {
       asked.add(step.index);
+      if (asked.size > RECALLS_PER_ATTEMPT) {
+        refuse(foreign(`more than ${RECALLS_PER_ATTEMPT} steps its stream did not name`));
+        return;
+      }
       recalls = recalls.then(async () => {
+        if (violation !== null) return;
         const record = rt.recall === undefined ? null : await this.readInPlane(handle, rt.recall.script, rt.recall.env(env.HOME ?? "", step));
         facts = rt.recall === undefined ? { ...facts, foreignTool: "a step its stream did not name" } : rt.recall.judged(facts, step, record, webSearch);
         if (facts.foreignTool !== null) refuse(foreign(facts.foreignTool));
       });
+      door(recalls.then(() => violation));
     };
     const splitter = new LineSplitter((line) => {
       let message: unknown;
@@ -606,22 +625,28 @@ export class ExecutionWorker implements OnApplicationBootstrap, OnModuleDestroy 
       }
       facts = rt.fold(facts, message, webSearch);
       if (facts.foreignTool !== null) refuse(foreign(facts.foreignTool));
-      for (const step of facts.unnamed) if (!asked.has(step.index)) recall(step);
+      for (const step of facts.unnamed) if (violation === null && !asked.has(step.index)) recall(step);
     });
     child.onStdout((chunk) => splitter.push(chunk));
     child.onStderr((chunk) => {
       stderr = (stderr + chunk).slice(-8192);
     });
-    const limit = setTimeout(() => this.stop(entry, "timeout"), Math.max(1, timeoutMinutes) * 60_000);
+    let expire: () => void = () => undefined;
+    const expired = new Promise<void>((resolve) => (expire = resolve));
+    const limit = setTimeout(() => {
+      this.stop(entry, "timeout");
+      expire();
+    }, Math.max(1, timeoutMinutes) * 60_000);
     limit.unref();
     if (entry.stopFor !== null) this.stop(entry, entry.stopFor);
     child.write(rt.input(prompt));
     child.closeInput();
     const exit = await child.exited;
-    clearTimeout(limit);
     splitter.end();
-    await recalls;
+    await Promise.race([recalls, expired]);
+    clearTimeout(limit);
     if (facts.unnamed.length > 0) refuse(foreign("a step its stream did not name, never judged"));
+    over = true;
     return { exit, facts, violation, stderr };
   }
 

@@ -116,3 +116,24 @@ test("agy's stream, folded: the bridge's calls counted, its quiet tools let be, 
   assert.equal(agyFold(f, step({ step_index: 4, state: "ACTIVE", step_type: "tool", tool_name: "mcp_orbit_tools_submit_handoff", tool_info: { name: "run_command" } })).foreignTool, "run_command");
   for (const kind of ["checkpoint", "error_message", "agent_response", "user_input"]) assert.equal(agyFold(f, step({ step_index: 5, state: "DONE", step_type: kind })).foreignTool, null, kind);
 });
+
+test("a line agy cannot name is the step its index opened as -- observed on agy 1.5.21, which closes its MCP resource reader so; with nothing opened there it is a violation", () => {
+  const step = (o: Record<string, unknown>) => ({ event: "step_update", step_update: { conversation_id: "c", ...o } });
+  // As an attempt's stream said it on a real account: the reader opens as itself, and closes `unknown`, nameless.
+  let f = agyFold(emptyFacts(), step({ step_index: 25, state: "ACTIVE", step_type: "tool", tool_name: "list_resources", tool_info: { name: "list_resources", parameters: {} } }));
+  f = agyFold(f, step({ step_index: 25, state: "DONE", step_type: "unknown", duration_seconds: 0.809882 }));
+  assert.deepEqual([f.foreignTool, f.toolCalls], [null, 0]);
+  // Whatever opened there: the bridge's call closed so is still the bridge's call, counted; words closed so are words.
+  f = agyFold(f, step({ step_index: 26, state: "ACTIVE", step_type: "tool", tool_name: "mcp_orbit_tools_read_file" }));
+  f = agyFold(f, step({ step_index: 26, state: "DONE", step_type: "unknown" }));
+  f = agyFold(f, step({ step_index: 27, state: "ACTIVE", step_type: "agent_response", text_delta: "Reading." }));
+  f = agyFold(f, step({ step_index: 27, state: "DONE", step_type: "unknown" }));
+  assert.deepEqual([f.foreignTool, f.toolCalls], [null, 1]);
+  // Fail closed: `unknown` where nothing opened (nor with no index); a later line that NAMES something is judged by what
+  // it names; a kind agy named is never taken for the step it is in.
+  assert.equal(agyFold(f, step({ step_index: 28, state: "DONE", step_type: "unknown" })).foreignTool, "unknown");
+  assert.equal(agyFold(f, step({ state: "DONE", step_type: "unknown" })).foreignTool, "unknown");
+  assert.equal(agyFold(f, step({ step_index: 25, state: "DONE", step_type: "tool", tool_name: "run_command" })).foreignTool, "run_command");
+  assert.equal(agyFold(f, step({ step_index: 25, state: "DONE", step_type: "unknown", tool_name: "run_command" })).foreignTool, "unknown");
+  assert.equal(agyFold(f, step({ step_index: 25, state: "DONE", step_type: "subagent" })).foreignTool, "subagent");
+});

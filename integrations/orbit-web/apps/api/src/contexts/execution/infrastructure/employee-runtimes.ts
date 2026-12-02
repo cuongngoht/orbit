@@ -24,7 +24,7 @@ import type { AuthState, ConnectionCatalog, EmployeeReadiness, RuntimeCapabiliti
 import type { ConnectionFacts } from "../../workforce/infrastructure/connections.reader.js";
 import { runtimeDirIn } from "../../../infra/connections/homes.js";
 import { agyAgentName, agyRunArgs, agyTurnLine, type AgyAgent, type AgyMode, type AgySettings } from "../../../modules/connections/agy-agent.js";
-import { emptyFacts, employeeArgs, employeeEnv, foldLine, initViolation, type EmployeeRunInput, type StreamFacts } from "./claude-employee.adapter.js";
+import { emptyFacts, employeeArgs, employeeEnv, foldLine, initViolation, type EmployeeRunInput, type OpenedStep, type StreamFacts } from "./claude-employee.adapter.js";
 
 type Json = Record<string, unknown>;
 const isRecord = (v: unknown): v is Json => typeof v === "object" && v !== null && !Array.isArray(v);
@@ -245,22 +245,39 @@ const AGY_QUIET_TOOLS = new Set(["manage_task", "list_resources", "read_resource
 // subagent, or one nobody has seen -- is a violation (fail closed).
 const AGY_QUIET_STEPS = new Set(["user_input", "agent_response", "checkpoint", "error_message"]);
 
-// One event of agy's stream-json, folded. A tool step is the bridge's (or one of the quiet tools) by BOTH names it
-// carries, or it is a violation; any kind of step that is not an action or a tool is one too; its answer is the last
-// thing it said; its result line ends the turn.
+// What agy calls a step it cannot name. Observed on agy 1.5.21 on a real account: its MCP resource reader's step opens
+// as itself (`tool`, `list_resources`) and closes as this, at the same step_index, naming nothing. Such a line is the
+// step its index opened as, judged when it opened; with nothing opened there it is a kind nobody has seen: a violation.
+const AGY_UNNAMED = "unknown";
+
+const agyStepOf = (s: Json): OpenedStep => ({ kind: typeof s.step_type === "string" ? s.step_type : "a step with no type", names: [s.tool_name, isRecord(s.tool_info) ? s.tool_info.name : undefined].filter((n): n is string => typeof n === "string") });
+
+// A step, judged: a kind that is not an action lets be; a tool is the bridge's (or one of the quiet tools) by BOTH names
+// it carries -- a call of the bridge's counted once it is done -- or it is a violation; any other kind is one too.
+function agyJudged(facts: StreamFacts, step: OpenedStep, done: boolean): StreamFacts {
+  if (AGY_QUIET_STEPS.has(step.kind)) return facts;
+  if (step.kind !== "tool") return { ...facts, foreignTool: step.kind };
+  if (step.names.length === 0) return { ...facts, foreignTool: "a tool with no name" };
+  const foreign = step.names.find((n) => !n.startsWith(`mcp_${AGY_BRIDGE}_`) && !AGY_QUIET_TOOLS.has(n));
+  if (foreign !== undefined) return { ...facts, foreignTool: foreign };
+  return done && step.names.every((n) => n.startsWith(`mcp_${AGY_BRIDGE}_`)) ? { ...facts, toolCalls: facts.toolCalls + 1 } : facts;
+}
+
+// One line of a step: judged as the step its index opened as when it names nothing and agy said it could not name it,
+// else as it stands. A step's first line is what it opened as.
+function agyStepLine(facts: StreamFacts, s: Json): StreamFacts {
+  const index = typeof s.step_index === "number" ? s.step_index : null;
+  const own = agyStepOf(s);
+  const opened = index === null ? undefined : facts.opened[index];
+  const judged = agyJudged(facts, own.kind === AGY_UNNAMED && own.names.length === 0 && opened !== undefined ? opened : own, s.state === "DONE");
+  return index === null || opened !== undefined || judged.foreignTool !== null ? judged : { ...judged, opened: { ...judged.opened, [index]: own } };
+}
+
+// One event of agy's stream-json, folded: each step as above; its answer is the last thing it said; its result line
+// ends the turn.
 export function agyFold(facts: StreamFacts, line: Json): StreamFacts {
   if (line.event === "init") return { ...facts, init: { model: null, version: null, sessionId: typeof line.conversation_id === "string" ? line.conversation_id : null, tools: [], plugins: [], mcpServers: [] } };
-  if (line.event === "step_update" && isRecord(line.step_update)) {
-    const s = line.step_update;
-    const kind = typeof s.step_type === "string" ? s.step_type : "a step with no type";
-    if (AGY_QUIET_STEPS.has(kind)) return facts;
-    if (kind !== "tool") return { ...facts, foreignTool: kind };
-    const names = [s.tool_name, isRecord(s.tool_info) ? s.tool_info.name : undefined].filter((n): n is string => typeof n === "string");
-    if (names.length === 0) return { ...facts, foreignTool: "a tool with no name" };
-    const foreign = names.find((n) => !n.startsWith(`mcp_${AGY_BRIDGE}_`) && !AGY_QUIET_TOOLS.has(n));
-    if (foreign !== undefined) return { ...facts, foreignTool: foreign };
-    return s.state === "DONE" && names.every((n) => n.startsWith(`mcp_${AGY_BRIDGE}_`)) ? { ...facts, toolCalls: facts.toolCalls + 1 } : facts;
-  }
+  if (line.event === "step_update" && isRecord(line.step_update)) return agyStepLine(facts, line.step_update);
   if (line.event === "result" && isRecord(line.result)) {
     const r = line.result;
     const ok = r.status === "SUCCESS";

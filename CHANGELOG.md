@@ -128,6 +128,12 @@ one; `release.mjs kind` tells the workflow which it is, and the notes say so), s
   text, while agy is started reading its turn as stream-json ("failed to decode stream input: invalid character 'G'").
   An employee's runtime now says how its CLI reads the prompt (`input`): agy's is the one stream-json line research,
   CEO answers and chats already send it. The test's agy reads its stdin as agy does.
+- **A step agy cannot name is the step it belongs to.** With those fixed, a CEO's attempt delegated to its team, and
+  each member stopped after a few of Orbit's tools ("The model plane used a tool Orbit Web did not give it (unknown)").
+  Reproduced with the real agy 1.5.21 on a real account: its MCP resource reader, which the fold allows, opens as itself
+  (`tool`, `list_resources`) and closes as `unknown` at the same step index, naming nothing. The fold now remembers what
+  each step opened as, and judges a nameless `unknown` line as the step its index opened as. An `unknown` line where
+  nothing opened, or one that names anything, is still a violation.
 - **Nothing a chat leaves behind reaches another run.** agy starts a global MCP server named in its home whatever the
   agent says, and a chat's commands run where that home is mounted. So a research question, a CEO's answer and an
   employee's attempt run in a HOME of their own, made where they run, holding a copy of the sign-in and the run's own

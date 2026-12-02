@@ -86,6 +86,10 @@ function scriptedAgyEmployee(agents: Map<string, string>, turns: string[]): (chi
           step({ step_index: n, state: "DONE", step_type: "tool", tool_name: `mcp_orbit_tools_${name}`, tool_info: { name: `mcp_orbit_tools_${name}`, parameters: args, output: await res.text() } });
         };
         await use("write_file", { path: "/output/report.md", content: "Done on Antigravity.\n" });
+        // Its MCP resource reader, as agy 1.5.21 says it on a real account: opened as itself, closed `unknown`, nameless.
+        n += 1;
+        step({ step_index: n, state: "ACTIVE", step_type: "tool", tool_name: "list_resources", tool_info: { name: "list_resources", parameters: {} } });
+        step({ step_index: n, state: "DONE", step_type: "unknown", duration_seconds: 0.81 });
         await use("submit_handoff", { summary: "Done on Antigravity." });
         step({ step_index: n + 1, state: "DONE", step_type: "agent_response", text_delta: "Handed in." });
         child.line({ event: "result", result: { conversation_id: "c-emp", status: "SUCCESS", response: "Handed in.", duration_seconds: 3, num_turns: 3, usage: { input_tokens: 10, output_tokens: 5 } } });

@@ -133,9 +133,18 @@ export interface StreamFacts {
   // How many of Orbit's tools the model called, and how many searches the runtime reported (its own web search).
   toolCalls: number;
   webSearches: number;
+  // A stream that numbers its steps (Google Antigravity's): what each step was when it opened, by its index -- so a later
+  // line of it that names nothing is read as that step, never as a new one (agyFold).
+  opened: Readonly<Record<number, OpenedStep>>;
 }
 
-export const emptyFacts = (): StreamFacts => ({ init: null, result: null, foreignTool: null, toolCalls: 0, webSearches: 0 });
+// A step as its first line said it: its kind, and the names a tool step carries.
+export interface OpenedStep {
+  kind: string;
+  names: readonly string[];
+}
+
+export const emptyFacts = (): StreamFacts => ({ init: null, result: null, foreignTool: null, toolCalls: 0, webSearches: 0, opened: {} });
 
 // One line of the CLI's stream-json output, folded into what the run keeps (never a prompt's or a file's contents).
 export function foldLine(facts: StreamFacts, line: Json, webSearch: boolean): StreamFacts {

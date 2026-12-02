@@ -599,7 +599,7 @@ export class ExecutionWorker implements OnApplicationBootstrap, OnModuleDestroy 
     const limit = setTimeout(() => this.stop(entry, "timeout"), Math.max(1, timeoutMinutes) * 60_000);
     limit.unref();
     if (entry.stopFor !== null) this.stop(entry, entry.stopFor);
-    child.write(prompt);
+    child.write(rt.input(prompt));
     child.closeInput();
     const exit = await child.exited;
     clearTimeout(limit);

@@ -23,7 +23,7 @@
 import type { AuthState, ConnectionCatalog, EmployeeReadiness, RuntimeCapabilities, RuntimeKind } from "@orbit-web/contracts";
 import type { ConnectionFacts } from "../../workforce/infrastructure/connections.reader.js";
 import { runtimeDirIn } from "../../../infra/connections/homes.js";
-import { agyAgentName, agyRunArgs, type AgyAgent, type AgyMode, type AgySettings } from "../../../modules/connections/agy-agent.js";
+import { agyAgentName, agyRunArgs, agyTurnLine, type AgyAgent, type AgyMode, type AgySettings } from "../../../modules/connections/agy-agent.js";
 import { emptyFacts, employeeArgs, employeeEnv, foldLine, initViolation, type EmployeeRunInput, type StreamFacts } from "./claude-employee.adapter.js";
 
 type Json = Record<string, unknown>;
@@ -36,6 +36,8 @@ export interface EmployeeRuntime {
   // The program's name on the model plane's PATH.
   readonly program: string;
   args(o: EmployeeRunInput): string[];
+  // The attempt's prompt as the CLI reads it on stdin, given the args above (Google Antigravity: one stream-json turn).
+  input(prompt: string): string;
   env(base: Record<string, string>, home: string, apiKey: string | null): Record<string, string>;
   // Whether a stream line is the one the first check reads, and what that check says.
   isInit(line: Json): boolean;
@@ -50,6 +52,7 @@ export const CLAUDE_RUNTIME: EmployeeRuntime = {
   program: "claude",
   refusal: (c) => (c.capabilities.toolPlaneSplit === "yes" ? null : notSplit(`The Claude Code connection "${c.label}"`, `its installed CLI does not list --tools, --restricted and --strict-mcp-config (observed: ${c.capabilities.toolPlaneSplit})`)),
   args: employeeArgs,
+  input: (prompt) => prompt,
   env: employeeEnv,
   isInit: (line) => line.type === "system" && line.subtype === "init",
   initViolation,
@@ -202,6 +205,7 @@ export const CODEX_RUNTIME: EmployeeRuntime = {
   program: "codex",
   refusal: (c) => (c.capabilities.toolPlaneSplit === "yes" ? null : notSplit(`OpenAI Codex ("${c.label}")`, `the tools its installed CLI offers a model were not observed to be Orbit's alone; observed: ${c.capabilities.toolPlaneSplit}`)),
   args: codexArgs,
+  input: (prompt) => prompt,
   env: codexEnv,
   isInit: (line) => line.type === "thread.started",
   // Codex's first line names no tool list: what it may do is held by every later line (codexFold).
@@ -273,6 +277,8 @@ export const AGY_RUNTIME: EmployeeRuntime = {
   refusal: (c) => (c.capabilities.toolPlaneSplit === "yes" ? null : notSplit(`Google Antigravity ("${c.label}")`, `the tools its installed CLI offers an employee's model were not observed to be Orbit's alone; observed: ${c.capabilities.toolPlaneSplit}`)),
   // The attempt's agent is written beside it first (the worker): its name is the attempt's own.
   args: (o) => agyRunArgs({ model: o.model, agent: agyAgentName("employee", o.sessionId), settings: AGY_EMPLOYEE_SETTINGS, conversationId: null, mode: agyEmployeeMode(o.contained === true) }),
+  // Its args read the turn as stream-json: the prompt is one line of it, never the bare text.
+  input: agyTurnLine,
   env: (base, home) => ({ ...base, HOME: home, BROWSER: "true", AGY_CLI_DISABLE_AUTO_UPDATE: "1" }),
   isInit: (line) => line.event === "init",
   // agy's first line lists the same tools whatever a run holds: what it may do is held by its agent (observed) and by

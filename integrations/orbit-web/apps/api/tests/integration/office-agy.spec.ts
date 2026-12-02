@@ -51,13 +51,28 @@ function agyControl(fake: FakeProcessPort, offered: string[]): void {
     });
 }
 
-// The attempt's agy in the model plane: it finds the bridge in the agent it was started as (written beside it), calls
-// Orbit's tools as its model would, and says so in agy's own stream.
-function scriptedAgyEmployee(agents: Map<string, string>): (child: FakeChild, call: Call) => void {
+// The attempt's agy in the model plane: it reads its turn from stdin (`turns`), finds the bridge in the agent it was
+// started as (written beside it), calls Orbit's tools as its model would, and says so in agy's own stream.
+function scriptedAgyEmployee(agents: Map<string, string>, turns: string[]): (child: FakeChild, call: Call) => void {
   return (child, call) => {
     child.onSignal((signal) => child.exit(null, signal));
+    let input = "";
+    child.onInput((text) => (input += text));
     child.onInputClosed(() => {
       void (async () => {
+        // Its turn, read as agy reads it with `--input-format stream-json`: one JSON event per line. A line that is not
+        // one ends the run as agy ended it on the deployment.
+        for (const line of input.split("\n").filter((l) => l.trim() !== "")) {
+          let event: { event?: unknown; message?: { content?: unknown } };
+          try {
+            event = JSON.parse(line) as typeof event;
+          } catch {
+            child.line({ event: "result", result: { status: "ERROR", error: `failed to decode stream input: invalid character '${line.trim()[0]}' looking for beginning of value` } });
+            child.exit(1);
+            return;
+          }
+          if (event.event === "user" && typeof event.message?.content === "string") turns.push(event.message.content);
+        }
         const file = agents.get(flag(call.args, "--agent") ?? "") ?? "";
         const servers = JSON.parse(/\nmcpServers: (.*)\n/.exec(file)?.[1] ?? "[]") as { env: { ORBIT_TOOL_URL: string; ORBIT_RUN_TOKEN: string } }[];
         const bridge = servers[0]?.env;
@@ -96,6 +111,7 @@ describe("an employee on Google Antigravity", () => {
   const sandbox = new FakeSandboxProvider();
   const written: Call[] = [];
   const agents = new Map<string, string>();
+  const turns: string[] = [];
   // The model plane as the allocator makes it: the connection's whole home mounted at its /connection (the fake's
   // modelPlaneHome), and a working directory of its own at /run (its modelPlaneCwd) -- here, a directory on disk.
   const plane = mkdtempSync(join(tmpdir(), "orbit-agy-plane-"));
@@ -122,7 +138,7 @@ describe("an employee on Google Antigravity", () => {
         child.exit(ran.status ?? 1);
       },
     });
-    sandbox.cli.on(program("agy", "-p="), { spawn: scriptedAgyEmployee(agents) });
+    sandbox.cli.on(program("agy", "-p="), { spawn: scriptedAgyEmployee(agents, turns) });
     const made = await b.send("POST", "/api/connections", { runtime: "agy", method: "subscription" });
     assert.equal(made.status, 201, JSON.stringify(made.body));
     agy = made.body as RuntimeConnection;
@@ -159,6 +175,9 @@ describe("an employee on Google Antigravity", () => {
     assert.equal(ended?.state, "succeeded", String(ended?.detail));
     const m = await eventually(async () => (await b.get(`/api/missions/${id}`)).body as MissionDetail, (x) => x.handoffs.length === 1, 15_000);
     assert.equal(m.handoffs[0]?.summary, "Done on Antigravity.");
+    // The work reached agy as its one turn: a stream-json line whose content is the attempt's prompt.
+    assert.equal(turns.length, 1);
+    assert.match(turns[0] ?? "", /Goal:\nWrite the report\./);
     // The attempt's own HOME, made in the model plane's working directory by the plane's own node: the connection's
     // sign-in copied in, the agent -- no tool of agy's, the bridge each tool by name -- and nothing of the connection's
     // home (which a chat's commands could have written); agy runs there.

@@ -263,16 +263,17 @@ const AGY_RECALLING: OpenedStep = { kind: "a step whose record is being read", n
 
 const agyStepOf = (s: Json): OpenedStep => ({ kind: typeof s.step_type === "string" ? s.step_type : "a step with no type", names: [s.tool_name, isRecord(s.tool_info) ? s.tool_info.name : undefined].filter((n): n is string => typeof n === "string") });
 
-// A step, judged: a kind that is not an action lets be; a tool is the bridge's, one of the quiet tools, or -- for a run
-// that may search -- agy's web search, by BOTH names it carries (a call of the bridge's and a search counted once done),
-// or it is a violation; any other kind is one too.
+// A step, judged: every tool it names, whatever its kind, is the bridge's, one of the quiet tools, or -- for a run that
+// may search -- agy's web search, by BOTH names it carries, or it is a violation. A kind that is not an action lets be
+// what it names so (never seen naming anything); a tool must name one (a call of the bridge's and a search counted once
+// done); any other kind is a violation.
 function agyJudged(facts: StreamFacts, step: OpenedStep, done: boolean, webSearch: boolean): StreamFacts {
-  if (AGY_QUIET_STEPS.has(step.kind)) return facts;
-  if (step.kind !== "tool") return { ...facts, foreignTool: step.kind };
-  if (step.names.length === 0) return { ...facts, foreignTool: "a tool with no name" };
+  const quiet = AGY_QUIET_STEPS.has(step.kind);
+  if (!quiet && step.kind !== "tool") return { ...facts, foreignTool: step.kind };
+  if (!quiet && step.names.length === 0) return { ...facts, foreignTool: "a tool with no name" };
   const foreign = step.names.find((n) => !n.startsWith(`mcp_${AGY_BRIDGE}_`) && !AGY_QUIET_TOOLS.has(n) && !(webSearch && n === AGY_WEB_SEARCH));
   if (foreign !== undefined) return { ...facts, foreignTool: foreign };
-  if (!done) return facts;
+  if (quiet || !done) return facts;
   if (step.names.every((n) => n.startsWith(`mcp_${AGY_BRIDGE}_`))) return { ...facts, toolCalls: facts.toolCalls + 1 };
   return step.names.every((n) => n === AGY_WEB_SEARCH) ? { ...facts, webSearches: facts.webSearches + 1 } : facts;
 }

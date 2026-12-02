@@ -169,7 +169,9 @@ stays 0.6.0, and its archive is unchanged (`integrations/` is export-ignored). I
    its MCP entry or its settings say. Held further after a review of the first cut:
    - The recorded TYPE is the step's kind: GENERIC (every tool call) a tool, PLANNER_RESPONSE the model's words,
      USER_INPUT the person's turn, as observed. Any other type is a kind nobody has seen and stops the attempt, whatever
-     names it carries.
+     names it carries. A step of any kind is held to every tool it names, in the stream and in the record: the model's
+     words or the person's turn naming a tool Orbit did not give stops the attempt too. In 54 recorded and 53 streamed
+     quiet steps, none named a tool.
    - While a step is being judged, the run's door at the tool endpoint is held: a call waits for the judgement. A
      refused run's door is shut at once, for a named violation too, until its planes are gone, so nothing the model asks
      lands beside a step that was never judged, or after the run was stopped for one.

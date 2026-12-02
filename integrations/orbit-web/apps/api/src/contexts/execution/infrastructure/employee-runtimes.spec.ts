@@ -115,6 +115,13 @@ test("agy's stream, folded: the bridge's calls counted, its quiet tools let be, 
   assert.equal(agyFold(f, step({ step_index: 4, state: "ACTIVE", step_type: "tool" })).foreignTool, "a tool with no name");
   assert.equal(agyFold(f, step({ step_index: 4, state: "ACTIVE", step_type: "tool", tool_name: "mcp_orbit_tools_submit_handoff", tool_info: { name: "run_command" } })).foreignTool, "run_command");
   for (const kind of ["checkpoint", "error_message", "agent_response", "user_input"]) assert.equal(agyFold(f, step({ step_index: 5, state: "DONE", step_type: kind })).foreignTool, null, kind);
+  // A quiet kind is quiet only for what it names: never seen naming a tool (agy 1.5.21, 355 lines), and held to every tool
+  // it names when it does -- one Orbit did not give is a violation, Orbit's own is let be and not counted (its tool step is).
+  for (const kind of ["checkpoint", "error_message", "agent_response", "user_input"]) {
+    assert.equal(agyFold(f, step({ step_index: 5, state: "DONE", step_type: kind, tool_name: "run_command" })).foreignTool, "run_command", kind);
+    const own = agyFold(f, step({ step_index: 5, state: "DONE", step_type: kind, tool_name: "mcp_orbit_tools_submit_handoff" }));
+    assert.deepEqual([own.foreignTool, own.toolCalls], [null, f.toolCalls], kind);
+  }
 });
 
 test("a line agy cannot name is the step its index opened as -- observed on agy 1.5.21, which closes its MCP resource reader so; with nothing opened there it is a violation", () => {
@@ -157,6 +164,11 @@ test("a step agy never names is judged by agy's own record of it, by the rule a 
   // Its type is its kind: the model's words and the person's turn are let be, as when the stream names them; a type
   // nobody has seen is a violation whatever names it carries -- the bridge's, even.
   for (const quiet of [record(15), record(14)]) assert.deepEqual([agyRecalled(f, 11, quiet, false).foreignTool, agyRecalled(f, 11, quiet, false).toolCalls], [null, 0]);
+  // ...for what they name: never seen naming a tool (agy 1.5.21, 54 recorded), and held to every tool they name when they do.
+  for (const type of [15, 14]) {
+    assert.equal(agyRecalled(f, 11, record(type, "run_command"), false).foreignTool, "run_command", String(type));
+    assert.deepEqual([agyRecalled(f, 11, record(type, "mcp_orbit_tools_shell"), false).foreignTool, agyRecalled(f, 11, record(type, "mcp_orbit_tools_shell"), false).toolCalls], [null, 0], String(type));
+  }
   assert.equal(agyRecalled(f, 11, record(21, "mcp_orbit_tools_shell"), false).foreignTool, "a step agy did not name, recorded as type 21");
   assert.equal(agyRecalled(f, 11, record(90), false).foreignTool, "a step agy did not name, recorded as type 90");
   // Fail closed: a tool call that names no tool, and a record that could not be read or says nothing it can be read as.

@@ -141,8 +141,9 @@ one; `release.mjs kind` tells the workflow which it is, and the notes say so), s
   the stream agreed on every step the stream named, and the one it did not name was `list_resources`. Such a line is now
   asked of that record by a script of Orbit's own, which the model plane's node runs beside agy and which reads one row
   and writes nothing. What comes back is judged by the rule a named step is held to, with the recorded type as the
-  step's kind, so a type nobody has seen is a violation whatever names it carries. Anything that rule refuses stops the
-  attempt, and so does a record that cannot be read or a tool call that names no tool. While a step is judged, the run's
+  step's kind, so a type nobody has seen is a violation whatever names it carries. A step of any kind is held to every
+  tool it names, the model's words and the person's turn included, in the stream and in the record. Anything that rule
+  refuses stops the attempt, and so does a record that cannot be read or a tool call that names no tool. While a step is judged, the run's
   calls to Orbit's tools wait; once the run is refused they are refused, so no hand-in lands beside an unjudged step. A
   run may say at most 16 such steps, nothing more is read once it is refused, and the judging is held to the run's own
   time limit. An attempt ends only once every such step has been judged.

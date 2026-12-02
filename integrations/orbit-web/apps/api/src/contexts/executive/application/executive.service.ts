@@ -308,7 +308,8 @@ export class ExecutiveService {
       if (req.departmentId !== null && department === null) throw missing("The department");
       if (department !== null && department.archivedAt !== null) throw conflictWith("department_archived", `${department.name} is archived: it takes no new members.`);
       await this.hiring.executionFor(orbitId, req.execution, req.departmentId);
-      const room = await this.resources.hiresThatFit(orbitId, req.resources);
+      const room = await this.resources.hiresThatFit(orbitId, req.resources, req.execution.runtime);
+      if (room.fit === 0 && room.never === true) throw unprocessable("resources_never_start", `No hire fits: ${room.why}. Choose a preset offered here, or lower the CPU or memory.`);
       if (room.fit === 0) throw unprocessable("storage_budget_exceeded", `No hire fits now: ${room.why}. Lower the preset, raise the storage budget, or archive an employee.`);
       const at = new Date().toISOString();
       const c = await this.repo.insertConversation({ id: randomUUID(), orbitId, officeId: office.id, title: titleOf(`Hiring: ${req.requirement}`), userId: owner.userId, at });

@@ -4,7 +4,7 @@
 // happens to it on the event bus: its own stream (`session.status`) and, for the pages of whoever may open it, the app
 // stream (`session.summary`, `session.removed`).
 import { Inject, Injectable } from "@nestjs/common";
-import { checkCreateSession, checkUpdateSession, type AccessLevel, type ChatMessage, type ImageRef, type SessionDetail, type SessionSummary } from "@orbit-web/contracts";
+import { checkCreateSession, checkUpdateSession, isChatRuntime, type AccessLevel, type ChatMessage, type ImageRef, type SessionDetail, type SessionSummary } from "@orbit-web/contracts";
 import { randomUUID } from "node:crypto";
 import { rmSync } from "node:fs";
 import { AgentFs } from "../../infra/process/agent-fs.js";
@@ -151,7 +151,7 @@ export class SessionsService {
         effort: run.effort,
         mode: run.mode ?? prefs.defaultMode,
         workspacePath: this.workspaces.pathFor(id),
-        runtime: on.connection.runtime === "codex" ? "codex" : "claude",
+        runtime: isChatRuntime(on.connection.runtime) ? on.connection.runtime : "claude",
         connectionId,
         claudeSessionId: randomUUID(),
         status: "preparing",

@@ -65,7 +65,7 @@ export function citation(over: Partial<ResearchCitation> = {}): ResearchCitation
 }
 
 export function researchSummary(over: Partial<ResearchSessionSummary> = {}): ResearchSessionSummary {
-  return { kind: "research", id: RESEARCH_ID, workspaceId: WORKSPACE_ID, workspaceName: "AI Governance Research", title: "Egress research", model: "sonnet", effort: "medium", status: "completed", statusReason: null, access: "owner", owner: "octo@example.com", selectedSources: 1, createdAt: AT, updatedAt: AT, ...over };
+  return { kind: "research", id: RESEARCH_ID, workspaceId: WORKSPACE_ID, workspaceName: "AI Governance Research", title: "Egress research", model: "sonnet", effort: "medium", runtime: "claude", connectionId: null, status: "completed", statusReason: null, access: "owner", owner: "octo@example.com", selectedSources: 1, createdAt: AT, updatedAt: AT, ...over };
 }
 
 export function researchDetail(over: Partial<ResearchSessionDetail> = {}): ResearchSessionDetail {

@@ -162,8 +162,9 @@ export function codexEnv(config: AppConfig, codexHome: string): Record<string, s
   return { ...baseEnv(config), CODEX_HOME: codexHome, BROWSER: "true" };
 }
 
+// Antigravity's own self-update is switched off: the binary that runs is the one the image pinned.
 export function agyEnv(config: AppConfig, home: string): Record<string, string> {
-  return { ...baseEnv(config, home, true), BROWSER: "true" };
+  return { ...baseEnv(config, home, true), BROWSER: "true", AGY_CLI_DISABLE_AUTO_UPDATE: "1" };
 }
 
 // GitHub CLI's sign-in, for a Claude Code a person let use it: gh finds its configuration, never prompts, and git asks gh

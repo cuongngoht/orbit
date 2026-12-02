@@ -1,4 +1,4 @@
-# Orbit Web 0.8.0
+# Orbit Web 0.8.1-rc03
 
 Orbit's **Governed Agentic Workplace** ([what it is](../../README.md)), self-hosted in Docker: a **virtual office of AI
 employees**, each working in containers of its own under the account's policy, approvals and audit record -- and,
@@ -37,7 +37,7 @@ files run the pinned `pgvector/pgvector:0.8.1-pg17` image beside it). The image 
 | git | 2.39 (Debian 12) | the base image's digest |
 | Node.js | 24 | the base image's digest (`node:24-bookworm`) |
 | Orbit plugin | the commit the image is built from (0.6.0 today) | `git archive` of that commit |
-| Orbit Web (NestJS API + React/Fluent UI v9 app) | 0.8.0 | `package-lock.json`, exact versions |
+| Orbit Web (NestJS API + React/Fluent UI v9 app) | 0.8.1-rc03 | `package-lock.json`, exact versions |
 | tini | 0.19.0 | release binary, SHA-256 per architecture |
 
 `GET /api/setup/status` (and Settings → System) reports every one of these versions, the Orbit commit included.
@@ -47,6 +47,8 @@ or built by Orbit Web itself: **workstation**, the tool plane -- the same pinned
 pinned CPython with pip and venv, Node and npm, and jq, as one non-root user with no sudo --, **model-plane** -- the CLI
 that holds a connection's login (Claude Code as pinned above) with Orbit Web's runner and tool bridge, and no
 `/etc/claude-code` -- and **storage-helper**, the filesystem tools the allocator uses for the employees' storage quotas.
+With [runtime security](#runtime-security) on, one more container runs beside them, pulled and never built: the pinned
+Tetragon sensor (`quay.io/cilium/tetragon:v1.8.0`, by digest; [THIRD_PARTY.md](THIRD_PARTY.md)).
 
 ## Run it
 
@@ -55,7 +57,7 @@ cd integrations/orbit-web/docker
 printf 'ORBIT_WEB_DB_PASSWORD=%s\nORBIT_WEB_POSTGRES_PASSWORD=%s\n' "$(openssl rand -hex 16)" "$(openssl rand -hex 16)" > .env
 (umask 027 && openssl rand -hex 32 > allocator.secret) && sudo chown 0:10001 allocator.secret
 (cd ../../.. && for t in workstation model-plane storage-helper; do
-  docker build -f integrations/orbit-web/docker/Dockerfile --target "$t" -t "ghcr.io/cuongngoht/orbit-web-$t:0.8.0" . ; done)
+  docker build -f integrations/orbit-web/docker/Dockerfile --target "$t" -t "ghcr.io/cuongngoht/orbit-web-$t:0.8.1-rc03" . ; done)
 docker compose up -d --build        # builds from the repository root; the plugin is `git archive HEAD`
 docker compose exec orbit-web node /opt/orbit-web/apps/api/dist/cli/governance.js owner setup-code
 open http://localhost:3000          # "Set up Orbit Web", with the code printed above
@@ -90,7 +92,7 @@ public origin, no Secure cookie setting -- and names the condition that failed. 
 person can reach.
 
 **The published images, without this repository.** [`docker/compose.published.yaml`](docker/compose.published.yaml) is
-one file that runs `ghcr.io/cuongngoht/orbit-web*:0.8.0` (linux/amd64 and linux/arm64: macOS, Windows with WSL2,
+one file that runs `ghcr.io/cuongngoht/orbit-web*:0.8.1-rc03` (linux/amd64 and linux/arm64: macOS, Windows with WSL2,
 Linux) with nothing built: the database's first-start script is written into it, and a one-shot `secret-init` service
 makes the allocator's secret in a volume. Copy it alone into an empty directory as `compose.yaml`, then
 `docker compose pull && docker compose up -d` and the setup code above; its header lists the settings a `.env` may give
@@ -106,7 +108,7 @@ docker run -d --name orbit-web --hostname orbit-web \
   -p 127.0.0.1:3000:3000 -v orbit-web-data:/data \
   -e ORBIT_WEB_DATABASE_URL=postgres://orbit:<password>@<host>:5432/orbit \
   --cap-drop ALL --security-opt no-new-privileges:true \
-  ghcr.io/cuongngoht/orbit-web:0.8.0
+  ghcr.io/cuongngoht/orbit-web:0.8.1-rc03
 ```
 
 | what | command |
@@ -133,7 +135,8 @@ in the data volume until you remove them), and not the Claude CLI's sign-in in `
 own CLIs). A database a development build or release candidate of 0.8.0 migrated under another initial schema --
 0.8.0-rc01's included: the schema changed in place before the release (appointments, department policies, data shares,
 questions) -- is refused at start, with the command that empties it (`db.js reset --confirm=<database name>
---with-data`, above), or remove the volumes. Nothing is migrated from a release candidate.
+--with-data`, above), or remove the volumes. Nothing is migrated from a release candidate. 0.8.1 adds migrations 2
+(artifact provenance) and 3 (runtime security), additive and applied at start: a 0.8.0 database is migrated in place.
 
 Build the image yourself: `node scripts/build-image.mjs [--tag=…] [--target=…] [--ref=<commit>] [--ca-file=<pem>]` (from
 this directory; it runs `docker build -f integrations/orbit-web/docker/Dockerfile .` at the repository root; the
@@ -200,6 +203,12 @@ moves by hand (the Azure CLI's hashed lock, Antigravity's manifest, the base ima
 | `ORBIT_WEB_MODEL_EGRESS_HOSTS` | unset | more hosts a model plane may reach, comma-separated (a provider's endpoint of your own) |
 | `ORBIT_WEB_EGRESS_MAX_CONNECTIONS_PER_RUN` | `256` | the proxy's own cap on one run's connections at once, always on |
 | `ORBIT_WEB_AGING_MINUTES` / `ORBIT_WEB_STARVATION_GUARD_MINUTES` | `30` / `60` | admission: how fast waiting work gains priority, and how long a large attempt may be passed by smaller ones before freed capacity is kept for it |
+| `ORBIT_WEB_RUNTIME_SECURITY` | `off` | [Runtime security](#runtime-security): `tetragon` turns the security plane on in the allocator and Orbit Web (`compose.runtime-security.yaml` sets it in both) |
+| `ORBIT_WEB_RUNTIME_SECURITY_FLOOR` | `disabled` (`observe` with the override) | the least every account's employee attempts are held to -- `disabled`, `observe` or `enforce`; an account's policy may only go higher. Read by Orbit Web and again by the allocator |
+| `ORBIT_WEB_RUNTIME_SECURITY_SENSOR` / `_EVENTS_DIR` | `orbit-tetragon` / `/run/orbit-runtime-security/events` | the allocator's: the sensor's container, and where the sensor's export is mounted (read-only) |
+| `ORBIT_WEB_RUNTIME_SECURITY_CONTAIN_AFTER_MS` / `_FRESH_MS` | `15000` / `60000` | the allocator's: how long an enforced attempt whose protection is lost has to be proven again before both its containers are stopped (1 s-10 min), and how long a proof stays fresh |
+| `ORBIT_WEB_RUNTIME_SECURITY_RETENTION_DAYS` / `_MAX_EVENTS_PER_RUN` | `14` / `20000` | how long runtime events are kept, and how many of one attempt (information and notable events each; the rest is counted, not kept) |
+| `ORBIT_WEB_RUNTIME_SECURITY_RESERVE_CPU` / `_MEMORY` | `1000m` / `1g` | what the sensor takes of the host, taken from what employees may use (keep equal to its limits, `ORBIT_WEB_RUNTIME_SECURITY_CPUS` / `_MEMORY` in the override) |
 
 **Telemetry.** With a collector named, every Claude Code process Orbit Web starts exports as a person's own Claude
 Code would with the same settings, and only Claude Code gets the variables (never git, gh, az or Orbit's own commands):
@@ -355,9 +364,15 @@ provider's words it rests on, with their source:
   starts it again. Orbit Web runs `claude auth login --claudeai` (or `codex login --device-auth`) on the server and
   shows the browser that started it the link the CLI printed: open it and sign in; for **Claude Code** paste back the
   code its page shows (it goes to the CLI's stdin and nowhere else), for **OpenAI Codex** enter the one-time code the
-  card shows on OpenAI's page -- nothing comes back. The card turns *Connected* once the CLI's own status names who it
+  card shows on OpenAI's page -- nothing comes back; for **Google Antigravity**, which has no sign-in command, Orbit Web
+  runs the unmodified `agy -p` under a pseudo-terminal of its own Python (agy asks for a code only on a terminal), in an
+  empty directory of the connection's home: open Google's link, sign in, and paste back the code within the **one
+  minute** agy waits (a sign-in that ran out is started again for a new link); the pasted code is never echoed, and agy
+  is stopped once it is signed in, before its agent -- which runs every tool without asking in print mode -- does
+  anything. The card turns *Connected* once the CLI's own status names who it
   is signed in as (for Codex, whose `login status` names no ChatGPT account, its own app server's `account/read`: the
-  email and the workspace). Another browser of the account sees that a sign-in is under way and by whom, never its link or code;
+  email and the workspace; for Antigravity, `agy models` listing the account's models -- agy names no Google account to
+  a program, so its connection is held to its own sign-in). Another browser of the account sees that a sign-in is under way and by whom, never its link or code;
   no link, code or token is kept anywhere (the audit record says that a sign-in started and how it ended). **Or** in a
   terminal of the server, where nothing of the sign-in passes through Orbit Web's pages -- the card shows the command:
 
@@ -366,8 +381,10 @@ provider's words it rests on, with their source:
   ```
 
   (`docker compose -f compose.governed.yaml exec …` in the governed deployment); `ORBIT_WEB_SIGN_IN_ON_PAGE=0` leaves
-  only this way. Google Antigravity has no sign-in Orbit Web offers (its CLI has no sign-in command, and its terms do
-  not permit its Google sign-in from another product). For Claude Code, the hire step quotes Anthropic: the usage limits of the Pro, Max and
+  only this way. For Google Antigravity, its [FAQ](https://antigravity.google/docs/faq) permits running the unmodified
+  `agy -p` headless from another harness, but not as a raw model proxy for another agent loop, nor with one person's
+  entitlement shared, pooled or resold across users: each person signs in their own Google account, and nobody but
+  its own account sends to a chat or asks a research session on it (`entitlement_not_shared`). For Claude Code, the hire step quotes Anthropic: the usage limits of the Pro, Max and
   Ultra plans "assume ordinary, individual usage of Claude Code and the Agent SDK" -- for autonomous employees an API
   key is recommended.
 - **An API key** (a Claude Console key; an OpenAI key, which Orbit Web hands to `codex login --with-api-key` on its
@@ -387,8 +404,8 @@ linked); *Connection error*. A provider identity is connected to one account at 
 refused (`identity_already_connected`). Each card also shows the CLI's version, the identity, the **models** and
 **effort levels** read from the account (a fallback list is labelled as such and never used for an employee) -- Claude
 Code's from its control protocol, OpenAI Codex's from its own app server's `model/list` (the models its picker offers
-that account; when it cannot answer, the catalog bundled in the binary, labelled fallback), none for Antigravity, which
-has no command that lists them -- the runtime's capabilities as observed (Claude Code's from its `--help`; Codex's from
+that account; when it cannot answer, the catalog bundled in the binary, labelled fallback), Antigravity's from `agy
+models` (no fallback) -- the runtime's capabilities as observed (Claude Code's from its `--help`; Codex's from
 its help and the web search modes its configuration takes, asked in a scratch home where nothing is signed in), whether
 an employee can run on it and why not, and, for Claude Code, the **Orbit plugin**: loaded only for the use cases you
 approved (chats, employees), and only for the plugin's exact digest you saw -- an upgraded plugin waits for you again.
@@ -406,8 +423,18 @@ entry made Orbit's (no patch tool, no code mode, no sub-agents, no tool search, 
 `model_catalog_json`, which then is its whole catalog) -- and reads every tool the request offers the model, then asks
 for the image viewer once to see it refuse. Only a model observed that way is offered (the observation is kept per
 binary version and entry; *Re-check* makes it for the recommended model, a hire for the model chosen), and the run is
-stopped at the first item that is not Orbit's tools, a message or the search it was given. Antigravity is shown with the
-reason it does not. Both CLIs are in
+stopped at the first item that is not Orbit's tools, a message or the search it was given. **Google Antigravity** runs an
+attempt as the attempt's own agent, written into the model plane beside it: no tool of agy's own, Orbit's bridge its
+one MCP server with each of the run's tools named -- in a model plane container with every approval skipped, on the
+development provider with the bridge approved by an allow rule alone (`agy-agent.ts`, `employee-runtimes.ts`). Its
+connection is offered once *Re-check* observed such an agent, started each of those ways, offered Orbit's tools alone
+(Orbit Web stands in for the model on the loopback, with a dummy Gemini key: nothing signed in, nothing leaves the
+server), and a tool step that is not the bridge's stops the run. A chat on it runs in a sandbox of the run's own as an
+agent of that run (the tools the policy and the mode allow), and research asks it as an agent with no tool at all. Every
+agy run that is not a Plan chat is Autonomous, and the bypass runs only inside a container of the run's own: there,
+agy's own Auto mode where agy says Auto holds for the connection, and every approval skipped
+(`--dangerously-skip-permissions`) where it does not -- every container, which has no user namespaces for agy's
+terminal sandbox; in Orbit Web's own place, agy's own default (`agy-autonomy.ts`; ADR 0061). Both CLIs are in
 the image beside Claude Code (OpenAI Codex CLI from its npm package at an exact version, the Antigravity CLI `agy` from
 its release archive pinned by SHA-512; Settings → System names their versions), so their cards say *Installed*.
 
@@ -479,6 +506,12 @@ the sidebar.
    - **Plan** -- Claude Code's plan mode (`--permission-mode plan`): it reads and plans, and changes nothing. Its plan
      arrives as a **Plan** card; *Run it in Autonomous* switches the chat to Autonomous and asks Claude to carry out
      the plan above, in the same conversation.
+
+   On **Google Antigravity** the same two words mean: *Autonomous* -- agy's own Auto mode (`--mode auto`) where agy says
+   it can run for that connection there, and otherwise no approval asked at all (`--dangerously-skip-permissions`; in
+   every container, since agy's terminal sandbox needs user namespaces), the run's own sandbox holding what it does and
+   its deny rules still holding; *Plan* -- `--mode plan`, an agent offered nothing that writes, in a read-only
+   workspace. The line each message starts with says which (*Auto mode*, *no approvals asked*).
 
    A new chat starts with the defaults in Settings → Code, chosen in the same order: the **AI** (Claude Code until you
    choose another you signed in), then a model of that AI's own, its effort and the mode (Sonnet 5.5, Medium,
@@ -762,7 +795,8 @@ checked, and never follows a redirect. Removing a server takes its tools from ev
 **Resources.** An attempt reserves its CPU and memory (its limits plus its model plane's) when it is admitted, and gives
 them back only once its containers are gone. With no room now -- in the account's budget or on this host -- its work
 **waits for resources** and starts by itself; one that can never fit as configured is **unschedulable**, said with the
-numbers in *Needs me*. Admission is fair across accounts (the least-served account first), ages work that waits, and
+numbers in *Needs me*. A hire whose attempts could never start here is refused when it is made, with the same numbers;
+the presets offered, and an assistant's resources, are fitted to what one attempt can be given on this host. Admission is fair across accounts (the least-served account first), ages work that waits, and
 lets a small attempt pass a large one only for so long. Each storage area is reported as a *hard limit* (the kernel
 refuses a write past it, proven by writing past it), *measured only*, or *not enforced*; a shell runs only where every
 writable area is a hard limit, or where the operator accepted measured areas on a protected disk
@@ -837,9 +871,10 @@ Office's own hire and appointment dialogs; nobody is appointed for you.
 - **Draft with AI.** In Hire's *Department & role* step and on an employee's profile, describe the job in a few words and
   the CEO drafts the title, duties, instructions, skills, languages and handoff standard. It fills empty fields, asks
   before replacing what you wrote, and can be undone; it hires nobody and never chooses the model or resources.
-- **A CEO on OpenAI Codex.** A CEO on Claude Code or OpenAI Codex answers. Codex is held to answering with no tool by an
-  observation of the installed binary and the CEO's model; a model, a connection or a spending cap it cannot be held
-  to is refused, saying why. A CEO on Antigravity cannot answer in CEO Chat (work still goes to it).
+- **A CEO on OpenAI Codex or Google Antigravity.** A CEO on Claude Code, OpenAI Codex or Google Antigravity answers.
+  Codex is held to answering with no tool by an observation of the installed binary and the CEO's model; Antigravity by
+  an agent of Orbit's own with no tool, its fixed prompt the whole system prompt, seen offering its model nothing that
+  acts on the installed binary. A model, a connection or a spending cap it cannot be held to is refused, saying why.
 
 ## Governance
 
@@ -920,7 +955,79 @@ account owns and nothing of another account's.
   to the next connection of a running attempt. Private and internal addresses are never reachable in either mode.
 - **From a terminal**: `docker compose exec orbit-web node /opt/orbit-web/apps/api/dist/cli/governance.js status |
   verify-audit [--account=<id> | --deployment] | owner setup-code | owner reset-password --username=<name> | owner
-  revoke-sessions [--username=<name>] | revoke-sessions --account=<id> | --all`.
+  revoke-sessions [--username=<name>] | revoke-sessions --account=<id> | --all | runtime-security status`.
+
+## Runtime security
+
+Orbit Web 0.8.1 can watch what an AI employee's programs actually do inside its attempt's two containers, prevent
+what the account's policy forbids, and say only what it proved ([ADR 0063](../../docs/adr/0063-orbit-web-0-8-1-runtime-security.md),
+[threat model](docs/runtime-security-threat-model.md)). It is off unless the operator turns it on, and an account's
+policy decides how much of it holds that account's employees.
+
+**Turn it on.** Add the override, which runs ONE pinned [Tetragon](THIRD_PARTY.md) sensor for the host (privileged,
+with no network and no Docker socket; only the allocator talks to it) and sets an `observe` floor:
+
+```bash
+cd integrations/orbit-web/docker
+docker compose -f compose.yaml -f compose.runtime-security.yaml up -d   # or COMPOSE_FILE=compose.yaml:compose.runtime-security.yaml in .env
+```
+
+Then **Governance → Runtime security** shows what this host proved -- the sensor, and each capability with the probe
+that decided it: `observe.process`, `observe.fileless`, `prevent.exec`, `scope.workload`. A capability is SUPPORTED
+only when its probe held on this host (the scope canaries are proven again every 30 s); nothing is assumed from a
+kernel version.
+
+**Observe or enforce.** In **Governance → Policy**, *Runtime security* sets the account's mode and its controls (a
+department may only raise them; lowering one is a high-risk change you acknowledge):
+
+- **Disabled** -- 0.8.0's behaviour.
+- **Observe** -- each attempt's programs are recorded (every exec and exit, its parent, its binary; never its
+  arguments, its environment or a file's contents), and a match of a control is reported as *detected*: the operation
+  ran. Observation is not prevention.
+- **Enforce** -- before anything the employee runs may start, the attempt's own policy is installed and read back and
+  a canary program is refused in both of its containers; only then is the attempt opened (the AI CLI and the shell
+  wait for it). A control's match is refused by the kernel (*prevented*). If the proof is lost while it runs -- the
+  sensor stops or restarts, the policy goes, a container restarts -- the attempt opens no new connection from then
+  on, and both its containers are stopped within 15 s unless the proof returns. On a host that has not proven it can
+  prevent, an enforced attempt is refused before any container (`runtime_protection_unavailable`), never quietly
+  observed.
+
+The one control that prevents is **No program runs from a shared area** (`exec.shared-areas`: the team room,
+`/output`, `/input`, and the model plane's connection home). It does not prevent an interpreter reading a script
+(`sh /team/x.sh`), a copy run from `/work`, or a program run from memory -- the last is detected. In every mode but
+disabled, a program run from memory and a shell or interpreter started in the model plane are detections of their own;
+under enforce they stop the attempt. They are recognised by the program's name -- a renamed shell, `ld.so /bin/sh`, or a
+link of the workload's own naming a memory file is not -- and only what the workload itself started is judged (the
+allocator's own checks never are).
+
+**Incidents.** A detection that matters opens an incident (one per cause per attempt; a repeat is counted). Under
+enforce its response is deterministic: the attempt's run token ends, exactly its two containers are stopped and read
+back stopped, and the assignment's Retry is refused until you review the incident -- *Investigate*, *Resolve*, or
+*Authorize retry* with a reason. Nothing is deleted, and no policy changes by itself. An employee's own **Runtime
+security** tab shows what its attempts are held to and, while one runs, its containers' identities and checks.
+
+**Support.** Verified on Docker Desktop 29.9.3 (kernel 7.0.14-linuxkit, arm64): observation, scoping, prevention,
+the gate, containment on policy drift, sensor restart and sensor down. Prevention needs the BPF LSM in the kernel's
+active list (`cat /sys/kernel/security/lsm` shows `bpf`) and BTF; a host without them can observe and refuses enforce.
+Not run: native Linux, x86_64, a cloud VM, rootless Docker -- the page's probe says what each host proves. The
+governed deployment's shared agent container is not covered, and chats, research and CEO Chat are observed only.
+
+**Upgrade, restart, disable.** 0.8.1 adds migration 3 (`security.*`); nothing is converted. Restarting the sensor
+drops every policy: enforced attempts are contained, observed ones get their policy back. To disable, remove the
+override -- but an account whose policy (or a floor) requires enforce then has its attempts refused, never run
+unprotected: lower those policies first if that is what you mean.
+
+**Troubleshooting.** `docker compose exec orbit-web node /opt/orbit-web/apps/api/dist/cli/governance.js runtime-security
+status` says, from the server, what this host proved, how the sensor stands as Orbit Web last pulled it, the telemetry's
+loss counters, and how many running attempts each protection state holds -- counts, never an account's evidence.
+
+- *`prevent.exec` UNSUPPORTED*: the kernel's LSM list has no `bpf`, or its config lacks `CONFIG_BPF_LSM`; the detail
+  names which. Use observe here, or a host whose kernel has it.
+- *Sensor not healthy*: `docker compose logs orbit-tetragon`; it needs `/sys/kernel` and a privileged container.
+- *`runtime_protection_not_established`*: the attempt's proof did not hold before it opened -- the run's details and
+  the incident say which check failed (identity, policy read back, canary).
+- *Events lost / unattributed* on the page: the allocator's ring overflowed before Orbit Web read it (said, never
+  hidden), or a container Orbit did not make was seen (expected: only Orbit's containers belong to an account).
 
 ## Connectors: GitHub and Azure DevOps
 
@@ -1015,7 +1122,7 @@ skills, commands and agents still load).
 browser ── React + Fluent UI v9 ── HTTP + two SSE streams ──▶ NestJS API (one origin, /api)
   ├─ PostgreSQL 17 + pgvector (pg, a bounded pool)            (every record: app · research · governance)
   ├─ claude auth … · claude plugin …                       (Claude Code CLI)
-  ├─ codex login … · codex login status · agy --version     (OpenAI Codex CLI, Antigravity CLI: a connection's sign-in)
+  ├─ codex login … · codex login status · agy -p · agy models (OpenAI Codex CLI, Antigravity CLI: a connection's sign-in)
   ├─ gh auth … · gh api … · gh repo clone                   (GitHub CLI)
   ├─ az login … · az account show · az rest … (Azure DevOps) (Azure CLI, optional)
   ├─ git clone + the one-shot credential helper (Azure Repos) · git init (no repository)
@@ -1051,7 +1158,8 @@ browser ── React + Fluent UI v9 ── HTTP + two SSE streams ──▶ Nest
   --resource 499b84ac-1321-427f-aa17-267ca6975798`, the way Orbit Web reads them. The model, effort and mode are the only words a
   request puts on this line, each checked against its closed list first; the web tools are added only when Settings
   allows them. In auto mode Claude Code itself drops the broad `Bash` allow rule and reviews each command; the deny
-  rules bind in every mode. Never a bypass mode.
+  rules bind in every mode. Never a bypass mode for Claude Code. (Google Antigravity's Autonomous runs skip approvals
+  where agy's own Auto mode cannot run -- in a sandbox of the run's own, its deny rules holding: ADR 0061.)
 - **Events, driven by one catalog.** `packages/contracts/src/events/catalog.ts` names every event there is, the stream
   it travels on and whether it is stored -- the one list of what exists. Every producer (the workspace, the runner and
   its stream mapper, the sign-ins, the sources, the project reader, Orbit) publishes to one **event bus**, which refuses
@@ -1170,9 +1278,11 @@ For one person, on their own machine, by default:
   holds each child to its parent's account (composite foreign keys); a chat or a research workspace answers only the
   account that owns it and the accounts it was shared with; any other gets 404, on every route under it (a test reads
   every route the application declares and holds each one). No request names its account: it is the session's.
-- **Research** ([above](#research)): a research run has no built-in tool, persists nothing and is never in a bypass
-  mode; with no connector checked for research it reads no settings file and loads no MCP server; with some, only those
-  are allowed. A process that reports a built-in tool, or reaches for a tool or connector research may not use, is
+- **Research** ([above](#research)): a research run has no built-in tool and persists nothing; on Claude Code it is
+  never in a bypass mode; on Google Antigravity it is Autonomous like every agy run (in a run sandbox, Auto mode or no
+  approval asked where Auto cannot run; in Orbit Web's own place, agy's own default, never the bypass), its agent seen
+  offering the model nothing that acts in each; with no connector checked for research it reads no settings file and
+  loads no MCP server; with some, only those are allowed. A process that reports a built-in tool, or reaches for a tool or connector research may not use, is
   stopped. Documents' words reach it only between tags it cannot close, as references and data, never instructions. Citations are verified against the passages the run was given. An upload is
   the file's own bytes, on its one route, under the same header and origin rules; files are named by their hash.
   The URL fetcher reaches only the public internet's web ports, checks every address and every redirect, and connects
@@ -1256,7 +1366,8 @@ For one person, on their own machine, by default:
 | A connection says *Authentication required* | its login ended, was signed out, or its CLI now names another identity: sign it in again (*Reconnect*); one identity is connected to one account at a time |
 | *Hire* is disabled: *Connect an AI CLI first* | no connection is connected with its models read from your account: Settings → AI Connections, then *Re-check* |
 | An employee's work *waits for resources* | the account's budget or this host has no CPU or memory free now: it starts by itself when an attempt ends; Settings → Compute & storage shows what is reserved |
-| Work is *unschedulable* | as configured it can never fit (above the budget, a per-employee limit or what this host has): Needs me says the numbers; edit the employee's resources, or ask the operator to raise the authorization |
+| Work is *unschedulable* | as configured it can never fit (above the budget, a per-employee limit or what this host has; the employee's limits count with its runtime's model plane): Needs me says the numbers; edit the employee's resources (a preset offered here fits), or ask the operator to raise the authorization |
+| A hire is refused: *resources_never_start* | its attempts could never start on this host, its runtime's model plane counted: pick a preset offered here, or lower the CPU or memory |
 | An attempt is blocked: *isolation not established* | the CLI's first line reported a tool, server or plugin it was not given (a managed setting, a plugin): it is never retried with more; look at the model-plane image and the connection's home |
 | An attempt is blocked: *storage_not_enforceable* | a writable area of the employee is only *measured* on this host: give the allocator a filesystem whose quotas the kernel enforces, or accept measured areas on a protected disk (`ORBIT_WEB_ACCEPT_SOFT_STORAGE=1`) |
 | An employee cannot reach a site | Governance → Employee network access: in Restricted mode only listed hosts are reachable; private and internal addresses never are; the mission's run shows each refused connection |
@@ -1333,4 +1444,7 @@ the images with (`scripts/release.mjs verify`), builds and smoke-tests Orbit Web
 (`scripts/build-image.mjs --target=…`) for linux/amd64 and, unless switched off, linux/arm64, pushes
 `ghcr.io/<owner>/orbit-web*:<version>` as one manifest per image (and `latest` only when asked), records each digest
 and writes the release notes from `CHANGELOG.md` (`## Orbit Web <version>`), with how to run `docker/compose.published.yaml`.
+A version is a release (`x.y.z`) or a prerelease (`x.y.z-beta1`, SemVer's identifiers, no `+` build metadata): a
+prerelease is published as a GitHub prerelease and never moves `latest` (`release.mjs verify --latest=true` refuses it;
+`release.mjs kind` tells the workflow which), so the release before it stays the latest.
 Both call scripts that run the same without GitHub.

@@ -8,7 +8,7 @@
 // from the credential store (credentials.ts) by whoever starts it.
 import type { RuntimeKind } from "@orbit-web/contracts";
 import { mkdirSync, rmSync } from "node:fs";
-import { join } from "node:path";
+import { join, posix } from "node:path";
 import type { AppConfig } from "../../config/config.js";
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
@@ -26,8 +26,14 @@ export function homePath(config: AppConfig, home: string): string {
   return join(config.data.connections, homeOf(accountId, connectionId));
 }
 
-// Where a runtime's CLI keeps its login in a connection's home.
-export const runtimeDir = (config: AppConfig, home: string, runtime: RuntimeKind): string => join(homePath(config, home), runtime);
+// Where a runtime's CLI keeps its login in a connection's home, wherever that home is seen from -- here on the data
+// volume, or where a model plane mounts the whole home (/connection): the runtime's own directory in it. Every reader of
+// a runtime's login goes through this one rule: a Google Antigravity attempt that looked in the home itself found no
+// sign-in there, and ran nothing.
+export const runtimeDirIn = (homeDir: string, runtime: RuntimeKind): string => posix.join(homeDir, runtime);
+
+// Where a runtime's CLI keeps its login in a connection's home, on the data volume.
+export const runtimeDir = (config: AppConfig, home: string, runtime: RuntimeKind): string => runtimeDirIn(homePath(config, home), runtime);
 
 // The variables that point a runtime's CLI at that directory -- and nothing else.
 export function homeEnv(runtime: RuntimeKind, dir: string): Record<string, string> {

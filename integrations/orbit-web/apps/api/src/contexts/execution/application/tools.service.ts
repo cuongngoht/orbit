@@ -212,6 +212,19 @@ export class ToolsService {
     @Optional() @Inject(CONNECTOR_TOOLS) private readonly connectors: ConnectorTools | null = null,
   ) {}
 
+  // A run's door, which the worker holds while its runtime said a step Orbit Web is still judging (execution.worker.ts): a
+  // call waits for that judgement, and once the run is refused the door is shut -- nothing the model asks lands while a
+  // step of its own is unjudged, or after it was stopped for one. What a door comes to: null (it may go on), or why not.
+  private readonly doors = new Map<string, Promise<string | null>>();
+
+  hold(runId: string, verdict: Promise<string | null>): void {
+    this.doors.set(runId, verdict);
+  }
+
+  release(runId: string): void {
+    this.doors.delete(runId);
+  }
+
   // The tools of this run: everyone's, a team's where it applies, and the connectors' the employee was let use.
   async list(runId: string): Promise<ToolSpec[]> {
     const run = await this.runs.byId(runId);
@@ -227,6 +240,7 @@ export class ToolsService {
 
   // `governance`: the run's own context (its token's), which a connector's ask is decided as.
   async call(runId: string, name: string, args: Record<string, unknown>, governance: GovernanceContext | null = null): Promise<ToolAnswer> {
+    if (typeof (await this.doors.get(runId)) === "string") throw refused("attempt_stopped", "This attempt was stopped: its tools are closed.");
     const run = await this.runs.byId(runId);
     if (run === null || run.state !== "running" || run.handle === null) throw refused("run_not_running", "This run is not running.");
     if (this.provider === null) throw refused("no_sandbox", "No sandbox provider is configured.");

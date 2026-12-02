@@ -41,6 +41,145 @@ stays 0.6.0, and its archive is unchanged (`integrations/` is export-ignored). I
    and Antigravity's terms do not permit its Google sign-in from another product. Claude Code takes an image headless
    only inside a stream-json user message, and answers its control protocol (`initialize`, `mcp_status`) calling no
    model.
+   *Amended 2026-12-01:* Google's [Antigravity FAQ](https://antigravity.google/docs/faq) now says that "running the
+   unmodified Antigravity CLI in headless mode (agy -p)—including calling it as a tool or subagent from another
+   harness—is permitted under our Terms of Service", while "repurposing the Antigravity harness as a raw model proxy for
+   an external agent loop or sharing, pooling, or reselling individual entitlements across multiple users is not
+   permitted". So its subscription is signed in from its card (0.8.1-rc02), read from agy 1.5.14 in the image: agy has
+   no sign-in command, but signed out `agy -p` prints a Google URL and asks for the code to be pasted back -- only on a
+   terminal, and for 60 seconds. Orbit Web runs the unmodified CLI under a pseudo-terminal of its own Python (an
+   argument list, echo off), in an empty directory of the connection's home, relays the code like Claude Code's, and
+   stops agy at "Authentication successful" or its stream's first `init` event: in print mode agy runs its agent with
+   every tool and no permission prompt, and none of that may run beside the server's data. `agy models` is its status
+   and its catalog. It names no Google account to a program, so a connection is held to its own sign-in, not to one
+   Google account. agy still has no closed set of tools, so it runs no chat or employee.
+   *Amended 2026-12-02 (0.8.1-rc03):* agy 1.5.21 (now the image's, pinned by its manifest's SHA-512) was OBSERVED, not
+   read: its Linux binary in a container with no network, its only way out a recording stand-in (a test CA it alone
+   trusts) for the token exchange, Cloud Code and the model -- then one turn on a real signed-in account. Its `init`
+   line lists the same sixty tools whatever a run holds, so it is never read as what a run may do. What the model is
+   OFFERED is decided by the custom agent a run is started as (`--agent`): its `tools:` (agy's names; `[]` leaves only
+   `manage_task`, this conversation's background tasks, which nothing offered can start), its body the WHOLE system
+   prompt (`excludeDefaultComponents`), `inheritCustomizations: false` keeping a person's and a repository's skills,
+   rules, plugins, MCP servers and hooks out, and an `mcpServers` entry whose every tool is named `eager` adding those
+   tools alone (`mcp_<server>_<tool>`, plus the two resource readers that reach that server). A call of a tool not
+   offered is refused by agy itself ("unknown tool"), on the subscription and the API-key backends alike. Headless,
+   `request-review` (agy's default -- the `always-proceed` seen before was a person's settings.json) refuses what would
+   need a person, an MCP call too; `--settings` (never saved) lets a run through: an allow rule, or `always-proceed`
+   with deny rules (a directory's path denies everything under it). A repository's agent of the same name wins over a
+   global one, so every run's agent has a name of its own. `--conversation <id>` resumes; the turn is one stdin line.
+   So agy now runs: **chats** -- as an agent of the run's own (read, edit, write; commands only where the policy
+   allows execution; search only with the web tools on; Plan reads only), only in a sandbox of the run's own, its file
+   tools denied every sign-in and the control plane's rooms; **research and a CEO's answer** -- an agent with no tool
+   at all, Orbit's fixed prompt the whole of it; **employees** -- the attempt's own agent written into the model
+   plane, no tool of agy's, Orbit's bridge its one MCP server with each of the run's tools named, the bridge's calls
+   approved. A tool-less answer and an employee's model plane are held to what the installed binary was SEEN to offer
+   (Orbit Web stands in for the model on the loopback, `GOOGLE_GEMINI_BASE_URL` with a dummy key, nothing signed in),
+   once per version; a step that is any other tool stops the run. The model plane reaches the hosts observed
+   (Cloud Code, oauth2, www.googleapis.com; generativelanguage for a key); its telemetry is refused and agy goes on.
+   The FAQ's limit on sharing an entitlement is held where Orbit Web would otherwise share one: a message to a shared
+   chat, or a question in a shared research workspace, on an Antigravity connection is refused to anyone but its own
+   account (`entitlement_not_shared`). Each surface is one whole task given to agy -- harness use, never a per-step
+   model proxy. One thing agy loads is NOT held by the agent (observed): a global MCP server named in the home's
+   `.gemini/config/mcp_config.json` is started and offered whatever the agent says -- and a chat's commands run where
+   the connection's home is mounted, so a chat could plant one. So a research question, a CEO's answer and an
+   employee's attempt never run in the connection's home: each gets a HOME of its own, made where it runs (a run
+   sandbox's private tmpfs, the model plane's working directory) by that place's own node, holding a copy of the
+   sign-in and the run's agent under the run's own name -- nothing a chat could reach. A chat (which resumes its
+   conversation from the home) denies every MCP call (`mcp(*)`), and Orbit removes global MCP config, hooks, plugins and
+   settings from the home before each chat's run -- IN the chat's sandbox, never on the server: a chat can also leave
+   LINKS there, so whatever Orbit Web reads or removes in a connection's home is walked without following one (a link
+   where a directory should be is removed, the sign-in read O_NOFOLLOW from inside the home or refused), and only where
+   the run runs, which holds this connection's places alone. A step of any kind that is not words, the person's turn, a checkpoint
+   or an error stops a tool-less answer and an employee's attempt (fail closed). agy's permission rules are categories,
+   not tool names: `write_file(<dir>)` refuses `edit_file` there too.
+   *Amended 2026-12-02 again (0.8.1-rc03, the owner's: "AI employees, chat and research Autonomous; Plan as it is;
+   agy's own autonomous mode where it has one, else the dangerous bypass"):* every run of agy is Plan or Autonomous,
+   and Autonomous is decided by agy's own word. OBSERVED on agy 1.5.21, on macOS and in a container hardened as Orbit
+   Web's are (every capability dropped, `no-new-privileges`, a read-only root, Docker's default seccomp), against a
+   loopback stand-in:
+   - agy's autonomous mode is **Auto** (`--mode auto`): edits and safe commands approved, commands run in agy's own
+     terminal sandbox, what cannot be undone still asked for (refused, headless). Where Auto does not hold, agy does not
+     fail: it says why on stderr and carries on in its default mode -- seen: "warning: --mode auto is not available for
+     this account; continuing in the default mode."; the binary's other words for it include "… because the terminal
+     sandbox is not available on this host …" and "… (rollout flag off) …".
+   - The terminal sandbox needs user namespaces, and Orbit Web's containers have none: `unshare -Ur` is "Operation not
+     permitted" there, and agy's own `--sandbox` cannot run a single command ("fork/exec …: operation not permitted"),
+     while on macOS it does. So in every container Orbit Web makes, Auto cannot run.
+   - agy says it as it starts: a start whose input is closed at once (no turn) prints that line and its `init`, exits 0
+     and asks no model. That start of a run's own command line in `--mode auto` is THE CHECK.
+   - `--dangerously-skip-permissions` (the bypass, "yolo") approves every tool request; deny rules still hold under it
+     (seen, both places: a read, a write and an edit under a denied directory, and an MCP call under `mcp(*)`, each
+     refused "Matches user-configured deny rule"); what the model is offered is still its agent's alone (the same tools
+     under every mode); an employee's bridge call goes through. A deny rule is matched against the path as the kernel
+     resolves it: a rule written through a link (`/tmp` on macOS) denies nothing -- Orbit Web's denied rooms are real
+     paths where its chats run.
+   - `--mode plan` "has no effect while slash command expansion is disabled" (agy says so as a turn runs), and every run
+     of Orbit Web disables it: a Plan chat reads only because its agent is offered nothing that writes and its workspace
+     is mounted read-only. It is kept as it was.
+
+   So: a **Plan chat** starts in `--mode plan`, unchanged. Every other run is Autonomous, by ONE rule
+   (`agyAutonomousMode`): **the bypass runs only inside a container of the run's own**, which holds what it does.
+   - A **chat's Autonomous message** (always in its run sandbox), and a **research question** or a **CEO's answer** in
+     a run sandbox, start in `--mode auto` where the check says Auto holds for that connection, and with
+     `--dangerously-skip-permissions` where it does not. Anything but agy starting without its line against Auto (a
+     failed, cut-off or silent start) is not Auto. The answer is kept per connection for an hour (five minutes when the
+     check could not tell), shared by the runs that ask at once; a message started in Auto whose own stderr shows agy
+     carried on in its default mode drops it, and the chat is told.
+   - A research question or a CEO's answer in Orbit Web's own place (no run sandbox: the governed deployment, or no
+     allocator) starts in agy's own default -- no mode flag, nothing approved but its settings approve, agy asked
+     nothing -- never the bypass: nothing there holds what agy would do beside Orbit Web's data.
+   - An **employee's attempt** never starts in Auto: what Auto would make of the bridge's calls could not be observed
+     (agy offered Auto to no account an observation could use). In a model plane container it starts with every
+     approval skipped; on the development provider (a process beside Orbit Web) in agy's own default, the bridge's
+     calls approved by its allow rule alone (observed approving them headless).
+
+   Each run keeps its settings, deny rules included. A tool-less answer is held to what the binary was seen to offer in
+   each of its three modes; an employee's model plane in both of its. A chat's run-start line says which mode a message
+   started in. In every deployment with run sandboxes today, an Autonomous run gets the bypass. (An automated security
+   review of the first cut flagged the bypass for tool-less answers and employees, where it buys no autonomy: their
+   tools need no approval or are approved by an allow rule. Inside a container it was kept, as the owner asked; outside
+   one it never runs.)
+
+   *Amended 2026-12-02 a third time (0.8.1-rc03; the deployment's employees stopped, and the owner's "agy's web search
+   on too"):* OBSERVED on agy 1.5.21 with a real account and a real model, an employee's agent and Orbit's bridge, tools
+   answered by a stand-in that executes nothing:
+   - agy's MCP resource reader (`list_resources`), offered beside the bridge, opens as itself (`tool`, its name) and
+     closes as `step_type: "unknown"` at the same step index, naming nothing. That stopped a CEO's team members after a
+     few calls. A line agy cannot name is the step its index opened as, judged when it opened. An `unknown` line where
+     nothing opened, or one that names anything, still stops the attempt.
+   - An agent that names `search_web` is offered it beside what else it names and nothing more, in both of an
+     employee's modes (seen through the stand-in model, as the split is). The search asks agy's own backend: no host is
+     reached beyond those a run reaches without it. It is approved headless in agy's default as well, and the stream
+     says it as itself when it opens and closes. So an employee's attempt that may search (its profile's web search,
+     the account's `tool.web`, and the connection's `webSearch` capability) gets `search_web` in its agent, its searches
+     counted; the capability is "yes" only once that agent was SEEN offered the search and nothing else. Without it, a
+     search step stops the attempt, as before.
+
+   *Amended 2026-12-02 a fourth time (0.8.1-rc03; a team member stopped again in the owner's local test):* agy 1.5.21
+   can also say its resource reader as ONE nameless `unknown` line, with no line opening that step index, so the stream
+   alone cannot tell what the step was. agy's own RECORD can. It is a SQLite file per conversation under the run's HOME
+   (`.gemini/antigravity-cli/conversations/<id>.db`), where each `steps` row holds the step's type and, in a protobuf
+   message, the name of every tool it called: the names the stream uses when it does name one. In four captured runs
+   (169 steps), the record and the stream agreed on every step the stream named, and the nameless one was a
+   `list_resources` call. Such a line is now a pending fact, never a verdict. The worker asks the record through a script
+   of Orbit's own, which the model plane's node runs beside agy and which reads one row, read-only, and writes nothing.
+   What comes back is judged by the rule a named step is held to. Anything that rule refuses stops the attempt, and so
+   does a record that cannot be read or names no tool (fail closed). An attempt ends only once every such step has been
+   judged. Switching agy's built-in readers off instead was tried and does not hold: agy offers them whatever an agent,
+   its MCP entry or its settings say. Held further after a review of the first cut:
+   - The recorded TYPE is the step's kind: GENERIC (every tool call) a tool, PLANNER_RESPONSE the model's words,
+     USER_INPUT the person's turn, as observed. Any other type is a kind nobody has seen and stops the attempt, whatever
+     names it carries. A step of any kind is held to every tool it names, in the stream and in the record: the model's
+     words or the person's turn naming a tool Orbit did not give stops the attempt too. In 54 recorded and 53 streamed
+     quiet steps, none named a tool.
+   - While a step is being judged, the run's door at the tool endpoint is held: a call waits for the judgement. A
+     refused run's door is shut at once, for a named violation too, until its planes are gone, so nothing the model asks
+     lands beside a step that was never judged, or after the run was stopped for one.
+   - A run may say at most 16 steps without naming them (one was the most seen in a run). Nothing more is read once the
+     run is refused. Each read is bounded in size and time, and the judging is held to the run's own time limit: a step
+     still unjudged then stops the attempt.
+   - The record sits in the model plane, as the stream does. Both are agy's own account of what it did, and neither is
+     trusted beyond the plane that holds agy. The tools the model is offered run in the tool plane and cannot reach it.
 5. Documents, screenshots and an office's work may be confidential; storing them on the server does not keep them from
    the model's provider.
 
@@ -231,7 +370,12 @@ stays 0.6.0, and its archive is unchanged (`integrations/` is export-ignored). I
   workspace go ahead, and its classifier reviews every other action. PLAN is its plan mode (`--permission-mode plan`):
   read and plan, change nothing; the denied `ExitPlanMode` call's input becomes a durable `plan.proposed` event
   (bounded, redacted) and a Plan card whose *Run it in Autonomous* switches the mode and asks Claude to carry the plan
-  out, in the same conversation. No chat runs in `dontAsk` or any bypass mode.
+  out, in the same conversation. No Claude Code chat runs in `dontAsk` or any bypass mode. *Amended 2026-12-02
+  (0.8.1-rc03):* on Google Antigravity, AUTONOMOUS is agy's own Auto mode where agy says it holds, and its bypass
+  (`--dangerously-skip-permissions`) where it does not -- every container Orbit Web makes, which has no user namespaces
+  for agy's terminal sandbox; the run's sandbox holds what it does, as `--sandbox danger-full-access` is held for a
+  Codex chat in its own, and its deny rules still hold. The bypass never runs outside a container of the run's own
+  (Context, point 4).
 - **What Claude Code may do changes with the mode.** In Autonomous it creates, edits, renames and deletes files in its
   workspace and commits on the chat's branch (checked with the real CLI and these arguments); the classifier may refuse
   a destructive command on files that existed before the session unless the person asked. The allow-list
@@ -687,8 +831,13 @@ stays 0.6.0, and its archive is unchanged (`integrations/` is export-ignored). I
   plane's limits (`ORBIT_WEB_CONTROL_PLANE_LIMITS`) and a reserve (10 %) → the account's BUDGET (authorized by the
   operator; the owner may lower it, never raise it) → each employee's RESOURCE PROFILE (immutable revisions; an attempt
   pins the one it was admitted under) → each attempt's containers, its model plane's included. An idle employee
-  reserves no CPU or memory; a hire is refused only above a per-employee ceiling or the account's storage budget, never
-  because CPU or memory are busy now. An attempt reserves at admission and releases only once its containers are
+  reserves no CPU or memory. A hire is refused above a per-employee ceiling or the account's storage budget, or when
+  its attempts could never start here, never because CPU or memory are busy now. *Amended 2026-12-02 (0.8.1-rc03):*
+  "never start" is admission's own rule (`neverAdmitted`: limits plus the runtime's model plane above the budget or the
+  host). A hire, a change of resources or runtime and a staffing request are held to it, because a hire that passed the
+  ceiling but not admission sat unschedulable forever. What Orbit chooses itself (the presets offered, beside the largest
+  model plane; an assistant's resources, beside its runtime's) is fitted to the room it leaves, CPU and memory only, and
+  never raised. What a person typed is never fitted. An attempt reserves at admission and releases only once its containers are
   verified gone; one that could fit but not now is `waiting_for_resources` and starts by itself; one that never can as
   configured is `unschedulable`, with the numbers, in *Needs me*. One serialized admission pass: dominant-resource
   fairness across accounts, aged priority within one (`ORBIT_WEB_AGING_MINUTES`, 30), and a starvation guard after

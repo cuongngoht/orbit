@@ -362,7 +362,9 @@ function SignIn({ c, autoStart, onStarted, onChanged, onClose }: { c: RuntimeCon
               ? t("settings.connections.signIn.againPrompt", { identity: c.identity ?? t("settings.connections.signIn.theOneItHas") })
               : c.runtime === "codex"
                 ? t("settings.connections.signIn.newPromptCodex")
-                : t("settings.connections.signIn.newPromptClaude")}
+                : c.runtime === "agy"
+                  ? t("settings.connections.signIn.newPromptAgy")
+                  : t("settings.connections.signIn.newPromptClaude")}
           </Text>
           <div className={s.actions}>
             <Button className={s.action} appearance="primary" icon={busy ? <Spinner size="extra-tiny" /> : <Key16Regular />} disabled={busy} onClick={() => void start()}>

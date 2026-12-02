@@ -146,10 +146,12 @@ function RunStart({ item }: { item: RunStartItem }) {
     <div className={s.line}>
       <Text size={200} className={s.meta}>
         {d.resumed ? t("chat.timeline.continuing") : t("chat.timeline.started")}{" "}
-        {d.runtime === "codex" ? RUNTIME_LABELS.codex : t("chat.timeline.claudeCodeVersion", { version: d.claudeCodeVersion ?? "?" })} · {d.model ?? d.requestedModel}
+        {d.runtime === "codex" || d.runtime === "agy" ? RUNTIME_LABELS[d.runtime] : t("chat.timeline.claudeCodeVersion", { version: d.claudeCodeVersion ?? "?" })} · {d.model ?? d.requestedModel}
         {/* A run of an earlier Orbit Web named no effort or mode. */}
         {d.requestedEffort ? t("chat.timeline.effortSuffix", { effort: effortLabel(d.requestedEffort) }) : ""}
         {d.requestedMode ? ` · ${MODE_LABELS[d.requestedMode]}` : ""}
+        {/* Google Antigravity, Autonomous: in its own Auto mode, or -- where it said Auto cannot run -- asking no approval. */}
+        {d.agyMode === "auto" ? t("chat.timeline.agyAuto") : d.agyMode === "bypass" ? t("chat.timeline.agyBypass") : ""}
         {/* Where it ran: a sandbox of its own (a container holding this chat's places alone). */}
         {d.sandboxed ? t("chat.timeline.ownSandbox") : ""}
       </Text>
@@ -159,7 +161,7 @@ function RunStart({ item }: { item: RunStartItem }) {
         </Badge>
       ) : (
         // The Orbit plugin is Claude Code's: a run of another CLI never loads it, which is nothing to warn about.
-        d.runtime !== "codex" && (
+        (d.runtime === undefined || d.runtime === "claude") && (
           <Badge appearance="tint" color="warning" size="small">
             {t("chat.timeline.orbitNotLoaded")}
           </Badge>

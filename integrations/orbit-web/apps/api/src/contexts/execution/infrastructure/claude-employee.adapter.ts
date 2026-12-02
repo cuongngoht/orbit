@@ -14,6 +14,7 @@
 //   --no-session-persistence  nothing of the run accumulates in the connection's home
 // These flags are NOT the boundary: what the CLI's own init line reports is checked (fail closed: a tool, an MCP server or
 // a plugin outside the closed list kills the process before it acts), and the tool plane is a separate container.
+import { runtimeDirIn } from "../../../infra/connections/homes.js";
 
 export const BRIDGE_SERVER = "orbit_tools";
 export const BRIDGE_PREFIX = `mcp__${BRIDGE_SERVER}__`;
@@ -34,6 +35,9 @@ export interface EmployeeRunInput {
   sessionId: string;
   // OpenAI Codex only: where the model plane holds Orbit's catalog entry for the model (employee-runtimes.ts).
   modelFile?: string | null;
+  // Whether the model plane is a container of its own (the allocator's), not a process beside Orbit Web (the development
+  // provider). Google Antigravity starts with every approval skipped only in one (employee-runtimes.ts agyEmployeeMode).
+  contained?: boolean;
 }
 
 // The built-in tools a model plane may have: none that executes, reads or fetches anything locally.
@@ -73,7 +77,7 @@ export function employeeArgs(o: EmployeeRunInput): string[] {
 // The model plane's environment: the allow-listed base and what the connection's method needs, never a database URL or
 // the server's other variables. `home` is the connection's config home as the model plane sees it.
 export function employeeEnv(base: Record<string, string>, home: string, apiKey: string | null): Record<string, string> {
-  return { ...base, CLAUDE_CONFIG_DIR: `${home}/claude`, ENABLE_CLAUDEAI_MCP_SERVERS: "false", DISABLE_AUTOUPDATER: "1", CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1", ...(apiKey !== null ? { ANTHROPIC_API_KEY: apiKey } : {}) };
+  return { ...base, CLAUDE_CONFIG_DIR: runtimeDirIn(home, "claude"), ENABLE_CLAUDEAI_MCP_SERVERS: "false", DISABLE_AUTOUPDATER: "1", CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1", ...(apiKey !== null ? { ANTHROPIC_API_KEY: apiKey } : {}) };
 }
 
 // A plugin compiled into the unmodified binary (2.1.330 reports `{ path: "builtin", source: "<name>@builtin" }` for the
@@ -129,9 +133,29 @@ export interface StreamFacts {
   // How many of Orbit's tools the model called, and how many searches the runtime reported (its own web search).
   toolCalls: number;
   webSearches: number;
+  // A stream that numbers its steps (Google Antigravity's): what each step was when it opened, by its index -- so a later
+  // line of it that names nothing is read as that step, never as a new one (agyFold).
+  opened: Readonly<Record<number, OpenedStep>>;
+  // The steps a stream said without naming them, each waiting for the CLI's own record of it (Google Antigravity's: the
+  // worker reads it from the model plane and the runtime judges it -- agyRecalled); none is left when a run is judged.
+  unnamed: readonly UnnamedStep[];
 }
 
-export const emptyFacts = (): StreamFacts => ({ init: null, result: null, foreignTool: null, toolCalls: 0, webSearches: 0 });
+// A step as its first line said it: its kind, and the names a tool step carries.
+export interface OpenedStep {
+  kind: string;
+  names: readonly string[];
+}
+
+// A step said without a name: its index, the conversation it is in (as the stream said it), and whether a line said it
+// was done -- so its call is counted once, whichever comes first, that line or its record.
+export interface UnnamedStep {
+  index: number;
+  conversationId: string | null;
+  done: boolean;
+}
+
+export const emptyFacts = (): StreamFacts => ({ init: null, result: null, foreignTool: null, toolCalls: 0, webSearches: 0, opened: {}, unnamed: [] });
 
 // One line of the CLI's stream-json output, folded into what the run keeps (never a prompt's or a file's contents).
 export function foldLine(facts: StreamFacts, line: Json, webSearch: boolean): StreamFacts {

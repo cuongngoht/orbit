@@ -13,7 +13,7 @@
 import { Inject, Injectable, Logger, Optional, type BeforeApplicationShutdown } from "@nestjs/common";
 import { EXECUTIVE_LIMITS } from "@orbit-web/contracts";
 import { createHash, randomUUID } from "node:crypto";
-import { existsSync, renameSync, writeFileSync } from "node:fs";
+import { existsSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { AppConfig } from "../../../config/config.js";
 import { APP_CONFIG } from "../../../core/tokens.js";
@@ -37,7 +37,7 @@ import { EmployeeEligibility } from "../../workforce/application/eligibility.js"
 import { TURN_FAILURES, type TurnFailure } from "../domain/conversation.js";
 import { readAnswer } from "../domain/proposal.js";
 import { executivePrompt, newNonce, type PromptMessage } from "../infrastructure/executive-prompt.js";
-import { executiveRuntimeOf, type ChatStreamMapper, type ExecutiveRuntime } from "../infrastructure/executive-runtimes.js";
+import { executiveRuntimeOf, type ChatStreamMapper, type ExecutiveRuntime, type ExecutiveStart } from "../infrastructure/executive-runtimes.js";
 import { ExecutiveRepository, messageView, turnView, type TurnRecord } from "../infrastructure/executive.repository.js";
 import { ExecutiveStream } from "../infrastructure/executive-stream.js";
 import { ExecutiveReports } from "./executive-reports.js";
@@ -81,10 +81,14 @@ interface Ready {
   rt: ExecutiveRuntime;
   plan: RunPlan;
   connectionId: string;
+  // The connection's own home (where its sign-in is).
+  connectionHome: string;
   prompt: string;
   env: Record<string, string>;
   effort: string | null;
   modelFile: string | null;
+  // How the runtime starts, as its prepare decided where it runs (passed on to its command line).
+  start?: ExecutiveStart;
 }
 
 // The model entry a strategy proved with, written once by its content into the connection's own home -- the one place
@@ -203,7 +207,18 @@ export class TurnRunner implements ConversationDispatch, BeforeApplicationShutdo
       const ready = await this.ready(run, turn);
       plan = ready.plan;
       lease = await this.sandbox(run, turn, ready.connectionId);
-      this.start(run, turn, ready, lease);
+      // What the runtime makes where it runs, before it starts (Google Antigravity: a HOME of the answer's own, and the
+      // mode it starts in).
+      const made = ready.rt.prepare === undefined ? null : await ready.rt.prepare({ port: lease.port, sandboxed: lease.sandboxed, config: this.config, connectionHome: ready.connectionHome, runId: run.id, connectionId: ready.connectionId, model: run.requested.model, env: ready.env, probe: this.probe });
+      if (made !== null && made.cleanup !== null) {
+        const room = made.cleanup;
+        const release = lease.release;
+        lease = { ...lease, release: async () => {
+          rmSync(room, { recursive: true, force: true });
+          await release();
+        } };
+      }
+      this.start(run, turn, made === null ? ready : { ...ready, env: { ...ready.env, ...made.env }, ...(made.start !== undefined ? { start: made.start } : {}) }, lease, made?.cwd ?? null);
     } catch (err) {
       if (lease !== null) await lease.release().catch(() => undefined);
       if (plan !== null) await this.governance.finished(plan, runId, "failed", null).catch(() => undefined);
@@ -239,7 +254,7 @@ export class TurnRunner implements ConversationDispatch, BeforeApplicationShutdo
     if (!prepared.ok) throw new NotStarted("governance", prepared.message);
     const prompt = await this.promptFor(turn, el.name, el.profile.title, el.profile.duties, el.profile.instructions);
     const env = { ...rt.env(this.config, rc), ...prepared.plan.env };
-    return { rt, plan: prepared.plan, connectionId: rc.connection.id, prompt: prompt.text, env, effort, modelFile: modelFileOf(rc, proof.modelEntry) };
+    return { rt, plan: prepared.plan, connectionId: rc.connection.id, connectionHome: rc.configDir, prompt: prompt.text, env, effort, modelFile: modelFileOf(rc, proof.modelEntry) };
   }
 
   // The persona, the records, the conversation so far and what the owner asked since the CEO last answered.
@@ -267,11 +282,11 @@ export class TurnRunner implements ConversationDispatch, BeforeApplicationShutdo
     }
   }
 
-  private start(run: ConversationRunRecord, turn: TurnRecord, ready: Ready, lease: SessionLease): void {
-    const { rt, prompt, env, effort, plan, modelFile } = ready;
+  private start(run: ConversationRunRecord, turn: TurnRecord, ready: Ready, lease: SessionLease, startIn: string | null = null): void {
+    const { rt, prompt, env, effort, plan, modelFile, start } = ready;
     const model = run.requested.model;
-    const cwd = this.config.data.home;
-    const handle = lease.port.spawn(rt.binary(this.config), rt.args({ model, effort, maxBudgetUsd: this.config.maxBudgetUsd, modelFile }), { cwd, env });
+    const cwd = startIn ?? this.config.data.home;
+    const handle = lease.port.spawn(rt.binary(this.config), rt.args({ model, effort, maxBudgetUsd: this.config.maxBudgetUsd, modelFile, runId: run.id, ...(start !== undefined ? { start } : {}) }), { cwd, env });
     let resolveDone: () => void = () => undefined;
     const a: Active = {
       run,
@@ -304,7 +319,7 @@ export class TurnRunner implements ConversationDispatch, BeforeApplicationShutdo
     void this.began(a)
       .catch((err: unknown) => this.logger.warn(`The start of answer ${run.id} was not recorded: ${message(err)}`))
       .finally(() => {
-        handle.write(prompt);
+        handle.write(rt.input?.(prompt) ?? prompt);
         handle.closeInput();
       });
   }

@@ -30,8 +30,9 @@ export type RuntimeKind = (typeof RUNTIME_KINDS)[number];
 export const RUNTIME_LABELS: Record<RuntimeKind, string> = { claude: "Claude Code", codex: "OpenAI Codex", agy: "Google Antigravity" };
 export const isRuntimeKind = (v: unknown): v is RuntimeKind => typeof v === "string" && (RUNTIME_KINDS as readonly string[]).includes(v);
 
-// The AIs a chat runs on (Google Antigravity runs none), and so the ones a new chat may start on by default.
-export const CHAT_RUNTIMES = ["claude", "codex"] as const satisfies readonly RuntimeKind[];
+// The AIs a chat runs on, and so the ones a new chat may start on by default (Google Antigravity since 0.8.1-rc03: in a
+// sandbox of the run's own, as the agent Orbit Web writes for that run -- ADR 0061, point 4).
+export const CHAT_RUNTIMES = ["claude", "codex", "agy"] as const satisfies readonly RuntimeKind[];
 export type ChatRuntime = (typeof CHAT_RUNTIMES)[number];
 export const isChatRuntime = (v: unknown): v is ChatRuntime => typeof v === "string" && (CHAT_RUNTIMES as readonly string[]).includes(v);
 export const DEFAULT_CHAT_RUNTIME: ChatRuntime = "claude";
@@ -119,7 +120,7 @@ export interface PluginGrantView {
 //   uses.employee        whether its runtime and models can run a governed AI employee now (= `employeeReady`)
 // A use the adapter does not have at all is `runtime_not_supported` (a page hides it rather than showing it "off").
 //   not_connected             its CLI does not say it is signed in
-//   runtime_not_supported     this runtime does not do that here (Antigravity runs no chat; research runs on Claude Code)
+//   runtime_not_supported     this runtime does not do that here (Antigravity runs no employee; research runs on Claude Code)
 //   not_default               research runs on the account's DEFAULT Claude Code connection, and this is another one
 //   catalog_not_from_account  its models were not read from the account (a fallback list never serves an employee)
 //   no_models                 its CLI listed no model

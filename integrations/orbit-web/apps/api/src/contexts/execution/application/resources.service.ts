@@ -16,8 +16,10 @@
 //   storage    per category and owner: what is committed (a quota promised: desks, caches, team rooms) and what is used.
 //
 // An idle employee holds NO CPU or memory: compute is reserved at admission and released when the attempt's containers
-// are verified gone. A hire is refused only by a per-employee ceiling or the storage budget -- never because the
-// account's compute is busy right now (then its work waits).
+// are verified gone. A hire is refused by a per-employee ceiling, the storage budget, or admission's own rule that its
+// attempts could NEVER start here (neverAdmitted: its limits and its runtime's model plane above the account's budget
+// or the host's usable capacity) -- never because the account's compute is busy right now (then its work waits). What
+// Orbit chooses itself -- the presets it offers, an assistant's resources -- is fitted to the room that rule leaves.
 import { Inject, Injectable, Logger, Optional, type OnApplicationBootstrap, type OnModuleDestroy } from "@nestjs/common";
 import {
   type UsageView,
@@ -43,6 +45,10 @@ import { Db, jsonParam, type Row } from "../../../infra/db/db.js";
 import { refused, stale, unprocessable } from "../../shared/domain.js";
 import { loadSandboxConfig, MODEL_PLANE_DEFAULTS, type Reserve, type SandboxConfig } from "../../../config/sandbox-config.js";
 import { infrastructureCapacity, reserveOf } from "../infrastructure/sandbox/capacity.js";
+import { fitted, neverAdmitted, roomFor } from "../domain/admission.js";
+import type { RuntimeHostProbe } from "../infrastructure/sandbox/runtime-security-wire.js";
+import { systemContext } from "../../../modules/auth/principal.js";
+import { AuditService } from "../../../modules/governance/audit.service.js";
 import { SANDBOX_PROVIDER, type HostCapabilities, type SandboxIds, type SandboxProvider } from "./sandbox.port.js";
 
 const sandboxConfigOrNull = (env: AppConfig["sourceEnv"]): SandboxConfig | null => {
@@ -137,12 +143,46 @@ export class ResourcesService implements OnApplicationBootstrap, OnModuleDestroy
     @Inject(APP_CONFIG) private readonly config: AppConfig,
     @Inject(Db) private readonly db: Db,
     @Optional() @Inject(SANDBOX_PROVIDER) private readonly provider: SandboxProvider | null = null,
+    @Optional() @Inject(AuditService) private readonly audit: AuditService | null = null,
   ) {}
 
   private planes: Record<RuntimeKind, { cpuMillis: number; memoryMiB: number }> | null = null;
 
-  presets(): ResourcePreset[] {
-    return DEFAULT_PRESETS.map((p) => ({ ...p, profile: { ...p.profile } }));
+  // The presets this account is offered, each one's CPU and memory fitted to what one attempt can be given here on any
+  // runtime (beside the most demanding model plane): a suggestion is never one that cannot start.
+  async presets(orbitId: string): Promise<ResourcePreset[]> {
+    const planes = RUNTIME_KINDS.map((r) => this.modelPlane(r));
+    const room = await this.roomOf(orbitId, { cpuMillis: Math.max(...planes.map((p) => p.cpuMillis)), memoryMiB: Math.max(...planes.map((p) => p.memoryMiB)) });
+    return DEFAULT_PRESETS.map((p) => ({ ...p, profile: fitted(p.profile, room) }));
+  }
+
+  // Resources Orbit chooses itself (an assistant's), fitted to what one attempt can be given here on that runtime.
+  async fit(orbitId: string, profile: ResourceProfile, runtime: string): Promise<ResourceProfile> {
+    return fitted(profile, await this.roomOf(orbitId, this.modelPlane(runtime)));
+  }
+
+  // What an employee's own limits may ask for its attempts ever to start here: admission's room (the least of the
+  // account's budget and the host's usable capacity, less the model plane), within the per-employee ceilings.
+  private async roomOf(orbitId: string, plane: { cpuMillis: number; memoryMiB: number }): Promise<{ cpuMillis: number; memoryMiB: number }> {
+    const b = await this.budget(orbitId);
+    const c = await this.capacity();
+    const room = roomFor(plane, b, { usableCpu: c.usable.cpuMillis, usableMemory: c.usable.memoryMiB });
+    return { cpuMillis: Math.min(room.cpuMillis, b.perEmployee.cpuMillis), memoryMiB: Math.min(room.memoryMiB, b.perEmployee.memoryMiB) };
+  }
+
+  // Whether an attempt of this profile, on this runtime, could ever start here: admission's own rule, on its own numbers.
+  async neverStarts(orbitId: string, profile: ResourceProfile, runtime: string, budget?: AccountResourceBudget): Promise<{ reason: string; code: string } | null> {
+    const b = budget ?? (await this.budget(orbitId));
+    const c = await this.capacity();
+    const plane = this.modelPlane(runtime);
+    const demand = { cpuMillis: profile.cpuMillis + plane.cpuMillis, memoryMiB: profile.memoryMiB + plane.memoryMiB, scratchMiB: profile.scratchStorageMiB };
+    return neverAdmitted(demand, b, { usableCpu: c.usable.cpuMillis, usableMemory: c.usable.memoryMiB });
+  }
+
+  // Refused when an attempt of this profile, on this runtime, could never start here -- said in admission's words.
+  async mustStart(orbitId: string, profile: ResourceProfile, runtime: string, budget?: AccountResourceBudget): Promise<void> {
+    const never = await this.neverStarts(orbitId, profile, runtime, budget);
+    if (never !== null) throw unprocessable("resources_never_start", `This employee's attempts could never start here: ${never.reason} The presets offered here fit; lower its CPU or memory, or raise what the account or this host can give.`, { reason: never.code });
   }
 
   // What one attempt's model plane reserves beside the employee's own limits: the sandbox configuration's amounts
@@ -174,7 +214,7 @@ export class ResourcesService implements OnApplicationBootstrap, OnModuleDestroy
   private async remeasure(): Promise<InfrastructureCapacity | null> {
     for (let attempt = 1; attempt <= START_TRIES && !this.closing; attempt += 1) {
       const probe = await this.probe();
-      if (probe !== null || this.provider === null) return this.keepCapacity(this.measure(probe));
+      if (probe !== null || this.provider === null) return this.keepCapacity(this.measure(probe), probe);
       await pause(START_PAUSE_MS);
     }
     if (!this.closing) this.logger.warn("the sandbox provider did not answer at start: the host's capacity stays as it was last read");
@@ -210,7 +250,7 @@ export class ResourcesService implements OnApplicationBootstrap, OnModuleDestroy
   private async recheck(): Promise<{ capacity: InfrastructureCapacity; moved: number }> {
     const probe = await this.probe();
     if (probe === null && this.provider !== null) throw unprocessable("capacity_unreadable", "The sandbox provider (the allocator) did not answer: the host's capacity is left as it was last read. Try again in a moment.");
-    const capacity = await this.keepCapacity(this.measure(probe));
+    const capacity = await this.keepCapacity(this.measure(probe), probe);
     return { capacity, moved: await this.followCapacity(capacity) };
   }
 
@@ -222,7 +262,8 @@ export class ResourcesService implements OnApplicationBootstrap, OnModuleDestroy
 
   // The capacity, read again from the host (provider probe, or this process's host) and kept as the system row.
   async refreshCapacity(): Promise<InfrastructureCapacity> {
-    return this.keepCapacity(this.measure(await this.probe()));
+    const probe = await this.probe();
+    return this.keepCapacity(this.measure(probe), probe);
   }
 
   // What the host gives employees, from a probe (null: this process's own host) and the operator's settings -- read in
@@ -253,14 +294,27 @@ export class ResourcesService implements OnApplicationBootstrap, OnModuleDestroy
     return { source: anyConfigured ? "configured" : probe !== null || detected.cpuMillis > 0 ? "detected" : "unknown", total, headroom, usable, storage, checkedAt: new Date().toISOString() };
   }
 
-  private async keepCapacity(capacity: InfrastructureCapacity): Promise<InfrastructureCapacity> {
+  // The host's runtime security probe (ADR 0063) is kept beside its capacity: the same reading, never a second discovery.
+  private async keepCapacity(capacity: InfrastructureCapacity, probe: HostCapabilities | null = null): Promise<InfrastructureCapacity> {
     const { total, headroom, usable, storage } = capacity;
+    const before = probe?.runtimeSecurity === undefined ? undefined : ((await this.db.one("SELECT runtime_security FROM workforce.capacity WHERE account_id = $1", [SYSTEM_ACCOUNT]))?.runtime_security ?? null);
     await this.db.query(
-      `INSERT INTO workforce.capacity (account_id, source, total, headroom, usable, storage, checked_at) VALUES ($1, $2, $3::jsonb, $4::jsonb, $5::jsonb, $6::jsonb, $7)
-       ON CONFLICT (account_id) DO UPDATE SET source = excluded.source, total = excluded.total, headroom = excluded.headroom, usable = excluded.usable, storage = excluded.storage, checked_at = excluded.checked_at, version = workforce.capacity.version + 1`,
-      [SYSTEM_ACCOUNT, capacity.source, jsonParam(total), jsonParam(headroom), jsonParam(usable), jsonParam(storage), capacity.checkedAt ?? new Date().toISOString()],
+      `INSERT INTO workforce.capacity (account_id, source, total, headroom, usable, storage, checked_at, runtime_security) VALUES ($1, $2, $3::jsonb, $4::jsonb, $5::jsonb, $6::jsonb, $7, $8::jsonb)
+       ON CONFLICT (account_id) DO UPDATE SET source = excluded.source, total = excluded.total, headroom = excluded.headroom, usable = excluded.usable, storage = excluded.storage, checked_at = excluded.checked_at, runtime_security = COALESCE(excluded.runtime_security, workforce.capacity.runtime_security), version = workforce.capacity.version + 1`,
+      [SYSTEM_ACCOUNT, capacity.source, jsonParam(total), jsonParam(headroom), jsonParam(usable), jsonParam(storage), capacity.checkedAt ?? new Date().toISOString(), probe?.runtimeSecurity === undefined ? null : jsonParam(probe.runtimeSecurity)],
     );
+    if (probe?.runtimeSecurity !== undefined) await this.probed(before as RuntimeHostProbe | null, probe.runtimeSecurity);
     return capacity;
+  }
+
+  // What this host's runtime security can do, as a probe decided it, recorded on the deployment's chain when the answer
+  // changed (a backend, its version, or a capability's word) -- never each probe.
+  private async probed(before: RuntimeHostProbe | null, now: RuntimeHostProbe): Promise<void> {
+    const words = (p: RuntimeHostProbe | null): Record<string, string> => Object.fromEntries((p?.capabilities ?? []).map((c) => [c.capability, c.state]));
+    const same = before !== null && before.backend === now.backend && before.backendVersion === now.backendVersion && JSON.stringify(words(before)) === JSON.stringify(words(now));
+    if (same || this.audit === null) return;
+    const w = words(now);
+    await this.audit.record(systemContext("runtime-security", null), { type: "runtime_security.capability.probed", outcome: (w["prevent.exec"] ?? "unknown").toLowerCase(), accountId: null, data: { backend: now.backend, version: now.backendVersion, observation: w["observe.process"] ?? null, prevention: w["prevent.exec"] ?? null, scope: w["scope.workload"] ?? null, hostKind: now.hostKind } });
   }
 
   async capacity(lock = false): Promise<InfrastructureCapacity> {
@@ -343,12 +397,14 @@ export class ResourcesService implements OnApplicationBootstrap, OnModuleDestroy
     return { before, after: budgetOf(row as Row) };
   }
 
-  // A hire (or an edit of an employee's resources): refused above a per-employee ceiling, and -- for the persistent areas
-  // it commits -- above the account's storage budget. `already` is what this employee committed before (an edit).
-  async checkProfile(orbitId: string, profile: ResourceProfile, already: { deskMiB: number; cacheMiB: number } = { deskMiB: 0, cacheMiB: 0 }): Promise<void> {
+  // A hire (or an edit of an employee's resources): refused above a per-employee ceiling, when its attempts on its runtime
+  // could never start here (admission's rule), and -- for the persistent areas it commits -- above the account's storage
+  // budget. `already` is what this employee committed before (an edit).
+  async checkProfile(orbitId: string, profile: ResourceProfile, runtime: string, already: { deskMiB: number; cacheMiB: number } = { deskMiB: 0, cacheMiB: 0 }): Promise<void> {
     const b = await this.budget(orbitId, true);
     const problems = ceilingProblems(profile, b.perEmployee);
     if (problems.length > 0) throw unprocessable("resource_limit_exceeded", `This employee's resources are above the account's per-employee limits: ${problems.join("; ")}.`, { problems });
+    await this.mustStart(orbitId, profile, runtime, b);
     const committed = await this.committedStorage(orbitId);
     const extra = profile.deskStorageMiB + profile.cacheStorageMiB - already.deskMiB - already.cacheMiB;
     if (extra > 0 && committed + extra > b.storageMiB) {
@@ -356,12 +412,15 @@ export class ResourcesService implements OnApplicationBootstrap, OnModuleDestroy
     }
   }
 
-  // How many hires of this profile the account can take now: none above a per-employee limit (and why); else as many as
-  // the storage budget's room holds, each committing its desk and cache. What a batch of hires is bounded by.
-  async hiresThatFit(orbitId: string, profile: ResourceProfile): Promise<{ fit: number; why: string | null }> {
+  // How many hires of this profile, on this runtime, the account can take now: none above a per-employee limit or whose
+  // attempts could never start here (and why: `never` says which); else as many as the storage budget's room holds, each
+  // committing its desk and cache. What a batch of hires is bounded by.
+  async hiresThatFit(orbitId: string, profile: ResourceProfile, runtime: string): Promise<{ fit: number; why: string | null; never?: true }> {
     const b = await this.budget(orbitId, false);
     const problems = ceilingProblems(profile, b.perEmployee);
     if (problems.length > 0) return { fit: 0, why: `the resources are above the account's per-employee limits: ${problems.join("; ")}` };
+    const never = await this.neverStarts(orbitId, profile, runtime, b);
+    if (never !== null) return { fit: 0, why: `a hire's attempts could never start here: ${never.reason.replace(/\.$/, "")}`, never: true };
     const committed = await this.committedStorage(orbitId);
     const each = profile.deskStorageMiB + profile.cacheStorageMiB;
     const fit = each <= 0 ? Number.MAX_SAFE_INTEGER : Math.max(0, Math.floor((b.storageMiB - committed) / each));

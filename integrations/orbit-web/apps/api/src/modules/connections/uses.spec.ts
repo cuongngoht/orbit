@@ -17,7 +17,8 @@ test("a use the runtime does not have here is said as that -- never as 'off' -- 
   assert.equal(codex.chat.ready, true);
   assert.equal(codex.research.reasonCode, "runtime_not_supported", "research runs on Claude Code");
   const agy = connectionUses(facts({ runtime: "agy", label: "Gemini", catalog: { ...catalog, models: [] } }));
-  assert.deepEqual([agy.chat.reasonCode, agy.research.reasonCode, agy.employee.reasonCode], ["runtime_not_supported", "runtime_not_supported", "runtime_not_supported"], "Antigravity runs nothing in Orbit Web");
+  assert.deepEqual([agy.chat.reasonCode, agy.research.reasonCode, agy.employee.reasonCode], ["no_models", "no_models", "no_models"], "Antigravity runs chats, research and employees -- each with a model listed");
+  assert.deepEqual([connectionUses(facts({ runtime: "agy", label: "Gemini", isDefault: false })).research.ready], [true], "research names an Antigravity connection: no default needed");
 });
 
 test("research is the DEFAULT Claude Code connection's; chat needs the models its CLI listed; an employee needs them read from the account and its model plane held", () => {
@@ -38,7 +39,8 @@ test("a company is activated by ONE connection usable for chat, research or an e
   assert.equal(none.ready, false);
   assert.match(none.reason ?? "", /Connect an AI CLI first/);
   assert.equal(none.where, "#/?settings=ai-connections");
-  const unusable = activationOf([connectionUses(facts({ auth: "disconnected" })), connectionUses(facts({ runtime: "agy", label: "Gemini" }))]);
+  // Signed out, or connected with no model listed: nothing it can be used for.
+  const unusable = activationOf([connectionUses(facts({ auth: "disconnected" })), connectionUses(facts({ runtime: "agy", label: "Gemini", catalog: { ...catalog, models: [] } }))]);
   assert.equal(unusable.ready, false);
   assert.match(unusable.reason ?? "", /None of this account's AI connections/);
   const chatOnly = activationOf([connectionUses(facts({ runtime: "codex", label: "ChatGPT", capabilities: caps("no") }))]);

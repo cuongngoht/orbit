@@ -78,12 +78,12 @@ export class LoginFlow {
     return this.current();
   }
 
-  // A person's input for the prompt the CLI printed (Claude's code). Written to that process's stdin only.
+  // A person's input for the prompt the CLI printed (Claude's or Antigravity's code). Written to that process's stdin only.
   submit(text: string): LoginSnapshot {
     if (this.snapshot.state !== "awaiting_user" || !this.snapshot.needsCode || this.handle === null) return this.current();
     this.handle.write(`${text}\n`);
     this.afterSubmit = "";
-    this.set({ ...this.snapshot, state: "verifying", message: "Checking the code with the Claude CLI…" });
+    this.set({ ...this.snapshot, state: "verifying", message: "Checking the code with the CLI…" });
     return this.current();
   }
 

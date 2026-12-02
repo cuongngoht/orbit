@@ -56,6 +56,8 @@ export class ResearchViews {
       title: s.title,
       model: s.model,
       effort: s.effort,
+      runtime: s.runtime,
+      connectionId: s.connectionId,
       status: s.status,
       statusReason: s.statusReason,
       access,

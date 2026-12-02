@@ -56,11 +56,12 @@ export class StaffingRunner implements TurnTask {
   ) {}
 
   // The company as the plan is held to now: the request's scope, the live departments and their managers in office, and
-  // the room -- the request's bound, or what the storage budget holds now, whichever is less.
-  async factsOf(req: Pick<StaffingRecord, "orbitId" | "departmentId" | "maxHires" | "resources">): Promise<StaffingFacts> {
+  // the room -- the request's bound, or what the storage budget holds now, whichever is less (none when such a hire's
+  // attempts could never start on its runtime).
+  async factsOf(req: Pick<StaffingRecord, "orbitId" | "departmentId" | "maxHires" | "resources" | "execution">): Promise<StaffingFacts> {
     const managers = (await this.appointmentsRepo.incumbents(req.orbitId)).managers;
     const departments = (await this.departments.list(req.orbitId)).map((d) => ({ id: d.id, name: d.name, manager: managers.get(d.id)?.name ?? null }));
-    const room = await this.resources.hiresThatFit(req.orbitId, req.resources);
+    const room = await this.resources.hiresThatFit(req.orbitId, req.resources, req.execution.runtime);
     return { departmentId: req.departmentId, departments, maxHires: Math.min(req.maxHires, room.fit) };
   }
 

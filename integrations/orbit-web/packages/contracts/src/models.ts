@@ -52,7 +52,9 @@ export const effortLabel = (effort: string): string => EFFORT_LABELS[effort] ?? 
 
 // The two modes Orbit Web offers, and the CLI permission mode each one is. Autonomous is Claude Code's auto mode (a
 // classifier reviews each action before it runs); Plan is its plan mode (read and plan, change nothing). The deny
-// rules (no push, no `gh`, no sign-in directory) bind in both.
+// rules (no push, no `gh`, no sign-in directory) bind in both. On Google Antigravity, Autonomous is agy's own Auto mode
+// where agy says it can run, and every approval skipped where it cannot (its run sandbox holds what it does); Plan is an
+// agent offered nothing that writes, in a workspace mounted read-only.
 export const MODE_CHOICES = ["autonomous", "plan"] as const;
 
 export type ModeChoice = (typeof MODE_CHOICES)[number];

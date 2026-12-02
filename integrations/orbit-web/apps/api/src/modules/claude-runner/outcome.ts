@@ -39,5 +39,6 @@ export function decideOutcome(f: OutcomeFacts): Outcome {
 }
 
 // The CLI could not find the conversation to resume (it was never stored): the next turn must start a new one.
-// Claude Code: "No conversation found"; OpenAI Codex: "no rollout found for thread id".
-export const lostConversation = (text: string): boolean => /No conversation found|no rollout found for thread id/i.test(text);
+// Claude Code: "No conversation found"; OpenAI Codex: "no rollout found for thread id"; Google Antigravity:
+// `conversation "<id>" not found` (agy 1.5.21).
+export const lostConversation = (text: string): boolean => /No conversation found|no rollout found for thread id|conversation "[^"]*" not found/i.test(text);

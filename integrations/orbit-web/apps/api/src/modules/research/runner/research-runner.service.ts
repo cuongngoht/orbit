@@ -21,16 +21,21 @@
 // A run works outside the request that asked for it: it acts for the account its session belongs to, never for whoever
 // signs in later.
 import { type BeforeApplicationShutdown, Inject, Injectable, Logger, type OnModuleInit } from "@nestjs/common";
-import { effortFor, modelOf, type EventDataMap, type ResearchSessionStatus, type RunAccepted } from "@orbit-web/contracts";
+import { effortFor, modelOf, RUNTIME_LABELS, type EventDataMap, type ResearchSessionStatus, type RunAccepted } from "@orbit-web/contracts";
 import { randomUUID } from "node:crypto";
+import { rmSync } from "node:fs";
 import type { AppConfig } from "../../../config/config.js";
 import { APP_CONFIG } from "../../../core/tokens.js";
-import { conflict } from "../../../common/errors.js";
-import { claudeEnv } from "../../../infra/process/env.js";
+import { conflict, forbidden } from "../../../common/errors.js";
+import { agyEnv, claudeEnv } from "../../../infra/process/env.js";
 import { LineSplitter } from "../../../infra/process/lines.js";
 import type { ExitInfo, ProcessHandle } from "../../../infra/process/process.port.js";
 import { bounded, redactSecrets, tail } from "../../../infra/security/redact.js";
+import { AgyStreamMapper } from "../../claude-runner/agy-chat.js";
+import { AGY_TOOLLESS_SETTINGS, agyAgentName, agyRunArgs, agyRunWorkdir, agyTurnLine, contentAgent, makeAgyRunHome, type AgyAgent, type AgyMode } from "../../connections/agy-agent.js";
+import { agyAutonomousMode, checkAgyAuto } from "../../connections/agy-autonomy.js";
 import { ClaudeConnectorsService } from "../../connections/claude-connectors.service.js";
+import { ConnectionProbe } from "../../connections/probe.js";
 import { ClaudeModelsService } from "../../connections/claude-models.service.js";
 import { RunConnections, type RunConnection } from "../../connections/run-connections.js";
 import { SESSION_SANDBOXES, type SessionLease, type SessionSandboxes } from "../../session-sandbox/session-sandboxes.js";
@@ -46,7 +51,14 @@ import { ResearchStream } from "../stream.js";
 import { ResearchViews } from "../views.js";
 import { verifyLabels } from "./citations.js";
 import { newNonce, researchPrompt, type PromptTurn } from "./prompt.js";
-import { researchArgs, type ResearchConnector } from "./research-args.js";
+import { RESEARCH_SYSTEM_PROMPT, researchArgs, type ResearchConnector } from "./research-args.js";
+
+// A research question on Google Antigravity: an agent of Orbit's own with no tool at all (agy-agent.ts) -- Orbit
+// Research's fixed prompt the whole of it -- OBSERVED offering its model nothing that acts on the installed binary
+// (agy-split.ts, in a clean home, by this content) before the first question. It runs in a HOME of the run's own, made
+// where it runs (the run sandbox's private tmpfs): the sign-in copied in and the agent under the run's own name, nothing
+// of the connection's home a chat could have written there. A step that is a tool stops the run.
+export const AGY_RESEARCH_AGENT: AgyAgent = contentAgent("orbit-research", { description: "Orbit Research: one question, answered from the passages given.", tools: [], excludeDefaults: true, mcp: null, body: RESEARCH_SYSTEM_PROMPT });
 
 const STDERR_LIMIT = 16 * 1024;
 export const QUOTE_LIMIT = 4_000;
@@ -55,7 +67,7 @@ interface ActiveRun {
   runId: string;
   session: ResearchSessionRecord;
   handle: ProcessHandle;
-  mapper: StreamMapper;
+  mapper: StreamMapper | AgyStreamMapper;
   splitter: LineSplitter;
   stoppedBy: "user_stop" | "server_restart" | null;
   // Why the run was stopped as one a research run must never be (a tool).
@@ -123,6 +135,7 @@ export class ResearchRunnerService implements OnModuleInit, BeforeApplicationShu
     @Inject(ClaudeModelsService) private readonly models: ClaudeModelsService,
     @Inject(RunGovernanceService) private readonly governance: RunGovernanceService,
     @Inject(ClaudeConnectorsService) private readonly connectorChoices: ClaudeConnectorsService,
+    @Inject(ConnectionProbe) private readonly probe: ConnectionProbe,
     @Inject(RunConnections) private readonly connections: RunConnections,
     @Inject(SESSION_SANDBOXES) private readonly sandboxes: SessionSandboxes,
   ) {}
@@ -159,8 +172,10 @@ export class ResearchRunnerService implements OnModuleInit, BeforeApplicationShu
   // retrieved, then the run is decided by the account's policy and started -- in the background, so the answer streams.
   async ask(session: ResearchSessionRecord, question: string, startedBy: Principal): Promise<RunAccepted> {
     if (this.isRunning(session.id) || session.status === "running") throw conflict("run_active", "This research session is still answering. Stop it or wait for it to finish.");
-    // Asked of the account's own Claude Code connection, or not at all (409 connection_required / _unavailable).
-    await this.connections.require(session.accountId);
+    // Asked of the connection the session names (or the account's default Claude Code one), or not at all (409
+    // connection_required / _unavailable).
+    await this.connections.requireResearch(session.accountId, session.connectionId);
+    if (session.runtime === "agy") this.agyMayAsk(session, startedBy);
     // Held from here: a second question at the same moment finds this one under way.
     this.starting.add(session.id);
     try {
@@ -238,15 +253,28 @@ export class ResearchRunnerService implements OnModuleInit, BeforeApplicationShu
     };
   }
 
+  // A question to a session on Google Antigravity: only its account's own -- one person's Google sign-in is never used for
+  // anybody else (Google's terms forbid sharing one entitlement among users) -- and never under a spending cap it cannot
+  // be held to.
+  private agyMayAsk(session: ResearchSessionRecord, startedBy: Principal): void {
+    if (startedBy.kind !== "owner" || startedBy.accountId !== session.accountId) throw forbidden("entitlement_not_shared", "This research session asks its account's Google Antigravity sign-in, which only that account may use: ask its owner, or start a session of your own.");
+    if (this.config.maxBudgetUsd !== null) throw conflict("spending_cap", "A spending cap is set for each run (ORBIT_WEB_MAX_BUDGET_USD), and Google Antigravity cannot be held to it: this session cannot be asked here.");
+  }
+
   // The account's policy decides the run, and each connector its owner checked for research; a run it refuses -- or one
   // governance could not decide -- never starts.
   private async governed(session: ResearchSessionRecord, prompt: string, runId: string, effort: string | null, startedBy: Principal): Promise<void> {
     try {
-      // The account's Claude Code connection, as it is now (it may have been disconnected since the question came).
-      const connection = await this.connections.ready(session.accountId);
-      if (connection === null) return await this.notStarted(session, runId, "This account's Claude Code connection is not connected, so the question was not asked: check it in Settings → AI Connections.");
-      const choices = await this.connectorChoices.forRun(session.accountId, connection.connection.id);
-      const prepared = await this.governance.prepareResearch({ accountId: session.accountId, researchWorkspaceId: session.workspaceId, researchSessionId: session.id }, runId, { startedBy, connectors: choices.research });
+      // The session's connection, as it is now (it may have been disconnected since the question came).
+      const connection = await this.connections.readyResearch(session.accountId, session.connectionId);
+      if (connection === null) return await this.notStarted(session, runId, `This session's ${RUNTIME_LABELS[session.runtime]} connection is not connected, so the question was not asked: check it in Settings → AI Connections.`);
+      if (connection.connection.runtime === "agy") {
+        const held = await this.probe.agyToollessProof(AGY_RESEARCH_AGENT, AGY_TOOLLESS_SETTINGS);
+        if (held.split !== "yes") return await this.notStarted(session, runId, `Google Antigravity was not seen answering with no tool on this server, so the question was not asked: ${held.reason ?? "unknown"}.`);
+      }
+      // Claude's connectors are Claude Code's: a session on another CLI reaches none.
+      const choices = connection.connection.runtime === "claude" ? await this.connectorChoices.forRun(session.accountId, connection.connection.id) : { known: [], chat: [], research: [] };
+      const prepared = await this.governance.prepareResearch({ accountId: session.accountId, researchWorkspaceId: session.workspaceId, researchSessionId: session.id }, runId, { startedBy, connectors: choices.research, runtime: connection.connection.runtime });
       if (!prepared.ok) return await this.notStarted(session, runId, prepared.message);
       if (this.stopRequested.has(session.id)) return await this.stoppedBeforeStart(session, runId, prepared.plan);
       const allowed = allowedNamesOf(prepared.plan);
@@ -293,25 +321,64 @@ export class ResearchRunnerService implements OnModuleInit, BeforeApplicationShu
       await lease.release();
       return this.stoppedBeforeStart(session, runId, plan);
     }
+    let agyHome: string | null = null;
+    if (connection.connection.runtime === "agy") {
+      const made = await this.agyHome(lease, connection, runId);
+      if ("error" in made) {
+        await lease.release();
+        await this.notStarted(session, runId, `The question could not be asked: ${made.error}`);
+        await this.governance.finished(plan, runId, "failed", null);
+        return;
+      }
+      agyHome = made.home;
+    }
     try {
-      this.start(session, prompt, runId, plan, effort, connectors, denied, connection, lease);
+      const agy = agyHome === null ? null : { home: agyHome, mode: await this.agyAutonomous(lease, connection, session, runId, agyHome, plan) };
+      this.start(session, prompt, runId, plan, effort, connectors, denied, connection, lease, agy);
     } catch (err) {
       await lease.release();
       throw err;
     }
   }
 
-  private start(session: ResearchSessionRecord, prompt: string, runId: string, plan: RunPlan, effort: string | null, connectors: ResearchConnector[], deniedConnectors: string[], connection: RunConnection, lease: SessionLease): void {
-    const args = researchArgs({ model: session.model, effort, maxBudgetUsd: this.config.maxBudgetUsd, connectors, deniedConnectors });
-    // The agent's HOME: a directory that exists wherever Claude Code runs. With no tool, nothing in it is read.
-    const cwd = this.config.data.home;
-    const handle = lease.port.spawn(this.config.binaries.claude, args, { cwd, env: { ...claudeEnv(this.config, connection.configDir), ...connection.secretEnv, ...(connectors.length === 0 ? { ENABLE_CLAUDEAI_MCP_SERVERS: "false" } : {}), ...plan.env } });
+  // Google Antigravity's HOME for this run, made where it runs by that place's own node (agy-agent.ts makeAgyRunHome).
+  private agyHome(lease: SessionLease, connection: RunConnection, runId: string): Promise<{ home: string } | { error: string }> {
+    return makeAgyRunHome(lease.port, { node: this.config.binaries.node, sandboxed: lease.sandboxed, serverHome: this.config.data.home, runId, connectionHome: connection.configDir, agent: { ...AGY_RESEARCH_AGENT, name: agyAgentName("research", runId) } });
+  }
+
+  // A question on Google Antigravity is Autonomous (agy-autonomy.ts agyAutonomousMode): in its run sandbox, agy's Auto
+  // mode where agy says Auto holds for this connection there -- one start of the question's own command line in
+  // `--mode auto`, its input closed, answered once and kept -- and every approval skipped where it does not; in Orbit
+  // Web's own place, agy's own default, never the bypass. Its agent holds no tool in any (observed: agyToollessProof).
+  private agyAutonomous(lease: SessionLease, connection: RunConnection, session: ResearchSessionRecord, runId: string, home: string, plan: RunPlan): Promise<AgyMode> {
+    const args = agyRunArgs({ model: session.model, agent: agyAgentName("research", runId), settings: AGY_TOOLLESS_SETTINGS, conversationId: null, mode: "auto" });
+    const check = () => checkAgyAuto(lease.port, { agy: this.config.binaries.agy, args, cwd: agyRunWorkdir(home), env: { ...agyEnv(this.config, home), ...plan.env } });
+    return agyAutonomousMode({ contained: lease.sandboxed, modes: this.probe.agyModes, connectionId: connection.connection.id, check });
+  }
+
+  private start(session: ResearchSessionRecord, prompt: string, runId: string, plan: RunPlan, effort: string | null, connectors: ResearchConnector[], deniedConnectors: string[], connection: RunConnection, lease: SessionLease, agyRun: { home: string; mode: AgyMode } | null = null): void {
+    const agyHome = agyRun?.home ?? null;
+    const agy = agyHome !== null;
+    // The agent's HOME: a directory that exists wherever Claude Code runs. With no tool, nothing in it is read. Google
+    // Antigravity starts in the empty working directory of the HOME made for this run; one made outside a sandbox is
+    // removed at the end.
+    const cwd = agyHome !== null ? agyRunWorkdir(agyHome) : this.config.data.home;
+    if (agyHome !== null && !lease.sandboxed) {
+      const release = lease.release;
+      lease = { ...lease, release: async () => {
+        rmSync(agyHome, { recursive: true, force: true });
+        await release();
+      } };
+    }
+    const handle = agyRun !== null && agyHome !== null
+      ? lease.port.spawn(this.config.binaries.agy, agyRunArgs({ model: session.model, agent: agyAgentName("research", runId), settings: AGY_TOOLLESS_SETTINGS, conversationId: null, mode: agyRun.mode }), { cwd, env: { ...agyEnv(this.config, agyHome), ...plan.env } })
+      : lease.port.spawn(this.config.binaries.claude, researchArgs({ model: session.model, effort, maxBudgetUsd: this.config.maxBudgetUsd, connectors, deniedConnectors }), { cwd, env: { ...claudeEnv(this.config, connection.configDir), ...connection.secretEnv, ...(connectors.length === 0 ? { ENABLE_CLAUDEAI_MCP_SERVERS: "false" } : {}), ...plan.env } });
     let resolveDone: () => void = () => undefined;
     const run: ActiveRun = {
       runId,
       session,
       handle,
-      mapper: new StreamMapper({ requestedModel: session.model, requestedEffort: session.effort, requestedMode: "plan", resumed: false, cwd }),
+      mapper: agy ? new AgyStreamMapper({ runId, requestedModel: session.model, requestedEffort: session.effort, requestedMode: "plan", resumed: false }) : new StreamMapper({ requestedModel: session.model, requestedEffort: session.effort, requestedMode: "plan", resumed: false, cwd }),
       splitter: new LineSplitter((line) => this.onLine(run, line)),
       stoppedBy: null,
       refused: null,
@@ -333,7 +400,7 @@ export class ResearchRunnerService implements OnModuleInit, BeforeApplicationShu
     handle.onStdout((chunk) => run.splitter.push(chunk));
     handle.onStderr((chunk) => (run.stderr = (run.stderr + chunk).slice(-STDERR_LIMIT)));
     handle.onExit((exit) => void this.finalize(run, exit).finally(() => resolveDone()));
-    handle.write(prompt);
+    handle.write(agy ? agyTurnLine(prompt) : prompt);
     handle.closeInput();
   }
 
@@ -350,6 +417,7 @@ export class ResearchRunnerService implements OnModuleInit, BeforeApplicationShu
       const forbidden = forbiddenInit(parsed, run.connectors.length > 0);
       if (forbidden !== null) return this.refuse(run, forbidden);
     }
+    if (parsed.event === "result" && isRecord(parsed.result) && isRecord(parsed.result.usage)) run.usage = { input: numberOr(parsed.result.usage.input_tokens), output: numberOr(parsed.result.usage.output_tokens) };
     if (parsed.type === "result" && isRecord(parsed.usage)) {
       const u = parsed.usage;
       run.usage = { input: [u.input_tokens, u.cache_creation_input_tokens, u.cache_read_input_tokens].map(numberOr).reduce<number | null>((sum, n) => (n === null ? sum : (sum ?? 0) + n), null), output: numberOr(u.output_tokens) };
@@ -375,7 +443,7 @@ export class ResearchRunnerService implements OnModuleInit, BeforeApplicationShu
   // tool, a connector not checked or not allowed -- stops the run.
   private toolStarted(run: ActiveRun, tool: string): void {
     const connector = connectorOfTool(run.connectors, tool);
-    if (connector === null) return this.refuse(run, `The Claude CLI tried to use a tool research may not use (${tool.slice(0, 120)}; Settings → Claude connectors), so the run was stopped.`);
+    if (connector === null) return this.refuse(run, run.session.runtime === "agy" ? `Google Antigravity tried to use a tool (${tool.slice(0, 120)}) -- a research run has none, so it was stopped.` : `The Claude CLI tried to use a tool research may not use (${tool.slice(0, 120)}; Settings → Claude connectors), so the run was stopped.`);
     if (run.used.has(connector.prefix)) return;
     run.used.add(connector.prefix);
     this.stream.emit(run.session.id, "research.run.notice", { kind: "info", message: `Using ${connector.label}…` }, run.runId);
@@ -418,7 +486,7 @@ export class ResearchRunnerService implements OnModuleInit, BeforeApplicationShu
   private outcomeOf(run: ActiveRun, exit: ExitInfo): Outcome {
     const tokens = { inputTokens: run.usage.input, outputTokens: run.usage.output };
     if (run.refused !== null) return { status: "failed", event: "research.run.failed", data: { reason: "tool_use_refused", message: run.refused, costUsd: null, turns: null, durationMs: null }, error: run.refused };
-    const o = decideOutcome({ stoppedBy: run.stoppedBy, exit, result: run.mapper.result, stderrTail: tail(run.stderr, 6) });
+    const o = decideOutcome({ stoppedBy: run.stoppedBy, exit, result: run.mapper.result, stderrTail: tail(run.stderr, 6), cli: RUNTIME_LABELS[run.session.runtime] });
     if (o.type === "session.completed") return { status: "completed", event: "research.run.completed", data: { costUsd: o.data.costUsd, turns: o.data.turns, durationMs: o.data.durationMs, ...tokens }, error: null };
     if (o.type === "session.interrupted") return { status: "interrupted", event: "research.run.interrupted", data: { reason: o.data.reason }, error: null };
     const reason = o.data.reason === "governance" ? "governance" : o.data.reason;

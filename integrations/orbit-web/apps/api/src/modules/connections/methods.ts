@@ -1,4 +1,5 @@
-// HOW EACH RUNTIME MAY SIGN IN, and on what evidence -- the provider's own words, read on 2026-11-21 (plan 7.8). A
+// HOW EACH RUNTIME MAY SIGN IN, and on what evidence -- the provider's own words, read on 2026-11-21 (plan 7.8;
+// Antigravity's FAQ on 2026-12-01). A
 // method is offered only when it is `supported`; anything else is shown with its reason and refused at creation
 // (`method_not_supported`) -- but for a Claude Code cloud connection, which may be saved and is shown `blocked`: Claude
 // Code documents Bedrock, Vertex and Foundry, and nothing here has verified them.
@@ -14,6 +15,7 @@ const CLAUDE_LEGAL = "https://code.claude.com/docs/en/legal-and-compliance";
 const CLAUDE_AGENT_SDK = "https://code.claude.com/docs/en/agent-sdk/overview";
 const OPENAI = "https://developers.openai.com/llms-full.txt";
 const ANTIGRAVITY_TERMS = "https://antigravity.google/terms";
+const ANTIGRAVITY_FAQ = "https://antigravity.google/docs/faq";
 
 export const METHOD_SUPPORT: readonly MethodSupport[] = [
   {
@@ -61,9 +63,9 @@ export const METHOD_SUPPORT: readonly MethodSupport[] = [
   {
     runtime: "agy",
     method: "subscription",
-    state: "not_permitted",
-    note: "Antigravity's terms: \"Using third party software, tools, or services to access the Service (e.g. using OpenClaw with Antigravity OAuth) is a breach of this Agreement.\" Orbit does not offer its Google sign-in.",
-    source: ANTIGRAVITY_TERMS,
+    state: "supported",
+    note: "Your own Google account, signed in with the unmodified Antigravity CLI's own sign-in from its card: Orbit Web runs it on the server, shows the Google link it prints and hands it the code you paste back within the minute agy waits, keeping none of it. Google's Antigravity FAQ: \"running the unmodified Antigravity CLI in headless mode (agy -p)—including calling it as a tool or subagent from another harness—is permitted under our Terms of Service. However, repurposing the Antigravity harness as a raw model proxy for an external agent loop or sharing, pooling, or reselling individual entitlements across multiple users is not permitted.\" Each person signs in their own account. agy names no Google account to a program, so a connection is held to its own sign-in. Chats run on it (only their owner sends to one, in a sandbox of the run's own); research and employees do not yet.",
+    source: ANTIGRAVITY_FAQ,
   },
   {
     runtime: "agy",

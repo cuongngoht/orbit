@@ -51,7 +51,7 @@ describe("settings → AI connections", () => {
     assert.deepEqual(v.installations.map((i) => [i.runtime, i.state, i.version]), [["claude", "installed", "2.1.328"], ["codex", "not_installed", null], ["agy", "not_installed", null]]);
     assert.deepEqual(v.connections, []);
     assert.equal(v.canHire, false);
-    assert.deepEqual(v.methods.map((m) => `${m.runtime}/${m.method}:${m.state}`), ["claude/subscription:supported", "claude/api_key:supported", "claude/cloud:blocked", "codex/subscription:supported", "codex/api_key:supported", "codex/cloud:not_verified", "agy/subscription:not_permitted", "agy/api_key:not_verified", "agy/cloud:not_verified"]);
+    assert.deepEqual(v.methods.map((m) => `${m.runtime}/${m.method}:${m.state}`), ["claude/subscription:supported", "claude/api_key:supported", "claude/cloud:blocked", "codex/subscription:supported", "codex/api_key:supported", "codex/cloud:not_verified", "agy/subscription:supported", "agy/api_key:not_verified", "agy/cloud:not_verified"]);
     const chat = await h.send("POST", "/api/sessions", { model: "sonnet", mode: "plan" });
     assert.deepEqual([chat.status, code(chat)], [409, CONNECTION_ERRORS.connectionRequired]);
     assert.match(JSON.stringify(chat.body), /Settings → AI Connections/);
@@ -66,10 +66,10 @@ describe("settings → AI connections", () => {
     assert.deepEqual(paths.filter((p) => /sign-in/.test(p) && p.includes("/api/connections")).length, 4, "nothing else");
   });
 
-  test("a method its provider does not permit, or nobody verified, is refused; a CLI not installed is said so", async () => {
-    const agy = await h.send("POST", "/api/connections", { runtime: "agy", method: "subscription" });
+  test("a method nobody verified is refused, saying why; a CLI not installed is said so", async () => {
+    const agy = await h.send("POST", "/api/connections", { runtime: "agy", method: "api_key", apiKey: "AIzaSy-test-key-0123456789abcdefghij" });
     assert.deepEqual([agy.status, code(agy)], [400, CONNECTION_ERRORS.methodNotSupported]);
-    assert.match(JSON.stringify(agy.body), /breach of this Agreement/);
+    assert.match(JSON.stringify(agy.body), /not verified.*Gemini API key/);
     assert.equal(code(await h.send("POST", "/api/connections", { runtime: "agy", method: "api_key", apiKey: API_KEY })), CONNECTION_ERRORS.methodNotSupported);
     const codex = await h.send("POST", "/api/connections", { runtime: "codex", method: "subscription" });
     assert.deepEqual([codex.status, code(codex)], [409, CONNECTION_ERRORS.notInstalled]);

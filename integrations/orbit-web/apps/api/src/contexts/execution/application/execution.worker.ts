@@ -21,12 +21,13 @@ import { CONVERSATION_DISPATCH, type ConversationDispatch } from "./conversation
 import { WorkerSignals } from "./worker-signals.js";
 import { ConversationRunRepository } from "../infrastructure/conversation-runs.repository.js";
 import { Inject, Injectable, Logger, Optional, type OnApplicationBootstrap, type OnModuleDestroy } from "@nestjs/common";
-import { RUNTIME_LABELS, type ExecutionProfile, type ResourceEvidence, type ResourceProfile, type RunState, type SandboxAttestation } from "@orbit-web/contracts";
+import { RUNTIME_LABELS, type ExecutionProfile, type ProtectionEvidence, type ResourceEvidence, type ResourceProfile, type RunState, type SandboxAttestation } from "@orbit-web/contracts";
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { hostname } from "node:os";
 import type { AppConfig } from "../../../config/config.js";
 import { APP_CONFIG } from "../../../core/tokens.js";
 import { Db } from "../../../infra/db/db.js";
+import { runtimeDirIn } from "../../../infra/connections/homes.js";
 import { baseEnv } from "../../../infra/process/env.js";
 import { LineSplitter } from "../../../infra/process/lines.js";
 import type { ExitInfo, ProcessHandle } from "../../../infra/process/process.port.js";
@@ -38,9 +39,11 @@ import { systemActor, type Actor } from "../../shared/application/commands.js";
 import { DomainError } from "../../shared/domain.js";
 import { Outbox } from "../../shared/infrastructure/outbox.js";
 import { ConnectionsReader, usable, type ConnectionFacts } from "../../workforce/infrastructure/connections.reader.js";
-import { emptyFacts, promptOf, systemPromptOf, type StreamFacts } from "../infrastructure/claude-employee.adapter.js";
+import { emptyFacts, promptOf, systemPromptOf, type StreamFacts, type UnnamedStep } from "../infrastructure/claude-employee.adapter.js";
 import { employeeNetworkOf, type EmployeeNetworkConfig } from "../infrastructure/employee-network.js";
-import { CODEX_MODEL_FILE, EMPLOYEE_RUNTIMES, type EmployeeRuntime } from "../infrastructure/employee-runtimes.js";
+import { agyEmployeeAgent, CODEX_MODEL_FILE, EMPLOYEE_RUNTIMES, type EmployeeRuntime } from "../infrastructure/employee-runtimes.js";
+import { AGY_RUN_HOME_SCRIPT, agyRunHomeEnv } from "../../../modules/connections/agy-agent.js";
+import { ToolsService } from "./tools.service.js";
 import { RunRepository, type RunRecord } from "../infrastructure/runs.repository.js";
 import { AdmissionService } from "./admission.service.js";
 import { CONNECTION_SECRETS, type ConnectionSecrets } from "./connection-secrets.port.js";
@@ -56,7 +59,7 @@ type Json = Record<string, unknown>;
 const isRecord = (v: unknown): v is Json => typeof v === "object" && v !== null && !Array.isArray(v);
 
 // Why Orbit stops an attempt it is running.
-type StopWhy = "pause" | "cancel" | "accepted" | "replaced" | "disconnected" | "access_revoked" | "handed_over" | "timeout" | "lost_lease" | "shutdown";
+type StopWhy = "pause" | "cancel" | "accepted" | "replaced" | "disconnected" | "access_revoked" | "security" | "handed_over" | "timeout" | "lost_lease" | "shutdown";
 
 export interface WorkerTimings {
   tickMs: number;
@@ -105,8 +108,15 @@ interface Active {
 // What a stop request written by the connections' hook asks for: its AI connection was disconnected or removed.
 export const CONNECTION_GONE = "disconnected";
 
+// The most steps an attempt's stream may say without naming them (each one a read in its model plane; observed: one in a
+// run at most). One more is a violation.
+const RECALLS_PER_ATTEMPT = 16;
+
 // What a stop request written by the access watch asks for: something the attempt was given to read is no longer its.
 export const ACCESS_REVOKED = "access_revoked";
+
+// What a stop request written by runtime security asks for (ADR 0063): an incident's deterministic response.
+export const SECURITY_STOP = "security";
 
 // What an attempt that ended its work BY DESIGN was asked to stop for (ADR 0061 §8): it gave its work to its team, asked a
 // question and waits for the answer, answered or moved up its team's questions, or waits for its team. Such an attempt
@@ -120,10 +130,10 @@ const BY_DESIGN: Record<string, string> = {
 };
 
 // What a stop request written by Work (`stop_requested`) asks for.
-const stopOf = (requested: string): "pause" | "cancel" | "accepted" | "replaced" | "disconnected" | "access_revoked" | "handed_over" => {
+const stopOf = (requested: string): "pause" | "cancel" | "accepted" | "replaced" | "disconnected" | "access_revoked" | "security" | "handed_over" => {
   if (requested.startsWith("pause")) return "pause";
   if (Object.hasOwn(BY_DESIGN, requested)) return "handed_over";
-  if (requested === "accepted" || requested === "replaced" || requested === CONNECTION_GONE || requested === ACCESS_REVOKED) return requested;
+  if (requested === "accepted" || requested === "replaced" || requested === CONNECTION_GONE || requested === ACCESS_REVOKED || requested === SECURITY_STOP) return requested;
   return "cancel";
 };
 
@@ -174,6 +184,8 @@ export class ExecutionWorker implements OnApplicationBootstrap, OnModuleDestroy 
     @Optional() @Inject(ConversationRunRepository) private readonly conversationRuns: ConversationRunRepository | null = null,
     @Optional() @Inject(CONVERSATION_DISPATCH) private readonly conversations: ConversationDispatch | null = null,
     @Optional() @Inject(WorkerSignals) private readonly signals: WorkerSignals | null = null,
+    // The tools a run is offered (Google Antigravity names each of the bridge's to its model).
+    @Optional() @Inject(ToolsService) private readonly tools: ToolsService | null = null,
   ) {
     this.timings = workerTimings(config.sourceEnv);
     this.owner = signals?.owner ?? `${hostname()}:${process.pid}:${randomBytes(4).toString("hex")}`;
@@ -280,6 +292,8 @@ export class ExecutionWorker implements OnApplicationBootstrap, OnModuleDestroy 
       .catch((err: unknown) => this.logger.warn(`Attempt ${runId} ended in error: ${redactSecrets(err instanceof Error ? err.message : String(err))}`))
       .finally(() => {
         if (entry.stopTimer !== null) clearTimeout(entry.stopTimer);
+        // Its door at the tool endpoint goes with it: its planes are gone, and nothing more can ask.
+        this.tools?.release(runId);
         this.active.delete(runId);
       });
   }
@@ -301,6 +315,19 @@ export class ExecutionWorker implements OnApplicationBootstrap, OnModuleDestroy 
     } catch (err) {
       return { inputs: [], lines: [`- The repositories could not be brought in (${this.messageOf(err)}): read them through your connector tools instead.`] };
     }
+  }
+
+  // Why this host cannot hold an attempt to ENFORCED runtime security, from the allocator's last probe (null: it proved
+  // it can prevent -- the canary refused where its policy names it, and ran where it does not).
+  private async runtimeSecurityUnavailable(provider: SandboxProvider): Promise<string | null> {
+    if (provider.kind === "process") return "the development provider runs attempts without a container: runtime security cannot hold them";
+    const caps = await provider.probe(false).catch(() => null);
+    const rs = caps?.runtimeSecurity;
+    if (rs === undefined) return "the allocator reported no runtime security probe";
+    if (rs.backend === "disabled") return "this host runs no runtime security backend (ORBIT_WEB_RUNTIME_SECURITY=off)";
+    const prevent = rs.capabilities.find((c) => c.capability === "prevent.exec");
+    if (prevent?.state !== "SUPPORTED") return `this host has not proven it can prevent (prevent.exec ${prevent?.state ?? "UNKNOWN"}: ${prevent?.detail ?? "never probed"})`;
+    return null;
   }
 
   private async attempt(entry: Active): Promise<void> {
@@ -344,7 +371,17 @@ export class ExecutionWorker implements OnApplicationBootstrap, OnModuleDestroy 
       // Every file of /input is named by the ATTEMPT (its manifest, below): the reader serves only what it may read.
       inputs: [],
       teamRoom: room === null ? null : { id: room.id, quotaMiB: room.quotaMiB },
+      runtimeSecurity: { mode: prep.runtimeSecurity.mode, controls: prep.runtimeSecurity.controls },
     };
+    // Runtime security (ADR 0063): an attempt the policy holds to ENFORCE is never started on a host that has not proven it
+    // can prevent -- refused here, before any container, and never quietly observed instead.
+    if (prep.runtimeSecurity.mode === "enforce") {
+      const unavailable = await this.runtimeSecurityUnavailable(provider);
+      if (unavailable !== null) {
+        await this.audit.record(actor.governance, { type: "runtime_security.admission.refused", outcome: "refused", runId: run.id, data: { runId: run.id, mode: "enforce", cause: unavailable } }).catch(() => undefined);
+        return this.unstarted(run, actor, prep.plan, { state: "failed", detail: `runtime_protection_unavailable: the policy requires enforced runtime security (${prep.runtimeSecurity.from.mode}), and ${unavailable}`, stoppedFor: "refused" });
+      }
+    }
 
     // The workspace, then both planes (written down at once: a crash after this point is recovered by its dispatch key).
     // The desk first holds everything the employee had accepted (its next work starts from that, toolbox included).
@@ -383,6 +420,22 @@ export class ExecutionWorker implements OnApplicationBootstrap, OnModuleDestroy 
     }
     if (prep.isolationRequired && attestation.state !== "attested") return this.settle(entry, run, actor, prep.plan, null, { state: "failed", detail: `The account's policy requires the agent to run isolated, and this attempt's sandbox was not attested: ${attestation.detail}`, stoppedFor: "refused" });
     if (attestation.shell && !prep.plan.execute) attestation = { ...attestation, shell: false, detail: "The account's policy does not allow running commands in the workspace (workspace.execute): file tools only." };
+    // What the allocator proved before anything the employee runs may start, and the gate that opens the attempt.
+    const protection = handle.protection ?? null;
+    if (prep.runtimeSecurity.mode === "enforce" && protection?.state !== "VERIFIED") {
+      const cause = protection?.detail ?? "the sandbox established no runtime protection";
+      await this.audit.record(actor.governance, { type: "runtime_security.admission.refused", outcome: "refused", runId: run.id, data: { runId: run.id, mode: "enforce", cause } }).catch(() => undefined);
+      return this.settle(entry, run, actor, prep.plan, null, { state: "failed", detail: `runtime_protection_not_established: the policy requires enforced runtime security, and this attempt's protection was not proven: ${cause}`, stoppedFor: "refused" });
+    }
+    let opened: { protection: ProtectionEvidence | null };
+    try {
+      opened = await provider.open(handle);
+    } catch (err) {
+      return this.settle(entry, run, actor, prep.plan, null, { state: "failed", detail: `The attempt could not be opened: ${this.messageOf(err)}`, stoppedFor: "refused" });
+    }
+    const proven = opened.protection ?? protection;
+    if (proven !== null && (proven.state === "PROTECTED" || proven.state === "OBSERVING")) await this.audit.record(actor.governance, { type: "runtime_security.protection.verified", outcome: proven.state.toLowerCase(), runId: run.id, data: { runId: run.id, mode: proven.mode, policy: proven.policy, digest: proven.digest, backend: proven.backend, controls: proven.controls.join(",") || null, checks: proven.checks.length } }).catch(() => undefined);
+    attestation = { ...attestation, protection: proven };
     if (entry.stopFor !== null) return this.settle(entry, run, actor, prep.plan, null, this.stoppedEnd(entry.stopFor, profile, entry.byDesign));
 
     const startedAt = new Date().toISOString();
@@ -405,8 +458,24 @@ export class ExecutionWorker implements OnApplicationBootstrap, OnModuleDestroy 
       const written = await this.writeModelFile(handle, modelFile, resolved.modelFile);
       if (written !== null) return this.settle(entry, run, actor, prep.plan, null, { state: "failed", detail: written, stoppedFor: "refused" });
     }
-    const args = rt.args({ model: resolved.profile.model, effort: resolved.profile.effort, webSearch: resolved.profile.webSearch, bridge: { command: handle.bridgeCommand.command, args: handle.bridgeCommand.args, env: { ORBIT_TOOL_URL: spec.bridge.url, ORBIT_RUN_TOKEN: prep.token } }, systemPrompt, sessionId: randomUUID(), modelFile });
-    const env = rt.env(this.modelPlaneBase(handle), handle.modelPlaneHome, apiKey);
+    const bridge = { command: handle.bridgeCommand.command, args: handle.bridgeCommand.args, env: { ORBIT_TOOL_URL: spec.bridge.url, ORBIT_RUN_TOKEN: prep.token } };
+    const sessionId = randomUUID();
+    // Google Antigravity runs in a HOME of the attempt's own, made in the model plane's working directory by the plane's
+    // own node: the connection's sign-in copied in and the attempt's agent -- each of the bridge's tools named to its
+    // model, and its own web search when the run may search -- and nothing of the connection's home, which a chat's
+    // commands could have written (agy-agent.ts).
+    let home = handle.modelPlaneHome;
+    if (resolved.profile.runtime === "agy") {
+      const names = this.tools === null ? [] : (await this.tools.list(run.id)).map((t) => t.name);
+      if (names.length === 0) return this.settle(entry, run, actor, prep.plan, null, { state: "failed", detail: "Orbit's tools could not be named to Google Antigravity: nothing was run.", stoppedFor: "refused" });
+      home = posix.join(handle.modelPlaneCwd, AGY_ATTEMPT_HOME);
+      const env = agyRunHomeEnv({ home, connectionHome: runtimeDirIn(handle.modelPlaneHome, "agy"), agent: agyEmployeeAgent({ bridge, systemPrompt, sessionId }, names, resolved.profile.webSearch) });
+      const made = await this.runInPlane(handle, AGY_RUN_HOME_SCRIPT, env, "Google Antigravity's sign-in and agent could not be given to the model plane");
+      if (made !== null) return this.settle(entry, run, actor, prep.plan, null, { state: "failed", detail: made, stoppedFor: "refused" });
+    }
+    // A model plane of the allocator's is a container of its own; the development provider's is a process beside Orbit Web.
+    const args = rt.args({ model: resolved.profile.model, effort: resolved.profile.effort, webSearch: resolved.profile.webSearch, bridge, systemPrompt, sessionId, modelFile, contained: handle.provider === "container" });
+    const env = rt.env(this.modelPlaneBase(handle), home, apiKey);
     const promptUnits = this.withStagedNames(run.orbitId, ctx.team.units, staged);
     const watched = await this.watched(entry, run, () => this.watch(entry, handle, rt, args, env, promptOf({ repositories: repositories.lines, goal: ctx.brief.goal, deliverables: ctx.brief.deliverables, criteria: ctx.brief.acceptanceCriteria, revisions: ctx.brief.revisions, answers: ctx.brief.answers, inputs: staged.filter((i) => i.origin !== "repository"), withheld: ctx.data.withheld, team: { ...ctx.team, units: promptUnits, room: room?.domain ?? null, wakeReason: run.wakeReason } }), resolved.profile.webSearch, profile.timeoutMinutes));
     if (room !== null) await this.roomAfter(handle, run, room.id);
@@ -510,10 +579,37 @@ export class ExecutionWorker implements OnApplicationBootstrap, OnModuleDestroy 
     let facts = emptyFacts();
     let violation: string | null = null;
     let stderr = "";
+    let over = false;
+    // The run's door at the tool endpoint (ToolsService): held while a step of its own is judged, shut once it is refused.
+    const door = (verdict: Promise<string | null>): void => {
+      if (!over) this.tools?.hold(entry.runId, verdict);
+    };
     const refuse = (why: string): void => {
       if (violation !== null) return;
       violation = why;
+      door(Promise.resolve(why));
       child.kill("SIGKILL");
+    };
+    const foreign = (tool: string): string => `The model plane used a tool Orbit Web did not give it (${tool}): the run was stopped.`;
+    // A step the stream said without naming it (Google Antigravity's can): asked of the CLI's own record, in the model
+    // plane, where the CLI keeps it in the HOME it runs in -- one at a time, in order, and no more than a run may ask; each
+    // judged when its record comes back, the run's tools waiting for it; nothing more asked once the run is refused; and
+    // the run judged only once every one has been, within its time limit (fail closed: a record not read is a violation).
+    const asked = new Set<number>();
+    let recalls: Promise<void> = Promise.resolve();
+    const recall = (step: UnnamedStep): void => {
+      asked.add(step.index);
+      if (asked.size > RECALLS_PER_ATTEMPT) {
+        refuse(foreign(`more than ${RECALLS_PER_ATTEMPT} steps its stream did not name`));
+        return;
+      }
+      recalls = recalls.then(async () => {
+        if (violation !== null) return;
+        const record = rt.recall === undefined ? null : await this.readInPlane(handle, rt.recall.script, rt.recall.env(env.HOME ?? "", step));
+        facts = rt.recall === undefined ? { ...facts, foreignTool: "a step its stream did not name" } : rt.recall.judged(facts, step, record, webSearch);
+        if (facts.foreignTool !== null) refuse(foreign(facts.foreignTool));
+      });
+      door(recalls.then(() => violation));
     };
     const splitter = new LineSplitter((line) => {
       let message: unknown;
@@ -528,31 +624,68 @@ export class ExecutionWorker implements OnApplicationBootstrap, OnModuleDestroy 
         if (v !== null) refuse(v);
       }
       facts = rt.fold(facts, message, webSearch);
-      if (facts.foreignTool !== null) refuse(`The model plane used a tool Orbit Web did not give it (${facts.foreignTool}): the run was stopped.`);
+      if (facts.foreignTool !== null) refuse(foreign(facts.foreignTool));
+      for (const step of facts.unnamed) if (violation === null && !asked.has(step.index)) recall(step);
     });
     child.onStdout((chunk) => splitter.push(chunk));
     child.onStderr((chunk) => {
       stderr = (stderr + chunk).slice(-8192);
     });
-    const limit = setTimeout(() => this.stop(entry, "timeout"), Math.max(1, timeoutMinutes) * 60_000);
+    let expire: () => void = () => undefined;
+    const expired = new Promise<void>((resolve) => (expire = resolve));
+    const limit = setTimeout(() => {
+      this.stop(entry, "timeout");
+      expire();
+    }, Math.max(1, timeoutMinutes) * 60_000);
     limit.unref();
     if (entry.stopFor !== null) this.stop(entry, entry.stopFor);
-    child.write(prompt);
+    child.write(rt.input(prompt));
     child.closeInput();
     const exit = await child.exited;
-    clearTimeout(limit);
     splitter.end();
+    await Promise.race([recalls, expired]);
+    clearTimeout(limit);
+    if (facts.unnamed.length > 0) refuse(foreign("a step its stream did not name, never judged"));
+    over = true;
     return { exit, facts, violation, stderr };
   }
 
-  // Orbit's model catalog entry, written into the model plane beside the CLI (its working directory) by the plane's own
-  // node -- one program run through the plane's runner, given the text in its environment. What went wrong, or null.
-  private async writeModelFile(handle: AttemptHandle, path: string, text: string): Promise<string | null> {
+  // Orbit's model catalog entry (OpenAI Codex) or the attempt's agent (Google Antigravity), written into the model plane
+  // beside the CLI (its working directory) by the plane's own node -- one program run through the plane's runner, given
+  // the text in its environment. What went wrong, or null.
+  private writeModelFile(handle: AttemptHandle, path: string, text: string): Promise<string | null> {
+    return this.runInPlane(handle, WRITE_FILE, { ORBIT_FILE: path, ORBIT_CONTENT: text }, "Orbit's model entry could not be written into the model plane");
+  }
+
+  // One script of Orbit's own, run by the model plane's node in its working directory, its output read back (bounded, in
+  // size and in time): what it printed when it ended well, else null -- a plane that could not run it read nothing.
+  private async readInPlane(handle: AttemptHandle, script: string, env: Record<string, string>): Promise<string | null> {
+    try {
+      const port = (this.provider as SandboxProvider).modelPlane(handle);
+      const child = port.spawn(handle.bridgeCommand.command, ["-e", script], { cwd: handle.modelPlaneCwd, env: { ...this.modelPlaneBase(handle), ...env } });
+      let out = "";
+      child.onStdout((chunk) => {
+        out = (out + chunk).slice(0, 8192);
+      });
+      child.closeInput();
+      const limit = setTimeout(() => child.kill("SIGKILL"), 30_000);
+      limit.unref();
+      const exit = await child.exited;
+      clearTimeout(limit);
+      return exit.code === 0 ? out : null;
+    } catch {
+      return null;
+    }
+  }
+
+  // One script of Orbit's own, run by the model plane's node in its working directory, told what it needs in its
+  // environment. What went wrong (`what`, and how it ended), or null.
+  private async runInPlane(handle: AttemptHandle, script: string, env: Record<string, string>, what: string): Promise<string | null> {
     const port = (this.provider as SandboxProvider).modelPlane(handle);
-    const child = port.spawn(handle.bridgeCommand.command, ["-e", WRITE_FILE], { cwd: handle.modelPlaneCwd, env: { ...this.modelPlaneBase(handle), ORBIT_FILE: path, ORBIT_CONTENT: text } });
+    const child = port.spawn(handle.bridgeCommand.command, ["-e", script], { cwd: handle.modelPlaneCwd, env: { ...this.modelPlaneBase(handle), ...env } });
     child.closeInput();
     const exit = await child.exited;
-    return exit.code === 0 ? null : `Orbit's model entry could not be written into the model plane (${exit.spawnError ?? (exit.signal !== null ? `stopped by ${exit.signal}` : `exit ${String(exit.code)}`)}): nothing was run.`;
+    return exit.code === 0 ? null : `${what} (${exit.spawnError ?? (exit.signal !== null ? `stopped by ${exit.signal}` : `exit ${String(exit.code)}`)}): nothing was run.`;
   }
 
   // Orbit asks an attempt to stop: the CLI first (TERM, then KILL after the grace); the planes are removed when it settles.
@@ -577,6 +710,7 @@ export class ExecutionWorker implements OnApplicationBootstrap, OnModuleDestroy 
     if (why === "accepted") return { state: "succeeded", detail: "Ended after its hand-in was accepted.", stoppedFor: "cancel" };
     if (why === "replaced") return { state: "cancelled", detail: "Stopped: a newer attempt of the assignment replaced it.", stoppedFor: "cancel" };
     if (why === "disconnected") return { state: "failed", detail: "Stopped: the AI connection it ran on was disconnected. Connect it again in Settings → AI Connections, then retry.", stoppedFor: null };
+    if (why === "security") return { state: "failed", detail: "Stopped by runtime security: an incident's response required it (Governance → Runtime security). It is held for a person's review before it may run again.", stoppedFor: null };
     if (why === "access_revoked") return { state: "failed", detail: "Stopped: something it was given to read is no longer its to read (a share revoked, or its employee moved to another department). Nothing it did after is handed in; retry once access is settled.", stoppedFor: null };
     if (why === "timeout") return { state: "failed", detail: `It ran past its limit of ${profile.timeoutMinutes} minutes and was stopped.`, stoppedFor: "timeout" };
     if (why === "shutdown") return { state: "interrupted", detail: "Orbit Web was shut down while this attempt ran: it was stopped. Retry it when Orbit Web is back.", stoppedFor: null };
@@ -809,4 +943,7 @@ export class ExecutionWorker implements OnApplicationBootstrap, OnModuleDestroy 
 export type { AttemptContext, RunState };
 
 // What the model plane's node runs to write Orbit's model entry: the path and the text from its environment, nothing else.
-const WRITE_FILE = 'require("node:fs").writeFileSync(process.env.ORBIT_FILE, process.env.ORBIT_CONTENT, { mode: 0o600 })';
+// Where a Google Antigravity attempt's own HOME is made, in the model plane's working directory.
+const AGY_ATTEMPT_HOME = ".orbit-agy-home";
+
+const WRITE_FILE = 'const fs = require("node:fs"); fs.mkdirSync(require("node:path").dirname(process.env.ORBIT_FILE), { recursive: true, mode: 0o700 }); fs.writeFileSync(process.env.ORBIT_FILE, process.env.ORBIT_CONTENT, { mode: 0o600 })';

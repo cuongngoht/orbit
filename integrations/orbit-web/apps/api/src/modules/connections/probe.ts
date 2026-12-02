@@ -8,7 +8,7 @@
 //   account above all -- is `auth_required` with `identity_already_connected`, and is never used.
 //   THE IDENTITY LINKED. Once connected, a connection is that identity's until it is disconnected: a CLI that names
 //   another one is `auth_required` (`identity_changed`); a login that is gone is `auth_required` (`login_ended`).
-import { mkdirSync } from "node:fs";
+import { mkdirSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { FALLBACK_CATALOG, type ConnectionCatalog, type ConnectionReason, type ModelCatalog, type RuntimeCapabilities, type RuntimeInstallation, type RuntimeKind } from "@orbit-web/contracts";
 import type { AppConfig } from "../../config/config.js";
@@ -23,8 +23,15 @@ import { redactSecrets, tail } from "../../infra/security/redact.js";
 import { parseModelCatalog, PROBE_ARGS, PROBE_REQUEST } from "./claude-models.js";
 import { CODEX_BUNDLED_MODELS_ARGS, CODEX_MODELS_REQUEST, codexModelsOf, parseBundledCodexModels } from "./codex-models.js";
 import { CODEX_BRIDGE_MAIN, observeCodexSplit, observeCodexToolless, type CodexSplit } from "./codex-split.js";
-import { neutralizedCodexModel } from "../../contexts/execution/infrastructure/employee-runtimes.js";
+import { AGY_EMPLOYEE_MODES, AGY_EMPLOYEE_SETTINGS, agyEmployeeAgent, neutralizedCodexModel } from "../../contexts/execution/infrastructure/employee-runtimes.js";
 import { sha256 } from "../../infra/accounts/stores.js";
+import { AGY_SIGN_IN_DIR, AGY_STATUS_ARGS, parseAgyModels, readAgyStatus, underPty } from "./agy-cli.js";
+import { agyAgentFile, type AgyAgent, type AgyMode, type AgySettings } from "./agy-agent.js";
+import { AGY_ANSWER_MODES, AgyAutoModes } from "./agy-autonomy.js";
+import { agySplitVerdict, agyToollessVerdict, observeAgyOffered, type AgySplit } from "./agy-split.js";
+
+// A mode an observation was made in, as a reason says it.
+const AGY_MODE_WORDS: Readonly<Record<AgyMode, string>> = { plan: "in its plan mode", auto: "in its Auto mode", bypass: "with every approval skipped", default: "in its own default (no mode asked)" };
 import { supportOf } from "./methods.js";
 import {
   chatgptUnnamed,
@@ -34,6 +41,7 @@ import {
   codexAccountReading,
   codexCapabilities,
   CODEX_WEB_SEARCH_PROBE,
+  agyCapabilities,
   otherCapabilities,
   type CodexHelp,
   parseClaudeStatus,
@@ -58,6 +66,10 @@ const OBSERVATION_TIMEOUT_MS = 90_000;
 // How long what a CLI said about its installation is used before it is asked again.
 const INSTALLATION_MS = 10 * 60_000;
 
+// An employee's agent as every attempt's is made (employee-runtimes.ts agyEmployeeAgent), Orbit's real bridge its one MCP
+// server -- with agy's own web search named when `webSearch`: what the observations are made of.
+const observationAgent = (webSearch: boolean): AgyAgent => agyEmployeeAgent({ bridge: { command: process.execPath, args: [CODEX_BRIDGE_MAIN], env: {} }, systemPrompt: "orbit-observation: you work only through Orbit's tools.", sessionId: "observation" }, ["submit_handoff"], webSearch);
+
 export const noCatalog = (at: string | null): ConnectionCatalog => ({ source: "none", models: [], recommended: null, checkedAt: at });
 
 interface Reading extends StatusReading {
@@ -80,6 +92,10 @@ export class ConnectionProbe {
   // A connection's raw Codex entries (by connection), and every observation made (by version and Orbit's entry's digest).
   private readonly codexEntries = new Map<string, { at: number; value: Promise<Map<string, Record<string, unknown>> | null> }>();
   private readonly observations = new Map<string, Promise<CodexSplit>>();
+  // Every observation of Google Antigravity made (by version, mode and the agent's digest).
+  private readonly agyObservations = new Map<string, Promise<AgySplit>>();
+  // Whether agy's Auto mode holds for a connection, in the place its runs run (agy-autonomy.ts): agy's own answers, kept.
+  readonly agyModes = new AgyAutoModes();
 
   constructor(private readonly d: ProbeDeps) {}
 
@@ -108,6 +124,20 @@ export class ConnectionProbe {
     return ensureHome(this.d.config, c.home, c.runtime);
   }
 
+  // What signs a subscription in (RUNTIME_SPECS' login): the CLI itself -- or, for one that asks for its code only on a
+  // terminal (agy), the CLI under Orbit's own pseudo-terminal, in an empty directory of the connection's home
+  // (agy-cli.ts). An argument list, never a shell line. Null: no sign-in is offered.
+  loginCommand(c: ConnectionRecord): { file: string; args: string[]; cwd: string } | null {
+    const spec = RUNTIME_SPECS[c.runtime];
+    if (spec.login === null) return null;
+    if (!spec.pty) return { file: this.binaryOf(c.runtime), args: spec.login, cwd: this.d.config.data.home };
+    // Emptied before every sign-in: nothing a previous run left there is read by the next.
+    const cwd = join(this.configDir(c), AGY_SIGN_IN_DIR);
+    rmSync(cwd, { recursive: true, force: true });
+    mkdirSync(cwd, { recursive: true, mode: 0o700 });
+    return { file: this.d.config.binaries.python, args: underPty(this.binaryOf(c.runtime), spec.login), cwd };
+  }
+
   // What is installed of the three CLIs: what each said, asked again once it is older than `maxAgeMs`.
   async installations(maxAgeMs = INSTALLATION_MS): Promise<RuntimeInstallation[]> {
     return Promise.all((["claude", "codex", "agy"] as const).map((r) => this.installation(r, maxAgeMs)));
@@ -126,6 +156,7 @@ export class ConnectionProbe {
   async capabilities(installation: RuntimeInstallation): Promise<RuntimeCapabilities> {
     if (installation.state !== "installed") return { ...UNKNOWN_CAPABILITIES, start: "no" };
     if (installation.runtime === "codex") return codexCapabilities(await this.codexHelp(installation.version ?? ""));
+    if (installation.runtime === "agy") return agyCapabilities(await this.agyHelp(installation.version ?? ""));
     if (installation.runtime !== "claude") return otherCapabilities(true);
     const key = installation.version ?? "";
     let help = this.helps.get(key);
@@ -136,6 +167,18 @@ export class ConnectionProbe {
       this.helps.set(key, help);
     }
     return claudeCapabilities(await help);
+  }
+
+  // agy's help, asked once per version in a scratch home of its own -- never a connection's.
+  private agyHelp(version: string): Promise<string | null> {
+    let help = this.helps.get(`agy:${version}`);
+    if (help === undefined) {
+      const scratch = join(this.d.config.data.home, "agy-probe");
+      mkdirSync(scratch, { recursive: true, mode: 0o700 });
+      help = this.d.process.run(this.binaryOf("agy"), ["--help"], { cwd: scratch, env: agyEnv(this.d.config, scratch), timeoutMs: this.d.config.limits.commandTimeoutMs }).then((r) => (r.spawnError === null && !r.timedOut ? `${r.stdout}\n${r.stderr}` : null));
+      this.helps.set(`agy:${version}`, help);
+    }
+    return help;
   }
 
   // Codex's help and its web search modes, asked once per version in a scratch home of its own -- never a connection's:
@@ -174,8 +217,11 @@ export class ConnectionProbe {
     const said = await this.read(c, installation);
     const held = said.auth === "connected" ? await this.hold(c, said) : this.unlinked(c, said);
     const catalog = held.auth === "connected" ? await this.catalog(c, at) : noCatalog(at);
-    const split = c.runtime === "codex" && catalog.source === "account" && catalog.recommended !== null ? await this.codexEmployeeModel(c, catalog.recommended) : null;
-    const status: ConnectionStatus = { authState: held.auth, reason: held.reason, reasonCode: held.reasonCode, identity: held.identity, identityKey: held.identityKey, catalog, capabilities: split === null ? capabilities : { ...capabilities, toolPlaneSplit: split.split }, checkedAt: at };
+    const split = c.runtime === "codex" && catalog.source === "account" && catalog.recommended !== null ? await this.codexEmployeeModel(c, catalog.recommended) : c.runtime === "agy" && catalog.source === "account" && catalog.models.length > 0 ? await this.agyEmployeeSplit() : null;
+    // agy's own web search, OBSERVED the same way -- once its employees' model plane is held at all.
+    const search = c.runtime === "agy" && split?.split === "yes" ? await this.agyEmployeeSearch() : null;
+    const observed = { ...capabilities, ...(split === null ? {} : { toolPlaneSplit: split.split }), ...(search === null ? {} : { webSearch: search.split }) };
+    const status: ConnectionStatus = { authState: held.auth, reason: held.reason, reasonCode: held.reasonCode, identity: held.identity, identityKey: held.identityKey, catalog, capabilities: observed, checkedAt: at };
     try {
       return (await this.d.connections.setStatus(c.accountId, c.id, status)) ?? c;
     } catch (err) {
@@ -196,6 +242,7 @@ export class ConnectionProbe {
     const r = await this.d.process.run(this.binaryOf(c.runtime), spec.status, { cwd: this.d.config.data.home, env: this.envOf(c), timeoutMs: this.d.config.limits.commandTimeoutMs });
     if (r.spawnError === "ENOENT") return { ...none, auth: "error", reason: `${spec.label} is not installed on this server.`, reasonCode: "not_installed" };
     if (r.spawnError !== null || r.timedOut) return { ...none, auth: "error", reason: `${spec.label}'s status ${endedHow(r)}.`, reasonCode: null };
+    if (c.runtime === "agy") return { ...readAgyStatus(r, c.id), reasonCode: null };
     const key = c.method === "api_key" ? this.d.credentials.read(c.credentialRef) : null;
     if (c.runtime === "codex") return this.codexReading(c, r, key);
     const parsed = parseClaudeStatus(r.stdout.trim());
@@ -264,15 +311,23 @@ export class ConnectionProbe {
   }
 
   // The models this connection may use, as its own CLI says (Claude Code's control protocol; Codex's app server,
-  // codex-models.ts; no model is called). When the CLI cannot be asked: a fallback list, labelled as such (never one an
-  // employee runs on). Antigravity documents no way to list its models: none.
+  // codex-models.ts; `agy models`; no model is called). When the CLI cannot be asked: a fallback list, labelled as such
+  // (never one an employee runs on) -- none for Antigravity.
   private async catalog(c: ConnectionRecord, at: string): Promise<ConnectionCatalog> {
     if (c.runtime === "codex") return this.codexCatalog(c, at);
-    if (c.runtime !== "claude") return noCatalog(at);
+    if (c.runtime === "agy") return this.agyCatalog(c, at);
     const r = await this.d.process.run(this.binaryOf("claude"), PROBE_ARGS, { cwd: this.d.config.data.home, env: this.envOf(c), input: PROBE_REQUEST, timeoutMs: MODELS_TIMEOUT_MS, maxOutputBytes: MODELS_OUTPUT_BYTES });
     const parsed = r.spawnError === null && !r.timedOut ? parseModelCatalog(r.stdout) : null;
     if (parsed === null) return { source: "fallback", models: FALLBACK_CATALOG.models, recommended: FALLBACK_CATALOG.recommended, checkedAt: at };
     return { source: "account", models: parsed.models, recommended: parsed.recommended, checkedAt: at };
+  }
+
+  // Antigravity: `agy models` in the connection's home -- the account's own list, or nothing. agy lists its default model
+  // first: that one is recommended.
+  private async agyCatalog(c: ConnectionRecord, at: string): Promise<ConnectionCatalog> {
+    const r = await this.d.process.run(this.binaryOf("agy"), AGY_STATUS_ARGS, { cwd: this.d.config.data.home, env: this.envOf(c), timeoutMs: MODELS_TIMEOUT_MS, maxOutputBytes: MODELS_OUTPUT_BYTES });
+    const models = succeeded(r) ? parseAgyModels(r.stdout) : null;
+    return models === null ? noCatalog(at) : { source: "account", models, recommended: models[0]?.id ?? null, checkedAt: at };
   }
 
   // Codex: its app server's model/list in the connection's home -- or, when it cannot answer, the catalog bundled in the
@@ -327,6 +382,64 @@ export class ConnectionProbe {
     const { CODEX_HOME: _home, ...env } = codexEnv(this.d.config, scratchParent);
     const deps = { process: this.d.process, codex: this.binaryOf("codex"), node: process.execPath, bridge: CODEX_BRIDGE_MAIN, scratchParent, env, timeoutMs: OBSERVATION_TIMEOUT_MS };
     return (kind === "split" ? observeCodexSplit(deps, { model, entry }) : observeCodexToolless(deps, { model, entry })).catch((err: unknown) => ({ split: "unknown" as const, reason: `the observation failed: ${err instanceof Error ? err.message : String(err)}`.slice(0, 300) }));
+  }
+
+  // AN ANSWER ON GOOGLE ANTIGRAVITY (a CEO's, a research question's): whether the installed binary was observed offering
+  // the answer's agent (Orbit's fixed prompt, no tool) nothing that acts (agy-split.ts) -- under EACH mode an answer may
+  // start in (agy-autonomy.ts: its Auto mode or every approval skipped in a run sandbox, its own default elsewhere),
+  // observed once per version, mode and agent.
+  agyToollessProof(agent: AgyAgent, settings: AgySettings): Promise<AgySplit> {
+    return this.agyObservedIn(AGY_ANSWER_MODES, agent, settings, (o) => agyToollessVerdict({ ...o, prompt: agent.body }));
+  }
+
+  // AN EMPLOYEE'S MODEL PLANE ON GOOGLE ANTIGRAVITY: whether the installed binary was observed offering an employee's
+  // agent (Orbit's bridge its one MCP server, no tool of agy's own) Orbit's tools alone -- under each mode an attempt may
+  // start in (employee-runtimes.ts: every approval skipped in a container, its own default elsewhere), observed once per
+  // version, mode and agent.
+  // `search`: the agent names agy's own web search, which must be offered too (agy-split.ts).
+  agySplitProof(agent: AgyAgent, settings: AgySettings, search = false): Promise<AgySplit> {
+    const server = agent.mcp?.name ?? "";
+    return this.agyObservedIn(AGY_EMPLOYEE_MODES, agent, settings, (o) => agySplitVerdict({ offered: o.offered, server, search }));
+  }
+
+  // Whether an employee's agent -- no tool of agy's own, Orbit's real bridge its one MCP server -- is held to Orbit's tools
+  // on the installed binary: the shape every attempt's agent has (employee-runtimes.ts agyEmployeeAgent).
+  agyEmployeeSplit(): Promise<AgySplit> {
+    return this.agySplitProof(observationAgent(false), AGY_EMPLOYEE_SETTINGS);
+  }
+
+  // Whether that agent, for a run that may search, is offered agy's own web search beside Orbit's tools -- and nothing
+  // else: what an employee's `webSearch` may be given on (the capability).
+  agyEmployeeSearch(): Promise<AgySplit> {
+    return this.agySplitProof(observationAgent(true), AGY_EMPLOYEE_SETTINGS, true);
+  }
+
+  // Held only when observed held under every mode given: the first that is not says why -- and, when it was seen offering
+  // what it may not, in which mode.
+  private async agyObservedIn(modes: readonly AgyMode[], agent: AgyAgent, settings: AgySettings, verdict: (o: { offered: string[]; system: string }) => AgySplit): Promise<AgySplit> {
+    const each = await Promise.all(modes.map(async (mode) => ({ mode, held: await this.agyObserved(agent, settings, mode, verdict) })));
+    const refused = each.find((e) => e.held.split === "no");
+    if (refused !== undefined) return { split: "no", reason: `${refused.held.reason ?? "it was not held"} (started ${AGY_MODE_WORDS[refused.mode]})` };
+    return each.find((e) => e.held.split === "unknown")?.held ?? { split: "yes", reason: null };
+  }
+
+  private async agyObserved(agent: AgyAgent, settings: AgySettings, mode: AgyMode, verdict: (o: { offered: string[]; system: string }) => AgySplit): Promise<AgySplit> {
+    const installation = await this.installation("agy", INSTALLATION_MS);
+    if (installation.state !== "installed") return { split: "unknown", reason: "Google Antigravity is not installed here" };
+    const key = `${installation.version ?? ""}:${mode}:${sha256(`${agyAgentFile(agent)}\n${JSON.stringify(settings)}`)}`;
+    let observed = this.agyObservations.get(key);
+    if (observed === undefined) {
+      const scratchParent = join(this.d.config.data.home, "agy-probe");
+      mkdirSync(scratchParent, { recursive: true, mode: 0o700 });
+      const { HOME: _home, ...env } = agyEnv(this.d.config, scratchParent);
+      observed = observeAgyOffered({ process: this.d.process, agy: this.binaryOf("agy"), scratchParent, env, timeoutMs: OBSERVATION_TIMEOUT_MS }, { agent, settings, mode })
+        .then((o) => ("unknown" in o ? { split: "unknown" as const, reason: o.unknown } : verdict(o)))
+        .catch((err: unknown) => ({ split: "unknown" as const, reason: `the observation failed: ${err instanceof Error ? err.message : String(err)}`.slice(0, 300) }));
+      this.agyObservations.set(key, observed);
+      // An observation that could not be made is asked again next time.
+      void observed.then((o) => (o.split === "unknown" ? this.agyObservations.delete(key) : undefined));
+    }
+    return observed;
   }
 
   // `codex debug models` in that connection's home: every model's whole entry, as its account's catalog has it.

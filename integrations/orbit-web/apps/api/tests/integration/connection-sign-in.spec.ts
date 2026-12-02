@@ -4,6 +4,7 @@
 // not the audit record); it ends connected only once the CLI's own status names the identity; Codex's device flow needs
 // nothing sent back; Reconnect may sign a connected one in again; the operator can switch it off.
 import assert from "node:assert/strict";
+import { readdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { after, before, describe, test } from "node:test";
 import { CONNECTION_ERRORS, type ConnectionSignIn, type RuntimeConnection } from "@orbit-web/contracts";
@@ -20,6 +21,9 @@ function ok<T>(r: Reply): T {
 
 const CLAUDE_URL = "https://claude.com/cai/oauth/authorize?code=true&client_id=test&response_type=code&state=s1";
 const GOOD = "good-code-0123456789abcdef#s1";
+const AGY_URL = "https://accounts.google.com/o/oauth2/auth?access_type=offline&client_id=test&code_challenge_method=S256&response_type=code&state=s2";
+const AGY_GOOD = "4/0AgoodCode0123456789abcdef";
+const AGY_MODELS = "gemini-4-neon-high\tGemini 4 Neon (High)\ngemini-4-carbon-medium\tGemini 4 Carbon (Medium)\n";
 const CODEX_DEVICE = [
   "Welcome to Codex [v0.169.0]",
   "",
@@ -188,7 +192,67 @@ describe("a subscription signed in from its card (ADR 0061)", () => {
     assert.notEqual(asked.env.CODEX_HOME, server.env.CODEX_HOME, "the web search modes are asked in a scratch home, never a connection's");
   });
 
-  test("an API-key connection, Antigravity and another account's connection are not signed in from a card", async () => {
+  test("Google Antigravity: agy under Orbit's pseudo-terminal in an empty directory of its home; the Google link shown; the code reaches its stdin alone; connected on `agy models`", async () => {
+    const homes = new Set<string>();
+    fake
+      // Never the agy of the machine running the test: a command not faked here is "not installed".
+      .on(program("agy"), { run: { code: null, spawnError: "ENOENT" } })
+      .on(program("agy", "--version"), { run: { stdout: "1.5.14\n" } })
+      // agy 1.5.14's `models`, as it prints it signed out and signed in.
+      .on(program("agy", "models"), { run: (call) => (homes.has(call.env.HOME ?? "") ? { stdout: `Fetching available models...\n${AGY_MODELS}` } : { code: 1, stdout: "Fetching available models...\n", stderr: "Error: Please sign in to view available models. Launch the CLI without arguments to sign in.\n" }) })
+      .on(program("python3", "-I", "-c"), {
+        spawn: (child: FakeChild, call: Call) => {
+          child.onSignal((signal) => child.exit(null, signal));
+          child.stdout(`Authentication required. Please visit the URL to log in:\n  ${AGY_URL}\n\nWaiting for authentication (timeout 60s)...\nOr, paste the authorization code here and press Enter:\n`);
+          child.onInput((text) =>
+            setImmediate(() => {
+              if (text.trim() !== AGY_GOOD) {
+                child.stdout('Error: authentication failed: token exchange failed: oauth2: "invalid_grant" "Bad Request"\nerror: authentication failed or timed out\n');
+                child.exit(1);
+                return;
+              }
+              homes.add(call.env.HOME ?? "");
+              // The PTY stops agy here, before its agent runs anything, and exits 0.
+              child.stdout("Authentication successful!\n");
+              child.exit(0);
+            }),
+          );
+        },
+      });
+    const c = ok<RuntimeConnection>(await h.send("POST", "/api/connections", { runtime: "agy", method: "subscription" }));
+    assert.deepEqual([c.auth, c.signInHere], ["disconnected", true]);
+    ok(await h.send("POST", `/api/connections/${c.id}/sign-in`));
+    const waiting = await eventually(() => signInOf(h, c.id), (v) => v.flow.state === "awaiting_user");
+    assert.deepEqual([waiting.flow.url, waiting.flow.needsCode], [AGY_URL, true]);
+    const login = fake.callsOf(program("python3", "-I", "-c")).at(-1) as Call;
+    const home = join(h.config.data.connections, h.accountId as string, c.id, "agy");
+    assert.deepEqual(login.args.slice(3), ["agy", "-p", "Reply with the single word OK.", "--output-format", "stream-json"], "the unmodified agy, as an argument list");
+    assert.match(login.args[2] as string, /"event":"init"/, "the PTY stops agy at its first event, before any model is asked");
+    assert.equal(login.env.HOME, home, "agy keeps its login in that connection's home");
+    assert.equal(login.cwd, join(home, "sign-in"), "in an empty directory of its own home, never the server's data");
+
+    // A wrong code ends this sign-in with agy's own words; a new one gives a new link.
+    ok(await h.send("POST", `/api/connections/${c.id}/sign-in/code`, { code: "4/wrong-code-0123456789" }));
+    const failed = await eventually(() => signInOf(h, c.id), (v) => v.flow.state === "failed");
+    assert.match(failed.flow.message ?? "", /invalid_grant/);
+    writeFileSync(join(home, "sign-in", "os.py"), "raise SystemExit('planted')\n");
+    ok(await h.send("POST", `/api/connections/${c.id}/sign-in`));
+    await eventually(() => signInOf(h, c.id), (v) => v.flow.state === "awaiting_user");
+    assert.deepEqual(readdirSync(join(home, "sign-in")), [], "the directory is emptied before every sign-in: nothing left there is read");
+    ok(await h.send("POST", `/api/connections/${c.id}/sign-in/code`, { code: AGY_GOOD }));
+    await eventually(() => signInOf(h, c.id), (v) => v.flow.state === "connected");
+    const last = fake.children.filter((x) => x.call.file === "python3" || x.call.file.endsWith("/python3")).at(-1);
+    assert.deepEqual(last?.child.written, [`${AGY_GOOD}\n`], "the code reached agy's stdin, once");
+    const after = ok<RuntimeConnection>(await h.get(`/api/connections/${c.id}`));
+    assert.deepEqual([after.auth, after.identity], ["connected", "the Google account signed in on this connection"]);
+    assert.equal(after.catalog.source, "account");
+    assert.deepEqual(after.catalog.models.map((m) => [m.id, m.label]), [["gemini-4-neon-high", "Gemini 4 Neon (High)"], ["gemini-4-carbon-medium", "Gemini 4 Carbon (Medium)"]]);
+    assert.deepEqual([after.uses.chat.ready, after.employeeReady.reasonCode], [true, "not_held"], "Antigravity runs chats; an employee only once its model plane was seen held (not here: nothing observed it)");
+    const kept = await h.sql("SELECT count(*)::int AS n FROM audit_events WHERE data::text LIKE $1 OR data::text LIKE $2", [`%${AGY_GOOD}%`, "%accounts.google.com%"]);
+    assert.equal(kept[0]?.n, 0, "neither the code nor the link is in the audit record");
+  });
+
+  test("an API-key connection, and another account's connection are not signed in from a card", async () => {
     const key = ok<RuntimeConnection>(await h.send("POST", "/api/connections", { runtime: "claude", method: "api_key", apiKey: "sk-ant-api03-test-key-0123456789abcdefghij" }));
     assert.equal(key.signInHere, false);
     assert.equal(code(await h.send("POST", `/api/connections/${key.id}/sign-in`)), CONNECTION_ERRORS.signInNotOffered);

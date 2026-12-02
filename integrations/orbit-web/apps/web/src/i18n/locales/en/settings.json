@@ -80,6 +80,7 @@
   "connections.signIn.theOneItHas": "the one it has",
   "connections.signIn.newPromptCodex": "Sign in with your ChatGPT account: you get a link to open and a code to enter there.",
   "connections.signIn.newPromptClaude": "Sign in with your Claude account: you get a link to open, then paste back the code it shows.",
+  "connections.signIn.newPromptAgy": "Sign in with your Google account: you get a link to open, then paste back the code it shows. Antigravity waits only one minute after the link appears; if it runs out, sign in again for a new link.",
   "connections.signIn.againButton": "Sign in again",
   "connections.signIn.button": "Sign in",
   "connections.close": "Close",

@@ -1,5 +1,212 @@
 # Changelog
 
+## Orbit Web 0.8.1-rc03
+
+Orbit Web gains **runtime security** (ADR 0063): an independent security plane that records what an AI employee's
+programs actually do inside its attempt, prevents what the account's policy forbids, contains an attempt whose
+protection is lost, and claims nothing it did not prove on the host it runs on. It is off unless the operator adds
+`docker/compose.runtime-security.yaml`, and a new account's policy says *disabled*: without both, an attempt runs
+exactly as in 0.8.0. The plugin it bundles stays 0.6.0, unchanged. Migrations 2, 3 and 4 are additive and applied at
+start: a 0.8.0 database is migrated in place, and nothing is converted.
+
+**A prerelease.** `0.8.1-rc03` is the release candidate of 0.8.1: `0.8.1-rc01` (the build first tried as
+`0.8.1-beta1`) with Google Antigravity's own sign-in on top (rc02), and its chats, research, CEO Chat answers and AI
+employees (rc03). Neither beta1, rc01 nor rc02 was published. The release workflow now publishes a version with a
+prerelease part (`x.y.z-rc03`) as a GitHub prerelease and never moves `latest` for it (`release.mjs verify --latest=true` refuses
+one; `release.mjs kind` tells the workflow which it is, and the notes say so), so 0.8.0 stays the latest release.
+
+### Runtime security (ADR 0063)
+
+- **One policy authority.** The account's policy gains *Runtime security* -- `disabled`, `observe` or `enforce`, and
+  its controls -- composed with the department's (which may only raise it) and the deployment's floor
+  (`ORBIT_WEB_RUNTIME_SECURITY_FLOOR`, applied again by the allocator). Lowering it is a high-risk change the owner
+  acknowledges; a published change holds new attempts, never one already proven.
+- **One pinned sensor per host.** Tetragon v1.8.0 by digest (`THIRD_PARTY.md`), privileged, with no network and no
+  Docker socket; only the allocator manages it (`tetra` inside its container) and reads its export (read-only). A
+  process's arguments are filtered out at the source; no environment, file content or payload is captured.
+- **Identity bound, then proven.** Each attempt's two planes are bound by their mount namespace as the allocator AND the
+  sensor see it; its own policy is installed, read back, and proven by a canary refused (enforce) or reported (observe)
+  in both planes before anything the employee runs may start. Host canaries prove every 30 s that prevention is scoped,
+  not host-wide. A page shows *protected* only on fresh proof.
+- **A gate the worker cannot skip.** The runner credential is random, made by the allocator and released only by
+  `openAttempt` when the gate holds; the tool plane's shell is refused before it; an enforced attempt's credential
+  expires with its proof. An enforced attempt is refused before any container on a host that has not proven prevention
+  (`runtime_protection_unavailable`), never quietly observed.
+- **Contained without the API.** The allocator's watchdog (every 5 s) treats a sensor restart, a missing policy or a
+  restarted plane as protection lost: the attempt's network refuses new connections at once, and both its containers
+  are stopped and read back stopped after 15 s unless the proof returns. Observed attempts are never stopped.
+- **One control that prevents**: *No program runs from a shared area* (`exec.shared-areas`: the team room, `/output`,
+  `/input`, the model plane's connection home). A program run from memory and a shell in the model plane are detected
+  (prevention of the first is UNSUPPORTED by a path rule, said so).
+- **Incidents and review.** One rules table decides; under enforce a blocking incident ends the attempt's run token and
+  stops exactly its two containers (by dispatch key, verified, carried out again until done), and the assignment's Retry
+  waits for the owner's review naming the version read. Nothing is deleted and no policy changes by itself.
+- **Telemetry per account, bounded.** The allocator's ring gives up information first and keeps detections through a
+  flood; the API drains a backlog within a tick; events deduplicated, capped per attempt (information and notable events
+  each), what is not kept counted on a gap marker, pruned after 14 days; loss and unattributed events are said; raw
+  events never enter the audit chain -- decisions do (`runtime_security.*`). Only what the workload did is judged: the
+  container runtime's own re-exec and the allocator's own probes never raise anything (proven on the real sensor's lines).
+- **What a person sees.** *Governance → Runtime security* (the host's proof, the controls and what each does not prevent,
+  attempts, events, incidents), the policy editor's runtime section with this host's support shown before publishing, a
+  department's page (what holds its employees and from whom; its editor offers only higher modes), an employee's
+  *Runtime security* tab, and a run's protection in its details.
+- **For the operator**: `governance.js runtime-security status` from the server's terminal (what the host proved, the
+  sensor, loss counters, attempts per protection state, open incidents -- counts only). `release.mjs verify` now also
+  holds the workspaces' pins of each other, the lock file, the image's `WEB_VERSION`, the code's default image tags and
+  the tool bridge's version to the release.
+- **Verified on one host** -- Docker Desktop 29.9.3, kernel 7.0.14-linuxkit arm64: a proof of concept (45 PASS, 1
+  UNSUPPORTED) and a real-kernel tier (`apps/api/tests/sandbox/runtime-security.spec.ts`). Other hosts were not run; the
+  probe decides on each (`integrations/orbit-web/docs/0.8.1-acceptance.md`, the threat model beside it).
+
+### Also in 0.8.1 (the owner's changes after 0.8.0)
+
+- `127397bf`: research says when Claude is not connected and keeps the draft question until it is; a DOCX deliverable
+  is validated before its hand-in is recorded (plain text and incomplete or damaged archives refused, with what to do),
+  and a Word document passes from employee to manager to CEO byte for byte, its lineage kept -- migration 2,
+  `artifact_provenance`; Codex chats no longer overwrite an earlier turn's reply, and `db.js recover-codex-transcripts`
+  (a dry run unless `--apply`, idempotent) restores what earlier runs overwrote, never guessing a gap; a repository is
+  attached to a mission explicitly and reaches only an assignee permitted to use it (a URL in the brief is never
+  attached by itself); *Needs me* separates reviews from clarification requests, and queued work says what blocks it.
+- `fc09be1f`: repository selection in the assign dialog, and the office's tests.
+- Two things that made every pull request's CI fail, neither in the application: the Flutter, Xcode, CocoaPods and IDE
+  files `127397bf` committed under `integrations/orbit-mobile` leave the index (nine of them were symlinks into one
+  machine's `~/.pub-cache`, which the plugin's suite could not stat elsewhere), under the mobile app's own `.gitignore`
+  files; three integration tests read the attempt they act for -- by its run token, or the handle a command runs in --
+  instead of whichever attempt ran first, which read another employee's attempt when two ran side by side; and the
+  parallel-work test waits for the assignments' own state, which the worker writes after the run's.
+
+### Google Antigravity connects (0.8.1-rc02; ADR 0061, amended)
+
+- **Its terms allow it.** Google's [Antigravity FAQ](https://antigravity.google/docs/faq) permits running the
+  unmodified `agy -p` headless, including from another harness -- never as a raw model proxy for another agent loop, nor
+  with one person's entitlement shared, pooled or resold. Antigravity's subscription sign-in is *Available* (it was
+  *Not permitted*), quoting and linking the FAQ; an API key and a cloud provider stay *Not verified*.
+- **Signed in from its card, like Claude Code.** agy has no sign-in command: signed out, `agy -p` prints a Google link
+  and waits for the code a person pastes back -- but only on a terminal, and only for 60 seconds. Orbit Web runs the
+  unmodified CLI under a pseudo-terminal of its own Python (`agy-cli.ts`: an argument list, no shell line, the echo
+  off so the code is never printed back), in an empty directory of the connection's home, shows the link to the browser
+  that started it, and writes the pasted code to agy's stdin alone. The card says agy waits one minute; a sign-in that
+  ran out is started again for a new link. The terminal command (`connect.js`) runs the same.
+- **Stopped before its agent runs anything.** agy's print mode runs its agent with every tool and no permission prompt,
+  so the pseudo-terminal stops agy at "Authentication successful" or its stream's first `init` event -- which comes
+  before any model is asked, also for a connection that was already signed in -- and the sign-in is held to `agy
+  models`.
+- **Status and models from `agy models`.** Signed out it asks for a sign-in; signed in it lists the account's models,
+  which the connection shows. agy names no Google account to a program, so a connection is held to its own sign-in
+  ("the Google account signed in on this connection"); Disconnect empties its home (agy has no sign-out command).
+
+### Google Antigravity runs chats, research, CEO Chat and AI employees (0.8.1-rc03; ADR 0061, amended 2026-12-02)
+
+- **Observed, not read.** agy 1.5.21 (the image's now, pinned by the SHA-512 its manifest names) was run in a container
+  with no network behind a recording stand-in for Google's token exchange, Cloud Code and the model, then once on a real
+  account. Its `init` line lists the same tools whatever a run holds, so nothing reads it as what a run may do. What a
+  model is OFFERED is decided by the custom agent a run is started as (`agy-agent.ts`): its `tools`, its prompt the
+  whole system prompt, nothing of a person's or a repository's inherited, and an MCP server's tools each named. A call
+  of a tool not offered is refused by agy itself.
+- **Chats.** A chat names an Antigravity connection and one of its models (Autonomous or Plan). Each message is one
+  `agy -p` in a sandbox of the run's own, as an agent written for that run alone (`agy-chat.ts`): read, edit and write
+  the workspace; run commands only where the account's policy allows execution; search the web only with the web tools
+  on; in Plan, read only. Its file tools are denied every sign-in and the control plane's rooms. The next message
+  resumes its conversation. Words only (an image is refused, saying so); never under a spending cap; never where chats
+  run without a sandbox of their own (the governed deployment).
+- **Research and CEO Chat.** A research session may name an Antigravity connection (the new AI picker); a question, and
+  a CEO's answer, run as an agent with no tool at all -- Orbit's fixed prompt the whole of it -- SEEN offering its model
+  nothing that acts on the installed binary before the first one (`agy-split.ts`: Orbit Web stands in for the model on
+  the loopback, nothing signed in). Citations are verified as before. A step that is a tool stops the run.
+- **AI employees.** An attempt runs as its own agent, written into the model plane beside the CLI: no tool of agy's,
+  Orbit's bridge its one MCP server with each of the run's tools named, the bridge's calls approved. A connection is
+  offered for employees once a Re-check observed such an agent offered Orbit's tools alone (`toolPlaneSplit`); a tool
+  step that is not the bridge's is a violation. The model plane reaches the hosts agy was seen using (Cloud Code,
+  oauth2, www.googleapis.com, and generativelanguage for a key); its telemetry is refused, and agy goes on.
+- **An employee's attempt finds the sign-in where the connection keeps it.** A model plane mounts the connection's
+  whole home, and agy keeps its sign-in in its own directory there (`agy/`), as Claude Code and Codex keep theirs in
+  `claude/` and `codex/`. The attempt looked in the home itself, found nothing, and every Antigravity attempt stopped
+  before it ran ("Google Antigravity's sign-in and agent could not be given to the model plane (exit 1)"). Every
+  runtime's directory in a connection's home now comes from one rule (`runtimeDirIn`, for the server and the model
+  plane alike), and the test runs Orbit's own script on that layout, the sign-in where a signed-in agy left it.
+- **An employee's work reaches agy as agy reads a turn.** Past the sign-in, the attempt wrote its prompt to agy as bare
+  text, while agy is started reading its turn as stream-json ("failed to decode stream input: invalid character 'G'").
+  An employee's runtime now says how its CLI reads the prompt (`input`): agy's is the one stream-json line research,
+  CEO answers and chats already send it. The test's agy reads its stdin as agy does.
+- **A step agy cannot name is the step it belongs to.** With those fixed, a CEO's attempt delegated to its team, and
+  each member stopped after a few of Orbit's tools ("The model plane used a tool Orbit Web did not give it (unknown)").
+  Reproduced with the real agy 1.5.21 on a real account: its MCP resource reader, which the fold allows, opens as itself
+  (`tool`, `list_resources`) and closes as `unknown` at the same step index, naming nothing. The fold now remembers what
+  each step opened as, and judges a nameless `unknown` line as the step its index opened as. An `unknown` line where
+  nothing opened, or one that names anything, is still a violation.
+- **A step agy says as one nameless line is judged by agy's own record of it.** Tested locally with those fixes, a team
+  member still stopped ("... (unknown)"): agy 1.5.21 can also say its resource reader as ONE nameless `unknown` line,
+  nothing opened at its index. agy's own record of the conversation names that step. It is a SQLite file per conversation
+  in the run's HOME, holding every step's type and the tools it called. In four captured runs (169 steps), the record and
+  the stream agreed on every step the stream named, and the one it did not name was `list_resources`. Such a line is now
+  asked of that record by a script of Orbit's own, which the model plane's node runs beside agy and which reads one row
+  and writes nothing. What comes back is judged by the rule a named step is held to, with the recorded type as the
+  step's kind, so a type nobody has seen is a violation whatever names it carries. A step of any kind is held to every
+  tool it names, the model's words and the person's turn included, in the stream and in the record. Anything that rule
+  refuses stops the attempt, and so does a record that cannot be read or a tool call that names no tool. While a step is judged, the run's
+  calls to Orbit's tools wait; once the run is refused they are refused, so no hand-in lands beside an unjudged step. A
+  run may say at most 16 such steps, nothing more is read once it is refused, and the judging is held to the run's own
+  time limit. An attempt ends only once every such step has been judged.
+- **An employee on Google Antigravity may search the web.** An Antigravity connection showed "Web search: No", because
+  agy's own search was never given to an employee. Observed on agy 1.5.21: an agent that names `search_web` is offered
+  it and nothing more, the search goes through agy's own backend with no other host reached, and the stream names it.
+  An attempt that may search now gets `search_web` in its agent and its searches are counted. "May search" means three
+  things hold: the employee's profile asks for it, the account allows `tool.web`, and the connection's capability is
+  "yes". The connection check observes that agent the way it observes the split.
+- **Nothing a chat leaves behind reaches another run.** agy starts a global MCP server named in its home whatever the
+  agent says, and a chat's commands run where that home is mounted. So a research question, a CEO's answer and an
+  employee's attempt run in a HOME of their own, made where they run, holding a copy of the sign-in and the run's own
+  agent; a chat denies every MCP call, and Orbit clears global MCP config, hooks, plugins and settings from the home
+  before each chat's run -- in the chat's own sandbox, never on the server, and following no link a chat may have left
+  (the sign-in is read without following one, from inside the connection's home, or the run is refused). A step of a
+  kind Orbit has not seen stops a tool-less answer and an employee's attempt.
+- **One person's sign-in, one person's use.** Google's FAQ forbids sharing an entitlement among users. A message to a
+  shared chat, or a question in a shared research workspace, on an Antigravity connection is refused to anyone but its
+  own account (`entitlement_not_shared`).
+- **Every agy run is Plan or Autonomous; Autonomous is agy's Auto mode where agy has it, the bypass where it does not**
+  (`agy-autonomy.ts`; ADR 0061, amended again 2026-12-02). Before, an Autonomous chat named no mode and ran in whatever
+  agy fell back to, and research, CEO answers and employees named none at all.
+  - Plan stays `--mode plan`. agy says that flag has no effect while slash commands are disabled, which every Orbit run
+    disables: a Plan chat is held to reading by its agent's tools and its read-only workspace, as before.
+  - The bypass only ever runs inside a container of the run's own (`agyAutonomousMode`).
+  - A chat's Autonomous message, and a research question or a CEO's answer in a run sandbox, start in agy's Auto mode
+    (`--mode auto`) where agy says Auto holds for that connection. Where it does not, they start with every approval
+    skipped (`--dangerously-skip-permissions`).
+  - A research question or a CEO's answer in Orbit Web's own place (no run sandbox) starts in agy's own default: no mode
+    flag, agy asked nothing, never the bypass.
+  - The check is one start of the run's own command line in `--mode auto` with its input closed. agy then prints its
+    line against Auto (if any) and its `init`, and exits, asking no model.
+  - The answer is kept per connection: an hour, or five minutes when agy could not be asked. A message started in Auto
+    whose own output shows agy fell back drops the answer, and the chat says so.
+  - An employee's attempt never starts in Auto. In a model plane container it starts with approvals skipped; on the
+    development provider, in agy's own default, its bridge approved by the allow rule alone.
+  - Observed on agy 1.5.21, on macOS and in a hardened container: Orbit Web's containers have no user namespaces for
+    agy's terminal sandbox, so wherever there are run sandboxes the bypass is what runs. Deny rules still hold under it,
+    and the tools offered are the same under every mode.
+  - Tool-less answers are proved under all three of their modes, and an employee's model plane under both of its.
+  - An automated security review of the first cut flagged the bypass where it buys no autonomy (tool-less answers;
+    employees, whose bridge an allow rule approves): it was kept inside containers, as asked, and dropped outside them.
+  - A chat's run-start line says "Auto mode" or "no approvals asked", and the Autonomous hint on Antigravity says what it
+    means there (no classifier).
+- **Migration 4** widens a chat's runtime to `agy` and gives a research session its runtime and connection.
+
+### Work that can start (0.8.1-rc03; ADR 0061, amended 2026-12-02)
+
+- **Nothing Orbit offers or chooses is unschedulable, and a hire that could never start is refused at hire.** On a
+  laptop's container runtime (3044 MiB usable once Orbit's own containers, the sensor and the OS reserve are taken),
+  every agy employee sat *unschedulable* until a person lowered its memory by hand. Each had been hired at the Lightweight
+  default, 2048 MiB, and an attempt's model plane takes 1024 MiB beside it: 3072 MiB. The hire check compared the
+  employee's own limits with the per-employee ceiling. Admission adds the runtime's model plane and compares the sum with
+  the account's budget and the host. A hire passed one and failed the other forever. Now:
+  - One rule decides whether an attempt could ever start (`neverAdmitted`, admission's own). A hire, a change of
+    resources, a change of runtime and a CEO's staffing request are held to it, and refused in admission's words
+    (`resources_never_start`, "Needs 3072 MiB of memory (employee + model plane); the account's budget is 3044 MiB").
+    Work that could start but not now still waits.
+  - What Orbit chooses itself is fitted to the room that rule leaves: the presets it offers (beside the largest model
+    plane, so any runtime) and an assistant's resources (beside its runtime's). Only CPU and memory are lowered. Nothing
+    is raised, nothing goes below the bounds, and values a person typed are never changed. Admission still never
+    resizes an attempt.
+
 ## Orbit Web 0.8.0
 
 Orbit Web becomes a **virtual office of AI employees** beside its Claude Code workspace and its research (ADR 0061): an

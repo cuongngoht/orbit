@@ -70,7 +70,10 @@ async function main(): Promise<number> {
     say(`Signing in ${spec.label} ${installation.version ?? ""} for the connection "${c.label}" -- with ${spec.label}'s own sign-in. Follow what it asks.`);
     say("");
     // The operator's own terminal: the CLI reads and writes it directly, and Orbit Web sees none of it.
-    const login = spawnSync(probe.binaryOf(c.runtime), spec.login, { cwd: config.data.home, env: probe.envOf(c), stdio: "inherit" });
+    // agy, which asks for its code only on a terminal, runs under Orbit's pseudo-terminal here too: it is stopped once it
+    // is signed in, before its agent runs anything (agy-cli.ts).
+    const command = probe.loginCommand(c) as NonNullable<ReturnType<ConnectionProbe["loginCommand"]>>;
+    const login = spawnSync(command.file, command.args, { cwd: command.cwd, env: probe.envOf(c), stdio: "inherit" });
     say("");
     if (login.error !== undefined) say(`${spec.label}'s sign-in could not be started: ${login.error.message}`);
     const after = await probe.check(c);

@@ -1,7 +1,7 @@
 // Research sessions: each one's selection of sources, its messages, its journal of durable events, and its runs (the
 // revisions each run's evidence was frozen to, and the passages it was given). Nothing else writes these tables. Every
 // row carries its workspace's account, taken from its parent row.
-import type { AnyResearchEvent, DurableResearchEventType, EventDataMap, PassageMatch, ResearchSessionStatus } from "@orbit-web/contracts";
+import { isResearchRuntime, type AnyResearchEvent, type DurableResearchEventType, type EventDataMap, type PassageMatch, type ResearchRuntime, type ResearchSessionStatus } from "@orbit-web/contracts";
 import { Db, jsonParam } from "../../../infra/db/db.js";
 import { bool, now, num, numOrNull, str, strOrNull, type Row } from "./rows.js";
 
@@ -12,6 +12,8 @@ export interface ResearchSessionRecord {
   title: string;
   model: string;
   effort: string;
+  runtime: ResearchRuntime;
+  connectionId: string | null;
   status: ResearchSessionStatus;
   statusReason: string | null;
   lastSeq: number;
@@ -78,6 +80,8 @@ const sessionOf = (r: Row): ResearchSessionRecord => ({
   title: str(r.title),
   model: str(r.model),
   effort: str(r.effort),
+  runtime: isResearchRuntime(r.runtime) ? r.runtime : "claude",
+  connectionId: strOrNull(r.connection_id),
   status: str(r.status) as ResearchSessionStatus,
   statusReason: strOrNull(r.status_reason),
   lastSeq: num(r.last_seq),
@@ -129,12 +133,12 @@ export class ResearchSessionStore {
   constructor(private readonly db: Db) {}
 
   // A session of a workspace (its account is the workspace's), with the sources it selects, in one transaction.
-  async create(s: Pick<ResearchSessionRecord, "id" | "workspaceId" | "title" | "model" | "effort" | "draftQuestion" | "createdBy">, selection: readonly string[]): Promise<ResearchSessionRecord> {
+  async create(s: Pick<ResearchSessionRecord, "id" | "workspaceId" | "title" | "model" | "effort" | "runtime" | "connectionId" | "draftQuestion" | "createdBy">, selection: readonly string[]): Promise<ResearchSessionRecord> {
     const at = now();
     return this.db.tx(async () => {
       const row = await this.db.one(
-        "INSERT INTO research_sessions (id, account_id, workspace_id, title, model, effort, status, draft_question, created_by, created_at, updated_at) SELECT $1, w.account_id, w.id, $3, $4, $5, 'ready', $6, $7, $8, $8 FROM research_workspaces w WHERE w.id = $2 RETURNING *",
-        [s.id, s.workspaceId, s.title, s.model, s.effort, s.draftQuestion, s.createdBy, at],
+        "INSERT INTO research_sessions (id, account_id, workspace_id, title, model, effort, runtime, connection_id, status, draft_question, created_by, created_at, updated_at) SELECT $1, w.account_id, w.id, $3, $4, $5, $9, $10, 'ready', $6, $7, $8, $8 FROM research_workspaces w WHERE w.id = $2 RETURNING *",
+        [s.id, s.workspaceId, s.title, s.model, s.effort, s.draftQuestion, s.createdBy, at, s.runtime, s.connectionId],
       );
       if (row === null) throw new Error(`no research workspace ${s.workspaceId}`);
       await this.writeSelection(s.id, selection);

@@ -65,7 +65,9 @@ describe("the office: its overview", () => {
     expect(within(codex).getByText("Chat: usable")).toBeInTheDocument();
     expect(within(codex).queryByText(/^Research/)).toBeNull();
     expect(within(codex).getByText(/^AI employees: not usable — its model plane is not held/)).toBeInTheDocument();
-    expect(within(within(form).getByRole("listitem", { name: "Gemini" })).getByText("Orbit Web runs nothing on Google Antigravity yet.")).toBeInTheDocument();
+    // Google Antigravity, signed in and observed held, is usable for all three.
+    const gemini = within(form).getByRole("listitem", { name: "Gemini" });
+    for (const use of ["Chat: usable", "Research: usable", "AI employees: usable"]) expect(within(gemini).getByText(use)).toBeInTheDocument();
     await userEvent.click(within(form).getByRole("button", { name: "Activate the company" }));
     await waitFor(() => expect(api.calls.find((c) => c.path === "/api/office/setup")?.body).toEqual({ name: "Octo & Co" }));
     expect(await screen.findByRole("heading", { name: "Octo office" })).toBeInTheDocument();
@@ -403,7 +405,7 @@ describe("the office: who leads it, and what its employees run on by default", (
     await userEvent.click(within(screen.getByRole("dialog", { name: "Assign work" })).getByRole("button", { name: "Cancel" }));
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
 
-    await userEvent.click(within(directorRoom).getByRole("button", { name: "Actions for Director's Office" }));
+    await userEvent.click(await within(directorRoom).findByRole("button", { name: "Actions for Director's Office" }));
     expect((await screen.findAllByRole("menuitem")).map((m) => m.textContent)).toEqual(["Replace", "Suspend", "Revoke"]);
     await userEvent.click(screen.getByRole("menuitem", { name: "Suspend" }));
     const dialog = await screen.findByRole("dialog", { name: "Suspend the CEO" });

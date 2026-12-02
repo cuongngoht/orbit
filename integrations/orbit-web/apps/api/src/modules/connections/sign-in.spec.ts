@@ -44,10 +44,10 @@ test("Codex's device sign-in: the link to open and the one-time code to enter th
   assert.deepEqual(readCodexLogin(`\u001b[94m${CODEX_DEVICE}\u001b[0m`), f, "colour codes are not read as part of either");
 });
 
-test("only a subscription whose CLI has a sign-in Orbit Web can relay is signed in from its card -- never Antigravity's", () => {
+test("only a subscription whose CLI has a sign-in Orbit Web can relay is signed in from its card", () => {
   assert.equal(signsInHere({ runtime: "claude", method: "subscription" }), true);
   assert.equal(signsInHere({ runtime: "codex", method: "subscription" }), true);
-  assert.equal(signsInHere({ runtime: "agy", method: "subscription" }), false, "agy has no sign-in command, and its terms do not permit one");
+  assert.equal(signsInHere({ runtime: "agy", method: "subscription" }), true, "agy's own sign-in, under Orbit's pseudo-terminal (agy-cli.ts)");
   assert.equal(signsInHere({ runtime: "claude", method: "api_key" }), false);
   assert.equal(signsInHere({ runtime: "claude", method: "cloud" }), false);
 });

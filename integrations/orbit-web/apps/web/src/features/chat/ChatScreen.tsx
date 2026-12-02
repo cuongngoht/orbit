@@ -408,7 +408,7 @@ export function ChatScreen({ sessionId, onUpdated, onOpenNav }: { sessionId: str
                   onModel={(model) => void attempt(() => update({ model, ...(!autoModeWith(catalog, model) && session.mode === "autonomous" ? { mode: "plan" as const } : {}) }))}
                   onEffort={(effort) => void attempt(() => update({ effort }))}
                 />
-                <ModePicker mode={session.mode} onMode={(mode) => void attempt(() => update({ mode }))} autoMode={autoModeWith(catalog, session.model)} />
+                <ModePicker mode={session.mode} onMode={(mode) => void attempt(() => update({ mode }))} autoMode={autoModeWith(catalog, session.model)} runtime={ai?.runtime ?? null} />
               </ModelCatalogOverride>
             }
           />

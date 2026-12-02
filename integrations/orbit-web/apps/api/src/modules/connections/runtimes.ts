@@ -10,11 +10,13 @@
 //                 API key only masked (sk-…ABCDE) and a ChatGPT sign-in without an account (codex-cli 0.169.0: "Logged
 //                 in using ChatGPT"): so a ChatGPT sign-in is named by the CLI's own app server, `account/read`
 //                 (`codex app-server`, its JSON-RPC: the account's email, its workspace and the workspace's id)
-//   Antigravity   `agy --version`; it documents no status command: its connections are not offered (methods.ts)
-import { CLAUDE_ACCOUNT_METHOD, type AuthMethod, type AuthState, type Capability, type InstallationState, type RuntimeCapabilities, type RuntimeKind } from "@orbit-web/contracts";
+//   Antigravity   `agy --version`; `agy models` (HOME=<home>/agy) -- signed out it asks for a sign-in, signed in it lists
+//                 the account's models; it names no Google account (agy-cli.ts)
+import { CLAUDE_ACCOUNT_METHOD, ORBIT_WEB_VERSION, type AuthMethod, type AuthState, type Capability, type InstallationState, type RuntimeCapabilities, type RuntimeKind } from "@orbit-web/contracts";
 import { endedHow, type RunResult } from "../../infra/process/process.port.js";
 import { redactSecrets, tail } from "../../infra/security/redact.js";
 import { sha256 } from "../../infra/accounts/stores.js";
+import { AGY_SIGN_IN_PROMPT, AGY_STATUS_ARGS } from "./agy-cli.js";
 
 export const UNKNOWN_CAPABILITIES: RuntimeCapabilities = { start: "unknown", stream: "unknown", cancel: "unknown", resume: "unknown", usage: "unknown", webSearch: "unknown", toolPlaneSplit: "unknown", pluginObservation: "unknown" };
 
@@ -126,7 +128,7 @@ export const chatgptUnnamed = (r: RunResult): boolean => /logged in using chatgp
 // What `codex app-server` is asked (one line each, JSON-RPC over stdio): initialize, initialized, then account/read
 // without refreshing a token. It answers only while its input stays open (probe.ts keeps it open until the answer).
 export const CODEX_ACCOUNT_REQUEST = `${[
-  { method: "initialize", id: 0, params: { clientInfo: { name: "orbit_web", title: "Orbit Web", version: "0.8.0" } } },
+  { method: "initialize", id: 0, params: { clientInfo: { name: "orbit_web", title: "Orbit Web", version: ORBIT_WEB_VERSION } } },
   { method: "initialized" },
   { method: "account/read", id: 1, params: { refreshToken: false } },
 ]
@@ -218,8 +220,16 @@ export function codexCapabilities(help: CodexHelp | null): RuntimeCapabilities {
 // signed in -- it refuses the configuration and names the modes, before anything else.
 export const CODEX_WEB_SEARCH_PROBE = ["exec", "--skip-git-repo-check", "--ephemeral", "--ignore-user-config", "-c", 'web_search="?"', "-"];
 
-// Antigravity: nothing is claimed that was not observed. It documents only deny rules: the tool plane cannot be split
-// from it, so it stays unknown.
+// Google Antigravity, from what its binary says of itself (`agy --help`): print mode, its stream, a conversation resumed
+// by id, its usage in the stream. Neither the tool plane split nor its own web search is read from help at all: both are
+// OBSERVED (agy-split.ts) -- its search held to a run by the run's own agent, which names it only when the run may
+// search -- so both stay unknown here.
+export function agyCapabilities(help: string | null): RuntimeCapabilities {
+  if (help === null) return UNKNOWN_CAPABILITIES;
+  return { start: yes(has(help, "--print")), stream: yes(has(help, "--output-format")), cancel: "yes", resume: yes(has(help, "--conversation")), usage: yes(has(help, "--output-format")), webSearch: "unknown", toolPlaneSplit: "unknown", pluginObservation: "no" };
+}
+
+// A runtime nothing is known of: nothing is claimed that was not observed.
 export const otherCapabilities = (installed: boolean): RuntimeCapabilities => ({ ...UNKNOWN_CAPABILITIES, start: installed ? "unknown" : "no" });
 
 // ---- per runtime ----------------------------------------------------------------------------------------------------------
@@ -230,12 +240,15 @@ export interface RuntimeSpec {
   // The official sign-in of a subscription -- run from its card (connection-sign-in.service.ts) or by a person in a
   // terminal of the server (cli/connect.ts) -- null: none offered.
   login: string[] | null;
+  // Whether that sign-in asks for its code only on a terminal: then it runs under Orbit's pseudo-terminal (agy-cli.ts).
+  pty: boolean;
   logout: string[] | null;
   status: string[] | null;
 }
 
 export const RUNTIME_SPECS: Record<RuntimeKind, RuntimeSpec> = {
-  claude: { runtime: "claude", label: "Claude Code", login: ["auth", "login", "--claudeai"], logout: ["auth", "logout"], status: ["auth", "status", "--json"] },
-  codex: { runtime: "codex", label: "OpenAI Codex", login: ["login", "--device-auth"], logout: ["logout"], status: ["login", "status"] },
-  agy: { runtime: "agy", label: "Google Antigravity", login: null, logout: null, status: null },
+  claude: { runtime: "claude", label: "Claude Code", login: ["auth", "login", "--claudeai"], pty: false, logout: ["auth", "logout"], status: ["auth", "status", "--json"] },
+  codex: { runtime: "codex", label: "OpenAI Codex", login: ["login", "--device-auth"], pty: false, logout: ["logout"], status: ["login", "status"] },
+  // agy has no sign-in or sign-out command: signed out, `agy -p` signs in first (agy-cli.ts stops it there).
+  agy: { runtime: "agy", label: "Google Antigravity", login: ["-p", AGY_SIGN_IN_PROMPT, "--output-format", "stream-json"], pty: true, logout: null, status: AGY_STATUS_ARGS },
 };

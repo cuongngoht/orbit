@@ -87,7 +87,8 @@ export interface AssistantQuota {
   left: number;
 }
 
-// An assistant's resources: the Lightweight preset (writing, light analysis, small scripts).
+// An assistant's resources: the Lightweight preset (writing, light analysis, small scripts), fitted to the host at its
+// engagement (ResourcesService.fit) so that its attempts can start.
 const ASSISTANT_RESOURCES = (DEFAULT_PRESETS.find((p) => p.id === "lightweight") ?? DEFAULT_PRESETS[0]) as { profile: ResourceProfile };
 const DAY_MS = 86_400_000;
 
@@ -139,7 +140,7 @@ export class HiringService {
       if (departmentId !== null) await this.liveDepartment(orbitId, departmentId);
       const execution = await this.executionFor(orbitId, req.profile.execution, departmentId);
       if (managerId !== null && (await this.employees.get(orbitId, managerId)) === null) throw missing("Manager");
-      await this.resources.checkProfile(orbitId, req.resources);
+      await this.resources.checkProfile(orbitId, req.resources, execution.runtime);
       const at = new Date().toISOString();
       const e = Employee.hire(
         { id, orbitId, name: req.name, kind: "permanent", departmentId, managerId, connectionId: execution.connectionId, expiresAt: null, missionScope: null, engagedBy: null, createdBy: actor.command.actor, createdAt: at },
@@ -217,8 +218,9 @@ export class HiringService {
     const ends = Math.min(now + WORKFORCE_LIMITS.assistantDays * DAY_MS, deadline);
     if (ends <= now) throw conflictWith("engagement_ended", "The mission's deadline has passed: an assistant engaged now would have no time.");
     const execution = await this.executionFor(orbitId, await this.assistantExecution(orbitId, ask), ask.departmentId);
-    const resources = ASSISTANT_RESOURCES.profile;
-    await this.resources.checkProfile(orbitId, resources, { deskMiB: -ask.before.deskMiB, cacheMiB: -ask.before.cacheMiB });
+    // Orbit chooses an assistant's resources, so it chooses ones that can start here: Lightweight, fitted to its runtime.
+    const resources = await this.resources.fit(orbitId, ASSISTANT_RESOURCES.profile, execution.runtime);
+    await this.resources.checkProfile(orbitId, resources, execution.runtime, { deskMiB: -ask.before.deskMiB, cacheMiB: -ask.before.cacheMiB });
     const profile: EmployeeProfile = { title: ask.hire.title, duties: ask.hire.duties, instructions: "You are a temporary assistant, engaged for one mission: do the part you are given and hand it in.", skills: ask.hire.skills, languages: ask.hire.languages, knowledge: [], execution, handoffStandard: "", reportingRule: "", canDelegate: false, maxAssistants: 0, canHirePermanent: false };
     return { id, leadId: ask.leadId, missionId: ask.missionId, departmentId: ask.departmentId, managerId: ask.managerId, name: ask.hire.name, expiresAt: new Date(ends).toISOString(), profile, resources };
   }
@@ -286,6 +288,10 @@ export class HiringService {
       if (req.profile !== undefined) {
         if (req.basedOn !== undefined && (await this.employees.profile(orbitId, employeeId, req.basedOn)) === null) throw missing("Profile revision");
         const execution = await this.executionFor(orbitId, req.profile.execution, e.data.departmentId);
+        // Another runtime brings another model plane: its attempts must still be able to start on the resources it has.
+        if (execution.runtime !== (await this.runtimeOf(orbitId, employeeId, e.data.profileRevision))) {
+          await this.resources.mustStart(orbitId, (await this.employees.resources(orbitId, employeeId, e.data.resourceRevision)) as ResourceProfile, execution.runtime);
+        }
         const revision = e.revisedProfile(at, execution.connectionId);
         await this.employees.insertProfile(orbitId, employeeId, revision, { ...req.profile, execution }, req.note ?? "", req.basedOn ?? null, actor.command.actor, at);
       }
@@ -305,7 +311,7 @@ export class HiringService {
       await this.governance.authorize(actor, "employee.resources.change", employeeId, { employee: employeeId });
       const e = await this.employee(orbitId, employeeId, expectedVersion);
       const before = (await this.employees.resources(orbitId, employeeId, e.data.resourceRevision)) as ResourceProfile;
-      await this.resources.checkProfile(orbitId, req.resources, { deskMiB: before.deskStorageMiB, cacheMiB: before.cacheStorageMiB });
+      await this.resources.checkProfile(orbitId, req.resources, await this.runtimeOf(orbitId, employeeId, e.data.profileRevision), { deskMiB: before.deskStorageMiB, cacheMiB: before.cacheStorageMiB });
       const at = new Date().toISOString();
       const revision = e.revisedResources(at);
       await this.employees.insertResources(orbitId, employeeId, revision, req.resources, req.note, actor.command.actor, at);
@@ -399,6 +405,13 @@ export class HiringService {
   // A profile revision of the employee, as it was written (an assignment runs under the revision it pinned).
   async profileAt(orbitId: string, employeeId: string, revision: number): Promise<EmployeeProfile | null> {
     return this.employees.profile(orbitId, employeeId, revision);
+  }
+
+  // The runtime an employee's profile revision runs on: what its attempts' model plane is.
+  private async runtimeOf(orbitId: string, employeeId: string, revision: number): Promise<string> {
+    const profile = await this.employees.profile(orbitId, employeeId, revision);
+    if (profile === null) throw missing("Profile revision");
+    return profile.execution.runtime;
   }
 
   // A profile that leaves fields to its department or company (`inherit`) is checked as it would RUN -- its department's

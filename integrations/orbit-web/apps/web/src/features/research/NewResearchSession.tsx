@@ -3,16 +3,16 @@
 // repository, no branch and no GitHub: research needs none of them.
 import { Button, Dropdown, Field, Input, Link, MessageBar, MessageBarBody, Option, Radio, RadioGroup, Spinner, Text, Textarea, makeStyles, mergeClasses, shorthands, tokens } from "@fluentui/react-components";
 import { ShieldCheckmark16Regular } from "@fluentui/react-icons";
-import { DEFAULT_EFFORT, DEFAULT_MODEL, modelOf, RESEARCH_LIMITS, type ResearchSessionDetail, type ResearchWorkspaceSummary, type Settings } from "@orbit-web/contracts";
+import { DEFAULT_EFFORT, DEFAULT_MODEL, isResearchRuntime, modelOf, RESEARCH_LIMITS, type ResearchSessionDetail, type ResearchWorkspaceSummary, type RuntimeConnection, type Settings } from "@orbit-web/contracts";
 import { useState } from "react";
 import { settingsHref } from "../../hooks/useHashRoute";
 import { useResource } from "../../hooks/useResource";
 import { useViewport } from "../../hooks/useViewport";
 import { useI18n } from "../../i18n";
 import { ApiErrorBar } from "../../components/ApiErrorBar";
-import { useModelCatalog } from "../../services/models/ModelCatalog";
+import { catalogOfConnection, ModelCatalogOverride, useModelCatalog } from "../../services/models/ModelCatalog";
 import { useConnections } from "../connections/AiConnectionsSection";
-import { ModelEffortPicker } from "../composer/RunPickers";
+import { AiPicker, ModelEffortPicker } from "../composer/RunPickers";
 import { research } from "./api";
 
 const useStyles = makeStyles({
@@ -57,7 +57,14 @@ export function NewResearchSession({ settings, onCreated }: { settings: Settings
   const noClaude =
     connections.data !== null &&
     !(connections.data.activation?.uses.research === true || connections.data.connections.some((c) => c.uses.research.ready));
-  const catalog = useModelCatalog();
+  // The AIs research may ask: the account's default Claude Code connection, and each Google Antigravity one, signed in
+  // with models -- the default Claude Code one first. A session names the one chosen (none: the default Claude Code).
+  const researchAis = (connections.data?.connections ?? []).filter((c): c is RuntimeConnection => isResearchRuntime(c.runtime) && c.uses.research.ready).sort((a, b) => Number(b.runtime === "claude") - Number(a.runtime === "claude"));
+  const [connectionId, setConnectionId] = useState<string | null>(null);
+  const chosenAi = researchAis.find((c) => c.id === connectionId) ?? researchAis[0] ?? null;
+  const named = chosenAi !== null && chosenAi.runtime !== "claude" ? chosenAi : null;
+  const accountCatalog = useModelCatalog();
+  const catalog = named === null ? accountCatalog : catalogOfConnection(named);
   const [mode, setMode] = useState<"new" | "existing">("new");
   const [name, setName] = useState("");
   const [description, setDescription] = useState("");
@@ -67,7 +74,7 @@ export function NewResearchSession({ settings, onCreated }: { settings: Settings
   const [effort, setEffort] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<unknown>(null);
-  const preferred = settings?.defaultModel ?? DEFAULT_MODEL;
+  const preferred = named === null ? (settings?.defaultModel ?? DEFAULT_MODEL) : catalog.recommended;
   const run = { model: model ?? (catalog.source !== "account" || modelOf(catalog, preferred) !== null ? preferred : catalog.recommended), effort: effort ?? settings?.defaultEffort ?? DEFAULT_EFFORT };
   const list = workspaces.data ?? [];
   const chosen = mode === "existing" ? (existing ?? list[0]?.id ?? null) : null;
@@ -78,7 +85,7 @@ export function NewResearchSession({ settings, onCreated }: { settings: Settings
     setError(null);
     try {
       const workspaceId = mode === "new" ? (await research.createWorkspace(name.trim(), description.trim())).id : (chosen as string);
-      const session = await research.createSession(workspaceId, { model: run.model, effort: run.effort, ...(question.trim() ? { question: question.trim() } : {}) });
+      const session = await research.createSession(workspaceId, { ...(named !== null ? { connectionId: named.id } : {}), model: run.model, effort: run.effort, ...(question.trim() ? { question: question.trim() } : {}) });
       onCreated(session);
     } catch (err) {
       setError(err);
@@ -149,7 +156,20 @@ export function NewResearchSession({ settings, onCreated }: { settings: Settings
           <Text size={200} className={s.muted}>
             {t("research.newSession.model")}
           </Text>
-          <ModelEffortPicker model={run.model} effort={run.effort} onModel={setModel} onEffort={setEffort} />
+          <ModelCatalogOverride catalog={catalog}>
+            {researchAis.length > 1 && chosenAi !== null && (
+              <AiPicker
+                choices={researchAis}
+                value={chosenAi.id}
+                onChange={(id) => {
+                  setConnectionId(id);
+                  setModel(null);
+                  setEffort(null);
+                }}
+              />
+            )}
+            <ModelEffortPicker model={run.model} effort={run.effort} onModel={setModel} onEffort={setEffort} />
+          </ModelCatalogOverride>
         </div>
         <Field className={s.field} label={t("research.newSession.firstQuestion")} hint={t("research.newSession.firstQuestionHint")}>
           <Textarea

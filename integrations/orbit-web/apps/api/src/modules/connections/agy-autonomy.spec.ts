@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { ExitInfo, ProcessPort } from "../../infra/process/process.port.js";
 import { agyRunArgs } from "./agy-agent.js";
-import { AgyAutoModes, agyFellBack, checkAgyAuto, readAgyAutoCheck, type AgyAutoVerdict } from "./agy-autonomy.js";
+import { AgyAutoModes, agyAutonomousMode, agyFellBack, checkAgyAuto, readAgyAutoCheck, type AgyAutoVerdict } from "./agy-autonomy.js";
 
 // What agy 1.5.21 printed, started with `--mode auto` and its input closed (an API key's account; on macOS and in a
 // hardened container alike), and the binary's other words for the same: each a no, in agy's own words.
@@ -78,7 +78,7 @@ test("a check that does not end in time is stopped, and is not Auto", async () =
   assert.deepEqual([v.auto, asked[0]?.killed], ["unknown", "SIGKILL"]);
 });
 
-test("the answers are kept per connection and place: asked once -- callers at once share it -- Auto only on agy's yes", async () => {
+test("the answers are kept per connection: asked once -- callers at once share it -- Auto only on agy's yes", async () => {
   let now = 0;
   const modes = new AgyAutoModes(() => now);
   let asked = 0;
@@ -87,18 +87,17 @@ test("the answers are kept per connection and place: asked once -- callers at on
     return new Promise<AgyAutoVerdict>((r) => setImmediate(() => r(v)));
   };
   const no = answer({ auto: "no", reason: "--mode auto is not available for this account; continuing in the default mode." });
-  const both = await Promise.all([modes.modeFor({ connectionId: "c1", place: "sandbox", check: no }), modes.modeFor({ connectionId: "c1", place: "sandbox", check: no })]);
+  const both = await Promise.all([modes.modeFor({ connectionId: "c1", check: no }), modes.modeFor({ connectionId: "c1", check: no })]);
   assert.deepEqual(both, [{ mode: "bypass", reason: "--mode auto is not available for this account; continuing in the default mode." }, { mode: "bypass", reason: "--mode auto is not available for this account; continuing in the default mode." }]);
   assert.equal(asked, 1, "two runs at once: one check");
   const yes = answer({ auto: "yes", reason: null });
-  assert.deepEqual(await modes.modeFor({ connectionId: "c1", place: "server", check: yes }), { mode: "auto", reason: null }, "another place is asked on its own");
-  assert.deepEqual(await modes.modeFor({ connectionId: "c2", place: "sandbox", check: yes }), { mode: "auto", reason: null }, "another connection too");
-  assert.equal(asked, 3);
+  assert.deepEqual(await modes.modeFor({ connectionId: "c2", check: yes }), { mode: "auto", reason: null }, "another connection is asked on its own");
+  assert.equal(asked, 2);
   now = 59 * 60_000;
-  assert.equal((await modes.modeFor({ connectionId: "c1", place: "sandbox", check: yes })).mode, "bypass", "kept for an hour");
+  assert.equal((await modes.modeFor({ connectionId: "c1", check: yes })).mode, "bypass", "kept for an hour");
   now = 61 * 60_000;
-  assert.equal((await modes.modeFor({ connectionId: "c1", place: "sandbox", check: yes })).mode, "auto", "then asked again");
-  assert.equal(asked, 4);
+  assert.equal((await modes.modeFor({ connectionId: "c1", check: yes })).mode, "auto", "then asked again");
+  assert.equal(asked, 3);
 });
 
 test("a check that could not tell is kept five minutes; one that failed is not Auto; forget makes the next run ask again", async () => {
@@ -109,21 +108,36 @@ test("a check that could not tell is kept five minutes; one that failed is not A
     asked += 1;
     return Promise.resolve<AgyAutoVerdict>({ auto: "unknown", reason: "Google Antigravity did not finish starting in time" });
   };
-  assert.deepEqual(await modes.modeFor({ connectionId: "c1", place: "sandbox", check: unknown }), { mode: "bypass", reason: "Google Antigravity did not finish starting in time" });
+  assert.deepEqual(await modes.modeFor({ connectionId: "c1", check: unknown }), { mode: "bypass", reason: "Google Antigravity did not finish starting in time" });
   now = 4 * 60_000;
-  await modes.modeFor({ connectionId: "c1", place: "sandbox", check: unknown });
+  await modes.modeFor({ connectionId: "c1", check: unknown });
   assert.equal(asked, 1);
   now = 6 * 60_000;
-  await modes.modeFor({ connectionId: "c1", place: "sandbox", check: unknown });
+  await modes.modeFor({ connectionId: "c1", check: unknown });
   assert.equal(asked, 2);
-  const failed = await modes.modeFor({ connectionId: "c9", place: "server", check: () => Promise.reject(new Error("the sandbox went away")) });
+  const failed = await modes.modeFor({ connectionId: "c9", check: () => Promise.reject(new Error("the sandbox went away")) });
   assert.deepEqual(failed, { mode: "bypass", reason: "the check failed: the sandbox went away" });
   const yes = () => {
     asked += 1;
     return Promise.resolve<AgyAutoVerdict>({ auto: "yes", reason: null });
   };
-  await modes.modeFor({ connectionId: "c3", place: "sandbox", check: yes });
-  modes.forget("c3", "sandbox");
-  await modes.modeFor({ connectionId: "c3", place: "sandbox", check: yes });
+  await modes.modeFor({ connectionId: "c3", check: yes });
+  modes.forget("c3");
+  await modes.modeFor({ connectionId: "c3", check: yes });
   assert.equal(asked, 4, "a run whose own output showed agy did not hold Auto: asked again");
+});
+
+test("the rule: the bypass only where a container of the run's own holds it -- anywhere else agy's own default, nothing asked", async () => {
+  let asked = 0;
+  const check = (v: AgyAutoVerdict) => () => {
+    asked += 1;
+    return Promise.resolve(v);
+  };
+  const no: AgyAutoVerdict = { auto: "no", reason: "--mode auto is not available because the terminal sandbox is not available on this host; continuing in the default mode." };
+  assert.equal(await agyAutonomousMode({ contained: false, modes: new AgyAutoModes(), connectionId: "c1", check: check(no) }), "default", "Orbit Web's own place: never the bypass");
+  assert.equal(asked, 0, "and agy is asked nothing there");
+  assert.equal(await agyAutonomousMode({ contained: true, modes: new AgyAutoModes(), connectionId: "c1", check: check(no) }), "bypass", "a run sandbox where agy says Auto cannot run");
+  assert.equal(await agyAutonomousMode({ contained: true, modes: new AgyAutoModes(), connectionId: "c1", check: check({ auto: "yes", reason: null }) }), "auto");
+  assert.equal(await agyAutonomousMode({ contained: true, modes: null, connectionId: "c1", check: check({ auto: "yes", reason: null }) }), "bypass", "nothing here can ask agy: not shown to hold");
+  assert.equal(asked, 2);
 });

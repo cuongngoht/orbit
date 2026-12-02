@@ -111,7 +111,10 @@ describe("an employee on Google Antigravity", () => {
     assert.deepEqual(agy.employeeReady, { ready: true, reason: null, reasonCode: null });
     const observed = h.fake.callsOf(program("agy", "-p=")).find((c) => c.env.GOOGLE_GEMINI_BASE_URL !== undefined) as Call;
     assert.equal(flag(observed.args, "--agent"), "orbit-employee-observation", "observed as an employee's agent");
-    assert.deepEqual([observed.args.includes("--dangerously-skip-permissions"), observed.args.includes("--mode")], [true, false], "observed started as an attempt starts: every approval skipped");
+    // Observed started each way an attempt may start: every approval skipped (a model plane container), and agy's own
+    // default (a model plane no container holds).
+    const modes = h.fake.callsOf(program("agy", "-p=")).filter((c) => c.env.GOOGLE_GEMINI_BASE_URL !== undefined).map((c) => (c.args.includes("--dangerously-skip-permissions") ? "bypass" : (flag(c.args, "--mode") ?? "default")));
+    assert.deepEqual([...new Set(modes)].sort(), ["bypass", "default"]);
     assert.match(observed.env.GOOGLE_GEMINI_BASE_URL ?? "", /^http:\/\/127\.0\.0\.1:\d+$/, "its model a stand-in on the loopback");
     assert.equal(observed.env.HTTPS_PROXY, "http://127.0.0.1:9", "nothing else leaves this machine");
   });
@@ -142,8 +145,8 @@ describe("an employee on Google Antigravity", () => {
     for (const tool of ["submit_handoff", "write_file", "shell"]) assert.ok(agent.includes(`"${tool}":{"eager":true}`), `the bridge's ${tool} named to the model`);
     assert.equal(run.env.AGY_CLI_DISABLE_AUTO_UPDATE, "1");
     assert.deepEqual(JSON.parse(flag(run.args, "--settings") ?? "{}"), { toolPermission: "request-review", permissions: { allow: ["mcp(orbit_tools/*)"], deny: [] } });
-    // Autonomous in every place: every approval skipped, so no call of the bridge waits on a review headless agy cannot
-    // ask for -- and agy is never asked about its Auto mode for an attempt.
+    // Autonomous: its model plane a container of its own, every approval skipped -- and agy is never asked about its
+    // Auto mode for an attempt.
     assert.deepEqual([run.args.includes("--dangerously-skip-permissions"), run.args.includes("--mode")], [true, false]);
     assert.equal(sandbox.cli.callsOf(program("agy", "-p=")).filter((c) => c.args.includes("--mode")).length, 0);
     // The hand-in is recorded while the CLI still runs; the run settles once it has exited.

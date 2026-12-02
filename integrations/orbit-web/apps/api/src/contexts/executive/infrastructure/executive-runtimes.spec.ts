@@ -146,8 +146,8 @@ test("Google Antigravity: an agent of Orbit's own with no tool -- the fixed prom
   assert.match(agyAnswerViolation({ event: "step_update", step_update: { step_type: "browser_action" } }) ?? "", /started a tool \(browser_action\)/, "a kind nobody has seen stops it (fail closed)");
   assert.equal(agyAnswerViolation({ event: "step_update", step_update: { step_type: "checkpoint" } }), null);
   assert.match(AGY_EXECUTIVE.args({ model: "m", effort: null, maxBudgetUsd: null, modelFile: null, runId: "4F1A-9b2c" })[AGY_EXECUTIVE.args({ model: "m", effort: null, maxBudgetUsd: null, modelFile: null, runId: "4F1A-9b2c" }).indexOf("--agent") + 1] ?? "", /^orbit-answer-4f1a9b2c$/, "the answer's own name");
-  // Autonomous: in the mode its prepare found where it runs -- with every approval skipped when none was found.
-  assert.ok(args.includes("--dangerously-skip-permissions") && !args.includes("--mode"), "no mode found: approvals skipped");
+  // Autonomous: in the mode its prepare found where it runs -- agy's own default when none was found, never the bypass.
+  assert.deepEqual([args.includes("--dangerously-skip-permissions"), args.includes("--mode")], [false, false], "no mode found: agy's own default");
   const auto = AGY_EXECUTIVE.args({ model: "m", effort: null, maxBudgetUsd: null, modelFile: null, runId: "r-7", start: { agyMode: "auto" } });
   assert.deepEqual([auto[auto.indexOf("--mode") + 1], auto.includes("--dangerously-skip-permissions")], ["auto", false]);
 });
@@ -200,4 +200,16 @@ test("Google Antigravity's answer is Autonomous: agy's Auto mode where agy says 
 
   const holds = placeOf({ init: true });
   assert.deepEqual((await AGY_EXECUTIVE.prepare?.(inputs(holds.port, "r3", "c2")))?.start, { agyMode: "auto" }, "another connection, where agy starts and says nothing against Auto");
+
+  // Orbit Web's own place, no run sandbox: agy's own default -- asked nothing, never the bypass.
+  const serverHome = mkdtempSync(join(tmpdir(), "agy-answer-"));
+  try {
+    const own = placeOf({ stderr: "warning: --mode auto is not available for this account; continuing in the default mode.\n" });
+    const there = await AGY_EXECUTIVE.prepare?.({ ...inputs(own.port, "r4", "c3"), sandboxed: false, config: { ...cfg, data: { home: serverHome } } as unknown as AppConfig });
+    assert.deepEqual([there?.start, own.spawned.length, there?.cleanup], [{ agyMode: "default" }, 1, join(serverHome, "agy-runs", "r4")]);
+    const line = AGY_EXECUTIVE.args({ model: "m", effort: null, maxBudgetUsd: null, modelFile: null, runId: "r4", ...(there?.start !== undefined ? { start: there.start } : {}) });
+    assert.deepEqual([line.includes("--dangerously-skip-permissions"), line.includes("--mode")], [false, false]);
+  } finally {
+    rmSync(serverHome, { recursive: true, force: true });
+  }
 });

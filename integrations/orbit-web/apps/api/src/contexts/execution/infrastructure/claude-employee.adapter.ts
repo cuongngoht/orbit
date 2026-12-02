@@ -34,6 +34,9 @@ export interface EmployeeRunInput {
   sessionId: string;
   // OpenAI Codex only: where the model plane holds Orbit's catalog entry for the model (employee-runtimes.ts).
   modelFile?: string | null;
+  // Whether the model plane is a container of its own (the allocator's), not a process beside Orbit Web (the development
+  // provider). Google Antigravity starts with every approval skipped only in one (employee-runtimes.ts agyEmployeeMode).
+  contained?: boolean;
 }
 
 // The built-in tools a model plane may have: none that executes, reads or fetches anything locally.

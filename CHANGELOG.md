@@ -133,20 +133,24 @@ one; `release.mjs kind` tells the workflow which it is, and the notes say so), s
   agy fell back to, and research, CEO answers and employees named none at all.
   - Plan stays `--mode plan`. agy says that flag has no effect while slash commands are disabled, which every Orbit run
     disables: a Plan chat is held to reading by its agent's tools and its read-only workspace, as before.
-  - A chat's Autonomous message, a research question and a CEO's answer start in agy's Auto mode (`--mode auto`) where
-    agy says Auto holds for that connection in the place the run runs. Anywhere else they start with every approval
+  - The bypass only ever runs inside a container of the run's own (`agyAutonomousMode`).
+  - A chat's Autonomous message, and a research question or a CEO's answer in a run sandbox, start in agy's Auto mode
+    (`--mode auto`) where agy says Auto holds for that connection. Where it does not, they start with every approval
     skipped (`--dangerously-skip-permissions`).
+  - A research question or a CEO's answer in Orbit Web's own place (no run sandbox) starts in agy's own default: no mode
+    flag, agy asked nothing, never the bypass.
   - The check is one start of the run's own command line in `--mode auto` with its input closed. agy then prints its
     line against Auto (if any) and its `init`, and exits, asking no model.
-  - The answer is kept per connection and place: an hour, or five minutes when agy could not be asked. A message started
-    in Auto whose own output shows agy fell back drops the answer, and the chat says so.
-  - An employee's attempt always starts with approvals skipped. Its only tools are Orbit's bridge, governed by the tool
-    plane, so no bridge call waits on a review headless agy cannot ask for.
+  - The answer is kept per connection: an hour, or five minutes when agy could not be asked. A message started in Auto
+    whose own output shows agy fell back drops the answer, and the chat says so.
+  - An employee's attempt never starts in Auto. In a model plane container it starts with approvals skipped; on the
+    development provider, in agy's own default, its bridge approved by the allow rule alone.
   - Observed on agy 1.5.21, on macOS and in a hardened container: Orbit Web's containers have no user namespaces for
-    agy's terminal sandbox, so in every deployment the bypass is what runs. Deny rules still hold under it, and the tools
-    offered are the same under every mode.
-  - Tool-less answers are proved under both Autonomous modes, and an employee's model plane in the mode its attempts
-    start in.
+    agy's terminal sandbox, so wherever there are run sandboxes the bypass is what runs. Deny rules still hold under it,
+    and the tools offered are the same under every mode.
+  - Tool-less answers are proved under all three of their modes, and an employee's model plane under both of its.
+  - An automated security review of the first cut flagged the bypass where it buys no autonomy (tool-less answers;
+    employees, whose bridge an allow rule approves): it was kept inside containers, as asked, and dropped outside them.
   - A chat's run-start line says "Auto mode" or "no approvals asked", and the Autonomous hint on Antigravity says what it
     means there (no classifier).
 - **Migration 4** widens a chat's runtime to `agy` and gives a research session its runtime and connection.

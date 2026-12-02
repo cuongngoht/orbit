@@ -465,7 +465,8 @@ export class ExecutionWorker implements OnApplicationBootstrap, OnModuleDestroy 
       const made = await this.runInPlane(handle, AGY_RUN_HOME_SCRIPT, env, "Google Antigravity's sign-in and agent could not be given to the model plane");
       if (made !== null) return this.settle(entry, run, actor, prep.plan, null, { state: "failed", detail: made, stoppedFor: "refused" });
     }
-    const args = rt.args({ model: resolved.profile.model, effort: resolved.profile.effort, webSearch: resolved.profile.webSearch, bridge, systemPrompt, sessionId, modelFile });
+    // A model plane of the allocator's is a container of its own; the development provider's is a process beside Orbit Web.
+    const args = rt.args({ model: resolved.profile.model, effort: resolved.profile.effort, webSearch: resolved.profile.webSearch, bridge, systemPrompt, sessionId, modelFile, contained: handle.provider === "container" });
     const env = rt.env(this.modelPlaneBase(handle), home, apiKey);
     const promptUnits = this.withStagedNames(run.orbitId, ctx.team.units, staged);
     const watched = await this.watched(entry, run, () => this.watch(entry, handle, rt, args, env, promptOf({ repositories: repositories.lines, goal: ctx.brief.goal, deliverables: ctx.brief.deliverables, criteria: ctx.brief.acceptanceCriteria, revisions: ctx.brief.revisions, answers: ctx.brief.answers, inputs: staged.filter((i) => i.origin !== "repository"), withheld: ctx.data.withheld, team: { ...ctx.team, units: promptUnits, room: room?.domain ?? null, wakeReason: run.wakeReason } }), resolved.profile.webSearch, profile.timeoutMinutes));

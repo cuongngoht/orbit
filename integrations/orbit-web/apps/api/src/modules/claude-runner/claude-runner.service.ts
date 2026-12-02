@@ -506,7 +506,7 @@ export class ClaudeRunnerService implements OnModuleInit, BeforeApplicationShutd
   private async agyAutonomous(lease: SessionLease, connection: RunConnection, o: { model: string; agent: string; settings: AgySettings; cwd: string; env: Record<string, string> }): Promise<"auto" | "bypass"> {
     if (this.probe === null) return "bypass";
     const check = () => checkAgyAuto(lease.port, { agy: this.config.binaries.agy, args: agyRunArgs({ model: o.model, agent: o.agent, settings: o.settings, conversationId: null, mode: "auto" }), cwd: o.cwd, env: o.env });
-    return (await this.probe.agyModes.modeFor({ connectionId: connection.connection.id, place: "sandbox", check })).mode;
+    return (await this.probe.agyModes.modeFor({ connectionId: connection.connection.id, check })).mode;
   }
 
   // A message started in agy's Auto mode whose own output says agy did not hold it there: the answer kept for its
@@ -514,7 +514,7 @@ export class ClaudeRunnerService implements OnModuleInit, BeforeApplicationShutd
   private async agyFellBackFrom(run: ActiveRun, connectionId: string): Promise<void> {
     const said = agyFellBack(run.stderr);
     if (said === null) return;
-    this.probe?.agyModes.forget(connectionId, "sandbox");
+    this.probe?.agyModes.forget(connectionId);
     await this.bus.publishSession(run.session.id, "run.notice", { kind: "info", message: `Google Antigravity did not run this message in its Auto mode (it said: ${said}). The next message checks again, and starts with every approval skipped if Auto still cannot run.` }, run.runId);
   }
 

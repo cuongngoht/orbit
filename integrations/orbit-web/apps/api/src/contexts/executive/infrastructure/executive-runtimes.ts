@@ -24,7 +24,7 @@ import type { AppConfig } from "../../../config/config.js";
 import { agyEnv, claudeEnv, codexEnv } from "../../../infra/process/env.js";
 import { AgyStreamMapper } from "../../../modules/claude-runner/agy-chat.js";
 import { AGY_TOOLLESS_SETTINGS, agyAgentName, agyRunArgs, agyRunWorkdir, agyTurnLine, contentAgent, makeAgyRunHome, type AgyAgent, type AgyMode } from "../../../modules/connections/agy-agent.js";
-import { checkAgyAuto } from "../../../modules/connections/agy-autonomy.js";
+import { agyAutonomousMode, checkAgyAuto } from "../../../modules/connections/agy-autonomy.js";
 import type { ProcessPort } from "../../../infra/process/process.port.js";
 import { CodexStreamMapper } from "../../../modules/claude-runner/codex-chat.js";
 import { StreamMapper, type MappedEvent, type ResultInfo } from "../../../modules/claude-runner/stream-mapper.js";
@@ -145,10 +145,11 @@ export const AGY_EXECUTIVE: ExecutiveRuntime = {
     return held.split === "yes" ? { ok: true, modelEntry: null } : { ok: false, reason: held.reason ?? "it was not observed answering with no tool" };
   },
   binary: (config) => config.binaries.agy,
-  // Autonomous: in the mode prepare found where the answer runs -- with every approval skipped when none was found.
+  // Autonomous: in the mode prepare found where the answer runs -- in agy's own default when none was found (never the
+  // bypass without a container known to hold it).
   args: (o) => {
     if (o.runId === undefined || o.runId === "") throw new Error("Google Antigravity's answer runs as an agent of the run's own id: none was given");
-    return agyRunArgs({ model: o.model, agent: agyAgentName("answer", o.runId), settings: AGY_TOOLLESS_SETTINGS, conversationId: null, mode: o.start?.agyMode ?? "bypass" });
+    return agyRunArgs({ model: o.model, agent: agyAgentName("answer", o.runId), settings: AGY_TOOLLESS_SETTINGS, conversationId: null, mode: o.start?.agyMode ?? "default" });
   },
   env: (config, rc) => agyEnv(config, rc.configDir),
   mapper: (o) => new AgyStreamMapper({ runId: o.runId, requestedModel: o.model as ModelChoice, requestedEffort: o.effort as EffortChoice, requestedMode: "plan", resumed: false }),
@@ -156,9 +157,10 @@ export const AGY_EXECUTIVE: ExecutiveRuntime = {
   input: agyTurnLine,
   // A HOME of the answer's own, made where it runs: the sign-in copied in, the agent under the answer's own name --
   // nothing of the connection's home a chat could have written there (agy-agent.ts makeAgyRunHome). An answer is
-  // Autonomous: agy's Auto mode where agy says Auto holds for this connection there (one start of the answer's own
-  // command line in `--mode auto`, its input closed, answered once and kept), every approval skipped anywhere else
-  // (agy-autonomy.ts) -- its agent holds no tool in either (observed: agyToollessProof).
+  // Autonomous (agy-autonomy.ts agyAutonomousMode): in its run sandbox, agy's Auto mode where agy says Auto holds for
+  // this connection there (one start of the answer's own command line in `--mode auto`, its input closed, answered once
+  // and kept), every approval skipped where it does not; in Orbit Web's own place, agy's own default, never the bypass --
+  // its agent holds no tool in any (observed: agyToollessProof).
   prepare: async (o) => {
     const agent = agyAgentName("answer", o.runId);
     const made = await makeAgyRunHome(o.port, { node: o.config.binaries.node, sandboxed: o.sandboxed, serverHome: o.config.data.home, runId: o.runId, connectionHome: o.connectionHome, agent: { ...AGY_ANSWER_AGENT, name: agent } });
@@ -167,7 +169,7 @@ export const AGY_EXECUTIVE: ExecutiveRuntime = {
     const cwd = agyRunWorkdir(made.home);
     const args = agyRunArgs({ model: o.model, agent, settings: AGY_TOOLLESS_SETTINGS, conversationId: null, mode: "auto" });
     const check = () => checkAgyAuto(o.port, { agy: o.config.binaries.agy, args, cwd, env: { ...o.env, ...env } });
-    const agyMode: AgyMode = o.probe === null ? "bypass" : (await o.probe.agyModes.modeFor({ connectionId: o.connectionId, place: o.sandboxed ? "sandbox" : "server", check })).mode;
+    const agyMode = await agyAutonomousMode({ contained: o.sandboxed, modes: o.probe?.agyModes ?? null, connectionId: o.connectionId, check });
     return { env, cwd, cleanup: o.sandboxed ? null : made.home, start: { agyMode } };
   },
 };

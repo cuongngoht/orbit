@@ -30,13 +30,18 @@ import type { ProcessPort } from "../../infra/process/process.port.js";
 //   auto    `--mode auto`: agy's own Auto mode (edits and safe commands approved, commands run in agy's terminal sandbox,
 //           what cannot be undone still asked for -- and refused, headless), only where agy said it holds (agy-autonomy.ts).
 //   bypass  `--dangerously-skip-permissions`: no approval asked at all. What the model is offered is still its agent's
-//           alone, and a deny rule still holds (seen: a read, a write, an edit and an MCP call each refused).
-export type AgyMode = "plan" | "auto" | "bypass";
+//           alone, and a deny rule still holds (seen: a read, a write, an edit and an MCP call each refused). Only ever
+//           inside a container of the run's own, which holds what it does.
+//   default no mode flag: agy's own default (its Auto mode where agy offers it, its default mode elsewhere), nothing
+//           approved but what the run's settings approve -- headless, the rest is refused. A run no container of its own
+//           holds (an answer in Orbit Web's own place, an attempt on the development provider) starts so: never bypass.
+export type AgyMode = "plan" | "auto" | "bypass" | "default";
 
 const AGY_MODE_FLAGS: Readonly<Record<AgyMode, readonly string[]>> = {
   plan: ["--mode", "plan"],
   auto: ["--mode", "auto"],
   bypass: ["--dangerously-skip-permissions"],
+  default: [],
 };
 
 export interface AgyMcpServer {

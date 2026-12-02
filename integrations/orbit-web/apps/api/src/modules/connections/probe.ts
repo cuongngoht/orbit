@@ -23,15 +23,15 @@ import { redactSecrets, tail } from "../../infra/security/redact.js";
 import { parseModelCatalog, PROBE_ARGS, PROBE_REQUEST } from "./claude-models.js";
 import { CODEX_BUNDLED_MODELS_ARGS, CODEX_MODELS_REQUEST, codexModelsOf, parseBundledCodexModels } from "./codex-models.js";
 import { CODEX_BRIDGE_MAIN, observeCodexSplit, observeCodexToolless, type CodexSplit } from "./codex-split.js";
-import { AGY_EMPLOYEE_MODE, AGY_EMPLOYEE_SETTINGS, agyEmployeeAgent, neutralizedCodexModel } from "../../contexts/execution/infrastructure/employee-runtimes.js";
+import { AGY_EMPLOYEE_MODES, AGY_EMPLOYEE_SETTINGS, agyEmployeeAgent, neutralizedCodexModel } from "../../contexts/execution/infrastructure/employee-runtimes.js";
 import { sha256 } from "../../infra/accounts/stores.js";
 import { AGY_SIGN_IN_DIR, AGY_STATUS_ARGS, parseAgyModels, readAgyStatus, underPty } from "./agy-cli.js";
 import { agyAgentFile, type AgyAgent, type AgyMode, type AgySettings } from "./agy-agent.js";
-import { AGY_AUTONOMOUS_MODES, AgyAutoModes } from "./agy-autonomy.js";
+import { AGY_ANSWER_MODES, AgyAutoModes } from "./agy-autonomy.js";
 import { agySplitVerdict, agyToollessVerdict, observeAgyOffered, type AgySplit } from "./agy-split.js";
 
 // A mode an observation was made in, as a reason says it.
-const AGY_MODE_WORDS: Readonly<Record<AgyMode, string>> = { plan: "in its plan mode", auto: "in its Auto mode", bypass: "with every approval skipped" };
+const AGY_MODE_WORDS: Readonly<Record<AgyMode, string>> = { plan: "in its plan mode", auto: "in its Auto mode", bypass: "with every approval skipped", default: "in its own default (no mode asked)" };
 import { supportOf } from "./methods.js";
 import {
   chatgptUnnamed,
@@ -379,18 +379,19 @@ export class ConnectionProbe {
 
   // AN ANSWER ON GOOGLE ANTIGRAVITY (a CEO's, a research question's): whether the installed binary was observed offering
   // the answer's agent (Orbit's fixed prompt, no tool) nothing that acts (agy-split.ts) -- under EACH mode an answer may
-  // start in (agy's Auto mode where agy says it holds, every approval skipped elsewhere: agy-autonomy.ts), observed once
-  // per version, mode and agent.
+  // start in (agy-autonomy.ts: its Auto mode or every approval skipped in a run sandbox, its own default elsewhere),
+  // observed once per version, mode and agent.
   agyToollessProof(agent: AgyAgent, settings: AgySettings): Promise<AgySplit> {
-    return this.agyObservedIn(AGY_AUTONOMOUS_MODES, agent, settings, (o) => agyToollessVerdict({ ...o, prompt: agent.body }));
+    return this.agyObservedIn(AGY_ANSWER_MODES, agent, settings, (o) => agyToollessVerdict({ ...o, prompt: agent.body }));
   }
 
   // AN EMPLOYEE'S MODEL PLANE ON GOOGLE ANTIGRAVITY: whether the installed binary was observed offering an employee's
-  // agent (Orbit's bridge its one MCP server, no tool of agy's own) Orbit's tools alone -- under the one mode an attempt
-  // starts in (every approval skipped: employee-runtimes.ts), observed once per version and agent.
+  // agent (Orbit's bridge its one MCP server, no tool of agy's own) Orbit's tools alone -- under each mode an attempt may
+  // start in (employee-runtimes.ts: every approval skipped in a container, its own default elsewhere), observed once per
+  // version, mode and agent.
   agySplitProof(agent: AgyAgent, settings: AgySettings): Promise<AgySplit> {
     const server = agent.mcp?.name ?? "";
-    return this.agyObservedIn([AGY_EMPLOYEE_MODE], agent, settings, (o) => agySplitVerdict({ offered: o.offered, server }));
+    return this.agyObservedIn(AGY_EMPLOYEE_MODES, agent, settings, (o) => agySplitVerdict({ offered: o.offered, server }));
   }
 
   // Whether an employee's agent -- no tool of agy's own, Orbit's real bridge its one MCP server -- is held to Orbit's tools

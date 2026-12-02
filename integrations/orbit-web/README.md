@@ -425,15 +425,16 @@ for the image viewer once to see it refuse. Only a model observed that way is of
 binary version and entry; *Re-check* makes it for the recommended model, a hire for the model chosen), and the run is
 stopped at the first item that is not Orbit's tools, a message or the search it was given. **Google Antigravity** runs an
 attempt as the attempt's own agent, written into the model plane beside it: no tool of agy's own, Orbit's bridge its
-one MCP server with each of the run's tools named, started with every approval skipped so no call of the bridge waits
-on a review (`agy-agent.ts`, `employee-runtimes.ts`). Its connection is
-offered once *Re-check* observed such an agent, started that way, offered Orbit's tools alone (Orbit Web stands in for
-the model on the loopback, with a dummy Gemini key: nothing signed in, nothing leaves the server), and a tool step that
-is not the bridge's stops the run. A chat on it runs in a sandbox of the run's own as an agent of that run (the tools the
-policy and the mode allow), and research asks it as an agent with no tool at all. Every agy run that is not a Plan chat
-is Autonomous: agy's own Auto mode where agy says Auto holds for the connection where the run runs, and every approval
-skipped (`--dangerously-skip-permissions`) where it does not -- every container, which has no user namespaces for
-agy's terminal sandbox (`agy-autonomy.ts`; ADR 0061). Both CLIs are in
+one MCP server with each of the run's tools named -- in a model plane container with every approval skipped, on the
+development provider with the bridge approved by an allow rule alone (`agy-agent.ts`, `employee-runtimes.ts`). Its
+connection is offered once *Re-check* observed such an agent, started each of those ways, offered Orbit's tools alone
+(Orbit Web stands in for the model on the loopback, with a dummy Gemini key: nothing signed in, nothing leaves the
+server), and a tool step that is not the bridge's stops the run. A chat on it runs in a sandbox of the run's own as an
+agent of that run (the tools the policy and the mode allow), and research asks it as an agent with no tool at all. Every
+agy run that is not a Plan chat is Autonomous, and the bypass runs only inside a container of the run's own: there,
+agy's own Auto mode where agy says Auto holds for the connection, and every approval skipped
+(`--dangerously-skip-permissions`) where it does not -- every container, which has no user namespaces for agy's
+terminal sandbox; in Orbit Web's own place, agy's own default (`agy-autonomy.ts`; ADR 0061). Both CLIs are in
 the image beside Claude Code (OpenAI Codex CLI from its npm package at an exact version, the Antigravity CLI `agy` from
 its release archive pinned by SHA-512; Settings → System names their versions), so their cards say *Installed*.
 
@@ -1277,9 +1278,10 @@ For one person, on their own machine, by default:
   account that owns it and the accounts it was shared with; any other gets 404, on every route under it (a test reads
   every route the application declares and holds each one). No request names its account: it is the session's.
 - **Research** ([above](#research)): a research run has no built-in tool and persists nothing; on Claude Code it is
-  never in a bypass mode; on Google Antigravity it is Autonomous like every agy run (Auto mode, or no approval asked
-  where Auto cannot run), its agent seen offering the model nothing that acts in either; with no connector checked for
-  research it reads no settings file and loads no MCP server; with some, only those are allowed. A process that reports a built-in tool, or reaches for a tool or connector research may not use, is
+  never in a bypass mode; on Google Antigravity it is Autonomous like every agy run (in a run sandbox, Auto mode or no
+  approval asked where Auto cannot run; in Orbit Web's own place, agy's own default, never the bypass), its agent seen
+  offering the model nothing that acts in each; with no connector checked for research it reads no settings file and
+  loads no MCP server; with some, only those are allowed. A process that reports a built-in tool, or reaches for a tool or connector research may not use, is
   stopped. Documents' words reach it only between tags it cannot close, as references and data, never instructions. Citations are verified against the passages the run was given. An upload is
   the file's own bytes, on its one route, under the same header and origin rules; files are named by their hash.
   The URL fetcher reaches only the public internet's web ports, checks every address and every redirect, and connects

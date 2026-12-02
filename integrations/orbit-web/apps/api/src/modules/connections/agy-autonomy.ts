@@ -1,6 +1,7 @@
 // GOOGLE ANTIGRAVITY'S AUTO MODE, AS ORBIT WEB ASKS FOR IT (ADR 0061, point 4, second amendment of 2026-12-02): an
-// Autonomous run of agy starts in agy's own Auto mode where agy says Auto holds -- for this connection, in the place the
-// run runs -- and with every approval skipped (`--dangerously-skip-permissions`) anywhere else (agy-agent.ts AgyMode).
+// Autonomous run of agy in a container of its own starts in agy's own Auto mode where agy says Auto holds for this
+// connection there, and with every approval skipped (`--dangerously-skip-permissions`) where it does not; a run no
+// container of its own holds starts in agy's own default, never the bypass (agy-agent.ts AgyMode, agyAutonomousMode).
 // Observed on agy 1.5.21, on macOS and in a container hardened as Orbit Web's are, never read from documentation alone:
 //
 //   * Asked for Auto (`--mode auto`) where it does not hold, agy does not fail: it says why on stderr and carries on in its
@@ -16,8 +17,9 @@ import type { ProcessPort } from "../../infra/process/process.port.js";
 import { redactSecrets } from "../../infra/security/redact.js";
 import type { AgyMode } from "./agy-agent.js";
 
-// The modes an Autonomous run may start in -- so the ones every proof of what such a run is offered is observed in.
-export const AGY_AUTONOMOUS_MODES: readonly AgyMode[] = ["auto", "bypass"];
+// The modes an Autonomous answer (a research question, a CEO's) may start in, wherever it runs -- so the ones its proof
+// of what it is offered is observed in.
+export const AGY_ANSWER_MODES: readonly AgyMode[] = ["auto", "bypass", "default"];
 
 export type AgyAuto = "yes" | "no" | "unknown";
 
@@ -84,9 +86,6 @@ export async function checkAgyAuto(port: ProcessPort, o: { agy: string; args: re
   return readAgyAutoCheck({ stdout, stderr, code: exit.code, signal: exit.signal, spawnError: exit.spawnError, timedOut });
 }
 
-// Where a run of agy runs: a run sandbox of its own (a container), or Orbit Web's own place (its server, or the agent's).
-export type AgyPlace = "sandbox" | "server";
-
 // How long an answer is kept: agy's yes or no for an hour, anything else for five minutes.
 const KEEP_MS: Readonly<Record<AgyAuto, number>> = { yes: 60 * 60_000, no: 60 * 60_000, unknown: 5 * 60_000 };
 
@@ -96,29 +95,27 @@ interface Kept {
   settled: AgyAutoVerdict | null;
 }
 
-const keyOf = (connectionId: string, place: AgyPlace): string => `${place}:${connectionId}`;
-
-// THE ANSWERS, per connection and place: asked when none is kept -- the callers that ask at once share one check -- and
-// kept for KEEP_MS.
+// THE ANSWERS, per connection -- each asked in a run sandbox, the one place a check runs (every one of them a container
+// made from the same image and hardening): asked when none is kept -- the callers that ask at once share one check --
+// and kept for KEEP_MS.
 export class AgyAutoModes {
   private readonly kept = new Map<string, Kept>();
 
   constructor(private readonly now: () => number = Date.now) {}
 
-  // The mode an Autonomous run starts in: Auto where agy said it holds; every approval skipped anywhere else, with agy's
-  // words for why not.
-  async modeFor(o: { connectionId: string; place: AgyPlace; check: () => Promise<AgyAutoVerdict> }): Promise<{ mode: "auto" | "bypass"; reason: string | null }> {
-    const verdict = await this.verdict(o.connectionId, o.place, o.check);
+  // The mode an Autonomous run in a container of its own starts in: Auto where agy said it holds; every approval skipped
+  // anywhere else, with agy's words for why not.
+  async modeFor(o: { connectionId: string; check: () => Promise<AgyAutoVerdict> }): Promise<{ mode: "auto" | "bypass"; reason: string | null }> {
+    const verdict = await this.verdict(o.connectionId, o.check);
     return verdict.auto === "yes" ? { mode: "auto", reason: null } : { mode: "bypass", reason: verdict.reason };
   }
 
   // A run started in Auto whose own output showed agy did not hold it: the next run asks again.
-  forget(connectionId: string, place: AgyPlace): void {
-    this.kept.delete(keyOf(connectionId, place));
+  forget(connectionId: string): void {
+    this.kept.delete(connectionId);
   }
 
-  private verdict(connectionId: string, place: AgyPlace, check: () => Promise<AgyAutoVerdict>): Promise<AgyAutoVerdict> {
-    const key = keyOf(connectionId, place);
+  private verdict(key: string, check: () => Promise<AgyAutoVerdict>): Promise<AgyAutoVerdict> {
     const held = this.kept.get(key);
     if (held !== undefined && (held.settled === null || this.now() - held.at < KEEP_MS[held.settled.auto])) return held.verdict;
     const verdict: Promise<AgyAutoVerdict> = check()
@@ -131,4 +128,14 @@ export class AgyAutoModes {
     this.kept.set(key, { at: this.now(), verdict, settled: null });
     return verdict;
   }
+}
+
+// THE RULE, in one place: the mode an Autonomous run of agy starts in, by what holds it. In a container of its own (a
+// run sandbox): agy's Auto mode where agy says it holds for the connection there, every approval skipped where it does
+// not -- or where nothing here can ask agy (`modes` null). Anywhere else (Orbit Web's own place): agy's own default,
+// asked nothing -- the bypass never runs where no container of the run's own holds what it does.
+export async function agyAutonomousMode(o: { contained: boolean; modes: AgyAutoModes | null; connectionId: string; check: () => Promise<AgyAutoVerdict> }): Promise<"auto" | "bypass" | "default"> {
+  if (!o.contained) return "default";
+  if (o.modes === null) return "bypass";
+  return (await o.modes.modeFor({ connectionId: o.connectionId, check: o.check })).mode;
 }

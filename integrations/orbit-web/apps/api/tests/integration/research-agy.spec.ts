@@ -112,15 +112,14 @@ describe("research on Google Antigravity", () => {
     assert.match(flag(run.call.args, "--agent") ?? "", /^orbit-research-[a-z0-9]{24}$/, "the run's own agent: no name a chat could plant");
     assert.equal(flag(run.call.args, "--model"), "gemini-4-neon-high");
     assert.deepEqual(JSON.parse(flag(run.call.args, "--settings") ?? "{}"), { toolPermission: "request-review", permissions: { allow: [], deny: [] } }, "nothing to approve, nothing approved");
-    // Autonomous: agy was asked for its Auto mode first -- the question's own command line, in its own HOME, no turn --
-    // and said it cannot run here, so the question starts with every approval skipped.
-    const checks = fake.children.filter((c) => isRun(c.call.file, c.call.args) && !isObservation(c.call) && isAgyCheck(c));
-    assert.equal(checks.length, 1, "asked once");
-    assert.deepEqual([checks[0]?.call.cwd, flag(checks[0]?.call.args ?? [], "--agent"), checks[0]?.child.inputClosed], [run.call.cwd, flag(run.call.args, "--agent"), true]);
-    assert.deepEqual([run.call.args.includes("--dangerously-skip-permissions"), run.call.args.includes("--mode")], [true, false]);
-    // Seen offering nothing that acts in EACH mode a question may start in: its Auto mode, and every approval skipped.
+    // Autonomous -- and with no run sandbox here (Orbit Web's own place), in agy's own default: no mode asked, agy asked
+    // nothing about Auto, never the bypass.
+    assert.equal(fake.children.filter((c) => isRun(c.call.file, c.call.args) && !isObservation(c.call) && isAgyCheck(c)).length, 0);
+    assert.deepEqual([run.call.args.includes("--dangerously-skip-permissions"), run.call.args.includes("--mode")], [false, false]);
+    // Seen offering nothing that acts in EACH mode a question may start in: its Auto mode or every approval skipped (in a
+    // run sandbox), and its own default.
     const observed = fake.calls.filter((c) => isRun(c.file, c.args) && isObservation(c) && c.args.includes(AGY_RESEARCH_AGENT.name));
-    assert.deepEqual(observed.map((c) => (c.args.includes("--dangerously-skip-permissions") ? "bypass" : flag(c.args, "--mode"))).sort(), ["auto", "bypass"]);
+    assert.deepEqual(observed.map((c) => (c.args.includes("--dangerously-skip-permissions") ? "bypass" : (flag(c.args, "--mode") ?? "default"))).sort(), ["auto", "bypass", "default"]);
     // A HOME of the run's own (no sandbox here: a room of the server's own), never the connection's.
     const own = run.call.env.HOME ?? "";
     assert.ok(own.startsWith(join(h.config.data.home, "agy-runs")), own);
@@ -142,7 +141,6 @@ describe("research on Google Antigravity", () => {
       const done = await answered(h, session.id);
       assert.equal(done.status, "failed");
       assert.match(done.lastRun?.error ?? "", /Google Antigravity tried to use a tool \(manage_task\)/);
-      assert.equal(fake.children.filter((c) => isRun(c.call.file, c.call.args) && !isObservation(c.call) && isAgyCheck(c)).length, 1, "agy's answer about Auto is kept: not asked again");
     } finally {
       mode = "answer";
     }

@@ -33,7 +33,7 @@ import type { ExitInfo, ProcessHandle } from "../../../infra/process/process.por
 import { bounded, redactSecrets, tail } from "../../../infra/security/redact.js";
 import { AgyStreamMapper } from "../../claude-runner/agy-chat.js";
 import { AGY_TOOLLESS_SETTINGS, agyAgentName, agyRunArgs, agyRunWorkdir, agyTurnLine, contentAgent, makeAgyRunHome, type AgyAgent, type AgyMode } from "../../connections/agy-agent.js";
-import { checkAgyAuto } from "../../connections/agy-autonomy.js";
+import { agyAutonomousMode, checkAgyAuto } from "../../connections/agy-autonomy.js";
 import { ClaudeConnectorsService } from "../../connections/claude-connectors.service.js";
 import { ConnectionProbe } from "../../connections/probe.js";
 import { ClaudeModelsService } from "../../connections/claude-models.service.js";
@@ -346,14 +346,14 @@ export class ResearchRunnerService implements OnModuleInit, BeforeApplicationShu
     return makeAgyRunHome(lease.port, { node: this.config.binaries.node, sandboxed: lease.sandboxed, serverHome: this.config.data.home, runId, connectionHome: connection.configDir, agent: { ...AGY_RESEARCH_AGENT, name: agyAgentName("research", runId) } });
   }
 
-  // A question on Google Antigravity is Autonomous: it starts in agy's Auto mode where agy says Auto holds for this
-  // connection where the question runs -- one start of the question's own command line in `--mode auto`, its input
-  // closed, answered once and kept -- and with every approval skipped anywhere else (agy-autonomy.ts). Its agent holds
-  // no tool in either (observed: agyToollessProof).
-  private async agyAutonomous(lease: SessionLease, connection: RunConnection, session: ResearchSessionRecord, runId: string, home: string, plan: RunPlan): Promise<"auto" | "bypass"> {
+  // A question on Google Antigravity is Autonomous (agy-autonomy.ts agyAutonomousMode): in its run sandbox, agy's Auto
+  // mode where agy says Auto holds for this connection there -- one start of the question's own command line in
+  // `--mode auto`, its input closed, answered once and kept -- and every approval skipped where it does not; in Orbit
+  // Web's own place, agy's own default, never the bypass. Its agent holds no tool in any (observed: agyToollessProof).
+  private agyAutonomous(lease: SessionLease, connection: RunConnection, session: ResearchSessionRecord, runId: string, home: string, plan: RunPlan): Promise<AgyMode> {
     const args = agyRunArgs({ model: session.model, agent: agyAgentName("research", runId), settings: AGY_TOOLLESS_SETTINGS, conversationId: null, mode: "auto" });
     const check = () => checkAgyAuto(lease.port, { agy: this.config.binaries.agy, args, cwd: agyRunWorkdir(home), env: { ...agyEnv(this.config, home), ...plan.env } });
-    return (await this.probe.agyModes.modeFor({ connectionId: connection.connection.id, place: lease.sandboxed ? "sandbox" : "server", check })).mode;
+    return agyAutonomousMode({ contained: lease.sandboxed, modes: this.probe.agyModes, connectionId: connection.connection.id, check });
   }
 
   private start(session: ResearchSessionRecord, prompt: string, runId: string, plan: RunPlan, effort: string | null, connectors: ResearchConnector[], deniedConnectors: string[], connection: RunConnection, lease: SessionLease, agyRun: { home: string; mode: AgyMode } | null = null): void {

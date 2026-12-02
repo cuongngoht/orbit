@@ -154,6 +154,19 @@ stays 0.6.0, and its archive is unchanged (`integrations/` is export-ignored). I
      the account's `tool.web`, and the connection's `webSearch` capability) gets `search_web` in its agent, its searches
      counted; the capability is "yes" only once that agent was SEEN offered the search and nothing else. Without it, a
      search step stops the attempt, as before.
+
+   *Amended 2026-12-02 a fourth time (0.8.1-rc03; a team member stopped again in the owner's local test):* agy 1.5.21
+   can also say its resource reader as ONE nameless `unknown` line, with no line opening that step index, so the stream
+   alone cannot tell what the step was. agy's own RECORD can. It is a SQLite file per conversation under the run's HOME
+   (`.gemini/antigravity-cli/conversations/<id>.db`), where each `steps` row holds the step's type and, in a protobuf
+   message, the name of every tool it called: the names the stream uses when it does name one. In four captured runs
+   (169 steps), the record and the stream agreed on every step the stream named, and the nameless one was a
+   `list_resources` call. Such a line is now a pending fact, never a verdict. The worker asks the record through a script
+   of Orbit's own, which the model plane's node runs beside agy and which reads one row, read-only, and writes nothing.
+   What comes back is judged by the rule a named step is held to. Anything that rule refuses stops the attempt, and so
+   does a record that cannot be read or names no tool (fail closed). An attempt ends only once every such step has been
+   judged. Switching agy's built-in readers off instead was tried and does not hold: agy offers them whatever an agent,
+   its MCP entry or its settings say.
 5. Documents, screenshots and an office's work may be confidential; storing them on the server does not keep them from
    the model's provider.
 

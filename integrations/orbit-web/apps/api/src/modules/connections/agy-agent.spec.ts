@@ -4,7 +4,8 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, 
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
-import { AGY_CHAT_PREP_SCRIPT, AGY_RUN_HOME_SCRIPT, agyChatPrepEnv, agyRunHomeEnv, type AgyAgent } from "./agy-agent.js";
+import { AGY_STEP, agyRecord } from "../../testing/agy-record.js";
+import { AGY_CHAT_PREP_SCRIPT, AGY_RUN_HOME_SCRIPT, AGY_STEP_RECALL_SCRIPT, agyChatPrepEnv, agyRunHomeEnv, agyStepRecallEnv, type AgyAgent } from "./agy-agent.js";
 
 const agent: AgyAgent = { name: "orbit-research-run1", description: "x", tools: [], excludeDefaults: true, mcp: null, body: "Answer." };
 const run = (script: string, env: Record<string, string>) => spawnSync(process.execPath, ["-e", script], { env: { PATH: process.env.PATH ?? "", ...env }, encoding: "utf8" });
@@ -86,4 +87,29 @@ test("a chat's home made ready in its sandbox: what agy would load removed, a li
 test("only an agent name Orbit Web makes reaches a script", () => {
   assert.throws(() => agyRunHomeEnv({ home: "/h", connectionHome: "/c", agent: { ...agent, name: "../../etc" } }), /not an agent name/);
   assert.throws(() => agyChatPrepEnv({ home: "/h", agent: { ...agent, name: "a/b" }, step: "before" }), /not an agent name/);
+});
+
+test("a step agy did not name, read back from agy's own record by Orbit's script in the model plane: its type and the tools it called", () => {
+  const dir = mkdtempSync(join(tmpdir(), "agy-recall-"));
+  const id = "cc722e82-82cd-41ce-a49b-96552f9b2c31";
+  const record = agyRecord(dir, id);
+  try {
+    record.step(9, AGY_STEP.PLANNER_RESPONSE);
+    record.step(11, AGY_STEP.GENERIC, ["list_resources"]);
+    // agy's connection stays open, as it does while the run goes on: the script reads beside it, and writes nothing.
+    const read = (index: number, conversationId = id) => run(AGY_STEP_RECALL_SCRIPT, agyStepRecallEnv({ home: dir, conversationId, index }));
+    const r = read(11);
+    assert.equal(r.status, 0, r.stderr);
+    assert.deepEqual(JSON.parse(r.stdout), { type: 132, names: ["list_resources"] });
+    assert.deepEqual(JSON.parse(read(9).stdout), { type: 15, names: [] }, "a step that called no tool says so");
+    assert.notEqual(read(40).status, 0, "a step agy has not recorded: nothing to judge it by");
+    for (const bad of ["../../etc/passwd", "", "c/d"]) assert.notEqual(read(11, bad).status, 0, `a conversation id is a name, never a path: ${bad}`);
+    assert.equal(record.count(), 2, "nothing written");
+    // agy ended, its connection closed: the record is read the same.
+    record.close();
+    assert.deepEqual(JSON.parse(read(11).stdout), { type: 132, names: ["list_resources"] });
+  } finally {
+    record.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
 });

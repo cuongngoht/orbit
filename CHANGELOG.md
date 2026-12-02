@@ -134,6 +134,15 @@ one; `release.mjs kind` tells the workflow which it is, and the notes say so), s
   (`tool`, `list_resources`) and closes as `unknown` at the same step index, naming nothing. The fold now remembers what
   each step opened as, and judges a nameless `unknown` line as the step its index opened as. An `unknown` line where
   nothing opened, or one that names anything, is still a violation.
+- **A step agy says as one nameless line is judged by agy's own record of it.** Tested locally with those fixes, a team
+  member still stopped ("... (unknown)"): agy 1.5.21 can also say its resource reader as ONE nameless `unknown` line,
+  nothing opened at its index. agy's own record of the conversation names that step. It is a SQLite file per conversation
+  in the run's HOME, holding every step's type and the tools it called. In four captured runs (169 steps), the record and
+  the stream agreed on every step the stream named, and the one it did not name was `list_resources`. Such a line is now
+  asked of that record by a script of Orbit's own, which the model plane's node runs beside agy and which reads one row
+  and writes nothing. What comes back is judged by the rule a named step is held to. Anything that rule refuses stops
+  the attempt, and so does a record that cannot be read or names no tool. An attempt ends only once every such step has
+  been judged.
 - **An employee on Google Antigravity may search the web.** An Antigravity connection showed "Web search: No", because
   agy's own search was never given to an employee. Observed on agy 1.5.21: an agent that names `search_web` is offered
   it and nothing more, the search goes through agy's own backend with no other host reached, and the stream names it.

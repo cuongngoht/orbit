@@ -39,7 +39,7 @@ import { systemActor, type Actor } from "../../shared/application/commands.js";
 import { DomainError } from "../../shared/domain.js";
 import { Outbox } from "../../shared/infrastructure/outbox.js";
 import { ConnectionsReader, usable, type ConnectionFacts } from "../../workforce/infrastructure/connections.reader.js";
-import { emptyFacts, promptOf, systemPromptOf, type StreamFacts } from "../infrastructure/claude-employee.adapter.js";
+import { emptyFacts, promptOf, systemPromptOf, type StreamFacts, type UnnamedStep } from "../infrastructure/claude-employee.adapter.js";
 import { employeeNetworkOf, type EmployeeNetworkConfig } from "../infrastructure/employee-network.js";
 import { agyEmployeeAgent, CODEX_MODEL_FILE, EMPLOYEE_RUNTIMES, type EmployeeRuntime } from "../infrastructure/employee-runtimes.js";
 import { AGY_RUN_HOME_SCRIPT, agyRunHomeEnv } from "../../../modules/connections/agy-agent.js";
@@ -578,6 +578,20 @@ export class ExecutionWorker implements OnApplicationBootstrap, OnModuleDestroy 
       violation = why;
       child.kill("SIGKILL");
     };
+    const foreign = (tool: string): string => `The model plane used a tool Orbit Web did not give it (${tool}): the run was stopped.`;
+    // A step the stream said without naming it (Google Antigravity's can): asked of the CLI's own record, in the model
+    // plane, where the CLI keeps it in the HOME it runs in -- one at a time, in order; each judged when its record comes
+    // back, and the run judged only once every one has been (fail closed: a record not read is a violation).
+    const asked = new Set<number>();
+    let recalls: Promise<void> = Promise.resolve();
+    const recall = (step: UnnamedStep): void => {
+      asked.add(step.index);
+      recalls = recalls.then(async () => {
+        const record = rt.recall === undefined ? null : await this.readInPlane(handle, rt.recall.script, rt.recall.env(env.HOME ?? "", step));
+        facts = rt.recall === undefined ? { ...facts, foreignTool: "a step its stream did not name" } : rt.recall.judged(facts, step, record, webSearch);
+        if (facts.foreignTool !== null) refuse(foreign(facts.foreignTool));
+      });
+    };
     const splitter = new LineSplitter((line) => {
       let message: unknown;
       try {
@@ -591,7 +605,8 @@ export class ExecutionWorker implements OnApplicationBootstrap, OnModuleDestroy 
         if (v !== null) refuse(v);
       }
       facts = rt.fold(facts, message, webSearch);
-      if (facts.foreignTool !== null) refuse(`The model plane used a tool Orbit Web did not give it (${facts.foreignTool}): the run was stopped.`);
+      if (facts.foreignTool !== null) refuse(foreign(facts.foreignTool));
+      for (const step of facts.unnamed) if (!asked.has(step.index)) recall(step);
     });
     child.onStdout((chunk) => splitter.push(chunk));
     child.onStderr((chunk) => {
@@ -605,6 +620,8 @@ export class ExecutionWorker implements OnApplicationBootstrap, OnModuleDestroy 
     const exit = await child.exited;
     clearTimeout(limit);
     splitter.end();
+    await recalls;
+    if (facts.unnamed.length > 0) refuse(foreign("a step its stream did not name, never judged"));
     return { exit, facts, violation, stderr };
   }
 
@@ -613,6 +630,27 @@ export class ExecutionWorker implements OnApplicationBootstrap, OnModuleDestroy 
   // the text in its environment. What went wrong, or null.
   private writeModelFile(handle: AttemptHandle, path: string, text: string): Promise<string | null> {
     return this.runInPlane(handle, WRITE_FILE, { ORBIT_FILE: path, ORBIT_CONTENT: text }, "Orbit's model entry could not be written into the model plane");
+  }
+
+  // One script of Orbit's own, run by the model plane's node in its working directory, its output read back (bounded, in
+  // size and in time): what it printed when it ended well, else null -- a plane that could not run it read nothing.
+  private async readInPlane(handle: AttemptHandle, script: string, env: Record<string, string>): Promise<string | null> {
+    try {
+      const port = (this.provider as SandboxProvider).modelPlane(handle);
+      const child = port.spawn(handle.bridgeCommand.command, ["-e", script], { cwd: handle.modelPlaneCwd, env: { ...this.modelPlaneBase(handle), ...env } });
+      let out = "";
+      child.onStdout((chunk) => {
+        out = (out + chunk).slice(0, 8192);
+      });
+      child.closeInput();
+      const limit = setTimeout(() => child.kill("SIGKILL"), 30_000);
+      limit.unref();
+      const exit = await child.exited;
+      clearTimeout(limit);
+      return exit.code === 0 ? out : null;
+    } catch {
+      return null;
+    }
   }
 
   // One script of Orbit's own, run by the model plane's node in its working directory, told what it needs in its

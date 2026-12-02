@@ -136,6 +136,9 @@ export interface StreamFacts {
   // A stream that numbers its steps (Google Antigravity's): what each step was when it opened, by its index -- so a later
   // line of it that names nothing is read as that step, never as a new one (agyFold).
   opened: Readonly<Record<number, OpenedStep>>;
+  // The steps a stream said without naming them, each waiting for the CLI's own record of it (Google Antigravity's: the
+  // worker reads it from the model plane and the runtime judges it -- agyRecalled); none is left when a run is judged.
+  unnamed: readonly UnnamedStep[];
 }
 
 // A step as its first line said it: its kind, and the names a tool step carries.
@@ -144,7 +147,15 @@ export interface OpenedStep {
   names: readonly string[];
 }
 
-export const emptyFacts = (): StreamFacts => ({ init: null, result: null, foreignTool: null, toolCalls: 0, webSearches: 0, opened: {} });
+// A step said without a name: its index, the conversation it is in (as the stream said it), and whether a line said it
+// was done -- so its call is counted once, whichever comes first, that line or its record.
+export interface UnnamedStep {
+  index: number;
+  conversationId: string | null;
+  done: boolean;
+}
+
+export const emptyFacts = (): StreamFacts => ({ init: null, result: null, foreignTool: null, toolCalls: 0, webSearches: 0, opened: {}, unnamed: [] });
 
 // One line of the CLI's stream-json output, folded into what the run keeps (never a prompt's or a file's contents).
 export function foldLine(facts: StreamFacts, line: Json, webSearch: boolean): StreamFacts {

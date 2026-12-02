@@ -201,6 +201,62 @@ export function agyRunHomeEnv(o: { home: string; connectionHome: string; agent: 
 // The working directory a run in its own HOME starts in.
 export const agyRunWorkdir = (home: string): string => `${home.replace(/\/+$/, "")}/work`;
 
+// ---- a step agy did not name ----------------------------------------------------------------------------------------
+//
+// agy's stream can say a step as one nameless `unknown` line (observed on agy 1.5.21, in a model plane container: its MCP
+// resource reader called on the bridge, no line naming it before) -- but agy's own RECORD of the conversation names every
+// step: a SQLite file per conversation in the run's HOME, a `steps` row per step holding its type and, in its metadata (a
+// protobuf message), field 4 for each tool it called (1 the call's id, 2 the tool's name, 3 its arguments). The names
+// there are the names the stream uses when it does name a tool (`mcp_orbit_tools_<tool>`, `search_web`, `list_resources`).
+export const AGY_CONVERSATIONS = [".gemini", "antigravity-cli", "conversations"] as const;
+
+// The script the model plane's node runs to read one step's record: read-only, beside agy's own connection (the run goes
+// on), the step looked for again for a second while agy may still be writing it. It prints `{"type", "names"}` -- or ends
+// non-zero having read nothing: a conversation id that is not a plain name, no such file, no such step.
+export const AGY_STEP_RECALL_SCRIPT = [
+  'const { DatabaseSync } = require("node:sqlite");',
+  'const path = require("node:path");',
+  'const id = process.env.ORBIT_AGY_CONVERSATION ?? "";',
+  "const index = Number(process.env.ORBIT_AGY_STEP);",
+  "if (!/^[A-Za-z0-9-]{1,64}$/.test(id) || !Number.isInteger(index) || index < 0) process.exit(2);",
+  `const db = new DatabaseSync(path.join(process.env.ORBIT_AGY_HOME ?? "", ...${JSON.stringify(AGY_CONVERSATIONS)}, id + ".db"), { readOnly: true });`,
+  'db.exec("PRAGMA busy_timeout = 2000");',
+  'const read = db.prepare("SELECT step_type, metadata FROM steps WHERE idx = ?");',
+  "let row = read.get(index);",
+  "for (let i = 0; row === undefined && i < 10; i += 1) {",
+  "  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 100);",
+  "  row = read.get(index);",
+  "}",
+  "if (row === undefined) process.exit(3);",
+  // A protobuf message, read only as far as it says: varints, and the length-delimited fields a tool call is made of.
+  "function varint(b, at) {",
+  "  let v = 0, s = 0, c = 0;",
+  "  do { c = b[at.i] ?? 0; at.i += 1; v += (c & 0x7f) * 2 ** s; s += 7; } while (c >= 0x80 && at.i < b.length);",
+  "  return v;",
+  "}",
+  "function fields(b) {",
+  "  const at = { i: 0 }, out = [];",
+  "  while (at.i < b.length) {",
+  "    const key = varint(b, at), f = Math.floor(key / 8), t = key % 8;",
+  "    if (t === 0) out.push([f, varint(b, at)]);",
+  "    else if (t === 2) { const n = varint(b, at); out.push([f, b.subarray(at.i, at.i + n)]); at.i += n; }",
+  "    else if (t === 1) at.i += 8;",
+  "    else if (t === 5) at.i += 4;",
+  "    else return out;",
+  "  }",
+  "  return out;",
+  "}",
+  "const calls = fields(new Uint8Array(row.metadata ?? [])).filter(([f, v]) => f === 4 && v instanceof Uint8Array);",
+  'const names = calls.map(([, call]) => fields(call).find(([f, v]) => f === 2 && v instanceof Uint8Array)).filter((n) => n !== undefined).map(([, n]) => Buffer.from(n).toString("utf8"));',
+  "process.stdout.write(JSON.stringify({ type: Number(row.step_type), names }));",
+].join("\n");
+
+// What that script is told: the run's HOME (as the model plane sees it), the conversation and the step. A conversation
+// the stream did not name is no name at all, and the script reads nothing.
+export function agyStepRecallEnv(o: { home: string; conversationId: string; index: number }): Record<string, string> {
+  return { ORBIT_AGY_HOME: o.home, ORBIT_AGY_CONVERSATION: o.conversationId, ORBIT_AGY_STEP: String(o.index) };
+}
+
 // A CHAT runs in the connection's home (its conversation is resumed from there), and its commands run where that home is
 // mounted. What agy would load from there that its agent does not hold -- a global MCP server, global hooks, a plugin,
 // settings -- Orbit Web never writes: it is removed before each chat's run, and the chat's settings deny every MCP call.

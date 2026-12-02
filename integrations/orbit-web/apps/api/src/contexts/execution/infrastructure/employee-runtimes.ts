@@ -25,8 +25,8 @@
 import type { AuthState, ConnectionCatalog, EmployeeReadiness, RuntimeCapabilities, RuntimeKind } from "@orbit-web/contracts";
 import type { ConnectionFacts } from "../../workforce/infrastructure/connections.reader.js";
 import { runtimeDirIn } from "../../../infra/connections/homes.js";
-import { AGY_WEB_SEARCH, agyAgentName, agyRunArgs, agyTurnLine, type AgyAgent, type AgyMode, type AgySettings } from "../../../modules/connections/agy-agent.js";
-import { emptyFacts, employeeArgs, employeeEnv, foldLine, initViolation, type EmployeeRunInput, type OpenedStep, type StreamFacts } from "./claude-employee.adapter.js";
+import { AGY_STEP_RECALL_SCRIPT, AGY_WEB_SEARCH, agyAgentName, agyRunArgs, agyStepRecallEnv, agyTurnLine, type AgyAgent, type AgyMode, type AgySettings } from "../../../modules/connections/agy-agent.js";
+import { emptyFacts, employeeArgs, employeeEnv, foldLine, initViolation, type EmployeeRunInput, type OpenedStep, type StreamFacts, type UnnamedStep } from "./claude-employee.adapter.js";
 
 type Json = Record<string, unknown>;
 const isRecord = (v: unknown): v is Json => typeof v === "object" && v !== null && !Array.isArray(v);
@@ -45,6 +45,10 @@ export interface EmployeeRuntime {
   isInit(line: Json): boolean;
   initViolation(line: Json, webSearch: boolean): string | null;
   fold(facts: StreamFacts, line: Json, webSearch: boolean): StreamFacts;
+  // A step the stream said without naming it, asked of the CLI's own record: the script the model plane's node runs and
+  // what it is told (the run's HOME, the step), and the facts once the record is read (null: it could not be). Only a
+  // runtime whose stream can leave a step unnamed has one -- Google Antigravity's.
+  readonly recall?: { script: string; env(home: string, step: UnnamedStep): Record<string, string>; judged(facts: StreamFacts, step: UnnamedStep, record: string | null, webSearch: boolean): StreamFacts };
 }
 
 const notSplit = (label: string, how: string): string => `${label} cannot run an AI employee here: its model plane could not be held to Orbit's tools (${how}), and Orbit Web never runs a CLI's login beside tools that execute locally.`;
@@ -248,9 +252,14 @@ const AGY_QUIET_TOOLS = new Set(["manage_task", "list_resources", "read_resource
 const AGY_QUIET_STEPS = new Set(["user_input", "agent_response", "checkpoint", "error_message"]);
 
 // What agy calls a step it cannot name. Observed on agy 1.5.21 on a real account: its MCP resource reader's step opens
-// as itself (`tool`, `list_resources`) and closes as this, at the same step_index, naming nothing. Such a line is the
-// step its index opened as, judged when it opened; with nothing opened there it is a kind nobody has seen: a violation.
+// as itself (`tool`, `list_resources`) and closes as this, at the same step_index, naming nothing -- such a line is the
+// step its index opened as, judged when it opened. And in a model plane container the same reader, called on the bridge,
+// was said as ONE such line, nothing opened before it: a step that is never named is judged by agy's own record of it
+// (agyRecalled), which names every step -- never by its silence, and never let be unread.
 const AGY_UNNAMED = "unknown";
+
+// What a step said without a name waits as, at its index, until its record is read.
+const AGY_RECALLING: OpenedStep = { kind: "a step whose record is being read", names: [] };
 
 const agyStepOf = (s: Json): OpenedStep => ({ kind: typeof s.step_type === "string" ? s.step_type : "a step with no type", names: [s.tool_name, isRecord(s.tool_info) ? s.tool_info.name : undefined].filter((n): n is string => typeof n === "string") });
 
@@ -268,14 +277,48 @@ function agyJudged(facts: StreamFacts, step: OpenedStep, done: boolean, webSearc
   return step.names.every((n) => n === AGY_WEB_SEARCH) ? { ...facts, webSearches: facts.webSearches + 1 } : facts;
 }
 
-// One line of a step: judged as the step its index opened as when it names nothing and agy said it could not name it,
-// else as it stands. A step's first line is what it opened as.
+// One line of a step: when it names nothing and agy said it could not name it, judged as the step its index opened as --
+// or, with nothing named there, left to agy's record of it; else judged as it stands. A step's first line is what it
+// opened as.
 function agyStepLine(facts: StreamFacts, s: Json, webSearch: boolean): StreamFacts {
   const index = typeof s.step_index === "number" ? s.step_index : null;
   const own = agyStepOf(s);
   const opened = index === null ? undefined : facts.opened[index];
-  const judged = agyJudged(facts, own.kind === AGY_UNNAMED && own.names.length === 0 && opened !== undefined ? opened : own, s.state === "DONE", webSearch);
+  const nameless = own.kind === AGY_UNNAMED && own.names.length === 0;
+  if (nameless && index !== null && (opened === undefined || opened === AGY_RECALLING)) return agyUnnamed(facts, index, s);
+  const judged = agyJudged(facts, nameless && opened !== undefined ? opened : own, s.state === "DONE", webSearch);
   return index === null || opened !== undefined || judged.foreignTool !== null ? judged : { ...judged, opened: { ...judged.opened, [index]: own } };
+}
+
+// A step said without a name, nothing named at its index: asked of agy's record once; a later line of it, still nameless,
+// says only whether it is done.
+function agyUnnamed(facts: StreamFacts, index: number, s: Json): StreamFacts {
+  const done = s.state === "DONE";
+  if (facts.unnamed.some((u) => u.index === index)) return { ...facts, unnamed: facts.unnamed.map((u) => (u.index === index ? { ...u, done: u.done || done } : u)) };
+  return { ...facts, opened: { ...facts.opened, [index]: AGY_RECALLING }, unnamed: [...facts.unnamed, { index, conversationId: typeof s.conversation_id === "string" ? s.conversation_id : null, done }] };
+}
+
+// agy's record of a step it said without a name -- `{"type", "names"}` as the model plane's script printed it, or null when
+// it could not be read -- judged by the rule a named step is held to (agyJudged): its call counted once, whichever came
+// first, its record or the line that said it done. A record that names no tool, or none at all, is a violation (fail
+// closed). Once judged, the step is what its record says, for any later line of it.
+export function agyRecalled(facts: StreamFacts, index: number, record: string | null, webSearch: boolean): StreamFacts {
+  const asked = facts.unnamed.find((u) => u.index === index);
+  const rest = { ...facts, unnamed: facts.unnamed.filter((u) => u.index !== index) };
+  const read = agyRecordOf(record);
+  if (read === null) return { ...rest, foreignTool: "a step agy did not name, whose record could not be read" };
+  if (read.names.length === 0) return { ...rest, foreignTool: `a step agy did not name, recorded as type ${read.type} with no tool` };
+  const step: OpenedStep = { kind: "tool", names: read.names };
+  return agyJudged({ ...rest, opened: { ...rest.opened, [index]: step } }, step, asked?.done === true, webSearch);
+}
+
+function agyRecordOf(text: string | null): { type: number; names: string[] } | null {
+  try {
+    const r = JSON.parse(text ?? "") as unknown;
+    return isRecord(r) && typeof r.type === "number" && Array.isArray(r.names) && r.names.every((n) => typeof n === "string") ? { type: r.type, names: r.names as string[] } : null;
+  } catch {
+    return null;
+  }
 }
 
 // One event of agy's stream-json, folded: each step as above (`webSearch`: whether the run may search); its answer is the
@@ -307,6 +350,13 @@ export const AGY_RUNTIME: EmployeeRuntime = {
   // every later line (agyFold).
   initViolation: () => null,
   fold: (facts, line, webSearch) => agyFold(facts, line, webSearch),
+  // A step its stream said without a name is read back from agy's own record of it, in the model plane (agy-agent.ts), and
+  // judged by the rule every step is held to.
+  recall: {
+    script: AGY_STEP_RECALL_SCRIPT,
+    env: (home, step) => agyStepRecallEnv({ home, conversationId: step.conversationId ?? "", index: step.index }),
+    judged: (facts, step, record, webSearch) => agyRecalled(facts, step.index, record, webSearch),
+  },
 };
 
 export const EMPLOYEE_RUNTIMES: Record<RuntimeKind, EmployeeRuntime> = { claude: CLAUDE_RUNTIME, codex: CODEX_RUNTIME, agy: AGY_RUNTIME };

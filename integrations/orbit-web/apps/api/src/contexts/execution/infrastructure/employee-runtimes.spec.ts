@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { RuntimeCapabilities } from "@orbit-web/contracts";
-import { agyAgentFile } from "../../../modules/connections/agy-agent.js";
-import { AGY_EMPLOYEE_MODES, AGY_EMPLOYEE_SETTINGS, AGY_RUNTIME, agyEmployeeAgent, agyEmployeeMode, agyFold, CLAUDE_RUNTIME, CODEX_EMPLOYEE_FEATURES_OFF, CODEX_RUNTIME, codexArgs, codexEnv, codexFold, emptyFacts, employeeReadiness, neutralizedCodexModel } from "./employee-runtimes.js";
+import { AGY_STEP_RECALL_SCRIPT, agyAgentFile } from "../../../modules/connections/agy-agent.js";
+import { AGY_EMPLOYEE_MODES, AGY_EMPLOYEE_SETTINGS, AGY_RUNTIME, agyEmployeeAgent, agyEmployeeMode, agyFold, agyRecalled, CLAUDE_RUNTIME, CODEX_EMPLOYEE_FEATURES_OFF, CODEX_RUNTIME, codexArgs, codexEnv, codexFold, emptyFacts, employeeReadiness, neutralizedCodexModel } from "./employee-runtimes.js";
 
 const caps = (toolPlaneSplit: RuntimeCapabilities["toolPlaneSplit"]): RuntimeCapabilities => ({ start: "yes", stream: "yes", cancel: "yes", resume: "yes", usage: "yes", webSearch: "yes", toolPlaneSplit, pluginObservation: "yes" });
 const input = { model: "gpt-5.5", effort: "high", webSearch: false, bridge: { command: "node", args: ["/opt/orbit-web/bridge/main.js"], env: { ORBIT_TOOL_URL: "http://orbit-web/api/runtime/tools", ORBIT_RUN_TOKEN: "t" } }, systemPrompt: "You are Ana.", sessionId: "s" };
@@ -129,13 +129,50 @@ test("a line agy cannot name is the step its index opened as -- observed on agy 
   f = agyFold(f, step({ step_index: 27, state: "ACTIVE", step_type: "agent_response", text_delta: "Reading." }));
   f = agyFold(f, step({ step_index: 27, state: "DONE", step_type: "unknown" }));
   assert.deepEqual([f.foreignTool, f.toolCalls], [null, 1]);
-  // Fail closed: `unknown` where nothing opened (nor with no index); a later line that NAMES something is judged by what
-  // it names; a kind agy named is never taken for the step it is in.
-  assert.equal(agyFold(f, step({ step_index: 28, state: "DONE", step_type: "unknown" })).foreignTool, "unknown");
+  // `unknown` where nothing opened is never judged by its silence: it waits for agy's own record of the step (agyRecalled,
+  // the next test); with no index there is nothing to ask about, and it is a violation. A later line that NAMES something
+  // is judged by what it names; a kind agy named is never taken for the step it is in.
+  const waiting = agyFold(f, step({ step_index: 28, state: "DONE", step_type: "unknown" }));
+  assert.deepEqual([waiting.foreignTool, waiting.unnamed], [null, [{ index: 28, conversationId: "c", done: true }]]);
   assert.equal(agyFold(f, step({ state: "DONE", step_type: "unknown" })).foreignTool, "unknown");
   assert.equal(agyFold(f, step({ step_index: 25, state: "DONE", step_type: "tool", tool_name: "run_command" })).foreignTool, "run_command");
   assert.equal(agyFold(f, step({ step_index: 25, state: "DONE", step_type: "unknown", tool_name: "run_command" })).foreignTool, "unknown");
   assert.equal(agyFold(f, step({ step_index: 25, state: "DONE", step_type: "subagent" })).foreignTool, "subagent");
+});
+
+test("a step agy never names is judged by agy's own record of it, by the rule a named step is held to -- observed on agy 1.5.21, which can say its MCP resource reader as one nameless `unknown` line", () => {
+  const step = (o: Record<string, unknown>) => ({ event: "step_update", step_update: { conversation_id: "cc722e82", ...o } });
+  const record = (type: number, ...names: string[]) => JSON.stringify({ type, names });
+  // As an attempt's stream said it on a real account (conversation cc722e82, step 11): one line, nothing opened there --
+  // and agy's record of that step: `list_resources`, called on the bridge.
+  const f = agyFold(emptyFacts(), step({ step_index: 11, state: "DONE", step_type: "unknown", duration_seconds: 5.59035042 }));
+  assert.deepEqual([f.foreignTool, f.unnamed], [null, [{ index: 11, conversationId: "cc722e82", done: true }]], "asked, never guessed");
+  // What agy recorded decides, by the rule a named step is held to: its MCP resource reader is let be; the bridge's call
+  // is counted; its web search only where the run may search; any other tool is a violation, by its name.
+  const reader = agyRecalled(f, 11, record(132, "list_resources"), false);
+  assert.deepEqual([reader.foreignTool, reader.toolCalls, reader.unnamed], [null, 0, []]);
+  assert.equal(agyRecalled(f, 11, record(132, "mcp_orbit_tools_shell"), false).toolCalls, 1);
+  assert.deepEqual([agyRecalled(f, 11, record(132, "search_web"), true).webSearches, agyRecalled(f, 11, record(132, "search_web"), false).foreignTool], [1, "search_web"]);
+  assert.equal(agyRecalled(f, 11, record(21, "run_command"), false).foreignTool, "run_command");
+  // Fail closed: a record that names no tool, and one that could not be read or says nothing it can be read as.
+  assert.equal(agyRecalled(f, 11, record(90), false).foreignTool, "a step agy did not name, recorded as type 90 with no tool");
+  for (const unread of [null, "", "not json", "{}", '{"type":132,"names":[7]}']) assert.equal(agyRecalled(f, 11, unread, false).foreignTool, "a step agy did not name, whose record could not be read", String(unread));
+  // A step first said ACTIVE: its later lines wait for the same record, it is asked about once, its call counted once.
+  let g = agyFold(emptyFacts(), step({ step_index: 4, state: "ACTIVE", step_type: "unknown" }));
+  g = agyFold(g, step({ step_index: 4, state: "ACTIVE", step_type: "unknown" }));
+  assert.deepEqual(g.unnamed, [{ index: 4, conversationId: "cc722e82", done: false }]);
+  const doneFirst = agyFold(g, step({ step_index: 4, state: "DONE", step_type: "unknown" }));
+  assert.deepEqual(doneFirst.unnamed, [{ index: 4, conversationId: "cc722e82", done: true }], "done before its record came back");
+  assert.equal(agyRecalled(doneFirst, 4, record(132, "mcp_orbit_tools_read_file"), false).toolCalls, 1);
+  const recordFirst = agyRecalled(g, 4, record(132, "mcp_orbit_tools_read_file"), false);
+  assert.equal(recordFirst.toolCalls, 0, "not done yet");
+  const closed = agyFold(recordFirst, step({ step_index: 4, state: "DONE", step_type: "unknown" }));
+  assert.deepEqual([closed.foreignTool, closed.toolCalls], [null, 1]);
+  // The runtime asks the model plane: Orbit's own script, run by the plane's node, reading the attempt's own HOME.
+  assert.equal(AGY_RUNTIME.recall?.script, AGY_STEP_RECALL_SCRIPT);
+  assert.deepEqual(AGY_RUNTIME.recall?.env("/run/.orbit-agy-home", { index: 11, conversationId: "cc722e82", done: true }), { ORBIT_AGY_HOME: "/run/.orbit-agy-home", ORBIT_AGY_CONVERSATION: "cc722e82", ORBIT_AGY_STEP: "11" });
+  assert.equal(AGY_RUNTIME.recall?.env("/run/.orbit-agy-home", { index: 11, conversationId: null, done: true }).ORBIT_AGY_CONVERSATION, "", "no conversation named: nothing the script will read");
+  assert.equal(CLAUDE_RUNTIME.recall, undefined);
 });
 
 test("agy's own web search, given to an attempt only when its run may search: named in its agent, held to it in the stream, each search counted (observed on agy 1.5.21)", () => {

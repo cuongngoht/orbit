@@ -900,9 +900,12 @@ stays 0.6.0, and its archive is unchanged (`integrations/` is export-ignored). I
   The coordinator (Orbit Web itself) is trusted and reads everything by design.
 
 - **The account's connectors, asked by Orbit Web.** An employee may use the GitHub and Azure DevOps sign-ins of
-  Settings → Connectors -- the installation's, shared -- once a person lets it, on the employee's *Access* tab: each
-  connector off until turned on, then for EVERY repository that sign-in reaches or ONLY the ones chosen (an Azure
-  DevOps project's work items and wiki come with a chosen repository's project). Grants live in
+  Settings → Connectors -- the installation's, shared -- managed on the employee's *Access* tab: when Azure DevOps is
+  connected at hire time, newly hired employees start with **read-only** Azure DevOps access across every repository
+  (`azure.read`, `repositories: null`, `write: false`, subject to `connection.manage` and audited; temporary assistants
+  inherit read-only Azure scope capped to their engaging lead's live grant), while GitHub stays off until turned on; on
+  either connector a person may revoke access, turn it on for EVERY repository that sign-in reaches, or narrow it to
+  ONLY the ones chosen (an Azure DevOps project's work items and wiki come with a chosen repository's project). Grants live in
   `workforce.connection_grants` -- one live row per employee and operation; a change revokes the last and writes the
   next, so the history stays -- changed by a signed-in person of the account under `connection.manage`, recorded.
   Through its one bridge the employee may then read, for Azure DevOps, a work item by its URL (fields, description,

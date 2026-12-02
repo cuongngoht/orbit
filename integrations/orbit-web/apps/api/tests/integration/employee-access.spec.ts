@@ -85,11 +85,15 @@ describe("an employee uses the account's connectors", () => {
     return eventually(async () => (await b.get(`/api/missions/${(given.body as MissionAccepted).missionId}`)).body as MissionDetail, (m) => m.handoffs.length === 1, 15_000);
   }
 
-  test("an employee uses no connector until a person lets it", async () => {
-    assert.deepEqual((await accessOf()).connectors.map((c) => [c.connector, c.enabled]), [["github", false], ["azure", false]]);
+  test("when Azure DevOps is connected at hire, a new employee starts with read-only access to every Azure repo while GitHub stays off", async () => {
+    const access = await accessOf();
+    assert.deepEqual(access.connectors.map((c) => [c.connector, c.enabled]), [["github", false], ["azure", true]]);
+    const azure = access.connectors.find((c) => c.connector === "azure");
+    assert.equal(azure?.repositories, null);
+    assert.equal(azure?.write, false);
   });
 
-  test("only the account's owner lets it -- and only a repository the connector lists", async () => {
+  test("only the account's owner changes access -- narrowing to listed repos only", async () => {
     const agent = await fetch(`${h.url}/api/employees/${employee.id}/access`, { method: "PUT", headers: { "content-type": "application/json", "x-orbit-run-token": "x".repeat(43), "x-orbit-web": "1" }, body: JSON.stringify({ connectors: [{ connector: "azure", enabled: true, repositories: null }] }) });
     assert.notEqual(agent.status, 200, "no run's token changes an employee's access");
     const unlisted = await b.send("PUT", `/api/employees/${employee.id}/access`, { connectors: [{ connector: "azure", enabled: true, repositories: [`${AZURE.organization}/00000000-0000-4000-8000-000000000000`] }] });
@@ -180,5 +184,32 @@ describe("an employee uses the account's connectors", () => {
     const again = await b.send("POST", `/api/governance/approvals/${asked?.id}/execute`, {});
     assert.notEqual(again.status, 200, "an approval is spent once");
     assert.equal(posted().length, 1);
+  });
+});
+
+describe("default access when Azure DevOps is not connected", () => {
+  let h: Harness;
+
+  before(async () => {
+    h = await startHarness({ env: FAST });
+  });
+  after(() => h?.close());
+
+  test("a newly hired employee starts with both GitHub and Azure DevOps off when Azure DevOps is not connected", async () => {
+    const b = h.owner as Browser;
+    assert.equal((await b.send("POST", "/api/office/setup", { name: "No Azure office" })).status, 200);
+    const connection = ((await b.get("/api/connections")).body as { connections: RuntimeConnection[] }).connections.find((c) => c.runtime === "claude" && c.auth === "connected") as RuntimeConnection;
+    const model = connection.catalog.models[0] as { id: string; efforts: string[] };
+    const hired = await b.send("POST", "/api/employees", {
+      name: "An",
+      profile: { title: "Analyst", duties: "Analyze.", instructions: "", skills: [], languages: ["en"], knowledge: [], execution: { runtime: "claude", connectionId: connection.id, model: model.id, effort: model.efforts[0] ?? null, webSearch: false, orbitPlugin: false }, handoffStandard: "", reportingRule: "", canDelegate: false, maxAssistants: 0, canHirePermanent: false },
+      resources: DEFAULT_PRESETS[0]?.profile,
+      skipProbation: true,
+      skipReason: "test",
+    });
+    assert.equal(hired.status, 201, JSON.stringify(hired.body));
+    const id = (hired.body as EmployeeDetail).id;
+    const access = (await b.get(`/api/employees/${id}/access`)).body as EmployeeAccess;
+    assert.deepEqual(access.connectors.map((c) => [c.connector, c.enabled]), [["github", false], ["azure", false]]);
   });
 });

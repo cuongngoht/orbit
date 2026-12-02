@@ -12,6 +12,7 @@ import { APP_CONFIG } from "../core/tokens.js";
 import { CredentialStore } from "../infra/connections/credentials.js";
 import { AGENT_PROCESS_PORT, type ProcessPort } from "../infra/process/process.port.js";
 import { ConnectionsModule } from "../modules/connections/connections.module.js";
+import { DefaultEmployeeAccessService } from "../modules/employee-access/default-access.service.js";
 import { MissionRepositoryGrants } from "../modules/employee-access/mission-repositories.js";
 import { RepositoryBundler } from "../modules/employee-access/repository-bundler.js";
 import { EmployeeTools } from "../modules/employee-access/employee-tools.js";
@@ -66,6 +67,7 @@ import { SchedulesController } from "./work/presentation/schedules.controller.js
 import { AppointmentsService } from "./workforce/application/appointments.service.js";
 import { AssistantReleases } from "./workforce/application/assistant-releases.js";
 import { EmployeeEligibility } from "./workforce/application/eligibility.js";
+import { DEFAULT_EMPLOYEE_ACCESS } from "./workforce/application/default-access.port.js";
 import { DeskService } from "./workforce/application/desk.service.js";
 import { EmployeeQueries } from "./workforce/application/employee.queries.js";
 import { HiringService } from "./workforce/application/hiring.service.js";
@@ -183,6 +185,8 @@ export class OfficeModule {
       // A mission's repositories: held to its employee's grants, and brought into its attempts as git bundles.
       ...(bound.has(MISSION_REPOSITORIES) ? [] : [{ provide: MISSION_REPOSITORIES, useExisting: MissionRepositoryGrants }]),
       ...(bound.has(REPOSITORY_BUNDLES) ? [] : [{ provide: REPOSITORY_BUNDLES, useExisting: RepositoryBundler }]),
+      // Default connector access granted at hire (read-only Azure DevOps when connected).
+      ...(bound.has(DEFAULT_EMPLOYEE_ACCESS) ? [] : [{ provide: DEFAULT_EMPLOYEE_ACCESS, useExisting: DefaultEmployeeAccessService }]),
       // A runtime security incident that needs a person holds its assignment from a Retry.
       ...(bound.has(SECURITY_HOLDS) ? [] : [{ provide: SECURITY_HOLDS, useExisting: SecurityRepository }]),
     ];

@@ -525,4 +525,91 @@ describe("how the mission's people talk", () => {
     expect(r1.textContent).toContain("Origin: Lan (draft) (rev 2) · via Minh (research) (rev 1)");
     expect(r1.textContent).toContain("Missing deliverables: appendix.xlsx — not delivered in revision 1.");
   });
+
+  test("overview flows top-to-bottom: goal first, then responsible now, open questions before plan, and each part shows its objective and deliverables", async () => {
+    const PART_DONE = "a2000000-0000-4000-8000-000000000041";
+    const PART_BLOCKED = "a2000000-0000-4000-8000-000000000042";
+    const root = assignmentView({ title: "Evaluate PR #175", state: "WAITING_FOR_SUBORDINATES" });
+    const donePart = partView({
+      id: PART_DONE,
+      unitKey: "toolkit",
+      title: "Audit AI Toolkit",
+      state: "COMPLETED",
+      brief: {
+        goal: "Inspect metadata, commits, and AI Toolkit documentation quality.",
+        deliverables: [{ name: "toolkit-audit.md", required: true }],
+        acceptanceCriteria: ["Cover every changed file"],
+        dependsOn: [],
+      },
+    });
+    const blockedPart = partView({
+      id: PART_BLOCKED,
+      unitKey: "governance",
+      title: "Audit AI Governance Policy",
+      state: "BLOCKED",
+      reason: "Needs scope confirmation.",
+      brief: {
+        goal: "Verify compliance against internal AI Governance Policy rules.",
+        deliverables: [{ name: "policy-review.md", required: false }],
+        acceptanceCriteria: ["List all policy gaps"],
+        dependsOn: ["toolkit"],
+      },
+    });
+    fakeApi().on("GET", `/api/missions/${MISSION_ID}`, () =>
+      missionDetail({
+        title: "Evaluate PR #175",
+        goal: "Review PR #175 end-to-end across AI Toolkit, Governance Policy, and overall doc quality.",
+        assignments: [root, donePart, blockedPart],
+        clarifications: [clarificationView({ state: "open" })],
+      }),
+    );
+
+    show("overview");
+    const wanted = await screen.findByRole("region", { name: "What is wanted" });
+    const responsible = screen.getByRole("region", { name: "Responsible now" });
+    const questions = screen.getByRole("region", { name: "Questions" });
+    const plan = screen.getByRole("region", { name: "Plan" });
+
+    // Top-to-bottom DOM reading sequence: Goal -> Responsible now -> Open questions -> Plan.
+    expect(wanted.compareDocumentPosition(responsible) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(responsible.compareDocumentPosition(questions) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(questions.compareDocumentPosition(plan) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+
+    // Hero progress bar reflects completed percentage and blocked count.
+    const hero = screen.getByRole("region", { name: "Evaluate PR #175" });
+    expect(hero.textContent).toContain("1/2 done");
+    expect(hero.textContent).toContain("1 blocked");
+    expect(hero.textContent).toContain("50%");
+
+    // Delegated part displays its objective preview and expected deliverable directly on its card,
+    // and full acceptance criteria inside its details drawer.
+    const partItem = within(plan).getByRole("treeitem", { name: "Audit AI Governance Policy" });
+    expect(partItem.textContent).toContain("Verify compliance against internal AI Governance Policy rules.");
+    expect(partItem.textContent).toContain("policy-review.md (optional)");
+    expect(partItem.textContent).toContain("Waits for: Audit AI Toolkit");
+    await userEvent.click(within(partItem).getByRole("button", { name: "Technical details for “Audit AI Governance Policy”" }));
+    expect(partItem.textContent).toContain("List all policy gaps");
+  });
+
+  test("resolved questions stay below the plan so completed history never pushes active work down", async () => {
+    fakeApi().on("GET", `/api/missions/${MISSION_ID}`, () =>
+      teamMission({
+        mission: {
+          clarifications: [
+            clarificationView({
+              state: "answered",
+              answer: "Only 2026 contracts.",
+              answeredBy: "Ann Owner",
+              answeredAt: "2026-11-21T08:45:00.000Z",
+            }),
+          ],
+        },
+      }),
+    );
+
+    show("overview");
+    const plan = await screen.findByRole("region", { name: "Plan" });
+    const questions = screen.getByRole("region", { name: "Questions" });
+    expect(plan.compareDocumentPosition(questions) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
 });

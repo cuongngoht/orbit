@@ -23,9 +23,11 @@ every decision, approval, refusal and look -- is on a hash-chained record.
 Orbit's workplace is **[Orbit Web](integrations/orbit-web/README.md) 0.8.0**, its first release. Orbit also comes as a
 **plugin** for AI coding hosts -- one smaller direction, [below](#orbit-in-your-coding-host-the-plugin).
 
+![Orbit Web virtual office overview and live company floor](integrations/orbit-web/docs/images/office-floor.png)
+
 ## Contents
 
-[The model](#the-model) · [How control works](#how-control-works) · [A day in the workplace](#a-day-in-the-workplace) ·
+[The model](#the-model) · [Inside the workplace](#inside-the-workplace) · [How control works](#how-control-works) · [A day in the workplace](#a-day-in-the-workplace) ·
 [Architecture](#architecture) · [Run it](#run-it) · [Orbit in your coding host: the plugin](#orbit-in-your-coding-host-the-plugin) ·
 [Repository](#repository) · [Developing](#developing) · [Further reading](#further-reading)
 
@@ -55,6 +57,42 @@ Orbit's workplace is **[Orbit Web](integrations/orbit-web/README.md) 0.8.0**, it
 | **Policy** | The account's constitution: a rule per action -- allow, deny, or require one approval -- with a default that is never "allow", people-only ceilings, and obligations (what is always recorded). It is drafted, validated, risk-assessed and published by the owner. |
 | **Approval** | One person's decision on exactly one action, bound to a fingerprint of it, decided once and spent before the action runs: never a standing permission. |
 | **Audit record** | Every decision, approval, refusal, command and look, chained by hash per account. An auditor derives findings from it; a daily report counts and cites the day's records. |
+
+## Inside the workplace
+
+### Virtual office & departments
+
+Departments and AI employees live on a real-time company floor — showing the Director's Office, review lounge, pantry, active team huddles, and each employee's desk with its chosen AI runtime (Claude Code, OpenAI Codex, or Google Antigravity), live status, and queue.
+
+![Virtual office department rooms and AI employee desks](integrations/orbit-web/docs/images/office-departments.png)
+
+### Multi-team missions
+
+A mission breaks into a delegated execution tree across the CEO, department managers, and specialists — tracking live progress, who is responsible now, deliverables, acceptance criteria, and reviewed handoffs in one view.
+
+![Mission overview with multi-team execution plan and ownership](integrations/orbit-web/docs/images/mission-overview.png)
+
+### Governance & hash-chained audit
+
+Every account governs its own workspaces, research, office, and policy revisions from one console, backed by an append-only, end-to-end verifiable hash-chained audit record and explicit agent isolation reporting.
+
+![Governance overview with active policy revision and verified hash-chained audit record](integrations/orbit-web/docs/images/governance-overview.png)
+
+### Runtime security (Tetragon)
+
+With [runtime security](integrations/orbit-web/README.md#runtime-security) enabled ([ADR 0063](docs/adr/0063-orbit-web-0-8-1-runtime-security.md)), Orbit Web probes the host's Tetragon eBPF/LSM sensor to verify what this host can actually observe and prevent (`observe.process`, `prevent.exec`, `scope.workload`, `observe.fileless`), exposes explicit shared-area execution controls, and tracks every running attempt.
+
+![Governance runtime security showing Tetragon host capability probes, controls, and live attempts](integrations/orbit-web/docs/images/runtime-security.png)
+
+Each AI employee's **Runtime security** tab reports the exact two-container identity (`tool-plane` and `model-plane` container IDs and mount namespaces), live pre-start attestation checks (`sensor_healthy`, `policy_installed`, `policy_read_back`, `canary_observed`), and verified cleanup of prior attempts.
+
+![Employee runtime security tab with two-container attestation checks and attempt cleanup history](integrations/orbit-web/docs/images/employee-runtime-security.png)
+
+### Chat / Coding & Research
+
+Beside the office, start direct **Chat / Coding** sessions on GitHub or Azure DevOps repositories (or an empty workspace) with your chosen AI runtime and mode, or open **Research** workspaces for citation-grounded analysis.
+
+![Orbit Web home workspace for Chat / Coding and Research](integrations/orbit-web/docs/images/workspace-chat.png)
 
 ## How control works
 

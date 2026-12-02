@@ -273,7 +273,7 @@ export function NewSession({
               <ModelEffortPicker model={run.model} effort={run.effort} onModel={chooseModel} onEffort={setEffort} />
             </>
           )}
-          <ModePicker mode={run.mode} onMode={setMode} autoMode={autoModeWith(catalog, run.model)} />
+          <ModePicker mode={run.mode} onMode={setMode} autoMode={autoModeWith(catalog, run.model)} runtime={effective?.runtime ?? null} />
         </ModelCatalogOverride>
       }
     />

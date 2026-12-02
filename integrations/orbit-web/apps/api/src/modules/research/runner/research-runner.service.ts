@@ -32,7 +32,8 @@ import { LineSplitter } from "../../../infra/process/lines.js";
 import type { ExitInfo, ProcessHandle } from "../../../infra/process/process.port.js";
 import { bounded, redactSecrets, tail } from "../../../infra/security/redact.js";
 import { AgyStreamMapper } from "../../claude-runner/agy-chat.js";
-import { AGY_TOOLLESS_SETTINGS, agyAgentName, agyRunArgs, agyRunWorkdir, agyTurnLine, contentAgent, makeAgyRunHome, type AgyAgent } from "../../connections/agy-agent.js";
+import { AGY_TOOLLESS_SETTINGS, agyAgentName, agyRunArgs, agyRunWorkdir, agyTurnLine, contentAgent, makeAgyRunHome, type AgyAgent, type AgyMode } from "../../connections/agy-agent.js";
+import { checkAgyAuto } from "../../connections/agy-autonomy.js";
 import { ClaudeConnectorsService } from "../../connections/claude-connectors.service.js";
 import { ConnectionProbe } from "../../connections/probe.js";
 import { ClaudeModelsService } from "../../connections/claude-models.service.js";
@@ -332,7 +333,8 @@ export class ResearchRunnerService implements OnModuleInit, BeforeApplicationShu
       agyHome = made.home;
     }
     try {
-      this.start(session, prompt, runId, plan, effort, connectors, denied, connection, lease, agyHome);
+      const agy = agyHome === null ? null : { home: agyHome, mode: await this.agyAutonomous(lease, connection, session, runId, agyHome, plan) };
+      this.start(session, prompt, runId, plan, effort, connectors, denied, connection, lease, agy);
     } catch (err) {
       await lease.release();
       throw err;
@@ -344,7 +346,18 @@ export class ResearchRunnerService implements OnModuleInit, BeforeApplicationShu
     return makeAgyRunHome(lease.port, { node: this.config.binaries.node, sandboxed: lease.sandboxed, serverHome: this.config.data.home, runId, connectionHome: connection.configDir, agent: { ...AGY_RESEARCH_AGENT, name: agyAgentName("research", runId) } });
   }
 
-  private start(session: ResearchSessionRecord, prompt: string, runId: string, plan: RunPlan, effort: string | null, connectors: ResearchConnector[], deniedConnectors: string[], connection: RunConnection, lease: SessionLease, agyHome: string | null = null): void {
+  // A question on Google Antigravity is Autonomous: it starts in agy's Auto mode where agy says Auto holds for this
+  // connection where the question runs -- one start of the question's own command line in `--mode auto`, its input
+  // closed, answered once and kept -- and with every approval skipped anywhere else (agy-autonomy.ts). Its agent holds
+  // no tool in either (observed: agyToollessProof).
+  private async agyAutonomous(lease: SessionLease, connection: RunConnection, session: ResearchSessionRecord, runId: string, home: string, plan: RunPlan): Promise<"auto" | "bypass"> {
+    const args = agyRunArgs({ model: session.model, agent: agyAgentName("research", runId), settings: AGY_TOOLLESS_SETTINGS, conversationId: null, mode: "auto" });
+    const check = () => checkAgyAuto(lease.port, { agy: this.config.binaries.agy, args, cwd: agyRunWorkdir(home), env: { ...agyEnv(this.config, home), ...plan.env } });
+    return (await this.probe.agyModes.modeFor({ connectionId: connection.connection.id, place: lease.sandboxed ? "sandbox" : "server", check })).mode;
+  }
+
+  private start(session: ResearchSessionRecord, prompt: string, runId: string, plan: RunPlan, effort: string | null, connectors: ResearchConnector[], deniedConnectors: string[], connection: RunConnection, lease: SessionLease, agyRun: { home: string; mode: AgyMode } | null = null): void {
+    const agyHome = agyRun?.home ?? null;
     const agy = agyHome !== null;
     // The agent's HOME: a directory that exists wherever Claude Code runs. With no tool, nothing in it is read. Google
     // Antigravity starts in the empty working directory of the HOME made for this run; one made outside a sandbox is
@@ -357,8 +370,8 @@ export class ResearchRunnerService implements OnModuleInit, BeforeApplicationShu
         await release();
       } };
     }
-    const handle = agyHome !== null
-      ? lease.port.spawn(this.config.binaries.agy, agyRunArgs({ model: session.model, agent: agyAgentName("research", runId), settings: AGY_TOOLLESS_SETTINGS, conversationId: null, mode: null }), { cwd, env: { ...agyEnv(this.config, agyHome), ...plan.env } })
+    const handle = agyRun !== null && agyHome !== null
+      ? lease.port.spawn(this.config.binaries.agy, agyRunArgs({ model: session.model, agent: agyAgentName("research", runId), settings: AGY_TOOLLESS_SETTINGS, conversationId: null, mode: agyRun.mode }), { cwd, env: { ...agyEnv(this.config, agyHome), ...plan.env } })
       : lease.port.spawn(this.config.binaries.claude, researchArgs({ model: session.model, effort, maxBudgetUsd: this.config.maxBudgetUsd, connectors, deniedConnectors }), { cwd, env: { ...claudeEnv(this.config, connection.configDir), ...connection.secretEnv, ...(connectors.length === 0 ? { ENABLE_CLAUDEAI_MCP_SERVERS: "false" } : {}), ...plan.env } });
     let resolveDone: () => void = () => undefined;
     const run: ActiveRun = {

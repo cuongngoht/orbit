@@ -37,7 +37,7 @@ import { EmployeeEligibility } from "../../workforce/application/eligibility.js"
 import { TURN_FAILURES, type TurnFailure } from "../domain/conversation.js";
 import { readAnswer } from "../domain/proposal.js";
 import { executivePrompt, newNonce, type PromptMessage } from "../infrastructure/executive-prompt.js";
-import { executiveRuntimeOf, type ChatStreamMapper, type ExecutiveRuntime } from "../infrastructure/executive-runtimes.js";
+import { executiveRuntimeOf, type ChatStreamMapper, type ExecutiveRuntime, type ExecutiveStart } from "../infrastructure/executive-runtimes.js";
 import { ExecutiveRepository, messageView, turnView, type TurnRecord } from "../infrastructure/executive.repository.js";
 import { ExecutiveStream } from "../infrastructure/executive-stream.js";
 import { ExecutiveReports } from "./executive-reports.js";
@@ -87,6 +87,8 @@ interface Ready {
   env: Record<string, string>;
   effort: string | null;
   modelFile: string | null;
+  // How the runtime starts, as its prepare decided where it runs (passed on to its command line).
+  start?: ExecutiveStart;
 }
 
 // The model entry a strategy proved with, written once by its content into the connection's own home -- the one place
@@ -205,8 +207,9 @@ export class TurnRunner implements ConversationDispatch, BeforeApplicationShutdo
       const ready = await this.ready(run, turn);
       plan = ready.plan;
       lease = await this.sandbox(run, turn, ready.connectionId);
-      // What the runtime makes where it runs, before it starts (Google Antigravity: a HOME of the answer's own).
-      const made = ready.rt.prepare === undefined ? null : await ready.rt.prepare({ port: lease.port, sandboxed: lease.sandboxed, config: this.config, connectionHome: ready.connectionHome, runId: run.id });
+      // What the runtime makes where it runs, before it starts (Google Antigravity: a HOME of the answer's own, and the
+      // mode it starts in).
+      const made = ready.rt.prepare === undefined ? null : await ready.rt.prepare({ port: lease.port, sandboxed: lease.sandboxed, config: this.config, connectionHome: ready.connectionHome, runId: run.id, connectionId: ready.connectionId, model: run.requested.model, env: ready.env, probe: this.probe });
       if (made !== null && made.cleanup !== null) {
         const room = made.cleanup;
         const release = lease.release;
@@ -215,7 +218,7 @@ export class TurnRunner implements ConversationDispatch, BeforeApplicationShutdo
           await release();
         } };
       }
-      this.start(run, turn, made === null ? ready : { ...ready, env: { ...ready.env, ...made.env } }, lease, made?.cwd ?? null);
+      this.start(run, turn, made === null ? ready : { ...ready, env: { ...ready.env, ...made.env }, ...(made.start !== undefined ? { start: made.start } : {}) }, lease, made?.cwd ?? null);
     } catch (err) {
       if (lease !== null) await lease.release().catch(() => undefined);
       if (plan !== null) await this.governance.finished(plan, runId, "failed", null).catch(() => undefined);
@@ -280,10 +283,10 @@ export class TurnRunner implements ConversationDispatch, BeforeApplicationShutdo
   }
 
   private start(run: ConversationRunRecord, turn: TurnRecord, ready: Ready, lease: SessionLease, startIn: string | null = null): void {
-    const { rt, prompt, env, effort, plan, modelFile } = ready;
+    const { rt, prompt, env, effort, plan, modelFile, start } = ready;
     const model = run.requested.model;
     const cwd = startIn ?? this.config.data.home;
-    const handle = lease.port.spawn(rt.binary(this.config), rt.args({ model, effort, maxBudgetUsd: this.config.maxBudgetUsd, modelFile, runId: run.id }), { cwd, env });
+    const handle = lease.port.spawn(rt.binary(this.config), rt.args({ model, effort, maxBudgetUsd: this.config.maxBudgetUsd, modelFile, runId: run.id, ...(start !== undefined ? { start } : {}) }), { cwd, env });
     let resolveDone: () => void = () => undefined;
     const a: Active = {
       run,

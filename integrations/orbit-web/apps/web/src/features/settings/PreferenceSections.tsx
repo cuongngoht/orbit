@@ -30,7 +30,7 @@ import { errorText, send } from "../../services/api";
 import { catalogOfConnection } from "../../services/models/ModelCatalog";
 import { useConnections } from "../connections/AiConnectionsSection";
 import { chatConnectionsOf, newChatConnection, signedInRuntimes, unsignedRuntimes, type ChatConnection } from "../connections/chatConnections";
-import { MODE_HINTS } from "../composer/RunPickers";
+import { modeHintKey } from "../composer/RunPickers";
 
 const useStyles = makeStyles({
   root: { display: "flex", flexDirection: "column", gap: "22px", maxWidth: "640px", "& .fui-Radio, & .fui-Switch": { "@media (max-width: 639px), (pointer: coarse)": { minHeight: "44px" } } },
@@ -257,7 +257,7 @@ function AiDefaults({ settings, chat, ai, save }: { settings: Settings; chat: Ch
       <Field label={t("settings.prefs.defaultMode")}>
         <RadioGroup value={settings.defaultMode} onChange={(_, d) => run({ defaultMode: d.value as ModeChoice })}>
           {MODE_CHOICES.map((m) => (
-            <Radio key={m} value={m} label={t("settings.prefs.modeRow", { mode: MODE_LABELS[m], hint: MODE_HINTS[m] })} />
+            <Radio key={m} value={m} label={t("settings.prefs.modeRow", { mode: MODE_LABELS[m], hint: t(modeHintKey(m, ai.runtime)) })} />
           ))}
         </RadioGroup>
       </Field>

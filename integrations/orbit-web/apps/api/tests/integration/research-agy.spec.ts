@@ -11,6 +11,7 @@ import { after, before, describe, test } from "node:test";
 import type { ResearchSessionDetail, ResearchSourceSummary, RuntimeConnection } from "@orbit-web/contracts";
 import { NodeProcessPort } from "../../src/infra/process/node-process.js";
 import { AGY_RESEARCH_AGENT } from "../../src/modules/research/runner/research-runner.service.js";
+import { agyNoTurn, isAgyCheck } from "../../src/testing/fake-agy.js";
 import { FakeProcessPort, program, type Call, type FakeChild } from "../../src/testing/fake-process.js";
 import { signedIn, startHarness, type Harness } from "../../src/testing/harness.js";
 import { answered, errorCode, newWorkspace, settledSource } from "../../src/testing/research-client.js";
@@ -32,6 +33,8 @@ function agyRun(c: FakeChild, call: Call): void {
   let input = "";
   c.onInput((t) => (input += t));
   c.onInputClosed(() => {
+    // The Auto check (a start with no turn): where research runs here, agy says Auto cannot run.
+    if (agyNoTurn(c, call, false)) return;
     const agent = flag(call.args, "--agent") ?? "";
     const file = join(call.env.HOME ?? "", ".gemini", "config", "agents", agent, "agent.md");
     agentText.set(call.cwd, existsSync(file) ? readFileSync(file, "utf8") : "(missing)");
@@ -105,10 +108,19 @@ describe("research on Google Antigravity", () => {
     assert.match(answer?.text ?? "", /\[S1\]/);
     assert.equal(answer?.citations.length, 1, "the passage it cited is a citation");
     assert.deepEqual([done.lastRun?.inputTokens, done.lastRun?.outputTokens], [120, 30], "agy's own usage");
-    const run = fake.children.find((c) => isRun(c.call.file, c.call.args) && !isObservation(c.call)) as { call: Call; child: FakeChild };
+    const run = fake.children.find((c) => isRun(c.call.file, c.call.args) && !isObservation(c.call) && !isAgyCheck(c)) as { call: Call; child: FakeChild };
     assert.match(flag(run.call.args, "--agent") ?? "", /^orbit-research-[a-z0-9]{24}$/, "the run's own agent: no name a chat could plant");
     assert.equal(flag(run.call.args, "--model"), "gemini-4-neon-high");
     assert.deepEqual(JSON.parse(flag(run.call.args, "--settings") ?? "{}"), { toolPermission: "request-review", permissions: { allow: [], deny: [] } }, "nothing to approve, nothing approved");
+    // Autonomous: agy was asked for its Auto mode first -- the question's own command line, in its own HOME, no turn --
+    // and said it cannot run here, so the question starts with every approval skipped.
+    const checks = fake.children.filter((c) => isRun(c.call.file, c.call.args) && !isObservation(c.call) && isAgyCheck(c));
+    assert.equal(checks.length, 1, "asked once");
+    assert.deepEqual([checks[0]?.call.cwd, flag(checks[0]?.call.args ?? [], "--agent"), checks[0]?.child.inputClosed], [run.call.cwd, flag(run.call.args, "--agent"), true]);
+    assert.deepEqual([run.call.args.includes("--dangerously-skip-permissions"), run.call.args.includes("--mode")], [true, false]);
+    // Seen offering nothing that acts in EACH mode a question may start in: its Auto mode, and every approval skipped.
+    const observed = fake.calls.filter((c) => isRun(c.file, c.args) && isObservation(c) && c.args.includes(AGY_RESEARCH_AGENT.name));
+    assert.deepEqual(observed.map((c) => (c.args.includes("--dangerously-skip-permissions") ? "bypass" : flag(c.args, "--mode"))).sort(), ["auto", "bypass"]);
     // A HOME of the run's own (no sandbox here: a room of the server's own), never the connection's.
     const own = run.call.env.HOME ?? "";
     assert.ok(own.startsWith(join(h.config.data.home, "agy-runs")), own);
@@ -130,6 +142,7 @@ describe("research on Google Antigravity", () => {
       const done = await answered(h, session.id);
       assert.equal(done.status, "failed");
       assert.match(done.lastRun?.error ?? "", /Google Antigravity tried to use a tool \(manage_task\)/);
+      assert.equal(fake.children.filter((c) => isRun(c.call.file, c.call.args) && !isObservation(c.call) && isAgyCheck(c)).length, 1, "agy's answer about Auto is kept: not asked again");
     } finally {
       mode = "answer";
     }

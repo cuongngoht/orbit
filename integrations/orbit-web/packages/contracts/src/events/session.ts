@@ -77,6 +77,10 @@ export interface SessionStartedData {
   // The run's CLI ran in a sandbox of its own (a container holding that chat's places alone); absent: where the agent's
   // programs always run.
   sandboxed?: boolean;
+  // An Autonomous run of Google Antigravity: started in agy's own Auto mode (`auto`), or -- where agy said Auto cannot run
+  // for this connection there -- with every approval skipped (`bypass`, `--dangerously-skip-permissions`). Absent: any
+  // other run.
+  agyMode?: "auto" | "bypass";
 }
 
 export type MessageRole = "user" | "assistant";

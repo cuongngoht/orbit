@@ -128,6 +128,27 @@ one; `release.mjs kind` tells the workflow which it is, and the notes say so), s
 - **One person's sign-in, one person's use.** Google's FAQ forbids sharing an entitlement among users. A message to a
   shared chat, or a question in a shared research workspace, on an Antigravity connection is refused to anyone but its
   own account (`entitlement_not_shared`).
+- **Every agy run is Plan or Autonomous; Autonomous is agy's Auto mode where agy has it, the bypass where it does not**
+  (`agy-autonomy.ts`; ADR 0061, amended again 2026-12-02). Before, an Autonomous chat named no mode and ran in whatever
+  agy fell back to, and research, CEO answers and employees named none at all.
+  - Plan stays `--mode plan`. agy says that flag has no effect while slash commands are disabled, which every Orbit run
+    disables: a Plan chat is held to reading by its agent's tools and its read-only workspace, as before.
+  - A chat's Autonomous message, a research question and a CEO's answer start in agy's Auto mode (`--mode auto`) where
+    agy says Auto holds for that connection in the place the run runs. Anywhere else they start with every approval
+    skipped (`--dangerously-skip-permissions`).
+  - The check is one start of the run's own command line in `--mode auto` with its input closed. agy then prints its
+    line against Auto (if any) and its `init`, and exits, asking no model.
+  - The answer is kept per connection and place: an hour, or five minutes when agy could not be asked. A message started
+    in Auto whose own output shows agy fell back drops the answer, and the chat says so.
+  - An employee's attempt always starts with approvals skipped. Its only tools are Orbit's bridge, governed by the tool
+    plane, so no bridge call waits on a review headless agy cannot ask for.
+  - Observed on agy 1.5.21, on macOS and in a hardened container: Orbit Web's containers have no user namespaces for
+    agy's terminal sandbox, so in every deployment the bypass is what runs. Deny rules still hold under it, and the tools
+    offered are the same under every mode.
+  - Tool-less answers are proved under both Autonomous modes, and an employee's model plane in the mode its attempts
+    start in.
+  - A chat's run-start line says "Auto mode" or "no approvals asked", and the Autonomous hint on Antigravity says what it
+    means there (no classifier).
 - **Migration 4** widens a chat's runtime to `agy` and gives a research session its runtime and connection.
 
 ## Orbit Web 0.8.0

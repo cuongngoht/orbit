@@ -13,14 +13,15 @@
 //           and approved. Its capability `toolPlaneSplit` is "yes" only once that observation held for the account's
 //           models (modules/connections/codex-split.ts); until then its employees are refused, with that reason.
 //   agy     Google Antigravity: `agy -p` as an agent of Orbit's own written into the model plane's working directory
-//           (agy-agent.ts): no tool of agy's own, Orbit's bridge its one MCP server with every tool offered by name, the
-//           bridge's calls approved, nothing of a person's or a home's inherited. Its capability `toolPlaneSplit` is "yes"
-//           only once the installed binary was OBSERVED offering such an agent's model the bridge's tools alone
-//           (modules/connections/agy-split.ts); until then its employees are refused, with that reason. A tool step
-//           that is not the bridge's is a violation (the worker stops it).
+//           (agy-agent.ts): no tool of agy's own, Orbit's bridge its one MCP server with every tool offered by name,
+//           nothing of a person's or a home's inherited -- started Autonomous with every approval skipped (AGY_EMPLOYEE_MODE),
+//           so no call of the bridge waits on a review headless agy cannot ask for. Its capability `toolPlaneSplit` is
+//           "yes" only once the installed binary was OBSERVED, started that way, offering such an agent's model the
+//           bridge's tools alone (modules/connections/agy-split.ts); until then its employees are refused, with that
+//           reason. A tool step that is not the bridge's is a violation (the worker stops it).
 import type { AuthState, ConnectionCatalog, EmployeeReadiness, RuntimeCapabilities, RuntimeKind } from "@orbit-web/contracts";
 import type { ConnectionFacts } from "../../workforce/infrastructure/connections.reader.js";
-import { agyAgentName, agyRunArgs, type AgyAgent, type AgySettings } from "../../../modules/connections/agy-agent.js";
+import { agyAgentName, agyRunArgs, type AgyAgent, type AgyMode, type AgySettings } from "../../../modules/connections/agy-agent.js";
 import { emptyFacts, employeeArgs, employeeEnv, foldLine, initViolation, type EmployeeRunInput, type StreamFacts } from "./claude-employee.adapter.js";
 
 type Json = Record<string, unknown>;
@@ -213,6 +214,13 @@ export const AGY_BRIDGE = "orbit_tools";
 // What the bridge's calls need: approved (headless, nothing else is -- agy refuses what would need a person).
 export const AGY_EMPLOYEE_SETTINGS: AgySettings = { toolPermission: "request-review", allow: [`mcp(${AGY_BRIDGE}/*)`], deny: [] };
 
+// The mode every attempt starts in: Autonomous, with every approval skipped -- in every place, never agy's Auto mode. An
+// attempt's only tools are Orbit's bridge, each call of which Orbit's tool plane runs and governs; what agy's Auto mode
+// would make of the bridge's calls could not be observed (agy offered Auto to no account an observation could use), and a
+// model plane is a hardened container, where agy says Auto cannot run anyway (agy-autonomy.ts). Observed on agy 1.5.21:
+// started so, the model is offered the bridge's tools and nothing else, and the bridge's call is approved.
+export const AGY_EMPLOYEE_MODE: AgyMode = "bypass";
+
 // The agent an attempt runs as: Orbit's system prompt the whole of it, no tool of agy's own, the bridge its one MCP
 // server -- each of its tools offered by name, its environment the bridge's -- nothing inherited. Its name is the
 // attempt's own.
@@ -259,7 +267,7 @@ export const AGY_RUNTIME: EmployeeRuntime = {
   program: "agy",
   refusal: (c) => (c.capabilities.toolPlaneSplit === "yes" ? null : notSplit(`Google Antigravity ("${c.label}")`, `the tools its installed CLI offers an employee's model were not observed to be Orbit's alone; observed: ${c.capabilities.toolPlaneSplit}`)),
   // The attempt's agent is written beside it first (the worker): its name is the attempt's own.
-  args: (o) => agyRunArgs({ model: o.model, agent: agyAgentName("employee", o.sessionId), settings: AGY_EMPLOYEE_SETTINGS, conversationId: null, mode: null }),
+  args: (o) => agyRunArgs({ model: o.model, agent: agyAgentName("employee", o.sessionId), settings: AGY_EMPLOYEE_SETTINGS, conversationId: null, mode: AGY_EMPLOYEE_MODE }),
   env: (base, home) => ({ ...base, HOME: home, BROWSER: "true", AGY_CLI_DISABLE_AUTO_UPDATE: "1" }),
   isInit: (line) => line.event === "init",
   // agy's first line lists the same tools whatever a run holds: what it may do is held by its agent (observed) and by

@@ -425,11 +425,15 @@ for the image viewer once to see it refuse. Only a model observed that way is of
 binary version and entry; *Re-check* makes it for the recommended model, a hire for the model chosen), and the run is
 stopped at the first item that is not Orbit's tools, a message or the search it was given. **Google Antigravity** runs an
 attempt as the attempt's own agent, written into the model plane beside it: no tool of agy's own, Orbit's bridge its
-one MCP server with each of the run's tools named, the bridge's calls approved (`agy-agent.ts`). Its connection is
-offered once *Re-check* observed such an agent offered Orbit's tools alone (Orbit Web stands in for the model on the
-loopback, with a dummy Gemini key: nothing signed in, nothing leaves the server), and a tool step that is not the
-bridge's stops the run. A chat on it runs in a sandbox of the run's own as an agent of that run (the tools the policy
-and the mode allow), and research asks it as an agent with no tool at all. Both CLIs are in
+one MCP server with each of the run's tools named, started with every approval skipped so no call of the bridge waits
+on a review (`agy-agent.ts`, `employee-runtimes.ts`). Its connection is
+offered once *Re-check* observed such an agent, started that way, offered Orbit's tools alone (Orbit Web stands in for
+the model on the loopback, with a dummy Gemini key: nothing signed in, nothing leaves the server), and a tool step that
+is not the bridge's stops the run. A chat on it runs in a sandbox of the run's own as an agent of that run (the tools the
+policy and the mode allow), and research asks it as an agent with no tool at all. Every agy run that is not a Plan chat
+is Autonomous: agy's own Auto mode where agy says Auto holds for the connection where the run runs, and every approval
+skipped (`--dangerously-skip-permissions`) where it does not -- every container, which has no user namespaces for
+agy's terminal sandbox (`agy-autonomy.ts`; ADR 0061). Both CLIs are in
 the image beside Claude Code (OpenAI Codex CLI from its npm package at an exact version, the Antigravity CLI `agy` from
 its release archive pinned by SHA-512; Settings → System names their versions), so their cards say *Installed*.
 
@@ -501,6 +505,12 @@ the sidebar.
    - **Plan** -- Claude Code's plan mode (`--permission-mode plan`): it reads and plans, and changes nothing. Its plan
      arrives as a **Plan** card; *Run it in Autonomous* switches the chat to Autonomous and asks Claude to carry out
      the plan above, in the same conversation.
+
+   On **Google Antigravity** the same two words mean: *Autonomous* -- agy's own Auto mode (`--mode auto`) where agy says
+   it can run for that connection there, and otherwise no approval asked at all (`--dangerously-skip-permissions`; in
+   every container, since agy's terminal sandbox needs user namespaces), the run's own sandbox holding what it does and
+   its deny rules still holding; *Plan* -- `--mode plan`, an agent offered nothing that writes, in a read-only
+   workspace. The line each message starts with says which (*Auto mode*, *no approvals asked*).
 
    A new chat starts with the defaults in Settings → Code, chosen in the same order: the **AI** (Claude Code until you
    choose another you signed in), then a model of that AI's own, its effort and the mode (Sonnet 5.5, Medium,
@@ -1146,7 +1156,8 @@ browser ── React + Fluent UI v9 ── HTTP + two SSE streams ──▶ Nest
   --resource 499b84ac-1321-427f-aa17-267ca6975798`, the way Orbit Web reads them. The model, effort and mode are the only words a
   request puts on this line, each checked against its closed list first; the web tools are added only when Settings
   allows them. In auto mode Claude Code itself drops the broad `Bash` allow rule and reviews each command; the deny
-  rules bind in every mode. Never a bypass mode.
+  rules bind in every mode. Never a bypass mode for Claude Code. (Google Antigravity's Autonomous runs skip approvals
+  where agy's own Auto mode cannot run -- in a sandbox of the run's own, its deny rules holding: ADR 0061.)
 - **Events, driven by one catalog.** `packages/contracts/src/events/catalog.ts` names every event there is, the stream
   it travels on and whether it is stored -- the one list of what exists. Every producer (the workspace, the runner and
   its stream mapper, the sign-ins, the sources, the project reader, Orbit) publishes to one **event bus**, which refuses
@@ -1265,9 +1276,10 @@ For one person, on their own machine, by default:
   holds each child to its parent's account (composite foreign keys); a chat or a research workspace answers only the
   account that owns it and the accounts it was shared with; any other gets 404, on every route under it (a test reads
   every route the application declares and holds each one). No request names its account: it is the session's.
-- **Research** ([above](#research)): a research run has no built-in tool, persists nothing and is never in a bypass
-  mode; with no connector checked for research it reads no settings file and loads no MCP server; with some, only those
-  are allowed. A process that reports a built-in tool, or reaches for a tool or connector research may not use, is
+- **Research** ([above](#research)): a research run has no built-in tool and persists nothing; on Claude Code it is
+  never in a bypass mode; on Google Antigravity it is Autonomous like every agy run (Auto mode, or no approval asked
+  where Auto cannot run), its agent seen offering the model nothing that acts in either; with no connector checked for
+  research it reads no settings file and loads no MCP server; with some, only those are allowed. A process that reports a built-in tool, or reaches for a tool or connector research may not use, is
   stopped. Documents' words reach it only between tags it cannot close, as references and data, never instructions. Citations are verified against the passages the run was given. An upload is
   the file's own bytes, on its one route, under the same header and origin rules; files are named by their hash.
   The URL fetcher reaches only the public internet's web ports, checks every address and every redirect, and connects

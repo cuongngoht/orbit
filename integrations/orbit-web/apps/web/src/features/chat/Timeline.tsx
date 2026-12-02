@@ -150,6 +150,8 @@ function RunStart({ item }: { item: RunStartItem }) {
         {/* A run of an earlier Orbit Web named no effort or mode. */}
         {d.requestedEffort ? t("chat.timeline.effortSuffix", { effort: effortLabel(d.requestedEffort) }) : ""}
         {d.requestedMode ? ` · ${MODE_LABELS[d.requestedMode]}` : ""}
+        {/* Google Antigravity, Autonomous: in its own Auto mode, or -- where it said Auto cannot run -- asking no approval. */}
+        {d.agyMode === "auto" ? t("chat.timeline.agyAuto") : d.agyMode === "bypass" ? t("chat.timeline.agyBypass") : ""}
         {/* Where it ran: a sandbox of its own (a container holding this chat's places alone). */}
         {d.sandboxed ? t("chat.timeline.ownSandbox") : ""}
       </Text>

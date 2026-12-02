@@ -14,7 +14,7 @@
 // account that owns the chat: it may refuse the run (recorded, and said in the chat), and otherwise binds it (a token for
 // the gateway, and in the governed deployment the proxy) and says what the policy lets the runtime do -- the web tools,
 // commands, which of the connectors its owner checked for chats. Nothing starts undecided.
-import { type BeforeApplicationShutdown, Inject, Injectable, Logger, type OnModuleInit } from "@nestjs/common";
+import { type BeforeApplicationShutdown, Inject, Injectable, Logger, type OnModuleInit, Optional } from "@nestjs/common";
 import { ACCEPTS_MESSAGES, effortFor, modelOf, RUNTIME_LABELS, type AnySessionEvent, type ImageRef, type RunAccepted, type SessionStatus, type Settings } from "@orbit-web/contracts";
 import { randomUUID } from "node:crypto";
 import { createWriteStream, mkdirSync, realpathSync, writeFileSync, type WriteStream } from "node:fs";
@@ -44,7 +44,9 @@ import { decideOutcome, lostConversation } from "./outcome.js";
 import { StreamMapper, type InitInfo, type MappedEvent, type ResultInfo } from "./stream-mapper.js";
 import { codexChatArgs, CodexStreamMapper } from "./codex-chat.js";
 import { agyChatAgent, agyChatSettings, AgyStreamMapper } from "./agy-chat.js";
-import { AGY_CHAT_PREP_SCRIPT, agyAgentName, agyChatPrepEnv, agyRunArgs, agyTurnLine, runAgyScript } from "../connections/agy-agent.js";
+import { AGY_CHAT_PREP_SCRIPT, agyAgentName, agyChatPrepEnv, agyRunArgs, agyTurnLine, runAgyScript, type AgyMode, type AgySettings } from "../connections/agy-agent.js";
+import { agyFellBack, checkAgyAuto } from "../connections/agy-autonomy.js";
+import { ConnectionProbe } from "../connections/probe.js";
 import { Transcript } from "./transcript.js";
 
 const STDERR_LIMIT = 16 * 1024;
@@ -79,6 +81,8 @@ interface ActiveRun {
   queue: Promise<void>;
   // Set once the run's end is being recorded: it is recorded once, whoever notices first.
   ending: Promise<void> | null;
+  // A message started in agy's Auto mode: the connection it runs on (agyFellBackFrom); null for any other run.
+  agyAutoOf: string | null;
 }
 
 // What the CLI is given on stdin: a prompt's own text, or (Claude Code) one stream-json user message with the images;
@@ -116,6 +120,9 @@ export class ClaudeRunnerService implements OnModuleInit, BeforeApplicationShutd
     @Inject(Transcript) private readonly transcript: Transcript,
     @Inject(RunConnections) private readonly connections: RunConnections,
     @Inject(SESSION_SANDBOXES) private readonly sandboxes: SessionSandboxes,
+    // What agy said of its Auto mode, kept per connection (agy-autonomy.ts); with none, an Autonomous chat on Google
+    // Antigravity starts with every approval skipped.
+    @Optional() @Inject(ConnectionProbe) private readonly probe: ConnectionProbe | null = null,
   ) {}
 
   // After a restart nothing is running: a run the restart cut short is recorded as interrupted, never resumed.
@@ -451,7 +458,9 @@ export class ClaudeRunnerService implements OnModuleInit, BeforeApplicationShutd
 
   // A chat on Google Antigravity (agy-chat.ts): `agy -p` in the workspace, in the connection's own home, as the agent
   // written for this run alone (its tools are what the policy and the mode allow), resuming the conversation its first
-  // run named. Only in a sandbox of the run's own: there is no confinement of agy's own Orbit Web could hold it to.
+  // run named. Only in a sandbox of the run's own: agy's own terminal sandbox cannot start in a container (no user
+  // namespaces), so the container is what holds it -- an Autonomous message starts in agy's Auto mode only where agy says
+  // Auto holds there, and with every approval skipped otherwise (agy-autonomy.ts).
   private async startAgy(session: SessionRecord, input: RunInput, runId: string, plan: RunPlan, connection: RunConnection): Promise<void> {
     const resume = session.turns > 0;
     const prefs = await this.settings.get(session.accountId);
@@ -471,19 +480,42 @@ export class ClaudeRunnerService implements OnModuleInit, BeforeApplicationShutd
       if (made !== null) throw new Error(`Google Antigravity's home could not be made ready for the run (${made})`);
       // Its file tools never reach a sign-in: this connection's home among every other, nor the control plane's rooms.
       const denied = [this.config.data.connections, connection.configDir, this.config.data.github, this.config.data.azure, this.config.data.app, this.config.data.control];
-      const args = agyRunArgs({ model: session.model, agent: name, settings: agyChatSettings([...new Set(denied)]), conversationId: resume ? session.claudeSessionId : null, mode: session.mode === "plan" ? "plan" : null });
+      const run = { model: session.model, agent: name, settings: agyChatSettings([...new Set(denied)]) };
+      const env = { ...agyEnv(this.config, connection.configDir), ...this.envIn(lease, plan.env) };
+      const mode: AgyMode = session.mode === "plan" ? "plan" : await this.agyAutonomous(lease, connection, { ...run, cwd: session.workspacePath, env });
+      const args = agyRunArgs({ ...run, conversationId: resume ? session.claudeSessionId : null, mode });
       await this.runs.start({ id: runId, sessionId: session.id, model: session.model, effort: session.effort, mode: session.mode, resumed: resume });
-      const handle = lease.port.spawn(this.config.binaries.agy, args, { cwd: session.workspacePath, env: { ...agyEnv(this.config, connection.configDir), ...this.envIn(lease, plan.env) } });
+      const handle = lease.port.spawn(this.config.binaries.agy, args, { cwd: session.workspacePath, env });
       // The run's agent is removed in its sandbox before the sandbox is given back.
       const held: SessionLease = { port: lease.port, sandboxed: lease.sandboxed, controlHost: lease.controlHost, release: async () => {
         await prep("after").catch(() => null);
         await lease.release();
       } };
-      this.attach(session, input, runId, plan, handle, new AgyStreamMapper({ runId, requestedModel: session.model, requestedEffort: session.effort, requestedMode: session.mode, resumed: resume }), held);
+      const mapper = new AgyStreamMapper({ runId, requestedModel: session.model, requestedEffort: session.effort, requestedMode: session.mode, resumed: resume, ...(mode === "plan" ? {} : { agyMode: mode }) });
+      this.attach(session, input, runId, plan, handle, mapper, held, mode === "auto" ? connection.connection.id : null);
     } catch (err) {
       await lease.release();
       throw err;
     }
+  }
+
+  // The mode an Autonomous message on Google Antigravity starts in: agy's Auto mode where agy says it holds for this
+  // connection in the run's sandbox -- one start of this run's own command line in `--mode auto`, its input closed, so
+  // no turn is asked; answered once and kept (agy-autonomy.ts) -- and every approval skipped anywhere else, also where
+  // nothing here can ask agy.
+  private async agyAutonomous(lease: SessionLease, connection: RunConnection, o: { model: string; agent: string; settings: AgySettings; cwd: string; env: Record<string, string> }): Promise<"auto" | "bypass"> {
+    if (this.probe === null) return "bypass";
+    const check = () => checkAgyAuto(lease.port, { agy: this.config.binaries.agy, args: agyRunArgs({ model: o.model, agent: o.agent, settings: o.settings, conversationId: null, mode: "auto" }), cwd: o.cwd, env: o.env });
+    return (await this.probe.agyModes.modeFor({ connectionId: connection.connection.id, place: "sandbox", check })).mode;
+  }
+
+  // A message started in agy's Auto mode whose own output says agy did not hold it there: the answer kept for its
+  // connection is dropped -- the next message asks again -- and the chat is told what agy said.
+  private async agyFellBackFrom(run: ActiveRun, connectionId: string): Promise<void> {
+    const said = agyFellBack(run.stderr);
+    if (said === null) return;
+    this.probe?.agyModes.forget(connectionId, "sandbox");
+    await this.bus.publishSession(run.session.id, "run.notice", { kind: "info", message: `Google Antigravity did not run this message in its Auto mode (it said: ${said}). The next message checks again, and starts with every approval skipped if Auto still cannot run.` }, run.runId);
   }
 
   // Whether Codex's own sandbox can start on this host (`codex sandbox -- true`), asked once: in a container without user
@@ -503,7 +535,8 @@ export class ClaudeRunnerService implements OnModuleInit, BeforeApplicationShutd
   }
 
   // A started CLI made the session's run: its stream read into the chat's events, its end recorded once, the input given.
-  private attach(session: SessionRecord, input: RunInput, runId: string, plan: RunPlan, handle: ProcessHandle, mapper: ChatMapper, lease: SessionLease): void {
+  // `agyAutoOf`: the connection a message started in agy's Auto mode runs on (null: any other run).
+  private attach(session: SessionRecord, input: RunInput, runId: string, plan: RunPlan, handle: ProcessHandle, mapper: ChatMapper, lease: SessionLease, agyAutoOf: string | null = null): void {
     let resolveDone: () => void = () => undefined;
     const run: ActiveRun = {
       runId,
@@ -521,6 +554,7 @@ export class ClaudeRunnerService implements OnModuleInit, BeforeApplicationShutd
       lease,
       queue: Promise.resolve(),
       ending: null,
+      agyAutoOf,
     };
     this.active.set(session.id, run);
     handle.onStdout((chunk) => run.splitter.push(chunk));
@@ -580,6 +614,7 @@ export class ClaudeRunnerService implements OnModuleInit, BeforeApplicationShutd
     for (const e of run.mapper.finish()) this.publish(run, e);
     // Every event of the stream is published before the outcome is.
     await run.queue;
+    if (run.agyAutoOf !== null) await this.agyFellBackFrom(run, run.agyAutoOf).catch((err: unknown) => this.logger.warn(`what agy said of its Auto mode in run ${run.runId} was not recorded: ${message(err)}`));
     try {
       const outcome = decideOutcome({ stoppedBy: run.stoppedBy, exit, result: run.mapper.result, stderrTail: tail(run.stderr, 6), cli: RUNTIME_LABELS[run.session.runtime] });
       await this.bus.publishSession(run.session.id, outcome.type, outcome.data as never, run.runId);

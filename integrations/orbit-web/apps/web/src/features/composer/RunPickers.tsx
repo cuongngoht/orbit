@@ -8,7 +8,7 @@ import { effortFor, effortLabel, MODE_CHOICES, MODE_LABELS, modelLabel, modelOf,
 import { useState } from "react";
 import { ResponsiveSheet } from "../../components/ResponsiveSheet";
 import { useViewport } from "../../hooks/useViewport";
-import { t as tr, useI18n, type MessageKey } from "../../i18n";
+import { useI18n, type MessageKey } from "../../i18n";
 import { useModelCatalog } from "../../services/models/ModelCatalog";
 
 const useStyles = makeStyles({
@@ -99,11 +99,6 @@ const useStyles = makeStyles({
 const MODE_HINT_KEYS: Record<ModeChoice, MessageKey> = {
   autonomous: "chat.runPickers.modeHint.autonomous",
   plan: "chat.runPickers.modeHint.plan",
-};
-
-export const MODE_HINTS: Record<ModeChoice, string> = {
-  autonomous: tr(MODE_HINT_KEYS.autonomous),
-  plan: tr(MODE_HINT_KEYS.plan),
 };
 
 // Whether Autonomous may be chosen with this model (the fallback list says yes to all: the CLI decides).
@@ -261,15 +256,21 @@ export function ModelEffortPicker({ model, effort, onModel, onEffort, disabled =
   );
 }
 
-// `autoMode` false: Autonomous is not available with the chosen model (the account's catalog says so).
-export function ModePicker({ mode, onMode, disabled = false, autoMode = true }: { mode: ModeChoice; onMode: (m: ModeChoice) => void; disabled?: boolean; autoMode?: boolean }) {
+// What a mode means on the chat's AI: on Google Antigravity, Autonomous is agy's own Auto mode where agy says it can run
+// there, and every approval skipped where it cannot (its run sandbox holds what it does) -- no classifier reviews each
+// action.
+export const modeHintKey = (m: ModeChoice, runtime: RuntimeKind | null = null): MessageKey => (m === "autonomous" && runtime === "agy" ? "chat.runPickers.modeHint.autonomousAgy" : MODE_HINT_KEYS[m]);
+
+// `autoMode` false: Autonomous is not available with the chosen model (the account's catalog says so). `runtime`: the AI
+// the chat runs on, when known (what each mode means there).
+export function ModePicker({ mode, onMode, disabled = false, autoMode = true, runtime = null }: { mode: ModeChoice; onMode: (m: ModeChoice) => void; disabled?: boolean; autoMode?: boolean; runtime?: RuntimeKind | null }) {
   const { t } = useI18n();
   const s = useStyles();
   const { isMobile } = useViewport();
   const [open, setOpen] = useState(false);
   const icon = mode === "plan" ? <ClipboardTaskList16Regular /> : <Flash16Regular />;
   const unavailable = (m: ModeChoice) => m === "autonomous" && !autoMode;
-  const hint = (m: ModeChoice) => (unavailable(m) ? t("chat.runPickers.autonomousUnavailable") : t(MODE_HINT_KEYS[m]));
+  const hint = (m: ModeChoice) => (unavailable(m) ? t("chat.runPickers.autonomousUnavailable") : t(modeHintKey(m, runtime)));
 
   if (isMobile) {
     return (

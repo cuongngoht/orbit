@@ -110,6 +110,25 @@ describe("an open chat: the conversation, and the composer always at the bottom"
     expect(await screen.findByText("OpenAI Codex failed: exited with code 1: boom")).toBeInTheDocument();
   });
 
+  test("a chat on Google Antigravity says what Autonomous is there, and which mode each message started in", async () => {
+    const agyId = "c1000000-0000-4000-8000-000000000009";
+    const agy = connection({ id: agyId, runtime: "agy", label: "Antigravity", plugins: null, catalog: { source: "account", models: [{ id: "gemini-4-neon-high", label: "Gemini 4 Neon (High)", description: null, efforts: [], autoMode: true }], recommended: "gemini-4-neon-high", checkedAt: null } });
+    const a = fakeApi().on("GET", "/api/connections", () => connectionsView({ connections: [connection(), agy] }));
+    const { push } = open(sessionDetail({ runtime: "agy", connectionId: agyId, model: "gemini-4-neon-high" }), a);
+    expect(await screen.findByRole("button", { name: "AI Google Antigravity" })).toBeDisabled();
+    // Not a classifier reviewing each action: agy's own Auto mode where it can run, and no approvals asked elsewhere.
+    await userEvent.click(screen.getByRole("button", { name: "Mode Autonomous" }));
+    expect(await screen.findByRole("menuitemradio", { name: /Antigravity's Auto mode where it can run here, otherwise no approvals asked/ })).toBeInTheDocument();
+    expect(screen.queryByText(/a classifier reviews each action/)).toBeNull();
+    await userEvent.keyboard("{Escape}");
+    const agyStart = (agyMode: "auto" | "bypass", resumed: boolean) => started({ runtime: "agy", claudeSessionId: "conv-1", claudeCodeVersion: null, model: "gemini-4-neon-high", requestedModel: "gemini-4-neon-high", permissionMode: "always-proceed", plugins: [], orbitLoaded: false, orbitVersion: null, resumed, sandboxed: true, agyMode });
+    push("session.started", agyStart("bypass", false));
+    expect(await screen.findByText(/Started Google Antigravity · gemini-4-neon-high · Medium effort · Autonomous · no approvals asked · own sandbox/)).toBeInTheDocument();
+    push("session.completed", { subtype: "success", result: "Done", permissionDenials: 0, costUsd: null, turns: 1, durationMs: 100 });
+    push("session.started", agyStart("auto", true));
+    expect(await screen.findByText(/Continuing Google Antigravity · gemini-4-neon-high · Medium effort · Autonomous · Auto mode · own sandbox/)).toBeInTheDocument();
+  });
+
   test("a changed model, effort or mode is the chat's from its next message", async () => {
     const { api, updated } = open();
     await userEvent.click(await screen.findByRole("button", { name: "Model Sonnet 5.5, effort Medium" }));

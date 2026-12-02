@@ -66,6 +66,8 @@
   "timeline.claudeCodeVersion": "Claude Code {version}",
   "timeline.effortSuffix": " · {effort} effort",
   "timeline.ownSandbox": " · own sandbox",
+  "timeline.agyAuto": " · Auto mode",
+  "timeline.agyBypass": " · no approvals asked",
   "timeline.orbitLoaded": "Orbit {version} loaded",
   "timeline.orbitNotLoaded": "Orbit plugin not loaded",
   "timeline.failedText": "{label} failed: {message}",
@@ -156,6 +158,7 @@
   "repoPicker.noBranchMatch": "No branch matches.",
 
   "runPickers.modeHint.autonomous": "Works on its own; a classifier reviews each action before it runs.",
+  "runPickers.modeHint.autonomousAgy": "Works on its own: Antigravity's Auto mode where it can run here, otherwise no approvals asked. Its own sandbox holds what it does.",
   "runPickers.modeHint.plan": "Reads and plans; changes nothing until you switch to Autonomous.",
   "runPickers.planOnly": "Plan only",
   "runPickers.unavailableAccount": "Not available to this account",

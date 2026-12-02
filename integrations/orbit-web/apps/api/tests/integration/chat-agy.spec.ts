@@ -11,6 +11,7 @@ import { after, before, describe, test } from "node:test";
 import type { RuntimeConnection, SessionSummary } from "@orbit-web/contracts";
 import { NodeProcessPort } from "../../src/infra/process/node-process.js";
 import { SESSION_SANDBOXES } from "../../src/modules/session-sandbox/session-sandboxes.js";
+import { AGY_NO_AUTO, agyNoTurn, isAgyCheck } from "../../src/testing/fake-agy.js";
 import { FakeProcessPort, program, type Call, type FakeChild } from "../../src/testing/fake-process.js";
 import { FakeSessionSandboxes } from "../../src/testing/fake-session-sandboxes.js";
 import { eventually, signedIn, startHarness, type Harness } from "../../src/testing/harness.js";
@@ -21,6 +22,10 @@ const isChatRun = program("agy", "-p=");
 
 // What the run's agent file said, read while its run was running (it is removed once the run's sandbox is given back).
 const agents = new Map<string, string>();
+// The connection homes where agy says its Auto mode holds (anywhere else, as in every container: it cannot run), and
+// those whose runs started in Auto say on stderr that agy carried on in its default mode after all.
+const autoHomes = new Set<string>();
+const fallsBackIn = new Set<string>();
 
 // What `agy -p … --output-format stream-json` prints for one message (agy 1.5.21's shapes): its conversation, a command,
 // the answer in pieces, its result.
@@ -30,6 +35,8 @@ function agyRun(c: FakeChild, call: Call): void {
   agents.set(name, existsSync(file) ? readFileSync(file, "utf8") : "(missing)");
   c.onSignal((s) => c.exit(null, s));
   c.onInputClosed(() => {
+    if (agyNoTurn(c, call, autoHomes.has(call.env.HOME ?? ""))) return;
+    if (flag(call.args, "--mode") === "auto" && fallsBackIn.has(call.env.HOME ?? "")) c.stderr(AGY_NO_AUTO);
     const conversation = flag(call.args, "--conversation") ?? "conv-1";
     const step = (o: Record<string, unknown>) => c.line({ event: "step_update", step_update: { conversation_id: conversation, ...o } });
     c.line({ event: "init", conversation_id: conversation, init: { cwd: call.cwd, agent: name, tools: ["ask_question", "view_file"], permission_mode: "always-proceed" } });
@@ -95,14 +102,19 @@ describe("a chat on Google Antigravity", () => {
     const tool = events.find((e) => e.type === "tool.completed")?.data as { output: string };
     assert.equal(tool.output, "README.md\n", "agy's own time stamps are not the tool's output");
     assert.equal((events.find((e) => e.type === "tool.started")?.data as { title: string }).title, "$ ls");
-    const started = events.find((e) => e.type === "session.started")?.data as { runtime: string; claudeSessionId: string; requestedModel: string };
-    assert.deepEqual([started.runtime, started.claudeSessionId, started.requestedModel], ["agy", "conv-1", "gemini-4-neon-high"]);
+    const started = events.find((e) => e.type === "session.started")?.data as { runtime: string; claudeSessionId: string; requestedModel: string; agyMode?: string };
+    assert.deepEqual([started.runtime, started.claudeSessionId, started.requestedModel, started.agyMode], ["agy", "conv-1", "gemini-4-neon-high", "bypass"]);
 
-    const run = fake.children.find((c) => isChatRun(c.call.file, c.call.args)) as { call: Call; child: FakeChild };
+    const run = fake.children.find((c) => isChatRun(c.call.file, c.call.args) && !isAgyCheck(c)) as { call: Call; child: FakeChild };
     const args = run.call.args;
     assert.deepEqual(args.slice(0, 7), ["-p=", "--input-format", "stream-json", "--output-format", "stream-json", "--model", "gemini-4-neon-high"]);
     assert.ok(args.includes("--disable-slash-commands"));
     assert.equal(args.includes("--conversation"), false, "its first message starts a conversation");
+    // Autonomous: agy was asked first -- this run's own command line in its Auto mode, in the same home and workspace, no
+    // turn -- and said Auto cannot run here (as in every container), so the message starts with every approval skipped.
+    const check = fake.children.find((c) => isChatRun(c.call.file, c.call.args) && isAgyCheck(c)) as { call: Call; child: FakeChild };
+    assert.deepEqual([check.call.env.HOME, check.call.cwd, flag(check.call.args, "--agent"), flag(check.call.args, "--settings"), check.child.inputClosed], [run.call.env.HOME, run.call.cwd, flag(args, "--agent"), flag(args, "--settings"), true]);
+    assert.deepEqual([args.at(-1), args.includes("--mode")], ["--dangerously-skip-permissions", false]);
     const home = join(h.config.data.connections, h.accountId as string, agy.id, "agy");
     assert.equal(run.call.env.HOME, home, "agy keeps its login in that connection's home");
     assert.equal(run.call.env.AGY_CLI_DISABLE_AUTO_UPDATE, "1");
@@ -137,9 +149,12 @@ describe("a chat on Google Antigravity", () => {
     const sent = await h.send("POST", `/api/sessions/${session.id}/messages`, { text: "And again." });
     assert.equal(sent.status, 202, JSON.stringify(sent.body));
     await ended(h, session.id, 2);
-    const second = fake.children.filter((c) => isChatRun(c.call.file, c.call.args)).at(-1) as { call: Call };
+    const turns = fake.children.filter((c) => isChatRun(c.call.file, c.call.args) && !isAgyCheck(c));
+    const second = turns.at(-1) as { call: Call };
     assert.equal(flag(second.call.args, "--conversation"), "conv-1");
-    assert.notEqual(flag(second.call.args, "--agent"), flag(fake.children.filter((c) => isChatRun(c.call.file, c.call.args)).at(0)?.call.args ?? [], "--agent"), "every run its own agent");
+    assert.notEqual(flag(second.call.args, "--agent"), flag(turns.at(0)?.call.args ?? [], "--agent"), "every run its own agent");
+    assert.equal(second.call.args.at(-3), "--dangerously-skip-permissions", "still Autonomous, at the same place in the line");
+    assert.equal(fake.children.filter((c) => isChatRun(c.call.file, c.call.args) && isAgyCheck(c)).length, 1, "agy's answer is kept for the connection: not asked again");
   });
 
   test("a Plan run reads only: agy's plan mode, a read-only workspace, no tool that writes or runs", async () => {
@@ -147,10 +162,39 @@ describe("a chat on Google Antigravity", () => {
     assert.equal(created.status, 201, JSON.stringify(created.body));
     const plan = created.body as SessionSummary;
     assert.equal(await eventually(() => statusOf(h, plan.id), (s) => s === "completed" || s === "failed"), "completed");
-    const run = fake.children.filter((c) => isChatRun(c.call.file, c.call.args)).find((c) => c.call.cwd.includes(plan.id)) as { call: Call };
+    const runs = fake.children.filter((c) => isChatRun(c.call.file, c.call.args)).filter((c) => c.call.cwd.includes(plan.id));
+    assert.equal(runs.length, 1, "Plan asks agy nothing about Auto");
+    const run = runs[0] as { call: Call };
     assert.equal(flag(run.call.args, "--mode"), "plan");
+    assert.equal(run.call.args.includes("--dangerously-skip-permissions"), false);
     assert.match(agents.get(flag(run.call.args, "--agent") ?? "") ?? "", /\ntools: \["read_file","search_web"\]\n/);
     assert.equal(sandboxes.acquired.find((s) => s.sessionId === plan.id)?.workspace, "ro");
+  });
+
+  test("where agy says its Auto mode holds, an Autonomous message starts in it; one whose own output says agy did not hold it drops that answer, and the chat is told", async () => {
+    const made = await h.send("POST", "/api/connections", { runtime: "agy", method: "subscription", label: "Antigravity, Auto" });
+    assert.equal(made.status, 201, JSON.stringify(made.body));
+    const second = made.body as RuntimeConnection;
+    const home = join(h.config.data.connections, h.accountId as string, second.id, "agy");
+    autoHomes.add(home);
+    const created = await h.send("POST", "/api/sessions", { repository: null, connectionId: second.id, model: "gemini-4-neon-high", prompt: "Go." });
+    assert.equal(created.status, 201, JSON.stringify(created.body));
+    const chat = created.body as SessionSummary;
+    const first = await ended(h, chat.id);
+    assert.equal((first.events.find((e) => e.type === "session.started")?.data as { agyMode?: string }).agyMode, "auto");
+    const startsIn = () => fake.children.filter((c) => isChatRun(c.call.file, c.call.args) && c.call.env.HOME === home).map((c) => (isAgyCheck(c) ? "check" : c.call.args.includes("--dangerously-skip-permissions") ? "bypass" : (flag(c.call.args, "--mode") ?? "none")));
+    assert.deepEqual(startsIn(), ["check", "auto"]);
+    // agy carries on in its default mode after all, and says so: the answer is dropped and the chat told.
+    fallsBackIn.add(home);
+    assert.equal((await h.send("POST", `/api/sessions/${chat.id}/messages`, { text: "Again." })).status, 202);
+    const again = await ended(h, chat.id, 2);
+    const notice = again.events.find((e) => e.type === "run.notice" && /did not run this message in its Auto mode/.test((e.data as { message: string }).message))?.data as { message: string } | undefined;
+    assert.match(notice?.message ?? "", /it said: --mode auto is not available because the terminal sandbox is not available on this host; continuing in the default mode\./);
+    // The next message asks again; agy says no now, so it starts with every approval skipped.
+    autoHomes.delete(home);
+    assert.equal((await h.send("POST", `/api/sessions/${chat.id}/messages`, { text: "Third." })).status, 202);
+    await ended(h, chat.id, 3);
+    assert.deepEqual(startsIn(), ["check", "auto", "auto", "check", "bypass"]);
   });
 
   test("nobody but the chat's owner sends a message: one person's Google sign-in is never shared", async () => {

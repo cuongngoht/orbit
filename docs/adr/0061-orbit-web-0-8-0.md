@@ -92,6 +92,43 @@ stays 0.6.0, and its archive is unchanged (`integrations/` is export-ignored). I
    the run runs, which holds this connection's places alone. A step of any kind that is not words, the person's turn, a checkpoint
    or an error stops a tool-less answer and an employee's attempt (fail closed). agy's permission rules are categories,
    not tool names: `write_file(<dir>)` refuses `edit_file` there too.
+   *Amended 2026-12-02 again (0.8.1-rc03, the owner's: "AI employees, chat and research Autonomous; Plan as it is;
+   agy's own autonomous mode where it has one, else the dangerous bypass"):* every run of agy is Plan or Autonomous,
+   and Autonomous is decided by agy's own word. OBSERVED on agy 1.5.21, on macOS and in a container hardened as Orbit
+   Web's are (every capability dropped, `no-new-privileges`, a read-only root, Docker's default seccomp), against a
+   loopback stand-in:
+   - agy's autonomous mode is **Auto** (`--mode auto`): edits and safe commands approved, commands run in agy's own
+     terminal sandbox, what cannot be undone still asked for (refused, headless). Where Auto does not hold, agy does not
+     fail: it says why on stderr and carries on in its default mode -- seen: "warning: --mode auto is not available for
+     this account; continuing in the default mode."; the binary's other words for it include "… because the terminal
+     sandbox is not available on this host …" and "… (rollout flag off) …".
+   - The terminal sandbox needs user namespaces, and Orbit Web's containers have none: `unshare -Ur` is "Operation not
+     permitted" there, and agy's own `--sandbox` cannot run a single command ("fork/exec …: operation not permitted"),
+     while on macOS it does. So in every container Orbit Web makes, Auto cannot run.
+   - agy says it as it starts: a start whose input is closed at once (no turn) prints that line and its `init`, exits 0
+     and asks no model. That start of a run's own command line in `--mode auto` is THE CHECK.
+   - `--dangerously-skip-permissions` (the bypass, "yolo") approves every tool request; deny rules still hold under it
+     (seen, both places: a read, a write and an edit under a denied directory, and an MCP call under `mcp(*)`, each
+     refused "Matches user-configured deny rule"); what the model is offered is still its agent's alone (the same tools
+     under every mode); an employee's bridge call goes through. A deny rule is matched against the path as the kernel
+     resolves it: a rule written through a link (`/tmp` on macOS) denies nothing -- Orbit Web's denied rooms are real
+     paths where its chats run.
+   - `--mode plan` "has no effect while slash command expansion is disabled" (agy says so as a turn runs), and every run
+     of Orbit Web disables it: a Plan chat reads only because its agent is offered nothing that writes and its workspace
+     is mounted read-only. It is kept as it was.
+
+   So: a **Plan chat** starts in `--mode plan`, unchanged. A **chat's Autonomous message**, a **research question** and
+   a **CEO's answer** start in `--mode auto` where the check says Auto holds for that connection in the place the run
+   runs (a run sandbox, or Orbit Web's own place), and with `--dangerously-skip-permissions` anywhere else -- anything
+   but agy starting without its line against Auto (a failed, cut-off or silent start) is not Auto. The answer is kept
+   per connection and place for an hour (five minutes when the check could not tell), shared by the runs that ask at
+   once; a message started in Auto whose own stderr shows agy carried on in its default mode drops it, and the chat is
+   told. An **employee's attempt** always starts with every approval skipped: its only tools are Orbit's bridge, each
+   call of which Orbit's tool plane runs and governs, what Auto would make of the bridge's calls could not be observed
+   (agy offered Auto to no account an observation could use), and a model plane is a hardened container anyway. Each
+   run keeps its settings, deny rules included. A tool-less answer is held to what the binary was seen to offer started
+   in Auto AND with every approval skipped; an employee's model plane, started as an attempt starts. A chat's run-start
+   line says which mode a message started in. In every deployment today, that is the bypass.
 5. Documents, screenshots and an office's work may be confidential; storing them on the server does not keep them from
    the model's provider.
 
@@ -282,7 +319,11 @@ stays 0.6.0, and its archive is unchanged (`integrations/` is export-ignored). I
   workspace go ahead, and its classifier reviews every other action. PLAN is its plan mode (`--permission-mode plan`):
   read and plan, change nothing; the denied `ExitPlanMode` call's input becomes a durable `plan.proposed` event
   (bounded, redacted) and a Plan card whose *Run it in Autonomous* switches the mode and asks Claude to carry the plan
-  out, in the same conversation. No chat runs in `dontAsk` or any bypass mode.
+  out, in the same conversation. No Claude Code chat runs in `dontAsk` or any bypass mode. *Amended 2026-12-02
+  (0.8.1-rc03):* on Google Antigravity, AUTONOMOUS is agy's own Auto mode where agy says it holds, and its bypass
+  (`--dangerously-skip-permissions`) where it does not -- every container Orbit Web makes, which has no user namespaces
+  for agy's terminal sandbox; the run's sandbox holds what it does, as `--sandbox danger-full-access` is held for a
+  Codex chat in its own, and its deny rules still hold (Context, point 4).
 - **What Claude Code may do changes with the mode.** In Autonomous it creates, edits, renames and deletes files in its
   workspace and commits on the chat's branch (checked with the real CLI and these arguments); the classifier may refuse
   a destructive command on files that existed before the session unless the person asked. The allow-list

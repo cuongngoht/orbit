@@ -38,6 +38,15 @@ test("agy's stream becomes the chat's events: the conversation, the text joined 
   assert.equal(tool[1]?.type === "tool.completed" ? tool[1].data.output : null, "stub:orbit_echo", "agy's time stamps are not the tool's output");
   assert.deepEqual(m.result, { subtype: "success", isError: false, text: "DONE\n", costUsd: null, turns: 1, durationMs: 9200, permissionDenials: 0 });
   assert.deepEqual(m.finish(), [], "nothing was left open");
+  assert.equal(started?.type === "session.started" ? started.data.agyMode : null, undefined, "a run not started Autonomous names no mode");
+});
+
+test("an Autonomous message's start line says the mode agy was started in: its Auto mode, or every approval skipped", () => {
+  for (const agyMode of ["auto", "bypass"] as const) {
+    const m = new AgyStreamMapper({ runId: "run-2", requestedModel: "gemini-4-neon-high", requestedEffort: "medium", requestedMode: "autonomous", resumed: true, agyMode });
+    const started = m.push(REAL[0]).find((e) => e.type === "session.started");
+    assert.deepEqual(started?.type === "session.started" ? [started.data.agyMode, started.data.requestedMode, started.data.resumed] : null, [agyMode, "autonomous", true]);
+  }
 });
 
 test("a step that only closes with whitespace says nothing; an error, a refused tool and a cut-off run are said as they are", () => {
@@ -79,6 +88,13 @@ test("a run's command line and settings: its turn on stdin, its own agent, its f
   assert.deepEqual(args.slice(-4), ["--mode", "plan", "--conversation", "c-1"]);
   assert.deepEqual(JSON.parse(args[args.indexOf("--settings") + 1] as string), { toolPermission: "always-proceed", permissions: { allow: [], deny: settings.deny } });
   assert.ok(args.includes("--disable-slash-commands"));
+  // Autonomous, at the same place in the line: agy's Auto mode where agy said it holds -- or every approval skipped, with
+  // no mode beside it (agy's default carries the run); the same settings, deny rules and all, either way.
+  const auto = agyRunArgs({ model: "gemini-4-neon-high", agent: "orbit-chat-a", settings, conversationId: "c-1", mode: "auto" });
+  assert.deepEqual(auto.slice(-4), ["--mode", "auto", "--conversation", "c-1"]);
+  const bypass = agyRunArgs({ model: "gemini-4-neon-high", agent: "orbit-chat-a", settings, conversationId: null, mode: "bypass" });
+  assert.deepEqual([bypass[0], bypass.at(-1), bypass.includes("--mode")], ["-p=", "--dangerously-skip-permissions", false]);
+  assert.deepEqual(JSON.parse(bypass[bypass.indexOf("--settings") + 1] as string), { toolPermission: "always-proceed", permissions: { allow: [], deny: settings.deny } });
   assert.equal(agyTurnLine('Say "hi"\nthen go.'), '{"event":"user","message":{"content":"Say \\"hi\\"\\nthen go."}}\n');
   assert.deepEqual(agyToolOf("edit_file", { Path: "/w/a.ts" }), { name: "Edit", title: "Edit /w/a.ts" });
 });

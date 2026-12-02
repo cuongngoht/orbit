@@ -17,7 +17,7 @@ import { createServer, type IncomingMessage } from "node:http";
 import type { AddressInfo } from "node:net";
 import { join } from "node:path";
 import type { ProcessPort } from "../../infra/process/process.port.js";
-import { AGY_AGENTS_DIR, agyAgentFile, agyRunArgs, agyTurnLine, type AgyAgent, type AgySettings } from "./agy-agent.js";
+import { AGY_AGENTS_DIR, agyAgentFile, agyRunArgs, agyTurnLine, type AgyAgent, type AgyMode, type AgySettings } from "./agy-agent.js";
 
 type Json = Record<string, unknown>;
 const isRecord = (v: unknown): v is Json => typeof v === "object" && v !== null && !Array.isArray(v);
@@ -108,9 +108,11 @@ function standIn(): { server: ReturnType<typeof createServer>; seen: { first: st
   return { server, seen };
 }
 
-// One observation of `agent` run with `settings`, as a real run starts it -- but against the stand-in. An agent with an
-// MCP server runs it (Orbit's real bridge) against the stand-in's tool endpoint.
-export async function observeAgyOffered(d: AgyObserveDeps, o: { agent: AgyAgent; settings: AgySettings }): Promise<{ offered: string[]; system: string } | { unknown: string }> {
+// One observation of `agent` run with `settings` in `mode`, as a real run starts it -- but against the stand-in. An agent
+// with an MCP server runs it (Orbit's real bridge) against the stand-in's tool endpoint. (In `auto`, agy says its Auto
+// mode is not available to the stand-in's account and carries on in its default mode: the command line is the run's all
+// the same, and on agy 1.5.21 every mode offers what the agent names, and nothing else.)
+export async function observeAgyOffered(d: AgyObserveDeps, o: { agent: AgyAgent; settings: AgySettings; mode: AgyMode }): Promise<{ offered: string[]; system: string } | { unknown: string }> {
   const scratch = mkdtempSync(join(d.scratchParent, "agy-split-"));
   const home = join(scratch, "home");
   const cwd = join(scratch, "work");
@@ -122,7 +124,7 @@ export async function observeAgyOffered(d: AgyObserveDeps, o: { agent: AgyAgent;
     const port = (server.address() as AddressInfo).port;
     const agent = o.agent.mcp === null ? o.agent : { ...o.agent, mcp: { ...o.agent.mcp, env: { ORBIT_TOOL_URL: `http://127.0.0.1:${port}/tools`, ORBIT_RUN_TOKEN: "observation" } } };
     writeFileSync(join(home, ...AGY_AGENTS_DIR, o.agent.name, "agent.md"), agyAgentFile(agent), { mode: 0o600 });
-    const args = agyRunArgs({ model: "", agent: o.agent.name, settings: o.settings, conversationId: null, mode: null }).filter((_, i, all) => all[i] !== "--model" && all[i - 1] !== "--model");
+    const args = agyRunArgs({ model: "", agent: o.agent.name, settings: o.settings, conversationId: null, mode: o.mode }).filter((_, i, all) => all[i] !== "--model" && all[i - 1] !== "--model");
     const at = args.indexOf("--settings");
     args[at + 1] = JSON.stringify({ ...(JSON.parse(args[at + 1] as string) as Json), modelProvider: "gemini" });
     const env = { ...d.env, HOME: home, GEMINI_API_KEY: "orbit-observation-not-a-key", GOOGLE_GEMINI_BASE_URL: `http://127.0.0.1:${port}`, HTTPS_PROXY: "http://127.0.0.1:9", HTTP_PROXY: "http://127.0.0.1:9", NO_PROXY: "127.0.0.1,localhost", AGY_CLI_DISABLE_AUTO_UPDATE: "1" };

@@ -23,11 +23,15 @@ import { redactSecrets, tail } from "../../infra/security/redact.js";
 import { parseModelCatalog, PROBE_ARGS, PROBE_REQUEST } from "./claude-models.js";
 import { CODEX_BUNDLED_MODELS_ARGS, CODEX_MODELS_REQUEST, codexModelsOf, parseBundledCodexModels } from "./codex-models.js";
 import { CODEX_BRIDGE_MAIN, observeCodexSplit, observeCodexToolless, type CodexSplit } from "./codex-split.js";
-import { AGY_EMPLOYEE_SETTINGS, agyEmployeeAgent, neutralizedCodexModel } from "../../contexts/execution/infrastructure/employee-runtimes.js";
+import { AGY_EMPLOYEE_MODE, AGY_EMPLOYEE_SETTINGS, agyEmployeeAgent, neutralizedCodexModel } from "../../contexts/execution/infrastructure/employee-runtimes.js";
 import { sha256 } from "../../infra/accounts/stores.js";
 import { AGY_SIGN_IN_DIR, AGY_STATUS_ARGS, parseAgyModels, readAgyStatus, underPty } from "./agy-cli.js";
-import { agyAgentFile, type AgyAgent, type AgySettings } from "./agy-agent.js";
+import { agyAgentFile, type AgyAgent, type AgyMode, type AgySettings } from "./agy-agent.js";
+import { AGY_AUTONOMOUS_MODES, AgyAutoModes } from "./agy-autonomy.js";
 import { agySplitVerdict, agyToollessVerdict, observeAgyOffered, type AgySplit } from "./agy-split.js";
+
+// A mode an observation was made in, as a reason says it.
+const AGY_MODE_WORDS: Readonly<Record<AgyMode, string>> = { plan: "in its plan mode", auto: "in its Auto mode", bypass: "with every approval skipped" };
 import { supportOf } from "./methods.js";
 import {
   chatgptUnnamed,
@@ -84,8 +88,10 @@ export class ConnectionProbe {
   // A connection's raw Codex entries (by connection), and every observation made (by version and Orbit's entry's digest).
   private readonly codexEntries = new Map<string, { at: number; value: Promise<Map<string, Record<string, unknown>> | null> }>();
   private readonly observations = new Map<string, Promise<CodexSplit>>();
-  // Every observation of Google Antigravity made (by version and the agent's digest).
+  // Every observation of Google Antigravity made (by version, mode and the agent's digest).
   private readonly agyObservations = new Map<string, Promise<AgySplit>>();
+  // Whether agy's Auto mode holds for a connection, in the place its runs run (agy-autonomy.ts): agy's own answers, kept.
+  readonly agyModes = new AgyAutoModes();
 
   constructor(private readonly d: ProbeDeps) {}
 
@@ -372,18 +378,19 @@ export class ConnectionProbe {
   }
 
   // AN ANSWER ON GOOGLE ANTIGRAVITY (a CEO's, a research question's): whether the installed binary was observed offering
-  // the answer's agent (Orbit's fixed prompt, no tool) nothing that acts (agy-split.ts) -- observed once per version and
-  // agent.
+  // the answer's agent (Orbit's fixed prompt, no tool) nothing that acts (agy-split.ts) -- under EACH mode an answer may
+  // start in (agy's Auto mode where agy says it holds, every approval skipped elsewhere: agy-autonomy.ts), observed once
+  // per version, mode and agent.
   agyToollessProof(agent: AgyAgent, settings: AgySettings): Promise<AgySplit> {
-    return this.agyObserved(agent, settings, (o) => agyToollessVerdict({ ...o, prompt: agent.body }));
+    return this.agyObservedIn(AGY_AUTONOMOUS_MODES, agent, settings, (o) => agyToollessVerdict({ ...o, prompt: agent.body }));
   }
 
   // AN EMPLOYEE'S MODEL PLANE ON GOOGLE ANTIGRAVITY: whether the installed binary was observed offering an employee's
-  // agent (Orbit's bridge its one MCP server, no tool of agy's own) Orbit's tools alone -- observed once per version and
-  // agent.
+  // agent (Orbit's bridge its one MCP server, no tool of agy's own) Orbit's tools alone -- under the one mode an attempt
+  // starts in (every approval skipped: employee-runtimes.ts), observed once per version and agent.
   agySplitProof(agent: AgyAgent, settings: AgySettings): Promise<AgySplit> {
     const server = agent.mcp?.name ?? "";
-    return this.agyObserved(agent, settings, (o) => agySplitVerdict({ offered: o.offered, server }));
+    return this.agyObservedIn([AGY_EMPLOYEE_MODE], agent, settings, (o) => agySplitVerdict({ offered: o.offered, server }));
   }
 
   // Whether an employee's agent -- no tool of agy's own, Orbit's real bridge its one MCP server -- is held to Orbit's tools
@@ -393,16 +400,25 @@ export class ConnectionProbe {
     return this.agySplitProof(agent, AGY_EMPLOYEE_SETTINGS);
   }
 
-  private async agyObserved(agent: AgyAgent, settings: AgySettings, verdict: (o: { offered: string[]; system: string }) => AgySplit): Promise<AgySplit> {
+  // Held only when observed held under every mode given: the first that is not says why -- and, when it was seen offering
+  // what it may not, in which mode.
+  private async agyObservedIn(modes: readonly AgyMode[], agent: AgyAgent, settings: AgySettings, verdict: (o: { offered: string[]; system: string }) => AgySplit): Promise<AgySplit> {
+    const each = await Promise.all(modes.map(async (mode) => ({ mode, held: await this.agyObserved(agent, settings, mode, verdict) })));
+    const refused = each.find((e) => e.held.split === "no");
+    if (refused !== undefined) return { split: "no", reason: `${refused.held.reason ?? "it was not held"} (started ${AGY_MODE_WORDS[refused.mode]})` };
+    return each.find((e) => e.held.split === "unknown")?.held ?? { split: "yes", reason: null };
+  }
+
+  private async agyObserved(agent: AgyAgent, settings: AgySettings, mode: AgyMode, verdict: (o: { offered: string[]; system: string }) => AgySplit): Promise<AgySplit> {
     const installation = await this.installation("agy", INSTALLATION_MS);
     if (installation.state !== "installed") return { split: "unknown", reason: "Google Antigravity is not installed here" };
-    const key = `${installation.version ?? ""}:${sha256(`${agyAgentFile(agent)}\n${JSON.stringify(settings)}`)}`;
+    const key = `${installation.version ?? ""}:${mode}:${sha256(`${agyAgentFile(agent)}\n${JSON.stringify(settings)}`)}`;
     let observed = this.agyObservations.get(key);
     if (observed === undefined) {
       const scratchParent = join(this.d.config.data.home, "agy-probe");
       mkdirSync(scratchParent, { recursive: true, mode: 0o700 });
       const { HOME: _home, ...env } = agyEnv(this.d.config, scratchParent);
-      observed = observeAgyOffered({ process: this.d.process, agy: this.binaryOf("agy"), scratchParent, env, timeoutMs: OBSERVATION_TIMEOUT_MS }, { agent, settings })
+      observed = observeAgyOffered({ process: this.d.process, agy: this.binaryOf("agy"), scratchParent, env, timeoutMs: OBSERVATION_TIMEOUT_MS }, { agent, settings, mode })
         .then((o) => ("unknown" in o ? { split: "unknown" as const, reason: o.unknown } : verdict(o)))
         .catch((err: unknown) => ({ split: "unknown" as const, reason: `the observation failed: ${err instanceof Error ? err.message : String(err)}`.slice(0, 300) }));
       this.agyObservations.set(key, observed);

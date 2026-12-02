@@ -9,6 +9,10 @@
 //   * It runs only in a sandbox of the run's own (a container holding this chat's places and nothing else of Orbit
 //     Web's), with `always-proceed`: the container holds what it does, as Codex's container run is held. Its file tools
 //     are still denied the connection's home (its Google sign-in) and the control plane's rooms.
+//   * An Autonomous message starts in agy's own Auto mode where agy says Auto holds for the connection in the run's
+//     sandbox, and with every approval skipped (`--dangerously-skip-permissions`) where it does not -- in a container,
+//     which has no user namespaces for agy's terminal sandbox, always the latter (agy-autonomy.ts). A Plan message starts
+//     in `--mode plan`. Each keeps the same tools and the same deny rules, which hold in every mode (observed).
 //   * Each message is one `agy -p`; the next resumes its conversation (its id is kept as the chat's CLI session).
 import type { EffortChoice, ModeChoice, ModelChoice } from "@orbit-web/contracts";
 import { redactSecrets } from "../../infra/security/redact.js";
@@ -46,10 +50,11 @@ export function agyChatAgent(o: { name: string; policy: AgyChatPolicy; note: str
   return { name: o.name, description: "Orbit Web's chat agent for one message.", tools: agyChatTools(o.policy), excludeDefaults: false, mcp: null, body };
 }
 
-// The run's settings: its tools proceed (the run's own container holds them); its file tools never reach `denied` -- agy's
-// rules are categories, not tool names: `write_file(<dir>)` refuses edit_file and write_file alike under it (observed on
-// agy 1.5.21) -- and no MCP server is reached at all (`mcp(*)`): a chat has none. Its commands are held by the container
-// alone, as a Claude Code chat's are (these rules are the file tools' defence in depth).
+// The run's settings, in every mode: its tools proceed (the run's own container holds them); its file tools never reach
+// `denied` -- agy's rules are categories, not tool names: `write_file(<dir>)` refuses edit_file and write_file alike under
+// it (observed on agy 1.5.21, also with every approval skipped) -- and no MCP server is reached at all (`mcp(*)`): a chat
+// has none. Its commands are held by the container alone, as a Claude Code chat's are (these rules are the file tools'
+// defence in depth).
 export const agyChatSettings = (denied: readonly string[]): AgySettings => ({ toolPermission: "always-proceed", allow: [], deny: [...denied.flatMap((d) => [`read_file(${d})`, `write_file(${d})`]), "mcp(*)"] });
 
 // What agy reports as steps that are neither words nor a tool: they say nothing to the chat. Any other kind of step is
@@ -94,7 +99,8 @@ export class AgyStreamMapper {
   private readonly tools = new Set<string>();
   private lastText: string | null = null;
 
-  constructor(private readonly o: { runId: string; requestedModel: ModelChoice; requestedEffort: EffortChoice; requestedMode: ModeChoice; resumed: boolean }) {}
+  // `agyMode`: the mode an Autonomous chat's message was started in (its run-start line says it); absent for any other run.
+  constructor(private readonly o: { runId: string; requestedModel: ModelChoice; requestedEffort: EffortChoice; requestedMode: ModeChoice; resumed: boolean; agyMode?: "auto" | "bypass" }) {}
 
   push(event: unknown): MappedEvent[] {
     if (!isRecord(event)) return [];
@@ -120,7 +126,7 @@ export class AgyStreamMapper {
     return [
       {
         type: "session.started",
-        data: { runtime: "agy", claudeSessionId: conversationId, claudeCodeVersion: null, model, requestedModel: this.o.requestedModel, requestedEffort: this.o.requestedEffort, requestedMode: this.o.requestedMode, permissionMode: str(init.permission_mode), plugins: [], orbitLoaded: false, orbitVersion: null, resumed: this.o.resumed },
+        data: { runtime: "agy", claudeSessionId: conversationId, claudeCodeVersion: null, model, requestedModel: this.o.requestedModel, requestedEffort: this.o.requestedEffort, requestedMode: this.o.requestedMode, permissionMode: str(init.permission_mode), plugins: [], orbitLoaded: false, orbitVersion: null, resumed: this.o.resumed, ...(this.o.agyMode !== undefined ? { agyMode: this.o.agyMode } : {}) },
       },
     ];
   }

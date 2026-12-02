@@ -14,14 +14,30 @@
 //     so every run's agent has a name of its own (agyAgentName) that no repository can know.
 //   * Headless, agy's default `request-review` refuses whatever would need a person's approval (an MCP call too); a run
 //     is let through by `--settings` (never saved): an allow rule, or `always-proceed` with deny rules (a directory's
-//     path denies everything under it).
+//     path denies everything under it, matched against the path as the kernel resolves it: a rule written through a
+//     link denies nothing) -- or, since 2026-12-02 (the second amendment), by its mode (AgyMode).
 //   * The turn is one stdin line (`-p= --input-format stream-json`); `--conversation <id>` resumes, in the same home.
 import { createHash } from "node:crypto";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import type { ProcessPort } from "../../infra/process/process.port.js";
 
-export type AgyMode = "plan" | null;
+// HOW A RUN OF agy IS STARTED: a Plan chat, or Autonomous -- every other run (ADR 0061, point 4, second amendment of
+// 2026-12-02; observed on agy 1.5.21, on macOS and in a container hardened as Orbit Web's are):
+//   plan    `--mode plan`. agy says it "has no effect while slash command expansion is disabled", and every run of Orbit
+//           Web disables it: a Plan chat reads only because its agent is offered nothing that writes and its workspace is
+//           mounted read-only (agy-chat.ts) -- not because of this flag.
+//   auto    `--mode auto`: agy's own Auto mode (edits and safe commands approved, commands run in agy's terminal sandbox,
+//           what cannot be undone still asked for -- and refused, headless), only where agy said it holds (agy-autonomy.ts).
+//   bypass  `--dangerously-skip-permissions`: no approval asked at all. What the model is offered is still its agent's
+//           alone, and a deny rule still holds (seen: a read, a write, an edit and an MCP call each refused).
+export type AgyMode = "plan" | "auto" | "bypass";
+
+const AGY_MODE_FLAGS: Readonly<Record<AgyMode, readonly string[]>> = {
+  plan: ["--mode", "plan"],
+  auto: ["--mode", "auto"],
+  bypass: ["--dangerously-skip-permissions"],
+};
 
 export interface AgyMcpServer {
   name: string;
@@ -75,7 +91,7 @@ export interface AgySettings {
 export const agySettingsJson = (s: AgySettings): string => JSON.stringify({ toolPermission: s.toolPermission, permissions: { allow: s.allow, deny: s.deny } });
 
 // The command line of one turn: print mode, its turn on stdin, its stream on stdout, as the run's own agent, with its own
-// settings; slash commands and skills are never expanded from what a person typed.
+// settings and its mode; slash commands and skills are never expanded from what a person typed.
 export function agyRunArgs(o: { model: string; agent: string; settings: AgySettings; conversationId: string | null; mode: AgyMode }): string[] {
   return [
     "-p=",
@@ -90,7 +106,7 @@ export function agyRunArgs(o: { model: string; agent: string; settings: AgySetti
     "--settings",
     agySettingsJson(o.settings),
     "--disable-slash-commands",
-    ...(o.mode === "plan" ? ["--mode", "plan"] : []),
+    ...AGY_MODE_FLAGS[o.mode],
     ...(o.conversationId !== null ? ["--conversation", o.conversationId] : []),
   ];
 }
@@ -109,7 +125,9 @@ export function contentAgent(prefix: string, a: Omit<AgyAgent, "name">): AgyAgen
 }
 
 
-// An answer holds no tool: nothing to approve, so nothing approved -- whatever would need a person is refused headless.
+// An answer holds no tool: nothing to approve, so nothing approved -- whatever would need a person is refused headless
+// (in agy's Auto mode, or its default one). Started with every approval skipped it is still offered nothing that acts:
+// observed under each mode it may start in (agy-split.ts), and a step of any tool stops it all the same.
 export const AGY_TOOLLESS_SETTINGS: AgySettings = { toolPermission: "request-review", allow: [], deny: [] };
 
 // ---- a run's own HOME ---------------------------------------------------------------------------------------------------

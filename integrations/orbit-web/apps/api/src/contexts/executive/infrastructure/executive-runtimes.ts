@@ -14,15 +14,17 @@
 //   - input():     what the CEO is asked, as the CLI reads it on stdin (Google Antigravity: one stream-json turn).
 //
 // Google Antigravity answers as an agent of Orbit's own with no tool at all (agy-agent.ts), OBSERVED offering its model
-// nothing that acts on the installed binary (agy-split.ts), once per version; a step that is a tool stops the turn. A
-// runtime with no row cannot answer in CEO Chat: the turn is refused as runtime_unsupported, saying why.
+// nothing that acts on the installed binary (agy-split.ts) under each mode it may start in, once per version; a step that
+// is a tool stops the turn. A runtime with no row cannot answer in CEO Chat: the turn is refused as runtime_unsupported,
+// saying why.
 import type { EffortChoice, ModelChoice, RuntimeKind } from "@orbit-web/contracts";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import type { AppConfig } from "../../../config/config.js";
 import { agyEnv, claudeEnv, codexEnv } from "../../../infra/process/env.js";
 import { AgyStreamMapper } from "../../../modules/claude-runner/agy-chat.js";
-import { AGY_TOOLLESS_SETTINGS, agyAgentName, agyRunArgs, agyRunWorkdir, agyTurnLine, contentAgent, makeAgyRunHome, type AgyAgent } from "../../../modules/connections/agy-agent.js";
+import { AGY_TOOLLESS_SETTINGS, agyAgentName, agyRunArgs, agyRunWorkdir, agyTurnLine, contentAgent, makeAgyRunHome, type AgyAgent, type AgyMode } from "../../../modules/connections/agy-agent.js";
+import { checkAgyAuto } from "../../../modules/connections/agy-autonomy.js";
 import type { ProcessPort } from "../../../infra/process/process.port.js";
 import { CodexStreamMapper } from "../../../modules/claude-runner/codex-chat.js";
 import { StreamMapper, type MappedEvent, type ResultInfo } from "../../../modules/claude-runner/stream-mapper.js";
@@ -47,6 +49,12 @@ export interface ChatStreamMapper {
 // entry, the one observed), or none (Claude Code) -- or why it cannot answer.
 export type ToollessProof = { ok: true; modelEntry: string | null } | { ok: false; reason: string };
 
+// How an answer is started, decided where it runs (prepare) and given to its command line (args); the turn runner only
+// passes it on. Google Antigravity: the mode it starts in (agy-autonomy.ts).
+export interface ExecutiveStart {
+  agyMode: AgyMode;
+}
+
 export interface ExecutiveRuntime {
   readonly kind: "claude" | "codex" | "agy";
   // What an outcome names the CLI (decideOutcome's `cli`).
@@ -55,16 +63,17 @@ export interface ExecutiveRuntime {
   toolless(probe: ConnectionProbe | null, rc: RunConnection, model: string): Promise<ToollessProof>;
   binary(config: AppConfig): string;
   // The command line, the fixed system prompt inside it; what the CEO is asked arrives on stdin.
-  args(o: { model: string; effort: string | null; maxBudgetUsd: number | null; modelFile: string | null; runId?: string }): string[];
+  args(o: { model: string; effort: string | null; maxBudgetUsd: number | null; modelFile: string | null; runId?: string; start?: ExecutiveStart }): string[];
   // The connection's own home (and key); governance's variables are added by the runner, whatever the runtime.
   env(config: AppConfig, rc: RunConnection): Record<string, string>;
   mapper(o: { runId: string; model: string; effort: string | null; cwd: string }): ChatStreamMapper;
   violation(raw: Json): string | null;
   // What is asked, as the CLI reads it on stdin (absent: the prompt's own text).
   input?(prompt: string): string;
-  // Made where the CLI runs, before it starts (Google Antigravity: a HOME of the answer's own): what it adds to the
-  // run's environment, where the CLI starts, and a room of the server's own to remove once it ended (null: none).
-  prepare?(o: { port: ProcessPort; sandboxed: boolean; config: AppConfig; connectionHome: string; runId: string }): Promise<{ env: Record<string, string>; cwd: string; cleanup: string | null }>;
+  // Made where the CLI runs, before it starts (Google Antigravity: a HOME of the answer's own, and the mode it starts
+  // in): what it adds to the run's environment (`env`: the run's own so far), where the CLI starts, a room of the
+  // server's own to remove once it ended (null: none), and how it starts.
+  prepare?(o: { port: ProcessPort; sandboxed: boolean; config: AppConfig; connectionHome: string; runId: string; connectionId: string; model: string; env: Record<string, string>; probe: ConnectionProbe | null }): Promise<{ env: Record<string, string>; cwd: string; cleanup: string | null; start?: ExecutiveStart }>;
 }
 
 export const CLAUDE_EXECUTIVE: ExecutiveRuntime = {
@@ -136,20 +145,30 @@ export const AGY_EXECUTIVE: ExecutiveRuntime = {
     return held.split === "yes" ? { ok: true, modelEntry: null } : { ok: false, reason: held.reason ?? "it was not observed answering with no tool" };
   },
   binary: (config) => config.binaries.agy,
+  // Autonomous: in the mode prepare found where the answer runs -- with every approval skipped when none was found.
   args: (o) => {
     if (o.runId === undefined || o.runId === "") throw new Error("Google Antigravity's answer runs as an agent of the run's own id: none was given");
-    return agyRunArgs({ model: o.model, agent: agyAgentName("answer", o.runId), settings: AGY_TOOLLESS_SETTINGS, conversationId: null, mode: null });
+    return agyRunArgs({ model: o.model, agent: agyAgentName("answer", o.runId), settings: AGY_TOOLLESS_SETTINGS, conversationId: null, mode: o.start?.agyMode ?? "bypass" });
   },
   env: (config, rc) => agyEnv(config, rc.configDir),
   mapper: (o) => new AgyStreamMapper({ runId: o.runId, requestedModel: o.model as ModelChoice, requestedEffort: o.effort as EffortChoice, requestedMode: "plan", resumed: false }),
   violation: agyAnswerViolation,
   input: agyTurnLine,
   // A HOME of the answer's own, made where it runs: the sign-in copied in, the agent under the answer's own name --
-  // nothing of the connection's home a chat could have written there (agy-agent.ts makeAgyRunHome).
+  // nothing of the connection's home a chat could have written there (agy-agent.ts makeAgyRunHome). An answer is
+  // Autonomous: agy's Auto mode where agy says Auto holds for this connection there (one start of the answer's own
+  // command line in `--mode auto`, its input closed, answered once and kept), every approval skipped anywhere else
+  // (agy-autonomy.ts) -- its agent holds no tool in either (observed: agyToollessProof).
   prepare: async (o) => {
-    const made = await makeAgyRunHome(o.port, { node: o.config.binaries.node, sandboxed: o.sandboxed, serverHome: o.config.data.home, runId: o.runId, connectionHome: o.connectionHome, agent: { ...AGY_ANSWER_AGENT, name: agyAgentName("answer", o.runId) } });
+    const agent = agyAgentName("answer", o.runId);
+    const made = await makeAgyRunHome(o.port, { node: o.config.binaries.node, sandboxed: o.sandboxed, serverHome: o.config.data.home, runId: o.runId, connectionHome: o.connectionHome, agent: { ...AGY_ANSWER_AGENT, name: agent } });
     if ("error" in made) throw new Error(made.error);
-    return { env: agyEnv(o.config, made.home), cwd: agyRunWorkdir(made.home), cleanup: o.sandboxed ? null : made.home };
+    const env = agyEnv(o.config, made.home);
+    const cwd = agyRunWorkdir(made.home);
+    const args = agyRunArgs({ model: o.model, agent, settings: AGY_TOOLLESS_SETTINGS, conversationId: null, mode: "auto" });
+    const check = () => checkAgyAuto(o.port, { agy: o.config.binaries.agy, args, cwd, env: { ...o.env, ...env } });
+    const agyMode: AgyMode = o.probe === null ? "bypass" : (await o.probe.agyModes.modeFor({ connectionId: o.connectionId, place: o.sandboxed ? "sandbox" : "server", check })).mode;
+    return { env, cwd, cleanup: o.sandboxed ? null : made.home, start: { agyMode } };
   },
 };
 

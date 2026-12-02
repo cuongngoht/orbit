@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { test } from "node:test";
 import type { AppConfig } from "../../../config/config.js";
 import type { MappedEvent } from "../../../modules/claude-runner/stream-mapper.js";
+import { AgyAutoModes } from "../../../modules/connections/agy-autonomy.js";
 import type { ConnectionProbe } from "../../../modules/connections/probe.js";
 import type { RunConnection } from "../../../modules/connections/run-connections.js";
 import { AGY_ANSWER_AGENT, AGY_EXECUTIVE, agyAnswerViolation, CLAUDE_EXECUTIVE, CODEX_EXECUTIVE, codexAnswerViolation, EXECUTIVE_RUNTIMES, executiveRuntimeOf, type ExecutiveRuntime } from "./executive-runtimes.js";
@@ -145,15 +146,58 @@ test("Google Antigravity: an agent of Orbit's own with no tool -- the fixed prom
   assert.match(agyAnswerViolation({ event: "step_update", step_update: { step_type: "browser_action" } }) ?? "", /started a tool \(browser_action\)/, "a kind nobody has seen stops it (fail closed)");
   assert.equal(agyAnswerViolation({ event: "step_update", step_update: { step_type: "checkpoint" } }), null);
   assert.match(AGY_EXECUTIVE.args({ model: "m", effort: null, maxBudgetUsd: null, modelFile: null, runId: "4F1A-9b2c" })[AGY_EXECUTIVE.args({ model: "m", effort: null, maxBudgetUsd: null, modelFile: null, runId: "4F1A-9b2c" }).indexOf("--agent") + 1] ?? "", /^orbit-answer-4f1a9b2c$/, "the answer's own name");
+  // Autonomous: in the mode its prepare found where it runs -- with every approval skipped when none was found.
+  assert.ok(args.includes("--dangerously-skip-permissions") && !args.includes("--mode"), "no mode found: approvals skipped");
+  const auto = AGY_EXECUTIVE.args({ model: "m", effort: null, maxBudgetUsd: null, modelFile: null, runId: "r-7", start: { agyMode: "auto" } });
+  assert.deepEqual([auto[auto.indexOf("--mode") + 1], auto.includes("--dangerously-skip-permissions")], ["auto", false]);
 });
 
-test("Google Antigravity's answer runs in a HOME of its own, made where it runs by that place's node: the sign-in copied in, the answer's agent", async () => {
+// A port that answers node's script, and agy's start in `--mode auto` with what `said` says (stderr, or an `init`).
+function placeOf(said: { stderr?: string; init?: boolean }) {
   const spawned: { file: string; args: readonly string[]; env: Record<string, string>; cwd: string }[] = [];
-  const port = { spawn: (file: string, args: readonly string[], o: { cwd: string; env: Record<string, string> }) => (spawned.push({ file, args, env: o.env, cwd: o.cwd }), { closeInput: () => undefined, exited: Promise.resolve({ code: 0, signal: null, spawnError: null }) }) } as unknown as Parameters<NonNullable<ExecutiveRuntime["prepare"]>>[0]["port"];
+  const port = {
+    spawn: (file: string, args: readonly string[], o: { cwd: string; env: Record<string, string> }) => {
+      spawned.push({ file, args, env: o.env, cwd: o.cwd });
+      const agy = file === "agy";
+      return {
+        onStdout: (l: (c: string) => void) => (agy && said.init === true ? l('{"event":"init","conversation_id":"c","init":{"permission_mode":"request-review"}}\n') : undefined),
+        onStderr: (l: (c: string) => void) => (agy && said.stderr !== undefined ? l(said.stderr) : undefined),
+        closeInput: () => undefined,
+        kill: () => undefined,
+        exited: Promise.resolve({ code: 0, signal: null, spawnError: null }),
+      };
+    },
+  } as unknown as Parameters<NonNullable<ExecutiveRuntime["prepare"]>>[0]["port"];
+  return { port, spawned };
+}
+
+test("Google Antigravity's answer runs in a HOME of its own, made where it runs by that place's node: the sign-in copied in, the answer's agent", async () => {
+  const { port, spawned } = placeOf({});
   const cfg = { binaries: { node: "/usr/local/bin/node", agy: "agy" }, data: { home: "/data/home" }, sourceEnv: {}, governance: { deployment: "single" } } as unknown as AppConfig;
-  const made = await AGY_EXECUTIVE.prepare?.({ port, sandboxed: true, config: cfg, connectionHome: "/data/connections/a/c1/agy", runId: "r1" });
+  const made = await AGY_EXECUTIVE.prepare?.({ port, sandboxed: true, config: cfg, connectionHome: "/data/connections/a/c1/agy", runId: "r1", connectionId: "c1", model: "gemini-4-neon-high", env: {}, probe: null });
   assert.deepEqual([spawned[0]?.file, spawned[0]?.args[0], spawned[0]?.cwd], ["/usr/local/bin/node", "-e", "/tmp"]);
   assert.deepEqual([spawned[0]?.env.ORBIT_AGY_HOME, spawned[0]?.env.ORBIT_AGY_CONNECTION_HOME, spawned[0]?.env.ORBIT_AGY_AGENT_NAME], ["/tmp/orbit-agy-r1", "/data/connections/a/c1/agy", "orbit-answer-r1"], "the sign-in read from the connection's home without following a link");
   assert.match(spawned[0]?.env.ORBIT_AGY_AGENT ?? "", /\ntools: \[\]\n/);
   assert.deepEqual([made?.env.HOME, made?.cwd, made?.cleanup], ["/tmp/orbit-agy-r1", "/tmp/orbit-agy-r1/work", null], "in its sandbox's own tmpfs: nothing of the server's to remove");
+  assert.deepEqual([made?.start, spawned.length], [{ agyMode: "bypass" }, 1], "nothing here can ask agy: approvals skipped, nothing more started");
+});
+
+test("Google Antigravity's answer is Autonomous: agy's Auto mode where agy says it holds there, every approval skipped where it says it does not -- asked once per connection and place", async () => {
+  const cfg = { binaries: { node: "/usr/local/bin/node", agy: "agy" }, data: { home: "/data/home" }, sourceEnv: {}, governance: { deployment: "single" } } as unknown as AppConfig;
+  const probe = { agyModes: new AgyAutoModes() } as unknown as ConnectionProbe;
+  const inputs = (port: Parameters<NonNullable<ExecutiveRuntime["prepare"]>>[0]["port"], runId: string, connectionId: string) => ({ port, sandboxed: true, config: cfg, connectionHome: "/data/connections/a/c1/agy", runId, connectionId, model: "gemini-4-neon-high", env: { HTTPS_PROXY: "http://proxy:3128" }, probe });
+
+  const refused = placeOf({ stderr: "warning: --mode auto is not available because the terminal sandbox is not available on this host; continuing in the default mode.\n" });
+  const made = await AGY_EXECUTIVE.prepare?.(inputs(refused.port, "r1", "c1"));
+  const check = refused.spawned[1];
+  assert.deepEqual([check?.file, check?.args[0], check?.args[check.args.indexOf("--mode") + 1], check?.args.includes("--conversation"), check?.cwd], ["agy", "-p=", "auto", false, "/tmp/orbit-agy-r1/work"], "the answer's own command line in Auto mode, in its own HOME");
+  assert.deepEqual([check?.env.HOME, check?.env.HTTPS_PROXY], ["/tmp/orbit-agy-r1", "http://proxy:3128"], "with the run's environment (its governance's proxy too)");
+  assert.deepEqual(made?.start, { agyMode: "bypass" });
+
+  const again = placeOf({ init: true });
+  assert.deepEqual((await AGY_EXECUTIVE.prepare?.(inputs(again.port, "r2", "c1")))?.start, { agyMode: "bypass" }, "agy's answer is kept for the connection: not asked again");
+  assert.equal(again.spawned.length, 1);
+
+  const holds = placeOf({ init: true });
+  assert.deepEqual((await AGY_EXECUTIVE.prepare?.(inputs(holds.port, "r3", "c2")))?.start, { agyMode: "auto" }, "another connection, where agy starts and says nothing against Auto");
 });

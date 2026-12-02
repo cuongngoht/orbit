@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { RuntimeCapabilities } from "@orbit-web/contracts";
 import { agyAgentFile } from "../../../modules/connections/agy-agent.js";
-import { AGY_EMPLOYEE_SETTINGS, AGY_RUNTIME, agyEmployeeAgent, agyFold, CLAUDE_RUNTIME, CODEX_EMPLOYEE_FEATURES_OFF, CODEX_RUNTIME, codexArgs, codexEnv, codexFold, emptyFacts, employeeReadiness, neutralizedCodexModel } from "./employee-runtimes.js";
+import { AGY_EMPLOYEE_MODE, AGY_EMPLOYEE_SETTINGS, AGY_RUNTIME, agyEmployeeAgent, agyFold, CLAUDE_RUNTIME, CODEX_EMPLOYEE_FEATURES_OFF, CODEX_RUNTIME, codexArgs, codexEnv, codexFold, emptyFacts, employeeReadiness, neutralizedCodexModel } from "./employee-runtimes.js";
 
 const caps = (toolPlaneSplit: RuntimeCapabilities["toolPlaneSplit"]): RuntimeCapabilities => ({ start: "yes", stream: "yes", cancel: "yes", resume: "yes", usage: "yes", webSearch: "yes", toolPlaneSplit, pluginObservation: "yes" });
 const input = { model: "gpt-5.5", effort: "high", webSearch: false, bridge: { command: "node", args: ["/opt/orbit-web/bridge/main.js"], env: { ORBIT_TOOL_URL: "http://orbit-web/api/runtime/tools", ORBIT_RUN_TOKEN: "t" } }, systemPrompt: "You are Ana.", sessionId: "s" };
@@ -87,6 +87,8 @@ test("Google Antigravity's model plane, as observed on agy 1.5.21: the attempt's
   assert.deepEqual([args[args.indexOf("--agent") + 1], args[args.indexOf("--model") + 1]], ["orbit-employee-s", "gpt-5.5"]);
   assert.deepEqual(JSON.parse(args[args.indexOf("--settings") + 1] as string), { toolPermission: "request-review", permissions: { allow: ["mcp(orbit_tools/*)"], deny: [] } });
   assert.deepEqual(AGY_EMPLOYEE_SETTINGS.allow, ["mcp(orbit_tools/*)"]);
+  // Autonomous in every place: every approval skipped, never agy's Auto mode -- no call of the bridge waits on a review.
+  assert.deepEqual([AGY_EMPLOYEE_MODE, args.includes("--dangerously-skip-permissions"), args.includes("--mode")], ["bypass", true, false]);
   assert.deepEqual(AGY_RUNTIME.env({ PATH: "/p" }, "/connection/agy", null), { PATH: "/p", HOME: "/connection/agy", BROWSER: "true", AGY_CLI_DISABLE_AUTO_UPDATE: "1" });
 });
 

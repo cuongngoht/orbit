@@ -43,6 +43,9 @@ const light: Theme = {
   colorNeutralForeground2: "#525049",
   colorNeutralForeground3: "#76736a",
   colorNeutralForeground4: "#9a968c",
+  colorNeutralBackgroundDisabled: "#eeece6",
+  colorNeutralForegroundDisabled: "#7d796f",
+  colorNeutralStrokeDisabled: "#dedbd2",
 };
 
 const dark: Theme = {
@@ -64,6 +67,9 @@ const dark: Theme = {
   colorNeutralForeground2: "#c5c2b9",
   colorNeutralForeground3: "#969288",
   colorNeutralForeground4: "#716e66",
+  colorNeutralBackgroundDisabled: "#2d2c28",
+  colorNeutralForegroundDisabled: "#8a867c",
+  colorNeutralStrokeDisabled: "#3e3c36",
 };
 
 export function useSystemDark(): boolean {

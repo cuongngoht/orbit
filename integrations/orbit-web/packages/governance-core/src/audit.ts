@@ -20,8 +20,8 @@ export type AuditValue = string | number | boolean | null;
 const row = <K extends string>(summary: string, ...data: K[]) => ({ summary, data });
 
 export const AUDIT_EVENTS = {
-  "account.created": row("An account was created for a verified Claude identity, the first time it signed in.", "provider"),
-  "auth.signed_in": row("A browser finished the Claude sign-in and was given a session of the account.", "sessionId"),
+  "account.created": row("An Orbit account was created.", "provider"),
+  "auth.signed_in": row("A browser signed in to Orbit Web and was given a session of the account.", "sessionId"),
   "auth.signed_out": row("A browser's session of the account ended.", "sessionId", "reason"),
   "auth.account.ended": row("The account stopped being the runtime's: every browser session of it ended.", "reason"),
   "auth.sessions.revoked": row("Browser sessions of the account were revoked from the installation's own terminal.", "sessions", "reason"),

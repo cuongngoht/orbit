@@ -223,4 +223,17 @@ describe("Schedule", () => {
       missedPolicy: "catch_up_each",
     });
   });
+
+  test("UTC next runs do not duplicate UTC, and an empty roster explains why no employee can be chosen", async () => {
+    fakeApi()
+      .on("GET", "/api/schedules", () => [])
+      .on("GET", "/api/office/roster", () => roster({ employees: [] }))
+      .on("POST", "/api/schedules/preview", () => [{ dueAt: "2027-01-01T08:00:00.000Z", local: "2027-01-01T08:00", periodKey: "2026-12", periodStart: "2026-12-01", periodEnd: "2026-12-31" }]);
+    renderLive(<OfficeView page="schedule" item={null} tab={null} go={vi.fn()} account={authAccount({ timezone: "UTC" })} />);
+    await userEvent.click(await screen.findByRole("button", { name: "New schedule" }));
+    const form = await screen.findByRole("form", { name: "New schedule" });
+    expect(await within(form).findByText("2027-01-01 08:00 UTC · period 2026-12")).toBeInTheDocument();
+    expect(within(form).getByText("Hire an employee in Office → Overview before creating a schedule.")).toBeInTheDocument();
+    expect(within(form).getByRole("combobox", { name: /^Employee/ })).toBeDisabled();
+  });
 });

@@ -161,6 +161,8 @@ export function Composer(p: ComposerProps) {
   const [active, setActive] = useState(0);
   // The text the menu was closed at with Escape: it stays closed until the text changes.
   const [dismissed, setDismissed] = useState<string | null>(null);
+  // True only when the `/` button inserted a lone `/` into an empty box, so cancelling removes that stray `/`.
+  const slashButtonInserted = useRef(false);
   const input = useRef<HTMLTextAreaElement>(null);
   const picker = useRef<HTMLInputElement>(null);
   const images = useImageAttachments(p.onUploadImage);
@@ -183,6 +185,7 @@ export function Composer(p: ComposerProps) {
           ? t("chat.composer.sendDisabledEmpty")
           : null;
   const edit = (value: string) => {
+    if (value !== "/") slashButtonInserted.current = false;
     setText(value);
     setActive(0);
     p.onDraftChange?.(value);
@@ -194,6 +197,7 @@ export function Composer(p: ComposerProps) {
     if (el.scrollHeight > 0) el.style.height = `${el.scrollHeight}px`;
   }, [text, isMobile]);
   const clear = () => {
+    slashButtonInserted.current = false;
     edit("");
     images.clear();
   };
@@ -212,22 +216,37 @@ export function Composer(p: ComposerProps) {
     if (result !== false) clear();
   };
   const pick = (c: SlashCommand) => {
+    slashButtonInserted.current = false;
     edit(`/${c.name} `);
     input.current?.focus();
   };
+  const dismissSlash = () => {
+    if (slashButtonInserted.current && text === "/") {
+      slashButtonInserted.current = false;
+      setDismissed(null);
+      edit("");
+      return;
+    }
+    slashButtonInserted.current = false;
+    setDismissed(text);
+  };
   const toggleSlash = () => {
     if (open) {
-      setDismissed(text);
+      dismissSlash();
       return;
     }
     setDismissed(null);
-    if (!text.startsWith("/")) edit("/");
+    if (!text.startsWith("/")) {
+      const wasEmpty = text === "";
+      edit("/");
+      slashButtonInserted.current = wasEmpty;
+    }
     input.current?.focus();
   };
   // The menu's keys, while it offers something; true when the key was its.
   const menuKey = (e: KeyboardEvent<HTMLTextAreaElement>): boolean => {
     if (open && e.key === "Escape") {
-      setDismissed(text);
+      dismissSlash();
       return true;
     }
     if (!offering) return false;
@@ -244,7 +263,7 @@ export function Composer(p: ComposerProps) {
     <div className={s.wrap}>
       {p.above}
       <div className={s.anchor}>
-        {open && <SlashMenu id={listId} items={items} active={current} query={query ?? ""} state={slash} onPick={pick} onHover={setActive} onClose={() => setDismissed(text)} />}
+        {open && <SlashMenu id={listId} items={items} active={current} query={query ?? ""} state={slash} onPick={pick} onHover={setActive} onClose={dismissSlash} />}
         <form
           className={mergeClasses(s.card, isMobile && s.cardMobile, dragging && s.cardDragging)}
           onSubmit={(e) => {

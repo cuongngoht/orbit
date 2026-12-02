@@ -133,7 +133,12 @@ type Filter = "all" | "coding" | "research";
 
 const isWorking = (e: RecentEntry): boolean => e.session.status === "running" || (e.kind === "coding" && e.session.status === "preparing");
 const isFailed = (e: RecentEntry): boolean => e.session.status === "failed" || (e.kind === "coding" && e.session.status === "setup_failed");
-const subtitleOf = (e: RecentEntry): string | null => (e.kind === "coding" ? e.session.repository : e.session.workspaceName);
+const subtitleOf = (e: RecentEntry): string | null =>
+  e.kind === "coding"
+    ? e.session.repository
+    : e.session.title.includes(e.session.workspaceName)
+      ? null
+      : e.session.workspaceName;
 
 export interface SidebarProps {
   sessions: SessionSummary[];

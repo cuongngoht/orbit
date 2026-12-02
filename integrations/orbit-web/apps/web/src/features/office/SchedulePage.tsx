@@ -90,9 +90,12 @@ const utc = (iso: string): string => `${new Date(iso).toISOString().slice(0, 16)
 
 export function RunLine({ run, timezone }: { run: ScheduleRun; timezone: string }) {
   const { t } = useI18n();
+  const isUtc = timezone === "UTC" || timezone === "Etc/UTC";
   return (
     <Text size={200}>
-      {t("office.schedule.runLine", { local: run.local, tz: timezone, utc: utc(run.dueAt), period: run.periodKey })}
+      {isUtc
+        ? t("office.schedule.runLineUtc", { utc: utc(run.dueAt), period: run.periodKey })
+        : t("office.schedule.runLine", { local: run.local, tz: timezone, utc: utc(run.dueAt), period: run.periodKey })}
     </Text>
   );
 }
@@ -313,8 +316,15 @@ function NewSchedule({ account, onCreated, onCancel }: { account: AuthAccount | 
         <Field label={t("office.department.nameLabel")} required>
           <Input value={name} maxLength={80} onChange={(_, d) => setName(d.value)} />
         </Field>
-        <Field label={t("office.assign.employeeLabel")} required>
-          <Select value={target} onChange={(_, d) => setEmployeeId(d.value)}>
+        <Field
+          label={t("office.assign.employeeLabel")}
+          required
+          hint={roster.data !== null && employees.length === 0 ? t("office.schedule.noEmployeesHint") : undefined}
+        >
+          <Select value={target} disabled={roster.data !== null && employees.length === 0} onChange={(_, d) => setEmployeeId(d.value)}>
+            {employees.length === 0 && (
+              <option value="">{t("office.schedule.noEmployeesOption")}</option>
+            )}
             {employees.map((e) => (
               <option key={e.id} value={e.id}>
                 {e.name} — {e.title}

@@ -113,6 +113,11 @@ export const useParts = makeStyles({
     lineHeight: "1.15",
     fontWeight: tokens.fontWeightSemibold,
     color: tokens.colorNeutralForeground1,
+    overflowWrap: "anywhere",
+  },
+  statValueText: {
+    fontSize: "17px",
+    lineHeight: "1.25",
   },
   inset: {
     backgroundColor: tokens.colorNeutralBackground2,
@@ -388,7 +393,7 @@ export function Stat({
         </span>
         {onClick && <ChevronRight16Regular aria-hidden style={{ flexShrink: 0 }} />}
       </span>
-      <Text className={s.statValue}>{value}</Text>
+      <Text className={mergeClasses(s.statValue, typeof value === "string" && value.length > 8 && s.statValueText)}>{value}</Text>
     </>
   );
   if (onClick) {

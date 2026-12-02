@@ -95,6 +95,16 @@ describe("typing / at the start of a message lists the skills and commands the c
     expect(await screen.findByRole("listbox", { name: "Skills and commands" })).toBeInTheDocument();
   });
 
+  test("clicking the slash button on an empty box removes the inserted slash when dismissed with Escape", async () => {
+    const { box } = compose();
+    await userEvent.click(screen.getByRole("button", { name: "Skills and commands" }));
+    await screen.findByRole("listbox", { name: "Skills and commands" });
+    expect(box).toHaveValue("/");
+    await userEvent.keyboard("{Escape}");
+    expect(screen.queryByRole("listbox")).toBeNull();
+    expect(box).toHaveValue("");
+  });
+
   test("only at the very start, and only while the name is typed", async () => {
     const { box } = compose();
     await userEvent.type(box, "see /deploy");

@@ -188,7 +188,7 @@ export function RuntimeSecurityPage() {
         </MessageBar>
       )}
       <Card title={t("governance.runtime.title")} icon={<ShieldClearIcon size={18} />} tone="brand" description={t("governance.runtime.description")}>
-        <div className={s.row}>
+        <div className={s.grid}>
           <Stat label={t("governance.runtime.configured")} value={o.configured.mode} />
           <Stat label={t("governance.runtime.effective")} value={`${o.effective.mode} (${o.effective.from})`} tone={o.effective.mode === "enforce" && prevention?.state !== "SUPPORTED" ? "danger" : "neutral"} />
           <Stat label={t("governance.runtime.floor")} value={o.effective.floor} />
@@ -196,7 +196,7 @@ export function RuntimeSecurityPage() {
           <Stat label={t("governance.runtime.prevented")} value={o.prevented24h} />
           <Stat label={t("governance.runtime.detected")} value={o.detected24h} />
         </div>
-        <div className={s.row}>
+        <div className={s.grid}>
           <Stat label={t("governance.runtime.running")} value={o.coverage.running} />
           <Stat label={t("governance.runtime.protected")} value={o.coverage.protected} />
           <Stat label={t("governance.runtime.observing")} value={o.coverage.observing} />

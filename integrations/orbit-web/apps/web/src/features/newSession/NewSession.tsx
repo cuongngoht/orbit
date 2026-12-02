@@ -49,6 +49,7 @@ const useStyles = makeStyles({
   muted: { color: tokens.colorNeutralForeground3, maxWidth: "460px", lineHeight: "1.55" },
   composerDesktop: { width: "100%", maxWidth: "760px" },
   stageTop: { justifyContent: "flex-start", paddingTop: "6vh" },
+  stageResearch: { justifyContent: "flex-start", gap: "16px", paddingTop: "20px", paddingBottom: "28px" },
   kinds: { display: "grid", gridTemplateColumns: "repeat(2, minmax(0, 1fr))", gap: "10px", width: "100%", maxWidth: "640px", "@media (max-width: 639px)": { gridTemplateColumns: "1fr" } },
   kind: {
     display: "flex",
@@ -65,12 +66,12 @@ const useStyles = makeStyles({
     paddingLeft: "14px",
     cursor: "pointer",
     minHeight: "44px",
-    transitionProperty: "border-color, background-color",
+    transitionProperty: "border-color, background-color, box-shadow",
     transitionDuration: "140ms",
     ":hover": { backgroundColor: tokens.colorSubtleBackgroundHover },
     ":focus-visible": { outline: `2px solid ${tokens.colorStrokeFocus2}`, outlineOffset: "2px" },
   },
-  kindSelected: { border: `1px solid ${tokens.colorBrandStroke1}`, backgroundColor: tokens.colorSubtleBackgroundSelected },
+  kindSelected: { border: `1px solid ${tokens.colorBrandStroke1}`, backgroundColor: "var(--orbit-card-bg)", boxShadow: `inset 0 0 0 1px ${tokens.colorBrandStroke2}, var(--orbit-soft-shadow)` },
   kindText: { display: "flex", flexDirection: "column", gap: "2px", minWidth: 0 },
   kindIcon: { flexShrink: 0, color: tokens.colorBrandForeground1, marginTop: "2px" },
   bottomMobile: { display: "flex", flexDirection: "column", gap: "8px", paddingTop: "4px", paddingRight: "12px", paddingBottom: "max(10px, var(--orbit-safe-bottom, env(safe-area-inset-bottom)))", paddingLeft: "12px", flexShrink: 0 },
@@ -300,7 +301,7 @@ export function NewSession({
         </div>
       )}
       {kind === "research" ? (
-        <div className={mergeClasses(s.stage, s.stageTop, isMobile && s.heroMobile)}>
+        <div className={mergeClasses(s.stage, s.stageResearch, isMobile && s.heroMobile)}>
           <div className={s.hero}>
             <img src="/orbit.svg" alt="" className={s.logo} />
             <Title2 as="h1" className={s.heading}>

@@ -421,9 +421,11 @@ export function ResearchPage({ sessionId, onUpdated, onOpenNav }: ResearchPagePr
             {session.title}
           </Text>
           <span className={s.sub}>
-            <span className={s.ellipsis}>{session.workspaceName}</span>
-            {!isMobile && <span>·</span>}
-            {!isMobile && <span>{t("research.page.sourcesInUse", { usable, total: list.length })}</span>}
+            {!session.title.includes(session.workspaceName) && <span className={s.ellipsis}>{session.workspaceName}</span>}
+            {!isMobile && !session.title.includes(session.workspaceName) && <span>·</span>}
+            {(!isMobile || session.title.includes(session.workspaceName)) && (
+              <span className={s.ellipsis}>{t("research.page.sourcesInUse", { usable, total: list.length })}</span>
+            )}
             {session.access === "shared" && (
               <Badge className={s.sharedBadge} appearance="tint" size="small">
                 {t("research.page.sharedBadge", { owner: session.owner ?? "" })}

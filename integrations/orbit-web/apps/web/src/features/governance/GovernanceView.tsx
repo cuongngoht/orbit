@@ -5,7 +5,7 @@
 // every route to this browser's session whatever a page shows.
 import { Avatar, Button, Text, makeStyles, mergeClasses, shorthands, tokens } from "@fluentui/react-components";
 import { Navigation20Regular } from "@fluentui/react-icons";
-import { useEffect, useRef, type ReactElement, type ReactNode } from "react";
+import { useCallback, useEffect, useRef, useState, type ReactElement, type ReactNode } from "react";
 import {
   ApprovalsIcon,
   AuditChainIcon,
@@ -227,10 +227,38 @@ export function GovernanceView({
   const { isMobile } = useViewport();
   const name = account ? account.displayName || account.email : null;
   const emailSuffix = account?.displayName ? t("governance.view.accountEmailSuffix", { email: account.email }) : "";
+  const navEl = useRef<HTMLElement | null>(null);
   const navRefs = useRef<Partial<Record<GovernancePage, HTMLElement | null>>>({});
+  const [fade, setFade] = useState<"none" | "left" | "right" | "both">("right");
+  const measureFade = useCallback(() => {
+    const el = navEl.current;
+    if (!el || !isMobile) return setFade("none");
+    const left = el.scrollLeft > 4;
+    const right = el.scrollLeft + el.clientWidth < el.scrollWidth - 4;
+    setFade(left && right ? "both" : left ? "left" : right ? "right" : "none");
+  }, [isMobile]);
   useEffect(() => {
-    navRefs.current[page]?.scrollIntoView?.({ inline: "nearest", block: "nearest" });
-  }, [page]);
+    navRefs.current[page]?.scrollIntoView?.({ inline: "center", block: "nearest" });
+    const id = window.requestAnimationFrame(measureFade);
+    return () => window.cancelAnimationFrame(id);
+  }, [page, measureFade]);
+  useEffect(() => {
+    const id = window.requestAnimationFrame(measureFade);
+    window.addEventListener("resize", measureFade);
+    return () => {
+      window.cancelAnimationFrame(id);
+      window.removeEventListener("resize", measureFade);
+    };
+  }, [measureFade]);
+  const fadeClass = !isMobile
+    ? undefined
+    : fade === "both"
+      ? "orbit-hscroll-fade-both"
+      : fade === "left"
+        ? "orbit-hscroll-fade-left"
+        : fade === "right"
+          ? "orbit-hscroll-fade"
+          : undefined;
 
   return (
     <div className={mergeClasses(s.root, "orbit-touch")}>
@@ -259,7 +287,7 @@ export function GovernanceView({
         </div>
       </header>
       <div className={s.subnavBar}>
-        <nav className={mergeClasses(s.subnav, "orbit-hscroll", isMobile && "orbit-hscroll-fade")} aria-label={t("governance.view.navAria")}>
+        <nav ref={navEl} onScroll={measureFade} className={mergeClasses(s.subnav, "orbit-hscroll", fadeClass)} aria-label={t("governance.view.navAria")}>
           {GOVERNANCE_PAGES.map((p) => {
             const active = p === page;
             const meta = NAV_META[p];

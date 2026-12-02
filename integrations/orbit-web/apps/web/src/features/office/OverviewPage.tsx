@@ -352,7 +352,7 @@ function ActivateCompany({ account, onDone }: { account: AuthAccount | null; onD
         </div>
         <div className={o.divider} />
         <Field label={t("office.overview.activate.nameLabel")} hint={t("office.overview.activate.nameHint")}>
-          <Input value={name} maxLength={80} onChange={(_, d) => setName(d.value)} />
+          <Input value={name} maxLength={80} placeholder={account?.displayName || t("office.overview.activate.nameLabel")} onChange={(_, d) => setName(d.value)} />
         </Field>
         <section aria-label={t("office.overview.activate.connectionsAria")} className={o.stack}>
           <Text weight="semibold" size={300}>

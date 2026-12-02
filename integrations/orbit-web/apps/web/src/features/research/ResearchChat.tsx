@@ -29,7 +29,7 @@ const useStyles = makeStyles({
     backgroundImage: "linear-gradient(to bottom, transparent 0%, var(--orbit-fade-bg) 82%)",
   },
   inner: { width: "100%", maxWidth: "780px", marginLeft: "auto", marginRight: "auto", display: "flex", flexDirection: "column", gap: "14px", minWidth: 0 },
-  innerEmpty: { minHeight: "100%", justifyContent: "center" },
+  innerEmpty: { minHeight: "100%" },
   user: {
     alignSelf: "flex-end",
     maxWidth: "85%",
@@ -92,9 +92,16 @@ const useStyles = makeStyles({
     alignItems: "center",
     textAlign: "center",
     gap: "12px",
+    marginTop: "auto",
+    marginBottom: "auto",
     paddingTop: "24px",
     paddingBottom: "24px",
     color: tokens.colorNeutralForeground2,
+  },
+  emptyMobile: {
+    gap: "10px",
+    paddingTop: "10px",
+    paddingBottom: "14px",
   },
   emptyEmblem: {
     width: "52px",
@@ -328,13 +335,17 @@ export function ResearchChat(p: ResearchChatProps) {
   useEffect(() => {
     const el = scroller.current;
     if (!el) return;
+    if (messages.length === 0 && !running) {
+      el.scrollTop = 0;
+      return;
+    }
     if (pinnedToBottom.current) {
       el.scrollTop = el.scrollHeight;
       setAway(false);
     } else {
       setAway(el.scrollHeight - el.scrollTop - el.clientHeight > 120);
     }
-  }, [messages]);
+  }, [messages, running]);
 
   const copy = (text: string) => copyText(text);
   const sourceTrigger = p.onOpenSources ?? p.onAddSources;
@@ -371,7 +382,7 @@ export function ResearchChat(p: ResearchChatProps) {
         >
           <div className={mergeClasses(s.inner, messages.length === 0 && !running && !p.stream.ended && !p.stream.notice && s.innerEmpty)}>
             {messages.length === 0 && (
-              <div className={s.empty}>
+              <div className={mergeClasses(s.empty, isMobile && s.emptyMobile)}>
                 <span className={s.emptyEmblem} aria-hidden>
                   <BookOpen24Regular />
                 </span>
@@ -461,7 +472,7 @@ export function ResearchChat(p: ResearchChatProps) {
             )}
           </div>
         </div>
-        {away && (
+        {away && messages.length > 0 && (
           <Button
             className={s.jump}
             shape="circular"

@@ -215,6 +215,26 @@ function Workspace({ auth, settings, onAuth, reloadAuth, signOut }: WorkspacePro
   };
   const onOpenNav = isCompact ? () => setDrawerOpen(true) : undefined;
 
+  // Tabster's Modalizer hides `#root` with `aria-hidden` while a modal Dialog or OverlayDrawer is active and restores
+  // it asynchronously; unmounting a modal can leave `aria-hidden` behind on `#root` and hide the entire app from
+  // assistive tech until reload. Whenever our top-level modals are closed and no modal dialog remains mounted, ensure
+  // `#root` is unhidden immediately, on the next frame, and past Tabster's 250 ms hidden-update timer.
+  const topModalOpen = route.settings !== null || drawerOpen;
+  useEffect(() => {
+    if (topModalOpen) return undefined;
+    const clearHidden = () => {
+      if (document.querySelector('[role="dialog"][aria-modal="true"], [role="alertdialog"][aria-modal="true"]') !== null) return;
+      document.getElementById("root")?.removeAttribute("aria-hidden");
+    };
+    clearHidden();
+    const raf = window.requestAnimationFrame(clearHidden);
+    const timer = window.setTimeout(clearHidden, 320);
+    return () => {
+      window.cancelAnimationFrame(raf);
+      window.clearTimeout(timer);
+    };
+  }, [topModalOpen]);
+
   return (
     <div className={mergeClasses(s.shell, touch && s.shellTouch)}>
       {!isCompact ? (
@@ -222,11 +242,9 @@ function Workspace({ auth, settings, onAuth, reloadAuth, signOut }: WorkspacePro
           <Sidebar {...sidebarProps} collapsed={collapsed} onToggle={toggle} />
         </div>
       ) : (
-        route.settings === null && (
-          <OverlayDrawer open={drawerOpen} onOpenChange={(_, d) => setDrawerOpen(d.open)} position="start" className={s.drawer}>
-            <Sidebar {...sidebarProps} collapsed={false} isDrawer onToggle={() => setDrawerOpen(false)} />
-          </OverlayDrawer>
-        )
+        <OverlayDrawer open={drawerOpen && route.settings === null} onOpenChange={(_, d) => setDrawerOpen(d.open)} position="start" className={s.drawer}>
+          <Sidebar {...sidebarProps} collapsed={false} isDrawer onToggle={() => setDrawerOpen(false)} />
+        </OverlayDrawer>
       )}
       <main className={s.main}>
         <TrialBar trial={auth.trial} onChangePassword={() => openSettings("account")} />

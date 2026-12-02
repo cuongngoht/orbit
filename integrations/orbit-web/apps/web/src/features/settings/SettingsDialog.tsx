@@ -139,6 +139,19 @@ const useStyles = makeStyles({
     ...shorthands.borderColor(tokens.colorBrandStroke1),
     backgroundColor: tokens.colorSubtleBackgroundSelected,
   },
+  mobileRowIcon: {
+    width: "20px",
+    height: "20px",
+    flexShrink: 0,
+    display: "inline-flex",
+    alignItems: "center",
+    justifyContent: "center",
+    color: tokens.colorNeutralForeground2,
+  },
+  mobileRowChevron: {
+    flexShrink: 0,
+    color: tokens.colorNeutralForeground3,
+  },
   mobileRowText: { display: "flex", flexDirection: "column", gap: "2px", minWidth: 0, flexGrow: 1 },
   mobileRowAbout: {
     color: tokens.colorNeutralForeground3,
@@ -296,14 +309,16 @@ export function SettingsDialog(p: SettingsDialogProps) {
                           setMobileStep("detail");
                         }}
                       >
-                        {x.icon}
+                        <span className={s.mobileRowIcon} aria-hidden>
+                          {x.icon}
+                        </span>
                         <span className={s.mobileRowText}>
                           <Text weight="semibold">{t(x.labelKey)}</Text>
                           <Text size={200} className={s.mobileRowAbout}>
                             {t(x.aboutKey)}
                           </Text>
                         </span>
-                        <ChevronRight16Regular />
+                        <ChevronRight16Regular className={s.mobileRowChevron} aria-hidden />
                       </button>
                     </div>
                   );

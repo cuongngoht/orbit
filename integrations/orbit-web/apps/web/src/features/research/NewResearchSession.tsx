@@ -16,20 +16,27 @@ import { AiPicker, ModelEffortPicker } from "../composer/RunPickers";
 import { research } from "./api";
 
 const useStyles = makeStyles({
-  form: { display: "flex", flexDirection: "column", gap: "16px", width: "100%", maxWidth: "640px", textAlign: "left", minWidth: 0 },
+  form: { display: "flex", flexDirection: "column", gap: "12px", width: "100%", maxWidth: "640px", textAlign: "left", minWidth: 0 },
   card: {
     display: "flex",
     flexDirection: "column",
-    gap: "14px",
+    gap: "12px",
     borderRadius: "20px",
     ...shorthands.border("1px", "solid", tokens.colorNeutralStroke2),
     backgroundColor: "var(--orbit-card-bg)",
     boxShadow: "var(--orbit-soft-shadow)",
-    paddingTop: "20px",
+    paddingTop: "16px",
     paddingRight: "20px",
-    paddingBottom: "20px",
+    paddingBottom: "16px",
     paddingLeft: "20px",
     minWidth: 0,
+  },
+  twoCol: {
+    display: "grid",
+    gridTemplateColumns: "repeat(2, minmax(0, 1fr))",
+    gap: "12px",
+    alignItems: "start",
+    "@media (max-width: 639px)": { gridTemplateColumns: "1fr" },
   },
   field: { minWidth: 0, width: "100%", maxWidth: "100%" },
   control: { minWidth: 0, width: "100%", maxWidth: "100%" },
@@ -124,14 +131,14 @@ export function NewResearchSession({ settings, onCreated }: { settings: Settings
           </Text>
         )}
         {mode === "new" ? (
-          <>
+          <div className={s.twoCol}>
             <Field className={s.field} label={t("research.newSession.workspaceName")} required>
               <Input className={s.control} value={name} onChange={(_, d) => setName(d.value)} placeholder={t("research.newSession.workspaceNamePlaceholder")} maxLength={RESEARCH_LIMITS.nameLength} autoFocus={!isMobile && !isCoarse} />
             </Field>
             <Field className={s.field} label={t("research.newSession.descriptionOptional")}>
               <Input className={s.control} value={description} onChange={(_, d) => setDescription(d.value)} maxLength={RESEARCH_LIMITS.descriptionLength} />
             </Field>
-          </>
+          </div>
         ) : workspaces.loading && workspaces.data === null ? (
           <Spinner size="tiny" />
         ) : (
@@ -182,7 +189,7 @@ export function NewResearchSession({ settings, onCreated }: { settings: Settings
                 void start();
               }
             }}
-            rows={3}
+            rows={2}
             resize="vertical"
             maxLength={RESEARCH_LIMITS.questionLength}
             placeholder={t("research.newSession.firstQuestionPlaceholder")}

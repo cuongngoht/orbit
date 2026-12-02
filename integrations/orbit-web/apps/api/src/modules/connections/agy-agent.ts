@@ -66,6 +66,11 @@ export interface AgyAgent {
   body: string;
 }
 
+// agy's own web search, by its built-in name. Observed on agy 1.5.21: an agent that names it is offered it beside what
+// else it names, and nothing more; agy asks its own backend (the model's host -- no other host is reached), the search
+// is approved headless in every mode, and the stream says it as itself (`tool`, `search_web`) when it opens and closes.
+export const AGY_WEB_SEARCH = "search_web";
+
 // A run's own agent name: no repository can name an agent that takes its place.
 export const agyAgentName = (kind: "chat" | "research" | "answer" | "employee", runId: string): string => `orbit-${kind}-${runId.replace(/[^A-Za-z0-9]/g, "").toLowerCase().slice(0, 24)}`;
 

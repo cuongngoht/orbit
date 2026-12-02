@@ -12,7 +12,7 @@ import { after, before, describe, test } from "node:test";
 import { DEFAULT_PRESETS, type EmployeeDetail, type MissionAccepted, type MissionDetail, type RuntimeConnection } from "@orbit-web/contracts";
 import { SANDBOX_PROVIDER } from "../../src/contexts/execution/application/sandbox.port.js";
 import { homeOf, homePath } from "../../src/infra/connections/homes.js";
-import { AGY_LOGIN_FILE } from "../../src/modules/connections/agy-agent.js";
+import { AGY_AGENTS_DIR, AGY_LOGIN_FILE } from "../../src/modules/connections/agy-agent.js";
 import { program, type Call, type FakeChild, type FakeProcessPort } from "../../src/testing/fake-process.js";
 import { FakeSandboxProvider } from "../../src/testing/fake-sandbox.js";
 import { eventually, startHarness, type Browser, type Harness } from "../../src/testing/harness.js";
@@ -25,8 +25,9 @@ const flag = (args: readonly string[], name: string): string | null => (args.inc
 const SIGN_IN = '{"token":{"access_token":"ya29.employee"},"auth_method":"consumer"}';
 
 // agy, as the control plane asks it: its version, help and models -- and the observation, which answers Orbit's
-// stand-in model with what this binary offers (`offered`).
-function agyControl(fake: FakeProcessPort, offered: string[]): void {
+// stand-in model with what this binary offers: what the observed agent names in its `tools` (agy 1.5.21 offers what an
+// agent names) and `offered`. The tools each observed agent named are kept in `named`.
+function agyControl(fake: FakeProcessPort, offered: string[], named: string[][] = []): void {
   fake
     // Never the agy of the machine running the test: a command not faked here is "not installed".
     .on(program("agy"), { run: { code: null, spawnError: "ENOENT" } })
@@ -45,7 +46,10 @@ function agyControl(fake: FakeProcessPort, offered: string[]): void {
       run: async (call) => {
         const base = call.env.GOOGLE_GEMINI_BASE_URL;
         if (base === undefined) return { code: 1, stderr: "not an observation" };
-        await (await fetch(`${base}/v1beta/models/x:streamGenerateContent?alt=sse`, { method: "POST", body: JSON.stringify({ systemInstruction: { parts: [{ text: "x" }] }, tools: [{ functionDeclarations: offered.map((name) => ({ name })) }] }) })).text();
+        const agent = readFileSync(join(call.env.HOME as string, ...AGY_AGENTS_DIR, flag(call.args, "--agent") ?? "", "agent.md"), "utf8");
+        const own = JSON.parse(/\ntools: (.*)\n/.exec(agent)?.[1] ?? "[]") as string[];
+        named.push(own);
+        await (await fetch(`${base}/v1beta/models/x:streamGenerateContent?alt=sse`, { method: "POST", body: JSON.stringify({ systemInstruction: { parts: [{ text: "x" }] }, tools: [{ functionDeclarations: [...own, ...offered].map((name) => ({ name })) }] }) })).text();
         return { code: 0 };
       },
     });
@@ -79,6 +83,12 @@ function scriptedAgyEmployee(agents: Map<string, string>, turns: string[]): (chi
         const step = (o: Record<string, unknown>) => child.line({ event: "step_update", step_update: { conversation_id: "c-emp", ...o } });
         child.line({ event: "init", conversation_id: "c-emp", init: { cwd: call.cwd, agent: flag(call.args, "--agent"), tools: ["view_file"], permission_mode: "request-review" } });
         let n = 0;
+        // agy's own web search, when its agent names it: a search, opened and closed as itself.
+        if (/\ntools: \["search_web"\]\n/.test(file)) {
+          n += 1;
+          step({ step_index: n, state: "ACTIVE", step_type: "tool", tool_name: "search_web", tool_info: { name: "search_web", parameters: { query: "the facts" } } });
+          step({ step_index: n, state: "DONE", step_type: "tool", tool_name: "search_web", tool_info: { name: "search_web", parameters: { query: "the facts" }, output: "The facts." } });
+        }
         const use = async (name: string, args: Record<string, unknown>) => {
           n += 1;
           step({ step_index: n, state: "ACTIVE", step_type: "tool", tool_name: `mcp_orbit_tools_${name}`, tool_info: { name: `mcp_orbit_tools_${name}`, parameters: args } });
@@ -99,10 +109,10 @@ function scriptedAgyEmployee(agents: Map<string, string>, turns: string[]): (chi
   };
 }
 
-const hire = (b: Browser, connectionId: string) =>
+const hire = (b: Browser, connectionId: string, o: { name?: string; webSearch?: boolean } = {}) =>
   b.send("POST", "/api/employees", {
-    name: "Linh",
-    profile: { title: "Analyst", duties: "Reports.", instructions: "", skills: [], languages: ["en"], knowledge: [], execution: { runtime: "agy", connectionId, model: "gemini-4-neon-high", effort: null, webSearch: false, orbitPlugin: false }, handoffStandard: "", reportingRule: "", canDelegate: false },
+    name: o.name ?? "Linh",
+    profile: { title: "Analyst", duties: "Reports.", instructions: "", skills: [], languages: ["en"], knowledge: [], execution: { runtime: "agy", connectionId, model: "gemini-4-neon-high", effort: null, webSearch: o.webSearch ?? false, orbitPlugin: false }, handoffStandard: "", reportingRule: "", canDelegate: false },
     resources: DEFAULT_PRESETS[0]?.profile,
     skipProbation: true,
     skipReason: "a test employee",
@@ -116,6 +126,7 @@ describe("an employee on Google Antigravity", () => {
   const written: Call[] = [];
   const agents = new Map<string, string>();
   const turns: string[] = [];
+  const named: string[][] = [];
   // The model plane as the allocator makes it: the connection's whole home mounted at its /connection (the fake's
   // modelPlaneHome), and a working directory of its own at /run (its modelPlaneCwd) -- here, a directory on disk.
   const plane = mkdtempSync(join(tmpdir(), "orbit-agy-plane-"));
@@ -127,7 +138,7 @@ describe("an employee on Google Antigravity", () => {
 
   before(async () => {
     h = await startHarness({ overrides: [[SANDBOX_PROVIDER, sandbox]], env: FAST });
-    agyControl(h.fake, ["mcp_orbit_tools_submit_handoff", "list_resources", "read_resource", "manage_task"]);
+    agyControl(h.fake, ["mcp_orbit_tools_submit_handoff", "list_resources", "read_resource", "manage_task"], named);
     b = h.owner as Browser;
     assert.equal((await b.send("POST", "/api/office/setup", { name: "Agy office" })).status, 200);
     // The model plane: its node makes the attempt's own HOME (the sign-in copied in, the agent written) -- Orbit's own
@@ -157,6 +168,10 @@ describe("an employee on Google Antigravity", () => {
     assert.deepEqual([agy.auth, agy.catalog.source], ["connected", "account"]);
     assert.deepEqual([agy.capabilities.start, agy.capabilities.resume, agy.capabilities.toolPlaneSplit], ["yes", "yes", "yes"]);
     assert.deepEqual(agy.employeeReady, { ready: true, reason: null, reasonCode: null });
+    // Its own web search, observed the same way: an employee's agent that names it is offered it beside Orbit's tools,
+    // and nothing else -- so an employee may be given it.
+    assert.equal(agy.capabilities.webSearch, "yes");
+    assert.deepEqual([...new Set(named.map((t) => JSON.stringify(t)))].sort(), ["[\"search_web\"]", "[]"]);
     const observed = h.fake.callsOf(program("agy", "-p=")).find((c) => c.env.GOOGLE_GEMINI_BASE_URL !== undefined) as Call;
     assert.equal(flag(observed.args, "--agent"), "orbit-employee-observation", "observed as an employee's agent");
     // Observed started each way an attempt may start: every approval skipped (a model plane container), and agy's own
@@ -209,6 +224,21 @@ describe("an employee on Google Antigravity", () => {
     assert.equal(r?.state, "succeeded");
     assert.equal((r?.observed as { toolCalls: number }).toolCalls, 2);
   });
+
+  test("an employee that may search runs with agy's own web search: named in its agent, each search counted", async () => {
+    const hired = await hire(b, agy.id, { name: "Mai", webSearch: true });
+    assert.equal(hired.status, 201, JSON.stringify(hired.body));
+    const e = await eventually(async () => (await b.get(`/api/employees/${(hired.body as EmployeeDetail).id}`)).body as EmployeeDetail, (d) => d.sandbox.state === "READY");
+    const given = await b.send("POST", "/api/missions", { title: "A search", goal: "Look it up.", targetEmployeeId: e.id, whenBusy: "reject", deliverables: [{ name: "report.md", required: true }], acceptanceCriteria: [] }, { "idempotency-key": "agy-mission-2" });
+    assert.equal(given.status, 201, JSON.stringify(given.body));
+    const [r] = await eventually(() => h.sql("SELECT state, detail, observed FROM workforce.runs WHERE account_id = $1 AND employee_id = $2", [h.accountId as string, e.id]), (rows) => ["succeeded", "failed", "interrupted", "cancelled"].includes(String(rows[0]?.state)), 15_000);
+    assert.equal(r?.state, "succeeded", String(r?.detail));
+    assert.deepEqual([(r?.observed as { webSearches: number }).webSearches, (r?.observed as { toolCalls: number }).toolCalls], [1, 2]);
+    const run = sandbox.cli.callsOf(program("agy", "-p=")).at(-1) as Call;
+    const agent = written.find((c) => c.env.ORBIT_AGY_AGENT_NAME === flag(run.args, "--agent"))?.env.ORBIT_AGY_AGENT ?? "";
+    assert.match(agent, /\ntools: \["search_web"\]\n/, "its search named in the attempt's agent");
+    assert.match(agent, /\nexcludeDefaultComponents: true\n/, "and nothing else of agy's");
+  });
 });
 
 describe("an Antigravity binary seen offering tools of its own", () => {
@@ -229,6 +259,7 @@ describe("an Antigravity binary seen offering tools of its own", () => {
   test("its connection is not offered for employees, and a hire on it is refused with what was seen", async () => {
     const c = (await b.send("POST", "/api/connections", { runtime: "agy", method: "subscription" })).body as RuntimeConnection;
     assert.equal(c.capabilities.toolPlaneSplit, "no");
+    assert.notEqual(c.capabilities.webSearch, "yes", "nor its search");
     assert.equal(c.employeeReady.reasonCode, "not_held");
     const hired = await hire(b, c.id);
     assert.equal(hired.status, 422, JSON.stringify(hired.body));

@@ -221,11 +221,12 @@ export function codexCapabilities(help: CodexHelp | null): RuntimeCapabilities {
 export const CODEX_WEB_SEARCH_PROBE = ["exec", "--skip-git-repo-check", "--ephemeral", "--ignore-user-config", "-c", 'web_search="?"', "-"];
 
 // Google Antigravity, from what its binary says of itself (`agy --help`): print mode, its stream, a conversation resumed
-// by id, its usage in the stream. Its own web search is never given to an employee (no switch holds it to a run). The tool
-// plane split is not read from help at all: it is OBSERVED (agy-split.ts), so it stays unknown here.
+// by id, its usage in the stream. Neither the tool plane split nor its own web search is read from help at all: both are
+// OBSERVED (agy-split.ts) -- its search held to a run by the run's own agent, which names it only when the run may
+// search -- so both stay unknown here.
 export function agyCapabilities(help: string | null): RuntimeCapabilities {
   if (help === null) return UNKNOWN_CAPABILITIES;
-  return { start: yes(has(help, "--print")), stream: yes(has(help, "--output-format")), cancel: "yes", resume: yes(has(help, "--conversation")), usage: yes(has(help, "--output-format")), webSearch: "no", toolPlaneSplit: "unknown", pluginObservation: "no" };
+  return { start: yes(has(help, "--print")), stream: yes(has(help, "--output-format")), cancel: "yes", resume: yes(has(help, "--conversation")), usage: yes(has(help, "--output-format")), webSearch: "unknown", toolPlaneSplit: "unknown", pluginObservation: "no" };
 }
 
 // A runtime nothing is known of: nothing is claimed that was not observed.

@@ -456,13 +456,14 @@ export class ExecutionWorker implements OnApplicationBootstrap, OnModuleDestroy 
     const sessionId = randomUUID();
     // Google Antigravity runs in a HOME of the attempt's own, made in the model plane's working directory by the plane's
     // own node: the connection's sign-in copied in and the attempt's agent -- each of the bridge's tools named to its
-    // model -- and nothing of the connection's home, which a chat's commands could have written (agy-agent.ts).
+    // model, and its own web search when the run may search -- and nothing of the connection's home, which a chat's
+    // commands could have written (agy-agent.ts).
     let home = handle.modelPlaneHome;
     if (resolved.profile.runtime === "agy") {
       const names = this.tools === null ? [] : (await this.tools.list(run.id)).map((t) => t.name);
       if (names.length === 0) return this.settle(entry, run, actor, prep.plan, null, { state: "failed", detail: "Orbit's tools could not be named to Google Antigravity: nothing was run.", stoppedFor: "refused" });
       home = posix.join(handle.modelPlaneCwd, AGY_ATTEMPT_HOME);
-      const env = agyRunHomeEnv({ home, connectionHome: runtimeDirIn(handle.modelPlaneHome, "agy"), agent: agyEmployeeAgent({ bridge, systemPrompt, sessionId }, names) });
+      const env = agyRunHomeEnv({ home, connectionHome: runtimeDirIn(handle.modelPlaneHome, "agy"), agent: agyEmployeeAgent({ bridge, systemPrompt, sessionId }, names, resolved.profile.webSearch) });
       const made = await this.runInPlane(handle, AGY_RUN_HOME_SCRIPT, env, "Google Antigravity's sign-in and agent could not be given to the model plane");
       if (made !== null) return this.settle(entry, run, actor, prep.plan, null, { state: "failed", detail: made, stoppedFor: "refused" });
     }

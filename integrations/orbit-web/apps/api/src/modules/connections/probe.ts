@@ -66,6 +66,10 @@ const OBSERVATION_TIMEOUT_MS = 90_000;
 // How long what a CLI said about its installation is used before it is asked again.
 const INSTALLATION_MS = 10 * 60_000;
 
+// An employee's agent as every attempt's is made (employee-runtimes.ts agyEmployeeAgent), Orbit's real bridge its one MCP
+// server -- with agy's own web search named when `webSearch`: what the observations are made of.
+const observationAgent = (webSearch: boolean): AgyAgent => agyEmployeeAgent({ bridge: { command: process.execPath, args: [CODEX_BRIDGE_MAIN], env: {} }, systemPrompt: "orbit-observation: you work only through Orbit's tools.", sessionId: "observation" }, ["submit_handoff"], webSearch);
+
 export const noCatalog = (at: string | null): ConnectionCatalog => ({ source: "none", models: [], recommended: null, checkedAt: at });
 
 interface Reading extends StatusReading {
@@ -214,7 +218,10 @@ export class ConnectionProbe {
     const held = said.auth === "connected" ? await this.hold(c, said) : this.unlinked(c, said);
     const catalog = held.auth === "connected" ? await this.catalog(c, at) : noCatalog(at);
     const split = c.runtime === "codex" && catalog.source === "account" && catalog.recommended !== null ? await this.codexEmployeeModel(c, catalog.recommended) : c.runtime === "agy" && catalog.source === "account" && catalog.models.length > 0 ? await this.agyEmployeeSplit() : null;
-    const status: ConnectionStatus = { authState: held.auth, reason: held.reason, reasonCode: held.reasonCode, identity: held.identity, identityKey: held.identityKey, catalog, capabilities: split === null ? capabilities : { ...capabilities, toolPlaneSplit: split.split }, checkedAt: at };
+    // agy's own web search, OBSERVED the same way -- once its employees' model plane is held at all.
+    const search = c.runtime === "agy" && split?.split === "yes" ? await this.agyEmployeeSearch() : null;
+    const observed = { ...capabilities, ...(split === null ? {} : { toolPlaneSplit: split.split }), ...(search === null ? {} : { webSearch: search.split }) };
+    const status: ConnectionStatus = { authState: held.auth, reason: held.reason, reasonCode: held.reasonCode, identity: held.identity, identityKey: held.identityKey, catalog, capabilities: observed, checkedAt: at };
     try {
       return (await this.d.connections.setStatus(c.accountId, c.id, status)) ?? c;
     } catch (err) {
@@ -389,16 +396,22 @@ export class ConnectionProbe {
   // agent (Orbit's bridge its one MCP server, no tool of agy's own) Orbit's tools alone -- under each mode an attempt may
   // start in (employee-runtimes.ts: every approval skipped in a container, its own default elsewhere), observed once per
   // version, mode and agent.
-  agySplitProof(agent: AgyAgent, settings: AgySettings): Promise<AgySplit> {
+  // `search`: the agent names agy's own web search, which must be offered too (agy-split.ts).
+  agySplitProof(agent: AgyAgent, settings: AgySettings, search = false): Promise<AgySplit> {
     const server = agent.mcp?.name ?? "";
-    return this.agyObservedIn(AGY_EMPLOYEE_MODES, agent, settings, (o) => agySplitVerdict({ offered: o.offered, server }));
+    return this.agyObservedIn(AGY_EMPLOYEE_MODES, agent, settings, (o) => agySplitVerdict({ offered: o.offered, server, search }));
   }
 
   // Whether an employee's agent -- no tool of agy's own, Orbit's real bridge its one MCP server -- is held to Orbit's tools
   // on the installed binary: the shape every attempt's agent has (employee-runtimes.ts agyEmployeeAgent).
   agyEmployeeSplit(): Promise<AgySplit> {
-    const agent = agyEmployeeAgent({ bridge: { command: process.execPath, args: [CODEX_BRIDGE_MAIN], env: {} }, systemPrompt: "orbit-observation: you work only through Orbit's tools.", sessionId: "observation" }, ["submit_handoff"]);
-    return this.agySplitProof(agent, AGY_EMPLOYEE_SETTINGS);
+    return this.agySplitProof(observationAgent(false), AGY_EMPLOYEE_SETTINGS);
+  }
+
+  // Whether that agent, for a run that may search, is offered agy's own web search beside Orbit's tools -- and nothing
+  // else: what an employee's `webSearch` may be given on (the capability).
+  agyEmployeeSearch(): Promise<AgySplit> {
+    return this.agySplitProof(observationAgent(true), AGY_EMPLOYEE_SETTINGS, true);
   }
 
   // Held only when observed held under every mode given: the first that is not says why -- and, when it was seen offering

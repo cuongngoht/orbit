@@ -19,11 +19,13 @@
 //           (agyEmployeeMode). Its capability `toolPlaneSplit` is "yes" only once the installed binary was OBSERVED,
 //           started each of those ways, offering such an agent's model the bridge's tools alone
 //           (modules/connections/agy-split.ts); until then its employees are refused, with that reason. A tool step
-//           that is not the bridge's is a violation (the worker stops it).
+//           that is not the bridge's is a violation (the worker stops it). Its own web search is given only to a run
+//           that may search, named in its agent; its capability `webSearch` is "yes" only once an agent naming it was
+//           observed the same way, offered it beside the bridge's tools and nothing else.
 import type { AuthState, ConnectionCatalog, EmployeeReadiness, RuntimeCapabilities, RuntimeKind } from "@orbit-web/contracts";
 import type { ConnectionFacts } from "../../workforce/infrastructure/connections.reader.js";
 import { runtimeDirIn } from "../../../infra/connections/homes.js";
-import { agyAgentName, agyRunArgs, agyTurnLine, type AgyAgent, type AgyMode, type AgySettings } from "../../../modules/connections/agy-agent.js";
+import { AGY_WEB_SEARCH, agyAgentName, agyRunArgs, agyTurnLine, type AgyAgent, type AgyMode, type AgySettings } from "../../../modules/connections/agy-agent.js";
 import { emptyFacts, employeeArgs, employeeEnv, foldLine, initViolation, type EmployeeRunInput, type OpenedStep, type StreamFacts } from "./claude-employee.adapter.js";
 
 type Json = Record<string, unknown>;
@@ -230,11 +232,11 @@ export const AGY_EMPLOYEE_SETTINGS: AgySettings = { toolPermission: "request-rev
 export const agyEmployeeMode = (contained: boolean): AgyMode => (contained ? "bypass" : "default");
 export const AGY_EMPLOYEE_MODES: readonly AgyMode[] = [agyEmployeeMode(true), agyEmployeeMode(false)];
 
-// The agent an attempt runs as: Orbit's system prompt the whole of it, no tool of agy's own, the bridge its one MCP
-// server -- each of its tools offered by name, its environment the bridge's -- nothing inherited. Its name is the
-// attempt's own.
-export function agyEmployeeAgent(o: Pick<EmployeeRunInput, "bridge" | "systemPrompt" | "sessionId">, tools: readonly string[]): AgyAgent {
-  return { name: agyAgentName("employee", o.sessionId), description: "An Orbit Web employee's attempt: Orbit's tools only.", tools: [], excludeDefaults: true, mcp: { name: AGY_BRIDGE, command: o.bridge.command, args: o.bridge.args, env: o.bridge.env, tools: [...tools] }, body: o.systemPrompt };
+// The agent an attempt runs as: Orbit's system prompt the whole of it, no tool of agy's own -- but its web search, for a
+// run that may search -- the bridge its one MCP server (each of its tools offered by name, its environment the
+// bridge's), nothing inherited. Its name is the attempt's own.
+export function agyEmployeeAgent(o: Pick<EmployeeRunInput, "bridge" | "systemPrompt" | "sessionId">, tools: readonly string[], webSearch = false): AgyAgent {
+  return { name: agyAgentName("employee", o.sessionId), description: "An Orbit Web employee's attempt: Orbit's tools only.", tools: webSearch ? [AGY_WEB_SEARCH] : [], excludeDefaults: true, mcp: { name: AGY_BRIDGE, command: o.bridge.command, args: o.bridge.args, env: o.bridge.env, tools: [...tools] }, body: o.systemPrompt };
 }
 
 // What an attempt's model may be offered besides the bridge's tools: this conversation's background tasks (nothing it is
@@ -252,32 +254,35 @@ const AGY_UNNAMED = "unknown";
 
 const agyStepOf = (s: Json): OpenedStep => ({ kind: typeof s.step_type === "string" ? s.step_type : "a step with no type", names: [s.tool_name, isRecord(s.tool_info) ? s.tool_info.name : undefined].filter((n): n is string => typeof n === "string") });
 
-// A step, judged: a kind that is not an action lets be; a tool is the bridge's (or one of the quiet tools) by BOTH names
-// it carries -- a call of the bridge's counted once it is done -- or it is a violation; any other kind is one too.
-function agyJudged(facts: StreamFacts, step: OpenedStep, done: boolean): StreamFacts {
+// A step, judged: a kind that is not an action lets be; a tool is the bridge's, one of the quiet tools, or -- for a run
+// that may search -- agy's web search, by BOTH names it carries (a call of the bridge's and a search counted once done),
+// or it is a violation; any other kind is one too.
+function agyJudged(facts: StreamFacts, step: OpenedStep, done: boolean, webSearch: boolean): StreamFacts {
   if (AGY_QUIET_STEPS.has(step.kind)) return facts;
   if (step.kind !== "tool") return { ...facts, foreignTool: step.kind };
   if (step.names.length === 0) return { ...facts, foreignTool: "a tool with no name" };
-  const foreign = step.names.find((n) => !n.startsWith(`mcp_${AGY_BRIDGE}_`) && !AGY_QUIET_TOOLS.has(n));
+  const foreign = step.names.find((n) => !n.startsWith(`mcp_${AGY_BRIDGE}_`) && !AGY_QUIET_TOOLS.has(n) && !(webSearch && n === AGY_WEB_SEARCH));
   if (foreign !== undefined) return { ...facts, foreignTool: foreign };
-  return done && step.names.every((n) => n.startsWith(`mcp_${AGY_BRIDGE}_`)) ? { ...facts, toolCalls: facts.toolCalls + 1 } : facts;
+  if (!done) return facts;
+  if (step.names.every((n) => n.startsWith(`mcp_${AGY_BRIDGE}_`))) return { ...facts, toolCalls: facts.toolCalls + 1 };
+  return step.names.every((n) => n === AGY_WEB_SEARCH) ? { ...facts, webSearches: facts.webSearches + 1 } : facts;
 }
 
 // One line of a step: judged as the step its index opened as when it names nothing and agy said it could not name it,
 // else as it stands. A step's first line is what it opened as.
-function agyStepLine(facts: StreamFacts, s: Json): StreamFacts {
+function agyStepLine(facts: StreamFacts, s: Json, webSearch: boolean): StreamFacts {
   const index = typeof s.step_index === "number" ? s.step_index : null;
   const own = agyStepOf(s);
   const opened = index === null ? undefined : facts.opened[index];
-  const judged = agyJudged(facts, own.kind === AGY_UNNAMED && own.names.length === 0 && opened !== undefined ? opened : own, s.state === "DONE");
+  const judged = agyJudged(facts, own.kind === AGY_UNNAMED && own.names.length === 0 && opened !== undefined ? opened : own, s.state === "DONE", webSearch);
   return index === null || opened !== undefined || judged.foreignTool !== null ? judged : { ...judged, opened: { ...judged.opened, [index]: own } };
 }
 
-// One event of agy's stream-json, folded: each step as above; its answer is the last thing it said; its result line
-// ends the turn.
-export function agyFold(facts: StreamFacts, line: Json): StreamFacts {
+// One event of agy's stream-json, folded: each step as above (`webSearch`: whether the run may search); its answer is the
+// last thing it said; its result line ends the turn.
+export function agyFold(facts: StreamFacts, line: Json, webSearch = false): StreamFacts {
   if (line.event === "init") return { ...facts, init: { model: null, version: null, sessionId: typeof line.conversation_id === "string" ? line.conversation_id : null, tools: [], plugins: [], mcpServers: [] } };
-  if (line.event === "step_update" && isRecord(line.step_update)) return agyStepLine(facts, line.step_update);
+  if (line.event === "step_update" && isRecord(line.step_update)) return agyStepLine(facts, line.step_update, webSearch);
   if (line.event === "result" && isRecord(line.result)) {
     const r = line.result;
     const ok = r.status === "SUCCESS";
@@ -301,7 +306,7 @@ export const AGY_RUNTIME: EmployeeRuntime = {
   // agy's first line lists the same tools whatever a run holds: what it may do is held by its agent (observed) and by
   // every later line (agyFold).
   initViolation: () => null,
-  fold: (facts, line) => agyFold(facts, line),
+  fold: (facts, line, webSearch) => agyFold(facts, line, webSearch),
 };
 
 export const EMPLOYEE_RUNTIMES: Record<RuntimeKind, EmployeeRuntime> = { claude: CLAUDE_RUNTIME, codex: CODEX_RUNTIME, agy: AGY_RUNTIME };

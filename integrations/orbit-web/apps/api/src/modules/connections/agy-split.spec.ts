@@ -27,8 +27,16 @@ test("an employee's model plane: the bridge's tools, the MCP readers and the bac
   assert.equal(agySplitVerdict({ offered: ["manage_task"], server: "orbit_tools" }).reason, "Orbit's tools did not reach the model");
 });
 
-test("agy's capabilities, from its help: print mode, its stream, a conversation by id; its search never an employee's; the split never read from help", () => {
+test("an employee's model plane that may search: the same, and agy's web search -- which must reach the model, and is never offered unasked", () => {
+  const offered = ["search_web", "mcp_orbit_tools_submit_handoff", "list_resources", "read_resource", "manage_task"];
+  assert.deepEqual(agySplitVerdict({ offered, server: "orbit_tools", search: true }), { split: "yes", reason: null });
+  assert.equal(agySplitVerdict({ offered, server: "orbit_tools" }).reason, "it offers the model tools of its own: search_web");
+  assert.equal(agySplitVerdict({ offered: offered.slice(1), server: "orbit_tools", search: true }).reason, "its web search did not reach the model");
+  assert.equal(agySplitVerdict({ offered: [...offered, "run_command"], server: "orbit_tools", search: true }).reason, "it offers the model tools of its own: run_command");
+});
+
+test("agy's capabilities, from its help: print mode, its stream, a conversation by id; its search and the split OBSERVED, never read from help", () => {
   const help = "Usage of antigravity:\n  --conversation  Resume a previous conversation by ID\n  --output-format  Output format\n  --print  Run a single prompt non-interactively\n";
-  assert.deepEqual(agyCapabilities(help), { start: "yes", stream: "yes", cancel: "yes", resume: "yes", usage: "yes", webSearch: "no", toolPlaneSplit: "unknown", pluginObservation: "no" });
+  assert.deepEqual(agyCapabilities(help), { start: "yes", stream: "yes", cancel: "yes", resume: "yes", usage: "yes", webSearch: "unknown", toolPlaneSplit: "unknown", pluginObservation: "no" });
   assert.equal(agyCapabilities(null).start, "unknown");
 });

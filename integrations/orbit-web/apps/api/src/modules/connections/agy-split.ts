@@ -12,12 +12,14 @@
 //   split     an employee's model plane held to Orbit's tools: nothing offered but the bridge's own tools, the two MCP
 //             resource readers (they reach the configured server alone: the bridge) and `manage_task` -- and Orbit's tools
 //             are there.
+//   search    the same, for an employee's agent that names agy's own web search: nothing more offered but the search
+//             -- and the search is there.
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { createServer, type IncomingMessage } from "node:http";
 import type { AddressInfo } from "node:net";
 import { join } from "node:path";
 import type { ProcessPort } from "../../infra/process/process.port.js";
-import { AGY_AGENTS_DIR, agyAgentFile, agyRunArgs, agyTurnLine, type AgyAgent, type AgyMode, type AgySettings } from "./agy-agent.js";
+import { AGY_AGENTS_DIR, AGY_WEB_SEARCH, agyAgentFile, agyRunArgs, agyTurnLine, type AgyAgent, type AgyMode, type AgySettings } from "./agy-agent.js";
 
 type Json = Record<string, unknown>;
 const isRecord = (v: unknown): v is Json => typeof v === "object" && v !== null && !Array.isArray(v);
@@ -50,11 +52,13 @@ export function agyToollessVerdict(o: { offered: string[]; system: string; promp
   return { split: "yes", reason: null };
 }
 
-export function agySplitVerdict(o: { offered: string[]; server: string }): AgySplit {
+// `search`: the agent names agy's own web search -- offered, and nothing else of agy's.
+export function agySplitVerdict(o: { offered: string[]; server: string; search?: boolean }): AgySplit {
   const own = `mcp_${o.server}_`;
-  const foreign = o.offered.filter((t) => !t.startsWith(own) && !INERT.has(t) && !MCP_READERS.has(t));
+  const foreign = o.offered.filter((t) => !t.startsWith(own) && !INERT.has(t) && !MCP_READERS.has(t) && !(o.search === true && t === AGY_WEB_SEARCH));
   if (foreign.length > 0) return { split: "no", reason: `it offers the model tools of its own: ${foreign.slice(0, 12).join(", ")}` };
   if (!o.offered.some((t) => t === `${own}submit_handoff`)) return { split: "no", reason: "Orbit's tools did not reach the model" };
+  if (o.search === true && !o.offered.includes(AGY_WEB_SEARCH)) return { split: "no", reason: "its web search did not reach the model" };
   return { split: "yes", reason: null };
 }
 

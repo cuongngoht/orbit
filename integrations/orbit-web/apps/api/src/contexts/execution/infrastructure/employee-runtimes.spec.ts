@@ -137,3 +137,18 @@ test("a line agy cannot name is the step its index opened as -- observed on agy 
   assert.equal(agyFold(f, step({ step_index: 25, state: "DONE", step_type: "unknown", tool_name: "run_command" })).foreignTool, "unknown");
   assert.equal(agyFold(f, step({ step_index: 25, state: "DONE", step_type: "subagent" })).foreignTool, "subagent");
 });
+
+test("agy's own web search, given to an attempt only when its run may search: named in its agent, held to it in the stream, each search counted (observed on agy 1.5.21)", () => {
+  assert.deepEqual(agyEmployeeAgent(input, ["submit_handoff"]).tools, []);
+  const searching = agyEmployeeAgent(input, ["submit_handoff"], true);
+  assert.deepEqual(searching.tools, ["search_web"]);
+  const file = agyAgentFile(searching);
+  assert.match(file, /\ntools: \["search_web"\]\n/);
+  assert.match(file, /\nexcludeDefaultComponents: true\n/, "nothing else of agy's");
+  // A search as a real account's stream says it: opened and closed as itself.
+  const step = (o: Record<string, unknown>) => ({ event: "step_update", step_update: { conversation_id: "c", ...o } });
+  const search = [step({ step_index: 2, state: "ACTIVE", step_type: "tool", tool_name: "search_web", tool_info: { name: "search_web", parameters: { query: "Node.js LTS" } } }), step({ step_index: 2, state: "DONE", step_type: "tool", tool_name: "search_web", tool_info: { name: "search_web", parameters: { query: "Node.js LTS" }, output: "Node.js 26" } })];
+  const asked = search.reduce((f, l) => AGY_RUNTIME.fold(f, l, true), emptyFacts());
+  assert.deepEqual([asked.foreignTool, asked.webSearches, asked.toolCalls], [null, 1, 0]);
+  assert.equal(search.reduce((f, l) => AGY_RUNTIME.fold(f, l, false), emptyFacts()).foreignTool, "search_web", "a run that may not search: a violation");
+});

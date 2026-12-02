@@ -139,6 +139,21 @@ stays 0.6.0, and its archive is unchanged (`integrations/` is export-ignored). I
    review of the first cut flagged the bypass for tool-less answers and employees, where it buys no autonomy: their
    tools need no approval or are approved by an allow rule. Inside a container it was kept, as the owner asked; outside
    one it never runs.)
+
+   *Amended 2026-12-02 a third time (0.8.1-rc03; the deployment's employees stopped, and the owner's "agy's web search
+   on too"):* OBSERVED on agy 1.5.21 with a real account and a real model, an employee's agent and Orbit's bridge, tools
+   answered by a stand-in that executes nothing:
+   - agy's MCP resource reader (`list_resources`), offered beside the bridge, opens as itself (`tool`, its name) and
+     closes as `step_type: "unknown"` at the same step index, naming nothing. That stopped a CEO's team members after a
+     few calls. A line agy cannot name is the step its index opened as, judged when it opened. An `unknown` line where
+     nothing opened, or one that names anything, still stops the attempt.
+   - An agent that names `search_web` is offered it beside what else it names and nothing more, in both of an
+     employee's modes (seen through the stand-in model, as the split is). The search asks agy's own backend: no host is
+     reached beyond those a run reaches without it. It is approved headless in agy's default as well, and the stream
+     says it as itself when it opens and closes. So an employee's attempt that may search (its profile's web search,
+     the account's `tool.web`, and the connection's `webSearch` capability) gets `search_web` in its agent, its searches
+     counted; the capability is "yes" only once that agent was SEEN offered the search and nothing else. Without it, a
+     search step stops the attempt, as before.
 5. Documents, screenshots and an office's work may be confidential; storing them on the server does not keep them from
    the model's provider.
 

@@ -134,6 +134,12 @@ one; `release.mjs kind` tells the workflow which it is, and the notes say so), s
   (`tool`, `list_resources`) and closes as `unknown` at the same step index, naming nothing. The fold now remembers what
   each step opened as, and judges a nameless `unknown` line as the step its index opened as. An `unknown` line where
   nothing opened, or one that names anything, is still a violation.
+- **An employee on Google Antigravity may search the web.** An Antigravity connection showed "Web search: No", because
+  agy's own search was never given to an employee. Observed on agy 1.5.21: an agent that names `search_web` is offered
+  it and nothing more, the search goes through agy's own backend with no other host reached, and the stream names it.
+  An attempt that may search now gets `search_web` in its agent and its searches are counted. "May search" means three
+  things hold: the employee's profile asks for it, the account allows `tool.web`, and the connection's capability is
+  "yes". The connection check observes that agent the way it observes the split.
 - **Nothing a chat leaves behind reaches another run.** agy starts a global MCP server named in its home whatever the
   agent says, and a chat's commands run where that home is mounted. So a research question, a CEO's answer and an
   employee's attempt run in a HOME of their own, made where they run, holding a copy of the sign-in and the run's own

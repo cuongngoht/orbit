@@ -190,6 +190,23 @@ one; `release.mjs kind` tells the workflow which it is, and the notes say so), s
     means there (no classifier).
 - **Migration 4** widens a chat's runtime to `agy` and gives a research session its runtime and connection.
 
+### Work that can start (0.8.1-rc03; ADR 0061, amended 2026-12-02)
+
+- **Nothing Orbit offers or chooses is unschedulable, and a hire that could never start is refused at hire.** On a
+  laptop's container runtime (3044 MiB usable once Orbit's own containers, the sensor and the OS reserve are taken),
+  every agy employee sat *unschedulable* until a person lowered its memory by hand. Each had been hired at the Lightweight
+  default, 2048 MiB, and an attempt's model plane takes 1024 MiB beside it: 3072 MiB. The hire check compared the
+  employee's own limits with the per-employee ceiling. Admission adds the runtime's model plane and compares the sum with
+  the account's budget and the host. A hire passed one and failed the other forever. Now:
+  - One rule decides whether an attempt could ever start (`neverAdmitted`, admission's own). A hire, a change of
+    resources, a change of runtime and a CEO's staffing request are held to it, and refused in admission's words
+    (`resources_never_start`, "Needs 3072 MiB of memory (employee + model plane); the account's budget is 3044 MiB").
+    Work that could start but not now still waits.
+  - What Orbit chooses itself is fitted to the room that rule leaves: the presets it offers (beside the largest model
+    plane, so any runtime) and an assistant's resources (beside its runtime's). Only CPU and memory are lowered. Nothing
+    is raised, nothing goes below the bounds, and values a person typed are never changed. Admission still never
+    resizes an attempt.
+
 ## Orbit Web 0.8.0
 
 Orbit Web becomes a **virtual office of AI employees** beside its Claude Code workspace and its research (ADR 0061): an

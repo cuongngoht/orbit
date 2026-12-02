@@ -831,8 +831,13 @@ stays 0.6.0, and its archive is unchanged (`integrations/` is export-ignored). I
   plane's limits (`ORBIT_WEB_CONTROL_PLANE_LIMITS`) and a reserve (10 %) → the account's BUDGET (authorized by the
   operator; the owner may lower it, never raise it) → each employee's RESOURCE PROFILE (immutable revisions; an attempt
   pins the one it was admitted under) → each attempt's containers, its model plane's included. An idle employee
-  reserves no CPU or memory; a hire is refused only above a per-employee ceiling or the account's storage budget, never
-  because CPU or memory are busy now. An attempt reserves at admission and releases only once its containers are
+  reserves no CPU or memory. A hire is refused above a per-employee ceiling or the account's storage budget, or when
+  its attempts could never start here, never because CPU or memory are busy now. *Amended 2026-12-02 (0.8.1-rc03):*
+  "never start" is admission's own rule (`neverAdmitted`: limits plus the runtime's model plane above the budget or the
+  host). A hire, a change of resources or runtime and a staffing request are held to it, because a hire that passed the
+  ceiling but not admission sat unschedulable forever. What Orbit chooses itself (the presets offered, beside the largest
+  model plane; an assistant's resources, beside its runtime's) is fitted to the room it leaves, CPU and memory only, and
+  never raised. What a person typed is never fitted. An attempt reserves at admission and releases only once its containers are
   verified gone; one that could fit but not now is `waiting_for_resources` and starts by itself; one that never can as
   configured is `unschedulable`, with the numbers, in *Needs me*. One serialized admission pass: dominant-resource
   fairness across accounts, aged priority within one (`ORBIT_WEB_AGING_MINUTES`, 30), and a starvation guard after

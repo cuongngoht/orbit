@@ -16,8 +16,10 @@
 //   storage    per category and owner: what is committed (a quota promised: desks, caches, team rooms) and what is used.
 //
 // An idle employee holds NO CPU or memory: compute is reserved at admission and released when the attempt's containers
-// are verified gone. A hire is refused only by a per-employee ceiling or the storage budget -- never because the
-// account's compute is busy right now (then its work waits).
+// are verified gone. A hire is refused by a per-employee ceiling, the storage budget, or admission's own rule that its
+// attempts could NEVER start here (neverAdmitted: its limits and its runtime's model plane above the account's budget
+// or the host's usable capacity) -- never because the account's compute is busy right now (then its work waits). What
+// Orbit chooses itself -- the presets it offers, an assistant's resources -- is fitted to the room that rule leaves.
 import { Inject, Injectable, Logger, Optional, type OnApplicationBootstrap, type OnModuleDestroy } from "@nestjs/common";
 import {
   type UsageView,
@@ -43,6 +45,7 @@ import { Db, jsonParam, type Row } from "../../../infra/db/db.js";
 import { refused, stale, unprocessable } from "../../shared/domain.js";
 import { loadSandboxConfig, MODEL_PLANE_DEFAULTS, type Reserve, type SandboxConfig } from "../../../config/sandbox-config.js";
 import { infrastructureCapacity, reserveOf } from "../infrastructure/sandbox/capacity.js";
+import { fitted, neverAdmitted, roomFor } from "../domain/admission.js";
 import type { RuntimeHostProbe } from "../infrastructure/sandbox/runtime-security-wire.js";
 import { systemContext } from "../../../modules/auth/principal.js";
 import { AuditService } from "../../../modules/governance/audit.service.js";
@@ -145,8 +148,41 @@ export class ResourcesService implements OnApplicationBootstrap, OnModuleDestroy
 
   private planes: Record<RuntimeKind, { cpuMillis: number; memoryMiB: number }> | null = null;
 
-  presets(): ResourcePreset[] {
-    return DEFAULT_PRESETS.map((p) => ({ ...p, profile: { ...p.profile } }));
+  // The presets this account is offered, each one's CPU and memory fitted to what one attempt can be given here on any
+  // runtime (beside the most demanding model plane): a suggestion is never one that cannot start.
+  async presets(orbitId: string): Promise<ResourcePreset[]> {
+    const planes = RUNTIME_KINDS.map((r) => this.modelPlane(r));
+    const room = await this.roomOf(orbitId, { cpuMillis: Math.max(...planes.map((p) => p.cpuMillis)), memoryMiB: Math.max(...planes.map((p) => p.memoryMiB)) });
+    return DEFAULT_PRESETS.map((p) => ({ ...p, profile: fitted(p.profile, room) }));
+  }
+
+  // Resources Orbit chooses itself (an assistant's), fitted to what one attempt can be given here on that runtime.
+  async fit(orbitId: string, profile: ResourceProfile, runtime: string): Promise<ResourceProfile> {
+    return fitted(profile, await this.roomOf(orbitId, this.modelPlane(runtime)));
+  }
+
+  // What an employee's own limits may ask for its attempts ever to start here: admission's room (the least of the
+  // account's budget and the host's usable capacity, less the model plane), within the per-employee ceilings.
+  private async roomOf(orbitId: string, plane: { cpuMillis: number; memoryMiB: number }): Promise<{ cpuMillis: number; memoryMiB: number }> {
+    const b = await this.budget(orbitId);
+    const c = await this.capacity();
+    const room = roomFor(plane, b, { usableCpu: c.usable.cpuMillis, usableMemory: c.usable.memoryMiB });
+    return { cpuMillis: Math.min(room.cpuMillis, b.perEmployee.cpuMillis), memoryMiB: Math.min(room.memoryMiB, b.perEmployee.memoryMiB) };
+  }
+
+  // Whether an attempt of this profile, on this runtime, could ever start here: admission's own rule, on its own numbers.
+  async neverStarts(orbitId: string, profile: ResourceProfile, runtime: string, budget?: AccountResourceBudget): Promise<{ reason: string; code: string } | null> {
+    const b = budget ?? (await this.budget(orbitId));
+    const c = await this.capacity();
+    const plane = this.modelPlane(runtime);
+    const demand = { cpuMillis: profile.cpuMillis + plane.cpuMillis, memoryMiB: profile.memoryMiB + plane.memoryMiB, scratchMiB: profile.scratchStorageMiB };
+    return neverAdmitted(demand, b, { usableCpu: c.usable.cpuMillis, usableMemory: c.usable.memoryMiB });
+  }
+
+  // Refused when an attempt of this profile, on this runtime, could never start here -- said in admission's words.
+  async mustStart(orbitId: string, profile: ResourceProfile, runtime: string, budget?: AccountResourceBudget): Promise<void> {
+    const never = await this.neverStarts(orbitId, profile, runtime, budget);
+    if (never !== null) throw unprocessable("resources_never_start", `This employee's attempts could never start here: ${never.reason} The presets offered here fit; lower its CPU or memory, or raise what the account or this host can give.`, { reason: never.code });
   }
 
   // What one attempt's model plane reserves beside the employee's own limits: the sandbox configuration's amounts
@@ -361,12 +397,14 @@ export class ResourcesService implements OnApplicationBootstrap, OnModuleDestroy
     return { before, after: budgetOf(row as Row) };
   }
 
-  // A hire (or an edit of an employee's resources): refused above a per-employee ceiling, and -- for the persistent areas
-  // it commits -- above the account's storage budget. `already` is what this employee committed before (an edit).
-  async checkProfile(orbitId: string, profile: ResourceProfile, already: { deskMiB: number; cacheMiB: number } = { deskMiB: 0, cacheMiB: 0 }): Promise<void> {
+  // A hire (or an edit of an employee's resources): refused above a per-employee ceiling, when its attempts on its runtime
+  // could never start here (admission's rule), and -- for the persistent areas it commits -- above the account's storage
+  // budget. `already` is what this employee committed before (an edit).
+  async checkProfile(orbitId: string, profile: ResourceProfile, runtime: string, already: { deskMiB: number; cacheMiB: number } = { deskMiB: 0, cacheMiB: 0 }): Promise<void> {
     const b = await this.budget(orbitId, true);
     const problems = ceilingProblems(profile, b.perEmployee);
     if (problems.length > 0) throw unprocessable("resource_limit_exceeded", `This employee's resources are above the account's per-employee limits: ${problems.join("; ")}.`, { problems });
+    await this.mustStart(orbitId, profile, runtime, b);
     const committed = await this.committedStorage(orbitId);
     const extra = profile.deskStorageMiB + profile.cacheStorageMiB - already.deskMiB - already.cacheMiB;
     if (extra > 0 && committed + extra > b.storageMiB) {
@@ -374,12 +412,15 @@ export class ResourcesService implements OnApplicationBootstrap, OnModuleDestroy
     }
   }
 
-  // How many hires of this profile the account can take now: none above a per-employee limit (and why); else as many as
-  // the storage budget's room holds, each committing its desk and cache. What a batch of hires is bounded by.
-  async hiresThatFit(orbitId: string, profile: ResourceProfile): Promise<{ fit: number; why: string | null }> {
+  // How many hires of this profile, on this runtime, the account can take now: none above a per-employee limit or whose
+  // attempts could never start here (and why: `never` says which); else as many as the storage budget's room holds, each
+  // committing its desk and cache. What a batch of hires is bounded by.
+  async hiresThatFit(orbitId: string, profile: ResourceProfile, runtime: string): Promise<{ fit: number; why: string | null; never?: true }> {
     const b = await this.budget(orbitId, false);
     const problems = ceilingProblems(profile, b.perEmployee);
     if (problems.length > 0) return { fit: 0, why: `the resources are above the account's per-employee limits: ${problems.join("; ")}` };
+    const never = await this.neverStarts(orbitId, profile, runtime, b);
+    if (never !== null) return { fit: 0, why: `a hire's attempts could never start here: ${never.reason.replace(/\.$/, "")}`, never: true };
     const committed = await this.committedStorage(orbitId);
     const each = profile.deskStorageMiB + profile.cacheStorageMiB;
     const fit = each <= 0 ? Number.MAX_SAFE_INTEGER : Math.max(0, Math.floor((b.storageMiB - committed) / each));

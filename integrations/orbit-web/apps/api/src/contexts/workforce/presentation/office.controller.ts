@@ -9,7 +9,7 @@
 //   PATCH /api/office/departments/:id                          rename / reorder / defaults   (If-Match)
 //   POST  /api/office/departments/:id/archive                  archive, moving its members   (If-Match)
 //   GET   /api/office/templates                                employee templates
-//   GET   /api/office/resource-presets                         resource presets (suggestions)
+//   GET   /api/office/resource-presets                         resource presets (suggestions, fitted to this host)
 //   GET   /api/office/resources                                capacity, budget, reservations, storage, attempts
 //   PATCH /api/office/resources/budget                         lower (or restore) the budget (If-Match)
 //   POST  /api/office/resources/capacity/check                 Re-check: the host's capacity read again now
@@ -86,9 +86,8 @@ export class OfficeController {
   }
 
   @Get("office/resource-presets")
-  presets(): ResourcePreset[] {
-    ownerActor();
-    return this.resources.presets();
+  presets(): Promise<ResourcePreset[]> {
+    return this.resources.presets(ownerActor().command.orbitId);
   }
 
   @Get("office/resources")

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { agedPriority, decideAdmissions, type AccountState, type Candidate, type HostState, type Verdict } from "./admission.js";
+import { agedPriority, decideAdmissions, fitted, neverAdmitted, roomFor, type AccountState, type Candidate, type HostState, type Verdict } from "./admission.js";
 
 const NOW = Date.parse("2026-11-21T12:00:00Z");
 const ago = (minutes: number): string => new Date(NOW - minutes * 60_000).toISOString();
@@ -22,6 +22,33 @@ test("an attempt above the account's budget can never start as configured, and s
 test("an attempt above the host's usable capacity can never start either (whatever the account's budget)", () => {
   const [v] = decideAdmissions([want("r1", "A", 6000, 1024)], new Map([["A", account({ cpuMillis: 16_000 })]]), host({ usableCpu: 4000 }), policy);
   assert.ok(v?.kind === "unschedulable" && v.code === "above_capacity_cpu");
+});
+
+test("whether an attempt could EVER start is one rule, asked of a hire too: in the words a waiting attempt is told", () => {
+  // As on a laptop: 3044 MiB usable and budgeted, an employee of 2048 MiB on a runtime whose model plane takes 1024 MiB.
+  const a = account({ memoryMiB: 3044 });
+  const h = host({ usableMemory: 3044 });
+  const demand = { cpuMillis: 1500, memoryMiB: 2048 + 1024, scratchMiB: 500 };
+  const [v] = decideAdmissions([{ ...want("r1", "A", 0, 0), demand }], new Map([["A", { ...a }]]), { ...h }, policy);
+  assert.deepEqual(neverAdmitted(demand, a, h), { code: codeOf(v), reason: reasonOf(v) });
+  assert.equal(codeOf(v), "above_budget_memory");
+  assert.equal(neverAdmitted({ ...demand, memoryMiB: 3044 }, a, h), null, "exactly the room can start");
+  assert.equal(neverAdmitted({ ...demand, memoryMiB: 3044 }, a, host({ usableMemory: 3000 }))?.code, "above_capacity_memory");
+});
+
+test("the room an employee's own limits have on a runtime: the least of the budget and the host, less its model plane", () => {
+  const plane = { cpuMillis: 500, memoryMiB: 1024 };
+  assert.deepEqual(roomFor(plane, account({ cpuMillis: 6250, memoryMiB: 3044 }), host({ usableCpu: 8000, usableMemory: 4000 })), { cpuMillis: 5750, memoryMiB: 2020 });
+  assert.deepEqual(roomFor(plane, account(), host({ usableCpu: 3000, usableMemory: 3044 })), { cpuMillis: 2500, memoryMiB: 2020 });
+  assert.deepEqual(roomFor(plane, account({ cpuMillis: 400, memoryMiB: 900 }), host()), { cpuMillis: 0, memoryMiB: 0 }, "nothing left is 0, never negative");
+});
+
+test("a profile Orbit chose is fitted to the room: lowered, never raised, never below the least an employee may ask", () => {
+  const light = { presetId: "lightweight", cpuMillis: 1000, memoryMiB: 2048, deskStorageMiB: 400, scratchStorageMiB: 500, cacheStorageMiB: 100, pidsLimit: 256, timeoutMinutes: 60 };
+  assert.deepEqual(fitted(light, { cpuMillis: 5750, memoryMiB: 2020 }), { ...light, memoryMiB: 2020 });
+  assert.deepEqual(fitted(light, { cpuMillis: 64_000, memoryMiB: 256 * 1024 }), light, "never raised");
+  // What still cannot start then is refused by neverAdmitted, in admission's words -- never fitted below the bounds.
+  assert.deepEqual(fitted(light, { cpuMillis: 0, memoryMiB: 100 }), { ...light, cpuMillis: 250, memoryMiB: 512 });
 });
 
 test("an attempt that fits as configured but not now waits, with the reason -- nothing fails", () => {

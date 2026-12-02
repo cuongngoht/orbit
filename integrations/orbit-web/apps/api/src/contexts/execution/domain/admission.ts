@@ -13,6 +13,12 @@
 //   - within an account: aged priority (priority + waited / agingMinutes), then the time it started waiting, then its id;
 //   - backfill with a guard: a smaller attempt may pass a larger one that does not fit, but once the larger has waited
 //     `guardMinutes`, what is freed in its account (and on the host, when it is the host that is short) is held for it.
+//
+// UNSCHEDULABLE IS ONE RULE (neverAdmitted), asked of a hire and of a change of resources or runtime too, so nothing is
+// accepted that admission would then hold forever; and what Orbit chooses itself (a preset it offers, an assistant's
+// resources) is FITTED to the room that rule leaves, never what a person typed. Admission never resizes an attempt.
+import { RESOURCE_BOUNDS, type Amounts, type ResourceProfile } from "@orbit-web/contracts";
+
 export interface Demand {
   cpuMillis: number;
   memoryMiB: number;
@@ -58,8 +64,12 @@ export interface Policy {
 
 const vcpu = (m: number): string => `${(m / 1000).toFixed(m % 1000 === 0 ? 0 : 2)} vCPU`;
 
-function never(c: Candidate, a: AccountState, h: HostState): { reason: string; code: string } | null {
-  const d = c.demand;
+export type AccountLimits = Pick<AccountState, "cpuMillis" | "memoryMiB" | "storageMiB" | "maxConcurrent">;
+export type HostRoom = Pick<HostState, "usableCpu" | "usableMemory">;
+
+// Whether an attempt of this demand could EVER start as the account and the host are configured: null when it could,
+// else why not -- what nothing freed would change, so a person must.
+export function neverAdmitted(d: Demand, a: AccountLimits, h: HostRoom): { reason: string; code: string } | null {
   if (a.maxConcurrent === 0) return { code: "no_concurrency", reason: "The account's budget allows no attempt to run at once (max concurrent is 0)." };
   if (d.cpuMillis > a.cpuMillis) return { code: "above_budget_cpu", reason: `Needs ${vcpu(d.cpuMillis)} (employee + model plane); the account's budget is ${vcpu(a.cpuMillis)}.` };
   if (d.memoryMiB > a.memoryMiB) return { code: "above_budget_memory", reason: `Needs ${d.memoryMiB} MiB of memory (employee + model plane); the account's budget is ${a.memoryMiB} MiB.` };
@@ -67,6 +77,19 @@ function never(c: Candidate, a: AccountState, h: HostState): { reason: string; c
   if (d.cpuMillis > h.usableCpu) return { code: "above_capacity_cpu", reason: `Needs ${vcpu(d.cpuMillis)}; this host can give employees ${vcpu(h.usableCpu)} in all.` };
   if (d.memoryMiB > h.usableMemory) return { code: "above_capacity_memory", reason: `Needs ${d.memoryMiB} MiB of memory; this host can give employees ${h.usableMemory} MiB in all.` };
   return null;
+}
+
+// The most an employee's OWN limits may ask on a runtime for its attempts ever to start: the least of the account's
+// budget and the host's usable capacity, less that runtime's model plane (0 when nothing is left).
+export function roomFor(plane: Amounts, a: Pick<AccountLimits, "cpuMillis" | "memoryMiB">, h: HostRoom): Amounts {
+  return { cpuMillis: Math.max(0, Math.min(a.cpuMillis, h.usableCpu) - plane.cpuMillis), memoryMiB: Math.max(0, Math.min(a.memoryMiB, h.usableMemory) - plane.memoryMiB) };
+}
+
+// A profile Orbit chose, fitted to a room: its CPU and memory lowered to it, never raised, never below the least an
+// employee may ask; its storage, processes and time as they were. What still cannot start is refused, not fitted further.
+export function fitted(p: ResourceProfile, room: Amounts): ResourceProfile {
+  const lowered = (asked: number, most: number, least: number): number => Math.max(least, Math.min(asked, most));
+  return { ...p, cpuMillis: lowered(p.cpuMillis, room.cpuMillis, RESOURCE_BOUNDS.cpuMillis.min), memoryMiB: lowered(p.memoryMiB, room.memoryMiB, RESOURCE_BOUNDS.memoryMiB.min) };
 }
 
 function short(c: Candidate, a: AccountState, h: HostState): { reason: string; code: string; host: boolean } | null {
@@ -103,7 +126,7 @@ export function decideAdmissions(candidates: readonly Candidate[], accounts: Map
     const [orbitId, q] = ready[0] as [string, Candidate[]];
     const c = q.shift() as Candidate;
     const a = accounts.get(orbitId) as AccountState;
-    const impossible = never(c, a, host);
+    const impossible = neverAdmitted(c.demand, a, host);
     if (impossible !== null) {
       verdicts.push({ runId: c.runId, orbitId, kind: "unschedulable", ...impossible });
       continue;

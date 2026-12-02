@@ -795,7 +795,8 @@ checked, and never follows a redirect. Removing a server takes its tools from ev
 **Resources.** An attempt reserves its CPU and memory (its limits plus its model plane's) when it is admitted, and gives
 them back only once its containers are gone. With no room now -- in the account's budget or on this host -- its work
 **waits for resources** and starts by itself; one that can never fit as configured is **unschedulable**, said with the
-numbers in *Needs me*. Admission is fair across accounts (the least-served account first), ages work that waits, and
+numbers in *Needs me*. A hire whose attempts could never start here is refused when it is made, with the same numbers;
+the presets offered, and an assistant's resources, are fitted to what one attempt can be given on this host. Admission is fair across accounts (the least-served account first), ages work that waits, and
 lets a small attempt pass a large one only for so long. Each storage area is reported as a *hard limit* (the kernel
 refuses a write past it, proven by writing past it), *measured only*, or *not enforced*; a shell runs only where every
 writable area is a hard limit, or where the operator accepted measured areas on a protected disk
@@ -1365,7 +1366,8 @@ For one person, on their own machine, by default:
 | A connection says *Authentication required* | its login ended, was signed out, or its CLI now names another identity: sign it in again (*Reconnect*); one identity is connected to one account at a time |
 | *Hire* is disabled: *Connect an AI CLI first* | no connection is connected with its models read from your account: Settings → AI Connections, then *Re-check* |
 | An employee's work *waits for resources* | the account's budget or this host has no CPU or memory free now: it starts by itself when an attempt ends; Settings → Compute & storage shows what is reserved |
-| Work is *unschedulable* | as configured it can never fit (above the budget, a per-employee limit or what this host has): Needs me says the numbers; edit the employee's resources, or ask the operator to raise the authorization |
+| Work is *unschedulable* | as configured it can never fit (above the budget, a per-employee limit or what this host has; the employee's limits count with its runtime's model plane): Needs me says the numbers; edit the employee's resources (a preset offered here fits), or ask the operator to raise the authorization |
+| A hire is refused: *resources_never_start* | its attempts could never start on this host, its runtime's model plane counted: pick a preset offered here, or lower the CPU or memory |
 | An attempt is blocked: *isolation not established* | the CLI's first line reported a tool, server or plugin it was not given (a managed setting, a plugin): it is never retried with more; look at the model-plane image and the connection's home |
 | An attempt is blocked: *storage_not_enforceable* | a writable area of the employee is only *measured* on this host: give the allocator a filesystem whose quotas the kernel enforces, or accept measured areas on a protected disk (`ORBIT_WEB_ACCEPT_SOFT_STORAGE=1`) |
 | An employee cannot reach a site | Governance → Employee network access: in Restricted mode only listed hosts are reachable; private and internal addresses never are; the mission's run shows each refused connection |

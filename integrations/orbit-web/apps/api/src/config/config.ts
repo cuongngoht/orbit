@@ -3,6 +3,7 @@
 import { existsSync, readFileSync } from "node:fs";
 import { dirname, isAbsolute, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { keyFromText } from "../infra/security/secret-box.js";
 
 export interface DataDirs {
   root: string;
@@ -96,6 +97,15 @@ export interface SessionConfig {
   idleMs: number;
 }
 
+// The secret box's keys (infra/security/secret-box.ts): what seals what Orbit Web keeps of a credential.
+export interface SecretsConfig {
+  // ORBIT_WEB_SECRETS_KEY, or the file ORBIT_WEB_SECRETS_KEY_FILE names; null: neither is set, and Orbit Web generates a
+  // key in its control room (said in the log at every start).
+  key: Buffer | null;
+  // The keys that were replaced (ORBIT_WEB_SECRETS_PREVIOUS_KEYS_FILE, one per line): they still open what they sealed.
+  previous: Buffer[];
+}
+
 // The cost of the password hash (scrypt). Production's is fixed here and read from no variable: only a test harness
 // lowers it, by replacing `identity.kdf` on the configuration it made.
 export interface KdfParams {
@@ -153,6 +163,7 @@ export interface AppConfig {
   database: DatabaseConfig;
   session: SessionConfig;
   identity: IdentityConfig;
+  secrets: SecretsConfig;
 }
 
 export class ConfigError extends Error {}
@@ -267,19 +278,29 @@ function researchConfig(env: Readonly<Record<string, string | undefined>>): Rese
   };
 }
 
+// What a file an operator named holds (an absolute path).
+function operatorFile(raw: string, name: string): string {
+  const path = absolute(raw, "", name);
+  try {
+    return readFileSync(path, "utf8");
+  } catch {
+    throw new ConfigError(`${name} names a file that cannot be read`);
+  }
+}
+
+// A value an operator gives as the variable NAME, or in the file NAME_FILE names (a container secret) -- not both. "":
+// neither is set.
+function valueOrFile(env: Readonly<Record<string, string | undefined>>, name: string): string {
+  const file = env[`${name}_FILE`];
+  const value = env[name] ?? "";
+  if (file === undefined || file === "") return value;
+  if (value !== "") throw new ConfigError(`Set ${name} or ${name}_FILE, not both`);
+  return operatorFile(file, `${name}_FILE`).trim();
+}
+
 // ORBIT_WEB_DATABASE_URL, or the file ORBIT_WEB_DATABASE_URL_FILE names (a container secret): a postgres:// URL.
 function databaseUrl(env: Readonly<Record<string, string | undefined>>): string {
-  const file = env.ORBIT_WEB_DATABASE_URL_FILE;
-  let url = env.ORBIT_WEB_DATABASE_URL ?? "";
-  if (file !== undefined && file !== "") {
-    if (url !== "") throw new ConfigError("Set ORBIT_WEB_DATABASE_URL or ORBIT_WEB_DATABASE_URL_FILE, not both");
-    const path = absolute(file, "", "ORBIT_WEB_DATABASE_URL_FILE");
-    try {
-      url = readFileSync(path, "utf8").trim();
-    } catch {
-      throw new ConfigError("ORBIT_WEB_DATABASE_URL_FILE names a file that cannot be read");
-    }
-  }
+  const url = valueOrFile(env, "ORBIT_WEB_DATABASE_URL");
   if (url === "") throw new ConfigError("ORBIT_WEB_DATABASE_URL is required: Orbit Web keeps its records in PostgreSQL with pgvector (postgres://user:password@host:5432/database)");
   let parsed: URL;
   try {
@@ -290,6 +311,30 @@ function databaseUrl(env: Readonly<Record<string, string | undefined>>): string 
   if (parsed.protocol !== "postgres:" && parsed.protocol !== "postgresql:") throw new ConfigError("ORBIT_WEB_DATABASE_URL must be a postgres:// URL");
   if (parsed.pathname.length <= 1) throw new ConfigError("ORBIT_WEB_DATABASE_URL must name a database (…:5432/orbit)");
   return url;
+}
+
+const SECRET_KEY_FORM = "32 random bytes in base64 (openssl rand -base64 32)";
+
+// The secret box's key, and the keys it replaced. No message ever carries what a variable or a file holds.
+function secretsConfig(env: Readonly<Record<string, string | undefined>>): SecretsConfig {
+  const text = valueOrFile(env, "ORBIT_WEB_SECRETS_KEY");
+  const key = text === "" ? null : keyFromText(text);
+  if (key === null && text !== "") throw new ConfigError(`${env.ORBIT_WEB_SECRETS_KEY_FILE ? "The file ORBIT_WEB_SECRETS_KEY_FILE names" : "ORBIT_WEB_SECRETS_KEY"} must hold ${SECRET_KEY_FORM}`);
+  return { key, previous: previousKeys(env.ORBIT_WEB_SECRETS_PREVIOUS_KEYS_FILE) };
+}
+
+// ORBIT_WEB_SECRETS_PREVIOUS_KEYS_FILE: one key per line; blank lines and lines starting with # are read past.
+function previousKeys(raw: string | undefined): Buffer[] {
+  if (raw === undefined || raw === "") return [];
+  return operatorFile(raw, "ORBIT_WEB_SECRETS_PREVIOUS_KEYS_FILE")
+    .split("\n")
+    .flatMap((line, i) => {
+      const t = line.trim();
+      if (t === "" || t.startsWith("#")) return [];
+      const key = keyFromText(t);
+      if (key === null) throw new ConfigError(`ORBIT_WEB_SECRETS_PREVIOUS_KEYS_FILE: line ${i + 1} is not a key (${SECRET_KEY_FORM})`);
+      return [key];
+    });
 }
 
 export const DEFAULT_SESSION: SessionConfig = { lifetimeMs: 7 * 24 * 3_600_000, idleMs: 24 * 3_600_000 };
@@ -406,5 +451,6 @@ export function loadConfig(env: Readonly<Record<string, string | undefined>>): A
     },
     session: sessionConfig(env),
     identity: { kdf: { ...PRODUCTION_KDF }, trial, setupCode: standingSetupCode(env.ORBIT_WEB_SETUP_CODE) },
+    secrets: secretsConfig(env),
   };
 }

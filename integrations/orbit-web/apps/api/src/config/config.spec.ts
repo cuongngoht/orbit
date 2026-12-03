@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { randomBytes } from "node:crypto";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -62,6 +63,38 @@ test("the database is required, a postgres:// URL naming a database -- or a file
     assert.throws(() => load({ ORBIT_WEB_DATABASE_URL_FILE: file, ORBIT_WEB_DATABASE_URL: DATABASE }), /not both/);
     assert.throws(() => load({ ORBIT_WEB_DATABASE_URL_FILE: join(dir, "missing") }), /cannot be read/);
     assert.throws(() => load({ ORBIT_WEB_DATABASE_URL_FILE: "relative/file" }), /absolute path/);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("the secret box's key is 32 bytes in base64 -- set, or in a file -- the keys it replaced are listed one per line, and no message repeats what an operator typed", () => {
+  assert.deepEqual(loadConfig({}).secrets, { key: null, previous: [] }, "none set: Orbit Web generates one");
+  const key = randomBytes(32);
+  assert.deepEqual(loadConfig({ ORBIT_WEB_SECRETS_KEY: key.toString("base64") }).secrets.key, key);
+  assert.deepEqual(loadConfig({ ORBIT_WEB_SECRETS_KEY: key.toString("base64url") }).secrets.key, key);
+  for (const typo of [`${key.toString("base64").slice(0, 40)}`, randomBytes(16).toString("base64"), randomBytes(33).toString("base64")]) {
+    assert.throws(() => loadConfig({ ORBIT_WEB_SECRETS_KEY: typo }), (err: unknown) => err instanceof ConfigError && /ORBIT_WEB_SECRETS_KEY must hold 32 random bytes in base64/.test(err.message) && !err.message.includes(typo), typo);
+  }
+  const dir = mkdtempSync(join(tmpdir(), "orbit-web-secrets-"));
+  try {
+    const file = join(dir, "secrets-key");
+    writeFileSync(file, `${key.toString("base64")}\n`);
+    assert.deepEqual(loadConfig({ ORBIT_WEB_SECRETS_KEY_FILE: file }).secrets.key, key);
+    assert.throws(() => loadConfig({ ORBIT_WEB_SECRETS_KEY_FILE: file, ORBIT_WEB_SECRETS_KEY: key.toString("base64") }), /Set ORBIT_WEB_SECRETS_KEY or ORBIT_WEB_SECRETS_KEY_FILE, not both/);
+    assert.throws(() => loadConfig({ ORBIT_WEB_SECRETS_KEY_FILE: join(dir, "missing") }), /ORBIT_WEB_SECRETS_KEY_FILE names a file that cannot be read/);
+    assert.throws(() => loadConfig({ ORBIT_WEB_SECRETS_KEY_FILE: "relative/key" }), /absolute path/);
+    const halfKey = key.toString("base64").slice(0, 30);
+    writeFileSync(file, halfKey);
+    assert.throws(() => loadConfig({ ORBIT_WEB_SECRETS_KEY_FILE: file }), (err: unknown) => err instanceof ConfigError && /The file ORBIT_WEB_SECRETS_KEY_FILE names must hold/.test(err.message) && !err.message.includes(halfKey));
+
+    const [older, oldest] = [randomBytes(32), randomBytes(32)];
+    const previous = join(dir, "previous-keys");
+    writeFileSync(previous, `# replaced 2026-12-03\n\n${older.toString("base64")}\r\n  ${oldest.toString("base64url")}  \n`);
+    assert.deepEqual(loadConfig({ ORBIT_WEB_SECRETS_PREVIOUS_KEYS_FILE: previous }).secrets, { key: null, previous: [older, oldest] });
+    const typo = `${older.toString("base64").slice(0, 20)}!`;
+    writeFileSync(previous, `# replaced\n\n${typo}\n`);
+    assert.throws(() => loadConfig({ ORBIT_WEB_SECRETS_PREVIOUS_KEYS_FILE: previous }), (err: unknown) => err instanceof ConfigError && /ORBIT_WEB_SECRETS_PREVIOUS_KEYS_FILE: line 3 is not a key/.test(err.message) && !err.message.includes(typo));
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

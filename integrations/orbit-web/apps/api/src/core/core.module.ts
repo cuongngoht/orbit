@@ -1,5 +1,5 @@
-// What every module shares: the configuration, the process port, THE DATABASE and its stores, and the event layer (the
-// bus every producer publishes to, the live-text subscriber, the SSE gateway).
+// What every module shares: the configuration, the process port, THE DATABASE and its stores, the secret box, and the
+// event layer (the bus every producer publishes to, the live-text subscriber, the SSE gateway).
 //
 // The database is opened, brought to this build's schema and checked (pgvector included) BEFORE any module that uses
 // it is made: a module's own start (reconciling runs a restart cut short, say) never meets a database that is not
@@ -16,6 +16,7 @@ import { NodeProcessPort } from "../infra/process/node-process.js";
 import { AGENT_PROCESS_PORT, type ProcessPort } from "../infra/process/process.port.js";
 import { RunnerProcessPort } from "../infra/process/runner-port.js";
 import { AgentFs } from "../infra/process/agent-fs.js";
+import { openSecretBox, SecretBox } from "../infra/security/secret-box.js";
 import { ApprovalStore, AuditStore, DepartmentRevisionStore, FindingStore, IsolationStore, OverrideStore, ReportStore, ResourceStore, RevisionStore, RunBindingStore } from "../infra/governance/stores.js";
 import { ImageFiles } from "../infra/storage/image-files.js";
 import { EventStore, ImageStore, MessageStore, ProjectStore, RunStore, SessionAccessStore, SessionStore, SettingsStore, ShareStore } from "../infra/storage/stores.js";
@@ -103,12 +104,15 @@ export class CoreModule {
         ...STORES.map(store),
         // Chat images' bytes: the control plane's own room, beside the database's data directory.
         { provide: ImageFiles, useFactory: () => new ImageFiles(join(config.data.app, "images")) },
+        // What Orbit Web keeps of a credential is sealed (infra/security/secret-box.ts) with the key the operator set -- or
+        // with the one generated in the control room, which the log says at every start.
+        { provide: SecretBox, useFactory: () => openSecretBox({ ...config.secrets, generatedPath: join(config.data.control, "secret-box.key") }, (message) => new Logger("Secrets").warn(message)) },
         EventBus,
         LiveText,
         StreamGateway,
         DatabaseCloser,
       ],
-      exports: [APP_CONFIG, PROCESS_PORT, AGENT_PROCESS_PORT, AgentFs, Db, ...STORES, ImageFiles, EventBus, LiveText, StreamGateway],
+      exports: [APP_CONFIG, PROCESS_PORT, AGENT_PROCESS_PORT, AgentFs, Db, ...STORES, ImageFiles, SecretBox, EventBus, LiveText, StreamGateway],
     };
   }
 }

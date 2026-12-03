@@ -227,7 +227,7 @@ export interface SettingsDialogProps {
 // its identity: a connector's detail reads the status again when its flow ends, from an effect that names it.
 function useSetupStatus(): { data: SetupStatus | null; reload: () => void } {
   const { generation } = useAppStream();
-  const status = useResource<SetupStatus>(() => get("/api/setup/status"), [generation]);
+  const status = useResource<SetupStatus>(() => get("/api/setup/status"), [], { refreshKey: generation });
   const { reload: reloadNow } = status;
   const reload = useCallback(() => void reloadNow(), [reloadNow]);
   useAppEvent("connector.status", reload);

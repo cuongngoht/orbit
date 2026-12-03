@@ -942,7 +942,7 @@ export function useConnections() {
   useAppEvent("office.changed", (e) => {
     if (e.data.areas.includes("connections")) setChanged((n) => n + 1);
   });
-  return useResource<AiConnectionsView>(() => get("/api/connections"), [generation, changed]);
+  return useResource<AiConnectionsView>(() => get("/api/connections"), [], { refreshKey: `${generation}:${changed}` });
 }
 
 export function AiConnectionsSection() {

@@ -488,6 +488,10 @@ export class ResourcesService implements OnApplicationBootstrap, OnModuleDestroy
       "SELECT count(*) FILTER (WHERE state IN ('starting', 'running')) AS running, count(*) FILTER (WHERE state IN ('requested', 'waiting_for_resources')) AS waiting, count(*) FILTER (WHERE state = 'unschedulable') AS unschedulable FROM workforce.runs WHERE account_id = $1",
       [orbitId],
     );
+    const talks = await this.db.one(
+      "SELECT count(*) FILTER (WHERE state IN ('starting', 'running')) AS running, count(*) FILTER (WHERE state IN ('requested', 'waiting')) AS waiting FROM workforce.conversation_runs WHERE account_id = $1 AND state IN ('requested', 'waiting', 'starting', 'running')",
+      [orbitId],
+    );
     const committedMiB = Object.values(byCategory).reduce((n, c) => n + c.committedMiB, 0);
     const usedMiB = Object.values(byCategory).reduce((n, c) => n + c.usedMiB, 0);
     return {
@@ -499,6 +503,7 @@ export class ResourcesService implements OnApplicationBootstrap, OnModuleDestroy
       running: Number(counts?.running ?? 0),
       waiting: Number(counts?.waiting ?? 0),
       unschedulable: Number(counts?.unschedulable ?? 0),
+      conversations: { running: Number(talks?.running ?? 0), waiting: Number(talks?.waiting ?? 0) },
       modelPlane: RUNTIME_KINDS.map((runtime) => ({ runtime, ...this.modelPlane(runtime) })),
       observed: await this.observed(orbitId),
       asOf: new Date().toISOString(),

@@ -22,7 +22,7 @@ export interface Sessions {
 // counts unless what was read is newer; a removal always counts).
 export function useSessions(): Sessions {
   const { generation } = useAppStream();
-  const read = useResource<SessionSummary[]>(() => get("/api/sessions"), [generation]);
+  const read = useResource<SessionSummary[]>(() => get("/api/sessions"), [], { refreshKey: generation });
   const [updates, setUpdates] = useState<Map<string, SessionSummary | null>>(() => new Map());
   const upsert = useCallback((s: SessionSummary) => setUpdates((m) => new Map(m).set(s.id, s)), []);
   const remove = useCallback((id: string) => setUpdates((m) => new Map(m).set(id, null)), []);
@@ -52,7 +52,7 @@ const byRecentResearch = (a: ResearchSessionSummary, b: ResearchSessionSummary) 
 // `research.session.summary` / `research.session.removed`. One that cannot be read leaves the chats as they are.
 export function useResearchSessions(): ResearchSessions {
   const { generation } = useAppStream();
-  const read = useResource<ResearchSessionSummary[]>(() => get("/api/research/sessions"), [generation]);
+  const read = useResource<ResearchSessionSummary[]>(() => get("/api/research/sessions"), [], { refreshKey: generation });
   const [updates, setUpdates] = useState<Map<string, ResearchSessionSummary | null>>(() => new Map());
   const upsert = useCallback((s: ResearchSessionSummary) => setUpdates((m) => new Map(m).set(s.id, s)), []);
   const remove = useCallback((id: string) => setUpdates((m) => new Map(m).set(id, null)), []);
@@ -73,7 +73,7 @@ export function useResearchSessions(): ResearchSessions {
 // Which repository sources can list repositories now: `GET /api/sources`, then `connector.status`.
 export function useSources(): Resource<SourcesStatus> {
   const { generation } = useAppStream();
-  const read = useResource<SourcesStatus>(() => get("/api/sources"), [generation]);
+  const read = useResource<SourcesStatus>(() => get("/api/sources"), [], { refreshKey: generation });
   const { set } = read;
   const current = read.data;
   useAppEvent("connector.status", (e) => {
@@ -90,5 +90,5 @@ export function useCustomizations(): Resource<Customizations> {
   const { generation } = useAppStream();
   const [changed, setChanged] = useState(0);
   useAppEvent("customizations.changed", () => setChanged((n) => n + 1));
-  return useResource<Customizations>(() => get("/api/customizations"), [generation, changed]);
+  return useResource<Customizations>(() => get("/api/customizations"), [], { refreshKey: `${generation}:${changed}` });
 }

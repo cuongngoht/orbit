@@ -1,9 +1,10 @@
 // GATHER-STYLE 2.5D PIXEL OFFICE ART: crisp pixel-grid employees (director suit, typing, asking at director's desk,
 // sipping coffee in Pantry, spinning a pen), modern studio desks, executive suite, Pantry lounge, and bookshelves.
-import type { WorkLabel } from "@orbit-web/contracts";
 import type { CSSProperties, ReactNode } from "react";
 import type { AvatarCustomization } from "./floorPrefs";
-import { personaFor, presenceKindOf } from "./VirtualDesk";
+import { t } from "../../i18n";
+import type { DeskPose } from "./presence";
+import { personaFor } from "./VirtualDesk";
 
 export type ChibiActivity = "default" | "director" | "typing" | "asking" | "coffee" | "pen-spin";
 
@@ -11,7 +12,7 @@ export type ChibiFacing = "front" | "left" | "right";
 
 export function PixelChibiSvg({
   name,
-  workLabel,
+  pose,
   activity = "default",
   facing = "front",
   walking = false,
@@ -22,7 +23,7 @@ export function PixelChibiSvg({
   seed,
 }: {
   name: string;
-  workLabel: WorkLabel;
+  pose: DeskPose;
   activity?: ChibiActivity;
   facing?: ChibiFacing;
   walking?: boolean;
@@ -34,7 +35,7 @@ export function PixelChibiSvg({
 }) {
   const p = personaFor(name, avatarStyle, seed);
   const hair = { main: p.hair, shade: p.hairShade };
-  const kind = presenceKindOf(workLabel);
+  const kind = pose;
 
   const isDirector = (executive || activity === "director") && avatarStyle?.shirt === undefined;
   const shirt = isDirector ? "#1e3a5f" : p.shirt;
@@ -375,13 +376,13 @@ function ThoughtCloud({
 }
 
 export function PixelQuestBubble({
-  workLabel,
+  pose,
   title = null,
 }: {
-  workLabel: WorkLabel;
+  pose: DeskPose;
   title?: string | null;
 }) {
-  const kind = presenceKindOf(workLabel);
+  const kind = pose;
 
   if (kind === "waiting") {
     return (
@@ -441,7 +442,7 @@ export function PixelQuestBubble({
           }}
         />
         <span style={{ fontSize: "10px", fontWeight: 700, color: "#1e293b", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
-          {shortTitle(title || "Working…", 16)}
+          {shortTitle(title || t("office.presence.state.executing"), 16)}
         </span>
       </ThoughtCloud>
     );
@@ -604,15 +605,15 @@ export function PixelPantryLoungeSvg() {
 }
 
 export function PixelModernDeskSvg({
-  workLabel,
+  pose,
   occupied,
   penSpinning = false,
 }: {
-  workLabel: WorkLabel;
+  pose: DeskPose;
   occupied: boolean;
   penSpinning?: boolean;
 }) {
-  const kind = presenceKindOf(workLabel);
+  const kind = pose;
   const screenBg = !occupied
     ? "#334155"
     : kind === "working"

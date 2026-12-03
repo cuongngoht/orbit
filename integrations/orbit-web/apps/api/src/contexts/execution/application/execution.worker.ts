@@ -442,6 +442,8 @@ export class ExecutionWorker implements OnApplicationBootstrap, OnModuleDestroy 
     if (!(await this.runs.transition(run.orbitId, run.id, ["starting"], "running", { startedAt, resolved: resolved.profile, sandbox: attestation, resources: evidence }, run.fence, this.owner))) {
       return this.settle(entry, run, actor, prep.plan, null, { state: "cancelled", detail: "The attempt was taken over before it ran.", stoppedFor: "recover" });
     }
+    // The office says who executes from the runs themselves: a run starting or ending is news for it (0.8.2).
+    await this.outbox.touched(run.orbitId, ["roster"], null);
     try {
       await this.outcomes.started(actor, run.assignmentId, run.fence);
     } catch (err) {
@@ -791,6 +793,7 @@ export class ExecutionWorker implements OnApplicationBootstrap, OnModuleDestroy 
       run.fence,
       this.owner,
     );
+    await this.outbox.touched(run.orbitId, ["roster"], null);
     await this.governance.finished(plan, run.id, final.state, watched?.exit.code ?? null);
     await this.report(actor, run, final);
     await this.runs.releaseLease(run.orbitId, run.id, this.owner);

@@ -1,5 +1,6 @@
 // THE WORK of the office: its missions, open or closed, each with who holds it and where it stands -- a queued one is
-// marked as queued, behind its employee's current work. "Load more" reads the next page.
+// marked as queued, behind its employee's current work. "Load more" reads the next page; a live re-read keeps the pages
+// loaded (read again after the new first page) and the place in the list.
 import { Button, Link, MessageBar, MessageBarBody, Spinner, Tab, TabList, Text, mergeClasses } from "@fluentui/react-components";
 import { ChevronRight16Regular, Warning16Regular } from "@fluentui/react-icons";
 import { WorkMissionIcon } from "../../components/SectionIcons";
@@ -7,8 +8,8 @@ import { ASSIGNMENT_STATE_TEXT, type MissionList, type MissionSummary } from "@o
 import { useState } from "react";
 import type { OfficePage } from "../../hooks/useHashRoute";
 import { useI18n } from "../../i18n";
-import { errorText } from "../../services/api";
 import { office, useOfficeRead } from "./api";
+import { usePagedList } from "./pagedList";
 import { AsOf, Callout, EmployeeAvatar, EmptyState, StateBadge, useOfficeStyles, when } from "./parts";
 import { QueuedBehindCallout } from "./QueuedBehindCallout";
 
@@ -57,24 +58,13 @@ function Row({ m, go }: { m: MissionSummary; go: Go }) {
 function Missions({ first, state, go }: { first: MissionList; state: "open" | "closed"; go: Go }) {
   const { t } = useI18n();
   const o = useOfficeStyles();
-  const [more, setMore] = useState<MissionSummary[]>([]);
-  const [cursor, setCursor] = useState(first.nextCursor);
-  const [loading, setLoading] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const missions = [...first.missions, ...more.filter((m) => !first.missions.some((x) => x.id === m.id))];
-  const loadMore = async () => {
-    setLoading(true);
-    setError(null);
-    try {
-      const next = await office.missions(state, cursor);
-      setMore((x) => [...x, ...next.missions]);
-      setCursor(next.nextCursor);
-    } catch (err) {
-      setError(errorText(err));
-    } finally {
-      setLoading(false);
-    }
-  };
+  const paged = usePagedList(first, {
+    itemsOf: (l: MissionList) => l.missions,
+    cursorOf: (l: MissionList) => l.nextCursor,
+    fetchPage: (cursor, signal) => office.missions(state, cursor, signal),
+    idOf: (m: MissionSummary) => m.id,
+  });
+  const missions = paged.items;
   return (
     <>
       {missions.length === 0 ? (
@@ -84,7 +74,7 @@ function Missions({ first, state, go }: { first: MissionList; state: "open" | "c
           title={state === "open" ? t("office.work.emptyOpen") : t("office.work.emptyClosed")}
           action={
             state === "open" ? (
-              <Button appearance="primary" onClick={() => go("overview")}>
+              <Button appearance="primary" onClick={() => go("workforce")}>
                 {t("office.work.goToOverview")}
               </Button>
             ) : undefined
@@ -97,15 +87,15 @@ function Missions({ first, state, go }: { first: MissionList; state: "open" | "c
           ))}
         </ul>
       )}
-      {error && (
+      {paged.error && (
         <MessageBar intent="error">
-          <MessageBarBody>{error}</MessageBarBody>
+          <MessageBarBody>{paged.error}</MessageBarBody>
         </MessageBar>
       )}
-      {cursor !== null && (
+      {paged.hasMore && (
         <div>
-          <Button disabled={loading} onClick={() => void loadMore()}>
-            {loading ? t("office.overview.loading") : t("office.overview.loadMore")}
+          <Button disabled={paged.loadingMore} onClick={paged.loadMore}>
+            {paged.loadingMore ? t("office.overview.loading") : t("office.overview.loadMore")}
           </Button>
         </div>
       )}
@@ -117,7 +107,8 @@ export function WorkPage({ go }: { go: Go }) {
   const { t } = useI18n();
   const o = useOfficeStyles();
   const [state, setState] = useState<"open" | "closed">("open");
-  const list = useOfficeRead<MissionList>(() => office.missions(state), [state], ["missions"]);
+  // The other tab is another read: what is shown stays (its tabs too) until it answers, and is never shown as the other's.
+  const list = useOfficeRead<MissionList>((signal) => office.missions(state, null, signal), [state], ["missions"], null, { keepPrevious: true, versionOf: (l) => l.version });
   return (
     <div className={o.page}>
       <div className={o.between}>
@@ -127,9 +118,9 @@ export function WorkPage({ go }: { go: Go }) {
             <Tab value="closed">{t("office.work.tabClosed")}</Tab>
           </TabList>
         </div>
-        <AsOf at={list.data?.asOf ?? null} />
+        <AsOf at={list.data?.asOf ?? null} refreshError={list.refreshError} />
       </div>
-      {list.data === null ? (
+      {list.data === null || !list.current ? (
         list.error ? (
           <MessageBar intent="error">
             <MessageBarBody>{list.error}</MessageBarBody>
@@ -138,7 +129,7 @@ export function WorkPage({ go }: { go: Go }) {
           <Spinner label={t("office.work.reading")} />
         )
       ) : (
-        <Missions key={`${state}:${list.data.asOf}:${list.data.version}`} first={list.data} state={state} go={go} />
+        <Missions key={state} first={list.data} state={state} go={go} />
       )}
     </div>
   );

@@ -585,8 +585,13 @@ export class MissionQueries {
     }));
   }
 
+  // The mission's NEWEST 1,000 events, oldest first (0.8.2: before, a long mission kept its first 1,000 and never showed
+  // what happened since).
   private async timeline(orbitId: string, missionId: string): Promise<TimelineEntry[]> {
-    const rows = await this.db.query("SELECT seq, occurred_at, type, actor, aggregate_type, aggregate_id, payload FROM workforce.events WHERE account_id = $1 AND mission_id = $2 ORDER BY seq LIMIT 1000", [orbitId, missionId]);
+    const rows = await this.db.query(
+      `SELECT * FROM (SELECT seq, occurred_at, type, actor, aggregate_type, aggregate_id, payload FROM workforce.events WHERE account_id = $1 AND mission_id = $2 ORDER BY seq DESC LIMIT 1000) newest ORDER BY seq`,
+      [orbitId, missionId],
+    );
     return rows.map((r) => {
       const payload = (r.payload ?? {}) as Record<string, unknown>;
       const assignmentId = s(r.aggregate_type) === "assignment" ? s(r.aggregate_id) : typeof payload.assignmentId === "string" ? payload.assignmentId : null;

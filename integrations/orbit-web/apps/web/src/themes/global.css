@@ -351,6 +351,13 @@ a,
   }
 }
 
+/* The Office floor with its animation paused (a person's choice): every desk, bubble and figure stands still. */
+.orbit-floor-still *,
+.orbit-floor-still *::before,
+.orbit-floor-still *::after {
+  animation-play-state: paused !important;
+}
+
 /* highlight.js token colours, one set per theme (the app sets data-theme on <html>). */
 .hljs-keyword,
 .hljs-selector-tag,

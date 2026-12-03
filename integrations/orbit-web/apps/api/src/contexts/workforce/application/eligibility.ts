@@ -3,12 +3,12 @@
 // one rule decides them all. It locks the employee's row FIRST (FOR UPDATE): every claim takes its locks in the same
 // order (employee → assignment → reservation → office version), and two claims of one employee take turns.
 import { Inject, Injectable } from "@nestjs/common";
-import type { EmployeeKind, EmployeeProfile, Employment, ExecutionProfile, ExecutionSources } from "@orbit-web/contracts";
-import { WORKING } from "../domain/employee.js";
+import type { EmployeeKind, EmployeeProfile, ExecutionProfile, ExecutionSources } from "@orbit-web/contracts";
 import { resolveExecution } from "../domain/execution-precedence.js";
-import { ConnectionsReader, employeeUse, type ConnectionFacts } from "../infrastructure/connections.reader.js";
+import { notReadyReasonOf } from "../domain/operational-status.js";
+import { ConnectionsReader, employeeUse } from "../infrastructure/connections.reader.js";
 import { AppointmentRepository } from "../infrastructure/appointments.repository.js";
-import { DepartmentRepository, EmployeeRepository, OfficeRepository, SandboxRepository, type SandboxRecord } from "../infrastructure/repositories.js";
+import { DepartmentRepository, EmployeeRepository, OfficeRepository, SandboxRepository } from "../infrastructure/repositories.js";
 
 export interface Eligibility {
   eligible: boolean;
@@ -54,8 +54,9 @@ export class EmployeeEligibility {
     const resolved = resolveExecution({ override: null, profile: profile.execution, department: department?.defaults ?? null, company: (await this.offices.get(orbitId))?.defaults ?? null });
     const connectionId = resolved.execution.connectionId;
     const connection = connectionId !== null ? await this.connections.get(orbitId, connectionId) : await this.connections.defaultFor(orbitId, profile.execution.runtime);
-    const unresolved = resolved.unresolved.length > 0 ? `${d.name}'s profile leaves its ${resolved.unresolved.join(" and ")} to its department or company, and neither names one: set a default, or choose it on the profile.` : null;
-    const reason = unresolved ?? this.reasonOf(d.name, d.employment, d.expiresAt, sandbox, connection);
+    // The office's cards say readiness with this same function, over the same facts (operational-status.ts).
+    const use = employeeUse(connection);
+    const reason = notReadyReasonOf({ name: d.name, employment: d.employment, expiresAt: d.expiresAt, sandbox: sandbox === null ? null : { state: sandbox.state, reason: sandbox.reason }, unresolved: resolved.unresolved, connection: { ready: use.ready, reason: use.reason } });
     const held = (await this.appointments.heldBy(orbitId, employeeId))?.data ?? null;
     return {
       eligible: reason === null,
@@ -74,15 +75,5 @@ export class EmployeeEligibility {
       sandboxId: sandbox?.id ?? null,
       appointment: held === null ? null : { id: held.id, role: held.role, departmentId: held.departmentId, active: held.state === "active" },
     };
-  }
-
-  private reasonOf(name: string, employment: Employment, expiresAt: string | null, sandbox: SandboxRecord | null, connection: ConnectionFacts | null): string | null {
-    if (!WORKING.includes(employment)) return `${name} is ${employment}: only an employee on trial or active takes work.`;
-    if (expiresAt !== null && Date.parse(expiresAt) <= Date.now()) return `${name}'s engagement as an assistant ended.`;
-    if (sandbox === null) return `${name}'s Personal Sandbox is missing.`;
-    if (sandbox.state !== "READY") return `${name}'s Personal Sandbox is ${sandbox.state.toLowerCase()}${sandbox.reason !== null ? `: ${sandbox.reason}` : ""}.`;
-    const use = employeeUse(connection);
-    if (!use.ready) return `${name}'s AI connection cannot run work now: ${use.reason}.`;
-    return null;
   }
 }

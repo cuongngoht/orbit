@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { rememberSession } from "../../services/account";
 import { fakeApi, withStatus } from "../../testing/fakeApi";
 import { CSRF, authAccount, authSession } from "../../testing/fixtures";
-import { ASSIGNMENT_ID, EMP_ANA, EMP_BAO, HANDOFF_DIGEST, MISSION_ID, SOURCE_REVISION_ID, assignmentView, busyBao, connectionsView, handoff, missionDetail, missionList, missionSummary, roster, runView } from "../../testing/officeFixtures";
+import { ASSIGNMENT_ID, EMP_ANA, EMP_BAO, HANDOFF_DIGEST, MISSION_ID, SOURCE_REVISION_ID, assignmentView, busyBao, connectionsView, handoff, missionDetail, missionList, missionSummary, officeOperations, roster, runView } from "../../testing/officeFixtures";
 import { renderLive } from "../../testing/render";
 import { REVISION_A, SOURCE_B, WORKSPACE_ID, source, workspaceSummary } from "../../testing/researchFixtures";
 import { NETWORK_DISCLOSURE } from "./parts";
@@ -20,12 +20,13 @@ describe("assigning work", () => {
     let n = 0;
     const api = fakeApi()
       .on("GET", "/api/office/roster", () => roster())
+      .on("GET", "/api/office/operations", () => officeOperations())
       .on("GET", "/api/connections", () => connectionsView())
       .on("POST", "/api/missions", () =>
         ++n === 1 ? withStatus(409, { error: { code: "employee_busy", message: "Bao holds other work.", details: { employeeId: EMP_BAO, holding: busyBao().holding, correlationId: "cor-0" } } }) : withStatus(202, accepted("QUEUED")),
       );
     const go = vi.fn();
-    renderLive(<OfficeView page="overview" item={null} tab={null} go={go} account={authAccount()} />);
+    renderLive(<OfficeView page="workforce" item={null} tab={null} go={go} account={authAccount()} />);
     await userEvent.click(await screen.findByRole("button", { name: "Assign work to Bao" }));
     const dialog = await screen.findByRole("dialog", { name: "Assign work" });
     expect(within(dialog).getByRole("combobox", { name: /Employee/ })).toHaveValue(EMP_BAO);
@@ -63,9 +64,10 @@ describe("assigning work", () => {
   test("a free employee starts at once, and the page says the state the API returned", async () => {
     fakeApi()
       .on("GET", "/api/office/roster", () => roster())
+      .on("GET", "/api/office/operations", () => officeOperations())
       .on("GET", "/api/connections", () => connectionsView())
       .on("POST", "/api/missions", () => withStatus(201, accepted("ASSIGNED")));
-    renderLive(<OfficeView page="overview" item={null} tab={null} go={vi.fn()} account={authAccount()} />);
+    renderLive(<OfficeView page="workforce" item={null} tab={null} go={vi.fn()} account={authAccount()} />);
     await userEvent.click(await screen.findByRole("button", { name: "Assign work to Ana" }));
     const dialog = await screen.findByRole("dialog", { name: "Assign work" });
     await userEvent.type(within(dialog).getByRole("textbox", { name: /^Goal/ }), "Close the books");
@@ -79,11 +81,12 @@ describe("a mission with research sources", () => {
   test("a workspace's sources are pinned at the revision they are at; one not read yet cannot be; the request names them", async () => {
     const api = fakeApi()
       .on("GET", "/api/office/roster", () => roster())
+      .on("GET", "/api/office/operations", () => officeOperations())
       .on("GET", "/api/connections", () => connectionsView())
       .on("GET", "/api/research/workspaces", () => [workspaceSummary()])
       .on("GET", `/api/research/workspaces/${WORKSPACE_ID}/sources`, () => [source(), source({ id: SOURCE_B, title: "Draft memo", state: "queued", revision: null })])
       .on("POST", "/api/missions", () => withStatus(201, accepted("ASSIGNED")));
-    renderLive(<OfficeView page="overview" item={null} tab={null} go={vi.fn()} account={authAccount()} />);
+    renderLive(<OfficeView page="workforce" item={null} tab={null} go={vi.fn()} account={authAccount()} />);
     await userEvent.click(await screen.findByRole("button", { name: "Assign work to Ana" }));
     const dialog = await screen.findByRole("dialog", { name: "Assign work" });
     await userEvent.type(within(dialog).getByRole("textbox", { name: /^Goal/ }), "Summarise the policy");
@@ -101,10 +104,11 @@ describe("a mission with research sources", () => {
   test("with no source chosen, the request names none", async () => {
     const api = fakeApi()
       .on("GET", "/api/office/roster", () => roster())
+      .on("GET", "/api/office/operations", () => officeOperations())
       .on("GET", "/api/connections", () => connectionsView())
       .on("GET", "/api/research/workspaces", () => [workspaceSummary()])
       .on("POST", "/api/missions", () => withStatus(201, accepted("ASSIGNED")));
-    renderLive(<OfficeView page="overview" item={null} tab={null} go={vi.fn()} account={authAccount()} />);
+    renderLive(<OfficeView page="workforce" item={null} tab={null} go={vi.fn()} account={authAccount()} />);
     await userEvent.click(await screen.findByRole("button", { name: "Assign work to Ana" }));
     const dialog = await screen.findByRole("dialog", { name: "Assign work" });
     await userEvent.type(within(dialog).getByRole("textbox", { name: /^Goal/ }), "Close the books");
@@ -276,10 +280,11 @@ describe("a mission with repositories", () => {
   test("only a repository the employee may use is offered; the request names the ones checked", async () => {
     const api = fakeApi()
       .on("GET", "/api/office/roster", () => roster())
+      .on("GET", "/api/office/operations", () => officeOperations())
       .on("GET", "/api/connections", () => connectionsView())
       .on("GET", `/api/employees/${EMP_ANA}/access`, () => ({ employeeId: EMP_ANA, connectors: [{ connector: "github", enabled: false, repositories: null, write: false, grantedAt: null }, { connector: "azure", enabled: true, repositories: [AZURE_REPO], write: false, grantedAt: "2026-11-22T00:00:00.000Z" }], knowledge: [] }))
       .on("POST", "/api/missions", () => withStatus(201, accepted("ASSIGNED")));
-    renderLive(<OfficeView page="overview" item={null} tab={null} go={vi.fn()} account={authAccount()} />);
+    renderLive(<OfficeView page="workforce" item={null} tab={null} go={vi.fn()} account={authAccount()} />);
     await userEvent.click(await screen.findByRole("button", { name: "Assign work to Ana" }));
     const dialog = await screen.findByRole("dialog", { name: "Assign work" });
     await userEvent.type(within(dialog).getByRole("textbox", { name: /^Goal/ }), "Fix the export");
@@ -294,9 +299,10 @@ describe("a mission with repositories", () => {
   test("an employee that may use no repository says where to let it", async () => {
     fakeApi()
       .on("GET", "/api/office/roster", () => roster())
+      .on("GET", "/api/office/operations", () => officeOperations())
       .on("GET", "/api/connections", () => connectionsView())
       .on("GET", `/api/employees/${EMP_ANA}/access`, () => ({ employeeId: EMP_ANA, connectors: [{ connector: "github", enabled: false, repositories: null, write: false, grantedAt: null }, { connector: "azure", enabled: false, repositories: null, write: false, grantedAt: null }], knowledge: [] }));
-    renderLive(<OfficeView page="overview" item={null} tab={null} go={vi.fn()} account={authAccount()} />);
+    renderLive(<OfficeView page="workforce" item={null} tab={null} go={vi.fn()} account={authAccount()} />);
     await userEvent.click(await screen.findByRole("button", { name: "Assign work to Ana" }));
     const group = within(await screen.findByRole("dialog", { name: "Assign work" })).getByRole("group", { name: "Repositories" });
     expect(await within(group).findByRole("link", { name: /Access/ })).toHaveAttribute("href", `#/office/employee/${EMP_ANA}/access`);

@@ -2,6 +2,7 @@
 // as the contract's validators require them.
 import {
   DEFAULT_PRESETS,
+  NOTICE_KINDS,
   isWaitingWorkLabel,
   type AiConnectionsView,
   type AppointmentSummary,
@@ -23,6 +24,10 @@ import {
   type MissionTargetPreview,
   type OccurrenceView,
   type Office,
+  type OfficeOperations,
+  type OperationalStatus,
+  type OperationsCounts,
+  type WorkLabel,
   type ResourcePreset,
   type ResourceProfile,
   type ResourceSummary,
@@ -53,8 +58,41 @@ export const department = (over: Partial<Department> = {}): Department => ({ id:
 
 export const execution = (over: Partial<ExecutionProfile> = {}): ExecutionProfile => ({ runtime: "claude", connectionId: CONN_CLAUDE, model: "sonnet", effort: "medium", webSearch: false, orbitPlugin: false, ...over });
 
+export const RUN_ID = "c2000000-0000-4000-8000-000000000001";
+
+// The operational status a 0.8.1-style work label stands for, as the API derives the label from it (a fixture that names
+// only a label gets the status the label is the short word of; one that names `operational` keeps it).
+export function operationalFor(label: WorkLabel, since: string = AS_OF): OperationalStatus {
+  const base = { part: false, queue: { claimable: 0, gated: 0 } };
+  const wait = (reason: NonNullable<OperationalStatus["waiting"]>["reason"], responsible: NonNullable<OperationalStatus["waiting"]>["responsible"]): OperationalStatus => ({ ...base, state: "waiting", activity: null, waiting: { reason, responsible, since, detail: null } });
+  switch (label) {
+    case "working":
+      return { ...base, state: "executing", activity: { kind: "work", runId: RUN_ID, since }, waiting: null };
+    case "ready":
+      return { ...base, state: "available", activity: null, waiting: null };
+    case "not_ready":
+      return { ...base, state: "not_ready", activity: null, waiting: null };
+    case "waiting_review":
+      return wait("owner_acceptance", { kind: "owner", decisionId: null });
+    case "waiting_info":
+      return wait("information_owner", { kind: "owner", decisionId: null });
+    case "waiting_resources":
+      return wait("queued_admission", { kind: "capacity", code: null });
+    case "waiting_team":
+      return wait("subordinates", { kind: "team", employees: [] });
+    case "paused":
+      return wait("paused", { kind: "owner", decisionId: null });
+    case "cancelling":
+      return wait("cancelling", { kind: "orbit" });
+    case "reconciling":
+      return wait("recovering", { kind: "orbit" });
+  }
+}
+
 export function employeeCard(over: Partial<EmployeeCard> = {}): EmployeeCard {
+  const label = over.workLabel ?? "ready";
   return {
+    operational: over.operational ?? { ...operationalFor(label, over.holding?.since ?? AS_OF), queue: { claimable: over.queued ?? 0, gated: 0 } },
     id: EMP_ANA,
     name: "Ana",
     title: "Accountant",
@@ -120,6 +158,41 @@ export function roster(over: Partial<Roster> = {}): Roster {
     version: 7,
     asOf: AS_OF,
     counts: over.counts ?? defaultCounts,
+    ...over,
+  };
+}
+
+// Counts of one scope, as the API counts them from the cards' operational status (each employee in exactly one state).
+export function operationsCountsOf(cards: EmployeeCard[]): OperationsCounts {
+  const by = (state: OperationalStatus["state"]): number => cards.filter((e) => e.operational.state === state).length;
+  const waitingFor = { owner: 0, employee: 0, team: 0, capacity: 0, orbit: 0 };
+  for (const e of cards) if (e.operational.waiting !== null) waitingFor[e.operational.waiting.responsible.kind] += 1;
+  return {
+    employees: cards.length,
+    executing: by("executing"),
+    waiting: by("waiting"),
+    available: by("available"),
+    notReady: by("not_ready"),
+    waitingFor,
+    heldAssignments: cards.filter((e) => e.holding !== null).length,
+    queuedAssignments: cards.reduce((n, e) => n + e.queued, 0),
+    openMissions: new Set(cards.flatMap((e) => (e.holding !== null && !e.operational.part ? [e.holding.missionId] : []))).size,
+  };
+}
+
+// The Overview's one read (GET /api/office/operations): every employee with the company's and each department's counts.
+export function officeOperations(over: Partial<OfficeOperations> = {}): OfficeOperations {
+  const employees = over.employees ?? [employeeCard(), busyBao()];
+  const departments = over.departments ?? [department(), department({ id: DEPT_LEGAL, name: "Legal", position: 1 })].map((d) => ({ ...d, counts: operationsCountsOf(employees.filter((e) => e.departmentId === d.id)) }));
+  return {
+    office: { id: "0ff1ce00-0000-4000-8000-000000000001", name: "Octo office", version: 7, createdAt: "2026-11-20T00:00:00.000Z", defaults: {} },
+    ceo: null,
+    departments,
+    employees,
+    nextCursor: null,
+    counts: { ...operationsCountsOf(employees), decisions: 2, reviews: 1, clarifications: 1, otherDecisions: 0, notices: 0, unassigned: operationsCountsOf(employees.filter((e) => e.departmentId === null)) },
+    version: 7,
+    asOf: AS_OF,
     ...over,
   };
 }
@@ -442,13 +515,16 @@ export function inboxItem(over: Partial<InboxItem> = {}): InboxItem {
 
 export const inbox = (items: InboxItem[], over: Partial<Inbox> = {}): Inbox => {
   const openItems = items.filter((i) => i.state === "open");
+  // A notice (a report delivered to Needs me) is read and acknowledged, never decided: counted apart (0.8.2).
+  const notices = openItems.filter((i) => NOTICE_KINDS.includes(i.kind)).length;
+  const decisions = openItems.length - notices;
   const reviews = openItems.filter((i) => i.kind === "acceptance").length;
   const clarifications = openItems.filter((i) => i.kind === "information").length;
-  const other = openItems.length - reviews - clarifications;
+  const other = decisions - reviews - clarifications;
   return {
     items,
-    open: openItems.length,
-    counts: { total: openItems.length, reviews, clarifications, other },
+    open: decisions,
+    counts: { total: decisions, reviews, clarifications, other, notices },
     nextCursor: null,
     version: 7,
     asOf: AS_OF,

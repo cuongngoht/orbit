@@ -10,7 +10,11 @@ describe("the page's place, in the URL hash", () => {
       "#/office",
       "#/office/work",
       "#/office/inbox",
-      "#/office/schedule",
+      "#/office/inbox?category=clarifications",
+      "#/office/workforce",
+      "#/office/workforce?department=d1&status=waiting&waitingFor=owner&view=list",
+      "#/office/workforce?status=executing&settings=compute",
+      "#/office/automation/schedules",
       `#/office/employee/${EMP}`,
       `#/office/employee/${EMP}/resources`,
       `#/office/mission/${MISSION}`,
@@ -25,6 +29,17 @@ describe("the page's place, in the URL hash", () => {
       "#/",
     ])
       expect(hrefOf(parseRoute(hash))).toBe(hash);
+  });
+
+  test("the schedules' 0.8.1 address opens Automation's schedules; a workforce link carries only its own filters", () => {
+    expect(parseRoute("#/office/schedule").view).toEqual({ view: "office", page: "automation", item: "schedules", tab: null });
+    expect(hrefOf(parseRoute("#/office/schedule"))).toBe("#/office/automation/schedules");
+    expect(parseRoute("#/office/automation/nowhere").view).toEqual({ view: "office", page: "automation", item: "schedules", tab: null });
+    expect(parseRoute("#/office/workforce?status=waiting&waitingFor=team&other=x").view).toEqual({ view: "office", page: "workforce", item: null, tab: null, params: { status: "waiting", waitingFor: "team" } });
+    expect(officeHref("workforce", null, null, { department: "none", status: "available" })).toBe("#/office/workforce?department=none&status=available");
+    // Needs me keeps only its category: a decision link from the Overview lands on that category after a reload.
+    expect(parseRoute("#/office/inbox?category=notices&status=waiting").view).toEqual({ view: "office", page: "inbox", item: null, tab: null, params: { category: "notices" } });
+    expect(officeHref("inbox", null, null, { category: "reviews" })).toBe("#/office/inbox?category=reviews");
   });
 
   test("an office detail without its record, or a page that does not exist, is the overview", () => {

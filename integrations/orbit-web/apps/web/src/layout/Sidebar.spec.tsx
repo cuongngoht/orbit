@@ -100,7 +100,10 @@ describe("the sidebar", () => {
     fakeApi();
     const p = show();
     const button = screen.getByRole("button", { name: "Signed in as Ann Owner" });
-    expect(button.textContent).toContain("Ann Owner");
+    // What a person sees on it is in its name (WCAG 2.5.3): the avatar's initials repeat the name, as decoration.
+    const shown = button.cloneNode(true) as HTMLElement;
+    shown.querySelectorAll('[aria-hidden="true"]').forEach((n) => n.remove());
+    expect(shown.textContent).toBe("Ann Owner");
     await userEvent.click(button);
     expect(await screen.findByText("Signed in to Orbit")).toBeInTheDocument();
     expect(screen.getByText("@admin · Octo & Co")).toBeInTheDocument();

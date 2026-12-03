@@ -19,7 +19,7 @@ import { useExecutiveState } from "./features/executive/api";
 import { CeoChatView } from "./features/executive/CeoChatView";
 import { ResearchPage } from "./features/research/ResearchPage";
 import { SettingsDialog } from "./features/settings/SettingsDialog";
-import { useHashRoute, type GovernancePage, type OfficePage } from "./hooks/useHashRoute";
+import { useHashRoute, type GovernancePage, type OfficePage, type OfficeParams } from "./hooks/useHashRoute";
 import { useResearchSessions, useSessions, useSources } from "./hooks/useLive";
 import { useResource, type Resource } from "./hooks/useResource";
 import { useViewport, useVisualViewport } from "./hooks/useViewport";
@@ -142,7 +142,7 @@ function Workspace({ auth, settings, onAuth, reloadAuth, signOut }: WorkspacePro
     if (ceo !== null && company === null) replace({ view: "new" });
   }, [ceo, company, replace]);
   const goGovernance = useCallback((page: GovernancePage, item: string | null = null) => open({ view: "governance", page, item }), [open]);
-  const goOffice = useCallback((page: OfficePage, item: string | null = null, tab: string | null = null) => open({ view: "office", page, item, tab }), [open]);
+  const goOffice = useCallback((page: OfficePage, item: string | null = null, tab: string | null = null, params: OfficeParams | null = null) => open({ view: "office", page, item, tab, params }), [open]);
 
   // The session ended elsewhere (a sign-out everywhere, an expiry), or its password must change first: the API says so,
   // and the sign-in is read again.
@@ -258,7 +258,7 @@ function Workspace({ auth, settings, onAuth, reloadAuth, signOut }: WorkspacePro
           {ceo !== null ? (
             company === null ? null : <CeoChatView state={executiveState} conversationId={ceo.conversationId} go={(conversationId) => open({ view: "ceo", conversationId })} onOpenNav={onOpenNav} />
           ) : office !== null ? (
-            <OfficeView page={office.page} item={office.item} tab={office.tab} go={goOffice} account={auth.account} onOpenNav={onOpenNav} />
+            <OfficeView page={office.page} item={office.item} tab={office.tab} params={office.params ?? null} go={goOffice} account={auth.account} onOpenNav={onOpenNav} />
           ) : governance !== null ? (
             <GovernanceView
               page={governance.page}

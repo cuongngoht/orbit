@@ -12,7 +12,7 @@ const Context = createContext<ModelCatalog>(FALLBACK_CATALOG);
 
 export function ModelCatalogProvider({ children }: { children: ReactNode }) {
   const { generation } = useAppStream();
-  const read = useResource<ModelCatalog>(() => get("/api/claude/models"), [generation]);
+  const read = useResource<ModelCatalog>(() => get("/api/claude/models"), [], { refreshKey: generation });
   const { set } = read;
   useAppEvent("claude.models", (e) => set(e.data.catalog));
   return <Context.Provider value={read.data ?? FALLBACK_CATALOG}>{children}</Context.Provider>;

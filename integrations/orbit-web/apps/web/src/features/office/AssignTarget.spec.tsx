@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { rememberSession } from "../../services/account";
 import { fakeApi, withStatus } from "../../testing/fakeApi";
 import { authAccount, authSession } from "../../testing/fixtures";
-import { APPOINTMENT_ID, ASSIGNMENT_ID, DEPT_ACCOUNTING, DEPT_LEGAL, EMP_ANA, EMP_BAO, MISSION_ID, connectionsView, roster, targetPreview } from "../../testing/officeFixtures";
+import { APPOINTMENT_ID, ASSIGNMENT_ID, DEPT_ACCOUNTING, DEPT_LEGAL, EMP_ANA, EMP_BAO, MISSION_ID, connectionsView, officeOperations, roster, targetPreview } from "../../testing/officeFixtures";
 import { renderLive } from "../../testing/render";
 import { OfficeView } from "./OfficeView";
 
@@ -18,7 +18,7 @@ const accepted = (employeeId: string) => ({ missionId: MISSION_ID, assignmentId:
 
 // The office with its roster, and the Assign dialog opened from its "Assign work" button.
 async function openAssign() {
-  renderLive(<OfficeView page="overview" item={null} tab={null} go={vi.fn()} account={authAccount()} />);
+  renderLive(<OfficeView page="workforce" item={null} tab={null} go={vi.fn()} account={authAccount()} />);
   await userEvent.click(await screen.findByRole("button", { name: "Assign work" }));
   return screen.findByRole("dialog", { name: "Assign work" });
 }
@@ -29,6 +29,7 @@ describe("giving work to a department or to the CEO", () => {
   test("a department: who is responsible is said before sending, and the request names the target and the person seen", async () => {
     const api = fakeApi()
       .on("GET", "/api/office/roster", () => roster())
+      .on("GET", "/api/office/operations", () => officeOperations())
       .on("GET", "/api/connections", () => connectionsView())
       .on("GET", "/api/missions/target", (_, url) =>
         url.searchParams.get("departmentId") === DEPT_LEGAL
@@ -60,6 +61,7 @@ describe("giving work to a department or to the CEO", () => {
   test("the CEO: asked for by its kind, and sent with the CEO the person saw", async () => {
     const api = fakeApi()
       .on("GET", "/api/office/roster", () => roster())
+      .on("GET", "/api/office/operations", () => officeOperations())
       .on("GET", "/api/connections", () => connectionsView())
       .on("GET", "/api/missions/target", () => targetPreview({ target: { kind: "ceo" }, responsible: { employeeId: EMP_BAO, appointmentId: CEO_APPOINTMENT, appointmentRevision: 2, employeeName: "Bao", role: "ceo", departmentName: null } }))
       .on("POST", "/api/missions", () => withStatus(201, accepted(EMP_BAO)));
@@ -86,6 +88,7 @@ describe("giving work to a department or to the CEO", () => {
   ])("%s: the reason is said as the API said it, and nothing can be sent", async (_, kind, preview) => {
     const api = fakeApi()
       .on("GET", "/api/office/roster", () => roster())
+      .on("GET", "/api/office/operations", () => officeOperations())
       .on("GET", "/api/connections", () => connectionsView())
       .on("GET", "/api/missions/target", () => preview);
     const dialog = await openAssign();
@@ -105,6 +108,7 @@ describe("giving work to a department or to the CEO", () => {
     const now = { employeeId: EMP_BAO, appointmentId: NEW_APPOINTMENT, appointmentRevision: 4, employeeName: "Bao", role: "manager" as const, departmentName: "Accounting" };
     const api = fakeApi()
       .on("GET", "/api/office/roster", () => roster())
+      .on("GET", "/api/office/operations", () => officeOperations())
       .on("GET", "/api/connections", () => connectionsView())
       .on("GET", "/api/missions/target", () => targetPreview())
       .on("POST", "/api/missions", () =>
@@ -135,6 +139,7 @@ describe("giving work to a department or to the CEO", () => {
     let previews = 0;
     const api = fakeApi()
       .on("GET", "/api/office/roster", () => roster())
+      .on("GET", "/api/office/operations", () => officeOperations())
       .on("GET", "/api/connections", () => connectionsView())
       .on("GET", "/api/missions/target", () => (++previews === 1 ? targetPreview() : targetPreview({ responsible: null, code: "no_manager", reason: "Accounting has no manager: appoint one, or give the work to an employee of it." })))
       .on("POST", "/api/missions", () => withStatus(409, { error: { code: "no_manager", message: "Accounting has no manager: appoint one, or give the work to an employee of it.", details: { target: { kind: "department", departmentId: DEPT_ACCOUNTING } } } }));
@@ -160,6 +165,7 @@ describe("unattached repository URL warnings in mission briefs (Issue #4)", () =
   test("direct employee with Access grant: warns when GitHub URL is not attached, never auto-attaches, and lets owner attach explicitly", async () => {
     const api = fakeApi()
       .on("GET", "/api/office/roster", () => roster())
+      .on("GET", "/api/office/operations", () => officeOperations())
       .on("GET", "/api/connections", () => connectionsView())
       .on("GET", "/api/sources", () => connectedSources)
       .on("GET", `/api/employees/${EMP_ANA}/access`, () => ({
@@ -199,6 +205,7 @@ describe("unattached repository URL warnings in mission briefs (Issue #4)", () =
   test("direct employee without Access grant: states both Access grant and mission attachment are missing and never auto-grants or offers attach", async () => {
     const api = fakeApi()
       .on("GET", "/api/office/roster", () => roster())
+      .on("GET", "/api/office/operations", () => officeOperations())
       .on("GET", "/api/connections", () => connectionsView())
       .on("GET", "/api/sources", () => connectedSources)
       .on("GET", `/api/employees/${EMP_ANA}/access`, () => ({
@@ -224,6 +231,7 @@ describe("unattached repository URL warnings in mission briefs (Issue #4)", () =
   test("CEO target with Azure DevOps URL: warns before assignment, distinguishes mission attachment from delegated employee access, and attaches only on click", async () => {
     const api = fakeApi()
       .on("GET", "/api/office/roster", () => roster())
+      .on("GET", "/api/office/operations", () => officeOperations())
       .on("GET", "/api/connections", () => connectionsView())
       .on("GET", "/api/missions/target", () => targetPreview({ target: { kind: "ceo" }, responsible: { employeeId: EMP_BAO, appointmentId: CEO_APPOINTMENT, appointmentRevision: 2, employeeName: "Bao", role: "ceo", departmentName: null } }))
       .on("GET", "/api/sources", () => connectedSources)

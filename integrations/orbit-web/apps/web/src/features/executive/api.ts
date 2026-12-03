@@ -59,5 +59,5 @@ export function useExecutiveState(): Resource<ExecutiveState> {
     if (e.data.areas.includes("roster") || e.data.areas.includes("connections")) setChanged((n) => n + 1);
   });
   useAppEvent("connections.changed", () => setChanged((n) => n + 1));
-  return useResource<ExecutiveState>(() => executive.state(), [generation, changed]);
+  return useResource<ExecutiveState>(() => executive.state(), [], { refreshKey: `${generation}:${changed}` });
 }

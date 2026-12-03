@@ -1,8 +1,12 @@
-// REAL-TIME OFFICE FLOOR WALKING ENGINE: pure waypoint routing across doorways, corridors, desks, Pantry lounges,
-// and the Director's Office. One physical walker per employee -- never duplicated -- with realistic human dwell routines.
-import type { EmployeeCard, WorkLabel } from "@orbit-web/contracts";
+// THE OFFICE FLOOR'S WALKERS (0.8.2): pure waypoint routing across doorways, corridors, desks, the Pantry and the
+// Director's Office, one walker per employee -- never duplicated. WHERE a walker goes is what the records say
+// (presence.ts), never a routine of the floor's own: an employee executing, waiting on a colleague, its team, capacity or
+// Orbit, paused, available or not ready is at its desk; only a wait on the OWNER -- or on the CEO, whose desk is in the
+// Director's Office -- is spent at the Director's Office. Nothing is counted from where a walker stands. Only the
+// ILLUSTRATED floor, a person's choice and said as one, lets available employees stroll to the Pantry and back.
+import type { EmployeeCard } from "@orbit-web/contracts";
 import type { ChibiActivity, ChibiFacing } from "./PixelOfficeArt";
-import { presenceKindOf } from "./VirtualDesk";
+import { presenceOf } from "./presence";
 
 export interface Point {
   x: number;
@@ -19,6 +23,15 @@ export interface SimEmployee {
   visitorSlot: number;
 }
 
+export interface SimOptions {
+  // Available employees stroll between their desk and the Pantry: an illustration, never a state.
+  illustrative: boolean;
+  // The CEO's employee id: a wait on the CEO, like one on the owner, is spent at the Director's Office.
+  ceoId: string | null;
+}
+
+export const OPERATIONAL: SimOptions = { illustrative: false, ceoId: null };
+
 export interface WalkerState {
   id: string;
   x: number;
@@ -34,7 +47,8 @@ export interface WalkerState {
   dwellMs: number;
   routineStep: number;
   strideClockMs: number;
-  lastWorkLabel: WorkLabel;
+  // What decided where the walker goes (`spotKeyOf`): when it changes, the walker heads for its new place.
+  spotKey: string;
 }
 
 const WALK_SPEED_PX_PER_SEC = 76;
@@ -58,6 +72,21 @@ function dedupePath(points: Point[]): Point[] {
     }
   }
   return out;
+}
+
+// Whether the employee waits for the owner -- a decision, an answer or an acceptance of theirs, not a pause or a
+// suspension the owner chose -- or for the CEO: the two parties the Director's Office stands for.
+export function waitsAtDirector(e: EmployeeCard, ceoId: string | null): boolean {
+  const p = presenceOf(e);
+  if (p.kind !== "waiting" || p.responsible === null) return false;
+  if (p.responsible.kind === "owner") return p.tone !== "subtle";
+  return p.responsible.kind === "employee" && ceoId !== null && p.responsible.employeeId === ceoId;
+}
+
+// What decides where an employee's walker goes: its state, why it waits and whether that wait is at the Director's.
+export function spotKeyOf(e: EmployeeCard, options: SimOptions): string {
+  const p = presenceOf(e);
+  return `${p.kind}:${p.label}:${waitsAtDirector(e, options.ceoId) ? "director" : "desk"}:${options.illustrative ? "i" : "o"}`;
 }
 
 export function doorwayForZone(zone: FloorZone, deptKey: string, wps: WaypointMap): Point | null {
@@ -132,31 +161,27 @@ interface TargetSpec {
   dwellMs: number;
 }
 
-function desiredTargetFor(item: SimEmployee, routineStep: number, wps: WaypointMap): TargetSpec {
-  const { employee: e, visitorSlot } = item;
-  const h = hashId(e.id);
-  const kind = presenceKindOf(e.workLabel);
+// Whether the walker strolls: the illustrated floor, for an available employee, and nothing else.
+const strolls = (e: EmployeeCard, options: SimOptions): boolean => options.illustrative && presenceOf(e).kind === "available";
 
-  if (e.workLabel === "working") {
-    return { wp: `desk-${e.id}`, zone: "desk", activity: "typing", dwellMs: 12_000 };
-  }
-  if (kind === "waiting") {
-    if (item.deptKey === "director") {
-      return { wp: `desk-${e.id}`, zone: "desk", activity: "asking", dwellMs: 12_000 };
-    }
+function desiredTargetFor(item: SimEmployee, routineStep: number, wps: WaypointMap, options: SimOptions): TargetSpec {
+  const { employee: e, visitorSlot } = item;
+  const p = presenceOf(e);
+  const desk = `desk-${e.id}`;
+
+  if (p.kind === "executing") return { wp: desk, zone: "desk", activity: "typing", dwellMs: 12_000 };
+  if (waitsAtDirector(e, options.ceoId)) {
+    // The CEO's own desk is in the Director's Office: it waits there.
+    if (item.deptKey === "director") return { wp: desk, zone: "desk", activity: "asking", dwellMs: 12_000 };
     const slotKey = wps[`director-visitor-${visitorSlot % 2}`] ? `director-visitor-${visitorSlot % 2}` : "director-visitor-0";
     return { wp: slotKey, zone: "director", activity: "asking", dwellMs: 12_000 };
   }
-  if (e.workLabel === "paused") {
-    return { wp: "pantry-sofa", zone: "pantry", activity: "default", dwellMs: 12_000 };
-  }
-  if (e.workLabel === "not_ready") {
-    return { wp: `desk-${e.id}`, zone: "desk", activity: "default", dwellMs: 12_000 };
-  }
+  if (!strolls(e, options)) return { wp: desk, zone: "desk", activity: p.kind === "available" ? "pen-spin" : "default", dwellMs: 12_000 };
 
-  // "ready": cycle naturally between desk (pen-spin), coffee counter, Pantry sofa, and ping-pong corner
+  // The illustration: an available employee cycles between its desk, the coffee counter, the sofa and the ping-pong corner.
+  const h = hashId(e.id);
   const stops: TargetSpec[] = [
-    { wp: `desk-${e.id}`, zone: "desk", activity: "pen-spin", dwellMs: 4200 + (h % 2400) },
+    { wp: desk, zone: "desk", activity: "pen-spin", dwellMs: 4200 + (h % 2400) },
     { wp: "pantry-coffee", zone: "pantry", activity: "coffee", dwellMs: 5200 + ((h >>> 3) % 2400) },
     { wp: "pantry-sofa", zone: "pantry", activity: "coffee", dwellMs: 5800 + ((h >>> 6) % 2600) },
     { wp: "pantry-pingpong", zone: "pantry", activity: "default", dwellMs: 4600 + ((h >>> 9) % 2400) },
@@ -172,9 +197,9 @@ export function resnapIdleWalkers(prev: WalkerState[], wps: WaypointMap): Walker
   });
 }
 
-export function createWalker(item: SimEmployee, wps: WaypointMap): WalkerState {
+export function createWalker(item: SimEmployee, wps: WaypointMap, options: SimOptions = OPERATIONAL): WalkerState {
   const h = hashId(item.employee.id);
-  const spec = desiredTargetFor(item, 0, wps);
+  const spec = desiredTargetFor(item, 0, wps, options);
   const origin = wps[spec.wp] ?? wps[`desk-${item.employee.id}`] ?? { x: 0, y: 0 };
 
   return {
@@ -189,12 +214,49 @@ export function createWalker(item: SimEmployee, wps: WaypointMap): WalkerState {
     targetWp: spec.wp,
     targetZone: spec.zone,
     path: [],
-    // Ready teammates start with a shorter first dwell so you see them walk out to the Pantry within ~2.5-4s
-    dwellMs: item.employee.workLabel === "ready" ? 2200 + (h % 1800) : spec.dwellMs,
+    // A strolling employee starts with a shorter first dwell, so the illustration moves within a few seconds.
+    dwellMs: strolls(item.employee, options) ? 2200 + (h % 1800) : spec.dwellMs,
     routineStep: 0,
     strideClockMs: 0,
-    lastWorkLabel: item.employee.workLabel,
+    spotKey: spotKeyOf(item.employee, options),
   };
+}
+
+// Every walker at the place its employee's records give it, at once: what the floor draws when it does not animate
+// (reduced motion, animation paused, a hidden page). A strolling walker keeps the stop it is at or heading for.
+export function settleWalkers(prev: WalkerState[], items: SimEmployee[], wps: WaypointMap, options: SimOptions = OPERATIONAL): WalkerState[] {
+  const prevMap = new Map(prev.map((w) => [w.id, w]));
+  return items.map((item) => {
+    const cur = prevMap.get(item.employee.id);
+    const key = spotKeyOf(item.employee, options);
+    const keep = cur !== undefined && cur.spotKey === key;
+    const spec = keep ? { wp: cur.targetWp, zone: cur.targetZone, activity: cur.activity, dwellMs: cur.dwellMs } : desiredTargetFor(item, 0, wps, options);
+    const at = wps[spec.wp] ?? (cur ? { x: cur.x, y: cur.y } : (wps[`desk-${item.employee.id}`] ?? { x: 0, y: 0 }));
+    const base = cur ?? createWalker(item, wps, options);
+    return {
+      ...base,
+      x: at.x,
+      y: at.y,
+      facing: "front",
+      walking: false,
+      stride: 0,
+      activity: spec.activity,
+      zone: spec.zone,
+      targetWp: spec.wp,
+      targetZone: spec.zone,
+      path: [],
+      dwellMs: keep ? base.dwellMs : spec.dwellMs,
+      routineStep: keep ? base.routineStep : 0,
+      strideClockMs: 0,
+      spotKey: key,
+    };
+  });
+}
+
+// Whether any walker still has somewhere to go, or a dwell that will send it somewhere: the floor animates only then.
+export function walkersMoving(walkers: WalkerState[], items: SimEmployee[], options: SimOptions = OPERATIONAL): boolean {
+  if (walkers.some((w) => w.walking || w.path.length > 0)) return true;
+  return items.some((item) => strolls(item.employee, options));
 }
 
 export function stepWalkers(
@@ -203,13 +265,14 @@ export function stepWalkers(
   wps: WaypointMap,
   dtMs: number,
   pausedId: string | null,
+  options: SimOptions = OPERATIONAL,
 ): WalkerState[] {
   const prevMap = new Map(prev.map((w) => [w.id, w]));
 
   return items.map((item) => {
     const e = item.employee;
     const cur = prevMap.get(e.id);
-    if (!cur) return createWalker(item, wps);
+    if (!cur) return createWalker(item, wps, options);
 
     // Politely pause walking when user opens desk dialogue with this colleague
     if (pausedId === e.id) {
@@ -218,13 +281,14 @@ export function stepWalkers(
 
     let next = { ...cur };
 
-    // Immediately redirect along hallway/doorways if live status changed
-    if (e.workLabel !== next.lastWorkLabel) {
-      const spec = desiredTargetFor(item, 0, wps);
+    // What the records say moved: the walker heads for its new place along the hallway and doorways.
+    const key = spotKeyOf(e, options);
+    if (key !== next.spotKey) {
+      const spec = desiredTargetFor(item, 0, wps, options);
       const route = buildRoute(next, next.zone, spec.wp, spec.zone, item.deptKey, wps);
       next = {
         ...next,
-        lastWorkLabel: e.workLabel,
+        spotKey: key,
         routineStep: 0,
         targetWp: spec.wp,
         targetZone: spec.zone,
@@ -272,16 +336,16 @@ export function stepWalkers(
       return next;
     }
 
-    // Dwelling at destination; ready teammates naturally advance to their next office spot
+    // At its place. Only a strolling walker (the illustrated floor) moves on to its next stop.
     next.walking = false;
     next.facing = "front";
     next.zone = next.targetZone;
 
-    if (e.workLabel === "ready") {
+    if (strolls(e, options)) {
       next.dwellMs -= dtMs;
       if (next.dwellMs <= 0) {
         const nextStep = (next.routineStep + 1) % 4;
-        const spec = desiredTargetFor(item, nextStep, wps);
+        const spec = desiredTargetFor(item, nextStep, wps, options);
         const route = buildRoute(next, next.zone, spec.wp, spec.zone, item.deptKey, wps);
         next.routineStep = nextStep;
         next.targetWp = spec.wp;
@@ -296,3 +360,6 @@ export function stepWalkers(
     return next;
   });
 }
+
+// What a walker looks like at a moment, beyond where it is: a render is needed only when this changes.
+export const walkerFrameKey = (w: WalkerState): string => `${w.id}:${w.walking ? 1 : 0}${w.facing}${w.stride}${w.activity}${w.zone}${w.path.length > 0 ? 1 : 0}`;

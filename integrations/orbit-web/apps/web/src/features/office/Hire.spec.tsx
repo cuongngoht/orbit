@@ -28,7 +28,7 @@ function api(hire: (body: unknown) => unknown = () => withStatus(201, employeeDe
 
 async function open() {
   const go = vi.fn();
-  renderLive(<OfficeView page="overview" item={null} tab={null} go={go} account={authAccount()} />);
+  renderLive(<OfficeView page="workforce" item={null} tab={null} go={go} account={authAccount()} />);
   const hire = await screen.findByRole("button", { name: "Hire employee" });
   await waitFor(() => expect(hire).toBeEnabled());
   await userEvent.click(hire);
@@ -283,7 +283,7 @@ describe("hiring a CEO in one step", () => {
   test("opens Hire CEO with company-wide defaults, sends appointRole ceo with optional reason, and stays on the office overview", async () => {
     const a = api(() => withStatus(201, employeeDetail({ id: HIRED, name: "Minh", departmentId: null, role: "ceo" })));
     const go = vi.fn();
-    renderLive(<OfficeView page="overview" item={null} tab={null} go={go} account={authAccount()} />);
+    renderLive(<OfficeView page="workforce" item={null} tab={null} go={go} account={authAccount()} />);
     const heroHireCeo = (await screen.findAllByRole("button", { name: "Hire CEO" }))[0] as HTMLElement;
     await waitFor(() => expect(heroHireCeo).toBeEnabled());
     await userEvent.click(heroHireCeo);
@@ -317,7 +317,7 @@ describe("hiring a CEO in one step", () => {
 
   test("shows 409 appointment_conflict refusal inside the Hire CEO wizard", async () => {
     api(() => withStatus(409, { error: { code: "appointment_conflict", message: "This CEO slot has an incumbent already: replace it, or end it first." } }));
-    renderLive(<OfficeView page="overview" item={null} tab={null} go={vi.fn()} account={authAccount()} />);
+    renderLive(<OfficeView page="workforce" item={null} tab={null} go={vi.fn()} account={authAccount()} />);
     const heroHireCeo = (await screen.findAllByRole("button", { name: "Hire CEO" }))[0] as HTMLElement;
     await waitFor(() => expect(heroHireCeo).toBeEnabled());
     await userEvent.click(heroHireCeo);

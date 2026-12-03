@@ -1,1350 +1,511 @@
-// THE OFFICE, at a glance: its employees as cards grouped by department -- each with its work label in words, what it
-// holds and how much waits behind it, why it is not ready, a warning about its connection -- filtered by department
-// (or Unassigned), a search and a work label. From here a person assigns work, hires (once an AI CLI is connected) and
-// shapes the departments: who leads the company (its CEO, each department's manager) and the execution defaults an
-// employee may leave its model and effort to. An account with no company yet is offered to activate it -- empty -- once
-// an AI connection of its own can be used.
-import { Button, Field, Input, Link, Menu, MenuDivider, MenuGroup, MenuGroupHeader, MenuItem, MenuList, MenuPopover, MenuTrigger, MessageBar, MessageBarBody, SearchBox, Select, Spinner, Text, makeStyles, mergeClasses, shorthands, tokens, useRestoreFocusTarget } from "@fluentui/react-components";
-import { Add16Regular, ChevronDown12Regular, ChevronDown16Regular, Clock16Regular, Dismiss16Regular, Filter20Regular, Options16Regular, Organization16Regular, PeopleAdd20Regular, PersonAdd20Regular, PersonStar20Regular, PlugDisconnected16Regular, Settings16Regular, Sparkle16Regular, TaskListLtr20Regular } from "@fluentui/react-icons";
-import { AUTH_STATE_TEXT, RUNTIME_KINDS, RUNTIME_LABELS, WORK_LABELS, WORK_LABEL_TEXT, type AppointmentSummary, type AuthAccount, type Department, type EmployeeCard, type ExecutionDefaults, type ResourceSummary, type Roster, type RosterStatusFilter } from "@orbit-web/contracts";
-import { useEffect, useRef, useState } from "react";
-import { ResponsiveSheet } from "../../components/ResponsiveSheet";
-import {
-  IconBadge,
-  InboxActionIcon,
-  NotReadyIcon,
-  OfficeIcon,
-  QueuedIcon,
-  ReadyIcon,
-  RosterIcon,
-  WorkingIcon,
-} from "../../components/SectionIcons";
-import { settingsHref, type OfficePage } from "../../hooks/useHashRoute";
-import { useViewport } from "../../hooks/useViewport";
-import { useI18n } from "../../i18n";
-import { errorText } from "../../services/api";
-import { useAppEvent } from "../../services/events/AppEvents";
-import { useConnections } from "../connections/AiConnectionsSection";
-import { useExecutiveState } from "../executive/api";
+// THE OFFICE OVERVIEW (0.8.2): what the owner reads first, from ONE snapshot of the whole company
+// (GET /api/office/operations) -- never from the floor, a filtered list or one page of a list. In order: (1) what needs
+// the owner -- decisions, notices, employees waiting for them, employees not ready; (2) who executes now and who waits,
+// for whom; (3) availability and capacity; (4) the departments; (5) what changed while the page was open; (6) the floor,
+// one link away in the Workforce. Every count says its unit and its scope and opens the view that lists it; nothing here
+// is inferred from a place on the floor, a timer or a page of employees.
+import { Button, Link, MessageBar, MessageBarActions, MessageBarBody, Spinner, Text, makeStyles, mergeClasses, shorthands, tokens } from "@fluentui/react-components";
+import { RESPONSIBLE_KINDS, type AuthAccount, type EmployeeCard, type OfficeArea, type OfficeOperations, type OperationsCounts, type ResponsibleKind } from "@orbit-web/contracts";
+import { useState } from "react";
+import { IconBadge, NotReadyIcon, OfficeIcon, QueuedIcon, ReadyIcon, RosterIcon, WorkMissionIcon, WorkingIcon } from "../../components/SectionIcons";
+import { settingsHref, type OfficeGo, type OfficeParams } from "../../hooks/useHashRoute";
+import { useI18n, type I18nContextValue } from "../../i18n";
 import { useResourceSummary } from "../resources/ComputeStorageSection";
-import { office, useOfficeRead, type RosterQuery } from "./api";
-import { AppointmentDialog, AppointmentHolder, AppointmentMenu, type AppointmentEdit } from "./AppointmentDialogs";
-import { AssignDialog } from "./AssignDialog";
-import { DefaultsDialog, DepartmentDialog, type DefaultsTarget, type DepartmentEdit } from "./DepartmentDialogs";
-import { accentForDepartment, useFloorPrefs, type AvatarCustomization, type FloorPrefs } from "./floorPrefs";
-import { HireWizard } from "./HireWizard";
-import { ModelSwitcherDialog, type ModelSwitcherTarget } from "./ModelSwitcherDialog";
-import { QuickReviewSheet } from "./QuickReviewSheet";
-import { RecruitDialog } from "./RecruitDialog";
-import { AsOf, Callout, EmployeeAvatar, EmptyState, WorkLabelBadge, useOfficeStyles } from "./parts";
-import { OfficeFloorMap } from "./OfficeFloorMap";
+import { ActivateCompany } from "./ActivateCompany";
+import { office, useOfficeRead } from "./api";
+import { AssignToCompany } from "./AssignDialog";
+import { useFloorPrefs } from "./floorPrefs";
+import { LiveOfficePulseStrip, useOfficePulse } from "./LiveOfficePulse";
+import { AsOf, CountTile, EmptyState, PresenceLine, useOfficeStyles, when } from "./parts";
+import { RESPONSIBLE_WORD, needsAttention, presenceOf } from "./presence";
 
-type Go = (page: OfficePage, item?: string | null, tab?: string | null) => void;
+type T = I18nContextValue["t"];
+
+// What the overview is read again for: the roster (employees, their runs and waits), the missions (held and queued work),
+// the inbox (decisions and notices) and the connections (an employee's readiness).
+const OVERVIEW_AREAS: readonly OfficeArea[] = ["roster", "missions", "inbox", "connections"];
+// How many employees a list of the overview names before it links to the Workforce for the rest.
+const LIST_MAX = 6;
+const NO_EMPLOYEES: EmployeeCard[] = [];
 
 const useStyles = makeStyles({
-  setupWrap: { maxWidth: "600px", width: "100%", marginLeft: "auto", marginRight: "auto", marginTop: "8px" },
-  setupEmblem: {
-    width: "44px",
-    height: "44px",
-    borderRadius: "12px",
-    backgroundColor: tokens.colorBrandBackground2,
-    color: tokens.colorBrandForeground1,
-    display: "inline-flex",
-    alignItems: "center",
-    justifyContent: "center",
-  },
-  useList: { listStyleType: "none", margin: 0, padding: 0, display: "flex", flexDirection: "column", gap: "8px" },
-  useItem: {
+  header: { display: "flex", alignItems: "center", justifyContent: "space-between", gap: "10px", flexWrap: "wrap", minWidth: 0 },
+  headerWords: { display: "flex", alignItems: "center", gap: "10px", minWidth: 0, flex: "1 1 260px" },
+  headerText: { display: "flex", flexDirection: "column", gap: "2px", minWidth: 0 },
+  headerActions: { display: "flex", alignItems: "center", gap: "8px", flexWrap: "wrap" },
+  action: { "@media (pointer: coarse)": { minHeight: "44px" } },
+  sectionHead: { display: "flex", alignItems: "baseline", justifyContent: "space-between", gap: "8px", flexWrap: "wrap", minWidth: 0 },
+  columns: { display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(min(100%, 320px), 1fr))", gap: "12px", minWidth: 0 },
+  column: { display: "flex", flexDirection: "column", gap: "8px", minWidth: 0 },
+  rows: { listStyleType: "none", marginTop: 0, marginBottom: 0, paddingLeft: 0, display: "flex", flexDirection: "column", minWidth: 0 },
+  row: {
     display: "flex",
-    flexDirection: "column",
-    gap: "2px",
+    alignItems: "flex-start",
+    justifyContent: "space-between",
+    gap: "4px 10px",
+    flexWrap: "wrap",
+    minWidth: 0,
     paddingTop: "8px",
-    paddingRight: "12px",
     paddingBottom: "8px",
-    paddingLeft: "12px",
-    borderRadius: "10px",
-    ...shorthands.border("1px", "solid", tokens.colorNeutralStroke2),
-    backgroundColor: tokens.colorNeutralBackground2,
+    ...shorthands.borderBottom("1px", "solid", tokens.colorNeutralStroke3),
   },
-  statValue: { fontVariantNumeric: "tabular-nums", lineHeight: "1.15", flexShrink: 0 },
-  statLabelWrap: { display: "flex", alignItems: "center", gap: "6px", flex: "1 1 0", minWidth: 0, overflow: "hidden" },
-  statLabel: { whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis", minWidth: 0 },
-  statReady: { color: tokens.colorPaletteGreenForeground1 },
-  statBusy: { color: tokens.colorBrandForeground1 },
-  statDanger: { color: tokens.colorPaletteRedForeground1 },
-  statWarn: { color: tokens.colorPaletteDarkOrangeForeground1 },
-  statInboxAlert: {
-    backgroundColor: tokens.colorPaletteDarkOrangeBackground1,
-    ...shorthands.borderColor(tokens.colorPaletteDarkOrangeBorder1),
-  },
-  statActive: {
-    ...shorthands.borderColor(tokens.colorBrandStroke1),
-    backgroundColor: tokens.colorSubtleBackgroundSelected,
-    boxShadow: `inset 0 0 0 1px ${tokens.colorBrandStroke2}`,
-  },
-  heroHeader: {
-    display: "flex",
-    alignItems: "center",
-    justifyContent: "space-between",
-    gap: "10px",
-    flexWrap: "wrap",
-    minWidth: 0,
-  },
-  heroActions: {
-    display: "flex",
-    alignItems: "center",
-    gap: "5px",
-    flexWrap: "wrap",
-    minWidth: 0,
-  },
-  secondaryActionBtn: {
-    color: tokens.colorNeutralForeground2,
-    paddingLeft: "8px",
-    paddingRight: "8px",
-    ...shorthands.border("1px", "solid", tokens.colorNeutralStroke2),
-    backgroundColor: tokens.colorNeutralBackground2,
-    ":hover": {
-      color: tokens.colorNeutralForeground1,
-      backgroundColor: tokens.colorNeutralBackground1Hover,
-      ...shorthands.borderColor(tokens.colorNeutralStroke1Hover),
-    },
-  },
-  filterBar: {
-    display: "flex",
-    alignItems: "center",
-    justifyContent: "space-between",
-    gap: "8px",
-    flexWrap: "wrap",
-    minWidth: 0,
-    paddingTop: "7px",
-    paddingRight: "10px",
-    paddingBottom: "7px",
-    paddingLeft: "10px",
-    borderRadius: "14px",
-    backgroundColor: "var(--orbit-card-bg)",
-    ...shorthands.border("1px", "solid", tokens.colorNeutralStroke2),
-    boxShadow: "0 1px 2px rgba(28, 25, 23, 0.03)",
-  },
-  search: { flexGrow: 1, flexBasis: "200px", minWidth: "min(100%, 200px)" },
-  // On a phone: search takes the full first row, floor/list toggle and Filters share the second row.
-  toolbarMobile: { display: "grid", gridTemplateColumns: "auto minmax(0, 1fr)", alignItems: "center", gap: "8px" },
-  searchMobile: { gridColumn: "1 / -1", width: "100%", minWidth: 0, maxWidth: "100%", flexBasis: "auto" },
-  select: { minWidth: "min(100%, 158px)" },
-  viewToggle: {
-    display: "inline-flex",
-    alignItems: "center",
-    gap: "2px",
-    paddingTop: "2px",
-    paddingRight: "2px",
-    paddingBottom: "2px",
-    paddingLeft: "2px",
-    borderRadius: "10px",
-    backgroundColor: tokens.colorNeutralBackground2,
-    ...shorthands.border("1px", "solid", tokens.colorNeutralStroke2),
-    flexShrink: 0,
-  },
-  viewBtn: { borderRadius: "8px", minHeight: "28px" },
-  viewBtnOn: {
-    backgroundColor: "var(--orbit-card-bg)",
-    color: tokens.colorNeutralForeground1,
-    fontWeight: tokens.fontWeightSemibold,
-    boxShadow: "0 1px 2px rgba(28, 25, 23, 0.08)",
-  },
-  listCard: {
+  rowWords: { display: "flex", flexDirection: "column", gap: "2px", minWidth: 0, flex: "1 1 200px" },
+  links: { display: "flex", flexWrap: "wrap", alignItems: "center", gap: "6px 16px", minWidth: 0 },
+  linkTarget: { "@media (pointer: coarse)": { minHeight: "44px" } },
+  breakdown: { listStyleType: "none", marginTop: 0, marginBottom: 0, paddingLeft: 0, display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(150px, 1fr))", gap: "6px 12px" },
+  deptGrid: { display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(min(100%, 250px), 1fr))", gap: "10px", minWidth: 0 },
+  deptCard: {
     display: "flex",
     flexDirection: "column",
-    gap: "8px",
+    gap: "6px",
     paddingTop: "12px",
     paddingRight: "14px",
-    paddingBottom: "14px",
+    paddingBottom: "12px",
     paddingLeft: "14px",
-    borderRadius: "16px",
-    ...shorthands.border("1px", "solid", tokens.colorNeutralStroke2),
-    backgroundColor: "var(--orbit-card-bg)",
-    boxShadow: "var(--orbit-soft-shadow)",
-    minWidth: 0,
-  },
-  listHeadRow: {
-    display: "grid",
-    gridTemplateColumns: "minmax(200px, 1.4fr) minmax(130px, 0.85fr) minmax(105px, 0.65fr) minmax(160px, 1.2fr) 176px",
-    alignItems: "center",
-    gap: "12px",
-    paddingTop: "2px",
-    paddingRight: "13px",
-    paddingBottom: "6px",
-    paddingLeft: "13px",
-    ...shorthands.borderBottom("1px", "solid", tokens.colorNeutralStroke2),
-    fontSize: "11px",
-    fontWeight: 600,
-    letterSpacing: "0.03em",
-    textTransform: "uppercase",
-    color: tokens.colorNeutralForeground3,
-    "@media (max-width: 900px)": { display: "none" },
-  },
-  listRows: { listStyleType: "none", margin: 0, padding: 0, display: "flex", flexDirection: "column", gap: "6px", minWidth: 0 },
-  listRow: {
-    display: "grid",
-    gridTemplateColumns: "minmax(200px, 1.4fr) minmax(130px, 0.85fr) minmax(105px, 0.65fr) minmax(160px, 1.2fr) 176px",
-    alignItems: "center",
-    gap: "12px",
-    paddingTop: "10px",
-    paddingRight: "12px",
-    paddingBottom: "10px",
-    paddingLeft: "12px",
     borderRadius: "12px",
     ...shorthands.border("1px", "solid", tokens.colorNeutralStroke2),
-    backgroundColor: tokens.colorNeutralBackground2,
-    transitionProperty: "background-color, border-color, box-shadow",
-    transitionDuration: "140ms",
-    minWidth: 0,
-    ":hover": {
-      backgroundColor: tokens.colorNeutralBackground1Hover,
-      ...shorthands.borderColor(tokens.colorNeutralStroke1Hover),
-    },
-    "@media (max-width: 900px)": { gridTemplateColumns: "1fr", alignItems: "start" },
-  },
-  deptPill: {
-    display: "inline-flex",
-    alignItems: "center",
-    gap: "6px",
-    paddingTop: "2px",
-    paddingRight: "9px",
-    paddingBottom: "2px",
-    paddingLeft: "8px",
-    borderRadius: "9999px",
     backgroundColor: "var(--orbit-card-bg)",
-    ...shorthands.border("1px", "solid", tokens.colorNeutralStroke2),
-    fontSize: tokens.fontSizeBase200,
-    color: tokens.colorNeutralForeground2,
-    width: "fit-content",
-    maxWidth: "100%",
-  },
-  deptDot: { width: "7px", height: "7px", borderRadius: "9999px", flexShrink: 0 },
-  leadHead: { display: "flex", alignItems: "center", gap: "10px", minWidth: 0 },
-  // One slot per cell: several to a row on a wide screen, even columns on tablet, one on a phone.
-  leadList: {
-    display: "grid",
-    gridTemplateColumns: "repeat(auto-fit, minmax(min(100%, 260px), 1fr))",
-    gap: "8px",
-    listStyleType: "none",
-    marginTop: 0,
-    marginRight: 0,
-    marginBottom: 0,
-    marginLeft: 0,
-    paddingLeft: 0,
     minWidth: 0,
   },
-  leadRow: {
-    display: "flex",
-    alignItems: "center",
-    gap: "10px",
-    paddingTop: "10px",
-    paddingRight: "10px",
-    paddingBottom: "10px",
-    paddingLeft: "12px",
-    borderRadius: "12px",
-    ...shorthands.border("1px", "solid", tokens.colorNeutralStroke2),
-    backgroundColor: tokens.colorNeutralBackground2,
-    minWidth: 0,
-  },
-  leadVacantBadge: {
-    width: "30px",
-    height: "30px",
-    borderRadius: "10px",
-    ...shorthands.border("1px", "dashed", tokens.colorNeutralStroke1),
-    backgroundColor: "var(--orbit-card-bg)",
-    color: tokens.colorNeutralForeground3,
-    display: "inline-flex",
-    alignItems: "center",
-    justifyContent: "center",
-    fontSize: "12px",
-    fontWeight: 600,
-    flexShrink: 0,
-  },
-  leadTitleRow: {
-    display: "inline-flex",
-    alignItems: "center",
-    gap: "6px",
-    minWidth: 0,
-  },
-  leadWho: { display: "flex", flexDirection: "column", gap: "2px", flexGrow: 1, minWidth: 0, overflowWrap: "anywhere" },
-  listModelChip: {
-    display: "inline-flex",
-    alignItems: "center",
-    gap: "4px",
-    width: "fit-content",
-    marginTop: "2px",
-    paddingTop: "1px",
-    paddingRight: "7px",
-    paddingBottom: "1px",
-    paddingLeft: "6px",
-    borderRadius: "9999px",
-    ...shorthands.border("1px", "solid", tokens.colorNeutralStroke2),
-    backgroundColor: tokens.colorNeutralBackground2,
-    color: tokens.colorNeutralForeground2,
-    fontFamily: "inherit",
-    fontSize: "11px",
-    fontWeight: tokens.fontWeightMedium,
-    cursor: "pointer",
-    transitionProperty: "background-color, border-color, color",
-    transitionDuration: "120ms",
-    ":hover": {
-      backgroundColor: tokens.colorBrandBackground2,
-      ...shorthands.borderColor(tokens.colorBrandStroke2),
-      color: tokens.colorBrandForeground1,
-    },
-  },
+  num: { fontVariantNumeric: "tabular-nums" },
+  srOnly: { position: "absolute", width: "1px", height: "1px", overflow: "hidden", clip: "rect(0 0 0 0)", whiteSpace: "nowrap" },
 });
 
-// The three uses a connection is read for, in the order a card says them.
-const USES = ["chat", "research", "employee"] as const;
-const USE_KEYS = { chat: "office.overview.activate.useChat", research: "office.overview.activate.useResearch", employee: "office.overview.activate.useEmployee" } as const;
+const employeeWord = (t: T, n: number): string => t(n === 1 ? "office.overview.employeeOne" : "office.overview.employeeMany");
 
-// ACTIVATING THE COMPANY (ADR 0061 §8): the company starts EMPTY -- no department, employee, mission or CEO -- and is
-// activated only once one AI connection of this account can be used for chat, research or an employee. What each
-// connection can be used for is the server's answer (uses), shown as it says it; a use its runtime does not have is left
-// out. The way to connect one is a link away, and the card reads the connections again when they change.
-function ActivateCompany({ account, onDone }: { account: AuthAccount | null; onDone: () => void }) {
+// Who needs the owner first: their own decision or answer, then what failed or cannot start, then who is not ready.
+const attentionRank = (e: EmployeeCard): number => {
+  const p = presenceOf(e);
+  if (p.ownerActs) return 0;
+  if (p.tone === "danger" && p.kind === "waiting") return 1;
+  return 2;
+};
+
+// One employee as a row of the overview: their name (their page), what the records say they do, and their mission.
+function PersonRow({ e, go, showWarning = false }: { e: EmployeeCard; go: OfficeGo; showWarning?: boolean }) {
   const { t } = useI18n();
   const s = useStyles();
   const o = useOfficeStyles();
-  const connections = useConnections();
-  useAppEvent("connections.changed", () => void connections.reload());
-  const [name, setName] = useState(account?.companyName ?? "");
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const view = connections.data;
-  const activation = view?.activation ?? null;
-  const ready = activation?.ready === true && name.trim() !== "";
-  const save = async () => {
-    setBusy(true);
-    setError(null);
-    try {
-      await office.setUp({ name: name.trim() });
-      onDone();
-    } catch (err) {
-      setError(errorText(err));
-      void connections.reload();
-    } finally {
-      setBusy(false);
-    }
-  };
+  const p = presenceOf(e);
   return (
-    <div className={s.setupWrap}>
-      <form
-        className={o.heroCard}
-        aria-label={t("office.overview.activate.aria")}
-        onSubmit={(e) => {
-          e.preventDefault();
-          if (ready) void save();
-        }}
-      >
-        <div className={o.row}>
-          <IconBadge icon={<OfficeIcon size={22} active />} tone="brand" size="lg" />
-          <div className={o.stack}>
-            <Text weight="semibold" size={500} as="h2">
-              {t("office.overview.activate.title")}
-            </Text>
-            <Text size={200} className={o.muted}>
-              {t("office.overview.activate.lead")}
-            </Text>
-          </div>
-        </div>
-        <div className={o.divider} />
-        <Field label={t("office.overview.activate.nameLabel")} hint={t("office.overview.activate.nameHint")}>
-          <Input value={name} maxLength={80} placeholder={account?.displayName || t("office.overview.activate.nameLabel")} onChange={(_, d) => setName(d.value)} />
-        </Field>
-        <section aria-label={t("office.overview.activate.connectionsAria")} className={o.stack}>
-          <Text weight="semibold" size={300}>
-            {t("office.overview.activate.connectionsTitle")}
+    <li className={s.row}>
+      <span className={s.rowWords}>
+        <Link className={s.linkTarget} onClick={() => go("employee", e.id)}>
+          {e.name}
+        </Link>
+        <PresenceLine employee={e} />
+        {p.since !== null && (
+          <Text size={200} className={o.muted}>
+            {t("office.presence.since", { at: when(p.since) })}
           </Text>
-          {view === null ? (
-            <Spinner size="tiny" label={t("office.overview.checkingConnections")} />
-          ) : view.connections.length === 0 ? (
-            <Text size={200} className={o.muted}>
-              {t("office.overview.activate.noConnection")}
-            </Text>
-          ) : (
-            <ul className={s.useList}>
-              {view.connections.map((c) => {
-                const shown = USES.filter((u) => c.uses[u].reasonCode !== "runtime_not_supported");
-                return (
-                  <li key={c.id} className={s.useItem} aria-label={c.label}>
-                    <Text weight="semibold" size={200}>
-                      {c.label} · {RUNTIME_LABELS[c.runtime]} · {AUTH_STATE_TEXT[c.auth]}
-                    </Text>
-                    {shown.length === 0 ? (
-                      <Text size={200} className={o.muted}>
-                        {t("office.overview.activate.runsNothing", { runtime: RUNTIME_LABELS[c.runtime] })}
-                      </Text>
-                    ) : (
-                      shown.map((u) => (
-                        <Text key={u} size={200} className={c.uses[u].ready ? undefined : o.muted}>
-                          {c.uses[u].ready ? t("office.overview.activate.usable", { use: t(USE_KEYS[u]) }) : t("office.overview.activate.notUsable", { use: t(USE_KEYS[u]), reason: c.uses[u].reason ?? "" })}
-                        </Text>
-                      ))
-                    )}
-                  </li>
-                );
-              })}
+        )}
+        {showWarning && e.connectionWarning !== null && (
+          <Text size={200} className={o.warn}>
+            {e.connectionWarning}
+          </Text>
+        )}
+      </span>
+      {e.holding !== null && (
+        <Link className={s.linkTarget} onClick={() => go("mission", e.holding!.missionId)} aria-label={t("office.overviewOps.openMission", { title: e.holding.title })}>
+          {e.holding.title}
+        </Link>
+      )}
+    </li>
+  );
+}
+
+// More employees than a list names: a link to the Workforce view that lists every one of them.
+function ShowAll({ shown, total, onOpen }: { shown: number; total: number; onOpen: () => void }) {
+  const { t } = useI18n();
+  const s = useStyles();
+  if (total <= shown) return null;
+  return (
+    <Link className={s.linkTarget} onClick={onOpen}>
+      {t("office.overviewOps.showAll", { count: total })}
+    </Link>
+  );
+}
+
+// (1) What needs the owner: decisions by kind, notices, and the employees waiting on them or not ready.
+function NeedsYou({ d, go }: { d: OfficeOperations; go: OfficeGo }) {
+  const { t } = useI18n();
+  const s = useStyles();
+  const o = useOfficeStyles();
+  const c = d.counts;
+  const attention = d.employees.filter(needsAttention).sort((a, b) => attentionRank(a) - attentionRank(b));
+  const shown = attention.slice(0, LIST_MAX);
+  const inbox = (category: string): void => go("inbox", null, null, { category });
+  const workforce = (params: OfficeParams): void => go("workforce", null, null, params);
+  const quiet = c.decisions === 0 && c.notices === 0 && c.waitingFor.owner === 0 && c.notReady === 0 && attention.length === 0;
+  return (
+    <section className={o.card} aria-labelledby="overview-needs-you">
+      <div className={s.sectionHead}>
+        <Text as="h2" id="overview-needs-you" size={400} weight="semibold" className={o.headingReset}>
+          {t("office.overviewOps.needsYouTitle")}
+        </Text>
+        <Text size={200} className={o.muted}>
+          {t("office.overviewOps.decisionsLine", { count: c.decisions, decisionWord: t(c.decisions === 1 ? "office.overviewOps.decisionOne" : "office.overviewOps.decisionMany") })}
+        </Text>
+      </div>
+      {quiet ? (
+        <Text className={o.muted}>{t("office.overviewOps.nothingForYou")}</Text>
+      ) : (
+        <>
+          <div className={s.links}>
+            {c.reviews > 0 && (
+              <Link className={s.linkTarget} onClick={() => inbox("reviews")}>
+                {t("office.overviewOps.reviewsLink", { count: c.reviews })}
+              </Link>
+            )}
+            {c.clarifications > 0 && (
+              <Link className={s.linkTarget} onClick={() => inbox("clarifications")}>
+                {t("office.overviewOps.clarificationsLink", { count: c.clarifications })}
+              </Link>
+            )}
+            {c.otherDecisions > 0 && (
+              <Link className={s.linkTarget} onClick={() => inbox("other")}>
+                {t("office.overviewOps.otherLink", { count: c.otherDecisions })}
+              </Link>
+            )}
+            {c.notices > 0 && (
+              <Link className={s.linkTarget} onClick={() => inbox("notices")}>
+                {t("office.overviewOps.noticesLink", { count: c.notices, noticeWord: t(c.notices === 1 ? "office.overviewOps.noticeOne" : "office.overviewOps.noticeMany") })}
+              </Link>
+            )}
+            {c.waitingFor.owner > 0 && (
+              <Link className={s.linkTarget} onClick={() => workforce({ status: "waiting", waitingFor: "owner" })}>
+                {t("office.overviewOps.waitingForYouLink", { count: c.waitingFor.owner, employeeWord: employeeWord(t, c.waitingFor.owner) })}
+              </Link>
+            )}
+            {c.notReady > 0 && (
+              <Link className={s.linkTarget} onClick={() => workforce({ status: "not_ready" })}>
+                {t("office.overviewOps.notReadyLink", { count: c.notReady, employeeWord: employeeWord(t, c.notReady) })}
+              </Link>
+            )}
+          </div>
+          {shown.length > 0 && (
+            <ul className={s.rows} aria-label={t("office.overviewOps.attentionAria")}>
+              {shown.map((e) => (
+                <PersonRow key={e.id} e={e} go={go} showWarning />
+              ))}
             </ul>
           )}
-          <Link href={settingsHref("ai-connections")}>{t("office.overview.openAiConnections")}</Link>
-        </section>
-        {activation !== null && !activation.ready && (
-          <Callout tone="warn" icon={<PlugDisconnected16Regular />} role="status">
-            {activation.reason}
-          </Callout>
-        )}
-        {error && (
-          <MessageBar intent="error">
-            <MessageBarBody>{error}</MessageBarBody>
-          </MessageBar>
-        )}
-        <div className={o.row}>
-          <Button appearance="primary" type="submit" disabled={busy || !ready}>
-            {busy ? t("office.overview.activate.activating") : t("office.overview.activate.submit")}
-          </Button>
-        </div>
-      </form>
-    </div>
-  );
-}
-
-interface Group {
-  department: Department | null;
-  employees: EmployeeCard[];
-}
-
-const isCeoEmployee = (e: EmployeeCard, ceo: AppointmentSummary | null): boolean =>
-  e.role === "ceo" || (ceo !== null && e.id === ceo.employeeId);
-
-// The departments not archived, in the order the office shows them.
-const liveDepartments = (departments: Department[]): Department[] => departments.filter((d) => !d.archived).sort((a, b) => a.position - b.position || a.name.localeCompare(b.name));
-
-function groupsOf(roster: Roster, employees: EmployeeCard[], filter: string): Group[] {
-  const live = liveDepartments(roster.departments);
-  const floorEmployees = employees.filter((e) => !isCeoEmployee(e, roster.ceo));
-  const groups: Group[] = live.map((d) => ({ department: d, employees: floorEmployees.filter((e) => e.departmentId === d.id) }));
-  const known = new Set(live.map((d) => d.id));
-  groups.push({ department: null, employees: floorEmployees.filter((e) => e.departmentId === null || !known.has(e.departmentId)) });
-  if (filter === "none") return groups.filter((g) => g.department === null);
-  if (filter !== "all") return groups.filter((g) => g.department?.id === filter);
-  return groups.filter((g) => g.department !== null || g.employees.length > 0);
-}
-
-// The runtimes a department's defaults say something for.
-const defaultsSetFor = (d: ExecutionDefaults): string[] => RUNTIME_KINDS.filter((r) => Object.keys(d[r] ?? {}).length > 0).map((r) => RUNTIME_LABELS[r]);
-
-// LEADERSHIP, compactly: the company's CEO and each department's manager -- or that there is none, which a company may
-// well be -- each with what a person may do about it. Read from the roster the page already holds.
-function Leadership({ roster, prefs, canHire, go, onAppointment, onDefaults, onHireCeo }: { roster: Roster; prefs: FloorPrefs; canHire: boolean; go: Go; onAppointment: (edit: AppointmentEdit) => void; onDefaults: (department: Department) => void; onHireCeo: () => void }) {
-  const { t } = useI18n();
-  const s = useStyles();
-  const o = useOfficeStyles();
-  return (
-    <section id="office-leadership" className={o.card} aria-label={t("office.leadership.title")}>
-      <div className={s.leadHead}>
-        <IconBadge icon={<Organization16Regular />} tone="brand" size="md" />
-        <div className={o.stack} style={{ gap: "2px" }}>
-          <Text weight="semibold" size={400} as="h3" className={o.headingReset}>
-            {t("office.leadership.title")}
-          </Text>
-          <Text size={200} className={o.muted}>
-            {t("office.leadership.subFriendly")}
-          </Text>
-        </div>
-      </div>
-      <ul className={s.leadList} aria-label={t("office.leadership.listAria")}>
-        <li className={s.leadRow} aria-label={t("office.leadership.ceo")}>
-          {roster.ceo ? <EmployeeAvatar name={roster.ceo.name} employeeId={roster.ceo.employeeId} avatarStyle={prefs.avatarStyles[roster.ceo.employeeId]} executive size="sm" /> : <span className={s.leadVacantBadge} aria-hidden>—</span>}
-          <div className={s.leadWho}>
-            <span className={s.leadTitleRow}>
-              <span className={s.deptDot} style={{ backgroundColor: "#4f46e5" }} aria-hidden />
-              <Text size={200} weight="semibold">
-                {t("office.leadership.ceo")}
-              </Text>
-            </span>
-            {roster.ceo ? (
-              <AppointmentHolder who={roster.ceo} stateAlways onOpen={(id) => go("employee", id)} />
-            ) : (
-              <Text size={200} className={o.muted}>
-                {t("office.leadership.noCeo")}
-              </Text>
-            )}
-          </div>
-          {roster.ceo === null && (
-            <Button size="small" appearance="outline" disabled={!canHire} onClick={onHireCeo}>
-              {t("office.overview.hireCeo")}
-            </Button>
+          {attention.length > shown.length && (
+            <Text size={200} className={o.muted}>
+              {t("office.overviewOps.attentionMore", { shown: shown.length, total: attention.length })}
+            </Text>
           )}
-          <AppointmentMenu slot={{ role: "ceo", incumbent: roster.ceo ?? null }} label={t("office.leadership.ceoActions")} onPick={onAppointment} />
-        </li>
-        {liveDepartments(roster.departments).map((d) => {
-          const defaults = defaultsSetFor(d.defaults ?? {});
-          const accent = accentForDepartment(d.id, d.name, prefs);
-          return (
-            <li key={d.id} className={s.leadRow} aria-label={d.name}>
-              {d.manager ? <EmployeeAvatar name={d.manager.name} employeeId={d.manager.employeeId} avatarStyle={prefs.avatarStyles[d.manager.employeeId]} size="sm" /> : <span className={s.leadVacantBadge} aria-hidden>—</span>}
-              <div className={s.leadWho}>
-                <span className={s.leadTitleRow}>
-                  <span className={s.deptDot} style={{ backgroundColor: accent.dot }} aria-hidden />
-                  <Text size={200} weight="semibold">
-                    {d.name}
-                  </Text>
-                </span>
-                {d.manager ? (
-                  <AppointmentHolder who={d.manager} prefix={`${t("office.leadership.managerLabel")} `} onOpen={(id) => go("employee", id)} />
-                ) : (
-                  <Text size={200} className={o.muted}>
-                    {t("office.leadership.noManager")}
-                  </Text>
-                )}
-                {defaults.length > 0 && (
-                  <Text size={100} className={o.muted}>
-                    {t("office.leadership.defaultsSet", { runtimes: defaults.join(", ") })}
-                  </Text>
-                )}
-              </div>
-              <AppointmentMenu slot={{ role: "manager", department: d, incumbent: d.manager ?? null }} label={t("office.leadership.departmentActions", { name: d.name })} onPick={onAppointment}>
-                <MenuItem onClick={() => onDefaults(d)}>{t("office.leadership.defaults")}</MenuItem>
-              </AppointmentMenu>
-            </li>
-          );
-        })}
-      </ul>
+        </>
+      )}
     </section>
   );
 }
 
-function EmployeeListView({
-  employees,
-  departments,
-  ceo,
-  prefs,
-  onAssign,
-  onOpenEmployee,
-  onOpenMission,
-  onChangeModel,
-}: {
-  employees: EmployeeCard[];
-  departments: Department[];
-  ceo: AppointmentSummary | null;
-  prefs: FloorPrefs;
-  onAssign: (id: string) => void;
-  onOpenEmployee: (id: string) => void;
-  onOpenMission: (id: string) => void;
-  onChangeModel: (employee: EmployeeCard) => void;
-}) {
+// (2) Now: who executes (a live run, nothing else) and who waits, broken down by whom they wait for.
+function Now({ d, go }: { d: OfficeOperations; go: OfficeGo }) {
   const { t } = useI18n();
   const s = useStyles();
   const o = useOfficeStyles();
-  const deptNameById = new Map(departments.map((d) => [d.id, d.name]));
+  const c = d.counts;
+  const executing = d.employees.filter((e) => e.operational.state === "executing");
+  // The waits the owner acts on are under "Needs you"; here are the others: a colleague, a team, capacity, Orbit.
+  const waiting = d.employees.filter((e) => e.operational.state === "waiting" && !presenceOf(e).ownerActs);
+  const workforce = (params: OfficeParams): void => go("workforce", null, null, params);
+  const waitKinds = RESPONSIBLE_KINDS.filter((k) => c.waitingFor[k] > 0);
   return (
-    <section className={s.listCard} aria-label={t("office.overview.viewList")}>
-      <div className={s.listHeadRow} aria-hidden>
-        <span>{t("office.overview.colEmployee")}</span>
-        <span>{t("office.overview.colDepartment")}</span>
-        <span>{t("office.overview.colStatus")}</span>
-        <span>{t("office.overview.colWork")}</span>
-        <span style={{ textAlign: "right" }}>{t("office.overview.colActions")}</span>
-      </div>
-      <ul className={s.listRows}>
-        {employees.map((e) => {
-          const isCeo = isCeoEmployee(e, ceo);
-          const deptLabel = isCeo ? t("office.floor.directorsOffice") : (e.departmentId ? (deptNameById.get(e.departmentId) ?? t("office.overview.unassigned")) : t("office.overview.unassigned"));
-          const dotColor = isCeo ? "#4f46e5" : accentForDepartment(e.departmentId, deptLabel, prefs).dot;
-          const runtimeText = e.execution.inherit?.includes("model")
-            ? `${RUNTIME_LABELS[e.execution.runtime]} · ${t("office.floor.defaultModelShort")}`
-            : e.execution.model
-              ? `${RUNTIME_LABELS[e.execution.runtime]} · ${e.execution.model}`
-              : RUNTIME_LABELS[e.execution.runtime];
-          return (
-            <li key={e.id} className={s.listRow}>
-              <div className={o.row} style={{ flexWrap: "nowrap" }}>
-                <EmployeeAvatar name={e.name} employeeId={e.id} avatarStyle={prefs.avatarStyles[e.id]} executive={isCeo} size="sm" />
-                <div className={o.stack} style={{ gap: "1px" }}>
-                  <Link as="button" style={{ fontWeight: 600, textAlign: "left" }} onClick={() => onOpenEmployee(e.id)}>
-                    {e.name}
-                  </Link>
-                  <Text size={100} className={o.muted}>
-                    {e.title}
-                  </Text>
-                  {e.employment !== "archived" ? (
-                    <button
-                      type="button"
-                      className={s.listModelChip}
-                      aria-label={t("office.floor.changeModelFor", { name: e.name })}
-                      title={t("office.floor.changeModelFor", { name: e.name })}
-                      onClick={() => onChangeModel(e)}
-                    >
-                      <Sparkle16Regular style={{ fontSize: "11px", flexShrink: 0 }} aria-hidden />
-                      <span>{runtimeText}</span>
-                      <ChevronDown12Regular style={{ flexShrink: 0 }} aria-hidden />
-                    </button>
-                  ) : (
-                    <Text size={100} className={o.muted}>
-                      {runtimeText}
-                    </Text>
-                  )}
-                </div>
-              </div>
-              <span className={s.deptPill}>
-                <span className={s.deptDot} style={{ backgroundColor: dotColor }} aria-hidden />
-                <span>{deptLabel}</span>
-              </span>
-              <div>
-                <WorkLabelBadge label={e.workLabel} />
-              </div>
-              <div className={o.stack} style={{ gap: "2px" }}>
-                {e.holding ? (
-                  <Link as="button" style={{ fontSize: tokens.fontSizeBase200, textAlign: "left" }} onClick={() => onOpenMission(e.holding?.missionId ?? "")}>
-                    {e.holding.title}
-                  </Link>
-                ) : (
-                  <Text size={200} className={o.muted}>
-                    {t("office.overview.noCurrentWork")}
-                  </Text>
-                )}
-                {e.queued > 0 && (
-                  <Text size={100} className={o.muted}>
-                    {t("office.floor.queuedBehind", { count: e.queued })}
-                  </Text>
-                )}
-              </div>
-              <div className={o.row} style={{ justifyContent: "flex-end" }}>
-                <Button size="small" appearance="primary" disabled={e.employment === "archived"} onClick={() => onAssign(e.id)}>
-                  {t("office.overview.assignWork")}
-                </Button>
-                <Button size="small" onClick={() => onOpenEmployee(e.id)}>
-                  {t("office.overview.profile")}
-                </Button>
-              </div>
-            </li>
-          );
-        })}
-      </ul>
-    </section>
-  );
-}
-
-// The unified company floor (or compact list) for one read of the roster, and any extra pages brought by "Load more".
-// `onAppointment`: the floor's appointment actions open the Overview's own dialog, which outlives a re-read roster.
-function RosterBody({
-  roster,
-  filter,
-  filtered,
-  query,
-  viewMode,
-  account,
-  canHire,
-  resourceSummary,
-  prefs,
-  motionPaused,
-  onToggleMotionPaused,
-  onToggleDensity,
-  onToggleSound,
-  onTogglePulse,
-  onToggleRoomCollapsed,
-  onCycleDeptAccent,
-  onSetAvatarStyle,
-  go,
-  onAssign,
-  onEdit,
-  onAppointment,
-  onRecruit,
-  onHireCeo,
-  onNewDepartment,
-  onHireInDepartment,
-  onOpenReview,
-  onChangeModel,
-  onRosterChanged,
-  onClearFilters,
-}: {
-  roster: Roster;
-  filter: string;
-  filtered: boolean;
-  query: RosterQuery;
-  viewMode: "floor" | "list";
-  account: AuthAccount | null;
-  canHire: boolean;
-  resourceSummary: ResourceSummary | null;
-  prefs: FloorPrefs;
-  motionPaused: boolean;
-  onToggleMotionPaused: () => void;
-  onToggleDensity: () => void;
-  onToggleSound: () => void;
-  onTogglePulse: () => void;
-  onToggleRoomCollapsed: (deptKey: string) => void;
-  onCycleDeptAccent: (deptId: string, label: string) => void;
-  onSetAvatarStyle: (employeeId: string, style: AvatarCustomization | null) => void;
-  go: Go;
-  onAssign: (id: string) => void;
-  onEdit: (e: DepartmentEdit) => void;
-  onAppointment: (edit: AppointmentEdit) => void;
-  onRecruit: ((departmentId: string) => void) | null;
-  onHireCeo: (() => void) | null;
-  onNewDepartment: () => void;
-  onHireInDepartment: (departmentId: string) => void;
-  onOpenReview: (missionId: string | null) => void;
-  onChangeModel: (employee: EmployeeCard) => void;
-  onRosterChanged: () => void;
-  onClearFilters: () => void;
-}) {
-  const { t } = useI18n();
-  const o = useOfficeStyles();
-  const [more, setMore] = useState<EmployeeCard[]>([]);
-  const [cursor, setCursor] = useState(roster.nextCursor);
-  const [loading, setLoading] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const employees = [...roster.employees, ...more.filter((m) => !roster.employees.some((e) => e.id === m.id))];
-  const loadMore = async () => {
-    setLoading(true);
-    setError(null);
-    try {
-      const next = await office.roster({ ...query, cursor });
-      setMore((m) => [...m, ...next.employees]);
-      setCursor(next.nextCursor);
-    } catch (err) {
-      setError(errorText(err));
-    } finally {
-      setLoading(false);
-    }
-  };
-  const groups = groupsOf(roster, employees, filter);
-  const ceoEmployee = employees.find((e) => isCeoEmployee(e, roster.ceo)) ?? null;
-  if (groups.length === 0 && ceoEmployee === null) {
-    return filtered ? (
-      <EmptyState
-        icon={<RosterIcon size={22} />}
-        tone="brand"
-        title={t("office.overview.emptyFilteredTitle")}
-        body={t("office.overview.emptyFilteredBody")}
-        action={
-          <Button appearance="primary" onClick={onClearFilters}>
-            {t("office.overview.clearFilters")}
-          </Button>
-        }
-      />
-    ) : (
-      <EmptyState
-        icon={<RosterIcon size={22} />}
-        tone="brand"
-        title={t("office.overview.emptyTitle")}
-        body={t("office.overview.emptyBody")}
-        action={
-          <div className={o.row}>
-            {roster.ceo === null && onHireCeo !== null && (
-              <Button appearance="primary" icon={<PersonStar20Regular />} disabled={!canHire} onClick={onHireCeo}>
-                {t("office.overview.hireCeo")}
-              </Button>
-            )}
-            <Button icon={<Add16Regular />} onClick={onNewDepartment}>
-              {t("office.overview.newDepartment")}
-            </Button>
-          </div>
-        }
-      />
-    );
-  }
-  return (
-    <>
-      {viewMode === "list" && employees.length > 0 ? (
-        <EmployeeListView
-          employees={employees}
-          departments={roster.departments}
-          ceo={roster.ceo}
-          prefs={prefs}
-          onAssign={onAssign}
-          onOpenEmployee={(id) => go("employee", id)}
-          onOpenMission={(id) => go("mission", id)}
-          onChangeModel={onChangeModel}
-        />
-      ) : (
-        <OfficeFloorMap
-          groups={groups}
-          departments={roster.departments}
-          ceo={roster.ceo}
-          ceoEmployee={ceoEmployee}
-          filter={filter}
-          filtered={filtered}
-          account={account}
-          inboxCount={roster.counts.inbox}
-          canHire={canHire}
-          resourceSummary={resourceSummary}
-          prefs={prefs}
-          motionPaused={motionPaused}
-          onToggleMotionPaused={onToggleMotionPaused}
-          onToggleDensity={onToggleDensity}
-          onToggleSound={onToggleSound}
-          onTogglePulse={onTogglePulse}
-          onToggleRoomCollapsed={onToggleRoomCollapsed}
-          onCycleDeptAccent={onCycleDeptAccent}
-          onSetAvatarStyle={onSetAvatarStyle}
-          onAssign={onAssign}
-          onOpenEmployee={(id) => go("employee", id)}
-          onOpenMission={(id) => go("mission", id)}
-          onEditDepartment={onEdit}
-          onAppointment={onAppointment}
-          onRecruit={onRecruit}
-          onHireCeo={onHireCeo}
-          onHireInDepartment={onHireInDepartment}
-          onOpenReview={onOpenReview}
-          onChangeModel={onChangeModel}
-          onRosterChanged={onRosterChanged}
-        />
-      )}
-      {error && (
-        <MessageBar intent="error">
-          <MessageBarBody>{error}</MessageBarBody>
-        </MessageBar>
-      )}
-      {cursor !== null && (
-        <div>
-          <Button disabled={loading} onClick={() => void loadMore()}>
-            {loading ? t("office.overview.loading") : t("office.overview.loadMore")}
-          </Button>
+    <section className={o.card} aria-labelledby="overview-now">
+      <Text as="h2" id="overview-now" size={400} weight="semibold" className={o.headingReset}>
+        {t("office.overviewOps.nowTitle")}
+      </Text>
+      <div className={s.columns}>
+        <div className={s.column}>
+          <Text as="h3" weight="semibold" className={o.headingReset}>
+            {t("office.overviewOps.executingTitle", { count: c.executing, employeeWord: employeeWord(t, c.executing) })}
+          </Text>
+          {executing.length === 0 ? (
+            <Text size={200} className={o.muted}>
+              {t("office.overviewOps.executingEmpty")}
+            </Text>
+          ) : (
+            <ul className={s.rows}>
+              {executing.slice(0, LIST_MAX).map((e) => (
+                <PersonRow key={e.id} e={e} go={go} />
+              ))}
+            </ul>
+          )}
+          <ShowAll shown={Math.min(executing.length, LIST_MAX)} total={c.executing} onOpen={() => workforce({ status: "executing" })} />
         </div>
-      )}
-    </>
+        <div className={s.column}>
+          <Text as="h3" weight="semibold" className={o.headingReset}>
+            {t("office.overviewOps.waitingTitle", { count: c.waiting, employeeWord: employeeWord(t, c.waiting) })}
+          </Text>
+          {c.waiting === 0 ? (
+            <Text size={200} className={o.muted}>
+              {t("office.overviewOps.waitingEmpty")}
+            </Text>
+          ) : (
+            <ul className={s.breakdown} aria-label={t("office.overviewOps.waitingForAria")}>
+              {waitKinds.map((k: ResponsibleKind) => (
+                <li key={k}>
+                  <Link className={s.linkTarget} onClick={() => workforce({ status: "waiting", waitingFor: k })}>
+                    {t("office.overviewOps.waitingForKind", { who: t(RESPONSIBLE_WORD[k]), count: c.waitingFor[k] })}
+                  </Link>
+                </li>
+              ))}
+            </ul>
+          )}
+          {waiting.length > 0 && (
+            <ul className={s.rows}>
+              {waiting.slice(0, LIST_MAX).map((e) => (
+                <PersonRow key={e.id} e={e} go={go} />
+              ))}
+            </ul>
+          )}
+          <ShowAll shown={Math.min(waiting.length, LIST_MAX) + c.waitingFor.owner} total={c.waiting} onOpen={() => workforce({ status: "waiting" })} />
+        </div>
+      </div>
+    </section>
   );
 }
 
-export function OverviewPage({ go, account }: { go: Go; account: AuthAccount | null }) {
+// (3) Availability and capacity: each count in its own unit, with how many runs the account's budget allows at once.
+function Capacity({ d, go }: { d: OfficeOperations; go: OfficeGo }) {
   const { t } = useI18n();
   const s = useStyles();
   const o = useOfficeStyles();
-  const { isMobile } = useViewport();
-  const [department, setDepartment] = useState("all");
-  const [typed, setTyped] = useState("");
-  const [q, setQ] = useState("");
-  const [status, setStatus] = useState<RosterStatusFilter | "all">("all");
-  const [viewMode, setViewMode] = useState<"floor" | "list">("floor");
-  const [motionPaused, setMotionPaused] = useState(false);
-  const floorPrefs = useFloorPrefs();
-  const [hiring, setHiring] = useState<{ departmentId: string | null; appointRole?: "ceo" | null } | null>(null);
-  const openHireCeo = () => setHiring({ departmentId: null, appointRole: "ceo" });
-  // A hiring request, for the whole company (null) or one department.
-  const [recruiting, setRecruiting] = useState<{ departmentId: string | null } | null>(null);
-  const [assigning, setAssigning] = useState<{ employeeId: string | null } | null>(null);
-  const [editing, setEditing] = useState<DepartmentEdit | null>(null);
-  const [appointing, setAppointing] = useState<AppointmentEdit | null>(null);
-  const [defaultsOf, setDefaultsOf] = useState<DefaultsTarget | null>(null);
-  const [reviewing, setReviewing] = useState<{ missionId: string | null } | null>(null);
-  const [switchingModel, setSwitchingModel] = useState<ModelSwitcherTarget | null>(null);
-  const [filters, setFilters] = useState(false);
-  const [checklistDismissed, setChecklistDismissed] = useState(false);
-  const searchInputRef = useRef<HTMLInputElement>(null);
-  const restore = useRestoreFocusTarget();
-  // A search is asked once typing pauses.
-  useEffect(() => {
-    const t = setTimeout(() => setQ(typed), 250);
-    return () => clearTimeout(t);
-  }, [typed]);
-  const query: RosterQuery = { department: department === "all" ? null : department, q, status: status === "all" ? null : status };
-  const roster = useOfficeRead<Roster>(() => office.roster(query), [department, q, status], ["roster", "connections", "inbox"]);
-  const connections = useConnections();
-  const resourceSummary = useResourceSummary();
-  const canHire = connections.data?.canHire === true;
-  // A hiring request is the CEO's to plan: offered when the CEO answers and a connection can run employees.
-  const executiveState = useExecutiveState();
-  const recruit = executiveState.data?.recruit ?? null;
+  const c = d.counts;
+  const resources = useResourceSummary();
+  const r = resources.data;
+  const unit = {
+    employees: t("office.overviewOps.unitEmployees"),
+    assignments: t("office.overviewOps.unitAssignments"),
+    missions: t("office.overviewOps.unitMissions"),
+  };
+  const toWorkforce = (label: string, count: number, params: OfficeParams) => ({
+    label,
+    unit: unit.employees,
+    value: count,
+    aria: t("office.overviewOps.tileFilterAria", { label, count, unit: employeeWord(t, count) }),
+    onClick: () => go("workforce", null, null, params),
+  });
+  const toWork = (label: string, count: number, u: string) => ({
+    label,
+    unit: u,
+    value: count,
+    aria: t("office.overviewOps.tileWorkAria", { label, count, unit: u }),
+    onClick: () => go("work"),
+  });
+  return (
+    <section className={o.card} aria-labelledby="overview-capacity">
+      <div className={s.sectionHead}>
+        <Text as="h2" id="overview-capacity" size={400} weight="semibold" className={o.headingReset}>
+          {t("office.overviewOps.capacityTitle")}
+        </Text>
+        <Text size={200} className={o.muted}>
+          {t("office.overviewOps.capacityScope")}
+        </Text>
+      </div>
+      <div className={o.statGrid}>
+        <CountTile icon={<ReadyIcon size={13} />} tone={c.available > 0 ? "success" : "neutral"} emphasis={c.available > 0 ? "success" : null} {...toWorkforce(t("office.overviewOps.statAvailable"), c.available, { status: "available" })} />
+        <CountTile icon={<NotReadyIcon size={13} />} tone={c.notReady > 0 ? "danger" : "neutral"} emphasis={c.notReady > 0 ? "danger" : null} {...toWorkforce(t("office.overviewOps.statNotReady"), c.notReady, { status: "not_ready" })} />
+        <CountTile icon={<WorkingIcon size={13} />} tone={c.heldAssignments > 0 ? "brand" : "neutral"} {...toWork(t("office.overviewOps.statHeld"), c.heldAssignments, unit.assignments)} />
+        <CountTile icon={<QueuedIcon size={13} />} tone={c.queuedAssignments > 0 ? "warning" : "neutral"} {...toWork(t("office.overviewOps.statQueued"), c.queuedAssignments, unit.assignments)} />
+        <CountTile icon={<WorkMissionIcon size={13} />} tone={c.openMissions > 0 ? "teal" : "neutral"} {...toWork(t("office.overviewOps.statMissions"), c.openMissions, unit.missions)} />
+      </div>
+      {r !== null ? (
+        <Text size={200} className={o.muted}>
+          {t("office.overviewOps.runsLine", {
+            running: r.running + (r.conversations?.running ?? 0),
+            max: r.budget.maxConcurrent,
+            waiting: r.waiting + (r.conversations?.waiting ?? 0),
+            unschedulable: r.unschedulable,
+          })}{" "}
+          <Link href={settingsHref("compute")}>{t("office.overviewOps.openCompute")}</Link>
+        </Text>
+      ) : resources.error !== null ? (
+        <Text size={200} className={o.muted}>
+          {t("office.overviewOps.runsUnavailable", { error: resources.error })}
+        </Text>
+      ) : null}
+    </section>
+  );
+}
 
-  // Virtual workplace keyboard shortcuts (ignored when typing, holding modifiers, or when a modal/sheet is open).
-  const modalOpen = Boolean(hiring || recruiting || assigning || editing || appointing || defaultsOf || reviewing || switchingModel || filters);
-  const hasEmployees = (roster.data?.employees.length ?? 0) > 0;
-  useEffect(() => {
-    if (modalOpen) return;
-    const onKey = (ev: KeyboardEvent) => {
-      if (ev.metaKey || ev.ctrlKey || ev.altKey) return;
-      const target = ev.target as HTMLElement | null;
-      const tag = target?.tagName;
-      if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || target?.isContentEditable) return;
-      if (ev.key === "/") {
-        ev.preventDefault();
-        searchInputRef.current?.focus();
-      } else if (ev.key === "v" || ev.key === "V") {
-        setViewMode((m) => (m === "floor" ? "list" : "floor"));
-      } else if ((ev.key === "c" || ev.key === "C") && viewMode === "floor") {
-        floorPrefs.toggleDensity();
-      } else if (ev.key === " " && viewMode === "floor" && tag !== "BUTTON" && tag !== "A") {
-        ev.preventDefault();
-        setMotionPaused((p) => !p);
-      } else if ((ev.key === "a" || ev.key === "A") && hasEmployees) {
-        ev.preventDefault();
-        setAssigning({ employeeId: null });
-      }
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [modalOpen, viewMode, hasEmployees, floorPrefs]);
+// One department's counts, each said in words.
+function DepartmentCard({ name, manager, counts, onOpen }: { name: string; manager: string | null; counts: OperationsCounts; onOpen: () => void }) {
+  const { t } = useI18n();
+  const s = useStyles();
+  const o = useOfficeStyles();
+  return (
+    <li className={s.deptCard}>
+      <Link className={s.linkTarget} onClick={onOpen} aria-label={t("office.overviewOps.openDepartment", { name })}>
+        <Text weight="semibold">{name}</Text>
+      </Link>
+      <Text size={200} className={o.muted}>
+        {manager !== null ? t("office.overviewOps.manager", { name: manager }) : t("office.overviewOps.noManager")}
+      </Text>
+      <Text size={200} className={s.num}>
+        {t("office.overviewOps.deptCounts", {
+          employees: counts.employees,
+          employeeWord: employeeWord(t, counts.employees),
+          executing: counts.executing,
+          waiting: counts.waiting,
+          available: counts.available,
+          notReady: counts.notReady,
+        })}
+      </Text>
+      <Text size={200} className={mergeClasses(o.muted, s.num)}>
+        {t("office.overviewOps.deptWork", {
+          missions: counts.openMissions,
+          missionWord: t(counts.openMissions === 1 ? "office.overviewOps.missionOne" : "office.overviewOps.missionMany"),
+          queued: counts.queuedAssignments,
+        })}
+      </Text>
+    </li>
+  );
+}
 
-  if (roster.data === null)
-    return roster.error ? (
-      <MessageBar intent="error">
-        <MessageBarBody>{roster.error}</MessageBarBody>
-      </MessageBar>
-    ) : (
-      <Spinner label={t("office.overview.readingOffice")} />
-    );
-  const r = roster.data;
-  if (r.office === null)
+// (4) The departments, each with its own counts (and the employees with no department).
+function Departments({ d, go }: { d: OfficeOperations; go: OfficeGo }) {
+  const { t } = useI18n();
+  const s = useStyles();
+  const o = useOfficeStyles();
+  const departments = d.departments.filter((x) => !x.archived);
+  const unassigned = d.counts.unassigned;
+  return (
+    <section className={o.card} aria-labelledby="overview-departments">
+      <Text as="h2" id="overview-departments" size={400} weight="semibold" className={o.headingReset}>
+        {t("office.overviewOps.departmentsTitle")}
+      </Text>
+      {departments.length === 0 && unassigned.employees === 0 ? (
+        <Text size={200} className={o.muted}>
+          {t("office.overviewOps.departmentsEmpty")}
+        </Text>
+      ) : (
+        <ul className={mergeClasses(s.rows, s.deptGrid)}>
+          {departments.map((x) => (
+            <DepartmentCard key={x.id} name={x.name} manager={x.manager?.name ?? null} counts={x.counts} onOpen={() => go("workforce", null, null, { department: x.id })} />
+          ))}
+          {unassigned.employees > 0 && <DepartmentCard name={t("office.overviewOps.unassignedTitle")} manager={null} counts={unassigned} onOpen={() => go("workforce", null, null, { department: "none" })} />}
+        </ul>
+      )}
+    </section>
+  );
+}
+
+export function OverviewPage({ go, account }: { go: OfficeGo; account: AuthAccount | null }) {
+  const { t } = useI18n();
+  const s = useStyles();
+  const o = useOfficeStyles();
+  const { prefs } = useFloorPrefs();
+  const [assigning, setAssigning] = useState(false);
+  const ops = useOfficeRead<OfficeOperations>((signal) => office.operations(null, signal), [], OVERVIEW_AREAS, null, { versionOf: (x) => x.version });
+  const d = ops.data;
+  const pulse = useOfficePulse(d?.employees ?? NO_EMPLOYEES, d?.asOf ?? "", prefs.soundEnabled);
+
+  if (d === null) {
     return (
       <div className={o.page}>
-        <ActivateCompany account={account} onDone={() => void roster.reload()} />
-      </div>
-    );
-  const company = r.office;
-  const live = r.departments.filter((d) => !d.archived);
-  const filtered = department !== "all" || status !== "all" || typed !== "";
-  // After a change of who leads or of a default, the roster is read again (its slots and defaults are in it).
-  const changed = () => {
-    setAppointing(null);
-    setDefaultsOf(null);
-    void roster.reload();
-  };
-  const clearFilters = () => {
-    setDepartment("all");
-    setStatus("all");
-    setTyped("");
-    setQ("");
-  };
-  const mobilePickers = (
-    <>
-      <Field label={t("office.overview.departmentLabel")} className={s.select}>
-        <Select value={department} onChange={(_, d) => setDepartment(d.value)}>
-          <option value="all">{t("office.overview.allDepartments")}</option>
-          {live.map((d) => (
-            <option key={d.id} value={d.id}>
-              {d.name}
-            </option>
-          ))}
-          <option value="none">{t("office.overview.unassigned")}</option>
-        </Select>
-      </Field>
-      <Field label={t("office.overview.statusLabel")} className={s.select}>
-        <Select value={status} onChange={(_, d) => setStatus(d.value as RosterStatusFilter | "all")}>
-          <option value="all">{t("office.overview.anyStatus")}</option>
-          <option value="waiting">{t("office.overview.statusWaitingAny")}</option>
-          {WORK_LABELS.map((l) => (
-            <option key={l} value={l}>
-              {WORK_LABEL_TEXT[l]}
-            </option>
-          ))}
-        </Select>
-      </Field>
-    </>
-  );
-  const inlinePickers = (
-    <>
-      <Select className={s.select} aria-label={t("office.overview.departmentLabel")} value={department} onChange={(_, d) => setDepartment(d.value)}>
-        <option value="all">{t("office.overview.allDepartments")}</option>
-        {live.map((d) => (
-          <option key={d.id} value={d.id}>
-            {d.name}
-          </option>
-        ))}
-        <option value="none">{t("office.overview.unassigned")}</option>
-      </Select>
-      <Select className={s.select} aria-label={t("office.overview.statusLabel")} value={status} onChange={(_, d) => setStatus(d.value as RosterStatusFilter | "all")}>
-        <option value="all">{t("office.overview.anyStatus")}</option>
-        <option value="waiting">{t("office.overview.statusWaitingAny")}</option>
-        {WORK_LABELS.map((l) => (
-          <option key={l} value={l}>
-            {WORK_LABEL_TEXT[l]}
-          </option>
-        ))}
-      </Select>
-    </>
-  );
-  const c = r.counts;
-  const workingCount = c.working ?? (c.waiting !== undefined ? Math.max(0, c.busy - c.waiting) : c.busy);
-  const waitingCount = c.waiting ?? Math.max(0, c.busy - workingCount);
-  const reviewsCount = c.reviews ?? 0;
-  const clarificationsCount = c.clarifications ?? 0;
-  const otherInboxCount = c.otherInbox ?? Math.max(0, c.inbox - reviewsCount - clarificationsCount);
-  const inboxParts: string[] = [];
-  if (reviewsCount > 0) inboxParts.push(t(reviewsCount === 1 ? "office.overview.reviewOne" : "office.overview.reviewMany", { count: reviewsCount }));
-  if (clarificationsCount > 0) inboxParts.push(t(clarificationsCount === 1 ? "office.overview.clarificationOne" : "office.overview.clarificationMany", { count: clarificationsCount }));
-  if (otherInboxCount > 0 && inboxParts.length > 0) inboxParts.push(t(otherInboxCount === 1 ? "office.overview.otherNeedOne" : "office.overview.otherNeedMany", { count: otherInboxCount }));
-  const needYouText = c.inbox > 0 && inboxParts.length > 0 ? t("office.overview.needYouSplit", { count: c.inbox, parts: inboxParts.join(", ") }) : t("office.overview.needYou", { count: c.inbox });
-  const waitingReviewCount = r.employees.filter((e) => e.workLabel === "waiting_review").length;
-  const viewSwitch = (
-    <div className={s.viewToggle} role="group" aria-label={t("office.overview.viewModeAria")}>
-      <Button
-        size="small"
-        appearance="subtle"
-        className={mergeClasses(s.viewBtn, viewMode === "floor" && s.viewBtnOn)}
-        aria-pressed={viewMode === "floor"}
-        icon={<OfficeIcon size={14} active={viewMode === "floor"} />}
-        onClick={() => setViewMode("floor")}
-      >
-        {t("office.overview.viewFloor")}
-      </Button>
-      <Button
-        size="small"
-        appearance="subtle"
-        className={mergeClasses(s.viewBtn, viewMode === "list" && s.viewBtnOn)}
-        aria-pressed={viewMode === "list"}
-        icon={<TaskListLtr20Regular />}
-        onClick={() => setViewMode("list")}
-      >
-        {t("office.overview.viewList")}
-      </Button>
-    </div>
-  );
-  return (
-    <div className={o.page}>
-      <section className={o.heroCard} aria-label={r.office.name}>
-        <div className={s.heroHeader}>
-          <div className={o.stack} style={{ gap: "2px" }}>
-            <div className={o.row}>
-              <Text weight="semibold" size={500} as="h2" className={o.headingReset}>
-                {r.office.name}
-              </Text>
-              <AsOf at={r.asOf} />
-            </div>
-            <Text size={200} className={o.muted}>
-              {t("office.overview.summaryLine", {
-                employees: c.employees,
-                employeeWord: c.employees === 1 ? t("office.overview.employeeOne") : t("office.overview.employeeMany"),
-                ready: c.ready,
-                working: workingCount,
-                waiting: waitingCount,
-                notReady: c.notReady,
-                queued: c.queued,
-              })}
-              <Link as="button" onClick={() => go("inbox")}>
-                {needYouText}
-              </Link>
-            </Text>
-          </div>
-          <div className={s.heroActions}>
-            {r.ceo === null && (
-              <Button size="small" className={o.touch} appearance={r.employees.length === 0 ? "primary" : "secondary"} icon={<PersonStar20Regular />} disabled={!canHire} onClick={openHireCeo} {...restore}>
-                {t("office.overview.hireCeo")}
-              </Button>
-            )}
-            <Button size="small" className={o.touch} appearance="primary" icon={<TaskListLtr20Regular />} disabled={r.employees.length === 0} onClick={() => setAssigning({ employeeId: null })} {...restore}>
-              {t("office.overview.assignWork")}
-            </Button>
-            <Button size="small" className={o.touch} icon={<PersonAdd20Regular />} disabled={!canHire} onClick={() => setHiring({ departmentId: null })} {...restore}>
-              {t("office.overview.hireEmployee")}
-            </Button>
-            <Button size="small" appearance="subtle" className={mergeClasses(o.touch, s.secondaryActionBtn)} icon={<PeopleAdd20Regular />} disabled={recruit?.ok !== true} title={recruit !== null && !recruit.ok ? (recruit.reason ?? undefined) : undefined} onClick={() => setRecruiting({ departmentId: null })} {...restore}>
-              {t("office.overview.recruit")}
-            </Button>
-            {r.employees.length > 0 && (
-              <Button
-                size="small"
-                appearance="subtle"
-                className={mergeClasses(o.touch, s.secondaryActionBtn)}
-                icon={<Sparkle16Regular />}
-                disabled={!canHire}
-                title={t("office.overview.changeModelsTitle")}
-                onClick={() => setSwitchingModel({ kind: "bulk", initialScope: department === "all" ? "all" : department === "none" ? "unassigned" : department })}
-                {...restore}
-              >
-                {t("office.overview.changeModels")}
-              </Button>
-            )}
-            <Menu>
-              <MenuTrigger disableButtonEnhancement>
-                <Button
-                  size="small"
-                  appearance="subtle"
-                  className={mergeClasses(o.touch, s.secondaryActionBtn)}
-                  icon={<Settings16Regular />}
-                  aria-label={t("office.overview.manageMenuAria")}
-                  {...restore}
-                >
-                  {t("office.overview.manageMenu")}{" "}
-                  <ChevronDown16Regular aria-hidden style={{ verticalAlign: "middle", marginLeft: "2px" }} />
-                </Button>
-              </MenuTrigger>
-              <MenuPopover>
-                <MenuList>
-                  <MenuGroup>
-                    <MenuGroupHeader>{t("office.overview.manageStructure")}</MenuGroupHeader>
-                    <MenuItem icon={<Add16Regular />} onClick={() => setEditing({ kind: "new" })}>
-                      {t("office.overview.newDepartment")}
-                    </MenuItem>
-                    <MenuItem
-                      icon={<Organization16Regular />}
-                      onClick={() => document.getElementById("office-leadership")?.scrollIntoView({ behavior: "smooth", block: "start" })}
-                    >
-                      {t("office.overview.jumpLeadership")}
-                    </MenuItem>
-                  </MenuGroup>
-                  <MenuDivider />
-                  <MenuGroup>
-                    <MenuGroupHeader>{t("office.overview.manageAdvanced")}</MenuGroupHeader>
-                    <MenuItem icon={<Options16Regular />} onClick={() => setDefaultsOf({ kind: "company", office: company })}>
-                      {t("office.overview.companyDefaults")}
-                    </MenuItem>
-                  </MenuGroup>
-                </MenuList>
-              </MenuPopover>
-            </Menu>
-          </div>
-        </div>
-        <div className={o.statGrid}>
-          <button type="button" className={mergeClasses(o.statCard, o.statCardAction)} onClick={clearFilters}>
-            <span className={s.statLabelWrap}>
-              <IconBadge icon={<RosterIcon size={13} />} tone="brand" size="sm" />
-              <Text size={200} className={mergeClasses(o.muted, s.statLabel)}>
-                {t("office.overview.statTotalRoster")}
-              </Text>
-            </span>
-            <Text size={400} weight="semibold" className={s.statValue}>
-              {c.employees}
-            </Text>
-          </button>
-          <button type="button" aria-pressed={status === "ready"} className={mergeClasses(o.statCard, o.statCardAction, status === "ready" && s.statActive)} onClick={() => setStatus((cur) => (cur === "ready" ? "all" : "ready"))}>
-            <span className={s.statLabelWrap}>
-              <IconBadge icon={<ReadyIcon size={13} />} tone={c.ready > 0 ? "success" : "neutral"} size="sm" />
-              <Text size={200} className={mergeClasses(o.muted, s.statLabel)}>
-                {t("office.overview.statReady")}
-              </Text>
-            </span>
-            <Text size={400} weight="semibold" className={mergeClasses(s.statValue, c.ready > 0 && s.statReady)}>
-              {c.ready}
-            </Text>
-          </button>
-          <button type="button" aria-pressed={status === "working"} className={mergeClasses(o.statCard, o.statCardAction, status === "working" && s.statActive)} onClick={() => setStatus((cur) => (cur === "working" ? "all" : "working"))}>
-            <span className={s.statLabelWrap}>
-              <IconBadge icon={<WorkingIcon size={13} />} tone={workingCount > 0 ? "brand" : "neutral"} size="sm" />
-              <Text size={200} className={mergeClasses(o.muted, s.statLabel)}>
-                {t("office.overview.statWorking")}
-              </Text>
-            </span>
-            <Text size={400} weight="semibold" className={mergeClasses(s.statValue, workingCount > 0 && s.statBusy)}>
-              {workingCount}
-            </Text>
-          </button>
-          <button type="button" aria-pressed={status === "waiting"} className={mergeClasses(o.statCard, o.statCardAction, status === "waiting" && s.statActive)} onClick={() => setStatus((cur) => (cur === "waiting" ? "all" : "waiting"))}>
-            <span className={s.statLabelWrap}>
-              <IconBadge icon={<Clock16Regular />} tone={waitingCount > 0 ? "warning" : "neutral"} size="sm" />
-              <Text size={200} className={mergeClasses(waitingCount > 0 ? s.statWarn : o.muted, s.statLabel)}>
-                {t("office.overview.statWaiting")}
-              </Text>
-            </span>
-            <Text size={400} weight="semibold" className={mergeClasses(s.statValue, waitingCount > 0 && s.statWarn)}>
-              {waitingCount}
-            </Text>
-          </button>
-          <button type="button" className={mergeClasses(o.statCard, o.statCardAction)} onClick={() => go("work")}>
-            <span className={s.statLabelWrap}>
-              <IconBadge icon={<QueuedIcon size={13} />} tone="neutral" size="sm" />
-              <Text size={200} className={mergeClasses(o.muted, s.statLabel)}>
-                {t("office.overview.statQueued")}
-              </Text>
-            </span>
-            <Text size={400} weight="semibold" className={s.statValue}>
-              {c.queued}
-            </Text>
-          </button>
-          <button type="button" aria-pressed={status === "not_ready"} className={mergeClasses(o.statCard, o.statCardAction, status === "not_ready" && s.statActive)} onClick={() => setStatus((cur) => (cur === "not_ready" ? "all" : "not_ready"))}>
-            <span className={s.statLabelWrap}>
-              <IconBadge icon={<NotReadyIcon size={13} />} tone={c.notReady > 0 ? "danger" : "neutral"} size="sm" />
-              <Text size={200} className={mergeClasses(o.muted, s.statLabel)}>
-                {t("office.overview.statNotReady")}
-              </Text>
-            </span>
-            <Text size={400} weight="semibold" className={mergeClasses(s.statValue, c.notReady > 0 && s.statDanger)}>
-              {c.notReady}
-            </Text>
-          </button>
-          <button type="button" className={mergeClasses(o.statCard, o.statCardAction, c.inbox > 0 && s.statInboxAlert)} onClick={() => go("inbox")} aria-label={t("office.overview.openNeedsMeAria", { count: c.inbox })}>
-            <span className={s.statLabelWrap}>
-              <IconBadge icon={<InboxActionIcon size={13} />} tone={c.inbox > 0 ? "warning" : "neutral"} size="sm" />
-              <Text size={200} className={mergeClasses(c.inbox > 0 ? s.statWarn : o.muted, s.statLabel)}>
-                {t("office.overview.statNeedsYou")}
-              </Text>
-            </span>
-            <Text size={400} weight="semibold" className={mergeClasses(s.statValue, c.inbox > 0 && s.statWarn)}>
-              {c.inbox}
-            </Text>
-          </button>
-        </div>
-      </section>
-      {connections.data !== null && !canHire && (
-        <Callout tone="warn" icon={<PlugDisconnected16Regular />} role="status">
-          {t("office.overview.connectCliFirst")}
-          <Link href={settingsHref("ai-connections")}>{t("office.overview.openAiConnections")}</Link>
-        </Callout>
-      )}
-      {r.employees.length === 0 && !checklistDismissed && (
-        <Callout tone="info">
-          <div className={o.between} style={{ alignItems: "flex-start" }}>
-            <div className={o.stack} style={{ gap: "4px" }}>
-              <Text weight="semibold" size={300}>
-                {t("office.overview.gettingStartedTitle")}
-              </Text>
-              <Text size={200}>{t("office.overview.gettingStartedBody")}</Text>
-              <Text size={200} className={o.muted}>
-                1. {t("office.overview.stepCeo")} → 2. {t("office.overview.stepHire")} → 3. {t("office.overview.stepAssign")}
-              </Text>
-            </div>
-            <Button appearance="subtle" size="small" icon={<Dismiss16Regular />} aria-label={t("office.overview.dismissChecklistAria")} onClick={() => setChecklistDismissed(true)} />
-          </div>
-        </Callout>
-      )}
-      <div className={mergeClasses(s.filterBar, isMobile && s.toolbarMobile)}>
-        {isMobile ? (
-          <>
-            <SearchBox ref={searchInputRef} className={mergeClasses(s.search, s.searchMobile)} placeholder={t("office.overview.searchPlaceholder")} aria-label={t("office.overview.searchPlaceholder")} value={typed} onChange={(_, d) => setTyped(d.value)} />
-            {viewSwitch}
-            <Button className={o.touch} style={{ justifySelf: "end" }} icon={<Filter20Regular />} onClick={() => setFilters(true)}>
-              {t("office.overview.filtersBtn", { on: department !== "all" || status !== "all" ? t("office.overview.filtersOn") : "" })}
-            </Button>
-          </>
+        {ops.error !== null ? (
+          <MessageBar intent="error">
+            <MessageBarBody>{ops.error}</MessageBarBody>
+            <MessageBarActions>
+              <Button onClick={() => void ops.reload()}>{t("office.overviewOps.retry")}</Button>
+            </MessageBarActions>
+          </MessageBar>
         ) : (
-          <>
-            <SearchBox ref={searchInputRef} className={s.search} placeholder={t("office.overview.searchPlaceholder")} aria-label={t("office.overview.searchPlaceholder")} value={typed} onChange={(_, d) => setTyped(d.value)} />
-            {inlinePickers}
-            {waitingReviewCount > 0 && (
-              <Button
-                size="small"
-                appearance={status === "waiting_review" ? "primary" : "outline"}
-                aria-pressed={status === "waiting_review"}
-                onClick={() => setStatus((cur) => (cur === "waiting_review" ? "all" : "waiting_review"))}
-              >
-                {t("office.overview.statWaitingReview")} ({waitingReviewCount})
-              </Button>
-            )}
-            {filtered && (
-              <Button size="small" appearance="subtle" icon={<Dismiss16Regular />} onClick={clearFilters}>
-                {t("office.overview.clear")}
-              </Button>
-            )}
-            {viewSwitch}
-          </>
+          <Spinner label={t("office.overviewOps.reading")} />
         )}
       </div>
-      {isMobile && (
-        <ResponsiveSheet open={filters} onOpenChange={setFilters} title={t("office.overview.filtersSheetTitle")}>
-          <div className={mergeClasses(o.form, "orbit-touch")}>
-            {mobilePickers}
-            {filtered && (
-              <Button appearance="subtle" icon={<Dismiss16Regular />} onClick={() => { clearFilters(); setFilters(false); }}>
-                {t("office.overview.clearFilters")}
-              </Button>
-            )}
+    );
+  }
+  if (d.office === null) return <ActivateCompany account={account} onDone={() => void ops.reload()} />;
+
+  const c = d.counts;
+  const announcement = t("office.overviewOps.announce", { executing: c.executing, waiting: c.waiting, decisions: c.decisions });
+  return (
+    <div className={o.page}>
+      <div className={o.heroCard}>
+        <div className={s.header}>
+          <div className={s.headerWords}>
+            <IconBadge icon={<OfficeIcon size={18} active />} tone="brand" size="md" />
+            <div className={s.headerText}>
+              <Text as="h2" size={500} weight="semibold" className={o.headingReset}>
+                {d.office.name}
+              </Text>
+              <Text size={200} className={o.muted}>
+                {t("office.overviewOps.companyLine", {
+                  employees: c.employees,
+                  employeeWord: employeeWord(t, c.employees),
+                  departments: d.departments.filter((x) => !x.archived).length,
+                  departmentWord: t(d.departments.filter((x) => !x.archived).length === 1 ? "office.overviewOps.departmentOne" : "office.overviewOps.departmentMany"),
+                })}
+              </Text>
+              <AsOf at={d.asOf} refreshError={ops.refreshError} />
+            </div>
           </div>
-        </ResponsiveSheet>
-      )}
-      <RosterBody
-        key={`${r.asOf}:${r.version}`}
-        roster={r}
-        filter={department}
-        filtered={filtered}
-        query={query}
-        viewMode={viewMode}
-        account={account}
-        canHire={canHire}
-        resourceSummary={resourceSummary.data}
-        prefs={floorPrefs.prefs}
-        motionPaused={motionPaused}
-        onToggleMotionPaused={() => setMotionPaused((p) => !p)}
-        onToggleDensity={floorPrefs.toggleDensity}
-        onToggleSound={floorPrefs.toggleSound}
-        onTogglePulse={floorPrefs.togglePulse}
-        onToggleRoomCollapsed={floorPrefs.toggleRoomCollapsed}
-        onCycleDeptAccent={floorPrefs.cycleDeptAccent}
-        onSetAvatarStyle={floorPrefs.setAvatarStyle}
-        go={go}
-        onAssign={(id) => setAssigning({ employeeId: id })}
-        onEdit={setEditing}
-        onAppointment={setAppointing}
-        onRecruit={recruit?.ok === true ? (departmentId) => setRecruiting({ departmentId }) : null}
-        onHireCeo={r.ceo === null ? openHireCeo : null}
-        onNewDepartment={() => setEditing({ kind: "new" })}
-        onHireInDepartment={(departmentId) => setHiring({ departmentId })}
-        onOpenReview={(missionId) => setReviewing({ missionId })}
-        onChangeModel={(emp) => setSwitchingModel({ kind: "single", employee: emp })}
-        onRosterChanged={() => void roster.reload()}
-        onClearFilters={clearFilters}
-      />
-      <Leadership roster={r} prefs={floorPrefs.prefs} canHire={canHire} go={go} onAppointment={setAppointing} onDefaults={(d) => setDefaultsOf({ kind: "department", department: d, company: company.defaults ?? {} })} onHireCeo={openHireCeo} />
-      {hiring && (
-        <HireWizard
-          departments={r.departments}
-          initialDepartmentId={hiring.departmentId}
-          appointRole={hiring.appointRole ?? null}
-          companyDefaults={company.defaults ?? {}}
-          onClose={() => setHiring(null)}
-          onHired={(e) => {
-            const wasCeo = hiring.appointRole === "ceo";
-            setHiring(null);
-            if (wasCeo) {
-              void roster.reload();
-              void executiveState.reload();
-            } else {
-              go("employee", e.id);
-            }
-          }}
-        />
-      )}
-      {reviewing && (
-        <QuickReviewSheet
-          open
-          focusMissionId={reviewing.missionId}
-          go={go}
-          onClose={() => setReviewing(null)}
-          onChanged={() => void roster.reload()}
-        />
-      )}
-      {recruiting && (
-        <RecruitDialog
-          departments={r.departments}
-          departmentId={recruiting.departmentId}
-          companyDefaults={company.defaults ?? {}}
-          ceoName={executiveState.data?.ceo?.name ?? null}
-          onClose={() => setRecruiting(null)}
-          onOpenEmployee={(id) => {
-            setRecruiting(null);
-            go("employee", id);
-          }}
-        />
-      )}
-      {assigning && <AssignDialog employees={r.employees} employeeId={assigning.employeeId} onClose={() => setAssigning(null)} onOpenMission={(id) => go("mission", id)} />}
-      {editing && (
-        <DepartmentDialog
-          edit={editing}
-          departments={r.departments}
-          onClose={() => setEditing(null)}
-          onDone={() => {
-            setEditing(null);
-            void roster.reload();
-          }}
-        />
-      )}
-      {appointing && (
-        <AppointmentDialog
-          edit={appointing}
-          onClose={() => setAppointing(null)}
-          onDone={changed}
-          onHireCeo={
-            canHire
-              ? () => {
-                  setAppointing(null);
-                  openHireCeo();
-                }
-              : undefined
+          <div className={s.headerActions}>
+            <Button appearance="primary" className={s.action} disabled={c.employees === 0} onClick={() => setAssigning(true)}>
+              {t("office.overviewOps.assignWork")}
+            </Button>
+            <Button appearance="subtle" className={s.action} icon={<RosterIcon size={16} />} onClick={() => go("workforce")}>
+              {t("office.overviewOps.openWorkforce")}
+            </Button>
+          </div>
+        </div>
+        {d.nextCursor !== null && (
+          <Text size={200} className={o.muted}>
+            {t("office.overviewOps.partial", { shown: d.employees.length })}
+          </Text>
+        )}
+      </div>
+      {c.employees === 0 ? (
+        <EmptyState
+          icon={<RosterIcon size={20} />}
+          title={t("office.overviewOps.emptyTitle")}
+          body={t("office.overviewOps.emptyBody")}
+          action={
+            <Button appearance="primary" className={s.action} onClick={() => go("workforce")}>
+              {t("office.overviewOps.openWorkforce")}
+            </Button>
           }
         />
+      ) : (
+        <>
+          <NeedsYou d={d} go={go} />
+          <Now d={d} go={go} />
+          <Capacity d={d} go={go} />
+          <Departments d={d} go={go} />
+          <section className={o.card} aria-labelledby="overview-activity">
+            <div className={s.sectionHead}>
+              <Text as="h2" id="overview-activity" size={400} weight="semibold" className={o.headingReset}>
+                {t("office.overviewOps.activityTitle")}
+              </Text>
+              <Text size={200} className={o.muted}>
+                {t("office.overviewOps.activityScope")}
+              </Text>
+            </div>
+            <LiveOfficePulseStrip events={pulse} onSelectEmployee={(id) => go("employee", id)} onOpenMission={(id) => go("mission", id)} />
+          </section>
+          <section className={o.card} aria-labelledby="overview-floor">
+            <div className={s.sectionHead}>
+              <Text as="h2" id="overview-floor" size={400} weight="semibold" className={o.headingReset}>
+                {t("office.overviewOps.floorTitle")}
+              </Text>
+              <Button appearance="secondary" className={s.action} icon={<OfficeIcon size={16} />} onClick={() => go("workforce", null, null, { view: "floor" })}>
+                {t("office.overviewOps.openFloor")}
+              </Button>
+            </div>
+            <Text size={200} className={o.muted}>
+              {t("office.overviewOps.floorBody")}
+            </Text>
+          </section>
+        </>
       )}
-      {defaultsOf && <DefaultsDialog target={defaultsOf} onClose={() => setDefaultsOf(null)} onDone={changed} />}
-      {switchingModel && (
-        <ModelSwitcherDialog
-          target={switchingModel}
-          departments={r.departments}
-          companyDefaults={company.defaults ?? {}}
-          onClose={() => setSwitchingModel(null)}
-          onDone={() => void roster.reload()}
-        />
-      )}
+      <div role="status" className={s.srOnly}>
+        {prefs.announce ? announcement : ""}
+      </div>
+      {assigning && <AssignToCompany onClose={() => setAssigning(false)} onOpenMission={(id) => go("mission", id)} />}
     </div>
   );
 }

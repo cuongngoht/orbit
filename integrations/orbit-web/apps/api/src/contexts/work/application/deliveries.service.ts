@@ -9,12 +9,12 @@
 //
 // One delivery per (handoff, recipient) -- its idempotency key -- so an acceptance delivered twice delivers once.
 import { Inject, Injectable, type OnModuleInit } from "@nestjs/common";
-import { checkResolveDelivery, isWorkforceId, type DeliveryView, type IntegrationEvent, type ScheduleRecipient } from "@orbit-web/contracts";
+import { checkResolveDelivery, isWorkforceId, type DeliveryView, type InboxItem, type IntegrationEvent, type ScheduleRecipient } from "@orbit-web/contracts";
 import { randomUUID } from "node:crypto";
 import { accepted } from "../../../common/errors.js";
 import { Db, jsonParam, type Row } from "../../../infra/db/db.js";
 import { OfficeGovernance, systemActor, type Actor } from "../../shared/application/commands.js";
-import { conflictWith, missing } from "../../shared/domain.js";
+import { conflictWith, missing, refused } from "../../shared/domain.js";
 import { EventDispatcher } from "../../shared/infrastructure/consumers.js";
 import { Outbox } from "../../shared/infrastructure/outbox.js";
 import { DecisionRepository } from "../infrastructure/decisions.js";
@@ -94,6 +94,20 @@ export class DeliveriesService implements OnModuleInit {
     const detail = recipient.channel === "inbox" ? `No user of this account has the verified email ${recipient.address}.` : "No outside delivery channel is configured in this version of Orbit Web: deliver it yourself, then mark it delivered with how.";
     await this.db.query("UPDATE workforce.deliveries SET state = 'PENDING_CHANNEL', detail = $3, updated_at = $4, version = version + 1 WHERE account_id = $1 AND id = $2", [orbitId, id, detail, at]);
     await this.decisions.open({ orbitId, kind: "delivery_channel", missionId, assignmentId: null, title: `Deliver: ${title}`.slice(0, 200), reason: `${recipient.address}: ${detail}`, waiting: null, deadline: null, pin: { assignmentVersion: null, handoffDigest: digest, deliveryId: id }, dedupKey: `delivery:${id}` });
+  }
+
+  // A NOTICE read (0.8.2): a report delivered to a person's Needs me is acknowledged by a person of the account, and leaves
+  // the open items -- it was never a decision, so nothing else moves. One already read (or none) is not found.
+  async acknowledge(actor: Actor, id: string): Promise<InboxItem> {
+    const orbitId = actor.command.orbitId;
+    return this.governance.command(actor, "notice.acknowledge", id, async () => {
+      if (actor.owner === null) throw refused("owner_required", "Only a person of the account reads its notices.");
+      const item = isWorkforceId(id) ? await this.decisions.acknowledge(orbitId, id, actor.command.actor) : null;
+      if (item === null) throw missing("Open notice");
+      await this.outbox.touched(orbitId, ["inbox"], item.missionId);
+      await this.governance.recorded(actor, "notice.acknowledge", "decision", id, 0, item.title);
+      return item;
+    });
   }
 
   // A person's word about a delivery no channel could prove: it reached the receiver (that word, with its reason, is the

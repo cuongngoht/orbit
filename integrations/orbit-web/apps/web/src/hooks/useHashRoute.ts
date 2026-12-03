@@ -17,11 +17,29 @@ export const GOVERNANCE_PAGES = ["overview", "policy", "departments", "workspace
 
 export type GovernancePage = (typeof GOVERNANCE_PAGES)[number];
 
-// The pages of the office: the overview (`#/office`), the work, what needs the owner, the schedules -- and one employee
-// or one mission, each its own screen (`#/office/employee/<id>`, `#/office/mission/<id>`, with an optional tab).
-export const OFFICE_PAGES = ["overview", "work", "inbox", "schedule", "employee", "mission"] as const;
+// The pages of the office: the overview (`#/office`), the workforce (its employees on the floor or in a list, filtered
+// by `?department=&status=&waitingFor=&view=`), the work, what needs the owner (`?category=`), automation
+// (`#/office/automation/<page>`; `#/office/schedule` is kept as the address of its schedules) -- and one employee or one
+// mission, each its own screen (`#/office/employee/<id>`, `#/office/mission/<id>`, with an optional tab).
+export const OFFICE_PAGES = ["overview", "workforce", "work", "inbox", "automation", "employee", "mission"] as const;
 
 export type OfficePage = (typeof OFFICE_PAGES)[number];
+
+// What Automation holds, each its own page.
+export const AUTOMATION_PAGES = ["schedules"] as const;
+
+export type AutomationPage = (typeof AUTOMATION_PAGES)[number];
+
+// The filters a link may open a page of the office with: the workforce's, and which of Needs me's categories.
+export const WORKFORCE_PARAMS = ["department", "status", "waitingFor", "view"] as const;
+export const INBOX_PARAMS = ["category"] as const;
+const PAGE_PARAMS: Partial<Record<OfficePage, readonly OfficeParam[]>> = { workforce: WORKFORCE_PARAMS, inbox: INBOX_PARAMS };
+
+export type OfficeParam = (typeof WORKFORCE_PARAMS)[number] | (typeof INBOX_PARAMS)[number];
+export type OfficeParams = Partial<Record<OfficeParam, string>>;
+
+// How a page of the office moves to another place of it (the workforce with its filters).
+export type OfficeGo = (page: OfficePage, item?: string | null, tab?: string | null, params?: OfficeParams | null) => void;
 
 // The pages that show one record and need its id.
 const OFFICE_DETAIL: readonly OfficePage[] = ["employee", "mission"];
@@ -31,31 +49,54 @@ export type View =
   | { view: "chat"; sessionId: string }
   | { view: "research"; sessionId: string }
   | { view: "governance"; page: GovernancePage; item: string | null }
-  | { view: "office"; page: OfficePage; item: string | null; tab: string | null }
+  | { view: "office"; page: OfficePage; item: string | null; tab: string | null; params?: OfficeParams | null }
   | { view: "ceo"; conversationId: string | null };
 
 const isGovernancePage = (v: string | undefined): v is GovernancePage => v !== undefined && (GOVERNANCE_PAGES as readonly string[]).includes(v);
 const isOfficePage = (v: string | undefined): v is OfficePage => v !== undefined && (OFFICE_PAGES as readonly string[]).includes(v);
+const isAutomationPage = (v: string | undefined): v is AutomationPage => v !== undefined && (AUTOMATION_PAGES as readonly string[]).includes(v);
 
-function officeOf(parts: string[]): View {
+function paramsOf(query: URLSearchParams, keys: readonly OfficeParam[]): OfficeParams | null {
+  const out: OfficeParams = {};
+  for (const k of keys) {
+    const v = query.get(k);
+    if (v !== null && v !== "") out[k] = v;
+  }
+  return Object.keys(out).length > 0 ? out : null;
+}
+
+function officeOf(parts: string[], query: URLSearchParams): View {
+  // The schedules' 0.8.1 address is Automation's schedules.
+  if (parts[1] === "schedule") return { view: "office", page: "automation", item: "schedules", tab: null };
   const page = isOfficePage(parts[1]) ? parts[1] : "overview";
+  if (page === "automation") return { view: "office", page, item: isAutomationPage(parts[2]) ? parts[2] : "schedules", tab: null };
+  const keys = PAGE_PARAMS[page];
+  if (keys !== undefined) return { view: "office", page, item: null, tab: null, params: paramsOf(query, keys) };
   const item = parts[2] ? decodeURIComponent(parts[2]) : null;
   // A detail page without its record is the overview.
   if (OFFICE_DETAIL.includes(page) && item === null) return { view: "office", page: "overview", item: null, tab: null };
   return { view: "office", page, item: OFFICE_DETAIL.includes(page) ? item : null, tab: OFFICE_DETAIL.includes(page) && parts[3] ? decodeURIComponent(parts[3]) : null };
 }
 
-function viewOf(parts: string[]): View {
+function viewOf(parts: string[], query: URLSearchParams): View {
   if (parts[0] === "chat" && parts[1]) return { view: "chat", sessionId: decodeURIComponent(parts[1]) };
   if (parts[0] === "research" && parts[1]) return { view: "research", sessionId: decodeURIComponent(parts[1]) };
   if (parts[0] === "governance") return { view: "governance", page: isGovernancePage(parts[1]) ? parts[1] : "overview", item: parts[2] ? decodeURIComponent(parts[2]) : null };
-  if (parts[0] === "office") return officeOf(parts);
+  if (parts[0] === "office") return officeOf(parts, query);
   if (parts[0] === "ceo") return { view: "ceo", conversationId: parts[1] ? decodeURIComponent(parts[1]) : null };
   return { view: "new" };
 }
 
 function officePath(v: Extract<View, { view: "office" }>): string {
   if (v.page === "overview") return "#/office";
+  if (v.page === "automation") return `#/office/automation/${isAutomationPage(v.item ?? undefined) ? v.item : "schedules"}`;
+  const keys = PAGE_PARAMS[v.page];
+  if (keys !== undefined) {
+    const q = new URLSearchParams();
+    for (const k of keys) if (v.params?.[k]) q.set(k, v.params[k] as string);
+    const query = q.toString();
+    return query === "" ? `#/office/${v.page}` : `#/office/${v.page}?${query}`;
+  }
   if (!OFFICE_DETAIL.includes(v.page) || v.item === null) return `#/office/${v.page}`;
   return `#/office/${v.page}/${encodeURIComponent(v.item)}${v.tab ? `/${encodeURIComponent(v.tab)}` : ""}`;
 }
@@ -79,21 +120,22 @@ const isSection = (v: string | null): v is SettingsSection => v !== null && (SET
 export function parseRoute(hash: string): Route {
   const [path = "", query = ""] = hash.replace(/^#\/?/, "").split("?");
   const parts = path.split("/").filter(Boolean);
-  const wanted = new URLSearchParams(query).get("settings");
+  const params = new URLSearchParams(query);
+  const wanted = params.get("settings");
   const settings = isSection(wanted) ? wanted : parts[0] === "settings" ? (isSection(parts[1] ?? null) ? (parts[1] as SettingsSection) : "account") : null;
-  return { view: viewOf(parts), settings };
+  return { view: viewOf(parts, params), settings };
 }
 
 export function hrefOf(r: Route): string {
   const path = pathOf(r.view);
-  return r.settings ? `${path}?settings=${r.settings}` : path;
+  return r.settings ? `${path}${path.includes("?") ? "&" : "?"}settings=${r.settings}` : path;
 }
 
 // A link that opens a section of Settings over whatever page is open now.
 export const settingsHref = (section: SettingsSection): string => hrefOf({ view: parseRoute(window.location.hash).view, settings: section });
 
 // The office's own places, as links.
-export const officeHref = (page: OfficePage, item: string | null = null, tab: string | null = null): string => hrefOf({ view: { view: "office", page, item, tab }, settings: null });
+export const officeHref = (page: OfficePage, item: string | null = null, tab: string | null = null, params: OfficeParams | null = null): string => hrefOf({ view: { view: "office", page, item, tab, params }, settings: null });
 
 export interface Navigation {
   route: Route;

@@ -1,14 +1,15 @@
-// What every page of the office shares: the network disclosure, a work label said as text, when the page's data was
+// What every page of the office shares: the network disclosure, what an employee is doing said as text, when the page's data was
 // read (or that the live connection is lost), a refusal said as it was -- with "Load the latest" when the record moved
 // on since the page read it, never a silent retry -- and the words of a run's state.
 import { Badge, Button, MessageBar, MessageBarActions, MessageBarBody, Text, makeStyles, mergeClasses, shorthands, tokens } from "@fluentui/react-components";
-import { WORK_LABEL_TEXT, type AssignmentState, type RunState, type WorkLabel } from "@orbit-web/contracts";
+import type { AssignmentState, EmployeeCard, RunState } from "@orbit-web/contracts";
 import { useState, type ReactNode } from "react";
 import { IconBadge, type IconTone } from "../../components/SectionIcons";
 import { t, useI18n, type I18nContextValue, type MessageKey } from "../../i18n";
 import { errorText, isStale } from "../../services/api";
 import { useAppStream } from "../../services/events/AppEvents";
 import { readFloorPrefs, type AvatarCustomization } from "./floorPrefs";
+import { presenceOf, presenceSentence, type Presence } from "./presence";
 import { ChibiPortraitAvatar } from "./VirtualDesk";
 
 // The one sentence a person reads wherever an employee's network access matters: Governance, Hire → Review, Assign.
@@ -208,34 +209,89 @@ export const useOfficeStyles = makeStyles({
   liveDot: { width: "7px", height: "7px", borderRadius: "9999px", flexShrink: 0, backgroundColor: tokens.colorPaletteGreenForeground1 },
   lostDot: { width: "7px", height: "7px", borderRadius: "9999px", flexShrink: 0, backgroundColor: tokens.colorPaletteDarkOrangeForeground1, animationName: "orbit-pulse", animationDuration: "1.6s", animationIterationCount: "infinite" },
   badgeInner: { display: "inline-flex", alignItems: "center", gap: "5px" },
+  tileFigure: { display: "inline-flex", alignItems: "baseline", gap: "4px", flexShrink: 0 },
+  tileUnit: { whiteSpace: "nowrap" },
+  tileLabelWrap: { display: "flex", alignItems: "center", gap: "6px", flex: "1 1 0", minWidth: 0, overflow: "hidden" },
+  tileLabel: { whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis", minWidth: 0 },
+  tileValue: { fontVariantNumeric: "tabular-nums", lineHeight: "1.15", flexShrink: 0 },
+  tileActive: {
+    ...shorthands.borderColor(tokens.colorBrandStroke1),
+    backgroundColor: tokens.colorSubtleBackgroundSelected,
+    boxShadow: `inset 0 0 0 1px ${tokens.colorBrandStroke2}`,
+  },
+  tileAlert: {
+    backgroundColor: tokens.colorPaletteDarkOrangeBackground1,
+    ...shorthands.borderColor(tokens.colorPaletteDarkOrangeBorder1),
+  },
+  tileBrand: { color: tokens.colorBrandForeground1 },
+  tileSuccess: { color: tokens.colorPaletteGreenForeground1 },
+  tileWarning: { color: tokens.colorPaletteDarkOrangeForeground1 },
+  tileDanger: { color: tokens.colorPaletteRedForeground1 },
+  presenceStack: { display: "inline-flex", flexDirection: "column", alignItems: "flex-start", gap: "2px", minWidth: 0 },
+  presenceInline: { display: "inline-flex", alignItems: "center", flexWrap: "wrap", gap: "6px", minWidth: 0 },
   badgeDot: { width: "6px", height: "6px", borderRadius: "9999px", backgroundColor: "currentColor", flexShrink: 0 },
 });
 
 type Tone = "brand" | "danger" | "important" | "informative" | "severe" | "subtle" | "success" | "warning";
 
-const WORK_TONE: Record<WorkLabel, Tone> = {
-  ready: "success",
-  working: "brand",
-  waiting_resources: "warning",
-  waiting_team: "informative",
-  waiting_info: "warning",
-  waiting_review: "important",
-  paused: "subtle",
-  cancelling: "warning",
-  reconciling: "warning",
-  not_ready: "danger",
-};
+// One count of the office: a toggle of a list's filter (`pressed`) or a way to the page that lists it. Its number, what
+// it counts (`unit`) and where (`aria`, which also says what pressing it does) are all said in words; the colour of the
+// number repeats its tone and never says it alone.
+export type CountEmphasis = "brand" | "success" | "warning" | "danger" | null;
 
-// An employee's work label, as words (a colour never says it alone).
-export function WorkLabelBadge({ label }: { label: WorkLabel }) {
+export function CountTile({ icon, tone, label, unit, value, emphasis = null, pressed, aria, onClick, alert = false }: { icon: ReactNode; tone: IconTone; label: string; unit: string; value: number; emphasis?: CountEmphasis; pressed?: boolean; aria: string; onClick: () => void; alert?: boolean }) {
+  const s = useOfficeStyles();
+  const valueClass = emphasis === "brand" ? s.tileBrand : emphasis === "success" ? s.tileSuccess : emphasis === "warning" ? s.tileWarning : emphasis === "danger" ? s.tileDanger : undefined;
+  return (
+    <button type="button" aria-pressed={pressed} aria-label={aria} className={mergeClasses(s.statCard, s.statCardAction, pressed === true && s.tileActive, alert && s.tileAlert)} onClick={onClick}>
+      <span className={s.tileLabelWrap}>
+        <IconBadge icon={icon} tone={tone} size="sm" />
+        <Text size={200} className={mergeClasses(s.muted, s.tileLabel)}>
+          {label}
+        </Text>
+      </span>{" "}
+      {/* Read in the order it is said -- "Available 15 employees", words apart -- so the name a screen reader gives the
+          tile starts with what it shows (WCAG 2.5.3). */}
+      <span className={s.tileFigure}>
+        <Text size={400} weight="semibold" className={mergeClasses(s.tileValue, valueClass)}>
+          {value}
+        </Text>{" "}
+        <Text size={100} className={mergeClasses(s.muted, s.tileUnit)}>
+          {unit}
+        </Text>
+      </span>
+    </button>
+  );
+}
+
+// An employee's state in one word, as a badge (a colour never says it alone).
+export function PresenceBadge({ presence }: { presence: Presence }) {
   const s = useOfficeStyles();
   return (
-    <Badge appearance="tint" color={WORK_TONE[label]} style={{ borderRadius: "9999px", whiteSpace: "nowrap", flexShrink: 0 }}>
+    <Badge appearance="tint" color={presence.tone} style={{ borderRadius: "9999px", whiteSpace: "nowrap", flexShrink: 0 }}>
       <span className={s.badgeInner}>
         <span className={s.badgeDot} aria-hidden />
-        <span>{WORK_LABEL_TEXT[label]}</span>
+        <span>{presence.word}</span>
       </span>
     </Badge>
+  );
+}
+
+// The state and what the employee does, or why it waits and for whom, in words: "Waiting · Waiting for its lead's
+// review (Minh)". `inline` keeps both on one line (a card's corner); otherwise the sentence goes under the badge.
+export function PresenceLine({ employee, inline = false }: { employee: EmployeeCard; inline?: boolean }) {
+  const s = useOfficeStyles();
+  const p = presenceOf(employee);
+  const sentence = presenceSentence(p);
+  return (
+    <span className={inline ? s.presenceInline : s.presenceStack}>
+      <PresenceBadge presence={p} />
+      {sentence !== p.word && (
+        <Text size={100} className={s.muted}>
+          {sentence}
+        </Text>
+      )}
+    </span>
   );
 }
 
@@ -372,18 +428,28 @@ export function humanizeWaitingOn(raw: string, tr: I18nContextValue["t"]): strin
   return raw;
 }
 
-// When the page's data was read -- or, once the live connection was open and is not now, that it is reconnecting (the
-// data shown may be behind until it is back).
-export function AsOf({ at }: { at: string | null }) {
+// When the page's data was read -- or, once the live connection was open and is not now, since when it is lost and that
+// it is reconnecting (the data shown may be behind until it is back) -- and, when a re-read failed, that what is shown is
+// the last good read (`refreshError`): kept, never replaced by an error or by nothing.
+export function AsOf({ at, refreshError = null }: { at: string | null; refreshError?: string | null }) {
   const { t: tr } = useI18n();
   const s = useOfficeStyles();
-  const { connected, generation } = useAppStream();
+  const { connected, generation, lostAt } = useAppStream();
   if (generation > 0 && !connected)
     return (
       <span className={s.asOfRow}>
         <span className={s.lostDot} aria-hidden />
         <Text size={200} className={s.warn} role="status">
-          {tr("office.shared.connectionLost")}
+          {lostAt !== null && at !== null ? tr("office.shared.connectionLostSince", { since: when(lostAt), at: when(at) }) : tr("office.shared.connectionLost")}
+        </Text>
+      </span>
+    );
+  if (refreshError !== null && at !== null)
+    return (
+      <span className={s.asOfRow}>
+        <span className={s.lostDot} aria-hidden />
+        <Text size={200} className={s.warn} role="status">
+          {tr("office.shared.refreshFailed", { at: when(at), error: refreshError })}
         </Text>
       </span>
     );

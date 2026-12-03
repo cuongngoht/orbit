@@ -18,31 +18,98 @@ import {
   checkSetUpOffice,
   checkUpdateDepartment,
   isWorkforceId,
+  OPERATIONAL_STATES,
+  OPERATIONS_PAGE,
+  RESPONSIBLE_KINDS,
+  type AppointmentSummary,
   type ArchiveDepartmentRequest,
   type Department,
   type EmployeeCard,
   type EmployeeProfile,
   type EmployeeTemplate,
+  type InboxCounts,
   type Office,
+  type OfficeOperations,
+  type OperationsCounts,
   type Roster,
-  type RunState,
-  type WorkLabel,
+  type RosterCounts,
 } from "@orbit-web/contracts";
 import { randomUUID } from "node:crypto";
 import { Db, type Row } from "../../../infra/db/db.js";
 import { accepted } from "../../../common/errors.js";
 import { OfficeGovernance, type Actor } from "../../shared/application/commands.js";
-import { conflictWith, missing, refused, stale, unprocessable } from "../../shared/domain.js";
+import { conflictWith, invalid, missing, refused, stale, unprocessable } from "../../shared/domain.js";
 import { Outbox } from "../../shared/infrastructure/outbox.js";
-import { workLabelOf } from "../domain/work-label.js";
+import { resolveExecution } from "../domain/execution-precedence.js";
+import { operationalStatusOf } from "../domain/operational-status.js";
 import { RevisionsService } from "../../../modules/governance/revisions.service.js";
 import { activationOf } from "../../../modules/connections/uses.js";
 import { ResourcesService } from "../../execution/application/resources.service.js";
+import { countsOf } from "../../work/infrastructure/decisions.js";
 import { AppointmentRepository } from "../infrastructure/appointments.repository.js";
-import { ConnectionsReader, employeeUse, usesOf } from "../infrastructure/connections.reader.js";
+import { connectionOf, ConnectionsReader, employeeUse, usesOf, type ConnectionFacts } from "../infrastructure/connections.reader.js";
+import { attemptOf, conversations, employeeRows, heldDecisions, heldOf, openDecisionKinds, openMissions, queues, teams } from "../infrastructure/operational-facts.js";
 import { DepartmentRepository, departmentView, EmployeeRepository, OfficeRepository, type DepartmentRecord } from "../infrastructure/repositories.js";
 
 const PAGE = 100;
+
+// The roster's order, and its keyset cursor: (department position -- no department last --, name, id). A cursor names the
+// key it stopped at, never an employee, so it stays valid whatever moved since: the next page starts after that key.
+type RosterKey = [number, string, string];
+const NO_DEPARTMENT = 1e9;
+const compareKeys = (a: RosterKey, b: RosterKey): number => a[0] - b[0] || a[1].localeCompare(b[1]) || (a[2] < b[2] ? -1 : a[2] > b[2] ? 1 : 0);
+const cursorOf = (k: RosterKey): string => Buffer.from(JSON.stringify(k)).toString("base64url");
+function keyOfCursor(cursor: string): RosterKey {
+  try {
+    const k = JSON.parse(Buffer.from(cursor, "base64url").toString("utf8")) as unknown;
+    if (Array.isArray(k) && k.length === 3 && typeof k[0] === "number" && typeof k[1] === "string" && typeof k[2] === "string") return [k[0], k[1], k[2]];
+  } catch {
+    // refused below
+  }
+  throw invalid("invalid_cursor", "This page cursor is not one the office gave: read the list again from its start.");
+}
+
+// A filter word: an operational state (`executing`, `waiting`, `available`, `not_ready`), 0.8.1's `working` and `ready`
+// (executing and available: the same employees the counts name), or a 0.8.1 work label.
+function matchesStatus(c: EmployeeCard, status: string | undefined): boolean {
+  if (status === undefined || status === "") return true;
+  if (status === "working") return c.operational.state === "executing";
+  if (status === "ready") return c.operational.state === "available";
+  if ((OPERATIONAL_STATES as readonly string[]).includes(status)) return c.operational.state === status;
+  return c.workLabel === status;
+}
+
+const zeroWaitingFor = (): OperationsCounts["waitingFor"] => Object.fromEntries(RESPONSIBLE_KINDS.map((k) => [k, 0])) as OperationsCounts["waitingFor"];
+
+// One scope's counts from its cards, each in its own unit.
+function scopeCounts(cards: readonly EmployeeCard[], openMissions: number): OperationsCounts {
+  const waitingFor = zeroWaitingFor();
+  for (const c of cards) if (c.operational.waiting !== null) waitingFor[c.operational.waiting.responsible.kind] += 1;
+  return {
+    employees: cards.length,
+    executing: cards.filter((c) => c.operational.state === "executing").length,
+    waiting: cards.filter((c) => c.operational.state === "waiting").length,
+    available: cards.filter((c) => c.operational.state === "available").length,
+    notReady: cards.filter((c) => c.operational.state === "not_ready").length,
+    waitingFor,
+    heldAssignments: cards.filter((c) => c.holding !== null).length,
+    queuedAssignments: cards.reduce((n, c) => n + c.queued, 0),
+    openMissions,
+  };
+}
+
+// THE OFFICE AS OF ONE SNAPSHOT: every card of the account in roster order, with what the counts need.
+interface OfficeSnapshot {
+  office: Office | null;
+  ceo: AppointmentSummary | null;
+  departments: Department[];
+  cards: EmployeeCard[];
+  keys: Map<string, RosterKey>;
+  decisions: InboxCounts;
+  openMissions: Map<string | null, number>;
+  version: number;
+  asOf: string;
+}
 
 // Starting points a hire may copy. Data, not roles: every field is the owner's to change, and a new template never
 // changes an employee already hired.
@@ -58,6 +125,8 @@ export interface RosterQuery {
   department?: string;
   q?: string;
   status?: string;
+  // Only employees waiting on this party (owner, employee, team, capacity, orbit): what the Overview's counts link to.
+  waitingFor?: string;
   cursor?: string;
 }
 
@@ -226,131 +295,170 @@ export class OfficeService {
     }
   }
 
-  // THE ROSTER: one read of the account's office -- departments, employee cards with their work label, counts -- filtered
-  // and paged by a stable cursor (department position, name, id).
+  // THE ROSTER: one read of the account's office -- departments, employee cards with what each is doing now, the
+  // company's counts (each in its own unit, whatever the filter) -- filtered, and paged by a keyset cursor over
+  // (department position, name, id).
   async roster(orbitId: string, q: RosterQuery): Promise<Roster> {
-    return this.db.snapshot(() => this.rosterOf(orbitId, q));
+    return this.db.snapshot(async () => this.rosterOf(await this.snapshot(orbitId), q));
   }
 
-  private async rosterOf(orbitId: string, q: RosterQuery): Promise<Roster> {
+  private rosterOf(snap: OfficeSnapshot, q: RosterQuery): Roster {
+    const counts = this.rosterCounts(snap);
+    if (snap.office === null) return { office: null, ceo: null, departments: [], employees: [], nextCursor: null, version: snap.version, asOf: snap.asOf, counts, filteredTotal: 0 };
+    const text = (q.q ?? "").trim().toLowerCase();
+    const filtered = snap.cards
+      .filter((c) => q.department === undefined || (q.department === "none" ? c.departmentId === null : c.departmentId === q.department))
+      .filter((c) => text === "" || c.name.toLowerCase().includes(text) || c.title.toLowerCase().includes(text))
+      .filter((c) => matchesStatus(c, q.status))
+      .filter((c) => q.waitingFor === undefined || q.waitingFor === "" || c.operational.waiting?.responsible.kind === q.waitingFor);
+    const { page, nextCursor } = this.pageOf(snap, filtered, q.cursor, PAGE);
+    return { office: snap.office, ceo: snap.ceo, departments: snap.departments, employees: page, nextCursor, version: snap.version, asOf: snap.asOf, counts, filteredTotal: filtered.length };
+  }
+
+  // The page after the cursor's key (none: the first), in roster order.
+  private pageOf(snap: OfficeSnapshot, cards: readonly EmployeeCard[], cursor: string | undefined, size: number): { page: EmployeeCard[]; nextCursor: string | null } {
+    const after = cursor === undefined || cursor === "" ? null : keyOfCursor(cursor);
+    const start = after === null ? 0 : cards.findIndex((c) => compareKeys(snap.keys.get(c.id) as RosterKey, after) > 0);
+    const from = start < 0 ? cards.length : start;
+    const page = cards.slice(from, from + size);
+    const last = page.at(-1);
+    return { page, nextCursor: from + size < cards.length && last !== undefined ? cursorOf(snap.keys.get(last.id) as RosterKey) : null };
+  }
+
+  private rosterCounts(snap: OfficeSnapshot): RosterCounts {
+    const c = scopeCounts(snap.cards, 0);
+    const d = snap.decisions;
+    return { employees: c.employees, ready: c.available, busy: c.heldAssignments, working: c.executing, waiting: c.waiting, notReady: c.notReady, queued: c.queuedAssignments, inbox: d.total, reviews: d.reviews, clarifications: d.clarifications, otherInbox: d.other, notices: d.notices };
+  }
+
+  // THE OPERATIONS SNAPSHOT (0.8.2): what the Overview and the floor draw -- every employee's operational status, the
+  // company's and each department's counts, the owner's open decisions -- from ONE read. The counts are always the whole
+  // company's; beyond OPERATIONS_PAGE employees the cards page by the roster's keyset cursor.
+  async operations(orbitId: string, cursor?: string): Promise<OfficeOperations> {
+    return this.operationsOf(orbitId, cursor, OPERATIONS_PAGE);
+  }
+
+  // The same read with EVERY card, for a reader inside Orbit Web that must see all of them (the CEO's records), never a
+  // route: a page a browser asks for stays bounded.
+  async everyone(orbitId: string): Promise<OfficeOperations> {
+    return this.operationsOf(orbitId, undefined, Number.MAX_SAFE_INTEGER);
+  }
+
+  private async operationsOf(orbitId: string, cursor: string | undefined, size: number): Promise<OfficeOperations> {
+    return this.db.snapshot(async () => {
+      const snap = await this.snapshot(orbitId);
+      const { page, nextCursor } = this.pageOf(snap, snap.cards, cursor, size);
+      const inDepartment = (id: string | null) => snap.cards.filter((c) => c.departmentId === id);
+      const total = [...snap.openMissions.values()].reduce((n, x) => n + x, 0);
+      const d = snap.decisions;
+      return {
+        office: snap.office,
+        ceo: snap.ceo,
+        departments: snap.departments.filter((x) => !x.archived).map((x) => ({ ...x, counts: scopeCounts(inDepartment(x.id), snap.openMissions.get(x.id) ?? 0) })),
+        employees: snap.office === null ? [] : page,
+        nextCursor: snap.office === null ? null : nextCursor,
+        counts: { ...scopeCounts(snap.cards, total), decisions: d.total, reviews: d.reviews, clarifications: d.clarifications, otherDecisions: d.other, notices: d.notices, unassigned: scopeCounts(inDepartment(null), snap.openMissions.get(null) ?? 0) },
+        version: snap.version,
+        asOf: snap.asOf,
+      };
+    });
+  }
+
+  // The office as of now, for the caller's snapshot: the office, its departments, every card in roster order.
+  private async snapshot(orbitId: string): Promise<OfficeSnapshot> {
     const office = await this.offices.get(orbitId);
     const version = await this.outbox.version(orbitId);
     const asOf = new Date().toISOString();
-    const empty = { employees: 0, ready: 0, busy: 0, working: 0, waiting: 0, notReady: 0, queued: 0, inbox: 0, reviews: 0, clarifications: 0, otherInbox: 0 };
-    if (office === null) return { office: null, ceo: null, departments: [], employees: [], nextCursor: null, version, asOf, counts: empty };
-    const departments = await this.departments.list(orbitId);
+    const decisions = countsOf(await openDecisionKinds(this.db, orbitId));
+    if (office === null) return { office: null, ceo: null, departments: [], cards: [], keys: new Map(), decisions, openMissions: new Map(), version, asOf };
+    const records = await this.departments.list(orbitId);
     const incumbents = await this.appointments.incumbents(orbitId);
     const members = await this.departments.members(orbitId);
-    const cards = await this.cards(orbitId);
-    const decisionRows = await this.db.query("SELECT kind, count(*) AS n FROM workforce.decisions WHERE account_id = $1 AND state = 'open' GROUP BY kind", [orbitId]);
-    let reviews = 0;
-    let clarifications = 0;
-    let otherInbox = 0;
-    for (const r of decisionRows) {
-      const kind = String(r.kind);
-      const n = Number(r.n ?? 0);
-      if (kind === "acceptance") reviews += n;
-      else if (kind === "information") clarifications += n;
-      else otherInbox += n;
-    }
-    const inbox = reviews + clarifications + otherInbox;
-    const working = cards.filter((c) => c.workLabel === "working").length;
-    const waiting = cards.filter((c) => c.availability === "busy" && c.workLabel !== "working").length;
-    const counts = {
-      employees: cards.length,
-      ready: cards.filter((c) => c.availability === "available").length,
-      busy: working + waiting,
-      working,
-      waiting,
-      notReady: cards.filter((c) => c.availability === "ineligible").length,
-      queued: cards.reduce((n, c) => n + c.queued, 0),
-      inbox,
-      reviews,
-      clarifications,
-      otherInbox,
-    };
-    const position = new Map(departments.map((d) => [d.id, d.position]));
-    const text = (q.q ?? "").trim().toLowerCase();
-    const filtered = cards
-      .filter((c) => q.department === undefined || (q.department === "none" ? c.departmentId === null : c.departmentId === q.department))
-      .filter((c) => text === "" || c.name.toLowerCase().includes(text) || c.title.toLowerCase().includes(text))
-      .filter((c) => (q.status === undefined ? true : q.status === "waiting" ? c.availability === "busy" && c.workLabel !== "working" : c.workLabel === (q.status as WorkLabel)))
-      .sort((a, b) => (position.get(a.departmentId ?? "") ?? 1e9) - (position.get(b.departmentId ?? "") ?? 1e9) || a.name.localeCompare(b.name) || a.id.localeCompare(b.id));
-    const start = q.cursor !== undefined && isWorkforceId(q.cursor) ? filtered.findIndex((c) => c.id === q.cursor) + 1 : 0;
-    const page = filtered.slice(start, start + PAGE);
+    const cards = await this.cardsOf(orbitId, null, office, records);
+    const position = new Map(records.map((d) => [d.id, d.position]));
+    const keys = new Map(cards.map((c) => [c.id, [c.departmentId === null ? NO_DEPARTMENT : (position.get(c.departmentId) ?? NO_DEPARTMENT), c.name, c.id] as RosterKey]));
+    cards.sort((a, b) => compareKeys(keys.get(a.id) as RosterKey, keys.get(b.id) as RosterKey));
     return {
       office,
       ceo: incumbents.ceo,
-      departments: departments.map((d) => departmentView(d, members.get(d.id) ?? 0, incumbents.managers.get(d.id) ?? null)),
-      employees: page,
-      nextCursor: start + PAGE < filtered.length ? (page.at(-1)?.id ?? null) : null,
+      departments: records.map((d) => departmentView(d, members.get(d.id) ?? 0, incumbents.managers.get(d.id) ?? null)),
+      cards,
+      keys,
+      decisions,
+      openMissions: await openMissions(this.db, orbitId),
       version,
       asOf,
-      counts,
     };
   }
 
-  // Every employee card of the account (archived ones are not on the roster).
+  // Every employee card of the account (archived ones are not on the roster), or the one asked for.
   async cards(orbitId: string, only: string | null = null): Promise<EmployeeCard[]> {
-    const rows = await this.db.query(
-      `SELECT e.*, p.profile, s.state AS sandbox_state, s.reason AS sandbox_reason,
-              a.id AS held_id, a.mission_id AS held_mission, a.state AS held_state, a.waiting_on AS held_waiting, a.claimed_at AS held_since, m.title AS held_title,
-              (SELECT r.state FROM workforce.runs r WHERE r.account_id = e.account_id AND r.assignment_id = a.id ORDER BY r.attempt_no DESC LIMIT 1) AS run_state,
-              (SELECT count(*) FROM workforce.assignments q WHERE q.account_id = e.account_id AND q.employee_id = e.id AND q.state = 'QUEUED') AS queued,
-              (SELECT ap.role FROM workforce.appointments ap WHERE ap.account_id = e.account_id AND ap.employee_id = e.id AND ap.state IN ('active', 'suspended')) AS appointed_role
-       FROM workforce.employees e
-       JOIN workforce.employee_profiles p ON p.account_id = e.account_id AND p.employee_id = e.id AND p.revision = e.profile_revision
-       LEFT JOIN workforce.sandboxes s ON s.account_id = e.account_id AND s.employee_id = e.id
-       LEFT JOIN workforce.reservations rv ON rv.account_id = e.account_id AND rv.employee_id = e.id
-       LEFT JOIN workforce.assignments a ON a.account_id = rv.account_id AND a.id = rv.assignment_id
-       LEFT JOIN workforce.missions m ON m.account_id = a.account_id AND m.id = a.mission_id
-       WHERE e.account_id = $1 AND ${only !== null ? "e.id = $2" : "e.employment NOT IN ('archived', 'deleted')"}`,
-      only !== null ? [orbitId, only] : [orbitId],
-    );
-    const connections = new Map((await this.connections.all(orbitId)).map((c) => [c.id, c]));
-    const defaults = new Map((await this.connections.all(orbitId)).filter((c) => c.isDefault).map((c) => [c.runtime, c]));
-    return rows.map((r) => this.cardOf(r, connections, defaults));
+    return this.db.snapshot(async () => this.cardsOf(orbitId, only, await this.offices.get(orbitId), await this.departments.list(orbitId)));
   }
 
-  private cardOf(r: Row, connections: Map<string, Awaited<ReturnType<ConnectionsReader["all"]>>[number]>, defaults: Map<string, Awaited<ReturnType<ConnectionsReader["all"]>>[number]>): EmployeeCard {
+  // The cards, from the facts read set-based (operational-facts.ts) and derived by the one function the claim path's
+  // readiness shares (operational-status.ts): the execution each employee's work would run on is resolved as a claim
+  // resolves it -- profile, else department, else company -- and so is its connection.
+  private async cardsOf(orbitId: string, only: string | null, office: Office | null, departments: readonly DepartmentRecord[]): Promise<EmployeeCard[]> {
+    const rows = await employeeRows(this.db, orbitId, only);
+    const all = await this.connections.all(orbitId);
+    const talks = await conversations(this.db, orbitId, only);
+    const queued = await queues(this.db, orbitId, only);
+    const team = await teams(this.db, orbitId, only);
+    const decided = await heldDecisions(this.db, orbitId, only);
+    const byId = new Map(departments.map((d) => [d.id, d]));
+    const now = Date.now();
+    return rows.map((r) => this.cardOf(r, { office, byId, all, talks, queued, team, decided, now }));
+  }
+
+  private cardOf(
+    r: Row,
+    x: {
+      office: Office | null;
+      byId: Map<string, DepartmentRecord>;
+      all: readonly ConnectionFacts[];
+      talks: Awaited<ReturnType<typeof conversations>>;
+      queued: Awaited<ReturnType<typeof queues>>;
+      team: Awaited<ReturnType<typeof teams>>;
+      decided: Map<string, string>;
+      now: number;
+    },
+  ): EmployeeCard {
+    const id = String(r.id);
+    const name = String(r.name);
     const profile = r.profile as EmployeeProfile;
-    const connection = r.connection_id !== null ? (connections.get(String(r.connection_id)) ?? null) : (defaults.get(profile.execution.runtime) ?? null);
+    const departmentId = r.department_id === null ? null : String(r.department_id);
+    const resolved = resolveExecution({ override: null, profile: profile.execution, department: (departmentId === null ? null : x.byId.get(departmentId)?.defaults) ?? null, company: x.office?.defaults ?? null });
+    const use = employeeUse(connectionOf(x.all, profile.execution.runtime, resolved.execution.connectionId));
     const expiresAt = r.expires_at === null ? null : String(r.expires_at);
-    const use = employeeUse(connection);
-    const label = workLabelOf({
-      employment: String(r.employment) as EmployeeCard["employment"],
-      expired: expiresAt !== null && Date.parse(expiresAt) <= Date.now(),
-      sandbox: r.sandbox_state === null ? null : (String(r.sandbox_state) as never),
-      sandboxReason: r.sandbox_reason === null ? null : String(r.sandbox_reason),
-      connectionUsable: use.ready,
-      connectionReason:
-        connection === null
-          ? "No AI connection: connect one in Settings → AI Connections."
-          : connection.auth !== "connected"
-            ? `The ${connection.label} connection is ${connection.auth.replace("_", " ")}${connection.reason ? `: ${connection.reason}` : ""}.`
-            : connection.catalog.source !== "account"
-              ? `The ${connection.label} connection has no model catalog from its CLI yet.`
-              : use.ready
-                ? null
-                : `The ${connection.label} connection cannot run employees: ${use.reason}.`,
-      held: r.held_id === null ? null : { state: String(r.held_state) as never, waitingOn: r.held_waiting === null ? null : String(r.held_waiting) },
-      liveRun: r.run_state === null ? null : (String(r.run_state) as RunState),
-    });
+    const employment = String(r.employment) as EmployeeCard["employment"];
+    const queue = x.queued.get(id) ?? { claimable: 0, gated: 0 };
+    const status = operationalStatusOf(
+      {
+        readiness: { name, employment, expiresAt, sandbox: r.sandbox_state === null ? null : { state: String(r.sandbox_state) as never, reason: r.sandbox_reason === null ? null : String(r.sandbox_reason) }, unresolved: resolved.unresolved, connection: { ready: use.ready, reason: use.reason } },
+        held: heldOf(r, x.team, x.decided),
+        attempt: attemptOf(r),
+        conversation: x.talks.get(id) ?? null,
+        queue,
+      },
+      x.now,
+    );
     return {
-      id: String(r.id),
-      name: String(r.name),
+      id,
+      name,
       title: profile.title,
       kind: String(r.kind) as EmployeeCard["kind"],
-      departmentId: r.department_id === null ? null : String(r.department_id),
+      departmentId,
       managerId: r.manager_id === null ? null : String(r.manager_id),
-      employment: String(r.employment) as EmployeeCard["employment"],
-      availability: label.availability,
-      workLabel: label.label,
-      notReadyReason: label.notReadyReason,
+      employment,
+      availability: status.availability,
+      workLabel: status.label,
+      operational: { state: status.state, activity: status.activity, waiting: status.waiting, part: status.part, queue: status.queue },
+      notReadyReason: status.notReadyReason,
       holding: r.held_id === null ? null : { assignmentId: String(r.held_id), missionId: String(r.held_mission), title: String(r.held_title), state: String(r.held_state) as never, since: String(r.held_since ?? r.updated_at) },
-      queued: Number(r.queued),
+      queued: queue.claimable + queue.gated,
       execution: profile.execution,
-      connectionWarning: label.connectionWarning,
+      connectionWarning: status.connectionWarning,
       expiresAt,
       role: r.appointed_role === null || r.appointed_role === undefined ? null : (String(r.appointed_role) as EmployeeCard["role"]),
       version: Number(r.version),

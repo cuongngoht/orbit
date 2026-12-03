@@ -14,7 +14,7 @@ const CONV = "c1000000-0000-4000-8000-000000000001";
 const AN = "e1000000-0000-4000-8000-000000000001";
 const APPT = "a1000000-0000-4000-8000-000000000001";
 
-const resource = (data: ExecutiveState): Resource<ExecutiveState> => ({ data, error: null, errorCode: null, loading: false, loadedAt: null, reload: async () => undefined, set: () => undefined });
+const resource = (data: ExecutiveState): Resource<ExecutiveState> => ({ data, error: null, errorCode: null, refreshError: null, loading: false, current: true, loadedAt: null, reload: async () => undefined, set: () => undefined });
 
 const ceo = (over: Partial<NonNullable<ExecutiveState["ceo"]>> = {}): NonNullable<ExecutiveState["ceo"]> => ({
   employeeId: AN,

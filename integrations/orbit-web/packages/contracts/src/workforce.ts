@@ -178,7 +178,8 @@ export type WorkLabel = (typeof WORK_LABELS)[number];
 // Work labels for employees holding an assignment that is NOT actively executing (blocked, awaiting review/info/resources/team, paused).
 export const WAITING_WORK_LABELS: readonly WorkLabel[] = ["waiting_resources", "waiting_team", "waiting_info", "waiting_review", "paused", "cancelling", "reconciling"];
 export const isWaitingWorkLabel = (label: WorkLabel): boolean => WAITING_WORK_LABELS.includes(label);
-export type RosterStatusFilter = WorkLabel | "waiting";
+// A roster filter: an operational state (0.8.2; `waiting` is any held work with no live run), or a 0.8.1 work label.
+export type RosterStatusFilter = WorkLabel | OperationalState;
 
 export const WORK_LABEL_TEXT: Record<WorkLabel, string> = {
   ready: "Ready",
@@ -192,6 +193,93 @@ export const WORK_LABEL_TEXT: Record<WorkLabel, string> = {
   reconciling: "Reconciling",
   not_ready: "Not ready",
 };
+
+// WHAT AN EMPLOYEE IS DOING NOW (0.8.2), from records only, ONE state each so that no count adds two of them up:
+// `executing` needs a live run (an attempt starting, running or unknown, or a CEO Chat answer starting or running);
+// `waiting` holds work with no live run (or is suspended while holding it), always with its reason and who it waits
+// for; `available` holds nothing and could take work now; `not_ready` could not.
+export const OPERATIONAL_STATES = ["executing", "waiting", "available", "not_ready"] as const;
+export type OperationalState = (typeof OPERATIONAL_STATES)[number];
+
+// What a live run does: an assignment's attempt (`work`), a lead's attempt that reviews its team's parts (`review`) or
+// answers their questions (`answer`), or an answer in CEO Chat (`conversation`).
+export const ACTIVITY_KINDS = ["work", "review", "answer", "conversation"] as const;
+export type ActivityKind = (typeof ACTIVITY_KINDS)[number];
+
+// Why held work is not executing: a closed list, each with the party it waits for (`Responsible`).
+export const WAIT_REASONS = [
+  "queued_admission",
+  "employee_running",
+  "unschedulable",
+  "between_attempts",
+  "subordinates",
+  "manager_review",
+  "owner_acceptance",
+  "information_lead",
+  "information_owner",
+  "failed_attempt",
+  "paused",
+  "recovering",
+  "cancelling",
+  "suspended",
+] as const;
+export type WaitReason = (typeof WAIT_REASONS)[number];
+
+export const WAIT_REASON_TEXT: Record<WaitReason, string> = {
+  queued_admission: "Waiting for an execution slot",
+  employee_running: "Waiting for its other run to end",
+  unschedulable: "Cannot start as configured",
+  between_attempts: "Its next attempt is being started",
+  subordinates: "Waiting for its team",
+  manager_review: "Waiting for its lead's review",
+  owner_acceptance: "Waiting for your acceptance",
+  information_lead: "Waiting for its lead's answer",
+  information_owner: "Waiting for your answer",
+  failed_attempt: "Needs your decision: its attempt failed",
+  paused: "Paused",
+  recovering: "Being recovered by Orbit",
+  cancelling: "Being cancelled",
+  suspended: "Suspended while holding work",
+};
+
+// Who a wait is for: the owner (a decision or an action of theirs; the open Needs-me item when there is one), another
+// employee (a lead's review or answer), the employee's own team (the holders of the parts still open), capacity (the
+// company's budget or the host's, by the admission's code), or Orbit itself (an attempt being started, recovered or
+// stopped).
+export type Responsible =
+  | { kind: "owner"; decisionId: string | null }
+  | { kind: "employee"; employeeId: string; name: string }
+  | { kind: "team"; employees: { employeeId: string; name: string }[] }
+  | { kind: "capacity"; code: string | null }
+  | { kind: "orbit" };
+export const RESPONSIBLE_KINDS = ["owner", "employee", "team", "capacity", "orbit"] as const;
+export type ResponsibleKind = (typeof RESPONSIBLE_KINDS)[number];
+
+export interface Activity {
+  kind: ActivityKind;
+  runId: string;
+  // When the run started (its planes ready), else when admission let it start; never when it was asked for.
+  since: string;
+}
+
+export interface Waiting {
+  reason: WaitReason;
+  responsible: Responsible;
+  // Since when, as the engine recorded it (null: it keeps no time for this wait).
+  since: string | null;
+  // The engine's own words, when it kept some (an admission's reason, a block's reason), bounded.
+  detail: string | null;
+}
+
+export interface OperationalStatus {
+  state: OperationalState;
+  activity: Activity | null;
+  waiting: Waiting | null;
+  // Whether the held assignment is a part of a team's mission (false: a mission's root, or nothing held).
+  part: boolean;
+  // Work waiting behind the held assignment: claimable as soon as the employee is free, or gated (not eligible yet).
+  queue: { claimable: number; gated: number };
+}
 
 export const EMPLOYEE_KINDS = ["permanent", "assistant"] as const;
 export type EmployeeKind = (typeof EMPLOYEE_KINDS)[number];
@@ -239,7 +327,10 @@ export interface EmployeeCard {
   managerId: string | null;
   employment: Employment;
   availability: Availability;
+  // The short word kept from 0.8.1, derived from `operational` (so `working` means executing, nothing else).
   workLabel: WorkLabel;
+  // What the employee is doing now, from records only (0.8.2).
+  operational: OperationalStatus;
   // Why the employee is not ready (a profile not activated, a suspension, a connection that cannot run).
   notReadyReason: string | null;
   // The assignment held now; null when none, or when the viewer may not read it.
@@ -312,22 +403,28 @@ export interface EmployeeDeskList {
   asOf: string;
 }
 
+// Company-wide counts, each in its own unit: EMPLOYEES (employees, ready, busy, working, waiting, notReady -- every
+// employee in exactly one of ready, working, waiting, notReady), ASSIGNMENTS (queued) and OWNER DECISIONS (inbox and
+// its breakdown; notices are counted apart and are never a decision).
 export interface RosterCounts {
   employees: number;
   ready: number;
-  // Employees holding any reservation (working + waiting). Kept for compatibility.
+  // Employees holding an assignment (each executing it or waiting), whatever else they do.
   busy: number;
-  // Actively executing employees (workLabel === "working").
+  // Employees with a live run (operational state `executing`): an attempt, or an answer in CEO Chat.
   working?: number;
-  // Employees holding blocked, waiting-for-info, review-pending, waiting-for-resources/team, or paused work.
+  // Employees holding work with no live run (operational state `waiting`).
   waiting?: number;
   notReady: number;
+  // Assignments queued behind held work.
   queued: number;
+  // Open owner decisions (reviews + clarifications + other blockers); notices are not among them.
   inbox: number;
-  // Breakdown of open Needs me items: reviews (acceptance) vs clarification requests (information) vs other blockers.
   reviews?: number;
   clarifications?: number;
   otherInbox?: number;
+  // Open notices (a report delivered to the owner's Needs me): read and acknowledged, never decided.
+  notices?: number;
 }
 
 export interface Roster {
@@ -337,12 +434,58 @@ export interface Roster {
   ceo: AppointmentSummary | null;
   departments: Department[];
   employees: EmployeeCard[];
+  // An opaque keyset cursor (department position, name, id) that stays valid whatever moved since the page before.
   nextCursor: string | null;
   // The account's office version this was read at, and when: a page says "data as of".
   version: number;
   asOf: string;
+  // Company-wide, whatever the filter.
   counts: RosterCounts;
+  // How many employees the filter matches (all its pages).
+  filteredTotal?: number;
 }
+
+// Counts of one scope (the company, or one department), each in its own unit.
+export interface OperationsCounts {
+  // EMPLOYEES: each in exactly one operational state.
+  employees: number;
+  executing: number;
+  waiting: number;
+  available: number;
+  notReady: number;
+  // EMPLOYEES waiting, by who they wait for.
+  waitingFor: Record<ResponsibleKind, number>;
+  // ASSIGNMENTS: held now, and queued behind held work.
+  heldAssignments: number;
+  queuedAssignments: number;
+  // ROOT MISSIONS still open.
+  openMissions: number;
+}
+
+// ONE read of the whole account's office for the Overview and the floor (0.8.2): every employee's operational status
+// with the scope's counts, from one snapshot. Bounded: beyond OPERATIONS_PAGE employees it pages by a keyset cursor,
+// while the counts are always the whole company's and each department's.
+export interface OfficeOperations {
+  office: Office | null;
+  ceo: AppointmentSummary | null;
+  departments: (Department & { counts: OperationsCounts })[];
+  employees: EmployeeCard[];
+  nextCursor: string | null;
+  counts: OperationsCounts & {
+    // OWNER DECISIONS open (notices apart).
+    decisions: number;
+    reviews: number;
+    clarifications: number;
+    otherDecisions: number;
+    notices: number;
+    // Employees with no department.
+    unassigned: OperationsCounts;
+  };
+  version: number;
+  asOf: string;
+}
+
+export const OPERATIONS_PAGE = 500;
 
 export interface EmployeeTemplate {
   id: string;
@@ -986,14 +1129,22 @@ export interface InboxItem {
   resolution: string | null;
 }
 
-export const INBOX_CATEGORIES = ["all", "reviews", "clarifications", "other"] as const;
+// `all` is every open DECISION (reviews, clarifications, other); `notices` are what was delivered to the owner to read
+// (a report), acknowledged rather than decided, and never counted as a decision (0.8.2).
+export const INBOX_CATEGORIES = ["all", "reviews", "clarifications", "other", "notices"] as const;
 export type InboxCategory = (typeof INBOX_CATEGORIES)[number];
 
+// The kinds that are notices: read and acknowledged, never decided.
+export const NOTICE_KINDS: readonly InboxKind[] = ["report"];
+
 export interface InboxCounts {
+  // Open decisions: reviews + clarifications + other.
   total: number;
   reviews: number;
   clarifications: number;
   other: number;
+  // Open notices, apart from the decisions (0.8.2).
+  notices: number;
 }
 
 export interface Inbox {

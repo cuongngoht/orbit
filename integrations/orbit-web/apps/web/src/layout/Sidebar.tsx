@@ -193,7 +193,9 @@ function AccountMenu({ user, account, collapsed, busy, onSettings, onSignOut }: 
   return (
     <Menu positioning="above-start">
       <MenuTrigger disableButtonEnhancement>
-        <Button className={mergeClasses(s.account, collapsed && s.accountCollapsed)} appearance="subtle" icon={<Avatar name={name} size={24} />} aria-label={t("common.sidebar.signedInAs", { name })} disabled={busy}>
+        {/* The avatar repeats the name the button is called by: decoration, so its initials are not words a voice user
+            would have to say (WCAG 2.5.3). */}
+        <Button className={mergeClasses(s.account, collapsed && s.accountCollapsed)} appearance="subtle" icon={<Avatar name={name} size={24} aria-hidden />} aria-label={t("common.sidebar.signedInAs", { name })} disabled={busy}>
           {!collapsed && (
             <span className={s.accountText}>
               <span className={s.email}>{name}</span>

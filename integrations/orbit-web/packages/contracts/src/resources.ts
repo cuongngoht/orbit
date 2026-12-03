@@ -159,6 +159,9 @@ export interface ResourceSummary {
   running: number;
   waiting: number;
   unschedulable: number;
+  // Answers in CEO Chat of the account (0.8.2): starting or running, and waiting to be admitted. They hold the account's
+  // concurrency like attempts do: `running + conversations.running` runs at once.
+  conversations?: { running: number; waiting: number };
   // The model-plane overhead each runtime's attempt reserves beside the employee's own limits.
   modelPlane: { runtime: string; cpuMillis: number; memoryMiB: number }[];
   // What the running attempts were last MEASURED using -- never what they reserved. Null: nothing sampled lately.

@@ -2220,6 +2220,16 @@ ALTER TABLE research.research_sessions
   ADD COLUMN connection_id uuid;
 `;
 
+// WHAT AN EMPLOYEE IS DOING NOW (Orbit Web 0.8.2, the operational office): admission keeps the CODE of the wait it holds
+// a run in (its closed word -- concurrency, budget_cpu, host_memory, employee_running ... -- beside the sentence it
+// already kept), so the office says what each attempt waits for without parsing a sentence; and an employee's open CEO
+// Chat answer is found by its employee. Additive: a run held before it says only its sentence, until admission holds it
+// again (at its next pass).
+const OPERATIONAL_OFFICE = String.raw`
+ALTER TABLE workforce.runs ADD COLUMN waiting_code text;
+CREATE INDEX conversation_runs_open_by_employee ON workforce.conversation_runs (account_id, employee_id) WHERE state IN ('requested', 'waiting', 'starting', 'running');
+`;
+
 // 0.8.0 is Orbit Web's first PostgreSQL release: ONE initial migration (the owner's decision -- no database of an earlier
 // build is upgraded; `cli/db.js reset` empties one). Later releases add migrations after it.
 export const MIGRATIONS: readonly Migration[] = [
@@ -2244,5 +2254,10 @@ ${EXECUTIVE}`,
     version: 4,
     name: "antigravity_runs",
     sql: ANTIGRAVITY_RUNS,
+  },
+  {
+    version: 5,
+    name: "operational_office",
+    sql: OPERATIONAL_OFFICE,
   },
 ];

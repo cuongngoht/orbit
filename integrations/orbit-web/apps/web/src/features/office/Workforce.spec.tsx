@@ -6,7 +6,7 @@ import { fakeApi, withStatus } from "../../testing/fakeApi";
 import { pushApp } from "../../testing/events";
 import { FakeEventSource } from "../../testing/fakeEventSource";
 import { authAccount, authSession } from "../../testing/fixtures";
-import { APPOINTMENT_ID, CONN_CLAUDE, CONN_CODEX, DEPT_ACCOUNTING, DEPT_LEGAL, EMP_ANA, EMP_BAO, appointmentSummary, appointmentView, busyBao, capabilities, connection, connectionsView, department, employeeCard, employeeDetail, notSetUp, officeRecord, roster } from "../../testing/officeFixtures";
+import { APPOINTMENT_ID, CONN_CLAUDE, CONN_CODEX, DEPT_ACCOUNTING, DEPT_LEGAL, EMP_ANA, EMP_BAO, appointmentSummary, appointmentView, busyBao, capabilities, connection, connectionsView, department, employeeCard, employeeDetail, notSetUp, officeOperations, officeRecord, roster } from "../../testing/officeFixtures";
 import { renderLive } from "../../testing/render";
 import { OfficeView } from "./OfficeView";
 
@@ -14,7 +14,7 @@ beforeEach(() => rememberSession(authSession()));
 afterEach(() => rememberSession(null));
 
 function show(go = vi.fn()) {
-  renderLive(<OfficeView page="overview" item={null} tab={null} go={go} account={authAccount()} />);
+  renderLive(<OfficeView page="workforce" item={null} tab={null} go={go} account={authAccount()} />);
   return go;
 }
 
@@ -25,7 +25,7 @@ async function streamOpen() {
   await act(async () => undefined);
 }
 
-describe("the office: its overview", () => {
+describe("the office: its workforce", () => {
   test("an account with no company and no AI connection: the company waits, saying why and where to connect -- nothing is preselected", async () => {
     const api = fakeApi()
       .on("GET", "/api/office/roster", () => notSetUp())
@@ -70,7 +70,7 @@ describe("the office: its overview", () => {
     for (const use of ["Chat: usable", "Research: usable", "AI employees: usable"]) expect(within(gemini).getByText(use)).toBeInTheDocument();
     await userEvent.click(within(form).getByRole("button", { name: "Activate the company" }));
     await waitFor(() => expect(api.calls.find((c) => c.path === "/api/office/setup")?.body).toEqual({ name: "Octo & Co" }));
-    expect(await screen.findByRole("heading", { name: "Octo office" })).toBeInTheDocument();
+    expect(await screen.findByRole("heading", { name: "Workforce" })).toBeInTheDocument();
   });
 
   test("cards grouped by department, each with its work label in words, what it holds, what is queued, why it is not ready and its connection's warning", async () => {
@@ -89,20 +89,29 @@ describe("the office: its overview", () => {
     const go = show();
     const accounting = await screen.findByRole("region", { name: "Accounting" });
     const ana = within(accounting).getByRole("article", { name: "Ana" });
-    expect(within(ana).getByText("Ready")).toBeInTheDocument();
+    expect(within(ana).getByText("Available")).toBeInTheDocument();
     const legal = screen.getByRole("region", { name: "Legal" });
     const bao = within(legal).getByRole("article", { name: "Bao" });
-    expect(within(bao).getByText("Working")).toBeInTheDocument();
+    // Executing is a live run, said with what it executes and for how long.
+    expect(within(bao).getByText("Executing")).toBeInTheDocument();
+    expect(within(bao).getByText("Executing its work")).toBeInTheDocument();
     expect(bao.textContent).toContain("Quarterly contracts review");
     expect(bao.textContent).toContain("1 queued behind it");
     const unassigned = screen.getByRole("region", { name: "Unassigned" });
     const cam = within(unassigned).getByRole("article", { name: "Cam" });
-    expect(within(cam).getByText("Waiting for resources")).toBeInTheDocument();
+    // A wait says why: capacity, not the owner.
+    expect(within(cam).getByText("Waiting")).toBeInTheDocument();
+    expect(within(cam).getByText("Waiting for an execution slot")).toBeInTheDocument();
     expect(cam.textContent).toContain("Connection: The connection's login expired.");
     const dee = within(unassigned).getByRole("article", { name: "Dee" });
     expect(within(dee).getByText("Not ready")).toBeInTheDocument();
     expect(dee.textContent).toContain("Not ready: connection disconnected");
-    expect(screen.getByText(/4 employees · 1 ready · 1 working · 1 waiting · 1 not ready · 1 queued/)).toBeInTheDocument();
+    // Company-wide counts, each in its unit; and what the floor shows, by state.
+    expect(screen.getByText("4 employees in the company")).toBeInTheDocument();
+    for (const name of ["Executing: 1 employee in the company. Show only them", "Waiting: 1 employee in the company. Show only them", "Available: 1 employee in the company. Show only them", "Not ready: 1 employee in the company. Show only them"])
+      expect(screen.getByRole("button", { name })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Queued work: 1 assignments. Open Work" })).toBeInTheDocument();
+    expect(screen.getByText("On the floor, 4 shown: 1 executing, 1 waiting, 1 available, 1 not ready.")).toBeInTheDocument();
     expect(screen.getByText(/^Data as of /)).toBeInTheDocument();
     await userEvent.click(within(bao).getByRole("button", { name: "Quarterly contracts review" }));
     expect(go).toHaveBeenCalledWith("mission", "a1000000-0000-4000-8000-000000000002");
@@ -136,11 +145,15 @@ describe("the office: its overview", () => {
     await screen.findByRole("region", { name: "Accounting" });
     await userEvent.selectOptions(screen.getByRole("combobox", { name: "Department" }), "none");
     await waitFor(() => expect(rosterReads(api).some((c) => c.path.includes("department=none"))).toBe(true));
-    await userEvent.selectOptions(screen.getByRole("combobox", { name: "Status" }), "waiting_resources");
-    await waitFor(() => expect(rosterReads(api).some((c) => c.path.includes("status=waiting_resources") && c.path.includes("department=none"))).toBe(true));
+    // The status filter speaks the operational states; who a wait is for is a filter of its own.
+    await userEvent.selectOptions(screen.getByRole("combobox", { name: "Status" }), "waiting");
+    await waitFor(() => expect(rosterReads(api).some((c) => c.path.includes("status=waiting") && c.path.includes("department=none"))).toBe(true));
+    await userEvent.selectOptions(screen.getByRole("combobox", { name: "Waiting for" }), "capacity");
+    await waitFor(() => expect(rosterReads(api).some((c) => c.path.includes("waitingFor=capacity") && c.path.includes("status=waiting"))).toBe(true));
     await userEvent.type(screen.getByRole("searchbox", { name: "Search employees" }), "ana");
     await waitFor(() => expect(rosterReads(api).some((c) => c.path.includes("q=ana"))).toBe(true));
-    expect(within(screen.getByRole("combobox", { name: "Status" })).getByRole("option", { name: "Waiting for resources" })).toBeInTheDocument();
+    expect(within(screen.getByRole("combobox", { name: "Status" })).getAllByRole("option").map((o) => o.textContent)).toEqual(["Any status", "Executing", "Waiting", "Available", "Not ready"]);
+    expect(within(screen.getByRole("combobox", { name: "Waiting for" })).getAllByRole("option").map((o) => o.textContent)).toEqual(["Anyone", "You", "A colleague", "Their team", "Capacity", "Orbit"]);
   });
 
   test("a new department; a rename and an archive name the version read, and an archive with members asks where they go", async () => {
@@ -181,7 +194,8 @@ describe("the office: its overview", () => {
     await waitFor(() => expect(rosterReads(api).length).toBe(before + 1));
     expect(screen.getByText(/^Data as of /)).toBeInTheDocument();
     act(() => FakeEventSource.last("/api/events").onerror?.());
-    expect(await screen.findByText("Connection lost — reconnecting…")).toBeInTheDocument();
+    // A lost stream says since when, and that what is shown was read before it and may be behind.
+    expect(await screen.findByText(/^Connection lost at .+ — reconnecting\. What is shown was read at .+ and may be behind\.$/)).toBeInTheDocument();
   });
 });
 
@@ -384,12 +398,13 @@ describe("the office: who leads it, and what its employees run on by default", (
           ],
         }),
       )
+      .on("GET", "/api/office/operations", () => officeOperations())
       .on("POST", `/api/office/appointments/${APPOINTMENT_ID}/suspend`, () => appointmentView({ id: APPOINTMENT_ID, role: "ceo", departmentId: null, departmentName: null, employeeId: EVE, employeeName: "Eve", state: "suspended", version: 4 }));
     const go = show();
     const directorRoom = await screen.findByRole("region", { name: "Director's Office" });
     expect(directorRoom).toHaveTextContent("CEO: Eve");
     const eveCard = within(directorRoom).getByRole("article", { name: "Eve" });
-    expect(within(eveCard).getByText("Working")).toBeInTheDocument();
+    expect(within(eveCard).getByText("Executing")).toBeInTheDocument();
     expect(eveCard.textContent).toContain("Annual plan");
     const accountingRoom = screen.getByRole("region", { name: "Accounting" });
     expect(accountingRoom).toHaveTextContent("(1 member)");
@@ -442,7 +457,8 @@ describe("the office: who leads it, and what its employees run on by default", (
   test("switching between Floor and List views preserves employee profile and assign-work actions", async () => {
     fakeApi()
       .on("GET", "/api/connections", () => connectionsView())
-      .on("GET", "/api/office/roster", () => roster());
+      .on("GET", "/api/office/roster", () => roster())
+      .on("GET", "/api/office/operations", () => officeOperations());
     const go = show();
     await screen.findByRole("region", { name: "Accounting" });
     const modeGroup = screen.getByRole("group", { name: "Office view mode" });
@@ -490,9 +506,9 @@ describe("the office: who leads it, and what its employees run on by default", (
     expect(screen.getByRole("button", { name: "Cozy view" })).toHaveAttribute("aria-pressed", "true");
     await userEvent.click(screen.getByRole("button", { name: "Cozy view" }));
 
-    // Live pulse toggle
-    await userEvent.click(screen.getByRole("button", { name: "Live pulse" }));
-    expect(screen.getByRole("region", { name: "Live pulse" })).toBeInTheDocument();
+    // The pulse: what changed since this page was opened (it knows no earlier change)
+    await userEvent.click(screen.getByRole("button", { name: "Since you opened this page" }));
+    expect(screen.getByRole("region", { name: "Since you opened this page" })).toBeInTheDocument();
 
     // Collapse & expand Accounting room
     const accounting = screen.getByRole("region", { name: "Accounting" });
@@ -547,7 +563,7 @@ describe("the office: who leads it, and what its employees run on by default", (
     await userEvent.click(within(ceoWizard).getByRole("button", { name: "Cancel" }));
     // Once a CEO exists, all Hire CEO buttons vanish.
     hasCeo = true;
-    pushApp("office.changed", { areas: ["roster"], missionId: null, version: 2 });
+    pushApp("office.changed", { areas: ["roster"], missionId: null, version: 8 });
     await waitFor(() => expect(screen.queryByRole("button", { name: "Hire CEO" })).toBeNull());
   });
 
@@ -572,7 +588,11 @@ describe("the office: who leads it, and what its employees run on by default", (
       .on("GET", `/api/employees/${EMP_ANA}`, () => employeeDetail())
       .on("PATCH", `/api/employees/${EMP_ANA}`, () => employeeDetail({ profileRevision: 3 }));
     show();
-    await userEvent.click(await screen.findByRole("button", { name: "Change AI model for Ana" }));
+    const modelChip = await screen.findByRole("button", { name: /: Change AI model for Ana$/ });
+    // Its name starts with the words it shows, so a voice user can say what they see (WCAG 2.5.3).
+    expect(modelChip.textContent).not.toBe("");
+    expect(modelChip).toHaveAccessibleName(`${modelChip.textContent}: Change AI model for Ana`);
+    await userEvent.click(modelChip);
     const dialog = await screen.findByRole("dialog", { name: "Change model — Ana" });
     await userEvent.selectOptions(await within(dialog).findByRole("combobox", { name: /^AI connection/ }), CONN_CODEX);
     await userEvent.selectOptions(within(dialog).getByRole("combobox", { name: /^Effort/ }), "high");
@@ -625,7 +645,7 @@ describe("the office: who leads it, and what its employees run on by default", (
     expect(patches[1]?.headers["if-match"]).toBe('"7"');
   });
 
-  test("zero active attempts and one employee waiting for information: Working is 0, Waiting / blocked is 1, and summary counts agree with filter results", async () => {
+  test("no live run and one employee waiting for the owner's answer: Executing is 0, Waiting is 1, and each count agrees with what its filter shows", async () => {
     const waitingAna = employeeCard({
       availability: "busy",
       workLabel: "waiting_info",
@@ -655,32 +675,29 @@ describe("the office: who leads it, and what its employees run on by default", (
       .on("GET", "/api/connections", () => connectionsView())
       .on("GET", "/api/office/roster", (_, url) => {
         const s = url.searchParams.get("status");
-        const emps = s === "working" ? [] : s === "waiting" || s === "waiting_info" || s === null ? [waitingAna] : [];
+        const emps = s === "executing" ? [] : s === "waiting" || s === null ? [waitingAna] : [];
         return roster({ employees: emps, counts });
       });
     show();
 
     await screen.findByRole("region", { name: "Accounting" });
-    // Summary line separates active working (0) from waiting (1) and shows split Needs me counts.
-    expect(screen.getByText(/1 employee · 0 ready · 0 working · 1 waiting · 0 not ready · 1 queued/)).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "2 need you (1 review, 1 clarification)" })).toBeInTheDocument();
+    // Company-wide counts, each in its own unit: nobody executes, one employee waits, two decisions are the owner's.
+    const executingTile = screen.getByRole("button", { name: "Executing: 0 employees in the company. Show only them" });
+    expect(screen.getByRole("button", { name: "Waiting: 1 employee in the company. Show only them" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Decisions for you: 2 decisions. Open Needs me" })).toBeInTheDocument();
+    // The floor says the same of the employees it shows, by state -- never by where a figure stands.
+    expect(screen.getByText("On the floor, 1 shown: 0 executing, 1 waiting, 0 available, 0 not ready.")).toBeInTheDocument();
 
-    // Stat cards show Working = 0 and Waiting / blocked = 1.
-    const workingCard = screen.getByRole("button", { name: /Working\s*0/ });
-    const waitingCard = screen.getByRole("button", { name: /Waiting \/ blocked\s*1/ });
-    expect(workingCard).toBeInTheDocument();
-    expect(waitingCard).toBeInTheDocument();
-
-    // Clicking Working filters status=working and shows 0 employees (agrees with count 0).
-    await userEvent.click(workingCard);
-    await waitFor(() => expect(rosterReads(api).some((c) => c.path.includes("status=working"))).toBe(true));
+    // Executing shows nobody (agrees with its count 0).
+    await userEvent.click(executingTile);
+    await waitFor(() => expect(rosterReads(api).some((c) => c.path.includes("status=executing"))).toBe(true));
     await waitFor(() => expect(screen.queryByRole("article", { name: "Ana" })).toBeNull());
     expect(screen.getAllByText(/No employee here matches/).length).toBeGreaterThan(0);
 
-    // Clicking Waiting / blocked filters status=waiting and shows Ana (agrees with count 1).
-    await userEvent.click(waitingCard);
+    // Waiting shows Ana (agrees with its count 1), saying who she waits for.
+    await userEvent.click(screen.getByRole("button", { name: "Waiting: 1 employee in the company. Show only them" }));
     await waitFor(() => expect(rosterReads(api).some((c) => c.path.includes("status=waiting"))).toBe(true));
-    expect(await screen.findByRole("article", { name: "Ana" })).toBeInTheDocument();
-    expect(within(screen.getByRole("article", { name: "Ana" })).getByText("Waiting for information")).toBeInTheDocument();
+    const ana = await screen.findByRole("article", { name: "Ana" });
+    expect(within(ana).getByText("Waiting for your answer")).toBeInTheDocument();
   });
 });

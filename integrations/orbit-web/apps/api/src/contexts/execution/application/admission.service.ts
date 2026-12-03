@@ -55,6 +55,9 @@ interface PendingConversation {
 }
 
 const EMPLOYEE_RUNNING = "Its employee is running work now: this answer starts once that run ends.";
+// An attempt of an employee whose other run (an attempt, or its answer in CEO Chat) is live: it waits, and says so (0.8.2;
+// before, it was left out of the pass and showed no wait at all).
+const ATTEMPT_BEHIND = "Its employee is running other work now: this attempt starts once that run ends.";
 
 interface PendingRow {
   run: Row;
@@ -63,6 +66,8 @@ interface PendingRow {
   runtime: string;
   scratchCommitted: boolean;
   missionId: string;
+  // A run of its employee (an attempt, or an answer in CEO Chat) is live now.
+  busy: boolean;
 }
 
 @Injectable()
@@ -81,14 +86,19 @@ export class AdmissionService {
   async pass(owner: string, policy: AdmissionPolicy, leaseMs: number): Promise<PassResult> {
     return this.db.tx(async () => {
       const capacity = await this.resources.capacity(true);
-      const pending = await this.pending();
+      const all = await this.pending();
       const conversations = await this.pendingConversations();
-      if (pending.length === 0 && conversations.length === 0) return { admitted: [], held: [] };
+      if (all.length === 0 && conversations.length === 0) return { admitted: [], held: [] };
       const waits: ConversationHeld[] = [];
       for (const c of conversations.filter((x) => x.busy)) {
         const h = await this.holdConversation(c.run, { kind: "wait", code: "employee_running", reason: EMPLOYEE_RUNNING });
         if (h !== null) waits.push(h);
       }
+      // One live run per employee: an attempt whose employee runs something else now is no candidate -- it waits, saying
+      // why (its code and words written only when they changed).
+      // An attempt that can never start as configured keeps that verdict and its open decision meanwhile.
+      for (const p of all.filter((x) => x.busy && String(x.run.state) !== "unschedulable")) await this.hold(p, { kind: "wait", runId: String(p.run.id), orbitId: String(p.run.account_id), code: "employee_running", reason: ATTEMPT_BEHIND });
+      const pending = all.filter((x) => !x.busy);
       const free = conversations.filter((x) => !x.busy);
       const accounts = new Map<string, AccountState>();
       for (const id of [...new Set([...pending.map((p) => String(p.run.account_id)), ...free.map((c) => c.run.orbitId)])].sort()) {
@@ -196,19 +206,20 @@ export class AdmissionService {
   private async pending(): Promise<PendingRow[]> {
     const rows = await this.db.query(
       `SELECT r.*, e.resource_revision AS current_resources, er.profile AS resource_profile, a.mission_id,
-              EXISTS (SELECT 1 FROM workforce.storage_usage su WHERE su.account_id = r.account_id AND su.category = 'scratch' AND su.owner_ref = r.assignment_id::text) AS scratch_committed
+              EXISTS (SELECT 1 FROM workforce.storage_usage su WHERE su.account_id = r.account_id AND su.category = 'scratch' AND su.owner_ref = r.assignment_id::text) AS scratch_committed,
+              -- One live run per employee: a new attempt waits until its employee's previous one -- an attempt, or its
+              -- answer in CEO Chat -- has ended.
+              (EXISTS (SELECT 1 FROM workforce.runs o WHERE o.account_id = r.account_id AND o.employee_id = r.employee_id AND o.id <> r.id AND o.state IN ('starting', 'running', 'unknown'))
+               OR EXISTS (SELECT 1 FROM workforce.conversation_runs c WHERE c.account_id = r.account_id AND c.employee_id = r.employee_id AND c.state IN ('starting', 'running'))) AS busy
        FROM workforce.runs r
        JOIN workforce.employees e ON e.account_id = r.account_id AND e.id = r.employee_id
        JOIN workforce.employee_resources er ON er.account_id = e.account_id AND er.employee_id = e.id AND er.revision = e.resource_revision
        JOIN workforce.assignments a ON a.account_id = r.account_id AND a.id = r.assignment_id
        WHERE r.state IN ('requested', 'waiting_for_resources', 'unschedulable')
-         -- One live run per employee: a new attempt waits until its employee's previous one -- an attempt, or its answer
-         -- in CEO Chat -- has ended.
-         AND NOT EXISTS (SELECT 1 FROM workforce.runs o WHERE o.account_id = r.account_id AND o.employee_id = r.employee_id AND o.id <> r.id AND o.state IN ('starting', 'running', 'unknown'))
-         AND NOT EXISTS (SELECT 1 FROM workforce.conversation_runs c WHERE c.account_id = r.account_id AND c.employee_id = r.employee_id AND c.state IN ('starting', 'running'))
-       ORDER BY r.waiting_since, r.id LIMIT 500 FOR UPDATE OF r SKIP LOCKED`,
+       -- Candidates first: attempts held behind their employee's other run never crowd them out of a pass.
+       ORDER BY busy, r.waiting_since, r.id LIMIT 500 FOR UPDATE OF r SKIP LOCKED`,
     );
-    return rows.map((r) => ({ run: r, profile: r.resource_profile as ResourceProfile, resourceRevision: Number(r.current_resources), runtime: String((r.requested as { runtime?: string }).runtime ?? "claude"), scratchCommitted: r.scratch_committed === true, missionId: String(r.mission_id) }));
+    return rows.map((r) => ({ run: r, profile: r.resource_profile as ResourceProfile, resourceRevision: Number(r.current_resources), runtime: String((r.requested as { runtime?: string }).runtime ?? "claude"), scratchCommitted: r.scratch_committed === true, missionId: String(r.mission_id), busy: r.busy === true }));
   }
 
   private async admit(p: PendingRow, c: Candidate, owner: string, leaseMs: number): Promise<void> {
@@ -221,7 +232,7 @@ export class AdmissionService {
     if (!p.scratchCommitted) await this.resources.commit(orbitId, "scratch", String(p.run.assignment_id), p.profile.scratchStorageMiB);
     const evidence = { requested: { ...p.profile, modelPlane: mp }, applied: null, observed: null };
     await this.db.query(
-      `UPDATE workforce.runs SET state = 'starting', resource_revision = $3, resources = $4::jsonb, waiting_reason = NULL, lease_owner = $5, lease_until = $6, updated_at = $7, version = version + 1 WHERE account_id = $1 AND id = $2`,
+      `UPDATE workforce.runs SET state = 'starting', resource_revision = $3, resources = $4::jsonb, waiting_reason = NULL, waiting_code = NULL, lease_owner = $5, lease_until = $6, updated_at = $7, version = version + 1 WHERE account_id = $1 AND id = $2`,
       [orbitId, runId, p.resourceRevision, jsonParam(evidence), owner, new Date(Date.now() + leaseMs).toISOString(), at],
     );
     const actor = systemActor(orbitId, "admission", `admission:${runId}`);
@@ -235,9 +246,9 @@ export class AdmissionService {
     const orbitId = String(p.run.account_id);
     const runId = String(p.run.id);
     const state = v.kind === "unschedulable" ? "unschedulable" : "waiting_for_resources";
-    const changed = String(p.run.state) !== state || String(p.run.waiting_reason ?? "") !== v.reason;
+    const changed = String(p.run.state) !== state || String(p.run.waiting_reason ?? "") !== v.reason || String(p.run.waiting_code ?? "") !== v.code;
     if (!changed) return;
-    await this.db.query("UPDATE workforce.runs SET state = $3, waiting_reason = $4, updated_at = $5, version = version + 1 WHERE account_id = $1 AND id = $2", [orbitId, runId, state, v.reason, new Date().toISOString()]);
+    await this.db.query("UPDATE workforce.runs SET state = $3, waiting_reason = $4, waiting_code = $5, updated_at = $6, version = version + 1 WHERE account_id = $1 AND id = $2", [orbitId, runId, state, v.reason, v.code, new Date().toISOString()]);
     const actor = systemActor(orbitId, "admission", `admission:${runId}`);
     if (String(p.run.state) !== state) await this.outbox.append(actor.command, [{ type: state === "unschedulable" ? "RunUnschedulable" : "RunWaitingForResources", aggregateType: "run", aggregateId: runId, aggregateVersion: Number(p.run.version) + 1, missionId: p.missionId, payload: { code: v.code, reason: v.reason } }]);
     const dedupKey = `unschedulable:${String(p.run.assignment_id)}`;

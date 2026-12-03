@@ -41,7 +41,8 @@ const light: Theme = {
   colorNeutralStroke2: "#eae7df",
   colorNeutralForeground1: "#1f1e1b",
   colorNeutralForeground2: "#525049",
-  colorNeutralForeground3: "#76736a",
+  // Secondary text: at least 4.5:1 on every light surface it is drawn on (WCAG 1.4.3; was #76736a, 3.7-4.3:1).
+  colorNeutralForeground3: "#67645c",
   colorNeutralForeground4: "#9a968c",
   colorNeutralBackgroundDisabled: "#eeece6",
   colorNeutralForegroundDisabled: "#7d796f",
@@ -65,7 +66,8 @@ const dark: Theme = {
   colorNeutralStroke2: "#2e2d28",
   colorNeutralForeground1: "#efede8",
   colorNeutralForeground2: "#c5c2b9",
-  colorNeutralForeground3: "#969288",
+  // Secondary text: at least 4.5:1 on every dark surface, a selected row included (was #969288, 4.0:1 there).
+  colorNeutralForeground3: "#a8a49a",
   colorNeutralForeground4: "#716e66",
   colorNeutralBackgroundDisabled: "#2d2c28",
   colorNeutralForegroundDisabled: "#8a867c",

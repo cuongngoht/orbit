@@ -5,19 +5,25 @@
 //
 // A question says who asked it -- read from its mission -- and, when it came from a part of a team, that its lead moved
 // it up: what reaches the person from below is only what is theirs to decide. Its words are the server's, plain text.
+//
+// NOTICES (0.8.2) are apart from the decisions: a report delivered to the owner is read and marked as read, never
+// decided, and never counted among what waits for a decision. A live re-read keeps the pages loaded and the place in the
+// list; another tab or category is another read, never shown under this one.
 import { Badge, Button, Field, Link, MessageBar, MessageBarBody, Spinner, Tab, TabList, Text, Textarea, makeStyles, mergeClasses, shorthands, tokens } from "@fluentui/react-components";
 import { Clock16Regular } from "@fluentui/react-icons";
 import { ShieldClearIcon } from "../../components/SectionIcons";
-import { INBOX_KIND_TEXT, type Inbox, type InboxCategory, type InboxCounts, type InboxItem, type MissionDetail } from "@orbit-web/contracts";
+import { INBOX_CATEGORIES, INBOX_KIND_TEXT, NOTICE_KINDS, type Inbox, type InboxCategory, type InboxCounts, type InboxItem, type MissionDetail } from "@orbit-web/contracts";
 import { useState } from "react";
-import type { OfficePage } from "../../hooks/useHashRoute";
+import type { OfficeGo, OfficeParams } from "../../hooks/useHashRoute";
 import { useResource } from "../../hooks/useResource";
 import { useI18n } from "../../i18n";
-import { errorText } from "../../services/api";
 import { office, useOfficeRead } from "./api";
+import { usePagedList } from "./pagedList";
 import { AsOf, Callout, EmptyState, ProblemBar, humanizeActor, useAction, useOfficeStyles, when } from "./parts";
 
-type Go = (page: OfficePage, item?: string | null, tab?: string | null) => void;
+type Go = OfficeGo;
+
+const isNotice = (item: InboxItem): boolean => NOTICE_KINDS.includes(item.kind);
 
 const OPERATOR_COMMAND = "node dist/cli/governance.js budget set";
 
@@ -89,13 +95,15 @@ function Item({ item, go, onDone }: { item: InboxItem; go: Go; onDone: () => voi
       if (a) go("employee", a.employeeId, "resources");
     });
   const open = item.state === "open";
+  const notice = isNotice(item);
   const canCommand = item.assignmentId !== null && version !== null;
-  const accent = !open ? s.accentClosed : item.kind === "unschedulable" || item.kind === "blocked" ? s.accentDanger : item.kind === "acceptance" ? s.accentImportant : s.accentWarning;
+  const accent = !open || notice ? s.accentClosed : item.kind === "unschedulable" || item.kind === "blocked" ? s.accentDanger : item.kind === "acceptance" ? s.accentImportant : s.accentWarning;
+  const acknowledge = () => void act.run(() => office.acknowledge(item.id)).then((ok) => ok && onDone());
   return (
     <li className={mergeClasses(o.card, s.cardAccent, accent)} aria-label={item.title}>
       <div className={o.between}>
         <div className={o.row}>
-          <Badge appearance="tint" color={item.kind === "unschedulable" || item.kind === "blocked" ? "danger" : item.kind === "acceptance" ? "important" : "warning"} style={{ borderRadius: "9999px" }}>
+          <Badge appearance="tint" color={notice ? "informative" : item.kind === "unschedulable" || item.kind === "blocked" ? "danger" : item.kind === "acceptance" ? "important" : "warning"} style={{ borderRadius: "9999px" }}>
             {INBOX_KIND_TEXT[item.kind]}
           </Badge>
           <Text weight="semibold" size={300} className={o.wrap}>
@@ -121,11 +129,16 @@ function Item({ item, go, onDone }: { item: InboxItem; go: Go; onDone: () => voi
           {t("office.inbox.waiting", { what: waiting })}
         </Callout>
       )}
+      {open && notice && (
+        <Text size={200} className={o.muted}>
+          {t("office.inbox.noticeNote")}
+        </Text>
+      )}
       {!open && (
         <div className={o.inset}>
           <Text size={200} className={o.muted}>
-            {item.state === "resolved" ? t("office.inbox.stateResolved") : item.state === "expired" ? t("office.inbox.stateExpired") : t("office.inbox.stateWithdrawn")} {when(item.resolvedAt)}
-            {item.resolution ? `: ${item.resolution}` : ""}
+            {notice && item.state === "resolved" ? t("office.inbox.stateRead") : item.state === "resolved" ? t("office.inbox.stateResolved") : item.state === "expired" ? t("office.inbox.stateExpired") : t("office.inbox.stateWithdrawn")} {when(item.resolvedAt)}
+            {item.resolution && !notice ? `: ${item.resolution}` : ""}
           </Text>
         </div>
       )}
@@ -180,6 +193,11 @@ function Item({ item, go, onDone }: { item: InboxItem; go: Go; onDone: () => voi
               {t("office.inbox.cancelWork")}
             </Button>
           )}
+          {open && notice && (
+            <Button className={o.touch} appearance="primary" disabled={act.busy} onClick={acknowledge}>
+              {t("office.inbox.markRead")}
+            </Button>
+          )}
         </div>
         <Link className="orbit-target" as="button" onClick={() => go("mission", item.missionId)}>
           {t("office.assign.openWork")}
@@ -195,47 +213,41 @@ function countsOf(data: Inbox): InboxCounts {
   const openItems = data.items.filter((i) => i.state === "open");
   const reviews = openItems.filter((i) => i.kind === "acceptance").length;
   const clarifications = openItems.filter((i) => i.kind === "information").length;
+  const notices = openItems.filter((i) => NOTICE_KINDS.includes(i.kind)).length;
   const other = Math.max(0, data.open - reviews - clarifications);
-  return { total: data.open, reviews, clarifications, other };
+  return { total: data.open, reviews, clarifications, other, notices };
 }
 
+// Whether an open item belongs to a category: `all` is every decision, notices apart.
 function matchesCategory(item: InboxItem, category: InboxCategory): boolean {
+  if (category === "notices") return isNotice(item);
+  if (isNotice(item)) return false;
   if (category === "reviews") return item.kind === "acceptance";
   if (category === "clarifications") return item.kind === "information";
   if (category === "other") return item.kind !== "acceptance" && item.kind !== "information";
   return true;
 }
 
+const categoryOf = (v: string | undefined): InboxCategory => ((INBOX_CATEGORIES as readonly string[]).includes(v ?? "") ? (v as InboxCategory) : "all");
+
 function Items({ first, state, category, go, onDone }: { first: Inbox; state: "open" | "history"; category: InboxCategory; go: Go; onDone: () => void }) {
   const { t } = useI18n();
   const o = useOfficeStyles();
-  const [more, setMore] = useState<InboxItem[]>([]);
-  const [cursor, setCursor] = useState(first.nextCursor);
-  const [loading, setLoading] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const merged = [...first.items, ...more.filter((m) => !first.items.some((x) => x.id === m.id))];
-  const items = state === "open" && category !== "all" ? merged.filter((i) => matchesCategory(i, category)) : merged;
-  const loadMore = async () => {
-    setLoading(true);
-    setError(null);
-    try {
-      const next = await office.inbox(state, cursor, category);
-      setMore((x) => [...x, ...next.items]);
-      setCursor(next.nextCursor);
-    } catch (err) {
-      setError(errorText(err));
-    } finally {
-      setLoading(false);
-    }
-  };
+  const paged = usePagedList(first, {
+    itemsOf: (p: Inbox) => p.items,
+    cursorOf: (p: Inbox) => p.nextCursor,
+    fetchPage: (cursor, signal) => office.inbox(state, cursor, state === "open" ? category : "all", signal),
+    idOf: (i: InboxItem) => i.id,
+  });
+  const items = state === "open" ? paged.items.filter((i) => i.state !== "open" || matchesCategory(i, category)) : paged.items;
   return (
     <>
       {items.length === 0 ? (
         <EmptyState
           icon={<ShieldClearIcon size={22} />}
           tone="success"
-          title={state === "open" ? (category === "all" ? t("office.inbox.emptyOpenTitle") : t("office.inbox.emptyCategoryTitle")) : t("office.inbox.emptyHistoryTitle")}
-          body={state === "open" ? (category === "all" ? t("office.inbox.emptyOpenBody") : t("office.inbox.emptyCategoryBody")) : t("office.inbox.emptyHistoryBody")}
+          title={state === "open" ? (category === "all" ? t("office.inbox.emptyOpenTitle") : category === "notices" ? t("office.inbox.emptyNoticesTitle") : t("office.inbox.emptyCategoryTitle")) : t("office.inbox.emptyHistoryTitle")}
+          body={state === "open" ? (category === "all" ? t("office.inbox.emptyOpenBody") : category === "notices" ? t("office.inbox.emptyNoticesBody") : t("office.inbox.emptyCategoryBody")) : t("office.inbox.emptyHistoryBody")}
         />
       ) : (
         <ul className={o.list} aria-label={state === "open" ? t("office.inbox.listOpenAria") : t("office.inbox.listHistoryAria")}>
@@ -244,15 +256,15 @@ function Items({ first, state, category, go, onDone }: { first: Inbox; state: "o
           ))}
         </ul>
       )}
-      {error && (
+      {paged.error && (
         <MessageBar intent="error">
-          <MessageBarBody>{error}</MessageBarBody>
+          <MessageBarBody>{paged.error}</MessageBarBody>
         </MessageBar>
       )}
-      {cursor !== null && (
+      {paged.hasMore && (
         <div>
-          <Button disabled={loading} onClick={() => void loadMore()}>
-            {loading ? t("office.overview.loading") : t("office.overview.loadMore")}
+          <Button disabled={paged.loadingMore} onClick={paged.loadMore}>
+            {paged.loadingMore ? t("office.overview.loading") : t("office.overview.loadMore")}
           </Button>
         </div>
       )}
@@ -260,12 +272,13 @@ function Items({ first, state, category, go, onDone }: { first: Inbox; state: "o
   );
 }
 
-export function InboxPage({ go }: { go: Go }) {
+export function InboxPage({ go, params = null }: { go: Go; params?: OfficeParams | null }) {
   const { t } = useI18n();
   const o = useOfficeStyles();
   const [state, setState] = useState<"open" | "history">("open");
-  const [category, setCategory] = useState<InboxCategory>("all");
-  const inbox = useOfficeRead<Inbox>(() => office.inbox(state, null, state === "open" ? category : "all"), [state, category], ["inbox", "missions"]);
+  const [category, setCategory] = useState<InboxCategory>(() => categoryOf(params?.category));
+  // Another tab or category is another read: what is shown stays (the tabs and categories with it) until it answers.
+  const inbox = useOfficeRead<Inbox>((signal) => office.inbox(state, null, state === "open" ? category : "all", signal), [state, category], ["inbox", "missions"], null, { keepPrevious: true, versionOf: (i) => i.version });
   const counts = inbox.data !== null ? countsOf(inbox.data) : null;
   return (
     <div className={o.page}>
@@ -287,9 +300,9 @@ export function InboxPage({ go }: { go: Go }) {
             <Tab value="history">{t("office.inbox.tabHistory")}</Tab>
           </TabList>
         </div>
-        <AsOf at={inbox.data?.asOf ?? null} />
+        <AsOf at={inbox.data?.asOf ?? null} refreshError={inbox.refreshError} />
       </div>
-      {state === "open" && counts !== null && counts.total > 0 && (
+      {state === "open" && counts !== null && (counts.total > 0 || counts.notices > 0) && (
         <div className={o.row} role="group" aria-label={t("office.inbox.categoryAria")} style={{ gap: "6px", flexWrap: "wrap" }}>
           <Button size="small" appearance={category === "all" ? "primary" : "outline"} aria-pressed={category === "all"} onClick={() => setCategory("all")}>
             {t("office.inbox.catAll", { count: counts.total })}
@@ -305,9 +318,14 @@ export function InboxPage({ go }: { go: Go }) {
               {t("office.inbox.catOther", { count: counts.other })}
             </Button>
           )}
+          {(counts.notices > 0 || category === "notices") && (
+            <Button size="small" appearance={category === "notices" ? "primary" : "outline"} aria-pressed={category === "notices"} onClick={() => setCategory("notices")}>
+              {t("office.inbox.catNotices", { count: counts.notices })}
+            </Button>
+          )}
         </div>
       )}
-      {inbox.data === null ? (
+      {inbox.data === null || !inbox.current ? (
         inbox.error ? (
           <MessageBar intent="error">
             <MessageBarBody>{inbox.error}</MessageBarBody>
@@ -316,7 +334,7 @@ export function InboxPage({ go }: { go: Go }) {
           <Spinner label={t("office.inbox.reading")} />
         )
       ) : (
-        <Items key={`${state}:${category}:${inbox.data.asOf}:${inbox.data.version}`} first={inbox.data} state={state} category={category} go={go} onDone={() => void inbox.reload()} />
+        <Items key={`${state}:${category}`} first={inbox.data} state={state} category={category} go={go} onDone={() => void inbox.reload()} />
       )}
     </div>
   );

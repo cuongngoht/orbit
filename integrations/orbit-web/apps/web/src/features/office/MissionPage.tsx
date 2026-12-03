@@ -68,7 +68,6 @@ import { Markdown } from "../../components/Markdown";
 import {
   ASSIGNMENT_STATE_TEXT,
   DELIVERY_STATE_TEXT,
-  WORK_LABEL_TEXT,
   type AssignmentAction,
   type AssignmentTarget,
   type AssignmentView,
@@ -94,6 +93,7 @@ import { useI18n, type I18nContextValue, type MessageKey } from "../../i18n";
 import { bytesText } from "../resources/format";
 import { isNotServed, office, useOfficeRead, wholeRoster, type AssignmentCommand } from "./api";
 import { AsOf, Callout, EmployeeAvatar, ProblemBar, RUN_STATE_KEYS, StateBadge, humanizeActor, humanizeWaitingOn, short, useAction, useOfficeStyles, when, whenSeconds } from "./parts";
+import { presenceOf, presenceSentence } from "./presence";
 import { MissionCommunication } from "./MissionThread";
 import { QueuedBehindCallout } from "./QueuedBehindCallout";
 import { RunDetails } from "./RunDetails";
@@ -1011,7 +1011,7 @@ function HandOverDialog({ a, onClose, onDone, onLoadLatest }: { a: AssignmentVie
                     <option value="">{t("office.mission.handOver.choose")}</option>
                     {candidates.map((e) => (
                       <option key={e.id} value={e.id}>
-                        {e.name} — {e.title} ({WORK_LABEL_TEXT[e.workLabel]})
+                        {e.name} — {e.title} ({presenceSentence(presenceOf(e))})
                       </option>
                     ))}
                   </Select>

@@ -11,17 +11,19 @@
 //   POST /api/assignments/:id/cancel | pause                   { reason? }
 //   POST /api/assignments/:id/resume | retry                   {}
 //   POST /api/assignments/:id/answer                           { answer }
-//   GET  /api/inbox?state=open|history&cursor=                 Needs me
+//   GET  /api/inbox?state=open|history&cursor=&category=       Needs me (`all` is every open decision; `notices` apart)
+//   POST /api/inbox/:id/acknowledge                            a notice read
 //   GET  /api/artifacts/:id/content                            an artifact's bytes (verified against its hash)
 //   GET  /api/missions/:id/data-shares                         what each lead shared with its parts (§9)
 //   POST /api/data-shares/:id/revoke                           take a share back: attempts holding it are stopped
 import { Body, Controller, Get, HttpCode, HttpStatus, Inject, Param, Post, Query, Req, Res, StreamableFile } from "@nestjs/common";
-import { INBOX_CATEGORIES, isWorkforceId, type CommandResult, type Inbox, type InboxCategory, type MissionDetail, type MissionList, type MissionMessages, type MissionTarget, type MissionTargetPreview } from "@orbit-web/contracts";
+import { INBOX_CATEGORIES, isWorkforceId, type CommandResult, type Inbox, type InboxCategory, type InboxItem, type MissionDetail, type MissionList, type MissionMessages, type MissionTarget, type MissionTargetPreview } from "@orbit-web/contracts";
 import type { Request, Response } from "express";
 import { ApiError, notFound } from "../../../common/errors.js";
 import { ArtifactStore } from "../../execution/infrastructure/artifact-store.js";
 import { ownerActor } from "../../shared/application/commands.js";
 import { expectedVersion, sendStored } from "../../shared/presentation/http.js";
+import { DeliveriesService } from "../application/deliveries.service.js";
 import { MissionQueries } from "../application/mission.queries.js";
 import { MissionsService } from "../application/missions.service.js";
 import { TeamService } from "../application/team.service.js";
@@ -46,6 +48,7 @@ export class MissionsController {
     @Inject(MissionQueries) private readonly queries: MissionQueries,
     @Inject(ArtifactStore) private readonly artifacts: ArtifactStore,
     @Inject(TeamService) private readonly team: TeamService,
+    @Inject(DeliveriesService) private readonly deliveries: DeliveriesService,
   ) {}
 
   @Get("missions")
@@ -159,6 +162,13 @@ export class MissionsController {
   inbox(@Query("state") state?: string, @Query("cursor") cursor?: string, @Query("category") category?: string): Promise<Inbox> {
     const cat: InboxCategory = category !== undefined && (INBOX_CATEGORIES as readonly string[]).includes(category) ? (category as InboxCategory) : "all";
     return this.queries.inbox(ownerActor().command.orbitId, { open: state !== "history", cursor: cursor !== undefined && isWorkforceId(cursor) ? cursor : null, category: cat });
+  }
+
+  // A notice (a report delivered to Needs me) read: it leaves the open items.
+  @Post("inbox/:id/acknowledge")
+  @HttpCode(HttpStatus.OK)
+  acknowledge(@Param("id") id: string): Promise<InboxItem> {
+    return this.deliveries.acknowledge(ownerActor(), id);
   }
 
   // The bytes of an artifact of the session's account, verified against their hash before they are sent. Never shown as

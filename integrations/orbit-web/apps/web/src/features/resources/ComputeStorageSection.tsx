@@ -44,7 +44,7 @@ export function useResourceSummary() {
   useAppEvent("office.changed", (e) => {
     if (e.data.areas.includes("roster") || e.data.areas.includes("missions")) setChanged((x) => x + 1);
   });
-  return useResource<ResourceSummary>(() => get("/api/office/resources"), [generation, changed]);
+  return useResource<ResourceSummary>(() => get("/api/office/resources"), [], { refreshKey: `${generation}:${changed}` });
 }
 
 function Stat({ label, value }: { label: string; value: string | number }) {

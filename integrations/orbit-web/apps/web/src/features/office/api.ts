@@ -24,6 +24,7 @@ import type {
   HireEmployeeRequest,
   Inbox,
   InboxCategory,
+  InboxItem,
   MissionAccepted,
   MissionDetail,
   MissionList,
@@ -33,10 +34,12 @@ import type {
   OccurrenceView,
   Office,
   OfficeArea,
+  OfficeOperations,
   ReplaceAppointmentRequest,
   ResolveDeliveryRequest,
   ResourcePreset,
   Roster,
+  ResponsibleKind,
   RosterStatusFilter,
   ScheduleRule,
   ScheduleRun,
@@ -47,8 +50,8 @@ import type {
   UpdateScheduleRequest,
   TeamRoomChange,
 } from "@orbit-web/contracts";
-import { useState } from "react";
-import { useResource, type Resource } from "../../hooks/useResource";
+import { useEffect, useRef, useState } from "react";
+import { useResource, type Loader, type Resource } from "../../hooks/useResource";
 import { ApiError, get, idempotent, ifMatch, send } from "../../services/api";
 import { useAppEvent, useAppStream } from "../../services/events/AppEvents";
 
@@ -57,6 +60,8 @@ export interface RosterQuery {
   department: string | null;
   q: string;
   status: RosterStatusFilter | null;
+  // Only employees waiting on this party (owner, employee, team, capacity, orbit): what the Overview's counts link to.
+  waitingFor?: ResponsibleKind | null;
   cursor?: string | null;
 }
 
@@ -82,7 +87,10 @@ export interface ProfileRevisionContent {
 export type AppointmentChange = "suspend" | "reinstate" | "revoke";
 
 export const office = {
-  roster: (r: RosterQuery) => get<Roster>(`/api/office/roster${query({ department: r.department, q: r.q.trim(), status: r.status, cursor: r.cursor ?? null })}`),
+  roster: (r: RosterQuery, signal?: AbortSignal) =>
+    get<Roster>(`/api/office/roster${query({ department: r.department, q: r.q.trim(), status: r.status, waitingFor: r.waitingFor ?? null, cursor: r.cursor ?? null })}`, signal),
+  // Every employee's operational status with the company's and each department's counts, from one snapshot (0.8.2).
+  operations: (cursor: string | null = null, signal?: AbortSignal) => get<OfficeOperations>(`/api/office/operations${query({ cursor })}`, signal),
   setUp: (body: SetUpOfficeRequest) => send<Office>("POST", "/api/office/setup", body),
   createDepartment: (name: string) => send<Department>("POST", "/api/office/departments", { name }),
   renameDepartment: (d: Department, name: string) => send<Department>("PATCH", `/api/office/departments/${id(d.id)}`, { name }, ifMatch(d.version)),
@@ -101,7 +109,7 @@ export const office = {
   templates: () => get<EmployeeTemplate[]>("/api/office/templates"),
   presets: () => get<ResourcePreset[]>("/api/office/resource-presets"),
   hire: (body: HireEmployeeRequest) => send<EmployeeDetail>("POST", "/api/employees", body),
-  employee: (employeeId: string) => get<EmployeeDetail>(`/api/employees/${id(employeeId)}`),
+  employee: (employeeId: string, signal?: AbortSignal) => get<EmployeeDetail>(`/api/employees/${id(employeeId)}`, signal),
   profileRevision: (employeeId: string, revision: number) => get<ProfileRevisionContent>(`/api/employees/${id(employeeId)}/revisions/${revision}`),
   updateEmployee: (e: EmployeeDetail, body: UpdateEmployeeRequest) => send<EmployeeDetail>("PATCH", `/api/employees/${id(e.id)}`, body, ifMatch(e.version)),
   updateResources: (e: EmployeeDetail, body: UpdateResourcesRequest) => send<EmployeeDetail>("PATCH", `/api/employees/${id(e.id)}/resources`, body, ifMatch(e.version)),
@@ -112,8 +120,8 @@ export const office = {
   targetPreview: (target: MissionTarget) =>
     get<MissionTargetPreview>(`/api/missions/target${query({ kind: target.kind, employeeId: target.kind === "employee" ? target.employeeId : null, departmentId: target.kind === "department" ? target.departmentId : null })}`),
   createMission: (body: CreateMissionRequest, key: string) => send<MissionAccepted>("POST", "/api/missions", body, idempotent(key)),
-  missions: (state: "open" | "closed", cursor: string | null = null) => get<MissionList>(`/api/missions${query({ state, cursor })}`),
-  mission: (missionId: string) => get<MissionDetail>(`/api/missions/${id(missionId)}`),
+  missions: (state: "open" | "closed", cursor: string | null = null, signal?: AbortSignal) => get<MissionList>(`/api/missions${query({ state, cursor })}`, signal),
+  mission: (missionId: string, signal?: AbortSignal) => get<MissionDetail>(`/api/missions/${id(missionId)}`, signal),
   teamRoom: (missionId: string) => get<TeamRoomChange[]>(`/api/missions/${id(missionId)}/team-room`),
   // The mission's exchanges as one thread: work given, questions and answers, hand-ins with their files, reviews.
   messages: (missionId: string) => get<MissionMessages>(`/api/missions/${id(missionId)}/messages`),
@@ -124,8 +132,10 @@ export const office = {
   repin: (assignmentId: string, version: number) => send<CommandResult>("POST", `/api/assignments/${id(assignmentId)}/repin`, {}, ifMatch(version)),
   // What a lead shared with a part of its team, taken back: every attempt that holds it is stopped.
   revokeShare: (shareId: string) => send<{ id: string; revokedAt: string }>("POST", `/api/data-shares/${id(shareId)}/revoke`, {}),
-  inbox: (state: "open" | "history", cursor: string | null = null, category: InboxCategory = "all") =>
-    get<Inbox>(`/api/inbox${query({ state, cursor, category: state === "open" && category !== "all" ? category : null })}`),
+  inbox: (state: "open" | "history", cursor: string | null = null, category: InboxCategory = "all", signal?: AbortSignal) =>
+    get<Inbox>(`/api/inbox${query({ state, cursor, category: state === "open" && category !== "all" ? category : null })}`, signal),
+  // A notice (a report delivered to Needs me) read: it leaves the open items; nothing is decided.
+  acknowledge: (itemId: string) => send<InboxItem>("POST", `/api/inbox/${id(itemId)}/acknowledge`, {}),
   schedules: () => get<ScheduleView[]>("/api/schedules"),
   createSchedule: (body: CreateScheduleRequest) => send<ScheduleView>("POST", "/api/schedules", body),
   previewSchedule: (rule: ScheduleRule) => send<ScheduleRun[]>("POST", "/api/schedules/preview", { rule }),
@@ -152,6 +162,23 @@ export async function wholeRoster(department: string | null = null): Promise<Ros
   return { ...first, employees, nextCursor: cursor };
 }
 
+// How many pages of the operations snapshot a choice among every employee reads at most (a page holds OPERATIONS_PAGE).
+const MAX_OPERATIONS_PAGES = 20;
+
+// The whole company's operations, every page of its employees: an account-level action (assigning work, changing models)
+// chooses among all of them, never among the first page.
+export async function wholeOperations(signal?: AbortSignal): Promise<OfficeOperations> {
+  const first = await office.operations(null, signal);
+  const employees = [...first.employees];
+  let cursor = first.nextCursor;
+  for (let pages = 1; cursor !== null && pages < MAX_OPERATIONS_PAGES; pages++) {
+    const next = await office.operations(cursor, signal);
+    employees.push(...next.employees);
+    cursor = next.nextCursor;
+  }
+  return { ...first, employees, nextCursor: cursor };
+}
+
 // A route this Orbit Web does not serve (yet): schedules and deliveries come after the rest of the office, and until then
 // their routes answer 404 -- said as such by the page, never a crash and never "nothing scheduled".
 export const NOT_SERVED = "not_served" as const;
@@ -162,12 +189,52 @@ export const unlessNotServed = (err: unknown): typeof NOT_SERVED => {
 };
 
 // A read of the office, read again when the office says one of `areas` changed (or the mission it shows), and whenever
-// the app stream reopens -- nothing is replayed, so a page that was away reads again.
-export function useOfficeRead<T>(load: (() => Promise<T>) | null, deps: unknown[], areas: readonly OfficeArea[], missionId: string | null = null): Resource<T> {
+// the app stream reopens -- nothing is replayed, so a page that was away reads again. `deps` name WHAT is read (its
+// query); a notification is a re-read of the same thing, never a new query: what is shown stays until the new answer
+// lands, and a failed re-read keeps it (`refreshError`). Notifications are coalesced (one re-read per burst, `COALESCE_MS`),
+// one about a version the data shown already includes is not read again (`versionOf`), and a hidden page defers its
+// re-read until it is shown again.
+export const COALESCE_MS = 300;
+
+export interface OfficeReadOptions<T> {
+  keepPrevious?: boolean;
+  // The office version the data was read at (a roster's, the operations snapshot's): a notification for a version not
+  // newer than it is already in what is shown.
+  versionOf?: (data: T) => number;
+}
+
+export function useOfficeRead<T>(load: Loader<T> | null, deps: unknown[], areas: readonly OfficeArea[], missionId: string | null = null, options: OfficeReadOptions<T> = {}): Resource<T> {
   const { generation } = useAppStream();
-  const [changed, setChanged] = useState(0);
+  const [tick, setTick] = useState(0);
+  const res = useResource<T>(load, deps, { refreshKey: `${generation}:${tick}`, keepPrevious: options.keepPrevious ?? false });
+  const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const deferred = useRef(false);
+  const versionOf = options.versionOf;
+  const bump = (): void => {
+    timer.current = null;
+    if (typeof document !== "undefined" && document.hidden) {
+      deferred.current = true;
+      return;
+    }
+    setTick((n) => n + 1);
+  };
   useAppEvent("office.changed", (e) => {
-    if (e.data.areas.some((a) => areas.includes(a)) || (missionId !== null && e.data.missionId === missionId)) setChanged((n) => n + 1);
+    if (!(e.data.areas.some((a) => areas.includes(a)) || (missionId !== null && e.data.missionId === missionId))) return;
+    if (versionOf !== undefined && res.current && res.data !== null && versionOf(res.data) >= e.data.version) return;
+    if (timer.current === null) timer.current = setTimeout(bump, COALESCE_MS);
   });
-  return useResource<T>(load, [...deps, generation, changed]);
+  useEffect(() => {
+    const shown = (): void => {
+      if (document.hidden || !deferred.current) return;
+      deferred.current = false;
+      setTick((n) => n + 1);
+    };
+    document.addEventListener("visibilitychange", shown);
+    return () => {
+      document.removeEventListener("visibilitychange", shown);
+      if (timer.current !== null) clearTimeout(timer.current);
+      timer.current = null;
+    };
+  }, []);
+  return res;
 }

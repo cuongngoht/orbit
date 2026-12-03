@@ -58,7 +58,7 @@ export function CeoHome({ state, go }: { state: ExecutiveState; go: (conversatio
   const [recruiting, setRecruiting] = useState(false);
   const [changed, setChanged] = useState(0);
   useAppEvent("executive.conversation.created", () => setChanged((n) => n + 1));
-  const list = useResource<ExecutiveConversationList>(() => executive.conversations(), [changed]);
+  const list = useResource<ExecutiveConversationList>(() => executive.conversations(), [], { refreshKey: changed });
   const c = composerState(t, state);
   const run = async (work: () => Promise<{ conversationId: string }>): Promise<boolean> => {
     setBusy(true);

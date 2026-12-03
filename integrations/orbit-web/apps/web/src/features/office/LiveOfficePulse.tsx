@@ -1,18 +1,20 @@
-// LIVE OFFICE PULSE: lightweight, opt-in expandable activity ribbon driven by real roster transitions and `office.changed`
-// SSE events. Clicking any event focuses the employee on the floor or opens their mission; optional sound chime alerts
-// only when a teammate newly transitions into needing owner review or input.
+// LIVE OFFICE PULSE: what changed in the office while the page was open -- an employee that started executing, one that
+// now waits for the owner, one waiting on a colleague or capacity, one available again or no longer ready -- read off
+// two successive snapshots of the same office, never off a timer, a walker or a notification with nothing in it. Clicking
+// an event focuses the employee or opens their mission; an optional chime sounds only when an employee newly waits for
+// the owner. It says only what it saw: events from before the page opened are not in it.
 import { Link, Text, makeStyles, shorthands, tokens } from "@fluentui/react-components";
 import type { EmployeeCard } from "@orbit-web/contracts";
 import { useEffect, useRef, useState } from "react";
 import { useI18n, type I18nContextValue } from "../../i18n";
-import { useAppEvent } from "../../services/events/AppEvents";
 import { playNotificationChime } from "./floorPrefs";
+import { presenceColor, presenceOf, presenceSentence, type Presence } from "./presence";
 
 export interface PulseEvent {
   id: string;
   at: string;
   text: string;
-  tone: "brand" | "warning" | "success" | "neutral";
+  presence: Presence;
   employeeId?: string;
   missionId?: string;
 }
@@ -27,71 +29,45 @@ const timeText = (iso: string): string => {
   }
 };
 
-function diffEmployees(
-  prev: Map<string, EmployeeCard>,
-  next: EmployeeCard[],
-  t: I18nContextValue["t"],
-): { added: PulseEvent[]; shouldChime: boolean } {
+// What moved between two snapshots: a new state, or a new reason or party to wait for.
+const sameMoment = (a: Presence, b: Presence): boolean => a.kind === b.kind && a.label === b.label && a.who === b.who;
+
+function eventOf(e: EmployeeCard, p: Presence, asOf: string, t: I18nContextValue["t"]): PulseEvent {
+  const id = `pulse-${e.id}-${e.version}-${p.kind}-${p.label}`;
+  const at = p.since ?? asOf;
+  const missionId = e.holding?.missionId;
+  if (p.kind === "executing") return { id, at, presence: p, employeeId: e.id, missionId, text: e.holding && e.operational.activity?.kind === "work" ? t("office.floor.pulseStartedWork", { name: e.name, title: e.holding.title }) : t("office.floor.pulseNow", { name: e.name, what: p.label }) };
+  if (p.kind === "available") return { id, at, presence: p, employeeId: e.id, text: t("office.floor.pulseReady", { name: e.name }) };
+  if (p.ownerActs) return { id, at, presence: p, employeeId: e.id, missionId, text: t("office.floor.pulseWaitsForYou", { name: e.name, what: p.label }) };
+  return { id, at, presence: p, employeeId: e.id, missionId, text: t("office.floor.pulseNow", { name: e.name, what: presenceSentence(p) }) };
+}
+
+function diffEmployees(prev: Map<string, EmployeeCard>, next: EmployeeCard[], asOf: string, t: I18nContextValue["t"]): { added: PulseEvent[]; shouldChime: boolean } {
   const added: PulseEvent[] = [];
   let shouldChime = false;
   for (const e of next) {
     const old = prev.get(e.id);
     if (!old) continue;
-    if (old.workLabel === e.workLabel && old.holding?.missionId === e.holding?.missionId) continue;
-    const id = `pulse-${e.id}-${e.version}-${e.workLabel}`;
-    if (e.workLabel === "waiting_review") {
-      added.push({
-        id,
-        at: e.updatedAt,
-        text: t("office.floor.pulseWaitingReview", { name: e.name }),
-        tone: "warning",
-        employeeId: e.id,
-        missionId: e.holding?.missionId,
-      });
-      shouldChime = true;
-    } else if (e.workLabel === "waiting_info") {
-      added.push({
-        id,
-        at: e.updatedAt,
-        text: t("office.floor.pulseWaitingInfo", { name: e.name }),
-        tone: "warning",
-        employeeId: e.id,
-        missionId: e.holding?.missionId,
-      });
-      shouldChime = true;
-    } else if (e.workLabel === "working" && e.holding) {
-      added.push({
-        id,
-        at: e.updatedAt,
-        text: t("office.floor.pulseStartedWork", { name: e.name, title: e.holding.title }),
-        tone: "brand",
-        employeeId: e.id,
-        missionId: e.holding.missionId,
-      });
-    } else if (e.workLabel === "ready" && old.workLabel !== "ready") {
-      added.push({
-        id,
-        at: e.updatedAt,
-        text: t("office.floor.pulseReady", { name: e.name }),
-        tone: "success",
-        employeeId: e.id,
-      });
-    }
+    const before = presenceOf(old);
+    const now = presenceOf(e);
+    if (sameMoment(before, now)) continue;
+    added.push(eventOf(e, now, asOf, t));
+    if (now.ownerActs && !before.ownerActs && now.tone !== "subtle") shouldChime = true;
   }
   return { added, shouldChime };
 }
 
-export function useOfficePulse(employees: EmployeeCard[], soundEnabled: boolean) {
+// The events seen since the page opened, newest first, from successive snapshots (`employees` read at `asOf`).
+export function useOfficePulse(employees: EmployeeCard[], asOf: string, soundEnabled: boolean) {
   const { t } = useI18n();
   const [prevEmployees, setPrevEmployees] = useState(employees);
   const [events, setEvents] = useState<PulseEvent[]>([]);
   const [chimeSeq, setChimeSeq] = useState(0);
   const lastChimedRef = useRef(0);
-  const sseSeqRef = useRef(0);
 
   if (prevEmployees !== employees) {
     const prevMap = new Map(prevEmployees.map((e) => [e.id, e]));
-    const { added, shouldChime } = diffEmployees(prevMap, employees, t);
+    const { added, shouldChime } = diffEmployees(prevMap, employees, asOf, t);
     setPrevEmployees(employees);
     if (added.length > 0) {
       setEvents((cur) => [...added, ...cur].slice(0, MAX_EVENTS));
@@ -105,15 +81,6 @@ export function useOfficePulse(employees: EmployeeCard[], soundEnabled: boolean)
       if (soundEnabled) playNotificationChime();
     }
   }, [chimeSeq, soundEnabled]);
-
-  useAppEvent("office.changed", () => {
-    sseSeqRef.current += 1;
-    const nowIso = new Date().toISOString();
-    setEvents((cur) => {
-      if (cur[0]?.tone === "neutral" && Date.now() - Date.parse(cur[0].at) < 4000) return cur;
-      return [{ id: `sse-${sseSeqRef.current}`, at: nowIso, text: t("office.floor.pulseRosterUpdated"), tone: "neutral" as const }, ...cur].slice(0, MAX_EVENTS);
-    });
-  });
 
   return events;
 }
@@ -158,13 +125,6 @@ const useStyles = makeStyles({
   muted: { color: tokens.colorNeutralForeground3 },
 });
 
-const TONE_DOT: Record<PulseEvent["tone"], string> = {
-  brand: "#6366f1",
-  warning: "#f59e0b",
-  success: "#16a34a",
-  neutral: "#9ca3af",
-};
-
 export function LiveOfficePulseStrip({
   events,
   onSelectEmployee,
@@ -187,7 +147,7 @@ export function LiveOfficePulseStrip({
         <ul className={s.list}>
           {events.map((ev) => (
             <li key={ev.id} className={s.chip}>
-              <span className={s.dot} style={{ backgroundColor: TONE_DOT[ev.tone] }} aria-hidden />
+              <span className={s.dot} style={{ backgroundColor: presenceColor(ev.presence) }} aria-hidden />
               {ev.missionId ? (
                 <Link as="button" style={{ fontSize: "11px" }} onClick={() => onOpenMission(ev.missionId!)}>
                   {ev.text}

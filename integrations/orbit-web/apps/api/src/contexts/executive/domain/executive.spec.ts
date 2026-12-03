@@ -9,10 +9,11 @@ import { recordLines, reportOf, type CompanyRecords } from "./records.js";
 const records: CompanyRecords = {
   at: "2026-11-24T00:00:00.000Z",
   company: "Chat Co",
-  ceo: { name: "An", state: "Ready", work: null, appointment: "active" },
+  counts: { employees: 3, executing: 1, waiting: 0, openMissions: 1, decisions: 1, notices: 0 },
+  ceo: { name: "An", state: "Available", work: null, appointment: "active" },
   departments: [
-    { name: "Research", manager: "Minh", people: [{ name: "Lan", state: "Working", work: "Market scan" }] },
-    { name: "Legal", manager: null, people: [] },
+    { name: "Research", manager: "Minh", counts: { employees: 1, executing: 1, waiting: 0 }, people: [{ name: "Lan", state: "Executing", work: "Market scan" }] },
+    { name: "Legal", manager: null, counts: { employees: 0, executing: 0, waiting: 0 }, people: [] },
   ],
   unassigned: [],
   missions: [{ title: "Market scan", state: "running", next: null, responsible: "Lan", deadline: "2026-12-01T00:00:00.000Z", href: "#/office/mission/m1" }],
@@ -48,9 +49,22 @@ describe("CEO Chat, pure", () => {
     assert.deepEqual(reportOf("departments", records).items.map((i) => [i.title, i.tone]), [["Research", null], ["Legal", "warning"]]);
     assert.deepEqual(reportOf("decisions", records).items.map((i) => i.title), ["Review revision 1"]);
     const lines = recordLines(records);
-    assert.ok(lines.includes("Department Research: manager Minh; 1 people: Lan (Working: Market scan)"));
+    assert.ok(lines.includes("Department Research: manager Minh; 1 people: Lan (Executing: Market scan)"));
     assert.ok(lines.some((l) => l.startsWith("- Market scan: running; with Lan; due 2026-12-01")));
     assert.ok(lines.every((l) => l.length <= 220));
+  });
+
+  test("the records' counts are the company's, never the length of a list cut to fit; notices are never decisions", () => {
+    const big = { ...records, counts: { employees: 240, executing: 3, waiting: 41, openMissions: 120, decisions: 7, notices: 2 } };
+    const status = reportOf("status", big);
+    assert.ok(status.facts.some((f) => f.label === "Employees" && f.value === "240: 3 executing, 41 waiting"));
+    assert.ok(status.facts.some((f) => f.label === "Open missions" && f.value === "120"));
+    assert.ok(status.facts.some((f) => f.label === "Waiting for you" && f.value === "7 in Needs me, 2 approval(s), 2 notice(s) to read"));
+    assert.deepEqual(reportOf("missions", big).facts, [{ label: "Open", value: "120" }]);
+    const lines = recordLines(big);
+    assert.ok(lines.includes("Open missions: 120"));
+    assert.ok(lines.includes("Employees: 240, 3 executing now, 41 waiting"));
+    assert.ok(lines.includes("Waiting for the owner: 7 decision(s) in Needs me, 2 approval(s)"));
   });
 
   test("whether work can be given to the CEO now is in the records, with why not: the CEO is told, and so is the owner", () => {

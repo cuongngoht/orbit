@@ -254,7 +254,7 @@ describe("a team's mission", () => {
     expect(dialog.textContent).toContain("Ana holds it now.");
     const who = await within(dialog).findByRole("combobox", { name: /^Hand it over to/ });
     // Never the one who holds it now.
-    expect(within(who).getAllByRole("option").map((o) => o.textContent)).toEqual(["Choose an employee", "Bao — Legal analyst (Working)"]);
+    expect(within(who).getAllByRole("option").map((o) => o.textContent)).toEqual(["Choose an employee", "Bao — Legal analyst (Executing its work)"]);
     expect(within(dialog).getByRole("button", { name: "Hand over" })).toBeDisabled();
     await userEvent.selectOptions(who, EMP_BAO);
     await userEvent.type(within(dialog).getByRole("textbox", { name: /^Reason/ }), "Ana moved to Legal");
@@ -297,7 +297,7 @@ describe("a team's mission", () => {
     await userEvent.click(screen.getByRole("menuitem", { name: "Hand over…" }));
     const dialog = await screen.findByRole("dialog", { name: "Hand over “Research the contracts”" });
     const who = await within(dialog).findByRole("combobox", { name: /^Hand it over to/ });
-    expect(within(who).getAllByRole("option").map((o) => o.textContent)).toEqual(["Choose an employee", "Ana — Accountant (Ready)"]);
+    expect(within(who).getAllByRole("option").map((o) => o.textContent)).toEqual(["Choose an employee", "Ana — Accountant (Available)"]);
     await userEvent.selectOptions(who, EMP_ANA);
     await userEvent.click(within(dialog).getByRole("button", { name: "Hand over" }));
     await waitFor(() => expect(api.calls.some((c) => c.path === `/api/assignments/${PART_ID}/hand-over`)).toBe(true));

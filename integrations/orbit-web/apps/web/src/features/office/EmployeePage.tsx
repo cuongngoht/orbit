@@ -82,8 +82,9 @@ import { useConnections } from "../connections/AiConnectionsSection";
 import { useExecutiveState } from "../executive/api";
 import { DraftWithAi, type DraftFields } from "./DraftWithAi";
 import { AssistantsField, DefaultsThatApply, INHERITED, inheritsModel, usableForEmployees } from "./HireWizard";
-import { AsOf, Callout, EmptyState, ProblemBar, StateBadge, WorkLabelBadge, humanizeActor, humanizeWaitingOn, useAction, useOfficeStyles, when } from "./parts";
-import { EmployeeDeskScene, deskMoodText } from "./VirtualDesk";
+import { AsOf, Callout, EmptyState, PresenceBadge, PresenceLine, ProblemBar, StateBadge, humanizeActor, humanizeWaitingOn, useAction, useOfficeStyles, when } from "./parts";
+import { EmployeeDeskScene } from "./VirtualDesk";
+import { deskPoseOf, presenceOf, presenceSentence } from "./presence";
 import { ResourceFields, resourceProblems, storageProblem } from "./ResourceFields";
 import { RunDetails } from "./RunDetails";
 
@@ -1034,10 +1035,9 @@ function WorkTab({ e, go, onAssign }: { e: EmployeeDetail; go: Go; onAssign: () 
             <Text size={200} className={o.muted}>
               {t("office.employee.since", { at: when(e.holding.since) })}
             </Text>
-            {e.workLabel.startsWith("waiting") && (
-              <Callout tone="warn" icon={<Clock16Regular />}>
-                {t("office.employee.waitingLabel")}
-                <WorkLabelBadge label={e.workLabel} />
+            {e.operational.state === "waiting" && (
+              <Callout tone={presenceOf(e).ownerActs ? "warn" : "info"} icon={<Clock16Regular />}>
+                <PresenceLine employee={e} inline />
               </Callout>
             )}
           </div>
@@ -1520,7 +1520,7 @@ export function EmployeePage({ id, tab, go }: { id: string; tab: string | null; 
             <div className={s.deskFrame}>
               <EmployeeDeskScene
                 name={e.name}
-                workLabel={e.workLabel}
+                pose={deskPoseOf(presenceOf(e))}
                 compact
                 seed={e.id}
                 executive={e.appointment?.role === "ceo"}
@@ -1555,7 +1555,7 @@ export function EmployeePage({ id, tab, go }: { id: string; tab: string | null; 
                 <Text as="h2" weight="semibold" size={600} className={o.wrap}>
                   {e.name}
                 </Text>
-                <WorkLabelBadge label={e.workLabel} />
+                <PresenceBadge presence={presenceOf(e)} />
                 <Badge appearance="tint" color={EMPLOYMENT_TONE[e.employment]} style={{ borderRadius: "9999px" }}>
                   {t(EMPLOYMENT_KEYS[e.employment])}
                 </Badge>
@@ -1566,7 +1566,7 @@ export function EmployeePage({ id, tab, go }: { id: string; tab: string | null; 
               <div className={o.row}>
                 <AsOf at={employee.loadedAt} />
                 <Text size={200} className={o.muted}>
-                  · {deskMoodText(e.workLabel)}
+                  · {presenceSentence(presenceOf(e))}
                 </Text>
               </div>
             </div>

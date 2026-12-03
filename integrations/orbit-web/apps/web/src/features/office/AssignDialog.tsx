@@ -13,7 +13,6 @@ import {
   ACCESS_CONNECTOR_LABELS,
   ASSIGNMENT_STATE_TEXT,
   MAX_MISSION_REPOSITORIES,
-  WORK_LABEL_TEXT,
   checkCreateMission,
   type CreateMissionRequest,
   type Deliverable,
@@ -25,6 +24,7 @@ import {
   type MissionRepositoryRequest,
   type MissionTarget,
   type MissionTargetPreview,
+  type OfficeOperations,
   type Roster,
   type WhenBusy,
 } from "@orbit-web/contracts";
@@ -36,14 +36,15 @@ import { useResource } from "../../hooks/useResource";
 import { useViewport } from "../../hooks/useViewport";
 import { useI18n, type I18nContextValue } from "../../i18n";
 import { ApiError, errorText, newIdempotencyKey } from "../../services/api";
-import { office } from "./api";
+import { office, wholeOperations } from "./api";
 import { readFloorPrefs } from "./floorPrefs";
-import { Disclosure, WorkLabelBadge, useOfficeStyles, when } from "./parts";
+import { Disclosure, PresenceBadge, useOfficeStyles, when } from "./parts";
+import { deskPoseOf, presenceColor, presenceOf, presenceSentence } from "./presence";
 import { RepositoriesPicker, useMissionRepositories } from "./RepositoriesPicker";
 import { diagnoseUnattachedRepositories, extractMentionedRepositories, type MentionedRepositoryDiagnosis, type OfferedRepository } from "./repositoryMentions";
 import { NO_SOURCES, SourcesPicker, type PinnedSources } from "./SourcesPicker";
 import { PixelChibiSvg } from "./PixelOfficeArt";
-import { deskMoodText, personaFor, presenceStatusColor } from "./VirtualDesk";
+import { personaFor } from "./VirtualDesk";
 
 const useStyles = makeStyles({
   surface: {
@@ -380,7 +381,42 @@ function TargetResponsible({ preview, loading, error }: { preview: MissionTarget
   );
 }
 
-export function AssignDialog({ employees, employeeId = null, onClose, onOpenMission }: { employees: EmployeeCard[]; employeeId?: string | null; onClose: () => void; onOpenMission: (missionId: string) => void }) {
+interface AssignProps {
+  employeeId?: string | null;
+  onClose: () => void;
+  onOpenMission: (missionId: string) => void;
+}
+
+// Assign work from a page that holds no whole list of the company (a filtered workforce, the floor): the company's
+// employees are read from the office snapshot when the dialog opens, never taken from the page of a list shown.
+export function AssignToCompany(props: AssignProps) {
+  const { t } = useI18n();
+  const company = useResource<OfficeOperations>((signal) => wholeOperations(signal), []);
+  if (company.data !== null) return <AssignDialog {...props} employees={company.data.employees} />;
+  return (
+    <Dialog open onOpenChange={(_, d) => !d.open && props.onClose()}>
+      <DialogSurface>
+        <DialogBody>
+          <DialogTitle>{t("office.assign.title")}</DialogTitle>
+          <DialogContent>
+            {company.error !== null ? (
+              <MessageBar intent="error">
+                <MessageBarBody>{company.error}</MessageBarBody>
+              </MessageBar>
+            ) : (
+              <Spinner size="tiny" label={t("office.shared.reading")} />
+            )}
+          </DialogContent>
+          <DialogActions>
+            <Button onClick={props.onClose}>{t("office.assign.close")}</Button>
+          </DialogActions>
+        </DialogBody>
+      </DialogSurface>
+    </Dialog>
+  );
+}
+
+export function AssignDialog({ employees, employeeId = null, onClose, onOpenMission }: AssignProps & { employees: EmployeeCard[] }) {
   const { t } = useI18n();
   const s = useStyles();
   const o = useOfficeStyles();
@@ -581,7 +617,7 @@ export function AssignDialog({ employees, employeeId = null, onClose, onOpenMiss
             <DialogContent className={s.dialogContent}>
               <div className={s.colleagueCard}>
                 <div className={s.portraitFrame}>
-                  <PixelChibiSvg name={who} workLabel={recipient?.workLabel ?? "working"} seed={r.employeeId} avatarStyle={readFloorPrefs().avatarStyles[r.employeeId]} executive={recipient?.role === "ceo"} size={50} />
+                  <PixelChibiSvg name={who} pose={recipient ? deskPoseOf(presenceOf(recipient)) : "working"} seed={r.employeeId} avatarStyle={readFloorPrefs().avatarStyles[r.employeeId]} executive={recipient?.role === "ceo"} size={50} />
                 </div>
                 <div className={s.colleagueMeta}>
                   <Text weight="semibold" size={400}>
@@ -646,7 +682,7 @@ export function AssignDialog({ employees, employeeId = null, onClose, onOpenMiss
                   <div className={s.colleagueCard}>
                     {employee && (
                       <div className={s.portraitFrame}>
-                        <PixelChibiSvg name={employee.name} workLabel={employee.workLabel} seed={employee.id} avatarStyle={readFloorPrefs().avatarStyles[employee.id]} executive={employee.role === "ceo"} size={38} />
+                        <PixelChibiSvg name={employee.name} pose={deskPoseOf(presenceOf(employee))} seed={employee.id} avatarStyle={readFloorPrefs().avatarStyles[employee.id]} executive={employee.role === "ceo"} size={38} />
                       </div>
                     )}
                     <div className={s.colleagueMeta}>
@@ -655,12 +691,12 @@ export function AssignDialog({ employees, employeeId = null, onClose, onOpenMiss
                           <Select ref={select} value={target} onChange={(_, d) => chooseTarget(d.value)}>
                             {choices.map((e) => (
                               <option key={e.id} value={e.id}>
-                                {e.name} — {e.title} ({WORK_LABEL_TEXT[e.workLabel]})
+                                {e.name} — {e.title} ({presenceSentence(presenceOf(e))})
                               </option>
                             ))}
                           </Select>
                         </Field>
-                        {employee && <WorkLabelBadge label={employee.workLabel} />}
+                        {employee && <PresenceBadge presence={presenceOf(employee)} />}
                       </div>
                       {employee &&
                         (employee.holding && outcome?.kind !== "busy" ? (
@@ -673,7 +709,7 @@ export function AssignDialog({ employees, employeeId = null, onClose, onOpenMiss
                           </Text>
                         ) : (
                           <Text size={200} className={o.muted}>
-                            {employee.workLabel === "ready" ? t("office.assign.readyAtDesk") : deskMoodText(employee.workLabel)}
+                            {presenceOf(employee).kind === "available" ? t("office.assign.readyAtDesk") : presenceSentence(presenceOf(employee))}
                           </Text>
                         ))}
                     </div>
@@ -699,7 +735,7 @@ export function AssignDialog({ employees, employeeId = null, onClose, onOpenMiss
                           <Text size={200} weight={selected ? "semibold" : "regular"}>
                             {c.name}
                           </Text>
-                          <span className={s.chipDot} style={{ backgroundColor: presenceStatusColor(c.workLabel) }} aria-hidden />
+                          <span className={s.chipDot} style={{ backgroundColor: presenceColor(presenceOf(c)) }} aria-hidden />
                         </button>
                       );
                     })}

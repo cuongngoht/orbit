@@ -2,7 +2,8 @@
 // Every route is the owner's (the session's account; a change carries the session's CSRF token); every change of an
 // existing record names the version it was made against (If-Match → 412 when it moved).
 //
-//   GET   /api/office/roster?department=&q=&status=&cursor=   the office, its departments and employee cards
+//   GET   /api/office/roster?department=&q=&status=&waitingFor=&cursor=   the office, its departments and employee cards
+//   GET   /api/office/operations?cursor=                      every employee's operational status, with the counts
 //   POST  /api/office/setup                                    activate the company, empty (idempotent)
 //   PATCH /api/office/defaults                                 the company's execution defaults (If-Match)
 //   POST  /api/office/departments                              create a department
@@ -22,7 +23,7 @@
 //   POST  /api/employees/:id/employment                        probation, activate, suspend… (If-Match)
 //   GET   /api/office/desks                                    Governance → Employee desks: who left, what desk each holds
 import { Body, Controller, Get, HttpCode, HttpStatus, Inject, Param, Patch, Post, Query, Req } from "@nestjs/common";
-import { checkUpdateBudget, type Department, type EmployeeDeskList, type EmployeeDetail, type EmployeeProfile, type EmployeeTemplate, type Office, type ResourcePreset, type ResourceSummary, type Roster } from "@orbit-web/contracts";
+import { checkUpdateBudget, type Department, type EmployeeDeskList, type EmployeeDetail, type EmployeeProfile, type EmployeeTemplate, type Office, type OfficeOperations, type ResourcePreset, type ResourceSummary, type Roster } from "@orbit-web/contracts";
 import type { Request } from "express";
 import { accepted } from "../../../common/errors.js";
 import { ResourcesService } from "../../execution/application/resources.service.js";
@@ -48,7 +49,13 @@ export class OfficeController {
 
   @Get("office/roster")
   roster(@Query() q: Record<string, unknown>): Promise<Roster> {
-    return this.office.roster(ownerActor().command.orbitId, { department: str(q.department), q: str(q.q), status: str(q.status), cursor: str(q.cursor) });
+    return this.office.roster(ownerActor().command.orbitId, { department: str(q.department), q: str(q.q), status: str(q.status), waitingFor: str(q.waitingFor), cursor: str(q.cursor) });
+  }
+
+  // What every employee is doing now, with the company's and each department's counts: the Overview's one read (0.8.2).
+  @Get("office/operations")
+  operations(@Query() q: Record<string, unknown>): Promise<OfficeOperations> {
+    return this.office.operations(ownerActor().command.orbitId, str(q.cursor));
   }
 
   // Activates the company (empty), or answers the one already active.

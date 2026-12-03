@@ -328,8 +328,9 @@ describe("signed in: the workspace, as in Claude Code", () => {
     expect(await screen.findByRole("region", { name: "Personal Sandbox" })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Advanced employee settings" })).toHaveTextContent("Advanced · Sandbox & resources");
     expect(api.calls.some((c) => c.path === `/api/employees/${EMP_ANA}`)).toBe(true);
+    // Back from an employee is the Workforce, where every employee is.
     await userEvent.click(screen.getByRole("button", { name: "Back" }));
-    await waitFor(() => expect(window.location.hash).toBe("#/office"));
+    await waitFor(() => expect(window.location.hash).toBe("#/office/workforce"));
   });
 
   test("CEO Chat is a company's: with no company, #/ceo goes back to a new session, and the sidebar offers Create company", async () => {

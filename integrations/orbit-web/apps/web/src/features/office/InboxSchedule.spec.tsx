@@ -124,12 +124,12 @@ describe("Needs me", () => {
       .on("GET", "/api/inbox", (_, url) => {
         const cat = url.searchParams.get("category");
         const filtered = cat === "reviews" ? [reviewItem] : cat === "clarifications" ? [clarificationItem] : all;
-        return inbox(filtered, { open: 2, counts: { total: 2, reviews: 1, clarifications: 1, other: 0 } });
+        return inbox(filtered, { open: 2, counts: { total: 2, reviews: 1, clarifications: 1, other: 0, notices: 0 } });
       })
       .on("GET", `/api/missions/${MISSION_ID}`, () => missionDetail());
     renderLive(<OfficeView page="inbox" item={null} tab={null} go={vi.fn()} account={authAccount()} />);
     const group = await screen.findByRole("group", { name: "Filter by category" });
-    expect(within(group).getByRole("button", { name: "All (2)" })).toHaveAttribute("aria-pressed", "true");
+    expect(within(group).getByRole("button", { name: "All decisions (2)" })).toHaveAttribute("aria-pressed", "true");
     expect(within(group).getByRole("button", { name: "Reviews (1)" })).toBeInTheDocument();
     expect(within(group).getByRole("button", { name: "Clarifications (1)" })).toBeInTheDocument();
 
@@ -151,7 +151,7 @@ describe("Schedule", () => {
     ["a framework's default 404 body", () => withStatus(404, { statusCode: 404, message: "Cannot GET /api/schedules", error: "Not Found" })],
   ])("a server that does not serve schedules yet (%s) is said as such: no crash, nothing to create", async (_, reply) => {
     fakeApi().on("GET", "/api/schedules", reply);
-    renderLive(<OfficeView page="schedule" item={null} tab={null} go={vi.fn()} account={authAccount()} />);
+    renderLive(<OfficeView page="automation" item="schedules" tab={null} go={vi.fn()} account={authAccount()} />);
     expect(await screen.findByText(/Schedules are not available on this Orbit Web yet: it does not serve them\./)).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "New schedule" })).toBeNull();
     expect(screen.getByRole("navigation", { name: "Office" })).toBeInTheDocument();
@@ -161,7 +161,7 @@ describe("Schedule", () => {
     fakeApi()
       .on("GET", "/api/schedules", () => [scheduleView()])
       .on("GET", `/api/schedules/${SCHEDULE_ID}/occurrences`, () => withStatus(404, { error: { code: "not_found", message: "no route" } }));
-    renderLive(<OfficeView page="schedule" item={null} tab={null} go={vi.fn()} account={authAccount()} />);
+    renderLive(<OfficeView page="automation" item="schedules" tab={null} go={vi.fn()} account={authAccount()} />);
     const item = await screen.findByRole("listitem", { name: "Quarterly report" });
     await userEvent.click(within(item).getByRole("button", { name: "Occurrences" }));
     expect(await within(item).findByText("Its occurrences are not available on this Orbit Web yet.")).toBeInTheDocument();
@@ -172,7 +172,7 @@ describe("Schedule", () => {
       .on("GET", "/api/schedules", () => [scheduleView()])
       .on("GET", `/api/schedules/${SCHEDULE_ID}/occurrences`, () => [occurrence(), occurrence({ id: "0c000000-0000-4000-8000-000000000002", periodKey: "2026-Q2", delivery: "SENT" }), occurrence({ id: "0c000000-0000-4000-8000-000000000003", periodKey: "2026-Q1", delivery: "none", state: "skipped", missionId: null, assignmentState: null })])
       .on("PATCH", `/api/schedules/${SCHEDULE_ID}`, () => scheduleView({ state: "paused", version: 4 }));
-    renderLive(<OfficeView page="schedule" item={null} tab={null} go={vi.fn()} account={authAccount()} />);
+    renderLive(<OfficeView page="automation" item="schedules" tab={null} go={vi.fn()} account={authAccount()} />);
     const item = await screen.findByRole("listitem", { name: "Quarterly report" });
     expect(item.textContent).toContain("Quarterly on day 1 of the quarter's first month at 08:00 (Asia/Ho_Chi_Minh), about the quarter that just ended");
     expect(item.textContent).toContain("2027-01-01 08:00 (Asia/Ho_Chi_Minh) · 2027-01-01 01:00 UTC · period 2026-Q4");
@@ -199,7 +199,7 @@ describe("Schedule", () => {
         return [{ dueAt: "2027-01-01T01:00:00.000Z", local: `2027-01-01 ${rule.localTime}`, periodKey: "2026-Q4", periodStart: "2026-10-01", periodEnd: "2026-12-31" }];
       })
       .on("POST", "/api/schedules", () => scheduleView());
-    renderLive(<OfficeView page="schedule" item={null} tab={null} go={vi.fn()} account={authAccount()} />);
+    renderLive(<OfficeView page="automation" item="schedules" tab={null} go={vi.fn()} account={authAccount()} />);
     expect(await screen.findByText("No schedule yet.")).toBeInTheDocument();
     await userEvent.click(screen.getByRole("button", { name: "New schedule" }));
     const form = await screen.findByRole("form", { name: "New schedule" });
@@ -229,7 +229,7 @@ describe("Schedule", () => {
       .on("GET", "/api/schedules", () => [])
       .on("GET", "/api/office/roster", () => roster({ employees: [] }))
       .on("POST", "/api/schedules/preview", () => [{ dueAt: "2027-01-01T08:00:00.000Z", local: "2027-01-01T08:00", periodKey: "2026-12", periodStart: "2026-12-01", periodEnd: "2026-12-31" }]);
-    renderLive(<OfficeView page="schedule" item={null} tab={null} go={vi.fn()} account={authAccount({ timezone: "UTC" })} />);
+    renderLive(<OfficeView page="automation" item="schedules" tab={null} go={vi.fn()} account={authAccount({ timezone: "UTC" })} />);
     await userEvent.click(await screen.findByRole("button", { name: "New schedule" }));
     const form = await screen.findByRole("form", { name: "New schedule" });
     expect(await within(form).findByText("2027-01-01 08:00 UTC · period 2026-12")).toBeInTheDocument();

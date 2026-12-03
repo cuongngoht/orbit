@@ -384,7 +384,7 @@ describe("responsive mobile-first layout", () => {
       .on("GET", "/api/connections", () => connectionsView())
       .on("GET", `/api/employees/${EMP_ANA}`, () => employeeDetail());
     const go = vi.fn();
-    const view = renderLive(<OfficeView page="overview" item={null} tab={null} go={go} account={authAccount()} />);
+    const view = renderLive(<OfficeView page="workforce" item={null} tab={null} go={go} account={authAccount()} />);
     expect(await screen.findByRole("region", { name: "Accounting" })).toBeInTheDocument();
     expect(screen.getByRole("navigation", { name: "Office" })).toBeInTheDocument();
     // The pickers wait in a sheet behind one button, beside the search.
@@ -397,7 +397,8 @@ describe("responsive mobile-first layout", () => {
     view.unmount();
     renderLive(<OfficeView page="employee" item={EMP_ANA} tab={null} go={go} account={authAccount()} />);
     await userEvent.click(await screen.findByRole("button", { name: "Back" }));
-    expect(go).toHaveBeenCalledWith("overview");
+    // Opened straight (no origin), Back is the Workforce with no filters.
+    expect(go).toHaveBeenCalledWith("workforce", null, null, null);
     // On a phone a detail screen gives the office's tabs' room to the record.
     expect(screen.queryByRole("navigation", { name: "Office" })).toBeNull();
     expect(screen.getByRole("tablist", { name: "Employee" })).toBeInTheDocument();

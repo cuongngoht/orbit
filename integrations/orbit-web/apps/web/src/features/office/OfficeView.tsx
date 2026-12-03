@@ -1,7 +1,8 @@
-// THE VIRTUAL OFFICE of the account: its overview (departments and AI employees), the work, what needs the owner and the
-// schedules -- and one employee or one mission, each its own screen with a way back. Every place is in the URL
-// (`#/office/...`), so a reload or a link comes back to it. Nothing here needs an AI connection to open: hiring and
-// work say where to connect one.
+// THE VIRTUAL OFFICE of the account: its overview (what needs the owner, who executes and who waits for whom), its
+// workforce (departments and AI employees, on the floor or in a list), the work, what needs the owner and its automation
+// (the schedules) -- and one employee or one mission, each its own screen with a way back. Every place is in the URL
+// (`#/office/...`, the workforce's filters included), so a reload or a link comes back to it. Nothing here needs an AI
+// connection to open: hiring and work say where to connect one.
 import { Button, Text, makeStyles, mergeClasses, shorthands, tokens } from "@fluentui/react-components";
 import { ArrowLeft20Regular, Navigation20Regular } from "@fluentui/react-icons";
 import type { AuthAccount } from "@orbit-web/contracts";
@@ -11,12 +12,13 @@ import {
   InboxActionIcon,
   OfficeIcon,
   OverviewIcon,
+  RosterIcon,
   ScheduleIcon,
   WorkMissionIcon,
   toneColor,
   type IconTone,
 } from "../../components/SectionIcons";
-import type { OfficePage } from "../../hooks/useHashRoute";
+import type { OfficeGo, OfficePage, OfficeParams } from "../../hooks/useHashRoute";
 import { useViewport } from "../../hooks/useViewport";
 import { useI18n, type MessageKey } from "../../i18n";
 import { EmployeePage } from "./EmployeePage";
@@ -24,25 +26,35 @@ import { InboxPage } from "./InboxPage";
 import { MissionPage } from "./MissionPage";
 import { OverviewPage } from "./OverviewPage";
 import { SchedulePage } from "./SchedulePage";
+import { WorkforcePage } from "./WorkforcePage";
 import { WorkPage } from "./WorkPage";
 
-type Go = (page: OfficePage, item?: string | null, tab?: string | null) => void;
+type Go = OfficeGo;
 
+// The office's own places, in the order its navigation shows them. Each later release adds its entry together with the
+// page that works (Automation holds only the schedules in 0.8.2's first phase).
 const NAV: { page: OfficePage; labelKey: MessageKey; tone: IconTone; icon: (active: boolean) => ReactElement }[] = [
   { page: "overview", labelKey: "office.nav.overview", tone: "brand", icon: (active) => <OverviewIcon size={16} active={active} /> },
+  { page: "workforce", labelKey: "office.nav.workforce", tone: "brand", icon: (active) => <RosterIcon size={16} active={active} /> },
   { page: "work", labelKey: "office.nav.work", tone: "teal", icon: (active) => <WorkMissionIcon size={16} active={active} /> },
   { page: "inbox", labelKey: "office.nav.inbox", tone: "warning", icon: (active) => <InboxActionIcon size={16} active={active} /> },
-  { page: "schedule", labelKey: "office.nav.schedule", tone: "teal", icon: (active) => <ScheduleIcon size={16} active={active} /> },
+  { page: "automation", labelKey: "office.nav.automation", tone: "teal", icon: (active) => <ScheduleIcon size={16} active={active} /> },
 ];
+
+const TOP_LEVEL: readonly OfficePage[] = NAV.map((n) => n.page);
 
 const TITLE_KEYS: Record<OfficePage, MessageKey> = {
   overview: "office.nav.overview",
+  workforce: "office.nav.workforce",
   work: "office.nav.work",
   inbox: "office.nav.inbox",
-  schedule: "office.nav.schedule",
+  automation: "office.nav.automationSchedules",
   employee: "office.nav.employee",
   mission: "office.nav.mission",
 };
+
+// A page's filters as one key: another set of filters is another page (its own reads, its own state).
+const paramsKey = (params: OfficeParams | null): string => JSON.stringify(params ?? {});
 
 const useStyles = makeStyles({
   root: { display: "flex", flexDirection: "column", height: "100%", minHeight: 0, minWidth: 0, backgroundColor: tokens.colorNeutralBackground1 },
@@ -120,12 +132,13 @@ const useStyles = makeStyles({
   },
 });
 
-function Page({ page, item, tab, go, account }: { page: OfficePage; item: string | null; tab: string | null; go: Go; account: AuthAccount | null }) {
+function Page({ page, item, tab, params, go, account }: { page: OfficePage; item: string | null; tab: string | null; params: OfficeParams | null; go: Go; account: AuthAccount | null }) {
   if (page === "employee" && item !== null) return <EmployeePage key={item} id={item} tab={tab} go={go} />;
   if (page === "mission" && item !== null) return <MissionPage key={item} id={item} tab={tab} go={go} />;
+  if (page === "workforce") return <WorkforcePage key={paramsKey(params)} params={params} go={go} account={account} />;
   if (page === "work") return <WorkPage go={go} />;
-  if (page === "inbox") return <InboxPage go={go} />;
-  if (page === "schedule") return <SchedulePage go={go} account={account} />;
+  if (page === "inbox") return <InboxPage key={paramsKey(params)} params={params} go={go} />;
+  if (page === "automation") return <SchedulePage go={go} account={account} />;
   return <OverviewPage go={go} account={account} />;
 }
 
@@ -154,20 +167,27 @@ function OfficeNav({ page, go, mobile }: { page: OfficePage; go: Go; mobile: boo
   );
 }
 
-export function OfficeView({ page, item, tab, go, account, onOpenNav }: { page: OfficePage; item: string | null; tab: string | null; go: Go; account: AuthAccount | null; onOpenNav?: () => void }) {
+interface Origin {
+  page: OfficePage;
+  item: string | null;
+  params: OfficeParams | null;
+}
+
+export function OfficeView({ page, item, tab, params = null, go, account, onOpenNav }: { page: OfficePage; item: string | null; tab: string | null; params?: OfficeParams | null; go: Go; account: AuthAccount | null; onOpenNav?: () => void }) {
   const { t } = useI18n();
   const s = useStyles();
   const { isMobile } = useViewport();
-  const [origin, setOrigin] = useState<OfficePage | null>(null);
+  // Where a detail screen was opened from (with the workforce's filters then), so Back returns there.
+  const [origin, setOrigin] = useState<Origin | null>(null);
   const detail = page === "employee" || page === "mission";
   const goTracked: Go = (...args) => {
     const [nextPage] = args;
-    if (!detail && (nextPage === "employee" || nextPage === "mission")) setOrigin(page);
-    else if (nextPage === "overview" || nextPage === "work" || nextPage === "inbox" || nextPage === "schedule") setOrigin(null);
+    if (!detail && (nextPage === "employee" || nextPage === "mission")) setOrigin({ page, item, params });
+    else if (TOP_LEVEL.includes(nextPage)) setOrigin(null);
     go(...args);
   };
   // A detail screen goes back to the originating view or the list it belongs to.
-  const back: OfficePage = origin ?? (page === "mission" ? "work" : "overview");
+  const back: Origin = origin ?? { page: page === "mission" ? "work" : "workforce", item: null, params: null };
   return (
     <div className={`${s.root} orbit-touch`}>
       <header className={s.top}>
@@ -175,7 +195,7 @@ export function OfficeView({ page, item, tab, go, account, onOpenNav }: { page: 
           <div className={s.left}>
             {onOpenNav && <Button className={s.touch} appearance="subtle" icon={<Navigation20Regular />} aria-label={t("office.nav.openNav")} onClick={onOpenNav} />}
             {detail ? (
-              <Button className={s.touch} appearance="subtle" icon={<ArrowLeft20Regular />} onClick={() => goTracked(back)}>
+              <Button className={s.touch} appearance="subtle" icon={<ArrowLeft20Regular />} onClick={() => goTracked(back.page, back.item, null, back.params)}>
                 {t("office.nav.back")}
               </Button>
             ) : (
@@ -194,7 +214,7 @@ export function OfficeView({ page, item, tab, go, account, onOpenNav }: { page: 
         </div>
       )}
       <div className={s.content}>
-        <Page page={page} item={item} tab={tab} go={goTracked} account={account} />
+        <Page page={page} item={item} tab={tab} params={params} go={goTracked} account={account} />
       </div>
     </div>
   );

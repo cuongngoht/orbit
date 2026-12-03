@@ -53,7 +53,10 @@ async function axeOf(page, source) {
   return page.evaluate(async () => {
     // eslint-disable-next-line no-undef -- axe is what the evaluated source defines on the page
     const r = await axe.run(document, { runOnly: { type: "tag", values: ["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"] } });
-    return r.violations.map((v) => ({ id: v.id, impact: v.impact, help: v.help, nodes: v.nodes.length, targets: v.nodes.slice(0, 5).map((n) => n.target.join(" ")) }));
+    // Each rule with every node's target, a bounded piece of its HTML and axe's own summary (for contrast: the colours and
+    // ratio found), so a finding can be traced to the element that caused it.
+    const nodeOf = (n) => ({ target: n.target.join(" "), html: n.html.slice(0, 240), summary: (n.failureSummary ?? "").slice(0, 400) });
+    return r.violations.map((v) => ({ id: v.id, impact: v.impact, help: v.help, nodes: v.nodes.length, targets: v.nodes.slice(0, 5).map((n) => n.target.join(" ")), details: v.nodes.slice(0, 40).map(nodeOf) }));
   });
 }
 

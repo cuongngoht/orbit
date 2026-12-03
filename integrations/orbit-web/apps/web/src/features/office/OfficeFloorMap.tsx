@@ -1,7 +1,12 @@
-// GATHER-STYLE REAL-TIME COMPANY OFFICE FLOOR: one physical walker per employee moving smoothly with directional
-// facing & 2-frame walking stride along real doorway/hallway routes between their desk, Pantry lounge, and Director's Office.
-// Each department's room says who manages it (or that nobody does); its menu appoints, replaces, suspends, reinstates or
-// revokes that manager -- the company's authority, as Leadership changes it -- beside renaming and archiving the room.
+// THE COMPANY FLOOR (0.8.2): every employee at a desk in its department's room, the CEO's in the Director's Office, and
+// one figure per employee standing where the RECORDS put it -- at its desk whatever it executes or waits for, and at the
+// Director's Office only while its work waits for the owner or the CEO. Every number on the floor is a count of the
+// employees it shows by their operational state, never of where a figure stands. Nothing moves unless a record moved;
+// the illustrated floor, a person's choice and said as one, lets available employees stroll to the Pantry and back.
+// Motion is drawn outside React (one transform per figure per frame) and stops when nothing moves, when a person asks
+// their system to reduce motion, pauses the animation, or cannot see the page. Each department's room says who manages
+// it (or that nobody does); its menu appoints, replaces, suspends, reinstates or revokes that manager -- the company's
+// authority, as Leadership changes it -- beside renaming and archiving the room.
 import {
   Badge,
   Button,
@@ -10,6 +15,7 @@ import {
   Popover,
   PopoverSurface,
   PopoverTrigger,
+  Switch,
   Text,
   makeStyles,
   mergeClasses,
@@ -30,6 +36,7 @@ import {
   Flash16Regular,
   Grid16Regular,
   Keyboard16Regular,
+  PaintBrush16Regular,
   Pause16Regular,
   Play16Regular,
   Pulse20Regular,
@@ -38,26 +45,30 @@ import {
   SpeakerOff16Regular,
   Warning16Regular,
 } from "@fluentui/react-icons";
-import { RUNTIME_LABELS, type AppointmentSummary, type AuthAccount, type Department, type EmployeeCard, type ResourceSummary, type WorkLabel } from "@orbit-web/contracts";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { RUNTIME_LABELS, type AppointmentSummary, type AuthAccount, type Department, type EmployeeCard, type ResourceSummary } from "@orbit-web/contracts";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { IconBadge, OfficeIcon } from "../../components/SectionIcons";
 import { settingsHref } from "../../hooks/useHashRoute";
 import { useI18n } from "../../i18n";
 import { sizeText } from "../resources/format";
 import { AppointmentDialog, AppointmentHolder, AppointmentMenu, type AppointmentEdit } from "./AppointmentDialogs";
 import type { DepartmentEdit } from "./DepartmentDialogs";
-import {
-  DEFAULT_FLOOR_PREFS,
-  accentForDepartment,
-  formatElapsed,
-  needsAttention,
-  type AvatarCustomization,
-  type FloorDensity,
-  type FloorPrefs,
-} from "./floorPrefs";
+import { DEFAULT_FLOOR_PREFS, accentForDepartment, formatElapsed, type AvatarCustomization, type FloorDensity, type FloorPrefs } from "./floorPrefs";
+import { useFloorEngine, usePageVisible, useReducedMotion, type FloorLayout } from "./floorMotion";
 import { LiveOfficePulseStrip, useOfficePulse } from "./LiveOfficePulse";
-import { createWalker, resnapIdleWalkers, stepWalkers, type SimEmployee, type WalkerState, type WaypointMap } from "./officeSim";
-import { Callout, WorkLabelBadge, useOfficeStyles, when } from "./parts";
+import {
+  createWalker,
+  resnapIdleWalkers,
+  settleWalkers,
+  stepWalkers,
+  waitsAtDirector,
+  walkerFrameKey,
+  walkersMoving,
+  type SimEmployee,
+  type SimOptions,
+  type WalkerState,
+} from "./officeSim";
+import { Callout, PresenceBadge, useOfficeStyles, when } from "./parts";
 import {
   GatherNamePill,
   PixelBookshelfSvg,
@@ -69,38 +80,20 @@ import {
   PixelPantryLoungeSvg,
   PixelPlantSvg,
   PixelQuestBubble,
+  type ChibiActivity,
 } from "./PixelOfficeArt";
+import { deskPoseOf, needsAttention, presenceColor, presenceOf, presenceSentence, type Presence } from "./presence";
 import { TeammateSpotlight } from "./TeammateSpotlight";
-import { presenceKindOf } from "./VirtualDesk";
 
 interface FloorGroup {
   department: Department | null;
   employees: EmployeeCard[];
 }
 
-function measureWaypoints(root: HTMLElement): WaypointMap {
-  const base = root.getBoundingClientRect();
-  const map: WaypointMap = {};
-  root.querySelectorAll<HTMLElement>("[data-wp]").forEach((el) => {
-    const key = el.dataset.wp;
-    if (!key) return;
-    const r = el.getBoundingClientRect();
-    map[key] = {
-      x: r.left + r.width / 2 - base.left,
-      y: r.top + r.height / 2 - base.top,
-    };
-  });
-  return map;
-}
-
-function dotColorOf(label: WorkLabel): string {
-  const k = presenceKindOf(label);
-  if (k === "working") return "#6366f1";
-  if (k === "ready") return "#16a34a";
-  if (k === "waiting") return "#f59e0b";
-  if (k === "offline") return "#ef4444";
-  return "#9ca3af";
-}
+// The Director's Office's own colour (its accent line, its tag, its jump chip): the brand's.
+const DIRECTOR_ACCENT = tokens.colorBrandForeground1;
+// The Pantry's: an illustration's, never a state's.
+const PANTRY_ACCENT = tokens.colorPaletteGreenForeground1;
 
 function runtimeSummaryOf(e: EmployeeCard, defaultWord: string): string {
   const runtime = RUNTIME_LABELS[e.execution.runtime];
@@ -108,6 +101,60 @@ function runtimeSummaryOf(e: EmployeeCard, defaultWord: string): string {
   if (e.execution.inherit?.includes("model")) return `${runtime} · ${defaultWord}`;
   return model ? `${runtime} · ${model}` : runtime;
 }
+
+// What a figure does where it stands, from its employee's records: typing while a run executes, asking while it waits
+// for the owner or the CEO, a pen spun while available, still otherwise.
+function activityOf(p: Presence, atDirector: boolean): ChibiActivity {
+  if (p.kind === "executing") return "typing";
+  if (atDirector) return "asking";
+  return p.kind === "available" ? "pen-spin" : "default";
+}
+
+interface Offset {
+  dx: number;
+  dy: number;
+}
+
+const SPREAD_PER_ROW = 4;
+
+// Figures standing at one place (a visitor slot, a Pantry corner) are spread so each stays visible: in rows of four,
+// each row a step up. One pass over the walkers, however many there are.
+function spreadOf(walkers: readonly WalkerState[]): Map<string, Offset> {
+  const groups = new Map<string, WalkerState[]>();
+  for (const w of walkers) {
+    if (w.walking || w.path.length > 0 || w.zone === "desk") continue;
+    const group = groups.get(w.targetWp);
+    if (group) group.push(w);
+    else groups.set(w.targetWp, [w]);
+  }
+  const out = new Map<string, Offset>();
+  for (const group of groups.values()) {
+    if (group.length < 2) continue;
+    group.forEach((w, pos) => {
+      const row = Math.floor(pos / SPREAD_PER_ROW);
+      const inRow = Math.min(SPREAD_PER_ROW, group.length - row * SPREAD_PER_ROW);
+      const col = pos % SPREAD_PER_ROW;
+      out.set(w.id, { dx: (col - (inRow - 1) / 2) * 56, dy: -row * 22 + (col % 2 === 0 ? -6 : 6) });
+    });
+  }
+  return out;
+}
+
+const seatedAtDesk = (w: WalkerState): boolean => w.zone === "desk" && !w.walking && w.path.length === 0;
+
+// Where a figure is drawn: its walker's place, spread among those beside it, kept inside the floor.
+function transformOf(w: WalkerState, offset: Offset | undefined, width: number): string {
+  const seated = seatedAtDesk(w);
+  const rawX = w.x + (offset?.dx ?? 0);
+  const x = !seated && width > 140 ? Math.min(width - 68, Math.max(68, rawX)) : rawX;
+  const y = w.y + (offset?.dy ?? 0);
+  return `translate3d(${Math.round(x)}px, ${Math.round(y)}px, 0) translate(-50%, ${seated ? "-100%" : "-94%"})`;
+}
+
+const frameKeysOf = (walkers: readonly WalkerState[]): string => walkers.map(walkerFrameKey).join("|");
+
+// A figure re-rendered (its pose, facing, stride) at most this often while walking; its place moves every frame.
+const RENDER_EVERY_MS = 120;
 
 const useStyles = makeStyles({
   building: {
@@ -173,29 +220,20 @@ const useStyles = makeStyles({
     paddingBottom: "2px",
     paddingLeft: "7px",
     borderRadius: "9999px",
-    backgroundColor: "rgba(22, 163, 74, 0.1)",
-    color: tokens.colorPaletteGreenForeground1,
     fontSize: "11px",
     fontWeight: 600,
     lineHeight: 1.3,
   },
   liveChipPaused: {
     backgroundColor: tokens.colorNeutralBackground3,
-    color: tokens.colorNeutralForeground3,
+    color: tokens.colorNeutralForeground2,
   },
-  livePulse: {
-    width: "6px",
-    height: "6px",
-    borderRadius: "9999px",
-    backgroundColor: "#16a34a",
-    animationName: "orbit-pulse",
-    animationDuration: "1.8s",
-    animationIterationCount: "infinite",
+  chipIllustrated: {
+    backgroundColor: tokens.colorBrandBackground2,
+    color: tokens.colorBrandForeground2,
   },
-  livePulsePaused: {
-    backgroundColor: tokens.colorNeutralForeground3,
-    animationName: "none",
-  },
+  srOnly: { position: "absolute", width: "1px", height: "1px", overflow: "hidden", clip: "rect(0 0 0 0)", whiteSpace: "nowrap" },
+  roomAlert: { display: "inline-flex", alignItems: "center", color: tokens.colorPaletteDarkOrangeForeground1 },
   hudPillGroup: {
     display: "inline-flex",
     alignItems: "center",
@@ -770,7 +808,7 @@ const useStyles = makeStyles({
     transitionProperty: "background-color, border-color",
     transitionDuration: "140ms",
     ":hover": {
-      backgroundColor: "rgba(91, 88, 212, 0.08)",
+      backgroundColor: tokens.colorSubtleBackgroundHover,
       ...shorthands.borderColor(tokens.colorBrandStroke2),
     },
     ":focus-visible": {
@@ -997,6 +1035,7 @@ function EmployeeDeskCard({
   measured,
   density,
   executive = false,
+  atDirector = false,
   selected = false,
   dimmed = false,
   attention = false,
@@ -1015,6 +1054,8 @@ function EmployeeDeskCard({
   measured: boolean;
   density: FloorDensity;
   executive?: boolean;
+  // Its work waits for the owner or the CEO (what sends its figure to the Director's Office).
+  atDirector?: boolean;
   selected?: boolean;
   dimmed?: boolean;
   attention?: boolean;
@@ -1032,24 +1073,25 @@ function EmployeeDeskCard({
   const s = useStyles();
   const o = useOfficeStyles();
   const compact = density === "compact";
-  const atDeskNow = !measured || (w ? w.zone === "desk" && w.path.length === 0 : true);
-  const awayReason = w?.walking
-    ? t("office.floor.walkingInOffice")
-    : w && w.path.length > 0
-      ? t("office.floor.inCorridor")
-      : w?.zone === "pantry"
-        ? t("office.floor.inPantryNote")
-        : w?.zone === "director"
-          ? t("office.floor.atDirectorNote")
-          : w?.zone === "hallway"
-            ? t("office.floor.inCorridor")
-            : null;
-  const elapsed = e.holding ? formatElapsed(e.holding.since, nowMs) : null;
-  const deskArt = executive ? (
-    <PixelDirectorDeskSvg />
-  ) : (
-    <PixelModernDeskSvg workLabel={e.workLabel} occupied={atDeskNow} penSpinning={atDeskNow && e.workLabel === "ready"} />
-  );
+  const presence = presenceOf(e);
+  const pose = deskPoseOf(presence);
+  // Where its figure is, said beside the empty chair: on its way, at the Director's Office, or (the illustration) in the
+  // Pantry. The card says what the records say whatever the figure does.
+  const atDeskNow = !measured || w === undefined || seatedAtDesk(w);
+  const awayReason =
+    w === undefined || atDeskNow
+      ? null
+      : w.walking || w.path.length > 0
+        ? t("office.floor.walkingInOffice")
+        : w.zone === "pantry"
+          ? t("office.floor.inPantryNote")
+          : w.zone === "director"
+            ? t("office.floor.atDirectorNote")
+            : t("office.floor.inCorridor");
+  const elapsed = presence.since !== null ? formatElapsed(presence.since, nowMs) : null;
+  const elapsedText = elapsed === null ? null : presence.kind === "executing" ? t("office.floor.executingFor", { time: elapsed }) : t("office.floor.waitingFor", { time: elapsed });
+  const occupied = presence.kind === "executing" || presence.kind === "waiting";
+  const deskArt = executive ? <PixelDirectorDeskSvg /> : <PixelModernDeskSvg pose={pose} occupied={atDeskNow} penSpinning={atDeskNow && presence.kind === "available"} />;
 
   return (
     <article
@@ -1063,7 +1105,7 @@ function EmployeeDeskCard({
       )}
       aria-label={e.name}
     >
-      <span className={s.deskStatusHairline} style={{ backgroundColor: dotColorOf(e.workLabel) }} aria-hidden />
+      <span className={s.deskStatusHairline} style={{ backgroundColor: presenceColor(presence) }} aria-hidden />
       {!measured ? (
         <div className={s.deskStage}>
           <div className={mergeClasses(s.chairAnchorWrap, compact && s.chairAnchorCompact)}>
@@ -1077,27 +1119,13 @@ function EmployeeDeskCard({
               onClick={() => onAssign(e.id)}
               {...restore}
             >
-              {!compact && <PixelQuestBubble workLabel={e.workLabel} title={e.holding?.title ?? null} />}
+              {!compact && <PixelQuestBubble pose={pose} title={e.holding?.title ?? null} />}
               <div style={{ marginBottom: "-8px" }}>
-                <PixelChibiSvg
-                  name={e.name}
-                  workLabel={e.workLabel}
-                  activity={e.workLabel === "ready" ? "pen-spin" : e.workLabel === "working" ? "typing" : "asking"}
-                  executive={executive}
-                  avatarStyle={avatarStyle}
-                  seed={e.id}
-                  size={compact ? 30 : 38}
-                />
+                <PixelChibiSvg name={e.name} pose={pose} activity={activityOf(presence, atDirector)} executive={executive} avatarStyle={avatarStyle} seed={e.id} size={compact ? 30 : 38} />
               </div>
             </button>
           </div>
-          <button
-            type="button"
-            className={s.deskStageBtn}
-            aria-label={t("office.floor.openProfileAria", { name: e.name })}
-            title={t("office.floor.openProfileAria", { name: e.name })}
-            onClick={() => onOpenEmployee(e.id)}
-          >
+          <button type="button" className={s.deskStageBtn} aria-label={t("office.floor.openProfileAria", { name: e.name })} title={t("office.floor.openProfileAria", { name: e.name })} onClick={() => onOpenEmployee(e.id)}>
             {deskArt}
           </button>
         </div>
@@ -1105,19 +1133,13 @@ function EmployeeDeskCard({
         <div className={s.deskStage}>
           <div className={mergeClasses(s.chairAnchorWrap, compact && s.chairAnchorCompact)}>
             <span data-wp={`desk-${e.id}`} style={{ position: "absolute", left: "50%", bottom: "0px", width: 0, height: 0, pointerEvents: "none" }} aria-hidden />
-            {!atDeskNow && awayReason && (
+            {awayReason && (
               <span className={s.awayNote} aria-hidden>
                 {awayReason}
               </span>
             )}
           </div>
-          <button
-            type="button"
-            className={s.deskStageBtn}
-            aria-label={t("office.floor.openProfileAria", { name: e.name })}
-            title={t("office.floor.openProfileAria", { name: e.name })}
-            onClick={() => onOpenEmployee(e.id)}
-          >
+          <button type="button" className={s.deskStageBtn} aria-label={t("office.floor.openProfileAria", { name: e.name })} title={t("office.floor.openProfileAria", { name: e.name })} onClick={() => onOpenEmployee(e.id)}>
             {deskArt}
           </button>
         </div>
@@ -1128,8 +1150,13 @@ function EmployeeDeskCard({
           <Button className={s.empNameBtn} appearance="transparent" title={e.name} onClick={() => onOpenEmployee(e.id)}>
             {e.name}
           </Button>
-          <WorkLabelBadge label={e.workLabel} />
+          <PresenceBadge presence={presence} />
         </div>
+        {occupied && (
+          <Text size={100} className={o.wrap} style={{ color: presence.ownerActs ? presenceColor(presence) : undefined }}>
+            {presenceSentence(presence)}
+          </Text>
+        )}
         {!compact && (
           <span className={s.deskSubtitle} title={e.title}>
             {e.title}
@@ -1139,7 +1166,7 @@ function EmployeeDeskCard({
           <button
             type="button"
             className={s.modelChipBtn}
-            aria-label={t("office.floor.changeModelFor", { name: e.name })}
+            aria-label={t("office.floor.changeModelNamed", { model: runtimeSummaryOf(e, t("office.floor.defaultModelShort")), name: e.name })}
             title={t("office.floor.changeModelFor", { name: e.name })}
             onClick={() => onChangeModel(e)}
             {...restore}
@@ -1176,15 +1203,15 @@ function EmployeeDeskCard({
               {e.holding.title}
             </Link>
           </Text>
-          {(elapsed || e.queued > 0) && (
+          {(elapsedText || e.queued > 0) && (
             <span className={s.elapsedMeta}>
-              {elapsed && (
+              {elapsedText && (
                 <>
-                  <Clock16Regular style={{ fontSize: "11px" }} />
-                  <span>{elapsed}</span>
+                  <Clock16Regular style={{ fontSize: "11px" }} aria-hidden />
+                  <span>{elapsedText}</span>
                 </>
               )}
-              {elapsed && e.queued > 0 && <span>·</span>}
+              {elapsedText && e.queued > 0 && <span aria-hidden>·</span>}
               {e.queued > 0 && <span>{t("office.floor.queuedBehind", { count: e.queued })}</span>}
             </span>
           )}
@@ -1209,14 +1236,7 @@ function EmployeeDeskCard({
       {measured && (
         <div className={s.deskActionsRow}>
           {e.employment !== "archived" && (
-            <Button
-              size="small"
-              appearance="outline"
-              className={s.deskAssignBtn}
-              aria-label={t("office.floor.assignWorkTo", { name: e.name })}
-              onClick={() => onAssign(e.id)}
-              {...restore}
-            >
+            <Button size="small" appearance="outline" className={s.deskAssignBtn} aria-label={t("office.floor.assignWorkTo", { name: e.name })} onClick={() => onAssign(e.id)} {...restore}>
               {t("office.overview.assignWork")}
             </Button>
           )}
@@ -1235,6 +1255,27 @@ function EmployeeDeskCard({
   );
 }
 
+// How many of the employees a floor shows are in each operational state: what the HUD says, and what it announces.
+interface ShownCounts {
+  shown: number;
+  executing: number;
+  waiting: number;
+  available: number;
+  notReady: number;
+}
+
+function shownCountsOf(employees: readonly EmployeeCard[]): ShownCounts {
+  const out: ShownCounts = { shown: employees.length, executing: 0, waiting: 0, available: 0, notReady: 0 };
+  for (const e of employees) {
+    const kind = presenceOf(e).kind;
+    if (kind === "executing") out.executing++;
+    else if (kind === "waiting") out.waiting++;
+    else if (kind === "available") out.available++;
+    else out.notReady++;
+  }
+  return out;
+}
+
 export function OfficeFloorMap({
   groups,
   departments = [],
@@ -1243,12 +1284,15 @@ export function OfficeFloorMap({
   filter,
   filtered = false,
   account,
+  asOf,
   inboxCount = 0,
   canHire = false,
   resourceSummary = null,
   prefs = DEFAULT_FLOOR_PREFS,
-  motionPaused: controlledPaused,
-  onToggleMotionPaused,
+  onToggleAnimation,
+  onToggleIllustrative,
+  onToggleShortcuts,
+  onToggleAnnounce,
   onToggleDensity,
   onToggleSound,
   onTogglePulse,
@@ -1274,12 +1318,17 @@ export function OfficeFloorMap({
   filter: string;
   filtered?: boolean;
   account: AuthAccount | null;
+  // When the records the floor shows were read (the pulse compares a change only with an earlier read).
+  asOf: string;
+  // The owner's open decisions, company-wide (reviews, answers and other blockers; never a notice).
   inboxCount?: number;
   canHire?: boolean;
   resourceSummary?: ResourceSummary | null;
   prefs?: FloorPrefs;
-  motionPaused?: boolean;
-  onToggleMotionPaused?: () => void;
+  onToggleAnimation?: () => void;
+  onToggleIllustrative?: () => void;
+  onToggleShortcuts?: () => void;
+  onToggleAnnounce?: () => void;
   onToggleDensity?: () => void;
   onToggleSound?: () => void;
   onTogglePulse?: () => void;
@@ -1302,41 +1351,44 @@ export function OfficeFloorMap({
   const s = useStyles();
   const o = useOfficeStyles();
   const restore = useRestoreFocusTarget();
+  const engine = useFloorEngine();
+  const reducedMotion = useReducedMotion();
+  const visible = usePageVisible();
   const [appointing, setAppointing] = useState<AppointmentEdit | null>(null);
   const pickAppointment = onAppointment ?? setAppointing;
   const buildingRef = useRef<HTMLDivElement>(null);
-  const wpsRef = useRef<WaypointMap>({});
+  // The walkers as they are this frame (the truth the loop moves), the layout they move on, and each figure's element.
   const walkersRef = useRef<WalkerState[]>([]);
+  const layoutRef = useRef<FloorLayout | null>(null);
+  const figuresRef = useRef(new Map<string, HTMLElement>());
   const [measured, setMeasured] = useState(false);
   const [buildingWidth, setBuildingWidth] = useState(0);
+  // The walkers as last rendered: which figures exist and how each looks. Its place is written every frame outside React.
   const [walkers, setWalkers] = useState<WalkerState[]>([]);
   const [hoveredId, setHoveredId] = useState<string | null>(null);
   const [inspectedId, setInspectedId] = useState<string | null>(null);
-  const [localPaused, setLocalPaused] = useState(false);
   const [attentionOnly, setAttentionOnly] = useState(false);
   const [nowMs, setNowMs] = useState(() => Date.now());
 
-  const motionPaused = controlledPaused ?? localPaused;
-  const toggleMotionPaused = onToggleMotionPaused ?? (() => setLocalPaused((p) => !p));
+  const ceoId = ceoEmployee?.id ?? ceo?.employeeId ?? null;
+  const options: SimOptions = useMemo(() => ({ illustrative: prefs.illustrative, ceoId }), [prefs.illustrative, ceoId]);
+  // The floor animates only while it is laid out, a person can see it, and neither they nor their system asked it not to.
+  const animate = measured && visible && !reducedMotion && !prefs.animationPaused;
 
   const simItems: SimEmployee[] = useMemo(() => {
     let slot = 0;
     const out: SimEmployee[] = [];
-    if (ceoEmployee !== null) {
-      out.push({ employee: ceoEmployee, deptKey: "director", visitorSlot: 0 });
-    }
+    if (ceoEmployee !== null) out.push({ employee: ceoEmployee, deptKey: "director", visitorSlot: 0 });
     for (const g of groups) {
       const deptKey = g.department?.id ?? "unassigned";
-      const collapsed = Boolean(prefs.collapsedRooms[deptKey]);
-      if (collapsed) continue;
+      if (prefs.collapsedRooms[deptKey]) continue;
       for (const e of g.employees) {
         if (ceoEmployee !== null && e.id === ceoEmployee.id) continue;
-        const isWaiting = presenceKindOf(e.workLabel) === "waiting";
-        out.push({ employee: e, deptKey, visitorSlot: isWaiting ? slot++ : 0 });
+        out.push({ employee: e, deptKey, visitorSlot: waitsAtDirector(e, ceoId) ? slot++ : 0 });
       }
     }
     return out;
-  }, [groups, ceoEmployee, prefs.collapsedRooms]);
+  }, [groups, ceoEmployee, ceoId, prefs.collapsedRooms]);
 
   const allEmployees = useMemo(() => {
     const out: EmployeeCard[] = [];
@@ -1349,43 +1401,128 @@ export function OfficeFloorMap({
     }
     return out;
   }, [groups, ceoEmployee]);
+  const employeeById = useMemo(() => new Map(allEmployees.map((e) => [e.id, e])), [allEmployees]);
 
-  const pulseEvents = useOfficePulse(allEmployees, prefs.soundEnabled);
+  const pulseEvents = useOfficePulse(allEmployees, asOf, prefs.soundEnabled);
 
-  // Tick every 30s only when at least one employee is holding active work, keeping elapsed durations fresh.
-  const hasHolding = allEmployees.some((e) => e.holding !== null);
+  // Elapsed times ("Executing for 5m") are read again every 30 s while anybody executes or waits.
+  const hasSince = allEmployees.some((e) => presenceOf(e).since !== null);
   useEffect(() => {
-    if (!hasHolding) return;
+    if (!hasSince) return;
     const timer = window.setInterval(() => setNowMs(Date.now()), 30_000);
     return () => window.clearInterval(timer);
-  }, [hasHolding]);
+  }, [hasSince]);
 
+  // What the loop and the measurement read between renders.
   const simItemsRef = useRef(simItems);
+  const optionsRef = useRef(options);
+  const animateRef = useRef(animate);
   const pausedWalkerIdRef = useRef<string | null>(null);
-  const motionPausedRef = useRef(motionPaused);
-
   useEffect(() => {
     simItemsRef.current = simItems;
-  }, [simItems]);
-
-  useEffect(() => {
+    optionsRef.current = options;
+    animateRef.current = animate;
     pausedWalkerIdRef.current = inspectedId ?? hoveredId;
-  }, [inspectedId, hoveredId]);
+  }, [simItems, options, animate, inspectedId, hoveredId]);
 
-  useEffect(() => {
-    motionPausedRef.current = motionPaused;
-  }, [motionPaused]);
+  // Each figure's place, written to its element: every frame while the floor moves, never through a render.
+  const paint = useCallback(() => {
+    const width = layoutRef.current?.width ?? 0;
+    const spread = spreadOf(walkersRef.current);
+    for (const w of walkersRef.current) {
+      const el = figuresRef.current.get(w.id);
+      if (el) el.style.transform = transformOf(w, spread.get(w.id), width);
+    }
+  }, []);
 
-  // Spotlight keyboard navigation: Escape closes, ArrowLeft/ArrowRight cycles teammates when not typing.
+  // The floor's layout, measured when it is drawn, resized, or shows other employees; every walker is then placed where
+  // the records put it -- at once, unless the floor animates, when a walker whose place moved walks there.
   useEffect(() => {
-    if (inspectedId === null) return;
+    const root = buildingRef.current;
+    if (!root) return;
+    const place = () => {
+      const layout = engine.measure(root);
+      layoutRef.current = layout;
+      if (layout === null) {
+        setMeasured(false);
+        return;
+      }
+      const items = simItemsRef.current;
+      const wps = layout.waypoints;
+      const prev = walkersRef.current;
+      walkersRef.current =
+        prev.length === 0
+          ? items.map((item) => createWalker(item, wps, optionsRef.current))
+          : animateRef.current
+            ? resnapIdleWalkers(stepWalkers(prev, items, wps, 0, pausedWalkerIdRef.current, optionsRef.current), wps)
+            : settleWalkers(prev, items, wps, optionsRef.current);
+      setWalkers(walkersRef.current);
+      setBuildingWidth(layout.width);
+      setMeasured(true);
+    };
+    place();
+    const observer = typeof ResizeObserver !== "undefined" ? new ResizeObserver(() => place()) : null;
+    observer?.observe(root);
+    return () => observer?.disconnect();
+  }, [engine, simItems, options, prefs.density]);
+
+  // When the floor stops animating (paused, reduced motion, a hidden page), every walker stands where it is going.
+  useEffect(() => {
+    if (animate) return;
+    const settle = () => {
+      const layout = layoutRef.current;
+      if (layout === null || walkersRef.current.length === 0) return;
+      walkersRef.current = settleWalkers(walkersRef.current, simItemsRef.current, layout.waypoints, optionsRef.current);
+      setWalkers(walkersRef.current);
+    };
+    settle();
+  }, [animate, simItems, options]);
+
+  // The motion: one frame at a time while a walker has somewhere to go -- and none at all otherwise. A figure's place is
+  // written each frame; the floor is re-rendered only when a figure's look changes (a stride, a turn, an arrival), at
+  // most every RENDER_EVERY_MS, and once more when everything has arrived.
+  useEffect(() => {
+    if (!animate || !walkersMoving(walkersRef.current, simItemsRef.current, optionsRef.current)) return;
+    let handle = 0;
+    let last = engine.now();
+    let lastRender = last;
+    let renderedKeys = frameKeysOf(walkersRef.current);
+    const render = (now: number) => {
+      renderedKeys = frameKeysOf(walkersRef.current);
+      lastRender = now;
+      setWalkers(walkersRef.current);
+    };
+    const tick = (now: number) => {
+      const layout = layoutRef.current;
+      if (layout === null) return;
+      const dtMs = Math.min(64, Math.max(0, now - last));
+      last = now;
+      walkersRef.current = stepWalkers(walkersRef.current, simItemsRef.current, layout.waypoints, dtMs, pausedWalkerIdRef.current, optionsRef.current);
+      paint();
+      const moving = walkersMoving(walkersRef.current, simItemsRef.current, optionsRef.current);
+      const changed = frameKeysOf(walkersRef.current) !== renderedKeys;
+      if (changed && (!moving || now - lastRender >= RENDER_EVERY_MS)) render(now);
+      handle = moving ? engine.requestFrame(tick) : 0;
+    };
+    handle = engine.requestFrame(tick);
+    return () => {
+      if (handle !== 0) engine.cancelFrame(handle);
+    };
+  }, [animate, engine, paint, simItems, options]);
+
+  // The preview's keys belong to the floor: Escape closes it and the arrows cycle teammates while focus is on the floor
+  // (never while typing, and never anywhere else on the page).
+  useEffect(() => {
+    const root = buildingRef.current;
+    if (!root || inspectedId === null) return;
     const onKey = (ev: KeyboardEvent) => {
       if (ev.key === "Escape") {
         setInspectedId(null);
         return;
       }
-      const tag = (ev.target as HTMLElement | null)?.tagName;
-      if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || (ev.target as HTMLElement | null)?.isContentEditable) return;
+      const target = ev.target as HTMLElement | null;
+      const tag = target?.tagName;
+      if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || target?.isContentEditable) return;
       if ((ev.key === "ArrowLeft" || ev.key === "ArrowRight") && allEmployees.length > 1) {
         ev.preventDefault();
         const curIdx = allEmployees.findIndex((e) => e.id === inspectedId);
@@ -1395,87 +1532,19 @@ export function OfficeFloorMap({
         if (next) setInspectedId(next.id);
       }
     };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
+    root.addEventListener("keydown", onKey);
+    return () => root.removeEventListener("keydown", onKey);
   }, [inspectedId, allEmployees]);
 
-  useEffect(() => {
-    const root = buildingRef.current;
-    if (!root) return;
-
-    const syncMeasure = () => {
-      const rect = root.getBoundingClientRect();
-      if (rect.width < 100) {
-        setMeasured(false);
-        return false;
-      }
-      const nextWps = measureWaypoints(root);
-      wpsRef.current = nextWps;
-      if (walkersRef.current.length === 0) {
-        walkersRef.current = simItemsRef.current.map((item) => createWalker(item, nextWps));
-      } else {
-        walkersRef.current = resnapIdleWalkers(stepWalkers(walkersRef.current, simItemsRef.current, nextWps, 0, pausedWalkerIdRef.current), nextWps);
-      }
-      setWalkers(walkersRef.current);
-      setBuildingWidth(rect.width);
-      setMeasured(true);
-      return true;
-    };
-
-    const ok = syncMeasure();
-    let ro: ResizeObserver | null = null;
-    if (typeof ResizeObserver !== "undefined") {
-      ro = new ResizeObserver(() => syncMeasure());
-      ro.observe(root);
-    }
-
-    const reducedMotion = typeof window.matchMedia === "function" && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-    if (!ok || reducedMotion) {
-      return () => ro?.disconnect();
-    }
-
-    let rafId = 0;
-    let lastTs = performance.now();
-    let renderAccumMs = 0;
-
-    const tick = (now: number) => {
-      const dtMs = Math.min(64, Math.max(0, now - lastTs));
-      lastTs = now;
-      if (!motionPausedRef.current) {
-        walkersRef.current = stepWalkers(walkersRef.current, simItemsRef.current, wpsRef.current, dtMs, pausedWalkerIdRef.current);
-        renderAccumMs += dtMs;
-        if (renderAccumMs >= 32) {
-          renderAccumMs = 0;
-          setWalkers(walkersRef.current);
-        }
-      }
-      rafId = window.requestAnimationFrame(tick);
-    };
-
-    rafId = window.requestAnimationFrame(tick);
-    return () => {
-      window.cancelAnimationFrame(rafId);
-      ro?.disconnect();
-    };
-  }, [simItems, prefs.density]);
-
-  const walkerById = new Map(walkers.map((w) => [w.id, w]));
   const directorName = account?.displayName?.trim() || t("office.floor.directorFallback");
-
-  const pantryCount = measured
-    ? walkers.filter((w) => w.zone === "pantry" && !w.walking).length
-    : allEmployees.filter((e) => e.workLabel === "ready" || e.workLabel === "paused").length;
-  const walkingCount = measured ? walkers.filter((w) => w.walking).length : 0;
-  const deskCount = measured
-    ? walkers.filter((w) => w.zone === "desk" && !w.walking).length
-    : allEmployees.filter((e) => e.workLabel === "working" || (ceoEmployee !== null && e.id === ceoEmployee.id && presenceKindOf(e.workLabel) === "waiting")).length;
-  const directorCount = measured
-    ? walkers.filter((w) => w.zone === "director" && !w.walking).length
-    : allEmployees.filter((e) => (ceoEmployee === null || e.id !== ceoEmployee.id) && presenceKindOf(e.workLabel) === "waiting").length;
-
+  const counts = shownCountsOf(allEmployees);
+  const summary = t("office.floor.summary", { shown: counts.shown, executing: counts.executing, waiting: counts.waiting, available: counts.available, notReady: counts.notReady });
+  // Waiting for the owner or the CEO: the employees the Director's Office stands for (the CEO waits at its own desk).
+  const atDirectorCount = allEmployees.filter((e) => e.id !== ceoId && waitsAtDirector(e, ceoId)).length;
   const attentionCount = allEmployees.filter(needsAttention).length;
+  const spread = spreadOf(walkers);
 
-  // Detect active multi-employee collaborations (shared missionId or waiting_team).
+  // Teammates holding parts of one mission: a delegation the records show, never a guess from a waiting word.
   const activeHuddles = useMemo(() => {
     const byMission = new Map<string, { missionId: string; title: string; members: EmployeeCard[] }>();
     for (const e of allEmployees) {
@@ -1484,7 +1553,7 @@ export function OfficeFloorMap({
       cur.members.push(e);
       byMission.set(e.holding.missionId, cur);
     }
-    return [...byMission.values()].filter((h) => h.members.length >= 2 || h.members.some((m) => m.workLabel === "waiting_team"));
+    return [...byMission.values()].filter((h) => h.members.length >= 2);
   }, [allEmployees]);
 
   const teamSyncIds = useMemo(() => {
@@ -1493,8 +1562,9 @@ export function OfficeFloorMap({
     return ids;
   }, [activeHuddles]);
 
-  const inspectedEmployee = inspectedId !== null ? (allEmployees.find((e) => e.id === inspectedId) ?? null) : null;
-  const inspectedIsCeo = inspectedEmployee !== null && ((ceoEmployee !== null && inspectedEmployee.id === ceoEmployee.id) || inspectedEmployee.role === "ceo");
+  const walkerById = new Map(walkers.map((w) => [w.id, w]));
+  const inspectedEmployee = inspectedId !== null ? (employeeById.get(inspectedId) ?? null) : null;
+  const inspectedIsCeo = inspectedEmployee !== null && (inspectedEmployee.id === ceoId || inspectedEmployee.role === "ceo");
   const inspectedDept =
     inspectedEmployee === null
       ? ""
@@ -1502,8 +1572,7 @@ export function OfficeFloorMap({
         ? t("office.floor.directorsOffice")
         : (groups.find((g) => g.department?.id === inspectedEmployee.departmentId)?.department?.name ?? t("office.overview.unassigned"));
   const inspectedIsManager =
-    inspectedEmployee !== null &&
-    (inspectedEmployee.role === "manager" || groups.some((g) => g.department?.manager?.employeeId === inspectedEmployee.id));
+    inspectedEmployee !== null && (inspectedEmployee.role === "manager" || groups.some((g) => g.department?.manager?.employeeId === inspectedEmployee.id));
 
   const toggleInspect = (employeeId: string) => setInspectedId((cur) => (cur === employeeId ? null : employeeId));
   const cycleInspect = (dir: -1 | 1) => {
@@ -1516,68 +1585,73 @@ export function OfficeFloorMap({
 
   const scrollToRoom = (roomId: string) => {
     const el = buildingRef.current?.querySelector<HTMLElement>(`[data-room-id="${roomId}"]`);
-    el?.scrollIntoView({ behavior: "smooth", block: "nearest" });
+    el?.scrollIntoView({ behavior: reducedMotion ? "auto" : "smooth", block: "nearest" });
   };
 
-  const reviewWaitingCount = Math.max(inboxCount, directorCount);
   const allDepts = departments.length > 0 ? departments : groups.map((g) => g.department).filter((d): d is Department => d !== null);
+  const still = prefs.animationPaused || reducedMotion;
+  const capacityTight = resourceSummary !== null && (resourceSummary.waiting > 0 || resourceSummary.running >= resourceSummary.budget.maxConcurrent);
+  // The pill's own words, said first in its name too, so a voice user can say what they see (WCAG 2.5.3).
+  const capacityText = resourceSummary === null
+    ? ""
+    : t("office.floor.capacityPill", {
+        running: resourceSummary.running,
+        max: resourceSummary.budget.maxConcurrent,
+        memUsed: sizeText(resourceSummary.reserved.memoryMiB),
+        memTotal: sizeText(resourceSummary.budget.memoryMiB),
+      }) + (resourceSummary.waiting > 0 ? t("office.floor.capacityWaiting", { count: resourceSummary.waiting }) : "");
 
   return (
-    <div ref={buildingRef} className={s.building}>
-      {/* Studio Floor HUD */}
+    <div ref={buildingRef} className={mergeClasses(s.building, prefs.animationPaused && "orbit-floor-still")}>
+      {/* The floor's head: what it shows, by state, and how it is drawn */}
       <div className={s.topHud}>
         <div className={s.hudLeft}>
           <IconBadge icon={<OfficeIcon size={15} active />} tone="brand" size="sm" />
           <Text weight="semibold" size={300}>
             {t("office.floor.companyFloor")}
           </Text>
-          {measured && (
-            <span className={mergeClasses(s.liveChip, motionPaused && s.liveChipPaused)} aria-hidden>
-              <span className={mergeClasses(s.livePulse, motionPaused && s.livePulsePaused)} />
-              <span>{motionPaused ? t("office.floor.motionPaused") : t("office.floor.liveBadge")}</span>
+          <span className={s.hudPillGroup}>
+            {/* The summary a screen reader reads here, and hears politely when it changes (a person can turn that off) */}
+            <span className={s.srOnly} role="status" aria-live={prefs.announce ? "polite" : "off"}>
+              {summary}
+            </span>
+            <span className={s.hudStat} aria-hidden>
+              {t("office.floor.shownLabel", { count: counts.shown })}
+            </span>
+            <span className={s.hudStat} aria-hidden>
+              <span className={s.dot} style={{ backgroundColor: tokens.colorBrandForeground1 }} />
+              {t("office.floor.executingCount", { count: counts.executing })}
+            </span>
+            <span className={s.hudStat} aria-hidden>
+              <span className={s.dot} style={{ backgroundColor: tokens.colorPaletteDarkOrangeForeground1 }} />
+              {t("office.floor.waitingCount", { count: counts.waiting })}
+            </span>
+            <span className={s.hudStat} aria-hidden>
+              <span className={s.dot} style={{ backgroundColor: tokens.colorPaletteGreenForeground1 }} />
+              {t("office.floor.availableCount", { count: counts.available })}
+            </span>
+            {counts.notReady > 0 && (
+              <span className={s.hudStat} aria-hidden>
+                <span className={s.dot} style={{ backgroundColor: tokens.colorPaletteRedForeground1 }} />
+                {t("office.floor.notReadyCount", { count: counts.notReady })}
+              </span>
+            )}
+          </span>
+          {prefs.illustrative && (
+            <span className={mergeClasses(s.liveChip, s.chipIllustrated)} title={t("office.floor.illustratedTitle")}>
+              <PaintBrush16Regular style={{ fontSize: "12px" }} aria-hidden />
+              <span>{t("office.floor.illustratedChip")}</span>
             </span>
           )}
-          <span className={s.hudPillGroup} aria-hidden>
-            <span className={s.hudStat}>
-              <span className={s.dot} style={{ backgroundColor: "#16a34a" }} />
-              {t("office.floor.inPantry", { count: pantryCount })}
+          {measured && still && (
+            <span className={mergeClasses(s.liveChip, s.liveChipPaused)}>
+              <span>{prefs.animationPaused ? t("office.floor.motionPaused") : t("office.floor.motionReduced")}</span>
             </span>
-            <span className={s.hudStat}>
-              <span className={s.dot} style={{ backgroundColor: "#6366f1" }} />
-              {t("office.floor.atDesk", { count: deskCount })}
-            </span>
-            <span className={s.hudStat}>
-              <span className={s.dot} style={{ backgroundColor: "#f59e0b" }} />
-              {t("office.floor.atDirector", { count: directorCount })}
-            </span>
-            {walkingCount > 0 && <span className={s.hudStat}>{t("office.floor.walkingCount", { count: walkingCount })}</span>}
-          </span>
+          )}
           {resourceSummary && (
-            <a
-              href={settingsHref("compute")}
-              className={s.capacityPill}
-              aria-label={t("office.floor.capacityAria")}
-              title={t("office.floor.capacityAria")}
-            >
-              <span
-                className={s.dot}
-                style={{
-                  backgroundColor:
-                    resourceSummary.waiting > 0 || resourceSummary.running >= resourceSummary.budget.maxConcurrent
-                      ? "#f59e0b"
-                      : "#16a34a",
-                }}
-                aria-hidden
-              />
-              <span>
-                {t("office.floor.capacityPill", {
-                  running: resourceSummary.running,
-                  max: resourceSummary.budget.maxConcurrent,
-                  memUsed: sizeText(resourceSummary.reserved.memoryMiB),
-                  memTotal: sizeText(resourceSummary.budget.memoryMiB),
-                })}
-                {resourceSummary.waiting > 0 ? t("office.floor.capacityWaiting", { count: resourceSummary.waiting }) : ""}
-              </span>
+            <a href={settingsHref("compute")} className={s.capacityPill} aria-label={t("office.floor.capacityAriaNamed", { summary: capacityText })} title={t("office.floor.capacityAria")}>
+              <span className={s.dot} style={{ backgroundColor: capacityTight ? tokens.colorPaletteDarkOrangeForeground1 : tokens.colorPaletteGreenForeground1 }} aria-hidden />
+              <span>{capacityText}</span>
             </a>
           )}
         </div>
@@ -1629,33 +1703,39 @@ export function OfficeFloorMap({
               onClick={onToggleSound}
             />
           )}
-          {measured && (
+          {onToggleIllustrative && (
             <Button
               size="small"
               appearance="subtle"
-              icon={motionPaused ? <Play16Regular /> : <Pause16Regular />}
-              aria-pressed={motionPaused}
-              title={motionPaused ? t("office.floor.resumeMotion") : t("office.floor.pauseMotion")}
-              aria-label={motionPaused ? t("office.floor.resumeMotion") : t("office.floor.pauseMotion")}
-              onClick={toggleMotionPaused}
+              className={mergeClasses(prefs.illustrative && s.hudToggleOn)}
+              icon={<PaintBrush16Regular />}
+              aria-pressed={prefs.illustrative}
+              title={t("office.floor.illustratedTitle")}
+              aria-label={t("office.floor.illustratedToggle")}
+              onClick={onToggleIllustrative}
+            />
+          )}
+          {onToggleAnimation && !reducedMotion && (
+            <Button
+              size="small"
+              appearance="subtle"
+              icon={prefs.animationPaused ? <Play16Regular /> : <Pause16Regular />}
+              title={t("office.floor.pauseMotionTitle")}
+              onClick={onToggleAnimation}
             >
-              {motionPaused ? t("office.floor.resumeMotion") : t("office.floor.pauseMotion")}
+              {prefs.animationPaused ? t("office.floor.resumeMotion") : t("office.floor.pauseMotion")}
             </Button>
           )}
           <Popover positioning="below-end">
             <PopoverTrigger disableButtonEnhancement>
-              <Button
-                size="small"
-                appearance="subtle"
-                icon={<Keyboard16Regular />}
-                aria-label={t("office.floor.shortcutsAria")}
-                title={t("office.floor.shortcutsAria")}
-              />
+              <Button size="small" appearance="subtle" icon={<Keyboard16Regular />} aria-label={t("office.floor.shortcutsAria")} title={t("office.floor.shortcutsAria")} />
             </PopoverTrigger>
-            <PopoverSurface>
+            <PopoverSurface aria-label={t("office.floor.shortcutsTitle")}>
               <Text weight="semibold" size={200}>
                 {t("office.floor.shortcutsTitle")}
               </Text>
+              {onToggleShortcuts && <Switch checked={prefs.shortcuts} label={t("office.floor.shortcutsSwitch")} onChange={onToggleShortcuts} />}
+              {onToggleAnnounce && <Switch checked={prefs.announce} label={t("office.floor.announceSwitch")} onChange={onToggleAnnounce} />}
               <div className={s.shortcutsTable}>
                 <span className={s.kbd}>/</span>
                 <Text size={200}>{t("office.floor.shortcutSearch")}</Text>
@@ -1672,32 +1752,31 @@ export function OfficeFloorMap({
                 <span className={s.kbd}>Esc</span>
                 <Text size={200}>{t("office.floor.shortcutClose")}</Text>
               </div>
+              {!prefs.shortcuts && (
+                <Text size={100} className={s.muted}>
+                  {t("office.floor.shortcutsOffNote")}
+                </Text>
+              )}
             </PopoverSurface>
           </Popover>
         </div>
       </div>
 
       {/* Optional Live Office Pulse Ribbon */}
-      {prefs.pulseOpen && (
-        <LiveOfficePulseStrip
-          events={pulseEvents}
-          onSelectEmployee={(empId) => setInspectedId(empId)}
-          onOpenMission={onOpenMission}
-        />
-      )}
+      {prefs.pulseOpen && <LiveOfficePulseStrip events={pulseEvents} onSelectEmployee={(empId) => setInspectedId(empId)} onOpenMission={onOpenMission} />}
 
       {/* Room Jump Bar when multiple department rooms exist */}
       {groups.length >= 2 && (
         <nav className={mergeClasses(s.roomJumpBar, "orbit-hscroll")} aria-label={t("office.floor.roomJumpAria")}>
           <button type="button" className={s.roomJumpChip} onClick={() => scrollToRoom("director")}>
-            <span className={s.dot} style={{ backgroundColor: "#4f46e5" }} aria-hidden />
+            <span className={s.dot} style={{ backgroundColor: DIRECTOR_ACCENT }} aria-hidden />
             <span>{t("office.floor.directorsOffice")}</span>
           </button>
           {groups.map((g) => {
             const key = g.department?.id ?? "unassigned";
             const name = g.department?.name ?? t("office.overview.unassigned");
             const accent = accentForDepartment(g.department?.id ?? null, name, prefs);
-            const hasAlert = g.employees.some(needsAttention);
+            const alerts = g.employees.filter(needsAttention).length;
             return (
               <button key={key} type="button" className={s.roomJumpChip} onClick={() => scrollToRoom(key)}>
                 <span className={s.dot} style={{ backgroundColor: accent.dot }} aria-hidden />
@@ -1705,14 +1784,19 @@ export function OfficeFloorMap({
                 <Text size={100} className={s.muted}>
                   {g.employees.length}
                 </Text>
-                {hasAlert && <span className={s.dot} style={{ backgroundColor: "#f59e0b" }} aria-hidden />}
+                {alerts > 0 && (
+                  <span className={s.roomAlert}>
+                    <Alert16Regular style={{ fontSize: "11px" }} aria-hidden />
+                    <span className={s.srOnly}>{t("office.floor.roomNeedsAttention", { count: alerts })}</span>
+                  </span>
+                )}
               </button>
             );
           })}
         </nav>
       )}
 
-      {/* Active Team Huddle Strip when teammates collaborate on the same mission */}
+      {/* Teammates holding parts of one mission */}
       {activeHuddles.length > 0 && (
         <div className={s.huddleBanner} role="region" aria-label={t("office.floor.teamHuddleTitle")}>
           <div className={o.row} style={{ gap: "10px" }}>
@@ -1736,15 +1820,15 @@ export function OfficeFloorMap({
       )}
 
       {/* Top Wing: Director's Office (left) & Pantry & Lounge (right) */}
-      <div className={mergeClasses(s.topWing, pantryCount === 0 && s.topWingEmptyPantry)}>
+      <div className={mergeClasses(s.topWing, !prefs.illustrative && s.topWingEmptyPantry)}>
         <span data-wp="hall-aisle" style={{ position: "absolute", left: "50%", top: 0, width: 0, height: 0, pointerEvents: "none" }} aria-hidden />
 
         <section className={s.execRoom} data-room-id="director" aria-label={t("office.floor.directorsOffice")}>
-          <span className={s.roomAccentLine} style={{ backgroundColor: "#4f46e5" }} aria-hidden />
+          <span className={s.roomAccentLine} style={{ backgroundColor: DIRECTOR_ACCENT }} aria-hidden />
           <div className={mergeClasses(s.roomTitleBar, s.deptTitleBar)}>
             <div className={s.roomHead}>
               <span className={s.roomTag}>
-                <span className={s.dot} style={{ backgroundColor: "#4f46e5" }} aria-hidden />
+                <span className={s.dot} style={{ backgroundColor: DIRECTOR_ACCENT }} aria-hidden />
                 <Text as="h3" weight="semibold" size={200} className={mergeClasses(o.wrap, o.headingReset)}>
                   {t("office.floor.directorsOffice")}
                 </Text>
@@ -1758,8 +1842,8 @@ export function OfficeFloorMap({
               )}
             </div>
             <div className={s.directorRight}>
-              <Text size={100} className={s.muted} aria-hidden>
-                {directorCount > 0 ? t("office.floor.askingOpinion", { count: directorCount }) : t("office.floor.askOpinionReview")}
+              <Text size={100} className={s.muted}>
+                {atDirectorCount > 0 ? t("office.floor.askingOpinion", { count: atDirectorCount }) : t("office.floor.askOpinionReview")}
               </Text>
               {ceo === null && canHire && onHireCeo && (
                 <Button className={o.touch} size="small" appearance="outline" icon={<Add16Regular />} onClick={onHireCeo}>
@@ -1778,6 +1862,7 @@ export function OfficeFloorMap({
                   measured={measured}
                   density={prefs.density}
                   executive
+                  atDirector={waitsAtDirector(ceoEmployee, ceoId)}
                   selected={inspectedId === ceoEmployee.id}
                   dimmed={attentionOnly && !needsAttention(ceoEmployee)}
                   attention={attentionOnly && needsAttention(ceoEmployee)}
@@ -1801,14 +1886,14 @@ export function OfficeFloorMap({
               ) : (
                 <div className={s.directorSeat}>
                   <div style={{ marginBottom: "-10px" }} aria-hidden>
-                    <PixelChibiSvg name={directorName} workLabel="ready" activity="director" size={38} />
+                    <PixelChibiSvg name={directorName} pose="ready" activity="director" size={38} />
                   </div>
                   <PixelDirectorDeskSvg />
-                  <GatherNamePill name={directorName} dotColor="#4f46e5" suffix={t("office.floor.directorSuffix")} />
+                  <GatherNamePill name={directorName} dotColor={DIRECTOR_ACCENT} suffix={t("office.floor.directorSuffix")} />
                 </div>
               )}
             </div>
-            <div className={mergeClasses(s.visitorsCluster, reviewWaitingCount > 0 && s.visitorsClusterActive)}>
+            <div className={mergeClasses(s.visitorsCluster, inboxCount > 0 && s.visitorsClusterActive)}>
               <div className={s.visitorHeaderRow}>
                 <span className={s.visitorZoneTag} aria-hidden>
                   {t("office.floor.visitorZoneLabel")}
@@ -1821,13 +1906,13 @@ export function OfficeFloorMap({
                 <span data-wp="director-visitor-0" style={{ position: "relative", width: "2px", height: "44px" }} aria-hidden />
                 <span data-wp="director-visitor-1" style={{ position: "relative", width: "2px", height: "44px" }} aria-hidden />
               </div>
-              {reviewWaitingCount > 0 && onOpenReview ? (
+              {inboxCount > 0 && onOpenReview ? (
                 <Button size="small" appearance="primary" icon={<Flash16Regular />} onClick={() => onOpenReview(null)}>
-                  {t("office.floor.reviewNow")} ({reviewWaitingCount})
+                  {t("office.floor.reviewNowCount", { count: inboxCount })}
                 </Button>
               ) : (
-                directorCount === 0 && (
-                  <Text size={100} className={s.muted} style={{ textAlign: "center" }} aria-hidden>
+                atDirectorCount === 0 && (
+                  <Text size={100} className={s.muted} style={{ textAlign: "center" }}>
                     {t("office.floor.directorEmptyNote")}
                   </Text>
                 )
@@ -1838,16 +1923,16 @@ export function OfficeFloorMap({
         </section>
 
         <section className={s.execRoom} aria-label={t("office.floor.pantryTitle")}>
-          <span className={s.roomAccentLine} style={{ backgroundColor: "#16a34a" }} aria-hidden />
+          <span className={s.roomAccentLine} style={{ backgroundColor: PANTRY_ACCENT }} aria-hidden />
           <div className={s.roomTitleBar}>
             <span className={s.roomTag}>
-              <span className={s.dot} style={{ backgroundColor: "#16a34a" }} aria-hidden />
+              <span className={s.dot} style={{ backgroundColor: PANTRY_ACCENT }} aria-hidden />
               <Text as="h3" weight="semibold" size={200} className={mergeClasses(o.wrap, o.headingReset)}>
                 {t("office.floor.pantryTitle")}
               </Text>
             </span>
-            <Text size={100} className={s.muted} aria-hidden>
-              {pantryCount > 0 ? t("office.floor.restingCount", { count: pantryCount }) : t("office.floor.coffeeBreakArea")}
+            <Text size={100} className={s.muted}>
+              {t("office.floor.coffeeBreakArea")}
             </Text>
           </div>
           <div className={s.pantryCarpet}>
@@ -1856,11 +1941,9 @@ export function OfficeFloorMap({
               <span data-wp="pantry-coffee" style={{ position: "absolute", left: "26%", bottom: "10px", width: 0, height: 0 }} aria-hidden />
               <span data-wp="pantry-sofa" style={{ position: "absolute", left: "52%", bottom: "8px", width: 0, height: 0 }} aria-hidden />
               <span data-wp="pantry-pingpong" style={{ position: "absolute", left: "78%", bottom: "10px", width: 0, height: 0 }} aria-hidden />
-              {pantryCount === 0 && !walkers.some((w) => w.zone === "pantry" || w.targetZone === "pantry") && (
-                <Text size={100} className={s.muted} style={{ textAlign: "center" }} aria-hidden>
-                  {t("office.floor.pantryEmptyNote")}
-                </Text>
-              )}
+              <Text size={100} className={s.muted} style={{ textAlign: "center" }}>
+                {prefs.illustrative ? t("office.floor.pantryIllustratedNote") : t("office.floor.pantryEmptyNote")}
+              </Text>
             </div>
           </div>
           <span className={s.doorwayBottom} data-wp="pantry-door" aria-hidden />
@@ -1895,9 +1978,7 @@ export function OfficeFloorMap({
             const accent = accentForDepartment(g.department?.id ?? null, roomName, prefs);
             const collapsed = Boolean(prefs.collapsedRooms[deptKey]);
             const deptMembers =
-              g.department && ceoEmployee !== null && ceoEmployee.departmentId === g.department.id
-                ? Math.max(0, g.department.members - 1)
-                : (g.department?.members ?? 0);
+              g.department && ceoEmployee !== null && ceoEmployee.departmentId === g.department.id ? Math.max(0, g.department.members - 1) : (g.department?.members ?? 0);
             return (
               <section key={deptKey} data-room-id={deptKey} className={s.deptRoom} aria-label={roomName}>
                 <span className={s.roomAccentLine} style={{ backgroundColor: accent.dot }} aria-hidden />
@@ -1984,10 +2065,7 @@ export function OfficeFloorMap({
                       )}
                     </div>
                   ) : (
-                    <div
-                      className={mergeClasses(s.desksGrid, prefs.density === "compact" && s.desksGridCompact)}
-                      style={{ backgroundColor: accent.tint, border: `1px solid ${accent.border}` }}
-                    >
+                    <div className={mergeClasses(s.desksGrid, prefs.density === "compact" && s.desksGridCompact)} style={{ backgroundColor: accent.tint, border: `1px solid ${accent.border}` }}>
                       {g.employees.map((e) => (
                         <EmployeeDeskCard
                           key={e.id}
@@ -1995,6 +2073,7 @@ export function OfficeFloorMap({
                           walker={walkerById.get(e.id)}
                           measured={measured}
                           density={prefs.density}
+                          atDirector={waitsAtDirector(e, ceoId)}
                           selected={inspectedId === e.id}
                           dimmed={attentionOnly && !needsAttention(e)}
                           attention={attentionOnly && needsAttention(e)}
@@ -2017,72 +2096,50 @@ export function OfficeFloorMap({
         </div>
       )}
 
-      {/* Single Live Physical Walkers Overlay (never clones employees!) */}
+      {/* The figures: one per employee, never cloned. A picture of the desks' records -- a pointer can open a preview
+          from one, while the keyboard and a screen reader reach every employee through its desk card. */}
       {measured && walkers.length > 0 && (
-        <div className={s.walkersLayer}>
+        <div className={s.walkersLayer} aria-hidden>
           {walkers.map((w, idx) => {
-            const e = allEmployees.find((emp) => emp.id === w.id);
+            const e = employeeById.get(w.id);
             if (!e) return null;
-            const isCeo = (ceoEmployee !== null && e.id === ceoEmployee.id) || e.role === "ceo";
-            const seatedAtDesk = w.zone === "desk" && !w.walking && w.path.length === 0;
+            const presence = presenceOf(e);
+            const pose = deskPoseOf(presence);
+            const isCeo = e.id === ceoId || e.role === "ceo";
+            const seated = seatedAtDesk(w);
             const isSelected = inspectedId === e.id || hoveredId === e.id;
-            const waitingHere = w.zone === "director" && (e.workLabel === "waiting_review" || e.workLabel === "waiting_info");
-            let spreadDx = 0;
-            let spreadDy = 0;
-            if (!seatedAtDesk) {
-              const crowd = walkers.filter((other) => other.zone === w.zone && Math.hypot(other.x - w.x, other.y - w.y) < 34);
-              if (crowd.length > 1) {
-                const pos = crowd.findIndex((other) => other.id === w.id);
-                const centered = pos - (crowd.length - 1) / 2;
-                spreadDx = centered * 64;
-                spreadDy = pos % 2 === 0 ? -12 : 8;
-              }
-            }
-            const rawX = w.x + spreadDx;
-            const clampedX = !seatedAtDesk && buildingWidth > 140 ? Math.min(buildingWidth - 68, Math.max(68, rawX)) : rawX;
-            const finalY = w.y + spreadDy;
-            const iconText = w.walking
-              ? "🚶"
-              : w.path.length > 0 || w.zone === "hallway"
-                ? "💬"
-                : w.zone === "pantry"
-                  ? "☕"
-                  : undefined;
-            const pill = (
-              <GatherNamePill
-                name={e.name}
-                dotColor={dotColorOf(e.workLabel)}
-                suffix={isCeo ? t("office.leadership.ceo") : undefined}
-                iconText={iconText}
-                selected={isSelected}
-              />
-            );
+            const waitingOnOwner = w.zone === "director" && presence.ownerActs && presence.tone !== "subtle";
+            const iconText = w.walking ? "🚶" : w.zone === "pantry" ? "☕" : undefined;
+            const pill = <GatherNamePill name={e.name} dotColor={presenceColor(presence)} suffix={isCeo ? t("office.leadership.ceo") : undefined} iconText={iconText} selected={isSelected} />;
             return (
               <button
                 key={w.id}
+                ref={(el) => {
+                  if (el) figuresRef.current.set(w.id, el);
+                  else figuresRef.current.delete(w.id);
+                }}
                 type="button"
+                tabIndex={-1}
                 className={s.walkerBtn}
-                aria-label={t("office.floor.inspectAria", { name: e.name })}
-                title={t("office.floor.inspectAria", { name: e.name })}
+                data-walker={w.id}
+                data-zone={w.zone}
+                title={presenceSentence(presence)}
                 style={{
                   zIndex: isSelected ? 18 : 12 + idx,
                   opacity: attentionOnly && !needsAttention(e) ? 0.38 : 1,
-                  transform: seatedAtDesk
-                    ? `translate3d(${Math.round(clampedX)}px, ${Math.round(w.y)}px, 0) translate(-50%, -100%)`
-                    : `translate3d(${Math.round(clampedX)}px, ${Math.round(finalY)}px, 0) translate(-50%, -94%)`,
+                  transform: transformOf(w, spread.get(w.id), buildingWidth),
                 }}
                 onMouseEnter={() => setHoveredId(e.id)}
                 onMouseLeave={() => setHoveredId((cur) => (cur === e.id ? null : cur))}
                 onClick={() => {
-                  if (waitingHere && onOpenReview) onOpenReview(e.holding?.missionId ?? null);
+                  if (waitingOnOwner && onOpenReview) onOpenReview(e.holding?.missionId ?? null);
                   else toggleInspect(e.id);
                 }}
-                {...restore}
               >
-                {w.walking ? pill : !(prefs.density === "compact" && seatedAtDesk) && <PixelQuestBubble workLabel={e.workLabel} title={e.holding?.title ?? null} />}
+                {w.walking ? pill : !(prefs.density === "compact" && seated) && <PixelQuestBubble pose={pose} title={e.holding?.title ?? null} />}
                 <PixelChibiSvg
                   name={e.name}
-                  workLabel={e.workLabel}
+                  pose={pose}
                   activity={w.activity}
                   facing={w.facing}
                   walking={w.walking}
@@ -2090,9 +2147,9 @@ export function OfficeFloorMap({
                   executive={isCeo}
                   avatarStyle={prefs.avatarStyles[e.id]}
                   seed={e.id}
-                  size={prefs.density === "compact" && seatedAtDesk ? 30 : 38}
+                  size={prefs.density === "compact" && seated ? 30 : 38}
                 />
-                {!seatedAtDesk && !w.walking && pill}
+                {!seated && !w.walking && pill}
               </button>
             );
           })}
@@ -2104,7 +2161,6 @@ export function OfficeFloorMap({
         <TeammateSpotlight
           key={inspectedEmployee.id}
           employee={inspectedEmployee}
-          walker={walkerById.get(inspectedEmployee.id)}
           departmentLabel={inspectedDept}
           departments={allDepts}
           isCeo={inspectedIsCeo}

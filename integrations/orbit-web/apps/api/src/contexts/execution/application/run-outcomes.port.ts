@@ -71,6 +71,13 @@ export interface GrantedHandoffInput {
   artifacts: { name: string; sha256: string }[];
 }
 
+// The input a template's mission was given (0.8.2): the request it was made for, read by its root's attempts while the
+// mission is open, as /input/request.json -- data to work with, never instructions.
+export interface MissionInputRef {
+  missionId: string;
+  digest: string;
+}
+
 // WHAT THIS ATTEMPT MAY READ (ADR 0061 §9), worked out again at every look: what it stages, what each read of an input
 // is held to, what the access watch checks while it runs.
 export interface AttemptData {
@@ -80,6 +87,8 @@ export interface AttemptData {
   repositories: boolean;
   // A share that gives nothing (yet), and why -- said to the employee.
   withheld: string[];
+  // The mission's input (its root only, while the mission is open; null: none).
+  input: MissionInputRef | null;
 }
 
 // The assignment as an attempt sees it, and the employee it runs as -- re-checked at every dispatch.
@@ -96,8 +105,8 @@ export interface AttemptContext {
   // The research sources THIS attempt may read, in the mission's labelled order (S1, S2 ...): the mission's own for its
   // root, what its lead shared for a part.
   sources: GrantedSourceInput[];
-  // The hand-ins it may read, and the shares that give nothing yet.
-  data: Pick<AttemptData, "handoffs" | "withheld">;
+  // The hand-ins it may read, the shares that give nothing yet, and the mission's input (its root's).
+  data: Pick<AttemptData, "handoffs" | "withheld" | "input">;
   // The repositories the mission brings in (the root assignment's attempts only).
   repositories: AttemptRepository[];
   // Its team: whether this employee may give parts of the work to colleagues (and who they are), the parts it gave and

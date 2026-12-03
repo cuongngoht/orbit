@@ -2325,6 +2325,71 @@ ALTER TABLE governance.approvals ADD CONSTRAINT approvals_account_id_id_key UNIQ
 CREATE INDEX approvals_due ON governance.approvals (expires_at) WHERE state IN ('pending', 'granted');
 `;
 
+// WHERE A MISSION CAME FROM, AND WHAT IT WAS MADE FROM (Orbit Web 0.8.2).
+//
+// - workforce.missions keeps its ORIGIN -- a person, a schedule, the owner's CEO conversation, an external system's
+//   request, a trigger rule, an objective -- with the record that made it (origin_ref), the reference an external system
+//   gave it (external_ref: one mission per reference, for its origin), how many automated steps led to it, and the
+//   template revision it was made from. A mission made before this one has no origin_kind: it reads as a schedule's when
+//   a schedule made it, else as a person's (no row is rewritten).
+// - workforce.mission_templates and their revisions: what automation makes missions from, in the owner's words, with
+//   the input each takes. A revision never changes; a mission pins the one it was made from.
+// - workforce.mission_inputs: the input a template's mission was given -- data its attempts read, never its brief.
+const MISSION_ORIGINS = String.raw`
+CREATE TABLE workforce.mission_templates (
+  id uuid PRIMARY KEY,
+  account_id uuid NOT NULL REFERENCES app.accounts (id),
+  name text NOT NULL CHECK (length(name) BETWEEN 1 AND 80),
+  state text NOT NULL CHECK (state IN ('active', 'retired')),
+  revision integer NOT NULL CHECK (revision >= 1),
+  created_by text NOT NULL,
+  created_at timestamptz NOT NULL,
+  updated_at timestamptz NOT NULL,
+  version integer NOT NULL DEFAULT 1,
+  UNIQUE (account_id, id)
+);
+CREATE INDEX mission_templates_by_account ON workforce.mission_templates (account_id, lower(name), id);
+CREATE TRIGGER mission_templates_account_fixed BEFORE UPDATE ON workforce.mission_templates FOR EACH ROW EXECUTE FUNCTION app.account_never_moves();
+
+CREATE TABLE workforce.mission_template_revisions (
+  account_id uuid NOT NULL,
+  template_id uuid NOT NULL,
+  revision integer NOT NULL CHECK (revision >= 1),
+  document jsonb NOT NULL CHECK (octet_length(document::text) <= 262144),
+  digest text NOT NULL CHECK (digest ~ '^[0-9a-f]{64}$'),
+  created_by text NOT NULL,
+  created_at timestamptz NOT NULL,
+  PRIMARY KEY (account_id, template_id, revision),
+  FOREIGN KEY (account_id, template_id) REFERENCES workforce.mission_templates (account_id, id)
+);
+CREATE FUNCTION workforce.template_revision_never_changes() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+  RAISE EXCEPTION 'a mission template''s revision never changes' USING ERRCODE = 'P0001';
+END $$;
+CREATE TRIGGER mission_template_revisions_fixed BEFORE UPDATE OR DELETE ON workforce.mission_template_revisions FOR EACH ROW EXECUTE FUNCTION workforce.template_revision_never_changes();
+
+ALTER TABLE workforce.missions
+  ADD COLUMN origin_kind text CHECK (origin_kind IN ('person', 'schedule', 'ceo_chat', 'enterprise', 'trigger', 'objective')),
+  ADD COLUMN origin_ref text CHECK (length(origin_ref) BETWEEN 1 AND 200),
+  ADD COLUMN external_ref text CHECK (length(external_ref) BETWEEN 1 AND 200),
+  ADD COLUMN template_id uuid,
+  ADD COLUMN template_revision integer,
+  ADD COLUMN causal_depth integer NOT NULL DEFAULT 0 CHECK (causal_depth BETWEEN 0 AND 16),
+  ADD CONSTRAINT missions_template_pinned CHECK ((template_id IS NULL) = (template_revision IS NULL)),
+  ADD CONSTRAINT missions_template_revision FOREIGN KEY (account_id, template_id, template_revision) REFERENCES workforce.mission_template_revisions (account_id, template_id, revision);
+CREATE UNIQUE INDEX missions_external_ref ON workforce.missions (account_id, origin_kind, origin_ref, external_ref) WHERE external_ref IS NOT NULL;
+
+CREATE TABLE workforce.mission_inputs (
+  account_id uuid NOT NULL,
+  mission_id uuid NOT NULL,
+  input jsonb NOT NULL CHECK (jsonb_typeof(input) = 'object' AND octet_length(input::text) <= 65536),
+  digest text NOT NULL CHECK (digest ~ '^[0-9a-f]{64}$'),
+  created_at timestamptz NOT NULL,
+  PRIMARY KEY (account_id, mission_id),
+  FOREIGN KEY (account_id, mission_id) REFERENCES workforce.missions (account_id, id)
+);
+`;
+
 // 0.8.0 is Orbit Web's first PostgreSQL release: ONE initial migration (the owner's decision -- no database of an earlier
 // build is upgraded; `cli/db.js reset` empties one). Later releases add migrations after it.
 export const MIGRATIONS: readonly Migration[] = [
@@ -2359,5 +2424,10 @@ ${EXECUTIVE}`,
     version: 6,
     name: "durable_work",
     sql: DURABLE_WORK,
+  },
+  {
+    version: 7,
+    name: "mission_origins",
+    sql: MISSION_ORIGINS,
   },
 ];

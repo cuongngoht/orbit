@@ -35,6 +35,7 @@ import {
   type MissionAccepted,
   type MissionTarget,
   type MissionTargetPreview,
+  type TemplateInput,
 } from "@orbit-web/contracts";
 import { createHash, randomUUID } from "node:crypto";
 import { accepted } from "../../../common/errors.js";
@@ -59,6 +60,8 @@ import { EmployeeEligibility, type Eligibility } from "../../workforce/applicati
 import { HiringService } from "../../workforce/application/hiring.service.js";
 import { Assignment, type Pinned } from "../domain/assignment.js";
 import { Mission } from "../domain/mission.js";
+import { BY_A_PERSON, originRecord, type MissionOrigin, type TemplatePin } from "../domain/origin.js";
+import { MissionInputRepository } from "../infrastructure/mission-inputs.js";
 import { DecisionRepository } from "../infrastructure/decisions.js";
 import { AssignmentRepository, HandoffRepository, MissionRepository } from "../infrastructure/repositories.js";
 import { SourcesCheck } from "../infrastructure/sources.check.js";
@@ -66,6 +69,13 @@ import { AttemptDataService } from "./attempt-data.service.js";
 import { TeamService } from "./team.service.js";
 
 const AGING_MINUTES = 30;
+
+// A mission made from a template (0.8.2): the revision it was made from, and the input it was given -- held to that
+// revision's schema already, kept beside the mission as data, never in its brief.
+export interface FromTemplate {
+  template: TemplatePin;
+  input: TemplateInput;
+}
 
 const canonical = (v: unknown): string => {
   if (Array.isArray(v)) return `[${v.map(canonical).join(",")}]`;
@@ -97,6 +107,7 @@ export class MissionsService implements OnModuleInit, RunOutcomes {
     @Inject(AttemptDataService) private readonly attemptData: AttemptDataService,
     @Inject(ClarificationsService) private readonly clarifications: ClarificationsService,
     @Inject(OrgReader) private readonly org: OrgReader,
+    @Inject(MissionInputRepository) private readonly inputs: MissionInputRepository,
     @Optional() @Inject(MISSION_REPOSITORIES) private readonly repositories: MissionRepositories | null = null,
     @Optional() @Inject(SECURITY_HOLDS) private readonly holds: SecurityHolds | null = null,
   ) {}
@@ -125,8 +136,9 @@ export class MissionsService implements OnModuleInit, RunOutcomes {
 
   // ---- giving work ------------------------------------------------------------------------------------------------
 
-  // `origin`: the schedule and occurrence that made this mission (the scheduler's), null for a person's.
-  async create(actor: Actor, body: unknown, key: unknown, origin: { scheduleId: string; occurrenceId: string } | null = null): Promise<StoredAnswer> {
+  // `origin`: who or what gave it (a person, a schedule's occurrence, the CEO conversation). `from`: the template revision
+  // it is made from and its input (a template's mission: its key answers the same template revision and input again).
+  async create(actor: Actor, body: unknown, key: unknown, origin: MissionOrigin = BY_A_PERSON, from: FromTemplate | null = null): Promise<StoredAnswer> {
     if (isRecord(body) && body.target !== undefined && body.targetEmployeeId !== undefined) {
       const t = body.target as { kind?: unknown; employeeId?: unknown };
       if (t?.kind !== "employee" || t.employeeId !== body.targetEmployeeId) throw unprocessable("target_conflict", "target and targetEmployeeId name different employees: send one of them.");
@@ -135,10 +147,13 @@ export class MissionsService implements OnModuleInit, RunOutcomes {
     if (!isIdempotencyKey(key)) throw invalid("idempotency_key_required", "Send an Idempotency-Key header (8-128 letters, digits, dots, dashes, colons or underscores) with every new mission.");
     const orbitId = actor.command.orbitId;
     const scope: IdempotencyScope = { orbitId, actor: actor.command.actor, operation: "missions.create", key };
+    // What the key names: the request -- or, for a template's mission, the template revision and the input (what it is
+    // made of then, its deadline among it, follows from them).
+    const asked: unknown = from === null ? req : { template: from.template, input: from.input };
     try {
       return await this.governance.command(actor, "mission.create", req.target.kind === "employee" ? req.target.employeeId : req.target.kind, async () => {
         // A replay answers what the first request was answered, even after the slot moved.
-        const prior = await this.idempotency.begin(scope, req);
+        const prior = await this.idempotency.begin(scope, asked);
         if (prior !== null) return prior;
         const resolved = await this.resolveTarget(orbitId, req.target, req.expectedAssignee ?? null);
         const employeeId = resolved.employeeId;
@@ -156,10 +171,11 @@ export class MissionsService implements OnModuleInit, RunOutcomes {
         const held = await this.assignments.heldBy(orbitId, employeeId);
         if ((held !== null || !el.eligible) && req.whenBusy === "reject") throw await this.busy(orbitId, employeeId, held, el, actor.command.correlationId);
         const at = new Date().toISOString();
-        const mission = Mission.create({ id: randomUUID(), orbitId, title: req.title, goal: req.goal, createdBy: actor.command.actor, acceptanceMode: req.acceptanceMode, acceptanceCriteria: req.acceptanceCriteria, deliverables: req.deliverables, researchWorkspaceId: req.workspaceId, sourceRevisionIds: req.sourceRevisionIds, deadline: req.deadline, priority: req.priority, scheduleId: origin?.scheduleId ?? null, occurrenceId: origin?.occurrenceId ?? null, createdAt: at });
+        const mission = Mission.create({ id: randomUUID(), orbitId, title: req.title, goal: req.goal, createdBy: actor.command.actor, acceptanceMode: req.acceptanceMode, acceptanceCriteria: req.acceptanceCriteria, deliverables: req.deliverables, researchWorkspaceId: req.workspaceId, sourceRevisionIds: req.sourceRevisionIds, deadline: req.deadline, priority: req.priority, origin: originRecord(origin, from?.template ?? null), createdAt: at });
         const target = { kind: req.target.kind, departmentId: req.target.kind === "department" ? req.target.departmentId : null, appointmentId: resolved.appointmentId, appointmentRevision: resolved.appointmentRevision };
         const a = Assignment.queued({ id: randomUUID(), orbitId, missionId: mission.id, parentId: null, unitKey: "root", employeeId, brief: { goal: req.goal, deliverables: req.deliverables, acceptanceCriteria: req.acceptanceCriteria, revisions: [], answers: [] }, execution: req.execution ?? null, priority: req.priority, eligibleAt: at, deadline: req.deadline, createdBy: actor.command.actor, createdAt: at, target });
         await this.missions.insert(mission);
+        if (from !== null) await this.inputs.keep(orbitId, mission.id, from.input, at);
         if (repositories.length > 0) await this.repositories?.keep(orbitId, mission.id, repositories, actor.command.actor);
         // A mission given to someone who may give parts of it gets its room at once (its first attempt can prepare it).
         if (!scopeIsEmpty(await this.team.scope(orbitId, a))) await this.team.ensureRoom(orbitId, mission.id, el.employeeId);
@@ -175,13 +191,13 @@ export class MissionsService implements OnModuleInit, RunOutcomes {
           status: claimNow ? 201 : 202,
           body: { missionId: mission.id, assignmentId: a.id, state: a.state, employeeId: a.data.employeeId, resourceVersion, href: `#/office/mission/${mission.id}`, correlationId: actor.command.correlationId } satisfies MissionAccepted,
         };
-        await this.idempotency.complete(scope, req, answer);
+        await this.idempotency.complete(scope, asked, answer);
         return answer;
       });
     } catch (err) {
       // A refusal is the answer to this key too: the same request again gets the same answer, without running again.
       if (err instanceof DomainError && ["employee_busy", "employee_ineligible", "target_changed", "no_ceo", "no_manager", "appointment_suspended", "not_working", "ceo_needs_departments", "assistant_not_assignable"].includes(err.code)) {
-        await this.db.tx(() => this.idempotency.complete(scope, req, { status: 409, body: { error: { code: err.code, message: err.message, details: err.details } } })).catch(() => undefined);
+        await this.db.tx(() => this.idempotency.complete(scope, asked, { status: 409, body: { error: { code: err.code, message: err.message, details: err.details } } })).catch(() => undefined);
       }
       throw err;
     }
@@ -265,9 +281,11 @@ export class MissionsService implements OnModuleInit, RunOutcomes {
       if (a.data.parentId === null) {
         const m = await this.missions.get(actor.command.orbitId, a.data.missionId, true);
         if (m !== null && m.data.state === "open") {
-          m.complete(at);
+          // The mission is completed by this acceptance, in its transaction: MissionCompleted names the hand-in accepted.
+          m.complete({ assignmentId: a.id, handoffId: h.id, revision: h.revision, digest: h.digest, acceptedBy: actor.command.actor }, at);
           await this.missions.save(m);
           await this.team.freezeRooms(actor.command.orbitId, m.id, at);
+          return [...a.pullEvents(), ...m.pullEvents()];
         }
       }
       return [];
@@ -467,7 +485,7 @@ export class MissionsService implements OnModuleInit, RunOutcomes {
       brief: { goal: b.goal, deliverables: b.deliverables, acceptanceCriteria: b.acceptanceCriteria, revisions: b.revisions, answers: b.answers },
       deliverables: b.deliverables,
       sources: data?.sources ?? [],
-      data: { handoffs: data?.handoffs ?? [], withheld: data?.withheld ?? [] },
+      data: { handoffs: data?.handoffs ?? [], withheld: data?.withheld ?? [], input: data?.input ?? null },
       // The mission's repositories come to the root and to delegated parts whose lead shared them (each employee's own Access grants are still checked when staging bundles).
       repositories: data?.repositories === true && this.repositories !== null ? await this.repositories.of(orbitId, a.data.missionId) : [],
       team: {

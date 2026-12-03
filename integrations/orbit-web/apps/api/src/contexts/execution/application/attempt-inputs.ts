@@ -4,8 +4,8 @@
 // a store's: the bytes are served only when that name is in the run's manifest (written before it started), the run is
 // live, and what the manifest names is STILL what the attempt may read now -- the same grant that staged it, worked out
 // again. Anything else is refused and recorded as a boundary violation of the account it named. What is read behind it:
-// a repository's bundle (repository-bundles.port.ts), a research revision, a hand-in's artifact or a hand-in's summary
-// (ResearchInputs) -- of that account only.
+// a repository's bundle (repository-bundles.port.ts), a mission's input, a research revision, a hand-in's artifact or a
+// hand-in's summary (ResearchInputs) -- of that account only.
 import { Inject, Injectable, Optional } from "@nestjs/common";
 import { contextOf } from "../../../modules/auth/principal.js";
 import { AuditService } from "../../../modules/governance/audit.service.js";
@@ -18,7 +18,8 @@ import { ATTEMPT_DATA, type AttemptData, type AttemptDataPort } from "./run-outc
 // One file of an attempt's /input, why it is there, and what gave it.
 export interface StagedInput {
   name: string;
-  // What is read behind it (a store's path: research-text:, research-object:, artifact:, handoff-summary:, repo-bundle:).
+  // What is read behind it (a store's path: mission-input:, research-text:, research-object:, artifact:, handoff-summary:,
+  // repo-bundle:).
   storePath: string;
   origin: "mission" | "share" | "supervision" | "repository";
   // The share that gave it (null: the mission's own, supervision, a repository).
@@ -49,7 +50,7 @@ export class AttemptInputs {
 
   // What one attempt may read now, as the files of its /input (its repositories' bundles aside: `repositories` says
   // whether they still come with it).
-  stagedOf(orbitId: string, data: Pick<AttemptData, "sources" | "handoffs">): StagedInput[] {
+  stagedOf(orbitId: string, data: Pick<AttemptData, "sources" | "handoffs" | "input">): StagedInput[] {
     return this.research.stagedOf(orbitId, data);
   }
 

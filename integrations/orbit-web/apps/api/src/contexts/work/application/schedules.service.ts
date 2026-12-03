@@ -262,7 +262,7 @@ export class SchedulesService implements OnApplicationBootstrap, OnModuleDestroy
       acceptanceCriteria: t.acceptanceCriteria,
     };
     try {
-      const answer = await this.missions.create(actor, body, `occurrence:${occurrenceId}`, { scheduleId, occurrenceId });
+      const answer = await this.missions.create(actor, body, `occurrence:${occurrenceId}`, { kind: "schedule", scheduleId, occurrenceId });
       const missionId = String((answer.body as { missionId?: string }).missionId ?? "");
       await this.db.query("UPDATE workforce.occurrences SET mission_id = $3 WHERE account_id = $1 AND id = $2", [orbitId, occurrenceId, missionId]);
       await this.outbox.append(actor.command, [{ type: "OccurrenceCreated", aggregateType: "schedule", aggregateId: scheduleId, aggregateVersion: Number(r.version), missionId, payload: { occurrenceId, periodKey: run.periodKey, dueAt: run.dueAt } }]);

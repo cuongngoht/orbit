@@ -64,6 +64,13 @@ export class OrgReader {
     };
   }
 
+  // Whether a target names a department or an employee of this account that is still there (the CEO's slot always is).
+  async known(orbitId: string, target: MissionTarget): Promise<boolean> {
+    if (target.kind === "ceo") return true;
+    if (target.kind === "department") return (await this.db.one("SELECT 1 AS x FROM workforce.departments WHERE account_id = $1 AND id = $2 AND archived_at IS NULL", [orbitId, target.departmentId])) !== null;
+    return (await this.db.one("SELECT 1 AS x FROM workforce.employees WHERE account_id = $1 AND id = $2 AND employment NOT IN ('archived', 'deleted')", [orbitId, target.employeeId])) !== null;
+  }
+
   // Who fills the slot a mission's target names, read with the slot's row held (FOR SHARE when `lock`).
   async slot(orbitId: string, target: MissionTarget, lock: boolean): Promise<SlotFacts> {
     if (target.kind === "employee") return { incumbent: null, departmentName: null, departmentsManaged: 0 };

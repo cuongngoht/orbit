@@ -1,8 +1,22 @@
 // THE MISSION: what a person wants done -- its goal, the inputs it may use, what must be handed in, how it is judged,
 // its deadline and who accepts it. Its assignments carry the responsibility; the mission is completed only when the
 // required results were accepted, and cancelled or failed only by a valid decision.
+//
+// (0.8.2) It keeps where it came from (domain/origin.ts), and its completion is ONE fact: MissionCompleted, raised in the
+// transaction that accepted its root assignment's hand-in -- naming that hand-in (its id, revision and digest), who
+// accepted it, and the origin and template it was made from -- for whatever acts on an accepted outcome.
 import type { AcceptanceMode, Deliverable, MissionState } from "@orbit-web/contracts";
 import { AccountOwned, conflictWith, type OrbitId, type RaisedEvent } from "../../shared/domain.js";
+import type { OriginRecord } from "./origin.js";
+
+// The root's hand-in the owner accepted.
+export interface AcceptedResult {
+  assignmentId: string;
+  handoffId: string;
+  revision: number;
+  digest: string;
+  acceptedBy: string;
+}
 
 export interface MissionData {
   id: string;
@@ -19,8 +33,7 @@ export interface MissionData {
   deadline: string | null;
   priority: number;
   planRevision: number;
-  scheduleId: string | null;
-  occurrenceId: string | null;
+  origin: OriginRecord;
   createdAt: string;
   updatedAt: string;
   version: number;
@@ -39,7 +52,7 @@ export class Mission extends AccountOwned {
 
   static create(o: Omit<MissionData, "state" | "planRevision" | "updatedAt" | "version">): Mission {
     const m = new Mission({ ...o, state: "open", planRevision: 1, updatedAt: o.createdAt, version: 0 });
-    m.raise("MissionCreated", { title: o.title, deadline: o.deadline, scheduleId: o.scheduleId, occurrenceId: o.occurrenceId });
+    m.raise("MissionCreated", { title: o.title, deadline: o.deadline, scheduleId: o.origin.scheduleId, occurrenceId: o.origin.occurrenceId, originKind: o.origin.kind, templateId: o.origin.template?.id ?? null, templateRevision: o.origin.template?.revision ?? null });
     return m;
   }
 
@@ -55,9 +68,25 @@ export class Mission extends AccountOwned {
     return this.raised.splice(0, this.raised.length);
   }
 
-  // The root assignment was accepted: the mission is done.
-  complete(at: string): void {
+  // The root assignment's hand-in was accepted: the mission is done.
+  complete(result: AcceptedResult, at: string): void {
     if (this.d.state !== "open") throw conflictWith("invalid_transition", `This mission is ${this.d.state}.`);
+    const o = this.d.origin;
+    this.raise("MissionCompleted", {
+      rootAssignmentId: result.assignmentId,
+      handoffId: result.handoffId,
+      handoffRevision: result.revision,
+      handoffDigest: result.digest,
+      acceptedBy: result.acceptedBy,
+      originKind: o.kind,
+      originRef: o.ref,
+      externalRef: o.externalRef,
+      causalDepth: o.causalDepth,
+      templateId: o.template?.id ?? null,
+      templateRevision: o.template?.revision ?? null,
+      scheduleId: o.scheduleId,
+      occurrenceId: o.occurrenceId,
+    });
     this.d = { ...this.d, state: "completed", updatedAt: at };
   }
 

@@ -469,6 +469,7 @@ export function missionDetail(over: Partial<MissionDetail> = {}): MissionDetail 
     createdAt: "2026-11-21T08:00:00.000Z",
     updatedAt: "2026-11-21T08:50:00.000Z",
     createdBy: "Ann Owner",
+    origin: { kind: "person", ref: null, externalRef: null, template: null, causalDepth: 0 },
     target: { kind: "employee", departmentId: null, departmentName: null, appointmentId: null, appointmentRevision: null },
     responsibleNow: [{ assignmentId: a.id, employeeId: null, name: "You", what: "review revision 2", why: "the mission's result was handed in to you" }],
     clarifications: [],

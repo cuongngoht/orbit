@@ -57,10 +57,13 @@ import { DeadLettersController } from "./shared/presentation/dead-letters.contro
 import { DeliveriesService } from "./work/application/deliveries.service.js";
 import { MissionQueries } from "./work/application/mission.queries.js";
 import { SchedulesService } from "./work/application/schedules.service.js";
+import { MissionTemplatesService } from "./work/application/mission-templates.service.js";
 import { AttemptDataService } from "./work/application/attempt-data.service.js";
 import { ClarificationsService } from "./work/application/clarifications.service.js";
 import { ClarificationRepository } from "./work/infrastructure/clarifications.repository.js";
 import { OrgReader } from "./work/infrastructure/org.reader.js";
+import { MissionInputRepository } from "./work/infrastructure/mission-inputs.js";
+import { MissionTemplateRepository } from "./work/infrastructure/mission-templates.repository.js";
 import { TeamService } from "./work/application/team.service.js";
 import { MissionsService } from "./work/application/missions.service.js";
 import { DecisionRepository } from "./work/infrastructure/decisions.js";
@@ -68,6 +71,7 @@ import { AssignmentRepository, HandoffRepository, MissionRepository } from "./wo
 import { SourcesCheck } from "./work/infrastructure/sources.check.js";
 import { MissionsController } from "./work/presentation/missions.controller.js";
 import { SchedulesController } from "./work/presentation/schedules.controller.js";
+import { TemplatesController } from "./work/presentation/templates.controller.js";
 import { AppointmentsService } from "./workforce/application/appointments.service.js";
 import { AssistantReleases } from "./workforce/application/assistant-releases.js";
 import { EmployeeEligibility } from "./workforce/application/eligibility.js";
@@ -136,6 +140,9 @@ const PROVIDERS: Provider[] = [
   MissionsService,
   MissionQueries,
   SchedulesService,
+  MissionTemplatesService,
+  MissionTemplateRepository,
+  MissionInputRepository,
   DeliveriesService,
   TeamService,
   AttemptDataService,
@@ -201,8 +208,8 @@ export class OfficeModule {
       module: OfficeModule,
       imports: [GovernanceModule, ConnectionsModule, EmployeeAccessModule],
       providers: [...PROVIDERS, AttemptInputs, ...defaults, ...bindings],
-      controllers: [OfficeController, AppointmentsController, DeskController, MissionsController, SchedulesController, ToolsController, ExecutiveController, RuntimeSecurityController, DeadLettersController],
-      exports: [Outbox, EventDispatcher, JobQueue, ResourcesService, ExecutionWorker, SandboxProvisioner, MissionsService, SchedulesService, ArtifactStore, ResearchInputs, AttemptInputs, RuntimeSecurityService, RuntimeSecurityIngestion],
+      controllers: [OfficeController, AppointmentsController, DeskController, MissionsController, SchedulesController, TemplatesController, ToolsController, ExecutiveController, RuntimeSecurityController, DeadLettersController],
+      exports: [Outbox, EventDispatcher, JobQueue, ResourcesService, ExecutionWorker, SandboxProvisioner, MissionsService, SchedulesService, MissionTemplatesService, ArtifactStore, ResearchInputs, AttemptInputs, RuntimeSecurityService, RuntimeSecurityIngestion],
     };
   }
 }

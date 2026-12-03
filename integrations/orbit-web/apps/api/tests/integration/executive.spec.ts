@@ -167,6 +167,7 @@ describe("CEO Chat: company-aware, the actual CEO answers with no tool, a propos
     assert.deepEqual([after.messages.find((m) => m.id === proposed?.id)?.proposalState, after.messages.find((m) => m.id === proposed?.id)?.missionId], ["given", missionId]);
     const m = (await b.get(`/api/missions/${missionId}`)).body as MissionDetail;
     assert.deepEqual([m.target?.kind, m.assignments.find((a) => a.parentId === null)?.employeeId], ["ceo", ids.An]);
+    assert.deepEqual(m.origin, { kind: "ceo_chat", ref: id, externalRef: null, template: null, causalDepth: 0 }, "it came from this conversation");
     assert.ok(m.timeline.some((t) => /Given to the CEO from CEO Chat/.test(t.summary)), JSON.stringify(m.timeline.map((t) => t.summary)));
     assert.equal(code(await b.send("POST", `/api/executive/conversations/${id}/proposals/${proposed?.id}/dismiss`, {})), "proposal_not_open");
   });

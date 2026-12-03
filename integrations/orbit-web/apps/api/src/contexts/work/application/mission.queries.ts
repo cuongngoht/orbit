@@ -35,6 +35,8 @@ import { RunViews } from "../../execution/application/run-views.js";
 import { missing } from "../../shared/domain.js";
 import { Outbox } from "../../shared/infrastructure/outbox.js";
 import { DecisionRepository } from "../infrastructure/decisions.js";
+import { missionOriginOf } from "../infrastructure/repositories.js";
+import { originView } from "../domain/origin.js";
 import { DeliveriesService } from "./deliveries.service.js";
 import { missionThread, ORBIT } from "../domain/mission-thread.js";
 
@@ -133,7 +135,9 @@ function sentenceOf(type: string, p: Record<string, unknown>): string {
   const num = (k: string): string => (typeof p[k] === "number" ? String(p[k]) : "");
   switch (type) {
     case "MissionCreated":
-      return "Mission created.";
+      return typeof p.templateRevision === "number" ? `Mission created from a template (revision ${num("templateRevision")}).` : "Mission created.";
+    case "MissionCompleted":
+      return `Mission completed: its result was accepted (revision ${num("handoffRevision")}).`;
     case "AssignmentQueued":
       return "Queued: the employee was busy.";
     case "AssignmentClaimed":
@@ -429,6 +433,7 @@ export class MissionQueries {
       createdAt: s(m.created_at),
       updatedAt: s(m.updated_at),
       createdBy: s(m.created_by),
+      origin: originView(missionOriginOf(m)),
       acceptanceMode: s(m.acceptance_mode) as MissionDetail["acceptanceMode"],
       acceptanceCriteria: m.acceptance_criteria as string[],
       deliverables: m.deliverables as MissionDetail["deliverables"],

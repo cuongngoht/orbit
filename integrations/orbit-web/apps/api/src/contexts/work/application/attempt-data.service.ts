@@ -1,6 +1,7 @@
 // WHAT AN ATTEMPT MAY READ, read from Work's records and decided by `grantOf` (domain/data-authorization.ts): its sources
 // (with the labels the mission gave them, so a claim cites the same S1 at every level), the hand-ins it may read (their
-// summary and files), and whether it brings the mission's repositories. Worked out again at every look -- staging, each
+// summary and files), whether it brings the mission's repositories, and -- its root's, while the mission is open -- the
+// input a template's mission was given. Worked out again at every look -- staging, each
 // read of one of its inputs, the access watch -- so a share revoked or a part moved is seen at once. A lead's own sources
 // are its own grant, worked out the same way: a part of a part reads at most what its lead reads.
 import { Inject, Injectable } from "@nestjs/common";
@@ -12,6 +13,9 @@ import { SourcesCheck } from "../infrastructure/sources.check.js";
 
 interface AssignmentRow {
   id: string;
+  missionId: string;
+  // The mission's input (a template's mission), while the mission is open: its digest (null: none, or it ended).
+  inputDigest: string | null;
   parentId: string | null;
   dependsOn: string[];
   shareRepositories: boolean;
@@ -36,7 +40,8 @@ export class AttemptDataService {
       const g = given.get(p.revisionId);
       return g === undefined ? [] : [{ ...p, origin: g.origin, ref: g.ref }];
     });
-    return { sources, handoffs: await this.handoffsOf(orbitId, grant), repositories: grant.repositories, withheld: grant.withheld };
+    const input = a.parentId === null && a.inputDigest !== null ? { missionId: a.missionId, digest: a.inputDigest } : null;
+    return { sources, handoffs: await this.handoffsOf(orbitId, grant), repositories: grant.repositories, withheld: grant.withheld, input };
   }
 
   // Every artifact hash belonging to any hand-in (any status) of this assignment's direct parts: used by the access
@@ -56,7 +61,9 @@ export class AttemptDataService {
 
   private async row(orbitId: string, assignmentId: string): Promise<AssignmentRow | null> {
     const r = await this.db.one(
-      `SELECT a.id, a.parent_id, a.brief, m.research_workspace_id, m.source_revision_ids FROM workforce.assignments a
+      `SELECT a.id, a.mission_id, a.parent_id, a.brief, m.research_workspace_id, m.source_revision_ids,
+              (SELECT i.digest FROM workforce.mission_inputs i WHERE i.account_id = m.account_id AND i.mission_id = m.id AND m.state = 'open') AS input_digest
+       FROM workforce.assignments a
        JOIN workforce.missions m ON m.account_id = a.account_id AND m.id = a.mission_id
        WHERE a.account_id = $1 AND a.id = $2`,
       [orbitId, assignmentId],
@@ -64,6 +71,8 @@ export class AttemptDataService {
     if (r === null) return null;
     return {
       id: String(r.id),
+      missionId: String(r.mission_id),
+      inputDigest: r.input_digest === null ? null : String(r.input_digest),
       parentId: r.parent_id === null ? null : String(r.parent_id),
       dependsOn: ((r.brief as { dependsOn?: string[] }).dependsOn ?? []).map(String),
       shareRepositories: (r.brief as { shareRepositories?: boolean }).shareRepositories === true,

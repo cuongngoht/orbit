@@ -418,7 +418,7 @@ export class ExecutiveService {
     const proposal = proposalMessageId === null ? null : await this.repo.message(orbitId, proposalMessageId, true);
     if (proposalMessageId !== null && (proposal === null || String(proposal.conversation_id) !== c.id || proposal.proposal === null)) throw missing("The proposal");
     if (proposal !== null && proposal.proposal_state === "dismissed") throw conflictWith("proposal_dismissed", "That proposal was set aside: ask the CEO again, or give the work in your own words.");
-    const answer = await this.missions.create(actor, { ...fields, target: { kind: "ceo" }, expectedAssignee, whenBusy: "enqueue" }, key);
+    const answer = await this.missions.create(actor, { ...fields, target: { kind: "ceo" }, expectedAssignee, whenBusy: "enqueue" }, key, { kind: "ceo_chat", conversationId: c.id });
     if (answer.status !== 201 && answer.status !== 202) return answer;
     const missionId = (answer.body as MissionAccepted).missionId;
     const at = new Date().toISOString();

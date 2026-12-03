@@ -5,7 +5,7 @@
 import assert from "node:assert/strict";
 import { after, before, describe, test } from "node:test";
 import { Db, DatabaseUnavailable, jsonParam } from "../../src/infra/db/db.js";
-import { migrate, schemaState, SchemaError, verifySchema } from "../../src/infra/db/migrate.js";
+import { MIGRATOR_SCHEMA, migrate, ownedSchemas, schemaState, SchemaError, verifySchema } from "../../src/infra/db/migrate.js";
 import { MIGRATIONS } from "../../src/infra/db/migrations.js";
 import { resetSchemas } from "../../src/infra/db/reset.js";
 import { createTestDatabase, type TestDatabase } from "../../src/testing/database.js";
@@ -42,12 +42,16 @@ describe("an empty PostgreSQL database becomes Orbit Web's", () => {
   });
 
   test("every table belongs to an Orbit account: account_id uuid NOT NULL, tied by a foreign key toward app.accounts", async () => {
-    const tables = await db.query("SELECT table_schema AS s, table_name AS t FROM information_schema.tables WHERE table_type = 'BASE TABLE' AND table_schema IN ('app', 'research', 'governance', 'workforce') ORDER BY 1, 2");
-    // The two named exceptions: app.accounts (its id IS the OrbitId) and orbit.schema_migrations (not in these schemas).
+    // Every schema Orbit Web owns (the migrator's own aside), so a schema a later release adds is held too.
+    const schemas = ownedSchemas().filter((x) => x !== MIGRATOR_SCHEMA);
+    assert.ok(schemas.includes("enterprise") && schemas.includes("security"), schemas.join(", "));
+    const tables = await db.query("SELECT table_schema AS s, table_name AS t FROM information_schema.tables WHERE table_type = 'BASE TABLE' AND table_schema = ANY($1::text[]) ORDER BY 1, 2", [schemas]);
+    // The named exceptions: app.accounts (its id IS the OrbitId), orbit.schema_migrations (the migrator's), and
+    // security.feed (the deployment's one stream of what its sensors saw, 0.8.1: not an account's).
     const problems: string[] = [];
     for (const { s: schema, t: table } of tables) {
       const name = `${String(schema)}.${String(table)}`;
-      if (name === "app.accounts") continue;
+      if (name === "app.accounts" || name === "security.feed") continue;
       const col = await db.one("SELECT data_type, is_nullable FROM information_schema.columns WHERE table_schema = $1 AND table_name = $2 AND column_name = 'account_id'", [String(schema), String(table)]);
       if (col === null) {
         problems.push(`${name} has no account_id`);

@@ -13,7 +13,8 @@ export abstract class AccountOwned {
 }
 
 // Why a command was refused, in the terms of the domain. The presentation layer maps the kind to an HTTP status.
-export type RefusalKind = "invalid" | "not_found" | "conflict" | "stale" | "forbidden" | "unprocessable" | "unavailable";
+// `limited` (0.8.2): a limit the owner set was reached -- what was asked is not wrong, only too much for now.
+export type RefusalKind = "invalid" | "not_found" | "conflict" | "stale" | "forbidden" | "unprocessable" | "unavailable" | "limited";
 
 export class DomainError extends Error {
   constructor(
@@ -32,6 +33,8 @@ export const conflictWith = (code: string, message: string, details?: unknown) =
 export const stale = (message: string, details?: unknown) => new DomainError("stale", "stale_version", message, details);
 export const refused = (code: string, message: string, details?: unknown) => new DomainError("forbidden", code, message, details);
 export const unprocessable = (code: string, message: string, details?: unknown) => new DomainError("unprocessable", code, message, details);
+// A limit reached; `retryAfterSeconds`, when it is known, is when what is asked fits again (said as Retry-After).
+export const limited = (code: string, message: string, retryAfterSeconds: number | null, details: Record<string, unknown> = {}) => new DomainError("limited", code, message, { ...details, ...(retryAfterSeconds !== null ? { retryAfterSeconds } : {}) });
 
 // An event an aggregate raised, before the outbox gives it an id, an actor and a correlation.
 export interface RaisedEvent {

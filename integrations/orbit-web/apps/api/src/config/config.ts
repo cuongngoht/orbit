@@ -106,6 +106,17 @@ export interface SecretsConfig {
   previous: Buffer[];
 }
 
+// THE ENTERPRISE API (0.8.2, /api/v1): an external system's door, by a key of one of an account's service accounts. Off
+// in a trial (whose login is public) and when ORBIT_WEB_ENTERPRISE_API=0. How many requests one key, and one account
+// through all its keys, may make in a minute -- and how many failed presentations (no key, or not a live one) one address
+// may make in a minute before it waits.
+export interface EnterpriseApiConfig {
+  enabled: boolean;
+  perKeyPerMinute: number;
+  perAccountPerMinute: number;
+  failuresPerMinute: number;
+}
+
 // The cost of the password hash (scrypt). Production's is fixed here and read from no variable: only a test harness
 // lowers it, by replacing `identity.kdf` on the configuration it made.
 export interface KdfParams {
@@ -164,6 +175,7 @@ export interface AppConfig {
   session: SessionConfig;
   identity: IdentityConfig;
   secrets: SecretsConfig;
+  enterpriseApi: EnterpriseApiConfig;
 }
 
 export class ConfigError extends Error {}
@@ -452,5 +464,17 @@ export function loadConfig(env: Readonly<Record<string, string | undefined>>): A
     session: sessionConfig(env),
     identity: { kdf: { ...PRODUCTION_KDF }, trial, setupCode: standingSetupCode(env.ORBIT_WEB_SETUP_CODE) },
     secrets: secretsConfig(env),
+    enterpriseApi: enterpriseApiConfig(env, trial),
+  };
+}
+
+function enterpriseApiConfig(env: Readonly<Record<string, string | undefined>>, trial: boolean): EnterpriseApiConfig {
+  const raw = env.ORBIT_WEB_ENTERPRISE_API ?? "";
+  if (raw !== "" && raw !== "0" && raw !== "1") throw new ConfigError("ORBIT_WEB_ENTERPRISE_API must be 1 (on, the default) or 0");
+  return {
+    enabled: !trial && raw !== "0",
+    perKeyPerMinute: bounded(env.ORBIT_WEB_API_RATE_PER_KEY, 120, 1, 100_000, "ORBIT_WEB_API_RATE_PER_KEY"),
+    perAccountPerMinute: bounded(env.ORBIT_WEB_API_RATE_PER_ACCOUNT, 600, 1, 1_000_000, "ORBIT_WEB_API_RATE_PER_ACCOUNT"),
+    failuresPerMinute: bounded(env.ORBIT_WEB_API_FAILURES_PER_MINUTE, 30, 1, 100_000, "ORBIT_WEB_API_FAILURES_PER_MINUTE"),
   };
 }

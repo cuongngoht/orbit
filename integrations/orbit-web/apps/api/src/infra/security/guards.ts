@@ -2,8 +2,9 @@
 //
 //   hostGuard     the Host header must name an allowed host (loopback by default). A page on another site that
 //                 re-binds its own name to 127.0.0.1 still sends ITS name as Host, and is refused (DNS rebinding).
-//   accessGate    with ORBIT_WEB_ACCESS_TOKEN set, every /api call but the health check and reading a shared chat's
-//                 link needs the token, as an HttpOnly SameSite=Strict cookie (so EventSource works) or a bearer header.
+//   accessGate    with ORBIT_WEB_ACCESS_TOKEN set, every /api call but the health check, reading a shared chat's link
+//                 and the doors below needs the token, as an HttpOnly SameSite=Strict cookie (so EventSource works) or
+//                 a bearer header.
 //   mutationGuard a state-changing call must carry the X-Orbit-Web header (a cross-site page cannot add it without a
 //                 CORS preflight, which is never answered), an Origin of this very host when the browser sends one,
 //                 and a JSON body when it has a body -- but for the one research upload route, whose body is a file's
@@ -11,10 +12,15 @@
 //   headers       a strict Content-Security-Policy and the usual hardening headers on every response.
 //
 // The AGENT DOORS (AGENT_DOORS: a governed chat's gateway, /api/agent/..., and an employee's tool endpoint,
-// /api/runtime/tools/...) are the one exception to the first three: a run reaches them by Orbit Web's name on its own
+// /api/runtime/tools/...) are an exception to the first three: a run reaches them by Orbit Web's name on its own
 // network (not a loopback Host), without the access token, and from a program rather than a page. Each is
 // authenticated by its run's own token instead (modules/auth/principals.ts), which a browser never sends by itself,
 // and answers nothing else.
+//
+// THE ENTERPRISE DOOR (0.8.2, ENTERPRISE_DOOR: /api/v1/...) is the other: the Enterprise Department API, called by an
+// external system's program with a key of one of an account's service accounts (modules/auth/principals.ts), never by a
+// page. The access token and the page rules are not its (a cookie is never read there, so a page on another site has
+// nothing to ride on); the Host rule is (an operator names the public host it is reached by), and a body is JSON.
 import { timingSafeEqual } from "node:crypto";
 import type { NextFunction, Request, Response } from "express";
 import { MUTATION_HEADER } from "@orbit-web/contracts";
@@ -55,13 +61,23 @@ const sameToken = (given: string, expected: string): boolean => {
   return a.length === b.length && timingSafeEqual(a, b);
 };
 
+// A cookie's value; null when it is not there, or not percent-encoded as a cookie is (a malformed one names nobody --
+// never an error the request answers 500 with).
 export function cookieValue(header: string | undefined, name: string): string | null {
   for (const part of (header ?? "").split(";")) {
     const [key, ...rest] = part.trim().split("=");
-    if (key === name) return decodeURIComponent(rest.join("="));
+    if (key === name) return decoded(rest.join("="));
   }
   return null;
 }
+
+const decoded = (v: string): string | null => {
+  try {
+    return decodeURIComponent(v);
+  } catch {
+    return null;
+  }
+};
 
 function presentedToken(req: Request): string | null {
   const auth = req.headers.authorization;
@@ -91,13 +107,19 @@ export const isAgentPath = (req: Pick<Request, "path">): boolean => {
   return AGENT_DOORS.some((door) => path.startsWith(door));
 };
 
+// THE ENTERPRISE DOOR -- every route declared @ExternalApi (and nothing else lives under it), each authenticated by a
+// service account's key: held whole by the Enterprise API's spec.
+export const ENTERPRISE_DOOR = "/api/v1/";
+
+export const isEnterprisePath = (req: Pick<Request, "path">): boolean => routedPath(req.path).startsWith(ENTERPRISE_DOOR);
+
 // A shared chat's link (modules/share): READING it is the one thing a link's token opens, before the access token. Its
 // shape and its existence are the share module's to judge, so a token that names no share is not found either way.
 export const isSharedRead = (req: Pick<Request, "method" | "path">): boolean => (req.method === "GET" || req.method === "HEAD") && /^\/api\/shared\/[^/]+$/.test(routedPath(req.path));
 
 export function accessGate(config: AppConfig) {
   return (req: Request, res: Response, next: NextFunction): void => {
-    if (config.accessToken === null || !isApi(req) || OPEN_PATHS.has(routedPath(req.path)) || isSharedRead(req) || isAgentPath(req)) return next();
+    if (config.accessToken === null || !isApi(req) || OPEN_PATHS.has(routedPath(req.path)) || isSharedRead(req) || isAgentPath(req) || isEnterprisePath(req)) return next();
     const token = presentedToken(req);
     if (token !== null && sameToken(token, config.accessToken)) return next();
     refuse(res, 401, "access_token_required", "This Orbit Web needs its access token.");
@@ -144,7 +166,7 @@ export const isRawUpload = (req: Pick<Request, "method" | "path" | "headers">): 
 export function mutationGuard() {
   return (req: Request, res: Response, next: NextFunction): void => {
     if (SAFE_METHODS.has(req.method) || !isApi(req)) return next();
-    if (isAgentPath(req)) return hasBody(req) && !typeIs(req, "application/json") ? refuse(res, 415, "json_required", "A request body must be JSON.") : next();
+    if (isAgentPath(req) || isEnterprisePath(req)) return hasBody(req) && !typeIs(req, "application/json") ? refuse(res, 415, "json_required", "A request body must be JSON.") : next();
     if (req.headers[MUTATION_HEADER] !== "1") return refuse(res, 403, "missing_header", `A change needs the ${MUTATION_HEADER} header.`);
     if (!originMatches(req)) return refuse(res, 403, "cross_origin", "A change must come from this page's own origin.");
     const site = req.headers["sec-fetch-site"];

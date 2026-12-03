@@ -60,7 +60,7 @@ import { EmployeeEligibility, type Eligibility } from "../../workforce/applicati
 import { HiringService } from "../../workforce/application/hiring.service.js";
 import { Assignment, type Pinned } from "../domain/assignment.js";
 import { Mission } from "../domain/mission.js";
-import { originFits, originRecord, type MissionOrigin, type TemplatePin } from "../domain/origin.js";
+import { isAutomated, originFits, originRecord, type MissionOrigin, type TemplatePin } from "../domain/origin.js";
 import { MissionInputRepository } from "../infrastructure/mission-inputs.js";
 import { DecisionRepository } from "../infrastructure/decisions.js";
 import { AssignmentRepository, HandoffRepository, MissionRepository } from "../infrastructure/repositories.js";
@@ -164,6 +164,9 @@ export class MissionsService implements OnModuleInit, RunOutcomes {
         const resolved = await this.resolveTarget(orbitId, req.target, req.expectedAssignee ?? null);
         const employeeId = resolved.employeeId;
         await this.governance.authorize(actor, "work.assign", employeeId, { employee: employeeId });
+        // Work nobody gave in person goes to nobody a security incident holds for a person's review (0.8.2).
+        const hold = isAutomated(origin) ? await this.holds?.employeeHeld(orbitId, employeeId) : null;
+        if (hold) throw conflictWith("security_review_required", "A security incident holds this work's employee until a person reviews it: an external system's or an automation's work is not given to it before then.", { incidentId: hold.id });
         const el = await this.eligibility.of(orbitId, employeeId, true);
         if (el === null) throw missing("Employee");
         // A temporary assistant is its lead's, for one mission: nobody gives it a mission of its own.
@@ -204,7 +207,7 @@ export class MissionsService implements OnModuleInit, RunOutcomes {
       // A refusal is the answer to this key too: the same request again gets the same answer, without running again.
       // Kept once the outermost transaction ends (a caller's that holds this one cannot take it back), never over an
       // answer the key was given meanwhile.
-      if (err instanceof DomainError && ["employee_busy", "employee_ineligible", "target_changed", "no_ceo", "no_manager", "appointment_suspended", "not_working", "ceo_needs_departments", "assistant_not_assignable"].includes(err.code)) {
+      if (err instanceof DomainError && ["employee_busy", "employee_ineligible", "target_changed", "no_ceo", "no_manager", "appointment_suspended", "not_working", "ceo_needs_departments", "assistant_not_assignable", "security_review_required"].includes(err.code)) {
         await this.idempotency.refused(scope, asked, { status: 409, body: { error: { code: err.code, message: err.message, details: err.details } } }).catch(() => undefined);
       }
       throw err;

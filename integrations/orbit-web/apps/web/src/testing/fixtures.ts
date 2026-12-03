@@ -386,6 +386,7 @@ export function approval(over: Partial<ApprovalView> = {}): ApprovalView {
     decidedAt: null,
     consumedAt: null,
     outcome: null,
+    result: null,
     change: { files: 1, insertions: 1, deletions: 1, commits: 1, diffstat: " sum.mjs | 2 +-\n 1 file changed, 1 insertion(+), 1 deletion(-)\n" },
     ...over,
   };

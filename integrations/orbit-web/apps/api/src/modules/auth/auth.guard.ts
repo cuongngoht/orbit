@@ -5,25 +5,29 @@
 //   1. a run token that is not a live chat run's            refused (401), and recorded
 //   2. the agent gateway                                    a live chat run's own token, and nothing else
 //   3. an agent anywhere else (its token, or its network)   refused (403) and recorded: it is reaching outside its door
-//   4. a public route                                       passes (the sign-in itself, the health check, a link)
-//   5. anything else                                        the OWNER of a browser session: a user of this deployment
+//   4. a service account's key anywhere but /api/v1         refused (401) and recorded: a key is the Enterprise API's
+//   5. the Enterprise API (0.8.2)                           a live key whose grant holds the route's scope, within its
+//                                                           rate (external-gate.ts), and nothing else
+//   6. a public route                                       passes (the sign-in itself, the health check, a link)
+//   7. anything else                                        the OWNER of a browser session: a user of this deployment
 //                                                           signed in from this browser, the session valid by its user,
 //                                                           lifetime and idle limit alone (401 sign_in_required)
-//   6. a change                                             that session's own CSRF token (403), and recorded
-//   7. a route about one record (a chat)                    its owner module's check (404 when not this owner's)
+//   8. a change                                             that session's own CSRF token (403), and recorded
+//   9. a route about one record (a chat)                    its owner module's check (404 when not this owner's)
 //
 // No AI CLI's sign-in has any part in it: connecting Claude Code, Codex or Antigravity is a connection of the account,
 // and a CLI signed in or out never opens or ends a session.
 import { HttpStatus, Inject, Injectable, type CanActivate, type ExecutionContext } from "@nestjs/common";
 import { Reflector } from "@nestjs/core";
-import { CSRF_HEADER, CSRF_INVALID, SIGN_IN_REQUIRED } from "@orbit-web/contracts";
-import type { Request } from "express";
+import { CSRF_HEADER, CSRF_INVALID, SIGN_IN_REQUIRED, type EnterpriseScope } from "@orbit-web/contracts";
+import type { Request, Response } from "express";
 import { ApiError } from "../../common/errors.js";
 import { setPrincipal } from "../../common/request-scope.js";
 import { routedPath } from "../../infra/security/guards.js";
 import { AccountsService } from "./accounts.service.js";
 import { AuthHooks } from "./auth-hooks.js";
-import { ROUTE_RULE, type RouteRule } from "./decorators.js";
+import { API_SCOPE, ROUTE_RULE, type RouteRule } from "./decorators.js";
+import { ExternalGate } from "./external-gate.js";
 import { contextOf } from "./principal.js";
 import { PrincipalResolver } from "./principals.js";
 
@@ -42,6 +46,7 @@ export class AuthGuard implements CanActivate {
     @Inject(PrincipalResolver) private readonly principals: PrincipalResolver,
     @Inject(AccountsService) private readonly accounts: AccountsService,
     @Inject(AuthHooks) private readonly hooks: AuthHooks,
+    @Inject(ExternalGate) private readonly external: ExternalGate,
   ) {}
 
   async canActivate(context: ExecutionContext): Promise<boolean> {
@@ -54,6 +59,13 @@ export class AuthGuard implements CanActivate {
     if (resolved.invalidRunToken) return this.refuse(req, HttpStatus.UNAUTHORIZED, "run_token_invalid", "That run token is not a running chat run's.", "run_token_invalid");
     if (rule === "agent") return principal.kind === "agent" ? true : this.refuse(req, HttpStatus.UNAUTHORIZED, "run_token_required", "The agent gateway answers a running chat run's own token only.", "no_run_token");
     if (principal.kind === "agent" || (principal.kind === "anonymous" && principal.agentNetwork)) return this.outsideGateway(req);
+    if (resolved.apiKey === "stray") return this.refuse(req, HttpStatus.UNAUTHORIZED, "api_key_not_here", "A service account's key is taken by the Enterprise API (/api/v1) alone.", "api_key_elsewhere");
+    if (rule === "external") {
+      const scope = this.reflector.getAllAndOverride<EnterpriseScope | null | undefined>(API_SCOPE, [context.getHandler(), context.getClass()]);
+      return this.external.admit(req, context.switchToHttp().getResponse<Response>(), resolved, scope);
+    }
+    // An external system is never anything but the Enterprise API's caller (the resolver makes one on its door alone).
+    if (principal.kind === "external") return this.refuse(req, HttpStatus.FORBIDDEN, "external_outside_api", "A service account reaches Orbit Web through the Enterprise API only.", "external_outside_api");
     if (rule === "public") return true;
     if (principal.kind !== "owner") throw signInRequired();
     if (isChange(req) && !this.accounts.csrfMatches(principal, headerOf(req, CSRF_HEADER))) {

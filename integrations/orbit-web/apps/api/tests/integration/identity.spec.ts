@@ -53,7 +53,8 @@ describe("the first administrator: one code, two browsers, one account", () => {
     for (const r of routes.filter((x) => !x.open && !x.agent)) {
       const path = r.path.replace(/:[A-Za-z]+/g, "00000000-0000-4000-8000-000000000000");
       const reply = r.method === "GET" ? await h.anonymous.get(path) : await h.anonymous.send(r.method, path, {});
-      assert.deepEqual([reply.status, code(reply)], [401, SIGN_IN_REQUIRED], `${r.method} ${r.path}`);
+      // The Enterprise API's routes (0.8.2) answer a service account's key, never a sign-in.
+      assert.deepEqual([reply.status, code(reply)], [401, r.external ? "api_key_required" : SIGN_IN_REQUIRED], `${r.method} ${r.path}`);
     }
   });
 

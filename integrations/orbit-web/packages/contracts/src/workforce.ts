@@ -1419,8 +1419,9 @@ export interface UpdateMissionTemplateRequest {
 
 // ---- the office's notification on the app stream -------------------------------------------------------------------
 
-// `automation` (0.8.2): mission templates, and what automation keeps beside them.
-export const OFFICE_AREAS = ["roster", "missions", "inbox", "schedules", "connections", "automation"] as const;
+// `automation` (0.8.2): mission templates, and what automation keeps beside them. `enterprise` (0.8.2): the service
+// accounts of the Enterprise API, their keys, and the requests external systems made.
+export const OFFICE_AREAS = ["roster", "missions", "inbox", "schedules", "connections", "automation", "enterprise"] as const;
 export type OfficeArea = (typeof OFFICE_AREAS)[number];
 
 // An invalidation, never content: the page reads what it may read again. `version` is the account's office version

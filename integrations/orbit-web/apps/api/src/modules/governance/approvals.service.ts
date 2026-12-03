@@ -112,6 +112,17 @@ export class ApprovalService {
     return out;
   }
 
+  // (0.8.2) The owner's list: a page of one state's approvals as they stand now (or every one's), newest first, with the
+  // cursor of the next page and a count of each state -- so one waiting is never pushed out of sight by newer ones.
+  async page(accountId: string, q: { state: ApprovalView["state"] | null; before: { at: string; id: string } | null; limit: number }): Promise<{ approvals: ApprovalView[]; nextCursor: string | null; counts: Record<ApprovalView["state"], number> }> {
+    const now = new Date().toISOString();
+    const rows = await this.store.page(accountId, { now, ...q });
+    const shown = rows.slice(0, q.limit);
+    const approvals: ApprovalView[] = [];
+    for (const r of shown) approvals.push(viewOf(await this.expireIfDue(r.record, now), now));
+    return { approvals, nextCursor: rows.length > q.limit ? (shown.at(-1)?.cursor ?? null) : null, counts: await this.store.counts(accountId, now) };
+  }
+
   async view(accountId: string, id: string): Promise<ApprovalView> {
     const now = new Date().toISOString();
     return viewOf(await this.expireIfDue(await this.existing(accountId, id), now), now);
@@ -150,6 +161,7 @@ export class ApprovalService {
         decidedAt: null,
         consumedAt: null,
         outcome: null,
+        result: null,
         change: ask.change,
       };
       await this.store.insert(record);
@@ -248,7 +260,7 @@ export class ApprovalService {
   }
 
   private async executed(ctx: GovernanceContext, a: ApprovalRecord, result: ExecutionResult): Promise<void> {
-    await this.store.setOutcome(a.accountId, a.id, result.outcome);
+    await this.store.setOutcome(a.accountId, a.id, result.outcome, result.ok ? "ok" : "failed");
     await this.audit.record(ctx, { type: result.ok ? "protected.completed" : "protected.failed", outcome: result.ok ? "completed" : "failed", ...this.about(a), data: { approvalId: a.id, action: a.action, fingerprint: a.fingerprint, ...(result.ok ? {} : { cause: result.outcome }) } });
   }
 

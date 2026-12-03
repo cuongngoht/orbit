@@ -65,11 +65,17 @@ describe("Settings: the sections, over the page", () => {
     const { p } = show("account");
     const dialog = await screen.findByRole("dialog", { name: "Settings" });
     const nav = within(dialog).getByRole("navigation", { name: "Settings sections" });
-    expect(sections(nav)).toEqual(["Account", "Appearance", "Code", "AI Connections", "Compute & storage", "Connectors", "MCP servers", "Claude connectors", "Skills", "Plugins", "System"]);
+    expect(sections(nav)).toEqual(["Account", "Appearance", "Code", "AI Connections", "Compute & storage", "Connectors", "MCP servers", "Claude connectors", "Skills", "Plugins", "API access", "System"]);
     expect(within(nav).getByRole("button", { name: "Account" })).toHaveAttribute("aria-current", "page");
     expect(within(dialog).getByRole("heading", { name: "Account" })).toBeInTheDocument();
     await userEvent.type(within(dialog).getByRole("searchbox", { name: "Search settings" }), "effort");
     expect(sections(nav)).toEqual(["Code", "AI Connections"]);
+    // The Enterprise API's keys are found by what a person calls them.
+    await userEvent.clear(within(dialog).getByRole("searchbox", { name: "Search settings" }));
+    await userEvent.type(within(dialog).getByRole("searchbox", { name: "Search settings" }), "service account");
+    expect(sections(nav)).toEqual(["API access"]);
+    await userEvent.clear(within(dialog).getByRole("searchbox", { name: "Search settings" }));
+    await userEvent.type(within(dialog).getByRole("searchbox", { name: "Search settings" }), "effort");
     await userEvent.click(within(nav).getByRole("button", { name: "Code" }));
     expect(p.onSection).toHaveBeenCalledWith("code");
     await userEvent.clear(within(dialog).getByRole("searchbox", { name: "Search settings" }));

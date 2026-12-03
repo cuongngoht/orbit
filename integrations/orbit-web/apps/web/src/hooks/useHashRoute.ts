@@ -5,7 +5,7 @@
 // `?settings=<section>` opens Settings over any of them.
 import { useCallback, useEffect, useState } from "react";
 
-export const SETTINGS_SECTIONS = ["account", "appearance", "code", "ai-connections", "compute", "connectors", "mcp-servers", "claude-connectors", "skills", "plugins", "system"] as const;
+export const SETTINGS_SECTIONS = ["account", "appearance", "code", "ai-connections", "compute", "connectors", "mcp-servers", "claude-connectors", "skills", "plugins", "api-access", "system"] as const;
 
 export type SettingsSection = (typeof SETTINGS_SECTIONS)[number];
 
@@ -26,7 +26,7 @@ export const OFFICE_PAGES = ["overview", "workforce", "work", "inbox", "automati
 export type OfficePage = (typeof OFFICE_PAGES)[number];
 
 // What Automation holds, each its own page.
-export const AUTOMATION_PAGES = ["schedules"] as const;
+export const AUTOMATION_PAGES = ["schedules", "templates"] as const;
 
 export type AutomationPage = (typeof AUTOMATION_PAGES)[number];
 
@@ -80,7 +80,11 @@ function officeOf(parts: string[], query: URLSearchParams): View {
   // The schedules' 0.8.1 address is Automation's schedules.
   if (parts[1] === "schedule") return { view: "office", page: "automation", item: "schedules", tab: null };
   const page = isOfficePage(parts[1]) ? parts[1] : "overview";
-  if (page === "automation") return { view: "office", page, item: isAutomationPage(parts[2]) ? parts[2] : "schedules", tab: null };
+  if (page === "automation") {
+    const item = isAutomationPage(parts[2]) ? parts[2] : "schedules";
+    // One template has an address of its own (#/office/automation/templates/<id>).
+    return { view: "office", page, item, tab: item === "templates" && parts[3] ? decodeURIComponent(parts[3]) : null };
+  }
   const keys = PAGE_PARAMS[page];
   if (keys !== undefined) return { view: "office", page, item: null, tab: null, params: paramsOf(query, keys) };
   const item = parts[2] ? decodeURIComponent(parts[2]) : null;
@@ -100,7 +104,10 @@ function viewOf(parts: string[], query: URLSearchParams): View {
 
 function officePath(v: Extract<View, { view: "office" }>): string {
   if (v.page === "overview") return "#/office";
-  if (v.page === "automation") return `#/office/automation/${isAutomationPage(v.item ?? undefined) ? v.item : "schedules"}`;
+  if (v.page === "automation") {
+    const item = isAutomationPage(v.item ?? undefined) ? v.item : "schedules";
+    return `#/office/automation/${item}${item === "templates" && v.tab ? `/${encodeURIComponent(v.tab)}` : ""}`;
+  }
   const keys = PAGE_PARAMS[v.page];
   if (keys !== undefined) {
     const q = new URLSearchParams();

@@ -72,6 +72,15 @@ import { SourcesCheck } from "./work/infrastructure/sources.check.js";
 import { MissionsController } from "./work/presentation/missions.controller.js";
 import { SchedulesController } from "./work/presentation/schedules.controller.js";
 import { TemplatesController } from "./work/presentation/templates.controller.js";
+import { EnterpriseReadsService } from "./enterprise/application/external-reads.service.js";
+import { EnterpriseIntakeService } from "./enterprise/application/intake.service.js";
+import { ServiceAccountsService } from "./enterprise/application/service-accounts.service.js";
+import { EnterpriseOfficeReader } from "./enterprise/infrastructure/office.reader.js";
+import { EnterpriseRequestRepository } from "./enterprise/infrastructure/requests.repository.js";
+import { ServiceAccountRepository } from "./enterprise/infrastructure/service-accounts.repository.js";
+import { EnterpriseApiController } from "./enterprise/presentation/enterprise-api.controller.js";
+import { EnterpriseRequestsController } from "./enterprise/presentation/enterprise-requests.controller.js";
+import { ServiceAccountsController } from "./enterprise/presentation/service-accounts.controller.js";
 import { AppointmentsService } from "./workforce/application/appointments.service.js";
 import { AssistantReleases } from "./workforce/application/assistant-releases.js";
 import { EmployeeEligibility } from "./workforce/application/eligibility.js";
@@ -142,6 +151,12 @@ const PROVIDERS: Provider[] = [
   SchedulesService,
   MissionTemplatesService,
   MissionTemplateRepository,
+  ServiceAccountsService,
+  ServiceAccountRepository,
+  EnterpriseOfficeReader,
+  EnterpriseRequestRepository,
+  EnterpriseReadsService,
+  EnterpriseIntakeService,
   MissionInputRepository,
   DeliveriesService,
   TeamService,
@@ -208,7 +223,7 @@ export class OfficeModule {
       module: OfficeModule,
       imports: [GovernanceModule, ConnectionsModule, EmployeeAccessModule],
       providers: [...PROVIDERS, AttemptInputs, ...defaults, ...bindings],
-      controllers: [OfficeController, AppointmentsController, DeskController, MissionsController, SchedulesController, TemplatesController, ToolsController, ExecutiveController, RuntimeSecurityController, DeadLettersController],
+      controllers: [OfficeController, AppointmentsController, DeskController, MissionsController, SchedulesController, TemplatesController, ServiceAccountsController, EnterpriseApiController, EnterpriseRequestsController, ToolsController, ExecutiveController, RuntimeSecurityController, DeadLettersController],
       exports: [Outbox, EventDispatcher, JobQueue, ResourcesService, ExecutionWorker, SandboxProvisioner, MissionsService, SchedulesService, MissionTemplatesService, ArtifactStore, ResearchInputs, AttemptInputs, RuntimeSecurityService, RuntimeSecurityIngestion],
     };
   }

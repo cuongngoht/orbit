@@ -17,7 +17,7 @@
 //   POST /api/governance/approvals/:id/grant | reject       { fingerprint }
 //   POST /api/governance/approvals/:id/execute              (a granted one, once)
 import { Body, Controller, Get, HttpCode, Inject, Param, Post, Put, Query, Req } from "@nestjs/common";
-import type { ApprovalList, ApprovalView, DecisionList, DecisionView, GovernanceOverview, PolicyOverview, RevisionView, SimulateResult } from "@orbit-web/contracts";
+import { APPROVAL_FILTERS, type ApprovalList, type ApprovalView, type DecisionList, type DecisionView, type GovernanceOverview, type PolicyOverview, type RevisionView, type SimulateResult } from "@orbit-web/contracts";
 import type { AuditEvent } from "@orbit-web/governance-core";
 import type { Request } from "express";
 import type { AppConfig } from "../../config/config.js";
@@ -55,6 +55,13 @@ export const decisionOf = (e: AuditEvent): DecisionView => ({
 });
 
 const VERDICTS = ["allow", "require_approval", "deny"];
+
+// A cursor of the approvals' list, as it gave it: `<the last one's time, to the microsecond>|<its id>`.
+const CURSOR = /^(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{1,6}Z)\|([A-Za-z0-9_-]{1,80})$/;
+function approvalCursor(v: string): { at: string; id: string } | null {
+  const m = CURSOR.exec(v);
+  return m === null || Number.isNaN(Date.parse(m[1] as string)) ? null : { at: m[1] as string, id: m[2] as string };
+}
 
 @Controller("governance")
 export class GovernanceController {
@@ -166,9 +173,18 @@ export class GovernanceController {
     return { decisions: events.map(decisionOf) };
   }
 
+  // Every approval of the account, or one state's (as it stands now), a page at a time -- newest first, with a count of
+  // each state. Without a limit, the newest 200 (as before 0.8.2).
   @Get("approvals")
-  async approvalList(): Promise<ApprovalList> {
-    return { approvals: await this.approvals.list(viewer().accountId) };
+  async approvalList(@Query("state") state?: string, @Query("limit") limit?: string, @Query("cursor") cursor?: string): Promise<ApprovalList> {
+    const n = limit === undefined ? 200 : Number(limit);
+    if (!Number.isInteger(n) || n < 1 || n > 200) throw badRequest("limit must be 1-200");
+    if (state !== undefined && !(APPROVAL_FILTERS as readonly string[]).includes(state)) throw badRequest(`state must be one of ${APPROVAL_FILTERS.join(", ")}`);
+    const before = cursor === undefined ? null : approvalCursor(cursor);
+    if (before === null && cursor !== undefined) throw badRequest("cursor must be one this list gave");
+    const page = await this.approvals.page(viewer().accountId, { state: state === undefined || state === "all" ? null : (state as ApprovalView["state"]), before, limit: n });
+    const all = Object.values(page.counts).reduce((sum, c) => sum + c, 0);
+    return { approvals: page.approvals, nextCursor: page.nextCursor, counts: { ...page.counts, all } };
   }
 
   @Get("approvals/:id")

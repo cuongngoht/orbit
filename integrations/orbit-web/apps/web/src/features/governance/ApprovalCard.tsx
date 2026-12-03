@@ -2,10 +2,10 @@
 // parameters and their fingerprint), what it would change (read from Orbit Web's own copy of the repository, never the
 // agent's workspace), and the decision, which is the owner's alone (an agent never decides one). Approving binds the
 // fingerprint shown here; for a push, Orbit Web then pushes at once.
-import { Button, Dialog, DialogActions, DialogBody, DialogContent, DialogSurface, DialogTitle, MessageBar, MessageBarBody, Text, tokens } from "@fluentui/react-components";
+import { Button, Dialog, DialogActions, DialogBody, DialogContent, DialogSurface, DialogTitle, MessageBar, MessageBarBody, MessageBarTitle, Text, tokens } from "@fluentui/react-components";
 import type { ApprovalView } from "@orbit-web/contracts";
 import { useState } from "react";
-import { useI18n } from "../../i18n";
+import { useI18n, type MessageKey } from "../../i18n";
 import { errorText, send } from "../../services/api";
 import { Card, ErrorBar, Word, byWhom, useParts, when } from "./parts";
 
@@ -15,15 +15,47 @@ const EMPLOYEE_PARAM_KEYS: Record<string, string> = {
   fromEmployeeId: "from employee",
 };
 
+// (0.8.2) The words of an external system's request's parameters: what it asked for, by name where the account has one.
+const INTAKE = "enterprise.mission.create";
+const PARAM_LABELS: Readonly<Record<string, MessageKey>> = {
+  requestId: "governance.approval.param.request",
+  serviceAccount: "governance.approval.param.serviceAccount",
+  department: "governance.approval.param.department",
+  template: "governance.approval.param.template",
+  templateRevision: "governance.approval.param.templateRevision",
+  inputDigest: "governance.approval.param.inputDigest",
+};
+
+// The names a card shows ids by: the account's employees, departments, service accounts and templates.
+export interface ApprovalNames {
+  employees?: ReadonlyMap<string, string>;
+  departments?: ReadonlyMap<string, string>;
+  serviceAccounts?: ReadonlyMap<string, string>;
+  templates?: ReadonlyMap<string, string>;
+}
+
+const nameOf = (key: string, value: string, names: ApprovalNames, employeeNames?: ReadonlyMap<string, string>): string | undefined => {
+  if (key === "serviceAccount") return names.serviceAccounts?.get(value);
+  if (key === "department") return names.departments?.get(value);
+  if (key === "template") return names.templates?.get(value);
+  return (employeeNames ?? names.employees)?.get(value);
+};
+
+// How carrying it out ended: the word the server keeps (0.8.2); an approval carried out before then has only its words,
+// and the one action carried out then was a push.
+const wentWell = (a: ApprovalView): boolean => (a.result !== null && a.result !== undefined ? a.result === "ok" : (a.outcome ?? "").startsWith("pushed"));
+
 // `inline`: the card is already the confirmation (a chat's Push dialog), so approving asks nothing more.
 export function ApprovalCard({
   approval,
   employeeNames,
+  names = {},
   onChanged,
   inline = false,
 }: {
   approval: ApprovalView;
   employeeNames?: ReadonlyMap<string, string>;
+  names?: ApprovalNames;
   onChanged: (a: ApprovalView) => void;
   inline?: boolean;
 }) {
@@ -63,7 +95,7 @@ export function ApprovalCard({
       description={t("governance.approval.desc", {
         action: approval.action,
         askedAt: when(approval.requestedAt),
-        by: byWhom(approval.requestedBy, employeeNames),
+        by: byWhom(approval.requestedBy, employeeNames ?? names.employees, names.serviceAccounts),
         extra: timingExtra,
       })}
     >
@@ -71,8 +103,9 @@ export function ApprovalCard({
         <table aria-label={t("governance.approval.paramsAria")} style={{ width: "100%", borderCollapse: "collapse" }}>
           <tbody>
             {params.map(([k, v]) => {
-              const labelKey = EMPLOYEE_PARAM_KEYS[k] ?? k;
-              const resolvedName = typeof v === "string" ? employeeNames?.get(v) : undefined;
+              const label = PARAM_LABELS[k];
+              const labelKey = label !== undefined ? t(label) : (EMPLOYEE_PARAM_KEYS[k] ?? k);
+              const resolvedName = typeof v === "string" ? nameOf(k, v, names, employeeNames) : undefined;
               return (
                 <tr key={k}>
                   <td style={{ paddingRight: 14, paddingTop: 3, paddingBottom: 3, verticalAlign: "top", width: "120px" }}>
@@ -111,9 +144,17 @@ export function ApprovalCard({
           {approval.change.diffstat && <pre className={s.pre}>{approval.change.diffstat}</pre>}
         </>
       )}
+      {approval.action === INTAKE && (
+        <Text size={200} className={s.muted}>
+          {t("governance.approval.intakeNote")}
+        </Text>
+      )}
       {approval.outcome && (
-        <MessageBar intent={approval.outcome.startsWith("pushed") ? "success" : "warning"}>
-          <MessageBarBody>{approval.outcome}</MessageBarBody>
+        <MessageBar intent={wentWell(approval) ? "success" : "warning"}>
+          <MessageBarBody>
+            <MessageBarTitle>{wentWell(approval) ? t("governance.approval.resultOk") : t("governance.approval.resultFailed")}</MessageBarTitle>
+            {approval.outcome}
+          </MessageBarBody>
         </MessageBar>
       )}
       <ErrorBar text={error} />
@@ -149,7 +190,7 @@ export function ApprovalCard({
               <Text block size={200}>
                 {t("governance.approval.confirmBodyBefore")}
                 <span className={s.mono}>{approval.fingerprint}</span>
-                {t("governance.approval.confirmBodyAfter")}
+                {approval.action === "repository.push" ? t("governance.approval.confirmBodyAfter") : approval.action === INTAKE ? t("governance.approval.confirmIntake") : t("governance.approval.confirmGeneric")}
               </Text>
             </DialogContent>
             <DialogActions>

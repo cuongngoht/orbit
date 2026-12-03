@@ -16,6 +16,9 @@ export interface Actor {
   principal: Principal;
   command: CommandContext;
   governance: GovernanceContext;
+  // (0.8.2) The department a grant the server resolved scopes this actor to -- a service account's: what it asks is
+  // decided with that department's policy too. Never what a request says.
+  grantDepartmentId?: string | null;
 }
 
 // The person whose browser asked.
@@ -36,6 +39,13 @@ export function deferredOwnerActor(owner: Owner, correlationId: string): Actor {
 export function systemActor(orbitId: string, id: string, correlationId: string, causationId: string | null = null): Actor {
   const principal: Principal = { kind: "system", id, accountId: orbitId };
   return { owner: null, principal, command: { orbitId, actor: labelOf(principal), correlationId, causationId }, governance: contextOf(principal, correlationId) };
+}
+
+// (0.8.2) AN EXTERNAL SYSTEM, by a live key of one of the account's service accounts: its own principal (never the
+// owner's, never Orbit Web's), decided under its grant's department. The request is its correlation.
+export function externalActor(p: { accountId: string; serviceAccountId: string; credentialId: string; name: string; departmentId: string }, correlationId: string): Actor {
+  const principal: Principal = { kind: "external", accountId: p.accountId, serviceAccountId: p.serviceAccountId, credentialId: p.credentialId, name: p.name };
+  return { owner: null, principal, command: { orbitId: p.accountId, actor: labelOf(principal), correlationId }, governance: contextOf(principal, correlationId), grantDepartmentId: p.departmentId };
 }
 
 // AN EMPLOYEE'S ATTEMPT as the actor of what it asks through its tools -- a plan, a review of a part, a question, a
@@ -74,7 +84,7 @@ export class OfficeGovernance {
   // whether the actor holds what the action needs beyond the rules (a lead's room in its quota of assistants), established
   // by the caller -- one not held is a deny the decision records as NO_GRANT, whatever the rules say.
   async authorize(actor: Actor, action: string, resource: string, params: Record<string, unknown> = {}, scope: EnforcementScope = scopeOf(actor.principal), grant?: "held" | "not_held"): Promise<void> {
-    const decision = await this.policy.decide(actor.governance, { action, resource, scope, params, ...(grant !== undefined ? { grant } : {}) });
+    const decision = await this.policy.decide(actor.governance, { action, resource, scope, params, ...(grant !== undefined ? { grant } : {}), grantDepartmentId: actor.grantDepartmentId ?? null });
     if (decision.verdict === "allow") return;
     const why = decision.verdict === "require_approval" ? "needs an approval the office does not ask for yet" : `is not allowed (${decision.reasonCodes.join(", ")})`;
     const err = refused("policy_denied", `The account's policy ${why}: ${action}. Decision ${decision.decisionId}.`, { decisionId: decision.decisionId, action, reasonCodes: decision.reasonCodes });

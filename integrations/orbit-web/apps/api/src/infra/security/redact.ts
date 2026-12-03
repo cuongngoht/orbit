@@ -3,6 +3,8 @@
 // command echoed, a key in a file the model read -- is not carried further. The patterns are shapes a credential has,
 // never names of a product's accounts.
 const TOKEN_SHAPES: { re: RegExp; as: string }[] = [
+  // Orbit Web's own Enterprise API keys (orbk_<key id>_<secret>), whole or cut short.
+  { re: /\borbk_[0-9a-f]{8}-[0-9a-f-]{27}_[A-Za-z0-9_-]+/g, as: "[redacted-orbit-key]" },
   // GitHub tokens: classic and OAuth (gho_, ghp_, ghu_, ghs_, ghr_) and fine-grained personal access tokens.
   { re: /\bgh[pousr]_[A-Za-z0-9]{30,255}\b/g, as: "[redacted-github-token]" },
   { re: /\bgithub_pat_[A-Za-z0-9_]{22,255}\b/g, as: "[redacted-github-token]" },

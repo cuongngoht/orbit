@@ -2398,6 +2398,126 @@ END $$;
 CREATE TRIGGER mission_inputs_fixed BEFORE UPDATE OR DELETE ON workforce.mission_inputs FOR EACH ROW EXECUTE FUNCTION workforce.mission_input_never_changes();
 `;
 
+// THE ENTERPRISE DEPARTMENT API (Orbit Web 0.8.2).
+//
+// - enterprise.service_accounts: an external system an account's owner lets ask for work, by name, active or disabled.
+// - enterprise.grants: what a service account may do -- one department, its scopes, the templates it may use, its
+//   limits -- kept as revisions that never change (the service account names its current one).
+// - enterprise.credentials: its keys -- the SHA-256 of each secret, never the secret; revoked with a reason, never deleted.
+// - enterprise.requests: every request it made under a key of its own (Idempotency-Key): one per key, for ever.
+// - enterprise.rate_windows: how many requests each key and each account made in the current minute.
+const ENTERPRISE_API = String.raw`
+CREATE SCHEMA enterprise;
+
+CREATE TABLE enterprise.service_accounts (
+  id uuid PRIMARY KEY,
+  account_id uuid NOT NULL REFERENCES app.accounts (id),
+  name text NOT NULL CHECK (length(name) BETWEEN 1 AND 80),
+  description text NOT NULL DEFAULT '' CHECK (length(description) <= 500),
+  state text NOT NULL CHECK (state IN ('active', 'disabled')),
+  grant_revision integer NOT NULL CHECK (grant_revision >= 1),
+  created_by text NOT NULL,
+  created_at timestamptz NOT NULL,
+  updated_at timestamptz NOT NULL,
+  version integer NOT NULL DEFAULT 1,
+  UNIQUE (account_id, id)
+);
+CREATE INDEX service_accounts_by_account ON enterprise.service_accounts (account_id, lower(name), id);
+CREATE TRIGGER service_accounts_account_fixed BEFORE UPDATE ON enterprise.service_accounts FOR EACH ROW EXECUTE FUNCTION app.account_never_moves();
+
+CREATE TABLE enterprise.grants (
+  account_id uuid NOT NULL,
+  service_account_id uuid NOT NULL,
+  revision integer NOT NULL CHECK (revision >= 1),
+  department_id uuid NOT NULL,
+  scopes text[] NOT NULL CHECK (cardinality(scopes) BETWEEN 1 AND 16),
+  template_ids uuid[] NOT NULL CHECK (cardinality(template_ids) <= 100),
+  limits jsonb NOT NULL CHECK (jsonb_typeof(limits) = 'object' AND octet_length(limits::text) <= 1024),
+  created_by text NOT NULL,
+  created_at timestamptz NOT NULL,
+  PRIMARY KEY (account_id, service_account_id, revision),
+  FOREIGN KEY (account_id, service_account_id) REFERENCES enterprise.service_accounts (account_id, id),
+  FOREIGN KEY (account_id, department_id) REFERENCES workforce.departments (account_id, id)
+);
+CREATE FUNCTION enterprise.grant_never_changes() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+  RAISE EXCEPTION 'a service account''s grant revision never changes' USING ERRCODE = 'P0001';
+END $$;
+CREATE TRIGGER grants_fixed BEFORE UPDATE OR DELETE ON enterprise.grants FOR EACH ROW EXECUTE FUNCTION enterprise.grant_never_changes();
+
+CREATE TABLE enterprise.credentials (
+  id uuid PRIMARY KEY,
+  account_id uuid NOT NULL,
+  service_account_id uuid NOT NULL,
+  secret_hash text NOT NULL CHECK (secret_hash ~ '^[0-9a-f]{64}$'),
+  created_by text NOT NULL,
+  created_at timestamptz NOT NULL,
+  expires_at timestamptz,
+  revoked_at timestamptz,
+  revoked_by text,
+  revoke_reason text CHECK (length(revoke_reason) <= 300),
+  last_used_at timestamptz,
+  UNIQUE (account_id, id),
+  CHECK ((revoked_at IS NULL) = (revoked_by IS NULL)),
+  FOREIGN KEY (account_id, service_account_id) REFERENCES enterprise.service_accounts (account_id, id)
+);
+CREATE INDEX credentials_by_service_account ON enterprise.credentials (account_id, service_account_id, created_at);
+CREATE TRIGGER credentials_account_fixed BEFORE UPDATE ON enterprise.credentials FOR EACH ROW EXECUTE FUNCTION app.account_never_moves();
+
+CREATE TABLE enterprise.requests (
+  id uuid PRIMARY KEY,
+  account_id uuid NOT NULL,
+  service_account_id uuid NOT NULL,
+  credential_id uuid NOT NULL,
+  idempotency_key text NOT NULL CHECK (length(idempotency_key) BETWEEN 8 AND 128),
+  request_digest text NOT NULL CHECK (request_digest ~ '^[0-9a-f]{64}$'),
+  department_id uuid NOT NULL,
+  template_id uuid NOT NULL,
+  template_revision integer NOT NULL,
+  input_digest text NOT NULL CHECK (input_digest ~ '^[0-9a-f]{64}$'),
+  -- The input, kept only while the request waits for the owner's approval (its mission keeps its own).
+  input jsonb CHECK (input IS NULL OR (jsonb_typeof(input) = 'object' AND octet_length(input::text) <= 65536)),
+  external_ref text CHECK (length(external_ref) BETWEEN 1 AND 200),
+  state text NOT NULL CHECK (state IN ('accepted', 'awaiting_approval', 'refused', 'rejected', 'expired', 'failed')),
+  mission_id uuid,
+  approval_id text,
+  decision_id text,
+  reason_code text CHECK (length(reason_code) <= 80),
+  reason text CHECK (length(reason) <= 500),
+  created_at timestamptz NOT NULL,
+  updated_at timestamptz NOT NULL,
+  version integer NOT NULL DEFAULT 1,
+  UNIQUE (account_id, id),
+  UNIQUE (account_id, service_account_id, idempotency_key),
+  CHECK ((state = 'accepted') = (mission_id IS NOT NULL)),
+  CHECK (state <> 'awaiting_approval' OR (approval_id IS NOT NULL AND input IS NOT NULL)),
+  FOREIGN KEY (account_id, service_account_id) REFERENCES enterprise.service_accounts (account_id, id),
+  FOREIGN KEY (account_id, credential_id) REFERENCES enterprise.credentials (account_id, id),
+  FOREIGN KEY (account_id, mission_id) REFERENCES workforce.missions (account_id, id),
+  FOREIGN KEY (account_id, template_id, template_revision) REFERENCES workforce.mission_template_revisions (account_id, template_id, revision)
+);
+CREATE INDEX requests_by_service_account ON enterprise.requests (account_id, service_account_id, created_at DESC);
+CREATE INDEX requests_by_approval ON enterprise.requests (account_id, approval_id) WHERE approval_id IS NOT NULL;
+CREATE UNIQUE INDEX requests_by_mission ON enterprise.requests (account_id, mission_id) WHERE mission_id IS NOT NULL;
+CREATE TRIGGER requests_account_fixed BEFORE UPDATE ON enterprise.requests FOR EACH ROW EXECUTE FUNCTION app.account_never_moves();
+
+CREATE TABLE enterprise.rate_windows (
+  account_id uuid NOT NULL REFERENCES app.accounts (id),
+  key text NOT NULL CHECK (length(key) <= 120),
+  window_start timestamptz NOT NULL,
+  count integer NOT NULL,
+  PRIMARY KEY (account_id, key)
+);
+
+CREATE INDEX incidents_holding_employee ON security.incidents (account_id, employee_id) WHERE blocks_retry;
+-- A service account's missions open now (its limit of open missions).
+CREATE INDEX missions_open_by_origin ON workforce.missions (account_id, origin_kind, origin_ref) WHERE state = 'open' AND origin_kind IS NOT NULL;
+
+-- How carrying out an approved action ended, in a word (its outcome stays its words): what a page shows it by, never
+-- read off the words. Null until it was carried out -- and for every approval carried out before 0.8.2.
+ALTER TABLE governance.approvals ADD COLUMN result text CHECK (result IS NULL OR result IN ('ok', 'failed'));
+`;
+
 // 0.8.0 is Orbit Web's first PostgreSQL release: ONE initial migration (the owner's decision -- no database of an earlier
 // build is upgraded; `cli/db.js reset` empties one). Later releases add migrations after it.
 export const MIGRATIONS: readonly Migration[] = [
@@ -2437,5 +2557,10 @@ ${EXECUTIVE}`,
     version: 7,
     name: "mission_origins",
     sql: MISSION_ORIGINS,
+  },
+  {
+    version: 8,
+    name: "enterprise_api",
+    sql: ENTERPRISE_API,
   },
 ];

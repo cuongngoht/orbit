@@ -117,7 +117,7 @@ describe("an employee's connections, decided, logged and recorded", () => {
     audit = new AuditStore(db);
     const auditService = new AuditService(audit, new EventBus(db, new EventStore(db)));
     const policy = new PolicyService(new RevisionStore(db), new DepartmentRevisionStore(db), new OverrideStore(db), auditService);
-    const config = { governance: { deployment: "governed", proxyPort: null, agentNetworks: [], egressPrivateAllow: [] } } as unknown as AppConfig;
+    const config = { allowedHosts: ["localhost", "127.0.0.1", "::1", "orbit.example.com"], governance: { deployment: "governed", proxyPort: null, agentNetworks: [], egressPrivateAllow: [] } } as unknown as AppConfig;
     egress = new EgressService(config, {} as ProcessPort, {} as IsolationService, policy, new RunBindingStore(db), auditService, db);
     log = new RunConnectionLog(db);
     w = await world();
@@ -207,6 +207,24 @@ describe("an employee's connections, decided, logged and recorded", () => {
     const decisions = (await audit.all(r.accountId)).filter((e) => e.eventType === "policy.decision" && e.runId === r.runId);
     assert.deepEqual(decisions.map((e) => e.outcome), ["allow", "allow", "allow"], "a connection refused for its protection is never recorded as allowed");
     assert.equal((await ask("api.anthropic.com", 443, r.chatToken)).allow, true, "a chat is not an attempt");
+  });
+
+  // 0.8.2: Orbit Web's own names (the hosts an operator lets it answer by -- the Enterprise API's among them) are never a
+  // run's to reach through its way out, whatever its policy allows: an employee is no external system.
+  test("a run never reaches Orbit Web by a name it answers to, whatever its policy allows -- and no decision is asked", async () => {
+    const r = await world();
+    const before = (await audit.all(r.accountId)).filter((e) => e.eventType === "policy.decision").length;
+    for (const host of ["orbit.example.com", "ORBIT.Example.COM", "orbit.example.com."]) {
+      const own = await ask(host, 443, r.token);
+      assert.deepEqual([own.allow, own.run], [false, { id: r.runId, accountId: r.accountId, employee: true, limits: null }], host);
+      assert.match(own.reason, /Orbit Web's own address/);
+    }
+    const chat = await ask("orbit.example.com", 443, r.chatToken);
+    assert.deepEqual([chat.allow, chat.run?.employee], [false, false]);
+    assert.match(chat.reason, /Orbit Web's own address/);
+    assert.equal((await ask("example.com", 443, r.token)).allow, true, "any other public host is the policy's to decide");
+    const after = (await audit.all(r.accountId)).filter((e) => e.eventType === "policy.decision").length;
+    assert.equal(after - before, 1, "only the other host was decided");
   });
 
   describe("through the proxy", () => {

@@ -2,15 +2,25 @@
 // on every request. A route that says nothing is the OWNER's: a person whose browser finished the Claude sign-in, for
 // the account of that sign-in -- with this session's CSRF token on every change.
 //
-//   @Public()        reachable before the sign-in: the health check, the access token, the Claude sign-in itself, a
-//                    shared chat's link. Nothing else.
-//   @AgentGateway()  a chat run's own token, and nothing else -- the one door an agent has.
-import { SetMetadata } from "@nestjs/common";
+//   @Public()            reachable before the sign-in: the health check, the access token, the Claude sign-in itself, a
+//                        shared chat's link. Nothing else.
+//   @AgentGateway()      a chat run's own token, and nothing else -- the one door an agent has.
+//   @ExternalApi(scope)  (0.8.2) the Enterprise API, under /api/v1 alone: a live key of one of the account's service
+//                        accounts whose grant holds `scope` (null: any live key -- what the key itself is) -- never a
+//                        cookie, never a run's token, never a person.
+import { applyDecorators, SetMetadata } from "@nestjs/common";
+import type { EnterpriseScope } from "@orbit-web/contracts";
 
 export const ROUTE_RULE = "orbit-web:route-rule";
 
-export type RouteRule = "public" | "agent";
+// The scope an @ExternalApi route needs of the key's grant (null: none beyond a live key). A route that names none is
+// refused to every key: it fails closed.
+export const API_SCOPE = "orbit-web:api-scope";
+
+export type RouteRule = "public" | "agent" | "external";
 
 export const Public = () => SetMetadata(ROUTE_RULE, "public" satisfies RouteRule);
 
 export const AgentGateway = () => SetMetadata(ROUTE_RULE, "agent" satisfies RouteRule);
+
+export const ExternalApi = (scope: EnterpriseScope | null) => applyDecorators(SetMetadata(ROUTE_RULE, "external" satisfies RouteRule), SetMetadata(API_SCOPE, scope));

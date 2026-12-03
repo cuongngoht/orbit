@@ -18,6 +18,7 @@ import { RunnerProcessPort } from "../infra/process/runner-port.js";
 import { AgentFs } from "../infra/process/agent-fs.js";
 import { openSecretBox, SecretBox } from "../infra/security/secret-box.js";
 import { ApprovalStore, AuditStore, DepartmentRevisionStore, FindingStore, IsolationStore, OverrideStore, ReportStore, ResourceStore, RevisionStore, RunBindingStore } from "../infra/governance/stores.js";
+import { ApiKeyStore, ApiRateStore } from "../infra/enterprise/api-keys.js";
 import { ImageFiles } from "../infra/storage/image-files.js";
 import { EventStore, ImageStore, MessageStore, ProjectStore, RunStore, SessionAccessStore, SessionStore, SettingsStore, ShareStore } from "../infra/storage/stores.js";
 import { EventBus } from "./events/event-bus.js";
@@ -79,6 +80,8 @@ const STORES: (new (db: Db) => unknown)[] = [
   FindingStore,
   ReportStore,
   IsolationStore,
+  ApiKeyStore,
+  ApiRateStore,
 ];
 
 const store = (Store: new (db: Db) => unknown): Provider => ({ provide: Store, useFactory: (db: Db) => new Store(db), inject: [Db] });

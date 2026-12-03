@@ -586,8 +586,21 @@ export interface ApprovalRecord {
   decidedAt: string | null;
   consumedAt: string | null;
   outcome: string | null;
+  result: "ok" | "failed" | null;
   change: { files: number; insertions: number; deletions: number; commits: number; diffstat: string } | null;
 }
+
+// What the owner's list of approvals reads by: one state, as it stands at `now` (an open one past its time is
+// expired, whatever is stored), or every one -- newest first, after a cursor (the last of the page before).
+export interface ApprovalQuery {
+  now: string;
+  state: ApprovalRecord["state"] | null;
+  before: { at: string; id: string } | null;
+  limit: number;
+}
+
+// An approval's state at $2 (a timestamp), in SQL: what stateAt says, so a filter and a page agree.
+const STATE_AT = "CASE WHEN state IN ('pending', 'granted') AND expires_at <= $2::timestamptz THEN 'expired' ELSE state END";
 
 const approvalOf = (r: Row): ApprovalRecord => ({
   id: str(r.id),
@@ -610,6 +623,7 @@ const approvalOf = (r: Row): ApprovalRecord => ({
   decidedAt: strOrNull(r.decided_at),
   consumedAt: strOrNull(r.consumed_at),
   outcome: strOrNull(r.outcome),
+  result: r.result === "ok" || r.result === "failed" ? r.result : null,
   change: (r.change ?? null) as ApprovalRecord["change"],
 });
 
@@ -660,8 +674,29 @@ export class ApprovalStore {
     return n > 0;
   }
 
-  async setOutcome(accountId: string, id: string, outcome: string): Promise<void> {
-    await this.db.query("UPDATE approvals SET outcome = $3 WHERE account_id = $1 AND id = $2", [accountId, id, outcome]);
+  async setOutcome(accountId: string, id: string, outcome: string, result: "ok" | "failed"): Promise<void> {
+    await this.db.query("UPDATE approvals SET outcome = $3, result = $4 WHERE account_id = $1 AND id = $2", [accountId, id, outcome, result]);
+  }
+
+  // A page of an account's approvals, newest first (one more than `limit`, so the caller knows whether a page follows),
+  // each with its cursor: its time to the microsecond and its id, so a page never skips one that shares a millisecond.
+  async page(accountId: string, q: ApprovalQuery): Promise<{ record: ApprovalRecord; cursor: string }[]> {
+    const rows = await this.db.query(
+      `SELECT *, to_char(requested_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS cursor_at FROM approvals
+        WHERE account_id = $1 AND ($3::text IS NULL OR ${STATE_AT} = $3::text)
+          AND ($4::timestamptz IS NULL OR (requested_at, id) < ($4::timestamptz, $5::text))
+        ORDER BY requested_at DESC, id DESC
+        LIMIT $6`,
+      [accountId, q.now, q.state, q.before?.at ?? null, q.before?.id ?? null, q.limit + 1],
+    );
+    return rows.map((r) => ({ record: approvalOf(r), cursor: `${str(r.cursor_at)}|${str(r.id)}` }));
+  }
+
+  // How many of an account's approvals stand in each state at `now`.
+  async counts(accountId: string, now: string): Promise<Record<ApprovalRecord["state"], number>> {
+    const out: Record<ApprovalRecord["state"], number> = { pending: 0, granted: 0, consumed: 0, rejected: 0, expired: 0 };
+    for (const r of await this.db.query(`SELECT ${STATE_AT} AS state, count(*)::int AS n FROM approvals WHERE account_id = $1 GROUP BY 1`, [accountId, now])) out[str(r.state) as ApprovalRecord["state"]] = Number(r.n);
+    return out;
   }
 
   async pendingCount(accountId: string, now: string): Promise<number> {

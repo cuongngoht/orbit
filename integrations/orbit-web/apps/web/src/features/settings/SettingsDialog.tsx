@@ -3,7 +3,7 @@
 // a reload or a link comes back to it. The connectors' status is read here, and again whenever the app stream says a
 // connector changed (or reopens, since it replays nothing).
 import { Button, Dialog, DialogSurface, DialogTitle, SearchBox, Spinner, Text, makeStyles, mergeClasses, shorthands, tokens } from "@fluentui/react-components";
-import { Apps20Regular, ArrowLeft20Regular, BookDatabase20Regular, BrainCircuit20Regular, ChevronRight16Regular, Code20Regular, DataUsage20Regular, Dismiss20Regular, Lightbulb20Regular, PaintBrush20Regular, Person20Regular, PlugConnected20Regular, PuzzlePiece20Regular, Server20Regular } from "@fluentui/react-icons";
+import { Apps20Regular, ArrowLeft20Regular, BookDatabase20Regular, BrainCircuit20Regular, ChevronRight16Regular, Code20Regular, DataUsage20Regular, Dismiss20Regular, Key20Regular, Lightbulb20Regular, PaintBrush20Regular, Person20Regular, PlugConnected20Regular, PuzzlePiece20Regular, Server20Regular } from "@fluentui/react-icons";
 import type { AuthStatus, AuthUser, ConnectorName, SetupStatus, Settings } from "@orbit-web/contracts";
 import { useCallback, useEffect, useRef, useState, type ReactElement } from "react";
 import type { SettingsSection } from "../../hooks/useHashRoute";
@@ -16,6 +16,7 @@ import type { SignOut } from "../auth/useSignOut";
 import { AiConnectionsSection } from "../connections/AiConnectionsSection";
 import { ComputeStorageSection } from "../resources/ComputeStorageSection";
 import { AccessLinkCard } from "./AccessLinkCard";
+import { ApiAccessSection } from "./ApiAccessSection";
 import { AccountSection } from "./AccountSection";
 import { ClaudeConnectorsSection } from "./ClaudeConnectorsSection";
 import { ConnectorsSection } from "./ConnectorsSection";
@@ -204,6 +205,7 @@ const SECTIONS: Section[] = [
   { id: "claude-connectors", group: "integrations", labelKey: "settings.dialog.section.claudeConnectors.label", icon: <Apps20Regular />, aboutKey: "settings.dialog.section.claudeConnectors.about", wordsKey: "settings.dialog.section.claudeConnectors.words" },
   { id: "skills", group: "extensions", labelKey: "settings.dialog.section.skills.label", icon: <Lightbulb20Regular />, aboutKey: "settings.dialog.section.skills.about", wordsKey: "settings.dialog.section.skills.words" },
   { id: "plugins", group: "extensions", labelKey: "settings.dialog.section.plugins.label", icon: <PuzzlePiece20Regular />, aboutKey: "settings.dialog.section.plugins.about", wordsKey: "settings.dialog.section.plugins.words" },
+  { id: "api-access", group: "admin", labelKey: "settings.dialog.section.apiAccess.label", icon: <Key20Regular />, aboutKey: "settings.dialog.section.apiAccess.about", wordsKey: "settings.dialog.section.apiAccess.words" },
   { id: "system", group: "admin", labelKey: "settings.dialog.section.system.label", icon: <Server20Regular />, aboutKey: "settings.dialog.section.system.about", wordsKey: "settings.dialog.section.system.words" },
 ];
 
@@ -250,6 +252,7 @@ function Body({ p, status, reloadStatus }: { p: SettingsDialogProps; status: Set
   if (p.section === "claude-connectors") return <ClaudeConnectorsSection />;
   if (p.section === "skills") return <SkillsSection />;
   if (p.section === "plugins") return <PluginsSection onOpenCode={() => p.onSection("code")} />;
+  if (p.section === "api-access") return <ApiAccessSection />;
   if (p.section === "system") return <SystemCard status={status} />;
   if (p.settings === null) return <Spinner size="tiny" label={t("settings.dialog.loading")} />;
   if (p.section === "appearance") return <AppearanceSection settings={p.settings} onSettings={p.onSettings} />;

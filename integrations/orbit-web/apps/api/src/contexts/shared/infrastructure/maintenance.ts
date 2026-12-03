@@ -6,8 +6,9 @@
 //   once a UTC day     as durable jobs of the deployment (the system account), one per day however often it restarts:
 //     maintenance.retention     removes what is kept only for a while: records of handled events after 30 days (only
 //                               those below their consumer's cursor, which is never read again), idempotency keys past
-//                               their expiry, finished jobs after 14 days -- never an office event, an audit record, a
-//                               dead job or a dead delivery. What it removed is itself recorded.
+//                               their expiry, finished jobs after 14 days, the Enterprise API's rate windows an hour
+//                               past their minute -- never an office event, an audit record, a dead job or a dead
+//                               delivery. What it removed is itself recorded.
 //     maintenance.audit-verify  checks every audit chain from its first record and moves its checkpoint (a start checks
 //                               only what was recorded since)
 import { Inject, Injectable, Logger, type OnApplicationBootstrap, type OnApplicationShutdown, type OnModuleInit } from "@nestjs/common";
@@ -21,6 +22,7 @@ import { JobQueue } from "./jobs.js";
 const DAY_MS = 86_400_000;
 export const INBOX_KEPT_DAYS = 30;
 export const JOBS_KEPT_DAYS = 14;
+const RATE_WINDOWS_KEPT_MS = 3_600_000;
 const TICK_MS = 60_000;
 const BATCH = 5000;
 // At most this many batches of one kind per run: what is left is removed the next day.
@@ -30,6 +32,7 @@ export interface RetentionResult {
   inbox: number;
   idempotencyKeys: number;
   jobs: number;
+  rateWindows: number;
 }
 
 const brief = (err: unknown): string => (err instanceof Error ? err.message : String(err)).slice(0, 300);
@@ -107,9 +110,14 @@ export class Maintenance implements OnModuleInit, OnApplicationBootstrap, OnAppl
       [now.toISOString()],
     );
     const jobs = await this.batched(`DELETE FROM workforce.jobs WHERE id IN (SELECT id FROM workforce.jobs WHERE state IN ('done', 'cancelled') AND finished_at < $1 LIMIT ${BATCH})`, [jobsBefore]);
-    const result = { inbox, idempotencyKeys, jobs };
-    if (inbox + idempotencyKeys + jobs > 0) {
-      this.logger.log(`retention removed ${inbox} handled-event record(s), ${idempotencyKeys} expired idempotency key(s), ${jobs} finished job(s)`);
+    // A key's, an account's or an address's count of a minute long past: its next request starts a window again.
+    const rateWindows = await this.batched(
+      `DELETE FROM enterprise.rate_windows WHERE (account_id, key) IN (SELECT account_id, key FROM enterprise.rate_windows WHERE window_start < $1 LIMIT ${BATCH})`,
+      [new Date(now.getTime() - RATE_WINDOWS_KEPT_MS).toISOString()],
+    );
+    const result = { inbox, idempotencyKeys, jobs, rateWindows };
+    if (inbox + idempotencyKeys + jobs + rateWindows > 0) {
+      this.logger.log(`retention removed ${inbox} handled-event record(s), ${idempotencyKeys} expired idempotency key(s), ${jobs} finished job(s), ${rateWindows} rate window(s)`);
       await this.audit.record(systemContext("orbit-web", null), { type: "maintenance.retention", outcome: "removed", accountId: null, data: { ...result, inboxBefore, jobsBefore } });
     }
     return result;

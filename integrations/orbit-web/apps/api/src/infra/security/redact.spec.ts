@@ -13,6 +13,16 @@ test("GitHub and Anthropic tokens are masked wherever they appear", () => {
   assert.match(out, /\[redacted-anthropic-key\]/);
 });
 
+test("an Enterprise API key is masked whole, in a header or cut short, and only its shape is", () => {
+  const key = `orbk_0b9f6c1e-3d2a-4c5b-8e7f-123456789abc_${"Zx9-_".repeat(8)}abc`;
+  for (const text of [`key=${key}`, `Authorization: Bearer ${key}`, `${key.slice(0, 60)}…`, `"${key}"`]) {
+    const out = redactSecrets(text);
+    assert.doesNotMatch(out, /orbk_0b9f6c1e/, text);
+    assert.doesNotMatch(out, /Zx9-_/, text);
+  }
+  assert.equal(redactSecrets("the orbk_ prefix names a key"), "the orbk_ prefix names a key");
+});
+
 test("a gh hosts file line, a header and a URL with a password lose their secret", () => {
   assert.equal(redactSecrets(`    oauth_token: ${GH}`), "    oauth_token: [redacted-github-token]");
   assert.equal(redactSecrets("Authorization: Bearer abcdefghijklmnopqrstuvwxyz012345"), "Authorization: Bearer [redacted]");

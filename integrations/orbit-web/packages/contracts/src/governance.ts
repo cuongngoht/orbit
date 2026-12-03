@@ -453,12 +453,26 @@ export interface ApprovalView {
   decidedAt: string | null;
   consumedAt: string | null;
   outcome: string | null;
+  // (0.8.2) How carrying the action out ended, in a word -- the outcome stays its words: null until it was carried out.
+  result: ApprovalResult | null;
   // What would be pushed, read from Orbit Web's own copy of the commit -- never from the agent's workspace.
   change: { files: number; insertions: number; deletions: number; commits: number; diffstat: string } | null;
 }
 
+export const APPROVAL_RESULTS = ["ok", "failed"] as const;
+export type ApprovalResult = (typeof APPROVAL_RESULTS)[number];
+
+// What GET /api/governance/approvals filters by: one state (as it stands now -- an open approval past its time is
+// expired), or every one.
+export const APPROVAL_FILTERS = [...APPROVAL_VIEW_STATES, "all"] as const;
+export type ApprovalFilter = (typeof APPROVAL_FILTERS)[number];
+
 export interface ApprovalList {
   approvals: ApprovalView[];
+  // (0.8.2) The cursor of the page after this one (null: none). Only the owner's list pages.
+  nextCursor?: string | null;
+  // (0.8.2) How many of the account's approvals stand in each state now, and in all.
+  counts?: Record<ApprovalFilter, number>;
 }
 
 export interface ApprovalDecisionRequest {

@@ -1,6 +1,6 @@
 // THE VIRTUAL OFFICE of the account: its overview (what needs the owner, who executes and who waits for whom), its
 // workforce (departments and AI employees, on the floor or in a list), the work, what needs the owner and its automation
-// (the schedules) -- and one employee or one mission, each its own screen with a way back. Every place is in the URL
+// (its schedules and the templates external systems ask from) -- and one employee or one mission, each its own screen with a way back. Every place is in the URL
 // (`#/office/...`, the workforce's filters included), so a reload or a link comes back to it. Nothing here needs an AI
 // connection to open: hiring and work say where to connect one.
 import { Button, Text, makeStyles, mergeClasses, shorthands, tokens } from "@fluentui/react-components";
@@ -25,14 +25,14 @@ import { EmployeePage } from "./EmployeePage";
 import { InboxPage } from "./InboxPage";
 import { MissionPage } from "./MissionPage";
 import { OverviewPage } from "./OverviewPage";
-import { SchedulePage } from "./SchedulePage";
+import { AutomationPage } from "./AutomationPage";
 import { WorkforcePage } from "./WorkforcePage";
 import { WorkPage } from "./WorkPage";
 
 type Go = OfficeGo;
 
 // The office's own places, in the order its navigation shows them. Each later release adds its entry together with the
-// page that works (Automation holds only the schedules in 0.8.2's first phase).
+// page that works (Automation holds the schedules and, since the Enterprise API, the mission templates).
 const NAV: { page: OfficePage; labelKey: MessageKey; tone: IconTone; icon: (active: boolean) => ReactElement }[] = [
   { page: "overview", labelKey: "office.nav.overview", tone: "brand", icon: (active) => <OverviewIcon size={16} active={active} /> },
   { page: "workforce", labelKey: "office.nav.workforce", tone: "brand", icon: (active) => <RosterIcon size={16} active={active} /> },
@@ -139,7 +139,7 @@ function Page({ page, item, tab, params, opened, go, keep, account }: { page: Of
   if (page === "workforce") return <WorkforcePage key={opened} params={params} go={go} keep={keep} account={account} />;
   if (page === "work") return <WorkPage go={go} />;
   if (page === "inbox") return <InboxPage key={opened} params={params} go={go} keep={keep} />;
-  if (page === "automation") return <SchedulePage go={go} account={account} />;
+  if (page === "automation") return <AutomationPage item={item} tab={tab} go={go} account={account} />;
   return <OverviewPage go={go} account={account} />;
 }
 
@@ -239,7 +239,7 @@ export function OfficeView({
               !isMobile && <IconBadge icon={<OfficeIcon size={18} active />} tone="brand" size="md" />
             )}
             <Text as="h1" weight="semibold" size={isMobile ? 400 : 500} className={s.title}>
-              {t("office.nav.headerTitle", { title: t(TITLE_KEYS[page]) })}
+              {t("office.nav.headerTitle", { title: t(page === "automation" && item === "templates" ? "office.nav.automationTemplates" : TITLE_KEYS[page]) })}
             </Text>
           </div>
           {!isMobile && <OfficeNav page={page} go={goTracked} mobile={false} />}

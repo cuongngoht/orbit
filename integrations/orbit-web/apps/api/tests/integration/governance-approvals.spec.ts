@@ -100,7 +100,7 @@ describe("an approval is spent with its effect, or not at all", () => {
     const r = await grant(a);
     assert.equal(r.status, 200, JSON.stringify(r.body));
     const v = await view(a.id);
-    assert.deepEqual([v.state, v.outcome], ["consumed", "mail made ready"]);
+    assert.deepEqual([v.state, v.outcome, v.result], ["consumed", "mail made ready", "ok"]);
     assert.deepEqual(await effects(), ["sent out-1"]);
     const executed = await h.sql("SELECT event_type FROM governance.audit_events WHERE data->>'approvalId' = $1 ORDER BY seq", [a.id]);
     assert.deepEqual(executed.map((e) => e.event_type), ["approval.requested", "approval.granted", "approval.consumed", "protected.executing", "protected.completed"]);
@@ -117,7 +117,7 @@ describe("an approval is spent with its effect, or not at all", () => {
     const a = await ask("email.send", { outboundId: "out-2" });
     await grant(a);
     const v = await view(a.id);
-    assert.deepEqual([v.state, v.outcome], ["consumed", "the intent could not be made ready"]);
+    assert.deepEqual([v.state, v.outcome, v.result], ["consumed", "the intent could not be made ready", "failed"], "how it ended is a word, never read off its outcome's text");
     assert.equal((await effects()).includes("half an effect"), false, "nothing of a failed effect is left");
     assert.equal((await h.sql("SELECT count(*)::int AS n FROM governance.audit_events WHERE event_type = 'protected.failed' AND data->>'approvalId' = $1", [a.id]))[0]?.n, 1);
     // What the effect would have settled went with its savepoint: what waits on the approval hears it ended without it.
@@ -163,6 +163,62 @@ describe("an approval is spent with its effect, or not at all", () => {
     assert.equal((await b.send("POST", `/api/governance/approvals/${a.id}/reject`, { fingerprint: a.fingerprint })).status, 200);
     const settled = await h.sql("SELECT payload, aggregate_type FROM workforce.events WHERE type = 'ApprovalSettled' AND payload->>'approvalId' = $1", [a.id]);
     assert.deepEqual(settled.map((e) => [e.aggregate_type, (e.payload as { state: string }).state, (e.payload as { action: string }).action]), [["approval", "rejected", "email.send"]]);
+  });
+
+  test("the owner reads approvals by state, a page at a time, with a count of each -- one waiting is never pushed out by newer ones", async () => {
+    const waiting = await ask("email.send", { outboundId: "out-oldest" });
+    const overdue = await ask("email.send", { outboundId: "out-overdue" });
+    await h.sql("UPDATE governance.approvals SET expires_at = now() - interval '1 minute' WHERE id = $1", [overdue.id]);
+    // Two hundred and five newer ones, decided: more than one read of the newest ever held (0.8.1 read the newest 200).
+    await h.sql(
+      `INSERT INTO governance.approvals (id, account_id, action, environment, fingerprint, params, summary, state, requested_at, requested_by, requested_by_type, expires_at, decided_by, decided_by_type, decided_at)
+       SELECT 'apr-' || gen_random_uuid(), $1::uuid, 'email.send', 'local', md5('bulk' || i), jsonb_build_object('outboundId', 'bulk-' || i), 'bulk ' || i, 'rejected',
+              now() + make_interval(secs => i + 0.000123), 'system:test-intake', 'service', now() + interval '1 day', 'owner:' || $1::text, 'human', now()
+         FROM generate_series(1, 205) AS i`,
+      [accountId],
+    );
+    type Page = { approvals: ApprovalView[]; nextCursor: string | null; counts: Record<string, number> };
+    const read = async (query: string): Promise<Page> => {
+      const r = await b.get(`/api/governance/approvals?${query}`);
+      assert.equal(r.status, 200, JSON.stringify(r.body));
+      return r.body as Page;
+    };
+    const stored = async (): Promise<Record<string, number>> => {
+      const rows = await h.sql("SELECT CASE WHEN state IN ('pending', 'granted') AND expires_at <= now() THEN 'expired' ELSE state END AS s, count(*)::int AS n FROM governance.approvals WHERE account_id = $1 GROUP BY 1", [accountId]);
+      const out: Record<string, number> = { pending: 0, granted: 0, consumed: 0, rejected: 0, expired: 0 };
+      for (const r of rows) out[String(r.s)] = Number(r.n);
+      return { ...out, all: Object.values(out).reduce((a, n) => a + n, 0) };
+    };
+
+    const pending = await read("state=pending");
+    assert.ok(pending.approvals.some((a) => a.id === waiting.id), "the oldest one waiting is there, whatever came after it");
+    assert.ok(pending.approvals.every((a) => a.state === "pending"));
+    assert.equal(pending.approvals.some((a) => a.id === overdue.id), false, "one past its time no longer waits");
+    assert.deepEqual(pending.counts, await stored());
+    const expired = await read("state=expired");
+    assert.deepEqual(expired.approvals.filter((a) => a.id === overdue.id).map((a) => a.state), ["expired"]);
+
+    // Every rejected one, a page at a time, each once, newest first.
+    const seen: ApprovalView[] = [];
+    let cursor: string | null = null;
+    do {
+      const page: Page = await read(`state=rejected&limit=60${cursor === null ? "" : `&cursor=${encodeURIComponent(cursor)}`}`);
+      assert.ok(page.approvals.length <= 60);
+      seen.push(...page.approvals);
+      cursor = page.nextCursor;
+    } while (cursor !== null);
+    assert.equal(seen.length, (await stored()).rejected);
+    assert.equal(new Set(seen.map((a) => a.id)).size, seen.length, "no approval twice");
+    assert.ok(seen.every((a) => a.state === "rejected"));
+    const times = seen.map((a) => a.requestedAt);
+    assert.deepEqual(times, [...times].sort().reverse(), "newest first");
+
+    // One approval by its id, however old.
+    assert.equal((await view(waiting.id)).id, waiting.id);
+    for (const bad of ["state=everything", "limit=0", "limit=201", "cursor=yesterday"]) {
+      const r = await b.get(`/api/governance/approvals?${bad}`);
+      assert.deepEqual([r.status, code(r)], [400, "invalid_request"], bad);
+    }
   });
 
   test("approvals nobody reads expire on the sweep, once each, and what waits on them hears it", async () => {

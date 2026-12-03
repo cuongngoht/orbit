@@ -135,9 +135,16 @@ describe("maintenance", () => {
         [accountId, key, state, finishedDaysAgo],
       );
     }
+    // The Enterprise API's rate windows (0.8.2): a minute's count, gone once its minute is an hour past.
+    await h.sql(
+      `INSERT INTO enterprise.rate_windows (account_id, key, window_start, count) VALUES
+         ($1, 'failed:203.0.113.7', now() - interval '2 hours', 30), ($1, 'account', date_trunc('minute', now()), 3)`,
+      [SYSTEM_ACCOUNT_ID],
+    );
     const eventsBefore = Number((await h.sql("SELECT count(*) AS n FROM workforce.events"))[0]?.n);
 
-    assert.deepEqual(await maintenance.retention(), { inbox: 2, idempotencyKeys: 1, jobs: 2 });
+    assert.deepEqual(await maintenance.retention(), { inbox: 2, idempotencyKeys: 1, jobs: 2, rateWindows: 1 });
+    assert.deepEqual((await h.sql("SELECT key FROM enterprise.rate_windows WHERE account_id = $1", [SYSTEM_ACCOUNT_ID])).map((r) => r.key), ["account"], "the current minute's window is kept");
     const kept = (await h.sql("SELECT event_id FROM workforce.consumer_inbox WHERE consumer_id = 'test.retention'")).map((r) => String(r.event_id)).sort();
     assert.deepEqual(kept, [youngDone, oldDead, oldRetrying, pastTheCursor].map((e) => (e as Inserted).id).sort(), "young, dead, retrying and not yet past the cursor are kept");
     assert.deepEqual((await h.sql("SELECT key FROM workforce.idempotency_keys WHERE operation = 'test.retention'")).map((r) => r.key), ["live"]);
@@ -148,10 +155,10 @@ describe("maintenance", () => {
     assert.equal(said.length, 1, "on the deployment's chain");
     assert.equal(said[0]?.principal_type, "system");
     const data = said[0]?.data as Record<string, unknown>;
-    assert.deepEqual([data.inbox, data.idempotencyKeys, data.jobs], [2, 1, 2]);
+    assert.deepEqual([data.inbox, data.idempotencyKeys, data.jobs, data.rateWindows], [2, 1, 2, 1]);
     assert.equal(typeof data.inboxBefore, "string");
 
-    assert.deepEqual(await maintenance.retention(), { inbox: 0, idempotencyKeys: 0, jobs: 0 });
+    assert.deepEqual(await maintenance.retention(), { inbox: 0, idempotencyKeys: 0, jobs: 0, rateWindows: 0 });
     assert.equal((await h.sql("SELECT count(*) AS n FROM governance.audit_events WHERE event_type = 'maintenance.retention'"))[0]?.n, 1, "a run that removes nothing says nothing");
   });
 

@@ -5,13 +5,24 @@
 // as a person's.
 import type { MissionOriginKind, MissionOriginView } from "@orbit-web/contracts";
 
-export type MissionOrigin = { kind: "person" } | { kind: "schedule"; scheduleId: string; occurrenceId: string } | { kind: "ceo_chat"; conversationId: string };
+export type MissionOrigin =
+  | { kind: "person" }
+  | { kind: "schedule"; scheduleId: string; occurrenceId: string }
+  | { kind: "ceo_chat"; conversationId: string }
+  // (0.8.2) An external system's request through the Enterprise API: its service account (the record a reference is
+  // unique for), the request, and the reference the external system knows it by.
+  | { kind: "enterprise"; serviceAccountId: string; requestId: string; externalRef: string | null };
 
 export const BY_A_PERSON: MissionOrigin = { kind: "person" };
 
 // A mission is a person's only when the account's owner gives it: whatever else gives one (a schedule, an automation, an
 // external system) says where it came from, so what acts on its outcome is never told a person asked.
 export const originFits = (o: MissionOrigin, principalKind: string): boolean => o.kind !== "person" || principalKind === "owner";
+
+// Work nobody gave in person, nor by a standing instruction of the owner's (a schedule), nor in the owner's CEO
+// conversation: an external system's or an automation's. Such work waits for no person -- so none of it goes to an
+// employee a security incident holds for a person's review.
+export const isAutomated = (o: MissionOrigin): boolean => o.kind === "enterprise";
 
 // The template revision a mission was made from.
 export interface TemplatePin {
@@ -37,6 +48,7 @@ export function originRecord(o: MissionOrigin, template: TemplatePin | null = nu
   const none = { externalRef: null, causalDepth: 0, template, scheduleId: null, occurrenceId: null };
   if (o.kind === "schedule") return { ...none, kind: "schedule", ref: o.scheduleId, scheduleId: o.scheduleId, occurrenceId: o.occurrenceId };
   if (o.kind === "ceo_chat") return { ...none, kind: "ceo_chat", ref: o.conversationId };
+  if (o.kind === "enterprise") return { ...none, kind: "enterprise", ref: o.serviceAccountId, externalRef: o.externalRef };
   return { ...none, kind: "person", ref: null };
 }
 

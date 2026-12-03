@@ -2,7 +2,7 @@
 // the way a time, a digest or a principal is written.
 import { Badge, MessageBar, MessageBarBody, Text, makeStyles, mergeClasses, shorthands, tokens, type FieldControlProps } from "@fluentui/react-components";
 import { ChevronDown16Regular, ChevronRight16Regular } from "@fluentui/react-icons";
-import type { EmployeeDeskList, Roster } from "@orbit-web/contracts";
+import type { EmployeeDeskList, MissionTemplateView, Roster, ServiceAccountView } from "@orbit-web/contracts";
 import { useMemo, type ReactNode } from "react";
 import { IconBadge, type IconTone } from "../../components/SectionIcons";
 import { useResource } from "../../hooks/useResource";
@@ -532,10 +532,16 @@ export function hasEmployeeRef(value: string | null | undefined): boolean {
 
 // How a record names who did something (`owner:<account>`, `agent:<id>`, `system:<what>`), said for the account's owner
 // reading it: the owner is "you", Orbit Web's own work is Orbit Web's, an agent is named by its id or employee name.
-export function byWhom(label: string | null | undefined, employeeNames?: ReadonlyMap<string, string>): string {
+export function byWhom(label: string | null | undefined, employeeNames?: ReadonlyMap<string, string>, serviceAccountNames?: ReadonlyMap<string, string>): string {
   if (!label) return "—";
   if (label.startsWith("owner:")) return tr("governance.parts.byWhom.you");
   if (label.startsWith("system:")) return tr("governance.parts.byWhom.orbitWeb");
+  // (0.8.2) An external system, by a key of one of the account's service accounts: named by its service account.
+  if (label.startsWith("external:")) {
+    const id = label.slice("external:".length);
+    const name = serviceAccountNames?.get(id);
+    return name ? tr("governance.parts.byWhom.externalNamed", { name }) : tr("governance.parts.byWhom.external", { id: short(id, 8) });
+  }
   if (label.startsWith("agent:employee:") || label.startsWith("employee:")) {
     const empId = label.startsWith("agent:employee:") ? label.slice("agent:employee:".length) : label.slice("employee:".length);
     const name = employeeNames?.get(empId);
@@ -568,6 +574,15 @@ export function useGovernanceNames(needed: boolean): {
   }, [roster.data]);
   const settled = !needed || ((desks.data !== null || desks.error !== null) && (roster.data !== null || roster.error !== null));
   return { employeeNames, departmentNames, settled };
+}
+
+// (0.8.2) The names of what an external system's request names: the account's service accounts and its mission templates.
+export function useIntakeNames(needed: boolean): { serviceAccountNames: ReadonlyMap<string, string>; templateNames: ReadonlyMap<string, string> } {
+  const accounts = useResource<ServiceAccountView[]>(needed ? () => get("/api/enterprise/service-accounts") : null, [needed]);
+  const templates = useResource<MissionTemplateView[]>(needed ? () => get("/api/automation/templates") : null, [needed]);
+  const serviceAccountNames = useMemo(() => new Map((accounts.data ?? []).map((a) => [a.id, a.name])), [accounts.data]);
+  const templateNames = useMemo(() => new Map((templates.data ?? []).map((x) => [x.id, x.name])), [templates.data]);
+  return { serviceAccountNames, templateNames };
 }
 
 export function useEmployeeNames(needed: boolean): ReadonlyMap<string, string> {

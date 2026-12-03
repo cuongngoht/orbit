@@ -1,0 +1,21 @@
+[
+  {
+    "id": "aria-hidden-focus",
+    "impact": "serious",
+    "help": "ARIA hidden element must not be focusable or contain focusable elements",
+    "nodes": 2,
+    "targets": [
+      "i:nth-child(1)",
+      "i:nth-child(3)"
+    ]
+  },
+  {
+    "id": "color-contrast",
+    "impact": "serious",
+    "help": "Elements must meet minimum color contrast ratio thresholds",
+    "nodes": 1,
+    "targets": [
+      ".___q041si0 > .___gczutb0.f11d4kpn.f6juhto"
+    ]
+  }
+]

@@ -1,0 +1,25 @@
+[
+  {
+    "id": "color-contrast",
+    "impact": "serious",
+    "help": "Elements must meet minimum color contrast ratio thresholds",
+    "nodes": 6,
+    "targets": [
+      ".___7je4vj0.f1063pyq.fblm3xh:nth-child(1) > .___urfiph0.fbotcpb.f19jf40t > .___bvjwd40.f1cmbuwj.f11d4kpn",
+      ".___7je4vj0.f1063pyq.fblm3xh:nth-child(2) > .___urfiph0.fbotcpb.f19jf40t > .___bvjwd40.f1cmbuwj.f11d4kpn",
+      ".___7je4vj0.f1063pyq.fblm3xh:nth-child(3) > .___urfiph0.fbotcpb.f19jf40t > .___bvjwd40.f1cmbuwj.f11d4kpn",
+      ".___7je4vj0.f1063pyq.fblm3xh:nth-child(5) > .___urfiph0.fbotcpb.f19jf40t > .___bvjwd40.f1cmbuwj.f11d4kpn",
+      ".___7je4vj0.f1063pyq.fblm3xh:nth-child(6) > .___urfiph0.fbotcpb.f19jf40t > .___bvjwd40.f1cmbuwj.f11d4kpn"
+    ]
+  },
+  {
+    "id": "label-content-name-mismatch",
+    "impact": "serious",
+    "help": "Elements must have their visible text as part of their accessible name",
+    "nodes": 2,
+    "targets": [
+      "button[aria-label=\"Open Needs me (0)\"]",
+      "a"
+    ]
+  }
+]

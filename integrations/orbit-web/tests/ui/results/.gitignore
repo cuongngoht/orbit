@@ -1,0 +1,5 @@
+# A capture keeps every screenshot on disk; the repository keeps every screen at desktop size and the Office overview at
+# every size and theme, so the evidence a review reads stays small.
+*/screens/*.png
+!*/screens/*-desktop-*.png
+!*/screens/office-*.png

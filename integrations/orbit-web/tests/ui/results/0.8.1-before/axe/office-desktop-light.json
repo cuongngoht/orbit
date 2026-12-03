@@ -1,0 +1,38 @@
+[
+  {
+    "id": "aria-hidden-focus",
+    "impact": "serious",
+    "help": "ARIA hidden element must not be focusable or contain focusable elements",
+    "nodes": 2,
+    "targets": [
+      "i:nth-child(1)",
+      "i:nth-child(3)"
+    ]
+  },
+  {
+    "id": "color-contrast",
+    "impact": "serious",
+    "help": "Elements must meet minimum color contrast ratio thresholds",
+    "nodes": 10,
+    "targets": [
+      "div[role=\"presentation\"] > .___1mv1gbp.f1wm8e14.f1u78bsq",
+      ".___hg3g0b0 > .___5ix16l0.f1gbmcue.f1rh9g5y > .___1mv1gbp.f1wm8e14.f1u78bsq",
+      ".___1u99y7u",
+      "#avatar-_r_8___initials",
+      ".___7je4vj0.f1063pyq.fblm3xh:nth-child(1) > .___urfiph0.fbotcpb.f19jf40t > .___bvjwd40.f1cmbuwj.f11d4kpn"
+    ]
+  },
+  {
+    "id": "label-content-name-mismatch",
+    "impact": "serious",
+    "help": "Elements must have their visible text as part of their accessible name",
+    "nodes": 8,
+    "targets": [
+      "#menu_r_7_",
+      "button[aria-label=\"Open Needs me (0)\"]",
+      "a",
+      "button[aria-label=\"Change AI model for An\"]",
+      ".___14y0g4w[aria-label=\"Quick preview Minh\"][title=\"Quick preview Minh\"]"
+    ]
+  }
+]

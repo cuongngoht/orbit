@@ -1,0 +1,25 @@
+[
+  {
+    "id": "aria-hidden-focus",
+    "impact": "serious",
+    "help": "ARIA hidden element must not be focusable or contain focusable elements",
+    "nodes": 2,
+    "targets": [
+      "i:nth-child(1)",
+      "i:nth-child(3)"
+    ]
+  },
+  {
+    "id": "color-contrast",
+    "impact": "serious",
+    "help": "Elements must meet minimum color contrast ratio thresholds",
+    "nodes": 8,
+    "targets": [
+      "#avatar-_r_1s___initials",
+      ".___1tdoh8x.f1k6fduh.f1knas48:nth-child(1) > .___iav1gb0.f19jf40t.f11d4kpn > span > .___13vod6f.f6juhto.f1gl81tg",
+      ".___1tdoh8x.f1k6fduh.f1knas48:nth-child(2) > .___iav1gb0.f19jf40t.f11d4kpn > span > .___13vod6f.f6juhto.f1gl81tg",
+      ".___1ezaem0 > .___iav1gb0.f19jf40t.f11d4kpn > span > .___13vod6f.f6juhto.f1gl81tg",
+      ".___1tdoh8x.f1k6fduh.f1knas48:nth-child(4) > .___iav1gb0.f19jf40t.f11d4kpn > span > .___13vod6f.f6juhto.f1gl81tg"
+    ]
+  }
+]

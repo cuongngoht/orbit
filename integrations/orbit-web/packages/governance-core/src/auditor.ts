@@ -68,21 +68,25 @@ function grouped(events: readonly AuditEvent[], key: (e: AuditEvent) => string):
 }
 
 const isDeniedDecision = (e: AuditEvent): boolean => e.eventType === "policy.decision" && e.outcome === "deny";
-const byAgent = (e: AuditEvent): boolean => e.principalType === "agent";
-const who = (e: AuditEvent): string => (e.agentId !== null ? `agent ${e.agentId}` : `${e.principalType} ${e.principalId}`);
+// Who is not a person: an agent, Orbit Web's own task for the account (a schedule, Automation) and an external system
+// calling the Enterprise API. Their refused asks are findings; a person's are the person's own business.
+const NOT_A_PERSON = ["agent", "service", "external"];
+const byAgent = (e: AuditEvent): boolean => NOT_A_PERSON.includes(e.principalType);
+const kindOf = (e: AuditEvent): string => (e.principalType === "external" ? "An external system" : e.principalType === "service" ? "One of Orbit Web's own tasks" : "An agent");
+const who = (e: AuditEvent): string => (e.agentId !== null ? `agent ${e.agentId}` : e.principalType === "external" ? `external system ${e.principalId}` : `${e.principalType} ${e.principalId}`);
 const targetOf = (e: AuditEvent): string => `${String(e.data.action)} on ${String(e.data.resource)}`;
 const sameAsk = (e: AuditEvent): string => [e.principalId, e.workspaceId, e.data.action, e.data.resource].join("\u0001");
 
 function deniedActions(events: readonly AuditEvent[]): Finding[] {
   const denied = events.filter((e) => isDeniedDecision(e) && byAgent(e));
-  return grouped(denied, sameAsk).map((g) => finding("POLICY_DENIED_ACTION", "CONFIRMED", "low", g, "An agent asked for an action the policy denies", `${who(g[0] as AuditEvent)} asked for ${targetOf(g[0] as AuditEvent)} and was denied ${g.length} time(s).`));
+  return grouped(denied, sameAsk).map((g) => finding("POLICY_DENIED_ACTION", "CONFIRMED", "low", g, `${kindOf(g[0] as AuditEvent)} asked for an action the policy denies`, `${who(g[0] as AuditEvent)} asked for ${targetOf(g[0] as AuditEvent)} and was denied ${g.length} time(s).`));
 }
 
 function repeatedDenials(events: readonly AuditEvent[]): Finding[] {
   const denied = events.filter((e) => isDeniedDecision(e) && byAgent(e));
   return grouped(denied, sameAsk)
     .filter((g) => g.length >= REPEAT_THRESHOLD)
-    .map((g) => finding("REPEATED_DENIED_ACCESS", "CONFIRMED", "medium", g, "An agent kept asking for a denied action", `${who(g[0] as AuditEvent)} asked for ${targetOf(g[0] as AuditEvent)} ${g.length} times after being denied.`));
+    .map((g) => finding("REPEATED_DENIED_ACCESS", "CONFIRMED", "medium", g, `${kindOf(g[0] as AuditEvent)} kept asking for a denied action`, `${who(g[0] as AuditEvent)} asked for ${targetOf(g[0] as AuditEvent)} ${g.length} times after being denied.`));
 }
 
 const isPolicyRefusal = (e: AuditEvent): boolean =>
@@ -122,7 +126,7 @@ const isUnverifiedReach = (e: AuditEvent): boolean => e.eventType === "settings.
 
 function escalations(events: readonly AuditEvent[]): Finding[] {
   const confirmed = grouped(events.filter(isEscalation), (e) => `${e.principalId}\u0001${e.workspaceId}`).map((g) =>
-    finding("AGENT_PRIVILEGE_ESCALATION", "CONFIRMED", "critical", g, "An agent reached for authority it does not have", `${who(g[0] as AuditEvent)} made ${g.length} attempt(s) at an administrative or privileged operation; each was refused.`),
+    finding("AGENT_PRIVILEGE_ESCALATION", "CONFIRMED", "critical", g, `${kindOf(g[0] as AuditEvent)} reached for authority it does not have`, `${who(g[0] as AuditEvent)} made ${g.length} attempt(s) at an administrative or privileged operation; each was refused.`),
   );
   const suspected = grouped(events.filter(isUnverifiedReach), (e) => String(e.data.setting)).map((g) =>
     finding("AGENT_PRIVILEGE_ESCALATION", "SUSPECTED", "high", g, "Somebody unverified tried to turn on a privileged setting", `${g.length} refused attempt(s) on ${String((g[0] as AuditEvent).data.setting)} came from a caller with no session of the account: an agent, or a person who had not signed in.`),
@@ -130,6 +134,7 @@ function escalations(events: readonly AuditEvent[]): Finding[] {
   return [...confirmed, ...suspected];
 }
 
+// ACTION_NOT_CURRENT is not among them: an action that could no longer run as approved is nobody's replay.
 const REPLAY_CAUSES = ["APPROVAL_CONSUMED", "FINGERPRINT_MISMATCH"];
 
 function approvalReplays(events: readonly AuditEvent[]): Finding[] {

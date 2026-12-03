@@ -1380,6 +1380,9 @@ export const INTEGRATION_EVENTS = {
   ClarificationEscalated: 1,
   ClarificationWithdrawn: 1,
   AssignmentAnswering: 1,
+  // (0.8.2) An approval was settled without its action running: rejected by the owner, or expired. What waits on it (an
+  // intake request, a delivery, a mail to send) ends -- its aggregate is the approval.
+  ApprovalSettled: 1,
 } as const;
 
 export type IntegrationEventType = keyof typeof INTEGRATION_EVENTS;
@@ -1391,7 +1394,7 @@ export interface IntegrationEvent {
   type: IntegrationEventType;
   schemaVersion: number;
   accountId: string;
-  aggregateType: "office" | "department" | "employee" | "sandbox" | "mission" | "assignment" | "run" | "schedule" | "delivery" | "connection" | "budget" | "appointment" | "delegation" | "clarification" | "conversation";
+  aggregateType: "office" | "department" | "employee" | "sandbox" | "mission" | "assignment" | "run" | "schedule" | "delivery" | "connection" | "budget" | "appointment" | "delegation" | "clarification" | "conversation" | "approval";
   aggregateId: string;
   aggregateVersion: number;
   // The order of events one save produced.

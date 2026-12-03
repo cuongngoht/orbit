@@ -11,6 +11,8 @@
 //      assignment's run, naming its department) is decided with its department's policy too (department.ts): the
 //      company's mandatory rules bind it, a department's own rules replace the company's defaults for an action the
 //      company delegated (held to the delegation) and only narrow any other; its network access is the composed one.
+//      A request Orbit Web made under a GRANT it resolved on its side (a service account's, an automation grant's:
+//      `departmentContext: "grant"`) is decided with the grant's department the same way.
 //      A chat's, a research question's and a person's requests never read a department's policy;
 //   2b. a grant the decision needs that the principal does not hold (a connector it was not granted) is a deny;
 //   3. each override that applies to this chat, research workspace or employee -- the strictest wins again (an override
@@ -43,6 +45,10 @@ export interface GovernanceRequest {
   employeeId?: string | null;
   // The employee's department (its policy decides with the company's), and the work it asks about.
   departmentId?: string | null;
+  // Why `departmentId` decides with the company's: an employee's own run ("run", by its binding) or a grant Orbit Web
+  // resolved on its side ("grant": a service account's or an automation grant's department -- never one a request names).
+  // Absent: only an employee's run reads its department, as before 0.8.2.
+  departmentContext?: "run" | "grant";
   assignmentId?: string | null;
   missionId?: string | null;
 }
@@ -109,9 +115,12 @@ interface Step {
 }
 
 // The department whose policy decides with the company's: an employee's run (an assignment's, or its answer in CEO
-// Chat) naming its department, and that department's published policy (none published: the company's alone).
+// Chat) naming its department, or a request under a grant Orbit Web resolved (a service account's, an automation
+// grant's), and that department's published policy (none published: the company's alone).
 export function departmentOf(policy: Policy, request: GovernanceRequest): DepartmentPolicy | null {
-  if ((request.runKind !== "assignment" && request.runKind !== "executive") || request.departmentId === undefined || request.departmentId === null) return null;
+  if (request.departmentId === undefined || request.departmentId === null) return null;
+  const employeeRun = request.runKind === "assignment" || request.runKind === "executive";
+  if (!employeeRun && request.departmentContext !== "grant") return null;
   return policy.departments?.find((d) => d.metadata.accountId === request.accountId && d.metadata.departmentId === request.departmentId) ?? null;
 }
 

@@ -103,6 +103,32 @@ describe("the account's governance", () => {
     expect(await screen.findByText("revision 2")).toBeInTheDocument();
   });
 
+  test("a policy that does not name the actions a release added says so; the upgrade draft is prepared on the owner's ask and then opened, never published by itself", async () => {
+    const go = vi.fn();
+    let draftId: string | null = null;
+    const api = fakeApi()
+      .on("GET", "/api/governance/policy", () => ({ ...policyOverview(draftView()), upgrade: { missing: ["delivery.send", "service_account.manage"], draftId } }))
+      .on("POST", "/api/governance/policy/upgrade", () => {
+        draftId = "rev-up";
+        return { draft: draftView({ id: "rev-up", source: "upgrade" }) };
+      });
+    renderLive(<GovernanceView page="policy" item={null} go={go} account={ACCOUNT} />);
+    expect(await screen.findByText("This release added actions your policy does not name")).toBeInTheDocument();
+    expect(screen.getByText(/never allowed: Deliver a mission.s accepted results to a destination outside the office/)).toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: "Prepare the upgrade draft" }));
+    await waitFor(() => expect(go).toHaveBeenCalledWith("policy", "rev-up"));
+    expect(nonGets(api)).toEqual(["POST /api/governance/policy/upgrade"]);
+  });
+
+  test("an upgrade draft already waiting is opened, not prepared again", async () => {
+    const go = vi.fn();
+    const api = fakeApi().on("GET", "/api/governance/policy", () => ({ ...policyOverview(draftView()), upgrade: { missing: ["email.send"], draftId: "rev-up" } }));
+    renderLive(<GovernanceView page="policy" item={null} go={go} account={ACCOUNT} />);
+    await userEvent.click(await screen.findByRole("button", { name: "Open the upgrade draft" }));
+    expect(go).toHaveBeenCalledWith("policy", "rev-up");
+    expect(nonGets(api)).toEqual([]);
+  });
+
   test("a low-risk change is confirmed at its own risk, with nothing to acknowledge", async () => {
     const validated = draftView({ state: "VALIDATED", risk: "low", impact: LOW });
     const api = fakeApi()

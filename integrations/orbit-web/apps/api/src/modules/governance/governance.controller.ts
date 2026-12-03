@@ -10,6 +10,7 @@
 //   POST /api/governance/revisions/:id/validate
 //   POST /api/governance/revisions/:id/publish              { digest, base, acknowledgedRisk }   the owner's confirmation
 //   POST /api/governance/revisions/:id/discard              { digest }
+//   POST /api/governance/policy/upgrade                     the one upgrade draft (0.8.2): made, or the one waiting
 //   POST /api/governance/simulate                           a decision asked, nothing recorded
 //   GET  /api/governance/decisions?limit=&verdict=&workspace=
 //   GET  /api/governance/approvals | /:id
@@ -104,6 +105,14 @@ export class GovernanceController {
   @Get("policy")
   policy(): Promise<PolicyOverview> {
     return this.revisions.overview(viewer().accountId);
+  }
+
+  // The upgrade draft (0.8.2): the policy in effect plus the recommended rules for the actions it does not name; null
+  // when there is nothing to add.
+  @Post("policy/upgrade")
+  @HttpCode(200)
+  async upgrade(@Req() req: Request): Promise<{ draft: RevisionView | null }> {
+    return { draft: await this.revisions.upgrade(this.principals.context(req)) };
   }
 
   @Get("revisions/:id")

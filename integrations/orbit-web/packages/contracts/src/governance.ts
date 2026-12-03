@@ -108,9 +108,11 @@ export const isResourceKind = (v: unknown): v is ResourceKind => typeof v === "s
 
 // ---- the account's policy -------------------------------------------------------------------------------------------
 
-export const REVISION_SOURCES = ["owner", "agent", "default", "copy"] as const;
-// Who wrote a revision's first content: the account's owner, an agent's proposal, the default policy, or a copy of
-// another revision (a rollback is a copy of an earlier one, taken through the whole lifecycle again).
+export const REVISION_SOURCES = ["owner", "agent", "default", "copy", "upgrade"] as const;
+// Who wrote a revision's first content: the account's owner, an agent's proposal, the default policy, a copy of
+// another revision (a rollback is a copy of an earlier one, taken through the whole lifecycle again), or (0.8.2) Orbit
+// Web's upgrade draft: the revision in effect plus the recommended rules for the actions a newer release added and it
+// does not name -- a draft like any other, published only by the owner.
 export type RevisionSource = (typeof REVISION_SOURCES)[number];
 
 export interface RevisionSummary {
@@ -159,6 +161,15 @@ export interface RevisionView extends RevisionSummary {
 export interface PolicyOverview {
   effective: RevisionView | null;
   revisions: RevisionSummary[];
+  // (0.8.2) What the policy in effect does not say about the actions a newer release added (each decided by its default
+  // decision until a rule names it), and the one upgrade draft waiting for the owner; absent or null when it names them
+  // all.
+  upgrade?: PolicyUpgrade | null;
+}
+
+export interface PolicyUpgrade {
+  missing: string[];
+  draftId: string | null;
 }
 
 export interface CreateRevisionRequest {
@@ -284,7 +295,8 @@ export interface SimulatedRequest {
   // access), for this employee (what an employee's override targets). Absent: not a run.
   runKind?: RunKind;
   employeeId?: string | null;
-  // An employee's request: the department whose policy decides with the company's.
+  // An employee's request -- or, for an external system or one of Orbit Web's own tasks asked with no run, the
+  // department of the grant it acts under: the department whose policy decides with the company's.
   departmentId?: string | null;
 }
 
@@ -302,8 +314,8 @@ export interface SimulateResult {
 
 const SIMULATED_FIELDS = ["principalType", "action", "resource", "environment", "workspaceId", "researchWorkspaceId", "runKind", "employeeId", "departmentId"];
 const ENVIRONMENT_WORDS = ["local", "test", "development", "staging", "production", "unknown"];
-const PRINCIPAL_WORDS = ["human", "agent", "service"];
-const RUN_WORDS = ["chat", "research", "assignment"];
+const PRINCIPAL_WORDS = ["human", "agent", "service", "external"];
+const RUN_WORDS = ["chat", "research", "assignment", "executive"];
 const optionalId = (v: unknown): boolean => v === undefined || v === null || (typeof v === "string" && v.length > 0 && v.length <= 128);
 
 export function checkSimulate(body: unknown): Checked<SimulateRequest> {
@@ -313,12 +325,12 @@ export function checkSimulate(body: unknown): Checked<SimulateRequest> {
   const r = objectOf(b.request);
   if (r === null) return { ok: false, errors: [...errors, "request must be an object"] };
   errors.push(...unknownFields(r, SIMULATED_FIELDS));
-  if (!PRINCIPAL_WORDS.includes(String(r.principalType))) errors.push("request.principalType must be human, agent or service");
+  if (!PRINCIPAL_WORDS.includes(String(r.principalType))) errors.push("request.principalType must be human, agent, service or external");
   if (typeof r.action !== "string" || r.action.length === 0 || r.action.length > 128) errors.push("request.action must name an action");
   if (typeof r.resource !== "string" || r.resource.length > GOVERNANCE_LIMITS.resourceLength) errors.push("request.resource must be text");
   if (!ENVIRONMENT_WORDS.includes(String(r.environment ?? "local"))) errors.push("request.environment is not an environment Orbit Web knows");
   for (const f of ["workspaceId", "researchWorkspaceId", "employeeId", "departmentId"]) if (!optionalId(r[f])) errors.push(`request.${f} must be an id or null`);
-  if (r.runKind !== undefined && r.runKind !== null && !RUN_WORDS.includes(String(r.runKind))) errors.push("request.runKind must be chat, research or assignment");
+  if (r.runKind !== undefined && r.runKind !== null && !RUN_WORDS.includes(String(r.runKind))) errors.push("request.runKind must be chat, research, assignment or executive");
   if (b.revisionId !== undefined && (typeof b.revisionId !== "string" || b.revisionId.length === 0)) errors.push("revisionId must name a revision");
   return checked(errors, () => ({
     request: {

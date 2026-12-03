@@ -6,7 +6,9 @@
 // (Governance → Approvals), and Orbit Web executes it when the approved action is run -- once, as it was approved: an
 // approval is spent before the write, against a fingerprint taken again from what it would write. Orbit Web writes and
 // pushes with the installation's sign-in (`az rest`, `gh api`, control-plane git), on its own side; the employee is never
-// given any credential.
+// given any credential. (0.8.2) An approved write runs only while the employee that proposed it may still make it: an
+// archived or suspended employee, a write right taken away, a repository no longer granted, or a policy that now denies
+// it leaves the approval unspent (ACTION_NOT_CURRENT).
 import { createHash, randomUUID } from "node:crypto";
 import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -15,17 +17,20 @@ import { fingerprintOf } from "@orbit-web/governance-core";
 import { ACCESS_CONNECTOR_LABELS, isBranchName, type AccessConnector } from "@orbit-web/contracts";
 import type { AppConfig } from "../../config/config.js";
 import { APP_CONFIG } from "../../core/tokens.js";
-import { sha256, type ApprovalRecord } from "../../infra/governance/stores.js";
+import { Db } from "../../infra/db/db.js";
+import { RunBindingStore, sha256, type ApprovalRecord } from "../../infra/governance/stores.js";
 import { azureEnv, controlEnv, ghEnv, gitEnv } from "../../infra/process/env.js";
 import { PROCESS_PORT, succeeded, type ProcessPort } from "../../infra/process/process.port.js";
 import { redactSecrets } from "../../infra/security/redact.js";
-import type { GovernanceContext } from "../auth/principal.js";
+import { contextOf, type GovernanceContext, type Principal } from "../auth/principal.js";
 import { pushRefusal } from "../broker/push-target.js";
 import { GitGateway } from "../changes/git.gateway.js";
 import { ApprovalService, type ExecutionResult, type Executor } from "../governance/approvals.service.js";
 import { PolicyService } from "../governance/policy.service.js";
 import { AZURE_DEVOPS_RESOURCE } from "../sources/azure-parse.js";
 import { SourcesService } from "../sources/sources.module.js";
+import { inScope } from "./connector-text.js";
+import { ConnectionGrantStore } from "./grants.store.js";
 
 const ENVIRONMENT = "development" as const;
 const MAX_TEXT = 8000;
@@ -88,6 +93,13 @@ const targetOf = (w: ConnectorWrite): string => {
 };
 
 const resourceOf = (w: ConnectorWrite): string => (w.connector === "azure" ? `azure-devops:${w.owner}/${w.container}` : `github:${w.owner}/${w.container}`);
+
+// What a grant's scope is held against: the repository (GitHub), the project (an Azure DevOps item) or the project's
+// repository (an Azure DevOps pull request) -- as the broker read it when the write was proposed.
+const scopeOf = (w: ConnectorWrite): { owner: string; project: string | null; name?: string } => {
+  if (w.connector === "github") return { owner: w.owner, project: null, name: w.container };
+  return w.operation === "pull_request" ? { owner: w.owner, project: w.container, name: w.repository } : { owner: w.owner, project: w.container };
+};
 
 const paramsOf = (w: ConnectorWrite, repoId?: string): Params => {
   if (w.operation === "pull_request") {
@@ -159,6 +171,9 @@ export class ConnectorWrites implements Executor, OnModuleInit {
     @Inject(ApprovalService) private readonly approvals: ApprovalService,
     @Optional() @Inject(SourcesService) private readonly sources: SourcesService | null = null,
     @Optional() @Inject(GitGateway) private readonly git: GitGateway | null = null,
+    @Optional() @Inject(Db) private readonly db: Db | null = null,
+    @Optional() @Inject(RunBindingStore) private readonly bindings: RunBindingStore | null = null,
+    @Optional() @Inject(ConnectionGrantStore) private readonly grants: ConnectionGrantStore | null = null,
   ) {}
 
   onModuleInit(): void {
@@ -187,6 +202,31 @@ export class ConnectorWrites implements Executor, OnModuleInit {
     const w = writeOf(approval.params);
     const p = paramsOf(w, typeof approval.params.repoId === "string" ? approval.params.repoId : undefined);
     return fingerprintOf("connector.write", ENVIRONMENT, { connector: p.connector, target: p.target, operation: p.operation, digest: p.digest }, sha256);
+  }
+
+  // (0.8.2) Whether the approved write may still be made, as it stands now: the employee that proposed it (its run's
+  // binding names it) still active, still let write on that connector, the target still inside what it was granted, and
+  // the account's policy in effect -- asked again AS that employee, never as the person who approved -- not denying the
+  // connector or the write. Null: it may.
+  async revalidate(approval: ApprovalRecord): Promise<string | null> {
+    if (this.db === null || this.bindings === null || this.grants === null) return null;
+    const binding = approval.runId === null ? null : await this.bindings.get(approval.accountId, approval.runId);
+    if (binding === null || binding.resourceKind !== "employee") return "the run that proposed this write is not an employee's";
+    const employeeId = binding.resourceId;
+    const row = await this.db.one("SELECT employment FROM workforce.employees WHERE account_id = $1 AND id = $2", [approval.accountId, employeeId]);
+    if (row === null || String(row.employment) !== "active") return "the employee that proposed it is no longer active";
+    const w = writeOf(approval.params);
+    const grant = (await this.grants.live(approval.accountId, employeeId)).get(w.connector);
+    if (grant === undefined || !grant.write) return `the employee is no longer let write on ${ACCESS_CONNECTOR_LABELS[w.connector]}`;
+    if (!inScope(grant.repositories, scopeOf(w))) return `${resourceOf(w)} is no longer among what the employee was let use`;
+    const requester: Principal = { kind: "agent", binding };
+    const ctx = contextOf(requester);
+    const resource = resourceOf(w);
+    const read = await this.policy.decide(ctx, { action: "tool.connector", resource, scope: "ACCOUNT_EMPLOYEE", params: { connector: resource }, grant: "held" }, requester);
+    if (read.verdict !== "allow") return `the account's policy in effect no longer lets the employee use ${resource} (decision ${read.decisionId})`;
+    const p = paramsOf(w, typeof approval.params.repoId === "string" ? approval.params.repoId : undefined);
+    const write = await this.policy.decide(ctx, { action: "connector.write", resource, environment: ENVIRONMENT, scope: "ACCOUNT_EMPLOYEE", params: { connector: p.connector, target: p.target, operation: p.operation, digest: p.digest } }, requester);
+    return write.verdict === "deny" ? `the account's policy in effect denies this write now (decision ${write.decisionId})` : null;
   }
 
   async run(_ctx: GovernanceContext, approval: ApprovalRecord): Promise<ExecutionResult> {

@@ -15,7 +15,7 @@ import { errorText, get, send } from "../../services/api";
 import { useAppEvent } from "../../services/events/AppEvents";
 import { limitOf } from "./PolicyTable";
 import { overrideRowsOf, withOverrideRows, type Narrowing, type OverrideRow } from "./overrideRows";
-import { Card, CleanSelect, EmptyState, ErrorBar, Stat, Word, byWhom, hasEmployeeRef, principalOf, short, useEmployeeNames, useParts, when } from "./parts";
+import { byWhom, Card, CleanSelect, EmptyState, ErrorBar, hasEmployeeRef, principalOf, principalsLabel, short, Stat, useEmployeeNames, useParts, when, Word } from "./parts";
 
 const GROUPS: Record<ResourceKind, { page: GovernancePage; path: string; titleKey: MessageKey; oneKey: MessageKey; allKey: MessageKey; emptyKey: MessageKey; aboutKey: MessageKey; emptyBodyKey: MessageKey }> = {
   workspace: {
@@ -253,7 +253,7 @@ function OverrideEditor({ resource, onChanged, onRemoved }: { resource: Resource
               <li key={r.id}>
                 <Text size={200}>
                   <span className={s.mono}>{r.id}</span> · {r.action}
-                  {r.principalType ? t("governance.policyTable.keptFor", { who: r.principalType === "human" ? t("governance.parts.principal.you") : t("governance.policy.principalPlural", { type: r.principalType }) }) : ""}
+                  {r.principalType ? t("governance.policyTable.keptFor", { who: principalsLabel(r.principalType) }) : ""}
                   {r.environment ? t("governance.policyTable.keptIn", { env: r.environment }) : ""}
                   {r.resource ? t("governance.policyTable.keptOn", { resource: r.resource }) : ""} · <Word value={r.effect} />
                   {r.effect === "allow" ? t("governance.resources.changesNothing") : ""}

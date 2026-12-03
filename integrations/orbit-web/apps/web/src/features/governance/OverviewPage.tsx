@@ -34,6 +34,7 @@ const SOURCE_KEYS: Record<RevisionSource, MessageKey> = {
   agent: "governance.overview.source.agent",
   default: "governance.overview.source.default",
   copy: "governance.overview.source.copy",
+  upgrade: "governance.overview.source.upgrade",
 };
 
 const useStyles = makeStyles({

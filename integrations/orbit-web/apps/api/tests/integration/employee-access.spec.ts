@@ -164,7 +164,7 @@ describe("an employee uses the account's connectors", () => {
     assert.equal((await b.send("PUT", `/api/employees/${employee.id}/access`, { connectors: [{ connector: "azure", enabled: true, repositories: [AZURE_REPOSITORY], write: true }] })).status, 200);
     assert.equal((await accessOf()).connectors.find((c) => c.connector === "azure")?.write, true);
     const posted = () => h.fake.calls.filter((c) => c.args.includes("rest") && c.args.includes("post") && c.args.some((a) => a.includes("/_apis/wit/workItems/42/comments")));
-    await work("Comment on work item 42");
+    third = (await work("Comment on work item 42")).id;
     const s = seen.at(-1) as Seen;
     assert.ok(s.tools.includes("azure_devops_comment"), s.tools.join(", "));
     assert.equal(s.answers.comment?.isError, false, s.answers.comment?.text);
@@ -184,6 +184,35 @@ describe("an employee uses the account's connectors", () => {
     const again = await b.send("POST", `/api/governance/approvals/${asked?.id}/execute`, {});
     assert.notEqual(again.status, 200, "an approval is spent once");
     assert.equal(posted().length, 1);
+  });
+  let third = "";
+
+  test("an approved write whose permission was taken away before it ran is not current: refused, not spent, nothing written -- and never a replay", async () => {
+    await accept(third);
+    const posted = () => h.fake.calls.filter((c) => c.args.includes("rest") && c.args.includes("post") && c.args.some((a) => a.includes("/_apis/wit/workItems/42/comments")));
+    const before = posted().length;
+    await work("Comment on work item 42 once more");
+    const approvals = ((await b.get("/api/governance/approvals")).body as { approvals: { id: string; action: string; state: string; fingerprint: string }[] }).approvals;
+    const asked = approvals.find((a) => a.action === "connector.write" && a.state === "pending") as { id: string; fingerprint: string };
+    assert.ok(asked !== undefined, JSON.stringify(approvals));
+    // The owner takes the write away, then -- reading the old request -- approves it.
+    const write = (allowed: boolean) => b.send("PUT", `/api/employees/${employee.id}/access`, { connectors: [{ connector: "azure", enabled: true, repositories: [AZURE_REPOSITORY], write: allowed }] });
+    assert.equal((await write(false)).status, 200);
+    const granted = await b.send("POST", `/api/governance/approvals/${asked.id}/grant`, { fingerprint: asked.fingerprint });
+    assert.equal(granted.status, 409, JSON.stringify(granted.body));
+    assert.equal((granted.body as { error?: { code?: string } }).error?.code, "action_not_current");
+    assert.match(JSON.stringify(granted.body), /no longer let write on Azure DevOps/);
+    assert.equal(posted().length, before, "nothing was written");
+    assert.equal(((await b.get(`/api/governance/approvals/${asked.id}`)).body as { state: string }).state, "granted", "not spent");
+    const causes = await h.sql("SELECT data->>'cause' AS cause FROM governance.audit_events WHERE event_type = 'approval.consume.refused' AND data->>'approvalId' = $1", [asked.id]);
+    assert.deepEqual(causes.map((c) => c.cause), ["ACTION_NOT_CURRENT"]);
+    const replays = ((await b.get("/api/governance/findings")).body as { findings: { kind: string; summary: string }[] }).findings.filter((f) => f.kind === "APPROVAL_REPLAY" && f.summary.includes(asked.id));
+    assert.deepEqual(replays, [], "a refusal for an action no longer current is no replay");
+    // Given back, the same approval carries the write out -- once.
+    assert.equal((await write(true)).status, 200);
+    const done = await b.send("POST", `/api/governance/approvals/${asked.id}/execute`, {});
+    assert.equal(done.status, 200, JSON.stringify(done.body));
+    assert.equal(posted().length, before + 1);
   });
 });
 

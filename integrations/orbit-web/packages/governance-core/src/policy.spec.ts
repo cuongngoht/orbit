@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { checkConstitution, checkOverlay, defaultAccountPolicy, lintRules, type Constitution, type PolicyOverlay, type Rule } from "./constitution.js";
+import { approvalSupported, checkConstitution, checkOverlay, defaultAccountPolicy, lintDelegation, lintRules, UPGRADE_ACTIONS, upgradeMissing, upgradeOf, type Constitution, type PolicyOverlay, type Rule } from "./constitution.js";
 import { evaluate, resourceMatches } from "./evaluate.js";
 import { impactOf } from "./risk.js";
 import { ACTION_KINDS, ACTIONS, CLAUDE_ACCOUNT_HOSTS, isClaudeAccountHost, strictest } from "./vocabulary.js";
@@ -266,4 +266,73 @@ test("an account starts from the default of its deployment: one container keeps 
   assert.equal(evaluate(policy(one), ask({ action: "tool.connector", resource: "claude.ai Claude Docs" })).verdict, "allow");
   assert.equal(evaluate(policy(one), ask({ action: "tool.connector", resource: "claude.ai Gmail" })).verdict, "deny");
   assert.deepEqual(ACTIONS["tool.connector"].fingerprint, ["connector"]);
+});
+
+// 0.8.2: an external system (a service account's key) is a principal of its own, and no action reaches it by being
+// forgotten: every row names its ceiling for it.
+test("every action names its ceiling for an external system; under the default policy one reaches only its intake, its reads and the assignment intake leads to", () => {
+  for (const action of ACTION_KINDS) assert.ok(Object.hasOwn(ACTIONS[action].ceiling, "external"), `${action} names no ceiling for an external system`);
+  const reached = new Set(["enterprise.mission.create", "enterprise.artifact.read", "work.assign"]);
+  for (const deployment of ["single", "governed"] as const) {
+    const p = policy(defaultAccountPolicy(ACCOUNT, deployment));
+    for (const action of ACTION_KINDS) {
+      const r = evaluate(p, ask({ principalType: "external", principalId: "external:sa-1", workspaceId: null, action, resource: "x" }));
+      assert.equal(r.verdict, reached.has(action) ? "allow" : "deny", `${deployment}: ${action}`);
+    }
+    // Whatever a rule says, the office, people's settings, credentials and governance stay a person's.
+    const generous = policy(withRules(ACTION_KINDS.map((action, i): Rule => ({ id: `all-${i}`, action, effect: "allow" }))));
+    for (const action of ACTION_KINDS.filter((a) => /^(office|employee|governance)\./.test(a) || ["budget.change", "connection.manage", "service_account.manage", "automation.configure", "delivery.configure", "objective.manage", "credential.read_raw"].includes(a))) {
+      assert.equal(evaluate(generous, ask({ principalType: "external", principalId: "external:sa-1", action, resource: "x" })).verdict, "deny", action);
+    }
+  }
+  assert.match(checkConstitution({ ...base(), rules: [{ id: "x", action: "employee.hire", principalType: "external", effect: "allow" }] }).ok ? "" : "refused", /refused/);
+});
+
+test("an account's policy written before 0.8.2 names none of its actions: each is decided by the default decision, never allowed", () => {
+  const added = new Set(["service_account.manage", "enterprise.mission.create", "enterprise.artifact.read", "automation.configure", "automation.execute", "delivery.configure", "delivery.send", "email.read", "email.send", "intelligence.promote", "performance.read", "objective.manage", "objective.evaluate", "objective.propose"]);
+  const before = { ...base(), rules: base().rules.filter((r) => !added.has(r.action)) };
+  for (const action of added) {
+    for (const principalType of ["human", "agent", "service", "external"] as const) {
+      const r = evaluate(policy(before), ask({ principalType, principalId: "p", action: action as Rule["action"], resource: "x" }));
+      assert.equal(r.verdict, "deny", `${action} for ${principalType}`);
+      assert.ok(r.reasonCodes.includes("DEFAULT_DECISION"), `${action} for ${principalType}: ${r.reasonCodes.join(",")}`);
+    }
+  }
+  // A new account starts with them: people configure, intake and Automation are allowed, what leaves the office waits.
+  const fresh = policy(base());
+  assert.equal(evaluate(fresh, ask({ principalType: "human", principalId: "owner:acc-1", action: "automation.configure", resource: "rule-1" })).verdict, "allow");
+  assert.equal(evaluate(fresh, ask({ principalType: "service", principalId: "automation:grant-1", action: "automation.execute", resource: "rule-1" })).verdict, "allow");
+  assert.equal(evaluate(fresh, ask({ principalType: "service", principalId: "delivery", action: "delivery.send", resource: "hook-1" })).verdict, "require_approval");
+  assert.equal(evaluate(fresh, ask({ principalType: "agent", action: "email.send", resource: "mbx-1" })).verdict, "require_approval");
+  assert.equal(evaluate(fresh, ask({ principalType: "agent", action: "automation.execute", resource: "rule-1" })).verdict, "deny", "an agent never starts Automation");
+});
+
+test("an action nothing asks a person to approve is said so: approvalSupported, and the policy's lint warns of a rule that would stop it", () => {
+  for (const action of ["automation.configure", "email.read", "objective.evaluate", "work.assign"] as const) assert.equal(approvalSupported(action), false, action);
+  for (const action of ["enterprise.mission.create", "automation.execute", "delivery.send", "email.send", "repository.push"] as const) assert.equal(approvalSupported(action), true, action);
+  const warned = lintDelegation({ rules: [{ id: "slow", action: "objective.manage", effect: "require_approval" }], delegation: undefined });
+  assert.deepEqual(warned.map((w) => w.code), ["APPROVAL_UNSUPPORTED"]);
+});
+
+test("the upgrade draft: a policy published before 0.8.2 gains the recommended rules for what it does not name, and nothing else", () => {
+  const old: Constitution = { ...defaultAccountPolicy("acct-1", "single"), rules: defaultAccountPolicy("acct-1", "single").rules.filter((r) => !UPGRADE_ACTIONS.includes(r.action)) };
+  assert.deepEqual(upgradeMissing(old), [...UPGRADE_ACTIONS]);
+  const draft = upgradeOf(old, defaultAccountPolicy("acct-1", "single"));
+  assert.ok(draft !== null);
+  assert.deepEqual(upgradeMissing(draft), []);
+  assert.deepEqual(draft.rules.slice(0, old.rules.length), old.rules, "every rule in effect is kept as it is, in its place");
+  assert.equal(draft.rules.find((r) => r.action === "delivery.send")?.effect, "require_approval");
+  assert.equal(draft.rules.some((r) => r.action === "work.assign" && r.principalType === "external"), false, "an office-assign rule naming no principal type already covers the intake");
+  assert.equal(checkConstitution(draft).ok, true);
+  // Nothing to add: no draft.
+  assert.equal(upgradeOf(draft, defaultAccountPolicy("acct-1", "single")), null);
+  // An owner who narrowed who gives work: the intake gets a rule of its own, and a rule id already taken is not reused.
+  const narrowed: Constitution = { ...old, rules: [...old.rules.filter((r) => r.action !== "work.assign"), { id: "enterprise-intake", action: "work.assign", effect: "allow", principalType: "human" }] };
+  const d2 = upgradeOf(narrowed, defaultAccountPolicy("acct-1", "single"));
+  const intake = d2?.rules.filter((r) => r.action === "enterprise.mission.create") ?? [];
+  assert.equal(intake.length, 1);
+  assert.equal(intake[0]?.id, "enterprise-intake-2");
+  assert.deepEqual(d2?.rules.filter((r) => r.action === "work.assign").map((r) => r.principalType), ["human", "external"]);
+  assert.equal(new Set(d2?.rules.map((r) => r.id)).size, d2?.rules.length);
+  assert.equal(checkConstitution(d2).ok, true);
 });

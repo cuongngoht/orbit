@@ -3,12 +3,18 @@
 // with the assignment, the mission and the department it runs in; never as a service standing in for it. An appointee in
 // force -- a department's manager, the CEO -- may PROPOSE a policy for its own scope, as a draft its owner decides on; an
 // employee without an appointment is offered no such tool, and a manager reaches no other department's. A model the
-// policy leaves out of the employees' allow-list is refused at hire, never switched for another.
+// policy leaves out of the employees' allow-list is refused at hire, never switched for another. (0.8.2) Only the owner
+// decides on work in progress -- an automation or an external system that may GIVE work never accepts it -- and a
+// command the policy refuses cites a decision the account's chain holds.
 import assert from "node:assert/strict";
 import { after, before, describe, test } from "node:test";
-import { DEFAULT_PRESETS, type AssignmentView, type Department, type EmployeeDetail, type MissionAccepted, type MissionDetail, type PolicyOverview, type RevisionView, type RuntimeConnection } from "@orbit-web/contracts";
+import { DEFAULT_PRESETS, type AssignmentView, type Department, type EmployeeDetail, type MissionAccepted, type MissionDetail, type FindingList, type PolicyOverview, type RevisionView, type RuntimeConnection } from "@orbit-web/contracts";
 import type { Constitution } from "@orbit-web/governance-core";
 import { AttemptInputs } from "../../src/contexts/execution/application/attempt-inputs.js";
+import { systemActor, type Actor } from "../../src/contexts/shared/application/commands.js";
+import { DomainError } from "../../src/contexts/shared/domain.js";
+import { MissionsService } from "../../src/contexts/work/application/missions.service.js";
+import { contextOf, labelOf, type External } from "../../src/modules/auth/principal.js";
 import { SANDBOX_PROVIDER } from "../../src/contexts/execution/application/sandbox.port.js";
 import { program } from "../../src/testing/fake-process.js";
 import { FakeSandboxProvider, scriptedEmployee, type ToolCaller } from "../../src/testing/fake-sandbox.js";
@@ -67,6 +73,11 @@ describe("an employee acts as itself: decisions on its own principal, proposals 
       spawn: scriptedEmployee(async (t: ToolCaller) => {
         const p = t.prompt;
         const who = /\[who:([A-Za-z]+)\]/.exec(p)?.[1] ?? "?";
+        if (p.includes("[solo]")) {
+          await t.call("write_file", { path: "/output/report.md", content: "# Done alone\n" });
+          await t.call("submit_handoff", { summary: "Done alone." });
+          return;
+        }
         if (p.includes("[plan]") && !p.includes("The parts you gave your team")) {
           note(who, (await t.call("delegate", { parts: [{ key: "notes", employee: "Noa", title: "Notes", goal: "[part:notes] Take notes.", deliverables: ["notes.md"] }] })).text);
           return;
@@ -150,6 +161,41 @@ describe("an employee acts as itself: decisions on its own principal, proposals 
     assert.deepEqual(drafts.map((d) => [d.department, d.by]).sort(), expected.sort());
     const research = (await b.get(`/api/governance/departments/${dept.Research}/policy`)).body as { effective: unknown };
     assert.equal(research.effective, null, "a proposal publishes nothing");
+  });
+
+  test("only the owner decides on work: an automation or an external system that may give work never accepts it -- and a refusal cites a decision the chain holds", async () => {
+    const kai = await hired("Kai", null);
+    const made = await give(kai.id, "[solo][who:Kai] a report");
+    assert.equal(made.status, 201, JSON.stringify(made.body));
+    const missionId = (made.body as MissionAccepted).missionId;
+    const m = await eventually(async () => (await b.get(`/api/missions/${missionId}`)).body as MissionDetail, (x) => x.assignments.find((a) => a.parentId === null)?.state === "AWAITING_ACCEPTANCE", 45_000);
+    const root = m.assignments.find((a) => a.parentId === null) as AssignmentView;
+    const decided = { handoffDigest: m.handoffs.find((x) => x.assignmentId === root.id)?.digest };
+    const missions = h.app.get(MissionsService);
+    const automation = systemActor(accountId, "automation:grant-1", "corr-person-only");
+    const erp: External = { kind: "external", accountId, serviceAccountId: "sa-erp", credentialId: "cred-erp", name: "ERP" };
+    const external: Actor = { owner: null, principal: erp, command: { orbitId: accountId, actor: labelOf(erp), correlationId: "corr-person-only" }, governance: contextOf(erp, "corr-person-only") };
+    const personOnly = (e: unknown) => e instanceof DomainError && e.code === "person_only";
+    await assert.rejects(missions.accept(automation, root.id, decided, root.version), personOnly);
+    await assert.rejects(missions.accept(external, root.id, decided, root.version), personOnly);
+    await assert.rejects(missions.pause(automation, root.id, { reason: "an automation's say" }, root.version), personOnly);
+    const refusals = await h.sql("SELECT principal_id, data->>'command' AS command FROM audit_events WHERE account_id = $1 AND event_type = 'office.refused' AND data->>'cause' = 'person_only' ORDER BY seq", [accountId]);
+    assert.deepEqual(refusals.map((r) => [r.principal_id, r.command]), [["automation:grant-1", "assignment.accept"], ["external:sa-erp", "assignment.accept"], ["automation:grant-1", "assignment.pause"]]);
+    assert.equal((await b.send("POST", `/api/assignments/${root.id}/accept`, decided, { "if-match": `"${root.version}"` })).status, 200, "the owner decides");
+    // The policy refuses an automation's work: the decision the refusal names is on the chain, cited by the refusal.
+    const current = ((await b.get("/api/governance/policy")).body as PolicyOverview).effective as RevisionView;
+    const draft = await b.send("POST", "/api/governance/revisions", { document: { ...(current.document as Constitution), rules: [...(current.document as Constitution).rules, { id: "no-automated-work", action: "work.assign", effect: "deny", principalType: "service" }] } });
+    assert.equal(draft.status, 201, JSON.stringify(draft.body));
+    const d = draft.body as RevisionView;
+    assert.equal((await b.send("POST", `/api/governance/revisions/${d.id}/validate`, {})).status, 200);
+    const read = (await b.get(`/api/governance/revisions/${d.id}`)).body as RevisionView;
+    assert.equal((await b.send("POST", `/api/governance/revisions/${d.id}/publish`, { digest: read.digest, base: current.id, acknowledgedRisk: read.impact?.risk ?? "high" })).status, 200);
+    const refusal: unknown = await missions.create(automation, { title: "Automated", goal: "Automated work", targetEmployeeId: kai.id, whenBusy: "enqueue", deliverables: [{ name: "report.md", required: true }], acceptanceCriteria: [] }, "automated-key-1").then(() => null, (e: unknown) => e);
+    assert.ok(refusal instanceof DomainError && refusal.code === "policy_denied", String(refusal));
+    const decisionId = (refusal.details as { decisionId: string }).decisionId;
+    const cited = await h.sql("SELECT event_type, outcome, data->>'cause' AS cause FROM audit_events WHERE account_id = $1 AND decision_id = $2 ORDER BY seq", [accountId, decisionId]);
+    assert.deepEqual(cited.map((r) => [r.event_type, r.outcome, r.cause]), [["policy.decision", "deny", null], ["office.refused", "refused", "policy_denied"]]);
+    assert.equal(((await b.get("/api/governance/findings")).body as FindingList).chain.ok, true, "the chain still holds");
   });
 
   test("a model the employees' allow-list leaves out is refused at hire, never switched", async () => {

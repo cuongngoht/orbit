@@ -28,7 +28,11 @@ import {
 import { randomUUID } from "node:crypto";
 import { DepartmentRevisionStore, OverrideStore, RevisionStore, sha256, type DepartmentRevisionRecord, type RevisionRecord } from "../../infra/governance/stores.js";
 import { accountOf, type GovernanceContext, type Principal } from "../auth/principal.js";
-import { AuditService } from "./audit.service.js";
+import { AuditService, type AuditInput } from "./audit.service.js";
+
+// The record each decision was written as, kept BESIDE the decision (never on it: a decision is handed to callers that
+// show it), so a refusal whose transaction rolled back can write the very same record again in its own.
+const RECORDS = new WeakMap<Decision, { ctx: GovernanceContext; input: AuditInput }>();
 
 export interface PolicyAsk {
   action: string;
@@ -43,6 +47,10 @@ export interface PolicyAsk {
   // Whether the principal holds the grant this action needs (a connector granted to this employee): established by the
   // caller outside the policy; "not_held" is a deny (NO_GRANT). Absent: no grant is part of this decision.
   grant?: "held" | "not_held";
+  // (0.8.2) The department a grant the SERVER resolved scopes this request to -- a service account's, an automation
+  // grant's -- for a principal that is no run: that department's CURRENT policy decides with the company's, as it does
+  // for an employee of it (departmentContext "grant"). Never taken from what a request says.
+  grantDepartmentId?: string | null;
 }
 
 export interface Decision extends Evaluation {
@@ -72,6 +80,8 @@ function requester(p: Principal): Pick<GovernanceRequest, "principalId" | "princ
   if (p.kind === "owner") return { principalId: `owner:${p.accountId}`, principalType: "human" };
   if (p.kind === "agent") return { principalId: p.binding.agentId, principalType: "agent" };
   if (p.kind === "system") return { principalId: p.id, principalType: "service" };
+  // An external system is decided as one, whatever its service account may do: its grant narrows, never widens.
+  if (p.kind === "external") return { principalId: `external:${p.serviceAccountId}`, principalType: "external" };
   // Nobody verified: never granted anything (evaluate denies NO_VERIFIED_IDENTITY). An agent's network is an agent's.
   return { principalId: null, principalType: p.agentNetwork ? "agent" : "human" };
 }
@@ -149,6 +159,11 @@ export class PolicyService {
       ...(binding !== null ? { runKind: binding.kind, employeeId: binding.resourceKind === "employee" ? binding.resourceId : null } : {}),
       // An employee's attempt: its work, and the department whose CURRENT policy decides with the company's.
       ...(binding?.kind === "assignment" ? { assignmentId: binding.assignmentId ?? null, missionId: binding.missionId ?? null, departmentId: binding.departmentId ?? null } : {}),
+      // An employee's answer in CEO Chat: the department it answers in decides with the company's, as for its attempts.
+      ...(binding?.kind === "executive" ? { departmentId: binding.departmentId ?? null } : {}),
+      // An external system or one of Orbit Web's own tasks, under a grant the server resolved: that grant's department. A
+      // person never acts under a department's policy.
+      ...((principal.kind === "external" || principal.kind === "system") && typeof ask.grantDepartmentId === "string" ? { departmentId: ask.grantDepartmentId, departmentContext: "grant" as const } : {}),
     };
     const overlays = accountId === null ? [] : await this.overrideList(accountId);
     const dept = accountId !== null && request.departmentId !== undefined && request.departmentId !== null ? await this.departmentEffective(accountId, request.departmentId) : null;
@@ -156,40 +171,52 @@ export class PolicyService {
     const fingerprint = isActionKind(ask.action) ? fingerprintOf(ask.action, request.environment, ask.params ?? { [ACTIONS[ask.action].fingerprint[0] as string]: ask.resource }, sha256) : null;
     const decisionId = `dec-${randomUUID()}`;
     const policyRevision = effective?.record.id ?? null;
-    const event = this.mustRecord(effective, evaluation, ask.action)
-      ? await this.audit.record(
-          { ...ctx, principal, accountId },
-          {
-            type: "policy.decision",
-            outcome: evaluation.verdict,
-            reasonCodes: evaluation.reasonCodes,
-            decisionId,
-            policyRevision,
-            workspaceId: request.workspaceId ?? request.researchWorkspaceId,
-            agentId: binding?.agentId ?? null,
-            accountId,
-            data: {
-              action: ask.action,
-              resource: ask.resource,
-              environment: request.environment,
-              enforcement: evaluation.enforcement,
-              fingerprint,
-              scope: ask.scope,
-              matchedRules: evaluation.matchedRules.join(","),
-              ...(binding?.kind === "assignment" ? { employeeId: request.employeeId ?? null, assignmentId: request.assignmentId ?? null, missionId: request.missionId ?? null, departmentId: request.departmentId ?? null, departmentRevision: dept?.record.id ?? null } : {}),
-              ...(ask.grant !== undefined ? { grant: ask.grant } : {}),
-            },
-          },
-        )
-      : null;
+    const recordCtx: GovernanceContext = { ...ctx, principal, accountId };
+    const input: AuditInput = {
+      eventId: `evt-${randomUUID()}`,
+      type: "policy.decision",
+      outcome: evaluation.verdict,
+      reasonCodes: evaluation.reasonCodes,
+      decisionId,
+      policyRevision,
+      workspaceId: request.workspaceId ?? request.researchWorkspaceId,
+      agentId: binding?.agentId ?? null,
+      accountId,
+      data: {
+        action: ask.action,
+        resource: ask.resource,
+        environment: request.environment,
+        enforcement: evaluation.enforcement,
+        fingerprint,
+        scope: ask.scope,
+        matchedRules: evaluation.matchedRules.join(","),
+        ...(binding?.kind === "assignment" ? { employeeId: request.employeeId ?? null, assignmentId: request.assignmentId ?? null, missionId: request.missionId ?? null } : {}),
+        ...(binding?.kind === "executive" ? { employeeId: request.employeeId ?? null } : {}),
+        // Whichever department decided with the company's -- an attempt's, an answer's, a grant's -- is named.
+        ...(request.departmentId !== undefined ? { departmentId: request.departmentId ?? null, departmentRevision: dept?.record.id ?? null } : {}),
+        ...(ask.grant !== undefined ? { grant: ask.grant } : {}),
+      },
+    };
+    const event = this.mustRecord(effective, evaluation, ask.action, principal) ? await this.audit.record(recordCtx, input) : null;
     const employeeNetwork = effective === null ? null : composeEmployeeNetwork(effective.constitution, dept?.policy ?? null);
-    return { ...evaluation, decisionId, eventId: event?.eventId ?? null, policyRevision, revision: effective?.record.revision ?? null, fingerprint, employeeNetwork, departmentRevision: dept?.record.id ?? null };
+    const decision: Decision = { ...evaluation, decisionId, eventId: event?.eventId ?? null, policyRevision, revision: effective?.record.revision ?? null, fingerprint, employeeNetwork, departmentRevision: dept?.record.id ?? null };
+    if (event !== null) RECORDS.set(decision, { ctx: recordCtx, input });
+    return decision;
+  }
+
+  // A decision whose record went with a transaction that rolled back -- a refused office command's -- written again as
+  // it was (the same decision and event ids), in the transaction this is called in: a refusal never cites a decision
+  // the account's chain does not hold. A decision that was never recorded is not invented.
+  async recordAgain(decision: Decision): Promise<void> {
+    const r = RECORDS.get(decision);
+    if (r !== undefined) await this.audit.record(r.ctx, r.input);
   }
 
   // A policy may let decisions that simply allow an ordinary action go unrecorded (obligations.auditDecisions
   // "non_allow"); a refusal, an approval asked for, and anything sensitive are always recorded.
-  private mustRecord(effective: Effective | null, evaluation: Evaluation, action: string): boolean {
-    if (effective === null || effective.constitution.obligations.auditDecisions === "all") return true;
+  // (0.8.2) Whatever an external system is decided is recorded: what it did is told from those records alone.
+  private mustRecord(effective: Effective | null, evaluation: Evaluation, action: string, principal: Principal): boolean {
+    if (effective === null || principal.kind === "external" || effective.constitution.obligations.auditDecisions === "all") return true;
     return evaluation.verdict !== "allow" || !isActionKind(action) || ACTIONS[action].sensitive;
   }
 }

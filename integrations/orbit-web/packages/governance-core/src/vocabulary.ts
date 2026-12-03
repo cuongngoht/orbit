@@ -25,7 +25,11 @@ export const strictest = (a: Effect, b: Effect): Effect => (RANK[a] >= RANK[b] ?
 
 export const isEffect = (v: unknown): v is Effect => typeof v === "string" && (EFFECTS as readonly string[]).includes(v);
 
-export const PRINCIPAL_TYPES = ["human", "agent", "service"] as const;
+// Who may be decided for: a person (the account's owner), an agent (a run, by its token), a service (Orbit Web's own
+// task for an account: the scheduler, Automation) and -- since 0.8.2 -- an EXTERNAL system calling the Enterprise
+// Department API with a key of one of the account's service accounts: never a person, never Orbit Web itself, and
+// never above what its service account was granted.
+export const PRINCIPAL_TYPES = ["human", "agent", "service", "external"] as const;
 export type PrincipalType = (typeof PRINCIPAL_TYPES)[number];
 
 export const isPrincipalType = (v: unknown): v is PrincipalType => typeof v === "string" && (PRINCIPAL_TYPES as readonly string[]).includes(v);
@@ -49,38 +53,42 @@ export interface ActionSpec {
   enforcement: EnforcementPoint;
   // Loosening it is a high-risk change of policy.
   sensitive: boolean;
-  // The loosest effect each kind of principal may ever receive. A kind that is not named has no ceiling.
+  // The loosest effect each kind of principal may ever receive. A kind that is not named has no ceiling -- and every
+  // action names `external` (policy.spec.ts holds it), so no action reaches an external system by being forgotten.
   ceiling: Partial<Record<PrincipalType, Effect>>;
   // The parameters that make one request THE SAME request as another: what an approval is bound to.
   fingerprint: readonly string[];
 }
 
-const NOBODY: Record<PrincipalType, Effect> = { human: "deny", agent: "deny", service: "deny" };
-const PEOPLE_ONLY: Partial<Record<PrincipalType, Effect>> = { agent: "deny", service: "deny" };
+const NOBODY: Record<PrincipalType, Effect> = { human: "deny", agent: "deny", service: "deny", external: "deny" };
+const PEOPLE_ONLY: Partial<Record<PrincipalType, Effect>> = { agent: "deny", service: "deny", external: "deny" };
 // A production action is never simply allowed to an agent: the most it gets is one approval of exactly it.
-const PROTECTED: Partial<Record<PrincipalType, Effect>> = { agent: "require_approval", service: "require_approval" };
+const PROTECTED: Partial<Record<PrincipalType, Effect>> = { agent: "require_approval", service: "require_approval", external: "deny" };
+// An external system reaches the office only through the Enterprise Department API's own actions (and the assignment
+// they lead to): every other action is never its own.
+const NOT_EXTERNAL: Partial<Record<PrincipalType, Effect>> = { external: "deny" };
 
 export const ACTIONS = {
-  "agent.run.start": { summary: "Start a run of an agent in a workspace.", subject: "execution", enforcement: "control", sensitive: false, ceiling: {}, fingerprint: ["workspace", "agent"] },
-  "repository.read": { summary: "Read the workspace's repository.", subject: "resources", enforcement: "runtime", sensitive: false, ceiling: {}, fingerprint: ["workspace"] },
-  "repository.write": { summary: "Change files of the workspace's repository.", subject: "resources", enforcement: "runtime", sensitive: false, ceiling: {}, fingerprint: ["workspace"] },
-  "workspace.execute": { summary: "Run commands in the workspace: builds, tests, local tools.", subject: "tools", enforcement: "runtime", sensitive: false, ceiling: {}, fingerprint: ["workspace"] },
-  "tool.web": { summary: "Use the runtime's own web fetch and web search tools.", subject: "tools", enforcement: "runtime", sensitive: true, ceiling: {}, fingerprint: ["workspace"] },
+  "agent.run.start": { summary: "Start a run of an agent in a workspace.", subject: "execution", enforcement: "control", sensitive: false, ceiling: NOT_EXTERNAL, fingerprint: ["workspace", "agent"] },
+  "repository.read": { summary: "Read the workspace's repository.", subject: "resources", enforcement: "runtime", sensitive: false, ceiling: NOT_EXTERNAL, fingerprint: ["workspace"] },
+  "repository.write": { summary: "Change files of the workspace's repository.", subject: "resources", enforcement: "runtime", sensitive: false, ceiling: NOT_EXTERNAL, fingerprint: ["workspace"] },
+  "workspace.execute": { summary: "Run commands in the workspace: builds, tests, local tools.", subject: "tools", enforcement: "runtime", sensitive: false, ceiling: NOT_EXTERNAL, fingerprint: ["workspace"] },
+  "tool.web": { summary: "Use the runtime's own web fetch and web search tools.", subject: "tools", enforcement: "runtime", sensitive: true, ceiling: NOT_EXTERNAL, fingerprint: ["workspace"] },
   // A connector of the account: one of its claude.ai connectors, or an installed plugin's MCP server. The account's owner
   // chooses which a chat and research may use; the policy then decides each one, for each run.
-  "tool.connector": { summary: "Use one of the account's connectors (claude.ai's, an installed plugin's server, or -- an employee's ask, made by Orbit Web with a sign-in kept on its side -- GitHub, Azure DevOps or one of the account's MCP servers).", subject: "tools", enforcement: "runtime", sensitive: true, ceiling: {}, fingerprint: ["connector"] },
-  "network.egress": { summary: "Open a connection from the agent's runtime to a host.", subject: "network", enforcement: "boundary", sensitive: true, ceiling: {}, fingerprint: ["host", "port"] },
-  "filesystem.outside_workspace": { summary: "Reach files outside the agent's own storage.", subject: "filesystem", enforcement: "boundary", sensitive: true, ceiling: { agent: "deny", service: "deny" }, fingerprint: ["path"] },
+  "tool.connector": { summary: "Use one of the account's connectors (claude.ai's, an installed plugin's server, or -- an employee's ask, made by Orbit Web with a sign-in kept on its side -- GitHub, Azure DevOps or one of the account's MCP servers).", subject: "tools", enforcement: "runtime", sensitive: true, ceiling: NOT_EXTERNAL, fingerprint: ["connector"] },
+  "network.egress": { summary: "Open a connection from the agent's runtime to a host.", subject: "network", enforcement: "boundary", sensitive: true, ceiling: NOT_EXTERNAL, fingerprint: ["host", "port"] },
+  "filesystem.outside_workspace": { summary: "Reach files outside the agent's own storage.", subject: "filesystem", enforcement: "boundary", sensitive: true, ceiling: PEOPLE_ONLY, fingerprint: ["path"] },
   "credential.read_raw": { summary: "Read a stored credential itself: a token, a sign-in file, a session.", subject: "credentials", enforcement: "boundary", sensitive: true, ceiling: NOBODY, fingerprint: ["credential"] },
   "settings.privileged.write": { summary: "Turn on a setting that hands the agent a sign-in or lets a repository's code run.", subject: "credentials", enforcement: "control", sensitive: true, ceiling: PEOPLE_ONLY, fingerprint: ["setting"] },
   // Git with the remote is the account policy's to decide, for an agent as for a person: allowed, Orbit Web pushes at once;
   // a person approves first, it waits for one approval of exactly that push. Never forced, never the default branch.
-  "connector.write": { summary: "An employee's write through one of the account's connectors -- a comment on a work item or an issue, a work item's state -- carried out by Orbit Web with a sign-in kept on its side.", subject: "tools", enforcement: "boundary", sensitive: true, ceiling: {}, fingerprint: ["connector", "target", "operation", "digest"] },
-  "repository.push": { summary: "Git: push the work's branch to its remote repository.", subject: "git", enforcement: "boundary", sensitive: true, ceiling: {}, fingerprint: ["repository", "remote", "ref", "commit", "force", "expectedRemoteOid"] },
+  "connector.write": { summary: "An employee's write through one of the account's connectors -- a comment on a work item or an issue, a work item's state -- carried out by Orbit Web with a sign-in kept on its side.", subject: "tools", enforcement: "boundary", sensitive: true, ceiling: NOT_EXTERNAL, fingerprint: ["connector", "target", "operation", "digest"] },
+  "repository.push": { summary: "Git: push the work's branch to its remote repository.", subject: "git", enforcement: "boundary", sensitive: true, ceiling: NOT_EXTERNAL, fingerprint: ["repository", "remote", "ref", "commit", "force", "expectedRemoteOid"] },
   "deployment.production": { summary: "Deploy to a production environment.", subject: "production", enforcement: "none", sensitive: true, ceiling: PROTECTED, fingerprint: ["environment", "target", "revision"] },
   "database.production.migrate": { summary: "Migrate a production database.", subject: "production", enforcement: "none", sensitive: true, ceiling: PROTECTED, fingerprint: ["environment", "target", "revision"] },
   "data.production.destroy": { summary: "Delete or overwrite production data.", subject: "production", enforcement: "none", sensitive: true, ceiling: PROTECTED, fingerprint: ["environment", "target", "operation"] },
-  "governance.policy.propose": { summary: "Hand in a draft of the account's policy for its owner to consider.", subject: "governance", enforcement: "control", sensitive: false, ceiling: {}, fingerprint: ["account"] },
+  "governance.policy.propose": { summary: "Hand in a draft of the account's policy for its owner to consider.", subject: "governance", enforcement: "control", sensitive: false, ceiling: NOT_EXTERNAL, fingerprint: ["account"] },
   "governance.policy.modify": { summary: "Change, confirm or publish the account's policy.", subject: "governance", enforcement: "control", sensitive: true, ceiling: PEOPLE_ONLY, fingerprint: ["account"] },
   "governance.approval.decide": { summary: "Approve or reject a protected action.", subject: "governance", enforcement: "control", sensitive: true, ceiling: PEOPLE_ONLY, fingerprint: ["approval"] },
   "governance.audit.modify": { summary: "Change or remove an audit record.", subject: "governance", enforcement: "control", sensitive: true, ceiling: NOBODY, fingerprint: ["event"] },
@@ -88,18 +96,38 @@ export const ACTIONS = {
   "office.department.manage": { summary: "Create, rename, reorder or archive the office's departments.", subject: "governance", enforcement: "control", sensitive: false, ceiling: PEOPLE_ONLY, fingerprint: ["account"] },
   "office.roster.manage": { summary: "Move an employee between departments, or change who manages whom.", subject: "governance", enforcement: "control", sensitive: false, ceiling: PEOPLE_ONLY, fingerprint: ["employee"] },
   "employee.hire": { summary: "Hire a permanent AI employee, or change one's employment.", subject: "execution", enforcement: "control", sensitive: true, ceiling: PEOPLE_ONLY, fingerprint: ["employee"] },
-  "employee.hire_assistant": { summary: "Engage a temporary assistant for one mission, within its lead's quota (the CEO's or a manager's).", subject: "execution", enforcement: "control", sensitive: true, ceiling: {}, fingerprint: ["mission", "employee"] },
+  "employee.hire_assistant": { summary: "Engage a temporary assistant for one mission, within its lead's quota (the CEO's or a manager's).", subject: "execution", enforcement: "control", sensitive: true, ceiling: NOT_EXTERNAL, fingerprint: ["mission", "employee"] },
   "employee.resources.change": { summary: "Change the CPU, memory or storage an employee's attempts may use.", subject: "resources", enforcement: "control", sensitive: false, ceiling: PEOPLE_ONLY, fingerprint: ["employee"] },
   // AN EMPLOYEE'S DESK is the account's: a person looks into it (read only, every look recorded) and cleans it up when
   // it fills -- never while its work could still change it, and never an agent.
   "employee.desk.read": { summary: "Look into an employee's desk: what it holds, and a file's text (read only).", subject: "resources", enforcement: "control", sensitive: true, ceiling: PEOPLE_ONLY, fingerprint: ["employee"] },
   "employee.desk.clean": { summary: "Remove files from an employee's desk, or empty its dependency cache, while it holds no work.", subject: "resources", enforcement: "control", sensitive: true, ceiling: PEOPLE_ONLY, fingerprint: ["employee"] },
-  "work.assign": { summary: "Give a mission to an employee, or decide on its result.", subject: "execution", enforcement: "control", sensitive: false, ceiling: {}, fingerprint: ["employee"] },
-  "work.delegate": { summary: "Give a part of an assignment to another employee.", subject: "execution", enforcement: "control", sensitive: false, ceiling: {}, fingerprint: ["employee"] },
-  "artifact.publish": { summary: "Publish a handoff's files as immutable artifacts of the account.", subject: "resources", enforcement: "control", sensitive: false, ceiling: {}, fingerprint: ["assignment"] },
-  "notification.send": { summary: "Deliver an accepted result to a recipient.", subject: "resources", enforcement: "control", sensitive: true, ceiling: {}, fingerprint: ["recipient", "digest"] },
+  // An external system's intake (enterprise.mission.create) gives its mission through this one: the only office action an
+  // external principal reaches, and only once its own action was decided.
+  "work.assign": { summary: "Give a mission to an employee, or decide on its result.", subject: "execution", enforcement: "control", sensitive: false, ceiling: { external: "allow" }, fingerprint: ["employee"] },
+  "work.delegate": { summary: "Give a part of an assignment to another employee.", subject: "execution", enforcement: "control", sensitive: false, ceiling: NOT_EXTERNAL, fingerprint: ["employee"] },
+  "artifact.publish": { summary: "Publish a handoff's files as immutable artifacts of the account.", subject: "resources", enforcement: "control", sensitive: false, ceiling: NOT_EXTERNAL, fingerprint: ["assignment"] },
+  "notification.send": { summary: "Deliver an accepted result to a recipient.", subject: "resources", enforcement: "control", sensitive: true, ceiling: NOT_EXTERNAL, fingerprint: ["recipient", "digest"] },
   "budget.change": { summary: "Change the account's resource budget (never above the operator's authorization).", subject: "resources", enforcement: "control", sensitive: false, ceiling: PEOPLE_ONLY, fingerprint: ["account"] },
   "connection.manage": { summary: "Add, change, sign out or remove an AI connection or an MCP server of the account, or change what an employee may use of its connectors.", subject: "credentials", enforcement: "control", sensitive: true, ceiling: PEOPLE_ONLY, fingerprint: ["connection"] },
+  // GOVERNED AUTONOMOUS OPERATIONS (0.8.2): work an external system or an event brings in, results delivered outside the
+  // office, mail, what an employee learns, how it performs and what the company aims for -- each its own action, decided
+  // as every other. An action that can wait for a person names the intent it is about (its own id) in its fingerprint,
+  // so two requests never share one approval.
+  "service_account.manage": { summary: "Create, rotate, revoke or change what a service account of the Enterprise API may do.", subject: "credentials", enforcement: "control", sensitive: true, ceiling: PEOPLE_ONLY, fingerprint: ["serviceAccount"] },
+  "enterprise.mission.create": { summary: "An external system, with a key of one of the account's service accounts, asks a department to take on a mission made from one of the account's templates.", subject: "execution", enforcement: "control", sensitive: true, ceiling: { agent: "deny", external: "allow" }, fingerprint: ["requestId", "serviceAccount", "department", "template", "templateRevision", "inputDigest"] },
+  "enterprise.artifact.read": { summary: "An external system reads the accepted results of a mission its own service account asked for.", subject: "resources", enforcement: "control", sensitive: true, ceiling: { agent: "deny", external: "allow" }, fingerprint: ["serviceAccount", "mission", "artifact"] },
+  "automation.configure": { summary: "Add, change or turn off the account's event sources, trigger rules, mission templates or automation grants.", subject: "governance", enforcement: "control", sensitive: true, ceiling: PEOPLE_ONLY, fingerprint: ["subject"] },
+  "automation.execute": { summary: "Automation gives a mission made from a template because an event matched a trigger rule, within an automation grant.", subject: "execution", enforcement: "control", sensitive: true, ceiling: { agent: "deny", external: "deny" }, fingerprint: ["executionId", "grant", "rule", "template", "department"] },
+  "delivery.configure": { summary: "Add or change where accepted results are delivered outside the office: a webhook, a mailbox.", subject: "governance", enforcement: "control", sensitive: true, ceiling: PEOPLE_ONLY, fingerprint: ["destination"] },
+  "delivery.send": { summary: "Deliver a mission's accepted results to a destination outside the office (a webhook, an email), carried out by Orbit Web.", subject: "resources", enforcement: "boundary", sensitive: true, ceiling: { agent: "deny", external: "deny" }, fingerprint: ["deliveryId", "destination", "destinationRevision", "recipient", "operation", "artifactDigest", "payloadDigest"] },
+  "email.read": { summary: "An employee reads mail of a mailbox folder it was granted, through Orbit Web (never the mailbox's sign-in).", subject: "tools", enforcement: "boundary", sensitive: true, ceiling: NOT_EXTERNAL, fingerprint: ["connection", "mailbox", "folder"] },
+  "email.send": { summary: "Send, or reply to, mail from a connected mailbox, carried out by Orbit Web with a sign-in kept on its side.", subject: "tools", enforcement: "boundary", sensitive: true, ceiling: NOT_EXTERNAL, fingerprint: ["outboundId", "connection", "mailbox", "operation", "recipients", "contentDigest", "inReplyTo"] },
+  "intelligence.promote": { summary: "Make a lesson an employee wrote during accepted work part of what that employee recalls (never another's).", subject: "resources", enforcement: "control", sensitive: false, ceiling: { agent: "deny", external: "deny" }, fingerprint: ["employee", "experience", "contentDigest"] },
+  "performance.read": { summary: "Read an employee's or a department's performance measures.", subject: "governance", enforcement: "control", sensitive: false, ceiling: NOT_EXTERNAL, fingerprint: ["employee"] },
+  "objective.manage": { summary: "Create, change or close the company's objectives and their key results.", subject: "governance", enforcement: "control", sensitive: false, ceiling: PEOPLE_ONLY, fingerprint: ["objective"] },
+  "objective.evaluate": { summary: "Evaluate an objective's progress from its measurements, on its cadence.", subject: "execution", enforcement: "control", sensitive: false, ceiling: { agent: "deny", external: "deny" }, fingerprint: ["objective"] },
+  "objective.propose": { summary: "Propose work towards an objective, for the account's owner to decide.", subject: "governance", enforcement: "control", sensitive: false, ceiling: NOT_EXTERNAL, fingerprint: ["objective"] },
 } as const satisfies Record<string, ActionSpec>;
 
 export type ActionKind = keyof typeof ACTIONS;

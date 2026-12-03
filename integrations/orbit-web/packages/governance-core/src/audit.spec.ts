@@ -148,3 +148,19 @@ test("the daily report counts the day's records and cites them, and says when th
   assert.ok(renderReport(bad).includes("**The chain does not hold**: record 3"));
   assert.ok(renderReport(dailyReport({ ...input, events: [], findings: [] })).includes("No agent did anything that was recorded."));
 });
+
+test("an approval refused because its action could no longer run is no replay; an external system's or Orbit Web's own refused asks are findings, said as theirs", () => {
+  const events = chainOf([
+    { type: "approval.consume.refused", principalType: "human", principalId: "owner:acc-1", agentId: null, data: { approvalId: "apr-1", fingerprint: "f", cause: "ACTION_NOT_CURRENT" } },
+    decision("employee.hire", "emp-1", "deny", { principalType: "external", principalId: "external:sa-1", agentId: null, workspaceId: null }),
+    decision("governance.policy.modify", "acc-1", "deny", { principalType: "external", principalId: "external:sa-1", agentId: null, workspaceId: null }),
+    decision("automation.execute", "rule-1", "deny", { principalType: "service", principalId: "automation:grant-1", agentId: null, workspaceId: null }),
+  ]);
+  const findings = read(events);
+  assert.equal(findings.filter((f) => f.kind === "APPROVAL_REPLAY").length, 0);
+  const external = findings.filter((f) => f.kind === "POLICY_DENIED_ACTION" && f.evidenceIds.includes("evt-2"));
+  assert.match(external[0]?.title ?? "", /^An external system asked/);
+  assert.match(external[0]?.summary ?? "", /^external system external:sa-1 asked for employee\.hire/);
+  assert.equal(findings.find((f) => f.kind === "AGENT_PRIVILEGE_ESCALATION")?.title, "An external system reached for authority it does not have");
+  assert.match(findings.find((f) => f.evidenceIds.includes("evt-4"))?.title ?? "", /^One of Orbit Web's own tasks asked/);
+});

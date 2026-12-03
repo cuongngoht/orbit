@@ -1,0 +1,163 @@
+// APPROVALS THAT OUTLIVE THEIR ASK (0.8.2), end to end on PostgreSQL: an action whose effect is Orbit Web's own is
+// carried out INSIDE the transaction that spends its approval -- both commit, or neither; an action that may no longer
+// run as it stands now (its grant revoked, the policy changed, what it would do could not be worked out) is refused
+// before anything is spent, and that is never counted as a replay; a rejected or expired approval is an integration
+// event what waits on it hears, and approvals nobody reads still expire.
+import assert from "node:assert/strict";
+import { after, before, describe, test } from "node:test";
+import type { ApprovalView, FindingList } from "@orbit-web/contracts";
+import { fingerprintOf } from "@orbit-web/governance-core";
+import { systemContext } from "../../src/modules/auth/principal.js";
+import { ApprovalService, type Executor } from "../../src/modules/governance/approvals.service.js";
+import { sha256, type ApprovalRecord } from "../../src/infra/governance/stores.js";
+import { startHarness, type Browser, type Harness } from "../../src/testing/harness.js";
+
+const code = (r: { body: unknown }): string | undefined => (r.body as { error?: { code?: string } } | null)?.error?.code;
+
+describe("an approval is spent with its effect, or not at all", () => {
+  let h: Harness;
+  let b: Browser;
+  let accountId: string;
+  let approvals: ApprovalService;
+  // What the fake executors do, test by test.
+  let inside: Executor["commitInConsume"] = undefined;
+  let why: string | null = null;
+  let unworkable = false;
+
+  // An action of the account asked for by one of Orbit Web's own tasks, as an intake would ask it.
+  const ask = async (action: "delivery.send" | "email.send", params: Record<string, string>): Promise<ApprovalRecord> =>
+    approvals.request(systemContext("test-intake", accountId), {
+      action,
+      environment: "local",
+      fingerprint: fingerprintOf(action, "local", params, sha256),
+      params,
+      summary: `${action} ${JSON.stringify(params)}`,
+      decisionId: null,
+      workspaceId: null,
+      agentId: null,
+      runId: null,
+      change: null,
+    });
+  const view = async (id: string): Promise<ApprovalView> => (await b.get(`/api/governance/approvals/${id}`)).body as ApprovalView;
+  const grant = async (a: ApprovalRecord) => b.send("POST", `/api/governance/approvals/${a.id}/grant`, { fingerprint: a.fingerprint });
+  const effects = async (): Promise<string[]> => (await h.sql("SELECT note FROM public.test_effects ORDER BY note")).map((r) => String(r.note));
+  const refusedCauses = async (id: string): Promise<string[]> => (await h.sql("SELECT data->>'cause' AS cause FROM governance.audit_events WHERE event_type = 'approval.consume.refused' AND data->>'approvalId' = $1", [id])).map((r) => String(r.cause));
+
+  before(async () => {
+    h = await startHarness();
+    b = h.owner as Browser;
+    accountId = h.accountId as string;
+    approvals = h.app.get(ApprovalService);
+    await h.sql("CREATE TABLE IF NOT EXISTS public.test_effects (note text NOT NULL)");
+    await h.sql("TRUNCATE public.test_effects");
+    // A trigger that fails the consumption AFTER the effect ran inside it: what a crash at that moment would leave.
+    await h.sql(`CREATE OR REPLACE FUNCTION public.test_fail_outcome() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN IF NEW.outcome = 'crash after the effect' THEN RAISE EXCEPTION 'crash injected'; END IF; RETURN NEW; END $$`);
+    await h.sql("DROP TRIGGER IF EXISTS test_fail_outcome ON governance.approvals");
+    await h.sql("CREATE TRIGGER test_fail_outcome BEFORE UPDATE ON governance.approvals FOR EACH ROW EXECUTE FUNCTION public.test_fail_outcome()");
+    const db = h.sql.bind(h);
+    approvals.registerExecutor("email.send", {
+      fingerprintNow: async (a) => {
+        if (unworkable) throw new Error("the mailbox's sign-in could not be read");
+        return a.fingerprint;
+      },
+      revalidate: async () => why,
+      commitInConsume: async (ctx, a) => (inside === undefined ? { ok: true, outcome: "nothing to do" } : inside(ctx, a)),
+    });
+    approvals.registerExecutor("delivery.send", {
+      fingerprintNow: async (a) => a.fingerprint,
+      commitInConsume: async (_ctx, a) => {
+        await db("INSERT INTO public.test_effects (note) VALUES ($1)", [`delivered ${String(a.params.deliveryId)}`]);
+        return { ok: true, outcome: "crash after the effect" };
+      },
+    });
+  });
+
+  after(async () => {
+    await h?.sql("DROP TRIGGER IF EXISTS test_fail_outcome ON governance.approvals").catch(() => undefined);
+    await h?.close();
+  });
+
+  test("an executor carries its action out in exactly one way: inside the consumption, or after it", () => {
+    assert.throws(() => approvals.registerExecutor("objective.propose", { fingerprintNow: async () => "f", run: async () => ({ ok: true, outcome: "x" }), commitInConsume: async () => ({ ok: true, outcome: "x" }) }), /exactly one way/);
+    assert.throws(() => approvals.registerExecutor("objective.propose", { fingerprintNow: async () => "f" }), /exactly one way/);
+  });
+
+  test("granted, an action of Orbit Web's own is carried out in the transaction that spends its approval", async () => {
+    inside = async (_ctx, a) => {
+      await h.sql("INSERT INTO public.test_effects (note) VALUES ($1)", [`sent ${String(a.params.outboundId)}`]);
+      return { ok: true, outcome: "mail made ready" };
+    };
+    const a = await ask("email.send", { outboundId: "out-1" });
+    const r = await grant(a);
+    assert.equal(r.status, 200, JSON.stringify(r.body));
+    const v = await view(a.id);
+    assert.deepEqual([v.state, v.outcome], ["consumed", "mail made ready"]);
+    assert.deepEqual(await effects(), ["sent out-1"]);
+    const executed = await h.sql("SELECT event_type FROM governance.audit_events WHERE data->>'approvalId' = $1 ORDER BY seq", [a.id]);
+    assert.deepEqual(executed.map((e) => e.event_type), ["approval.requested", "approval.granted", "approval.consumed", "protected.executing", "protected.completed"]);
+  });
+
+  test("an effect that throws is rolled back to its savepoint: the approval is spent on that try, and the failure is recorded", async () => {
+    inside = async () => {
+      await h.sql("INSERT INTO public.test_effects (note) VALUES ('half an effect')");
+      throw new Error("the intent could not be made ready");
+    };
+    const a = await ask("email.send", { outboundId: "out-2" });
+    await grant(a);
+    const v = await view(a.id);
+    assert.deepEqual([v.state, v.outcome], ["consumed", "the intent could not be made ready"]);
+    assert.equal((await effects()).includes("half an effect"), false, "nothing of a failed effect is left");
+    assert.equal((await h.sql("SELECT count(*)::int AS n FROM governance.audit_events WHERE event_type = 'protected.failed' AND data->>'approvalId' = $1", [a.id]))[0]?.n, 1);
+  });
+
+  test("a crash after the effect, before the consumption commits, leaves neither: the approval unspent and no effect", async () => {
+    const a = await ask("delivery.send", { deliveryId: "del-1" });
+    const r = await grant(a);
+    assert.notEqual(r.status, 200, "the consumption failed");
+    assert.equal((await view(a.id)).state, "granted", "not spent: it may be carried out again");
+    assert.equal((await effects()).includes("delivered del-1"), false, "the effect went with the consumption");
+  });
+
+  test("an action no longer current is refused before its approval is spent -- and is never a replay", async () => {
+    inside = undefined;
+    why = "the employee's mailbox grant was revoked";
+    const revoked = await ask("email.send", { outboundId: "out-3" });
+    const r = await grant(revoked);
+    assert.equal(r.status, 409);
+    assert.equal(code(r), "action_not_current");
+    assert.match(JSON.stringify(r.body), /mailbox grant was revoked/);
+    assert.equal((await view(revoked.id)).state, "granted");
+    assert.deepEqual(await refusedCauses(revoked.id), ["ACTION_NOT_CURRENT"]);
+    // What it would do could not be worked out: not current either (0.8.1 called it a mismatch -- a replay).
+    why = null;
+    unworkable = true;
+    const unknown = await ask("email.send", { outboundId: "out-4" });
+    assert.equal(code(await grant(unknown)), "action_not_current");
+    assert.deepEqual(await refusedCauses(unknown.id), ["ACTION_NOT_CURRENT"]);
+    unworkable = false;
+    // Current again, it is carried out once; presenting it a second time IS a replay.
+    assert.equal((await b.send("POST", `/api/governance/approvals/${unknown.id}/execute`, {})).status, 200);
+    assert.equal(code(await b.send("POST", `/api/governance/approvals/${unknown.id}/execute`, {})), "approval_consumed");
+    const findings = ((await b.get("/api/governance/findings")).body as FindingList).findings.filter((f) => f.kind === "APPROVAL_REPLAY");
+    assert.deepEqual(findings.map((f) => f.summary.includes(unknown.id)), [true], "only the second presentation is a replay");
+    assert.equal(findings.some((f) => f.summary.includes(revoked.id)), false);
+  });
+
+  test("a rejected approval is settled for what waits on it: ApprovalSettled, in the rejection's transaction", async () => {
+    const a = await ask("email.send", { outboundId: "out-5" });
+    assert.equal((await b.send("POST", `/api/governance/approvals/${a.id}/reject`, { fingerprint: a.fingerprint })).status, 200);
+    const settled = await h.sql("SELECT payload, aggregate_type FROM workforce.events WHERE type = 'ApprovalSettled' AND payload->>'approvalId' = $1", [a.id]);
+    assert.deepEqual(settled.map((e) => [e.aggregate_type, (e.payload as { state: string }).state, (e.payload as { action: string }).action]), [["approval", "rejected", "email.send"]]);
+  });
+
+  test("approvals nobody reads expire on the sweep, once each, and what waits on them hears it", async () => {
+    const a = await ask("email.send", { outboundId: "out-6" });
+    await h.sql("UPDATE governance.approvals SET expires_at = now() - interval '1 minute' WHERE id = $1", [a.id]);
+    assert.ok((await approvals.expireDue()) >= 1);
+    assert.equal(await approvals.expireDue(), 0, "an expired approval is not expired again");
+    assert.equal((await h.sql("SELECT state FROM governance.approvals WHERE id = $1", [a.id]))[0]?.state, "expired");
+    assert.equal((await h.sql("SELECT count(*)::int AS n FROM governance.audit_events WHERE event_type = 'approval.expired' AND data->>'approvalId' = $1", [a.id]))[0]?.n, 1);
+    const settled = await h.sql("SELECT payload FROM workforce.events WHERE type = 'ApprovalSettled' AND payload->>'approvalId' = $1", [a.id]);
+    assert.deepEqual(settled.map((e) => (e.payload as { state: string }).state), ["expired"]);
+  });
+});

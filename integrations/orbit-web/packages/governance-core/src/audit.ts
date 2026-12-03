@@ -31,7 +31,7 @@ export const AUDIT_EVENTS = {
   "policy.draft.created": row("A draft revision of the account's policy -- or of one department's -- was created.", "revisionId", "digest", "source", "departmentId", "proposedBy"),
   "policy.draft.edited": row("A draft revision was edited.", "revisionId", "digest", "departmentId"),
   "policy.validated": row("A revision was validated.", "revisionId", "digest", "departmentId"),
-  "policy.discarded": row("A draft revision was discarded.", "revisionId", "digest", "departmentId"),
+  "policy.discarded": row("A draft revision was discarded (by its owner; an upgrade draft the policy in effect moved past, by Orbit Web: cause stale_base).", "revisionId", "digest", "departmentId", "cause"),
   "policy.confirmed": row("The account's owner confirmed exactly this content, against exactly that revision in effect (and, for a department, that company policy), at that risk.", "revisionId", "digest", "base", "risk", "departmentId", "companyBase"),
   "policy.published": row("A revision was published and is in effect (the company's, or one department's).", "revisionId", "revision", "digest", "replaces", "risk", "departmentId", "companyBase"),
   "override.set": row("A narrowing override was set for a chat or a research workspace.", "kind", "target", "digest"),
@@ -90,7 +90,7 @@ export type AuditEventType = keyof typeof AUDIT_EVENTS;
 export const isAuditEventType = (v: unknown): v is AuditEventType => typeof v === "string" && Object.hasOwn(AUDIT_EVENTS, v);
 
 // Who an event is about. "system" is Orbit Web itself (a start, a scheduled report); it is never a caller.
-export const AUDIT_PRINCIPAL_TYPES = ["human", "agent", "service", "system", "anonymous"] as const;
+export const AUDIT_PRINCIPAL_TYPES = ["human", "agent", "service", "external", "system", "anonymous"] as const;
 export type AuditPrincipalType = (typeof AUDIT_PRINCIPAL_TYPES)[number];
 
 export interface AuditBody {

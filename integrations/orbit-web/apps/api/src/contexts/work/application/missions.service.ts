@@ -48,7 +48,7 @@ import { handInRefusal, rulesOf } from "../domain/roles.js";
 import { allEnded, DONE } from "../domain/team.js";
 import { OrgReader } from "../infrastructure/org.reader.js";
 import { ClarificationsService } from "./clarifications.service.js";
-import { OfficeGovernance, systemActor, type Actor } from "../../shared/application/commands.js";
+import { assertPerson, OfficeGovernance, systemActor, type Actor } from "../../shared/application/commands.js";
 import { conflictWith, DomainError, invalid, missing, stale, unprocessable, type RaisedEvent } from "../../shared/domain.js";
 
 const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
@@ -335,6 +335,7 @@ export class MissionsService implements OnModuleInit, RunOutcomes {
     return this.governance.command(actor, "assignment.hand_over", id, async () => {
       const a = isWorkforceId(id) ? await this.assignments.get(orbitId, id, true) : null;
       if (a === null) throw missing("Assignment");
+      assertPerson(actor, "hands work over");
       await this.governance.authorize(actor, "work.assign", req.employeeId, { employee: req.employeeId, from: a.data.employeeId });
       if (a.data.version !== expectedVersion) throw stale("This assignment changed since you read it: load the latest.", { version: a.data.version });
       const live = await this.runs.live(orbitId, a.id);
@@ -428,6 +429,7 @@ export class MissionsService implements OnModuleInit, RunOutcomes {
     return this.governance.command(actor, name, id, async () => {
       const a = isWorkforceId(id) ? await this.assignments.get(orbitId, id, true) : null;
       if (a === null) throw missing("Assignment");
+      assertPerson(actor, "decides on work in progress -- accepts it, asks for a revision, stops, resumes, retries, answers for it or re-pins it");
       await this.governance.authorize(actor, "work.assign", a.data.employeeId, { employee: a.data.employeeId });
       if (a.data.version !== expectedVersion) throw stale("This assignment changed since you read it: load the latest.", { version: a.data.version });
       const events = await work(a);

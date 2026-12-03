@@ -13,7 +13,7 @@ import { checkResolveDelivery, isWorkforceId, type DeliveryView, type InboxItem,
 import { randomUUID } from "node:crypto";
 import { accepted } from "../../../common/errors.js";
 import { Db, jsonParam, type Row } from "../../../infra/db/db.js";
-import { OfficeGovernance, systemActor, type Actor } from "../../shared/application/commands.js";
+import { assertPerson, OfficeGovernance, systemActor, type Actor } from "../../shared/application/commands.js";
 import { conflictWith, missing, refused } from "../../shared/domain.js";
 import { EventDispatcher } from "../../shared/infrastructure/consumers.js";
 import { Outbox } from "../../shared/infrastructure/outbox.js";
@@ -118,6 +118,8 @@ export class DeliveriesService implements OnModuleInit {
     return this.governance.command(actor, "delivery.resolve", id, async () => {
       const d = isWorkforceId(id) ? await this.db.one("SELECT * FROM workforce.deliveries WHERE account_id = $1 AND id = $2 FOR UPDATE", [orbitId, id]) : null;
       if (d === null) throw missing("Delivery");
+      // Its word is the receipt: a person's, never a key's or an automation's.
+      assertPerson(actor, "says how a delivery ended");
       if (s(d.state) === "SENT" || s(d.state) === "SENDING") throw conflictWith("invalid_transition", `This delivery is ${s(d.state).toLowerCase()}: nothing to resolve.`);
       await this.governance.authorize(actor, "notification.send", s(d.mission_id), { delivery: id, outcome: req.outcome });
       const at = new Date().toISOString();

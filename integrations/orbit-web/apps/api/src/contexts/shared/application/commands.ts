@@ -7,7 +7,7 @@ import { currentCorrelation, viewer } from "../../../common/request-scope.js";
 import { Db } from "../../../infra/db/db.js";
 import { contextOf, labelOf, type GovernanceContext, type Owner, type Principal } from "../../../modules/auth/principal.js";
 import { AuditService } from "../../../modules/governance/audit.service.js";
-import { PolicyService } from "../../../modules/governance/policy.service.js";
+import { PolicyService, type Decision } from "../../../modules/governance/policy.service.js";
 import { DomainError, refused } from "../domain.js";
 import type { CommandContext } from "../infrastructure/outbox.js";
 
@@ -47,6 +47,18 @@ export function employeeActor(governance: GovernanceContext, runId: string): Act
   return { owner: null, principal, command: { orbitId: governance.accountId ?? "", actor: labelOf(principal), correlationId }, governance: { ...governance, correlationId } };
 }
 
+// A COMMAND ONLY A PERSON GIVES (0.8.2): deciding on a result (accept it, ask for a revision), stopping or restarting
+// work, answering for the owner, re-pinning or handing work over, attesting a delivery. The policy decides these as
+// work.assign or notification.send, and a key or an automation that may GIVE work must never decide on its result,
+// whatever a rule allows -- so anyone but the account's owner, in their own browser, is refused before the policy is
+// asked (as an approval is decided by a person only).
+export function assertPerson(actor: Actor, what: string): void {
+  if (actor.owner === null || actor.principal.kind !== "owner") throw refused("person_only", `Only the account's owner ${what}: never an external system, an automation or an employee.`);
+}
+
+// The decision a refusal was made on, kept beside the error it threw (a refusal's own transaction records it again).
+const REFUSED_ON = new WeakMap<DomainError, Decision>();
+
 // The scope a principal's decisions are at: a run's (an employee's assignment, a chat, research), else the account.
 const scopeOf = (p: Principal): EnforcementScope => (p.kind === "agent" ? RUN_SCOPES[p.binding.kind] : "ACCOUNT");
 
@@ -65,7 +77,9 @@ export class OfficeGovernance {
     const decision = await this.policy.decide(actor.governance, { action, resource, scope, params, ...(grant !== undefined ? { grant } : {}) });
     if (decision.verdict === "allow") return;
     const why = decision.verdict === "require_approval" ? "needs an approval the office does not ask for yet" : `is not allowed (${decision.reasonCodes.join(", ")})`;
-    throw refused("policy_denied", `The account's policy ${why}: ${action}. Decision ${decision.decisionId}.`, { decisionId: decision.decisionId, action, reasonCodes: decision.reasonCodes });
+    const err = refused("policy_denied", `The account's policy ${why}: ${action}. Decision ${decision.decisionId}.`, { decisionId: decision.decisionId, action, reasonCodes: decision.reasonCodes });
+    REFUSED_ON.set(err, decision);
+    throw err;
   }
 
   async recorded(actor: Actor, command: string, aggregate: string, aggregateId: string, version: number, detail = ""): Promise<void> {
@@ -84,14 +98,19 @@ export class OfficeGovernance {
     await this.audit.record(actor.governance, { type: "office.data.shared", outcome: "done", data: { ...share } });
   }
 
-  // Runs `work` in one transaction; when it is refused, the refusal is recorded in a transaction of its own.
+  // Runs `work` in one transaction; when it is refused, the refusal is recorded in a transaction of its own -- with the
+  // policy decision it was refused on, whose own record went with the rollback (the refusal cites it by id).
   async command<T>(actor: Actor, name: string, aggregateId: string, work: () => Promise<T>): Promise<T> {
     try {
       return await this.db.tx(work);
     } catch (err) {
       if (err instanceof DomainError && err.code !== "not_found") {
+        const decision = REFUSED_ON.get(err);
         await this.db
-          .tx(() => this.audit.record(actor.governance, { type: "office.refused", outcome: "refused", data: { command: name, aggregateId, cause: err.code } }))
+          .tx(async () => {
+            if (decision !== undefined) await this.policy.recordAgain(decision);
+            await this.audit.record(actor.governance, { type: "office.refused", outcome: "refused", decisionId: decision?.decisionId ?? null, data: { command: name, aggregateId, cause: err.code } });
+          })
           .catch(() => undefined);
       }
       throw err;

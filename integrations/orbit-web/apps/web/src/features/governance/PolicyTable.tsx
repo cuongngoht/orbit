@@ -14,7 +14,7 @@ import { get } from "../../services/api";
 import { useState } from "react";
 import { useViewport } from "../../hooks/useViewport";
 import { t as tr, useI18n, type MessageKey } from "../../i18n";
-import { CleanSelect, Word, put, useParts } from "./parts";
+import { CleanSelect, principalsLabel, put, useParts, Word } from "./parts";
 
 const usePolicyTableStyles = makeStyles({
   wrap: { display: "flex", flexDirection: "column", gap: "18px" },
@@ -387,7 +387,7 @@ export function PolicyTable({ document, editable, onChange }: { document: Accoun
                 <li key={r.id}>
                   <Text size={200}>
                     <span className={s.id}>{r.id}</span> · {r.action}
-                    {r.principalType ? t("governance.policyTable.keptFor", { who: r.principalType === "human" ? t("governance.parts.principal.you") : t("governance.policy.principalPlural", { type: r.principalType }) }) : ""}
+                    {r.principalType ? t("governance.policyTable.keptFor", { who: principalsLabel(r.principalType) }) : ""}
                     {r.environment ? t("governance.policyTable.keptIn", { env: r.environment }) : ""}
                     {r.resource ? t("governance.policyTable.keptOn", { resource: r.resource }) : ""} · <Word value={r.effect} />
                   </Text>

@@ -7,7 +7,8 @@ import { after, before, describe, test } from "node:test";
 import type { Department, DepartmentPolicyOverview, DepartmentRevisionView, PolicyOverview, RevisionView, SimulateResult } from "@orbit-web/contracts";
 import { evaluate, type Constitution, type DepartmentPolicy } from "@orbit-web/governance-core";
 import { PolicyService } from "../../src/modules/governance/policy.service.js";
-import { contextOf } from "../../src/modules/auth/principal.js";
+import { contextOf, systemContext } from "../../src/modules/auth/principal.js";
+import type { RunBinding } from "../../src/infra/governance/stores.js";
 import { startHarness, type Browser, type Harness } from "../../src/testing/harness.js";
 
 const code = (r: { body: unknown }): string | undefined => (r.body as { error?: { code?: string } } | null)?.error?.code;
@@ -107,6 +108,48 @@ describe("a department's policy: delegated by the company, published by its owne
     const decision = await policy.decide(ctx, { action: "tool.web", resource: "*", scope: "ACCOUNT" });
     assert.equal(decision.departmentRevision, null);
     assert.equal(decision.verdict, "deny", "the company's default for the web tools, not Research's allow");
+  });
+
+  test("an external system's and Orbit Web's own task's decisions read the department their grant names, a CEO Chat answer's its run's; a person's never", async () => {
+    const policy = h.app.get(PolicyService);
+    const research = dept.Research as string;
+    const current = (await overview(research)).effective?.id as string;
+    assert.ok(current);
+    const ask = { action: "tool.web", resource: "*", scope: "ACCOUNT" as const, grantDepartmentId: research };
+    const viaExternal = await policy.decide(contextOf({ kind: "external", accountId, serviceAccountId: "sa-erp", credentialId: "cred-erp", name: "ERP" }), ask);
+    const viaTask = await policy.decide(systemContext("automation:grant-1", accountId), ask);
+    assert.deepEqual([viaExternal.departmentRevision, viaTask.departmentRevision], [current, current]);
+    assert.equal(viaExternal.verdict, "deny", "an external system never holds the web tools, whatever a department allows");
+    // No grant the server resolved: no department.
+    assert.equal((await policy.decide(systemContext("automation:grant-1", accountId), { action: "tool.web", resource: "*", scope: "ACCOUNT" })).departmentRevision, null);
+    // A person asking with the very same words: never a department's policy.
+    const owner = contextOf({ kind: "owner", accountId, userId: "u", sessionId: "s", username: "octo", fullName: "Octo", email: "o@x", csrfToken: "c", expiresAt: new Date(Date.now() + 60_000).toISOString() });
+    assert.equal((await policy.decide(owner, ask)).departmentRevision, null);
+    // An employee answering in CEO Chat: the department of its run, as for its attempts.
+    const binding: RunBinding = { runId: "run-exec", accountId, kind: "executive", resourceKind: "employee", resourceId: "emp-exec", researchSessionId: null, agentId: "employee", policyRevision: current, startedBy: "owner:octo", workBranch: null, createdAt: new Date().toISOString(), expiresAt: new Date(Date.now() + 60_000).toISOString(), endedAt: null, departmentId: research };
+    const answer = await policy.decide(contextOf({ kind: "agent", binding }), { action: "tool.web", resource: "*", scope: "ACCOUNT" });
+    assert.deepEqual([answer.departmentRevision, answer.verdict], [current, "allow"], "Research decides the web tools the company delegated");
+    const nowhere = await policy.decide(contextOf({ kind: "agent", binding: { ...binding, departmentId: null } }), { action: "tool.web", resource: "*", scope: "ACCOUNT" });
+    assert.deepEqual([nowhere.departmentRevision, nowhere.verdict], [null, "deny"], "in no department: the company's default");
+    // Whatever an external system is decided is on the chain, under its own name and its grant's department.
+    const rows = await h.sql("SELECT principal_id, principal_type, data->>'departmentId' AS department, data->>'departmentRevision' AS revision FROM audit_events WHERE event_id = $1", [viaExternal.eventId]);
+    assert.deepEqual(rows, [{ principal_id: "external:sa-erp", principal_type: "external", department: research, revision: current }]);
+  });
+
+  test("the company's simulation composes the department an employee's run or a grant names, as enforcement does", async () => {
+    const simulate = async (request: Record<string, unknown>) => ((await b.send("POST", "/api/governance/simulate", { request: { principalType: "agent", environment: "development", workspaceId: null, researchWorkspaceId: null, action: "network.egress", resource: "news.example.com:443", ...request } })).body as SimulateResult).evaluation.verdict;
+    assert.equal(await simulate({}), "deny", "no department: the company's RESTRICTED network");
+    assert.equal(await simulate({ runKind: "assignment", departmentId: dept.Research }), "allow");
+    // An answer in CEO Chat reaches the network by the rules, never the employee network: Research decides what was delegated.
+    assert.equal(await simulate({ runKind: "executive", departmentId: dept.Research, action: "tool.web", resource: "*" }), "allow");
+    assert.equal(await simulate({ runKind: "executive", action: "tool.web", resource: "*" }), "deny");
+    assert.equal(await simulate({ runKind: "assignment", departmentId: dept.Finance }), "deny");
+    assert.equal(await simulate({ runKind: "chat", departmentId: dept.Research }), "deny", "a chat never reads a department's policy");
+  });
+
+  test("a company rule may name an external system as its principal", async () => {
+    const published = await publishCompany((c) => ({ ...c, rules: [...c.rules, { id: "erp-intake", action: "work.assign", effect: "allow", principalType: "external" }] }));
+    assert.ok((published.document as Constitution).rules.some((r) => r.id === "erp-intake" && r.principalType === "external"));
   });
 
   test("rollback is a copy published anew; two publications at once: exactly one wins", async () => {

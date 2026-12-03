@@ -600,7 +600,15 @@ export function principalOf(type: string, id: string, agentId: string | null, em
     return tr("governance.parts.principal.agent", { id: short(raw, 16) });
   }
   if (type === "system" || type === "service") return tr("governance.parts.principal.orbitWeb", { id });
+  if (type === "external") return tr("governance.parts.principal.external", { id: id.startsWith("external:") ? id.slice("external:".length) : id });
   return tr("governance.parts.principal.unverified");
+}
+
+// The kind of principal a rule is kept for, in words: "you", "agents", "Orbit Web's own tasks", "external systems".
+export function principalsLabel(type: string): string {
+  if (type === "human") return tr("governance.parts.principal.you");
+  if (type === "agent" || type === "service" || type === "external") return tr(`governance.policy.principals.${type}`);
+  return type;
 }
 
 export function ErrorBar({ text }: { text: string | null }) {

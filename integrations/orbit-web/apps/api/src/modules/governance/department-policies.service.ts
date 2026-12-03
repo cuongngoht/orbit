@@ -23,6 +23,7 @@ import {
   DEPARTMENT_POLICY_KIND,
   API_VERSION,
   evaluate,
+  lintDelegation,
   lintRules,
   move,
   runtimeSecurityOf,
@@ -333,7 +334,8 @@ export class DepartmentPoliciesService {
       ...summaryOf(r),
       document: parsed(r.document),
       errors: [...errors.shape, ...errors.delegation],
-      warnings: doc === null ? [] : lintRules(doc.rules, true).filter((w) => w.code !== "OVERLAY_CANNOT_WIDEN"),
+      // A department's require_approval on an action nothing asks a person to approve stops its employees' work: said.
+      warnings: doc === null ? [] : [...lintRules(doc.rules, true).filter((w) => w.code !== "OVERLAY_CANNOT_WIDEN"), ...lintDelegation({ rules: doc.rules }).filter((w) => w.code === "APPROVAL_UNSUPPORTED")],
       impact: done || company === null ? null : this.impactAgainst(company.constitution, r, effective),
       base: effective === null || effective.id === r.id ? null : effective.id,
       authors: r.authors,

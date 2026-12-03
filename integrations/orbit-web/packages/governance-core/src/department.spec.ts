@@ -161,3 +161,15 @@ test("the tables: the company's binding per row round-trips; a department's rows
   assert.equal(rows.find((r) => r.action === "workspace.execute")?.locked, "not_delegated");
   assert.equal(rows.find((r) => r.action === "governance.policy.modify")?.locked, "ceiling");
 });
+
+// 0.8.2: a request Orbit Web made under a grant it resolved (a service account's department, an automation grant's) is
+// decided with that department's policy -- and only when the grant says so, never because a request names a department.
+test("a request under a grant's department is decided with that department's policy; the same request with no grant context is not", () => {
+  const c = company();
+  const narrowing = department(FINANCE, { rules: [{ id: "no-intake", action: "work.assign", effect: "deny" }] });
+  const intake = ask({ principalType: "external", principalId: "external:sa-1", workspaceId: null, action: "work.assign", resource: "emp-1", departmentId: FINANCE });
+  assert.equal(evaluate({ constitution: c, overlays: [], departments: [narrowing] }, intake).verdict, "allow", "a department a request names is not read");
+  const granted = evaluate({ constitution: c, overlays: [], departments: [narrowing] }, { ...intake, departmentContext: "grant" });
+  assert.deepEqual([granted.verdict, granted.reasonCodes], ["deny", ["DEPARTMENT_NARROWED", "RULE_MATCHED"]]);
+  assert.equal(evaluate({ constitution: c, overlays: [], departments: [narrowing] }, { ...intake, departmentContext: "grant", departmentId: RESEARCH }).verdict, "allow", "another department's policy is not this one's");
+});

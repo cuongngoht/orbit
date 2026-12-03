@@ -32,7 +32,7 @@ import {
 import { useI18n, type MessageKey } from "../../i18n";
 import { LIMITS, LimitField } from "./EmployeeNetwork";
 import { EntryList, modelOf } from "./EntryList";
-import { CleanSelect, Word, put, useParts } from "./parts";
+import { CleanSelect, principalsLabel, put, useParts, Word } from "./parts";
 
 type Answer = Effect | "inherit";
 
@@ -177,7 +177,7 @@ function Kept({ rules }: { rules: readonly Rule[] }) {
             <li key={r.id}>
               <Text size={200}>
                 <span className={s.id}>{r.id}</span> · {r.action}
-                {r.principalType ? t("governance.policyTable.keptFor", { who: t("governance.policy.principalPlural", { type: r.principalType }) }) : ""}
+                {r.principalType ? t("governance.policyTable.keptFor", { who: principalsLabel(r.principalType) }) : ""}
                 {r.environment ? t("governance.policyTable.keptIn", { env: r.environment }) : ""}
                 {r.resource ? t("governance.policyTable.keptOn", { resource: r.resource }) : ""} · <Word value={r.effect} />
               </Text>

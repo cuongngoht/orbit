@@ -619,6 +619,12 @@ export class ApprovalStore {
   async pendingCount(accountId: string, now: string): Promise<number> {
     return Number((await this.db.one("SELECT count(*) AS n FROM approvals WHERE account_id = $1 AND state = 'pending' AND expires_at > $2", [accountId, now]))?.n ?? 0);
   }
+
+  // (0.8.2) Approvals still open past their time, across accounts, the longest overdue first: what the expiry sweep
+  // settles, so that whatever waits on one hears it ended without anybody reading it.
+  async due(now: string, limit: number): Promise<ApprovalRecord[]> {
+    return (await this.db.query("SELECT * FROM approvals WHERE state IN ('pending', 'granted') AND expires_at <= $1 ORDER BY expires_at, id LIMIT $2", [now, limit])).map(approvalOf);
+  }
 }
 
 // ---- findings, reports, isolation checks ----------------------------------------------------------------------------------

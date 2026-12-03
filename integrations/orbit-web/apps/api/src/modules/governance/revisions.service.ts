@@ -16,7 +16,7 @@
 // An agent may hand in a draft (the agent gateway), and that is all: it never edits, validates or publishes anything --
 // those routes refuse it at the gate, and every method here refuses a principal that is not the owner too.
 import { HttpStatus, Inject, Injectable } from "@nestjs/common";
-import { canonicalJson, checkConstitution, confirmationRefusal, defaultAccountPolicy, evaluate, impactOf, lintRules, move, type Constitution, type GovernanceRequest, type Impact, type LifecycleOp } from "@orbit-web/governance-core";
+import { canonicalJson, checkConstitution, confirmationRefusal, defaultAccountPolicy, evaluate, impactOf, lintDelegation, lintRules, move, upgradeMissing, upgradeOf, type Constitution, type GovernanceRequest, type Impact, type LifecycleOp } from "@orbit-web/governance-core";
 import {
   checkCreateRevision,
   checkDigestRequest,
@@ -24,10 +24,12 @@ import {
   checkSimulate,
   checkUpdateRevision,
   type PolicyOverview,
+  type PolicyUpgrade,
   type RevisionSource,
   type RevisionStep,
   type RevisionSummary,
   type RevisionView,
+  type SimulatedRequest,
   type SimulateResult,
 } from "@orbit-web/contracts";
 import { randomUUID } from "node:crypto";
@@ -59,6 +61,26 @@ const REFUSALS: Record<string, { status: number; code: string; message: string }
   STALE_BASE: { status: HttpStatus.CONFLICT, code: "stale_base", message: "The policy in effect changed since you compared this revision with it: read what it would change again." },
   RISK_NOT_ACKNOWLEDGED: { status: HttpStatus.CONFLICT, code: "risk_not_acknowledged", message: "This change carries a risk you have not acknowledged: read what it would change, then confirm it at that risk." },
 };
+
+// What the policy in effect does not say about the newest actions, and the one upgrade draft made from it.
+function upgradeStatus(effective: RevisionRecord | null, all: readonly RevisionRecord[]): PolicyUpgrade | null {
+  const checked = effective === null ? null : checkConstitution(parsed(effective.document));
+  if (effective === null || checked?.ok !== true) return null;
+  const missing = upgradeMissing(checked.value);
+  if (missing.length === 0) return null;
+  const draft = all.find((r) => r.source === "upgrade" && (r.state === "DRAFT" || r.state === "VALIDATED") && r.basedOn === effective.id);
+  return { missing, draftId: draft?.id ?? null };
+}
+
+// The department a simulated request is decided with, read the way enforcement reads one: an employee's run (an attempt,
+// an answer in CEO Chat) is in its department; an external system, or one of Orbit Web's own tasks, asked with no run
+// acts under its grant's; a person's request, a chat's and a research question's never read one.
+function simulatedDepartmentContext(r: SimulatedRequest): Pick<GovernanceRequest, "departmentContext"> {
+  if (typeof r.departmentId !== "string") return {};
+  if (r.runKind === "assignment" || r.runKind === "executive") return { departmentContext: "run" };
+  if (r.runKind === undefined && (r.principalType === "external" || r.principalType === "service")) return { departmentContext: "grant" };
+  return {};
+}
 
 function parsed(text: string): unknown {
   try {
@@ -106,7 +128,43 @@ export class RevisionsService {
 
   async overview(accountId: string): Promise<PolicyOverview> {
     const effective = await this.revisions.effective(accountId);
-    return { effective: effective === null ? null : await this.viewOf(accountId, effective), revisions: (await this.revisions.list(accountId)).map(summaryOf) };
+    const all = await this.revisions.list(accountId);
+    return { effective: effective === null ? null : await this.viewOf(accountId, effective), revisions: all.map(summaryOf), upgrade: upgradeStatus(effective, all) };
+  }
+
+  // ---- the upgrade draft (0.8.2) ------------------------------------------------------------------------------------
+
+  // THE UPGRADE DRAFT -- one per policy in effect: the revision in effect plus the recommended rules for the actions a
+  // newer release added and it does not name (governance-core upgradeOf). It is a draft like any other -- nothing is in
+  // effect until the owner publishes it through the same confirmation, at the risk it carries -- prepared by the owner
+  // (Governance → Policy) or by Orbit Web on the first use of a surface those actions govern. A draft based on a revision
+  // no longer in effect is discarded and made again from the one in effect; null: nothing to add.
+  async prepareUpgrade(ctx: GovernanceContext, accountId: string): Promise<RevisionView | null> {
+    return this.db.tx(async (): Promise<RevisionView | null> => {
+      await this.revisions.lockHead(accountId);
+      const effective = await this.revisions.effective(accountId);
+      const checked = effective === null ? null : checkConstitution(parsed(effective.document));
+      if (effective === null || checked?.ok !== true) return null;
+      const open = (await this.revisions.list(accountId)).filter((r) => r.source === "upgrade" && (r.state === "DRAFT" || r.state === "VALIDATED"));
+      const current = open.find((r) => r.basedOn === effective.id);
+      if (current !== undefined) return this.viewOf(accountId, current);
+      for (const stale of open) await this.discardStale(ctx, stale);
+      const document = upgradeOf(checked.value, defaultAccountPolicy(accountId, this.config.governance.deployment));
+      return document === null ? null : this.insert(ctx, accountId, document, "upgrade", effective.id);
+    });
+  }
+
+  // The owner's ask, from Governance → Policy.
+  async upgrade(ctx: GovernanceContext): Promise<RevisionView | null> {
+    return this.prepareUpgrade(ctx, await this.owner(ctx, "prepare the upgrade draft"));
+  }
+
+  // An upgrade draft the policy in effect moved past (STALE_BASE): discarded, said so on the chain, to be made again.
+  private async discardStale(ctx: GovernanceContext, r: RevisionRecord): Promise<void> {
+    const discarded: RevisionRecord = { ...this.moved(r, "discard"), state: "DISCARDED", updatedAt: new Date().toISOString() };
+    await this.save(discarded, r);
+    await this.audit.record(ctx, { type: "policy.discarded", outcome: "discarded", accountId: r.accountId, data: { revisionId: r.id, digest: r.digest, cause: "stale_base" } });
+    this.changed(r.accountId, r.id);
   }
 
   async view(accountId: string, id: string): Promise<RevisionView> {
@@ -321,8 +379,12 @@ export class RevisionsService {
     const record = req.revisionId !== undefined ? await this.existing(accountId, req.revisionId) : await this.revisions.effective(accountId);
     const checked = record === null ? null : checkConstitution(parsed(record.document));
     const constitution = checked?.ok === true ? checked.value : null;
-    const request: GovernanceRequest = { ...req.request, principalId: "simulation", accountId };
-    return { revisionId: record?.id ?? null, revision: record?.revision ?? null, evaluation: evaluate(await this.policy.policy(accountId, constitution), request) };
+    const request: GovernanceRequest = { ...req.request, principalId: "simulation", accountId, ...simulatedDepartmentContext(req.request) };
+    // As enforcement decides: a department named for an employee's run, or for a grant's department, decides with the
+    // company's in its CURRENT policy (whichever company revision is asked).
+    const dept = typeof request.departmentId === "string" && request.departmentContext !== undefined ? await this.policy.departmentEffective(accountId, request.departmentId) : null;
+    const policy = { ...(await this.policy.policy(accountId, constitution)), departments: dept === null ? [] : [dept.policy] };
+    return { revisionId: record?.id ?? null, revision: record?.revision ?? null, evaluation: evaluate(policy, request) };
   }
 
   // ---- reading ------------------------------------------------------------------------------------------------------
@@ -336,7 +398,9 @@ export class RevisionsService {
       ...summaryOf(r),
       document,
       errors: this.errorsOf(accountId, r),
-      warnings: checked.ok ? lintRules(checked.value.rules) : [],
+      // What the policy cannot do as written -- including a delegation that binds every department, and an approval
+      // nothing ever asks a person for (that work would stop).
+      warnings: checked.ok ? [...lintRules(checked.value.rules), ...lintDelegation(checked.value)] : [],
       impact: done ? null : this.impactAgainst(accountId, r, effective),
       base: effective === null || effective.id === r.id ? null : effective.id,
       authors: r.authors,

@@ -35,7 +35,7 @@
 // chain does not hold), 3 no such account or user.
 import "reflect-metadata";
 import { randomUUID } from "node:crypto";
-import { verifyChain, type AuditEventType } from "@orbit-web/governance-core";
+import { verifyAgainstCheckpoint, type AuditEventType } from "@orbit-web/governance-core";
 import { normalizeUsername, type BudgetAuthorization, type InfrastructureCapacity, type SetupCodePurpose } from "@orbit-web/contracts";
 import { ConfigError, loadConfig } from "../config/config.js";
 import { authorizationFrom, ResourcesService, type BudgetLimits } from "../contexts/execution/application/resources.service.js";
@@ -124,9 +124,10 @@ async function record(s: Opened, accountId: string | null, type: AuditEventType,
 }
 
 async function checkChain(s: Opened, accountId: string | null): Promise<{ ok: boolean; line: string }> {
-  const check = verifyChain(await s.audit.all(accountId), sha256);
+  // From the first record, and to the checkpoint Orbit Web keeps (0.8.2): a chain re-sealed after a check held still breaks there.
+  const check = verifyAgainstCheckpoint(await s.audit.all(accountId), sha256, await s.audit.checkpoint(accountId));
   if (check.ok) return { ok: true, line: `audit, ${chainName(accountId)}: ${check.count} record(s), the chain holds, head ${check.head ?? "none"}` };
-  return { ok: false, line: `audit, ${chainName(accountId)}: the chain does NOT hold at record ${check.brokenAt} (${check.problem}, ${check.eventId})` };
+  return { ok: false, line: `audit, ${chainName(accountId)}: the chain does NOT hold at record ${check.brokenAt} (${check.problem}${check.eventId === null ? ", the record is gone" : `, ${check.eventId}`})` };
 }
 
 async function status(s: Opened): Promise<number> {

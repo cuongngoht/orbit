@@ -2104,3 +2104,51 @@ export function checkHandOver(body: unknown): Checked<{ employeeId: string; reas
   if (reason === null) errors.push("reason must be at most 1000 printable characters");
   return checked(errors, () => ({ employeeId: body.employeeId as string, reason: reason as string }));
 }
+
+// WHAT ORBIT WEB GAVE UP ON (0.8.2): an event a consumer of the office could not handle after its last attempt, and a
+// background job that failed every try -- each kept with its reason, and tried again only by the account's owner.
+//   GET  /api/office/dead-letters           the account's, newest first
+//   POST /api/office/dead-letters/requeue   one of them tried again (recorded on the account's chain)
+export interface DeadDeliveryView {
+  consumerId: string;
+  eventId: string;
+  eventType: string;
+  missionId: string | null;
+  attempts: number;
+  error: string | null;
+  failedAt: string;
+}
+
+export interface DeadJobView {
+  id: string;
+  kind: string;
+  attempts: number;
+  error: string | null;
+  createdAt: string;
+  failedAt: string;
+}
+
+export interface DeadLetters {
+  deliveries: DeadDeliveryView[];
+  jobs: DeadJobView[];
+}
+
+export type RequeueDeadLetterRequest = { kind: "delivery"; consumerId: string; eventId: string } | { kind: "job"; jobId: string };
+
+const CONSUMER_ID = /^[a-z][a-z0-9_.-]{0,63}$/;
+
+export function checkRequeueDeadLetter(body: unknown): Checked<RequeueDeadLetterRequest> {
+  if (!isRecord(body)) return NOT_OBJECT;
+  if (body.kind === "delivery") {
+    const errors = unknownFields(body, ["kind", "consumerId", "eventId"]);
+    if (typeof body.consumerId !== "string" || !CONSUMER_ID.test(body.consumerId)) errors.push("consumerId must be a consumer's name");
+    if (!isWorkforceId(body.eventId)) errors.push("eventId must be an event's id");
+    return checked(errors, () => ({ kind: "delivery", consumerId: body.consumerId as string, eventId: body.eventId as string }));
+  }
+  if (body.kind === "job") {
+    const errors = unknownFields(body, ["kind", "jobId"]);
+    if (!isWorkforceId(body.jobId)) errors.push("jobId must be a job's id");
+    return checked(errors, () => ({ kind: "job", jobId: body.jobId as string }));
+  }
+  return { ok: false, errors: ['kind must be "delivery" or "job"'] };
+}

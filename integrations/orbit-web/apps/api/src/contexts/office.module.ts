@@ -50,7 +50,10 @@ import { ToolsController } from "./execution/presentation/tools.controller.js";
 import { OfficeGovernance } from "./shared/application/commands.js";
 import { EventDispatcher } from "./shared/infrastructure/consumers.js";
 import { Idempotency } from "./shared/infrastructure/idempotency.js";
+import { JobQueue } from "./shared/infrastructure/jobs.js";
+import { Maintenance } from "./shared/infrastructure/maintenance.js";
 import { Outbox } from "./shared/infrastructure/outbox.js";
+import { DeadLettersController } from "./shared/presentation/dead-letters.controller.js";
 import { DeliveriesService } from "./work/application/deliveries.service.js";
 import { MissionQueries } from "./work/application/mission.queries.js";
 import { SchedulesService } from "./work/application/schedules.service.js";
@@ -106,6 +109,8 @@ const PROVIDERS: Provider[] = [
   Outbox,
   Idempotency,
   EventDispatcher,
+  JobQueue,
+  Maintenance,
   OfficeGovernance,
   // workforce
   OfficeRepository,
@@ -196,8 +201,8 @@ export class OfficeModule {
       module: OfficeModule,
       imports: [GovernanceModule, ConnectionsModule, EmployeeAccessModule],
       providers: [...PROVIDERS, AttemptInputs, ...defaults, ...bindings],
-      controllers: [OfficeController, AppointmentsController, DeskController, MissionsController, SchedulesController, ToolsController, ExecutiveController, RuntimeSecurityController],
-      exports: [Outbox, EventDispatcher, ResourcesService, ExecutionWorker, SandboxProvisioner, MissionsService, SchedulesService, ArtifactStore, ResearchInputs, AttemptInputs, RuntimeSecurityService, RuntimeSecurityIngestion],
+      controllers: [OfficeController, AppointmentsController, DeskController, MissionsController, SchedulesController, ToolsController, ExecutiveController, RuntimeSecurityController, DeadLettersController],
+      exports: [Outbox, EventDispatcher, JobQueue, ResourcesService, ExecutionWorker, SandboxProvisioner, MissionsService, SchedulesService, ArtifactStore, ResearchInputs, AttemptInputs, RuntimeSecurityService, RuntimeSecurityIngestion],
     };
   }
 }

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { AUDIT_EVENTS, pickData, verifyChain, type AuditEvent } from "./audit.js";
+import { AUDIT_EVENTS, pickData, verifyAgainstCheckpoint, verifyChain, verifyFromCheckpoint, type AuditEvent } from "./audit.js";
 import { findingsOf, FINDING_KINDS, type Finding } from "./auditor.js";
 import { canonicalJson, digestOf } from "./canonical.js";
 import { dailyReport, renderReport } from "./report.js";
@@ -49,6 +49,45 @@ test("the chain holds as written, and a changed, removed or reordered record is 
   // A check can go on from a head already held.
   assert.deepEqual(verifyChain(events.slice(2), sha256, { seq: 2, hash: events[1]?.hash ?? null }), { ok: true, count: 2, head: events[3]?.hash });
   assert.deepEqual(verifyChain([], sha256), { ok: true, count: 0, head: null });
+});
+
+test("a chain checked from its checkpoint hashes only what came after it, and a record the checkpoint held must still be there as it was", () => {
+  const sketches: Sketch[] = [{ type: "account.created" }, decision("repository.write", "ws-1", "allow"), decision("repository.push", "o/r", "require_approval"), { type: "resource.deleted" }, { type: "account.created" }];
+  const events = chainOf(sketches);
+  const checkpoint = { seq: 3, hash: events[2]?.hash ?? null };
+  let hashed = 0;
+  const counting = (text: string): string => {
+    hashed += 1;
+    return sha256(text);
+  };
+  assert.deepEqual(verifyFromCheckpoint(events[2], events.slice(3), counting, checkpoint), { ok: true, count: 5, head: events[4]?.hash });
+  assert.equal(hashed, 2, "only the records after the checkpoint are hashed");
+  assert.deepEqual(verifyAgainstCheckpoint(events, sha256, checkpoint), { ok: true, count: 5, head: events[4]?.hash });
+  assert.deepEqual(verifyAgainstCheckpoint(events, sha256, null), verifyChain(events, sha256));
+  assert.deepEqual(verifyFromCheckpoint(undefined, events, sha256, { seq: 0, hash: null }), verifyChain(events, sha256), "a checkpoint at 0 checks from the first record");
+
+  // Rewritten from record 2 and RE-SEALED to the head: it holds from its first record -- a whole check alone would pass it
+  // -- and still breaks where the checkpoint held a different record.
+  const resealed = chainOf(sketches.map((s, i) => (i === 1 ? decision("repository.write", "ws-1", "deny") : s)));
+  assert.equal(verifyChain(resealed, sha256).ok, true);
+  const atCheckpoint = { ok: false, count: 5, brokenAt: 3, eventId: "evt-3", problem: "CHECKPOINT_MISMATCH" };
+  assert.deepEqual(verifyAgainstCheckpoint(resealed, sha256, checkpoint), atCheckpoint);
+  assert.deepEqual(verifyFromCheckpoint(resealed[2], resealed.slice(3), sha256, checkpoint), atCheckpoint);
+
+  // Records removed from the end: the chain is shorter than a check once saw it, and nothing is left to name.
+  assert.deepEqual(verifyAgainstCheckpoint(events.slice(0, 2), sha256, checkpoint), { ok: false, count: 2, brokenAt: 3, eventId: null, problem: "CHECKPOINT_MISMATCH" });
+  assert.deepEqual(verifyFromCheckpoint(undefined, [], sha256, checkpoint), { ok: false, count: 3, brokenAt: 3, eventId: null, problem: "CHECKPOINT_MISMATCH" });
+
+  // A break of the chain's own comes first; one after the checkpoint is found from it; one before it only by a whole check.
+  const edited = events.map((e) => (e.seq === 2 ? { ...e, outcome: "deny" } : e));
+  assert.deepEqual(verifyAgainstCheckpoint(edited, sha256, checkpoint), { ok: false, count: 5, brokenAt: 2, eventId: "evt-2", problem: "HASH_MISMATCH" });
+  assert.equal(verifyFromCheckpoint(edited[2], edited.slice(3), sha256, checkpoint).ok, true, "what the checkpoint covers is trusted");
+  const late = events.map((e) => (e.seq === 4 ? { ...e, outcome: "tampered" } : e));
+  assert.deepEqual(verifyFromCheckpoint(late[2], late.slice(3), sha256, checkpoint), { ok: false, count: 5, brokenAt: 4, eventId: "evt-4", problem: "HASH_MISMATCH" });
+
+  // A record that cannot be named is still a finding, citing nothing it does not have.
+  const [finding] = findingsOf({ events: events.slice(0, 2), chain: verifyAgainstCheckpoint(events.slice(0, 2), sha256, checkpoint), complete: true });
+  assert.deepEqual([finding?.kind, finding?.id, finding?.evidenceIds], ["AUDIT_INTEGRITY_FAILURE", "AUDIT_INTEGRITY_FAILURE:record-3", []]);
 });
 
 test("every finding names the records it stands on, and the same records give the same findings", () => {

@@ -71,6 +71,12 @@ export const AUDIT_EVENTS = {
   "office.access.revoked": row("An employee attempt was stopped because something it had been given to read is no longer its to read.", "runId", "assignmentId", "cause"),
   "office.data.shared": row("A lead shared data with a part of its team: a source revision or a predecessor's hand-in (summary or full), by revision, recipient and origin.", "missionId", "recipient", "kind", "ref", "mode", "origin"),
   "office.run.network": row("What an employee's attempt reached on the network, summed up from the egress proxy's log of it (its digest seals the log).", "runId", "connections", "allowed", "refused", "limited", "hosts", "bytesIn", "bytesOut", "digest"),
+  // Durable work (0.8.2): what Orbit Web gave up on in the background, and the owner's act of trying it again.
+  "job.dead": row("A background job of Orbit Web failed its last attempt: it is kept, with its reason, until the account's owner has it tried again.", "jobId", "kind", "attempts", "cause"),
+  "job.requeued": row("The account's owner had a dead background job tried again.", "jobId", "kind"),
+  "dispatch.dead": row("A consumer of the office's events failed its last attempt at one event: the event is kept, with the reason, until the account's owner has it tried again.", "consumerId", "eventId", "eventType", "attempts", "cause"),
+  "dispatch.requeued": row("The account's owner had a consumer try an event it had given up on again.", "consumerId", "eventId", "eventType"),
+  "maintenance.retention": row("Orbit Web removed what it keeps only for a while -- records of handled events, expired idempotency keys, finished background jobs -- never an office event and never an audit record.", "inbox", "idempotencyKeys", "jobs", "inboxBefore", "jobsBefore"),
   // Runtime security (runtime.ts, ADR 0063): the DECISIONS about an attempt's protection -- never a kernel event, which is
   // telemetry and stays in its own bounded store.
   "runtime_security.protection.verified": row("An employee attempt's runtime protection was installed, read back and proven by a probe before anything it runs started.", "runId", "mode", "policy", "digest", "backend", "controls", "checks"),
@@ -143,11 +149,20 @@ export function seal(body: AuditBody, seq: number, previousHash: string | null, 
   return { ...clean, seq, previousHash, hash: hashOf(clean, seq, previousHash, sha256) };
 }
 
-export type ChainProblem = "SEQUENCE_GAP" | "LINK_MISMATCH" | "HASH_MISMATCH";
+// CHECKPOINT_MISMATCH (0.8.2): the record an earlier check held at its CHECKPOINT is gone, or no longer has the hash it
+// had then.
+export type ChainProblem = "SEQUENCE_GAP" | "LINK_MISMATCH" | "HASH_MISMATCH" | "CHECKPOINT_MISMATCH";
 
+// `eventId` null: the record where the chain breaks is no longer there (a chain shorter than its checkpoint).
 export type ChainCheck =
   | { ok: true; count: number; head: string | null }
-  | { ok: false; count: number; brokenAt: number; eventId: string; problem: ChainProblem };
+  | { ok: false; count: number; brokenAt: number; eventId: string | null; problem: ChainProblem };
+
+// (0.8.2) Where an earlier check of a chain held: its record at `seq` had `hash` (seq 0: nothing was checked yet).
+export interface ChainCheckpoint {
+  seq: number;
+  hash: string | null;
+}
 
 function bodyOf(event: AuditEvent): AuditBody {
   const { seq: _seq, previousHash: _previous, hash: _hash, ...body } = event;
@@ -171,4 +186,29 @@ export function verifyChain(events: readonly AuditEvent[], sha256: Sha256, after
     expected += 1;
   }
   return { ok: true, count: events.length, head: previous };
+}
+
+// (0.8.2) A CHECKPOINT is the head of an earlier check that held, and its record must still be there with the hash it
+// had: a record removed, or rewritten and re-sealed so that the chain holds again from its first record, is a break AT
+// the checkpoint -- never a reason to start the count over. `held` is the chain's record at the checkpoint as it is now.
+const checkpointBreak = (held: AuditEvent | undefined, checkpoint: ChainCheckpoint, count: number): ChainCheck | null =>
+  checkpoint.seq === 0 || (held !== undefined && held.seq === checkpoint.seq && held.hash === checkpoint.hash) ? null : { ok: false, count, brokenAt: checkpoint.seq, eventId: held?.eventId ?? null, problem: "CHECKPOINT_MISMATCH" };
+
+// A whole chain, from its first record, held also to its checkpoint (null: none yet). A break of the chain's own comes
+// first: it is where the chain stops holding.
+export function verifyAgainstCheckpoint(events: readonly AuditEvent[], sha256: Sha256, checkpoint: ChainCheckpoint | null): ChainCheck {
+  const whole = verifyChain(events, sha256);
+  if (!whole.ok || checkpoint === null) return whole;
+  return checkpointBreak(events[checkpoint.seq - 1], checkpoint, events.length) ?? whole;
+}
+
+// A chain checked from its checkpoint: `held` is its record at the checkpoint (undefined: there is none any more) and
+// `rest` every record after it -- the only ones hashed. What the checkpoint covers is trusted, so a record rewritten in
+// place before it is found only by a whole check.
+export function verifyFromCheckpoint(held: AuditEvent | undefined, rest: readonly AuditEvent[], sha256: Sha256, checkpoint: ChainCheckpoint): ChainCheck {
+  const count = checkpoint.seq + rest.length;
+  const broken = checkpointBreak(held, checkpoint, count);
+  if (broken !== null) return broken;
+  const check = verifyChain(rest, sha256, checkpoint);
+  return check.ok ? { ok: true, count, head: check.head } : { ...check, count };
 }

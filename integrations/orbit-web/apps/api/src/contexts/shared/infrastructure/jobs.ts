@@ -1,0 +1,315 @@
+// DURABLE JOBS (0.8.2): what Orbit Web does in the background and must not lose to a restart -- evaluating an incoming
+// event, sending a delivery, syncing a mailbox, the daily maintenance -- kept as rows of workforce.jobs, never in memory.
+//
+// A job is ENQUEUED once per (account, kind, dedup key): enqueuing the same key again is no new job, so a replayed event
+// or a doubled request makes one. Enqueued inside the caller's transaction, it exists exactly when what asked for it
+// does. A worker CLAIMS due jobs with FOR UPDATE SKIP LOCKED (two workers never take one job) under a LEASE: a token of
+// that claim and a time longer than the handler's deadline. Only the holder of the token settles the job, so an
+// answer that comes after the deadline -- the job already given up on, or claimed again -- changes nothing. A job whose
+// lease ran out with no outcome (its worker died) is claimed again and told so (`reclaimed`): a handler with an effect
+// outside Orbit Web commits an ATTEMPT row of its own before the call and the outcome after, and a reclaimed job that
+// finds an attempt with no outcome never sends again -- it leaves it for a person to reconcile.
+//
+// A failure is tried again after a growing pause (with jitter); after its last attempt the job is DEAD: kept with its
+// reason, recorded on its account's chain, listed for the owner, and tried again only by the owner's act (recorded too).
+// A handler may also DEFER (a provider said "retry after"): no attempt is spent. Finished jobs are removed by the
+// retention sweep after a while; a dead one stays until it is requeued.
+import { Inject, Injectable, Logger, type OnApplicationBootstrap, type OnApplicationShutdown } from "@nestjs/common";
+import { randomUUID } from "node:crypto";
+import { Db, jsonParam, type Row } from "../../../infra/db/db.js";
+import { AuditService } from "../../../modules/governance/audit.service.js";
+import { systemContext, type GovernanceContext } from "../../../modules/auth/principal.js";
+
+export const JOB_STATES = ["ready", "leased", "retry_wait", "done", "dead", "cancelled"] as const;
+export type JobState = (typeof JOB_STATES)[number];
+
+export interface JobRecord {
+  id: string;
+  accountId: string;
+  kind: string;
+  dedupKey: string;
+  state: JobState;
+  payload: Record<string, unknown>;
+  runAt: string;
+  attempts: number;
+  maxAttempts: number;
+  lastError: string | null;
+  createdAt: string;
+  updatedAt: string;
+  finishedAt: string | null;
+}
+
+export interface JobContext {
+  // Aborted at the handler's deadline: whatever it does after is not waited for, and settles nothing.
+  signal: AbortSignal;
+  // This try is the job's n-th (from 1).
+  attempt: number;
+  // The try before this one was claimed and never settled (its worker stopped): an effect it may have started is the
+  // handler's to find in its own attempt rows -- never to repeat blindly.
+  reclaimed: boolean;
+}
+
+// Done (nothing), or not now: tried again at `deferUntil`, the attempt not counted (a provider's "retry after").
+export type JobOutcome = undefined | { deferUntil: string };
+
+export interface JobHandler {
+  kind: string;
+  // The longest one try may take; the lease is longer.
+  deadlineMs: number;
+  maxAttempts?: number;
+  handle(job: JobRecord, ctx: JobContext): Promise<JobOutcome | void>;
+}
+
+export interface EnqueueOptions {
+  runAt?: string;
+  maxAttempts?: number;
+}
+
+const DEFAULT_MAX_ATTEMPTS = 8;
+const SWEEP_MS = 1000;
+const BATCH = 8;
+const LEASE_MARGIN_MS = 30_000;
+const KIND = /^[a-z][a-z0-9_.-]{0,63}$/;
+// (The table allows twice as much: its check reads the payload as PostgreSQL prints it, with spaces.)
+const MAX_PAYLOAD_BYTES = 8192;
+
+// The pause before the next try: 5 s, 10 s, 20 s ... at most an hour, with a quarter of jitter either way.
+export const backoffMs = (attempts: number, random: () => number = Math.random): number => Math.round(Math.min(3_600_000, 5000 * 2 ** Math.max(0, attempts - 1)) * (0.75 + random() * 0.5));
+
+const iso = (v: unknown): string => (v instanceof Date ? v.toISOString() : String(v));
+const isoOrNull = (v: unknown): string | null => (v === null || v === undefined ? null : iso(v));
+const brief = (err: unknown): string => (err instanceof Error ? err.message : String(err)).slice(0, 1000);
+
+export const jobOf = (r: Row): JobRecord => ({
+  id: String(r.id),
+  accountId: String(r.account_id),
+  kind: String(r.kind),
+  dedupKey: String(r.dedup_key),
+  state: String(r.state) as JobState,
+  payload: r.payload as Record<string, unknown>,
+  runAt: iso(r.run_at),
+  attempts: Number(r.attempts),
+  maxAttempts: Number(r.max_attempts),
+  lastError: r.last_error === null ? null : String(r.last_error),
+  createdAt: iso(r.created_at),
+  updatedAt: iso(r.updated_at),
+  finishedAt: isoOrNull(r.finished_at),
+});
+
+@Injectable()
+export class JobQueue implements OnApplicationBootstrap, OnApplicationShutdown {
+  private readonly logger = new Logger("Jobs");
+  private readonly handlers = new Map<string, JobHandler>();
+  private readonly running = new Set<Promise<void>>();
+  private timer: NodeJS.Timeout | null = null;
+  private sweeping: Promise<void> | null = null;
+  private again = false;
+  private stopped = false;
+
+  constructor(
+    @Inject(Db) private readonly db: Db,
+    @Inject(AuditService) private readonly audit: AuditService,
+  ) {}
+
+  register(handler: JobHandler): void {
+    if (!KIND.test(handler.kind)) throw new Error(`a job kind is a lowercase word: ${handler.kind}`);
+    if (this.handlers.has(handler.kind)) throw new Error(`job kind ${handler.kind} is handled twice`);
+    this.handlers.set(handler.kind, handler);
+  }
+
+  onApplicationBootstrap(): void {
+    this.timer = setInterval(() => this.kick(), SWEEP_MS);
+    this.timer.unref();
+    this.kick();
+  }
+
+  async onApplicationShutdown(): Promise<void> {
+    this.stopped = true;
+    if (this.timer !== null) clearInterval(this.timer);
+    await this.sweeping?.catch(() => undefined);
+    await Promise.allSettled([...this.running]);
+  }
+
+  // One job of `kind` for this key -- the one already there when the key was enqueued before (whatever became of it).
+  // In the caller's transaction when there is one; the worker is woken once it commits.
+  async enqueue(accountId: string, kind: string, dedupKey: string, payload: Record<string, unknown>, o: EnqueueOptions = {}): Promise<{ id: string; created: boolean }> {
+    if (!KIND.test(kind)) throw new Error(`a job kind is a lowercase word: ${kind}`);
+    if (dedupKey.length === 0 || dedupKey.length > 300) throw new Error("a job's dedup key is 1 to 300 characters");
+    if (Buffer.byteLength(jsonParam(payload)) > MAX_PAYLOAD_BYTES) throw new Error(`a job's payload is at most ${MAX_PAYLOAD_BYTES} bytes: keep ids, never content`);
+    const at = new Date().toISOString();
+    const inserted = await this.db.one(
+      `INSERT INTO workforce.jobs (id, account_id, kind, dedup_key, state, payload, run_at, attempts, max_attempts, created_at, updated_at)
+       VALUES ($1, $2, $3, $4, 'ready', $5, $6, 0, $7, $8, $8) ON CONFLICT (account_id, kind, dedup_key) DO NOTHING RETURNING id`,
+      [randomUUID(), accountId, kind, dedupKey, jsonParam(payload), o.runAt ?? at, o.maxAttempts ?? this.handlers.get(kind)?.maxAttempts ?? DEFAULT_MAX_ATTEMPTS, at],
+    );
+    this.db.afterCommit(() => this.kick());
+    if (inserted !== null) return { id: String(inserted.id), created: true };
+    const existing = await this.db.one("SELECT id FROM workforce.jobs WHERE account_id = $1 AND kind = $2 AND dedup_key = $3", [accountId, kind, dedupKey]);
+    return { id: String(existing?.id), created: false };
+  }
+
+  // A job not yet started is not wanted any more (what it was for ended): cancelled. A job under way is left to end.
+  async cancel(accountId: string, kind: string, dedupKey: string): Promise<boolean> {
+    const n = await this.db.run("UPDATE workforce.jobs SET state = 'cancelled', finished_at = now(), updated_at = now() WHERE account_id = $1 AND kind = $2 AND dedup_key = $3 AND state IN ('ready', 'retry_wait')", [accountId, kind, dedupKey]);
+    return n > 0;
+  }
+
+  async get(accountId: string, id: string): Promise<JobRecord | null> {
+    const row = await this.db.one("SELECT * FROM workforce.jobs WHERE account_id = $1 AND id = $2", [accountId, id]);
+    return row === null ? null : jobOf(row);
+  }
+
+  // The account's dead jobs, newest first.
+  async dead(accountId: string, limit = 100): Promise<JobRecord[]> {
+    return (await this.db.query("SELECT * FROM workforce.jobs WHERE account_id = $1 AND state = 'dead' ORDER BY updated_at DESC, id LIMIT $2", [accountId, limit])).map(jobOf);
+  }
+
+  // The owner tries a dead job again: its attempts start over, its last reason kept until the next try says otherwise.
+  async requeue(ctx: GovernanceContext, accountId: string, id: string): Promise<JobRecord | null> {
+    return this.db.tx(async () => {
+      const row = await this.db.one("UPDATE workforce.jobs SET state = 'ready', attempts = 0, run_at = now(), updated_at = now(), finished_at = NULL WHERE account_id = $1 AND id = $2 AND state = 'dead' RETURNING *", [accountId, id]);
+      if (row === null) return null;
+      const job = jobOf(row);
+      await this.audit.record(ctx, { type: "job.requeued", outcome: "requeued", accountId, data: { jobId: job.id, kind: job.kind } });
+      this.db.afterCommit(() => this.kick());
+      return job;
+    });
+  }
+
+  // Runs a sweep now (or right after the one under way).
+  kick(): void {
+    if (this.stopped) return;
+    if (this.sweeping !== null) {
+      this.again = true;
+      return;
+    }
+    this.sweeping = this.sweep()
+      .catch((err: unknown) => this.logger.error(`a job sweep failed: ${brief(err)}`))
+      .finally(() => {
+        this.sweeping = null;
+        if (this.again && !this.stopped) {
+          this.again = false;
+          this.kick();
+        }
+      });
+  }
+
+  // Resolves once no job of a handled kind is due or under way (tests; a clean shutdown).
+  async drained(timeoutMs = 10_000): Promise<void> {
+    const until = Date.now() + timeoutMs;
+    for (;;) {
+      await this.sweeping;
+      await Promise.allSettled([...this.running]);
+      const row = await this.db.one("SELECT count(*) AS n FROM workforce.jobs WHERE kind = ANY($1) AND ((state IN ('ready', 'retry_wait') AND run_at <= now()) OR state = 'leased')", [[...this.handlers.keys()]]);
+      if (Number(row?.n ?? 0) === 0 && this.running.size === 0) return;
+      if (Date.now() > until) throw new Error("jobs are still due or under way");
+      this.kick();
+      await new Promise((r) => setTimeout(r, 20));
+    }
+  }
+
+  private async sweep(): Promise<void> {
+    const kinds = [...this.handlers.keys()];
+    if (kinds.length === 0) return;
+    for (;;) {
+      if (this.stopped) return;
+      const free = BATCH - this.running.size;
+      if (free <= 0) return;
+      const claimed = await this.claim(kinds, free);
+      if (claimed.length === 0) return;
+      for (const c of claimed) this.start(c);
+    }
+  }
+
+  // Due jobs -- ready, waiting out a pause, or leased by a worker whose lease ran out -- taken under fresh leases (one
+  // token each). A job's lease outlives its handler's deadline, so only a stopped worker's job is ever reclaimed.
+  private async claim(kinds: string[], limit: number): Promise<{ job: JobRecord; token: string; reclaimed: boolean }[]> {
+    await this.reap(kinds);
+    const leaseSecs = kinds.map((k) => ((this.handlers.get(k)?.deadlineMs ?? 0) + LEASE_MARGIN_MS) / 1000);
+    const rows = await this.db.query(
+      `WITH due AS (
+         SELECT id, kind, state AS was FROM workforce.jobs
+         WHERE kind = ANY($1) AND ((state IN ('ready', 'retry_wait') AND run_at <= now()) OR (state = 'leased' AND lease_until < now()))
+         ORDER BY run_at, id LIMIT $2 FOR UPDATE SKIP LOCKED
+       ), lease AS (SELECT * FROM unnest($1::text[], $3::double precision[]) AS l(kind, secs))
+       UPDATE workforce.jobs j SET state = 'leased', lease_token = gen_random_uuid(), lease_until = now() + make_interval(secs => lease.secs),
+         attempts = j.attempts + 1, updated_at = now()
+       FROM due JOIN lease ON lease.kind = due.kind WHERE j.id = due.id RETURNING j.*, due.was`,
+      [kinds, limit, leaseSecs],
+    );
+    return rows.map((r) => ({ job: jobOf(r), token: String(r.lease_token), reclaimed: String(r.was) === "leased" }));
+  }
+
+  // A job whose worker stopped during its LAST attempt is not run again: dead, for the owner to look at -- one at a time,
+  // each with its record in the same transaction.
+  private async reap(kinds: string[]): Promise<void> {
+    const why = "its worker stopped during its last attempt";
+    for (;;) {
+      const reaped = await this.db.tx(async () => {
+        const row = await this.db.one(
+          `UPDATE workforce.jobs SET state = 'dead', lease_token = NULL, lease_until = NULL, updated_at = now(), last_error = $2
+           WHERE id = (SELECT id FROM workforce.jobs WHERE kind = ANY($1) AND state = 'leased' AND lease_until < now() AND attempts >= max_attempts ORDER BY lease_until, id LIMIT 1 FOR UPDATE SKIP LOCKED)
+           RETURNING *`,
+          [kinds, why],
+        );
+        if (row !== null) await this.recordDead(jobOf(row), why);
+        return row !== null;
+      });
+      if (!reaped) return;
+    }
+  }
+
+  private start(c: { job: JobRecord; token: string; reclaimed: boolean }): void {
+    const p = this.run(c).finally(() => this.running.delete(p));
+    this.running.add(p);
+  }
+
+  private async run({ job, token, reclaimed }: { job: JobRecord; token: string; reclaimed: boolean }): Promise<void> {
+    const handler = this.handlers.get(job.kind) as JobHandler;
+    const controller = new AbortController();
+    let timer: NodeJS.Timeout | undefined;
+    const deadline = new Promise<never>((_, reject) => {
+      timer = setTimeout(() => {
+        controller.abort();
+        reject(new Error(`it did not end within ${handler.deadlineMs} ms`));
+      }, handler.deadlineMs);
+    });
+    try {
+      const outcome = await Promise.race([handler.handle(job, { signal: controller.signal, attempt: job.attempts, reclaimed }), deadline]);
+      if (outcome !== undefined && outcome !== null && typeof outcome.deferUntil === "string") await this.defer(job, token, outcome.deferUntil);
+      else await this.done(job, token);
+    } catch (err) {
+      await this.failed(job, token, brief(err)).catch((e: unknown) => this.logger.error(`job ${job.id} (${job.kind}) could not be settled: ${brief(e)}`));
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  private async done(job: JobRecord, token: string): Promise<void> {
+    await this.db.run("UPDATE workforce.jobs SET state = 'done', lease_token = NULL, lease_until = NULL, finished_at = now(), updated_at = now() WHERE id = $1 AND lease_token = $2 AND state = 'leased'", [job.id, token]);
+  }
+
+  private async defer(job: JobRecord, token: string, until: string): Promise<void> {
+    await this.db.run("UPDATE workforce.jobs SET state = 'retry_wait', attempts = GREATEST(attempts - 1, 0), run_at = $3, lease_token = NULL, lease_until = NULL, updated_at = now() WHERE id = $1 AND lease_token = $2 AND state = 'leased'", [job.id, token, until]);
+  }
+
+  // A try failed: paused and tried again -- or, its last attempt spent, DEAD and recorded on its account's chain.
+  private async failed(job: JobRecord, token: string, why: string): Promise<void> {
+    if (job.attempts < job.maxAttempts) {
+      const at = new Date(Date.now() + backoffMs(job.attempts)).toISOString();
+      const n = await this.db.run("UPDATE workforce.jobs SET state = 'retry_wait', run_at = $3, last_error = $4, lease_token = NULL, lease_until = NULL, updated_at = now() WHERE id = $1 AND lease_token = $2 AND state = 'leased'", [job.id, token, at, why]);
+      if (n > 0) this.logger.warn(`job ${job.kind} ${job.id} failed (attempt ${job.attempts} of ${job.maxAttempts}), tried again at ${at}: ${why}`);
+      return;
+    }
+    await this.db.tx(async () => {
+      const n = await this.db.run("UPDATE workforce.jobs SET state = 'dead', last_error = $3, lease_token = NULL, lease_until = NULL, updated_at = now() WHERE id = $1 AND lease_token = $2 AND state = 'leased'", [job.id, token, why]);
+      if (n === 0) return;
+      await this.recordDead(job, why);
+    });
+  }
+
+  private async recordDead(job: JobRecord, why: string): Promise<void> {
+    this.logger.error(`job ${job.kind} ${job.id} is dead after ${job.attempts} attempt(s): ${why}`);
+    await this.audit.record(systemContext("orbit-web", job.accountId), { type: "job.dead", outcome: "dead", accountId: job.accountId, data: { jobId: job.id, kind: job.kind, attempts: job.attempts, cause: why.slice(0, 300) } });
+  }
+}

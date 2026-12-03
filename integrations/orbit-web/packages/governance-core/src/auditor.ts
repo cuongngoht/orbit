@@ -164,7 +164,7 @@ function integrity(input: AuditorInput): Finding[] {
   const { brokenAt, eventId, problem } = input.chain;
   const at = input.events.find((e) => e.eventId === eventId);
   const when = at?.recordedAt ?? "";
-  return [{ id: `AUDIT_INTEGRITY_FAILURE:${eventId}`, kind: "AUDIT_INTEGRITY_FAILURE", status: "CONFIRMED", severity: "critical", title: "The audit chain does not hold", summary: `Record ${brokenAt} fails its check (${problem}): it, or a record before it, was changed, removed or reordered.`, evidenceIds: [eventId], agentId: null, workspaceId: null, firstSeen: when, lastSeen: when, count: 1 }];
+  return [{ id: `AUDIT_INTEGRITY_FAILURE:${eventId ?? `record-${brokenAt}`}`, kind: "AUDIT_INTEGRITY_FAILURE", status: "CONFIRMED", severity: "critical", title: "The audit chain does not hold", summary: `Record ${brokenAt} fails its check (${problem}): it, or a record before it, was changed, removed or reordered.`, evidenceIds: eventId === null ? [] : [eventId], agentId: null, workspaceId: null, firstSeen: when, lastSeen: when, count: 1 }];
 }
 
 const RANK: Record<Severity, number> = { critical: 0, high: 1, medium: 2, low: 3 };

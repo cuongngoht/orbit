@@ -109,6 +109,15 @@ function eventOf(row: Row): AuditEvent {
   };
 }
 
+export interface AuditCheckpoint {
+  seq: number;
+  hash: string | null;
+  verifiedAt: string;
+  fullVerifiedAt: string | null;
+  // The record where the last check found the chain broken (null: it held).
+  brokenAt: number | null;
+}
+
 export interface AuditPageQuery {
   before?: number;
   limit: number;
@@ -204,6 +213,45 @@ export class AuditStore {
   // Every record of a chain, in the order it was recorded: what a check of the chain reads.
   async all(accountId: string | null): Promise<AuditEvent[]> {
     return (await this.db.query(`SELECT ${AUDIT_COLUMNS} FROM audit_events WHERE chain_id = $1 ORDER BY seq`, [chainOf(accountId)])).map(eventOf);
+  }
+
+  // The records of a chain after `seq`, in order: what a check from a checkpoint reads.
+  async since(accountId: string | null, seq: number): Promise<AuditEvent[]> {
+    return (await this.db.query(`SELECT ${AUDIT_COLUMNS} FROM audit_events WHERE chain_id = $1 AND seq > $2 ORDER BY seq`, [chainOf(accountId), seq])).map(eventOf);
+  }
+
+  // The record a chain holds at `seq` (null: none).
+  async at(accountId: string | null, seq: number): Promise<AuditEvent | null> {
+    const row = await this.db.one(`SELECT ${AUDIT_COLUMNS} FROM audit_events WHERE chain_id = $1 AND seq = $2`, [chainOf(accountId), seq]);
+    return row === null ? null : eventOf(row);
+  }
+
+  // (0.8.2) How far a chain was last verified to hold: its record at `seq` hashed `hash` (null: never verified).
+  async checkpoint(accountId: string | null): Promise<AuditCheckpoint | null> {
+    const row = await this.db.one("SELECT seq, hash, verified_at, full_verified_at, broken_at FROM governance.audit_checkpoints WHERE account_id = $1", [accountOrSystem(accountId)]);
+    return row === null ? null : { seq: Number(row.seq), hash: strOrNull(row.hash), verifiedAt: str(row.verified_at), fullVerifiedAt: strOrNull(row.full_verified_at), brokenAt: row.broken_at === null ? null : Number(row.broken_at) };
+  }
+
+  // A chain verified to hold up to `seq`: its checkpoint moves there, never back. `full`: verified from its first record,
+  // which also clears a break an earlier check found (a check from the checkpoint never does: it trusts what is before).
+  async moveCheckpoint(accountId: string | null, seq: number, hash: string | null, full: boolean): Promise<void> {
+    await this.db.query(
+      `INSERT INTO governance.audit_checkpoints (account_id, seq, hash, verified_at, full_verified_at) VALUES ($1, $2, $3, now(), CASE WHEN $4 THEN now() END)
+       ON CONFLICT (account_id) DO UPDATE SET seq = EXCLUDED.seq, hash = EXCLUDED.hash, verified_at = now(), full_verified_at = COALESCE(EXCLUDED.full_verified_at, governance.audit_checkpoints.full_verified_at),
+         broken_at = CASE WHEN $4 THEN NULL ELSE governance.audit_checkpoints.broken_at END
+       WHERE governance.audit_checkpoints.seq <= EXCLUDED.seq`,
+      [accountOrSystem(accountId), seq, hash, full],
+    );
+  }
+
+  // A chain a check found broken at `at`: its checkpoint stays where it was and keeps the place, so every check after it
+  // reads the chain whole until a whole check holds again.
+  async markBroken(accountId: string | null, at: number): Promise<void> {
+    await this.db.query(
+      `INSERT INTO governance.audit_checkpoints (account_id, seq, hash, verified_at, broken_at) VALUES ($1, 0, NULL, now(), $2)
+       ON CONFLICT (account_id) DO UPDATE SET broken_at = EXCLUDED.broken_at, verified_at = now()`,
+      [accountOrSystem(accountId), at],
+    );
   }
 
   // The records of a chain that occurred in [from, to), in order.

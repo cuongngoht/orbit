@@ -2230,6 +2230,101 @@ ALTER TABLE workforce.runs ADD COLUMN waiting_code text;
 CREATE INDEX conversation_runs_open_by_employee ON workforce.conversation_runs (account_id, employee_id) WHERE state IN ('requested', 'waiting', 'starting', 'running');
 `;
 
+// DURABLE WORK (Orbit Web 0.8.2): what Orbit Web does in the background survives a restart, and nothing it keeps only
+// for a while is kept for ever.
+//
+// - workforce.jobs: one row per piece of background work (an incoming event to evaluate, a delivery to send, a daily
+//   maintenance), unique per account, kind and dedup key -- enqueuing the same key again is no new job. A worker claims a
+//   due job under a lease (a token and a time); only the token's holder settles it. After its last attempt a job is DEAD,
+//   kept with its reason until the owner tries it again.
+// - workforce.consumer_inbox keeps a consumer's RETRY state (a failed handling is 'retrying', with when it is tried
+//   next), where 0.8.1 kept it in memory and lost it at every restart.
+// - workforce.events carry the id of the transaction that wrote them, and workforce.consumer_registrations keep each
+//   consumer's start and CURSOR on those ids: a consumer added by a release begins with what happens from then on
+//   (0.8.1's replayed up to 14 days of history), and a pass reads past the cursor instead of a window of days. A
+//   transaction id is what makes the cursor safe: every transaction below the oldest one still open has ended, so no
+//   event can appear below the cursor afterwards (a sequence number gives no such promise -- it is taken at the insert,
+//   not at the commit). The events 0.8.1 wrote carry none: they are a closed set, taken past legacy_seq.
+// - governance.audit_checkpoints: how far each chain was last verified, so a start (and a page of findings) checks what
+//   was recorded since, and a daily job checks each chain whole. The record at a checkpoint must still have the hash it
+//   had; a chain a check found broken keeps the record where (broken_at), and every check then reads it whole until a
+//   whole check holds again -- so a break found once is never hidden by the checks that trust the checkpoint.
+// - governance.approvals gains (account_id, id) as a key (what an intent's row refers to) and an index of what is due to
+//   expire, which a sweep expires (0.8.1 expired an approval only when somebody read it).
+//
+// Additive: new tables, nullable columns, a widened check (a superset, NOT VALID), indexes.
+const DURABLE_WORK = String.raw`
+CREATE TABLE workforce.jobs (
+  id uuid PRIMARY KEY,
+  account_id uuid NOT NULL REFERENCES app.accounts (id),
+  kind text NOT NULL CHECK (kind ~ '^[a-z][a-z0-9_.-]{0,63}$'),
+  dedup_key text NOT NULL CHECK (length(dedup_key) BETWEEN 1 AND 300),
+  state text NOT NULL CHECK (state IN ('ready', 'leased', 'retry_wait', 'done', 'dead', 'cancelled')),
+  -- Ids, never content: what a job needs it reads again from the records it names.
+  payload jsonb NOT NULL CHECK (octet_length(payload::text) <= 16384),
+  run_at timestamptz NOT NULL,
+  attempts integer NOT NULL DEFAULT 0 CHECK (attempts >= 0),
+  max_attempts integer NOT NULL CHECK (max_attempts BETWEEN 1 AND 100),
+  lease_token uuid,
+  lease_until timestamptz,
+  last_error text,
+  created_at timestamptz NOT NULL,
+  updated_at timestamptz NOT NULL,
+  finished_at timestamptz,
+  UNIQUE (account_id, kind, dedup_key),
+  UNIQUE (account_id, id),
+  CHECK ((state = 'leased') = (lease_token IS NOT NULL AND lease_until IS NOT NULL))
+);
+CREATE INDEX jobs_due ON workforce.jobs (run_at, id) WHERE state IN ('ready', 'retry_wait');
+CREATE INDEX jobs_leased ON workforce.jobs (lease_until) WHERE state = 'leased';
+CREATE INDEX jobs_dead ON workforce.jobs (account_id, updated_at DESC) WHERE state = 'dead';
+CREATE INDEX jobs_finished ON workforce.jobs (finished_at) WHERE state IN ('done', 'cancelled');
+CREATE TRIGGER jobs_account_fixed BEFORE UPDATE ON workforce.jobs FOR EACH ROW EXECUTE FUNCTION app.account_never_moves();
+
+ALTER TABLE workforce.consumer_inbox DROP CONSTRAINT consumer_inbox_outcome_check;
+ALTER TABLE workforce.consumer_inbox ADD CONSTRAINT consumer_inbox_outcome_check CHECK (outcome IN ('done', 'dead', 'retrying')) NOT VALID;
+ALTER TABLE workforce.consumer_inbox ADD COLUMN next_attempt_at timestamptz;
+ALTER TABLE workforce.consumer_inbox ADD CONSTRAINT consumer_inbox_retry_time CHECK ((outcome = 'retrying') = (next_attempt_at IS NOT NULL)) NOT VALID;
+CREATE INDEX consumer_inbox_retrying ON workforce.consumer_inbox (consumer_id, next_attempt_at) WHERE outcome = 'retrying';
+CREATE INDEX consumer_inbox_dead ON workforce.consumer_inbox (account_id, processed_at DESC) WHERE outcome = 'dead';
+CREATE INDEX consumer_inbox_done_at ON workforce.consumer_inbox (processed_at) WHERE outcome = 'done';
+
+ALTER TABLE workforce.events ADD COLUMN txid xid8;
+ALTER TABLE workforce.events ALTER COLUMN txid SET DEFAULT pg_current_xact_id();
+CREATE INDEX events_by_txid ON workforce.events (txid) WHERE txid IS NOT NULL;
+-- The events 0.8.1 wrote, by sequence: a closed set (every later event carries its transaction's id).
+CREATE INDEX events_legacy ON workforce.events (seq) WHERE txid IS NULL;
+
+CREATE TABLE workforce.consumer_registrations (
+  -- The deployment's: a consumer serves every account.
+  account_id uuid NOT NULL DEFAULT '00000000-0000-4000-8000-000000000001' REFERENCES app.accounts (id) CHECK (account_id = '00000000-0000-4000-8000-000000000001'),
+  consumer_id text PRIMARY KEY,
+  registered_at timestamptz NOT NULL,
+  -- The events 0.8.1 wrote (no transaction id): taken past this sequence number, everything at or below it settled.
+  legacy_seq bigint NOT NULL,
+  -- Its own events are those written by transaction from_xid on; every one written below cursor_xid is settled.
+  from_xid xid8 NOT NULL,
+  cursor_xid xid8 NOT NULL CHECK (cursor_xid >= from_xid)
+);
+-- The consumers 0.8.1 ran keep what they had not handled yet: the events of its window (14 days) they have no row for.
+INSERT INTO workforce.consumer_registrations (consumer_id, registered_at, legacy_seq, from_xid, cursor_xid)
+SELECT c, now(), COALESCE((SELECT min(seq) - 1 FROM workforce.events WHERE occurred_at > now() - interval '14 days'), (SELECT COALESCE(max(seq), 0) FROM workforce.events)), '0'::xid8, '0'::xid8
+FROM unnest(ARRAY['executive.notices', 'workforce.desk-measure', 'workforce.assistants', 'work.team', 'work.delivery', 'work.cascade', 'work.scheduler', 'execution.desk', 'execution.workspace-cleanup', 'execution.access']) AS c;
+
+CREATE TABLE governance.audit_checkpoints (
+  -- The chain's account (the system account's: the deployment's chain).
+  account_id uuid PRIMARY KEY REFERENCES app.accounts (id),
+  seq bigint NOT NULL CHECK (seq >= 0),
+  hash text,
+  verified_at timestamptz NOT NULL,
+  full_verified_at timestamptz,
+  broken_at bigint CHECK (broken_at IS NULL OR broken_at >= 1)
+);
+
+ALTER TABLE governance.approvals ADD CONSTRAINT approvals_account_id_id_key UNIQUE (account_id, id);
+CREATE INDEX approvals_due ON governance.approvals (expires_at) WHERE state IN ('pending', 'granted');
+`;
+
 // 0.8.0 is Orbit Web's first PostgreSQL release: ONE initial migration (the owner's decision -- no database of an earlier
 // build is upgraded; `cli/db.js reset` empties one). Later releases add migrations after it.
 export const MIGRATIONS: readonly Migration[] = [
@@ -2259,5 +2354,10 @@ ${EXECUTIVE}`,
     version: 5,
     name: "operational_office",
     sql: OPERATIONAL_OFFICE,
+  },
+  {
+    version: 6,
+    name: "durable_work",
+    sql: DURABLE_WORK,
   },
 ];

@@ -57,6 +57,11 @@ describe("the Enterprise API's door", () => {
     assert.equal(me.status, 200, JSON.stringify(me.body));
     assert.deepEqual(me.body as unknown as EnterpriseCallerView, { serviceAccountId: account.id, name: "Ticketing", departmentId: account.grant.departmentId, scopes: ["missions:create", "missions:read"], grantRevision: 1 });
     assert.equal(me.headers.get("cache-control"), "no-store");
+    // The scheme's name is case-insensitive (RFC 9110 11.1): the same key under "bearer" or "BEARER" is the same key.
+    for (const scheme of ["bearer", "BEARER"]) {
+      const anyCase = await answer(await call(h, "/api/v1/me", { headers: { authorization: `${scheme} ${key.secret}` } }));
+      assert.equal(anyCase.status, 200, `${scheme}: ${JSON.stringify(anyCase.body)}`);
+    }
     const none = await answer(await call(h, "/api/v1/me"));
     assert.deepEqual([none.status, codeOf(none)], [401, "api_key_required"]);
     assert.match(String(none.headers.get("www-authenticate")), /^Bearer realm=/);
@@ -167,6 +172,9 @@ describe("the Enterprise API where it is turned off, behind an access token, and
       assert.deepEqual([owner.status, codeOf(owner)], [401, "access_token_required"]);
       const malformed = await answer(await call(h, "/api/office/roster", { headers: { cookie: "orbit_web_access=%E0%A4%A" } }));
       assert.deepEqual([malformed.status, codeOf(malformed)], [401, "access_token_required"]);
+      // The access token is taken under any case of its scheme's name, as a key is.
+      const lower = await answer(await call(h, "/api/office/roster", { headers: { authorization: "bearer door-test-access-token-0123456789" } }));
+      assert.notEqual(codeOf(lower), "access_token_required", JSON.stringify(lower.body));
     } finally {
       await h.close();
     }

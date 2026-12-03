@@ -49,7 +49,7 @@ export function enterpriseOpenApi(): Record<string, unknown> {
         },
       },
       "/requests/{requestId}": {
-        get: { operationId: "getRequest", summary: "A request this service account made, as it stands", description: "Needs missions:create.", parameters: [ID_PATH("requestId", "The request.")], responses: { "200": { description: "The request.", content: json(ref("Request")) }, ...READ_ERRORS } },
+        get: { operationId: "getRequest", summary: "A request this service account made, as it stands", description: "Needs missions:create or missions:read.", parameters: [ID_PATH("requestId", "The request.")], responses: { "200": { description: "The request.", content: json(ref("Request")) }, ...READ_ERRORS } },
       },
       "/templates": {
         get: { operationId: "listTemplates", summary: "The templates this key may make missions from", description: "Needs missions:create.", responses: { "200": { description: "Each template, with the input it takes.", content: json({ type: "array", items: ref("Template") }) }, ...READ_ERRORS } },
@@ -132,14 +132,13 @@ export function enterpriseOpenApi(): Record<string, unknown> {
         },
         Mission: {
           type: "object",
-          required: ["id", "requestId", "externalRef", "departmentId", "template", "title", "status", "queuePosition", "createdAt", "updatedAt", "completedAt"],
+          required: ["id", "requestId", "externalRef", "departmentId", "template", "status", "queuePosition", "createdAt", "updatedAt", "completedAt"],
           properties: {
             id: uuid,
             requestId: nullable("string", { format: "uuid" }),
             externalRef: nullable("string"),
             departmentId: nullable("string", { format: "uuid" }),
             template: { oneOf: [{ type: "null" }, { type: "object", required: ["id", "revision"], properties: { id: uuid, revision: { type: "integer" } } }] },
-            title: { type: "string" },
             status: { type: "string", enum: [...EXTERNAL_MISSION_STATUSES] },
             queuePosition: nullable("integer"),
             createdAt: at,

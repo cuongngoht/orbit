@@ -79,7 +79,6 @@ const revisionOf = (type: string, payload: Record<string, unknown>): number | nu
 
 interface MissionFacts {
   id: string;
-  title: string;
   state: string;
   externalRef: string | null;
   templateId: string | null;
@@ -159,7 +158,6 @@ export class EnterpriseReadsService {
       externalRef: m.externalRef,
       departmentId: r.departmentId,
       template: m.templateId === null || m.templateRevision === null ? null : { id: m.templateId, revision: m.templateRevision },
-      title: m.title,
       status: this.statusOf(m),
       queuePosition: m.state === "open" ? await this.positionOf(p.accountId, missionId) : null,
       createdAt: m.createdAt,
@@ -236,7 +234,7 @@ export class EnterpriseReadsService {
 
   private async facts(orbitId: string, missionId: string): Promise<MissionFacts> {
     const r = await this.db.one(
-      `SELECT m.id, m.title, m.state, m.external_ref, m.template_id, m.template_revision, m.created_at, m.updated_at, a.id AS root_id, a.state AS root_state
+      `SELECT m.id, m.state, m.external_ref, m.template_id, m.template_revision, m.created_at, m.updated_at, a.id AS root_id, a.state AS root_state
          FROM workforce.missions m LEFT JOIN workforce.assignments a ON a.account_id = m.account_id AND a.mission_id = m.id AND a.parent_id IS NULL
         WHERE m.account_id = $1 AND m.id = $2`,
       [orbitId, missionId],
@@ -244,7 +242,6 @@ export class EnterpriseReadsService {
     if (r === null) throw missing("The mission");
     return {
       id: s(r.id),
-      title: s(r.title),
       state: s(r.state),
       externalRef: r.external_ref === null ? null : s(r.external_ref),
       templateId: r.template_id === null ? null : s(r.template_id),

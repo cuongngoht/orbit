@@ -85,6 +85,28 @@ describe("Settings › API access", () => {
     expect(await within(card).findByText("orbk_c0000002")).toBeInTheDocument();
   });
 
+  test("Copy says when this browser offers no clipboard, so the key -- shown once -- is copied by hand", async () => {
+    const issued: IssuedApiKey = { key: apiKey({ id: SECOND_KEY, prefix: "orbk_c0000002", lastUsedAt: null }), secret: ISSUED_SECRET };
+    office()
+      .on("POST", `${SA_PATH}/keys`, () => issued)
+      .on("GET", SA_PATH, () => serviceAccount({ keys: [issued.key, apiKey()], version: 2 }));
+    const had = Object.getOwnPropertyDescriptor(navigator, "clipboard");
+    Object.defineProperty(navigator, "clipboard", { value: undefined, configurable: true });
+    try {
+      renderLive(<ApiAccessSection />);
+      const card = await screen.findByRole("region", { name: "Ticketing" });
+      await userEvent.click(within(card).getByRole("button", { name: "Issue key" }));
+      await userEvent.click(within(card).getByRole("button", { name: "Issue key" }));
+      const dialog = await screen.findByRole("alertdialog");
+      await userEvent.click(within(dialog).getByRole("button", { name: "Copy" }));
+      expect(await within(dialog).findByText(/This browser does not let the page copy/)).toBeInTheDocument();
+      expect(within(dialog).getByRole("textbox", { name: "The new key" })).toHaveValue(ISSUED_SECRET);
+    } finally {
+      if (had === undefined) Reflect.deleteProperty(navigator, "clipboard");
+      else Object.defineProperty(navigator, "clipboard", had);
+    }
+  });
+
   test("a key that never expires is asked for as such, and a service account at its live-key limit is issued none", async () => {
     const full = serviceAccount({ keys: [apiKey(), apiKey({ id: SECOND_KEY, prefix: "orbk_c0000002" }), apiKey({ id: "c0000000-0000-4000-8000-000000000003", prefix: "orbk_c0000003" })] });
     const api = office([serviceAccount({ keys: [] }), { ...full, id: SA_HELPDESK, name: "Help desk" }])
@@ -169,6 +191,27 @@ describe("Settings › API access", () => {
     const saved = await screen.findByRole("region", { name: "Ticketing desk" });
     expect(saved.textContent).toContain("50 an hour");
     expect(saved.textContent).toContain("grant revision 3");
+  });
+
+  test("a retired template the grant still names is said as retired -- not as another department's -- and stays when its department is chosen again", async () => {
+    const api = office()
+      .on("GET", "/api/automation/templates", () => [missionTemplate({ state: "retired" }), missionTemplate({ id: TEMPLATE_INVOICE, name: "Invoice check", document: templateDocument({ target: { kind: "department", departmentId: DEPT_LEGAL } }) })])
+      .on("PATCH", SA_PATH, (body) => {
+        const b = body as { name: string; grant: ServiceAccountView["grant"] };
+        return serviceAccount({ version: 2, name: b.name, grant: { ...b.grant, revision: 2, createdBy: "owner:x", createdAt: "2026-11-22T10:00:00.000Z" } });
+      });
+    renderLive(<ApiAccessSection />);
+    const card = await screen.findByRole("region", { name: "Ticketing" });
+    await userEvent.click(within(card).getByRole("button", { name: "Edit" }));
+    const form = screen.getByRole("region", { name: "Edit Ticketing" });
+    const named = await within(form).findByRole("checkbox", { name: /^Support ticket/ });
+    expect(named).toBeChecked();
+    expect(named.closest("div")?.textContent).toContain("retired");
+    expect(named.closest("div")?.textContent).not.toContain("no longer for this department");
+    await userEvent.selectOptions(within(form).getByRole("combobox", { name: /Department it asks/ }), "Accounting");
+    expect(within(form).getByRole("checkbox", { name: /^Support ticket/ })).toBeChecked();
+    await userEvent.click(within(form).getByRole("button", { name: "Save" }));
+    await waitFor(() => expect((api.calls.find((c) => c.method === "PATCH")?.body as { grant: { templateIds: string[] } } | undefined)?.grant.templateIds).toEqual([TEMPLATE_TICKET]));
   });
 
   test("a new service account is offered only its department's active templates, and is sent with the grant it was given", async () => {

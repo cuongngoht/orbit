@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { cookieValue, hostnameOf, isSharedRead } from "./guards.js";
+import type { Request } from "express";
+import { bearerOf, cookieValue, hostnameOf, isSharedRead } from "./guards.js";
 
 test("the host name of a Host header", () => {
   assert.equal(hostnameOf("localhost:3000"), "localhost");
@@ -26,4 +27,10 @@ test("a link's token opens one thing before the access token: reading that share
     { method: "GET", path: "/api/sharedabc" },
     { method: "GET", path: "/api/sessions/abc/share" },
   ]) assert.equal(isSharedRead(r), false, `${r.method} ${r.path}`);
+});
+
+test("a Bearer credential, under any case of the scheme's name", () => {
+  const req = (authorization: string | undefined) => ({ headers: { authorization } }) as unknown as Request;
+  for (const auth of ["Bearer abc", "bearer abc", "BEARER  abc ", "Bearer\tabc"]) assert.equal(bearerOf(req(auth)), "abc", auth);
+  for (const auth of [undefined, "Basic abc", "Bearerabc", "abc", "Token abc"]) assert.equal(bearerOf(req(auth)), null, String(auth));
 });

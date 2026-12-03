@@ -61,8 +61,8 @@ export class AuthGuard implements CanActivate {
     if (principal.kind === "agent" || (principal.kind === "anonymous" && principal.agentNetwork)) return this.outsideGateway(req);
     if (resolved.apiKey === "stray") return this.refuse(req, HttpStatus.UNAUTHORIZED, "api_key_not_here", "A service account's key is taken by the Enterprise API (/api/v1) alone.", "api_key_elsewhere");
     if (rule === "external") {
-      const scope = this.reflector.getAllAndOverride<EnterpriseScope | null | undefined>(API_SCOPE, [context.getHandler(), context.getClass()]);
-      return this.external.admit(req, context.switchToHttp().getResponse<Response>(), resolved, scope);
+      const scopes = this.reflector.getAllAndOverride<readonly EnterpriseScope[] | null | undefined>(API_SCOPE, [context.getHandler(), context.getClass()]);
+      return this.external.admit(req, context.switchToHttp().getResponse<Response>(), resolved, scopes);
     }
     // An external system is never anything but the Enterprise API's caller (the resolver makes one on its door alone).
     if (principal.kind === "external") return this.refuse(req, HttpStatus.FORBIDDEN, "external_outside_api", "A service account reaches Orbit Web through the Enterprise API only.", "external_outside_api");

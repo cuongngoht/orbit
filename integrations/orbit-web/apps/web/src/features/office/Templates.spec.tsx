@@ -140,6 +140,38 @@ describe("Automation › Templates", () => {
     expect(saved.textContent).toContain("revision 3");
   });
 
+  test("a change keeps what the form does not change: an optional file stays optional, and an allowed value with a comma stays whole", async () => {
+    const tp = missionTemplate({
+      document: templateDocument({
+        deliverables: [
+          { name: "report.md", required: true },
+          { name: "draft.md", required: false },
+        ],
+        inputSchema: { type: "object", properties: { terms: { type: "string", enum: ["Net 30, EOM", "Net 60"] } }, required: ["terms"], additionalProperties: false },
+      }),
+    });
+    const api = office([tp]).on("PATCH", ONE, (body) => {
+      const b = body as { name: string; document: MissionTemplateView["document"] };
+      return missionTemplate({ name: b.name, document: b.document, version: 2, revision: 2 });
+    });
+    open();
+    const card = await screen.findByRole("listitem", { name: "Support ticket" });
+    expect(card.textContent).toContain("report.md, draft.md (optional)");
+    await userEvent.click(within(card).getByRole("button", { name: "Edit" }));
+    const form = screen.getByRole("region", { name: "Edit Support ticket" });
+    expect(within(within(form).getByRole("group", { name: "Field 1" })).getByRole("textbox", { name: /Allowed values/ })).toHaveValue("Net 30, EOM\nNet 60");
+    await userEvent.type(within(form).getByRole("textbox", { name: /^Name/ }), " (EU)");
+    await userEvent.click(within(form).getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(api.calls.some((c) => c.method === "PATCH")).toBe(true));
+    const sent = api.calls.find((c) => c.method === "PATCH")?.body as { name: string; document: MissionTemplateView["document"] };
+    expect(sent.name).toBe("Support ticket (EU)");
+    expect(sent.document.deliverables).toEqual([
+      { name: "report.md", required: true },
+      { name: "draft.md", required: false },
+    ]);
+    expect(sent.document.inputSchema.properties.terms?.enum).toEqual(["Net 30, EOM", "Net 60"]);
+  });
+
   test("a template is retired only once the owner confirms, against its version -- and is activated again the same way", async () => {
     let version = 1;
     const api = office().on("PATCH", ONE, (body) => {

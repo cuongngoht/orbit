@@ -110,7 +110,7 @@ function TemplateFacts({ tp, names }: { tp: MissionTemplateView; names: Names })
         )}
       </dd>
       <dt className={o.dt}>{t("office.template.facts.deliverables")}</dt>
-      <dd className={o.dd}>{d.deliverables.length === 0 ? t("office.template.noDeliverables") : d.deliverables.map((x) => x.name).join(", ")}</dd>
+      <dd className={o.dd}>{d.deliverables.length === 0 ? t("office.template.noDeliverables") : d.deliverables.map((x) => (x.required ? x.name : t("office.template.optionalFile", { name: x.name }))).join(", ")}</dd>
       <dt className={o.dt}>{t("office.template.facts.criteria")}</dt>
       <dd className={o.dd}>{d.acceptanceCriteria.length === 0 ? t("office.template.noCriteria") : d.acceptanceCriteria.join(" · ")}</dd>
       <dt className={o.dt}>{t("office.template.facts.terms")}</dt>
@@ -268,7 +268,7 @@ const numText = (n: number | undefined): string => (n === undefined ? "" : Strin
 function fieldDraftOf(row: number, name: string, f: TemplateInputField, required: boolean): FieldDraft {
   const min = f.type === "string" ? f.minLength : f.minimum;
   const max = f.type === "string" ? f.maxLength : f.maximum;
-  return { row, name, type: f.type, required, description: f.description ?? "", min: numText(min), max: numText(max), values: (f.enum ?? []).join(", ") };
+  return { row, name, type: f.type, required, description: f.description ?? "", min: numText(min), max: numText(max), values: (f.enum ?? []).join("\n") };
 }
 
 function draftOf(tp: MissionTemplateView | null): TemplateDraft {
@@ -298,8 +298,9 @@ function fieldOf(f: FieldDraft): TemplateInputField {
   if (f.type === "string") {
     if (min !== undefined) out.minLength = min;
     if (max !== undefined) out.maxLength = max;
+    // One per line: a value may hold a comma.
     const values = f.values
-      .split(",")
+      .split("\n")
       .map((v) => v.trim())
       .filter((v) => v.length > 0);
     if (values.length > 0) out.enum = values;
@@ -311,8 +312,10 @@ function fieldOf(f: FieldDraft): TemplateInputField {
   return out;
 }
 
-// What the draft says, as the document the API keeps; the research sources a template already had are kept as they are.
+// What the draft says, as the document the API keeps. What the form does not change is kept as it was: the research
+// sources a template already had, and whether each file it already named is required (a new one is).
 function documentOf(d: TemplateDraft, base: MissionTemplateView | null): Record<string, unknown> {
+  const wasRequired = new Map((base?.document.deliverables ?? []).map((x) => [x.name, x.required]));
   const properties: Record<string, TemplateInputField> = {};
   for (const f of d.fields) properties[f.name.trim()] = fieldOf(f);
   return {
@@ -323,7 +326,7 @@ function documentOf(d: TemplateDraft, base: MissionTemplateView | null): Record<
       .split(",")
       .map((x) => x.trim())
       .filter((x) => x.length > 0)
-      .map((name) => ({ name, required: true })),
+      .map((name) => ({ name, required: wasRequired.get(name) ?? true })),
     acceptanceCriteria: d.criteria
       .split("\n")
       .map((l) => l.trim())
@@ -368,7 +371,7 @@ function FieldEditor({ f, n, onChange, onRemove }: { f: FieldDraft; n: number; o
               <Input inputMode="numeric" value={f.max} onChange={(_, v) => onChange({ max: v.value })} />
             </Field>
             <Field label={t("office.template.form.fieldValues")}>
-              <Input value={f.values} onChange={(_, v) => onChange({ values: v.value })} />
+              <Textarea value={f.values} resize="vertical" onChange={(_, v) => onChange({ values: v.value })} />
             </Field>
           </>
         )}

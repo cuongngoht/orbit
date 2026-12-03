@@ -252,10 +252,12 @@ describe("the Enterprise API: intake, approvals, holds and reads", () => {
     assert.equal(mv.status, 200, mv.text);
     const view = mv.body as ExternalMissionView;
     assert.deepEqual(
-      { id: view.id, requestId: view.requestId, externalRef: view.externalRef, departmentId: view.departmentId, template: view.template, title: view.title, status: view.status, queuePosition: view.queuePosition, completedAt: view.completedAt },
-      { id, requestId: first.requestId, externalRef: "T-100", departmentId: support, template: { id: ticket.id, revision: 1 }, title: "Answer a support ticket", status: "in_review", queuePosition: null, completedAt: null },
+      { id: view.id, requestId: view.requestId, externalRef: view.externalRef, departmentId: view.departmentId, template: view.template, status: view.status, queuePosition: view.queuePosition, completedAt: view.completedAt },
+      { id, requestId: first.requestId, externalRef: "T-100", departmentId: support, template: { id: ticket.id, revision: 1 }, status: "in_review", queuePosition: null, completedAt: null },
     );
+    assert.equal("title" in view, false, "it gives no title: that is the owner's word");
     assert.equal(mv.text.includes(ids.Mai as string), false, "who works on it is the office's");
+    assert.equal(mv.text.includes("Answer a support ticket"), false, "and the mission's words are the owner's, as its template's are");
     const early = await call("GET", `/api/v1/missions/${id}/artifacts`, ticketing.secret);
     assert.deepEqual([early.status, codeOf(early)], [409, "mission_not_completed"]);
 
@@ -388,6 +390,25 @@ describe("the Enterprise API: intake, approvals, holds and reads", () => {
     assert.equal(templates.text.includes("[ticket]"), false, "a template's words are the owner's");
     await cancel((taken.body as EnterpriseRequestView).missionId);
     await cancel((elsewhere.body as EnterpriseRequestView).missionId);
+  });
+
+  test("a key that may read but no longer ask still reads the requests its service account made, as the scopes say", async () => {
+    const k = await keyFor("Asks, then reads");
+    const made = await ask(k, support, asks({ ticket: "Printer jam" }));
+    assert.equal(made.status, 202, made.text);
+    const requestId = (made.body as EnterpriseRequestView).requestId;
+    // The owner stops it asking: it keeps missions:read alone.
+    const now = ok<ServiceAccountView>(await b.get(`${SA}/${k.account.id}`));
+    ok(await b.send("PATCH", `${SA}/${k.account.id}`, { grant: { departmentId: support, scopes: ["missions:read"], templateIds: [ticket.id] } }, ifMatch(now.version)));
+    const read = await call("GET", `/api/v1/requests/${requestId}`, k.secret);
+    assert.equal(read.status, 200, read.text);
+    assert.equal((read.body as EnterpriseRequestView).missionId, (made.body as EnterpriseRequestView).missionId);
+    assert.deepEqual([(await ask(k, support, asks({ ticket: "Another" }))).status], [403], "and asks for nothing more");
+    // A key with neither scope reads no request.
+    const files = await keyFor("Reads files only", { scopes: ["artifacts:read"] });
+    const refusedRead = await call("GET", `/api/v1/requests/${requestId}`, files.secret);
+    assert.deepEqual([refusedRead.status, codeOf(refusedRead)], [403, "scope_missing"]);
+    await cancel((made.body as EnterpriseRequestView).missionId);
   });
 
   test("a policy that asks for approval: each request waits for the owner, who grants or rejects it; one nobody decides expires; one no longer current waits", async () => {

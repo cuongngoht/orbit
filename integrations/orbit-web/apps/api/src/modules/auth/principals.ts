@@ -19,7 +19,7 @@ import { parseSubnets } from "../../config/sandbox-config.js";
 import { APP_CONFIG } from "../../core/tokens.js";
 import { ApiKeyStore, looksLikeApiKey, type PresentedKey } from "../../infra/enterprise/api-keys.js";
 import { RunBindingStore, sha256, type RunBinding } from "../../infra/governance/stores.js";
-import { cookieValue, isEnterprisePath } from "../../infra/security/guards.js";
+import { bearerOf, cookieValue, isEnterprisePath } from "../../infra/security/guards.js";
 import { currentCorrelation } from "../../common/request-scope.js";
 import { AccountsService } from "./accounts.service.js";
 import { contextOf, type GovernanceContext, type Principal } from "./principal.js";
@@ -40,12 +40,6 @@ export interface Resolution {
   apiKey: KeyPresentation;
   // The live key's service account and grant, when `apiKey` is "presented".
   presented: PresentedKey | null;
-}
-
-// The bearer value of an Authorization header, when there is one.
-export function bearerOf(req: Request): string | null {
-  const auth = req.headers.authorization;
-  return typeof auth === "string" && auth.startsWith("Bearer ") ? auth.slice(7).trim() : null;
 }
 
 const unmapped = (address: string): string => (address.startsWith("::ffff:") ? address.slice(7) : address);

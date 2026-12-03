@@ -75,28 +75,17 @@ function One({ id }: { id: string }) {
 
 function List() {
   const { t } = useI18n();
-  const [shown, setShown] = useState<ApprovalFilter>("pending");
-  // Another state is another read: nothing of one state is shown as another's while it answers.
-  const first = useResource<ApprovalList>((signal) => listOf(shown, null, signal), [shown], { keepPrevious: false });
-  useAppEvent("approval.changed", () => void first.reload());
-  if (first.data === null) return first.error ? <MessageBar intent="error"><MessageBarBody>{first.error}</MessageBarBody></MessageBar> : <Spinner label={t("governance.approvals.reading")} />;
-  return <Shown key={shown} first={first.data} shown={shown} setShown={setShown} reload={() => void first.reload()} refreshError={first.refreshError} />;
-}
-
-function Shown({ first, shown, setShown, reload, refreshError }: { first: ApprovalList; shown: ApprovalFilter; setShown: (f: ApprovalFilter) => void; reload: () => void; refreshError: string | null }) {
-  const { t } = useI18n();
   const s = useParts();
-  const paged = usePagedList(first, {
-    itemsOf: (l: ApprovalList) => l.approvals,
-    cursorOf: (l: ApprovalList) => l.nextCursor ?? null,
-    fetchPage: (cursor, signal) => listOf(shown, cursor, signal),
-    idOf: (a: ApprovalView) => a.id,
-  });
-  const approvals = paged.items;
-  const names = useNames(approvals);
-  const counts = first.counts;
-  const total = counts?.[shown] ?? approvals.length;
-  const label = plural(total, shown === "all" ? t("governance.approvals.countNounAll") : t("governance.approvals.countNounFiltered", { state: shown }));
+  const [shown, setShown] = useState<ApprovalFilter>("pending");
+  // Another state is another read: nothing of one state is shown as another's while it answers. The choices stay where
+  // they are meanwhile, with the counts last read -- the one pressed keeps the keyboard's focus.
+  const first = useResource<ApprovalList>((signal) => listOf(shown, null, signal), [shown], { keepPrevious: false });
+  const [counts, setCounts] = useState<ApprovalList["counts"]>(undefined);
+  const read = first.data?.counts;
+  if (read !== undefined && read !== counts) setCounts(read);
+  useAppEvent("approval.changed", () => void first.reload());
+  const total = counts?.[shown] ?? first.data?.approvals.length;
+  const label = total === undefined ? t("governance.approvals.reading") : plural(total, shown === "all" ? t("governance.approvals.countNounAll") : t("governance.approvals.countNounFiltered", { state: shown }));
   return (
     <div className={s.page}>
       <Card
@@ -118,13 +107,32 @@ function Shown({ first, shown, setShown, reload, refreshError }: { first: Approv
           </div>
         }
       >
-        {refreshError !== null && (
+        {first.data === null && (first.error ? <MessageBar intent="error"><MessageBarBody>{first.error}</MessageBarBody></MessageBar> : <Spinner label={t("governance.approvals.reading")} />)}
+        {first.refreshError !== null && (
           <MessageBar intent="warning">
-            <MessageBarBody>{refreshError}</MessageBarBody>
+            <MessageBarBody>{first.refreshError}</MessageBarBody>
           </MessageBar>
         )}
-        {approvals.length === 0 && <EmptyState icon={<ShieldClearIcon size={22} />} tone="success" title={t("governance.approvals.emptyTitle")} body={t("governance.approvals.emptyBody")} />}
+        {first.data !== null && first.data.approvals.length === 0 && <EmptyState icon={<ShieldClearIcon size={22} />} tone="success" title={t("governance.approvals.emptyTitle")} body={t("governance.approvals.emptyBody")} />}
       </Card>
+      {first.data !== null && <Shown key={shown} first={first.data} shown={shown} reload={() => void first.reload()} />}
+    </div>
+  );
+}
+
+// One state's approvals, a page at a time.
+function Shown({ first, shown, reload }: { first: ApprovalList; shown: ApprovalFilter; reload: () => void }) {
+  const { t } = useI18n();
+  const paged = usePagedList(first, {
+    itemsOf: (l: ApprovalList) => l.approvals,
+    cursorOf: (l: ApprovalList) => l.nextCursor ?? null,
+    fetchPage: (cursor, signal) => listOf(shown, cursor, signal),
+    idOf: (a: ApprovalView) => a.id,
+  });
+  const approvals = paged.items;
+  const names = useNames(approvals);
+  return (
+    <>
       {approvals.map((a) => (
         <ApprovalCard key={a.id} approval={a} names={names} onChanged={reload} />
       ))}
@@ -140,7 +148,7 @@ function Shown({ first, shown, setShown, reload, refreshError }: { first: Approv
           </Button>
         </div>
       )}
-    </div>
+    </>
   );
 }
 

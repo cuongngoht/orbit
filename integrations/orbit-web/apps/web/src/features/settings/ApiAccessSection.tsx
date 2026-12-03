@@ -106,8 +106,10 @@ const moment = (iso: string): string => new Date(iso).toLocaleString(undefined, 
 const SA_PATH = "/api/enterprise/service-accounts";
 const saPath = (id: string): string => `${SA_PATH}/${encodeURIComponent(id)}`;
 
-// A template a service account of this department may use: active, and its missions go to the department.
-const forDepartment = (tp: MissionTemplateView, departmentId: string): boolean => tp.state === "active" && tp.document.target.kind === "department" && tp.document.target.departmentId === departmentId;
+// A template whose missions go to this department -- active or retired.
+const goesTo = (tp: MissionTemplateView, departmentId: string): boolean => tp.document.target.kind === "department" && tp.document.target.departmentId === departmentId;
+// A template a service account of this department may be given: active, and its missions go to the department.
+const forDepartment = (tp: MissionTemplateView, departmentId: string): boolean => tp.state === "active" && goesTo(tp, departmentId);
 
 // Runs one change, with the button busy while it runs and its refusal said beside it.
 function useAct() {
@@ -202,11 +204,15 @@ function KeyRow({ k, onRevoke }: { k: ApiKeyView; onRevoke: ((k: ApiKeyView) => 
 function SecretDialog({ issued, name, onClose }: { issued: IssuedApiKey; name: string; onClose: () => void }) {
   const { t } = useI18n();
   const s = useStyles();
-  const [copied, setCopied] = useState(false);
-  const copy = () => {
-    void navigator.clipboard?.writeText(issued.secret).then(
-      () => setCopied(true),
-      () => setCopied(false),
+  // Whether the key was copied, or this browser would not let the page copy it (no clipboard: a page that is not served
+  // over HTTPS, or a refusal) -- then it is copied by hand, from the field.
+  const [copy, setCopy] = useState<"idle" | "copied" | "unavailable">("idle");
+  const copyKey = () => {
+    const clipboard = typeof navigator === "undefined" ? undefined : (navigator.clipboard as Clipboard | undefined);
+    if (clipboard === undefined) return setCopy("unavailable");
+    void clipboard.writeText(issued.secret).then(
+      () => setCopy("copied"),
+      () => setCopy("unavailable"),
     );
   };
   return (
@@ -221,11 +227,16 @@ function SecretDialog({ issued, name, onClose }: { issued: IssuedApiKey; name: s
                 <MessageBarBody>{t("settings.apiAccess.secret.body")}</MessageBarBody>
               </MessageBar>
               <Input className={s.secret} readOnly value={issued.secret} aria-label={t("settings.apiAccess.secret.aria")} onFocus={(e) => e.currentTarget.select()} />
+              {copy === "unavailable" && (
+                <MessageBar intent="info">
+                  <MessageBarBody>{t("settings.apiAccess.secret.copyUnavailable")}</MessageBarBody>
+                </MessageBar>
+              )}
             </div>
           </DialogContent>
           <DialogActions>
-            <Button icon={<Copy16Regular />} onClick={copy}>
-              {copied ? t("settings.apiAccess.secret.copied") : t("settings.apiAccess.secret.copy")}
+            <Button icon={<Copy16Regular />} onClick={copyKey}>
+              {copy === "copied" ? t("settings.apiAccess.secret.copied") : t("settings.apiAccess.secret.copy")}
             </Button>
             <Button appearance="primary" onClick={onClose}>
               {t("settings.apiAccess.secret.done")}
@@ -359,7 +370,11 @@ function ServiceAccountForm({ initial, dir, onSaved, onCancel }: { initial: Serv
   const offered = dir.templates.filter((tp) => forDepartment(tp, d.departmentId) || d.templateIds.includes(tp.id));
   const limits = limitsOf(d);
   const ready = d.name.trim() !== "" && d.departmentId !== "" && d.scopes.length > 0 && limits !== null;
-  const chooseDepartment = (departmentId: string) => set({ departmentId, templateIds: d.templateIds.filter((id) => dir.templates.some((tp) => tp.id === id && forDepartment(tp, departmentId))) });
+  // Another department keeps only the templates that go to it -- a retired one the grant names too, which goes nowhere
+  // else: choosing its department again never takes it away unseen.
+  const chooseDepartment = (departmentId: string) => set({ departmentId, templateIds: d.templateIds.filter((id) => dir.templates.some((tp) => tp.id === id && goesTo(tp, departmentId))) });
+  const labelOf = (tp: MissionTemplateView): string =>
+    !goesTo(tp, d.departmentId) ? `${tp.name} (${t("settings.apiAccess.form.templateElsewhere")})` : tp.state === "retired" ? `${tp.name} (${t("settings.apiAccess.form.templateRetired")})` : tp.name;
   const save = () => {
     if (limits === null) return setError(t("settings.apiAccess.form.limitInvalid"));
     const grant: ServiceAccountGrant = { departmentId: d.departmentId, scopes: ENTERPRISE_SCOPES.filter((sc) => d.scopes.includes(sc)), templateIds: d.templateIds, limits };
@@ -426,7 +441,7 @@ function ServiceAccountForm({ initial, dir, onSaved, onCancel }: { initial: Serv
             </Text>
             {offered.map((tp) => (
               <div key={tp.id}>
-                <Checkbox checked={d.templateIds.includes(tp.id)} label={forDepartment(tp, d.departmentId) ? tp.name : `${tp.name} (${t("settings.apiAccess.form.templateElsewhere")})`} onChange={(_, v) => set({ templateIds: toggled(d.templateIds, tp.id, v.checked === true) })} />
+                <Checkbox checked={d.templateIds.includes(tp.id)} label={labelOf(tp)} onChange={(_, v) => set({ templateIds: toggled(d.templateIds, tp.id, v.checked === true) })} />
               </div>
             ))}
           </div>

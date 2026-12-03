@@ -4,7 +4,7 @@
 //
 //   GET  /api/v1/me                                         who the key is: its service account, and what its grant holds now
 //   POST /api/v1/departments/:id/missions                   ask its department for a mission from a template   missions:create
-//   GET  /api/v1/requests/:id                               a request it made, as it stands                    missions:create
+//   GET  /api/v1/requests/:id                               a request it made, as it stands                    missions:create or missions:read
 //   GET  /api/v1/templates                                  the templates its grant names, with their input    missions:create
 //   GET  /api/v1/missions/:id                               a mission one of its requests made                 missions:read
 //   GET  /api/v1/missions/:id/events                        what happened to it, numbered by the mission       missions:read
@@ -59,8 +59,10 @@ export class EnterpriseApiController {
     return answer.view;
   }
 
+  // A request is read by the key that may make one and by one that may read what they made: a service account the owner
+  // stopped asking still learns the mission a request waiting for approval was given.
   @Get("requests/:requestId")
-  @ExternalApi("missions:create")
+  @ExternalApi(["missions:create", "missions:read"])
   request(@Param("requestId") requestId: string, @Req() req: Request): Promise<EnterpriseRequestView> {
     return this.reads.request(this.key(req), requestId);
   }

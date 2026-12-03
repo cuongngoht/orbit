@@ -51,6 +51,28 @@ describe("approvals", () => {
     expect(reads(api).at(-1)).toBe("/api/governance/approvals?state=rejected&limit=50");
   });
 
+  test("choosing another state keeps the choices where they are: the one pressed keeps the keyboard's focus while it reads", async () => {
+    let answer: (l: ApprovalList) => void = () => undefined;
+    fakeApi().on("GET", "/api/governance/approvals", (_, url): ApprovalList | Promise<ApprovalList> => {
+      if (url.searchParams.get("state") === "rejected") return new Promise<ApprovalList>((r) => (answer = r));
+      return { approvals: [approval({ id: "apr-1", summary: "First waiting" })], nextCursor: null, counts: COUNTS };
+    });
+    renderLive(<GovernanceView page="approvals" item={null} go={vi.fn()} account={ACCOUNT} />);
+    expect(await screen.findByText(/First waiting/)).toBeInTheDocument();
+    const rejected = screen.getByRole("button", { name: "Rejected (2)" });
+    await userEvent.click(rejected);
+    // While the other state is read, its choices stay, with their counts, and the pressed one keeps the focus.
+    expect(screen.getByRole("button", { name: "Rejected (2)" })).toBe(rejected);
+    expect(rejected).toHaveFocus();
+    expect(rejected).toHaveAttribute("aria-pressed", "true");
+    expect(screen.getByRole("progressbar", { name: "Reading approvals…" })).toBeInTheDocument();
+    answer({ approvals: [approval({ id: "apr-9", summary: "Turned down", state: "rejected" })], nextCursor: null, counts: COUNTS });
+    expect(await screen.findByText(/Turned down/)).toBeInTheDocument();
+    expect(screen.queryByText(/First waiting/)).toBeNull();
+    expect(screen.getByRole("button", { name: "Rejected (2)" })).toBe(rejected);
+    expect(rejected).toHaveFocus();
+  });
+
   test("a link to one approval reads that one, however old -- and says so when there is none", async () => {
     const api = fakeApi()
       .on("GET", "/api/governance/approvals/apr-old", () => approval({ id: "apr-old", summary: "From last year", state: "consumed", outcome: "pushed it", result: "ok" }))

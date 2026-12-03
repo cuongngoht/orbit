@@ -79,10 +79,15 @@ const decoded = (v: string): string | null => {
   }
 };
 
-function presentedToken(req: Request): string | null {
+// The credential an Authorization header carries under the Bearer scheme -- whose name is case-insensitive (RFC 9110
+// 11.1): "Bearer", "bearer" and "BEARER" carry the same one. Null when the header names no Bearer credential.
+export function bearerOf(req: Request): string | null {
   const auth = req.headers.authorization;
-  if (typeof auth === "string" && auth.startsWith("Bearer ")) return auth.slice(7);
-  return cookieValue(req.headers.cookie, ACCESS_COOKIE);
+  return typeof auth === "string" && /^bearer[ \t]/i.test(auth) ? auth.slice(7).trim() : null;
+}
+
+function presentedToken(req: Request): string | null {
+  return bearerOf(req) ?? cookieValue(req.headers.cookie, ACCESS_COOKIE);
 }
 
 const OPEN_PATHS = new Set(["/api/health", "/api/access"]);

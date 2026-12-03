@@ -21,9 +21,9 @@ const line = (v: unknown, max: number): string | null => {
   return t.length > 0 && t.length <= max && !CONTROL.test(t) ? t : null;
 };
 
-// What a service account may be granted. `missions:create`: ask its department for missions made from its templates.
-// `missions:read`: read those requests and missions, and their events. `artifacts:read`: read the results the owner
-// accepted.
+// What a service account may be granted. `missions:create`: ask its department for missions made from its templates,
+// and read the requests it made. `missions:read`: read those requests and missions, and their events. `artifacts:read`:
+// read the results the owner accepted.
 export const ENTERPRISE_SCOPES = ["missions:create", "missions:read", "artifacts:read"] as const;
 export type EnterpriseScope = (typeof ENTERPRISE_SCOPES)[number];
 export const isEnterpriseScope = (v: unknown): v is EnterpriseScope => (ENTERPRISE_SCOPES as readonly unknown[]).includes(v);
@@ -178,7 +178,8 @@ export interface EnterpriseRequestView {
   updatedAt: string;
 }
 
-// A mission as an external system sees it: where it stands, never who works on it or what they said.
+// A mission as an external system sees it: where it stands, never who works on it or what they said -- nor the owner's
+// words of it (its title, goal, criteria), which its template's view withholds too.
 export const EXTERNAL_MISSION_STATUSES = ["queued", "working", "waiting", "in_review", "cancelling", "completed", "cancelled", "failed"] as const;
 export type ExternalMissionStatus = (typeof EXTERNAL_MISSION_STATUSES)[number];
 
@@ -188,7 +189,6 @@ export interface ExternalMissionView {
   externalRef: string | null;
   departmentId: string | null;
   template: { id: string; revision: number } | null;
-  title: string;
   status: ExternalMissionStatus;
   queuePosition: number | null;
   createdAt: string;

@@ -5,8 +5,8 @@
 //   2. a live key of an active service account          (401, with WWW-Authenticate) -- and an address that keeps
 //                                                        failing waits (429): each minute's first failure of an address
 //                                                        is recorded, never each one
-//   3. the route's scope, held by the key's grant        (403, recorded; a route that names no scope is refused to
-//                                                        every key -- it fails closed)
+//   3. the route's scope (one of them, when it takes     (403, recorded; a route that names no scope is refused to
+//      several), held by the key's grant                 every key -- it fails closed)
 //   4. the key's rate, then its account's                (429, with Retry-After)
 //
 // A refusal never says which part of a key failed (revoked, expired, disabled, a wrong secret, an account that is not
@@ -38,14 +38,15 @@ export class ExternalGate {
     @Inject(AuthHooks) private readonly hooks: AuthHooks,
   ) {}
 
-  // `scope`: what the route declared (@ExternalApi) -- null for any live key, undefined when it declared nothing.
-  async admit(req: Request, res: Response, resolved: Resolution, scope: EnterpriseScope | null | undefined): Promise<true> {
+  // `scopes`: what the route declared (@ExternalApi), one of which the grant must hold -- null for any live key, undefined
+  // when it declared nothing.
+  async admit(req: Request, res: Response, resolved: Resolution, scopes: readonly EnterpriseScope[] | null | undefined): Promise<true> {
     if (!this.config.enterpriseApi.enabled) throw new ApiError(HttpStatus.NOT_FOUND, "enterprise_api_off", "This Orbit Web does not offer the Enterprise API.");
     const p = resolved.presented;
     if (resolved.apiKey !== "presented" || p === null) return this.unauthenticated(req, res, resolved);
-    if (scope === undefined || (scope !== null && !p.scopes.includes(scope))) {
+    if (scopes === undefined || (scopes !== null && !scopes.some((s) => p.scopes.includes(s)))) {
       await this.hooks.refused(contextOf(resolved.principal), { kind: "authz", route: routeOf(req), cause: "scope_missing", change: isChange(req) });
-      throw new ApiError(HttpStatus.FORBIDDEN, "scope_missing", `This key's grant does not hold ${scope ?? "what this route needs"}.`);
+      throw new ApiError(HttpStatus.FORBIDDEN, "scope_missing", `This key's grant does not hold ${scopes === undefined || scopes === null || scopes.length === 0 ? "what this route needs" : scopes.join(" or ")}.`);
     }
     const now = new Date().toISOString();
     this.within(res, await this.rates.count(p.accountId, `key:${p.credentialId}`, now, { limit: this.config.enterpriseApi.perKeyPerMinute, windowMs: MINUTE_MS }));

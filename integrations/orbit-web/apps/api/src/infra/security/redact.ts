@@ -12,6 +12,8 @@ const shape = (body: string): RegExp => new RegExp(START + body, "g");
 const TOKEN_SHAPES: { re: RegExp; as: string }[] = [
   // Orbit Web's own Enterprise API keys (orbk_<key id>_<secret>), whole or cut short.
   { re: shape(String.raw`orbk_[0-9a-f]{8}-[0-9a-f-]{27}_[A-Za-z0-9_-]+`), as: "[redacted-orbit-key]" },
+  // An event source's signing secret (orbwh_<secret>, 0.8.2), whole or cut short.
+  { re: shape(String.raw`orbwh_[A-Za-z0-9_-]{16,}`), as: "[redacted-webhook-secret]" },
   // GitHub tokens: classic and OAuth (gho_, ghp_, ghu_, ghs_, ghr_) and fine-grained personal access tokens.
   { re: shape(String.raw`gh[pousr]_[A-Za-z0-9]{30,255}\b`), as: "[redacted-github-token]" },
   { re: shape(String.raw`github_pat_[A-Za-z0-9_]{22,255}\b`), as: "[redacted-github-token]" },

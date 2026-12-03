@@ -7,7 +7,9 @@
 //   3. an agent anywhere else (its token, or its network)   refused (403) and recorded: it is reaching outside its door
 //   4. a service account's key anywhere but /api/v1         refused (401) and recorded: a key is the Enterprise API's
 //   5. the Enterprise API (0.8.2)                           a live key whose grant holds the route's scope, within its
-//                                                           rate (external-gate.ts), and nothing else
+//                                                           rate (external-gate.ts), and nothing else -- but an event
+//                                                           source's webhook (@Hook), which its route holds to its
+//                                                           source's signature
 //   6. a public route                                       passes (the sign-in itself, the health check, a link)
 //   7. anything else                                        the OWNER of a browser session: a user of this deployment
 //                                                           signed in from this browser, the session valid by its user,
@@ -60,6 +62,7 @@ export class AuthGuard implements CanActivate {
     if (rule === "agent") return principal.kind === "agent" ? true : this.refuse(req, HttpStatus.UNAUTHORIZED, "run_token_required", "The agent gateway answers a running chat run's own token only.", "no_run_token");
     if (principal.kind === "agent" || (principal.kind === "anonymous" && principal.agentNetwork)) return this.outsideGateway(req);
     if (resolved.apiKey === "stray") return this.refuse(req, HttpStatus.UNAUTHORIZED, "api_key_not_here", "A service account's key is taken by the Enterprise API (/api/v1) alone.", "api_key_elsewhere");
+    if (rule === "hook") return this.external.admitHook();
     if (rule === "external") {
       const scopes = this.reflector.getAllAndOverride<readonly EnterpriseScope[] | null | undefined>(API_SCOPE, [context.getHandler(), context.getClass()]);
       return this.external.admit(req, context.switchToHttp().getResponse<Response>(), resolved, scopes);

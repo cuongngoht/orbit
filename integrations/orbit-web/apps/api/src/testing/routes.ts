@@ -15,6 +15,8 @@ export interface Route {
   agent: boolean;
   // The Enterprise API's (@ExternalApi, 0.8.2).
   external: boolean;
+  // An event source's webhook (@Hook, 0.8.2).
+  hook: boolean;
 }
 
 const pathsOf = (v: unknown): string[] => (Array.isArray(v) ? v.map(String) : [String(v ?? "")]);
@@ -32,7 +34,7 @@ export function routesOf(h: Harness): Route[] {
         if (name === "constructor" || typeof handler !== "function" || Reflect.getMetadata(PATH_METADATA, handler) === undefined) continue;
         const method = RequestMethod[Reflect.getMetadata(METHOD_METADATA, handler) as number] as string;
         const rule = (Reflect.getMetadata(ROUTE_RULE, handler) as string | undefined) ?? classRule;
-        for (const base of pathsOf(Reflect.getMetadata(PATH_METADATA, controller))) for (const own of pathsOf(Reflect.getMetadata(PATH_METADATA, handler))) routes.push({ method, path: joined(base, own), open: rule === "public", agent: rule === "agent", external: rule === "external" });
+        for (const base of pathsOf(Reflect.getMetadata(PATH_METADATA, controller))) for (const own of pathsOf(Reflect.getMetadata(PATH_METADATA, handler))) routes.push({ method, path: joined(base, own), open: rule === "public", agent: rule === "agent", external: rule === "external", hook: rule === "hook" });
       }
     }
   }

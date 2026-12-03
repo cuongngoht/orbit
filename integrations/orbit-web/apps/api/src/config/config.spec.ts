@@ -148,15 +148,15 @@ test("a standing setup code is the operator's: off unless set, held to a printed
 });
 
 test("the Enterprise API is on unless an operator turns it off -- never in a trial -- and its rates are bounded", () => {
-  assert.deepEqual(loadConfig({}).enterpriseApi, { enabled: true, perKeyPerMinute: 120, perAccountPerMinute: 600, failuresPerMinute: 30 });
+  assert.deepEqual(loadConfig({}).enterpriseApi, { enabled: true, perKeyPerMinute: 120, perAccountPerMinute: 600, failuresPerMinute: 30, hooksPerSourcePerMinute: 300 });
   assert.equal(loadConfig({ ORBIT_WEB_ENTERPRISE_API: "0" }).enterpriseApi.enabled, false);
   assert.equal(loadConfig({ ORBIT_WEB_ENTERPRISE_API: "1" }).enterpriseApi.enabled, true);
   assert.equal(loadConfig({ ORBIT_WEB_TRIAL: "1" }).enterpriseApi.enabled, false, "a trial's login is public: no external system calls it");
   assert.equal(loadConfig({ ORBIT_WEB_TRIAL: "1", ORBIT_WEB_ENTERPRISE_API: "1" }).enterpriseApi.enabled, false);
   assert.throws(() => loadConfig({ ORBIT_WEB_ENTERPRISE_API: "yes" }), /ORBIT_WEB_ENTERPRISE_API must be 1/);
-  const set = loadConfig({ ORBIT_WEB_API_RATE_PER_KEY: "30", ORBIT_WEB_API_RATE_PER_ACCOUNT: "90", ORBIT_WEB_API_FAILURES_PER_MINUTE: "5" }).enterpriseApi;
-  assert.deepEqual([set.perKeyPerMinute, set.perAccountPerMinute, set.failuresPerMinute], [30, 90, 5]);
-  for (const name of ["ORBIT_WEB_API_RATE_PER_KEY", "ORBIT_WEB_API_RATE_PER_ACCOUNT", "ORBIT_WEB_API_FAILURES_PER_MINUTE"]) {
+  const set = loadConfig({ ORBIT_WEB_API_RATE_PER_KEY: "30", ORBIT_WEB_API_RATE_PER_ACCOUNT: "90", ORBIT_WEB_API_FAILURES_PER_MINUTE: "5", ORBIT_WEB_HOOK_RATE_PER_SOURCE: "12" }).enterpriseApi;
+  assert.deepEqual([set.perKeyPerMinute, set.perAccountPerMinute, set.failuresPerMinute, set.hooksPerSourcePerMinute], [30, 90, 5, 12]);
+  for (const name of ["ORBIT_WEB_API_RATE_PER_KEY", "ORBIT_WEB_API_RATE_PER_ACCOUNT", "ORBIT_WEB_API_FAILURES_PER_MINUTE", "ORBIT_WEB_HOOK_RATE_PER_SOURCE"]) {
     assert.throws(() => loadConfig({ [name]: "0" }), ConfigError, name);
     assert.throws(() => loadConfig({ [name]: "many" }), ConfigError, name);
   }

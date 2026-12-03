@@ -9,6 +9,9 @@
 //      several), held by the key's grant                 every key -- it fails closed)
 //   4. the key's rate, then its account's                (429, with Retry-After)
 //
+// An event source's webhook (@Hook, /api/v1/hooks/...) is held to 1 alone here: its signature, its rates and an address's
+// failures are its route's (contexts/automation/application/hook-intake.service.ts).
+//
 // A refusal never says which part of a key failed (revoked, expired, disabled, a wrong secret, an account that is not
 // active): one answer for all.
 import { HttpStatus, Inject, Injectable } from "@nestjs/common";
@@ -51,6 +54,13 @@ export class ExternalGate {
     const now = new Date().toISOString();
     this.within(res, await this.rates.count(p.accountId, `key:${p.credentialId}`, now, { limit: this.config.enterpriseApi.perKeyPerMinute, windowMs: MINUTE_MS }));
     this.within(res, await this.rates.count(p.accountId, "account", now, { limit: this.config.enterpriseApi.perAccountPerMinute, windowMs: MINUTE_MS }));
+    return true;
+  }
+
+  // An event source's webhook (@Hook): no key -- its route checks its source's signature as it reads the body. Offered
+  // where the Enterprise API is, and nowhere else.
+  admitHook(): true {
+    if (!this.config.enterpriseApi.enabled) throw new ApiError(HttpStatus.NOT_FOUND, "enterprise_api_off", "This Orbit Web does not offer the Enterprise API.");
     return true;
   }
 

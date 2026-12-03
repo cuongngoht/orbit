@@ -34,3 +34,4 @@ export * from "./mcp-servers.js";
 export * from "./desks.js";
 export * from "./runtime-security.js";
 export * from "./enterprise.js";
+export * from "./automation.js";

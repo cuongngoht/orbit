@@ -78,8 +78,14 @@ function cleanParam(p: Param): unknown {
   return p;
 }
 
-// A JSON value as the text of a jsonb parameter, with every string cleaned the same way.
-export const jsonParam = (value: unknown): string => JSON.stringify(value, (_key, v: unknown) => (typeof v === "string" ? cleanText(v) : v));
+// Half of a surrogate pair, alone: JSON text spells it as an escape PostgreSQL's jsonb refuses (as text, UTF-8 already
+// makes it U+FFFD).
+const LONE_SURROGATE = /[\ud800-\udbff](?![\udc00-\udfff])|(?<![\ud800-\udbff])[\udc00-\udfff]/g;
+const cleanJsonText = (s: string): string => cleanText(s).replace(LONE_SURROGATE, "�");
+
+// A JSON value as the text of a jsonb parameter, with every string cleaned the same way -- and half of a surrogate pair
+// (what an outside system may send) made U+FFFD, never refused.
+export const jsonParam = (value: unknown): string => JSON.stringify(value, (_key, v: unknown) => (typeof v === "string" ? cleanJsonText(v) : v));
 
 export class DatabaseUnavailable extends Error {}
 

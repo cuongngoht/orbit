@@ -4,7 +4,7 @@
 // (429, Retry-After), an address that keeps failing waits; a trial does not offer it; a malformed cookie is nobody.
 import assert from "node:assert/strict";
 import { after, before, describe, test } from "node:test";
-import { type Department, type EnterpriseCallerView, type IssuedApiKey, type MissionTemplateView, type ServiceAccountView } from "@orbit-web/contracts";
+import { HOOK_PATH_PREFIX, type Department, type EnterpriseCallerView, type IssuedApiKey, type MissionTemplateView, type ServiceAccountView } from "@orbit-web/contracts";
 import { startHarness, type Browser, type Harness } from "../../src/testing/harness.js";
 import { routesOf } from "../../src/testing/routes.js";
 
@@ -45,10 +45,14 @@ describe("the Enterprise API's door", () => {
   });
   after(async () => h?.close());
 
-  test("every route under /api/v1 is the Enterprise API's, and every Enterprise API route is under /api/v1", () => {
+  test("every route under /api/v1 is the Enterprise API's -- or, under /api/v1/hooks, a source's webhook -- and every one of theirs is there", () => {
     const routes = routesOf(h);
     assert.ok(routes.some((r) => r.external), "the Enterprise API has routes");
-    for (const r of routes) assert.equal(r.path.startsWith("/api/v1/"), r.external, `${r.method} ${r.path}`);
+    assert.ok(routes.some((r) => r.hook), "a source's webhook has a route");
+    for (const r of routes) {
+      assert.equal(r.path.startsWith("/api/v1/"), r.external || r.hook, `${r.method} ${r.path}`);
+      assert.equal(r.path.startsWith(HOOK_PATH_PREFIX), r.hook, `${r.method} ${r.path}`);
+    }
   });
 
   test("a live key, and only a key: who it is; no key, or not a live one, is nobody -- whatever cookie comes with it", async () => {
@@ -155,6 +159,11 @@ describe("the Enterprise API where it is turned off, behind an access token, and
         const r = await answer(await call(h, "/api/v1/me", { headers }));
         assert.deepEqual([r.status, codeOf(r)], [404, "enterprise_api_off"]);
       }
+      // Nor a source's webhook: no event comes in.
+      const made = await b.send("POST", "/api/automation/sources", { name: "Off hook", kind: "generic_webhook" });
+      assert.equal(made.status, 201, JSON.stringify(made.body));
+      const hook = await answer(await call(h, `/api/v1/hooks/${(made.body as { source: { id: string } }).source.id}`, { method: "POST", headers: { "content-type": "application/json" }, body: "{}" }));
+      assert.deepEqual([hook.status, codeOf(hook)], [404, "enterprise_api_off"]);
     } finally {
       await h.close();
     }

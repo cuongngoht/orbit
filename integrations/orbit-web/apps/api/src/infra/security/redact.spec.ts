@@ -23,6 +23,16 @@ test("an Enterprise API key is masked whole, in a header or cut short, and only 
   assert.equal(redactSecrets("the orbk_ prefix names a key"), "the orbk_ prefix names a key");
 });
 
+test("an event source's signing secret is masked whole, in a header or cut short, and only its shape is", () => {
+  const secret = `orbwh_${"Qw3-_".repeat(8)}abc`;
+  for (const text of [`secret=${secret}`, `Authorization: Basic ${secret}`, `${secret.slice(0, 30)}…`, `"${secret}"`, `{"note":"line\\n${secret}"}`]) {
+    const out = redactSecrets(text);
+    assert.doesNotMatch(out, /Qw3-_/, text);
+  }
+  assert.match(redactSecrets(`key ${secret}`), /\[redacted-webhook-secret\]/);
+  assert.equal(redactSecrets("the orbwh_ prefix names a source's secret"), "the orbwh_ prefix names a source's secret");
+});
+
 test("a credential is masked where JSON text escapes what comes just before it -- a stream line, a tool's input", () => {
   const key = `orbk_0b9f6c1e-3d2a-4c5b-8e7f-123456789abc_${"Zx9-_".repeat(8)}abc`;
   const jwt = "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.dozjgNryP4J3jVmNHl0w5N_XgL0n3I9PlFUP0THsR8U";

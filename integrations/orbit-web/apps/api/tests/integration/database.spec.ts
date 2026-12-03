@@ -44,7 +44,7 @@ describe("an empty PostgreSQL database becomes Orbit Web's", () => {
   test("every table belongs to an Orbit account: account_id uuid NOT NULL, tied by a foreign key toward app.accounts", async () => {
     // Every schema Orbit Web owns (the migrator's own aside), so a schema a later release adds is held too.
     const schemas = ownedSchemas().filter((x) => x !== MIGRATOR_SCHEMA);
-    assert.ok(schemas.includes("enterprise") && schemas.includes("security"), schemas.join(", "));
+    assert.ok(schemas.includes("enterprise") && schemas.includes("security") && schemas.includes("automation"), schemas.join(", "));
     const tables = await db.query("SELECT table_schema AS s, table_name AS t FROM information_schema.tables WHERE table_type = 'BASE TABLE' AND table_schema = ANY($1::text[]) ORDER BY 1, 2", [schemas]);
     // The named exceptions: app.accounts (its id IS the OrbitId), orbit.schema_migrations (the migrator's), and
     // security.feed (the deployment's one stream of what its sensors saw, 0.8.1: not an account's).
@@ -212,6 +212,14 @@ describe("an empty PostgreSQL database becomes Orbit Web's", () => {
     const row = await db.one("SELECT t, j FROM nul_probe");
     assert.equal(row?.t, "a�b");
     assert.deepEqual(row?.j, { s: "c�d" });
+  });
+
+  test("half of a surrogate pair in a JSON value (what an outside system may send) is stored as U+FFFD, never refused", async () => {
+    await db.exec("CREATE TABLE app.surrogate_probe (j jsonb)");
+    const sent = JSON.parse(String.raw`{"high":"a\ud800b","low":"\udc00c","pair":"😀","list":["\ud800"]}`) as unknown;
+    await db.query("INSERT INTO surrogate_probe (j) VALUES ($1::jsonb)", [jsonParam(sent)]);
+    const row = await db.one("SELECT j FROM surrogate_probe");
+    assert.deepEqual(row?.j, { high: "a�b", low: "�c", pair: "😀", list: ["�"] });
   });
 
   test("times come back as ISO strings and bigints as numbers", async () => {

@@ -2555,6 +2555,88 @@ CREATE UNIQUE INDEX one_started_run ON workforce.runs (account_id, assignment_id
 CREATE UNIQUE INDEX one_pending_run ON workforce.runs (account_id, assignment_id) WHERE state IN ('requested', 'waiting_for_resources', 'unschedulable');
 `;
 
+// AUTOMATION'S EVENTS (Orbit Web 0.8.2): where an account's events come from, and every event they sent.
+//
+// - automation.event_sources: a webhook address with the signing secret Orbit Web made for it -- SEALED, never in the
+//   clear, and the one it replaced still verifying until previous_secret_until -- or Orbit Web's own facts (internal).
+//   Paused or retired (for ever), never deleted.
+// - automation.event_source_revisions: what a source takes, kept as revisions that never change.
+// - automation.incoming_events: one event a source sent, once per (source, the event's own id) for as long as its row is
+//   kept. Its body is never kept: a digest, a size and a bounded projection of its fields.
+const AUTOMATION_SOURCES = String.raw`
+CREATE SCHEMA automation;
+
+CREATE TABLE automation.event_sources (
+  id uuid PRIMARY KEY,
+  account_id uuid NOT NULL REFERENCES app.accounts (id),
+  name text NOT NULL CHECK (length(name) BETWEEN 1 AND 80),
+  description text NOT NULL DEFAULT '' CHECK (length(description) <= 500),
+  kind text NOT NULL CHECK (kind IN ('generic_webhook', 'github', 'azure_devops', 'internal')),
+  state text NOT NULL CHECK (state IN ('active', 'paused', 'retired')),
+  revision integer NOT NULL CHECK (revision >= 1),
+  secret_sealed text CHECK (length(secret_sealed) <= 1000),
+  secret_set_at timestamptz,
+  previous_secret_sealed text CHECK (length(previous_secret_sealed) <= 1000),
+  previous_secret_until timestamptz,
+  created_by text NOT NULL,
+  created_at timestamptz NOT NULL,
+  updated_at timestamptz NOT NULL,
+  version integer NOT NULL DEFAULT 1,
+  UNIQUE (account_id, id),
+  CHECK ((kind = 'internal') = (secret_sealed IS NULL)),
+  CHECK ((secret_sealed IS NULL) = (secret_set_at IS NULL)),
+  CHECK ((previous_secret_sealed IS NULL) = (previous_secret_until IS NULL))
+);
+CREATE INDEX event_sources_by_account ON automation.event_sources (account_id, lower(name), id);
+CREATE INDEX event_sources_internal ON automation.event_sources (account_id) WHERE kind = 'internal' AND state = 'active';
+CREATE TRIGGER event_sources_account_fixed BEFORE UPDATE ON automation.event_sources FOR EACH ROW EXECUTE FUNCTION app.account_never_moves();
+
+CREATE TABLE automation.event_source_revisions (
+  account_id uuid NOT NULL,
+  source_id uuid NOT NULL,
+  revision integer NOT NULL CHECK (revision >= 1),
+  settings jsonb NOT NULL CHECK (jsonb_typeof(settings) = 'object' AND octet_length(settings::text) <= 4096),
+  created_by text NOT NULL,
+  created_at timestamptz NOT NULL,
+  PRIMARY KEY (account_id, source_id, revision),
+  FOREIGN KEY (account_id, source_id) REFERENCES automation.event_sources (account_id, id)
+);
+CREATE FUNCTION automation.revision_never_changes() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+  RAISE EXCEPTION 'an automation revision never changes' USING ERRCODE = 'P0001';
+END $$;
+CREATE TRIGGER event_source_revisions_fixed BEFORE UPDATE OR DELETE ON automation.event_source_revisions FOR EACH ROW EXECUTE FUNCTION automation.revision_never_changes();
+
+CREATE TABLE automation.incoming_events (
+  id uuid PRIMARY KEY,
+  account_id uuid NOT NULL,
+  source_id uuid NOT NULL,
+  source_revision integer NOT NULL,
+  external_event_id text NOT NULL CHECK (length(external_event_id) BETWEEN 1 AND 200),
+  event_type text NOT NULL CHECK (length(event_type) BETWEEN 1 AND 100),
+  occurred_at timestamptz,
+  received_at timestamptz NOT NULL,
+  payload_digest text NOT NULL CHECK (payload_digest ~ '^[0-9a-f]{64}$'),
+  payload_bytes integer NOT NULL CHECK (payload_bytes >= 0),
+  projection jsonb CHECK (projection IS NULL OR (jsonb_typeof(projection) = 'object' AND octet_length(projection::text) <= 65536)),
+  correlation_id text CHECK (length(correlation_id) <= 200),
+  causal_depth integer NOT NULL DEFAULT 0 CHECK (causal_depth BETWEEN 0 AND 100),
+  state text NOT NULL CHECK (state IN ('received', 'evaluated', 'ignored')),
+  ignored_reason text CHECK (ignored_reason IN ('too_large', 'source_paused', 'unparseable', 'too_deep')),
+  matched integer NOT NULL DEFAULT 0 CHECK (matched >= 0),
+  evaluated_at timestamptz,
+  projection_cleared_at timestamptz,
+  UNIQUE (account_id, id),
+  UNIQUE (account_id, source_id, external_event_id),
+  CHECK ((state = 'ignored') = (ignored_reason IS NOT NULL)),
+  FOREIGN KEY (account_id, source_id) REFERENCES automation.event_sources (account_id, id),
+  FOREIGN KEY (account_id, source_id, source_revision) REFERENCES automation.event_source_revisions (account_id, source_id, revision)
+);
+CREATE INDEX incoming_events_by_source ON automation.incoming_events (account_id, source_id, received_at DESC, id);
+CREATE INDEX incoming_events_by_account ON automation.incoming_events (account_id, received_at DESC, id);
+CREATE TRIGGER incoming_events_account_fixed BEFORE UPDATE ON automation.incoming_events FOR EACH ROW EXECUTE FUNCTION app.account_never_moves();
+`;
+
 // 0.8.0 is Orbit Web's first PostgreSQL release: ONE initial migration (the owner's decision -- no database of an earlier
 // build is upgraded; `cli/db.js reset` empties one). Later releases add migrations after it.
 export const MIGRATIONS: readonly Migration[] = [
@@ -2604,5 +2686,10 @@ ${EXECUTIVE}`,
     version: 9,
     name: "engine_liveness",
     sql: ENGINE_LIVENESS,
+  },
+  {
+    version: 10,
+    name: "automation_sources",
+    sql: AUTOMATION_SOURCES,
   },
 ];

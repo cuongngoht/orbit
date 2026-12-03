@@ -115,6 +115,8 @@ export interface EnterpriseApiConfig {
   perKeyPerMinute: number;
   perAccountPerMinute: number;
   failuresPerMinute: number;
+  // A webhook source's events a minute (0.8.2, ORBIT_WEB_HOOK_RATE_PER_SOURCE): past it, an event waits (429).
+  hooksPerSourcePerMinute: number;
 }
 
 // The cost of the password hash (scrypt). Production's is fixed here and read from no variable: only a test harness
@@ -476,5 +478,6 @@ function enterpriseApiConfig(env: Readonly<Record<string, string | undefined>>, 
     perKeyPerMinute: bounded(env.ORBIT_WEB_API_RATE_PER_KEY, 120, 1, 100_000, "ORBIT_WEB_API_RATE_PER_KEY"),
     perAccountPerMinute: bounded(env.ORBIT_WEB_API_RATE_PER_ACCOUNT, 600, 1, 1_000_000, "ORBIT_WEB_API_RATE_PER_ACCOUNT"),
     failuresPerMinute: bounded(env.ORBIT_WEB_API_FAILURES_PER_MINUTE, 30, 1, 100_000, "ORBIT_WEB_API_FAILURES_PER_MINUTE"),
+    hooksPerSourcePerMinute: bounded(env.ORBIT_WEB_HOOK_RATE_PER_SOURCE, 300, 1, 100_000, "ORBIT_WEB_HOOK_RATE_PER_SOURCE"),
   };
 }

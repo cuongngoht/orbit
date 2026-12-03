@@ -20,10 +20,12 @@
 // THE ENTERPRISE DOOR (0.8.2, ENTERPRISE_DOOR: /api/v1/...) is the other: the Enterprise Department API, called by an
 // external system's program with a key of one of an account's service accounts (modules/auth/principals.ts), never by a
 // page. The access token and the page rules are not its (a cookie is never read there, so a page on another site has
-// nothing to ride on); the Host rule is (an operator names the public host it is reached by), and a body is JSON.
+// nothing to ride on); the Host rule is (an operator names the public host it is reached by), and a body is JSON. Its
+// HOOKS (HOOK_PATH_PREFIX: /api/v1/hooks/...) are an event source's webhooks inside it: no key -- each request is signed by
+// its source's secret over its body's own bytes, so the JSON parser leaves that body to its route (bootstrap.ts).
 import { timingSafeEqual } from "node:crypto";
 import type { NextFunction, Request, Response } from "express";
-import { MUTATION_HEADER } from "@orbit-web/contracts";
+import { HOOK_PATH_PREFIX, MUTATION_HEADER } from "@orbit-web/contracts";
 import type { AppConfig } from "../../config/config.js";
 
 export const ACCESS_COOKIE = "orbit_web_access";
@@ -117,6 +119,10 @@ export const isAgentPath = (req: Pick<Request, "path">): boolean => {
 export const ENTERPRISE_DOOR = "/api/v1/";
 
 export const isEnterprisePath = (req: Pick<Request, "path">): boolean => routedPath(req.path).startsWith(ENTERPRISE_DOOR);
+
+// AN EVENT SOURCE'S WEBHOOK (0.8.2) -- every route declared @Hook, under the Enterprise door: its body is read by its route,
+// byte for byte (the signature is over those bytes), never by the JSON parser.
+export const isHookPath = (req: Pick<Request, "path">): boolean => routedPath(req.path).startsWith(HOOK_PATH_PREFIX);
 
 // A shared chat's link (modules/share): READING it is the one thing a link's token opens, before the access token. Its
 // shape and its existence are the share module's to judge, so a token that names no share is not found either way.

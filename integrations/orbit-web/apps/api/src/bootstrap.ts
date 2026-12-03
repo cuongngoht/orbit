@@ -4,15 +4,22 @@ import "reflect-metadata";
 import { type INestApplication, Logger } from "@nestjs/common";
 import { NestFactory } from "@nestjs/core";
 import type { NestExpressApplication } from "@nestjs/platform-express";
+import type { Request } from "express";
 import { existsSync } from "node:fs";
+import type { IncomingMessage } from "node:http";
 import { join } from "node:path";
 import { AppModule } from "./app.module.js";
 import { ApiExceptionFilter } from "./common/errors.js";
 import type { AppConfig } from "./config/config.js";
 import { requestScope } from "./common/request-scope.js";
-import { accessGate, hostGuard, mutationGuard, noStore, securityHeaders } from "./infra/security/guards.js";
+import { accessGate, hostGuard, isHookPath, mutationGuard, noStore, securityHeaders } from "./infra/security/guards.js";
 
 export const BODY_LIMIT = "256kb";
+
+// What the JSON parser reads: a body whose type is JSON (as the parser itself would judge it) -- but an event source's
+// webhook's (0.8.2), whose route reads its bytes as they were sent, through their signature, and bounds them itself.
+export const parsedAsJson = (req: IncomingMessage): boolean =>
+  !isHookPath(req as Request) && String(req.headers["content-type"] ?? "").split(";")[0]?.trim().toLowerCase() === "application/json";
 
 // How the Nest application is made, in production and in the tests alike. `forceCloseConnections`: a stop ends the
 // connections still open -- the streams a page holds (it reconnects to the next start from the last event it saw).
@@ -33,7 +40,7 @@ export function configureApp(app: NestExpressApplication, config: AppConfig): Ne
   app.use(noStore());
   app.use(accessGate(config));
   app.use(mutationGuard());
-  app.useBodyParser("json", { limit: BODY_LIMIT });
+  app.useBodyParser("json", { limit: BODY_LIMIT, type: parsedAsJson });
   app.setGlobalPrefix("api");
   app.useGlobalFilters(new ApiExceptionFilter());
   app.enableShutdownHooks();

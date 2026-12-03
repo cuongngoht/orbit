@@ -66,6 +66,9 @@ test("nothing from a run's own network is anybody on the door: the agent's (gove
   const attempts = resolver({ attempts: "10.231.0.0/16" });
   const attempt = await attempts.r.resolve(request("/api/v1/me", "10.231.4.2", { authorization: `Bearer ${KEY}` }));
   assert.deepEqual([attempt.principal, attempt.apiKey, attempts.seen.keys], [{ kind: "anonymous", agentNetwork: true }, "none", 0]);
+  // A source's webhook too (0.8.2): nothing a run sends from its own network is an event of any source.
+  const hook = await attempts.r.resolve(request("/api/v1/hooks/0b9f6c1e-3d2a-4c5b-8e7f-123456789abc", "10.231.4.2", {}));
+  assert.deepEqual(hook.principal, { kind: "anonymous", agentNetwork: true });
   const outside = await attempts.r.resolve(request("/api/v1/me", "10.232.0.2", { authorization: `Bearer ${KEY}` }));
   assert.equal(outside.apiKey, "presented", "an address outside the ranges is not a run's");
   // Elsewhere the attempt's ranges change nothing (its doors are the run token's).

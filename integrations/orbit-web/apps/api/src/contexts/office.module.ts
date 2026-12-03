@@ -112,6 +112,14 @@ import { ExecutiveTurns } from "./executive/application/turns.js";
 import { ExecutiveRepository } from "./executive/infrastructure/executive.repository.js";
 import { ExecutiveStream } from "./executive/infrastructure/executive-stream.js";
 import { ExecutiveController } from "./executive/presentation/executive.controller.js";
+import { EventSourcesService } from "./automation/application/event-sources.service.js";
+import { EventKeeper } from "./automation/application/event-keeper.js";
+import { HookIntakeService } from "./automation/application/hook-intake.service.js";
+import { InternalEvents } from "./automation/application/internal-events.consumer.js";
+import { IncomingEventRepository } from "./automation/infrastructure/events.repository.js";
+import { EventSourceRepository } from "./automation/infrastructure/sources.repository.js";
+import { EventSourcesController } from "./automation/presentation/event-sources.controller.js";
+import { HooksController } from "./automation/presentation/hooks.controller.js";
 
 const PROVIDERS: Provider[] = [
   // runtime security (ADR 0063)
@@ -164,6 +172,13 @@ const PROVIDERS: Provider[] = [
   OrgReader,
   ClarificationRepository,
   ClarificationsService,
+  // automation (0.8.2): event sources and the events they send
+  EventSourceRepository,
+  IncomingEventRepository,
+  EventSourcesService,
+  EventKeeper,
+  HookIntakeService,
+  InternalEvents,
   // execution
   RunRepository,
   RunRequests,
@@ -223,7 +238,7 @@ export class OfficeModule {
       module: OfficeModule,
       imports: [GovernanceModule, ConnectionsModule, EmployeeAccessModule],
       providers: [...PROVIDERS, AttemptInputs, ...defaults, ...bindings],
-      controllers: [OfficeController, AppointmentsController, DeskController, MissionsController, SchedulesController, TemplatesController, ServiceAccountsController, EnterpriseApiController, EnterpriseRequestsController, ToolsController, ExecutiveController, RuntimeSecurityController, DeadLettersController],
+      controllers: [OfficeController, AppointmentsController, DeskController, MissionsController, SchedulesController, TemplatesController, EventSourcesController, HooksController, ServiceAccountsController, EnterpriseApiController, EnterpriseRequestsController, ToolsController, ExecutiveController, RuntimeSecurityController, DeadLettersController],
       exports: [Outbox, EventDispatcher, JobQueue, ResourcesService, ExecutionWorker, SandboxProvisioner, MissionsService, SchedulesService, MissionTemplatesService, ArtifactStore, ResearchInputs, AttemptInputs, RuntimeSecurityService, RuntimeSecurityIngestion],
     };
   }

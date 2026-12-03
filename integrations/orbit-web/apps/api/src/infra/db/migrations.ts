@@ -2617,6 +2617,9 @@ CREATE TABLE automation.incoming_events (
   occurred_at timestamptz,
   received_at timestamptz NOT NULL,
   payload_digest text NOT NULL CHECK (payload_digest ~ '^[0-9a-f]{64}$'),
+  -- A GitHub event's body digest (null for any other kind's): GitHub signs its body alone -- its delivery id is not
+  -- signed -- so a body already taken is that event again, under whatever id it comes.
+  body_key text CHECK (body_key ~ '^[0-9a-f]{64}$'),
   payload_bytes integer NOT NULL CHECK (payload_bytes >= 0),
   projection jsonb CHECK (projection IS NULL OR (jsonb_typeof(projection) = 'object' AND octet_length(projection::text) <= 65536)),
   correlation_id text CHECK (length(correlation_id) <= 200),
@@ -2632,6 +2635,7 @@ CREATE TABLE automation.incoming_events (
   FOREIGN KEY (account_id, source_id) REFERENCES automation.event_sources (account_id, id),
   FOREIGN KEY (account_id, source_id, source_revision) REFERENCES automation.event_source_revisions (account_id, source_id, revision)
 );
+CREATE UNIQUE INDEX incoming_events_by_body ON automation.incoming_events (account_id, source_id, body_key) WHERE body_key IS NOT NULL;
 CREATE INDEX incoming_events_by_source ON automation.incoming_events (account_id, source_id, received_at DESC, id);
 CREATE INDEX incoming_events_by_account ON automation.incoming_events (account_id, received_at DESC, id);
 CREATE TRIGGER incoming_events_account_fixed BEFORE UPDATE ON automation.incoming_events FOR EACH ROW EXECUTE FUNCTION app.account_never_moves();

@@ -59,6 +59,7 @@ export class InternalEvents implements OnModuleInit {
         receivedAt: at,
         payloadDigest: digest,
         payloadBytes: Buffer.byteLength(body),
+        bodyKey: null,
         projection,
         correlationId: event.correlationId,
         causalDepth: event.causalDepth,

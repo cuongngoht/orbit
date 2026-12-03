@@ -82,7 +82,8 @@ export class EventSourceRepository {
   }
 
   async get(orbitId: string, id: string, now: string, lock?: "update"): Promise<EventSourceView | null> {
-    const r = await this.db.one(`${CURRENT} WHERE s.account_id = $1 AND s.id = $3${lock === "update" ? " FOR UPDATE OF s" : ""}`, [orbitId, dayBefore(now), id]);
+    // Locked for a change that keeps its key: the events its intake keeps meanwhile (which only share its key) do not wait.
+    const r = await this.db.one(`${CURRENT} WHERE s.account_id = $1 AND s.id = $3${lock === "update" ? " FOR NO KEY UPDATE OF s" : ""}`, [orbitId, dayBefore(now), id]);
     return r === null ? null : viewOf(r);
   }
 
@@ -132,12 +133,14 @@ export class EventSourceRepository {
     );
   }
 
-  // A source a hook's address names, whatever account it is of.
+  // A source a hook's address names, whatever account it is of -- an account that is active: one that is suspended takes
+  // no event at any address.
   async forHook(id: string): Promise<HookSource | null> {
     const r = await this.db.one(
       `SELECT s.id, s.account_id, s.kind, s.state, s.revision, s.secret_sealed, s.previous_secret_sealed, s.previous_secret_until, r.settings
          FROM automation.event_sources s
          JOIN automation.event_source_revisions r ON r.account_id = s.account_id AND r.source_id = s.id AND r.revision = s.revision
+         JOIN app.accounts a ON a.id = s.account_id AND a.kind = 'customer' AND a.status = 'active'
         WHERE s.id = $1`,
       [id],
     );
@@ -158,6 +161,10 @@ export class EventSourceRepository {
   // The account's active internal sources that take one kind of its own facts -- of those made by the time the fact
   // happened: a source takes what happens from when it is made, never what happened before.
   async internal(orbitId: string, eventType: string, occurredAt: string): Promise<InternalSource[]> {
+    // Held first (FOR SHARE, in id order, until the caller's transaction ends), read after: an owner's change and the
+    // events being kept wait for each other, and a source changed just before is read as it now is (a read that had
+    // waited on its row would pair its new revision with the settings of the one before).
+    await this.db.query("SELECT id FROM automation.event_sources WHERE account_id = $1 AND kind = 'internal' AND state = 'active' ORDER BY id FOR SHARE", [orbitId]);
     const rows = await this.db.query(
       `SELECT s.id, s.revision, r.settings FROM automation.event_sources s
          JOIN automation.event_source_revisions r ON r.account_id = s.account_id AND r.source_id = s.id AND r.revision = s.revision
@@ -166,6 +173,13 @@ export class EventSourceRepository {
       [orbitId, eventType, occurredAt],
     );
     return rows.map((r) => ({ id: s(r.id), revision: Number(r.revision), settings: settingsOf(r.settings) }));
+  }
+
+  // A webhook source's state as it stands, held (FOR SHARE) until the caller's transaction ends: an owner's change waits
+  // for the event being kept, and an event kept after one is kept under it (null: the source is gone).
+  async heldState(orbitId: string, id: string): Promise<EventSourceState | null> {
+    const r = await this.db.one("SELECT state FROM automation.event_sources WHERE account_id = $1 AND id = $2 FOR SHARE", [orbitId, id]);
+    return r === null ? null : (s(r.state) as EventSourceState);
   }
 
   private async keepRevision(orbitId: string, id: string, revision: number, settings: EventSourceSettings, by: string, at: string): Promise<void> {

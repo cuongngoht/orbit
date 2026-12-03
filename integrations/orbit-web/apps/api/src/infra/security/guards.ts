@@ -22,7 +22,10 @@
 // page. The access token and the page rules are not its (a cookie is never read there, so a page on another site has
 // nothing to ride on); the Host rule is (an operator names the public host it is reached by), and a body is JSON. Its
 // HOOKS (HOOK_PATH_PREFIX: /api/v1/hooks/...) are an event source's webhooks inside it: no key -- each request is signed by
-// its source's secret over its body's own bytes, so the JSON parser leaves that body to its route (bootstrap.ts).
+// its source's secret over its body's own bytes, so the JSON parser leaves that body to its route (bootstrap.ts), and a
+// hook's body may also be a form (GitHub's way of sending JSON, judged by the route against its source). A hook's
+// connection closes after its answer unless its route took its event (hookConnections): a request refused before its
+// body was read to its end is never read through.
 import { timingSafeEqual } from "node:crypto";
 import type { NextFunction, Request, Response } from "express";
 import { HOOK_PATH_PREFIX, MUTATION_HEADER } from "@orbit-web/contracts";
@@ -124,6 +127,16 @@ export const isEnterprisePath = (req: Pick<Request, "path">): boolean => routedP
 // byte for byte (the signature is over those bytes), never by the JSON parser.
 export const isHookPath = (req: Pick<Request, "path">): boolean => routedPath(req.path).startsWith(HOOK_PATH_PREFIX);
 
+// A webhook's connection closes after its answer -- unless its route took its event (it reads its body to its end, then
+// keeps the connection: hooks.controller.ts). Node would otherwise read the rest of a refused request's body, as much
+// as its length says, before the connection could carry another; refused, nothing more of it is read.
+export function hookConnections() {
+  return (req: Request, res: Response, next: NextFunction): void => {
+    if (isHookPath(req)) res.setHeader("Connection", "close");
+    next();
+  };
+}
+
 // A shared chat's link (modules/share): READING it is the one thing a link's token opens, before the access token. Its
 // shape and its existence are the share module's to judge, so a token that names no share is not found either way.
 export const isSharedRead = (req: Pick<Request, "method" | "path">): boolean => (req.method === "GET" || req.method === "HEAD") && /^\/api\/shared\/[^/]+$/.test(routedPath(req.path));
@@ -160,6 +173,10 @@ const hasBody = (req: Request): boolean => Number(req.headers["content-length"] 
 
 const typeIs = (req: Request, type: string): boolean => String(req.headers["content-type"] ?? "").startsWith(type);
 
+// A form sent to a webhook: GitHub's way of sending its JSON (in a `payload` field) -- whether its source takes one is the
+// route's to judge.
+const isHookForm = (req: Request): boolean => isHookPath(req) && typeIs(req, "application/x-www-form-urlencoded");
+
 // The ONE route whose body is not JSON: a research source's file, sent as its own bytes (never as a form). Only that
 // method on that path, only as application/octet-stream -- and held to the header, origin and site rules below like
 // every change; the route itself bounds what it reads (modules/research).
@@ -177,7 +194,7 @@ export const isRawUpload = (req: Pick<Request, "method" | "path" | "headers">): 
 export function mutationGuard() {
   return (req: Request, res: Response, next: NextFunction): void => {
     if (SAFE_METHODS.has(req.method) || !isApi(req)) return next();
-    if (isAgentPath(req) || isEnterprisePath(req)) return hasBody(req) && !typeIs(req, "application/json") ? refuse(res, 415, "json_required", "A request body must be JSON.") : next();
+    if (isAgentPath(req) || isEnterprisePath(req)) return hasBody(req) && !typeIs(req, "application/json") && !isHookForm(req) ? refuse(res, 415, "json_required", "A request body must be JSON.") : next();
     if (req.headers[MUTATION_HEADER] !== "1") return refuse(res, 403, "missing_header", `A change needs the ${MUTATION_HEADER} header.`);
     if (!originMatches(req)) return refuse(res, 403, "cross_origin", "A change must come from this page's own origin.");
     const site = req.headers["sec-fetch-site"];

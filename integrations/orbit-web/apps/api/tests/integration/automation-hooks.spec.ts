@@ -7,8 +7,9 @@
 // failing neighbour never holds a signed event back.
 import assert from "node:assert/strict";
 import { createHash, createHmac, randomUUID } from "node:crypto";
-import { request as httpRequest } from "node:http";
+import { Agent, request as httpRequest } from "node:http";
 import { after, before, describe, test } from "node:test";
+import pg from "pg";
 import type { EventSourceView, EventSourceWithSecret, HookAnswer, IncomingEventPage, IncomingEventView } from "@orbit-web/contracts";
 import { startHarness, type Browser, type Harness } from "../../src/testing/harness.js";
 
@@ -23,6 +24,32 @@ const nowSeconds = (): number => Math.floor(Date.now() / 1000);
 const hmac = (key: string, text: string): string => createHmac("sha256", key).update(text).digest("hex");
 const sha256 = (text: string): string => createHash("sha256").update(text).digest("hex");
 const basic = (secret: string): string => `Basic ${Buffer.from(`orbit:${secret}`).toString("base64")}`;
+// What a generic webhook signs: its time, then what its headers say the event is, each as sent (nothing when not sent),
+// then its body.
+const signedText = (t: number, said: Record<string, string>, body: string): string =>
+  [t, said["orbit-event-id"] ?? "", said["orbit-event-type"] ?? "", said["orbit-causal-depth"] ?? "", said["orbit-correlation-id"] ?? "", body].join("\n");
+// A keep-alive connection's request, answered: its status, its Connection header, its body (`write`: what is sent of a
+// body whose length says more).
+const raw = (url: string, o: { headers: Record<string, string>; write?: string }): Promise<{ status: number; connection: string | undefined; body: string }> =>
+  new Promise((resolve, reject) => {
+    const agent = new Agent({ keepAlive: true });
+    const req = httpRequest(url, { method: "POST", agent, headers: o.headers });
+    req.on("response", (res) => {
+      let text = "";
+      res.setEncoding("utf8");
+      res.on("data", (c: string) => (text += c));
+      res.on("end", () => {
+        resolve({ status: res.statusCode ?? 0, connection: res.headers.connection, body: text });
+        req.destroy();
+        agent.destroy();
+      });
+    });
+    req.on("error", reject);
+    // Answered at once, or not at all: a server that waited for the body would hold this for minutes.
+    req.setTimeout(10_000, () => req.destroy(new Error("no answer within 10 s")));
+    if (o.write === undefined) req.flushHeaders();
+    else req.write(o.write);
+  });
 
 describe("a source's webhook", () => {
   let h: Harness;
@@ -42,9 +69,8 @@ describe("a source's webhook", () => {
   const generic = (s: { source: EventSourceView; secret: string }, o: { id: string; type?: string; body?: string; t?: number; key?: string; depth?: string; headers?: Record<string, string> }): Promise<Sent> => {
     const body = o.body ?? JSON.stringify({ invoice: { id: o.id, total: 120.5, lines: [{ sku: "A" }, { sku: "B" }] } });
     const t = o.t ?? nowSeconds();
-    const headers: Record<string, string> = { "orbit-signature": `t=${t},v1=${hmac(o.key ?? s.secret, `${t}.${body}`)}`, "orbit-event-id": o.id, "orbit-event-type": o.type ?? "invoice.paid", ...o.headers };
-    if (o.depth !== undefined) headers["orbit-causal-depth"] = o.depth;
-    return post(s.source.hookPath as string, body, headers);
+    const said: Record<string, string> = { "orbit-event-id": o.id, "orbit-event-type": o.type ?? "invoice.paid", ...(o.depth === undefined ? {} : { "orbit-causal-depth": o.depth }), ...o.headers };
+    return post(s.source.hookPath as string, body, { "orbit-signature": `t=${t},v1=${hmac(o.key ?? s.secret, signedText(t, said, body))}`, ...said });
   };
   const eventsOf = (sourceId: string) => h.sql("SELECT * FROM automation.incoming_events WHERE source_id = $1 ORDER BY received_at, id", [sourceId]);
   const evaluations = async (eventIds: string[]): Promise<number> => Number((await h.sql("SELECT count(*) AS n FROM workforce.jobs WHERE kind = 'trigger.evaluate' AND dedup_key = ANY($1)", [eventIds]))[0]?.n);
@@ -83,12 +109,86 @@ describe("a source's webhook", () => {
     assert.deepEqual(JSON.parse(String(kept[0]?.p)), { eventId: taken.eventId });
   });
 
+  test("what a generic webhook's headers say the event is -- its id, its type, how deep a chain it comes from, its correlation -- is signed with its body: none of it is taken under another's signature", async () => {
+    const s = await source({ name: "Signed headers", kind: "generic_webhook" });
+    const body = JSON.stringify({ order: { id: 1 } });
+    const t = nowSeconds();
+    const said = { "orbit-event-id": "evt-said", "orbit-event-type": "order.created", "orbit-causal-depth": "3", "orbit-correlation-id": "corr-1" };
+    const signature = `t=${t},v1=${hmac(s.secret, signedText(t, said, body))}`;
+    const { "orbit-causal-depth": _depth, ...shallower } = said;
+    for (const headers of [{ ...said, "orbit-event-id": "evt-other" }, { ...said, "orbit-event-type": "order.cancelled" }, { ...said, "orbit-causal-depth": "0" }, shallower, { ...said, "orbit-correlation-id": "corr-2" }]) {
+      const r = await post(s.source.hookPath as string, body, { ...headers, "orbit-signature": signature });
+      assert.deepEqual([r.status, codeOf(r)], [401, "signature_invalid"], JSON.stringify(headers));
+    }
+    const kept = await post(s.source.hookPath as string, body, { ...said, "orbit-signature": signature });
+    assert.equal(kept.status, 202, JSON.stringify(kept.body));
+    assert.deepEqual((await eventsOf(s.source.id)).map((r) => [r.external_event_id, r.event_type, Number(r.causal_depth), r.correlation_id]), [["evt-said", "order.created", 3, "corr-1"]]);
+  });
+
+  test("an account that is not active takes no event at any of its sources' addresses", async () => {
+    const s = await source({ name: "While suspended", kind: "generic_webhook" });
+    await h.sql("UPDATE app.accounts SET status = 'suspended' WHERE id = $1", [h.accountId]);
+    try {
+      const r = await generic(s, { id: "evt-suspended" });
+      assert.deepEqual([r.status, codeOf(r)], [404, "source_unknown"]);
+    } finally {
+      await h.sql("UPDATE app.accounts SET status = 'active' WHERE id = $1", [h.accountId]);
+    }
+    assert.equal((await eventsOf(s.source.id)).length, 0);
+    assert.equal((await generic(s, { id: "evt-active-again" })).status, 202);
+  });
+
+  test("an owner's change and an event being kept wait for each other: an event kept after a pause is kept ignored, and none is kept after a retirement", async () => {
+    // Whether a statement of the server's is waiting on a row the test holds -- looked for a while, never for ever.
+    const waitsOnLock = async (like: string): Promise<boolean> => {
+      for (let i = 0; i < 50; i += 1) {
+        if (Number((await h.sql("SELECT count(*) AS n FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock' AND query LIKE $1", [like]))[0]?.n) > 0) return true;
+        await new Promise((r) => setTimeout(r, 40));
+      }
+      return false;
+    };
+    for (const [state, status, code] of [["paused", 202, ""], ["retired", 404, "source_unknown"]] as const) {
+      const s = await source({ name: `Turning ${state}`, kind: "generic_webhook" });
+      // The owner's change, made in a transaction of the test's own and not yet committed when the event comes.
+      const owner = new pg.Client({ connectionString: h.database.url });
+      await owner.connect();
+      try {
+        await owner.query("BEGIN");
+        await owner.query("UPDATE automation.event_sources SET state = $2, version = version + 1 WHERE id = $1", [s.source.id, state]);
+        const sent = generic(s, { id: `evt-while-${state}` });
+        const waited = await waitsOnLock("%FROM automation.event_sources%FOR SHARE%");
+        await owner.query("COMMIT");
+        const r = await sent;
+        assert.deepEqual([r.status, codeOf(r), waited], [status, code, true], JSON.stringify(r.body));
+      } finally {
+        await owner.end();
+      }
+      assert.deepEqual((await eventsOf(s.source.id)).map((x) => [x.state, x.ignored_reason]), state === "paused" ? [["ignored", "source_paused"]] : []);
+    }
+  });
+
+  test("a request refused before its body is read closes its connection after the answer: nothing more of it is read", async () => {
+    const s = await source({ name: "Refused early", kind: "azure_devops" });
+    const announced = { "content-type": "application/json", "content-length": String(1_000_000) };
+    const cases: [string, string, Record<string, string>, number, string][] = [
+      ["no such source", `/api/v1/hooks/${randomUUID()}`, announced, 404, "source_unknown"],
+      ["not the source's password", s.source.hookPath as string, { ...announced, authorization: basic("orbwh_wrong") }, 401, "signature_invalid"],
+      ["not JSON", s.source.hookPath as string, { ...announced, "content-type": "text/plain", authorization: basic(s.secret) }, 415, "json_required"],
+    ];
+    for (const [what, path, headers, status, code] of cases) {
+      const answer = await raw(`${h.url}${path}`, { headers, write: '{"id":' });
+      assert.deepEqual([answer.status, codeOf({ body: JSON.parse(answer.body) }), answer.connection], [status, code, "close"], what);
+    }
+    assert.equal((await eventsOf(s.source.id)).length, 0);
+  });
+
   test("a request not signed by the source's secret, signed too long ago, without what its kind sends, or to an address that takes nothing is refused -- and nothing of it is kept", async () => {
     const s = await source({ name: "Refusals", kind: "generic_webhook" });
     const wrong = await generic(s, { id: "evt-wrong", key: "orbwh_not-the-secret" });
     assert.deepEqual([wrong.status, codeOf(wrong)], [401, "signature_invalid"]);
     const t = nowSeconds();
-    const tampered = await post(s.source.hookPath as string, '{"invoice":{"total":1}}', { "orbit-signature": `t=${t},v1=${hmac(s.secret, `${t}.{"invoice":{"total":100}}`)}`, "orbit-event-id": "evt-tampered", "orbit-event-type": "invoice.paid" });
+    const said = { "orbit-event-id": "evt-tampered", "orbit-event-type": "invoice.paid" };
+    const tampered = await post(s.source.hookPath as string, '{"invoice":{"total":1}}', { "orbit-signature": `t=${t},v1=${hmac(s.secret, signedText(t, said, '{"invoice":{"total":100}}'))}`, ...said });
     assert.deepEqual([tampered.status, codeOf(tampered)], [401, "signature_invalid"]);
     const stale = await generic(s, { id: "evt-stale", t: nowSeconds() - 301 });
     assert.deepEqual([stale.status, codeOf(stale)], [401, "signature_stale"]);
@@ -122,10 +222,36 @@ describe("a source's webhook", () => {
     assert.equal(first.status, 202, JSON.stringify(first.body));
     const redelivered = await post(s.source.hookPath as string, body, headers);
     assert.deepEqual([redelivered.status, (redelivered.body as unknown as HookAnswer).duplicate], [200, true]);
+    // GitHub signs its body alone: the same body under another delivery id is the same event, never a new one.
+    const replayed = await post(s.source.hookPath as string, body, { ...headers, "x-github-delivery": randomUUID() });
+    assert.deepEqual([replayed.status, replayed.body], [200, { eventId: (first.body as unknown as HookAnswer).eventId, state: "received", duplicate: true }]);
     const unsigned = await post(s.source.hookPath as string, body, { ...headers, "x-hub-signature-256": `sha256=${hmac("orbwh_other", body)}`, "x-github-delivery": randomUUID() });
     assert.deepEqual([unsigned.status, codeOf(unsigned)], [401, "signature_invalid"]);
     const rows = await eventsOf(s.source.id);
     assert.deepEqual(rows.map((r) => [r.external_event_id, r.event_type, (r.projection as Record<string, unknown>)["issue.labels.name"]]), [[delivery, "issues", ["bug"]]]);
+  });
+
+  test("GitHub's form-encoded webhook is taken -- signed over the form as sent, its event read from the form's payload -- and only GitHub's", async () => {
+    const s = await source({ name: "GitHub: form", kind: "github" });
+    const payload = JSON.stringify({ action: "closed", issue: { number: 8, title: "Done & dusted" } });
+    const form = `payload=${encodeURIComponent(payload)}`;
+    const delivery = randomUUID();
+    const formHeaders = { "content-type": "application/x-www-form-urlencoded", "x-hub-signature-256": `sha256=${hmac(s.secret, form)}`, "x-github-delivery": delivery, "x-github-event": "issues" };
+    const r = await post(s.source.hookPath as string, form, formHeaders);
+    assert.equal(r.status, 202, JSON.stringify(r.body));
+    const rows = await eventsOf(s.source.id);
+    assert.deepEqual(rows.map((x) => [x.external_event_id, x.state, x.payload_digest, x.projection]), [[delivery, "received", sha256(form), { action: "closed", "issue.number": 8, "issue.title": "Done & dusted" }]]);
+    // A form with no payload of JSON says nothing that can be read.
+    const empty = "zen=nothing";
+    const none = await post(s.source.hookPath as string, empty, { ...formHeaders, "x-hub-signature-256": `sha256=${hmac(s.secret, empty)}`, "x-github-delivery": randomUUID() });
+    assert.deepEqual([none.status, (none.body as unknown as HookAnswer).state], [202, "ignored"]);
+    // A generic webhook sends JSON alone.
+    const g = await source({ name: "Not a form", kind: "generic_webhook" });
+    const t = nowSeconds();
+    const said = { "orbit-event-id": "evt-form", "orbit-event-type": "x" };
+    const refused = await post(g.source.hookPath as string, form, { "content-type": "application/x-www-form-urlencoded", "orbit-signature": `t=${t},v1=${hmac(g.secret, signedText(t, said, form))}`, ...said });
+    assert.deepEqual([refused.status, codeOf(refused)], [415, "json_required"]);
+    assert.equal((await eventsOf(g.source.id)).length, 0);
   });
 
   test("Azure DevOps: basic authentication with the source's secret, checked before its body is read; the event names itself in its body, and a retry of it is the same event whatever its bytes", async () => {
@@ -211,27 +337,8 @@ describe("a source's webhook", () => {
 
   test("a body whose length is past the ceiling is refused before it is read, and the connection closes after the answer", async () => {
     const s = await source({ name: "Too large", kind: "generic_webhook" });
-    const answer = await new Promise<{ status: number; connection: string | undefined; body: string }>((resolve, reject) => {
-      const t = nowSeconds();
-      const req = httpRequest(`${h.url}${s.source.hookPath as string}`, {
-        method: "POST",
-        agent: false,
-        headers: { "content-type": "application/json", "content-length": String(26_214_401), "orbit-signature": `t=${t},v1=${"a".repeat(64)}`, "orbit-event-id": "huge", "orbit-event-type": "x" },
-      });
-      req.on("response", (res) => {
-        let text = "";
-        res.setEncoding("utf8");
-        res.on("data", (c: string) => (text += c));
-        res.on("end", () => {
-          resolve({ status: res.statusCode ?? 0, connection: res.headers.connection, body: text });
-          req.destroy();
-        });
-      });
-      req.on("error", reject);
-      // Answered at once, or not at all: a server that waited for the body would hold this for minutes.
-      req.setTimeout(10_000, () => req.destroy(new Error("no answer within 10 s")));
-      req.flushHeaders();
-    });
+    const t = nowSeconds();
+    const answer = await raw(`${h.url}${s.source.hookPath as string}`, { headers: { "content-type": "application/json", "content-length": String(26_214_401), "orbit-signature": `t=${t},v1=${"a".repeat(64)}`, "orbit-event-id": "huge", "orbit-event-type": "x" } });
     assert.deepEqual([answer.status, answer.connection, codeOf({ body: JSON.parse(answer.body) })], [413, "close", "payload_too_large"]);
     assert.equal((await eventsOf(s.source.id)).length, 0);
   });
@@ -248,6 +355,11 @@ describe("a source's webhook", () => {
     assert.ok(page1.nextCursor !== null);
     const page2 = (await b.get(`/api/automation/events?sourceId=${s.source.id}&limit=2&cursor=${encodeURIComponent(page1.nextCursor as string)}`)).body as IncomingEventPage;
     assert.deepEqual([page2.items.map((e) => e.externalEventId), page2.nextCursor], [["page-1"], null]);
+    // A cursor is one a page gave: a time this list never says is refused, never handed to the database.
+    for (const bad of [`-000001-01-01T00:00:00.000Z|${ids[0] as string}`, `Jan 1 2026|${ids[0] as string}`, `${page1.nextCursor as string}x`]) {
+      const r = await b.get(`/api/automation/events?cursor=${encodeURIComponent(bad)}`);
+      assert.deepEqual([r.status, codeOf(r)], [400, "invalid_request"], bad);
+    }
     const one = (await b.get(`/api/automation/events/${ids[0] as string}`)).body as IncomingEventView;
     assert.deepEqual(one.projection, { "invoice.id": "page-1", "invoice.total": 120.5, "invoice.lines.sku": ["A", "B"] });
     const view = (await b.get(`/api/automation/sources/${s.source.id}`)).body as EventSourceView;
@@ -276,7 +388,8 @@ describe("a source's webhook, against its rates and an address that keeps failin
   const send = async (s: { path: string; secret: string }, id: string, key: string = s.secret): Promise<Response> => {
     const body = JSON.stringify({ id });
     const t = nowSeconds();
-    return fetch(`${h.url}${s.path}`, { method: "POST", headers: { "content-type": "application/json", "orbit-signature": `t=${t},v1=${hmac(key, `${t}.${body}`)}`, "orbit-event-id": id, "orbit-event-type": "tick" }, body });
+    const said = { "orbit-event-id": id, "orbit-event-type": "tick" };
+    return fetch(`${h.url}${s.path}`, { method: "POST", headers: { "content-type": "application/json", "orbit-signature": `t=${t},v1=${hmac(key, signedText(t, said, body))}`, ...said }, body });
   };
 
   test("a source's events past its rate wait (429, Retry-After) and are not kept; another source's are taken", async () => {
@@ -295,6 +408,18 @@ describe("a source's webhook, against its rates and an address that keeps failin
     const kept = Number((await h.sql("SELECT count(*) AS n FROM automation.incoming_events WHERE source_id = $1", [s.id]))[0]?.n);
     assert.equal(kept, statuses.filter((x) => x === 202).length);
     assert.equal((await send(await make("Quiet"), "quiet-1")).status, 202);
+  });
+
+  test("an event sent again is answered as it stands whatever the source's rate: only a new event is counted", async () => {
+    const s = await make("Replaying");
+    const first = await send(s, "replay-1");
+    assert.equal(first.status, 202, await first.clone().text());
+    const eventId = ((await first.json()) as HookAnswer).eventId;
+    for (const id of ["replay-2", "replay-3"]) await (await send(s, id)).arrayBuffer();
+    for (let i = 0; i < 3; i += 1) {
+      const again = await send(s, "replay-1");
+      assert.deepEqual([again.status, await again.json()], [200, { eventId, state: "received", duplicate: true }]);
+    }
   });
 
   test("an address whose requests keep failing has its failures answered 429 -- a signed event from it is still taken -- and a minute's failures of it are recorded once", async () => {

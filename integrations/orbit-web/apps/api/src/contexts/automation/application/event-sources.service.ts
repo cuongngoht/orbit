@@ -27,7 +27,7 @@ import { randomUUID } from "node:crypto";
 import { accepted } from "../../../common/errors.js";
 import { SecretBox } from "../../../infra/security/secret-box.js";
 import { OfficeGovernance, type Actor } from "../../shared/application/commands.js";
-import { conflictWith, invalid, missing, stale } from "../../shared/domain.js";
+import { conflictWith, instantOf, invalid, missing, stale } from "../../shared/domain.js";
 import { Outbox } from "../../shared/infrastructure/outbox.js";
 import { IncomingEventRepository } from "../infrastructure/events.repository.js";
 import { newSourceSecret, sourceSecretBinding } from "../infrastructure/source-secrets.js";
@@ -159,9 +159,11 @@ export class EventSourcesService {
   }
 }
 
+// A cursor is one a page gave: the time and id of its last event, exactly as said.
 function cursorOf(v: unknown): { at: string; id: string } | null {
   if (v === undefined || v === null || v === "") return null;
-  const [at, id] = String(v).split("|");
-  if (at === undefined || id === undefined || Number.isNaN(Date.parse(at)) || !isWorkforceId(id)) throw invalid("invalid_request", "cursor must be one a page of this list gave");
-  return { at, id };
+  const [at, id, ...rest] = String(v).split("|");
+  const instant = instantOf(at);
+  if (instant === null || id === undefined || rest.length > 0 || !isWorkforceId(id)) throw invalid("invalid_request", "cursor must be one a page of this list gave");
+  return { at: instant, id };
 }

@@ -1,16 +1,25 @@
 // WHAT A SOURCE'S REQUEST SAYS IT IS: the headers each kind of webhook signs or names its events with, read and checked
 // here -- never the body (the intake streams it through the digest and the signature, bounded).
 //
-//   generic_webhook  Orbit-Signature: t=<unix seconds>,v1=<hex HMAC-SHA256 of "<t>.<body>">  (up to four v1: any may
-//                    match, so a sender may sign with an old and a new secret while it changes over)
-//                    Orbit-Event-Id, Orbit-Event-Type; optional Orbit-Causal-Depth (how many automated steps led to
-//                    it), Orbit-Correlation-Id
-//   github           X-Hub-Signature-256: sha256=<hex HMAC-SHA256 of the body>; X-GitHub-Delivery, X-GitHub-Event
-//   azure_devops     Authorization: Basic <user:secret> (any user); the event's id and type are in its body
+//   generic_webhook  Orbit-Event-Id, Orbit-Event-Type; optional Orbit-Causal-Depth (how many automated steps led to
+//                    it), Orbit-Correlation-Id -- and Orbit-Signature: t=<unix seconds>,v1=<hex HMAC-SHA256> of
+//
+//                      <t>\n<Orbit-Event-Id>\n<Orbit-Event-Type>\n<Orbit-Causal-Depth>\n<Orbit-Correlation-Id>\n<body>
+//
+//                    each header as it is sent, and nothing for one that is not (up to four v1: any may match, so a
+//                    sender may sign with an old and a new secret while it changes over). What the request says the
+//                    event is, is signed with what it says: nobody can send a signed body again under another id, as
+//                    another type, or as fewer steps of automation deep.
+//   github           X-Hub-Signature-256: sha256=<hex HMAC-SHA256 of the body>; X-GitHub-Delivery, X-GitHub-Event.
+//                    GitHub signs its body alone: its delivery id is not signed, so a body already taken is the same
+//                    event under any id (the intake keeps one event per body, events.repository.ts).
+//   azure_devops     Authorization: Basic <user:secret> (any user); the event's id and type are in its body. Nothing is
+//                    signed: whoever holds the secret may send any event.
 //
 // The key of every signature is the source's whole secret, as Orbit Web showed it (orbwh_...).
 import { createHmac, timingSafeEqual } from "node:crypto";
 import { AUTOMATION_LIMITS, isExternalEventId, isSourceEventType, type EventSourceKind } from "@orbit-web/contracts";
+import { instantOf } from "../../shared/domain.js";
 
 export type HeaderBag = Readonly<Record<string, string | string[] | undefined>>;
 
@@ -70,8 +79,9 @@ export function sameSecret(given: string, expected: string): boolean {
 export const sameHex = (a: string, b: string): boolean => a.length === b.length && timingSafeEqual(Buffer.from(a, "hex"), Buffer.from(b, "hex"));
 
 // What a request's headers say before its body is read: the event's id and type where the headers name them, how it is
-// signed, and what a generic webhook adds (its causal depth, its correlation). `problem`: why it is refused (400) --
-// never whether a secret was right, which is told only once the body was read.
+// signed, and what a generic webhook adds (its causal depth, its correlation). `signedPrefix`: what its signature covers
+// before the body. `problem`: why it is refused (400) -- never whether a secret was right, which is told only once the
+// body was read.
 export interface HeaderReading {
   externalEventId: string | null;
   eventType: string | null;
@@ -80,10 +90,15 @@ export interface HeaderReading {
   password: string | null;
   causalDepth: number;
   correlationId: string | null;
+  signedPrefix: string;
   problem: string | null;
 }
 
-const NONE: HeaderReading = { externalEventId: null, eventType: null, generic: null, github: null, password: null, causalDepth: 0, correlationId: null, problem: null };
+const NONE: HeaderReading = { externalEventId: null, eventType: null, generic: null, github: null, password: null, causalDepth: 0, correlationId: null, signedPrefix: "", problem: null };
+
+// What a generic webhook's signature covers before its body: its time, then each header that says what the event is, as
+// it was sent (nothing for one that was not), a line each.
+const genericPrefix = (t: number, said: readonly (string | null)[]): string => `${[String(t), ...said.map((v) => v ?? "")].join("\n")}\n`;
 
 function genericHeaders(h: HeaderBag): HeaderReading {
   const generic = parseOrbitSignature(one(h, "orbit-signature"));
@@ -93,13 +108,14 @@ function genericHeaders(h: HeaderBag): HeaderReading {
   const depth = depthText === null ? 0 : /^\d{1,3}$/.test(depthText) ? Number(depthText) : -1;
   const correlation = one(h, "orbit-correlation-id");
   const problem =
-    generic === null ? 'Orbit-Signature must be t=<unix seconds>,v1=<hex HMAC-SHA256 of "<t>.<body>">'
+    generic === null ? "Orbit-Signature must be t=<unix seconds>,v1=<hex HMAC-SHA256 of <t>, Orbit-Event-Id, Orbit-Event-Type, Orbit-Causal-Depth, Orbit-Correlation-Id and the body, a line each>"
     : !isExternalEventId(id) ? "Orbit-Event-Id must be 1-200 printable characters without spaces"
     : !isSourceEventType(type) ? "Orbit-Event-Type must be a letter or digit, then letters, digits or . _ : - / (at most 100)"
     : depth < 0 || depth > 100 ? "Orbit-Causal-Depth must be a whole number 0-100"
     : correlation !== null && !isExternalEventId(correlation) ? "Orbit-Correlation-Id must be 1-200 printable characters without spaces"
     : null;
-  return { ...NONE, generic, externalEventId: isExternalEventId(id) ? id : null, eventType: isSourceEventType(type) ? type : null, causalDepth: Math.max(0, depth), correlationId: correlation, problem };
+  const signedPrefix = generic === null ? "" : genericPrefix(generic.t, [id, type, depthText, correlation]);
+  return { ...NONE, generic, externalEventId: isExternalEventId(id) ? id : null, eventType: isSourceEventType(type) ? type : null, causalDepth: Math.max(0, depth), correlationId: correlation, signedPrefix, problem };
 }
 
 function gitHubHeaders(h: HeaderBag): HeaderReading {
@@ -127,13 +143,13 @@ export function readHeaders(kind: EventSourceKind, h: HeaderBag): HeaderReading 
 // Whether a generic webhook's signature time is within the source's tolerance of `nowMs`.
 export const withinTolerance = (t: number, nowMs: number, toleranceSeconds: number): boolean => Math.abs(nowMs / 1000 - t) <= toleranceSeconds;
 
-// An Azure DevOps service hook's event, read from its body: its own id and type, and when it happened.
+// An Azure DevOps service hook's event, read from its body: its own id and type, and when it happened (an ISO 8601
+// instant, else not known: a time it says in another way, or of a year the database does not keep, is no time).
 export function azureEventOf(body: unknown): { externalEventId: string; eventType: string; occurredAt: string | null } | null {
   if (typeof body !== "object" || body === null || Array.isArray(body)) return null;
   const b = body as Record<string, unknown>;
   if (!isExternalEventId(b.id) || !isSourceEventType(b.eventType)) return null;
-  const at = typeof b.createdDate === "string" && !Number.isNaN(Date.parse(b.createdDate)) ? new Date(b.createdDate).toISOString() : null;
-  return { externalEventId: b.id, eventType: b.eventType, occurredAt: at };
+  return { externalEventId: b.id, eventType: b.eventType, occurredAt: instantOf(b.createdDate) };
 }
 
 // An event more automated steps deep than this is kept, and nothing may come of it (`too_deep`).

@@ -102,6 +102,9 @@ describe("the Enterprise API's door", () => {
     const { key } = await keyFor(b, "Bodies");
     const text = await answer(await call(h, "/api/v1/me", { method: "POST", headers: { ...bearer(key.secret), "content-type": "text/plain" }, body: "hello" }));
     assert.deepEqual([text.status, codeOf(text)], [415, "json_required"]);
+    // A form is a webhook's alone (GitHub's way of sending JSON): anywhere else on the door it is no JSON.
+    const form = await answer(await call(h, "/api/v1/me", { method: "POST", headers: { ...bearer(key.secret), "content-type": "application/x-www-form-urlencoded" }, body: "payload=%7B%7D" }));
+    assert.deepEqual([form.status, codeOf(form)], [415, "json_required"]);
     // Without the page's header and from another origin, a POST reaches the router (no such route), never the page rules.
     const bare = await call(h, "/api/v1/me", { method: "POST", headers: { ...bearer(key.secret), "content-type": "application/json", origin: "https://elsewhere.example" }, body: "{}" });
     await bare.arrayBuffer();

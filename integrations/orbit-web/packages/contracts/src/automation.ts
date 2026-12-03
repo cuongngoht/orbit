@@ -56,10 +56,12 @@ export const AUTOMATION_LIMITS = {
 // ---- event sources -------------------------------------------------------------------------------------------------
 
 // `generic_webhook`: any system that signs what it sends the way Orbit Web documents (Orbit-Signature: t=…,v1=HMAC-SHA256
-// of "t.body", within the source's tolerance), naming each event (Orbit-Event-Id, Orbit-Event-Type). `github`: a GitHub
-// repository's or organization's webhook (X-Hub-Signature-256, X-GitHub-Delivery, X-GitHub-Event). `azure_devops`: an
-// Azure DevOps service hook (Web Hooks), sent with basic authentication whose password is the source's secret -- the
-// event's own id and type are read from what it sends. `internal`: Orbit Web's own facts, of an account's own work.
+// of its time, what its headers say the event is -- Orbit-Event-Id, Orbit-Event-Type, Orbit-Causal-Depth,
+// Orbit-Correlation-Id, each as sent -- and its body, a line each, within the source's tolerance). `github`: a GitHub
+// repository's or organization's webhook, JSON or form-encoded (X-Hub-Signature-256 over the body alone, X-GitHub-Delivery,
+// X-GitHub-Event). `azure_devops`: an Azure DevOps service hook (Web Hooks), sent with basic authentication whose password
+// is the source's secret -- the event's own id and type are read from what it sends. `internal`: Orbit Web's own facts,
+// of an account's own work.
 export const EVENT_SOURCE_KINDS = ["generic_webhook", "github", "azure_devops", "internal"] as const;
 export type EventSourceKind = (typeof EVENT_SOURCE_KINDS)[number];
 export const WEBHOOK_SOURCE_KINDS: readonly EventSourceKind[] = ["generic_webhook", "github", "azure_devops"];

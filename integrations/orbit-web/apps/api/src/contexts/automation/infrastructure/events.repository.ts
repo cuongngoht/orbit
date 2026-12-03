@@ -1,6 +1,7 @@
-// INCOMING EVENTS' ROWS (0.8.2): one row per event a source sent, once per (source, the event's own id) -- the row is
-// what keeps a replayed event from being taken twice, for as long as it is kept, which outlives what the event said (its
-// projection is cleared first, its row removed long after). Its body is never kept: a digest and a size.
+// INCOMING EVENTS' ROWS (0.8.2): one row per event a source sent, once per (source, the event's own id) -- and, for a
+// GitHub event, once per (source, its body), since GitHub signs its body alone -- the row is what keeps a replayed event
+// from being taken twice, for as long as it is kept, which outlives what the event said (its projection is cleared
+// first, its row removed long after). Its body is never kept: a digest and a size.
 import { Inject, Injectable } from "@nestjs/common";
 import type { EventProjection, EventSourceKind, IgnoredReason, IncomingEventState, IncomingEventView } from "@orbit-web/contracts";
 import { Db, jsonParam, type Row } from "../../../infra/db/db.js";
@@ -20,11 +21,19 @@ export interface NewEvent {
   receivedAt: string;
   payloadDigest: string;
   payloadBytes: number;
+  // What else names the event: a GitHub event's body digest (null for any other's).
+  bodyKey: string | null;
   projection: EventProjection | null;
   correlationId: string | null;
   causalDepth: number;
   state: "received" | "ignored";
   ignoredReason: IgnoredReason | null;
+}
+
+export interface PriorEvent {
+  id: string;
+  state: IncomingEventState;
+  payloadDigest: string;
 }
 
 // `withProjection`: one event, read whole; a list shows no event's fields (they are read one event at a time).
@@ -55,20 +64,26 @@ const WITH_SOURCE = `SELECT e.*, src.name AS source_name, src.kind AS source_kin
 export class IncomingEventRepository {
   constructor(@Inject(Db) private readonly db: Db) {}
 
-  // The event, once: a second event of the source under the same id is not kept (false), whatever it says.
+  // The event, once: a second event of the source under the same id -- or a GitHub event's same body -- is not kept
+  // (false), whatever it says.
   async insert(e: NewEvent): Promise<boolean> {
     const r = await this.db.one(
-      `INSERT INTO automation.incoming_events (id, account_id, source_id, source_revision, external_event_id, event_type, occurred_at, received_at, payload_digest, payload_bytes, projection, correlation_id, causal_depth, state, ignored_reason)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11::jsonb, $12, $13, $14, $15)
-       ON CONFLICT (account_id, source_id, external_event_id) DO NOTHING RETURNING id`,
-      [e.id, e.accountId, e.sourceId, e.sourceRevision, e.externalEventId, e.eventType, e.occurredAt, e.receivedAt, e.payloadDigest, e.payloadBytes, e.projection === null ? null : jsonParam(e.projection), e.correlationId, e.causalDepth, e.state, e.ignoredReason],
+      `INSERT INTO automation.incoming_events (id, account_id, source_id, source_revision, external_event_id, event_type, occurred_at, received_at, payload_digest, payload_bytes, body_key, projection, correlation_id, causal_depth, state, ignored_reason)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12::jsonb, $13, $14, $15, $16)
+       ON CONFLICT DO NOTHING RETURNING id`,
+      [e.id, e.accountId, e.sourceId, e.sourceRevision, e.externalEventId, e.eventType, e.occurredAt, e.receivedAt, e.payloadDigest, e.payloadBytes, e.bodyKey, e.projection === null ? null : jsonParam(e.projection), e.correlationId, e.causalDepth, e.state, e.ignoredReason],
     );
     return r !== null;
   }
 
-  // The event a source already sent under an id.
-  async byExternalId(accountId: string, sourceId: string, externalEventId: string): Promise<{ id: string; state: IncomingEventState; payloadDigest: string } | null> {
-    const r = await this.db.one("SELECT id, state, payload_digest FROM automation.incoming_events WHERE account_id = $1 AND source_id = $2 AND external_event_id = $3", [accountId, sourceId, externalEventId]);
+  // The event a source already sent under an id -- else, when the event has one, under its body key.
+  async prior(accountId: string, sourceId: string, externalEventId: string, bodyKey: string | null): Promise<PriorEvent | null> {
+    const r = await this.db.one(
+      `SELECT id, state, payload_digest FROM automation.incoming_events
+        WHERE account_id = $1 AND source_id = $2 AND (external_event_id = $3 OR ($4::text IS NOT NULL AND body_key = $4::text))
+        ORDER BY external_event_id = $3 DESC LIMIT 1`,
+      [accountId, sourceId, externalEventId, bodyKey],
+    );
     return r === null ? null : { id: s(r.id), state: s(r.state) as IncomingEventState, payloadDigest: s(r.payload_digest) };
   }
 

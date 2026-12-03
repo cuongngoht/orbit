@@ -12,7 +12,7 @@ import { AppModule } from "./app.module.js";
 import { ApiExceptionFilter } from "./common/errors.js";
 import type { AppConfig } from "./config/config.js";
 import { requestScope } from "./common/request-scope.js";
-import { accessGate, hostGuard, isHookPath, mutationGuard, noStore, securityHeaders } from "./infra/security/guards.js";
+import { accessGate, hookConnections, hostGuard, isHookPath, mutationGuard, noStore, securityHeaders } from "./infra/security/guards.js";
 
 export const BODY_LIMIT = "256kb";
 
@@ -35,6 +35,7 @@ export function configureApp(app: NestExpressApplication, config: AppConfig): Ne
   app.set("case sensitive routing", true);
   app.set("strict routing", true);
   app.use(requestScope());
+  app.use(hookConnections());
   app.use(hostGuard(config));
   app.use(securityHeaders());
   app.use(noStore());

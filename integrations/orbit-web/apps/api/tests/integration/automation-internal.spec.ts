@@ -56,6 +56,16 @@ describe("an internal source: a completed mission is an event", () => {
   const eventsOf = (factId: string) => h.sql("SELECT id, source_id, state, ignored_reason, causal_depth FROM automation.incoming_events WHERE account_id = $1 AND external_event_id = $2 ORDER BY source_id", [accountId, factId]);
   const evaluations = async (eventIds: string[]): Promise<number> => Number((await h.sql("SELECT count(*) AS n FROM workforce.jobs WHERE kind = 'trigger.evaluate' AND dedup_key = ANY($1)", [eventIds]))[0]?.n);
   const dispatched = () => h.app.get(EventDispatcher).drained(15_000);
+  // A fact delivered again, as if its handling had never been recorded (its row gone, the consumer's cursor back on it).
+  const redeliver = async (factId: string): Promise<void> => {
+    const forgot = await h.sql("DELETE FROM workforce.consumer_inbox WHERE consumer_id = $1 AND event_id = $2 RETURNING event_id", [INTERNAL_CONSUMER, factId]);
+    assert.equal(forgot.length, 1);
+    const back = await h.sql("UPDATE workforce.consumer_registrations r SET cursor_xid = e.txid FROM workforce.events e WHERE r.consumer_id = $1 AND e.id = $2 RETURNING r.consumer_id", [INTERNAL_CONSUMER, factId]);
+    assert.equal(back.length, 1);
+    h.app.get(EventDispatcher).wake();
+    await dispatched();
+    assert.equal(Number((await h.sql("SELECT count(*) AS n FROM workforce.consumer_inbox WHERE consumer_id = $1 AND event_id = $2", [INTERNAL_CONSUMER, factId]))[0]?.n), 1, "delivered again, and handled");
+  };
 
   before(async () => {
     h = await startHarness({ overrides: [[SANDBOX_PROVIDER, sandbox]], env: FAST });
@@ -106,6 +116,9 @@ describe("an internal source: a completed mission is an event", () => {
     const job = await h.sql("SELECT payload FROM workforce.jobs WHERE kind = 'trigger.evaluate' AND dedup_key = $1", [String(row.id)]);
     assert.deepEqual(job[0]?.payload, { eventId: row.id });
     assert.equal((await eventsOf(earlier.factId)).length, 0, "a fact from before a source was made is not its event");
+    // Not even delivered again now that the sources are there: a source takes what happens from when it is made.
+    await redeliver(earlier.factId);
+    assert.equal((await eventsOf(earlier.factId)).length, 0, "a fact from before a source was made is not its event, delivered again after");
 
     // The owner reads it as any event: its source, its type, the fact's id, and -- one event at a time -- what it says.
     const page = (await b.get(`/api/automation/events?sourceId=${ours.id}`)).body as IncomingEventPage;
@@ -137,14 +150,7 @@ describe("an internal source: a completed mission is an event", () => {
     await dispatched();
     const first = await eventsOf(done.factId);
     assert.equal(first.length, 1);
-    // As if its handling had never been recorded (its row gone, the consumer's cursor back on it): delivered again.
-    const forgot = await h.sql("DELETE FROM workforce.consumer_inbox WHERE consumer_id = $1 AND event_id = $2 RETURNING event_id", [INTERNAL_CONSUMER, done.factId]);
-    assert.equal(forgot.length, 1);
-    const back = await h.sql("UPDATE workforce.consumer_registrations r SET cursor_xid = e.txid FROM workforce.events e WHERE r.consumer_id = $1 AND e.id = $2 RETURNING r.consumer_id", [INTERNAL_CONSUMER, done.factId]);
-    assert.equal(back.length, 1);
-    h.app.get(EventDispatcher).wake();
-    await dispatched();
-    assert.equal(Number((await h.sql("SELECT count(*) AS n FROM workforce.consumer_inbox WHERE consumer_id = $1 AND event_id = $2", [INTERNAL_CONSUMER, done.factId]))[0]?.n), 1, "delivered again, and handled");
+    await redeliver(done.factId);
     const again = await eventsOf(done.factId);
     assert.deepEqual(again, first);
     assert.equal(await evaluations(again.map((r) => String(r.id))), 1);

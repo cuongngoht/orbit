@@ -70,6 +70,18 @@ test("a generic webhook names its event, its time and signature, and how deep a 
   assert.ok(readHeaders("generic_webhook", { ...headers, "orbit-event-id": ["evt_1", "evt_2"] }).problem !== null);
 });
 
+test("a generic webhook signs what its headers say the event is -- its id, its type, its depth, its correlation, each as sent -- before its body", () => {
+  const t = 1_700_000_000;
+  const said = { "orbit-signature": `t=${t},v1=${A}`, "orbit-event-id": "evt_1", "orbit-event-type": "invoice.paid" };
+  assert.equal(readHeaders("generic_webhook", { ...said, "orbit-causal-depth": "02", "orbit-correlation-id": "c-1" }).signedPrefix, `${t}\nevt_1\ninvoice.paid\n02\nc-1\n`);
+  // What is not sent is signed as nothing: leaving the depth out is not the same request as saying 0.
+  assert.equal(readHeaders("generic_webhook", said).signedPrefix, `${t}\nevt_1\ninvoice.paid\n\n\n`);
+  assert.equal(readHeaders("generic_webhook", { ...said, "orbit-causal-depth": "0" }).signedPrefix, `${t}\nevt_1\ninvoice.paid\n0\n\n`);
+  // GitHub signs its body alone; an Azure DevOps hook signs nothing.
+  assert.equal(readHeaders("github", { "x-hub-signature-256": `sha256=${A}`, "x-github-delivery": "d-1", "x-github-event": "issues" }).signedPrefix, "");
+  assert.equal(readHeaders("azure_devops", { authorization: `Basic ${Buffer.from("x:orbwh_s").toString("base64")}` }).signedPrefix, "");
+});
+
 test("GitHub names its delivery and event in headers; Azure DevOps its event in the body, behind basic authentication", () => {
   const gh = readHeaders("github", { "x-hub-signature-256": `sha256=${A}`, "x-github-delivery": "72d3162e-cc78-11e3-81ab-4c9367dc0958", "x-github-event": "issues" });
   assert.deepEqual([gh.problem, gh.github, gh.externalEventId, gh.eventType, gh.causalDepth], [null, A, "72d3162e-cc78-11e3-81ab-4c9367dc0958", "issues", 0]);
@@ -92,5 +104,13 @@ test("a signature's time is within the source's tolerance either way", () => {
 test("an Azure DevOps event names itself in its body", () => {
   assert.deepEqual(azureEventOf({ id: "03c164c2-8912-4d5e-8009-3707d5f83734", eventType: "git.push", createdDate: "2026-12-01T10:00:00.123Z" }), { externalEventId: "03c164c2-8912-4d5e-8009-3707d5f83734", eventType: "git.push", occurredAt: "2026-12-01T10:00:00.123Z" });
   assert.equal(azureEventOf({ id: "x", eventType: "git.push", createdDate: "not a date" })?.occurredAt, null);
+  // Its time is an ISO 8601 instant of the years 1970-9999 (what the database keeps), read to the millisecond; anything
+  // else is no time at all.
+  const at = (createdDate: unknown): string | null | undefined => azureEventOf({ id: "x", eventType: "git.push", createdDate })?.occurredAt;
+  assert.equal(at("2026-12-01T10:00:00.1234567Z"), "2026-12-01T10:00:00.123Z");
+  assert.equal(at("2026-12-01T12:00:00+02:00"), "2026-12-01T10:00:00.000Z");
+  for (const bad of ["Jan 1 2026", "2026-12-01", "-000001-01-01T00:00:00Z", "+275760-09-13T00:00:00.000Z", "1969-12-31T23:59:59Z", "2026-13-01T00:00:00Z", "2026-12-01T10:00:00", 1_700_000_000, null]) {
+    assert.equal(at(bad), null, String(bad));
+  }
   for (const bad of [null, [], "x", { eventType: "git.push" }, { id: "x" }, { id: "has space", eventType: "git.push" }]) assert.equal(azureEventOf(bad), null, JSON.stringify(bad));
 });

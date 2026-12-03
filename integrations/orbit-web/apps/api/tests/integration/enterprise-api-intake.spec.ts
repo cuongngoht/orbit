@@ -737,6 +737,11 @@ describe("the Enterprise API: intake, approvals, holds and reads", () => {
       [...pageOne.items, ...pageTwo.items].map((r) => r.requestId),
       all.items.slice(0, 6).map((r) => r.requestId),
     );
+    // A cursor is one a page gave: a time this list never says is refused, never handed to the database.
+    for (const bad of [`-000001-01-01T00:00:00.000Z|${first.requestId}`, `Jan 1 2026|${first.requestId}`]) {
+      const r = await b.get(`/api/enterprise/requests?cursor=${encodeURIComponent(bad)}`);
+      assert.deepEqual([r.status, codeOf(r)], [400, "invalid_request"], bad);
+    }
     // Nothing the requests sent as input is shown.
     assert.equal(JSON.stringify(all).includes(SECRET_TICKET), false);
   });

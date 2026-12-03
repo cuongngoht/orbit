@@ -36,6 +36,18 @@ export const unprocessable = (code: string, message: string, details?: unknown) 
 // A limit reached; `retryAfterSeconds`, when it is known, is when what is asked fits again (said as Retry-After).
 export const limited = (code: string, message: string, retryAfterSeconds: number | null, details: Record<string, unknown> = {}) => new DomainError("limited", code, message, { ...details, ...(retryAfterSeconds !== null ? { retryAfterSeconds } : {}) });
 
+// An instant as an ISO 8601 date and time with its zone (Z or an offset) of the years 1970-9999 -- what every page's
+// cursor says and the database keeps -- normalized to UTC milliseconds; anything else (another format JavaScript would
+// guess at, a year the database refuses) is null.
+const ISO_INSTANT = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,9})?(?:Z|[+-]\d{2}:\d{2})$/;
+export function instantOf(v: unknown): string | null {
+  if (typeof v !== "string" || !ISO_INSTANT.test(v)) return null;
+  const ms = Date.parse(v);
+  if (Number.isNaN(ms)) return null;
+  const year = new Date(ms).getUTCFullYear();
+  return year >= 1970 && year <= 9999 ? new Date(ms).toISOString() : null;
+}
+
 // An event an aggregate raised, before the outbox gives it an id, an actor and a correlation.
 export interface RaisedEvent {
   type: IntegrationEventType;

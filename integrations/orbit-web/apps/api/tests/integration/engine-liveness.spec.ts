@@ -322,7 +322,9 @@ describe("the engine keeps going: schedules, teams and attempts", () => {
     let m = await until(id, (x) => part(x, "first")?.state === "ASSIGNED" || part(x, "first")?.state === "RUNNING");
     assert.equal(part(m, "second").state, "QUEUED");
     await eventually(async () => (await h.sql("SELECT state FROM workforce.runs WHERE account_id = $1 AND assignment_id = $2 ORDER BY attempt_no DESC LIMIT 1", [accountId, part(m, "first").id]))[0]?.state, (s) => s === "running");
-    m = await mission(id);
+    // Its attempt is marked running before the part itself moves (a write of its own, which moves its version): the part
+    // is read once it says it runs, or the cancel names a version it no longer has.
+    m = await until(id, (x) => part(x, "first").state === "RUNNING");
     await act(part(m, "first"), "cancel");
     m = await until(id, (x) => part(x, "second").state === "CANCELLED");
     assert.match(part(m, "second").reason ?? "", /first/, "it says which part it waited for");

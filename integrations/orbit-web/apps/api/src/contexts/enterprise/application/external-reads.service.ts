@@ -25,7 +25,7 @@ import type { PresentedKey } from "../../../infra/enterprise/api-keys.js";
 import { PolicyService } from "../../../modules/governance/policy.service.js";
 import { ArtifactStore } from "../../execution/infrastructure/artifact-store.js";
 import type { Actor } from "../../shared/application/commands.js";
-import { conflictWith, invalid, missing, refused } from "../../shared/domain.js";
+import { conflictWith, instantOf, invalid, missing, refused } from "../../shared/domain.js";
 import { MissionTemplatesService } from "../../work/application/mission-templates.service.js";
 import { EnterpriseRequestRepository, recordOf, type RequestRow } from "../infrastructure/requests.repository.js";
 import { ServiceAccountRepository } from "../infrastructure/service-accounts.repository.js";
@@ -297,10 +297,12 @@ export class EnterpriseReadsService {
     if (d.verdict !== "allow") throw refused("policy_denied", `The account's policy does not let this service account read these results (decision ${d.decisionId}).`, { decisionId: d.decisionId });
   }
 
+  // A cursor is one a page gave: the time and id of its last request, exactly as said.
   private cursorOf(v: unknown): { at: string; id: string } | null {
     if (v === undefined || v === null || v === "") return null;
-    const [at, id] = s(v).split("|");
-    if (at === undefined || id === undefined || Number.isNaN(Date.parse(at)) || !isWorkforceId(id)) throw invalid("invalid_request", "cursor must be one a page of this list gave");
-    return { at, id };
+    const [at, id, ...rest] = s(v).split("|");
+    const instant = instantOf(at);
+    if (instant === null || id === undefined || rest.length > 0 || !isWorkforceId(id)) throw invalid("invalid_request", "cursor must be one a page of this list gave");
+    return { at: instant, id };
   }
 }

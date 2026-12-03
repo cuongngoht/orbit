@@ -77,7 +77,9 @@ export const runOf = (r: Row): RunRecord => ({
   version: Number(r.version),
 });
 
-export const LIVE_RUN_STATES: readonly RunState[] = ["requested", "waiting_for_resources", "unschedulable", "starting", "running", "unknown"];
+// An assignment has at most one attempt in each (0.8.2): a new one may be asked for while the previous one is still
+// stopping, and waits for it.
+export const STARTED_RUN_STATES: readonly RunState[] = ["starting", "running", "unknown"];
 export const PENDING_RUN_STATES: readonly RunState[] = ["requested", "waiting_for_resources", "unschedulable"];
 
 @Injectable()
@@ -95,8 +97,16 @@ export class RunRepository {
     return row === null ? null : runOf(row);
   }
 
-  async live(orbitId: string, assignmentId: string, lock = false): Promise<RunRecord | null> {
-    const row = await this.db.one(`SELECT * FROM workforce.runs WHERE account_id = $1 AND assignment_id = $2 AND state = ANY($3) ORDER BY attempt_no DESC LIMIT 1${lock ? " FOR UPDATE" : ""}`, [orbitId, assignmentId, [...LIVE_RUN_STATES]]);
+  // The attempt of an assignment that started and has not ended -- at most one (one_started_run): a new one is admitted
+  // only once it ended.
+  async started(orbitId: string, assignmentId: string, lock = false): Promise<RunRecord | null> {
+    const row = await this.db.one(`SELECT * FROM workforce.runs WHERE account_id = $1 AND assignment_id = $2 AND state = ANY($3)${lock ? " FOR UPDATE" : ""}`, [orbitId, assignmentId, [...STARTED_RUN_STATES]]);
+    return row === null ? null : runOf(row);
+  }
+
+  // The attempt of an assignment asked for and not started yet -- at most one (one_pending_run).
+  async pendingOf(orbitId: string, assignmentId: string, lock = false): Promise<RunRecord | null> {
+    const row = await this.db.one(`SELECT * FROM workforce.runs WHERE account_id = $1 AND assignment_id = $2 AND state = ANY($3)${lock ? " FOR UPDATE" : ""}`, [orbitId, assignmentId, [...PENDING_RUN_STATES]]);
     return row === null ? null : runOf(row);
   }
 

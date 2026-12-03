@@ -22,7 +22,8 @@ export const originFits = (o: MissionOrigin, principalKind: string): boolean => 
 // Work nobody gave in person, nor by a standing instruction of the owner's (a schedule), nor in the owner's CEO
 // conversation: an external system's or an automation's. Such work waits for no person -- so none of it goes to an
 // employee a security incident holds for a person's review.
-export const isAutomated = (o: MissionOrigin): boolean => o.kind === "enterprise";
+export const AUTOMATED_ORIGIN_KINDS: readonly MissionOriginKind[] = ["enterprise"];
+export const isAutomated = (o: MissionOrigin): boolean => AUTOMATED_ORIGIN_KINDS.includes(o.kind);
 
 // The template revision a mission was made from.
 export interface TemplatePin {

@@ -6,7 +6,8 @@
 //   the employee   its row, profile revision, sandbox, appointment, and the assignment it holds (its reservation) with
 //                  the mission, the part's lead (the holder of its parent) and that assignment's newest attempt
 //   conversations  its CEO Chat answer not ended yet (a live one first)
-//   queues         its QUEUED work: claimable now, or gated (not eligible yet: a part waiting for the parts before it)
+//   queues         its QUEUED work: claimable now, or gated (not eligible yet: a part waiting for the parts before it;
+//                  or set aside: automated work while a security incident holds the employee)
 //   team           for a held assignment with parts: the holders of the parts still to hand in
 //   decisions      the newest open owner decision on each held assignment (notices are never one)
 import { NOTICE_KINDS, type AssignmentState, type RunState } from "@orbit-web/contracts";
@@ -93,7 +94,8 @@ export async function conversations(db: Db, orbitId: string, only: string | null
 // Each employee's queued work, as the claim path sees it: claimable now (`eligible_at` passed), or gated.
 export async function queues(db: Db, orbitId: string, only: string | null): Promise<Map<string, { claimable: number; gated: number }>> {
   const rows = await db.query(
-    `SELECT employee_id, count(*) FILTER (WHERE eligible_at <= now()) AS claimable, count(*) FILTER (WHERE eligible_at > now()) AS gated
+    `SELECT employee_id, count(*) FILTER (WHERE eligible_at <= now() AND waiting_on IS DISTINCT FROM 'security_review') AS claimable,
+            count(*) FILTER (WHERE eligible_at > now() OR waiting_on = 'security_review') AS gated
      FROM workforce.assignments WHERE account_id = $1 AND state = 'QUEUED' AND ($2::uuid IS NULL OR employee_id = $2::uuid) GROUP BY employee_id`,
     [orbitId, only],
   );

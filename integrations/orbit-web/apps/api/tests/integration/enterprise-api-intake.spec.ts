@@ -11,6 +11,7 @@
 import assert from "node:assert/strict";
 import { createHash, randomUUID } from "node:crypto";
 import { after, before, describe, test } from "node:test";
+import pg from "pg";
 import {
   DEFAULT_PRESETS,
   type ApprovalView,
@@ -49,6 +50,20 @@ const ifMatch = (v: number) => ({ "if-match": `"${v}"` });
 let n = 0;
 const fresh = (): string => `intake-${Date.now()}-${(n += 1)}`;
 const sha256 = (b: Buffer | string): string => createHash("sha256").update(b).digest("hex");
+
+// Holds the account's audit chain (its head row, FOR UPDATE) in a transaction of the test's own: a command that records
+// itself waits there, its transaction open, until the release lets go.
+async function holdChain(url: string, accountId: string): Promise<() => Promise<void>> {
+  const client = new pg.Client({ connectionString: url });
+  await client.connect();
+  await client.query("BEGIN");
+  const held = await client.query("SELECT id FROM governance.audit_chains WHERE id = $1 FOR UPDATE", [`account:${accountId}`]);
+  assert.equal(held.rowCount, 1, "the account's chain is there to hold");
+  return async () => {
+    await client.query("COMMIT");
+    await client.end();
+  };
+}
 
 // What only the input names: never a word of the mission's own.
 const SECRET_TICKET = "Kestrel-Delta 88 printer cannot reach the payroll share";
@@ -513,6 +528,129 @@ describe("the Enterprise API: intake, approvals, holds and reads", () => {
     const taken = await ask(ticketing, support, asks({ ticket: "Install the plotter" }));
     assert.equal(taken.status, 202, taken.text);
     await cancel((taken.body as EnterpriseRequestView).missionId);
+  });
+
+  // Every ReservationReleased of the account since `since` has been through the claim that follows it.
+  const claimed = (since: string) =>
+    eventually(
+      async () => (await h.sql("SELECT count(*) FILTER (WHERE ci.event_id IS NULL) AS left FROM workforce.events e LEFT JOIN workforce.consumer_inbox ci ON ci.event_id = e.id AND ci.consumer_id = 'work.scheduler' WHERE e.account_id = $1 AND e.type = 'ReservationReleased' AND e.occurred_at >= $2", [accountId, since]))[0]?.left,
+      (left) => Number(left) === 0,
+    );
+  // The owner's own work for Mai, queued behind what Mai holds.
+  const own = async (title: string): Promise<string> => {
+    const r = await b.send("POST", "/api/missions", { title, goal: "Look into it.", targetEmployeeId: ids.Mai, whenBusy: "enqueue", deliverables: [{ name: "report.md", required: true }], acceptanceCriteria: ["Answers it"] }, { "idempotency-key": fresh() });
+    assert.ok(r.status === 201 || r.status === 202, JSON.stringify(r.body));
+    return (r.body as MissionAccepted).missionId;
+  };
+  // An incident about Mai that holds it for a person's review.
+  const holdMai = async (title = "A restricted operation"): Promise<string> => {
+    const incident = `inc-${randomUUID()}`;
+    const at = new Date().toISOString();
+    await h.sql(
+      `INSERT INTO security.incidents (id, account_id, fingerprint, category, severity, state, title, employee_id, first_seen, last_seen, blocks_retry, evidence, created_at, updated_at)
+       VALUES ($1, $2, $3, 'restricted_operation', 'HIGH', 'OPEN', $6, $4, $5, $5, true, '{}'::jsonb, $5, $5)`,
+      [incident, accountId, `fp-${incident}`, ids.Mai, at, title],
+    );
+    return incident;
+  };
+  const review = async (incident: string): Promise<void> => {
+    const read = ok<{ version: number }>(await b.get(`/api/governance/runtime-security/incidents/${incident}`));
+    ok(await b.send("POST", `/api/governance/runtime-security/incidents/${incident}/review`, { decision: "resolve", note: "looked at it" }, ifMatch(read.version)));
+  };
+
+  test("work an external system gave waits in the queue while its employee is held for a security review -- the owner's own is taken -- and is taken once a person reviewed it", async () => {
+    // Mai holds the owner's work, handed in and not accepted yet: what the key asks for is queued behind it, and the
+    // owner's next work behind that.
+    const first = await own("Own work first");
+    await until(first, (m) => root(m).state === "AWAITING_ACCEPTANCE");
+    const asked = await ask(ticketing, support, asks({ ticket: "Replace the toner" }));
+    assert.equal(asked.status, 202, asked.text);
+    const external = (asked.body as EnterpriseRequestView).missionId as string;
+    assert.equal(root(await mission(external)).state, "QUEUED");
+    const next = await own("Own work next");
+
+    // Then an incident about Mai holds it for a person's review.
+    const incident = await holdMai();
+    // Mai lets go of the owner's first work: the external work, first in the queue, is passed over; the owner's is taken.
+    let since = new Date().toISOString();
+    await accept(first);
+    await until(next, (m) => root(m).state === "AWAITING_ACCEPTANCE");
+    await claimed(since);
+    const passed = root(await mission(external));
+    assert.equal(passed.state, "QUEUED", "nothing an external system gave goes to an employee held for review");
+    assert.match(passed.reason ?? "", /security incident/i, "and it says why it waits");
+    // Mai lets go again: still not taken while held.
+    since = new Date().toISOString();
+    await accept(next);
+    await claimed(since);
+    assert.equal(root(await mission(external)).state, "QUEUED");
+
+    // A person reviews the incident: the queue moves at once, and the external work is taken.
+    const read = ok<{ version: number }>(await b.get(`/api/governance/runtime-security/incidents/${incident}`));
+    ok(await b.send("POST", `/api/governance/runtime-security/incidents/${incident}/review`, { decision: "resolve", note: "looked at it" }, ifMatch(read.version)));
+    const taken = await until(external, (m) => root(m).state === "AWAITING_ACCEPTANCE");
+    assert.doesNotMatch(root(taken).reason ?? "", /security incident/i);
+    await cancel(external);
+  });
+
+  test("external work set aside for one incident says which incident holds it now -- not one a person already reviewed", async () => {
+    const first = await own("Own work before the first incident");
+    await until(first, (m) => root(m).state === "AWAITING_ACCEPTANCE");
+    const asked = await ask(ticketing, support, asks({ ticket: "Reseat the tray" }));
+    assert.equal(asked.status, 202, asked.text);
+    const external = (asked.body as EnterpriseRequestView).missionId as string;
+    const one = await holdMai("The first incident");
+    let since = new Date().toISOString();
+    await accept(first);
+    await claimed(since);
+    assert.match(root(await mission(external)).reason ?? "", /The first incident/);
+    // The owner's next work is taken meanwhile; a second incident holds Mai, and the first is reviewed.
+    const next = await own("Own work while held");
+    await until(next, (m) => root(m).state === "AWAITING_ACCEPTANCE");
+    const two = await holdMai("The second incident");
+    await review(one);
+    // Mai lets go: the external work still waits -- for the incident that holds Mai now.
+    since = new Date().toISOString();
+    await accept(next);
+    await claimed(since);
+    const waits = root(await mission(external));
+    assert.equal(waits.state, "QUEUED");
+    assert.match(waits.reason ?? "", /The second incident/, waits.reason ?? "");
+    await review(two);
+    await until(external, (m) => root(m).state === "AWAITING_ACCEPTANCE");
+    await cancel(external);
+  });
+
+  test("two people's reviews at once of the two incidents that hold one employee: the review that ends last sees the other's, and the queue moves", async () => {
+    const first = await own("Own work before two incidents");
+    await until(first, (m) => root(m).state === "AWAITING_ACCEPTANCE");
+    const asked = await ask(ticketing, support, asks({ ticket: "Replace the drum" }));
+    assert.equal(asked.status, 202, asked.text);
+    const external = (asked.body as EnterpriseRequestView).missionId as string;
+    const incidents = [await holdMai(), await holdMai()];
+    const since = new Date().toISOString();
+    await accept(first);
+    await claimed(since);
+    assert.equal(root(await mission(external)).state, "QUEUED", "held twice over");
+
+    // Both are reviewed at once, and each review's transaction is held where it records itself -- after it looked at what
+    // else holds Mai -- until both are in: neither has committed when the other looks.
+    const versions = await Promise.all(incidents.map(async (i) => ok<{ version: number }>(await b.get(`/api/governance/runtime-security/incidents/${i}`)).version));
+    const release = await holdChain(h.database.url, accountId);
+    const reviews = Promise.all(incidents.map((i, k) => b.send("POST", `/api/governance/runtime-security/incidents/${i}/review`, { decision: "resolve", note: "looked at it" }, ifMatch(versions[k] as number))));
+    try {
+      await eventually(
+        async () => Number((await h.sql("SELECT count(*) AS n FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock' AND (query LIKE '%audit_chains%' OR query LIKE '%pg_advisory_xact_lock%')"))[0]?.n),
+        (waiting) => waiting >= 2,
+      );
+    } finally {
+      await release();
+    }
+    for (const r of await reviews) assert.equal(r.status, 200, JSON.stringify(r.body));
+    // Together they lifted the hold: the queue moves at once, and the external work is taken.
+    const taken = await until(external, (m) => root(m).state === "AWAITING_ACCEPTANCE");
+    assert.doesNotMatch(root(taken).reason ?? "", /security incident/i);
+    await cancel(external);
   });
 
   test("a service account reads only its own requests and the missions they made -- never another's, never another account's, never the owner's", async () => {

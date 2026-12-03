@@ -121,6 +121,7 @@ function admissionWait(f: OperationalFacts, h: HeldFacts): Waiting {
   if (a !== null && a.state === "unschedulable") return wait("unschedulable", owner(h.decisionId), a.waitingSince ?? a.requestedAt, a.waitingReason);
   if (a !== null && (a.state === "requested" || a.state === "waiting_for_resources")) {
     if (a.waitingCode === "employee_running") return wait("employee_running", ORBIT, a.waitingSince ?? a.requestedAt, a.waitingReason);
+    if (a.waitingCode === "previous_attempt") return wait("previous_attempt", ORBIT, a.waitingSince ?? a.requestedAt, a.waitingReason);
     return wait("queued_admission", { kind: "capacity", code: a.waitingCode }, a.waitingSince ?? a.requestedAt, a.waitingReason);
   }
   return wait("between_attempts", ORBIT, h.updatedAt, null);
@@ -155,6 +156,7 @@ function conversationWait(c: ConversationFacts): Waiting {
 const LABEL_OF: Record<WaitReason, WorkLabel> = {
   queued_admission: "waiting_resources",
   employee_running: "waiting_resources",
+  previous_attempt: "waiting_resources",
   unschedulable: "waiting_resources",
   between_attempts: "waiting_resources",
   subordinates: "waiting_team",

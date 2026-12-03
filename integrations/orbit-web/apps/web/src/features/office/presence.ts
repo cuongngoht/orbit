@@ -48,6 +48,7 @@ const ACTIVITY: Record<ActivityKind, MessageKey> = {
 const WAIT: Record<WaitReason, MessageKey> = {
   queued_admission: "office.presence.wait.queued_admission",
   employee_running: "office.presence.wait.employee_running",
+  previous_attempt: "office.presence.wait.previous_attempt",
   unschedulable: "office.presence.wait.unschedulable",
   between_attempts: "office.presence.wait.between_attempts",
   subordinates: "office.presence.wait.subordinates",

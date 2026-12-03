@@ -65,6 +65,12 @@ export class ClarificationRepository {
     return r === null ? null : recordOf(r);
   }
 
+  // The newest question an assignment asked, whatever came of it (null: it never asked one).
+  async latestOf(orbitId: string, askerAssignmentId: string, lock = false): Promise<ClarificationRecord | null> {
+    const r = await this.db.one(`SELECT * FROM workforce.clarifications WHERE account_id = $1 AND asker_assignment_id = $2 ORDER BY asked_at DESC, id DESC LIMIT 1${lock ? " FOR UPDATE" : ""}`, [orbitId, askerAssignmentId]);
+    return r === null ? null : recordOf(r);
+  }
+
   // The open questions waiting for a lead, oldest first.
   async openTo(orbitId: string, leadAssignmentId: string): Promise<(ClarificationRecord & { askerName: string; askerUnit: string | null })[]> {
     const rows = await this.db.query(

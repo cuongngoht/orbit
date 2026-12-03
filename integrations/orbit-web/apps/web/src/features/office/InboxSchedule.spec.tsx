@@ -190,6 +190,24 @@ describe("Schedule", () => {
     expect(patch?.headers["if-match"]).toBe('"3"');
   });
 
+  test("a schedule whose runs fail says so -- how many, the error, when it is tried again -- and one that works says nothing of it", async () => {
+    fakeApi().on("GET", "/api/schedules", () => [
+      scheduleView({ failures: 3, lastError: "Time zone Mars/Olympus_Mons is unknown.", retryAt: "2026-11-21T09:04:00.000Z" }),
+      scheduleView({ id: "5c000000-0000-4000-8000-000000000002", name: "Daily totals", failures: 1, lastError: null, retryAt: null, state: "paused" }),
+      scheduleView({ id: "5c000000-0000-4000-8000-000000000003", name: "Weekly digest" }),
+    ]);
+    renderLive(<OfficeView page="automation" item="schedules" tab={null} go={vi.fn()} account={authAccount()} />);
+    const failing = await screen.findByRole("listitem", { name: "Quarterly report" });
+    expect(failing.textContent).toContain("Its last 3 runs failed: Time zone Mars/Olympus_Mons is unknown.");
+    expect(failing.textContent).toContain("It is tried again at 2026-11-21 09:04 UTC; every other schedule runs meanwhile.");
+    // One failure, no error kept, and paused: said without a retry time it will not keep.
+    const paused = screen.getByRole("listitem", { name: "Daily totals" });
+    expect(paused.textContent).toContain("Its last run failed: No reason was recorded.");
+    expect(paused.textContent).not.toContain("tried again");
+    const healthy = screen.getByRole("listitem", { name: "Weekly digest" });
+    expect(healthy.textContent).not.toContain("failed");
+  });
+
   test("a new schedule shows its next runs as it is written, worked out by the API, and is created as written", async () => {
     const api = fakeApi()
       .on("GET", "/api/schedules", () => [])

@@ -133,8 +133,10 @@ export class EnterpriseIntakeService implements OnModuleInit, Executor {
     const actor = externalActor(p, correlationId);
     const requestId = randomUUID();
     const outcome = await this.governance.command(actor, "enterprise.request", requestId, async (): Promise<Outcome> => {
+      const sa = await this.liveAccount(p, new Date().toISOString());
+      // Its time is read once its service account's row is held: every request it is counted after was made before it,
+      // so none it is told to wait for leaves the window later than the window's own length.
       const at = new Date().toISOString();
-      const sa = await this.liveAccount(p, at);
       const prior = await this.requests.byKey(p.accountId, sa.id, key);
       if (prior !== null) {
         if (prior.requestDigest !== digest) throw conflictWith("idempotency_key_reused", "This Idempotency-Key was already used for a different request: a new request takes a new key.", { requestId: prior.id });

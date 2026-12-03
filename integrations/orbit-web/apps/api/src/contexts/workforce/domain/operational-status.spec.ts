@@ -46,6 +46,9 @@ describe("the operational state", () => {
     assert.deepEqual(w.waiting, { reason: "queued_admission", responsible: { kind: "capacity", code: "host_cpu" }, since: "2026-12-03T08:30:00.000Z", detail: "The host's employee CPU is in use." });
     const behind = status({ held: held("ASSIGNED"), attempt: attempt("waiting_for_resources", { waitingCode: "employee_running" }) });
     assert.equal(behind.waiting?.reason, "employee_running");
+    // A new attempt asked for while the assignment's previous one is still stopping waits for that one (0.8.2).
+    const previous = status({ held: held("ASSIGNED"), attempt: attempt("waiting_for_resources", { waitingCode: "previous_attempt" }) });
+    assert.deepEqual([previous.state, previous.waiting?.reason, previous.waiting?.responsible, previous.label], ["waiting", "previous_attempt", { kind: "orbit" }, "waiting_resources"]);
     const never = status({ held: held("ASSIGNED", { decisionId: "d-9" }), attempt: attempt("unschedulable", { waitingReason: "Needs 9 vCPU." }) });
     assert.deepEqual([never.waiting?.reason, never.waiting?.responsible], ["unschedulable", { kind: "owner", decisionId: "d-9" }]);
   });

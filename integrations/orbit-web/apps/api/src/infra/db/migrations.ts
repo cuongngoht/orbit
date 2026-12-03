@@ -2518,6 +2518,43 @@ CREATE INDEX missions_open_by_origin ON workforce.missions (account_id, origin_k
 ALTER TABLE governance.approvals ADD COLUMN result text CHECK (result IS NULL OR result IN ('ok', 'failed'));
 `;
 
+// What a pause made before 0.8.2 did not keep -- whom its work waited for, and why -- worked out once from what it left:
+// a question its last attempt asked (that attempt's fence, one pause later: nothing moved it in between) is whom it
+// waited for, so an answer that came while it was paused is not lost on resume; any other wait is what 0.8.1 said on
+// resume (the wait its state names, and the pause's own reason). Work paused while it acted keeps nothing to resume into.
+export const PAUSES_BEFORE_082: readonly string[] = [
+  String.raw`UPDATE workforce.assignments a
+   SET paused_waiting_on = CASE c.addressee WHEN 'owner' THEN 'information' ELSE 'lead' END, paused_reason = left(c.question, 500)
+  FROM workforce.clarifications c
+ WHERE a.state = 'PAUSED' AND a.paused_from = 'BLOCKED' AND a.paused_waiting_on IS NULL
+   AND c.account_id = a.account_id AND c.asker_assignment_id = a.id AND c.asker_fence + 1 = a.fence AND c.state IN ('open', 'answered')`,
+  String.raw`UPDATE workforce.assignments a
+   SET paused_waiting_on = CASE a.paused_from WHEN 'WAITING_FOR_SUBORDINATES' THEN 'team' WHEN 'AWAITING_ACCEPTANCE' THEN 'owner_review' ELSE 'owner' END, paused_reason = a.reason
+ WHERE a.state = 'PAUSED' AND a.paused_from IN ('BLOCKED', 'WAITING_FOR_SUBORDINATES', 'AWAITING_ACCEPTANCE') AND a.paused_waiting_on IS NULL`,
+];
+
+// THE ENGINE KEEPS GOING (Orbit Web 0.8.2), before automation feeds it.
+//
+// - A schedule whose run fails is set aside -- how many runs in a row failed, the last error, when it is tried again --
+//   while every other schedule still runs.
+// - A pause keeps what it found -- the reason and whom the work waited for -- so work resumed into a wait says whom it
+//   waits for again (a pause made before this release: worked out once, PAUSES_BEFORE_082).
+// - One STARTED attempt per assignment and one PENDING: a new attempt may be asked for while the previous one is still
+//   stopping, and admission holds it until that one ended. Never two started, never two asked for.
+const ENGINE_LIVENESS = String.raw`
+ALTER TABLE workforce.schedules
+  ADD COLUMN failure_count integer NOT NULL DEFAULT 0 CONSTRAINT schedule_failure_count CHECK (failure_count >= 0),
+  ADD COLUMN last_error text CONSTRAINT schedule_last_error CHECK (last_error IS NULL OR length(last_error) <= 500),
+  ADD COLUMN retry_at timestamptz;
+ALTER TABLE workforce.assignments
+  ADD COLUMN paused_reason text,
+  ADD COLUMN paused_waiting_on text;
+${PAUSES_BEFORE_082.join(";\n")};
+DROP INDEX workforce.one_live_run;
+CREATE UNIQUE INDEX one_started_run ON workforce.runs (account_id, assignment_id) WHERE state IN ('starting', 'running', 'unknown');
+CREATE UNIQUE INDEX one_pending_run ON workforce.runs (account_id, assignment_id) WHERE state IN ('requested', 'waiting_for_resources', 'unschedulable');
+`;
+
 // 0.8.0 is Orbit Web's first PostgreSQL release: ONE initial migration (the owner's decision -- no database of an earlier
 // build is upgraded; `cli/db.js reset` empties one). Later releases add migrations after it.
 export const MIGRATIONS: readonly Migration[] = [
@@ -2562,5 +2599,10 @@ ${EXECUTIVE}`,
     version: 8,
     name: "enterprise_api",
     sql: ENTERPRISE_API,
+  },
+  {
+    version: 9,
+    name: "engine_liveness",
+    sql: ENGINE_LIVENESS,
   },
 ];

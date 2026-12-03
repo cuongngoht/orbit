@@ -112,12 +112,12 @@ export class TeamService implements OnModuleInit {
   ) {}
 
   onModuleInit(): void {
-    // When a part hands in or ends, its lead may have everything it waited for; when a part asks (or a question comes up
-    // a level), its lead is woken to answer. A wake is a compare-and-set on the lead's waiting state: a duplicate event,
-    // or a lead already awake, changes nothing.
+    // When a part hands in, ends or is resumed (a paused part no longer holds its lead), its lead may have everything it
+    // waited for; when a part asks (or a question comes up a level), its lead is woken to answer. A wake is a
+    // compare-and-set on the lead's waiting state: a duplicate event, or a lead already awake, changes nothing.
     this.dispatcher.register({
       id: "work.team",
-      types: ["HandoffSubmitted", "AssignmentCancelled", "AssignmentFailed", "ClarificationRequested", "ClarificationEscalated"],
+      types: ["HandoffSubmitted", "AssignmentCancelled", "AssignmentFailed", "AssignmentResumed", "ClarificationRequested", "ClarificationEscalated"],
       handle: async (e) => {
         const lead = e.aggregateType === "clarification" ? (typeof e.payload.addresseeAssignmentId === "string" ? e.payload.addresseeAssignmentId : null) : await this.leadOf(e.accountId, e.aggregateId);
         if (lead !== null) await this.wake(e.accountId, lead, e.correlationId, e.id);

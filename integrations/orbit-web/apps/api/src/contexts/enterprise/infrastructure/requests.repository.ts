@@ -153,7 +153,8 @@ export class EnterpriseRequestRepository {
       [orbitId, serviceAccountId, now, window === "hour" ? "1 hour" : "1 day", Math.max(0, limit - 1)],
     );
     if (r === null) return 1;
-    return Math.max(1, Math.ceil((Date.parse(s(r.created_at)) + windowMs - Date.parse(now)) / 1000));
+    // Never longer than the window itself (a clock that stepped back must not make a caller wait past it).
+    return Math.min(windowMs / 1000, Math.max(1, Math.ceil((Date.parse(s(r.created_at)) + windowMs - Date.parse(now)) / 1000)));
   }
 
   // The owner's list: every service account's requests (or one's), newest first, a page at a time (`cursor`: the last

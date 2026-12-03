@@ -23,9 +23,9 @@ import { randomUUID } from "node:crypto";
 import { accepted } from "../../../common/errors.js";
 import { Db, jsonParam, type Row } from "../../../infra/db/db.js";
 import { OfficeGovernance, systemActor, type Actor } from "../../shared/application/commands.js";
-import { DomainError, missing, stale } from "../../shared/domain.js";
+import { DomainError, missing, stale, unprocessable } from "../../shared/domain.js";
 import { Outbox } from "../../shared/infrastructure/outbox.js";
-import { decideMissed, runsAfter, runsBetween } from "../domain/schedule.js";
+import { decideMissed, owedBetween, runsAfter, type MissedDecision } from "../domain/schedule.js";
 import { MissionsService } from "./missions.service.js";
 
 const SWEEP_MS = 30_000;
@@ -42,6 +42,29 @@ interface Template {
 
 const s = (v: unknown): string => String(v);
 const sn = (v: unknown): string | null => (v === null || v === undefined ? null : String(v));
+
+// The runs a rule promises -- none when its stored rule cannot be read (a zone this host no longer knows): the schedule
+// says why it was set aside, and reading it never fails.
+function nextRuns(rule: ScheduleRule, count: number): ScheduleRun[] {
+  try {
+    return runsAfter(rule, Date.now(), count);
+  } catch {
+    return [];
+  }
+}
+
+// How a failed run reads to the owner: one line, bounded.
+const failureOf = (err: unknown): string => (err instanceof Error ? err.message : String(err)).replace(/\s+/g, " ").trim().slice(0, 500) || "It failed.";
+
+// When a rule next runs, from now (null: never). A stored rule that cannot be read (a time zone gone, say -- the reason a
+// schedule is set aside) is refused here, saying so: a person gives it a new rule.
+function nextDueOf(rule: ScheduleRule): string | null {
+  try {
+    return runsAfter(rule, Date.now(), 1)[0]?.dueAt ?? null;
+  } catch (err) {
+    throw unprocessable("rule_invalid", `Its rule cannot be read (${failureOf(err)}): give it a new rule.`);
+  }
+}
 
 // The worst state of an occurrence's deliveries, for its one word.
 const DELIVERY_ORDER: DeliveryState[] = ["FAILED", "NEEDS_RECONCILIATION", "PENDING_CHANNEL", "PENDING", "SENDING", "SENT"];
@@ -100,8 +123,11 @@ export class SchedulesService implements OnApplicationBootstrap, OnModuleDestroy
       state: s(r.state) as ScheduleView["state"],
       revision: Number(r.revision),
       version: Number(r.version),
-      next: s(r.state) === "active" ? runsAfter(rule, Date.now(), 3) : [],
+      next: s(r.state) === "active" ? nextRuns(rule, 3) : [],
       lastOccurrence: last ?? null,
+      failures: Number(r.failure_count ?? 0),
+      lastError: sn(r.last_error),
+      retryAt: sn(r.retry_at),
     };
   }
 
@@ -178,11 +204,13 @@ export class SchedulesService implements OnApplicationBootstrap, OnModuleDestroy
       const rule = req.rule ?? (r.rule as ScheduleRule);
       const state = req.state ?? s(r.state);
       // A rule changed or a schedule resumed: due from now on (what was missed while paused is not made).
-      const next = state === "active" ? (req.rule !== undefined || s(r.state) !== "active" ? (runsAfter(rule, Date.now(), 1)[0]?.dueAt ?? null) : sn(r.next_due_at)) : sn(r.next_due_at);
+      const next = state === "active" ? (req.rule !== undefined || s(r.state) !== "active" ? nextDueOf(rule) : sn(r.next_due_at)) : sn(r.next_due_at);
       const revision = Number(r.revision) + 1;
       const at = new Date().toISOString();
+      // A person changed it: a schedule set aside after a failure is tried again at its next due run, not later, and what
+      // that failure said goes with it -- the next run says whether it works.
       await this.db.query(
-        `UPDATE workforce.schedules SET name = $3, rule = $4::jsonb, employee_id = $5, recipients = $6::jsonb, missed_policy = $7, catch_up_limit = $8, state = $9, revision = $10, next_due_at = $11, updated_at = $12, version = version + 1
+        `UPDATE workforce.schedules SET name = $3, rule = $4::jsonb, employee_id = $5, recipients = $6::jsonb, missed_policy = $7, catch_up_limit = $8, state = $9, revision = $10, next_due_at = $11, retry_at = NULL, failure_count = 0, last_error = NULL, updated_at = $12, version = version + 1
          WHERE account_id = $1 AND id = $2`,
         [orbitId, id, req.name ?? s(r.name), jsonParam(rule), employeeId, jsonParam(req.recipients ?? r.recipients), req.missedPolicy ?? s(r.missed_policy), req.catchUpLimit ?? Number(r.catch_up_limit), state, revision, next, at],
       );
@@ -213,42 +241,78 @@ export class SchedulesService implements OnApplicationBootstrap, OnModuleDestroy
     }
   }
 
-  // One pass: every active schedule that is due, each in a transaction of its own (a schedule another scheduler holds
-  // is passed over). Returns how many occurrences it made. `now` is given by tests.
+  // One pass: every active schedule that is due and not set aside, each in a transaction of its own (a schedule another
+  // scheduler holds is passed over). Returns how many occurrences it made. `now` is given by tests.
   async tick(now = Date.now()): Promise<number> {
-    const due = await this.db.query("SELECT account_id, id FROM workforce.schedules WHERE state = 'active' AND next_due_at <= $1 ORDER BY next_due_at LIMIT 50", [new Date(now).toISOString()]);
+    const due = await this.db.query("SELECT account_id, id, version FROM workforce.schedules WHERE state = 'active' AND next_due_at <= $1 AND (retry_at IS NULL OR retry_at <= $1) ORDER BY next_due_at LIMIT 50", [new Date(now).toISOString()]);
     let made = 0;
-    for (const d of due) made += await this.runSchedule(s(d.account_id), s(d.id), now);
+    for (const d of due) made += await this.runOrSetAside(s(d.account_id), s(d.id), Number(d.version), now);
     return made;
+  }
+
+  // A schedule whose run failed is SET ASIDE -- why, and when it is tried again (1, 2, 4 ... minutes, at most an hour)
+  // -- and the pass goes on: one schedule never holds up another, of its account or of any other. A run that works
+  // again forgets its failures. The failure is booked only onto the schedule that failed: one a person changed meanwhile
+  // (its version moved), paused, or that another pass set aside already is left as it is.
+  private async runOrSetAside(orbitId: string, id: string, version: number, now: number): Promise<number> {
+    try {
+      return await this.runSchedule(orbitId, id, now);
+    } catch (err) {
+      const why = failureOf(err);
+      this.logger.warn(`Schedule ${id} was set aside: ${why}`);
+      await this.db.query(
+        `UPDATE workforce.schedules SET failure_count = failure_count + 1, last_error = $3, retry_at = $4::timestamptz + make_interval(mins => LEAST(60, power(2, LEAST(failure_count, 6))::int)), updated_at = $4
+          WHERE account_id = $1 AND id = $2 AND version = $5 AND state = 'active' AND (retry_at IS NULL OR retry_at <= $4::timestamptz)`,
+        [orbitId, id, why, new Date(now).toISOString(), version],
+      );
+      await this.outbox.touched(orbitId, ["schedules"]);
+      return 0;
+    }
   }
 
   private async runSchedule(orbitId: string, id: string, now: number): Promise<number> {
     return this.db.tx(async () => {
-      const r = await this.db.one("SELECT * FROM workforce.schedules WHERE account_id = $1 AND id = $2 AND state = 'active' AND next_due_at <= $3 FOR UPDATE SKIP LOCKED", [orbitId, id, new Date(now).toISOString()]);
+      const at = new Date(now).toISOString();
+      const r = await this.db.one("SELECT * FROM workforce.schedules WHERE account_id = $1 AND id = $2 AND state = 'active' AND next_due_at <= $3 AND (retry_at IS NULL OR retry_at <= $3) FOR UPDATE SKIP LOCKED", [orbitId, id, at]);
       if (r === null) return 0;
       const rule = r.rule as ScheduleRule;
-      const owed = runsBetween(rule, Date.parse(s(r.next_due_at)) - 1, now);
-      const decisions = decideMissed(owed, s(r.missed_policy) as MissedPolicy, Number(r.catch_up_limit), now, GRACE_MS);
+      const owed = owedBetween(rule, Date.parse(s(r.next_due_at)) - 1, now);
+      const decisions = decideMissed(owed.runs, s(r.missed_policy) as MissedPolicy, Number(r.catch_up_limit), now, GRACE_MS);
+      await this.skipped(r, decisions.filter((d) => !d.make), owed.more);
       let made = 0;
-      for (const d of decisions) made += (await this.occurrence(r, d.run, d.make, d.reason)) ? 1 : 0;
+      for (const d of decisions.filter((x) => x.make)) made += (await this.occurrence(r, d.run)) ? 1 : 0;
       const next = runsAfter(rule, now, 1)[0]?.dueAt ?? null;
-      await this.db.query("UPDATE workforce.schedules SET next_due_at = $3, updated_at = $4 WHERE account_id = $1 AND id = $2", [orbitId, id, next, new Date(now).toISOString()]);
+      await this.db.query("UPDATE workforce.schedules SET next_due_at = $3, failure_count = 0, last_error = NULL, retry_at = NULL, updated_at = $4 WHERE account_id = $1 AND id = $2", [orbitId, id, next, at]);
       await this.outbox.touched(orbitId, ["schedules", "missions", "roster"]);
       return made;
     });
   }
 
+  // The periods not made, recorded together (a scheduler away for months owes hundreds), each once with its reason; when
+  // more were owed than are listed, the oldest one listed says so.
+  private async skipped(r: Row, skips: readonly MissedDecision[], more: boolean): Promise<void> {
+    if (skips.length === 0) return;
+    const reasons = skips.map((d, i) => `${d.reason ?? "Missed."}${i === 0 && more ? " Older periods were owed as well: they are not listed one by one." : ""}`);
+    await this.db.query(
+      `INSERT INTO workforce.occurrences (id, account_id, schedule_id, period_key, due_at, schedule_revision, state, reason, created_at)
+       SELECT gen_random_uuid(), $1, $2, u.period_key, u.due_at, $3, 'skipped', u.reason, now()
+       FROM unnest($4::text[], $5::timestamptz[], $6::text[]) AS u(period_key, due_at, reason)
+       ON CONFLICT (account_id, schedule_id, period_key) DO NOTHING`,
+      [s(r.account_id), s(r.id), Number(r.revision), skips.map((d) => d.run.periodKey), skips.map((d) => d.run.dueAt), reasons],
+    );
+  }
+
   // One period's occurrence: made once (the unique key), then its mission -- or recorded as skipped, with the reason.
-  private async occurrence(r: Row, run: ScheduleRun, make: boolean, why: string | null): Promise<boolean> {
+  private async occurrence(r: Row, run: ScheduleRun): Promise<boolean> {
     const orbitId = s(r.account_id);
     const scheduleId = s(r.id);
     const occurrenceId = randomUUID();
     const inserted = await this.db.one(
       `INSERT INTO workforce.occurrences (id, account_id, schedule_id, period_key, due_at, schedule_revision, state, reason, created_at)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, now()) ON CONFLICT (account_id, schedule_id, period_key) DO NOTHING RETURNING id`,
-      [occurrenceId, orbitId, scheduleId, run.periodKey, run.dueAt, Number(r.revision), make ? "created" : "skipped", why],
+       VALUES ($1, $2, $3, $4, $5, $6, 'created', NULL, now()) ON CONFLICT (account_id, schedule_id, period_key) DO NOTHING RETURNING id`,
+      [occurrenceId, orbitId, scheduleId, run.periodKey, run.dueAt, Number(r.revision)],
     );
-    if (inserted === null || !make) return false;
+    if (inserted === null) return false;
     const actor = systemActor(orbitId, "scheduler", `occurrence:${occurrenceId}`);
     const t = r.template as Template;
     const body: CreateMissionRequest = {

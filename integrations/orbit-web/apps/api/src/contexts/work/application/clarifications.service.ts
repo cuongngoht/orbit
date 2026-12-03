@@ -108,6 +108,18 @@ export class ClarificationsService implements OnModuleInit, OnModuleDestroy {
     return [event(c, "ClarificationAnswered", { askerAssignmentId: asker.id, by: "owner" }, 2), await this.requestRun(asker, fence, "answered by the person who gave the work")];
   }
 
+  // An asker resumed from a pause into its block (inside the person's command; the caller saves it): the answer that came
+  // while it was paused -- and found it paused, so resumed nothing -- resumes it now, once. A question still open is
+  // still asked of whom it was asked (a question moves up from lead to lead, never to the person who gave the work), so
+  // the asker waits as it did.
+  async resumedAsker(asker: Assignment): Promise<RaisedEvent[]> {
+    if (asker.state !== "BLOCKED" || (asker.data.waitingOn !== "lead" && asker.data.waitingOn !== "information")) return [];
+    const c = await this.questions.latestOf(asker.orbitId, asker.id);
+    if (c === null || c.state !== "answered" || c.answer === null) return [];
+    const fence = asker.unblock(new Date().toISOString(), { question: c.question, answer: c.answer });
+    return [await this.requestRun(asker, fence, "answered while it was paused")];
+  }
+
   // The question an assignment asked that is still open (null: none).
   openQuestionOf(orbitId: string, assignmentId: string): Promise<ClarificationRecord | null> {
     return this.questions.openOf(orbitId, assignmentId);
@@ -181,15 +193,12 @@ export class ClarificationsService implements OnModuleInit, OnModuleDestroy {
     return [event(c, "ClarificationAnswered", { askerAssignmentId: c.askerAssignmentId, by: "system" }, 2), ...(await this.resumeAsker(c, DECIDE_YOURSELF, "its manager did not answer in time"))];
   }
 
-  // One level up: to the lead's own lead (woken by its event), or -- from the root -- to the person (Needs me).
+  // One level up, to the lead's own lead (woken by its event) -- only where that is a lead below the CEO (`nextHop`: a
+  // question never goes on to the CEO or to the person who gave the work; where it would, Orbit answers it instead).
   private async moveUp(lead: Assignment, c: ClarificationRecord, kind: ClarificationKind, why: string, at: string): Promise<RaisedEvent[]> {
-    const toOwner = lead.data.parentId === null;
-    if (!(await this.questions.moveTo(lead.orbitId, c.id, { addressee: toOwner ? "owner" : "lead", assignmentId: lead.data.parentId, kind }, why, at))) return [];
-    if (toOwner) {
-      const asker = await this.assignments.get(lead.orbitId, c.askerAssignmentId);
-      await this.decisions.open({ orbitId: lead.orbitId, kind: "information", missionId: c.missionId, assignmentId: c.askerAssignmentId, title: "A question from the team", reason: `${c.question}\n\n(${kind.replace(/_/g, " ")}: ${why})`.slice(0, 2000), waiting: `assignment:${lead.id}`, deadline: asker?.data.deadline ?? null, pin: { assignmentVersion: asker?.data.version ?? 0, handoffDigest: null, deliveryId: null }, dedupKey: `information:${c.askerAssignmentId}` });
-    }
-    return [event(c, "ClarificationEscalated", { askerAssignmentId: c.askerAssignmentId, addressee: toOwner ? "owner" : "lead", kind, ...(toOwner ? {} : { addresseeAssignmentId: lead.data.parentId as string }) }, 2)];
+    const up = lead.data.parentId;
+    if (up === null || !(await this.questions.moveTo(lead.orbitId, c.id, { addressee: "lead", assignmentId: up, kind }, why, at))) return [];
+    return [event(c, "ClarificationEscalated", { askerAssignmentId: c.askerAssignmentId, addressee: "lead", kind, addresseeAssignmentId: up }, 2)];
   }
 
   // The asker resumes with the answer, once (its own lock; it waits on this question).

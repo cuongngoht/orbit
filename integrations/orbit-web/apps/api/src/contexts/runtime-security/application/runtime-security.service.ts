@@ -18,6 +18,7 @@ import { PolicyService } from "../../../modules/governance/policy.service.js";
 import { ResourcesService } from "../../execution/application/resources.service.js";
 import type { RuntimeHostProbe } from "../../execution/infrastructure/sandbox/runtime-security-wire.js";
 import { isUuid, SecurityRepository, type IncidentRecord } from "../infrastructure/security.repository.js";
+import { appendEvents } from "../../shared/infrastructure/outbox.js";
 
 const DAY = 86_400_000;
 
@@ -143,8 +144,10 @@ export class RuntimeSecurityService {
     const at = new Date().toISOString();
     const by = labelOf(ctx.principal);
     const updated = await this.db.tx(async () => {
+      const was = await this.repo.incident(accountId, id);
       const r = await this.repo.review(accountId, id, expectedVersion, req.decision, req.note, by, at);
       if (r === null) return null;
+      await this.holdLifted(accountId, was?.incident ?? null, r, by);
       await this.repo.addAction(accountId, id, { action: `review:${req.decision}`, actor: by, outcome: r.state.toLowerCase(), detail: req.note || null }, at);
       await this.audit.record(ctx, { type: req.decision === "authorize_retry" ? "runtime_security.retry.authorized" : "runtime_security.incident.reviewed", outcome: req.decision, accountId, data: req.decision === "authorize_retry" ? { incidentId: id, assignmentId: r.assignmentId } : { incidentId: id, state: r.state, decision: req.decision } });
       return r;
@@ -155,6 +158,18 @@ export class RuntimeSecurityService {
     }
     this.bus.publishApp("governance.changed", { area: "runtime-security", id }, accountAudience(accountId));
     return this.incident(accountId, id);
+  }
+
+  // (0.8.2) The review lifted the last incident that held its employee from automated work: said to the work (in the
+  // review's transaction), so the employee's queue moves at once.
+  private async holdLifted(accountId: string, was: IncidentRecord | null, now: IncidentRecord, by: string): Promise<void> {
+    if (now.employeeId === null || was === null || !was.blocksRetry || was.state === "RESOLVED") return;
+    if (now.blocksRetry && now.state !== "RESOLVED") return;
+    await this.repo.lockEmployeeHold(accountId, now.employeeId);
+    if ((await this.repo.employeeHeld(accountId, now.employeeId)) !== null) return;
+    const e = await this.db.one("SELECT version FROM workforce.employees WHERE account_id = $1 AND id = $2", [accountId, now.employeeId]);
+    if (e === null) return;
+    await appendEvents(this.db, { orbitId: accountId, actor: by, correlationId: `incident:${now.id}` }, [{ type: "SecurityHoldLifted", aggregateType: "employee", aggregateId: now.employeeId, aggregateVersion: Number(e.version), payload: { employeeId: now.employeeId, incidentId: now.id } }]);
   }
 
   async employee(accountId: string, employeeId: string): Promise<EmployeeRuntimeSecurityView> {

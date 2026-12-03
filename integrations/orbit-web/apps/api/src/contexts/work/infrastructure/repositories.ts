@@ -67,6 +67,8 @@ export const assignmentDataOf = (r: Row): AssignmentData => ({
   planCount: Number(r.plan_count ?? 0),
   questionCount: Number(r.question_count ?? 0),
   pausedFrom: (strOrNull(r.paused_from) as AssignmentState | null) ?? null,
+  pausedReason: strOrNull(r.paused_reason),
+  pausedWaitingOn: strOrNull(r.paused_waiting_on),
   blockedFrom: (strOrNull(r.blocked_from) as AssignmentState | null) ?? null,
   target:
     r.target_kind === null || r.target_kind === undefined
@@ -129,15 +131,33 @@ export class AssignmentRepository {
   }
 
   // The next queued assignment of an employee: priority aged by waiting (so a low priority never waits forever), then
-  // the time it became eligible, then its id. Locked, skipping rows another claim holds.
-  async nextQueued(orbitId: string, employeeId: string, agingMinutes: number): Promise<Assignment | null> {
+  // the time it became eligible, then its id. Locked, skipping rows another claim holds. `passOver`: the mission origins
+  // whose work is not taken now (automated work while its employee is held for a security review).
+  async nextQueued(orbitId: string, employeeId: string, agingMinutes: number, passOver: readonly string[] = []): Promise<Assignment | null> {
     const row = await this.db.one(
-      `SELECT * FROM workforce.assignments WHERE account_id = $1 AND employee_id = $2 AND state = 'QUEUED' AND eligible_at <= now()
-       ORDER BY priority + floor(extract(epoch FROM (now() - eligible_at)) / ($3 * 60.0)) DESC, eligible_at, id
+      `SELECT a.* FROM workforce.assignments a WHERE a.account_id = $1 AND a.employee_id = $2 AND a.state = 'QUEUED' AND a.eligible_at <= now()
+         AND NOT EXISTS (SELECT 1 FROM workforce.missions m WHERE m.account_id = a.account_id AND m.id = a.mission_id AND m.origin_kind = ANY($4::text[]))
+       ORDER BY a.priority + floor(extract(epoch FROM (now() - a.eligible_at)) / ($3 * 60.0)) DESC, a.eligible_at, a.id
        LIMIT 1 FOR UPDATE SKIP LOCKED`,
-      [orbitId, employeeId, Math.max(1, agingMinutes)],
+      [orbitId, employeeId, Math.max(1, agingMinutes), [...passOver]],
     );
     return row === null ? null : Assignment.restore(assignmentDataOf(row));
+  }
+
+  // An employee's queued work whose mission came from one of `kinds` and whose being set aside is not yet what `reason`
+  // says -- a reason: not set aside, or set aside under other words (an incident reviewed since, another holding it now);
+  // null: set aside -- locked, skipping rows a claim holds; at most 500 a call (what is not marked yet is passed over all
+  // the same).
+  async queuedFrom(orbitId: string, employeeId: string, kinds: readonly string[], reason: string | null): Promise<Assignment[]> {
+    const rows = await this.db.query(
+      `SELECT a.* FROM workforce.assignments a JOIN workforce.missions m ON m.account_id = a.account_id AND m.id = a.mission_id
+       WHERE a.account_id = $1 AND a.employee_id = $2 AND a.state = 'QUEUED' AND m.origin_kind = ANY($3::text[])
+         AND CASE WHEN $4::text IS NULL THEN a.waiting_on IS NOT DISTINCT FROM 'security_review'
+                  ELSE a.waiting_on IS DISTINCT FROM 'security_review' OR a.reason IS DISTINCT FROM $4::text END
+       ORDER BY a.eligible_at, a.id LIMIT 500 FOR UPDATE OF a SKIP LOCKED`,
+      [orbitId, employeeId, [...kinds], reason],
+    );
+    return rows.map((r) => Assignment.restore(assignmentDataOf(r)));
   }
 
   async insert(a: Assignment): Promise<void> {
@@ -162,9 +182,10 @@ export class AssignmentRepository {
     if (isHolding(was) && !isHolding(d.state)) await this.db.query("DELETE FROM workforce.reservations WHERE account_id = $1 AND assignment_id = $2", [d.orbitId, d.id]);
     const row = await this.db.one(
       `UPDATE workforce.assignments SET state = $3, reason = $4, waiting_on = $5, brief = $6::jsonb, handoff_revision = $7, rework_count = $8, pinned = $9::jsonb, fence = $10,
-         claimed_at = $11, finished_at = $12, updated_at = $13, version = version + 1, plan_count = $15, question_count = $16, paused_from = $17, blocked_from = $18
+         claimed_at = $11, finished_at = $12, updated_at = $13, version = version + 1, plan_count = $15, question_count = $16, paused_from = $17, blocked_from = $18,
+         paused_reason = $19, paused_waiting_on = $20
        WHERE account_id = $1 AND id = $2 AND version = $14 RETURNING version`,
-      [d.orbitId, d.id, d.state, d.reason, d.waitingOn, jsonParam(d.brief), d.handoffRevision, d.reworkCount, d.pinned === null ? null : jsonParam(d.pinned), d.fence, d.claimedAt, d.finishedAt, d.updatedAt, expected, d.planCount, d.questionCount, d.pausedFrom, d.blockedFrom],
+      [d.orbitId, d.id, d.state, d.reason, d.waitingOn, jsonParam(d.brief), d.handoffRevision, d.reworkCount, d.pinned === null ? null : jsonParam(d.pinned), d.fence, d.claimedAt, d.finishedAt, d.updatedAt, expected, d.planCount, d.questionCount, d.pausedFrom, d.blockedFrom, d.pausedReason, d.pausedWaitingOn],
     );
     if (row === null) throw stale("This assignment changed since it was read: read it again.", { assignmentId: d.id });
     return Number(row.version);

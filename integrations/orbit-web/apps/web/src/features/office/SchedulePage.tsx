@@ -202,6 +202,7 @@ function ScheduleItem({ s: schedule, go, onChanged, onLoadLatest }: { s: Schedul
           {t("office.schedule.lastPeriod", { key: schedule.lastOccurrence.periodKey, delivery: deliveryText(schedule.lastOccurrence) })}
         </Text>
       )}
+      {schedule.failures > 0 && <Failing schedule={schedule} />}
       <ProblemBar problem={act.problem} onLoadLatest={onLoadLatest} />
       {showing && (
         <div className={st.occurrencesWrap}>
@@ -210,6 +211,21 @@ function ScheduleItem({ s: schedule, go, onChanged, onLoadLatest }: { s: Schedul
         </div>
       )}
     </li>
+  );
+}
+
+// A schedule whose runs fail is set aside and tried again later (0.8.2): said with the error the API kept and when it
+// is tried again -- every other schedule runs meanwhile.
+function Failing({ schedule }: { schedule: ScheduleView }) {
+  const { t } = useI18n();
+  const error = schedule.lastError ?? t("office.schedule.failingUnknown");
+  const failed = schedule.failures === 1 ? t("office.schedule.failingOne", { error }) : t("office.schedule.failingMany", { count: schedule.failures, error });
+  return (
+    <MessageBar intent="warning" layout="multiline">
+      <MessageBarBody>
+        {failed} {schedule.retryAt !== null && schedule.state === "active" ? t("office.schedule.retryAt", { retry: utc(schedule.retryAt) }) : null}
+      </MessageBarBody>
+    </MessageBar>
   );
 }
 

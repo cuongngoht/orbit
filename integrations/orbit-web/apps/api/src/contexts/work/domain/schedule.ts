@@ -115,31 +115,54 @@ export function periodOf(rule: ScheduleRule, y: number, m: number, d: number): {
   return { key: `${pad(pq.y, 4)}-Q${pq.q + 1}`, start: iso(pq.y, first, 1), end: iso(pq.y, first + 2, lastDay(pq.y, first + 2)) };
 }
 
+type Day = { y: number; m: number; d: number };
+const dayKey = (day: Day): number => Date.UTC(day.y, day.m - 1, day.d);
+const dueOn = (rule: ScheduleRule, day: Day): number => instantOf(rule.timezone, { ...day, h: hourOf(rule.localTime), mi: minuteOf(rule.localTime) });
+
+function runOn(rule: ScheduleRule, day: Day, due: number): ScheduleRun {
+  const p = periodOf(rule, day.y, day.m, day.d);
+  return { dueAt: new Date(due).toISOString(), local: `${iso(day.y, day.m, day.d)}T${rule.localTime}`, periodKey: p.key, periodStart: p.start, periodEnd: p.end };
+}
+
 // The runs due strictly after `after`, in order (at most `count`, looking at most ~13 months ahead).
 export function runsAfter(rule: ScheduleRule, after: number, count: number): ScheduleRun[] {
   const out: ScheduleRun[] = [];
-  let day = addDays(...(Object.values(dateIn(rule.timezone, after)) as [number, number, number]), -1);
+  const from = dateIn(rule.timezone, after);
+  let day = addDays(from.y, from.m, from.d, -1);
   for (let i = 0; i < 400 && out.length < count; i += 1, day = addDays(day.y, day.m, day.d, 1)) {
     if (!runsOn(rule, day.y, day.m, day.d)) continue;
-    const due = instantOf(rule.timezone, { ...day, h: hourOf(rule.localTime), mi: minuteOf(rule.localTime) });
-    if (due <= after) continue;
-    const p = periodOf(rule, day.y, day.m, day.d);
-    out.push({ dueAt: new Date(due).toISOString(), local: `${iso(day.y, day.m, day.d)}T${rule.localTime}`, periodKey: p.key, periodStart: p.start, periodEnd: p.end });
+    const due = dueOn(rule, day);
+    if (due > after) out.push(runOn(rule, day, due));
   }
   return out;
 }
 
-// Every run due in (after, until], oldest first -- what a scheduler that was away finds owed (bounded).
-export function runsBetween(rule: ScheduleRule, after: number, until: number, limit = 100): ScheduleRun[] {
+export interface Owed {
+  // Oldest first.
+  runs: ScheduleRun[];
+  // More runs were owed before the oldest listed (a scheduler away longer than `cap` periods).
+  more: boolean;
+}
+
+// Every run due in (after, until], oldest first -- what a scheduler that was away finds owed. Walked back from the
+// newest, so an absence longer than `cap` periods keeps the NEWEST of them (never the oldest with the newest lost), and
+// `more` says older ones were owed as well.
+export function owedBetween(rule: ScheduleRule, after: number, until: number, cap = 5000): Owed {
   const out: ScheduleRun[] = [];
-  let from = after;
-  while (out.length < limit) {
-    const [next] = runsAfter(rule, from, 1);
-    if (next === undefined || Date.parse(next.dueAt) > until) break;
-    out.push(next);
-    from = Date.parse(next.dueAt);
+  const start = dateIn(rule.timezone, after);
+  const end = dateIn(rule.timezone, until);
+  // One day each side: a run moved past a skipped hour at midnight lands on the next local date.
+  const stop = dayKey(start) - DAY;
+  for (let day = addDays(end.y, end.m, end.d, 1); dayKey(day) >= stop; day = addDays(day.y, day.m, day.d, -1)) {
+    if (!runsOn(rule, day.y, day.m, day.d)) continue;
+    const due = dueOn(rule, day);
+    if (due > until) continue;
+    // Days only get earlier from here, and so do their runs.
+    if (due <= after) break;
+    if (out.length === cap) return { runs: out.reverse(), more: true };
+    out.push(runOn(rule, day, due));
   }
-  return out;
+  return { runs: out.reverse(), more: false };
 }
 
 export type MissedDecision = { run: ScheduleRun; make: boolean; reason: string | null };

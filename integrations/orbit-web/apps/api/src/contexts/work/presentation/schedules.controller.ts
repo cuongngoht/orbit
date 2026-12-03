@@ -3,6 +3,7 @@
 //   GET   /api/schedules                         every schedule, with its next runs and its last occurrence
 //   POST  /api/schedules                         create one
 //   POST  /api/schedules/preview                 { rule } → the next runs it would make
+//   GET   /api/schedules/:id                     one schedule (and, when its run failed, why and when it is tried again)
 //   PATCH /api/schedules/:id                     a new revision (If-Match), pause or resume
 //   GET   /api/schedules/:id/occurrences         what each period came to
 //   POST  /api/deliveries/:id/resolve            { outcome: delivered | resend, reason }
@@ -36,6 +37,11 @@ export class SchedulesController {
   preview(@Body() body: unknown): ScheduleRun[] {
     ownerActor();
     return this.schedules.preview(body);
+  }
+
+  @Get("schedules/:id")
+  get(@Param("id") id: string): Promise<ScheduleView> {
+    return this.schedules.get(ownerActor().command.orbitId, id);
   }
 
   @Patch("schedules/:id")

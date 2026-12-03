@@ -554,6 +554,9 @@ export function scheduleView(over: Partial<ScheduleView> = {}): ScheduleView {
     version: 3,
     next: [{ dueAt: "2027-01-01T01:00:00.000Z", local: "2027-01-01 08:00", periodKey: "2026-Q4", periodStart: "2026-10-01", periodEnd: "2026-12-31" }],
     lastOccurrence: occurrence(),
+    failures: 0,
+    lastError: null,
+    retryAt: null,
     ...over,
   };
 }

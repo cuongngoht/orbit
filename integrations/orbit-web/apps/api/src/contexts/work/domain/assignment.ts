@@ -75,6 +75,9 @@ export interface AssignmentData {
   planCount: number;
   questionCount: number;
   pausedFrom: AssignmentState | null;
+  // What a pause found -- its reason and whom the work waited for -- given back when it is resumed into that wait.
+  pausedReason: string | null;
+  pausedWaitingOn: string | null;
   blockedFrom: AssignmentState | null;
   target: AssignmentTargetData | null;
   pinned: Pinned | null;
@@ -113,8 +116,8 @@ export class Assignment extends AccountOwned {
   }
 
   // A new assignment, waiting in the employee's queue. It is claimed at once by the caller when a slot is free.
-  static queued(o: Omit<AssignmentData, "state" | "reason" | "waitingOn" | "handoffRevision" | "reworkCount" | "planCount" | "questionCount" | "pausedFrom" | "blockedFrom" | "target" | "pinned" | "fence" | "claimedAt" | "finishedAt" | "updatedAt" | "version"> & { target?: AssignmentTargetData | null }): Assignment {
-    const a = new Assignment({ ...o, target: o.target ?? null, state: "QUEUED", reason: null, waitingOn: null, handoffRevision: 0, reworkCount: 0, planCount: 0, questionCount: 0, pausedFrom: null, blockedFrom: null, pinned: null, fence: 0, claimedAt: null, finishedAt: null, updatedAt: o.createdAt, version: 0 });
+  static queued(o: Omit<AssignmentData, "state" | "reason" | "waitingOn" | "handoffRevision" | "reworkCount" | "planCount" | "questionCount" | "pausedFrom" | "pausedReason" | "pausedWaitingOn" | "blockedFrom" | "target" | "pinned" | "fence" | "claimedAt" | "finishedAt" | "updatedAt" | "version"> & { target?: AssignmentTargetData | null }): Assignment {
+    const a = new Assignment({ ...o, target: o.target ?? null, state: "QUEUED", reason: null, waitingOn: null, handoffRevision: 0, reworkCount: 0, planCount: 0, questionCount: 0, pausedFrom: null, pausedReason: null, pausedWaitingOn: null, blockedFrom: null, pinned: null, fence: 0, claimedAt: null, finishedAt: null, updatedAt: o.createdAt, version: 0 });
     a.raise("AssignmentQueued", { employeeId: o.employeeId, priority: o.priority });
     return a;
   }
@@ -228,23 +231,24 @@ export class Assignment extends AccountOwned {
     return this.d.fence;
   }
 
-  // Any holding state but CANCELLING → PAUSED (a live run is stopped by the caller). Keeps the employee, and the state it
-  // left.
+  // Any holding state but CANCELLING → PAUSED (a live run is stopped by the caller). Keeps the employee, the state it
+  // left, and what that state said: why it was there and whom it waited for.
   pause(reason: string, at: string): void {
     if (!this.holding || this.d.state === "CANCELLING" || this.d.state === "PAUSED") transition(this.d.state, "pause");
-    this.d = { ...this.d, state: "PAUSED", pausedFrom: this.d.state, reason: reason || "Paused by a person.", waitingOn: "owner", fence: this.d.fence + 1, updatedAt: at };
+    this.d = { ...this.d, state: "PAUSED", pausedFrom: this.d.state, pausedReason: this.d.reason, pausedWaitingOn: this.d.waitingOn, reason: reason || "Paused by a person.", waitingOn: "owner", fence: this.d.fence + 1, updatedAt: at };
     this.raise("AssignmentPaused", { reason: this.d.reason });
   }
 
-  // PAUSED → the state it was paused in: waiting work waits again (a lead for its team, a question for its answer, a
-  // result for its review) and runs nothing; work that was acting runs a new attempt. Returns the new fence, or null when
-  // nothing is to run.
+  // PAUSED → the state it was paused in: waiting work waits again -- for whom it waited, as it said (a lead for its team, a
+  // question for its lead's answer or the owner's, a result for its review) -- and runs nothing; work that was acting runs
+  // a new attempt. Returns the new fence, or null when nothing is to run (what came meanwhile is the caller's to act on).
   resume(at: string): number | null {
     if (this.d.state !== "PAUSED") transition(this.d.state, "resume");
     const from = this.d.pausedFrom;
     const waits = from === "WAITING_FOR_SUBORDINATES" || from === "BLOCKED" || from === "AWAITING_ACCEPTANCE";
     const back: AssignmentState = waits ? (from as AssignmentState) : from === "REVIEWING" || from === "ANSWERING" ? from : "ASSIGNED";
-    this.d = { ...this.d, state: back, pausedFrom: null, reason: waits ? this.d.reason : null, waitingOn: waits ? WAITING_ON[back] ?? null : null, fence: this.d.fence + 1, updatedAt: at };
+    const waitingOn = waits ? (this.d.pausedWaitingOn ?? WAITING_ON[back] ?? null) : null;
+    this.d = { ...this.d, state: back, pausedFrom: null, pausedReason: null, pausedWaitingOn: null, reason: waits ? this.d.pausedReason : null, waitingOn, fence: this.d.fence + 1, updatedAt: at };
     this.raise("AssignmentResumed", { fence: this.d.fence });
     return waits ? null : this.d.fence;
   }
@@ -296,6 +300,18 @@ export class Assignment extends AccountOwned {
   waitForTeam(at: string): void {
     if (this.d.state !== "REVIEWING" && this.d.state !== "ANSWERING") transition(this.d.state, "wait for its team");
     this.d = { ...this.d, state: "WAITING_FOR_SUBORDINATES", reason: "Waiting for its team", waitingOn: "team", updatedAt: at };
+  }
+
+  // (0.8.2) Queued work SET ASIDE while it may not be taken: automated work (an external system's, an automation's) waits
+  // while a security incident holds its employee for a person's review, saying so -- and no longer once nothing holds it
+  // (`reason` null), its words cleared only when they were this wait's. Whether anything changed.
+  setAside(reason: string | null, at: string): boolean {
+    if (this.d.state !== "QUEUED") transition(this.d.state, "be set aside in its queue");
+    if (reason === null && this.d.waitingOn !== "security_review") return false;
+    const waitingOn = reason === null ? null : "security_review";
+    if (this.d.reason === reason && this.d.waitingOn === waitingOn) return false;
+    this.d = { ...this.d, reason, waitingOn, updatedAt: at };
+    return true;
   }
 
   // A HANDOVER: a person moves this open work to another employee -- never a side effect of a replaced appointment --

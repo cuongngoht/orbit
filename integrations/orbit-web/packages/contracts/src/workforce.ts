@@ -210,6 +210,7 @@ export type ActivityKind = (typeof ACTIVITY_KINDS)[number];
 export const WAIT_REASONS = [
   "queued_admission",
   "employee_running",
+  "previous_attempt",
   "unschedulable",
   "between_attempts",
   "subordinates",
@@ -228,6 +229,7 @@ export type WaitReason = (typeof WAIT_REASONS)[number];
 export const WAIT_REASON_TEXT: Record<WaitReason, string> = {
   queued_admission: "Waiting for an execution slot",
   employee_running: "Waiting for its other run to end",
+  previous_attempt: "Waiting for its previous attempt to stop",
   unschedulable: "Cannot start as configured",
   between_attempts: "Its next attempt is being started",
   subordinates: "Waiting for its team",
@@ -1248,6 +1250,11 @@ export interface ScheduleView {
   version: number;
   next: ScheduleRun[];
   lastOccurrence: OccurrenceView | null;
+  // A schedule whose run failed is set aside, saying why, and tried again later (0.8.2): how many runs in a row failed,
+  // the last error, and when it is tried again. Every other schedule runs meanwhile.
+  failures: number;
+  lastError: string | null;
+  retryAt: string | null;
 }
 
 export const OCCURRENCE_STATES = ["created", "skipped"] as const;
@@ -1508,6 +1515,9 @@ export const INTEGRATION_EVENTS = {
   // (0.8.2) The owner accepted a mission's result (its root assignment's hand-in, by id, revision and digest): the one
   // fact whatever acts on an accepted outcome reads, with the mission's origin and template.
   MissionCompleted: 1,
+  // (0.8.2) A person's review lifted the last security incident that held an employee from automated work: its queue
+  // moves (its aggregate is the employee).
+  SecurityHoldLifted: 1,
 } as const;
 
 export type IntegrationEventType = keyof typeof INTEGRATION_EVENTS;

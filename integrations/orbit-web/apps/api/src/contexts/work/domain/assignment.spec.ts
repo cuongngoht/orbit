@@ -166,6 +166,21 @@ test("a pause returns to the state it left: a lead waiting for its team waits ag
   assert.equal(a.state, "PAUSED");
   assert.equal(a.resume(AT), null);
   assert.equal(a.state, "WAITING_FOR_SUBORDINATES");
+  // It says again why it waits and for whom -- not the pause's words.
+  assert.deepEqual([a.data.reason, a.data.waitingOn], ["1 part(s) given to the team", "team"]);
+});
+
+test("a part paused while it waits for its lead's answer waits for its lead again once resumed -- never for the owner", () => {
+  const a = fresh();
+  a.claim(pinned, AT);
+  a.runStarted(1, AT);
+  a.asked("Which quarter?", "lead", 1, AT);
+  a.pause("a person looks", AT);
+  assert.deepEqual([a.data.reason, a.data.waitingOn], ["a person looks", "owner"]);
+  assert.equal(a.resume(AT), null);
+  assert.deepEqual([a.state, a.data.reason, a.data.waitingOn, a.data.pausedReason, a.data.pausedWaitingOn], ["BLOCKED", "Which quarter?", "lead", null, null]);
+  const fence = a.unblock(AT, { question: "Which quarter?", answer: "The third." });
+  assert.deepEqual([a.state, fence], ["ASSIGNED", a.data.fence]);
 });
 
 test("rework is bounded: the sixth revision of one hand-in is refused", () => {

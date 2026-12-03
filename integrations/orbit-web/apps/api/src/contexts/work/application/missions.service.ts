@@ -60,7 +60,7 @@ import { EmployeeEligibility, type Eligibility } from "../../workforce/applicati
 import { HiringService } from "../../workforce/application/hiring.service.js";
 import { Assignment, type Pinned } from "../domain/assignment.js";
 import { Mission } from "../domain/mission.js";
-import { isAutomated, originFits, originRecord, type MissionOrigin, type TemplatePin } from "../domain/origin.js";
+import { AUTOMATED_ORIGIN_KINDS, isAutomated, originFits, originRecord, type MissionOrigin, type TemplatePin } from "../domain/origin.js";
 import { MissionInputRepository } from "../infrastructure/mission-inputs.js";
 import { DecisionRepository } from "../infrastructure/decisions.js";
 import { AssignmentRepository, HandoffRepository, MissionRepository } from "../infrastructure/repositories.js";
@@ -128,7 +128,7 @@ export class MissionsService implements OnModuleInit, RunOutcomes {
     // of its queue is claimed through the same claim as a person's "start now".
     this.dispatcher.register({
       id: "work.scheduler",
-      types: ["ReservationReleased", "AssignmentQueued", "EmployeeActivated", "SandboxReady", "ConnectionChanged", "EmployeeEmploymentChanged", "AssignmentHandedOver"],
+      types: ["ReservationReleased", "AssignmentQueued", "EmployeeActivated", "SandboxReady", "ConnectionChanged", "EmployeeEmploymentChanged", "AssignmentHandedOver", "SecurityHoldLifted"],
       handle: async (event) => {
         const employeeId = typeof event.payload.employeeId === "string" ? event.payload.employeeId : event.aggregateType === "employee" ? event.aggregateId : null;
         if (employeeId !== null) await this.claimNext(event.accountId, employeeId, event.correlationId, event.id);
@@ -246,12 +246,18 @@ export class MissionsService implements OnModuleInit, RunOutcomes {
   }
 
   // The next queued item of an employee, claimed exactly as "start now" claims: the employee's row first, then the queue.
+  // (0.8.2) While a security incident holds the employee for a person's review, its automated work (an external system's,
+  // an automation's) is passed over and says why it waits; once a review lifted the hold (SecurityHoldLifted), it is
+  // taken in its turn again.
   async claimNext(orbitId: string, employeeId: string, correlationId: string, causationId: string | null): Promise<string | null> {
     return this.db.tx(async () => {
       const el = await this.eligibility.of(orbitId, employeeId, true);
-      if (el === null || !el.eligible) return null;
+      if (el === null) return null;
+      const hold = (await this.holds?.employeeHeld(orbitId, employeeId)) ?? null;
+      await this.setAside(orbitId, employeeId, hold);
+      if (!el.eligible) return null;
       if ((await this.assignments.heldBy(orbitId, employeeId)) !== null) return null;
-      const next = await this.assignments.nextQueued(orbitId, employeeId, AGING_MINUTES);
+      const next = await this.assignments.nextQueued(orbitId, employeeId, AGING_MINUTES, hold === null ? [] : AUTOMATED_ORIGIN_KINDS);
       if (next === null) return null;
       const actor = systemActor(orbitId, "scheduler", correlationId, causationId);
       const execution = next.data.execution === null ? el.execution : { ...el.execution, ...(next.data.execution.model !== undefined ? { model: next.data.execution.model } : {}), ...(next.data.execution.effort !== undefined ? { effort: next.data.execution.effort } : {}) };
@@ -262,6 +268,20 @@ export class MissionsService implements OnModuleInit, RunOutcomes {
       await this.outbox.touched(orbitId, ["roster", "missions"], next.data.missionId);
       return next.id;
     });
+  }
+
+  // The employee's automated queued work, set aside saying why while `hold` holds it -- or no longer.
+  private async setAside(orbitId: string, employeeId: string, hold: { id: string; title: string } | null): Promise<void> {
+    const reason = hold === null ? null : `It waits: a security incident ("${hold.title.slice(0, 120)}") holds its employee until a person reviews it, and no work an external system or an automation gave goes to it before then.`;
+    const queued = await this.assignments.queuedFrom(orbitId, employeeId, AUTOMATED_ORIGIN_KINDS, reason);
+    const at = new Date().toISOString();
+    const moved = new Set<string>();
+    for (const a of queued) {
+      if (!a.setAside(reason, at)) continue;
+      await this.assignments.save(a);
+      moved.add(a.data.missionId);
+    }
+    for (const missionId of moved) await this.outbox.touched(orbitId, ["roster", "missions"], missionId);
   }
 
   private async queuedEmployees(orbitId: string): Promise<string[]> {
@@ -332,12 +352,16 @@ export class MissionsService implements OnModuleInit, RunOutcomes {
     return this.onAssignment(actor, id, expectedVersion, "assignment.pause", async (a) => this.pauseIn(actor, a, req.reason));
   }
 
-  // A pause undone: work that waited (a lead for its team, a question for its answer) waits again; work that was acting
-  // gets a new attempt.
+  // A pause undone: work that was acting gets a new attempt; work that waited (a lead for its team, a question for its
+  // answer) waits again -- unless what it waited for came while it was paused, and found it paused: a lead whose team
+  // handed in or asked is woken for it, an asker whose answer came goes on with it.
   async resume(actor: Actor, id: string, expectedVersion: number): Promise<CommandResult> {
     return this.onAssignment(actor, id, expectedVersion, "assignment.resume", async (a) => {
-      const fence = a.resume(new Date().toISOString());
-      return fence === null ? [] : [await this.requestRun(a, fence, "resumed by a person")];
+      const at = new Date().toISOString();
+      const fence = a.resume(at);
+      if (fence !== null) return [await this.requestRun(a, fence, "resumed by a person")];
+      if (a.state === "WAITING_FOR_SUBORDINATES") return this.team.next(a, at);
+      return this.clarifications.resumedAsker(a);
     });
   }
 
@@ -348,6 +372,9 @@ export class MissionsService implements OnModuleInit, RunOutcomes {
       // A runtime security incident that requires a person's review holds it until a review authorizes the retry.
       const held = (await this.holds?.heldBy(actor.command.orbitId, a.id)) ?? null;
       if (held !== null) throw conflictWith("security_review_required", `A runtime security incident holds this work (${held.title}): review it in Governance → Runtime security, and authorize a retry there.`);
+      // Its last attempt may still run somewhere (its end could not be established): a retry now would be a second attempt
+      // beside it, waiting on it for as long as nobody knows -- refused, and the item that says so stays open.
+      if ((await this.runs.started(actor.command.orbitId, a.id))?.state === "unknown") throw conflictWith("attempt_unknown", "Whether its last attempt still runs could not be established yet: Orbit Web keeps checking. Retry once it says that attempt is gone.");
       const fence = a.state === "RECOVERING" ? a.recovered(new Date().toISOString()) : a.unblock(new Date().toISOString(), null);
       await this.decisions.closeAllFor(actor.command.orbitId, a.id, "retried");
       return [await this.requestRun(a, fence, "retried by a person")];
@@ -367,8 +394,7 @@ export class MissionsService implements OnModuleInit, RunOutcomes {
       assertPerson(actor, "hands work over");
       await this.governance.authorize(actor, "work.assign", req.employeeId, { employee: req.employeeId, from: a.data.employeeId });
       if (a.data.version !== expectedVersion) throw stale("This assignment changed since you read it: load the latest.", { version: a.data.version });
-      const live = await this.runs.live(orbitId, a.id);
-      if (live !== null && ["starting", "running", "unknown"].includes(live.state)) throw conflictWith("attempt_live", "An attempt of this work is running: pause it first, then hand it over.");
+      if ((await this.runs.started(orbitId, a.id)) !== null) throw conflictWith("attempt_live", "An attempt of this work is running (or still stopping): pause it first and let it stop, then hand it over.");
       const el = await this.eligibility.of(orbitId, req.employeeId, true);
       if (el === null) throw missing("Employee");
       // A temporary assistant takes the work of its own mission only.
@@ -695,7 +721,8 @@ export class MissionsService implements OnModuleInit, RunOutcomes {
   }
 
   // A lead that ended (cancelled, failed): its open parts end with it, and the question it asked is withdrawn -- as is
-  // that of any part that ends.
+  // that of any part that ends. A PART that ended without being accepted ends the parts that wait for it: they could
+  // never start (a part starts only once every part it waits for is accepted), and its lead would wait for them for ever.
   private async cascade(orbitId: string, assignmentId: string, correlationId: string, causationId: string): Promise<void> {
     const actor = systemActor(orbitId, "cascade", correlationId, causationId);
     await this.db.tx(async () => {
@@ -708,8 +735,29 @@ export class MissionsService implements OnModuleInit, RunOutcomes {
         await this.assignments.save(part);
         events.push(...part.pullEvents());
       }
+      events.push(...(await this.endWaiting(actor, assignmentId)));
       if (events.length > 0) await this.outbox.append(actor.command, events);
     });
+  }
+
+  // The queued parts that wait for a part that was cancelled or failed: each is cancelled, saying which part it waited
+  // for (and its own end ends those that wait for it in turn).
+  private async endWaiting(actor: Actor, assignmentId: string): Promise<RaisedEvent[]> {
+    const orbitId = actor.command.orbitId;
+    const ended = await this.db.one("SELECT parent_id, unit_key, state FROM workforce.assignments WHERE account_id = $1 AND id = $2", [orbitId, assignmentId]);
+    if (ended === null || ended.parent_id === null || ended.unit_key === null || (ended.state !== "CANCELLED" && ended.state !== "FAILED_FINAL")) return [];
+    const why = `It waited for the part "${String(ended.unit_key)}", which ${ended.state === "CANCELLED" ? "was cancelled" : "failed"}: it could not start.`;
+    const waiting = await this.db.query("SELECT id FROM workforce.assignments WHERE account_id = $1 AND parent_id = $2 AND state = 'QUEUED' AND brief->'dependsOn' ? $3 ORDER BY created_at, id", [orbitId, String(ended.parent_id), String(ended.unit_key)]);
+    const events: RaisedEvent[] = [];
+    for (const row of waiting) {
+      const part = await this.assignments.get(orbitId, String(row.id), true);
+      if (part === null || part.state !== "QUEUED") continue;
+      events.push(...(await this.cancelIn(actor, part, why)));
+      await this.assignments.save(part);
+      events.push(...part.pullEvents());
+    }
+    if (waiting.length > 0) await this.outbox.touched(orbitId, ["roster", "missions"]);
+    return events;
   }
 
   private async employeeName(orbitId: string, employeeId: string): Promise<string> {

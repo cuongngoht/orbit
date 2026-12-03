@@ -19,23 +19,30 @@ export type GovernancePage = (typeof GOVERNANCE_PAGES)[number];
 
 // The pages of the office: the overview (`#/office`), the workforce (its employees on the floor or in a list, filtered
 // by `?department=&status=&waitingFor=&view=`), the work, what needs the owner (`?category=`), automation
-// (`#/office/automation/<page>`; `#/office/schedule` is kept as the address of its schedules) -- and one employee or one
-// mission, each its own screen (`#/office/employee/<id>`, `#/office/mission/<id>`, with an optional tab).
+// (`#/office/automation/<page>[/<id>]`, its execution history filtered by `?rule=&event=&state=`; `#/office/schedule` is
+// kept as the address of its schedules) -- and one employee or one mission, each its own screen (`#/office/employee/<id>`,
+// `#/office/mission/<id>`, with an optional tab).
 export const OFFICE_PAGES = ["overview", "workforce", "work", "inbox", "automation", "employee", "mission"] as const;
 
 export type OfficePage = (typeof OFFICE_PAGES)[number];
 
-// What Automation holds, each its own page.
-export const AUTOMATION_PAGES = ["schedules", "templates"] as const;
+// What Automation holds, each its own page: where events come from, what they start, what automation may start at all,
+// the templates of its missions, its schedules, and what each rule matching each event came to.
+export const AUTOMATION_PAGES = ["sources", "rules", "grants", "templates", "schedules", "history"] as const;
 
 export type AutomationPage = (typeof AUTOMATION_PAGES)[number];
 
-// The filters a link may open a page of the office with: the workforce's, and which of Needs me's categories.
+// The pages of Automation whose records each have an address of their own (#/office/automation/<page>/<id>).
+const AUTOMATION_RECORDS: readonly AutomationPage[] = ["sources", "rules", "grants", "templates", "history"];
+
+// The filters a link may open a page of the office with: the workforce's, which of Needs me's categories, and which
+// executions of Automation's history (one rule's, one event's, in one state).
 export const WORKFORCE_PARAMS = ["department", "status", "waitingFor", "view"] as const;
 export const INBOX_PARAMS = ["category"] as const;
+export const HISTORY_PARAMS = ["rule", "event", "state"] as const;
 const PAGE_PARAMS: Partial<Record<OfficePage, readonly OfficeParam[]>> = { workforce: WORKFORCE_PARAMS, inbox: INBOX_PARAMS };
 
-export type OfficeParam = (typeof WORKFORCE_PARAMS)[number] | (typeof INBOX_PARAMS)[number];
+export type OfficeParam = (typeof WORKFORCE_PARAMS)[number] | (typeof INBOX_PARAMS)[number] | (typeof HISTORY_PARAMS)[number];
 export type OfficeParams = Partial<Record<OfficeParam, string>>;
 
 // How a page of the office moves to another place of it (the workforce with its filters).
@@ -65,7 +72,7 @@ export type View =
 
 const isGovernancePage = (v: string | undefined): v is GovernancePage => v !== undefined && (GOVERNANCE_PAGES as readonly string[]).includes(v);
 const isOfficePage = (v: string | undefined): v is OfficePage => v !== undefined && (OFFICE_PAGES as readonly string[]).includes(v);
-const isAutomationPage = (v: string | undefined): v is AutomationPage => v !== undefined && (AUTOMATION_PAGES as readonly string[]).includes(v);
+export const isAutomationPage = (v: string | undefined): v is AutomationPage => v !== undefined && (AUTOMATION_PAGES as readonly string[]).includes(v);
 
 function paramsOf(query: URLSearchParams, keys: readonly OfficeParam[]): OfficeParams | null {
   const out: OfficeParams = {};
@@ -82,8 +89,10 @@ function officeOf(parts: string[], query: URLSearchParams): View {
   const page = isOfficePage(parts[1]) ? parts[1] : "overview";
   if (page === "automation") {
     const item = isAutomationPage(parts[2]) ? parts[2] : "schedules";
-    // One template has an address of its own (#/office/automation/templates/<id>).
-    return { view: "office", page, item, tab: item === "templates" && parts[3] ? decodeURIComponent(parts[3]) : null };
+    // One record has an address of its own (#/office/automation/templates/<id>); the history's list, its filters.
+    const tab = AUTOMATION_RECORDS.includes(item) && parts[3] ? decodeURIComponent(parts[3]) : null;
+    if (item === "history" && tab === null) return { view: "office", page, item, tab, params: paramsOf(query, HISTORY_PARAMS) };
+    return { view: "office", page, item, tab };
   }
   const keys = PAGE_PARAMS[page];
   if (keys !== undefined) return { view: "office", page, item: null, tab: null, params: paramsOf(query, keys) };
@@ -105,8 +114,12 @@ function viewOf(parts: string[], query: URLSearchParams): View {
 function officePath(v: Extract<View, { view: "office" }>): string {
   if (v.page === "overview") return "#/office";
   if (v.page === "automation") {
-    const item = isAutomationPage(v.item ?? undefined) ? v.item : "schedules";
-    return `#/office/automation/${item}${item === "templates" && v.tab ? `/${encodeURIComponent(v.tab)}` : ""}`;
+    const item: AutomationPage = isAutomationPage(v.item ?? undefined) ? (v.item as AutomationPage) : "schedules";
+    if (AUTOMATION_RECORDS.includes(item) && v.tab) return `#/office/automation/${item}/${encodeURIComponent(v.tab)}`;
+    const q = new URLSearchParams();
+    if (item === "history") for (const k of HISTORY_PARAMS) if (v.params?.[k]) q.set(k, v.params[k] as string);
+    const query = q.toString();
+    return query === "" ? `#/office/automation/${item}` : `#/office/automation/${item}?${query}`;
   }
   const keys = PAGE_PARAMS[v.page];
   if (keys !== undefined) {

@@ -310,8 +310,12 @@ describe("responsive mobile-first layout", () => {
     const view = render(<App />);
     expect(await screen.findByRole("heading", { name: "What should Orbit work on?" })).toBeInTheDocument();
     const rootStyle = document.documentElement.style;
-    expect(document.documentElement.dataset.orbitShell).toBe("fixed");
-    expect(rootStyle.getPropertyValue("--orbit-app-height")).toBe("874px");
+    // The shell's flag and the viewport's variables are set by the Workspace's effects, which may run after its heading is
+    // drawn (they did, under the whole suite's load): wait for them, then hold the rest as it was.
+    await waitFor(() => {
+      expect(document.documentElement.dataset.orbitShell).toBe("fixed");
+      expect(rootStyle.getPropertyValue("--orbit-app-height")).toBe("874px");
+    });
     expect(rootStyle.getPropertyValue("--orbit-app-top")).toBe("0px");
     expect(rootStyle.getPropertyValue("--orbit-safe-bottom")).toBe("");
 

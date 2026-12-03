@@ -7,15 +7,13 @@ import { isWorkforceId, TRIGGER_EXECUTION_STATES, type TriggerExecutionPage, typ
 import type { Row } from "../../../infra/db/db.js";
 import { assertPerson, OfficeGovernance, type Actor } from "../../shared/application/commands.js";
 import { conflictWith, missing } from "../../shared/domain.js";
-import { JobQueue, type JobRecord } from "../../shared/infrastructure/jobs.js";
+import { JobQueue } from "../../shared/infrastructure/jobs.js";
 import { Outbox } from "../../shared/infrastructure/outbox.js";
 import { TriggerExecutionRepository, viewOf } from "../infrastructure/executions.repository.js";
 import { idFilter, nextCursorOf, pageOf, stateFilter } from "./paging.js";
 import { DISPATCH_JOB } from "./trigger-dispatch.service.js";
 
 const EXECUTION = "Execution";
-
-const jobView = (j: JobRecord | undefined): TriggerExecutionView["job"] => (j === undefined ? null : { id: j.id, state: j.state, attempts: j.attempts, lastError: j.lastError });
 
 @Injectable()
 export class TriggerExecutionsService {
@@ -68,6 +66,6 @@ export class TriggerExecutionsService {
   private async withJobs(orbitId: string, rows: Row[]): Promise<TriggerExecutionView[]> {
     const pending = rows.filter((r) => String(r.state) === "pending").map((r) => String(r.id));
     const jobs = await this.jobs.byKeys(orbitId, DISPATCH_JOB, pending);
-    return rows.map((r) => viewOf(r, String(r.state) === "pending" ? jobView(jobs.get(String(r.id))) : null));
+    return rows.map((r) => viewOf(r, String(r.state) === "pending" ? (jobs.get(String(r.id)) ?? null) : null));
   }
 }

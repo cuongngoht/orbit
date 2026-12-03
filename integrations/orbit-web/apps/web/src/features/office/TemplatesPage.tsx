@@ -58,7 +58,7 @@ function useNames(): Names {
   return { operations: operations.data, serviceAccounts: accounts.data ?? [] };
 }
 
-function targetText(target: MissionTarget, names: Names, t: (k: MessageKey, v?: Record<string, string | number>) => string): string {
+export function targetText(target: MissionTarget, names: Pick<Names, "operations">, t: (k: MessageKey, v?: Record<string, string | number>) => string): string {
   if (target.kind === "ceo") return t("office.template.target.ceo");
   if (target.kind === "department") {
     const d = names.operations?.departments.find((x) => x.id === target.departmentId);
@@ -67,7 +67,7 @@ function targetText(target: MissionTarget, names: Names, t: (k: MessageKey, v?: 
   return names.operations?.employees.find((x) => x.id === target.employeeId)?.name ?? t("office.template.target.unknownEmployee");
 }
 
-function fieldText(name: string, f: TemplateInputField, required: boolean, t: (k: MessageKey, v?: Record<string, string | number>) => string): string {
+export function fieldText(name: string, f: TemplateInputField, required: boolean, t: (k: MessageKey, v?: Record<string, string | number>) => string): string {
   const parts = [t(FIELD_TYPE_KEYS[f.type]), required ? t("office.template.field.required") : t("office.template.field.optional")];
   if (f.type === "string") {
     if (f.minLength !== undefined && f.maxLength !== undefined) parts.push(t("office.template.field.lengths", { min: f.minLength, max: f.maxLength }));

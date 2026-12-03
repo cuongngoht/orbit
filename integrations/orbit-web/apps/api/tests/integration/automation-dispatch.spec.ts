@@ -641,11 +641,15 @@ describe("what an event starts: evaluation, dispatch, approvals and the executio
     assert.ok((await h.sql("SELECT projection FROM automation.incoming_events WHERE id = $1", [unmatched]))[0]?.projection !== null, "read by a pending execution: kept");
 
     // Given up on (every attempt failed): the owner tries it again, recorded -- and it is carried out.
-    await h.sql("UPDATE workforce.jobs SET state = 'dead', attempts = 8, last_error = 'the database was away', run_at = now(), finished_at = now() WHERE account_id = $1 AND kind = $2 AND dedup_key = $3", [accountId, DISPATCH_JOB, id]);
+    await h.sql("UPDATE workforce.jobs SET state = 'dead', attempts = 8, last_error = 'the database was away', run_at = now(), finished_at = now(), updated_at = now() WHERE account_id = $1 AND kind = $2 AND dedup_key = $3", [accountId, DISPATCH_JOB, id]);
     const dead = await execution(id);
     assert.deepEqual([dead.job?.state, dead.job?.attempts, dead.job?.lastError], ["dead", 8, "the database was away"]);
     const retried = ok<TriggerExecutionView>(await b.send("POST", `${EXECUTIONS}/${id}/retry`, {}), 200);
     assert.ok(["pending", "started"].includes(retried.state), retried.state);
+    // What a retry answers is newer than any copy read before it -- the execution's row did not move, its work did -- so a
+    // page that keeps the newer copy of a record shows the retry, never the dead job again.
+    assert.ok(Date.parse(retried.updatedAt) > Date.parse(dead.updatedAt), `${retried.updatedAt} is after ${dead.updatedAt}`);
+    if (retried.state === "pending") assert.notEqual(retried.job?.state, "dead");
     await settled();
     const done = await execution(id);
     assert.deepEqual([done.state, done.job], ["started", null]);

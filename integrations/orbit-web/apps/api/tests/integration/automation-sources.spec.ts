@@ -101,6 +101,14 @@ describe("event sources", () => {
     assert.equal(k.source.version, source.version + 1);
     const at = await h.sql("SELECT previous_secret_sealed IS NOT NULL AS kept FROM automation.event_sources WHERE id = $1", [source.id]);
     assert.equal(at[0]?.kept, true);
+    // Once its time is past, the one it replaced verifies nothing, and the source says none does.
+    await h.sql("UPDATE automation.event_sources SET previous_secret_until = now() - interval '1 minute' WHERE id = $1", [source.id]);
+    const past = await b.get(`${BASE}/${source.id}`);
+    const listed = await b.get(BASE);
+    assert.deepEqual(
+      [(past.body as EventSourceView).previousSecretUntil, (listed.body as EventSourceView[]).find((x) => x.id === source.id)?.previousSecretUntil],
+      [null, null],
+    );
     const dropped = await b.send("POST", `${BASE}/${source.id}/secret`, {});
     const d = dropped.body as EventSourceWithSecret;
     assert.deepEqual([dropped.status, d.source.previousSecretUntil], [200, null]);

@@ -25,7 +25,10 @@ export const settingsOf = (v: unknown): EventSourceSettings => {
   return { maxBodyBytes: Number(o.maxBodyBytes), toleranceSeconds: Number(o.toleranceSeconds), matchesPerEvent: Number(o.matchesPerEvent), eventTypes: Array.isArray(o.eventTypes) ? o.eventTypes.map(String) : [] };
 };
 
-const viewOf = (r: Row): EventSourceView => ({
+// The secret a newer one replaced, said only while it still verifies (as the contract says: null once none does).
+const stillAccepted = (until: string | null, now: string): string | null => (until !== null && Date.parse(until) > Date.parse(now) ? until : null);
+
+const viewOf = (now: string) => (r: Row): EventSourceView => ({
   id: s(r.id),
   name: s(r.name),
   description: s(r.description),
@@ -35,7 +38,7 @@ const viewOf = (r: Row): EventSourceView => ({
   settings: settingsOf(r.settings),
   hookPath: s(r.kind) === "internal" ? null : `${HOOK_PATH_PREFIX}${s(r.id)}`,
   secretSetAt: maybe(r.secret_set_at),
-  previousSecretUntil: maybe(r.previous_secret_until),
+  previousSecretUntil: stillAccepted(maybe(r.previous_secret_until), now),
   lastEventAt: maybe(r.last_event_at),
   eventsLastDay: Number(r.events_last_day ?? 0),
   ignoredLastDay: Number(r.ignored_last_day ?? 0),
@@ -78,13 +81,13 @@ export class EventSourceRepository {
   constructor(@Inject(Db) private readonly db: Db) {}
 
   async list(orbitId: string, now: string): Promise<EventSourceView[]> {
-    return (await this.db.query(`${CURRENT} WHERE s.account_id = $1 ORDER BY lower(s.name), s.id`, [orbitId, dayBefore(now)])).map(viewOf);
+    return (await this.db.query(`${CURRENT} WHERE s.account_id = $1 ORDER BY lower(s.name), s.id`, [orbitId, dayBefore(now)])).map(viewOf(now));
   }
 
   async get(orbitId: string, id: string, now: string, lock?: "update"): Promise<EventSourceView | null> {
     // Locked for a change that keeps its key: the events its intake keeps meanwhile (which only share its key) do not wait.
     const r = await this.db.one(`${CURRENT} WHERE s.account_id = $1 AND s.id = $3${lock === "update" ? " FOR NO KEY UPDATE OF s" : ""}`, [orbitId, dayBefore(now), id]);
-    return r === null ? null : viewOf(r);
+    return r === null ? null : viewOf(now)(r);
   }
 
   // Sealed secrets of a source the owner changes (to rotate them).

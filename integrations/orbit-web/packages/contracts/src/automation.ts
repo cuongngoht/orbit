@@ -462,6 +462,7 @@ export interface TriggerExecutionView {
   job: { id: string; state: string; attempts: number; lastError: string | null } | null;
   decidedAt: string | null;
   createdAt: string;
+  // When what this view says last moved: the execution, or the work that carries it out (a try, a retry, giving up).
   updatedAt: string;
 }
 

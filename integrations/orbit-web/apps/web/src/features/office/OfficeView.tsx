@@ -18,7 +18,7 @@ import {
   toneColor,
   type IconTone,
 } from "../../components/SectionIcons";
-import { officeParamsKey, type OfficeGo, type OfficeKeep, type OfficePage, type OfficeParams } from "../../hooks/useHashRoute";
+import { isAutomationPage, officeParamsKey, type AutomationPage as AutomationPlace, type OfficeGo, type OfficeKeep, type OfficePage, type OfficeParams } from "../../hooks/useHashRoute";
 import { useViewport } from "../../hooks/useViewport";
 import { useI18n, type MessageKey } from "../../i18n";
 import { EmployeePage } from "./EmployeePage";
@@ -51,6 +51,16 @@ const TITLE_KEYS: Record<OfficePage, MessageKey> = {
   automation: "office.nav.automationSchedules",
   employee: "office.nav.employee",
   mission: "office.nav.mission",
+};
+
+// Automation's pages, each by its own title.
+const AUTOMATION_TITLE_KEYS: Record<AutomationPlace, MessageKey> = {
+  sources: "office.nav.automationSources",
+  rules: "office.nav.automationRules",
+  grants: "office.nav.automationGrants",
+  templates: "office.nav.automationTemplates",
+  schedules: "office.nav.automationSchedules",
+  history: "office.nav.automationHistory",
 };
 
 // A page's filters as one key: another set of filters is another page (its own reads, its own state).
@@ -139,7 +149,7 @@ function Page({ page, item, tab, params, opened, go, keep, account }: { page: Of
   if (page === "workforce") return <WorkforcePage key={opened} params={params} go={go} keep={keep} account={account} />;
   if (page === "work") return <WorkPage go={go} />;
   if (page === "inbox") return <InboxPage key={opened} params={params} go={go} keep={keep} />;
-  if (page === "automation") return <AutomationPage item={item} tab={tab} go={go} account={account} />;
+  if (page === "automation") return <AutomationPage item={item} tab={tab} params={params} opened={opened} go={go} keep={keep} account={account} />;
   return <OverviewPage go={go} account={account} />;
 }
 
@@ -239,7 +249,7 @@ export function OfficeView({
               !isMobile && <IconBadge icon={<OfficeIcon size={18} active />} tone="brand" size="md" />
             )}
             <Text as="h1" weight="semibold" size={isMobile ? 400 : 500} className={s.title}>
-              {t("office.nav.headerTitle", { title: t(page === "automation" && item === "templates" ? "office.nav.automationTemplates" : TITLE_KEYS[page]) })}
+              {t("office.nav.headerTitle", { title: t(page === "automation" ? AUTOMATION_TITLE_KEYS[isAutomationPage(item ?? undefined) ? (item as AutomationPlace) : "schedules"] : TITLE_KEYS[page]) })}
             </Text>
           </div>
           {!isMobile && <OfficeNav page={page} go={goTracked} mobile={false} />}

@@ -96,8 +96,23 @@ const WITH_NAMES = `SELECT x.*, t.name AS rule_name, e.event_type, e.source_id, 
   JOIN automation.event_sources src ON src.account_id = e.account_id AND src.id = e.source_id
   JOIN automation.grants g ON g.account_id = x.account_id AND g.id = x.grant_id`;
 
-export const viewOf = (r: Row, job: TriggerExecutionView["job"]): TriggerExecutionView => {
+// The background work that carries a pending execution out, as its view shows it -- and when it last moved.
+export interface DispatchWork {
+  id: string;
+  state: string;
+  attempts: number;
+  lastError: string | null;
+  updatedAt: string;
+}
+
+const laterOf = (a: string, b: string): string => (Date.parse(b) > Date.parse(a) ? b : a);
+
+// An execution as it is shown, with the work that carries it out while it is pending. Its time is when what it says last
+// moved: the execution, or that work (a try, a retry, giving up) -- the later of the two, so a copy read before either is
+// known to be the older one.
+export const viewOf = (r: Row, work: DispatchWork | null): TriggerExecutionView => {
   const x = rowOf(r);
+  const updatedAt = iso(r.updated_at);
   return {
     id: x.id,
     ruleId: x.ruleId,
@@ -118,10 +133,10 @@ export const viewOf = (r: Row, job: TriggerExecutionView["job"]): TriggerExecuti
     approvalId: x.approvalId,
     decisionId: x.decisionId,
     reason: x.reasonCode === null ? null : { code: x.reasonCode, message: x.reason ?? "" },
-    job,
+    job: work === null ? null : { id: work.id, state: work.state, attempts: work.attempts, lastError: work.lastError },
     decidedAt: x.decidedAt,
     createdAt: x.createdAt,
-    updatedAt: iso(r.updated_at),
+    updatedAt: work === null ? updatedAt : laterOf(updatedAt, work.updatedAt),
   };
 };
 

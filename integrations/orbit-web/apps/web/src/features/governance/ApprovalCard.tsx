@@ -1,10 +1,12 @@
 // ONE PROTECTED ACTION waiting for -- or decided by -- the account's owner: exactly what it is (the action's bound
 // parameters and their fingerprint), what it would change (read from Orbit Web's own copy of the repository, never the
 // agent's workspace), and the decision, which is the owner's alone (an agent never decides one). Approving binds the
-// fingerprint shown here; for a push, Orbit Web then pushes at once.
-import { Button, Dialog, DialogActions, DialogBody, DialogContent, DialogSurface, DialogTitle, MessageBar, MessageBarBody, MessageBarTitle, Text, tokens } from "@fluentui/react-components";
+// fingerprint shown here; for a push, Orbit Web then pushes at once; for an external system's request or a trigger
+// rule's match (0.8.2), its mission is made at once.
+import { Button, Dialog, DialogActions, DialogBody, DialogContent, DialogSurface, DialogTitle, Link, MessageBar, MessageBarBody, MessageBarTitle, Text, tokens } from "@fluentui/react-components";
 import type { ApprovalView } from "@orbit-web/contracts";
 import { useState } from "react";
+import { officeHref } from "../../hooks/useHashRoute";
 import { useI18n, type MessageKey } from "../../i18n";
 import { errorText, send } from "../../services/api";
 import { Card, ErrorBar, Word, byWhom, useParts, when } from "./parts";
@@ -15,10 +17,15 @@ const EMPLOYEE_PARAM_KEYS: Record<string, string> = {
   fromEmployeeId: "from employee",
 };
 
-// (0.8.2) The words of an external system's request's parameters: what it asked for, by name where the account has one.
+// (0.8.2) The words of the parameters of an external system's request and of a trigger rule's match: what it asks for,
+// by name where the account has one.
 const INTAKE = "enterprise.mission.create";
+const AUTOMATION = "automation.execute";
 const PARAM_LABELS: Readonly<Record<string, MessageKey>> = {
   requestId: "governance.approval.param.request",
+  executionId: "governance.approval.param.execution",
+  grant: "governance.approval.param.grant",
+  rule: "governance.approval.param.rule",
   serviceAccount: "governance.approval.param.serviceAccount",
   department: "governance.approval.param.department",
   template: "governance.approval.param.template",
@@ -26,18 +33,23 @@ const PARAM_LABELS: Readonly<Record<string, MessageKey>> = {
   inputDigest: "governance.approval.param.inputDigest",
 };
 
-// The names a card shows ids by: the account's employees, departments, service accounts and templates.
+// The names a card shows ids by: the account's employees, departments, service accounts, templates, automation grants
+// and trigger rules.
 export interface ApprovalNames {
   employees?: ReadonlyMap<string, string>;
   departments?: ReadonlyMap<string, string>;
   serviceAccounts?: ReadonlyMap<string, string>;
   templates?: ReadonlyMap<string, string>;
+  grants?: ReadonlyMap<string, string>;
+  rules?: ReadonlyMap<string, string>;
 }
 
 const nameOf = (key: string, value: string, names: ApprovalNames, employeeNames?: ReadonlyMap<string, string>): string | undefined => {
   if (key === "serviceAccount") return names.serviceAccounts?.get(value);
   if (key === "department") return names.departments?.get(value);
   if (key === "template") return names.templates?.get(value);
+  if (key === "grant") return names.grants?.get(value);
+  if (key === "rule") return names.rules?.get(value);
   return (employeeNames ?? names.employees)?.get(value);
 };
 
@@ -95,7 +107,7 @@ export function ApprovalCard({
       description={t("governance.approval.desc", {
         action: approval.action,
         askedAt: when(approval.requestedAt),
-        by: byWhom(approval.requestedBy, employeeNames ?? names.employees, names.serviceAccounts),
+        by: byWhom(approval.requestedBy, employeeNames ?? names.employees, names),
         extra: timingExtra,
       })}
     >
@@ -149,6 +161,14 @@ export function ApprovalCard({
           {t("governance.approval.intakeNote")}
         </Text>
       )}
+      {approval.action === AUTOMATION && (
+        <Text size={200} className={s.muted}>
+          {t("governance.approval.automationNote")}{" "}
+          {typeof p.executionId === "string" && (
+            <Link href={officeHref("automation", "history", p.executionId)}>{t("governance.approval.openExecution")}</Link>
+          )}
+        </Text>
+      )}
       {approval.outcome && (
         <MessageBar intent={wentWell(approval) ? "success" : "warning"}>
           <MessageBarBody>
@@ -190,7 +210,13 @@ export function ApprovalCard({
               <Text block size={200}>
                 {t("governance.approval.confirmBodyBefore")}
                 <span className={s.mono}>{approval.fingerprint}</span>
-                {approval.action === "repository.push" ? t("governance.approval.confirmBodyAfter") : approval.action === INTAKE ? t("governance.approval.confirmIntake") : t("governance.approval.confirmGeneric")}
+                {approval.action === "repository.push"
+                  ? t("governance.approval.confirmBodyAfter")
+                  : approval.action === INTAKE
+                    ? t("governance.approval.confirmIntake")
+                    : approval.action === AUTOMATION
+                      ? t("governance.approval.confirmAutomation")
+                      : t("governance.approval.confirmGeneric")}
               </Text>
             </DialogContent>
             <DialogActions>

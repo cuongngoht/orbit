@@ -1,12 +1,16 @@
 // APPROVALS (0.8.2): read by state from the server, a page at a time, with a count of each state -- an old one waiting
 // is never pushed out of sight by newer ones; one approval by its id, however old; an external system's request named by
-// its service account, department and template, never by ids; and how carrying one out ended said by its result.
-import { screen, waitFor, within } from "@testing-library/react";
+// its service account, department and template, and a trigger rule's match by its grant, rule, template and department,
+// never by ids; and how carrying one out ended said by its result.
+import { act, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import type { ApprovalList, ApprovalView } from "@orbit-web/contracts";
+import type { ApprovalList, ApprovalView, AutomationGrantView } from "@orbit-web/contracts";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { rememberSession } from "../../services/account";
+import { APPROVAL_AUTOMATION, AUTO_GRANT, automationApproval, automationGrant, EXECUTION_WAITING, RULE_TICKETS, triggerRule } from "../../testing/automationFixtures";
 import { intakeApproval, missionTemplate, SA_TICKETING, serviceAccount } from "../../testing/enterpriseFixtures";
+import { pushApp } from "../../testing/events";
+import { FakeEventSource } from "../../testing/fakeEventSource";
 import { fakeApi, withStatus } from "../../testing/fakeApi";
 import { approval, authSession } from "../../testing/fixtures";
 import { roster } from "../../testing/officeFixtures";
@@ -17,6 +21,12 @@ const ACCOUNT = { displayName: "Octo & Co", email: "octo@example.com" };
 const COUNTS = { pending: 3, granted: 0, consumed: 1, rejected: 2, expired: 0, all: 6 };
 
 const reads = (api: ReturnType<typeof fakeApi>): string[] => api.calls.filter((c) => c.method === "GET" && c.path.startsWith("/api/governance/approvals")).map((c) => c.path);
+
+// The app stream is open and every component following it has subscribed.
+async function streamOpen() {
+  await waitFor(() => expect(FakeEventSource.instances.some((s) => s.url === "/api/events" && !s.closed)).toBe(true));
+  await act(async () => undefined);
+}
 
 beforeEach(() => rememberSession(authSession()));
 afterEach(() => rememberSession(null));
@@ -110,6 +120,58 @@ describe("approvals", () => {
     expect(within(dialog).queryByText(/commit, the branch or the remote/)).toBeNull();
     await userEvent.click(within(dialog).getByRole("button", { name: "Approve" }));
     await waitFor(() => expect(api.calls.some((c) => c.method === "POST" && c.path === "/api/governance/approvals/apr-intake/grant")).toBe(true));
+  });
+
+  test("a trigger rule's match is named by its grant, rule, template and department -- never by ids -- and links to what it came to", async () => {
+    const api = fakeApi()
+      .on("GET", "/api/governance/approvals", (): ApprovalList => ({ approvals: [automationApproval()], nextCursor: null, counts: { ...COUNTS, pending: 1 } }))
+      .on("GET", "/api/automation/grants", () => [automationGrant()])
+      .on("GET", "/api/automation/rules", () => [triggerRule()])
+      .on("GET", "/api/automation/templates", () => [missionTemplate()])
+      .on("GET", "/api/office/roster", () => roster())
+      .on("GET", "/api/office/desks", () => ({ desks: [] }))
+      .on("POST", `/api/governance/approvals/${APPROVAL_AUTOMATION}/grant`, (): ApprovalView => automationApproval({ state: "consumed", outcome: "mission made", result: "ok" }));
+    renderLive(<GovernanceView page="approvals" item={null} go={vi.fn()} account={ACCOUNT} />);
+    // Who asked: the automation, under the owner's grant -- not "Orbit Web".
+    expect(await screen.findByText(/by automation under Help desk work/)).toBeInTheDocument();
+    const params = screen.getByRole("table", { name: "What exactly is approved" });
+    await waitFor(() => expect(within(params).getByText("Severe tickets")).toBeInTheDocument());
+    expect(within(params).getByText("Help desk work")).toBeInTheDocument();
+    expect(within(params).getByText("Support ticket")).toBeInTheDocument();
+    expect(within(params).getByText("Accounting")).toBeInTheDocument();
+    for (const id of [AUTO_GRANT, RULE_TICKETS]) expect(within(params).queryByText(id)).toBeNull();
+    expect(screen.getByText(/nothing it says changes the template's words/)).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "What this match came to" })).toHaveAttribute("href", `#/office/automation/history/${EXECUTION_WAITING}`);
+    // Nothing it names is a service account: none is read.
+    expect(api.calls.some((c) => c.path === "/api/enterprise/service-accounts")).toBe(false);
+
+    await userEvent.click(screen.getByRole("button", { name: "Approve…" }));
+    const dialog = await screen.findByRole("dialog");
+    expect(within(dialog).getByText(/as the automation under the grant/)).toBeInTheDocument();
+    expect(within(dialog).queryByText(/commit, the branch or the remote/)).toBeNull();
+    await userEvent.click(within(dialog).getByRole("button", { name: "Approve" }));
+    await waitFor(() => expect(api.calls.some((c) => c.method === "POST" && c.path === `/api/governance/approvals/${APPROVAL_AUTOMATION}/grant`)).toBe(true));
+  });
+
+  test("a grant made after the page opened is named once the office says automation changed -- not left as an id", async () => {
+    let grants: AutomationGrantView[] = [];
+    const api = fakeApi()
+      .on("GET", "/api/governance/approvals", (): ApprovalList => ({ approvals: [automationApproval()], nextCursor: null, counts: { ...COUNTS, pending: 1 } }))
+      .on("GET", "/api/automation/grants", () => grants)
+      .on("GET", "/api/automation/rules", () => [triggerRule()])
+      .on("GET", "/api/automation/templates", () => [missionTemplate()])
+      .on("GET", "/api/office/roster", () => roster())
+      .on("GET", "/api/office/desks", () => ({ desks: [] }));
+    renderLive(<GovernanceView page="approvals" item={null} go={vi.fn()} account={ACCOUNT} />);
+    await streamOpen();
+    await waitFor(() => expect(api.calls.some((c) => c.path === "/api/automation/grants")).toBe(true));
+    expect(await screen.findByText(/by automation under a grant \(9a000000/)).toBeInTheDocument();
+    expect(screen.queryByText(/by automation under Help desk work/)).toBeNull();
+
+    grants = [automationGrant()];
+    pushApp("office.changed", { areas: ["automation"], missionId: null, version: 2 });
+    expect(await screen.findByText(/by automation under Help desk work/)).toBeInTheDocument();
+    expect(within(screen.getByRole("table", { name: "What exactly is approved" })).getByText("Help desk work")).toBeInTheDocument();
   });
 
   test("how carrying one out ended is said by its result, never read off its words", async () => {

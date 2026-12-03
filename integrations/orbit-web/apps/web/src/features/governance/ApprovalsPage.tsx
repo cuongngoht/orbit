@@ -16,7 +16,7 @@ import { get } from "../../services/api";
 import { useAppEvent } from "../../services/events/AppEvents";
 import { usePagedList } from "../office/pagedList";
 import { ApprovalCard, type ApprovalNames } from "./ApprovalCard";
-import { Card, EmptyState, hasEmployeeRef, plural, useGovernanceNames, useIntakeNames, useParts } from "./parts";
+import { Card, EmptyState, hasEmployeeRef, plural, useGovernanceNames, useParts, useWorkNames } from "./parts";
 
 const PAGE = 50;
 
@@ -42,9 +42,17 @@ function useNames(approvals: readonly ApprovalView[]): ApprovalNames {
       Object.entries(a.params).some(([k, v]) => ["employee", "employeeId", "targetEmployeeId", "fromEmployeeId"].includes(k) && typeof v === "string" && hasEmployeeRef(v)),
   );
   const intake = approvals.some((a) => a.requestedBy.startsWith("external:") || a.action === "enterprise.mission.create");
-  const office = useGovernanceNames(employees || intake);
-  const { serviceAccountNames, templateNames } = useIntakeNames(intake);
-  return { employees: office.employeeNames, departments: office.departmentNames, serviceAccounts: serviceAccountNames, templates: templateNames };
+  const automation = approvals.some((a) => a.requestedBy.startsWith("system:automation:") || a.action === "automation.execute");
+  const office = useGovernanceNames(employees || intake || automation);
+  const work = useWorkNames({ serviceAccounts: intake, templates: intake || automation, grants: automation, rules: automation });
+  return {
+    employees: office.employeeNames,
+    departments: office.departmentNames,
+    serviceAccounts: work.serviceAccountNames,
+    templates: work.templateNames,
+    grants: work.grantNames,
+    rules: work.ruleNames,
+  };
 }
 
 function One({ id }: { id: string }) {

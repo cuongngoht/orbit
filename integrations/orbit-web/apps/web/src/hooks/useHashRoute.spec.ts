@@ -17,6 +17,15 @@ describe("the page's place, in the URL hash", () => {
       "#/office/automation/schedules",
       "#/office/automation/templates",
       "#/office/automation/templates/7e000000-0000-4000-8000-000000000001",
+      "#/office/automation/sources",
+      "#/office/automation/sources/5e000000-0000-4000-8000-000000000001",
+      "#/office/automation/rules",
+      "#/office/automation/rules/7a000000-0000-4000-8000-000000000001",
+      "#/office/automation/grants/9a000000-0000-4000-8000-000000000001",
+      "#/office/automation/history",
+      "#/office/automation/history?rule=r1&event=e1&state=pending",
+      "#/office/automation/history/ec000000-0000-4000-8000-000000000001",
+      "#/office/automation/history?state=skipped&settings=compute",
       `#/office/employee/${EMP}`,
       `#/office/employee/${EMP}/resources`,
       `#/office/mission/${MISSION}`,
@@ -46,6 +55,18 @@ describe("the page's place, in the URL hash", () => {
     // Needs me keeps only its category: a decision link from the Overview lands on that category after a reload.
     expect(parseRoute("#/office/inbox?category=notices&status=waiting").view).toEqual({ view: "office", page: "inbox", item: null, tab: null, params: { category: "notices" } });
     expect(officeHref("inbox", null, null, { category: "reviews" })).toBe("#/office/inbox?category=reviews");
+  });
+
+  test("each of Automation's pages has its own address; its records have one each; the history keeps only its own filters", () => {
+    expect(parseRoute("#/office/automation").view).toEqual({ view: "office", page: "automation", item: "schedules", tab: null });
+    expect(parseRoute("#/office/automation/rules/r-1").view).toEqual({ view: "office", page: "automation", item: "rules", tab: "r-1" });
+    expect(officeHref("automation", "sources", "s 1")).toBe("#/office/automation/sources/s%201");
+    expect(parseRoute("#/office/automation/history?rule=r1&status=x&state=failed").view).toEqual({ view: "office", page: "automation", item: "history", tab: null, params: { rule: "r1", state: "failed" } });
+    expect(officeHref("automation", "history", null, { event: "e1" })).toBe("#/office/automation/history?event=e1");
+    // One execution's address names it alone; a page with no history keeps no filter.
+    expect(parseRoute("#/office/automation/history/x-1?rule=r1").view).toEqual({ view: "office", page: "automation", item: "history", tab: "x-1" });
+    expect(officeHref("automation", "history", "x-1", { rule: "r1" })).toBe("#/office/automation/history/x-1");
+    expect(officeHref("automation", "rules", null, { rule: "r1" })).toBe("#/office/automation/rules");
   });
 
   test("an office detail without its record, or a page that does not exist, is the overview", () => {

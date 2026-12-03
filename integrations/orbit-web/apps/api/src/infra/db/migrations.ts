@@ -2493,8 +2493,10 @@ CREATE TABLE enterprise.requests (
   CHECK (state <> 'awaiting_approval' OR (approval_id IS NOT NULL AND input IS NOT NULL)),
   FOREIGN KEY (account_id, service_account_id) REFERENCES enterprise.service_accounts (account_id, id),
   FOREIGN KEY (account_id, credential_id) REFERENCES enterprise.credentials (account_id, id),
+  FOREIGN KEY (account_id, department_id) REFERENCES workforce.departments (account_id, id),
   FOREIGN KEY (account_id, mission_id) REFERENCES workforce.missions (account_id, id),
-  FOREIGN KEY (account_id, template_id, template_revision) REFERENCES workforce.mission_template_revisions (account_id, template_id, revision)
+  FOREIGN KEY (account_id, template_id, template_revision) REFERENCES workforce.mission_template_revisions (account_id, template_id, revision),
+  FOREIGN KEY (account_id, approval_id) REFERENCES governance.approvals (account_id, id)
 );
 CREATE INDEX requests_by_service_account ON enterprise.requests (account_id, service_account_id, created_at DESC);
 CREATE INDEX requests_by_approval ON enterprise.requests (account_id, approval_id) WHERE approval_id IS NOT NULL;
@@ -2638,7 +2640,149 @@ CREATE TABLE automation.incoming_events (
 CREATE UNIQUE INDEX incoming_events_by_body ON automation.incoming_events (account_id, source_id, body_key) WHERE body_key IS NOT NULL;
 CREATE INDEX incoming_events_by_source ON automation.incoming_events (account_id, source_id, received_at DESC, id);
 CREATE INDEX incoming_events_by_account ON automation.incoming_events (account_id, received_at DESC, id);
+-- What retention reads: the events of every account past an age.
+CREATE INDEX incoming_events_by_age ON automation.incoming_events (received_at);
 CREATE TRIGGER incoming_events_account_fixed BEFORE UPDATE ON automation.incoming_events FOR EACH ROW EXECUTE FUNCTION app.account_never_moves();
+`;
+
+// AUTOMATION'S RULES (Orbit Web 0.8.2): what makes work of the events, and what it may make.
+//
+// - automation.grants: what automation may start at all -- from which sources, from which templates, for which
+//   departments, how many an hour, a day and at once, until when -- the owner's. Revoked for ever, never deleted; its
+//   scope is kept as revisions that never change (automation.grant_revisions).
+// - automation.trigger_rules: which events of a source make a mission from which template revision, under which grant;
+//   enabled, disabled or retired (for ever), never deleted. Its document is kept as revisions that never change
+//   (automation.trigger_rule_revisions).
+// - automation.trigger_executions: one rule matching one event, once for ever, and what came of it.
+const AUTOMATION_RULES = String.raw`
+-- What automation may start at all (the owner's): from which sources, from which templates, for which departments, how
+-- many, until when. Revoked for ever, never deleted; every change to its scope is a new revision that never changes.
+CREATE TABLE automation.grants (
+  id uuid PRIMARY KEY,
+  account_id uuid NOT NULL REFERENCES app.accounts (id),
+  name text NOT NULL CHECK (length(name) BETWEEN 1 AND 80),
+  description text NOT NULL DEFAULT '' CHECK (length(description) <= 500),
+  state text NOT NULL CHECK (state IN ('active', 'revoked')),
+  revision integer NOT NULL CHECK (revision >= 1),
+  expires_at timestamptz,
+  revoked_at timestamptz,
+  revoked_by text,
+  revoke_reason text CHECK (length(revoke_reason) <= 300),
+  created_by text NOT NULL,
+  created_at timestamptz NOT NULL,
+  updated_at timestamptz NOT NULL,
+  version integer NOT NULL DEFAULT 1,
+  UNIQUE (account_id, id),
+  CHECK ((state = 'revoked') = (revoked_at IS NOT NULL)),
+  CHECK ((revoked_at IS NULL) = (revoked_by IS NULL)),
+  CHECK ((revoked_at IS NULL) = (revoke_reason IS NULL))
+);
+CREATE INDEX grants_by_account ON automation.grants (account_id, lower(name), id);
+CREATE TRIGGER grants_account_fixed BEFORE UPDATE ON automation.grants FOR EACH ROW EXECUTE FUNCTION app.account_never_moves();
+
+CREATE TABLE automation.grant_revisions (
+  account_id uuid NOT NULL,
+  grant_id uuid NOT NULL,
+  revision integer NOT NULL CHECK (revision >= 1),
+  source_ids uuid[] NOT NULL CHECK (cardinality(source_ids) BETWEEN 1 AND 100),
+  template_ids uuid[] NOT NULL CHECK (cardinality(template_ids) BETWEEN 1 AND 100),
+  department_ids uuid[] NOT NULL CHECK (cardinality(department_ids) BETWEEN 1 AND 50),
+  limits jsonb NOT NULL CHECK (jsonb_typeof(limits) = 'object' AND octet_length(limits::text) <= 1024),
+  created_by text NOT NULL,
+  created_at timestamptz NOT NULL,
+  PRIMARY KEY (account_id, grant_id, revision),
+  FOREIGN KEY (account_id, grant_id) REFERENCES automation.grants (account_id, id)
+);
+CREATE TRIGGER grant_revisions_fixed BEFORE UPDATE OR DELETE ON automation.grant_revisions FOR EACH ROW EXECUTE FUNCTION automation.revision_never_changes();
+
+-- Which events of a source make a mission from which template revision, under which grant (the owner's): revisioned,
+-- retired for ever, never deleted.
+CREATE TABLE automation.trigger_rules (
+  id uuid PRIMARY KEY,
+  account_id uuid NOT NULL REFERENCES app.accounts (id),
+  name text NOT NULL CHECK (length(name) BETWEEN 1 AND 80),
+  description text NOT NULL DEFAULT '' CHECK (length(description) <= 500),
+  state text NOT NULL CHECK (state IN ('enabled', 'disabled', 'retired')),
+  revision integer NOT NULL CHECK (revision >= 1),
+  created_by text NOT NULL,
+  created_at timestamptz NOT NULL,
+  updated_at timestamptz NOT NULL,
+  version integer NOT NULL DEFAULT 1,
+  UNIQUE (account_id, id)
+);
+CREATE INDEX trigger_rules_by_account ON automation.trigger_rules (account_id, lower(name), id);
+CREATE TRIGGER trigger_rules_account_fixed BEFORE UPDATE ON automation.trigger_rules FOR EACH ROW EXECUTE FUNCTION app.account_never_moves();
+
+CREATE TABLE automation.trigger_rule_revisions (
+  account_id uuid NOT NULL,
+  rule_id uuid NOT NULL,
+  revision integer NOT NULL CHECK (revision >= 1),
+  source_id uuid NOT NULL,
+  event_types text[] NOT NULL CHECK (cardinality(event_types) BETWEEN 1 AND 20),
+  conditions jsonb NOT NULL CHECK (jsonb_typeof(conditions) = 'object' AND octet_length(conditions::text) <= 32768),
+  input_mapping jsonb NOT NULL CHECK (jsonb_typeof(input_mapping) = 'object' AND octet_length(input_mapping::text) <= 131072),
+  template_id uuid NOT NULL,
+  template_revision integer NOT NULL,
+  grant_id uuid NOT NULL,
+  cooldown_seconds integer NOT NULL CHECK (cooldown_seconds BETWEEN 0 AND 604800),
+  created_by text NOT NULL,
+  created_at timestamptz NOT NULL,
+  PRIMARY KEY (account_id, rule_id, revision),
+  FOREIGN KEY (account_id, rule_id) REFERENCES automation.trigger_rules (account_id, id),
+  FOREIGN KEY (account_id, source_id) REFERENCES automation.event_sources (account_id, id),
+  FOREIGN KEY (account_id, template_id, template_revision) REFERENCES workforce.mission_template_revisions (account_id, template_id, revision),
+  FOREIGN KEY (account_id, grant_id) REFERENCES automation.grants (account_id, id)
+);
+-- The rules whose revisions take a source's events.
+CREATE INDEX trigger_rule_revisions_by_source ON automation.trigger_rule_revisions (account_id, source_id);
+CREATE TRIGGER trigger_rule_revisions_fixed BEFORE UPDATE OR DELETE ON automation.trigger_rule_revisions FOR EACH ROW EXECUTE FUNCTION automation.revision_never_changes();
+
+-- One rule matching one event, once for ever (by the rule, never its revision: a new revision does not fire again on an
+-- event its rule already took). Its input is kept only while it waits for the owner's approval (its mission keeps its
+-- own). It goes with its event when retention removes that.
+CREATE TABLE automation.trigger_executions (
+  id uuid PRIMARY KEY,
+  account_id uuid NOT NULL,
+  rule_id uuid NOT NULL,
+  rule_revision integer NOT NULL,
+  incoming_event_id uuid NOT NULL,
+  grant_id uuid NOT NULL,
+  template_id uuid NOT NULL,
+  template_revision integer NOT NULL,
+  department_id uuid,
+  causal_depth integer NOT NULL CHECK (causal_depth BETWEEN 0 AND 100),
+  input jsonb CHECK (input IS NULL OR (jsonb_typeof(input) = 'object' AND octet_length(input::text) <= 65536)),
+  state text NOT NULL CHECK (state IN ('pending', 'started', 'awaiting_approval', 'skipped', 'refused', 'rejected', 'expired', 'failed')),
+  mission_id uuid,
+  approval_id text,
+  decision_id text,
+  reason_code text CHECK (length(reason_code) <= 80),
+  reason text CHECK (length(reason) <= 1000),
+  -- When it was decided (it left pending): what a grant's limits and a rule's cooldown count.
+  decided_at timestamptz,
+  created_at timestamptz NOT NULL,
+  updated_at timestamptz NOT NULL,
+  version integer NOT NULL DEFAULT 1,
+  UNIQUE (account_id, id),
+  UNIQUE (account_id, rule_id, incoming_event_id),
+  CHECK ((state = 'started') = (mission_id IS NOT NULL)),
+  CHECK ((state = 'pending') = (decided_at IS NULL)),
+  CHECK (state <> 'awaiting_approval' OR (approval_id IS NOT NULL AND input IS NOT NULL)),
+  FOREIGN KEY (account_id, rule_id, rule_revision) REFERENCES automation.trigger_rule_revisions (account_id, rule_id, revision),
+  FOREIGN KEY (account_id, incoming_event_id) REFERENCES automation.incoming_events (account_id, id) ON DELETE CASCADE,
+  FOREIGN KEY (account_id, grant_id) REFERENCES automation.grants (account_id, id),
+  FOREIGN KEY (account_id, template_id, template_revision) REFERENCES workforce.mission_template_revisions (account_id, template_id, revision),
+  FOREIGN KEY (account_id, department_id) REFERENCES workforce.departments (account_id, id),
+  FOREIGN KEY (account_id, mission_id) REFERENCES workforce.missions (account_id, id),
+  FOREIGN KEY (account_id, approval_id) REFERENCES governance.approvals (account_id, id)
+);
+CREATE INDEX trigger_executions_by_account ON automation.trigger_executions (account_id, created_at DESC, id);
+CREATE INDEX trigger_executions_by_rule ON automation.trigger_executions (account_id, rule_id, decided_at DESC) WHERE state IN ('started', 'awaiting_approval');
+CREATE INDEX trigger_executions_by_grant ON automation.trigger_executions (account_id, grant_id, decided_at DESC) WHERE state IN ('started', 'awaiting_approval');
+CREATE INDEX trigger_executions_by_event ON automation.trigger_executions (account_id, incoming_event_id);
+CREATE INDEX trigger_executions_by_approval ON automation.trigger_executions (account_id, approval_id) WHERE approval_id IS NOT NULL;
+CREATE UNIQUE INDEX trigger_executions_by_mission ON automation.trigger_executions (account_id, mission_id) WHERE mission_id IS NOT NULL;
+CREATE TRIGGER trigger_executions_account_fixed BEFORE UPDATE ON automation.trigger_executions FOR EACH ROW EXECUTE FUNCTION app.account_never_moves();
 `;
 
 // 0.8.0 is Orbit Web's first PostgreSQL release: ONE initial migration (the owner's decision -- no database of an earlier
@@ -2695,5 +2839,10 @@ ${EXECUTIVE}`,
     version: 10,
     name: "automation_sources",
     sql: AUTOMATION_SOURCES,
+  },
+  {
+    version: 11,
+    name: "automation_rules",
+    sql: AUTOMATION_RULES,
   },
 ];

@@ -1,5 +1,5 @@
 // MAINTENANCE (0.8.2), on PostgreSQL: approvals past their time expire though nobody reads them; each day's maintenance
-// is one job per kind however often the round runs; retention removes only what is kept for a while -- never an event,
+// is one job per kind however often the round runs; retention removes only what is kept for a while -- never an office event,
 // a dead or retrying delivery, or a dead job -- and says what it removed; and a chain is checked from its CHECKPOINT,
 // whose record must still be what it was: a record rewritten in place before it is found by the daily whole check, after
 // which every check reads the chain whole until it holds again, and a chain re-sealed behind the checkpoint's back still
@@ -92,7 +92,7 @@ describe("maintenance", () => {
     );
   });
 
-  test("retention removes only what is kept for a while -- never an event, a dead or retrying delivery, or a dead job -- and says what it removed", async () => {
+  test("retention removes only what is kept for a while -- never an office event, a dead or retrying delivery, or a dead job -- and says what it removed", async () => {
     const event = async (legacy = false): Promise<Inserted> =>
       (
         await h.sql(
@@ -141,9 +141,37 @@ describe("maintenance", () => {
          ($1, 'failed:203.0.113.7', now() - interval '2 hours', 30), ($1, 'account', date_trunc('minute', now()), 3)`,
       [SYSTEM_ACCOUNT_ID],
     );
+    // Automation's incoming events (0.8.2): what one said goes 30 days after it came -- unless it is still to be evaluated
+    // -- and its row 400 days after (until then it keeps the same event from being taken twice).
+    const source = String((await h.sql("INSERT INTO automation.event_sources (id, account_id, name, kind, state, revision, created_by, created_at, updated_at) VALUES (gen_random_uuid(), $1, 'Retained', 'internal', 'active', 1, 'test', now() - interval '500 days', now()) RETURNING id", [accountId]))[0]?.id);
+    await h.sql(`INSERT INTO automation.event_source_revisions (account_id, source_id, revision, settings, created_by, created_at) VALUES ($1, $2, 1, '{"eventTypes":["MissionCompleted"],"matchesPerEvent":3,"maxBodyBytes":262144,"toleranceSeconds":300}', 'test', now() - interval '500 days')`, [accountId, source]);
+    for (const [id, daysAgo, state, said] of [
+      ["said-old", 31, "evaluated", true],
+      ["said-young", 2, "evaluated", true],
+      ["not-yet-evaluated", 31, "received", true],
+      ["past-replay", 401, "evaluated", false],
+      ["past-replay-not-yet-evaluated", 401, "received", false],
+    ] as const) {
+      await h.sql(
+        `INSERT INTO automation.incoming_events (id, account_id, source_id, source_revision, external_event_id, event_type, received_at, payload_digest, payload_bytes, projection, state, evaluated_at)
+         VALUES (gen_random_uuid(), $1, $2, 1, $3, 'MissionCompleted', now() - make_interval(days => $4), repeat('a', 64), 2, CASE WHEN $6 THEN '{"a": 1}'::jsonb END, $5, CASE WHEN $5 = 'evaluated' THEN now() END)`,
+        [accountId, source, id, daysAgo, state, said],
+      );
+    }
     const eventsBefore = Number((await h.sql("SELECT count(*) AS n FROM workforce.events"))[0]?.n);
 
-    assert.deepEqual(await maintenance.retention(), { inbox: 2, idempotencyKeys: 1, jobs: 2, rateWindows: 1 });
+    assert.deepEqual(await maintenance.retention(), { inbox: 2, idempotencyKeys: 1, jobs: 2, rateWindows: 1, eventFields: 1, events: 1 });
+    const incoming = await h.sql("SELECT external_event_id, projection IS NOT NULL AS said, projection_cleared_at IS NOT NULL AS cleared FROM automation.incoming_events WHERE source_id = $1 ORDER BY external_event_id", [source]);
+    assert.deepEqual(
+      incoming.map((r) => [r.external_event_id, r.said, r.cleared]),
+      [
+        ["not-yet-evaluated", true, false],
+        ["past-replay-not-yet-evaluated", false, false],
+        ["said-old", false, true],
+        ["said-young", true, false],
+      ],
+      "what an old event said is cleared, its row kept until its replay window passes; an event still to be evaluated is kept whole",
+    );
     assert.deepEqual((await h.sql("SELECT key FROM enterprise.rate_windows WHERE account_id = $1", [SYSTEM_ACCOUNT_ID])).map((r) => r.key), ["account"], "the current minute's window is kept");
     const kept = (await h.sql("SELECT event_id FROM workforce.consumer_inbox WHERE consumer_id = 'test.retention'")).map((r) => String(r.event_id)).sort();
     assert.deepEqual(kept, [youngDone, oldDead, oldRetrying, pastTheCursor].map((e) => (e as Inserted).id).sort(), "young, dead, retrying and not yet past the cursor are kept");
@@ -155,10 +183,10 @@ describe("maintenance", () => {
     assert.equal(said.length, 1, "on the deployment's chain");
     assert.equal(said[0]?.principal_type, "system");
     const data = said[0]?.data as Record<string, unknown>;
-    assert.deepEqual([data.inbox, data.idempotencyKeys, data.jobs, data.rateWindows], [2, 1, 2, 1]);
+    assert.deepEqual([data.inbox, data.idempotencyKeys, data.jobs, data.rateWindows, data.eventFields, data.events], [2, 1, 2, 1, 1, 1]);
     assert.equal(typeof data.inboxBefore, "string");
 
-    assert.deepEqual(await maintenance.retention(), { inbox: 0, idempotencyKeys: 0, jobs: 0, rateWindows: 0 });
+    assert.deepEqual(await maintenance.retention(), { inbox: 0, idempotencyKeys: 0, jobs: 0, rateWindows: 0, eventFields: 0, events: 0 });
     assert.equal((await h.sql("SELECT count(*) AS n FROM governance.audit_events WHERE event_type = 'maintenance.retention'"))[0]?.n, 1, "a run that removes nothing says nothing");
   });
 

@@ -98,6 +98,13 @@ export class EventSourceRepository {
     return rows.map((r) => ({ revision: Number(r.revision), settings: settingsOf(r.settings), createdBy: s(r.created_by), createdAt: iso(r.created_at) }));
   }
 
+  // The state of each of `ids` that is a source of this account (a grant and a rule name sources by id).
+  async states(orbitId: string, ids: readonly string[]): Promise<Map<string, EventSourceState>> {
+    if (ids.length === 0) return new Map();
+    const rows = await this.db.query("SELECT id, state FROM automation.event_sources WHERE account_id = $1 AND id = ANY($2::uuid[])", [orbitId, ids]);
+    return new Map(rows.map((r) => [s(r.id), s(r.state) as EventSourceState]));
+  }
+
   // The account's sources, counted while no other change of its sources can count them (its count is a limit).
   async countLocked(orbitId: string): Promise<number> {
     await this.db.query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))", [`automation:event-sources:${orbitId}`]);

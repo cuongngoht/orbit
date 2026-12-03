@@ -118,7 +118,18 @@ import { HookIntakeService } from "./automation/application/hook-intake.service.
 import { InternalEvents } from "./automation/application/internal-events.consumer.js";
 import { IncomingEventRepository } from "./automation/infrastructure/events.repository.js";
 import { EventSourceRepository } from "./automation/infrastructure/sources.repository.js";
+import { AutomationGrantsService } from "./automation/application/automation-grants.service.js";
+import { TriggerRulesService } from "./automation/application/trigger-rules.service.js";
+import { TriggerDispatchService } from "./automation/application/trigger-dispatch.service.js";
+import { TriggerExecutionsService } from "./automation/application/trigger-executions.service.js";
+import { TriggerExecutionRepository } from "./automation/infrastructure/executions.repository.js";
+import { AutomationGrantRepository } from "./automation/infrastructure/grants.repository.js";
+import { AutomationOfficeReader } from "./automation/infrastructure/office.reader.js";
+import { TriggerRuleRepository } from "./automation/infrastructure/rules.repository.js";
+import { AutomationGrantsController } from "./automation/presentation/automation-grants.controller.js";
 import { EventSourcesController } from "./automation/presentation/event-sources.controller.js";
+import { TriggerRulesController } from "./automation/presentation/trigger-rules.controller.js";
+import { TriggerExecutionsController } from "./automation/presentation/trigger-executions.controller.js";
 import { HooksController } from "./automation/presentation/hooks.controller.js";
 
 const PROVIDERS: Provider[] = [
@@ -172,13 +183,21 @@ const PROVIDERS: Provider[] = [
   OrgReader,
   ClarificationRepository,
   ClarificationsService,
-  // automation (0.8.2): event sources and the events they send
+  // automation (0.8.2): event sources and the events they send; the grants, rules and executions that make work of them
   EventSourceRepository,
   IncomingEventRepository,
   EventSourcesService,
   EventKeeper,
   HookIntakeService,
   InternalEvents,
+  AutomationGrantRepository,
+  TriggerRuleRepository,
+  TriggerExecutionRepository,
+  AutomationOfficeReader,
+  AutomationGrantsService,
+  TriggerRulesService,
+  TriggerDispatchService,
+  TriggerExecutionsService,
   // execution
   RunRepository,
   RunRequests,
@@ -238,7 +257,7 @@ export class OfficeModule {
       module: OfficeModule,
       imports: [GovernanceModule, ConnectionsModule, EmployeeAccessModule],
       providers: [...PROVIDERS, AttemptInputs, ...defaults, ...bindings],
-      controllers: [OfficeController, AppointmentsController, DeskController, MissionsController, SchedulesController, TemplatesController, EventSourcesController, HooksController, ServiceAccountsController, EnterpriseApiController, EnterpriseRequestsController, ToolsController, ExecutiveController, RuntimeSecurityController, DeadLettersController],
+      controllers: [OfficeController, AppointmentsController, DeskController, MissionsController, SchedulesController, TemplatesController, EventSourcesController, AutomationGrantsController, TriggerRulesController, TriggerExecutionsController, HooksController, ServiceAccountsController, EnterpriseApiController, EnterpriseRequestsController, ToolsController, ExecutiveController, RuntimeSecurityController, DeadLettersController],
       exports: [Outbox, EventDispatcher, JobQueue, ResourcesService, ExecutionWorker, SandboxProvisioner, MissionsService, SchedulesService, MissionTemplatesService, ArtifactStore, ResearchInputs, AttemptInputs, RuntimeSecurityService, RuntimeSecurityIngestion],
     };
   }

@@ -7,10 +7,18 @@
 //   an INCOMING EVENT one event a source sent, once per (source, the event's own id): its type, when, a digest and size
 //                     of what was sent, and a bounded PROJECTION of its fields -- what a rule's conditions read and its
 //                     input is mapped from. The body itself is never kept, logged or shown.
+//   a TRIGGER RULE    which events of a source -- their types, what their fields say -- make a mission from which
+//                     template revision, its input mapped from the event's fields. Every change is a new revision.
+//   an AUTOMATION     what automation may start at all, the owner's: from which sources, from which templates, for
+//   GRANT             which departments, how many an hour, a day and at once, until when. It authorizes the intake of
+//                     bounded work and nothing else: what that work then does is decided as any work's is.
+//   an EXECUTION      one rule matching one event, once for ever: what came of it -- a mission, an approval asked of the
+//                     owner, or why nothing did.
 //
 // An event never becomes the reason for itself without end: every event carries how many automated steps led to it (its
 // causal depth), and an event deeper than AUTOMATION_LIMITS.maxCausalDepth starts nothing.
 import type { Checked } from "./validate.js";
+import { checkTemplateInput, isWorkforceId, TEMPLATE_LIMITS, utf8Length, type MissionTarget, type TemplateInput, type TemplateInputSchema } from "./workforce.js";
 
 const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
 // eslint-disable-next-line no-control-regex -- control characters are what is refused
@@ -51,6 +59,33 @@ export const AUTOMATION_LIMITS = {
   // How many automated steps may lead to an event that still starts work: an outside event is 0, the completion of a
   // mission it started 1, and so on. Deeper events are recorded and start nothing.
   maxCausalDepth: 3,
+  // What an account keeps (retired rules, revoked grants aside).
+  rules: 200,
+  grants: 100,
+  reasonLength: 300,
+  // A rule's: the event types it takes, its conditions (in all, and how deep their groups nest), a condition's values
+  // and each value's length, the dotted name of an event's field, a value the owner writes into an input, its cooldown.
+  ruleEventTypes: 20,
+  conditions: 20,
+  conditionDepth: 3,
+  conditionValues: 50,
+  conditionValueLength: 500,
+  // All of a rule's conditions, as the UTF-8 of their JSON: half of what the database keeps of them (it writes a space
+  // after every colon and comma), so conditions the contract takes are conditions it keeps.
+  conditionsBytes: 16_384,
+  // As deep as an event's projection reads: six keys of at most 64 characters, and the dots between them.
+  fieldPathKeys: 6,
+  fieldPathLength: 389,
+  constantLength: 2000,
+  cooldownSecondsMax: 604_800,
+  // A grant's: what it names, how long it may last, and the most each of its limits may be set to.
+  grantSources: 100,
+  grantTemplates: 100,
+  grantDepartments: 50,
+  grantDaysMax: 365,
+  missionsPerHourMax: 10_000,
+  missionsPerDayMax: 100_000,
+  openMissionsMax: 10_000,
 } as const;
 
 // ---- event sources -------------------------------------------------------------------------------------------------
@@ -200,6 +235,241 @@ export interface HookAnswer {
   duplicate: boolean;
 }
 
+// ---- trigger rules -------------------------------------------------------------------------------------------------
+
+export const CONDITION_OPS = ["eq", "neq", "in", "contains", "startsWith", "exists", "gt", "lt"] as const;
+export type ConditionOp = (typeof CONDITION_OPS)[number];
+
+// One condition on one field of an event: its dotted name in the event's projection (`issue.labels.name`). A condition
+// on a field the event lacks, or holds null for, does not hold -- only `exists: false` does.
+//   eq · neq        the field is (is not) this value                         a text, a number, true or false
+//   in              the field is one of these                                a list of them
+//   contains        a list field holds this value; a text holds this text    a text, a number, true or false
+//   startsWith      a text begins with this text                             a text
+//   exists          the field is there and not null (false: it is not)       true or false
+//   gt · lt         a number above (below) this number                       a number
+export type ConditionValue = string | number | boolean;
+export interface FieldCondition {
+  field: string;
+  op: ConditionOp;
+  value: ConditionValue | ConditionValue[];
+}
+
+// Conditions grouped: all of them hold, or any one does. { all: [] } holds; { any: [] } does not.
+export type ConditionGroup = { all: ConditionNode[] } | { any: ConditionNode[] };
+export type ConditionNode = FieldCondition | ConditionGroup;
+
+// Where one field of a template's input comes from: a field of the event, or a value the owner wrote.
+export type InputSource = { from: string } | { value: string | number | boolean };
+
+export interface TriggerRuleDocument {
+  sourceId: string;
+  // The event types it takes (exact; at least one).
+  eventTypes: string[];
+  // What else an event must say ({ all: [] }: nothing else).
+  conditions: ConditionGroup;
+  // The template revision its missions are made from, and where each field of that revision's input comes from.
+  templateId: string;
+  templateRevision: number;
+  input: Record<string, InputSource>;
+  // The automation grant it starts work under.
+  grantId: string;
+  // The shortest time between two missions it starts (0: none).
+  cooldownSeconds: number;
+}
+
+export const TRIGGER_RULE_STATES = ["enabled", "disabled", "retired"] as const;
+export type TriggerRuleState = (typeof TRIGGER_RULE_STATES)[number];
+
+export interface TriggerRuleView {
+  id: string;
+  name: string;
+  description: string;
+  state: TriggerRuleState;
+  // Its current revision, and that revision's document.
+  revision: number;
+  document: TriggerRuleDocument;
+  // When it last started work: a mission, or an approval asked of the owner (null: never).
+  lastStartedAt: string | null;
+  createdBy: string;
+  createdAt: string;
+  updatedAt: string;
+  version: number;
+}
+
+export interface TriggerRuleRevisionView {
+  revision: number;
+  document: TriggerRuleDocument;
+  createdBy: string;
+  createdAt: string;
+}
+
+// A new rule takes events received from when it is made, never before; disabled, it takes none until it is enabled.
+export interface CreateTriggerRuleRequest {
+  name: string;
+  description: string;
+  state: "enabled" | "disabled";
+  document: TriggerRuleDocument;
+}
+
+// PATCH /api/automation/rules/:id (If-Match): a new name or description, enabled, disabled or retired (for ever), a new
+// revision of its document (only when it says something new).
+export interface UpdateTriggerRuleRequest {
+  name?: string;
+  description?: string;
+  state?: TriggerRuleState;
+  document?: TriggerRuleDocument;
+}
+
+// POST /api/automation/rules/simulate: what a rule document would do with an event -- one recorded, or a sample the owner
+// wrote -- deciding nothing and writing nothing.
+export interface SimulateRuleRequest {
+  document: TriggerRuleDocument;
+  event: { id: string } | { type: string; payload: Record<string, unknown> };
+}
+
+export interface ConditionTrace {
+  field: string;
+  op: ConditionOp;
+  value: ConditionValue | ConditionValue[];
+  // The event's value of the field (null: none, or null -- `present` says which).
+  actual: ProjectedValue | null;
+  present: boolean;
+  holds: boolean;
+}
+
+export interface RuleSimulation {
+  // The event it was asked about: a recorded one's id (null: a sample), its type, its fields as a rule reads them.
+  event: { id: string | null; type: string; projection: EventProjection };
+  typeMatched: boolean;
+  conditionsHold: boolean;
+  matched: boolean;
+  // Every condition, whatever an earlier one decided.
+  trace: ConditionTrace[];
+  // The input the template revision would be given (its fields named, never a value, when it does not fit).
+  input: { ok: true; value: TemplateInput } | { ok: false; errors: string[] };
+  // The mission it would make: its template revision's title and target, never a word of the event's (null: the
+  // template revision is not there).
+  mission: { title: string; templateId: string; templateRevision: number; target: MissionTarget; departmentId: string | null } | null;
+  // What the account's policy in effect says of automation.execute for it now, asked without recording anything (null:
+  // nothing to ask -- no department this grant could start it in).
+  policy: { verdict: "allow" | "deny" | "require_approval"; reasonCodes: string[] } | null;
+  // What would stop it now, in words: the source, the grant, the template, the department.
+  blockers: string[];
+}
+
+// ---- automation grants ---------------------------------------------------------------------------------------------
+
+// The most automation under a grant may start: missions made (or waiting for the owner's approval) in the last hour,
+// the last day, and open at once (null: no limit of that kind).
+export interface AutomationGrantLimits {
+  missionsPerHour: number | null;
+  missionsPerDay: number | null;
+  openMissions: number | null;
+}
+
+export interface AutomationGrantScope {
+  sourceIds: string[];
+  templateIds: string[];
+  departmentIds: string[];
+  limits: AutomationGrantLimits;
+}
+
+// `expired` is said of an active grant past its time; a revoked grant is revoked for ever.
+export const AUTOMATION_GRANT_STATES = ["active", "expired", "revoked"] as const;
+export type AutomationGrantState = (typeof AUTOMATION_GRANT_STATES)[number];
+
+export interface AutomationGrantView {
+  id: string;
+  name: string;
+  description: string;
+  state: AutomationGrantState;
+  // Its current revision, and that revision's scope.
+  revision: number;
+  scope: AutomationGrantScope;
+  expiresAt: string | null;
+  revokedAt: string | null;
+  revokedBy: string | null;
+  revokeReason: string | null;
+  // What it has started in the last hour and day, and its missions open now (with those waiting for an approval).
+  usage: { lastHour: number; lastDay: number; open: number };
+  createdBy: string;
+  createdAt: string;
+  updatedAt: string;
+  version: number;
+}
+
+export interface AutomationGrantRevisionView {
+  revision: number;
+  scope: AutomationGrantScope;
+  createdBy: string;
+  createdAt: string;
+}
+
+export interface CreateAutomationGrantRequest {
+  name: string;
+  description: string;
+  scope: AutomationGrantScope;
+  // Days until it expires (null: it does not).
+  expiresInDays: number | null;
+}
+
+// PATCH /api/automation/grants/:id (If-Match): a new name or description, a new scope (a new revision), a new expiry
+// (counted from now; null: none).
+export interface UpdateAutomationGrantRequest {
+  name?: string;
+  description?: string;
+  scope?: AutomationGrantScope;
+  expiresInDays?: number | null;
+}
+
+export interface RevokeAutomationGrantRequest {
+  reason: string;
+}
+
+// ---- executions ----------------------------------------------------------------------------------------------------
+
+// `pending`: matched, not yet carried out. `started`: its mission was made. `awaiting_approval`: the account's policy
+// asked the owner. `skipped`: nothing was wrong, and it started nothing (a cooldown, a limit, the rule or its source
+// changed). `refused`: the grant, the template, the input, the policy or the office would not take it. `rejected` ·
+// `expired`: its approval was. `failed`: approved, and still not made.
+export const TRIGGER_EXECUTION_STATES = ["pending", "started", "awaiting_approval", "skipped", "refused", "rejected", "expired", "failed"] as const;
+export type TriggerExecutionState = (typeof TRIGGER_EXECUTION_STATES)[number];
+
+export interface TriggerExecutionView {
+  id: string;
+  ruleId: string;
+  ruleName: string;
+  ruleRevision: number;
+  eventId: string;
+  eventType: string;
+  sourceId: string;
+  sourceName: string;
+  grantId: string;
+  grantName: string;
+  templateId: string;
+  templateRevision: number;
+  // The department the grant started it in (null: it never came that far).
+  departmentId: string | null;
+  causalDepth: number;
+  state: TriggerExecutionState;
+  missionId: string | null;
+  approvalId: string | null;
+  decisionId: string | null;
+  reason: { code: string; message: string } | null;
+  // The background work that carries it out, while it is still to be carried out: trying, waiting to try again, or dead
+  // (the owner may try it again).
+  job: { id: string; state: string; attempts: number; lastError: string | null } | null;
+  decidedAt: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface TriggerExecutionPage {
+  items: TriggerExecutionView[];
+  nextCursor: string | null;
+}
+
 // ---- checks --------------------------------------------------------------------------------------------------------
 
 export const isEventSourceKind = (v: unknown): v is EventSourceKind => (EVENT_SOURCE_KINDS as readonly unknown[]).includes(v);
@@ -288,4 +558,293 @@ export function checkRotateSourceSecret(body: unknown): Checked<RotateSourceSecr
   const hours = body.keepPreviousHours ?? 0;
   if (!intIn(hours, 0, AUTOMATION_LIMITS.keepPreviousHoursMax)) errors.push(`keepPreviousHours must be 0-${AUTOMATION_LIMITS.keepPreviousHoursMax}: how long the secret it replaces still verifies`);
   return checked(errors, () => ({ keepPreviousHours: hours as number }));
+}
+
+// ---- trigger rules: checks -----------------------------------------------------------------------------------------
+
+// An unpaired surrogate is not text (PostgreSQL refuses it in JSON).
+const LONE_SURROGATE = /\p{Cs}/u;
+const isText = (v: unknown, max: number): v is string => typeof v === "string" && v.length <= max && !CONTROL.test(v) && !LONE_SURROGATE.test(v);
+
+// The dotted name of an event's field, as its projection keeps it: one to AUTOMATION_LIMITS.fieldPathKeys keys of
+// letters, digits and _ $ @ - (at most 64 each), never an object's own machinery.
+const FIELD_KEY = /^[A-Za-z0-9_$@-]{1,64}$/;
+const RESERVED_KEYS = new Set(["__proto__", "constructor", "prototype"]);
+export const isFieldPath = (v: unknown): v is string => {
+  if (typeof v !== "string" || v.length > AUTOMATION_LIMITS.fieldPathLength) return false;
+  const keys = v.split(".");
+  return keys.length <= AUTOMATION_LIMITS.fieldPathKeys && keys.every((k) => FIELD_KEY.test(k) && !RESERVED_KEYS.has(k));
+};
+
+// A template's field, as its input schema names it.
+const TEMPLATE_FIELD = /^[A-Za-z][A-Za-z0-9_]{0,63}$/;
+
+// A number as JSON writes it and the database keeps it: never one JSON writes with an exponent (smaller than 1e21 in size,
+// and 0 or at least 0.000001), which the database would write out in full -- 1e300 is three hundred and one digits there.
+// What an event's projection keeps of a number, and what a condition compares, is such a number.
+export const isPlainNumber = (v: unknown): v is number => typeof v === "number" && Number.isFinite(v) && !String(v).includes("e");
+const PLAIN_NUMBER = "a number written without an exponent (smaller than 1e21 in size, and 0 or at least 0.000001)";
+
+const isConditionValue = (v: unknown): v is ConditionValue => typeof v === "boolean" || isPlainNumber(v) || isText(v, AUTOMATION_LIMITS.conditionValueLength);
+const NO_NULL = "null is not a value a condition compares: to ask that a field is missing or null, use exists: false";
+
+// Why a condition's value is not one its operator takes (null: it is).
+function conditionValueProblem(op: ConditionOp, v: unknown): string | null {
+  const L = AUTOMATION_LIMITS;
+  if (op === "exists") return v === undefined || typeof v === "boolean" ? null : "must be true or false for exists (absent: true)";
+  if (v === null) return NO_NULL;
+  if (op === "in") return Array.isArray(v) && v.length >= 1 && v.length <= L.conditionValues && v.every(isConditionValue) ? null : `must be a list of 1-${L.conditionValues} values for in (texts of at most ${L.conditionValueLength} characters, numbers written without an exponent, true or false)`;
+  if (op === "gt" || op === "lt") return isPlainNumber(v) ? null : `must be a number for ${op}: ${PLAIN_NUMBER}`;
+  if (op === "startsWith") return isText(v, L.conditionValueLength) && v.length > 0 ? null : `must be a text of 1-${L.conditionValueLength} characters for startsWith`;
+  return isConditionValue(v) ? null : `must be one value for ${op}: a text of at most ${L.conditionValueLength} characters, ${PLAIN_NUMBER}, true or false`;
+}
+
+function conditionOf(at: string, v: Record<string, unknown>, errors: string[]): FieldCondition | null {
+  const before = errors.length;
+  errors.push(...unknownFields(v, ["field", "op", "value"]).map((e) => `${at}: ${e}`));
+  if (!isFieldPath(v.field)) errors.push(`${at}.field must name a field of the event: 1-${AUTOMATION_LIMITS.fieldPathKeys} keys joined by dots (issue.labels.name)`);
+  if (!(CONDITION_OPS as readonly unknown[]).includes(v.op)) {
+    errors.push(`${at}.op must be one of ${CONDITION_OPS.join(", ")}`);
+    return null;
+  }
+  const op = v.op as ConditionOp;
+  const problem = conditionValueProblem(op, v.value);
+  if (problem !== null) errors.push(`${at}.value ${problem}`);
+  if (errors.length > before) return null;
+  // In one form, so conditions that say the same are the same: exists says true or false, in names each value once.
+  const value = op === "exists" ? ((v.value as boolean | undefined) ?? true) : op === "in" ? [...new Set(v.value as ConditionValue[])] : (v.value as ConditionValue);
+  return { field: v.field as string, op, value };
+}
+
+const GROUP_SHAPE = "must be { all: [...] } or { any: [...] }";
+const groupWord = (v: Record<string, unknown>): "all" | "any" | null => {
+  const keys = Object.keys(v);
+  return keys.length === 1 && (keys[0] === "all" || keys[0] === "any") && Array.isArray(v[keys[0]]) ? keys[0] : null;
+};
+const isGroupLike = (v: Record<string, unknown>): boolean => Object.hasOwn(v, "all") || Object.hasOwn(v, "any");
+
+// A group and what it holds; `count` counts every condition and group under the top one.
+function groupOf(at: string, v: unknown, depth: number, count: { n: number }, errors: string[]): ConditionGroup | null {
+  const word = isRecord(v) ? groupWord(v) : null;
+  if (word === null) {
+    errors.push(`${at} ${GROUP_SHAPE}`);
+    return null;
+  }
+  if (depth > AUTOMATION_LIMITS.conditionDepth) {
+    errors.push(`${at}: groups nest at most ${AUTOMATION_LIMITS.conditionDepth} deep`);
+    return null;
+  }
+  const nodes: ConditionNode[] = [];
+  ((v as Record<string, unknown>)[word] as unknown[]).forEach((n, i) => {
+    const here = `${at}.${word}[${i}]`;
+    count.n += 1;
+    if (!isRecord(n)) errors.push(`${here} must be a condition { field, op, value } or a group { all | any: [...] }`);
+    const node = !isRecord(n) ? null : isGroupLike(n) ? groupOf(here, n, depth + 1, count, errors) : conditionOf(here, n, errors);
+    if (node !== null) nodes.push(node);
+  });
+  return word === "all" ? { all: nodes } : { any: nodes };
+}
+
+// A rule's conditions (absent: none, { all: [] }): at most AUTOMATION_LIMITS.conditions conditions and groups, groups
+// nested at most AUTOMATION_LIMITS.conditionDepth deep, each condition's value one its operator takes -- and all of them
+// at most AUTOMATION_LIMITS.conditionsBytes as JSON.
+export function checkConditions(v: unknown): Checked<ConditionGroup> {
+  if (v === undefined || v === null) return { ok: true, value: { all: [] } };
+  const L = AUTOMATION_LIMITS;
+  const errors: string[] = [];
+  const count = { n: 0 };
+  const group = groupOf("conditions", v, 1, count, errors);
+  if (count.n > L.conditions) errors.push(`conditions hold at most ${L.conditions} conditions and groups in all`);
+  if (errors.length === 0 && utf8Length(JSON.stringify(group)) > L.conditionsBytes) errors.push(`conditions are at most ${L.conditionsBytes} bytes as JSON in all`);
+  return checked(errors, () => group as ConditionGroup);
+}
+
+const isConstant = (v: unknown): v is string | number | boolean => typeof v === "boolean" || (typeof v === "number" && Number.isFinite(v)) || isText(v, AUTOMATION_LIMITS.constantLength);
+
+// Where each field of the template's input comes from, by its name (sorted, so mappings that say the same are the same).
+function inputMappingOf(v: unknown, errors: string[]): Record<string, InputSource> {
+  const out: Record<string, InputSource> = {};
+  if (v === undefined || v === null) return out;
+  if (!isRecord(v) || Object.keys(v).length > TEMPLATE_LIMITS.fields) {
+    errors.push(`document.input must map at most ${TEMPLATE_LIMITS.fields} of the template's fields, by name`);
+    return out;
+  }
+  for (const field of Object.keys(v).sort()) {
+    const src = v[field];
+    if (!TEMPLATE_FIELD.test(field)) errors.push("document.input: a field's name is a letter, then letters, digits or underscores (at most 64)");
+    else if (isRecord(src) && Object.keys(src).length === 1 && isFieldPath(src.from)) out[field] = { from: src.from };
+    else if (isRecord(src) && Object.keys(src).length === 1 && Object.hasOwn(src, "value") && isConstant(src.value)) out[field] = { value: src.value };
+    else errors.push(`document.input.${field} must be { from: <a field of the event> } or { value: <a text of at most ${AUTOMATION_LIMITS.constantLength} characters, a number, true or false> }`);
+  }
+  return out;
+}
+
+// A rule's document, in one canonical form: two documents that say the same are the same revision.
+export function checkTriggerRuleDocument(v: unknown): Checked<TriggerRuleDocument> {
+  if (!isRecord(v)) return { ok: false, errors: ["document must be a JSON object"] };
+  const L = AUTOMATION_LIMITS;
+  const errors = unknownFields(v, ["sourceId", "eventTypes", "conditions", "templateId", "templateRevision", "input", "grantId", "cooldownSeconds"]).map((e) => `document: ${e}`);
+  if (!isWorkforceId(v.sourceId)) errors.push("document.sourceId must be an event source's id");
+  const types = v.eventTypes;
+  if (!Array.isArray(types) || types.length === 0 || types.length > L.ruleEventTypes || !types.every(isSourceEventType)) errors.push(`document.eventTypes must be 1-${L.ruleEventTypes} event types (a letter or digit, then letters, digits and . _ : - /)`);
+  const conditions = checkConditions(v.conditions);
+  if (!conditions.ok) errors.push(...conditions.errors.map((e) => `document.${e}`));
+  if (!isWorkforceId(v.templateId)) errors.push("document.templateId must be a mission template's id");
+  if (!intIn(v.templateRevision, 1, 2_147_483_647)) errors.push("document.templateRevision must be a revision of that template");
+  const input = inputMappingOf(v.input, errors);
+  if (!isWorkforceId(v.grantId)) errors.push("document.grantId must be an automation grant's id");
+  const cooldown = v.cooldownSeconds ?? 0;
+  if (!intIn(cooldown, 0, L.cooldownSecondsMax)) errors.push(`document.cooldownSeconds must be 0-${L.cooldownSecondsMax}`);
+  return checked(errors, () => ({
+    sourceId: v.sourceId as string,
+    eventTypes: [...new Set(types as string[])].sort(),
+    conditions: (conditions as { ok: true; value: ConditionGroup }).value,
+    templateId: v.templateId as string,
+    templateRevision: v.templateRevision as number,
+    input,
+    grantId: v.grantId as string,
+    cooldownSeconds: cooldown as number,
+  }));
+}
+
+// A rule's input against the template revision it names: every field it maps is one of that revision's, every field the
+// revision requires is mapped, and a value the owner wrote is one its field takes. A field mapped from the event is held
+// to its field when an event comes (the event may lack it, or say something the field does not take). Never repeats a
+// value.
+export function inputMappingProblems(schema: TemplateInputSchema, input: Record<string, InputSource>): string[] {
+  const errors: string[] = [];
+  const names = Object.keys(schema.properties);
+  const unknown = Object.keys(input).filter((k) => !Object.hasOwn(schema.properties, k));
+  if (unknown.length > 0) errors.push(`document.input: the template revision takes no ${unknown.slice(0, 5).join(", ")} (it takes ${names.join(", ") || "no fields"})`);
+  const missing = schema.required.filter((k) => !Object.hasOwn(input, k));
+  if (missing.length > 0) errors.push(`document.input must give the template revision's required ${missing.slice(0, 5).join(", ")}`);
+  const constants: Record<string, unknown> = {};
+  const properties: TemplateInputSchema["properties"] = {};
+  for (const [name, src] of Object.entries(input)) {
+    if (!("value" in src) || !Object.hasOwn(schema.properties, name)) continue;
+    constants[name] = src.value;
+    properties[name] = schema.properties[name] as TemplateInputSchema["properties"][string];
+  }
+  const fit = checkTemplateInput({ type: "object", properties, required: [], additionalProperties: false }, constants);
+  if (!fit.ok) errors.push(...fit.errors.map((e) => `document.input: ${e}`));
+  return errors;
+}
+
+export function checkCreateTriggerRule(body: unknown): Checked<CreateTriggerRuleRequest> {
+  if (!isRecord(body)) return NOT_OBJECT;
+  const errors = unknownFields(body, ["name", "description", "state", "document"]);
+  const { name, description } = nameAndDescription(body, errors, true);
+  const state = body.state ?? "disabled";
+  if (state !== "enabled" && state !== "disabled") errors.push("state must be enabled or disabled");
+  const document = checkTriggerRuleDocument(body.document);
+  if (!document.ok) errors.push(...document.errors);
+  return checked(errors, () => ({ name: name as string, description: description as string, state: state as "enabled" | "disabled", document: (document as { ok: true; value: TriggerRuleDocument }).value }));
+}
+
+export function checkUpdateTriggerRule(body: unknown): Checked<UpdateTriggerRuleRequest> {
+  if (!isRecord(body)) return NOT_OBJECT;
+  const errors = unknownFields(body, ["name", "description", "state", "document"]);
+  const { name, description } = nameAndDescription(body, errors, false);
+  if (body.state !== undefined && !(TRIGGER_RULE_STATES as readonly unknown[]).includes(body.state)) errors.push(`state must be one of ${TRIGGER_RULE_STATES.join(", ")}`);
+  const document = body.document === undefined ? undefined : checkTriggerRuleDocument(body.document);
+  if (document !== undefined && !document.ok) errors.push(...document.errors);
+  if (name === undefined && description === undefined && body.state === undefined && document === undefined) errors.push("send a name, a description, a state or a document to change");
+  return checked(errors, () => ({
+    ...(name !== undefined ? { name } : {}),
+    ...(description !== undefined ? { description } : {}),
+    ...(body.state !== undefined ? { state: body.state as TriggerRuleState } : {}),
+    ...(document !== undefined && document.ok ? { document: document.value } : {}),
+  }));
+}
+
+export function checkSimulateRule(body: unknown): Checked<SimulateRuleRequest> {
+  if (!isRecord(body)) return NOT_OBJECT;
+  const errors = unknownFields(body, ["document", "event"]);
+  const document = checkTriggerRuleDocument(body.document);
+  if (!document.ok) errors.push(...document.errors);
+  const e = body.event;
+  let event: SimulateRuleRequest["event"] | null = null;
+  if (isRecord(e) && Object.keys(e).length === 1 && isWorkforceId(e.id)) event = { id: e.id };
+  else if (isRecord(e) && Object.keys(e).length === 2 && isSourceEventType(e.type) && isRecord(e.payload)) event = { type: e.type, payload: e.payload };
+  else errors.push("event must be { id: <a recorded event's id> } or { type: <an event type>, payload: <a JSON object> }");
+  return checked(errors, () => ({ document: (document as { ok: true; value: TriggerRuleDocument }).value, event: event as SimulateRuleRequest["event"] }));
+}
+
+// ---- automation grants: checks -------------------------------------------------------------------------------------
+
+const LIMIT_NAMES = ["missionsPerHour", "missionsPerDay", "openMissions"] as const;
+
+function grantLimitsOf(v: unknown, errors: string[]): AutomationGrantLimits {
+  const out: AutomationGrantLimits = { missionsPerHour: null, missionsPerDay: null, openMissions: null };
+  if (v === undefined || v === null) return out;
+  if (!isRecord(v)) {
+    errors.push("scope.limits must be an object");
+    return out;
+  }
+  errors.push(...unknownFields(v, LIMIT_NAMES).map((e) => `scope.limits: ${e}`));
+  const L = AUTOMATION_LIMITS;
+  const max: Record<keyof AutomationGrantLimits, number> = { missionsPerHour: L.missionsPerHourMax, missionsPerDay: L.missionsPerDayMax, openMissions: L.openMissionsMax };
+  for (const k of LIMIT_NAMES) {
+    const n = v[k];
+    if (n === undefined || n === null) continue;
+    if (intIn(n, 1, max[k])) out[k] = n;
+    else errors.push(`scope.limits.${k} must be 1-${max[k]}, or null for no limit`);
+  }
+  return out;
+}
+
+const idList = (v: unknown, max: number): v is string[] => Array.isArray(v) && v.length >= 1 && v.length <= max && v.every(isWorkforceId);
+// Sorted and once each: two scopes that say the same are the same.
+const idSet = (ids: string[]): string[] => [...new Set(ids)].sort();
+
+export function checkAutomationGrantScope(v: unknown): Checked<AutomationGrantScope> {
+  if (!isRecord(v)) return { ok: false, errors: ["scope must be a JSON object"] };
+  const L = AUTOMATION_LIMITS;
+  const errors = unknownFields(v, ["sourceIds", "templateIds", "departmentIds", "limits"]).map((e) => `scope: ${e}`);
+  if (!idList(v.sourceIds, L.grantSources)) errors.push(`scope.sourceIds must be 1-${L.grantSources} event sources' ids`);
+  if (!idList(v.templateIds, L.grantTemplates)) errors.push(`scope.templateIds must be 1-${L.grantTemplates} mission templates' ids`);
+  if (!idList(v.departmentIds, L.grantDepartments)) errors.push(`scope.departmentIds must be 1-${L.grantDepartments} departments' ids`);
+  const limits = grantLimitsOf(v.limits, errors);
+  return checked(errors, () => ({ sourceIds: idSet(v.sourceIds as string[]), templateIds: idSet(v.templateIds as string[]), departmentIds: idSet(v.departmentIds as string[]), limits }));
+}
+
+const daysOf = (v: unknown, errors: string[]): number | null | undefined => {
+  if (v === undefined || v === null) return v;
+  if (intIn(v, 1, AUTOMATION_LIMITS.grantDaysMax)) return v;
+  errors.push(`expiresInDays must be 1-${AUTOMATION_LIMITS.grantDaysMax}, or null for a grant that does not expire`);
+  return undefined;
+};
+
+export function checkCreateAutomationGrant(body: unknown): Checked<CreateAutomationGrantRequest> {
+  if (!isRecord(body)) return NOT_OBJECT;
+  const errors = unknownFields(body, ["name", "description", "scope", "expiresInDays"]);
+  const { name, description } = nameAndDescription(body, errors, true);
+  const scope = checkAutomationGrantScope(body.scope);
+  if (!scope.ok) errors.push(...scope.errors);
+  const days = daysOf(body.expiresInDays, errors);
+  return checked(errors, () => ({ name: name as string, description: description as string, scope: (scope as { ok: true; value: AutomationGrantScope }).value, expiresInDays: days ?? null }));
+}
+
+export function checkUpdateAutomationGrant(body: unknown): Checked<UpdateAutomationGrantRequest> {
+  if (!isRecord(body)) return NOT_OBJECT;
+  const errors = unknownFields(body, ["name", "description", "scope", "expiresInDays"]);
+  const { name, description } = nameAndDescription(body, errors, false);
+  const scope = body.scope === undefined ? undefined : checkAutomationGrantScope(body.scope);
+  if (scope !== undefined && !scope.ok) errors.push(...scope.errors);
+  const days = body.expiresInDays === undefined ? undefined : daysOf(body.expiresInDays, errors);
+  if (name === undefined && description === undefined && scope === undefined && body.expiresInDays === undefined) errors.push("send a name, a description, a scope or expiresInDays to change");
+  return checked(errors, () => ({
+    ...(name !== undefined ? { name } : {}),
+    ...(description !== undefined ? { description } : {}),
+    ...(scope !== undefined && scope.ok ? { scope: scope.value } : {}),
+    ...(days !== undefined ? { expiresInDays: days } : {}),
+  }));
+}
+
+export function checkRevokeAutomationGrant(body: unknown): Checked<RevokeAutomationGrantRequest> {
+  if (!isRecord(body)) return NOT_OBJECT;
+  const errors = unknownFields(body, ["reason"]);
+  const reason = line(body.reason, AUTOMATION_LIMITS.reasonLength);
+  if (reason === null) errors.push(`reason must be 1-${AUTOMATION_LIMITS.reasonLength} printable characters: why it is revoked`);
+  return checked(errors, () => ({ reason: reason as string }));
 }

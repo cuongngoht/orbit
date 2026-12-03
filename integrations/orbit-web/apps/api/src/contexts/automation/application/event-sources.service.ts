@@ -20,24 +20,22 @@ import {
   type EventSourceView,
   type EventSourceWithSecret,
   type IncomingEventPage,
-  type IncomingEventState,
   type IncomingEventView,
 } from "@orbit-web/contracts";
 import { randomUUID } from "node:crypto";
 import { accepted } from "../../../common/errors.js";
 import { SecretBox } from "../../../infra/security/secret-box.js";
 import { OfficeGovernance, type Actor } from "../../shared/application/commands.js";
-import { conflictWith, instantOf, invalid, missing, stale } from "../../shared/domain.js";
+import { conflictWith, missing, stale } from "../../shared/domain.js";
 import { Outbox } from "../../shared/infrastructure/outbox.js";
 import { IncomingEventRepository } from "../infrastructure/events.repository.js";
 import { newSourceSecret, sourceSecretBinding } from "../infrastructure/source-secrets.js";
 import { EventSourceRepository } from "../infrastructure/sources.repository.js";
+import { idFilter, nextCursorOf, pageOf, stateFilter } from "./paging.js";
 
 const SOURCE = "Event source";
 const EVENT = "Event";
 const HOUR_MS = 3_600_000;
-const PAGE = 50;
-const PAGE_MAX = 100;
 const now = (): string => new Date().toISOString();
 const sameSettings = (a: EventSourceSettings, b: EventSourceSettings): boolean => JSON.stringify(a) === JSON.stringify(b);
 
@@ -71,16 +69,14 @@ export class EventSourcesService {
   // The account's events, newest first, a page at a time -- of one source, or in one state. A list shows no event's
   // fields: they are read one event at a time.
   async eventPage(orbitId: string, q: { sourceId?: unknown; state?: unknown; cursor?: unknown; limit?: unknown }): Promise<IncomingEventPage> {
-    const sourceId = q.sourceId === undefined || q.sourceId === "" ? null : String(q.sourceId);
-    if (sourceId !== null && !isWorkforceId(sourceId)) return { items: [], nextCursor: null };
-    const state = q.state === undefined || q.state === "" ? null : String(q.state);
-    if (state !== null && !(INCOMING_EVENT_STATES as readonly string[]).includes(state)) throw invalid("invalid_request", `state must be one of ${INCOMING_EVENT_STATES.join(", ")}`);
-    const limit = q.limit === undefined ? PAGE : Number(q.limit);
-    if (!Number.isInteger(limit) || limit < 1 || limit > PAGE_MAX) throw invalid("invalid_request", `limit must be 1-${PAGE_MAX}`);
-    const rows = await this.events.page(orbitId, { sourceId, state: state as IncomingEventState | null, cursor: cursorOf(q.cursor), limit: limit + 1 });
+    const sourceId = idFilter(q.sourceId);
+    const state = stateFilter(q.state, INCOMING_EVENT_STATES);
+    const { limit, cursor } = pageOf(q);
+    if (sourceId === false) return { items: [], nextCursor: null };
+    const rows = await this.events.page(orbitId, { sourceId, state, cursor, limit: limit + 1 });
     const items = rows.slice(0, limit);
     const last = items.at(-1);
-    return { items, nextCursor: rows.length > limit && last !== undefined ? `${last.receivedAt}|${last.id}` : null };
+    return { items, nextCursor: nextCursorOf(rows.length > limit, last === undefined ? undefined : { at: last.receivedAt, id: last.id }) };
   }
 
   async event(orbitId: string, id: string): Promise<IncomingEventView> {
@@ -157,13 +153,4 @@ export class EventSourcesService {
     if (src === null) throw missing(SOURCE);
     return src;
   }
-}
-
-// A cursor is one a page gave: the time and id of its last event, exactly as said.
-function cursorOf(v: unknown): { at: string; id: string } | null {
-  if (v === undefined || v === null || v === "") return null;
-  const [at, id, ...rest] = String(v).split("|");
-  const instant = instantOf(at);
-  if (instant === null || id === undefined || rest.length > 0 || !isWorkforceId(id)) throw invalid("invalid_request", "cursor must be one a page of this list gave");
-  return { at: instant, id };
 }

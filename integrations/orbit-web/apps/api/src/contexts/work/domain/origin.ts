@@ -1,5 +1,5 @@
 // WHERE A MISSION CAME FROM (0.8.2): who or what gave it -- a person, a schedule's occurrence, the owner's CEO
-// conversation -- kept on the mission itself (its origin kind, the record that made it, the reference an external system
+// conversation, an external system's request, a trigger rule -- kept on the mission itself (its origin kind, the record that made it, the reference an external system
 // gave it, how many automated steps led to it, the template revision it was made from), so whatever acts on its outcome
 // reads one fact. A mission made before 0.8.2 has no origin kind: it reads as a schedule's when a schedule made it, else
 // as a person's.
@@ -11,7 +11,11 @@ export type MissionOrigin =
   | { kind: "ceo_chat"; conversationId: string }
   // (0.8.2) An external system's request through the Enterprise API: its service account (the record a reference is
   // unique for), the request, and the reference the external system knows it by.
-  | { kind: "enterprise"; serviceAccountId: string; requestId: string; externalRef: string | null };
+  | { kind: "enterprise"; serviceAccountId: string; requestId: string; externalRef: string | null }
+  // (0.8.2) A trigger rule that matched an event: the rule (the record a reference is unique for, so one rule makes one
+  // mission of one event), its execution, the event (the reference), the automation grant it started under, and how many
+  // automated steps led to the event.
+  | { kind: "trigger"; ruleId: string; executionId: string; eventId: string; grantId: string; causalDepth: number };
 
 export const BY_A_PERSON: MissionOrigin = { kind: "person" };
 
@@ -22,7 +26,7 @@ export const originFits = (o: MissionOrigin, principalKind: string): boolean => 
 // Work nobody gave in person, nor by a standing instruction of the owner's (a schedule), nor in the owner's CEO
 // conversation: an external system's or an automation's. Such work waits for no person -- so none of it goes to an
 // employee a security incident holds for a person's review.
-export const AUTOMATED_ORIGIN_KINDS: readonly MissionOriginKind[] = ["enterprise"];
+export const AUTOMATED_ORIGIN_KINDS: readonly MissionOriginKind[] = ["enterprise", "trigger"];
 export const isAutomated = (o: MissionOrigin): boolean => AUTOMATED_ORIGIN_KINDS.includes(o.kind);
 
 // The template revision a mission was made from.
@@ -50,6 +54,7 @@ export function originRecord(o: MissionOrigin, template: TemplatePin | null = nu
   if (o.kind === "schedule") return { ...none, kind: "schedule", ref: o.scheduleId, scheduleId: o.scheduleId, occurrenceId: o.occurrenceId };
   if (o.kind === "ceo_chat") return { ...none, kind: "ceo_chat", ref: o.conversationId };
   if (o.kind === "enterprise") return { ...none, kind: "enterprise", ref: o.serviceAccountId, externalRef: o.externalRef };
+  if (o.kind === "trigger") return { ...none, kind: "trigger", ref: o.ruleId, externalRef: o.eventId, causalDepth: o.causalDepth };
   return { ...none, kind: "person", ref: null };
 }
 

@@ -76,7 +76,7 @@ export const AUDIT_EVENTS = {
   "job.requeued": row("The account's owner had a dead background job tried again.", "jobId", "kind"),
   "dispatch.dead": row("A consumer of the office's events failed its last attempt at one event: the event is kept, with the reason, until the account's owner has it tried again.", "consumerId", "eventId", "eventType", "attempts", "cause"),
   "dispatch.requeued": row("The account's owner had a consumer try an event it had given up on again.", "consumerId", "eventId", "eventType"),
-  "maintenance.retention": row("Orbit Web removed what it keeps only for a while -- records of handled events, expired idempotency keys, finished background jobs, past rate windows -- never an office event and never an audit record.", "inbox", "idempotencyKeys", "jobs", "rateWindows", "inboxBefore", "jobsBefore"),
+  "maintenance.retention": row("Orbit Web removed what it keeps only for a while -- records of handled events, expired idempotency keys, finished background jobs, past rate windows, what old incoming events said and, long after, their rows -- never an office event and never an audit record.", "inbox", "idempotencyKeys", "jobs", "rateWindows", "eventFields", "events", "inboxBefore", "jobsBefore"),
   // Runtime security (runtime.ts, ADR 0063): the DECISIONS about an attempt's protection -- never a kernel event, which is
   // telemetry and stays in its own bounded store.
   "runtime_security.protection.verified": row("An employee attempt's runtime protection was installed, read back and proven by a probe before anything it runs started.", "runId", "mode", "policy", "digest", "backend", "controls", "checks"),

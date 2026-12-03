@@ -7,8 +7,14 @@
 //     maintenance.retention     removes what is kept only for a while: records of handled events after 30 days (only
 //                               those below their consumer's cursor, which is never read again), idempotency keys past
 //                               their expiry, finished jobs after 14 days, the Enterprise API's rate windows an hour
-//                               past their minute -- never an office event, an audit record, a dead job or a dead
-//                               delivery. What it removed is itself recorded.
+//                               past their minute, what an incoming event said (its fields) 30 days after it came --
+//                               once nothing still to be carried out reads it -- and the event's row itself (with what
+//                               its rules made of it) after 400 days: until then the row is what keeps the same event
+//                               sent again from being taken twice (a GitHub delivery carries no time its signature
+//                               covers). An event whose execution still waits, or whose mission is still open, is kept
+//                               however old: its execution is what an automation grant counts as open, and what keeps a
+//                               replay from making a second mission beside it. Never an office event, an audit record,
+//                               a dead job or a dead delivery. What it removed is itself recorded.
 //     maintenance.audit-verify  checks every audit chain from its first record and moves its checkpoint (a start checks
 //                               only what was recorded since)
 import { Inject, Injectable, Logger, type OnApplicationBootstrap, type OnApplicationShutdown, type OnModuleInit } from "@nestjs/common";
@@ -22,6 +28,8 @@ import { JobQueue } from "./jobs.js";
 const DAY_MS = 86_400_000;
 export const INBOX_KEPT_DAYS = 30;
 export const JOBS_KEPT_DAYS = 14;
+export const EVENT_FIELDS_KEPT_DAYS = 30;
+export const EVENTS_KEPT_DAYS = 400;
 const RATE_WINDOWS_KEPT_MS = 3_600_000;
 const TICK_MS = 60_000;
 const BATCH = 5000;
@@ -33,6 +41,8 @@ export interface RetentionResult {
   idempotencyKeys: number;
   jobs: number;
   rateWindows: number;
+  eventFields: number;
+  events: number;
 }
 
 const brief = (err: unknown): string => (err instanceof Error ? err.message : String(err)).slice(0, 300);
@@ -115,9 +125,36 @@ export class Maintenance implements OnModuleInit, OnApplicationBootstrap, OnAppl
       `DELETE FROM enterprise.rate_windows WHERE (account_id, key) IN (SELECT account_id, key FROM enterprise.rate_windows WHERE window_start < $1 LIMIT ${BATCH})`,
       [new Date(now.getTime() - RATE_WINDOWS_KEPT_MS).toISOString()],
     );
-    const result = { inbox, idempotencyKeys, jobs, rateWindows };
-    if (inbox + idempotencyKeys + jobs + rateWindows > 0) {
-      this.logger.log(`retention removed ${inbox} handled-event record(s), ${idempotencyKeys} expired idempotency key(s), ${jobs} finished job(s), ${rateWindows} rate window(s)`);
+    // What an incoming event said, once no execution still to be carried out (nor its evaluation) reads it: an execution
+    // waiting for the owner keeps its own input.
+    const eventFields = await this.batched(
+      `UPDATE automation.incoming_events SET projection = NULL, projection_cleared_at = $2 WHERE (account_id, id) IN (
+         SELECT e.account_id, e.id FROM automation.incoming_events e
+          WHERE e.received_at < $1 AND e.projection IS NOT NULL AND e.state <> 'received'
+            AND NOT EXISTS (SELECT 1 FROM automation.trigger_executions x WHERE x.account_id = e.account_id AND x.incoming_event_id = e.id AND x.state = 'pending')
+          LIMIT ${BATCH})`,
+      [new Date(now.getTime() - EVENT_FIELDS_KEPT_DAYS * DAY_MS).toISOString(), now.toISOString()],
+    );
+    // The event's row (and what its rules made of it) once it is past the time a sender might send it again -- and once
+    // nothing it made is still under way: an execution still to be carried out, or a mission still open. What an
+    // automation grant counts as open is read off the same rows (its executions' missions, and its executions waiting for
+    // the owner), so removing one would hand the grant back a mission still running, and let a replay of the event make
+    // a second one beside it.
+    const events = await this.batched(
+      `DELETE FROM automation.incoming_events WHERE (account_id, id) IN (
+         SELECT e.account_id, e.id FROM automation.incoming_events e
+          WHERE e.received_at < $1 AND e.state <> 'received'
+            AND NOT EXISTS (
+              SELECT 1 FROM automation.trigger_executions x
+                LEFT JOIN workforce.missions m ON m.account_id = x.account_id AND m.id = x.mission_id
+               WHERE x.account_id = e.account_id AND x.incoming_event_id = e.id
+                 AND (x.state IN ('pending', 'awaiting_approval') OR m.state = 'open'))
+          LIMIT ${BATCH})`,
+      [new Date(now.getTime() - EVENTS_KEPT_DAYS * DAY_MS).toISOString()],
+    );
+    const result = { inbox, idempotencyKeys, jobs, rateWindows, eventFields, events };
+    if (inbox + idempotencyKeys + jobs + rateWindows + eventFields + events > 0) {
+      this.logger.log(`retention removed ${inbox} handled-event record(s), ${idempotencyKeys} expired idempotency key(s), ${jobs} finished job(s), ${rateWindows} rate window(s), the fields of ${eventFields} incoming event(s), ${events} incoming event(s)`);
       await this.audit.record(systemContext("orbit-web", null), { type: "maintenance.retention", outcome: "removed", accountId: null, data: { ...result, inboxBefore, jobsBefore } });
     }
     return result;

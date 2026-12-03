@@ -48,6 +48,13 @@ export function externalActor(p: { accountId: string; serviceAccountId: string; 
   return { owner: null, principal, command: { orbitId: p.accountId, actor: labelOf(principal), correlationId }, governance: contextOf(principal, correlationId), grantDepartmentId: p.departmentId };
 }
 
+// (0.8.2) AUTOMATION, under one of the account's automation grants: Orbit Web's own task -- never the owner, never an
+// external system -- named by the grant it acts under, and decided with the department that grant let it start work in.
+// An event is its correlation, the execution its cause.
+export function automationActor(orbitId: string, grantId: string, departmentId: string, correlationId: string, causationId: string | null = null): Actor {
+  return { ...systemActor(orbitId, `automation:${grantId}`, correlationId, causationId), grantDepartmentId: departmentId };
+}
+
 // AN EMPLOYEE'S ATTEMPT as the actor of what it asks through its tools -- a plan, a review of a part, a question, a
 // hand-in: its OWN principal (the run's binding names the employee, its assignment and its department), never a service
 // standing in for it, and decided at the employee's scope. The run is its correlation, so every record says which attempt.

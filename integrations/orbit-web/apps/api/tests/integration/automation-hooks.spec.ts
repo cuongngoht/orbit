@@ -11,7 +11,11 @@ import { Agent, request as httpRequest } from "node:http";
 import { after, before, describe, test } from "node:test";
 import pg from "pg";
 import type { EventSourceView, EventSourceWithSecret, HookAnswer, IncomingEventPage, IncomingEventView } from "@orbit-web/contracts";
+import { JobQueue } from "../../src/contexts/shared/infrastructure/jobs.js";
 import { startHarness, type Browser, type Harness } from "../../src/testing/harness.js";
+
+// Each event received is evaluated in the background (no rule here takes it): done, before what it came to is read.
+const evaluated = (h: Harness): Promise<void> => h.app.get(JobQueue).drained(15_000);
 
 interface Sent {
   status: number;
@@ -89,10 +93,11 @@ describe("a source's webhook", () => {
     assert.equal(first.status, 202, JSON.stringify(first.body));
     const taken = first.body as unknown as HookAnswer;
     assert.deepEqual([taken.state, taken.duplicate], ["received", false]);
-    // Sent again -- signed again, at another time -- it is the same event.
+    await evaluated(h);
+    // Sent again -- signed again, at another time -- it is the same event, as it stands now.
     const again = await generic(s, { id: "evt-1", body, t: nowSeconds() - 5 });
     assert.equal(again.status, 200, JSON.stringify(again.body));
-    assert.deepEqual(again.body, { eventId: taken.eventId, state: "received", duplicate: true });
+    assert.deepEqual(again.body, { eventId: taken.eventId, state: "evaluated", duplicate: true });
     const other = await generic(s, { id: "evt-1", body: JSON.stringify({ invoice: { id: "inv-2" } }) });
     assert.deepEqual([other.status, codeOf(other)], [409, "event_id_reused"]);
     const rows = await eventsOf(s.source.id);
@@ -100,7 +105,7 @@ describe("a source's webhook", () => {
     const row = rows[0] as Record<string, unknown>;
     assert.deepEqual(
       [row.id, row.external_event_id, row.event_type, row.state, row.payload_digest, Number(row.payload_bytes), row.correlation_id, Number(row.causal_depth), Number(row.source_revision)],
-      [taken.eventId, "evt-1", "invoice.paid", "received", sha256(body), Buffer.byteLength(body), "order-77", 0, 1],
+      [taken.eventId, "evt-1", "invoice.paid", "evaluated", sha256(body), Buffer.byteLength(body), "order-77", 0, 1],
     );
     assert.deepEqual(row.projection, { "invoice.id": "inv-1", "invoice.total": 120.5, "invoice.customer.name": "Acme", "invoice.lines.sku": ["A", "B"] });
     assert.equal(await evaluations([taken.eventId]), 1);
@@ -220,11 +225,12 @@ describe("a source's webhook", () => {
     const headers = { "x-hub-signature-256": `sha256=${hmac(s.secret, body)}`, "x-github-delivery": delivery, "x-github-event": "issues" };
     const first = await post(s.source.hookPath as string, body, headers);
     assert.equal(first.status, 202, JSON.stringify(first.body));
+    await evaluated(h);
     const redelivered = await post(s.source.hookPath as string, body, headers);
     assert.deepEqual([redelivered.status, (redelivered.body as unknown as HookAnswer).duplicate], [200, true]);
     // GitHub signs its body alone: the same body under another delivery id is the same event, never a new one.
     const replayed = await post(s.source.hookPath as string, body, { ...headers, "x-github-delivery": randomUUID() });
-    assert.deepEqual([replayed.status, replayed.body], [200, { eventId: (first.body as unknown as HookAnswer).eventId, state: "received", duplicate: true }]);
+    assert.deepEqual([replayed.status, replayed.body], [200, { eventId: (first.body as unknown as HookAnswer).eventId, state: "evaluated", duplicate: true }]);
     const unsigned = await post(s.source.hookPath as string, body, { ...headers, "x-hub-signature-256": `sha256=${hmac("orbwh_other", body)}`, "x-github-delivery": randomUUID() });
     assert.deepEqual([unsigned.status, codeOf(unsigned)], [401, "signature_invalid"]);
     const rows = await eventsOf(s.source.id);
@@ -239,8 +245,9 @@ describe("a source's webhook", () => {
     const formHeaders = { "content-type": "application/x-www-form-urlencoded", "x-hub-signature-256": `sha256=${hmac(s.secret, form)}`, "x-github-delivery": delivery, "x-github-event": "issues" };
     const r = await post(s.source.hookPath as string, form, formHeaders);
     assert.equal(r.status, 202, JSON.stringify(r.body));
+    await evaluated(h);
     const rows = await eventsOf(s.source.id);
-    assert.deepEqual(rows.map((x) => [x.external_event_id, x.state, x.payload_digest, x.projection]), [[delivery, "received", sha256(form), { action: "closed", "issue.number": 8, "issue.title": "Done & dusted" }]]);
+    assert.deepEqual(rows.map((x) => [x.external_event_id, x.state, x.payload_digest, x.projection]), [[delivery, "evaluated", sha256(form), { action: "closed", "issue.number": 8, "issue.title": "Done & dusted" }]]);
     // A form with no payload of JSON says nothing that can be read.
     const empty = "zen=nothing";
     const none = await post(s.source.hookPath as string, empty, { ...formHeaders, "x-hub-signature-256": `sha256=${hmac(s.secret, empty)}`, "x-github-delivery": randomUUID() });
@@ -269,11 +276,12 @@ describe("a source's webhook", () => {
     const big = JSON.stringify({ ...event, id: "another", padding: "x".repeat(2000) });
     const large = await post(s.source.hookPath as string, big, { authorization: basic(s.secret) });
     assert.equal(large.status, 202, JSON.stringify(large.body));
+    await evaluated(h);
     const rows = await eventsOf(s.source.id);
     assert.deepEqual(
       rows.map((r) => [r.external_event_id, r.event_type, r.state, r.ignored_reason, r.occurred_at instanceof Date ? r.occurred_at.toISOString() : r.occurred_at]),
       [
-        [event.id, "workitem.created", "received", null, "2026-12-01T10:00:00.123Z"],
+        [event.id, "workitem.created", "evaluated", null, "2026-12-01T10:00:00.123Z"],
         [`sha256:${sha256(big)}`, "unknown", "ignored", "too_large", null],
       ],
     );
@@ -308,6 +316,7 @@ describe("a source's webhook", () => {
     await send("deep-enough", { depth: "3" });
     assert.equal((await b.send("PATCH", `/api/automation/sources/${s.source.id}`, { state: "paused" }, { "if-match": `"${s.source.version}"` })).status, 200);
     await send("paused");
+    await evaluated(h);
     const rows = await eventsOf(s.source.id);
     const by = new Map(rows.map((r) => [String(r.external_event_id), r]));
     assert.deepEqual(
@@ -317,7 +326,7 @@ describe("a source's webhook", () => {
         ["not-json", "ignored", "unparseable"],
         ["a-list", "ignored", "unparseable"],
         ["deep", "ignored", "too_deep"],
-        ["deep-enough", "received", null],
+        ["deep-enough", "evaluated", null],
         ["paused", "ignored", "source_paused"],
       ],
     );
@@ -349,9 +358,10 @@ describe("a source's webhook", () => {
     for (const n of [1, 2, 3]) ids.push((((await generic(s, { id: `page-${n}` })).body as unknown) as HookAnswer).eventId);
     // Taken a minute apart (three requests may share a millisecond).
     for (const [i, id] of ids.entries()) await h.sql("UPDATE automation.incoming_events SET received_at = $2 WHERE id = $1", [id, new Date(Date.now() - (3 - i) * 60_000).toISOString()]);
+    await evaluated(h);
     const page1 = (await b.get(`/api/automation/events?sourceId=${s.source.id}&limit=2`)).body as IncomingEventPage;
     assert.deepEqual(page1.items.map((e) => e.externalEventId), ["page-3", "page-2"]);
-    assert.ok(page1.items.every((e) => e.projection === null && e.sourceName === "Paging" && e.state === "received"));
+    assert.ok(page1.items.every((e) => e.projection === null && e.sourceName === "Paging" && e.state === "evaluated"));
     assert.ok(page1.nextCursor !== null);
     const page2 = (await b.get(`/api/automation/events?sourceId=${s.source.id}&limit=2&cursor=${encodeURIComponent(page1.nextCursor as string)}`)).body as IncomingEventPage;
     assert.deepEqual([page2.items.map((e) => e.externalEventId), page2.nextCursor], [["page-1"], null]);
@@ -416,9 +426,10 @@ describe("a source's webhook, against its rates and an address that keeps failin
     assert.equal(first.status, 202, await first.clone().text());
     const eventId = ((await first.json()) as HookAnswer).eventId;
     for (const id of ["replay-2", "replay-3"]) await (await send(s, id)).arrayBuffer();
+    await evaluated(h);
     for (let i = 0; i < 3; i += 1) {
       const again = await send(s, "replay-1");
-      assert.deepEqual([again.status, await again.json()], [200, { eventId, state: "received", duplicate: true }]);
+      assert.deepEqual([again.status, await again.json()], [200, { eventId, state: "evaluated", duplicate: true }]);
     }
   });
 

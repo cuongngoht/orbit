@@ -172,6 +172,13 @@ export class JobQueue implements OnApplicationBootstrap, OnApplicationShutdown {
     return row === null ? null : jobOf(row);
   }
 
+  // The account's jobs of `kind` under these keys, by key (a key enqueued once is one job).
+  async byKeys(accountId: string, kind: string, keys: readonly string[]): Promise<Map<string, JobRecord>> {
+    if (keys.length === 0) return new Map();
+    const rows = await this.db.query("SELECT * FROM workforce.jobs WHERE account_id = $1 AND kind = $2 AND dedup_key = ANY($3::text[])", [accountId, kind, [...keys]]);
+    return new Map(rows.map((r) => [String(r.dedup_key), jobOf(r)]));
+  }
+
   // The account's dead jobs, newest first.
   async dead(accountId: string, limit = 100): Promise<JobRecord[]> {
     return (await this.db.query("SELECT * FROM workforce.jobs WHERE account_id = $1 AND state = 'dead' ORDER BY updated_at DESC, id LIMIT $2", [accountId, limit])).map(jobOf);

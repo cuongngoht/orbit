@@ -5,6 +5,7 @@
 import { Inject, Injectable } from "@nestjs/common";
 import type { EventProjection, EventSourceKind, IgnoredReason, IncomingEventState, IncomingEventView } from "@orbit-web/contracts";
 import { Db, jsonParam, type Row } from "../../../infra/db/db.js";
+import { settingsOf } from "./sources.repository.js";
 
 const s = (v: unknown): string => String(v);
 const iso = (v: unknown): string => (v instanceof Date ? v.toISOString() : String(v));
@@ -34,6 +35,20 @@ export interface PriorEvent {
   id: string;
   state: IncomingEventState;
   payloadDigest: string;
+}
+
+// An event as its rules read it: what it is, its fields (null once cleared), how deep in automation it is, and how many
+// rules one event may start work through -- as its source stood when it was received.
+export interface EventForRules {
+  id: string;
+  sourceId: string;
+  eventType: string;
+  receivedAt: string;
+  state: IncomingEventState;
+  projection: EventProjection | null;
+  causalDepth: number;
+  correlationId: string | null;
+  matchesPerEvent: number;
 }
 
 // `withProjection`: one event, read whole; a list shows no event's fields (they are read one event at a time).
@@ -90,6 +105,37 @@ export class IncomingEventRepository {
   async view(orbitId: string, id: string): Promise<IncomingEventView | null> {
     const r = await this.db.one(`${WITH_SOURCE} WHERE e.account_id = $1 AND e.id = $2`, [orbitId, id]);
     return r === null ? null : viewOf(r, true);
+  }
+
+  // The event as rules read it -- `lock`: held for its evaluation until the transaction ends (a change that keeps its key,
+  // so the executions that name it are kept meanwhile), and read after it is held, in a statement of its own.
+  async forRules(orbitId: string, id: string, lock = false): Promise<EventForRules | null> {
+    if (lock) await this.db.query("SELECT 1 FROM automation.incoming_events WHERE account_id = $1 AND id = $2 FOR NO KEY UPDATE", [orbitId, id]);
+    const r = await this.db.one(
+      `SELECT e.id, e.source_id, e.event_type, e.received_at, e.state, e.projection, e.causal_depth, e.correlation_id, rv.settings
+         FROM automation.incoming_events e
+         JOIN automation.event_source_revisions rv ON rv.account_id = e.account_id AND rv.source_id = e.source_id AND rv.revision = e.source_revision
+        WHERE e.account_id = $1 AND e.id = $2`,
+      [orbitId, id],
+    );
+    if (r === null) return null;
+    return {
+      id: s(r.id),
+      sourceId: s(r.source_id),
+      eventType: s(r.event_type),
+      receivedAt: iso(r.received_at),
+      state: s(r.state) as IncomingEventState,
+      projection: (r.projection ?? null) as EventProjection | null,
+      causalDepth: Number(r.causal_depth),
+      correlationId: r.correlation_id === null ? null : s(r.correlation_id),
+      matchesPerEvent: settingsOf(r.settings).matchesPerEvent,
+    };
+  }
+
+  // Its rules were asked: `matched` of them took it (the rest of what matched is skipped). Once: an event evaluated is
+  // never evaluated again.
+  async evaluated(orbitId: string, id: string, matched: number, at: string): Promise<void> {
+    await this.db.query("UPDATE automation.incoming_events SET state = 'evaluated', matched = $3, evaluated_at = $4 WHERE account_id = $1 AND id = $2 AND state = 'received'", [orbitId, id, matched, at]);
   }
 
   // Newest first, a page at a time (`cursor`: the last event of the page before).

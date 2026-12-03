@@ -15,7 +15,9 @@
 // intent made ready) is worked out again and carried out INSIDE the transaction that spends its approval, so what was
 // checked is what commits, and the approval and its effect commit together or not at all. An approval settled without
 // its action -- rejected, expired, or spent on an effect that failed -- is an integration event (ApprovalSettled) that
-// what waits on it hears; a sweep expires approvals nobody reads.
+// what waits on it hears; a sweep expires approvals nobody reads. One the owner GRANTED that runs out of time unspent
+// (its action was not current when it was presented, and nobody presented it again) was approved: what waits on it hears
+// its action failed, never that nobody approved it.
 import { HttpStatus, Inject, Injectable, Logger } from "@nestjs/common";
 import { askRefusal, consumeRefusal, decideRefusal, stateAt, type ActionKind } from "@orbit-web/governance-core";
 import { checkApprovalDecision, type ApprovalView } from "@orbit-web/contracts";
@@ -325,12 +327,13 @@ export class ApprovalService {
     return { ...a, state: "expired" };
   }
 
-  // Moves one approval past its time to EXPIRED: false when somebody else already moved it.
+  // Moves one approval past its time to EXPIRED: false when somebody else already moved it. What waits on it hears it
+  // expired -- or, when the owner had granted it, that its action failed (it was approved, and never carried out).
   private async expire(a: ApprovalRecord): Promise<boolean> {
     const moved = await this.db.tx(async () => {
       if (!(await this.store.transition(a.accountId, a.id, a.state, "expired", {}))) return false;
       await this.audit.record(systemContext("orbit-web", a.accountId), { type: "approval.expired", outcome: "expired", workspaceId: a.workspaceId, agentId: a.agentId, data: { approvalId: a.id } });
-      await this.settled(a, "expired", "system:orbit-web");
+      await this.settled(a, a.state === "granted" ? "failed" : "expired", "system:orbit-web");
       return true;
     });
     if (moved) this.changed(a.accountId, a.id, "expired");

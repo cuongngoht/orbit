@@ -50,6 +50,11 @@ export class MissionTemplatesService {
     return this.templates.revisions(orbitId, id);
   }
 
+  // One revision of a template of this account (null: no such template or revision) -- what a trigger rule pins.
+  async revision(orbitId: string, id: string, revision: number): Promise<MissionTemplateRevisionView | null> {
+    return isWorkforceId(id) && Number.isInteger(revision) && revision >= 1 ? this.templates.revision(orbitId, id, revision) : null;
+  }
+
   // ---- changing (a person's) -----------------------------------------------------------------------------------------
 
   async create(actor: Actor, body: unknown): Promise<MissionTemplateView> {

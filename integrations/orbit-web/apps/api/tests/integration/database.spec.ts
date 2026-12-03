@@ -69,6 +69,33 @@ describe("an empty PostgreSQL database becomes Orbit Web's", () => {
     assert.deepEqual(problems, []);
   });
 
+  test("what a record of automation or the Enterprise API names of its account -- an approval, a department, a template revision too -- is tied to it by a key that starts with account_id", async () => {
+    // What names no row of Orbit Web's: a sender's own ids, and a policy decision (kept in the audit chain).
+    const NAMES_NO_ROW = new Set(["automation.incoming_events.correlation_id", "automation.incoming_events.external_event_id", "automation.trigger_executions.decision_id", "enterprise.requests.decision_id"]);
+    const columns = await db.query(
+      `SELECT c.table_schema AS s, c.table_name AS t, c.column_name AS col FROM information_schema.columns c
+         JOIN information_schema.tables x ON x.table_schema = c.table_schema AND x.table_name = c.table_name AND x.table_type = 'BASE TABLE'
+        WHERE c.table_schema IN ('automation', 'enterprise') AND c.column_name LIKE '%\\_id' AND c.column_name <> 'account_id'
+        ORDER BY 1, 2, 3`,
+    );
+    assert.ok(columns.length > 10, String(columns.length));
+    const loose: string[] = [];
+    for (const { s, t, col } of columns) {
+      const name = `${String(s)}.${String(t)}.${String(col)}`;
+      if (NAMES_NO_ROW.has(name)) continue;
+      const keyed = await db.one(
+        `SELECT 1 AS k FROM pg_constraint c
+          WHERE c.contype = 'f' AND c.conrelid = $1::regclass
+            AND (SELECT a.attname FROM pg_attribute a WHERE a.attrelid = c.conrelid AND a.attnum = c.conkey[1]) = 'account_id'
+            AND EXISTS (SELECT 1 FROM unnest(c.conkey) k JOIN pg_attribute a ON a.attrelid = c.conrelid AND a.attnum = k WHERE a.attname = $2)
+          LIMIT 1`,
+        [`${String(s)}.${String(t)}`, String(col)],
+      );
+      if (keyed === null) loose.push(name);
+    }
+    assert.deepEqual(loose, []);
+  });
+
   test("the deployment's own records belong to the reserved system account, which never signs in", async () => {
     const row = await db.one("SELECT kind, status FROM app.accounts WHERE id = $1", [SYSTEM_ACCOUNT]);
     assert.equal(row?.kind, "system");

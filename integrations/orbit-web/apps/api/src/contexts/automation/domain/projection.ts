@@ -13,10 +13,11 @@
 //     (the database's JSON takes neither), a number JSON writes with an exponent (the database writes it out in full, so
 //     1e300 would be three hundred digits past every bound);
 //   - what falls past a bound is left out, never guessed at: a rule on a field that is not there does not hold.
-import type { EventProjection, ProjectedScalar, ProjectedValue } from "@orbit-web/contracts";
+import { AUTOMATION_LIMITS, isPlainNumber, type EventProjection, type ProjectedScalar, type ProjectedValue } from "@orbit-web/contracts";
 
 export const PROJECTION_LIMITS = {
-  depth: 6,
+  // As deep as a rule may name a field: what a projection keeps is what a rule can read.
+  depth: AUTOMATION_LIMITS.fieldPathKeys,
   nesting: 12,
   fields: 200,
   values: 50,
@@ -45,7 +46,8 @@ function cut(s: string, units: number): string {
 
 function scalarOf(v: unknown): ProjectedScalar | undefined {
   if (v === null || typeof v === "boolean") return v;
-  if (typeof v === "number") return Number.isFinite(v) && !/e/i.test(JSON.stringify(v)) ? v : undefined;
+  // A number JSON writes without an exponent: the same rule a condition's number is held to (isPlainNumber).
+  if (typeof v === "number") return isPlainNumber(v) ? v : undefined;
   if (typeof v === "string") return UNKEEPABLE.test(v) ? undefined : cut(v, PROJECTION_LIMITS.text);
   return undefined;
 }

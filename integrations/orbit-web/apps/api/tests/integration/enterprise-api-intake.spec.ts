@@ -482,6 +482,22 @@ describe("the Enterprise API: intake, approvals, holds and reads", () => {
       ok(await b.send("POST", `/api/governance/approvals/${fourth.approvalId}/execute`));
       const made = await request(ticketing, four.requestId);
       assert.equal(made.state, "accepted");
+
+      // Granted when it was no longer current, and never presented again: it runs out of time APPROVED -- it ends failed,
+      // never as if nobody had approved it.
+      const five = (await ask(ticketing, support, body)).body as EnterpriseRequestView;
+      const fifth = await ownerRecord(five.requestId);
+      assert.ok(fifth?.approvalId);
+      const active = ok<ServiceAccountView>(await b.get(`${SA}/${sa.id}`));
+      ok(await b.send("PATCH", `${SA}/${sa.id}`, { state: "disabled" }, ifMatch(active.version)));
+      const unspent = await b.send("POST", `/api/governance/approvals/${fifth.approvalId}/grant`, { fingerprint: (await approval(fifth.approvalId)).fingerprint });
+      assert.deepEqual([unspent.status, codeOf(unspent)], [409, "action_not_current"]);
+      const off = ok<ServiceAccountView>(await b.get(`${SA}/${sa.id}`));
+      ok(await b.send("PATCH", `${SA}/${sa.id}`, { state: "active" }, ifMatch(off.version)));
+      assert.ok((await h.app.get(ApprovalService).expireDue(new Date(Date.now() + 25 * 3600_000).toISOString())) >= 1);
+      const lapsed = await eventually(() => request(ticketing, five.requestId), (r) => r.state !== "awaiting_approval");
+      assert.deepEqual([lapsed.state, lapsed.missionId, lapsed.reason], ["failed", null, { code: "approval_failed", message: "The request was approved, but its mission could not be made." }]);
+      assert.equal((await approval(fifth.approvalId)).state, "expired");
       await cancel(made.missionId);
       await cancel(accepted.missionId);
     } finally {

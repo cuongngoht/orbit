@@ -145,29 +145,7 @@ export class PolicyService {
   // A decision of the account's policy in effect, recorded on its chain. `principal` defaults to the context's; the
   // account is the principal's own (an anonymous caller's request is decided under no policy: denied).
   async decide(ctx: GovernanceContext, ask: PolicyAsk, principal: Principal = ctx.principal): Promise<Decision> {
-    const accountId = accountOf(principal) ?? ctx.accountId;
-    const effective = accountId === null ? null : await this.effective(accountId);
-    const binding = principal.kind === "agent" ? principal.binding : null;
-    const request: GovernanceRequest = {
-      ...requester(principal),
-      accountId: accountId ?? "none",
-      workspaceId: ask.workspaceId !== undefined ? ask.workspaceId : binding?.resourceKind === "workspace" ? binding.resourceId : null,
-      researchWorkspaceId: ask.researchWorkspaceId !== undefined ? ask.researchWorkspaceId : binding?.resourceKind === "research_workspace" ? binding.resourceId : null,
-      action: ask.action,
-      resource: ask.resource,
-      environment: ask.environment ?? "local",
-      ...(binding !== null ? { runKind: binding.kind, employeeId: binding.resourceKind === "employee" ? binding.resourceId : null } : {}),
-      // An employee's attempt: its work, and the department whose CURRENT policy decides with the company's.
-      ...(binding?.kind === "assignment" ? { assignmentId: binding.assignmentId ?? null, missionId: binding.missionId ?? null, departmentId: binding.departmentId ?? null } : {}),
-      // An employee's answer in CEO Chat: the department it answers in decides with the company's, as for its attempts.
-      ...(binding?.kind === "executive" ? { departmentId: binding.departmentId ?? null } : {}),
-      // An external system or one of Orbit Web's own tasks, under a grant the server resolved: that grant's department. A
-      // person never acts under a department's policy.
-      ...((principal.kind === "external" || principal.kind === "system") && typeof ask.grantDepartmentId === "string" ? { departmentId: ask.grantDepartmentId, departmentContext: "grant" as const } : {}),
-    };
-    const overlays = accountId === null ? [] : await this.overrideList(accountId);
-    const dept = accountId !== null && request.departmentId !== undefined && request.departmentId !== null ? await this.departmentEffective(accountId, request.departmentId) : null;
-    const evaluation = evaluate({ constitution: effective?.constitution ?? null, overlays, departments: dept === null ? [] : [dept.policy] }, request, ask.grant === undefined ? {} : { grant: ask.grant });
+    const { accountId, effective, binding, request, dept, evaluation } = await this.evaluated(ctx, ask, principal);
     const fingerprint = isActionKind(ask.action) ? fingerprintOf(ask.action, request.environment, ask.params ?? { [ACTIONS[ask.action].fingerprint[0] as string]: ask.resource }, sha256) : null;
     const decisionId = `dec-${randomUUID()}`;
     const policyRevision = effective?.record.id ?? null;
@@ -202,6 +180,43 @@ export class PolicyService {
     const decision: Decision = { ...evaluation, decisionId, eventId: event?.eventId ?? null, policyRevision, revision: effective?.record.revision ?? null, fingerprint, employeeNetwork, departmentRevision: dept?.record.id ?? null };
     if (event !== null) RECORDS.set(decision, { ctx: recordCtx, input });
     return decision;
+  }
+
+  // (0.8.2) What the policy in effect WOULD decide of `ask` -- the same request, the same evaluation -- asked without
+  // deciding: no decision id, nothing recorded, nothing to act on. What a simulation shows the owner; whatever then acts
+  // asks `decide`, which may answer otherwise (the policy, a grant, an override may have changed meanwhile).
+  async preview(ctx: GovernanceContext, ask: PolicyAsk, principal: Principal = ctx.principal): Promise<Pick<Evaluation, "verdict" | "reasonCodes">> {
+    const { evaluation } = await this.evaluated(ctx, ask, principal);
+    return { verdict: evaluation.verdict, reasonCodes: evaluation.reasonCodes };
+  }
+
+  // The request `ask` is decided as -- for the principal's own account, at its binding's run, or under the department a
+  // grant the server resolved -- and what governance-core's one function says of it.
+  private async evaluated(ctx: GovernanceContext, ask: PolicyAsk, principal: Principal) {
+    const accountId = accountOf(principal) ?? ctx.accountId;
+    const effective = accountId === null ? null : await this.effective(accountId);
+    const binding = principal.kind === "agent" ? principal.binding : null;
+    const request: GovernanceRequest = {
+      ...requester(principal),
+      accountId: accountId ?? "none",
+      workspaceId: ask.workspaceId !== undefined ? ask.workspaceId : binding?.resourceKind === "workspace" ? binding.resourceId : null,
+      researchWorkspaceId: ask.researchWorkspaceId !== undefined ? ask.researchWorkspaceId : binding?.resourceKind === "research_workspace" ? binding.resourceId : null,
+      action: ask.action,
+      resource: ask.resource,
+      environment: ask.environment ?? "local",
+      ...(binding !== null ? { runKind: binding.kind, employeeId: binding.resourceKind === "employee" ? binding.resourceId : null } : {}),
+      // An employee's attempt: its work, and the department whose CURRENT policy decides with the company's.
+      ...(binding?.kind === "assignment" ? { assignmentId: binding.assignmentId ?? null, missionId: binding.missionId ?? null, departmentId: binding.departmentId ?? null } : {}),
+      // An employee's answer in CEO Chat: the department it answers in decides with the company's, as for its attempts.
+      ...(binding?.kind === "executive" ? { departmentId: binding.departmentId ?? null } : {}),
+      // An external system or one of Orbit Web's own tasks, under a grant the server resolved: that grant's department. A
+      // person never acts under a department's policy.
+      ...((principal.kind === "external" || principal.kind === "system") && typeof ask.grantDepartmentId === "string" ? { departmentId: ask.grantDepartmentId, departmentContext: "grant" as const } : {}),
+    };
+    const overlays = accountId === null ? [] : await this.overrideList(accountId);
+    const dept = accountId !== null && request.departmentId !== undefined && request.departmentId !== null ? await this.departmentEffective(accountId, request.departmentId) : null;
+    const evaluation = evaluate({ constitution: effective?.constitution ?? null, overlays, departments: dept === null ? [] : [dept.policy] }, request, ask.grant === undefined ? {} : { grant: ask.grant });
+    return { accountId, effective, binding, request, dept, evaluation };
   }
 
   // A decision whose record went with a transaction that rolled back -- a refused office command's -- written again as

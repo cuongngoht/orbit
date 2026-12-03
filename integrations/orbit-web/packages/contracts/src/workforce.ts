@@ -2041,7 +2041,7 @@ const FIELD_KEYWORDS: Record<TemplateFieldType, readonly string[]> = {
 };
 
 // UTF-8 bytes of a string (no TextEncoder here: the contracts are typed without a DOM or Node library).
-const utf8Length = (s: string): number => {
+export const utf8Length = (s: string): number => {
   let n = 0;
   for (const ch of s) {
     const c = ch.codePointAt(0) as number;

@@ -1,11 +1,14 @@
 // Loads a resource, and loads it again on demand (and, optionally, every few seconds or whenever `refreshKey` moves).
 //
-// What is shown always answers the query named now. `deps` name the QUERY (which thing is read): when they change, the
-// read under way for the old query is aborted and its answer, should it still arrive, is dropped -- the page never shows
-// one tab's rows under another, or a filter's rows under the next. A re-read of the SAME query (`reload`, a poll, a
-// `refreshKey` that moved) keeps the data shown until its answer lands; one already under way is not abandoned (a stream
-// of invalidations would otherwise starve every read), it is followed by ONE more read that starts after it, however
-// many were asked for meanwhile. A re-read that fails keeps the last good data and says so (`refreshError`).
+// `deps` name the QUERY (which thing is read): when they change, the read under way for the old query is aborted and its
+// answer, should it still arrive, is dropped. Until the new query answers, the data of the one shown stays shown, marked
+// `current: false` -- as every page had it before 0.8.2, so a pager's own button is not unmounted under the person
+// pressing it -- unless the page passes `keepPrevious: false`, because another query's data would mislead there (one
+// tab's rows under the next, one entity's page under another's id): then nothing is shown meanwhile. A re-read of the
+// SAME query (`reload`, a poll, a `refreshKey` that moved) keeps the data shown until its answer lands; one already under
+// way is not abandoned (a stream of invalidations would otherwise starve every read), it is followed by ONE more read
+// that starts after it, however many were asked for meanwhile. A re-read that fails keeps the last good data and says so
+// (`refreshError`).
 import { useCallback, useEffect, useRef, useState } from "react";
 import { ApiError, errorText } from "../services/api";
 
@@ -30,8 +33,8 @@ export interface ResourceOptions {
   pollMs?: number;
   // A value that moves when the thing read changed (an invalidation): the same query is read again, data kept meanwhile.
   refreshKey?: string | number;
-  // When the query changes, keep showing the previous query's data (with `current: false`) until the new one answers --
-  // for a filter typed into, which should not flash empty on every key.
+  // When the query changes, keep showing the previous query's data (with `current: false`) until the new one answers
+  // (the default); false when another query's data would mislead, and nothing should be shown meanwhile.
   keepPrevious?: boolean;
 }
 
@@ -75,7 +78,7 @@ export const queryKeyOf = (deps: readonly unknown[]): string => deps.map(idOf).j
 
 export function useResource<T>(load: Loader<T> | null, deps: unknown[], pollOrOptions?: number | ResourceOptions): Resource<T> {
   const options: ResourceOptions = typeof pollOrOptions === "number" ? { pollMs: pollOrOptions } : (pollOrOptions ?? {});
-  const { pollMs, refreshKey, keepPrevious = false } = options;
+  const { pollMs, refreshKey, keepPrevious = true } = options;
   // The query's identity: it changes exactly when the caller's deps do.
   const query = queryKeyOf(deps);
   const [answer, setAnswer] = useState<Answer<T> | null>(null);
@@ -122,10 +125,12 @@ export function useResource<T>(load: Loader<T> | null, deps: unknown[], pollOrOp
     if (f === null || f.query !== active.current) return start();
     if (again.current === null) {
       const q = f.query;
-      again.current = f.done.then(() => {
-        again.current = null;
+      // Clears only itself: an aborted query's read settling late must not forget the trailing read of the next one.
+      const next: Promise<void> = f.done.then(() => {
+        if (again.current === next) again.current = null;
         return active.current === q ? start() : undefined;
       });
+      again.current = next;
     }
     return again.current;
   }, [start]);

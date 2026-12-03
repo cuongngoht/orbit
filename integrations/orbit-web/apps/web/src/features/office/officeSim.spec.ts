@@ -162,6 +162,19 @@ describe("officeSim: the operational floor", () => {
     expect(walkersMoving([settled!], [waiting], OPERATIONAL_FLOOR)).toBe(false);
   });
 
+  test("a figure held still under the pointer or the preview has nowhere to go: alone, it asks for no frame", () => {
+    const waiting = staff({ workLabel: "waiting_info" });
+    const [heading] = stepWalkers([createWalker(staff({ workLabel: "working" }), WAYPOINTS, OPERATIONAL_FLOOR)], [waiting], WAYPOINTS, 16, null, OPERATIONAL_FLOOR);
+    expect(walkersMoving([heading!], [waiting], OPERATIONAL_FLOOR)).toBe(true);
+    expect(walkersMoving([heading!], [waiting], OPERATIONAL_FLOOR, heading!.id)).toBe(false);
+    // A stroll the illustrated floor would take is held too.
+    const ready = staff({ workLabel: "ready" });
+    const strolling = createWalker(ready, WAYPOINTS, ILLUSTRATED);
+    expect(walkersMoving([strolling], [ready], ILLUSTRATED, strolling.id)).toBe(false);
+    // Another figure with somewhere to go keeps the floor moving.
+    expect(walkersMoving([heading!, { ...heading!, id: "emp-2" }], [waiting, { ...waiting, employee: { ...waiting.employee, id: "emp-2" } }], OPERATIONAL_FLOOR, heading!.id)).toBe(true);
+  });
+
   test("only the illustrated floor lets an available employee stroll, and it keeps the floor moving", () => {
     const ready = staff({ workLabel: "ready" });
     expect(walkersMoving([createWalker(ready, WAYPOINTS, ILLUSTRATED)], [ready], ILLUSTRATED)).toBe(true);

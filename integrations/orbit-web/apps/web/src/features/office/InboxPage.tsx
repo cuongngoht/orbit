@@ -13,8 +13,8 @@ import { Badge, Button, Field, Link, MessageBar, MessageBarBody, Spinner, Tab, T
 import { Clock16Regular } from "@fluentui/react-icons";
 import { ShieldClearIcon } from "../../components/SectionIcons";
 import { INBOX_CATEGORIES, INBOX_KIND_TEXT, NOTICE_KINDS, type Inbox, type InboxCategory, type InboxCounts, type InboxItem, type MissionDetail } from "@orbit-web/contracts";
-import { useState } from "react";
-import type { OfficeGo, OfficeParams } from "../../hooks/useHashRoute";
+import { useEffect, useState } from "react";
+import type { OfficeGo, OfficeKeep, OfficeParams } from "../../hooks/useHashRoute";
 import { useResource } from "../../hooks/useResource";
 import { useI18n } from "../../i18n";
 import { office, useOfficeRead } from "./api";
@@ -272,11 +272,15 @@ function Items({ first, state, category, go, onDone }: { first: Inbox; state: "o
   );
 }
 
-export function InboxPage({ go, params = null }: { go: Go; params?: OfficeParams | null }) {
+export function InboxPage({ go, keep, params = null }: { go: Go; keep?: OfficeKeep; params?: OfficeParams | null }) {
   const { t } = useI18n();
   const o = useOfficeStyles();
   const [state, setState] = useState<"open" | "history">("open");
   const [category, setCategory] = useState<InboxCategory>(() => categoryOf(params?.category));
+  // The category shown is in the address, written in place: Back from a mission or a reload come back to it.
+  useEffect(() => {
+    keep?.({ category: category === "all" ? undefined : category });
+  }, [category, keep]);
   // Another tab or category is another read: what is shown stays (the tabs and categories with it) until it answers.
   const inbox = useOfficeRead<Inbox>((signal) => office.inbox(state, null, state === "open" ? category : "all", signal), [state, category], ["inbox", "missions"], null, { keepPrevious: true, versionOf: (i) => i.version });
   const counts = inbox.data !== null ? countsOf(inbox.data) : null;

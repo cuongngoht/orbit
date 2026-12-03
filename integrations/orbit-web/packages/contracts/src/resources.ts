@@ -230,6 +230,12 @@ export interface ResourceRevisionView {
 
 const int = (v: unknown): v is number => typeof v === "number" && Number.isInteger(v);
 
+// What holds the account's concurrency now, and what waits for it: its attempts and its CEO Chat answers alike, as
+// admission charges them (0.8.2). Every page that says "N of M at once" says this.
+export function concurrencyOf(s: Pick<ResourceSummary, "running" | "waiting" | "conversations">): { running: number; waiting: number } {
+  return { running: s.running + (s.conversations?.running ?? 0), waiting: s.waiting + (s.conversations?.waiting ?? 0) };
+}
+
 export function checkResourceProfile(v: unknown): Checked<ResourceProfile> {
   if (!isRecord(v)) return { ok: false, errors: ["resources must be an object"] };
   const keys = Object.keys(RESOURCE_BOUNDS) as (keyof typeof RESOURCE_BOUNDS)[];

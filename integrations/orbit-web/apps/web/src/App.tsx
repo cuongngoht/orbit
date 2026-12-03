@@ -121,7 +121,7 @@ function Workspace({ auth, settings, onAuth, reloadAuth, signOut }: WorkspacePro
       delete document.documentElement.dataset.orbitShell;
     };
   }, []);
-  const { route, open, replace, openSettings, closeSettings } = useHashRoute();
+  const { route, open, replace, keepOfficeParams, openSettings, closeSettings } = useHashRoute();
   // What CEO Chat is for this account: whether it has a company decides the navigation (and the `#/ceo` route).
   const executiveState = useExecutiveState();
   const companyName = executiveState.data === null ? undefined : (executiveState.data.company?.name ?? null);
@@ -258,7 +258,7 @@ function Workspace({ auth, settings, onAuth, reloadAuth, signOut }: WorkspacePro
           {ceo !== null ? (
             company === null ? null : <CeoChatView state={executiveState} conversationId={ceo.conversationId} go={(conversationId) => open({ view: "ceo", conversationId })} onOpenNav={onOpenNav} />
           ) : office !== null ? (
-            <OfficeView page={office.page} item={office.item} tab={office.tab} params={office.params ?? null} go={goOffice} account={auth.account} onOpenNav={onOpenNav} />
+            <OfficeView page={office.page} item={office.item} tab={office.tab} params={office.params ?? null} go={goOffice} keepParams={keepOfficeParams} account={auth.account} onOpenNav={onOpenNav} />
           ) : governance !== null ? (
             <GovernanceView
               page={governance.page}

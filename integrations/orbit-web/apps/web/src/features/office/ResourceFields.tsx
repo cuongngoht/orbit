@@ -3,7 +3,7 @@
 // and the process and time limits. What a value breaks is said beside it: the account's per-employee limits (the API
 // refuses past them) and the bounds every profile keeps. Beside the fields, the account's budget as it stands now.
 import { Input, MessageBar, MessageBarBody, Slider, Text, makeStyles, mergeClasses, shorthands, tokens } from "@fluentui/react-components";
-import { RESOURCE_BOUNDS, ceilingProblems, checkResourceProfile, type PerEmployeeCeiling, type ResourcePreset, type ResourceProfile, type ResourceSummary, type RuntimeKind } from "@orbit-web/contracts";
+import { RESOURCE_BOUNDS, ceilingProblems, checkResourceProfile, concurrencyOf, type PerEmployeeCeiling, type ResourcePreset, type ResourceProfile, type ResourceSummary, type RuntimeKind } from "@orbit-web/contracts";
 import { useState } from "react";
 import { t as tr, useI18n, type MessageKey } from "../../i18n";
 import { cpuText, fromGiB, fromVcpu, sizeText, toGiB, toVcpu } from "../resources/format";
@@ -142,7 +142,7 @@ export function BudgetSummary({ summary, runtime }: { summary: ResourceSummary |
         {t("office.resources.budgetStorage", { budget: sizeText(summary.storage.budgetMiB), committed: sizeText(summary.storage.committedMiB), used: sizeText(summary.storage.usedMiB) })}
       </Text>
       <Text size={200} className={s.num}>
-        {t("office.resources.budgetConcurrent", { max: b.maxConcurrent, running: summary.running })}
+        {t("office.resources.budgetConcurrent", { max: b.maxConcurrent, running: concurrencyOf(summary).running })}
       </Text>
       <Text size={200} className={s.num}>
         {t("office.resources.budgetPerEmployee", { cpu: cpuText(b.perEmployee.cpuMillis), memory: sizeText(b.perEmployee.memoryMiB), desk: sizeText(b.perEmployee.deskStorageMiB) })}

@@ -253,10 +253,11 @@ export function settleWalkers(prev: WalkerState[], items: SimEmployee[], wps: Wa
   });
 }
 
-// Whether any walker still has somewhere to go, or a dwell that will send it somewhere: the floor animates only then.
-export function walkersMoving(walkers: WalkerState[], items: SimEmployee[], options: SimOptions = OPERATIONAL): boolean {
-  if (walkers.some((w) => w.walking || w.path.length > 0)) return true;
-  return items.some((item) => strolls(item.employee, options));
+// Whether any walker still has somewhere to go, or a dwell that will send it somewhere: the floor animates only then. The
+// figure held still under the pointer or the preview (`heldId`) goes nowhere until it is let go.
+export function walkersMoving(walkers: WalkerState[], items: SimEmployee[], options: SimOptions = OPERATIONAL, heldId: string | null = null): boolean {
+  if (walkers.some((w) => w.id !== heldId && (w.walking || w.path.length > 0))) return true;
+  return items.some((item) => item.employee.id !== heldId && strolls(item.employee, options));
 }
 
 export function stepWalkers(

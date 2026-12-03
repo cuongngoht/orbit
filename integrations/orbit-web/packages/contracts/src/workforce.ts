@@ -455,6 +455,8 @@ export interface OperationsCounts {
   notReady: number;
   // EMPLOYEES waiting, by who they wait for.
   waitingFor: Record<ResponsibleKind, number>;
+  // EMPLOYEES who need the owner's attention (needsOwnerAttention), whichever state each is in.
+  attention: number;
   // ASSIGNMENTS: held now, and queued behind held work.
   heldAssignments: number;
   queuedAssignments: number;
@@ -486,6 +488,17 @@ export interface OfficeOperations {
 }
 
 export const OPERATIONS_PAGE = 500;
+
+// Whether an employee needs the owner's attention (0.8.2): a decision or an answer of the owner's, an attempt that failed,
+// work that cannot start as configured, an employee not ready, or a connection that cannot run its next attempt. A pause
+// or a suspension is the owner's own hold, not something new to act on; a colleague's review, a team still working,
+// capacity and Orbit's own work are not the owner's to act on at all. The API counts by it and every page lists by it.
+export function needsOwnerAttention(c: Pick<EmployeeCard, "operational" | "connectionWarning">): boolean {
+  if (c.operational.state === "not_ready" || c.connectionWarning !== null) return true;
+  const w = c.operational.waiting;
+  if (w === null || w.reason === "paused" || w.reason === "suspended") return false;
+  return w.responsible.kind === "owner" || w.reason === "unschedulable" || w.reason === "failed_attempt";
+}
 
 export interface EmployeeTemplate {
   id: string;

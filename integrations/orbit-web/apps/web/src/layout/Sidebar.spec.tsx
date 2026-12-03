@@ -99,18 +99,20 @@ describe("the sidebar", () => {
   test("the person signed in to Orbit at the bottom, by full name: Settings, Sign out", async () => {
     fakeApi();
     const p = show();
-    const button = screen.getByRole("button", { name: "Signed in as Ann Owner" });
-    // What a person sees on it is in its name (WCAG 2.5.3): the avatar's initials repeat the name, as decoration.
+    // Open, it is called by the name it shows (WCAG 2.5.3) -- the avatar's initials repeat it, as decoration -- and says
+    // whose account it is in its tooltip.
+    const button = screen.getByRole("button", { name: "Ann Owner" });
     const shown = button.cloneNode(true) as HTMLElement;
     shown.querySelectorAll('[aria-hidden="true"]').forEach((n) => n.remove());
     expect(shown.textContent).toBe("Ann Owner");
+    expect(button).toHaveAccessibleDescription("Signed in as Ann Owner");
     await userEvent.click(button);
     expect(await screen.findByText("Signed in to Orbit")).toBeInTheDocument();
     expect(screen.getByText("@admin · Octo & Co")).toBeInTheDocument();
     expect(document.body.textContent).not.toMatch(/Claude/);
     await userEvent.click(screen.getByRole("menuitem", { name: "Settings" }));
     expect(p.onSettings).toHaveBeenCalled();
-    await userEvent.click(screen.getByRole("button", { name: "Signed in as Ann Owner" }));
+    await userEvent.click(screen.getByRole("button", { name: "Ann Owner" }));
     await userEvent.click(await screen.findByRole("menuitem", { name: "Sign out" }));
     expect(p.onSignOut).toHaveBeenCalled();
   });
@@ -122,6 +124,7 @@ describe("the sidebar", () => {
     await userEvent.click(screen.getByRole("button", { name: "New session" }));
     expect(p.onNew).toHaveBeenCalled();
     expect(screen.getByRole("button", { name: "Customize" })).toBeInTheDocument();
+    // Folded, only the avatar shows: the button is named for whom it stands.
     expect(screen.getByRole("button", { name: "Signed in as Ann Owner" })).toBeInTheDocument();
     await userEvent.click(screen.getByRole("button", { name: "Open the sidebar" }));
     expect(p.onToggle).toHaveBeenCalled();
@@ -168,6 +171,6 @@ describe("the sidebar", () => {
     fakeApi();
     show({ sessions: [], selected: null, signingOut: true });
     expect(screen.getByText("No chats yet.")).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Signed in as Ann Owner" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Ann Owner" })).toBeDisabled();
   });
 });

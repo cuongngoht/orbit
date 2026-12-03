@@ -8,7 +8,7 @@ import { fakeApi, withStatus, type FakeApi } from "./testing/fakeApi";
 import { FakeEventSource } from "./testing/fakeEventSource";
 import { pushApp } from "./testing/events";
 import { SESSION_ID, TRIAL, authStatus, authUser, governanceOverview, sessionDetail, sessionSummary, sessionViews, settings, setupRequired, setupStatus, signedOut, sources } from "./testing/fixtures";
-import { EMP_ANA, connectionsView, employeeDetail, resourceSummary } from "./testing/officeFixtures";
+import { EMP_ANA, connectionsView, employeeCard, employeeDetail, inbox, inboxItem, resourceSummary, roster } from "./testing/officeFixtures";
 
 const refused = (status: number, code: string, message: string) => withStatus(status, { error: { code, message } });
 
@@ -89,7 +89,7 @@ describe("Orbit Web opens on Orbit's own sign-in, and no AI provider is asked", 
     await userEvent.click(screen.getByRole("button", { name: "Sign in" }));
     expect(await screen.findByRole("heading", { name: "What should Orbit work on?" })).toBeInTheDocument();
     expect(api.calls.find((c) => c.path === "/api/auth/login")?.body).toEqual({ username: "admin", password: "a long passphrase" });
-    expect(within(screen.getByRole("navigation", { name: "Orbit" })).getByRole("button", { name: "Signed in as Ann Owner" })).toBeInTheDocument();
+    expect(within(screen.getByRole("navigation", { name: "Orbit" })).getByRole("button", { name: "Ann Owner" })).toBeInTheDocument();
     expect(changes(api)).toEqual(["POST /api/auth/login"]);
     expect(providerCalls(api)).toEqual([]);
   });
@@ -207,7 +207,7 @@ describe("signed in: the workspace, as in Claude Code", () => {
       .on("GET", "/api/auth/status", () => (signedInNow ? authStatus() : signedOut()))
       .on("POST", "/api/auth/logout", () => ((signedInNow = false), withStatus(204)));
     render(<App />);
-    await userEvent.click(await screen.findByRole("button", { name: "Signed in as Ann Owner" }));
+    await userEvent.click(await within(await screen.findByRole("navigation", { name: "Orbit" })).findByRole("button", { name: "Ann Owner" }));
     expect(await screen.findByText("@admin · Octo & Co")).toBeInTheDocument();
     await userEvent.click(screen.getByRole("menuitem", { name: "Settings" }));
     const dialog = await screen.findByRole("dialog", { name: "Settings" });
@@ -215,7 +215,7 @@ describe("signed in: the workspace, as in Claude Code", () => {
     expect(within(dialog).getByLabelText("Account").textContent).toContain("Ann Owner");
     await userEvent.click(within(dialog).getByRole("button", { name: "Close settings" }));
     await waitFor(() => expect(screen.queryByRole("dialog", { name: "Settings" })).toBeNull());
-    await userEvent.click(await screen.findByRole("button", { name: "Signed in as Ann Owner" }));
+    await userEvent.click(await within(await screen.findByRole("navigation", { name: "Orbit" })).findByRole("button", { name: "Ann Owner" }));
     await userEvent.click(await screen.findByRole("menuitem", { name: "Sign out" }));
     expect(await screen.findByRole("heading", { name: "Sign in to Orbit Web" })).toBeInTheDocument();
     expect(changes(api)).toEqual(["POST /api/auth/logout"]);
@@ -331,6 +331,36 @@ describe("signed in: the workspace, as in Claude Code", () => {
     // Back from an employee is the Workforce, where every employee is.
     await userEvent.click(screen.getByRole("button", { name: "Back" }));
     await waitFor(() => expect(window.location.hash).toBe("#/office/workforce"));
+  });
+
+  test("the Workforce's filters and Needs me's category are written back to the address in place: the page keeps its controls, and Back from an employee comes back to them", async () => {
+    window.location.hash = "#/office/workforce?status=waiting&waitingFor=owner";
+    signedIn()
+      .on("GET", "/api/office/roster", () => roster({ employees: [employeeCard()] }))
+      .on("GET", `/api/employees/${EMP_ANA}`, () => employeeDetail())
+      .on("GET", "/api/office/resources", () => resourceSummary())
+      .on("GET", "/api/connections", () => connectionsView())
+      .on("GET", "/api/inbox", () => inbox([inboxItem()]));
+    render(<App />);
+    const status = await screen.findByRole("combobox", { name: "Status" });
+    const entries = window.history.length;
+    await userEvent.selectOptions(status, "executing");
+    await waitFor(() => expect(window.location.hash).toBe("#/office/workforce?status=executing&waitingFor=owner"));
+    await userEvent.selectOptions(screen.getByRole("combobox", { name: "Waiting for" }), "all");
+    await userEvent.click(screen.getByRole("button", { name: "List" }));
+    await waitFor(() => expect(window.location.hash).toBe("#/office/workforce?status=executing&view=list"));
+    // In place: no entry for Back to step through, and the same controls -- the page was not opened again.
+    expect(window.history.length).toBe(entries);
+    expect(screen.getByRole("combobox", { name: "Status" })).toBe(status);
+    await userEvent.click(await screen.findByRole("button", { name: "Ana" }));
+    expect(await screen.findByRole("heading", { name: "Office · Employee" })).toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: "Back" }));
+    await waitFor(() => expect(window.location.hash).toBe("#/office/workforce?status=executing&view=list"));
+    expect(await screen.findByRole("combobox", { name: "Status" })).toHaveValue("executing");
+
+    window.location.hash = "#/office/inbox?category=reviews";
+    await userEvent.click(await screen.findByRole("button", { name: /^All decisions/ }));
+    await waitFor(() => expect(window.location.hash).toBe("#/office/inbox"));
   });
 
   test("CEO Chat is a company's: with no company, #/ceo goes back to a new session, and the sidebar offers Create company", async () => {

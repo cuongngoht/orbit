@@ -4,14 +4,14 @@
 // wanted, possible and something has somewhere to go -- "Pause animation" stops the picture and touches nobody's work.
 import { act, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import type { EmployeeCard, OfficeOperations } from "@orbit-web/contracts";
+import type { EmployeeCard, OfficeArea, OfficeOperations } from "@orbit-web/contracts";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { rememberSession } from "../../services/account";
 import { fakeApi, withStatus, type FakeApi } from "../../testing/fakeApi";
 import { pushApp } from "../../testing/events";
 import { FakeEventSource } from "../../testing/fakeEventSource";
 import { authAccount, authSession } from "../../testing/fixtures";
-import { DEPT_ACCOUNTING, DEPT_LEGAL, EMP_ANA, EMP_BAO, busyBao, connectionsView, employeeCard, inbox, inboxItem, officeOperations, operationsCountsOf, resourceSummary, roster } from "../../testing/officeFixtures";
+import { AS_OF, DEPT_ACCOUNTING, DEPT_LEGAL, EMP_ANA, EMP_BAO, MISSION_ID, busyBao, connectionsView, employeeCard, employeeDetail, inbox, inboxItem, missionDetail, officeOperations, operationalFor, operationsCountsOf, resourceSummary, roster, scheduleView } from "../../testing/officeFixtures";
 import { renderLive } from "../../testing/render";
 import { FloorEngineContext, type FloorEngine } from "./floorMotion";
 import type { WaypointMap } from "./officeSim";
@@ -165,6 +165,30 @@ describe("the Overview: the company's operations, read whole", () => {
     expect(commands(api)).toEqual([]);
   });
 
+  test("every waiting employee is named once -- the owner's own pause or suspension under Now -- and a list says how many it leaves out from the company's own count", async () => {
+    const paused = cleo({ id: EMP_ANA, name: "Ana", workLabel: "paused" });
+    const suspended = dan({ id: EMP_BAO, name: "Bao", employment: "suspended", operational: { ...operationalFor("waiting_resources"), waiting: { reason: "suspended", responsible: { kind: "owner", decisionId: null }, since: AS_OF, detail: null } } });
+    const employees = [paused, suspended, cleo(), dan()];
+    // Beyond the page read, 29 more employees need the owner's attention: the page's own rows never count them.
+    const counts = { ...operationsCountsOf(employees), attention: 30, decisions: 1, reviews: 1, clarifications: 0, otherDecisions: 0, notices: 0, unassigned: operationsCountsOf([]) };
+    fakeApi()
+      .on("GET", "/api/office/operations", () => officeOperations({ employees, nextCursor: "next-page", counts }))
+      .on("GET", "/api/office/resources", () => resourceSummary())
+      .on("GET", "/api/connections", () => connectionsView());
+    show("overview");
+
+    const needsYou = await screen.findByRole("region", { name: "Needs you" });
+    expect(within(within(needsYou).getByRole("list", { name: "Employees who need your attention" })).getAllByRole("listitem").map((li) => within(li).getAllByRole("button")[0]?.textContent)).toEqual(["Cleo"]);
+    expect(within(needsYou).getByText("1 of 30 employees who need your attention are named here.")).toBeInTheDocument();
+    // The owner's own holds are not new to act on, so Now names them -- with the capacity wait -- and with Cleo under
+    // Needs you, all four waits are named: nothing is left for "Show all".
+    const now = screen.getByRole("region", { name: "Now" });
+    for (const name of ["Ana", "Bao", "Dan"]) expect(within(now).getByText(name)).toBeInTheDocument();
+    expect(within(now).getByText("Paused")).toBeInTheDocument();
+    expect(within(now).queryByText("Cleo")).toBeNull();
+    expect(within(now).queryByRole("button", { name: /^Show all/ })).toBeNull();
+  });
+
   test("a notification the page already shows reads nothing; a burst of newer ones reads once; a read under way is followed by exactly one more, and the newest answer is what shows", async () => {
     let version = 7;
     let slow: ReturnType<typeof deferred<OfficeOperations>> | null = null;
@@ -235,6 +259,30 @@ describe("the Overview: the company's operations, read whole", () => {
     expect(await screen.findByRole("heading", { name: "Executing: 0 employees" })).toBeInTheDocument();
     expect(screen.queryByText(/^Could not read again/)).toBeNull();
     expect(screen.getByText(/^Data as of/)).toBeInTheDocument();
+  });
+
+  test("a detail page -- a mission, an employee, the schedules -- says when its re-read failed, and keeps what it showed", async () => {
+    const pages: { page: "mission" | "employee" | "automation"; item: string | null; path: string; answer: () => unknown; shows: string; area: OfficeArea }[] = [
+      { page: "mission", item: MISSION_ID, path: `/api/missions/${MISSION_ID}`, answer: () => missionDetail(), shows: "Q3 report", area: "missions" },
+      { page: "employee", item: EMP_ANA, path: `/api/employees/${EMP_ANA}`, answer: () => employeeDetail(), shows: "Ana", area: "roster" },
+      { page: "automation", item: "schedules", path: "/api/schedules", answer: () => [scheduleView()], shows: "Quarterly report", area: "schedules" },
+    ];
+    for (const p of pages) {
+      let fail = false;
+      fakeApi()
+        .on("GET", p.path, () => (fail ? withStatus(503, { error: { code: "unavailable", message: "The database is restarting." } }) : p.answer()))
+        .on("GET", "/api/office/resources", () => resourceSummary())
+        .on("GET", "/api/connections", () => connectionsView());
+      const { unmount } = renderLive(<OfficeView page={p.page} item={p.item} tab={null} go={vi.fn()} account={authAccount()} />);
+      expect((await screen.findAllByText(p.shows)).length).toBeGreaterThan(0);
+      await screen.findByText(/^Data as of/);
+      fail = true;
+      pushApp("office.changed", { areas: [p.area], missionId: p.page === "mission" ? MISSION_ID : null, version: 8 });
+      expect(await screen.findByText(/^Could not read again \(.*The database is restarting.*\)\. Showing what was read at .+\.$/), p.page).toBeInTheDocument();
+      expect(screen.getAllByText(p.shows).length, p.page).toBeGreaterThan(0);
+      expect(screen.queryByText(/^Data as of/), p.page).toBeNull();
+      unmount();
+    }
   });
 
   test("while the app stream is lost the page says since when and that it may be behind; when it is back -- reconnected, or opened again after the browser gave up -- the page reads again and converges", async () => {
@@ -434,6 +482,17 @@ describe("the floor: placed from records, counted from records, moving only when
     expect(commands(api)).toEqual([]);
   });
 
+  test("the capacity pill counts what admission counts: a CEO's answer in CEO Chat holds a slot like an attempt", async () => {
+    reducedMotion(false);
+    fakeApi()
+      .on("GET", "/api/connections", () => connectionsView())
+      .on("GET", "/api/office/resources", () => resourceSummary({ running: 1, waiting: 0, conversations: { running: 1, waiting: 1 }, budget: { ...resourceSummary().budget, maxConcurrent: 2 } }))
+      .on("GET", "/api/office/roster", () => roster({ employees: [employeeCard(), busyBao()], version: 7 }));
+    show("workforce", { view: "floor" }, testEngine().engine);
+    const pill = await screen.findByRole("link", { name: /\. Account compute capacity: open Compute & storage$/ });
+    expect(pill.textContent).toMatch(/^2\/2 active · .* · 1 waiting$/);
+  });
+
   test("with reduced motion no frame is ever asked for: a figure is placed where its record says at once", async () => {
     reducedMotion(true);
     const state = { version: 7 };
@@ -454,6 +513,19 @@ describe("the floor: placed from records, counted from records, moving only when
     await userEvent.click(screen.getByRole("button", { name: "Illustrated floor" }));
     await sleep(100);
     expect(floor.engine.requestFrame).not.toHaveBeenCalled();
+  });
+
+  test("the operational floor runs no decorative loop -- no floating bubble, typing dots or spinning pen, which no record says -- and the illustrated floor, a person's choice, does", async () => {
+    reducedMotion(false);
+    floorApi({ version: 7 });
+    show("workforce", { view: "floor" }, testEngine().engine);
+    await screen.findByRole("region", { name: "Accounting" });
+    await waitFor(() => expect(figureOf(EMP_ANA)).not.toBeNull());
+    expect(document.querySelector(".orbit-floor-still")).not.toBeNull();
+    await userEvent.click(screen.getByRole("button", { name: "Illustrated floor" }));
+    expect(document.querySelector(".orbit-floor-still")).toBeNull();
+    await userEvent.click(screen.getByRole("button", { name: "Illustrated floor" }));
+    expect(document.querySelector(".orbit-floor-still")).not.toBeNull();
   });
 
   test("on the illustrated floor a stroll is never counted, and 'Pause animation' stops every frame and every CSS animation and sends nothing", async () => {

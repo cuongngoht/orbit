@@ -6,7 +6,7 @@
 import { Button, Text, makeStyles, mergeClasses, shorthands, tokens } from "@fluentui/react-components";
 import { ArrowLeft20Regular, Navigation20Regular } from "@fluentui/react-icons";
 import type { AuthAccount } from "@orbit-web/contracts";
-import { useState, type ReactElement } from "react";
+import { useCallback, useState, type ReactElement } from "react";
 import {
   IconBadge,
   InboxActionIcon,
@@ -18,7 +18,7 @@ import {
   toneColor,
   type IconTone,
 } from "../../components/SectionIcons";
-import type { OfficeGo, OfficePage, OfficeParams } from "../../hooks/useHashRoute";
+import { officeParamsKey, type OfficeGo, type OfficeKeep, type OfficePage, type OfficeParams } from "../../hooks/useHashRoute";
 import { useViewport } from "../../hooks/useViewport";
 import { useI18n, type MessageKey } from "../../i18n";
 import { EmployeePage } from "./EmployeePage";
@@ -54,7 +54,6 @@ const TITLE_KEYS: Record<OfficePage, MessageKey> = {
 };
 
 // A page's filters as one key: another set of filters is another page (its own reads, its own state).
-const paramsKey = (params: OfficeParams | null): string => JSON.stringify(params ?? {});
 
 const useStyles = makeStyles({
   root: { display: "flex", flexDirection: "column", height: "100%", minHeight: 0, minWidth: 0, backgroundColor: tokens.colorNeutralBackground1 },
@@ -132,12 +131,14 @@ const useStyles = makeStyles({
   },
 });
 
-function Page({ page, item, tab, params, go, account }: { page: OfficePage; item: string | null; tab: string | null; params: OfficeParams | null; go: Go; account: AuthAccount | null }) {
+// `opened` keys a page with filters: the filters it was opened with, by a link, Back or a reload -- never those it wrote
+// back itself, so writing them never opens it again.
+function Page({ page, item, tab, params, opened, go, keep, account }: { page: OfficePage; item: string | null; tab: string | null; params: OfficeParams | null; opened: string; go: Go; keep: OfficeKeep; account: AuthAccount | null }) {
   if (page === "employee" && item !== null) return <EmployeePage key={item} id={item} tab={tab} go={go} />;
   if (page === "mission" && item !== null) return <MissionPage key={item} id={item} tab={tab} go={go} />;
-  if (page === "workforce") return <WorkforcePage key={paramsKey(params)} params={params} go={go} account={account} />;
+  if (page === "workforce") return <WorkforcePage key={opened} params={params} go={go} keep={keep} account={account} />;
   if (page === "work") return <WorkPage go={go} />;
-  if (page === "inbox") return <InboxPage key={paramsKey(params)} params={params} go={go} />;
+  if (page === "inbox") return <InboxPage key={opened} params={params} go={go} keep={keep} />;
   if (page === "automation") return <SchedulePage go={go} account={account} />;
   return <OverviewPage go={go} account={account} />;
 }
@@ -173,10 +174,46 @@ interface Origin {
   params: OfficeParams | null;
 }
 
-export function OfficeView({ page, item, tab, params = null, go, account, onOpenNav }: { page: OfficePage; item: string | null; tab: string | null; params?: OfficeParams | null; go: Go; account: AuthAccount | null; onOpenNav?: () => void }) {
+export function OfficeView({
+  page,
+  item,
+  tab,
+  params = null,
+  go,
+  keepParams,
+  account,
+  onOpenNav,
+}: {
+  page: OfficePage;
+  item: string | null;
+  tab: string | null;
+  params?: OfficeParams | null;
+  go: Go;
+  keepParams?: OfficeKeep;
+  account: AuthAccount | null;
+  onOpenNav?: () => void;
+}) {
   const { t } = useI18n();
   const s = useStyles();
   const { isMobile } = useViewport();
+  // The filters a page wrote back itself keep it open as it is; any other change of them -- a link, Back, Forward, a
+  // reload -- opens it with them. What it wrote counts once: Back and then Forward to that address opens the page again.
+  const incoming = officeParamsKey(params);
+  const [written, setWritten] = useState<string | null>(null);
+  const [opened, setOpened] = useState({ seen: incoming, key: incoming });
+  if (opened.seen !== incoming) {
+    setOpened({ seen: incoming, key: incoming === written ? opened.key : incoming });
+    if (written !== null) setWritten(null);
+  }
+  const keep = useCallback<OfficeKeep>(
+    (next) => {
+      const key = officeParamsKey(next);
+      if (key === incoming || keepParams === undefined) return;
+      setWritten(key);
+      keepParams(next);
+    },
+    [incoming, keepParams],
+  );
   // Where a detail screen was opened from (with the workforce's filters then), so Back returns there.
   const [origin, setOrigin] = useState<Origin | null>(null);
   const detail = page === "employee" || page === "mission";
@@ -214,7 +251,7 @@ export function OfficeView({ page, item, tab, params = null, go, account, onOpen
         </div>
       )}
       <div className={s.content}>
-        <Page page={page} item={item} tab={tab} params={params} go={goTracked} account={account} />
+        <Page page={page} item={item} tab={tab} params={params} opened={opened.key} go={goTracked} keep={keep} account={account} />
       </div>
     </div>
   );

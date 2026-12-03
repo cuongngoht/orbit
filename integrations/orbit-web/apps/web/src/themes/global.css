@@ -351,7 +351,10 @@ a,
   }
 }
 
-/* The Office floor with its animation paused (a person's choice): every desk, bubble and figure stands still. */
+/* The Office floor standing still: every desk, bubble and figure loop is held at its first frame. The operational floor
+   (the default) always is -- a floating bubble, typing dots or a spinning pen say nothing a record says, and each loop
+   inside an SVG costs the page style, layout and paint on every frame -- and the illustrated floor is while a person
+   paused its animation. Figures still move to the places their records say. */
 .orbit-floor-still *,
 .orbit-floor-still *::before,
 .orbit-floor-still *::after {

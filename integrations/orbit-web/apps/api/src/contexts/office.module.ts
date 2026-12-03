@@ -33,6 +33,7 @@ import { AdmissionService } from "./execution/application/admission.service.js";
 import { CONNECTION_SECRETS } from "./execution/application/connection-secrets.port.js";
 import { SANDBOX_PROVIDER } from "./execution/application/sandbox.port.js";
 import { ConnectionWatch } from "./execution/application/connection-watch.js";
+import { ConnectionReadiness } from "./workforce/application/connection-readiness.js";
 import { ExecutionWorker } from "./execution/application/execution.worker.js";
 import { ResourcesService } from "./execution/application/resources.service.js";
 import { ResearchInputs } from "./execution/application/research-inputs.js";
@@ -149,6 +150,7 @@ const PROVIDERS: Provider[] = [
   WorkspacePublisher,
   ExecutionWorker,
   ConnectionWatch,
+  ConnectionReadiness,
   AccessWatch,
   ModelPlaneEgress,
   ConversationRunRepository,

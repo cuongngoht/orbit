@@ -1,0 +1,70 @@
+{
+  "release": "0.8.2",
+  "illustrative": true,
+  "results": [
+    {
+      "size": 10,
+      "seconds": 10,
+      "scriptMsPerSecond": 50,
+      "taskMsPerSecond": 354,
+      "layoutMsPerSecond": 53,
+      "styleMsPerSecond": 36,
+      "longTasks": 0,
+      "longestTaskMs": 0,
+      "frames": 599,
+      "frameP50Ms": 16.7,
+      "frameP95Ms": 16.8,
+      "framesOver50Ms": 0,
+      "domNodes": 1482,
+      "consoleErrors": 0
+    },
+    {
+      "size": 50,
+      "seconds": 10,
+      "scriptMsPerSecond": 134,
+      "taskMsPerSecond": 809,
+      "layoutMsPerSecond": 115,
+      "styleMsPerSecond": 87,
+      "longTasks": 0,
+      "longestTaskMs": 0,
+      "frames": 583,
+      "frameP50Ms": 16.7,
+      "frameP95Ms": 16.8,
+      "framesOver50Ms": 0,
+      "domNodes": 5018,
+      "consoleErrors": 0
+    },
+    {
+      "size": 100,
+      "seconds": 10,
+      "scriptMsPerSecond": 234,
+      "taskMsPerSecond": 996,
+      "layoutMsPerSecond": 159,
+      "styleMsPerSecond": 121,
+      "longTasks": 1,
+      "longestTaskMs": 50,
+      "frames": 412,
+      "frameP50Ms": 16.7,
+      "frameP95Ms": 50,
+      "framesOver50Ms": 19,
+      "domNodes": 9399,
+      "consoleErrors": 0
+    },
+    {
+      "size": 200,
+      "seconds": 10,
+      "scriptMsPerSecond": 242,
+      "taskMsPerSecond": 987,
+      "layoutMsPerSecond": 156,
+      "styleMsPerSecond": 118,
+      "longTasks": 2,
+      "longestTaskMs": 65,
+      "frames": 416,
+      "frameP50Ms": 16.7,
+      "frameP95Ms": 50.1,
+      "framesOver50Ms": 24,
+      "domNodes": 10071,
+      "consoleErrors": 0
+    }
+  ]
+}

@@ -101,6 +101,15 @@ describe("the operational state", () => {
     assert.equal(both.activity?.kind, "conversation");
   });
 
+  test("an employee answering in CEO Chat whose claim path would refuse work is never called available", () => {
+    const signedOut = { ...ready, connection: { ready: false, reason: "it is signed out" } };
+    for (const state of ["running", "waiting"] as const) {
+      const r = status({ readiness: signedOut, conversation: { id: "cr-1", state, since: AT, waitingReason: null } });
+      assert.deepEqual([r.availability, r.notReadyReason], ["ineligible", notReadyReasonOf(signedOut, NOW)], state);
+    }
+    assert.equal(status({ conversation: { id: "cr-1", state: "running", since: AT, waitingReason: null } }).availability, "available");
+  });
+
   test("nothing held: available, or not ready in the claim path's words", () => {
     assert.deepEqual([status().state, status().label, status().availability], ["available", "ready", "available"]);
     const cases: [Partial<ReadinessFacts>, RegExp][] = [

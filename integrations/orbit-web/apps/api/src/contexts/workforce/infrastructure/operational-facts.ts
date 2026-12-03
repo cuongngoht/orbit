@@ -134,7 +134,9 @@ export async function heldDecisions(db: Db, orbitId: string, only: string | null
   return new Map(rows.map((r) => [String(r.assignment_id), String(r.id)]));
 }
 
-// Root missions still open, by the department of the employee holding (or queued with) their root.
+// Root missions still open, by the department of the employee holding (or queued with) their root. A mission is open
+// whoever holds it -- an employee archived with work still queued included -- so this counts what the Work page lists
+// as open, which the Overview's count opens; the cards' counts are of employees on the roster.
 export async function openMissions(db: Db, orbitId: string): Promise<Map<string | null, number>> {
   const rows = await db.query(
     `SELECT e.department_id, count(*) AS n

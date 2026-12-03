@@ -34,7 +34,8 @@ function PushBody({ session }: { session: SessionDetail }) {
   const canPrepare = (approval === null || approval.state === "rejected" || approval.state === "expired") && pushed === null;
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const earlier = useResource<ApprovalList>(owner ? () => get(`/api/sessions/${session.id}/pushes`) : null, [session.id, owner, approval?.state]);
+  // The session's pushes, read again when this push's approval moves (the same list, not another one).
+  const earlier = useResource<ApprovalList>(owner ? () => get(`/api/sessions/${session.id}/pushes`) : null, [session.id, owner], { refreshKey: approval?.state ?? "none" });
 
   if (!owner) {
     return (

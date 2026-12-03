@@ -45,7 +45,7 @@ import {
   SpeakerOff16Regular,
   Warning16Regular,
 } from "@fluentui/react-icons";
-import { RUNTIME_LABELS, type AppointmentSummary, type AuthAccount, type Department, type EmployeeCard, type ResourceSummary } from "@orbit-web/contracts";
+import { RUNTIME_LABELS, concurrencyOf, type AppointmentSummary, type AuthAccount, type Department, type EmployeeCard, type ResourceSummary } from "@orbit-web/contracts";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { IconBadge, OfficeIcon } from "../../components/SectionIcons";
 import { settingsHref } from "../../hooks/useHashRoute";
@@ -1417,13 +1417,15 @@ export function OfficeFloorMap({
   const simItemsRef = useRef(simItems);
   const optionsRef = useRef(options);
   const animateRef = useRef(animate);
+  // The figure held still while the pointer is on it or its preview is open.
+  const heldId = inspectedId ?? hoveredId;
   const pausedWalkerIdRef = useRef<string | null>(null);
   useEffect(() => {
     simItemsRef.current = simItems;
     optionsRef.current = options;
     animateRef.current = animate;
-    pausedWalkerIdRef.current = inspectedId ?? hoveredId;
-  }, [simItems, options, animate, inspectedId, hoveredId]);
+    pausedWalkerIdRef.current = heldId;
+  }, [simItems, options, animate, heldId]);
 
   // Each figure's place, written to its element: every frame while the floor moves, never through a render.
   const paint = useCallback(() => {
@@ -1478,11 +1480,12 @@ export function OfficeFloorMap({
     settle();
   }, [animate, simItems, options]);
 
-  // The motion: one frame at a time while a walker has somewhere to go -- and none at all otherwise. A figure's place is
-  // written each frame; the floor is re-rendered only when a figure's look changes (a stride, a turn, an arrival), at
-  // most every RENDER_EVERY_MS, and once more when everything has arrived.
+  // The motion: one frame at a time while a walker has somewhere to go -- and none at all otherwise; a figure held still
+  // has nowhere to go until it is let go, which starts the frames again. A figure's place is written each frame; the
+  // floor is re-rendered only when a figure's look changes (a stride, a turn, an arrival), at most every
+  // RENDER_EVERY_MS, and once more when everything has arrived.
   useEffect(() => {
-    if (!animate || !walkersMoving(walkersRef.current, simItemsRef.current, optionsRef.current)) return;
+    if (!animate || !walkersMoving(walkersRef.current, simItemsRef.current, optionsRef.current, heldId)) return;
     let handle = 0;
     let last = engine.now();
     let lastRender = last;
@@ -1499,7 +1502,7 @@ export function OfficeFloorMap({
       last = now;
       walkersRef.current = stepWalkers(walkersRef.current, simItemsRef.current, layout.waypoints, dtMs, pausedWalkerIdRef.current, optionsRef.current);
       paint();
-      const moving = walkersMoving(walkersRef.current, simItemsRef.current, optionsRef.current);
+      const moving = walkersMoving(walkersRef.current, simItemsRef.current, optionsRef.current, heldId);
       const changed = frameKeysOf(walkersRef.current) !== renderedKeys;
       if (changed && (!moving || now - lastRender >= RENDER_EVERY_MS)) render(now);
       handle = moving ? engine.requestFrame(tick) : 0;
@@ -1508,7 +1511,7 @@ export function OfficeFloorMap({
     return () => {
       if (handle !== 0) engine.cancelFrame(handle);
     };
-  }, [animate, engine, paint, simItems, options]);
+  }, [animate, engine, paint, simItems, options, heldId]);
 
   // The preview's keys belong to the floor: Escape closes it and the arrows cycle teammates while focus is on the floor
   // (never while typing, and never anywhere else on the page).
@@ -1590,19 +1593,22 @@ export function OfficeFloorMap({
 
   const allDepts = departments.length > 0 ? departments : groups.map((g) => g.department).filter((d): d is Department => d !== null);
   const still = prefs.animationPaused || reducedMotion;
-  const capacityTight = resourceSummary !== null && (resourceSummary.waiting > 0 || resourceSummary.running >= resourceSummary.budget.maxConcurrent);
+  // What holds the account's slots, counted as admission counts it: attempts and CEO Chat answers alike.
+  const slots = resourceSummary === null ? null : concurrencyOf(resourceSummary);
+  const capacityTight = resourceSummary !== null && slots !== null && (slots.waiting > 0 || slots.running >= resourceSummary.budget.maxConcurrent);
   // The pill's own words, said first in its name too, so a voice user can say what they see (WCAG 2.5.3).
-  const capacityText = resourceSummary === null
-    ? ""
-    : t("office.floor.capacityPill", {
-        running: resourceSummary.running,
-        max: resourceSummary.budget.maxConcurrent,
-        memUsed: sizeText(resourceSummary.reserved.memoryMiB),
-        memTotal: sizeText(resourceSummary.budget.memoryMiB),
-      }) + (resourceSummary.waiting > 0 ? t("office.floor.capacityWaiting", { count: resourceSummary.waiting }) : "");
+  const capacityText =
+    resourceSummary === null || slots === null
+      ? ""
+      : t("office.floor.capacityPill", {
+          running: slots.running,
+          max: resourceSummary.budget.maxConcurrent,
+          memUsed: sizeText(resourceSummary.reserved.memoryMiB),
+          memTotal: sizeText(resourceSummary.budget.memoryMiB),
+        }) + (slots.waiting > 0 ? t("office.floor.capacityWaiting", { count: slots.waiting }) : "");
 
   return (
-    <div ref={buildingRef} className={mergeClasses(s.building, prefs.animationPaused && "orbit-floor-still")}>
+    <div ref={buildingRef} className={mergeClasses(s.building, (prefs.animationPaused || !prefs.illustrative) && "orbit-floor-still")}>
       {/* The floor's head: what it shows, by state, and how it is drawn */}
       <div className={s.topHud}>
         <div className={s.hudLeft}>

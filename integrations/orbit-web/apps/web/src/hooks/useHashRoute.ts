@@ -41,6 +41,17 @@ export type OfficeParams = Partial<Record<OfficeParam, string>>;
 // How a page of the office moves to another place of it (the workforce with its filters).
 export type OfficeGo = (page: OfficePage, item?: string | null, tab?: string | null, params?: OfficeParams | null) => void;
 
+// How a page of the office writes the filters it shows back to the address, in place (no entry for Back to step through).
+export type OfficeKeep = (params: OfficeParams | null) => void;
+
+// One spelling of a set of office filters, whatever order they were named in and with empty ones left out.
+export const officeParamsKey = (params: OfficeParams | null | undefined): string =>
+  JSON.stringify(
+    Object.entries(params ?? {})
+      .filter(([, v]) => v !== undefined && v !== "")
+      .sort(([a], [b]) => a.localeCompare(b)),
+  );
+
 // The pages that show one record and need its id.
 const OFFICE_DETAIL: readonly OfficePage[] = ["employee", "mission"];
 
@@ -142,6 +153,8 @@ export interface Navigation {
   open: (view: View) => void;
   // The same, in place of the page that is open (a place a person may not be: Back does not return to it).
   replace: (view: View) => void;
+  // The open office page's filters, in place of those in the address; Settings open over it stay open.
+  keepOfficeParams: OfficeKeep;
   openSettings: (section: SettingsSection) => void;
   closeSettings: () => void;
 }
@@ -165,6 +178,13 @@ export function useHashRoute(): Navigation {
     route,
     open: useCallback((view: View) => go({ view, settings: null }), [go]),
     replace: useCallback((view: View) => swap({ view, settings: null }), [swap]),
+    keepOfficeParams: useCallback(
+      (params: OfficeParams | null) => {
+        const now = parseRoute(window.location.hash);
+        if (now.view.view === "office") swap({ view: { ...now.view, params }, settings: now.settings });
+      },
+      [swap],
+    ),
     openSettings: useCallback((section: SettingsSection) => go({ view: parseRoute(window.location.hash).view, settings: section }), [go]),
     closeSettings: useCallback(() => go({ view: parseRoute(window.location.hash).view, settings: null }), [go]),
   };

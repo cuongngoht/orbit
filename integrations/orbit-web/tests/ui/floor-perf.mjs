@@ -5,7 +5,10 @@
 // for a fixed window, recording the main thread's busy time (Chrome's own Performance metrics), long tasks (over 50 ms),
 // the time between animation frames and the DOM size.
 //
-//   node tests/ui/floor-perf.mjs --out=tests/ui/results/<label> [--sizes=10,50,100,200] [--seconds=10] [--release=<v>]
+//   node tests/ui/floor-perf.mjs --out=tests/ui/results/<label> [--sizes=10,50,100,200] [--seconds=10] [--release=<v>] [--illustrative]
+//
+// From 0.8.2 the floor is operational by default (figures move only when their records change; desk and figure loops
+// stand still); `--illustrative` measures the illustrated floor a person may turn on instead, into FLOOR-illustrative.md.
 /* global window, document, requestAnimationFrame -- the probe and its reads run in the page, not in Node */
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
@@ -18,6 +21,8 @@ const out = resolve(arg("out", "tests/ui/results/latest"));
 const sizes = arg("sizes", "10,50,100,200").split(",").map(Number).filter((n) => n > 0);
 const seconds = Number(arg("seconds", "10"));
 const release = arg("release", "0.8.2");
+const illustrative = process.argv.includes("--illustrative");
+const mode = illustrative ? "-illustrative" : "";
 // Where the floor is: the Office overview until 0.8.1, the Workforce from 0.8.2 (the overview no longer draws it).
 const older = (v) => v.split(".").map(Number).reduce((acc, n, i) => acc + n * 1000 ** (2 - i), 0) < 8002;
 const FLOOR_HASH = arg("hash", older(release) ? "#/office" : "#/office/workforce");
@@ -25,7 +30,8 @@ const FLOOR_HASH = arg("hash", older(release) ? "#/office" : "#/office/workforce
 const HOST = { cpuMillis: 512_000, memoryMiB: 2_097_152, storageMiB: 40_000_000 };
 
 // Installed before the page's own scripts: long tasks and the gaps between animation frames, kept on the window.
-const PROBE = () => {
+const PROBE = (illustrated) => {
+  if (illustrated) window.localStorage.setItem("orbit.office.floorPrefs.v1", JSON.stringify({ illustrative: true }));
   const ux = { longTasks: [], frames: [], recording: false };
   window.__ux = ux;
   try {
@@ -59,7 +65,7 @@ async function measure(size) {
     const seeded = await seedFloor(ctx, size);
     stop = seeded.stop;
     browser = await chromium.launch();
-    const { context, page, problems } = await signedInPage(browser, ctx.h, { viewport: VIEWPORTS.desktop, init: PROBE });
+    const { context, page, problems } = await signedInPage(browser, ctx.h, { viewport: VIEWPORTS.desktop, init: [PROBE, illustrative] });
     await visit(page, `${ctx.h.url}/${FLOOR_HASH}`, null, 3000);
     const cdp = await context.newCDPSession(page);
     await cdp.send("Performance.enable");
@@ -73,7 +79,7 @@ async function measure(size) {
       return { longTasks: window.__ux.longTasks, frames: window.__ux.frames, nodes: document.getElementsByTagName("*").length };
     });
     const m1 = await cdp.send("Performance.getMetrics");
-    await page.screenshot({ path: join(out, `floor-${size}.png`) });
+    await page.screenshot({ path: join(out, `floor${mode}-${size}.png`) });
     await context.close();
     const busy = (name) => Math.round(((metric(m1, name) - metric(m0, name)) / seconds) * 1000);
     return {
@@ -108,7 +114,8 @@ for (const size of sizes) {
 }
 const head = ["Employees", "Script ms/s", "Task ms/s", "Layout ms/s", "Style ms/s", "Long tasks", "Longest (ms)", "Frames", "Frame p50 (ms)", "Frame p95 (ms)", "Frames > 50 ms", "DOM nodes", "Console errors"];
 const keys = ["size", "scriptMsPerSecond", "taskMsPerSecond", "layoutMsPerSecond", "styleMsPerSecond", "longTasks", "longestTaskMs", "frames", "frameP50Ms", "frameP95Ms", "framesOver50Ms", "domNodes", "consoleErrors"];
-const lines = [`# Floor performance: ${release}`, "", `The floor (${FLOOR_HASH}) at 1440×900, light, ${seconds} s per size, headless Chromium on this host (${new Date().toISOString()}). A third of the employees have a run executing.`, "", `| ${head.join(" | ")} |`, `|${head.map(() => "---").join("|")}|`];
+const which = illustrative ? "the illustrated floor (a person's choice)" : "the floor as it opens";
+const lines = [`# Floor performance: ${release}${illustrative ? ", illustrated" : ""}`, "", `The floor (${FLOOR_HASH}), ${which}, at 1440×900, light, ${seconds} s per size, headless Chromium on this host (${new Date().toISOString()}). A third of the employees have a run executing.`, "", `| ${head.join(" | ")} |`, `|${head.map(() => "---").join("|")}|`];
 for (const r of results) lines.push(`| ${keys.map((k) => r[k] ?? "—").join(" | ")} |`);
-writeFileSync(join(out, "FLOOR.md"), `${lines.join("\n")}\n`);
-writeFileSync(join(out, "floor.json"), `${JSON.stringify({ release, results }, null, 2)}\n`);
+writeFileSync(join(out, `FLOOR${mode}.md`), `${lines.join("\n")}\n`);
+writeFileSync(join(out, `floor${mode}.json`), `${JSON.stringify({ release, illustrative, results }, null, 2)}\n`);

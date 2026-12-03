@@ -3,7 +3,7 @@
 // resources -- scoped by the account the session belongs to, never by anything a request or a model says. No model
 // writes any of it: a quick action shows it as Orbit's report, and a CEO's answer is given it to stand on.
 import { Inject, Injectable } from "@nestjs/common";
-import { WAIT_REASON_TEXT, type ActivityKind, type EmployeeCard, type ExecutiveReport, type ExecutiveReportKind } from "@orbit-web/contracts";
+import { WAIT_REASON_TEXT, type AccountResourceBudget, type ActivityKind, type EmployeeCard, type ExecutiveReport, type ExecutiveReportKind } from "@orbit-web/contracts";
 import { Db } from "../../../infra/db/db.js";
 import { ApprovalService } from "../../../modules/governance/approvals.service.js";
 import { ResourcesService } from "../../execution/application/resources.service.js";
@@ -42,8 +42,15 @@ export class ExecutiveReports {
   ) {}
 
   // One snapshot of the records, as of now: EVERY employee and the company's counts from one read of the office (0.8.2:
-  // before, the roster's first page -- a CEO past it was missing, and the counts were a page's).
+  // before, the roster's first page -- a CEO past it was missing, and the counts were a page's), and the missions,
+  // Needs me and the runs read in the SAME snapshot, so a count and the list beside it never disagree. The budget is
+  // read first: its first read writes its row, which a read-only snapshot refuses.
   async records(orbitId: string): Promise<CompanyRecords> {
+    const budget = await this.resources.budget(orbitId);
+    return this.db.snapshot(() => this.recordsAsOfNow(orbitId, budget));
+  }
+
+  private async recordsAsOfNow(orbitId: string, budget: AccountResourceBudget): Promise<CompanyRecords> {
     const ops = await this.office.everyone(orbitId);
     const ceoId = ops.ceo?.employeeId ?? null;
     const cards = ops.employees;
@@ -52,7 +59,6 @@ export class ExecutiveReports {
     const open = await this.missions.list(orbitId, { state: "open" });
     const inbox = await this.missions.inbox(orbitId, { open: true, cursor: null });
     const reserved = await this.resources.reserved(orbitId);
-    const budget = await this.resources.budget(orbitId);
     const waiting = await this.db.one("SELECT count(*)::int AS n FROM workforce.runs WHERE account_id = $1 AND state IN ('requested', 'waiting_for_resources')", [orbitId]);
     // Who would take work given to the CEO now (the preview the owner's own form reads), or why nobody would.
     const ceoSlot = await this.giving.preview(orbitId, { kind: "ceo" });

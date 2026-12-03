@@ -169,18 +169,23 @@ const LABEL_OF: Record<WaitReason, WorkLabel> = {
   cancelling: "cancelling",
 };
 
+function idleAvailability(notReady: string | null): "available" | "ineligible" {
+  return notReady === null ? "available" : "ineligible";
+}
+
 export function operationalStatusOf(f: OperationalFacts, now: number = Date.now()): OperationalCard {
   const notReady = notReadyReasonOf(f.readiness, now);
   const held = f.held;
   const warning = held !== null && !f.readiness.connection.ready ? `${f.readiness.name}'s AI connection cannot run work now: ${clause(f.readiness.connection.reason, "no reason given")}. New attempts wait.` : null;
   const base = { part: held?.part ?? false, queue: f.queue, connectionWarning: warning };
   const activity = activityOf(f);
-  if (activity !== null) return { ...base, state: "executing", activity, waiting: null, label: "working", availability: held !== null ? "busy" : "available", notReadyReason: held !== null ? null : notReady };
+  // Answering in CEO Chat holds no work: whether it could take some is the claim path's answer, as for anyone idle.
+  if (activity !== null) return { ...base, state: "executing", activity, waiting: null, label: "working", availability: held !== null ? "busy" : idleAvailability(notReady), notReadyReason: held !== null ? null : notReady };
   if (held !== null) {
     const waiting = heldWait(f, held);
     return { ...base, state: "waiting", activity: null, waiting, label: LABEL_OF[waiting.reason], availability: "busy", notReadyReason: null };
   }
-  if (f.conversation !== null) return { ...base, state: "waiting", activity: null, waiting: conversationWait(f.conversation), label: "waiting_resources", availability: notReady === null ? "available" : "ineligible", notReadyReason: notReady };
+  if (f.conversation !== null) return { ...base, state: "waiting", activity: null, waiting: conversationWait(f.conversation), label: "waiting_resources", availability: idleAvailability(notReady), notReadyReason: notReady };
   if (notReady !== null) return { ...base, state: "not_ready", activity: null, waiting: null, label: "not_ready", availability: "ineligible", notReadyReason: notReady };
   return { ...base, state: "available", activity: null, waiting: null, label: "ready", availability: "available", notReadyReason: null };
 }

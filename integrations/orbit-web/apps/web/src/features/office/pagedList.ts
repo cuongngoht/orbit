@@ -2,7 +2,8 @@
 // invalidation; the pages after it are what "Load more" brought. When the first page is read again, the pages already
 // loaded are read again too -- from its new cursor, as far as they reached -- and every row is merged by id: a re-read
 // never drops the rows a person had loaded, never keeps a row past the next re-read once the server no longer lists it,
-// and never shows a row twice.
+// and never shows a row twice. A page "Load more" asked for from the OLD list's cursor that answers after the list was
+// read again is dropped: it followed a row that may have moved, and the next "Load more" reads on from the new cursor.
 import { useEffect, useRef, useState } from "react";
 import { errorText } from "../../services/api";
 
@@ -59,9 +60,11 @@ export function usePagedList<P, I>(first: P, spec: PagedSpec<P, I>): PagedList<I
   const [loadingMore, setLoadingMore] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const latest = useRef(spec);
+  const firstNow = useRef(first);
   const more = useRef<AbortController | null>(null);
   useEffect(() => {
     latest.current = spec;
+    firstNow.current = first;
   });
   useEffect(() => () => more.current?.abort(), []);
 
@@ -86,6 +89,9 @@ export function usePagedList<P, I>(first: P, spec: PagedSpec<P, I>): PagedList<I
   const loadMore = (): void => {
     if (cursor === null || loadingMore) return;
     const ctrl = new AbortController();
+    // The list this page follows, and where in it: the answer lands only while both are still the ones shown.
+    const base = extra === null ? first : extra.after;
+    const from = cursor;
     more.current = ctrl;
     setLoadingMore(true);
     setError(null);
@@ -94,7 +100,12 @@ export function usePagedList<P, I>(first: P, spec: PagedSpec<P, I>): PagedList<I
       .then(
         (page) => {
           if (ctrl.signal.aborted) return;
-          setExtra((e) => ({ after: e?.after ?? first, items: [...(e?.items ?? []), ...spec.itemsOf(page)], cursor: spec.cursorOf(page) }));
+          setExtra((e) => {
+            const after = e?.after ?? firstNow.current;
+            const at = e === null ? latest.current.cursorOf(firstNow.current) : e.cursor;
+            if (after !== base || at !== from) return e;
+            return { after, items: [...(e?.items ?? []), ...spec.itemsOf(page)], cursor: spec.cursorOf(page) };
+          });
         },
         (err: unknown) => {
           if (!ctrl.signal.aborted) setError(errorText(err));

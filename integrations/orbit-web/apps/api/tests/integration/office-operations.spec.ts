@@ -232,12 +232,12 @@ describe("the operational office: what each employee does now, for whom it waits
     const zero = { owner: 0, employee: 0, team: 0, capacity: 0, orbit: 0 };
     assert.deepEqual(
       { ...ops.counts, unassigned: undefined },
-      { employees: 7, executing: 1, waiting: 3, available: 3, notReady: 0, waitingFor: { ...zero, owner: 1, employee: 1, team: 1 }, heldAssignments: 4, queuedAssignments: 0, openMissions: 2, decisions: 1, reviews: 1, clarifications: 0, otherDecisions: 0, notices: 0, unassigned: undefined },
+      { employees: 7, executing: 1, waiting: 3, available: 3, notReady: 0, waitingFor: { ...zero, owner: 1, employee: 1, team: 1 }, attention: 1, heldAssignments: 4, queuedAssignments: 0, openMissions: 2, decisions: 1, reviews: 1, clarifications: 0, otherDecisions: 0, notices: 0, unassigned: undefined },
     );
     const byName = new Map(ops.departments.map((d) => [d.name, d.counts]));
-    assert.deepEqual(byName.get("Research"), { employees: 3, executing: 1, waiting: 2, available: 0, notReady: 0, waitingFor: { ...zero, employee: 1, team: 1 }, heldAssignments: 3, queuedAssignments: 0, openMissions: 1 });
-    assert.deepEqual(byName.get("Finance"), { employees: 2, executing: 0, waiting: 0, available: 2, notReady: 0, waitingFor: zero, heldAssignments: 0, queuedAssignments: 0, openMissions: 0 });
-    assert.deepEqual(ops.counts.unassigned, { employees: 2, executing: 0, waiting: 1, available: 1, notReady: 0, waitingFor: { ...zero, owner: 1 }, heldAssignments: 1, queuedAssignments: 0, openMissions: 1 });
+    assert.deepEqual(byName.get("Research"), { employees: 3, executing: 1, waiting: 2, available: 0, notReady: 0, waitingFor: { ...zero, employee: 1, team: 1 }, attention: 0, heldAssignments: 3, queuedAssignments: 0, openMissions: 1 });
+    assert.deepEqual(byName.get("Finance"), { employees: 2, executing: 0, waiting: 0, available: 2, notReady: 0, waitingFor: zero, attention: 0, heldAssignments: 0, queuedAssignments: 0, openMissions: 0 });
+    assert.deepEqual(ops.counts.unassigned, { employees: 2, executing: 0, waiting: 1, available: 1, notReady: 0, waitingFor: { ...zero, owner: 1 }, attention: 1, heldAssignments: 1, queuedAssignments: 0, openMissions: 1 });
     assert.equal(ops.employees.length, 7);
     assert.equal(ops.nextCursor, null);
     // The roster says the same, in the same units, whatever its filter; its filter says how many it matches.

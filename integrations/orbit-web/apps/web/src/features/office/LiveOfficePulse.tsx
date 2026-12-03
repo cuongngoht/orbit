@@ -32,18 +32,20 @@ const timeText = (iso: string): string => {
 // What moved between two snapshots: a new state, or a new reason or party to wait for.
 const sameMoment = (a: Presence, b: Presence): boolean => a.kind === b.kind && a.label === b.label && a.who === b.who;
 
-function eventOf(e: EmployeeCard, p: Presence, asOf: string, t: I18nContextValue["t"]): PulseEvent {
-  const id = `pulse-${e.id}-${e.version}-${p.kind}-${p.label}`;
+// An event as seen, before the pulse numbers it (`id`): the same change seen again later is another event.
+type SeenEvent = Omit<PulseEvent, "id">;
+
+function eventOf(e: EmployeeCard, p: Presence, asOf: string, t: I18nContextValue["t"]): SeenEvent {
   const at = p.since ?? asOf;
   const missionId = e.holding?.missionId;
-  if (p.kind === "executing") return { id, at, presence: p, employeeId: e.id, missionId, text: e.holding && e.operational.activity?.kind === "work" ? t("office.floor.pulseStartedWork", { name: e.name, title: e.holding.title }) : t("office.floor.pulseNow", { name: e.name, what: p.label }) };
-  if (p.kind === "available") return { id, at, presence: p, employeeId: e.id, text: t("office.floor.pulseReady", { name: e.name }) };
-  if (p.ownerActs) return { id, at, presence: p, employeeId: e.id, missionId, text: t("office.floor.pulseWaitsForYou", { name: e.name, what: p.label }) };
-  return { id, at, presence: p, employeeId: e.id, missionId, text: t("office.floor.pulseNow", { name: e.name, what: presenceSentence(p) }) };
+  if (p.kind === "executing") return { at, presence: p, employeeId: e.id, missionId, text: e.holding && e.operational.activity?.kind === "work" ? t("office.floor.pulseStartedWork", { name: e.name, title: e.holding.title }) : t("office.floor.pulseNow", { name: e.name, what: p.label }) };
+  if (p.kind === "available") return { at, presence: p, employeeId: e.id, text: t("office.floor.pulseReady", { name: e.name }) };
+  if (p.ownerActs) return { at, presence: p, employeeId: e.id, missionId, text: t("office.floor.pulseWaitsForYou", { name: e.name, what: p.label }) };
+  return { at, presence: p, employeeId: e.id, missionId, text: t("office.floor.pulseNow", { name: e.name, what: presenceSentence(p) }) };
 }
 
-function diffEmployees(prev: Map<string, EmployeeCard>, next: EmployeeCard[], asOf: string, t: I18nContextValue["t"]): { added: PulseEvent[]; shouldChime: boolean } {
-  const added: PulseEvent[] = [];
+function diffEmployees(prev: Map<string, EmployeeCard>, next: EmployeeCard[], asOf: string, t: I18nContextValue["t"]): { added: SeenEvent[]; shouldChime: boolean } {
+  const added: SeenEvent[] = [];
   let shouldChime = false;
   for (const e of next) {
     const old = prev.get(e.id);
@@ -62,6 +64,8 @@ export function useOfficePulse(employees: EmployeeCard[], asOf: string, soundEna
   const { t } = useI18n();
   const [prevEmployees, setPrevEmployees] = useState(employees);
   const [events, setEvents] = useState<PulseEvent[]>([]);
+  // How many events this page has seen: each new one is numbered after them, so no two ever share an id.
+  const [seen, setSeen] = useState(0);
   const [chimeSeq, setChimeSeq] = useState(0);
   const lastChimedRef = useRef(0);
 
@@ -70,7 +74,9 @@ export function useOfficePulse(employees: EmployeeCard[], asOf: string, soundEna
     const { added, shouldChime } = diffEmployees(prevMap, employees, asOf, t);
     setPrevEmployees(employees);
     if (added.length > 0) {
-      setEvents((cur) => [...added, ...cur].slice(0, MAX_EVENTS));
+      const numbered = added.map((ev, i) => ({ ...ev, id: `pulse-${seen + added.length - i}` }));
+      setSeen(seen + added.length);
+      setEvents((cur) => [...numbered, ...cur].slice(0, MAX_EVENTS));
       if (shouldChime) setChimeSeq((n) => n + 1);
     }
   }

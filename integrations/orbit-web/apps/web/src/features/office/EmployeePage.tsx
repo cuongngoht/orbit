@@ -1564,7 +1564,7 @@ export function EmployeePage({ id, tab, go }: { id: string; tab: string | null; 
                 {e.title} · {runsOnShown(t, e.execution)}
               </Text>
               <div className={o.row}>
-                <AsOf at={employee.loadedAt} />
+                <AsOf at={employee.loadedAt} refreshError={employee.refreshError} />
                 <Text size={200} className={o.muted}>
                   · {presenceSentence(presenceOf(e))}
                 </Text>

@@ -67,12 +67,14 @@ export const useOfficeStyles = makeStyles({
     "@media (min-width: 480px) and (max-width: 900px)": { gridTemplateColumns: "repeat(3, minmax(0, 1fr))" },
     "@media (max-width: 479px)": { gridTemplateColumns: "repeat(2, minmax(0, 1fr))" },
   },
+  // What a tile counts sits above its figure, so its word has the tile's whole width: six to a row on a desktop never
+  // cut "Executing" or "Decisions" short.
   statCard: {
     display: "flex",
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "space-between",
-    gap: "8px",
+    flexDirection: "column",
+    alignItems: "stretch",
+    justifyContent: "center",
+    gap: "2px",
     minHeight: "38px",
     paddingTop: "6px",
     paddingRight: "10px",
@@ -211,7 +213,7 @@ export const useOfficeStyles = makeStyles({
   badgeInner: { display: "inline-flex", alignItems: "center", gap: "5px" },
   tileFigure: { display: "inline-flex", alignItems: "baseline", gap: "4px", flexShrink: 0 },
   tileUnit: { whiteSpace: "nowrap" },
-  tileLabelWrap: { display: "flex", alignItems: "center", gap: "6px", flex: "1 1 0", minWidth: 0, overflow: "hidden" },
+  tileLabelWrap: { display: "flex", alignItems: "center", gap: "6px", minWidth: 0, overflow: "hidden" },
   tileLabel: { whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis", minWidth: 0 },
   tileValue: { fontVariantNumeric: "tabular-nums", lineHeight: "1.15", flexShrink: 0 },
   tileActive: {

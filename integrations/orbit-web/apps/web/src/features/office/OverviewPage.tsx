@@ -5,7 +5,7 @@
 // one link away in the Workforce. Every count says its unit and its scope and opens the view that lists it; nothing here
 // is inferred from a place on the floor, a timer or a page of employees.
 import { Button, Link, MessageBar, MessageBarActions, MessageBarBody, Spinner, Text, makeStyles, mergeClasses, shorthands, tokens } from "@fluentui/react-components";
-import { RESPONSIBLE_KINDS, type AuthAccount, type EmployeeCard, type OfficeArea, type OfficeOperations, type OperationsCounts, type ResponsibleKind } from "@orbit-web/contracts";
+import { RESPONSIBLE_KINDS, concurrencyOf, type AuthAccount, type EmployeeCard, type OfficeArea, type OfficeOperations, type OperationsCounts, type ResponsibleKind } from "@orbit-web/contracts";
 import { useState } from "react";
 import { IconBadge, NotReadyIcon, OfficeIcon, QueuedIcon, ReadyIcon, RosterIcon, WorkMissionIcon, WorkingIcon } from "../../components/SectionIcons";
 import { settingsHref, type OfficeGo, type OfficeParams } from "../../hooks/useHashRoute";
@@ -126,17 +126,25 @@ function ShowAll({ shown, total, onOpen }: { shown: number; total: number; onOpe
   );
 }
 
+// The employees "Needs you" names, most urgent first, from the employees read: Now names every other wait, so each
+// waiting employee on the page is named in one place.
+function attentionShown(d: OfficeOperations): EmployeeCard[] {
+  return d.employees
+    .filter(needsAttention)
+    .sort((a, b) => attentionRank(a) - attentionRank(b))
+    .slice(0, LIST_MAX);
+}
+
 // (1) What needs the owner: decisions by kind, notices, and the employees waiting on them or not ready.
 function NeedsYou({ d, go }: { d: OfficeOperations; go: OfficeGo }) {
   const { t } = useI18n();
   const s = useStyles();
   const o = useOfficeStyles();
   const c = d.counts;
-  const attention = d.employees.filter(needsAttention).sort((a, b) => attentionRank(a) - attentionRank(b));
-  const shown = attention.slice(0, LIST_MAX);
+  const shown = attentionShown(d);
   const inbox = (category: string): void => go("inbox", null, null, { category });
   const workforce = (params: OfficeParams): void => go("workforce", null, null, params);
-  const quiet = c.decisions === 0 && c.notices === 0 && c.waitingFor.owner === 0 && c.notReady === 0 && attention.length === 0;
+  const quiet = c.decisions === 0 && c.notices === 0 && c.waitingFor.owner === 0 && c.notReady === 0 && c.attention === 0;
   return (
     <section className={o.card} aria-labelledby="overview-needs-you">
       <div className={s.sectionHead}>
@@ -190,9 +198,9 @@ function NeedsYou({ d, go }: { d: OfficeOperations; go: OfficeGo }) {
               ))}
             </ul>
           )}
-          {attention.length > shown.length && (
+          {c.attention > shown.length && (
             <Text size={200} className={o.muted}>
-              {t("office.overviewOps.attentionMore", { shown: shown.length, total: attention.length })}
+              {t("office.overviewOps.attentionMore", { shown: shown.length, total: c.attention })}
             </Text>
           )}
         </>
@@ -208,8 +216,10 @@ function Now({ d, go }: { d: OfficeOperations; go: OfficeGo }) {
   const o = useOfficeStyles();
   const c = d.counts;
   const executing = d.employees.filter((e) => e.operational.state === "executing");
-  // The waits the owner acts on are under "Needs you"; here are the others: a colleague, a team, capacity, Orbit.
-  const waiting = d.employees.filter((e) => e.operational.state === "waiting" && !presenceOf(e).ownerActs);
+  // Every wait "Needs you" does not name is here: a colleague's, a team's, capacity's, Orbit's -- and the owner's own
+  // pauses and suspensions, which are not new to act on. "Show all" appears while any waiting employee goes unnamed.
+  const waiting = d.employees.filter((e) => e.operational.state === "waiting" && !needsAttention(e));
+  const waitingNamedThere = attentionShown(d).filter((e) => e.operational.state === "waiting").length;
   const workforce = (params: OfficeParams): void => go("workforce", null, null, params);
   const waitKinds = RESPONSIBLE_KINDS.filter((k) => c.waitingFor[k] > 0);
   return (
@@ -261,7 +271,7 @@ function Now({ d, go }: { d: OfficeOperations; go: OfficeGo }) {
               ))}
             </ul>
           )}
-          <ShowAll shown={Math.min(waiting.length, LIST_MAX) + c.waitingFor.owner} total={c.waiting} onOpen={() => workforce({ status: "waiting" })} />
+          <ShowAll shown={Math.min(waiting.length, LIST_MAX) + waitingNamedThere} total={c.waiting} onOpen={() => workforce({ status: "waiting" })} />
         </div>
       </div>
     </section>
@@ -315,9 +325,9 @@ function Capacity({ d, go }: { d: OfficeOperations; go: OfficeGo }) {
       {r !== null ? (
         <Text size={200} className={o.muted}>
           {t("office.overviewOps.runsLine", {
-            running: r.running + (r.conversations?.running ?? 0),
+            running: concurrencyOf(r).running,
             max: r.budget.maxConcurrent,
-            waiting: r.waiting + (r.conversations?.waiting ?? 0),
+            waiting: concurrencyOf(r).waiting,
             unschedulable: r.unschedulable,
           })}{" "}
           <Link href={settingsHref("compute")}>{t("office.overviewOps.openCompute")}</Link>

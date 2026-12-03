@@ -26,7 +26,7 @@ import {
 import { useEffect, useRef, useState } from "react";
 import { ResponsiveSheet } from "../../components/ResponsiveSheet";
 import { IconBadge, InboxActionIcon, NotReadyIcon, OfficeIcon, QueuedIcon, ReadyIcon, RosterIcon, WorkingIcon } from "../../components/SectionIcons";
-import { settingsHref, type OfficeGo, type OfficeParams } from "../../hooks/useHashRoute";
+import { settingsHref, type OfficeGo, type OfficeKeep, type OfficeParams } from "../../hooks/useHashRoute";
 import { useViewport } from "../../hooks/useViewport";
 import { useI18n } from "../../i18n";
 import { useConnections } from "../connections/AiConnectionsSection";
@@ -671,7 +671,7 @@ const waitingForOf = (v: string | undefined): WaitingForChoice => ((RESPONSIBLE_
 // and whether their connection can run them (connections).
 const ROSTER_AREAS = ["roster", "missions", "inbox", "connections"] as const;
 
-export function WorkforcePage({ go, account, params = null }: { go: Go; account: AuthAccount | null; params?: OfficeParams | null }) {
+export function WorkforcePage({ go, keep, account, params = null }: { go: Go; keep?: OfficeKeep; account: AuthAccount | null; params?: OfficeParams | null }) {
   const { t } = useI18n();
   const s = useStyles();
   const o = useOfficeStyles();
@@ -702,6 +702,16 @@ export function WorkforcePage({ go, account, params = null }: { go: Go; account:
     const t = setTimeout(() => setQ(typed), 250);
     return () => clearTimeout(t);
   }, [typed]);
+  // The filters and the view shown are in the address, written in place as a person changes them: Back from an
+  // employee, a reload or a copied link come back to them.
+  useEffect(() => {
+    keep?.({
+      department: department === "all" ? undefined : department,
+      status: status === "all" ? undefined : status,
+      waitingFor: waitingFor === "all" ? undefined : waitingFor,
+      view: viewMode === "list" ? "list" : undefined,
+    });
+  }, [department, status, waitingFor, viewMode, keep]);
   const query: RosterQuery = { department: department === "all" ? null : department, q, status: status === "all" ? null : status, waitingFor: waitingFor === "all" ? null : waitingFor };
   // Another filter is another read; while it is read, the page keeps what it showed (its filters stay where they are).
   const roster = useOfficeRead<Roster>((signal) => office.roster(query, signal), [department, q, status, waitingFor], ROSTER_AREAS, null, { keepPrevious: true, versionOf: (r) => r.version });

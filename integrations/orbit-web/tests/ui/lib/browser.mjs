@@ -21,7 +21,8 @@ export async function signedInPage(browser, h, o = {}) {
   page.on("console", (m) => {
     if (m.type() === "error") problems.push(`console: ${m.text()}`);
   });
-  if (o.init) await page.addInitScript(o.init);
+  // A script run before the page's own: a function, or [function, its argument].
+  if (o.init) await page.addInitScript(...(Array.isArray(o.init) ? o.init : [o.init]));
   await page.goto(`${h.url}/#/`);
   await page.getByRole("textbox", { name: "Username" }).fill(h.user.username);
   await page.getByLabel(/^Password\W*$/).fill(h.user.password);

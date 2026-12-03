@@ -459,7 +459,7 @@ export function SchedulePage({ go, account }: { go: Go; account: AuthAccount | n
   return (
     <div className={o.page}>
       <div className={o.between}>
-        <AsOf at={list.loadedAt} />
+        <AsOf at={list.loadedAt} refreshError={list.refreshError} />
         {!creating && (
           <Button className={o.touch} appearance="primary" icon={<Add16Regular />} onClick={() => setCreating(true)}>
             {t("office.schedule.newTitle")}

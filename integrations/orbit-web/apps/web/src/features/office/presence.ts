@@ -4,7 +4,7 @@
 // on the floor or a timer: `executing` is a live run and nothing else, a wait always says why and who it waits for, and
 // only a wait on the OWNER is the owner's to act on.
 import { tokens } from "@fluentui/react-components";
-import type { ActivityKind, EmployeeCard, OperationalState, Responsible, ResponsibleKind, WaitReason } from "@orbit-web/contracts";
+import { needsOwnerAttention, type ActivityKind, type EmployeeCard, type OperationalState, type Responsible, type ResponsibleKind, type WaitReason } from "@orbit-web/contracts";
 import { t, type MessageKey } from "../../i18n";
 
 export type PresenceKind = OperationalState;
@@ -132,11 +132,5 @@ export function deskPoseOf(p: Presence): DeskPose {
   return p.tone === "subtle" && p.responsible?.kind !== "orbit" ? "paused" : "waiting";
 }
 
-// Whether an employee needs a person's attention: a decision or an answer of the owner's, an attempt that failed, work
-// that cannot start as configured, an employee not ready, or a connection that cannot run its next attempt. A pause or
-// a suspension the owner chose is the owner's own hold, not something new to act on; a colleague's review, a team still
-// working, capacity and Orbit's own work are not the owner's to act on at all.
-export function needsAttention(e: EmployeeCard): boolean {
-  const p = presenceOf(e);
-  return (p.ownerActs && p.tone !== "subtle") || p.kind === "not_ready" || p.tone === "danger" || e.connectionWarning !== null;
-}
+// Whether an employee needs the owner's attention: the contracts' one rule, which the API's `attention` count uses too.
+export const needsAttention = (e: EmployeeCard): boolean => needsOwnerAttention(e);

@@ -2600,7 +2600,7 @@ export function MissionPage({ id, tab, go }: { id: string; tab: string | null; g
               {m.nextAction ? t("office.work.next", { next: m.nextAction }) : ""}
             </Text>
           </div>
-          <AsOf at={mission.loadedAt} />
+          <AsOf at={mission.loadedAt} refreshError={mission.refreshError} />
         </div>
         {m.assignment.state === "QUEUED" && m.queuedBehind && <QueuedBehindCallout employeeName={m.assignment.employeeName} queuedBehind={m.queuedBehind} go={go} />}
         {parts.length > 0 && (

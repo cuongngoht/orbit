@@ -9,6 +9,10 @@ export type MissionOrigin = { kind: "person" } | { kind: "schedule"; scheduleId:
 
 export const BY_A_PERSON: MissionOrigin = { kind: "person" };
 
+// A mission is a person's only when the account's owner gives it: whatever else gives one (a schedule, an automation, an
+// external system) says where it came from, so what acts on its outcome is never told a person asked.
+export const originFits = (o: MissionOrigin, principalKind: string): boolean => o.kind !== "person" || principalKind === "owner";
+
 // The template revision a mission was made from.
 export interface TemplatePin {
   id: string;

@@ -58,6 +58,16 @@ test("https only unless the caller allows http; a URL with a user name or passwo
   await assert.rejects(pinnedRequest("https://nowhere.invalid/", { ...plain, protocols: ["https:"], method: "GET", resolve: () => Promise.reject(new Error("ENOTFOUND")) }), refusal("unresolved", false));
 });
 
+test("a name that resolves slower than the request has left runs out of the same deadline: never sent, never waited on", async () => {
+  const started = Date.now();
+  const never = () => new Promise<string[]>(() => undefined);
+  await assert.rejects(pinnedRequest("http://slow-dns.test/echo", { ...plain, timeoutMs: 150, method: "POST", body: "x", resolve: never }), refusal("timeout", false));
+  assert.ok(Date.now() - started < 2_000, `it waited ${Date.now() - started} ms`);
+  // And one that answers late is not taken: the request already ran out.
+  const late = () => new Promise<string[]>((r) => setTimeout(() => r(["127.0.0.1"]), 400));
+  await assert.rejects(pinnedRequest(`http://late-dns.test:${port}/echo`, { ...plain, timeoutMs: 100, method: "GET", resolve: late }), refusal("timeout", false));
+});
+
 test("a destination reaches the public internet on any port, and an internal range only when the installation names it AND the owner allows it -- never loopback, this host or the metadata service", () => {
   const installation = allowedPrivate(["10.0.0.0/8", "127.0.0.0/8", "169.254.0.0/16"]);
   const open = destinationPolicy({ installationAllows: installation, ownerAllowsPrivate: true });

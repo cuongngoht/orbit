@@ -5,8 +5,9 @@
 //   - a scheme the caller allows (https only unless it says otherwise), and no user name or password in the URL;
 //   - every address the name resolves to allowed by the caller's policy, and the connection made to the address that
 //     was checked: the name is never looked up a second time, so a DNS answer that changes (rebinding) reaches nothing;
-//   - an absolute deadline (a server that answers a byte at a time is cut off when the time is up), and an answer read
-//     up to a bound; no redirect is followed (a caller that only reads may follow one, held to the rules again);
+//   - an absolute deadline, from the name's lookup to the answer's last byte (a resolver that never answers, or a server
+//     that answers a byte at a time, is cut off when the time is up), and an answer read up to a bound; no redirect is
+//     followed (a caller that only reads may follow one, held to the rules again);
 //   - no cookie, no credential of Orbit Web's own, no proxy, no compression.
 //
 // A failure says whether the request may have reached the other side (`sent`): one that was never sent may be tried
@@ -77,16 +78,26 @@ const resolveAll = async (host: string): Promise<string[]> => (await lookup(host
 
 const where = (url: URL): { host: string; port: number } => ({ host: url.hostname.replace(/^\[|\]$/g, ""), port: url.port === "" ? (url.protocol === "https:" ? 443 : 80) : Number(url.port) });
 
-// The one checked address this request connects to.
-export async function targetOf(url: URL, reach: Reach): Promise<Target> {
+// `work`, or the request's own deadline: whichever comes first (a resolver that never answers is never waited on).
+function within<T>(work: Promise<T>, deadline: number, late: () => EgressError): Promise<T> {
+  let timer: NodeJS.Timeout | undefined;
+  const expired = new Promise<never>((_resolve, reject) => {
+    timer = setTimeout(() => reject(late()), Math.max(1, deadline - Date.now()));
+  });
+  return Promise.race([work, expired]).finally(() => clearTimeout(timer));
+}
+
+// The one checked address this request connects to, resolved by the request's deadline.
+export async function targetOf(url: URL, reach: Reach, deadline: number): Promise<Target> {
   const { host, port } = where(url);
   const at = { host, port, address: null, code: null };
   if (!(reach.protocols ?? ["https:"]).includes(url.protocol as "http:" | "https:")) throw new EgressError("scheme", `${url.protocol} is not a scheme this request may use`, false, at);
   if (url.username !== "" || url.password !== "") throw new EgressError("credentials", "a URL with a user name or password in it is never requested", false, at);
   let addresses: string[];
   try {
-    addresses = isIP(host) !== 0 ? [host] : await (reach.resolve ?? resolveAll)(host);
-  } catch {
+    addresses = isIP(host) !== 0 ? [host] : await within((reach.resolve ?? resolveAll)(host), deadline, () => new EgressError("timeout", `${host} did not resolve in time`, false, at));
+  } catch (err) {
+    if (err instanceof EgressError) throw err;
     addresses = [];
   }
   if (addresses.length === 0) throw new EgressError("unresolved", `${host} does not resolve`, false, at);
@@ -191,7 +202,7 @@ export interface PinnedResponse {
 export async function pinnedRequest(raw: string | URL, r: PinnedRequest): Promise<PinnedResponse> {
   const deadline = Date.now() + r.timeoutMs;
   const url = new URL(raw);
-  const to = await targetOf(url, r);
+  const to = await targetOf(url, r, deadline);
   const body = r.body === undefined ? undefined : Buffer.isBuffer(r.body) ? r.body : Buffer.from(r.body, "utf8");
   const res = await openRequest(url, to, { method: r.method, headers: { "user-agent": `OrbitWeb/${ORBIT_WEB_VERSION}`, ...r.headers }, body, deadline });
   return { status: res.statusCode ?? 0, headers: res.headers, body: await readBody(res, to, r.maxBytes, deadline) };

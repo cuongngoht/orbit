@@ -188,4 +188,86 @@ describe("durable jobs", () => {
     assert.equal(dead?.last_error, "its worker stopped during its last attempt");
     assert.equal((await recorded("job.dead", lastTry)).length, 1);
   });
+  test("a try that outran its deadline leaves an outcome nobody knows: the next try is told so, and the late try keeps its slot until it ends", async () => {
+    const told: boolean[] = [];
+    let lateEnded = false;
+    jobs.register({
+      kind: "test.outrun",
+      deadlineMs: 150,
+      handle: async (_job: JobRecord, ctx: JobContext) => {
+        told.push(ctx.reclaimed);
+        if (told.length > 1) return;
+        // A provider call that takes longer than the deadline -- and goes on, whatever the abort says.
+        await new Promise((r) => setTimeout(r, 500));
+        lateEnded = true;
+      },
+    });
+    const { id } = await jobs.enqueue(accountId, "test.outrun", "outrun-1", {});
+    await eventually(() => row(id), (r) => r?.state === "retry_wait");
+    await jobs.drained(5000);
+    assert.equal(lateEnded, true, "a worker is not idle while a try it gave up on still runs");
+    await h.sql("UPDATE workforce.jobs SET run_at = now() WHERE id = $1", [id]);
+    jobs.kick();
+    await eventually(() => row(id), (r) => r?.state === "done");
+    assert.deepEqual(told, [false, true], "the try after one that outran its deadline is told its earlier try may have acted");
+  });
+
+  test("a job its worker left on the last attempt, tried again by the owner, is told its earlier try never ended", async () => {
+    const told: boolean[] = [];
+    jobs.register({ kind: "test.requeued", deadlineMs: 5000, maxAttempts: 1, handle: async (_job: JobRecord, ctx: JobContext) => void told.push(ctx.reclaimed) });
+    const id = randomUUID();
+    await h.sql(
+      `INSERT INTO workforce.jobs (id, account_id, kind, dedup_key, state, payload, run_at, attempts, max_attempts, lease_token, lease_until, created_at, updated_at)
+       VALUES ($1, $2, 'test.requeued', 'requeued-1', 'leased', '{}', now() - interval '10 minutes', 1, 1, gen_random_uuid(), now() - interval '1 minute', now(), now())`,
+      [id, accountId],
+    );
+    jobs.kick();
+    await eventually(() => row(id), (r) => r?.state === "dead");
+    assert.equal((await (h.owner as Browser).send("POST", "/api/office/dead-letters/requeue", { kind: "job", jobId: id })).status, 200);
+    await eventually(() => row(id), (r) => r?.state === "done");
+    assert.deepEqual(told, [true]);
+  });
+
+  test("a lease that ran out on the job's last attempt is never claimed again, even before the sweep has made it dead", async () => {
+    let ran = 0;
+    jobs.register({ kind: "test.lastlease", deadlineMs: 5000, maxAttempts: 2, handle: async () => void (ran += 1) });
+    const id = randomUUID();
+    await h.sql(
+      `INSERT INTO workforce.jobs (id, account_id, kind, dedup_key, state, payload, run_at, attempts, max_attempts, lease_token, lease_until, created_at, updated_at)
+       VALUES ($1, $2, 'test.lastlease', 'lastlease-1', 'leased', '{}', now() - interval '10 minutes', 2, 2, gen_random_uuid(), now() - interval '1 minute', now(), now())`,
+      [id, accountId],
+    );
+    // The moment between the reap and the claim: nothing has made the job dead yet.
+    const q = jobs as unknown as { reap: (kinds: string[]) => Promise<void> };
+    q.reap = async () => undefined;
+    try {
+      jobs.kick();
+      await jobs.drained(1000).catch(() => undefined);
+      assert.equal(ran, 0, "a job past its last attempt never runs again");
+      assert.equal(Number((await row(id))?.attempts), 2);
+    } finally {
+      delete (q as { reap?: unknown }).reap;
+    }
+    jobs.kick();
+    await eventually(() => row(id), (r) => r?.state === "dead");
+  });
+
+  test("what a failed try said is kept and listed with its credentials masked", async () => {
+    jobs.register({
+      kind: "test.leaky",
+      deadlineMs: 5000,
+      maxAttempts: 1,
+      handle: async () => {
+        throw new Error("POST https://svc:hunter2hunter2@hooks.example.test/x answered 401 for Authorization: Bearer abcdefghijklmnopqrstuvwxyz0123456789");
+      },
+    });
+    const { id } = await jobs.enqueue(accountId, "test.leaky", "leaky-1", {});
+    const dead = await eventually(() => row(id), (r) => r?.state === "dead");
+    const said = String(dead?.last_error);
+    assert.match(said, /answered 401/);
+    assert.equal(said.includes("hunter2hunter2"), false, said);
+    assert.equal(said.includes("abcdefghijklmnopqrstuvwxyz0123456789"), false, said);
+    const listed = ((await (h.owner as Browser).get("/api/office/dead-letters")).body as DeadLetters).jobs.find((j) => j.id === id);
+    assert.equal(JSON.stringify(listed).includes("hunter2hunter2"), false);
+  });
 });

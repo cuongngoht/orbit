@@ -5,10 +5,16 @@
 // or a doubled request makes one. Enqueued inside the caller's transaction, it exists exactly when what asked for it
 // does. A worker CLAIMS due jobs with FOR UPDATE SKIP LOCKED (two workers never take one job) under a LEASE: a token of
 // that claim and a time longer than the handler's deadline. Only the holder of the token settles the job, so an
-// answer that comes after the deadline -- the job already given up on, or claimed again -- changes nothing. A job whose
-// lease ran out with no outcome (its worker died) is claimed again and told so (`reclaimed`): a handler with an effect
-// outside Orbit Web commits an ATTEMPT row of its own before the call and the outcome after, and a reclaimed job that
-// finds an attempt with no outcome never sends again -- it leaves it for a person to reconcile.
+// answer that comes after the deadline -- the job already given up on, or claimed again -- changes nothing.
+//
+// A try whose OUTCOME NOBODY KNOWS -- it outran its deadline (an abort is only a request: it may still be acting), its
+// worker stopped (its lease ran out), or the owner tried again a job whose worker stopped -- makes the next try
+// `reclaimed`: a handler with an effect outside Orbit Web keeps an ATTEMPT row of its own (in its owner's table),
+// committed before the call and settled after, and a reclaimed try that finds an attempt with no outcome never sends
+// again -- it leaves it for a person to reconcile. A try given up on keeps its worker's slot until it really ends.
+//
+// The dedup key holds while the job's row is kept: a finished job is removed by the retention sweep after a while, so
+// what must happen once for ever is held by its owner's own record (an execution, a delivery), never by the job alone.
 //
 // A failure is tried again after a growing pause (with jitter); after its last attempt the job is DEAD: kept with its
 // reason, recorded on its account's chain, listed for the owner, and tried again only by the owner's act (recorded too).
@@ -17,6 +23,7 @@
 import { Inject, Injectable, Logger, type OnApplicationBootstrap, type OnApplicationShutdown } from "@nestjs/common";
 import { randomUUID } from "node:crypto";
 import { Db, jsonParam, type Row } from "../../../infra/db/db.js";
+import { redactSecrets } from "../../../infra/security/redact.js";
 import { AuditService } from "../../../modules/governance/audit.service.js";
 import { systemContext, type GovernanceContext } from "../../../modules/auth/principal.js";
 
@@ -44,8 +51,8 @@ export interface JobContext {
   signal: AbortSignal;
   // This try is the job's n-th (from 1).
   attempt: number;
-  // The try before this one was claimed and never settled (its worker stopped): an effect it may have started is the
-  // handler's to find in its own attempt rows -- never to repeat blindly.
+  // Nobody knows how the try before this one ended (it outran its deadline, or its worker stopped): an effect it may
+  // have started is the handler's to find in its own attempt rows -- never to repeat blindly.
   reclaimed: boolean;
 }
 
@@ -69,6 +76,8 @@ const DEFAULT_MAX_ATTEMPTS = 8;
 const SWEEP_MS = 1000;
 const BATCH = 8;
 const LEASE_MARGIN_MS = 30_000;
+// How long a shutdown waits for tries still running (one given up on may ignore its abort).
+const SHUTDOWN_GRACE_MS = 10_000;
 const KIND = /^[a-z][a-z0-9_.-]{0,63}$/;
 // (The table allows twice as much: its check reads the payload as PostgreSQL prints it, with spaces.)
 const MAX_PAYLOAD_BYTES = 8192;
@@ -78,7 +87,9 @@ export const backoffMs = (attempts: number, random: () => number = Math.random):
 
 const iso = (v: unknown): string => (v instanceof Date ? v.toISOString() : String(v));
 const isoOrNull = (v: unknown): string | null => (v === null || v === undefined ? null : iso(v));
-const brief = (err: unknown): string => (err instanceof Error ? err.message : String(err)).slice(0, 1000);
+// What a failure said, with anything shaped like a credential masked: it is kept, logged and listed for the owner.
+const brief = (err: unknown): string => redactSecrets(err instanceof Error ? err.message : String(err)).slice(0, 1000);
+const isDeferral = (o: JobOutcome | void): o is { deferUntil: string } => o !== undefined && o !== null && typeof (o as { deferUntil?: unknown }).deferUntil === "string";
 
 export const jobOf = (r: Row): JobRecord => ({
   id: String(r.id),
@@ -127,7 +138,9 @@ export class JobQueue implements OnApplicationBootstrap, OnApplicationShutdown {
     this.stopped = true;
     if (this.timer !== null) clearInterval(this.timer);
     await this.sweeping?.catch(() => undefined);
-    await Promise.allSettled([...this.running]);
+    let grace: NodeJS.Timeout | undefined;
+    await Promise.race([Promise.allSettled([...this.running]), new Promise((r) => (grace = setTimeout(r, SHUTDOWN_GRACE_MS)))]);
+    clearTimeout(grace);
   }
 
   // One job of `kind` for this key -- the one already there when the key was enqueued before (whatever became of it).
@@ -221,15 +234,16 @@ export class JobQueue implements OnApplicationBootstrap, OnApplicationShutdown {
     }
   }
 
-  // Due jobs -- ready, waiting out a pause, or leased by a worker whose lease ran out -- taken under fresh leases (one
-  // token each). A job's lease outlives its handler's deadline, so only a stopped worker's job is ever reclaimed.
+  // Due jobs -- ready, waiting out a pause, or leased by a worker whose lease ran out with an attempt left -- taken under
+  // fresh leases (one token each). A job's lease outlives its handler's deadline, so only a stopped worker's job is ever
+  // taken from a lease; one on its last attempt never is (the reap makes it dead).
   private async claim(kinds: string[], limit: number): Promise<{ job: JobRecord; token: string; reclaimed: boolean }[]> {
     await this.reap(kinds);
     const leaseSecs = kinds.map((k) => ((this.handlers.get(k)?.deadlineMs ?? 0) + LEASE_MARGIN_MS) / 1000);
     const rows = await this.db.query(
       `WITH due AS (
          SELECT id, kind, state AS was FROM workforce.jobs
-         WHERE kind = ANY($1) AND ((state IN ('ready', 'retry_wait') AND run_at <= now()) OR (state = 'leased' AND lease_until < now()))
+         WHERE kind = ANY($1) AND ((state IN ('ready', 'retry_wait') AND run_at <= now()) OR (state = 'leased' AND lease_until < now() AND attempts < max_attempts))
          ORDER BY run_at, id LIMIT $2 FOR UPDATE SKIP LOCKED
        ), lease AS (SELECT * FROM unnest($1::text[], $3::double precision[]) AS l(kind, secs))
        UPDATE workforce.jobs j SET state = 'leased', lease_token = gen_random_uuid(), lease_until = now() + make_interval(secs => lease.secs),
@@ -237,7 +251,7 @@ export class JobQueue implements OnApplicationBootstrap, OnApplicationShutdown {
        FROM due JOIN lease ON lease.kind = due.kind WHERE j.id = due.id RETURNING j.*, due.was`,
       [kinds, limit, leaseSecs],
     );
-    return rows.map((r) => ({ job: jobOf(r), token: String(r.lease_token), reclaimed: String(r.was) === "leased" }));
+    return rows.map((r) => ({ job: jobOf(r), token: String(r.lease_token), reclaimed: String(r.was) === "leased" || r.uncertain === true }));
   }
 
   // A job whose worker stopped during its LAST attempt is not run again: dead, for the owner to look at -- one at a time,
@@ -247,7 +261,7 @@ export class JobQueue implements OnApplicationBootstrap, OnApplicationShutdown {
     for (;;) {
       const reaped = await this.db.tx(async () => {
         const row = await this.db.one(
-          `UPDATE workforce.jobs SET state = 'dead', lease_token = NULL, lease_until = NULL, updated_at = now(), last_error = $2
+          `UPDATE workforce.jobs SET state = 'dead', lease_token = NULL, lease_until = NULL, updated_at = now(), last_error = $2, uncertain = true
            WHERE id = (SELECT id FROM workforce.jobs WHERE kind = ANY($1) AND state = 'leased' AND lease_until < now() AND attempts >= max_attempts ORDER BY lease_until, id LIMIT 1 FOR UPDATE SKIP LOCKED)
            RETURNING *`,
           [kinds, why],
@@ -268,41 +282,51 @@ export class JobQueue implements OnApplicationBootstrap, OnApplicationShutdown {
     const handler = this.handlers.get(job.kind) as JobHandler;
     const controller = new AbortController();
     let timer: NodeJS.Timeout | undefined;
-    const deadline = new Promise<never>((_, reject) => {
+    const deadline = new Promise<"deadline">((resolve) => {
       timer = setTimeout(() => {
         controller.abort();
-        reject(new Error(`it did not end within ${handler.deadlineMs} ms`));
+        resolve("deadline");
       }, handler.deadlineMs);
     });
+    const handling = Promise.resolve().then(() => handler.handle(job, { signal: controller.signal, attempt: job.attempts, reclaimed }));
+    const settleFailed = (why: string, uncertain: boolean) => this.failed(job, token, why, uncertain).catch((e: unknown) => this.logger.error(`job ${job.id} (${job.kind}) could not be settled: ${brief(e)}`));
     try {
-      const outcome = await Promise.race([handler.handle(job, { signal: controller.signal, attempt: job.attempts, reclaimed }), deadline]);
-      if (outcome !== undefined && outcome !== null && typeof outcome.deferUntil === "string") await this.defer(job, token, outcome.deferUntil);
+      const first = await Promise.race([handling.then((outcome) => ({ outcome }), (err: unknown) => ({ err })), deadline]);
+      if (first === "deadline") {
+        // Given up on, and nobody knows what it did: the next try is told so. It keeps its slot until it really ends.
+        await settleFailed(`it did not end within ${handler.deadlineMs} ms`, true);
+        await handling.catch(() => undefined);
+        return;
+      }
+      if ("err" in first) throw first.err;
+      if (isDeferral(first.outcome)) await this.defer(job, token, first.outcome.deferUntil);
       else await this.done(job, token);
     } catch (err) {
-      await this.failed(job, token, brief(err)).catch((e: unknown) => this.logger.error(`job ${job.id} (${job.kind}) could not be settled: ${brief(e)}`));
+      await settleFailed(brief(err), false);
     } finally {
       clearTimeout(timer);
     }
   }
 
   private async done(job: JobRecord, token: string): Promise<void> {
-    await this.db.run("UPDATE workforce.jobs SET state = 'done', lease_token = NULL, lease_until = NULL, finished_at = now(), updated_at = now() WHERE id = $1 AND lease_token = $2 AND state = 'leased'", [job.id, token]);
+    await this.db.run("UPDATE workforce.jobs SET state = 'done', uncertain = false, lease_token = NULL, lease_until = NULL, finished_at = now(), updated_at = now() WHERE id = $1 AND lease_token = $2 AND state = 'leased'", [job.id, token]);
   }
 
   private async defer(job: JobRecord, token: string, until: string): Promise<void> {
-    await this.db.run("UPDATE workforce.jobs SET state = 'retry_wait', attempts = GREATEST(attempts - 1, 0), run_at = $3, lease_token = NULL, lease_until = NULL, updated_at = now() WHERE id = $1 AND lease_token = $2 AND state = 'leased'", [job.id, token, until]);
+    await this.db.run("UPDATE workforce.jobs SET state = 'retry_wait', uncertain = false, attempts = GREATEST(attempts - 1, 0), run_at = $3, lease_token = NULL, lease_until = NULL, updated_at = now() WHERE id = $1 AND lease_token = $2 AND state = 'leased'", [job.id, token, until]);
   }
 
   // A try failed: paused and tried again -- or, its last attempt spent, DEAD and recorded on its account's chain.
-  private async failed(job: JobRecord, token: string, why: string): Promise<void> {
+  // `uncertain`: nobody knows what the try did (it outran its deadline), which the next try is told.
+  private async failed(job: JobRecord, token: string, why: string, uncertain: boolean): Promise<void> {
     if (job.attempts < job.maxAttempts) {
       const at = new Date(Date.now() + backoffMs(job.attempts)).toISOString();
-      const n = await this.db.run("UPDATE workforce.jobs SET state = 'retry_wait', run_at = $3, last_error = $4, lease_token = NULL, lease_until = NULL, updated_at = now() WHERE id = $1 AND lease_token = $2 AND state = 'leased'", [job.id, token, at, why]);
+      const n = await this.db.run("UPDATE workforce.jobs SET state = 'retry_wait', uncertain = $5, run_at = $3, last_error = $4, lease_token = NULL, lease_until = NULL, updated_at = now() WHERE id = $1 AND lease_token = $2 AND state = 'leased'", [job.id, token, at, why, uncertain]);
       if (n > 0) this.logger.warn(`job ${job.kind} ${job.id} failed (attempt ${job.attempts} of ${job.maxAttempts}), tried again at ${at}: ${why}`);
       return;
     }
     await this.db.tx(async () => {
-      const n = await this.db.run("UPDATE workforce.jobs SET state = 'dead', last_error = $3, lease_token = NULL, lease_until = NULL, updated_at = now() WHERE id = $1 AND lease_token = $2 AND state = 'leased'", [job.id, token, why]);
+      const n = await this.db.run("UPDATE workforce.jobs SET state = 'dead', uncertain = $4, last_error = $3, lease_token = NULL, lease_until = NULL, updated_at = now() WHERE id = $1 AND lease_token = $2 AND state = 'leased'", [job.id, token, why, uncertain]);
       if (n === 0) return;
       await this.recordDead(job, why);
     });

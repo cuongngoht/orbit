@@ -11,6 +11,11 @@
 // AFTER COMMIT: a notification that something changed (an event delivered to a stream, an app-stream notice) is said
 // only once what it says is committed, and never for work that was rolled back. A callback that fails afterwards is
 // logged and changes nothing: the transaction it follows is already committed and is never "rolled back" again.
+//
+// AFTER THE END (0.8.2): what must be kept whatever becomes of the transaction it was decided in -- the answer a refused
+// request gets under its key, which a rollback of the work around it must not take back -- runs once the OUTERMOST
+// transaction ends, committed or rolled back, in a transaction of its own (awaited before the outermost one returns
+// or throws, so a caller sees it done), never inside the one that ended.
 import { Logger } from "@nestjs/common";
 import { AsyncLocalStorage } from "node:async_hooks";
 import pg from "pg";
@@ -36,6 +41,8 @@ interface Scope {
   client: pg.PoolClient;
   // Callbacks to run once the outermost transaction commits.
   after: (() => unknown)[];
+  // Callbacks to run once the outermost transaction ends, either way (shared by its savepoints).
+  ended: (() => Promise<unknown>)[];
   depth: number;
   // Set when this scope's transaction ended: a query made later from a callback that still carries the context (a
   // timer started inside the transaction) goes to the pool, never to a client that was given back.
@@ -141,7 +148,7 @@ export class Db {
   private async transaction<T>(begin: string, work: () => Promise<T>): Promise<T> {
     if (this.closed) throw new DatabaseUnavailable("the database is closed");
     const client = await this.connect();
-    const scope: Scope = { client, after: [], depth: 0, done: false };
+    const scope: Scope = { client, after: [], ended: [], depth: 0, done: false };
     let result: T;
     try {
       await client.query(begin);
@@ -154,12 +161,22 @@ export class Db {
         () => false,
       );
       client.release(rolledBack ? undefined : true);
+      await this.settle(scope.ended);
       throw err;
     }
     scope.done = true;
     client.release();
+    await this.settle(scope.ended);
     this.flush(scope.after);
     return result;
+  }
+
+  // `work` runs once the OUTERMOST transaction this call is made in ends, committed or rolled back -- at once outside
+  // one -- in a transaction of its own; awaited before that transaction returns or throws. A failure is logged.
+  async afterEnd(work: () => Promise<unknown>): Promise<void> {
+    const scope = this.scopes.getStore();
+    if (scope === undefined || scope.done) return this.settle([work]);
+    scope.ended.push(work);
   }
 
   // `work` runs once the transaction this call is made in commits -- at once outside one; never if it rolls back.
@@ -181,7 +198,7 @@ export class Db {
 
   private async savepoint<T>(outer: Scope, work: () => Promise<T>): Promise<T> {
     const name = `sp_${outer.depth + 1}`;
-    const inner: Scope = { client: outer.client, after: [], depth: outer.depth + 1, done: false };
+    const inner: Scope = { client: outer.client, after: [], ended: outer.ended, depth: outer.depth + 1, done: false };
     await outer.client.query(`SAVEPOINT ${name}`);
     try {
       const result = await this.scopes.run(inner, work);
@@ -213,6 +230,13 @@ export class Db {
       return await this.pool.connect();
     } catch (err) {
       throw unavailable(err);
+    }
+  }
+
+  // What runs after the end, one after another, each outside the transaction that ended and in one of its own.
+  private async settle(ended: readonly (() => Promise<unknown>)[]): Promise<void> {
+    for (const work of ended) {
+      await this.scopes.exit(() => this.tx(work)).catch((err: unknown) => this.logger.error(`after the end: ${message(err)}`));
     }
   }
 

@@ -27,6 +27,7 @@ import { DeliveriesService } from "../application/deliveries.service.js";
 import { MissionQueries } from "../application/mission.queries.js";
 import { MissionsService } from "../application/missions.service.js";
 import { TeamService } from "../application/team.service.js";
+import { BY_A_PERSON } from "../domain/origin.js";
 
 // What a browser may show in place (a sandboxed page, never script); everything else downloads.
 const INLINE: Record<string, string> = {
@@ -58,7 +59,7 @@ export class MissionsController {
 
   @Post("missions")
   async create(@Body() body: unknown, @Req() req: Request, @Res({ passthrough: true }) res: Response): Promise<unknown> {
-    const answer = await this.missions.create(ownerActor(), body, req.headers["idempotency-key"]);
+    const answer = await this.missions.create(ownerActor(), body, req.headers["idempotency-key"], BY_A_PERSON);
     return sendStored(res, answer);
   }
 

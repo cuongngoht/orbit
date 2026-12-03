@@ -2268,6 +2268,8 @@ CREATE TABLE workforce.jobs (
   lease_token uuid,
   lease_until timestamptz,
   last_error text,
+  -- Nobody knows how its last try ended (it outran its deadline, or its worker stopped): the next try is told so.
+  uncertain boolean NOT NULL DEFAULT false,
   created_at timestamptz NOT NULL,
   updated_at timestamptz NOT NULL,
   finished_at timestamptz,
@@ -2388,6 +2390,12 @@ CREATE TABLE workforce.mission_inputs (
   PRIMARY KEY (account_id, mission_id),
   FOREIGN KEY (account_id, mission_id) REFERENCES workforce.missions (account_id, id)
 );
+-- What a mission was given is what it was given: never changed nor removed once kept.
+CREATE FUNCTION workforce.mission_input_never_changes() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+  RAISE EXCEPTION 'a mission''s input never changes' USING ERRCODE = 'P0001';
+END $$;
+CREATE TRIGGER mission_inputs_fixed BEFORE UPDATE OR DELETE ON workforce.mission_inputs FOR EACH ROW EXECUTE FUNCTION workforce.mission_input_never_changes();
 `;
 
 // 0.8.0 is Orbit Web's first PostgreSQL release: ONE initial migration (the owner's decision -- no database of an earlier

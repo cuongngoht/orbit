@@ -9,6 +9,7 @@ import type { ApprovalView, FindingList } from "@orbit-web/contracts";
 import { fingerprintOf } from "@orbit-web/governance-core";
 import { systemContext } from "../../src/modules/auth/principal.js";
 import { ApprovalService, type Executor } from "../../src/modules/governance/approvals.service.js";
+import { Db } from "../../src/infra/db/db.js";
 import { sha256, type ApprovalRecord } from "../../src/infra/governance/stores.js";
 import { startHarness, type Browser, type Harness } from "../../src/testing/harness.js";
 
@@ -23,6 +24,8 @@ describe("an approval is spent with its effect, or not at all", () => {
   let inside: Executor["commitInConsume"] = undefined;
   let why: string | null = null;
   let unworkable = false;
+  // Whether the action was worked out again inside the transaction that spends its approval.
+  const workedOutInside: boolean[] = [];
 
   // An action of the account asked for by one of Orbit Web's own tasks, as an intake would ask it.
   const ask = async (action: "delivery.send" | "email.send", params: Record<string, string>): Promise<ApprovalRecord> =>
@@ -55,17 +58,22 @@ describe("an approval is spent with its effect, or not at all", () => {
     await h.sql("DROP TRIGGER IF EXISTS test_fail_outcome ON governance.approvals");
     await h.sql("CREATE TRIGGER test_fail_outcome BEFORE UPDATE ON governance.approvals FOR EACH ROW EXECUTE FUNCTION public.test_fail_outcome()");
     const db = h.sql.bind(h);
+    const orbitDb = h.app.get(Db);
     approvals.registerExecutor("email.send", {
       fingerprintNow: async (a) => {
+        workedOutInside.push(orbitDb.inTransaction());
         if (unworkable) throw new Error("the mailbox's sign-in could not be read");
         return a.fingerprint;
       },
-      revalidate: async () => why,
-      commitInConsume: async (ctx, a) => (inside === undefined ? { ok: true, outcome: "nothing to do" } : inside(ctx, a)),
+      revalidate: async () => {
+        workedOutInside.push(orbitDb.inTransaction());
+        return why;
+      },
+      commitInConsume: async (a) => (inside === undefined ? { ok: true, outcome: "nothing to do" } : inside(a)),
     });
     approvals.registerExecutor("delivery.send", {
       fingerprintNow: async (a) => a.fingerprint,
-      commitInConsume: async (_ctx, a) => {
+      commitInConsume: async (a) => {
         await db("INSERT INTO public.test_effects (note) VALUES ($1)", [`delivered ${String(a.params.deliveryId)}`]);
         return { ok: true, outcome: "crash after the effect" };
       },
@@ -83,7 +91,8 @@ describe("an approval is spent with its effect, or not at all", () => {
   });
 
   test("granted, an action of Orbit Web's own is carried out in the transaction that spends its approval", async () => {
-    inside = async (_ctx, a) => {
+    workedOutInside.length = 0;
+    inside = async (a) => {
       await h.sql("INSERT INTO public.test_effects (note) VALUES ($1)", [`sent ${String(a.params.outboundId)}`]);
       return { ok: true, outcome: "mail made ready" };
     };
@@ -95,9 +104,12 @@ describe("an approval is spent with its effect, or not at all", () => {
     assert.deepEqual(await effects(), ["sent out-1"]);
     const executed = await h.sql("SELECT event_type FROM governance.audit_events WHERE data->>'approvalId' = $1 ORDER BY seq", [a.id]);
     assert.deepEqual(executed.map((e) => e.event_type), ["approval.requested", "approval.granted", "approval.consumed", "protected.executing", "protected.completed"]);
+    // What it would do, and whether it may still run, are worked out in the transaction that commits the effect -- not
+    // a moment before it, when a grant revoked in between would go unseen.
+    assert.deepEqual(workedOutInside, [true, true]);
   });
 
-  test("an effect that throws is rolled back to its savepoint: the approval is spent on that try, and the failure is recorded", async () => {
+  test("an effect that throws is rolled back to its savepoint: the approval is spent on that try, the failure is recorded, and what waits on it hears it failed", async () => {
     inside = async () => {
       await h.sql("INSERT INTO public.test_effects (note) VALUES ('half an effect')");
       throw new Error("the intent could not be made ready");
@@ -108,6 +120,9 @@ describe("an approval is spent with its effect, or not at all", () => {
     assert.deepEqual([v.state, v.outcome], ["consumed", "the intent could not be made ready"]);
     assert.equal((await effects()).includes("half an effect"), false, "nothing of a failed effect is left");
     assert.equal((await h.sql("SELECT count(*)::int AS n FROM governance.audit_events WHERE event_type = 'protected.failed' AND data->>'approvalId' = $1", [a.id]))[0]?.n, 1);
+    // What the effect would have settled went with its savepoint: what waits on the approval hears it ended without it.
+    const settled = await h.sql("SELECT payload FROM workforce.events WHERE type = 'ApprovalSettled' AND payload->>'approvalId' = $1", [a.id]);
+    assert.deepEqual(settled.map((e) => (e.payload as { state: string }).state), ["failed"]);
   });
 
   test("a crash after the effect, before the consumption commits, leaves neither: the approval unspent and no effect", async () => {

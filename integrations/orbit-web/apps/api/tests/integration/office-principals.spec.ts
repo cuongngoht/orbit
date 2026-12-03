@@ -7,6 +7,7 @@
 // decides on work in progress -- an automation or an external system that may GIVE work never accepts it -- and a
 // command the policy refuses cites a decision the account's chain holds.
 import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
 import { after, before, describe, test } from "node:test";
 import { DEFAULT_PRESETS, type AssignmentView, type Department, type EmployeeDetail, type MissionAccepted, type MissionDetail, type FindingList, type PolicyOverview, type RevisionView, type RuntimeConnection } from "@orbit-web/contracts";
 import type { Constitution } from "@orbit-web/governance-core";
@@ -190,7 +191,7 @@ describe("an employee acts as itself: decisions on its own principal, proposals 
     assert.equal((await b.send("POST", `/api/governance/revisions/${d.id}/validate`, {})).status, 200);
     const read = (await b.get(`/api/governance/revisions/${d.id}`)).body as RevisionView;
     assert.equal((await b.send("POST", `/api/governance/revisions/${d.id}/publish`, { digest: read.digest, base: current.id, acknowledgedRisk: read.impact?.risk ?? "high" })).status, 200);
-    const refusal: unknown = await missions.create(automation, { title: "Automated", goal: "Automated work", targetEmployeeId: kai.id, whenBusy: "enqueue", deliverables: [{ name: "report.md", required: true }], acceptanceCriteria: [] }, "automated-key-1").then(() => null, (e: unknown) => e);
+    const refusal: unknown = await missions.create(automation, { title: "Automated", goal: "Automated work", targetEmployeeId: kai.id, whenBusy: "enqueue", deliverables: [{ name: "report.md", required: true }], acceptanceCriteria: [] }, "automated-key-1", { kind: "schedule", scheduleId: randomUUID(), occurrenceId: randomUUID() }).then(() => null, (e: unknown) => e);
     assert.ok(refusal instanceof DomainError && refusal.code === "policy_denied", String(refusal));
     const decisionId = (refusal.details as { decisionId: string }).decisionId;
     const cited = await h.sql("SELECT event_type, outcome, data->>'cause' AS cause FROM audit_events WHERE account_id = $1 AND decision_id = $2 ORDER BY seq", [accountId, decisionId]);

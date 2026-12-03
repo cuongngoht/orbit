@@ -50,7 +50,7 @@ import { allEnded, DONE } from "../domain/team.js";
 import { OrgReader } from "../infrastructure/org.reader.js";
 import { ClarificationsService } from "./clarifications.service.js";
 import { assertPerson, OfficeGovernance, systemActor, type Actor } from "../../shared/application/commands.js";
-import { conflictWith, DomainError, invalid, missing, stale, unprocessable, type RaisedEvent } from "../../shared/domain.js";
+import { conflictWith, DomainError, invalid, missing, refused, stale, unprocessable, type RaisedEvent } from "../../shared/domain.js";
 
 const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
 import { EventDispatcher } from "../../shared/infrastructure/consumers.js";
@@ -60,7 +60,7 @@ import { EmployeeEligibility, type Eligibility } from "../../workforce/applicati
 import { HiringService } from "../../workforce/application/hiring.service.js";
 import { Assignment, type Pinned } from "../domain/assignment.js";
 import { Mission } from "../domain/mission.js";
-import { BY_A_PERSON, originRecord, type MissionOrigin, type TemplatePin } from "../domain/origin.js";
+import { originFits, originRecord, type MissionOrigin, type TemplatePin } from "../domain/origin.js";
 import { MissionInputRepository } from "../infrastructure/mission-inputs.js";
 import { DecisionRepository } from "../infrastructure/decisions.js";
 import { AssignmentRepository, HandoffRepository, MissionRepository } from "../infrastructure/repositories.js";
@@ -75,6 +75,9 @@ const AGING_MINUTES = 30;
 export interface FromTemplate {
   template: TemplatePin;
   input: TemplateInput;
+  // What only a FIRST request is held to (the template still active): a replay of its key answers what it was answered,
+  // whatever became of the template since.
+  whenFirst?: () => Promise<void>;
 }
 
 const canonical = (v: unknown): string => {
@@ -136,9 +139,11 @@ export class MissionsService implements OnModuleInit, RunOutcomes {
 
   // ---- giving work ------------------------------------------------------------------------------------------------
 
-  // `origin`: who or what gave it (a person, a schedule's occurrence, the CEO conversation). `from`: the template revision
-  // it is made from and its input (a template's mission: its key answers the same template revision and input again).
-  async create(actor: Actor, body: unknown, key: unknown, origin: MissionOrigin = BY_A_PERSON, from: FromTemplate | null = null): Promise<StoredAnswer> {
+  // `origin`: who or what gave it (a person, a schedule's occurrence, the CEO conversation) -- said by every caller, and a
+  // person's only when the actor is the account's owner. `from`: the template revision it is made from and its input (a
+  // template's mission: its key answers the same template revision and input again).
+  async create(actor: Actor, body: unknown, key: unknown, origin: MissionOrigin, from: FromTemplate | null = null): Promise<StoredAnswer> {
+    if (!originFits(origin, actor.principal.kind)) throw refused("origin_not_a_person", "Only a person gives a person's mission: whatever else gives one says where it came from.");
     if (isRecord(body) && body.target !== undefined && body.targetEmployeeId !== undefined) {
       const t = body.target as { kind?: unknown; employeeId?: unknown };
       if (t?.kind !== "employee" || t.employeeId !== body.targetEmployeeId) throw unprocessable("target_conflict", "target and targetEmployeeId name different employees: send one of them.");
@@ -155,6 +160,7 @@ export class MissionsService implements OnModuleInit, RunOutcomes {
         // A replay answers what the first request was answered, even after the slot moved.
         const prior = await this.idempotency.begin(scope, asked);
         if (prior !== null) return prior;
+        await from?.whenFirst?.();
         const resolved = await this.resolveTarget(orbitId, req.target, req.expectedAssignee ?? null);
         const employeeId = resolved.employeeId;
         await this.governance.authorize(actor, "work.assign", employeeId, { employee: employeeId });
@@ -196,8 +202,10 @@ export class MissionsService implements OnModuleInit, RunOutcomes {
       });
     } catch (err) {
       // A refusal is the answer to this key too: the same request again gets the same answer, without running again.
+      // Kept once the outermost transaction ends (a caller's that holds this one cannot take it back), never over an
+      // answer the key was given meanwhile.
       if (err instanceof DomainError && ["employee_busy", "employee_ineligible", "target_changed", "no_ceo", "no_manager", "appointment_suspended", "not_working", "ceo_needs_departments", "assistant_not_assignable"].includes(err.code)) {
-        await this.db.tx(() => this.idempotency.complete(scope, asked, { status: 409, body: { error: { code: err.code, message: err.message, details: err.details } } })).catch(() => undefined);
+        await this.idempotency.refused(scope, asked, { status: 409, body: { error: { code: err.code, message: err.message, details: err.details } } }).catch(() => undefined);
       }
       throw err;
     }

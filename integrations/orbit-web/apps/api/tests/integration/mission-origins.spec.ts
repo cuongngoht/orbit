@@ -8,11 +8,14 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { after, before, describe, test } from "node:test";
-import { DEFAULT_PRESETS, type AssignmentView, type EmployeeDetail, type MissionAccepted, type MissionDetail, type MissionTemplateRevisionView, type MissionTemplateView, type RuntimeConnection, type ScheduleView } from "@orbit-web/contracts";
+import { DEFAULT_PRESETS, type AssignmentView, type Department, type EmployeeDetail, type MissionAccepted, type MissionDetail, type MissionTemplateRevisionView, type MissionTemplateView, type RuntimeConnection, type ScheduleView } from "@orbit-web/contracts";
 import { AttemptInputs } from "../../src/contexts/execution/application/attempt-inputs.js";
 import { AttemptManifest } from "../../src/contexts/execution/infrastructure/attempt-manifest.js";
 import { SANDBOX_PROVIDER } from "../../src/contexts/execution/application/sandbox.port.js";
-import { systemActor } from "../../src/contexts/shared/application/commands.js";
+import { deferredOwnerActor, systemActor } from "../../src/contexts/shared/application/commands.js";
+import { Idempotency } from "../../src/contexts/shared/infrastructure/idempotency.js";
+import { MissionsService } from "../../src/contexts/work/application/missions.service.js";
+import { Db } from "../../src/infra/db/db.js";
 import { DomainError } from "../../src/contexts/shared/domain.js";
 import { MissionTemplatesService } from "../../src/contexts/work/application/mission-templates.service.js";
 import { SchedulesService } from "../../src/contexts/work/application/schedules.service.js";
@@ -49,7 +52,7 @@ describe("mission origins, MissionCompleted, and mission templates", () => {
   const seen: Record<string, string[]> = {};
   const note = (who: string, what: string) => (seen[who] ??= []).push(what);
 
-  const hire = async (name: string, canDelegate = false): Promise<string> => {
+  const hire = async (name: string, canDelegate = false, departmentId: string | null = null): Promise<string> => {
     const model = connection.catalog.models[0];
     assert.ok(model !== undefined);
     const r = await b.send("POST", "/api/employees", {
@@ -58,6 +61,7 @@ describe("mission origins, MissionCompleted, and mission templates", () => {
       resources: DEFAULT_PRESETS[0]?.profile,
       skipProbation: true,
       skipReason: "a test employee",
+      ...(departmentId !== null ? { departmentId } : {}),
     });
     assert.equal(r.status, 201, JSON.stringify(r.body));
     ids[name] = (await eventually(async () => (await b.get(`/api/employees/${(r.body as EmployeeDetail).id}`)).body as EmployeeDetail, (x) => x.sandbox.state === "READY")).id;
@@ -77,6 +81,8 @@ describe("mission origins, MissionCompleted, and mission templates", () => {
     (await h.sql("SELECT seq, payload FROM workforce.events WHERE account_id = $1 AND mission_id = $2 AND type = $3 ORDER BY seq", [accountId, missionId, type])).map((r) => ({ seq: Number(r.seq), payload: r.payload as Record<string, unknown> }));
   const templates = () => h.app.get(MissionTemplatesService);
   const automation = () => systemActor(accountId, "automation:test", `test:${Date.now()}`);
+  // The account's owner, acting through the service as their own click does (a template's mission given by a person).
+  const person = () => deferredOwnerActor({ kind: "owner", accountId, userId: "u", sessionId: "s", username: "octo", fullName: "Octo", email: "o@x", csrfToken: "c", expiresAt: new Date(Date.now() + 60_000).toISOString() }, `test:${Date.now()}`);
 
   before(async () => {
     h = await startHarness({ overrides: [[SANDBOX_PROVIDER, sandbox]], env: FAST });
@@ -230,7 +236,7 @@ describe("mission origins, MissionCompleted, and mission templates", () => {
     // Retired, and active again.
     const retired = await b.send("PATCH", `/api/automation/templates/${t.id}`, { state: "retired" }, ifMatch(4));
     assert.deepEqual([(retired.body as MissionTemplateView).state, (retired.body as MissionTemplateView).revision], ["retired", 2]);
-    await assert.rejects(() => templates().createMission(automation(), { id: t.id, revision: 2 }, {}, "origin-test:retired", BY_A_PERSON), refusedWith("template_retired"));
+    await assert.rejects(() => templates().createMission(person(), { id: t.id, revision: 2 }, {}, "origin-test:retired", BY_A_PERSON), refusedWith("template_retired"));
     assert.equal((await b.send("PATCH", `/api/automation/templates/${t.id}`, { state: "active" }, ifMatch(5))).status, 200);
 
     // Recorded; another account sees nothing of it, and cannot aim a template at this account's employee.
@@ -257,18 +263,18 @@ describe("mission origins, MissionCompleted, and mission templates", () => {
     // An input that does not fit is refused, naming the field, never the value: nothing is made.
     const missionsBefore = Number((await h.sql("SELECT count(*) AS n FROM workforce.missions WHERE account_id = $1", [accountId]))[0]?.n);
     await assert.rejects(
-      () => templates().createMission(automation(), pin, { customer: SECRET_CUSTOMER, amount: -1 }, "origin-test:bad-input", BY_A_PERSON),
+      () => templates().createMission(person(), pin, { customer: SECRET_CUSTOMER, amount: -1 }, "origin-test:bad-input", BY_A_PERSON),
       (err: unknown) => err instanceof DomainError && err.code === "input_invalid" && /amount must be at least 0/.test(err.message) && !err.message.includes(SECRET_CUSTOMER),
     );
-    await assert.rejects(() => templates().createMission(automation(), pin, { ...input, note: "x" }, "origin-test:extra", BY_A_PERSON), refusedWith("input_invalid"));
+    await assert.rejects(() => templates().createMission(person(), pin, { ...input, note: "x" }, "origin-test:extra", BY_A_PERSON), refusedWith("input_invalid"));
     assert.equal(Number((await h.sql("SELECT count(*) AS n FROM workforce.missions WHERE account_id = $1", [accountId]))[0]?.n), missionsBefore);
 
-    const answer = await templates().createMission(automation(), pin, input, "origin-test:first", BY_A_PERSON);
+    const answer = await templates().createMission(person(), pin, input, "origin-test:first", BY_A_PERSON);
     assert.equal(answer.status, 201, JSON.stringify(answer.body));
     const id = (answer.body as MissionAccepted).missionId;
     // The same key and input: the same answer; the same key and another input: refused.
-    assert.deepEqual(await templates().createMission(automation(), pin, input, "origin-test:first", BY_A_PERSON), answer);
-    await assert.rejects(() => templates().createMission(automation(), pin, { ...input, amount: 1 }, "origin-test:first", BY_A_PERSON), refusedWith("idempotency_conflict"));
+    assert.deepEqual(await templates().createMission(person(), pin, input, "origin-test:first", BY_A_PERSON), answer);
+    await assert.rejects(() => templates().createMission(person(), pin, { ...input, amount: 1 }, "origin-test:first", BY_A_PERSON), refusedWith("idempotency_conflict"));
     assert.equal(Number((await h.sql("SELECT count(*) AS n FROM workforce.missions WHERE account_id = $1", [accountId]))[0]?.n), missionsBefore + 1);
 
     const m = await until(id, (x) => root(x).state === "AWAITING_ACCEPTANCE");
@@ -306,7 +312,7 @@ describe("mission origins, MissionCompleted, and mission templates", () => {
     const made = await b.send("POST", "/api/automation/templates", { name: "Team request", document: { title: "A team answer", goal: "[lead] Answer with your team.", target: { kind: "employee", employeeId: ids.Lena }, deliverables: [{ name: "report.md", required: true }], inputSchema: { type: "object", properties: { ticket: { type: "string" } }, required: ["ticket"] } } });
     assert.equal(made.status, 201, JSON.stringify(made.body));
     const t = made.body as MissionTemplateView;
-    const answer = await templates().createMission(automation(), { id: t.id, revision: t.revision }, { ticket: "T-1001" }, "origin-test:team", BY_A_PERSON);
+    const answer = await templates().createMission(person(), { id: t.id, revision: t.revision }, { ticket: "T-1001" }, "origin-test:team", BY_A_PERSON);
     const id = (answer.body as MissionAccepted).missionId;
     const m = await until(id, (x) => root(x).state === "AWAITING_ACCEPTANCE", 60_000);
     const part = m.assignments.find((a) => a.unitKey === "part") as AssignmentView;
@@ -322,5 +328,64 @@ describe("mission origins, MissionCompleted, and mission templates", () => {
     const completed = await events(id, "MissionCompleted");
     assert.equal(completed.length, 1);
     assert.equal(completed[0]?.payload.rootAssignmentId, root(m).id);
+  });
+  test("a mission is a person's only when a person gives it: anything else that gives one says where it came from", async () => {
+    const body = { title: "Nobody's", goal: "Nothing.", targetEmployeeId: ids.Ana, whenBusy: "enqueue", deliverables: [{ name: "report.md", required: true }] };
+    await assert.rejects(() => h.app.get(MissionsService).create(automation(), body, "origin-test:not-a-person", BY_A_PERSON), refusedWith("origin_not_a_person"));
+    const made = await b.send("POST", "/api/automation/templates", { name: "Anybody's", document: { title: "Anybody's", goal: "Nothing.", target: { kind: "employee", employeeId: ids.Ana }, deliverables: [{ name: "report.md", required: true }] } });
+    const t = made.body as MissionTemplateView;
+    await assert.rejects(() => templates().createMission(automation(), { id: t.id, revision: t.revision }, {}, "origin-test:not-a-person-2", BY_A_PERSON), refusedWith("origin_not_a_person"));
+  });
+
+  test("a template mission's key answers what it was answered, whatever became of its template since", async () => {
+    const made = await b.send("POST", "/api/automation/templates", { name: "Replayed", document: { title: "Replayed", goal: "Nothing.", target: { kind: "employee", employeeId: ids.Ana }, deliverables: [{ name: "report.md", required: true }] } });
+    const t = made.body as MissionTemplateView;
+    const pin = { id: t.id, revision: t.revision };
+    const first = await templates().createMission(person(), pin, {}, "origin-test:replayed", BY_A_PERSON);
+    assert.ok([201, 202].includes(first.status), JSON.stringify(first.body));
+    assert.equal((await b.send("PATCH", `/api/automation/templates/${t.id}`, { state: "retired" }, ifMatch(t.version))).status, 200);
+    assert.deepEqual(await templates().createMission(person(), pin, {}, "origin-test:replayed", BY_A_PERSON), first, "the key's answer, not the template's state now");
+    await assert.rejects(() => templates().createMission(person(), pin, {}, "origin-test:replayed-new", BY_A_PERSON), refusedWith("template_retired"));
+  });
+
+  test("a template mission refused keeps its refusal under its key, though the transaction it was refused in rolled back", async () => {
+    const dept = ((await b.send("POST", "/api/office/departments", { name: "Billing" })).body as Department).id;
+    const made = await b.send("POST", "/api/automation/templates", { name: "Billing request", document: { title: "Billing request", goal: "Nothing.", target: { kind: "department", departmentId: dept }, deliverables: [{ name: "report.md", required: true }] } });
+    assert.equal(made.status, 201, JSON.stringify(made.body));
+    const t = made.body as MissionTemplateView;
+    const pin = { id: t.id, revision: t.revision };
+    await assert.rejects(() => templates().createMission(person(), pin, {}, "origin-test:refused", BY_A_PERSON), refusedWith("no_manager"));
+    // Its cause gone, the same request under the same key is answered as it was: nothing is made.
+    const manager = await b.send("POST", "/api/office/appointments", { role: "manager", departmentId: dept, employeeId: await hire("Bao", false, dept), reason: "billing" });
+    assert.equal(manager.status, 201, JSON.stringify(manager.body));
+    const missionsBefore = Number((await h.sql("SELECT count(*) AS n FROM workforce.missions WHERE account_id = $1", [accountId]))[0]?.n);
+    const again = await templates().createMission(person(), pin, {}, "origin-test:refused", BY_A_PERSON);
+    assert.equal(again.status, 409, JSON.stringify(again.body));
+    assert.equal((again.body as { error: { code: string } }).error.code, "no_manager");
+    assert.equal(Number((await h.sql("SELECT count(*) AS n FROM workforce.missions WHERE account_id = $1", [accountId]))[0]?.n), missionsBefore);
+    // A new key is a new request.
+    const fresh = await templates().createMission(person(), pin, {}, "origin-test:refused-fresh", BY_A_PERSON);
+    assert.ok([201, 202].includes(fresh.status), JSON.stringify(fresh.body));
+  });
+
+  test("a refusal kept for a key never replaces the answer the key was given in between", async () => {
+    const idem = h.app.get(Idempotency);
+    const db = h.app.get(Db);
+    const scope = { orbitId: accountId, actor: "owner:test", operation: "missions.create", key: `race-${Date.now()}` };
+    const request = { title: "Raced" };
+    await db.tx(async () => {
+      assert.equal(await idem.begin(scope, request), null);
+      await idem.complete(scope, request, { status: 201, body: { missionId: "the one made" } });
+    });
+    // A refusal of the same request, decided before that answer and kept after it.
+    await idem.refused(scope, request, { status: 409, body: { error: { code: "employee_busy" } } });
+    assert.deepEqual(await db.tx(() => idem.begin(scope, request)), { status: 201, body: { missionId: "the one made" } });
+  });
+
+  test("what a mission was given never changes", async () => {
+    const kept = await h.sql("SELECT mission_id FROM workforce.mission_inputs WHERE account_id = $1 LIMIT 1", [accountId]);
+    assert.equal(kept.length, 1);
+    await assert.rejects(() => h.sql("UPDATE workforce.mission_inputs SET input = '{}' WHERE account_id = $1 AND mission_id = $2", [accountId, String(kept[0]?.mission_id)]), /never changes/);
+    await assert.rejects(() => h.sql("DELETE FROM workforce.mission_inputs WHERE account_id = $1 AND mission_id = $2", [accountId, String(kept[0]?.mission_id)]), /never changes/);
   });
 });

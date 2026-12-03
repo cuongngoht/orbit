@@ -12,9 +12,10 @@
 // (0.8.2) Before an approval is spent, its executor may say the action is no longer CURRENT -- decided again under the
 // policy in effect for the original requester, its grant revoked, what it would send changed: ACTION_NOT_CURRENT, the
 // approval is not spent, and that is never a replay. An action whose effect is Orbit Web's own (a mission created, an
-// intent made ready) is carried out INSIDE the transaction that spends its approval, so both commit or neither does.
-// An approval settled without its action -- rejected, expired -- is an integration event (ApprovalSettled) that what
-// waits on it hears; a sweep expires approvals nobody reads.
+// intent made ready) is worked out again and carried out INSIDE the transaction that spends its approval, so what was
+// checked is what commits, and the approval and its effect commit together or not at all. An approval settled without
+// its action -- rejected, expired, or spent on an effect that failed -- is an integration event (ApprovalSettled) that
+// what waits on it hears; a sweep expires approvals nobody reads.
 import { HttpStatus, Inject, Injectable, Logger } from "@nestjs/common";
 import { askRefusal, consumeRefusal, decideRefusal, stateAt, type ActionKind } from "@orbit-web/governance-core";
 import { checkApprovalDecision, type ApprovalView } from "@orbit-web/contracts";
@@ -25,6 +26,7 @@ import { Db } from "../../infra/db/db.js";
 import { ApprovalStore, type ApprovalRecord } from "../../infra/governance/stores.js";
 import { appendEvents } from "../../contexts/shared/infrastructure/outbox.js";
 import { auditPrincipalOf, labelOf, systemContext, type GovernanceContext } from "../auth/principal.js";
+import { redactSecrets } from "../../infra/security/redact.js";
 import { AuditService } from "./audit.service.js";
 
 // How long a request waits for the owner, and a granted approval for its action.
@@ -44,15 +46,18 @@ export interface Executor {
   // checked again. A reason refuses the approval's consumption as ACTION_NOT_CURRENT. Absent: the fingerprint is all.
   revalidate?(approval: ApprovalRecord): Promise<string | null>;
   // (0.8.2) The action's own effect inside Orbit Web, in the transaction that spends its approval (a savepoint of it):
-  // the approval and what it did commit together. It settles what it acts for itself -- a failure it can name is a
-  // result, not a throw; a throw rolls its savepoint back and is recorded as the action's failure. Exactly one of this
-  // and `run`.
-  commitInConsume?(ctx: GovernanceContext, approval: ApprovalRecord): Promise<ExecutionResult>;
-  // An effect outside Orbit Web (a push): carried out once the approval is spent, with the approver's context.
+  // the approval and what it did commit together. It acts as the ORIGINAL requester, rebuilt from its own record (as
+  // `revalidate` decides as them) -- never as whoever presented the approval -- and settles what it acts for itself: a
+  // failure it can name is a result, not a throw. A throw rolls its savepoint back, is recorded as the action's
+  // failure, and is said to what waits on the approval (ApprovalSettled, failed). Exactly one of this and `run`.
+  commitInConsume?(approval: ApprovalRecord): Promise<ExecutionResult>;
+  // An effect outside Orbit Web (a push): carried out once the approval is spent. `ctx` is whoever presented it -- the
+  // owner who granted it, or the run that presented it -- for the record; it is no authority to act as.
   run?(ctx: GovernanceContext, approval: ApprovalRecord): Promise<ExecutionResult>;
 }
 
-const brief = (err: unknown, max: number): string => (err instanceof Error ? err.message : String(err)).slice(0, max);
+// What a failure said, with anything shaped like a credential masked (it is kept with the approval and said back).
+const brief = (err: unknown, max: number): string => redactSecrets(err instanceof Error ? err.message : String(err)).slice(0, max);
 
 // An approval's aggregate in the office journal: the uuid its id is made of (`apr-<uuid>`).
 const aggregateOf = (approvalId: string): string => (approvalId.startsWith("apr-") ? approvalId.slice(4) : approvalId);
@@ -192,7 +197,7 @@ export class ApprovalService {
   }
 
   // What waits on an approval hears it ended without its action (in the transaction of the move).
-  private async settled(a: ApprovalRecord, state: "rejected" | "expired", actor: string): Promise<void> {
+  private async settled(a: ApprovalRecord, state: "rejected" | "expired" | "failed", actor: string): Promise<void> {
     await appendEvents(this.db, { orbitId: a.accountId, actor, correlationId: `approval:${a.id}` }, [{ type: "ApprovalSettled", aggregateType: "approval", aggregateId: aggregateOf(a.id), aggregateVersion: 1, payload: { approvalId: a.id, action: a.action, state } }]);
   }
 
@@ -203,7 +208,10 @@ export class ApprovalService {
     const approval = await this.existing(accountId, id);
     const executor = this.executors.get(approval.action);
     if (executor === undefined) throw new ApiError(HttpStatus.CONFLICT, "no_executor", `Nothing in Orbit Web carries out ${approval.action}.`);
-    const spent = await this.consume(ctx, accountId, id, await this.current(executor, approval), executor);
+    // An effect outside Orbit Web is worked out before its approval is spent (that may ask the outside: a remote's head);
+    // one of Orbit Web's own is worked out inside the transaction that spends it and commits the effect.
+    const before = executor.commitInConsume === undefined ? await this.current(executor, approval) : null;
+    const spent = await this.consume(ctx, accountId, id, before, executor);
     const result = spent.result ?? (await this.runOutside(ctx, executor, spent.approval));
     this.changed(accountId, id, result.ok ? "completed" : "failed");
     if (!result.ok) this.logger.warn(`approval ${id}: ${result.outcome}`);
@@ -212,16 +220,20 @@ export class ApprovalService {
 
   // The action as it stands now: its fingerprint, and why it may no longer run (an error working either out is a reason
   // -- the action is not current -- never a different action, which is what a mismatch says).
+  // Inside the spending transaction each is a savepoint of its own: a statement that fails is a reason, and leaves the
+  // transaction usable.
   private async current(executor: Executor, approval: ApprovalRecord): Promise<{ fingerprint: string | null; why: string | null }> {
+    const guarded = <T>(work: () => Promise<T>): Promise<T> => (this.db.inTransaction() ? this.db.tx(work) : work());
     let fingerprint: string;
     try {
-      fingerprint = await executor.fingerprintNow(approval);
+      fingerprint = await guarded(() => executor.fingerprintNow(approval));
     } catch (err) {
       return { fingerprint: null, why: brief(err, 200) || "its action could not be worked out" };
     }
-    if (executor.revalidate === undefined) return { fingerprint, why: null };
+    const revalidate = executor.revalidate?.bind(executor);
+    if (revalidate === undefined) return { fingerprint, why: null };
     try {
-      return { fingerprint, why: await executor.revalidate(approval) };
+      return { fingerprint, why: await guarded(() => revalidate(approval)) };
     } catch (err) {
       return { fingerprint, why: brief(err, 200) || "it could not be checked again" };
     }
@@ -255,33 +267,40 @@ export class ApprovalService {
     return result;
   }
 
-  // Spends the approval -- once, on the action as it stands now -- and, for an action whose effect is Orbit Web's own,
-  // carries it out in the same transaction.
-  private async consume(ctx: GovernanceContext, accountId: string, id: string, now: { fingerprint: string | null; why: string | null }, executor: Executor): Promise<{ approval: ApprovalRecord; result: ExecutionResult | null }> {
+  // Spends the approval -- once, on the action as it stands now (`before`, or worked out here, inside the transaction) --
+  // and, for an action whose effect is Orbit Web's own, carries it out in the same transaction.
+  private async consume(ctx: GovernanceContext, accountId: string, id: string, before: { fingerprint: string | null; why: string | null } | null, executor: Executor): Promise<{ approval: ApprovalRecord; result: ExecutionResult | null }> {
     const at = new Date().toISOString();
-    const outcome = await this.db.tx(async (): Promise<{ approval: ApprovalRecord; result: ExecutionResult | null } | { refused: string }> => {
+    const outcome = await this.db.tx(async (): Promise<{ approval: ApprovalRecord; result: ExecutionResult | null } | { refused: string; why: string | null }> => {
       const a = await this.existing(accountId, id);
       const about = this.about(a);
+      const now = before ?? (await this.current(executor, a));
       const refusal = consumeRefusal(a, now.fingerprint, at, now.why === null);
       if (refusal !== null) {
         await this.audit.record(ctx, { type: "approval.consume.refused", outcome: "refused", ...about, data: { approvalId: id, fingerprint: a.fingerprint, cause: refusal } });
-        return { refused: refusal };
+        return { refused: refusal, why: now.why };
       }
       if (!(await this.store.transition(accountId, id, "granted", "consumed", { consumedAt: at }))) {
         await this.audit.record(ctx, { type: "approval.consume.refused", outcome: "refused", ...about, data: { approvalId: id, fingerprint: a.fingerprint, cause: "APPROVAL_CONSUMED" } });
-        return { refused: "APPROVAL_CONSUMED" };
+        return { refused: "APPROVAL_CONSUMED", why: null };
       }
       await this.audit.record(ctx, { type: "approval.consumed", outcome: "consumed", ...about, data: { approvalId: id, fingerprint: a.fingerprint } });
       const consumed: ApprovalRecord = { ...a, state: "consumed", consumedAt: at };
       const inside = executor.commitInConsume?.bind(executor);
       if (inside === undefined) return { approval: consumed, result: null };
       await this.executing(ctx, consumed);
-      const result = await this.db.tx(() => inside(ctx, consumed)).catch((err: unknown): ExecutionResult => ({ ok: false, outcome: brief(err, 300) || "failed" }));
+      let threw = false;
+      const result = await this.db.tx(() => inside(consumed)).catch((err: unknown): ExecutionResult => {
+        threw = true;
+        return { ok: false, outcome: brief(err, 300) || "failed" };
+      });
       await this.executed(ctx, consumed, result);
+      // What the effect would have settled went with its savepoint: what waits on the approval hears it ended without it.
+      if (threw) await this.settled(consumed, "failed", labelOf(ctx.principal));
       return { approval: consumed, result };
     });
     if ("refused" in outcome) {
-      const why = outcome.refused === "ACTION_NOT_CURRENT" && now.why !== null ? `: ${now.why}.` : "";
+      const why = outcome.refused === "ACTION_NOT_CURRENT" && outcome.why !== null ? `: ${outcome.why}.` : "";
       throw new ApiError(HttpStatus.CONFLICT, outcome.refused.toLowerCase(), `${REFUSALS[outcome.refused] ?? "This approval cannot be spent."}${why}`);
     }
     return outcome;

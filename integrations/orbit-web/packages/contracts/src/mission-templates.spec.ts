@@ -123,6 +123,15 @@ test("a template's document: the owner's words, a target, what is handed in, and
   refused(checkMissionTemplateDocument({ title: "T", goal: "G", target: { kind: "ceo" }, inputSchema: { type: "object", properties: { a: { type: "string", pattern: "x" } } } }), /not pattern/);
 });
 
+test("a template's whole document is at most 64 KB as JSON: refused as such, never left for the database to refuse", () => {
+  const values = (f: number) => Array.from({ length: TEMPLATE_LIMITS.enumValues }, (_, i) => `${f}-${i}-${"v".repeat(TEMPLATE_LIMITS.enumLength - 12)}`);
+  const properties = Object.fromEntries(Array.from({ length: 4 }, (_, f) => [`choice${f}`, { type: "string", enum: values(f) }]));
+  // Each field is within its own bounds; together they are more than a template keeps.
+  refused(checkMissionTemplateDocument({ title: "T", goal: "G", target: { kind: "ceo" }, inputSchema: { type: "object", properties } }), /document is larger than 65536 bytes as JSON/);
+  const one = Object.fromEntries(Object.entries(properties).slice(0, 1));
+  ok(checkMissionTemplateDocument({ title: "T", goal: "G", target: { kind: "ceo" }, inputSchema: { type: "object", properties: one } }));
+});
+
 test("a template is created with a name and a document, and changed by a name, a document or its state", () => {
   const document = { title: "T", goal: "G", target: { kind: "ceo" } };
   assert.equal(ok(checkCreateMissionTemplate({ name: "Customer request", document })).name, "Customer request");

@@ -25,6 +25,7 @@ import { Db, type Row } from "../../../infra/db/db.js";
 import { systemContext, type GovernanceContext } from "../../../modules/auth/principal.js";
 import { AuditService } from "../../../modules/governance/audit.service.js";
 import { eventOf, Outbox } from "./outbox.js";
+import { redactSecrets } from "../../../infra/security/redact.js";
 
 export interface Consumer {
   id: string;
@@ -51,7 +52,8 @@ const POLL_MS = 500;
 // The pause before try n+1: 0.5 s, 1 s, 2 s ... at most a minute, with a quarter of jitter either way.
 export const retryDelayMs = (attempts: number, random: () => number = Math.random): number => Math.round(Math.min(60_000, 250 * 2 ** attempts) * (0.75 + random() * 0.5));
 
-const brief = (err: unknown): string => (err instanceof Error ? err.message : String(err)).slice(0, 500);
+// What a failure said, with anything shaped like a credential masked (it is kept, logged and listed for the owner).
+const brief = (err: unknown): string => redactSecrets(err instanceof Error ? err.message : String(err)).slice(0, 500);
 
 // A consumer's events still to take that it has no row for: past its cursor (or, from before 0.8.2, past its legacy
 // sequence number), of its kinds. $1: the kinds, $2: the consumer.
@@ -156,7 +158,10 @@ export class EventDispatcher implements OnApplicationBootstrap, OnApplicationShu
     });
   }
 
-  // Each consumer registered once (a row already there is kept as it is).
+  // Each consumer registered once (a row already there is kept as it is). A new consumer takes the events of every
+  // transaction not yet finished when it was registered -- from the oldest one still open (the snapshot's xmin) -- so it
+  // never misses one that commits later; an event of such a transaction that committed a moment before is taken too
+  // (what "from now on" can promise without missing any).
   private async ensureRegistered(): Promise<void> {
     const missing = this.consumers.filter((c) => !this.registered.has(c.id));
     if (missing.length === 0) return;

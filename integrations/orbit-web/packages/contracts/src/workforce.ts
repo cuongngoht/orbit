@@ -1334,6 +1334,8 @@ export const TEMPLATE_LIMITS = {
   enumLength: 200,
   // An input, as JSON.
   inputBytes: 32_768,
+  // A whole document, as JSON: what each part allows adds up to more than a template keeps.
+  documentBytes: 65_536,
   deadlineHours: 8_760,
 } as const;
 
@@ -2168,6 +2170,7 @@ export function checkMissionTemplateDocument(v: unknown): Checked<MissionTemplat
   if (!Array.isArray(sources) || sources.length > WORKFORCE_LIMITS.sources || !sources.every(isWorkforceId)) errors.push(`document.sourceRevisionIds must be at most ${WORKFORCE_LIMITS.sources} revision ids`);
   else if (sources.length > 0 && (v.workspaceId === undefined || v.workspaceId === null)) errors.push("document.sourceRevisionIds needs the workspaceId they belong to");
   if (!schema.ok) errors.push(...schema.errors);
+  if (errors.length === 0 && utf8Length(JSON.stringify(v)) > TEMPLATE_LIMITS.documentBytes) errors.push(`the document is larger than ${TEMPLATE_LIMITS.documentBytes} bytes as JSON`);
   return checked(errors, () => ({
     title: title as string,
     goal: goal as string,

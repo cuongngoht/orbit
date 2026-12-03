@@ -140,6 +140,35 @@ describe("an empty PostgreSQL database becomes Orbit Web's", () => {
     assert.equal((await db.query("SELECT k FROM tx_probe WHERE k = 'kept'")).length, 1);
   });
 
+  test("what is kept whatever becomes of a transaction runs once the outermost one ends -- committed or rolled back -- outside it", async () => {
+    await db.exec("CREATE TABLE app.end_probe (k text NOT NULL)");
+    const said: string[] = [];
+    await assert.rejects(
+      db.tx(async () => {
+        await db
+          .tx(async () => {
+            await db.afterEnd(async () => {
+              said.push(db.inTransaction() ? "in a transaction of its own" : "bare");
+              await db.query("INSERT INTO end_probe (k) VALUES ('kept after a rollback')");
+            });
+            throw new Error("the inner work is refused");
+          })
+          .catch(() => undefined);
+        assert.deepEqual(said, [], "nothing before the outermost transaction ends");
+        throw new Error("and the outer work with it");
+      }),
+      /outer work/,
+    );
+    assert.deepEqual(said, ["in a transaction of its own"], "it ran once, in a transaction of its own (what it wrote outlived the rollback)");
+    await db.tx(async () => {
+      await db.afterEnd(async () => void said.push("after a commit"));
+    });
+    // Outside a transaction it runs at once.
+    await db.afterEnd(async () => void said.push("at once"));
+    assert.deepEqual(said, ["in a transaction of its own", "after a commit", "at once"]);
+    assert.deepEqual((await db.query("SELECT k FROM end_probe")).map((r) => r.k), ["kept after a rollback"]);
+  });
+
   test("concurrent transactions each hold their own client: no statement goes to another's", async () => {
     await db.exec("CREATE TABLE app.counter_probe (id text PRIMARY KEY, n bigint NOT NULL)");
     await db.query("INSERT INTO counter_probe (id, n) VALUES ('c', 0)");

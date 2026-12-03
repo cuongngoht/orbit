@@ -70,7 +70,7 @@ function told(err: unknown, o: FetchOptions, answering: boolean): FetchError {
 
 async function hop(url: URL, o: FetchOptions, deadline: number): Promise<{ res: IncomingMessage; to: Target }> {
   try {
-    const to = await targetOf(url, { policy: o.policy, protocols: ["http:", "https:"], resolve: o.resolve });
+    const to = await targetOf(url, { policy: o.policy, protocols: ["http:", "https:"], resolve: o.resolve }, deadline);
     return { res: await openRequest(url, to, { method: "GET", headers: HEADERS, deadline }), to };
   } catch (err) {
     throw told(err, o, false);

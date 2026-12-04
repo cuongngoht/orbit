@@ -139,6 +139,8 @@ interface Call {
   employeeId: string;
   name: string;
   args: Record<string, unknown>;
+  // The grants a mailbox was asked under in this call: a request of it took its turn at the provider (ToolAnswer.uses).
+  uses: Set<string>;
 }
 
 interface Granted {
@@ -169,7 +171,13 @@ export class EmailBroker implements ConnectorTools {
   }
 
   async call(ctx: GovernanceContext, orbitId: string, employeeId: string, name: string, args: Record<string, unknown>): Promise<ToolAnswer> {
-    const c: Call = { ctx, orbitId, employeeId, name, args };
+    const c: Call = { ctx, orbitId, employeeId, name, args, uses: new Set() };
+    const said = await this.answered(c);
+    return c.uses.size === 0 ? said : { ...said, uses: [...c.uses] };
+  }
+
+  private async answered(c: Call): Promise<ToolAnswer> {
+    const { name, args } = c;
     try {
       if (name === MAILBOXES_TOOL.name) return await this.mailboxes(c);
       if (name === LIST_TOOL.name) return await this.listing(c, null);
@@ -246,8 +254,9 @@ export class EmailBroker implements ConnectorTools {
   // THE MAIL A REPLY ANSWERS (P4-3), read as email_read reads one -- the grant and the folder named, the account's policy
   // on the read (recorded), where the folder stands, the message in it -- with the headers its thread is continued by.
   // Refused (MailRefusal) as a read is.
-  async original(c: { ctx: GovernanceContext; orbitId: string; employeeId: string; args: Record<string, unknown> }): Promise<{ g: ReadableGrant; folder: { id: string; name: string }; message: MailMessage; headers: MailHeaders }> {
-    const call: Call = { ...c, name: READ_TOOL.name };
+  // `uses`: where the grant the mailbox is asked under is told (ToolAnswer.uses), once a request of it is made.
+  async original(c: { ctx: GovernanceContext; orbitId: string; employeeId: string; args: Record<string, unknown>; uses?: Set<string> }): Promise<{ g: ReadableGrant; folder: { id: string; name: string }; message: MailMessage; headers: MailHeaders }> {
+    const call: Call = { ...c, name: READ_TOOL.name, uses: c.uses ?? new Set() };
     const messageId = idArg(c.args.message, "message", MAIL_BOUNDS.id);
     const { g, folder } = await this.granted(call);
     await this.decided(call, g, folder);
@@ -296,10 +305,21 @@ export class EmailBroker implements ConnectorTools {
     return r.read;
   }
 
-  // One read of the mailbox, through the one way into it (its token, its turns): a trouble is said to the employee.
+  // One read of the mailbox, through the one way into it (its token, its turns): a trouble is said to the employee. The
+  // grant is told as used (ToolAnswer.uses) once a request of the read takes its turn at the provider: a read with no
+  // token, or one that waited past its turn, never asked it.
   private async asked<T>(c: Call, g: ReadableGrant, read: MailboxRead<T>): Promise<T> {
+    const used: MailboxRead<T> = (provider, call) =>
+      read(provider, {
+        ...call,
+        turn: (request) =>
+          call.turn(() => {
+            c.uses.add(`mailbox:${g.connectionId}`);
+            return request();
+          }),
+      });
     try {
-      return await this.reader.read(c.orbitId, g.connectionId, read);
+      return await this.reader.read(c.orbitId, g.connectionId, used);
     } catch (err) {
       if (err instanceof EmailProviderError) {
         const wait = err.problem === "throttled" && err.retryAfterMs !== null ? ` -- try again in about ${Math.max(1, Math.ceil(err.retryAfterMs / 1000))} seconds` : "";

@@ -19,6 +19,7 @@ import { AZURE_DEVOPS_RESOURCE } from "../sources/azure-parse.js";
 import { inScope, parseWorkItemUrl, untrusted, workItemText } from "./connector-text.js";
 import { ConnectorWrites, type ConnectorWrite } from "./connector-writes.js";
 import { ConnectionGrantStore } from "./grants.store.js";
+import { asked, asking, type Asks } from "./provider-asks.js";
 
 const obj = (properties: Record<string, unknown>, required: string[]): Record<string, unknown> => ({ type: "object", properties, required, additionalProperties: false });
 const str = (description: string) => ({ type: "string", description });
@@ -144,30 +145,38 @@ export class ConnectorBroker implements ConnectorTools {
     return NAMES.has(name);
   }
 
+  // The grant is told as used (ToolAnswer.uses) only when its provider was asked (provider-asks.ts): a call refused before
+  // the ask -- a bad argument, no grant, outside it, the policy's word -- was answered without it.
   async call(ctx: GovernanceContext, orbitId: string, employeeId: string, name: string, args: Record<string, unknown>): Promise<ToolAnswer> {
     const connector: AccessConnector = name.startsWith("github_") ? "github" : "azure";
-    const label = ACCESS_CONNECTOR_LABELS[connector];
+    const asks: Asks = { asked: false };
+    const told = (a: ToolAnswer): ToolAnswer => (asks.asked ? { ...a, uses: [`connector:${connector}`] } : a);
     try {
-      const grant = (await this.grants.live(orbitId, employeeId)).get(connector);
-      if (grant === undefined) refuse(`You were not let use ${label}: a person lets you on your Access page (Office → your page → Access).`);
-      const target = this.targetOf(name, args);
-      if (!inScope(grant?.repositories ?? null, target)) refuse(`${this.said(target)} is not among the repositories you were let use on ${label}.`);
-      const resource = connector === "github" ? `github:${target.owner}/${target.name ?? ""}` : `azure-devops:${target.owner}/${target.project ?? ""}`;
-      const decision = await this.policy.decide(ctx, { action: "tool.connector", resource, scope: "ACCOUNT_EMPLOYEE", params: { connector: resource }, grant: "held" });
-      if (decision.verdict !== "allow") refuse(`The account's policy in effect does not let you use ${resource} (${decision.reasonCodes.join(", ") || decision.verdict}; decision ${decision.decisionId}).`);
-      // A write passes every gate a read does first (above: the grant, its scope, the policy's word on this resource),
-      // then its own: let write, the item its project's, and the write's own decision (connector-writes.ts).
-      if (WRITE_NAMES.has(name)) {
-        if (grant?.write !== true) refuse(`You were let read ${label}, not write to it: a person lets you write on your Access page.`);
-        const write = this.writeOf(name, args, target);
-        if (write.connector === "azure" && write.operation !== "pull_request") await this.ownItem(write.owner, write.container, write.item);
-        return await this.writes.propose(ctx, write);
-      }
-      return answer(await this.ask(name, args, target));
+      return told(await asking(asks, () => this.answered(ctx, orbitId, employeeId, connector, name, args)));
     } catch (err) {
-      if (err instanceof Refusal) return answer(err.message, true);
+      if (err instanceof Refusal) return told(answer(err.message, true));
       throw err;
     }
+  }
+
+  private async answered(ctx: GovernanceContext, orbitId: string, employeeId: string, connector: AccessConnector, name: string, args: Json): Promise<ToolAnswer> {
+    const label = ACCESS_CONNECTOR_LABELS[connector];
+    const grant = (await this.grants.live(orbitId, employeeId)).get(connector);
+    if (grant === undefined) refuse(`You were not let use ${label}: a person lets you on your Access page (Office → your page → Access).`);
+    const target = this.targetOf(name, args);
+    if (!inScope(grant?.repositories ?? null, target)) refuse(`${this.said(target)} is not among the repositories you were let use on ${label}.`);
+    const resource = connector === "github" ? `github:${target.owner}/${target.name ?? ""}` : `azure-devops:${target.owner}/${target.project ?? ""}`;
+    const decision = await this.policy.decide(ctx, { action: "tool.connector", resource, scope: "ACCOUNT_EMPLOYEE", params: { connector: resource }, grant: "held" });
+    if (decision.verdict !== "allow") refuse(`The account's policy in effect does not let you use ${resource} (${decision.reasonCodes.join(", ") || decision.verdict}; decision ${decision.decisionId}).`);
+    // A write passes every gate a read does first (above: the grant, its scope, the policy's word on this resource),
+    // then its own: let write, the item its project's, and the write's own decision (connector-writes.ts).
+    if (WRITE_NAMES.has(name)) {
+      if (grant?.write !== true) refuse(`You were let read ${label}, not write to it: a person lets you write on your Access page.`);
+      const write = this.writeOf(name, args, target);
+      if (write.connector === "azure" && write.operation !== "pull_request") await this.ownItem(write.owner, write.container, write.item);
+      return this.writes.propose(ctx, write);
+    }
+    return answer(await this.ask(name, args, target));
   }
 
   // A work item is written to only under its own project's address (the API answers any of the organization's).
@@ -244,6 +253,7 @@ export class ConnectorBroker implements ConnectorTools {
   // ---- GitHub ------------------------------------------------------------------------------------------------------
 
   private async gh(path: string): Promise<unknown> {
+    asked();
     const r = await this.process.run(this.config.binaries.gh, ["api", "--hostname", "github.com", path], { cwd: this.config.controlHome, env: ghEnv(this.config), timeoutMs: 60_000, maxOutputBytes: 16 * 1024 * 1024 });
     return this.json(r, "GitHub");
   }
@@ -282,6 +292,7 @@ export class ConnectorBroker implements ConnectorTools {
   // ---- Azure DevOps ------------------------------------------------------------------------------------------------
 
   private async az(url: string, body?: unknown): Promise<unknown> {
+    asked();
     const args = ["rest", "--method", body === undefined ? "get" : "post", "--url", url, "--resource", AZURE_DEVOPS_RESOURCE, "--output", "json", ...(body === undefined ? [] : ["--headers", "Content-Type=application/json", "--body", JSON.stringify(body)])];
     const r = await this.process.run(this.config.binaries.az, args, { cwd: this.config.controlHome, env: azureEnv(this.config), timeoutMs: 60_000, maxOutputBytes: 16 * 1024 * 1024 });
     return this.json(r, "Azure DevOps");

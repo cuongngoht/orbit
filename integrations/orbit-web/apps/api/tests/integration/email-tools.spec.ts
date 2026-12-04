@@ -15,6 +15,7 @@ import { Logger } from "@nestjs/common";
 import { after, before, describe, test } from "node:test";
 import { DEFAULT_PRESETS, EMAIL_LIMITS, type EmailConnectionView, type EmployeeDetail, type MissionAccepted, type MissionDetail, type RevisionView, type RuntimeConnection, type StartedEmailSignIn } from "@orbit-web/contracts";
 import type { Constitution } from "@orbit-web/governance-core";
+import { EmailAccess } from "../../src/contexts/email/application/email-access.js";
 import { EMAIL_PROVIDERS, EmailProviderError, type MailFolder } from "../../src/contexts/email/application/email-provider.port.js";
 import { CONNECTOR_TOOLS, type ConnectorTools } from "../../src/contexts/execution/application/connector-tools.port.js";
 import { SANDBOX_PROVIDER } from "../../src/contexts/execution/application/sandbox.port.js";
@@ -130,6 +131,7 @@ describe("an employee reads the account's mailboxes through Orbit Web's email to
     const read = ok<RevisionView>(await b.send("POST", `/api/governance/revisions/${draft.id}/validate`));
     ok<RevisionView>(await b.send("POST", `/api/governance/revisions/${draft.id}/publish`, { digest: read.digest, base: read.base, acknowledgedRisk: read.impact?.risk ?? null }));
   };
+  const usesOf = async (e: EmployeeDetail): Promise<string[]> => (await h.sql("SELECT DISTINCT scope FROM intelligence.grant_uses WHERE account_id = $1 AND employee_id = $2", [accountId, e.id])).map((r) => String(r.scope));
   const emailTools = async (e: EmployeeDetail): Promise<string[]> => (await port.tools(accountId, e.id)).map((t) => t.name).filter((n) => n.startsWith("email_"));
 
   // One attempt of Minh's (or `who`'s): what `body` asks of the email tools, then a hand-in, accepted. An assertion that
@@ -315,6 +317,8 @@ describe("an employee reads the account's mailboxes through Orbit Web's email to
     assert.equal(fenced(a.plain?.text ?? "").inside.split("\ntext:\n")[1], "Line one.\nLine twoowt\n\nEnd.");
     assert.equal(a.badId?.isError, true);
     assert.equal(a.badId?.text, "message must be the id email_list, email_search or email_read named.");
+    // What the attempt read rests on the grant it read under (0.8.2: intelligence.grant_uses), recorded by the tool door.
+    assert.ok((await usesOf(minh)).includes(`mailbox:${ada.id}`), "the mailbox read under its grant is recorded as used");
   });
 
   test("a message is answered only while it is in a folder the employee may read: moved out since it was listed, in another folder, set aside by Gmail -- nothing of it is said", async () => {
@@ -569,11 +573,34 @@ describe("an employee reads the account's mailboxes through Orbit Web's email to
     assert.equal(a.again?.isError, false);
   });
 
+  test("a read the policy lets that never reached the mailbox -- no way into it -- used no grant", async () => {
+    const access = h.app.get(EmailAccess);
+    const token = access.token.bind(access);
+    access.token = async () => {
+      throw new EmailProviderError("unavailable", "Microsoft 365 could not be reached");
+    };
+    const asked = { standing: fake.microsoft.calls.standing, list: fake.microsoft.calls.list };
+    const used = async (): Promise<number> => Number((await h.sql("SELECT count(*) AS n FROM intelligence.grant_uses WHERE account_id = $1 AND scope = $2", [accountId, `mailbox:${ada.id}`]))[0]?.n ?? 0);
+    const before = await used();
+    const a: Record<string, Answer> = {};
+    try {
+      await attempt("Read while the mailbox cannot be reached", async (ask) => {
+        a.list = await ask("email_list", { mailbox: ada.id, folder: MS.inbox });
+      });
+    } finally {
+      access.token = token;
+    }
+    assert.equal(a.list?.isError, true, a.list?.text);
+    assert.deepEqual({ standing: fake.microsoft.calls.standing, list: fake.microsoft.calls.list }, asked, "the mailbox was asked nothing");
+    assert.equal(await used(), before, "the grant it would have been read under was not used");
+  });
+
   test("every read is the account policy's to decide, recorded, before the provider is asked: denied, nothing is asked of the mailbox", async () => {
     const decisions = async (outcome: string): Promise<number> => Number((await h.sql("SELECT count(*) AS n FROM governance.audit_events WHERE account_id = $1 AND event_type = 'policy.decision' AND data->>'action' = 'email.read' AND outcome = $2", [accountId, outcome]))[0]?.n ?? 0);
     assert.ok((await decisions("allow")) >= 20, "every read let be made was decided and recorded");
     const asked = { standing: fake.microsoft.calls.standing, list: fake.microsoft.calls.list, message: fake.microsoft.calls.message, attachment: fake.microsoft.calls.attachment };
     const denied = await decisions("deny");
+    const used = (await h.sql("SELECT count(*) AS n FROM intelligence.grant_uses WHERE account_id = $1", [accountId]))[0]?.n;
     await publish("email.read", "deny");
     const a: Record<string, Answer> = {};
     try {
@@ -591,6 +618,7 @@ describe("an employee reads the account's mailboxes through Orbit Web's email to
     }
     assert.deepEqual({ standing: fake.microsoft.calls.standing, list: fake.microsoft.calls.list, message: fake.microsoft.calls.message, attachment: fake.microsoft.calls.attachment }, asked, "the provider was asked nothing");
     assert.equal((await decisions("deny")) - denied, 3, "each denial was recorded");
+    assert.equal((await h.sql("SELECT count(*) AS n FROM intelligence.grant_uses WHERE account_id = $1", [accountId]))[0]?.n, used, "a read the policy denied used no grant");
     const [resource] = await h.sql("SELECT data->>'resource' AS r FROM governance.audit_events WHERE account_id = $1 AND event_type = 'policy.decision' AND data->>'action' = 'email.read' AND outcome = 'deny' ORDER BY recorded_at DESC, seq DESC LIMIT 1", [accountId]);
     assert.equal(resource?.r, `email:${ada.id}/${MS.inbox}`);
   });

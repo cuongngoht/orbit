@@ -76,7 +76,7 @@ export class RepositoryBundler implements RepositoryBundles, OnModuleInit {
       left -= made.size;
       const base = `repo-${safe(r.name)}`;
       const name = out.inputs.some((x) => x.name === `${base}.bundle`) ? `${base}-${i + 1}.bundle` : `${base}.bundle`;
-      out.inputs.push({ name, storePath: `${REPO_BUNDLE_PREFIX}${runId}/${i}` });
+      out.inputs.push({ name, storePath: `${REPO_BUNDLE_PREFIX}${runId}/${i}`, source: r.source });
       out.lines.push(`- /input/${name}: ${r.fullName} at ${made.branch} (commit ${made.commit.slice(0, 12)}) -- open it with \`git clone /input/${name} ${safe(r.name)}\` (one commit: the branch's files as they were when this attempt started).`);
     }
     return out;

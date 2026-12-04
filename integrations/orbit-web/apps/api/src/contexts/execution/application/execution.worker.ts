@@ -21,7 +21,7 @@ import { CONVERSATION_DISPATCH, type ConversationDispatch } from "./conversation
 import { WorkerSignals } from "./worker-signals.js";
 import { ConversationRunRepository } from "../infrastructure/conversation-runs.repository.js";
 import { Inject, Injectable, Logger, Optional, type OnApplicationBootstrap, type OnModuleDestroy } from "@nestjs/common";
-import { RUNTIME_LABELS, type ExecutionProfile, type ProtectionEvidence, type ResourceEvidence, type ResourceProfile, type RunState, type SandboxAttestation } from "@orbit-web/contracts";
+import { EXPERIENCE_DIR, EXPERIENCE_LIMITS, experienceNameOf, noteQuoted, RUNTIME_LABELS, type ExecutionProfile, type ProtectionEvidence, type ResourceEvidence, type ResourceProfile, type RunState, type SandboxAttestation } from "@orbit-web/contracts";
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { hostname } from "node:os";
 import type { AppConfig } from "../../../config/config.js";
@@ -51,12 +51,16 @@ import { AttemptManifest } from "../infrastructure/attempt-manifest.js";
 import { AttemptInputs, attemptInputPath, type StagedInput } from "./attempt-inputs.js";
 import { RUN_OUTCOMES, type AttemptContext, type RunEnd, type RunOutcomes } from "./run-outcomes.port.js";
 import { SANDBOX_PROVIDER, type AttemptHandle, type AttemptSpec, type SandboxIds, type SandboxProvider } from "./sandbox.port.js";
+import { AllocatorError } from "../infrastructure/sandbox/allocator-protocol.js";
+import { EXPERIENCE_INTAKE, type AttemptRef, type ExperienceIntake, type NoteFile } from "./experience-intake.port.js";
+import { GRANT_USES, type GrantUses } from "./grant-uses.port.js";
 import { WorkspacePublisher } from "./workspace-publisher.js";
 import { ConnectionProbe } from "../../../modules/connections/probe.js";
 import { posix } from "node:path";
 
 type Json = Record<string, unknown>;
 const isRecord = (v: unknown): v is Json => typeof v === "object" && v !== null && !Array.isArray(v);
+const attemptRefOf = (run: RunRecord): AttemptRef => ({ id: run.id, employeeId: run.employeeId, assignmentId: run.assignmentId });
 
 // Why Orbit stops an attempt it is running.
 type StopWhy = "pause" | "cancel" | "accepted" | "replaced" | "disconnected" | "access_revoked" | "security" | "handed_over" | "timeout" | "lost_lease" | "shutdown";
@@ -186,6 +190,9 @@ export class ExecutionWorker implements OnApplicationBootstrap, OnModuleDestroy 
     @Optional() @Inject(WorkerSignals) private readonly signals: WorkerSignals | null = null,
     // The tools a run is offered (Google Antigravity names each of the bridge's to its model).
     @Optional() @Inject(ToolsService) private readonly tools: ToolsService | null = null,
+    // What an attempt's work taught its employee, and the grants it was given its inputs under (Employee intelligence, 0.8.2).
+    @Optional() @Inject(EXPERIENCE_INTAKE) private readonly experience: ExperienceIntake | null = null,
+    @Optional() @Inject(GRANT_USES) private readonly grantUses: GrantUses | null = null,
   ) {
     this.timings = workerTimings(config.sourceEnv);
     this.owner = signals?.owner ?? `${hostname()}:${process.pid}:${randomBytes(4).toString("hex")}`;
@@ -394,12 +401,14 @@ export class ExecutionWorker implements OnApplicationBootstrap, OnModuleDestroy 
     // The mission's repositories, as git bundles: read by the provider as it starts the attempt, then released.
     const repositories = await this.repositoryInputs(run, ctx.repositories, ctx.team.connectorsDenied);
     // What it may read (ADR 0061 §9): staged from its grant alone, written down with why each, recorded -- before it starts.
-    const staged: StagedInput[] = [...this.inputs.stagedOf(run.orbitId, { sources: ctx.sources, handoffs: ctx.data.handoffs, input: ctx.data.input }), ...repositories.inputs.map((i) => ({ ...i, origin: "repository" as const, ref: null, why: "a repository of the mission" }))];
+    const staged: StagedInput[] = [...this.inputs.stagedOf(run.orbitId, { sources: ctx.sources, handoffs: ctx.data.handoffs, input: ctx.data.input }), ...repositories.inputs.map((i) => ({ name: i.name, storePath: i.storePath, origin: "repository" as const, ref: null, why: "a repository of the mission" }))];
     try {
       const digest = await this.manifest.write(run.orbitId, run.id, staged);
       await this.audit.record(actor.governance, { type: "office.run.inputs", outcome: "staged", runId: run.id, data: { runId: run.id, assignmentId: run.assignmentId, inputs: staged.length, digest } });
       await provider.prepareWorkspace(ids, run.assignmentId, profile.scratchStorageMiB);
       handle = await provider.startAttempt({ ...spec, inputs: staged.map((i) => ({ name: i.name, storePath: attemptInputPath(run.orbitId, run.id, i.name) })) });
+      // What it was handed under a grant, recorded as used: each share of its mission's data, each repository's connector.
+      await this.recordUses(run, [...staged.filter((i) => i.origin === "share" && i.ref !== null).map((i) => `share:${i.ref as string}`), ...repositories.inputs.map((i) => `connector:${i.source}`)]);
     } catch (err) {
       return this.failedStart(run, actor, prep.plan, `The sandbox could not be started: ${this.messageOf(err)}`);
     } finally {
@@ -453,7 +462,7 @@ export class ExecutionWorker implements OnApplicationBootstrap, OnModuleDestroy 
 
     // The CLI, in the model plane.
     const p = ctx.employee.profile;
-    const systemPrompt = systemPromptOf({ name: ctx.employee.name, title: p.title, duties: p.duties, instructions: p.instructions, handoffStandard: p.handoffStandard, reportingRule: p.reportingRule, shell: attestation.shell, shellReason: attestation.shell ? null : attestation.detail, network: NETWORK_TEXT(prep.network), cites: ctx.sources.length > 0 });
+    const systemPrompt = systemPromptOf({ name: ctx.employee.name, title: p.title, duties: p.duties, instructions: p.instructions, handoffStandard: p.handoffStandard, reportingRule: p.reportingRule, shell: attestation.shell, shellReason: attestation.shell ? null : attestation.detail, network: NETWORK_TEXT(prep.network), cites: ctx.sources.length > 0, experience: this.experience !== null });
     const rt = EMPLOYEE_RUNTIMES[resolved.profile.runtime];
     const modelFile = resolved.modelFile === null ? null : posix.join(handle.modelPlaneCwd, CODEX_MODEL_FILE);
     if (modelFile !== null && resolved.modelFile !== null) {
@@ -481,6 +490,7 @@ export class ExecutionWorker implements OnApplicationBootstrap, OnModuleDestroy 
     const promptUnits = this.withStagedNames(run.orbitId, ctx.team.units, staged);
     const watched = await this.watched(entry, run, () => this.watch(entry, handle, rt, args, env, promptOf({ repositories: repositories.lines, goal: ctx.brief.goal, deliverables: ctx.brief.deliverables, criteria: ctx.brief.acceptanceCriteria, revisions: ctx.brief.revisions, answers: ctx.brief.answers, inputs: staged.filter((i) => i.origin !== "repository"), withheld: ctx.data.withheld, team: { ...ctx.team, units: promptUnits, room: room?.domain ?? null, wakeReason: run.wakeReason } }), resolved.profile.webSearch, profile.timeoutMinutes));
     if (room !== null) await this.roomAfter(handle, run, room.id);
+    await this.notesAfter(handle, run);
     await this.settle(entry, run, actor, prep.plan, watched, { ...this.endOf(entry, watched, profile), reviewedUnits: shownUnits });
   }
 
@@ -527,6 +537,66 @@ export class ExecutionWorker implements OnApplicationBootstrap, OnModuleDestroy 
       }
     }
     return out;
+  }
+
+  // What this attempt's work taught its employee (Employee intelligence, 0.8.2): when it handed its work in, the notes it
+  // wrote in its work tree (EXPERIENCE_DIR), taken with that hand-in -- read before its planes go, at most a hand-in's
+  // worth, each at most a note's size (one larger, or grown past it since it was listed, is taken unread and refused
+  // so). Only a file directly in that folder is a note; anything else there, and a note gone before it was read, is
+  // named as not taken. Nothing of them changes how the attempt ended.
+  private async notesAfter(handle: AttemptHandle, run: RunRecord): Promise<void> {
+    const intake = this.experience;
+    if (intake === null) return;
+    const provider = this.provider as SandboxProvider;
+    try {
+      if (!(await intake.handedIn(run.orbitId, run.id))) return;
+      const entries = await provider.list(handle, EXPERIENCE_DIR, 200).catch((err: unknown) => {
+        if (err instanceof AllocatorError && err.code === "not_found") return [];
+        throw err;
+      });
+      const files: NoteFile[] = [];
+      const left: string[] = [];
+      for (const e of entries) {
+        // Named from its area's root (FileEntry): .orbit/experience/<file>.
+        const fileName = e.path.slice(e.path.lastIndexOf("/") + 1);
+        const name = e.type === "file" && `/work/${e.path}` === `${EXPERIENCE_DIR}/${fileName}` ? experienceNameOf(fileName) : null;
+        if (name === null) {
+          left.push(`${noteQuoted(fileName)}: not a note (a file <name>.md directly in ${EXPERIENCE_DIR}, its name lowercase letters, digits and hyphens)`);
+          continue;
+        }
+        if (files.length >= EXPERIENCE_LIMITS.notesPerHandIn) {
+          left.push(`${noteQuoted(fileName)}: one hand-in takes at most ${EXPERIENCE_LIMITS.notesPerHandIn} notes`);
+          continue;
+        }
+        const read = e.size <= EXPERIENCE_LIMITS.fileBytes ? await this.noteBytes(handle, `${EXPERIENCE_DIR}/${fileName}`) : { bytes: null };
+        // Its size is what was read, when it was read (it may have changed since it was listed); a note taken unread keeps
+        // the size it was listed with, whatever that is.
+        if ("left" in read) left.push(`${noteQuoted(fileName)}: ${read.left}`);
+        else files.push({ name, size: read.bytes === null ? e.size : read.bytes.length, bytes: read.bytes });
+      }
+      await intake.take(run.orbitId, attemptRefOf(run), files, left);
+    } catch (err) {
+      this.logger.warn(`The notes ${run.id} left could not be taken: ${this.messageOf(err)}`);
+    }
+  }
+
+  // A note's bytes, at most a note's size -- null when it grew past that since it was listed (taken unread, refused so)
+  // -- or why it was not read: it went, or is no longer a file its work tree holds.
+  private async noteBytes(handle: AttemptHandle, path: string): Promise<{ bytes: Buffer | null } | { left: string }> {
+    try {
+      const bytes = await (this.provider as SandboxProvider).readFile(handle, path, EXPERIENCE_LIMITS.fileBytes);
+      return bytes === null ? { left: "gone before it was read" } : { bytes };
+    } catch (err) {
+      if (!(err instanceof AllocatorError) || !["file_too_large", "not_found", "bad_request"].includes(err.code)) throw err;
+      // Said in Orbit Web's words: what the allocator said may repeat the file's name.
+      return err.code === "file_too_large" ? { bytes: null } : { left: err.code === "not_found" ? "gone before it was read" : "not a file its work tree holds" };
+    }
+  }
+
+  // What an attempt was handed under a grant (GrantUses): a record that fails is said, never the attempt's problem.
+  private async recordUses(run: RunRecord, scopes: readonly string[]): Promise<void> {
+    if (this.grantUses === null || scopes.length === 0) return;
+    await this.grantUses.used(run.orbitId, attemptRefOf(run), [...new Set(scopes)]).catch((err: unknown) => this.logger.warn(`What ${run.id} was handed under a grant could not be recorded: ${this.messageOf(err)}`));
   }
 
   // The team room as this attempt left it (read before its planes go): what differs from the room's last known state is

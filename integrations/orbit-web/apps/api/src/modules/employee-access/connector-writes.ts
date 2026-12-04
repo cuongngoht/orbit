@@ -31,6 +31,7 @@ import { AZURE_DEVOPS_RESOURCE } from "../sources/azure-parse.js";
 import { SourcesService } from "../sources/sources.module.js";
 import { inScope } from "./connector-text.js";
 import { ConnectionGrantStore } from "./grants.store.js";
+import { asked } from "./provider-asks.js";
 
 const ENVIRONMENT = "development" as const;
 const MAX_TEXT = 8000;
@@ -295,6 +296,8 @@ export class ConnectorWrites implements Executor, OnModuleInit {
   // Dry-run validation on the control plane: confirms repository, branches, protected branch policy, and `git apply --index`.
   private async preparePullRequest(w: ConnectorPullRequestWrite): Promise<PreparedPr | string> {
     if (this.sources === null || this.git === null) return "Pull request creation is not available on this installation.";
+    // The connector's provider is asked from here on: the repository, its branches, a clone (provider-asks.ts).
+    asked();
     const repo = await this.sources.find(w.connector, { owner: w.owner, project: w.connector === "azure" ? w.container : null, name: w.repository });
     if (repo === null) return `The connector does not list ${w.connector === "azure" ? `${w.owner}/${w.container}/${w.repository}` : `${w.owner}/${w.container}`}.`;
     let branchList;
@@ -339,6 +342,7 @@ export class ConnectorWrites implements Executor, OnModuleInit {
     if (this.sources === null || this.git === null) return { ok: false, outcome: "Pull request creation is not available on this installation." };
     const baseBranch = w.baseBranch ?? "";
     if (baseBranch === "") return { ok: false, outcome: "Base branch is missing." };
+    asked();
     const room = join(this.stagingRoot(), randomUUID());
     mkdirSync(room, { recursive: true, mode: 0o700 });
     try {
@@ -411,6 +415,7 @@ export class ConnectorWrites implements Executor, OnModuleInit {
 
   private async writeItem(w: ConnectorItemWrite): Promise<ExecutionResult> {
     const label = ACCESS_CONNECTOR_LABELS[w.connector];
+    asked();
     const r = w.connector === "github" ? await this.gh(w) : await this.az(w);
     if (!succeeded(r)) return { ok: false, outcome: `${label} refused it: ${redactSecrets((r.stderr || r.stdout).trim().split("\n").slice(-2).join(" ")).slice(0, 300)}` };
     return { ok: true, outcome: `${summaryOf(w)}: written.` };

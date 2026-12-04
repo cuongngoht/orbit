@@ -168,6 +168,10 @@ import { EmailSignInRepository } from "./email/infrastructure/sign-ins.repositor
 import { WatchedFolderRepository } from "./email/infrastructure/watched-folders.repository.js";
 import { EMAIL_SOURCES } from "./automation/application/email-sources.port.js";
 import { EmailController } from "./email/presentation/email.controller.js";
+import { EXPERIENCE_INTAKE } from "./execution/application/experience-intake.port.js";
+import { GRANT_USES } from "./execution/application/grant-uses.port.js";
+import { ExperienceIntakeService } from "./intelligence/application/experience-intake.js";
+import { ExperienceRepository } from "./intelligence/infrastructure/experiences.repository.js";
 
 const PROVIDERS: Provider[] = [
   // runtime security (ADR 0063)
@@ -299,6 +303,10 @@ const PROVIDERS: Provider[] = [
   ExecutiveService,
   ExecutiveNotices,
   { provide: CONVERSATION_DISPATCH, useExisting: TurnRunner },
+  // employee intelligence (0.8.2): the notes a hand-in takes, what its mission's end makes of them, and the grants an
+  // attempt used.
+  ExperienceRepository,
+  ExperienceIntakeService,
 ];
 
 @Module({})
@@ -333,6 +341,10 @@ export class OfficeModule {
       ...(bound.has(WEBHOOK_TRANSPORT)
         ? []
         : [{ provide: WEBHOOK_TRANSPORT, useFactory: (config: AppConfig) => new PinnedWebhookTransport(config.delivery.privateAllow.length === 0 ? null : allowedPrivate(config.delivery.privateAllow)), inject: [APP_CONFIG] }]),
+      // What an employee's work taught it is taken with its hand-ins, and what its attempts used under a grant recorded, by
+      // the intelligence context.
+      ...(bound.has(EXPERIENCE_INTAKE) ? [] : [{ provide: EXPERIENCE_INTAKE, useExisting: ExperienceIntakeService }]),
+      ...(bound.has(GRANT_USES) ? [] : [{ provide: GRANT_USES, useExisting: ExperienceIntakeService }]),
     ];
     return {
       module: OfficeModule,

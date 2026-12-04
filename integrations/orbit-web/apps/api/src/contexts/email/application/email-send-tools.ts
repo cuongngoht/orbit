@@ -94,8 +94,15 @@ export class EmailSendTools implements ConnectorTools {
   }
 
   async call(ctx: GovernanceContext, orbitId: string, employeeId: string, name: string, args: Record<string, unknown>): Promise<ToolAnswer> {
+    const uses = new Set<string>();
+    const said = await this.answered(ctx, orbitId, employeeId, name, args, uses);
+    return uses.size === 0 ? said : { ...said, uses: [...uses] };
+  }
+
+  // `uses`: the grants a mailbox is asked under while the mail is proposed (a reply reads the mail it answers).
+  private async answered(ctx: GovernanceContext, orbitId: string, employeeId: string, name: string, args: Record<string, unknown>, uses: Set<string>): Promise<ToolAnswer> {
     try {
-      const p = proposerOf(ctx, orbitId, employeeId);
+      const p: Proposer = { ...proposerOf(ctx, orbitId, employeeId), uses };
       if (name === DRAFT_REPLY.name) return await this.outbound.reply(p, args, textOf(args.text, "text"), replyAllOf(args.replyAll), true);
       if (name === PROPOSE_REPLY.name) return await this.proposeReply(p, args);
       if (name === PROPOSE_SEND.name) {

@@ -75,6 +75,9 @@ describe("a mission's repositories", () => {
     const attempt = [...sandbox.attempts.values()].at(-1);
     const input = attempt?.spec.inputs.find((i) => i.name.endsWith(".bundle"));
     assert.equal(input?.name, `repo-${AZURE.name}.bundle`);
+    // What it was handed under a grant is recorded as used (0.8.2, intelligence.grant_uses): the connector it came through.
+    const uses = await h.sql("SELECT scope FROM intelligence.grant_uses WHERE account_id = $1 AND assignment_id = $2", [h.accountId as string, attempt?.spec.assignmentId as string]);
+    assert.deepEqual(uses.map((u) => u.scope), ["connector:azure"]);
     const bytes = sandbox.workspaces.get(attempt?.spec.assignmentId as string)?.get(`/input/${input?.name}`) as Buffer;
     assert.ok(bytes !== undefined && bytes.length > 0, "the bundle is in /input");
     const dir = mkdtempSync(join(tmpdir(), "ow-bundle-"));
@@ -108,6 +111,7 @@ describe("a mission's repositories", () => {
     const attempt = [...sandbox.attempts.values()].at(-1);
     assert.equal(attempt?.spec.inputs.some((i) => i.name.endsWith(".bundle")), false);
     assert.match(prompts.at(-1) ?? "", /not brought in -- you may no longer use it on Azure DevOps/);
+    assert.deepEqual(await h.sql("SELECT scope FROM intelligence.grant_uses WHERE account_id = $1 AND assignment_id = $2", [h.accountId as string, attempt?.spec.assignmentId as string]), [], "a repository not brought in was not used");
   });
 
   test("a repository URL mentioned in the brief is never auto-attached or staged even when the employee has Access", async () => {

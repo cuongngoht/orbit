@@ -65,12 +65,18 @@ export class KnowledgeBroker implements ConnectorTools {
     const resource = `mcp:${s.slug}/${t.name}`;
     const decision = await this.policy.decide(ctx, { action: "tool.connector", resource, scope: "ACCOUNT_EMPLOYEE", params: { connector: resource }, grant: "held" });
     if (decision.verdict !== "allow") return answer(`The account's policy in effect does not let you use ${resource} (${decision.reasonCodes.join(", ") || decision.verdict}; decision ${decision.decisionId}).`, true);
+    // Asked under the grant once its call is sent (ToolAnswer.uses), whatever comes back -- its own error too; refused
+    // before that (its address), it was never asked, and the grant was not used.
+    let asked = false;
+    const told = (a: ToolAnswer): ToolAnswer => (asked ? { ...a, uses: [`knowledge:${s.id}`] } : a);
     try {
-      const result = await this.registry.call(s, t.name, args);
-      return answer(untrusted(`knowledge base "${s.name}", ${t.name}`, textOf(result)), result.isError);
+      const result = await this.registry.call(s, t.name, args, () => {
+        asked = true;
+      });
+      return told(answer(untrusted(`knowledge base "${s.name}", ${t.name}`, textOf(result)), result.isError));
     } catch (err) {
-      if (err instanceof McpError) return answer(`The knowledge base "${s.name}" could not be asked: ${err.message}`, true);
-      throw err;
+      if (!(err instanceof McpError)) throw err;
+      return told(answer(asked ? `The knowledge base "${s.name}" gave no result: ${err.message}` : `The knowledge base "${s.name}" could not be asked: ${err.message}`, true));
     }
   }
 }

@@ -17,7 +17,8 @@ export const REPOSITORY_BUNDLES = Symbol("REPOSITORY_BUNDLES");
 export const REPO_BUNDLE_PREFIX = "repo-bundle:";
 
 export interface RepositoryInputs {
-  inputs: { name: string; storePath: string }[];
+  // `source`: the connector it was brought in through (and so a grant the attempt was handed it under).
+  inputs: { name: string; storePath: string; source: AttemptRepository["source"] }[];
   // What the employee is told: each bundle and how to open it, and each repository that could not be brought in, why.
   lines: string[];
 }

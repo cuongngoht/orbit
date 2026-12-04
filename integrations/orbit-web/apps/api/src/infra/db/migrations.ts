@@ -3205,6 +3205,114 @@ CREATE TABLE delivery.attempts (
 CREATE TRIGGER attempts_account_fixed BEFORE UPDATE ON delivery.attempts FOR EACH ROW EXECUTE FUNCTION app.account_never_moves();
 `;
 
+// 0.8.2 (P6): what an employee's accepted work taught it -- its experience -- and what that rests on.
+//
+// - intelligence.grant_uses: what one attempt used under a grant, in a closed vocabulary -- a connector's reads
+//   (connector:github, connector:azure), a knowledge base (knowledge:<server>), a mailbox (mailbox:<connection>), a share
+//   of its mission's data (share:<share>). Written by the tool door as a granted tool answers, and as an attempt's inputs
+//   are staged; never by the employee. What an experience rests on is read from here, never from what its note says.
+// - intelligence.experiences: one note an employee wrote in its work tree (/work/.orbit/experience/<name>.md), as Orbit
+//   Web took it with one hand-in: what it says, the evidence it names (resolved to what its employee was given), what its
+//   employee's attempts of that work used (its dependencies), and how far it got. What was taken never changes; only its
+//   state moves, each move a line of its history.
+// - intelligence.experience_history: every state an experience was put in, why, and by whom -- only ever added to.
+const INTELLIGENCE = String.raw`
+CREATE SCHEMA intelligence;
+
+CREATE TABLE intelligence.grant_uses (
+  account_id uuid NOT NULL REFERENCES app.accounts (id),
+  run_id uuid NOT NULL,
+  employee_id uuid NOT NULL,
+  assignment_id uuid NOT NULL,
+  scope text NOT NULL CHECK (scope ~ '^(connector:(github|azure)|(knowledge|mailbox|share):[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$'),
+  first_used_at timestamptz NOT NULL,
+  PRIMARY KEY (account_id, run_id, scope),
+  FOREIGN KEY (account_id, run_id) REFERENCES workforce.runs (account_id, id),
+  FOREIGN KEY (account_id, employee_id) REFERENCES workforce.employees (account_id, id),
+  FOREIGN KEY (account_id, assignment_id) REFERENCES workforce.assignments (account_id, id)
+);
+CREATE INDEX grant_uses_by_work ON intelligence.grant_uses (account_id, assignment_id, employee_id);
+CREATE TRIGGER grant_uses_account_fixed BEFORE UPDATE ON intelligence.grant_uses FOR EACH ROW EXECUTE FUNCTION app.account_never_moves();
+
+CREATE TABLE intelligence.experiences (
+  id uuid PRIMARY KEY,
+  account_id uuid NOT NULL REFERENCES app.accounts (id),
+  employee_id uuid NOT NULL,
+  mission_id uuid NOT NULL,
+  assignment_id uuid NOT NULL,
+  -- The attempt that handed in, and the hand-in the note was taken with.
+  run_id uuid NOT NULL,
+  handoff_revision integer NOT NULL CHECK (handoff_revision >= 1),
+  -- Its file's name (<name>.md).
+  name text NOT NULL CHECK (name ~ '^[a-z0-9][a-z0-9-]{0,62}$'),
+  -- What the note says: null for a note that was refused.
+  kind text CHECK (kind IN ('lesson', 'procedure', 'technique', 'failure_pattern', 'tool_improvement')),
+  title text CHECK (length(title) BETWEEN 1 AND 120),
+  summary text CHECK (length(summary) BETWEEN 1 AND 600),
+  tags text[] NOT NULL CHECK (cardinality(tags) <= 10 AND array_position(tags, NULL) IS NULL),
+  -- Each reference its evidence names, with what it was found to be ([{ref, record}]).
+  evidence jsonb NOT NULL CHECK (jsonb_typeof(evidence) = 'array' AND jsonb_array_length(evidence) <= 10),
+  -- What its employee's attempts of its work had used under a grant when it was taken (grant_uses' scopes).
+  dependencies text[] NOT NULL CHECK (cardinality(dependencies) <= 500 AND array_position(dependencies, NULL) IS NULL),
+  -- The note's text as it was taken (its line ends LF; null: it was refused), its file's size, and the SHA-256 of that
+  -- text's UTF-8 bytes -- what is published, and checked again wherever it is read back.
+  content text CHECK (octet_length(content) <= 32768),
+  size bigint NOT NULL CHECK (size >= 0),
+  content_digest text CHECK (content_digest ~ '^[0-9a-f]{64}$'),
+  state text NOT NULL CHECK (state IN ('candidate', 'validated', 'invalid', 'accepted', 'discarded', 'published', 'active', 'quarantined', 'retired')),
+  -- Why it is in its state: a refused note's problems, why it was discarded, quarantined or retired.
+  reason text CHECK (length(reason) BETWEEN 1 AND 2000),
+  created_at timestamptz NOT NULL,
+  updated_at timestamptz NOT NULL,
+  version integer NOT NULL DEFAULT 1 CHECK (version >= 1),
+  UNIQUE (account_id, id),
+  UNIQUE (account_id, assignment_id, handoff_revision, name),
+  FOREIGN KEY (account_id, employee_id) REFERENCES workforce.employees (account_id, id),
+  FOREIGN KEY (account_id, mission_id) REFERENCES workforce.missions (account_id, id),
+  FOREIGN KEY (account_id, assignment_id) REFERENCES workforce.assignments (account_id, id),
+  FOREIGN KEY (account_id, run_id) REFERENCES workforce.runs (account_id, id),
+  FOREIGN KEY (account_id, assignment_id, handoff_revision) REFERENCES workforce.handoffs (account_id, assignment_id, revision),
+  -- Only a refused note says nothing; every other one says all a note must.
+  CHECK (state = 'invalid' OR (kind IS NOT NULL AND title IS NOT NULL AND summary IS NOT NULL AND content IS NOT NULL)),
+  CHECK (content IS NULL OR content_digest IS NOT NULL),
+  CHECK (state NOT IN ('invalid', 'discarded', 'quarantined', 'retired') OR reason IS NOT NULL)
+);
+-- What a mission's end settles: its notes still waiting for it.
+CREATE INDEX experiences_open_by_mission ON intelligence.experiences (account_id, mission_id) WHERE state IN ('candidate', 'validated');
+CREATE INDEX experiences_by_employee ON intelligence.experiences (account_id, employee_id, state, updated_at DESC);
+CREATE TRIGGER experiences_account_fixed BEFORE UPDATE ON intelligence.experiences FOR EACH ROW EXECUTE FUNCTION app.account_never_moves();
+CREATE FUNCTION intelligence.experience_fixed() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+  IF (NEW.id, NEW.employee_id, NEW.mission_id, NEW.assignment_id, NEW.run_id, NEW.handoff_revision, NEW.name, NEW.kind, NEW.title, NEW.summary, NEW.tags, NEW.evidence, NEW.dependencies, NEW.content, NEW.size, NEW.content_digest, NEW.created_at)
+     IS DISTINCT FROM (OLD.id, OLD.employee_id, OLD.mission_id, OLD.assignment_id, OLD.run_id, OLD.handoff_revision, OLD.name, OLD.kind, OLD.title, OLD.summary, OLD.tags, OLD.evidence, OLD.dependencies, OLD.content, OLD.size, OLD.content_digest, OLD.created_at) THEN
+    RAISE EXCEPTION 'experience % is what its note said when it was taken: only its state moves', OLD.id USING ERRCODE = 'P0001';
+  END IF;
+  RETURN NEW;
+END $$;
+CREATE TRIGGER experience_fixed BEFORE UPDATE ON intelligence.experiences FOR EACH ROW EXECUTE FUNCTION intelligence.experience_fixed();
+
+CREATE TABLE intelligence.experience_history (
+  account_id uuid NOT NULL REFERENCES app.accounts (id),
+  experience_id uuid NOT NULL,
+  seq integer NOT NULL CHECK (seq >= 1),
+  state text NOT NULL CHECK (state IN ('candidate', 'validated', 'invalid', 'accepted', 'discarded', 'published', 'active', 'quarantined', 'retired')),
+  reason text NOT NULL CHECK (length(reason) BETWEEN 1 AND 2000),
+  -- Who moved it: Orbit Web (system:<what>) or a person (owner:<account>).
+  actor text NOT NULL CHECK (length(actor) BETWEEN 1 AND 200),
+  -- The policy decision that let it move, when one did.
+  decision_id text CHECK (length(decision_id) <= 100),
+  at timestamptz NOT NULL,
+  PRIMARY KEY (account_id, experience_id, seq),
+  FOREIGN KEY (account_id, experience_id) REFERENCES intelligence.experiences (account_id, id)
+);
+CREATE FUNCTION intelligence.history_only_added() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+  RAISE EXCEPTION 'the history of an experience is only ever added to' USING ERRCODE = 'P0001';
+END $$;
+CREATE TRIGGER experience_history_only_added BEFORE UPDATE OR DELETE ON intelligence.experience_history FOR EACH ROW EXECUTE FUNCTION intelligence.history_only_added();
+CREATE TRIGGER experience_history_never_truncated BEFORE TRUNCATE ON intelligence.experience_history FOR EACH STATEMENT EXECUTE FUNCTION intelligence.history_only_added();
+`;
+
 // 0.8.0 is Orbit Web's first PostgreSQL release: ONE initial migration (the owner's decision -- no database of an earlier
 // build is upgraded; `cli/db.js reset` empties one). Later releases add migrations after it. 0.8.2 starts from an empty
 // database too (its owner's decision): its initial migration changed, so a database of 0.8.1 or before is refused.
@@ -3285,5 +3393,10 @@ ${EXECUTIVE}`,
     version: 15,
     name: "delivery",
     sql: DELIVERY,
+  },
+  {
+    version: 16,
+    name: "intelligence",
+    sql: INTELLIGENCE,
   },
 ];

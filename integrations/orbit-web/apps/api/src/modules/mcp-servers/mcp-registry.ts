@@ -155,8 +155,9 @@ export class McpRegistry {
     return { url: server.url, credential: server.auth.kind === "bearer" ? { header: "Authorization", value: `Bearer ${token}` } : { header: server.auth.header ?? "Authorization", value: token } };
   }
 
-  async call(server: StoredServer, tool: string, args: Record<string, unknown>): Promise<McpCallResult> {
-    return callMcpTool(this.targetOf(server), tool, args, { policy: this.addresses, ...CALL });
+  // `asked`: told just before the call is sent (McpOptions.asked).
+  async call(server: StoredServer, tool: string, args: Record<string, unknown>, asked?: () => void): Promise<McpCallResult> {
+    return callMcpTool(this.targetOf(server), tool, args, { policy: this.addresses, ...CALL, ...(asked === undefined ? {} : { asked }) });
   }
 
   private found(servers: StoredServer[], id: string): StoredServer {

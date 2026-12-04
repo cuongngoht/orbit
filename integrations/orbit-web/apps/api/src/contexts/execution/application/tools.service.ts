@@ -9,8 +9,8 @@
 //
 // The account's connectors (GitHub, Azure DevOps) the employee was let use add their tools (CONNECTOR_TOOLS): Orbit Web
 // asks them with its own sign-in, never the sandbox.
-import { Inject, Injectable, Optional } from "@nestjs/common";
-import { checkHireAssistant, CLARIFICATION_KINDS, isDeliverableName, type HireAssistantRequest } from "@orbit-web/contracts";
+import { Inject, Injectable, Logger, Optional } from "@nestjs/common";
+import { checkHireAssistant, CLARIFICATION_KINDS, EXPERIENCE_DIR, EXPERIENCE_KINDS, EXPERIENCE_LIMITS, experienceNameOf, isDeliverableName, type HireAssistantRequest } from "@orbit-web/contracts";
 import { createHash } from "node:crypto";
 import { conflictWith, invalid, refused } from "../../shared/domain.js";
 import { employeeActor, OfficeGovernance, systemActor, type Actor } from "../../shared/application/commands.js";
@@ -18,11 +18,13 @@ import { Db } from "../../../infra/db/db.js";
 import { DepartmentPoliciesService } from "../../../modules/governance/department-policies.service.js";
 import { RevisionsService } from "../../../modules/governance/revisions.service.js";
 import { ArtifactStore } from "../infrastructure/artifact-store.js";
-import { areaWords, FILE_AREAS, readOnlyAreaOf, TOOLBOX } from "../infrastructure/sandbox/allocator-protocol.js";
+import { AllocatorError, areaWords, FILE_AREAS, readOnlyAreaOf, TOOLBOX } from "../infrastructure/sandbox/allocator-protocol.js";
 import { RunRepository, type RunRecord } from "../infrastructure/runs.repository.js";
 import type { GovernanceContext } from "../../../modules/auth/principal.js";
 import { CONNECTOR_TOOLS, type ConnectorTools } from "./connector-tools.port.js";
 import { validateDocx } from "./docx-validate.js";
+import { EXPERIENCE_INTAKE, type AttemptRef, type ExperienceIntake } from "./experience-intake.port.js";
+import { GRANT_USES, type GrantUses } from "./grant-uses.port.js";
 import { ResearchInputs, type ClaimInput } from "./research-inputs.js";
 import { RUN_OUTCOMES, type AttemptContext, type RunOutcomes, type StagedArtifact } from "./run-outcomes.port.js";
 import { SANDBOX_PROVIDER, type AttemptHandle, type SandboxProvider } from "./sandbox.port.js";
@@ -166,6 +168,14 @@ const PROPOSE_POLICY: ToolSpec = {
   ),
 };
 
+// Offered while what an employee's work teaches it is kept (Employee intelligence, 0.8.2): what Orbit Web would make of
+// one note if the employee handed its work in now.
+const EXPERIENCE_VALIDATE: ToolSpec = {
+  name: "experience_validate",
+  description: `Check a note of what this work taught you (${EXPERIENCE_DIR}/<name>.md): whether Orbit Web would take it as it is when you hand your work in, naming each problem. A note is a JSON header {"kind" (${EXPERIENCE_KINDS.join(", ")}), "title", "summary", "tags", "evidence"}, a line ---, then Markdown. It is kept only once a person accepts your mission's result.`,
+  inputSchema: obj({ path: str(`The note, e.g. ${EXPERIENCE_DIR}/check-the-quota-first.md`) }, ["path"]),
+};
+
 const MEDIA: Record<string, string> = { ".md": "text/markdown", ".txt": "text/plain", ".csv": "text/csv", ".json": "application/json", ".html": "text/html", ".pdf": "application/pdf", ".xlsx": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", ".docx": "application/vnd.openxmlformats-officedocument.wordprocessingml.document", ".py": "text/x-python", ".png": "image/png", ".jpg": "image/jpeg" };
 const mediaOf = (name: string): string => MEDIA[name.slice(name.lastIndexOf(".")).toLowerCase()] ?? "application/octet-stream";
 
@@ -192,9 +202,15 @@ const text = (v: unknown, name: string, max = MAX_WRITE): string => {
   return v;
 };
 
+const attemptOf = (run: RunRecord): AttemptRef => ({ id: run.id, employeeId: run.employeeId, assignmentId: run.assignmentId });
+const refusedNote = (problems: readonly string[]): ToolAnswer => ({ text: `It would be refused:\n${problems.map((x) => `- ${x}`).join("\n")}`, isError: true });
+
 export interface ToolAnswer {
   text: string;
   isError: boolean;
+  // The grants its provider was asked under (Employee intelligence, 0.8.2; intelligence.grant_uses' scopes): set by a
+  // connector, recorded by the door as this attempt's, and never part of what the model is answered.
+  uses?: string[];
 }
 
 @Injectable()
@@ -210,7 +226,12 @@ export class ToolsService {
     @Inject(DepartmentPoliciesService) private readonly departmentPolicies: DepartmentPoliciesService,
     @Inject(Db) private readonly db: Db,
     @Optional() @Inject(CONNECTOR_TOOLS) private readonly connectors: ConnectorTools | null = null,
+    // What an attempt's work taught its employee, and the grants it used (Employee intelligence, 0.8.2).
+    @Optional() @Inject(EXPERIENCE_INTAKE) private readonly experience: ExperienceIntake | null = null,
+    @Optional() @Inject(GRANT_USES) private readonly grantUses: GrantUses | null = null,
   ) {}
+
+  private readonly logger = new Logger("Tools");
 
   // A run's door, which the worker holds while its runtime said a step Orbit Web is still judging (execution.worker.ts): a
   // call waits for that judgement, and once the run is refused the door is shut -- nothing the model asks lands while a
@@ -234,7 +255,7 @@ export class ToolsService {
     const team = ctx.team;
     // What its role withholds (Work's roles): never offered -- and refused at the door below.
     const connectors = this.connectors === null || team.connectorsDenied !== null ? [] : await this.connectors.tools(run.orbitId, run.employeeId);
-    const offered = [...TOOLS, askOf(team.lead), ...(team.canDelegate ? [DELEGATE] : []), ...(team.units.length > 0 ? [REVIEW_UNIT] : []), ...(team.questions.length > 0 ? [ANSWER_QUESTION, ESCALATE_QUESTION] : []), ...(ctx.employee.appointment?.active === true ? [PROPOSE_POLICY] : []), ...connectors];
+    const offered = [...TOOLS, askOf(team.lead), ...(team.canDelegate ? [DELEGATE] : []), ...(team.units.length > 0 ? [REVIEW_UNIT] : []), ...(team.questions.length > 0 ? [ANSWER_QUESTION, ESCALATE_QUESTION] : []), ...(ctx.employee.appointment?.active === true ? [PROPOSE_POLICY] : []), ...(this.experience === null ? [] : [EXPERIENCE_VALIDATE]), ...connectors];
     return offered.filter((t) => !team.denied.some((d) => d.name === t.name));
   }
 
@@ -254,7 +275,9 @@ export class ToolsService {
     if (isConnector) {
       if (this.connectors === null) throw refused("no_connectors", "No connector is bound.");
       if (governance === null) throw refused("no_context", "A connector's tool is asked only through the tool door.");
-      return this.connectors.call(governance, run.orbitId, run.employeeId, name, args);
+      const answer = await this.connectors.call(governance, run.orbitId, run.employeeId, name, args);
+      await this.used(run, answer.uses ?? []);
+      return { text: answer.text, isError: answer.isError };
     }
     // /team exists only in a mission that has a team room.
     for (const k of ["path", "cwd"]) {
@@ -276,6 +299,8 @@ export class ToolsService {
         await this.provider.writeFile(h, p, Buffer.from(text(args.content, "content")));
         return { text: `Wrote ${p}.`, isError: false };
       }
+      case "experience_validate":
+        return this.validateNote(run, h, args.path);
       case "edit_file": {
         const p = pathOf(args.path, true);
         const bytes = await this.provider.readFile(h, p, MAX_WRITE);
@@ -332,6 +357,32 @@ export class ToolsService {
   // context (an in-process test) stands in as the run.
   private actorOf(run: RunRecord, governance: GovernanceContext | null): Actor {
     return governance !== null ? employeeActor(governance, run.id) : systemActor(run.orbitId, `run:${run.id}`, `tool:${run.id}`);
+  }
+
+  // The grants a connector's provider was asked under, recorded as this attempt's: what the notes its work leaves rest
+  // on. A record that fails is said, never the employee's problem.
+  private async used(run: RunRecord, scopes: readonly string[]): Promise<void> {
+    if (this.grantUses === null || scopes.length === 0) return;
+    await this.grantUses.used(run.orbitId, attemptOf(run), scopes).catch((err: unknown) => this.logger.warn(`What ${run.id} used under a grant could not be recorded: ${err instanceof Error ? err.message : String(err)}`));
+  }
+
+  // What taking one note of the work tree would make of it if the work were handed in now, each problem named.
+  private async validateNote(run: RunRecord, h: AttemptHandle, path: unknown): Promise<ToolAnswer> {
+    if (this.experience === null) return { text: "Notes of what your work taught you are not kept here.", isError: true };
+    const fileName = typeof path === "string" && path.startsWith(`${EXPERIENCE_DIR}/`) ? path.slice(EXPERIENCE_DIR.length + 1) : "";
+    if (experienceNameOf(fileName) === null) return { text: `A note is a file ${EXPERIENCE_DIR}/<name>.md, its name lowercase letters, digits and hyphens.`, isError: true };
+    let bytes: Buffer | null;
+    try {
+      bytes = await this.provider!.readFile(h, `${EXPERIENCE_DIR}/${fileName}`, EXPERIENCE_LIMITS.fileBytes);
+    } catch (err) {
+      if (err instanceof AllocatorError && err.code === "file_too_large") return refusedNote([`the note is larger than ${EXPERIENCE_LIMITS.fileBytes / 1024} KiB`]);
+      throw err;
+    }
+    if (bytes === null) return { text: `There is no note ${EXPERIENCE_DIR}/${fileName}.`, isError: true };
+    const c = await this.experience.check(run.orbitId, attemptOf(run), bytes);
+    if (!c.ok) return refusedNote(c.problems);
+    const upcoming = c.upcoming === null ? "" : ` Hand-in ${c.upcoming}, which it names, is not made yet: it holds only if it is taken with that hand-in.`;
+    return { text: `It holds: a ${c.kind} titled "${c.title}", resting on ${c.evidence} piece(s) of evidence.${upcoming} It is taken when you hand your work in, and kept only once a person accepts your mission's result.`, isError: false };
   }
 
   private async delegate(run: RunRecord, args: Record<string, unknown>, actor: Actor): Promise<ToolAnswer> {

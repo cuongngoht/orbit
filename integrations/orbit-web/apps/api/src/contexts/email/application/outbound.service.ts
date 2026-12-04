@@ -77,6 +77,8 @@ export interface Proposer {
   orbitId: string;
   employeeId: string;
   binding: RunBinding;
+  // The grants a mailbox was asked under while proposing (the mail a reply answers, read), told to its tool (ToolAnswer.uses).
+  uses: Set<string>;
 }
 
 const proposedBy = (b: RunBinding, orbitId: string, employeeId: string): boolean => b.kind === "assignment" && b.resourceKind === "employee" && b.resourceId === employeeId && b.accountId === orbitId;
@@ -84,7 +86,7 @@ const proposedBy = (b: RunBinding, orbitId: string, employeeId: string): boolean
 export function proposerOf(ctx: GovernanceContext, orbitId: string, employeeId: string): Proposer {
   const binding = ctx.principal.kind === "agent" ? ctx.principal.binding : null;
   if (binding === null || !proposedBy(binding, orbitId, employeeId)) return refuse("Only an employee's own work on an assignment proposes a mail.");
-  return { ctx, orbitId, employeeId, binding };
+  return { ctx, orbitId, employeeId, binding, uses: new Set() };
 }
 
 // A new mail, as an employee asks for one.
@@ -244,7 +246,7 @@ export class OutboundService implements OnModuleInit, Executor {
     if (problem !== null) refuse(`Orbit Web does not write that reply: ${problem}.`);
     // Refused before the mail it answers is read, when the employee may not reply from that mailbox at all.
     if (typeof args.mailbox === "string") sendableFrom(grantNamed(await this.grants.readable(p.orbitId, p.employeeId), args.mailbox), "reply");
-    const { g, message, headers } = await this.broker.original({ ctx: p.ctx, orbitId: p.orbitId, employeeId: p.employeeId, args });
+    const { g, message, headers } = await this.broker.original({ ctx: p.ctx, orbitId: p.orbitId, employeeId: p.employeeId, args, uses: p.uses });
     sendableFrom(g, "reply");
     const parent = [message.internetMessageId, headers["message-id"] ?? null].find(isOutboundMessageId) ?? refuse("That message names no Message-ID a reply could answer, so Orbit Web does not write a reply to it.");
     const parties = { from: message.from?.address ?? null, replyTo: message.replyTo.map((a) => a.address), to: message.to.map((a) => a.address), cc: message.cc.map((a) => a.address) };

@@ -6,7 +6,7 @@
 import type { DeskEntry, EnforcementLevel, ProtectionEvidence, UsageView } from "@orbit-web/contracts";
 import type { AreaState, AttemptEvidence, AttemptHandle, AttemptSpec, AttemptStatus, DeskCleaned, DeskCleanOrder, DeskListing, DeskRead, ExecRequest, ExecResult, FileEntry, HostCapabilities, ProvisionResult, SandboxIds, SandboxProvider } from "../contexts/execution/application/sandbox.port.js";
 import { createHash } from "node:crypto";
-import { AllocatorError, CHANGED_PATHS, checkToolPath, cutShort, failedPublish, frozenDesk, movedSince, unreadableTree, type PublishRefusal, type PublishResult } from "../contexts/execution/infrastructure/sandbox/allocator-protocol.js";
+import { AllocatorError, CHANGED_PATHS, checkToolPath, FILE_ROOTS, toolPath, cutShort, failedPublish, frozenDesk, movedSince, unreadableTree, type PublishRefusal, type PublishResult } from "../contexts/execution/infrastructure/sandbox/allocator-protocol.js";
 import type { RuntimePull } from "../contexts/execution/infrastructure/sandbox/runtime-security-wire.js";
 import { FakeProcessPort, type Call, type FakeChild, type SpawnScript } from "./fake-process.js";
 
@@ -406,10 +406,20 @@ export class FakeSandboxProvider implements SandboxProvider {
 
   // The file tools are held to the areas the real providers hold them to (one declaration): what a real tool plane
   // refuses, the fake refuses too, so a disagreement between the tool door and the sandbox fails a test here.
+  // A file larger than its reader allows is refused unread, as the real tool planes refuse it -- never cut short.
+  // A file a test says is larger than what it holds -- a sparse one, whose holes cost no disk -- is listed and read at
+  // that size, as the real tool planes stat it (by the path a tool names it by, in every workspace).
+  readonly apparentSizes = new Map<string, number>();
+
+  // A folder is no file: reading one is refused, as there.
   async readFile(handle: AttemptHandle, path: string, maxBytes: number): Promise<Buffer | null> {
     checkToolPath(path);
-    const b = this.files(handle, path).get(path);
-    return b === undefined ? null : b.subarray(0, maxBytes);
+    const files = this.files(handle, path);
+    const b = files.get(path);
+    if (b === undefined && [...files.keys()].some((p) => p.startsWith(`${path}/`))) throw new AllocatorError("bad_request", "not a file");
+    const size = this.apparentSizes.get(path) ?? b?.length ?? 0;
+    if (b !== undefined && size > maxBytes) throw new AllocatorError("file_too_large", `the file is larger than allowed (${size} bytes)`);
+    return b === undefined ? null : b;
   }
 
   async writeFile(handle: AttemptHandle, path: string, bytes: Buffer): Promise<void> {
@@ -417,12 +427,26 @@ export class FakeSandboxProvider implements SandboxProvider {
     this.files(handle, path).set(path, Buffer.from(bytes));
   }
 
+  // What the real tool planes list (FileEntry): the folder's own entries -- one holding more as a "dir", never what lies
+  // deeper -- each path relative to its AREA's root, a file at the size it is stat'ed at. A file is not a folder.
+  // Where the fake differs (its files are a map of paths, so it holds no empty folder and no link): a folder nothing is
+  // in does not exist here, while there an empty one lists nothing; a symbolic link is never listed here, while there
+  // it is listed as what it is and never followed. The sandbox tier holds those against the real planes.
   async list(handle: AttemptHandle, dir: string, maxEntries: number): Promise<FileEntry[]> {
-    checkToolPath(dir);
-    const prefix = `${dir.replace(/\/+$/, "")}/`;
-    const out: FileEntry[] = [];
-    for (const [p, b] of this.files(handle, dir)) if (p.startsWith(prefix)) out.push({ path: p.slice(prefix.length), type: "file", size: b.length });
-    return out.sort((a, b) => a.path.localeCompare(b.path)).slice(0, maxEntries);
+    const abs = checkToolPath(dir);
+    const root = FILE_ROOTS.find((r) => abs === r || abs.startsWith(`${r}/`)) as string;
+    // Kept by the path a tool was given (/toolbox/x), held as the real path rule places it (/work/toolbox/x).
+    const files = [...this.files(handle, abs)].map(([p, b]) => [toolPath(p) ?? p, b] as const);
+    if (files.some(([p]) => p === abs)) throw new AllocatorError("bad_request", "not a directory");
+    const here = new Map<string, FileEntry>();
+    for (const [p, b] of files) {
+      if (!p.startsWith(`${abs}/`)) continue;
+      const [name, ...deeper] = p.slice(abs.length + 1).split("/");
+      const path = `${abs}/${name as string}`.slice(root.length + 1);
+      here.set(path, deeper.length > 0 ? { path, type: "dir", size: 0 } : { path, type: "file", size: this.apparentSizes.get(p) ?? b.length });
+    }
+    if (here.size === 0 && abs !== root) throw new AllocatorError("not_found", `${dir} does not exist`);
+    return [...here.values()].sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0)).slice(0, maxEntries);
   }
 
   async usage(): Promise<{ modelPlane: UsageView | null; toolPlane: UsageView | null }> {

@@ -1,12 +1,17 @@
 // AUTOMATION'S ROUTES (0.8.2), typed: its event sources and the events they sent, its trigger rules and what a rule would
-// do with an event (a simulation that writes nothing), its grants, and what each rule matching each event came to. A
-// change names the version it was made against (`If-Match`); a secret is in one answer only, the one that made it.
+// do with an event (a simulation that writes nothing), its grants, what each rule matching each event came to, and the
+// destinations accepted results are delivered to. A change names the version it was made against (`If-Match`); a secret
+// Orbit Web made is in one answer only, the one that made it, and one a person gave is in none.
 import type {
   AutomationGrantRevisionView,
   AutomationGrantView,
   CreateAutomationGrantRequest,
+  CreateDestinationRequest,
   CreateEventSourceRequest,
   CreateTriggerRuleRequest,
+  DestinationRevisionView,
+  DestinationView,
+  DestinationWithSecret,
   EventSourceRevisionView,
   EventSourceView,
   EventSourceWithSecret,
@@ -15,6 +20,7 @@ import type {
   IncomingEventView,
   MissionTemplateRevisionView,
   MissionTemplateView,
+  RotateDestinationSecretRequest,
   RuleSimulation,
   SimulateRuleRequest,
   TriggerExecutionPage,
@@ -23,6 +29,7 @@ import type {
   TriggerRuleRevisionView,
   TriggerRuleView,
   UpdateAutomationGrantRequest,
+  UpdateDestinationRequest,
   UpdateEventSourceRequest,
   UpdateTriggerRuleRequest,
 } from "@orbit-web/contracts";
@@ -80,4 +87,10 @@ export const automation = {
   retry: (executionId: string) => send<TriggerExecutionView>("POST", `${A}/executions/${id(executionId)}/retry`, {}),
   templates: (signal?: AbortSignal) => get<MissionTemplateView[]>(`${A}/templates`, signal),
   templateRevisions: (templateId: string, signal?: AbortSignal) => get<MissionTemplateRevisionView[]>(`${A}/templates/${id(templateId)}/revisions`, signal),
+  destinations: (signal?: AbortSignal) => get<DestinationView[]>(`${A}/destinations`, signal),
+  destination: (destinationId: string, signal?: AbortSignal) => get<DestinationView>(`${A}/destinations/${id(destinationId)}`, signal),
+  destinationRevisions: (destinationId: string, signal?: AbortSignal) => get<DestinationRevisionView[]>(`${A}/destinations/${id(destinationId)}/revisions`, signal),
+  createDestination: (body: CreateDestinationRequest) => send<DestinationWithSecret>("POST", `${A}/destinations`, body),
+  updateDestination: (d: Pick<DestinationView, "id" | "version">, body: UpdateDestinationRequest) => send<DestinationView>("PATCH", `${A}/destinations/${id(d.id)}`, body, ifMatch(d.version)),
+  rotateDestinationSecret: (destinationId: string, body: RotateDestinationSecretRequest) => send<DestinationWithSecret>("POST", `${A}/destinations/${id(destinationId)}/secret`, body),
 };

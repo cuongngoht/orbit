@@ -13,6 +13,9 @@ import type {
   CreateScheduleRequest,
   DelegationGrantView,
   Department,
+  DeliveryDetail,
+  DeliveryPage,
+  DeliveryState,
   DeliveryView,
   EmployeeDetail,
   EmployeeProfile,
@@ -73,6 +76,13 @@ const query = (params: Record<string, string | null | undefined>): string => {
 };
 
 const id = (v: string): string => encodeURIComponent(v);
+
+// The account's deliveries a page lists: one destination's, in one state, from a cursor (newest first).
+export interface DeliveryQuery {
+  destinationId?: string | null;
+  state?: DeliveryState | null;
+  cursor?: string | null;
+}
 
 // The command a page asks of an assignment, as its route names it.
 export type AssignmentCommand = "accept" | "request-revision" | "cancel" | "pause" | "resume" | "retry" | "answer";
@@ -141,6 +151,9 @@ export const office = {
   previewSchedule: (rule: ScheduleRule) => send<ScheduleRun[]>("POST", "/api/schedules/preview", { rule }),
   updateSchedule: (s: ScheduleView, body: UpdateScheduleRequest) => send<ScheduleView>("PATCH", `/api/schedules/${id(s.id)}`, body, ifMatch(s.version)),
   occurrences: (scheduleId: string) => get<OccurrenceView[]>(`/api/schedules/${id(scheduleId)}/occurrences`),
+  // The account's deliveries, a page at a time; one delivery with its tries and exactly what it sends.
+  deliveries: (q: DeliveryQuery, signal?: AbortSignal) => get<DeliveryPage>(`/api/deliveries${query({ destinationId: q.destinationId, state: q.state, cursor: q.cursor })}`, signal),
+  delivery: (deliveryId: string, signal?: AbortSignal) => get<DeliveryDetail>(`/api/deliveries/${id(deliveryId)}`, signal),
   // A person's word on a delivery, against the version of it they read.
   resolveDelivery: (d: DeliveryView, body: ResolveDeliveryRequest) => send<DeliveryView>("POST", `/api/deliveries/${id(d.id)}/resolve`, body, ifMatch(d.version)),
   artifactHref: (artifactId: string) => `/api/artifacts/${id(artifactId)}/content`,

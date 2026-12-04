@@ -64,6 +64,7 @@ function automation(w: World = {}) {
     .on("GET", `${A}/rules`, () => w.rules ?? [triggerRule()])
     .on("GET", `${A}/grants`, () => w.grants ?? [automationGrant()])
     .on("GET", `${A}/templates`, () => [missionTemplate()])
+    .on("GET", `${A}/destinations`, () => [])
     .on("GET", `${A}/templates/${TEMPLATE_TICKET}/revisions`, () => [{ revision: 1, document: templateDocument(), digest: "d".repeat(64), createdBy: `owner:${ACCOUNT_ID}`, createdAt: "2026-11-20T09:00:00.000Z" }])
     .on("GET", "/api/office/operations", () => officeOperations())
     .on("GET", `${A}/events`, (_, url) => {
@@ -112,13 +113,13 @@ beforeEach(() => rememberSession(authSession()));
 afterEach(() => rememberSession(null));
 
 describe("Automation's places", () => {
-  test("its sources, rules, grants, templates, schedules and history are each a place of their own, with their own title", async () => {
+  test("its sources, rules, grants, templates, destinations, schedules and history are each a place of their own, with their own title", async () => {
     automation();
     const go = vi.fn();
     const view = open("sources", null, { go });
     expect(screen.getByRole("heading", { name: "Office · Automation · Event sources" })).toBeInTheDocument();
     const places = screen.getByRole("navigation", { name: "Automation" });
-    expect(within(places).getAllByRole("button").map((b) => b.textContent)).toEqual(["Event sources", "Trigger rules", "Grants", "Templates", "Schedules", "Execution history"]);
+    expect(within(places).getAllByRole("button").map((b) => b.textContent)).toEqual(["Event sources", "Trigger rules", "Grants", "Templates", "Destinations", "Schedules", "Execution history"]);
     expect(within(places).getByRole("button", { name: "Event sources" })).toHaveAttribute("aria-current", "page");
     await userEvent.click(within(places).getByRole("button", { name: "Execution history" }));
     expect(go).toHaveBeenCalledWith("automation", "history");
@@ -128,6 +129,7 @@ describe("Automation's places", () => {
     for (const [item, title] of [
       ["rules", "Trigger rules"],
       ["grants", "Grants"],
+      ["destinations", "Destinations"],
       ["history", "Execution history"],
     ] as const) {
       const one = open(item);

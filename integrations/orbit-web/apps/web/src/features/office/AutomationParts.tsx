@@ -4,7 +4,7 @@
 // over an older copy of it; a new record put where the list keeps it; and a time a line holds until.
 import { Badge, Button, Field, Input, MessageBar, MessageBarActions, MessageBarBody, MessageBarTitle, Spinner, Text } from "@fluentui/react-components";
 import type { AutomationGrantView, EventSourceView, MissionTemplateView, OfficeOperations, TriggerRuleView } from "@orbit-web/contracts";
-import { useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { useResource } from "../../hooks/useResource";
 import { useI18n, type MessageKey } from "../../i18n";
 import { useOfficeRead, wholeOperations } from "./api";
@@ -162,6 +162,9 @@ export function RevisionsToggle({ children }: { children: ReactNode }) {
 
 // ---- an act that cannot be undone, asked first -----------------------------------------------------------------------
 
+// The question takes the focus where it opens -- its reason, or else the way out of it, never the act itself -- and gives
+// it back, when it closes, to what held it before it was asked, if that is still on the page and the focus went nowhere
+// else meanwhile. (What held it is read as the question is first drawn, before the page changes around it.)
 export function Confirm({
   title,
   body,
@@ -182,20 +185,30 @@ export function Confirm({
 }) {
   const { t } = useI18n();
   const o = useOfficeStyles();
+  const reasonInput = useRef<HTMLInputElement>(null);
+  const way = useRef<HTMLButtonElement>(null);
+  const [before] = useState<Element | null>(() => document.activeElement);
+  useEffect(() => {
+    (reasonInput.current ?? way.current)?.focus();
+    return () => {
+      const now = document.activeElement;
+      if (before instanceof HTMLElement && before !== document.body && before.isConnected && (now === null || now === document.body)) before.focus();
+    };
+  }, [before]);
   return (
     <section className={o.form} aria-label={title}>
       <Text weight="semibold">{title}</Text>
       <Text size={200}>{body}</Text>
       {reason !== undefined && (
         <Field label={t(reason.label)} required>
-          <Input value={reason.value} maxLength={reason.maxLength} onChange={(_, v) => reason.onChange(v.value)} />
+          <Input ref={reasonInput} value={reason.value} maxLength={reason.maxLength} onChange={(_, v) => reason.onChange(v.value)} />
         </Field>
       )}
       <div className={o.row}>
         <Button appearance="primary" className={o.touch} disabled={busy || (reason !== undefined && reason.value.trim() === "")} onClick={onConfirm}>
           {confirm}
         </Button>
-        <Button className={o.touch} disabled={busy} onClick={onCancel}>
+        <Button ref={way} className={o.touch} disabled={busy} onClick={onCancel}>
           {t("office.automation.cancel")}
         </Button>
       </div>

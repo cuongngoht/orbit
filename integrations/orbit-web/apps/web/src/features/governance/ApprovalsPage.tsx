@@ -43,8 +43,9 @@ function useNames(approvals: readonly ApprovalView[]): ApprovalNames {
   );
   const intake = approvals.some((a) => a.requestedBy.startsWith("external:") || a.action === "enterprise.mission.create");
   const automation = approvals.some((a) => a.requestedBy.startsWith("system:automation:") || a.action === "automation.execute");
+  const delivery = approvals.some((a) => a.action === "delivery.send");
   const office = useGovernanceNames(employees || intake || automation);
-  const work = useWorkNames({ serviceAccounts: intake, templates: intake || automation, grants: automation, rules: automation });
+  const work = useWorkNames({ serviceAccounts: intake, templates: intake || automation, grants: automation, rules: automation, destinations: delivery });
   return {
     employees: office.employeeNames,
     departments: office.departmentNames,
@@ -52,6 +53,7 @@ function useNames(approvals: readonly ApprovalView[]): ApprovalNames {
     templates: work.templateNames,
     grants: work.grantNames,
     rules: work.ruleNames,
+    destinations: work.destinationNames,
   };
 }
 

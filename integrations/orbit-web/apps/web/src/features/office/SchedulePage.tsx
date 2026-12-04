@@ -7,7 +7,6 @@ import { Add16Regular, CalendarClock20Regular, Pause16Regular, Play16Regular } f
 import { ScheduleIcon } from "../../components/SectionIcons";
 import {
   ASSIGNMENT_STATE_TEXT,
-  DELIVERY_STATE_TEXT,
   MISSED_POLICIES,
   SCHEDULE_KINDS,
   checkCreateSchedule,
@@ -30,6 +29,7 @@ import { useResource } from "../../hooks/useResource";
 import { t as tr, useI18n, type MessageKey } from "../../i18n";
 import { errorText } from "../../services/api";
 import { NOT_SERVED, office, unlessNotServed, useOfficeRead } from "./api";
+import { DELIVERY_STATE_KEYS } from "./deliveryWords";
 import { AsOf, EmployeeAvatar, EmptyState, ProblemBar, useAction, useOfficeStyles } from "./parts";
 
 type Go = (page: OfficePage, item?: string | null, tab?: string | null) => void;
@@ -100,7 +100,8 @@ export function RunLine({ run, timezone }: { run: ScheduleRun; timezone: string 
   );
 }
 
-const deliveryText = (o: OccurrenceView): string => (o.delivery === "none" ? tr("office.schedule.noDelivery") : DELIVERY_STATE_TEXT[o.delivery]);
+// In the words a mission's deliveries say it (deliveryWords.ts): a report is received only with its receiver's receipt.
+const deliveryText = (o: OccurrenceView): string => (o.delivery === "none" ? tr("office.schedule.noDelivery") : tr(DELIVERY_STATE_KEYS[o.delivery]));
 
 function Occurrences({ schedule, go }: { schedule: ScheduleView; go: Go }) {
   const { t } = useI18n();

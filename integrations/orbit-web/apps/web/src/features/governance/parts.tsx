@@ -2,7 +2,7 @@
 // the way a time, a digest or a principal is written.
 import { Badge, MessageBar, MessageBarBody, Text, makeStyles, mergeClasses, shorthands, tokens, type FieldControlProps } from "@fluentui/react-components";
 import { ChevronDown16Regular, ChevronRight16Regular } from "@fluentui/react-icons";
-import type { AutomationGrantView, EmployeeDeskList, MissionTemplateView, Roster, ServiceAccountView, TriggerRuleView } from "@orbit-web/contracts";
+import type { AutomationGrantView, DestinationView, EmployeeDeskList, MissionTemplateView, Roster, ServiceAccountView, TriggerRuleView } from "@orbit-web/contracts";
 import { useMemo, type ReactNode } from "react";
 import { IconBadge, type IconTone } from "../../components/SectionIcons";
 import { useResource } from "../../hooks/useResource";
@@ -589,28 +589,32 @@ export function useGovernanceNames(needed: boolean): {
   return { employeeNames, departmentNames, settled };
 }
 
-// (0.8.2) The names of what an external system's request or an automation's match names -- the account's service
-// accounts, mission templates, automation grants and trigger rules -- each list read only when something names one, and
-// read again when the office says it changed (a grant made after the page opened is named, not shown as an id).
+// (0.8.2) The names of what an external system's request, an automation's match or a delivery names -- the account's
+// service accounts, mission templates, automation grants, trigger rules and delivery destinations -- each list read only
+// when something names one, and read again when the office says it changed (a grant made after the page opened is
+// named, not shown as an id).
 export interface WorkNames {
   serviceAccountNames: ReadonlyMap<string, string>;
   templateNames: ReadonlyMap<string, string>;
   grantNames: ReadonlyMap<string, string>;
   ruleNames: ReadonlyMap<string, string>;
+  destinationNames: ReadonlyMap<string, string>;
 }
 
 const namesById = (list: readonly { id: string; name: string }[] | null): ReadonlyMap<string, string> => new Map((list ?? []).map((x) => [x.id, x.name]));
 
-export function useWorkNames(want: { serviceAccounts: boolean; templates: boolean; grants: boolean; rules: boolean }): WorkNames {
+export function useWorkNames(want: { serviceAccounts: boolean; templates: boolean; grants: boolean; rules: boolean; destinations: boolean }): WorkNames {
   const accounts = useOfficeRead<ServiceAccountView[]>(want.serviceAccounts ? () => get("/api/enterprise/service-accounts") : null, [want.serviceAccounts], ["enterprise"]);
   const templates = useOfficeRead<MissionTemplateView[]>(want.templates ? () => get("/api/automation/templates") : null, [want.templates], ["automation"]);
   const grants = useOfficeRead<AutomationGrantView[]>(want.grants ? () => get("/api/automation/grants") : null, [want.grants], ["automation"]);
   const rules = useOfficeRead<TriggerRuleView[]>(want.rules ? () => get("/api/automation/rules") : null, [want.rules], ["automation"]);
+  const destinations = useOfficeRead<DestinationView[]>(want.destinations ? () => get("/api/automation/destinations") : null, [want.destinations], ["automation"]);
   const serviceAccountNames = useMemo(() => namesById(accounts.data), [accounts.data]);
   const templateNames = useMemo(() => namesById(templates.data), [templates.data]);
   const grantNames = useMemo(() => namesById(grants.data), [grants.data]);
   const ruleNames = useMemo(() => namesById(rules.data), [rules.data]);
-  return { serviceAccountNames, templateNames, grantNames, ruleNames };
+  const destinationNames = useMemo(() => namesById(destinations.data), [destinations.data]);
+  return { serviceAccountNames, templateNames, grantNames, ruleNames, destinationNames };
 }
 
 export function useEmployeeNames(needed: boolean): ReadonlyMap<string, string> {

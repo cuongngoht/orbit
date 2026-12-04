@@ -1,9 +1,10 @@
 // TEMPLATES (0.8.2, Automation › Templates): the owner's words for work automation may ask for -- an external system,
 // through the Enterprise API. A template says what a mission made from it is (its title, goal, deliverables, acceptance
 // criteria, priority, deadline), who does it, and the INPUT a request fills in: data its employee reads
-// (/input/request.json), never words of its mission. A change of what it says is a new revision that never changes -- a
-// mission and an approval name the revision they were made from -- and a template is retired, never deleted. One
-// template has an address of its own (#/office/automation/templates/<id>).
+// (/input/request.json), never words of its mission -- and where a mission's accepted result is delivered (the account's
+// destinations). A change of what it says is a new revision that never changes -- a mission and an approval name the
+// revision they were made from -- and a template is retired, never deleted. One template has an address of its own
+// (#/office/automation/templates/<id>).
 import { Badge, Button, Checkbox, Field, Input, Link, MessageBar, MessageBarBody, Select, Spinner, Text, Textarea, makeStyles, shorthands, tokens } from "@fluentui/react-components";
 import { Add16Regular, Delete16Regular, Edit16Regular, History16Regular } from "@fluentui/react-icons";
 import {
@@ -11,6 +12,7 @@ import {
   TEMPLATE_LIMITS,
   WORKFORCE_LIMITS,
   checkCreateMissionTemplate,
+  type DestinationView,
   type MissionTarget,
   type MissionTemplateRevisionView,
   type MissionTemplateView,
@@ -26,6 +28,8 @@ import { useResource } from "../../hooks/useResource";
 import { useI18n, type MessageKey } from "../../i18n";
 import { errorText, get, ifMatch, isStale, send } from "../../services/api";
 import { useOfficeRead, wholeOperations } from "./api";
+import { automation } from "./automationApi";
+import { DESTINATION_KIND_KEYS, DESTINATION_STATE_KEYS } from "./deliveryWords";
 import { AsOf, EmptyState, ProblemBar, problemOf, short, useOfficeStyles, when, type Problem } from "./parts";
 
 const TEMPLATES = "/api/automation/templates";
@@ -45,17 +49,39 @@ const useStyles = makeStyles({
   problems: { marginTop: "4px", marginBottom: 0, paddingLeft: "18px" },
 });
 
-// The names a template's target and its users are said by: the whole company's departments, employees and CEO, and the
-// service accounts whose grants name it.
+// The names a template's target, its users and its destinations are said by: the whole company's departments, employees
+// and CEO, the service accounts whose grants name it, and the account's destinations (null until read).
 interface Names {
   operations: OfficeOperations | null;
   serviceAccounts: readonly ServiceAccountView[];
+  destinations: readonly DestinationView[] | null;
+  destinationsError: string | null;
 }
 
 function useNames(): Names {
   const operations = useOfficeRead<OfficeOperations>((signal) => wholeOperations(signal), [], ["roster"]);
   const accounts = useOfficeRead<ServiceAccountView[]>((signal) => get(`/api/enterprise/service-accounts`, signal), [], ["enterprise"]);
-  return { operations: operations.data, serviceAccounts: accounts.data ?? [] };
+  const destinations = useOfficeRead<DestinationView[]>((signal) => automation.destinations(signal), [], ["automation"]);
+  return { operations: operations.data, serviceAccounts: accounts.data ?? [], destinations: destinations.data, destinationsError: destinations.error };
+}
+
+// A destination by its name, its kind and -- when it delivers nothing now -- its state.
+function destinationText(x: DestinationView, t: (k: MessageKey, v?: Record<string, string | number>) => string): string {
+  const kind = t(DESTINATION_KIND_KEYS[x.kind]);
+  return x.state === "enabled" ? t("office.template.destination", { name: x.name, kind }) : t("office.template.destinationState", { name: x.name, kind, state: t(DESTINATION_STATE_KEYS[x.state]) });
+}
+
+// Where its missions' accepted results are delivered: none (they stay in the office), or its destinations by name -- by
+// how many while they are not read yet.
+export function destinationsText(ids: readonly string[], destinations: readonly DestinationView[] | null, t: (k: MessageKey, v?: Record<string, string | number>) => string): string {
+  if (ids.length === 0) return t("office.template.noDestinations");
+  if (destinations === null) return t("office.template.destinationsCount", { n: ids.length });
+  return ids
+    .map((id) => {
+      const x = destinations.find((d) => d.id === id);
+      return x === undefined ? t("office.template.unknownDestination") : destinationText(x, t);
+    })
+    .join(", ");
 }
 
 export function targetText(target: MissionTarget, names: Pick<Names, "operations">, t: (k: MessageKey, v?: Record<string, string | number>) => string): string {
@@ -115,6 +141,8 @@ function TemplateFacts({ tp, names }: { tp: MissionTemplateView; names: Names })
       <dd className={o.dd}>{d.acceptanceCriteria.length === 0 ? t("office.template.noCriteria") : d.acceptanceCriteria.join(" · ")}</dd>
       <dt className={o.dt}>{t("office.template.facts.terms")}</dt>
       <dd className={o.dd}>{t("office.template.terms", { priority: d.priority, deadline: d.deadlineHours === null ? t("office.template.deadline.none") : t("office.template.deadline.hours", { n: d.deadlineHours }) })}</dd>
+      <dt className={o.dt}>{t("office.template.facts.destinations")}</dt>
+      <dd className={o.dd}>{destinationsText(d.destinationIds, names.destinations, t)}</dd>
       <dt className={o.dt}>{t("office.template.facts.usedBy")}</dt>
       <dd className={o.dd}>{users.length === 0 ? t("office.template.notUsed") : users.join(", ")}</dd>
     </dl>
@@ -253,6 +281,8 @@ interface TemplateDraft {
   priority: string;
   deadline: string;
   fields: FieldDraft[];
+  // The destinations its missions' accepted results are delivered to.
+  destinationIds: string[];
 }
 
 const targetKey = (x: MissionTarget): string => (x.kind === "ceo" ? "ceo" : x.kind === "department" ? `department:${x.departmentId}` : `employee:${x.employeeId}`);
@@ -272,7 +302,7 @@ function fieldDraftOf(row: number, name: string, f: TemplateInputField, required
 }
 
 function draftOf(tp: MissionTemplateView | null): TemplateDraft {
-  if (tp === null) return { name: "", title: "", goal: "", target: "", deliverables: "", criteria: "", priority: "5", deadline: "", fields: [] };
+  if (tp === null) return { name: "", title: "", goal: "", target: "", deliverables: "", criteria: "", priority: "5", deadline: "", fields: [], destinationIds: [] };
   const d = tp.document;
   return {
     name: tp.name,
@@ -284,6 +314,7 @@ function draftOf(tp: MissionTemplateView | null): TemplateDraft {
     priority: String(d.priority),
     deadline: d.deadlineHours === null ? "" : String(d.deadlineHours),
     fields: Object.entries(d.inputSchema.properties).map(([name, f], i) => fieldDraftOf(i, name, f, d.inputSchema.required.includes(name))),
+    destinationIds: [...d.destinationIds],
   };
 }
 
@@ -313,8 +344,7 @@ function fieldOf(f: FieldDraft): TemplateInputField {
 }
 
 // What the draft says, as the document the API keeps. What the form does not change is kept as it was: the research
-// sources a template already had, the destinations its results are delivered to, and whether each file it already named
-// is required (a new one is).
+// sources a template already had, and whether each file it already named is required (a new one is).
 function documentOf(d: TemplateDraft, base: MissionTemplateView | null): Record<string, unknown> {
   const wasRequired = new Map((base?.document.deliverables ?? []).map((x) => [x.name, x.required]));
   const properties: Record<string, TemplateInputField> = {};
@@ -336,7 +366,7 @@ function documentOf(d: TemplateDraft, base: MissionTemplateView | null): Record<
     deadlineHours: numberOf(d.deadline) ?? null,
     workspaceId: base?.document.workspaceId ?? null,
     sourceRevisionIds: base?.document.sourceRevisionIds ?? [],
-    destinationIds: base?.document.destinationIds ?? [],
+    destinationIds: d.destinationIds,
     inputSchema: { type: "object", properties, required: d.fields.filter((f) => f.required).map((f) => f.name.trim()), additionalProperties: false },
   };
 }
@@ -393,6 +423,47 @@ function FieldEditor({ f, n, onChange, onRemove }: { f: FieldDraft; n: number; o
         <Button size="small" appearance="subtle" className={o.touch} icon={<Delete16Regular />} onClick={onRemove}>
           {t("office.template.form.removeField")}
         </Button>
+      </div>
+    </div>
+  );
+}
+
+// Where its missions' accepted results are delivered: any of the account's destinations but a retired one -- though one the
+// revision in force already names (`named`), retired since, stays offered, said retired, until a person takes it out.
+// Nothing chosen: results stay in the office.
+function DestinationsField({ chosen, named, names, onChange }: { chosen: readonly string[]; named: readonly string[]; names: Names; onChange: (ids: string[]) => void }) {
+  const { t } = useI18n();
+  const o = useOfficeStyles();
+  const all = names.destinations;
+  // A retired destination is offered only where the template names it or the form holds it (one retired while it was
+  // being chosen stays in sight, ticked, until it is let go), so nothing the form sends is out of sight.
+  const offered = (all ?? []).filter((x) => x.state !== "retired" || named.includes(x.id) || chosen.includes(x.id));
+  // One chosen that the account's list does not hold is still shown, for the same reason.
+  const unnamed = all === null ? [] : chosen.filter((id) => !all.some((x) => x.id === id));
+  const full = chosen.length >= TEMPLATE_LIMITS.destinations;
+  // Those the template names keep their order, whatever was let go and taken again; new ones follow, as they were taken.
+  const toggle = (id: string, on: boolean) => {
+    const next = on ? [...chosen.filter((x) => x !== id), id] : chosen.filter((x) => x !== id);
+    onChange([...named.filter((x) => next.includes(x)), ...next.filter((x) => !named.includes(x))]);
+  };
+  return (
+    <div role="group" aria-label={t("office.template.form.destinations")} className={o.form}>
+      <Text weight="semibold">{t("office.template.form.destinations")}</Text>
+      <Text size={200} className={o.muted}>
+        {t("office.template.form.destinationsHint", { n: TEMPLATE_LIMITS.destinations })}
+      </Text>
+      {all === null && names.destinationsError !== null && <ProblemBar problem={{ text: names.destinationsError, stale: false }} />}
+      {all === null && names.destinationsError === null && <Spinner size="tiny" label={t("office.template.form.readingDestinations")} />}
+      {all !== null && offered.length === 0 && unnamed.length === 0 && <Text size={200}>{t("office.template.form.noDestinations")}</Text>}
+      {offered.map((x) => {
+        const on = chosen.includes(x.id);
+        return <Checkbox key={x.id} checked={on} disabled={!on && full} label={destinationText(x, t)} onChange={(_, v) => toggle(x.id, v.checked === true)} />;
+      })}
+      {unnamed.map((id) => (
+        <Checkbox key={id} checked label={t("office.template.form.unnamedDestination", { id: id.slice(0, 8) })} onChange={() => toggle(id, false)} />
+      ))}
+      <div>
+        <Link href={officeHref("automation", "destinations")}>{t("office.template.form.manageDestinations")}</Link>
       </div>
     </div>
   );
@@ -529,6 +600,8 @@ function TemplateForm({ initial, names, onSaved, onCancel }: { initial: MissionT
             </Button>
           </div>
         </div>
+        <div className={o.divider} />
+        <DestinationsField chosen={d.destinationIds} named={base?.document.destinationIds ?? []} names={names} onChange={(destinationIds) => set({ destinationIds })} />
         {sources > 0 && (
           <Text size={200} className={o.muted}>
             {t("office.template.form.sourcesKept", { n: sources })}

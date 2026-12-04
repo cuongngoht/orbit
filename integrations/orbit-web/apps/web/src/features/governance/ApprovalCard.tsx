@@ -3,13 +3,15 @@
 // agent's workspace), and the decision, which is the owner's alone (an agent never decides one). Approving binds the
 // fingerprint shown here; for a push, Orbit Web then pushes at once; for an external system's request or a trigger
 // rule's match (0.8.2), its mission is made at once; for a mail an employee proposed (0.8.2), the card shows the mail
-// itself, and Orbit Web hands it to its mailbox's provider once -- which never says it was delivered.
+// itself, and Orbit Web hands it to its mailbox's provider once -- which never says it was delivered; for an accepted
+// result delivered outside the office (0.8.2), the card shows exactly what is sent where, and Orbit Web sends it once.
 import { Button, Dialog, DialogActions, DialogBody, DialogContent, DialogSurface, DialogTitle, Link, MessageBar, MessageBarBody, MessageBarTitle, Text, tokens } from "@fluentui/react-components";
 import type { ApprovalView } from "@orbit-web/contracts";
 import { useState } from "react";
 import { officeHref } from "../../hooks/useHashRoute";
 import { useI18n, type MessageKey } from "../../i18n";
 import { errorText, send } from "../../services/api";
+import { DeliverySendDetail } from "./DeliverySendDetail";
 import { EmailSendDetail } from "./EmailSendDetail";
 import { Card, ErrorBar, Word, byWhom, useParts, when } from "./parts";
 
@@ -24,6 +26,7 @@ const EMPLOYEE_PARAM_KEYS: Record<string, string> = {
 const INTAKE = "enterprise.mission.create";
 const AUTOMATION = "automation.execute";
 const EMAIL_SEND = "email.send";
+const DELIVERY_SEND = "delivery.send";
 const PARAM_LABELS: Readonly<Record<string, MessageKey>> = {
   requestId: "governance.approval.param.request",
   executionId: "governance.approval.param.execution",
@@ -41,6 +44,12 @@ const PARAM_LABELS: Readonly<Record<string, MessageKey>> = {
   recipients: "governance.approval.param.recipients",
   contentDigest: "governance.approval.param.contentDigest",
   inReplyTo: "governance.approval.param.inReplyTo",
+  deliveryId: "governance.approval.param.delivery",
+  destination: "governance.approval.param.destination",
+  destinationRevision: "governance.approval.param.destinationRevision",
+  recipient: "governance.approval.param.recipient",
+  artifactDigest: "governance.approval.param.artifactDigest",
+  payloadDigest: "governance.approval.param.payloadDigest",
 };
 // What a parameter that holds nothing means, by its key: a mail that answers none (a push's parameter that holds nothing
 // is a branch the remote does not have yet).
@@ -48,8 +57,8 @@ const NONE_WORDS: Readonly<Record<string, MessageKey>> = {
   inReplyTo: "governance.approval.param.inReplyToNone",
 };
 
-// The names a card shows ids by: the account's employees, departments, service accounts, templates, automation grants
-// and trigger rules.
+// The names a card shows ids by: the account's employees, departments, service accounts, templates, automation grants,
+// trigger rules and delivery destinations.
 export interface ApprovalNames {
   employees?: ReadonlyMap<string, string>;
   departments?: ReadonlyMap<string, string>;
@@ -57,6 +66,7 @@ export interface ApprovalNames {
   templates?: ReadonlyMap<string, string>;
   grants?: ReadonlyMap<string, string>;
   rules?: ReadonlyMap<string, string>;
+  destinations?: ReadonlyMap<string, string>;
 }
 
 const nameOf = (key: string, value: string, names: ApprovalNames, employeeNames?: ReadonlyMap<string, string>): string | undefined => {
@@ -65,6 +75,7 @@ const nameOf = (key: string, value: string, names: ApprovalNames, employeeNames?
   if (key === "template") return names.templates?.get(value);
   if (key === "grant") return names.grants?.get(value);
   if (key === "rule") return names.rules?.get(value);
+  if (key === "destination") return names.destinations?.get(value);
   return (employeeNames ?? names.employees)?.get(value);
 };
 
@@ -185,6 +196,7 @@ export function ApprovalCard({
         </Text>
       )}
       {approval.action === EMAIL_SEND && typeof p.outboundId === "string" && <EmailSendDetail outboundId={p.outboundId} />}
+      {approval.action === DELIVERY_SEND && typeof p.deliveryId === "string" && <DeliverySendDetail approval={approval} />}
       {approval.outcome && (
         <MessageBar intent={wentWell(approval) ? "success" : "warning"}>
           <MessageBarBody>
@@ -234,7 +246,9 @@ export function ApprovalCard({
                       ? t("governance.approval.confirmAutomation")
                       : approval.action === EMAIL_SEND
                         ? t("governance.approval.confirmEmail")
-                        : t("governance.approval.confirmGeneric")}
+                        : approval.action === DELIVERY_SEND
+                          ? t("governance.approval.confirmDelivery")
+                          : t("governance.approval.confirmGeneric")}
               </Text>
             </DialogContent>
             <DialogActions>

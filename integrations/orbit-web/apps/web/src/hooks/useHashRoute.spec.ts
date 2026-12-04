@@ -17,6 +17,8 @@ describe("the page's place, in the URL hash", () => {
       "#/office/automation/schedules",
       "#/office/automation/templates",
       "#/office/automation/templates/7e000000-0000-4000-8000-000000000001",
+      "#/office/automation/destinations",
+      "#/office/automation/destinations/de000000-0000-4000-8000-000000000001",
       "#/office/automation/sources",
       "#/office/automation/sources/5e000000-0000-4000-8000-000000000001",
       "#/office/automation/rules",
@@ -61,6 +63,9 @@ describe("the page's place, in the URL hash", () => {
     expect(parseRoute("#/office/automation").view).toEqual({ view: "office", page: "automation", item: "schedules", tab: null });
     expect(parseRoute("#/office/automation/rules/r-1").view).toEqual({ view: "office", page: "automation", item: "rules", tab: "r-1" });
     expect(officeHref("automation", "sources", "s 1")).toBe("#/office/automation/sources/s%201");
+    // A destination has its own address too; its page keeps none of the history's filters.
+    expect(parseRoute("#/office/automation/destinations/d-1?state=FAILED").view).toEqual({ view: "office", page: "automation", item: "destinations", tab: "d-1" });
+    expect(officeHref("automation", "destinations", "d 1", { rule: "r1" })).toBe("#/office/automation/destinations/d%201");
     expect(parseRoute("#/office/automation/history?rule=r1&status=x&state=failed").view).toEqual({ view: "office", page: "automation", item: "history", tab: null, params: { rule: "r1", state: "failed" } });
     expect(officeHref("automation", "history", null, { event: "e1" })).toBe("#/office/automation/history?event=e1");
     // One execution's address names it alone; a page with no history keeps no filter.

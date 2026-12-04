@@ -27,8 +27,6 @@ import {
   MenuTrigger,
   MessageBar,
   MessageBarBody,
-  Radio,
-  RadioGroup,
   Select,
   Spinner,
   Tab,
@@ -67,7 +65,6 @@ import { IconBadge, type IconTone } from "../../components/SectionIcons";
 import { Markdown } from "../../components/Markdown";
 import {
   ASSIGNMENT_STATE_TEXT,
-  DELIVERY_STATE_TEXT,
   type AssignmentAction,
   type AssignmentTarget,
   type AssignmentView,
@@ -91,8 +88,10 @@ import type { OfficePage } from "../../hooks/useHashRoute";
 import { useResource } from "../../hooks/useResource";
 import { useI18n, type I18nContextValue, type MessageKey } from "../../i18n";
 import { bytesText } from "../resources/format";
-import { isNotServed, office, useOfficeRead, wholeRoster, type AssignmentCommand } from "./api";
+import { office, useOfficeRead, wholeRoster, type AssignmentCommand } from "./api";
 import { AsOf, Callout, EmployeeAvatar, ProblemBar, RUN_STATE_KEYS, StateBadge, humanizeActor, humanizeWaitingOn, short, useAction, useOfficeStyles, when, whenSeconds } from "./parts";
+import { useAnswered } from "./AutomationParts";
+import { DeliveryCard } from "./DeliveryCard";
 import { presenceOf, presenceSentence } from "./presence";
 import { MissionCommunication } from "./MissionThread";
 import { QueuedBehindCallout } from "./QueuedBehindCallout";
@@ -1832,6 +1831,34 @@ function Share({ sh, leadName, assignments, onDone }: { sh: DataShareView; leadN
   );
 }
 
+// Where the mission's accepted result goes. What a person's word answered is shown at once, over the mission as last read
+// -- the newer of the two by when the delivery last moved -- so the card says it even when the mission cannot be read
+// again just then; the mission is read again after it all the same.
+function Deliveries({ deliveries, reload }: { deliveries: readonly DeliveryView[]; reload: () => void }) {
+  const { t } = useI18n();
+  const o = useOfficeStyles();
+  const answered = useAnswered<DeliveryView>();
+  return (
+    <section className={o.card} aria-label={t("office.mission.deliveries")}>
+      <SectionHeader icon={<Send16Regular />} tone="neutral" title={t("office.mission.deliveries")} />
+      <ul className={o.list}>
+        {answered.over(deliveries).map((d) => (
+          <DeliveryCard
+            key={d.id}
+            d={d}
+            of="mission"
+            onChanged={(x) => {
+              answered.answer(x);
+              reload();
+            }}
+            onReload={reload}
+          />
+        ))}
+      </ul>
+    </section>
+  );
+}
+
 function Shares({ m, onDone }: { m: MissionDetail; onDone: () => void }) {
   const { t } = useI18n();
   const o = useOfficeStyles();
@@ -1895,54 +1922,6 @@ function TeamRoom({ missionId, go }: { missionId: string; go: Go }) {
         </li>
       ))}
     </ol>
-  );
-}
-
-function Delivery({ d, onDone }: { d: DeliveryView; onDone: () => void }) {
-  const { t } = useI18n();
-  const o = useOfficeStyles();
-  const act = useAction();
-  const [outcome, setOutcome] = useState<"delivered" | "resend">("delivered");
-  const [reason, setReason] = useState("");
-  return (
-    <li className={o.item}>
-      <div className={o.row}>
-        <Text weight="semibold" size={200}>
-          {d.recipient}
-        </Text>
-        <Badge appearance="tint" color={d.state === "SENT" ? "success" : d.state === "FAILED" || d.state === "NEEDS_RECONCILIATION" ? "danger" : "informative"}>
-          {DELIVERY_STATE_TEXT[d.state]}
-        </Badge>
-        <Text size={200} className={o.muted}>
-          {t("office.mission.attemptsCount", { count: d.attempts, receipt: d.receipt ? t("office.mission.receiptSuffix", { receipt: d.receipt }) : "" })}
-        </Text>
-      </div>
-      {d.detail && <Text size={200}>{d.detail}</Text>}
-      {d.state === "NEEDS_RECONCILIATION" && (
-        <form
-          className={o.form}
-          aria-label={t("office.mission.settleDeliveryAria", { address: d.recipient })}
-          onSubmit={(e) => {
-            e.preventDefault();
-            void act.run(() => office.resolveDelivery(d, { outcome, reason: reason.trim() }).catch((err: unknown) => Promise.reject(isNotServed(err) ? new Error(t("office.mission.deliveriesNotServed")) : err))).then((ok) => ok && onDone());
-          }}
-        >
-          <RadioGroup value={outcome} onChange={(_, v) => setOutcome(v.value as "delivered" | "resend")}>
-            <Radio value="delivered" label={t("office.mission.deliveryReached")} />
-            <Radio value="resend" label={t("office.mission.deliveryResend")} />
-          </RadioGroup>
-          <Field label={t("office.mission.howYouKnow")} required>
-            <Input value={reason} onChange={(_, v) => setReason(v.value)} />
-          </Field>
-          <div>
-            <Button type="submit" disabled={act.busy || reason.trim() === ""}>
-              {t("office.mission.recordIt")}
-            </Button>
-          </div>
-          <ProblemBar problem={act.problem} />
-        </form>
-      )}
-    </li>
   );
 }
 
@@ -2747,16 +2726,7 @@ export function MissionPage({ id, tab, go }: { id: string; tab: string | null; g
           </section>
           {!hasOpenQuestions && m.clarifications.length > 0 && <Questions m={m} onDone={reload} onLoadLatest={reload} />}
           {m.dataShares.length > 0 && <Shares m={m} onDone={reload} />}
-          {m.deliveries.length > 0 && (
-            <section className={o.card} aria-label={t("office.mission.deliveries")}>
-              <SectionHeader icon={<Send16Regular />} tone="neutral" title={t("office.mission.deliveries")} />
-              <ul className={o.list}>
-                {m.deliveries.map((d) => (
-                  <Delivery key={d.id} d={d} onDone={reload} />
-                ))}
-              </ul>
-            </section>
-          )}
+          {m.deliveries.length > 0 && <Deliveries deliveries={m.deliveries} reload={reload} />}
         </div>
       )}
 

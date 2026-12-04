@@ -27,13 +27,14 @@ export const OFFICE_PAGES = ["overview", "workforce", "work", "inbox", "automati
 export type OfficePage = (typeof OFFICE_PAGES)[number];
 
 // What Automation holds, each its own page: where events come from, what they start, what automation may start at all,
-// the templates of its missions, its schedules, and what each rule matching each event came to.
-export const AUTOMATION_PAGES = ["sources", "rules", "grants", "templates", "schedules", "history"] as const;
+// the templates of its missions, where their accepted results are delivered, its schedules, and what each rule matching
+// each event came to.
+export const AUTOMATION_PAGES = ["sources", "rules", "grants", "templates", "destinations", "schedules", "history"] as const;
 
 export type AutomationPage = (typeof AUTOMATION_PAGES)[number];
 
 // The pages of Automation whose records each have an address of their own (#/office/automation/<page>/<id>).
-const AUTOMATION_RECORDS: readonly AutomationPage[] = ["sources", "rules", "grants", "templates", "history"];
+const AUTOMATION_RECORDS: readonly AutomationPage[] = ["sources", "rules", "grants", "templates", "destinations", "history"];
 
 // The filters a link may open a page of the office with: the workforce's, which of Needs me's categories, and which
 // executions of Automation's history (one rule's, one event's, in one state).

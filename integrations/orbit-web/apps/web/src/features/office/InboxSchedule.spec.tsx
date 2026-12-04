@@ -167,7 +167,7 @@ describe("Schedule", () => {
     expect(await within(item).findByText("Its occurrences are not available on this Orbit Web yet.")).toBeInTheDocument();
   });
 
-  test("each schedule says its rule, its next run in its own zone and in UTC, and a report is Sent only with a receipt", async () => {
+  test("each schedule says its rule, its next run in its own zone and in UTC, and a report is said received only with a receipt", async () => {
     const api = fakeApi()
       .on("GET", "/api/schedules", () => [scheduleView()])
       .on("GET", `/api/schedules/${SCHEDULE_ID}/occurrences`, () => [occurrence(), occurrence({ id: "0c000000-0000-4000-8000-000000000002", periodKey: "2026-Q2", delivery: "SENT" }), occurrence({ id: "0c000000-0000-4000-8000-000000000003", periodKey: "2026-Q1", delivery: "none", state: "skipped", missionId: null, assignmentState: null })])
@@ -177,11 +177,12 @@ describe("Schedule", () => {
     expect(item.textContent).toContain("Quarterly on day 1 of the quarter's first month at 08:00 (Asia/Ho_Chi_Minh), about the quarter that just ended");
     expect(item.textContent).toContain("2027-01-01 08:00 (Asia/Ho_Chi_Minh) · 2027-01-01 01:00 UTC · period 2026-Q4");
     expect(item.textContent).toContain("Last: period 2026-Q3 · Sending");
-    expect(item.textContent).not.toContain("Sent");
+    expect(item.textContent).not.toContain("Received");
     await userEvent.click(within(item).getByRole("button", { name: "Occurrences" }));
     const occurrences = await within(item).findByRole("list", { name: "Occurrences of Quarterly report" });
     const rows = within(occurrences).getAllByRole("listitem");
-    expect(rows.map((r) => (r.textContent?.includes("Sent") && !r.textContent.includes("Sending") ? "Sent" : r.textContent?.includes("Sending") ? "Sending" : r.textContent?.includes("No delivery") ? "No delivery" : "?"))).toEqual(["Sending", "Sent", "No delivery"]);
+    // The same words a mission's deliveries say: SENT is the receiver's own receipt.
+    expect(rows.map((r) => (r.textContent?.includes("Received") ? "Received" : r.textContent?.includes("Sending") ? "Sending" : r.textContent?.includes("No delivery") ? "No delivery" : "?"))).toEqual(["Sending", "Received", "No delivery"]);
     expect(rows[2]?.textContent).toContain("Skipped");
     await userEvent.click(within(item).getByRole("button", { name: "Pause" }));
     await waitFor(() => expect(api.calls.some((c) => c.method === "PATCH")).toBe(true));

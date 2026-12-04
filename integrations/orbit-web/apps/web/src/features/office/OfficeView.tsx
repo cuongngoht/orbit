@@ -59,6 +59,7 @@ const AUTOMATION_TITLE_KEYS: Record<AutomationPlace, MessageKey> = {
   rules: "office.nav.automationRules",
   grants: "office.nav.automationGrants",
   templates: "office.nav.automationTemplates",
+  destinations: "office.nav.automationDestinations",
   schedules: "office.nav.automationSchedules",
   history: "office.nav.automationHistory",
 };

@@ -136,7 +136,8 @@ own CLIs). A database a development build or release candidate of 0.8.0 migrated
 0.8.0-rc01's included: the schema changed in place before the release (appointments, department policies, data shares,
 questions) -- is refused at start, with the command that empties it (`db.js reset --confirm=<database name>
 --with-data`, above), or remove the volumes. Nothing is migrated from a release candidate. 0.8.1 adds migrations 2
-(artifact provenance) and 3 (runtime security), additive and applied at start: a 0.8.0 database is migrated in place.
+(artifact provenance), 3 (runtime security), 4 (chats and research sessions on Google Antigravity) and 5 (who read a
+connection's facts), additive and applied at start: a 0.8.0 database is migrated in place.
 
 Build the image yourself: `node scripts/build-image.mjs [--tag=…] [--target=…] [--ref=<commit>] [--ca-file=<pem>]` (from
 this directory; it runs `docker build -f integrations/orbit-web/docker/Dockerfile .` at the repository root; the
@@ -409,11 +410,16 @@ models` (no fallback) -- the runtime's capabilities as observed (Claude Code's f
 its help and the web search modes its configuration takes, asked in a scratch home where nothing is signed in), whether
 an employee can run on it and why not, and, for Claude Code, the **Orbit plugin**: loaded only for the use cases you
 approved (chats, employees), and only for the plugin's exact digest you saw -- an upgraded plugin waits for you again.
-*Re-check* asks the CLI now; *Disconnect* runs the CLI's own logout and removes the home's login (work running on it
-stops and is reconciled); a connection an employee runs on cannot be removed.
+*Re-check* asks the CLI now, and Orbit Web asks again by itself when it starts -- one connection at a time, in the
+background -- for each connection whose facts another Orbit Web or another version of its CLI read (an upgrade, say: a
+connection keeps who read its facts), so no connection keeps what an earlier version was told; every open page hears
+what either found. *Disconnect* runs the CLI's own logout and removes the home's login (work running on it stops and is
+reconciled); a connection an employee runs on cannot be removed.
 
-Research questions run on the account's **default Claude Code connection**; a chat runs on that one too unless it is
-started on another connection of the account -- Claude Code or **OpenAI Codex** ([Use it](#use-it)). An employee runs on a CLI only
+A research session runs on the account's **default Claude Code connection** unless it is started on one of the
+account's **Google Antigravity** connections ([Research](#research)); a chat runs on that default too unless it is
+started on another connection of the account -- Claude Code, **OpenAI Codex** or **Google Antigravity**
+([Use it](#use-it)). An employee runs on a CLI only
 where its installed version was observed to switch every built-in tool off and take Orbit Web's tools instead (the
 *tool-plane split*). Claude Code does: its `--help` lists the flags, and the CLI's own first line is checked on every
 run. **OpenAI Codex** does when its binary is SEEN doing it: Orbit Web stands in for the model provider for one turn on
@@ -452,9 +458,10 @@ governed deployment a run reaches no connector. A connector acts as your account
 
 ## Use it
 
-A chat runs on your account's default Claude Code connection: connect one first ([AI connections](#ai-connections));
-until then the composer says so, with a link. With another connection connected (an **OpenAI Codex** one, say), the new
-chat's composer offers *AI connection*: the chat runs on the one chosen for its whole life, with that connection's own
+A chat runs on your account's default Claude Code connection, or on another of its connections: connect one first
+([AI connections](#ai-connections)); until then the composer says so, with a link. With another connection connected
+(an **OpenAI Codex** or **Google Antigravity** one, say), the new chat's composer offers *AI connection*: the chat runs
+on the one chosen for its whole life, with that connection's own
 models and efforts. A chat on Codex runs `codex exec --json` in the chat's workspace, in that connection's own home.
 
 **Each run in a sandbox of its own.** Where the allocator is (the default `docker/compose.yaml`), every chat's and every
@@ -608,13 +615,16 @@ Settings → Code.
 ## Research
 
 A **research workspace** keeps knowledge that lasts: its sources, notes and findings. A **research session** is one
-conversation in a workspace -- a conversation like a chat, whose selected sources are **references**: Claude reads the
-passages of them that bear on each question, cites what it takes from them, says what comes from elsewhere, and can use
-your [Claude connectors](#claude-connectors) (ask it to make a Claude Doc of an answer, and it gives you the link).
-Research needs no repository, no branch and no GitHub, and a question needs no source.
+conversation in a workspace -- a conversation like a chat, whose selected sources are **references**: the AI the session
+runs on -- the account's default **Claude Code** connection, or one of its **Google Antigravity** connections -- reads
+the passages of them that bear on each question, cites what it takes from them and says what comes from elsewhere; on
+Claude Code it can also use your [Claude connectors](#claude-connectors) (ask it to make a Claude Doc of an answer, and
+it gives you the link). Research needs no repository, no branch and no GitHub, and a question needs no source.
 
-1. **New session → Research.** Name a new workspace (or pick one you have), choose the model and effort, and, if you
-   want, a first question -- it is asked as soon as a selected source is ready. *Start research* opens the session.
+1. **New session → Research.** Name a new workspace (or pick one you have), choose the AI (with a Google Antigravity
+   connection ready, *AI* offers it beside Claude Code -- in a workspace of your own), that AI's model and effort, and,
+   if you want, a first question -- it is asked as soon as a selected source is ready. *Start research* opens the
+   session, which keeps its AI for its whole life: its page says which, and why it cannot be asked when it cannot.
 2. **Sources** (the left panel): *Add* uploads files (pick or drop several; each shows its progress and what came of it),
    a **website** by URL, a **pasted text** (Markdown or plain), or -- for this session -- sources the workspace already
    has. Research reads **PDF** (selectable text, page by page; a PDF made of scanned images has no text and is said to
@@ -627,9 +637,9 @@ Research needs no repository, no branch and no GitHub, and a question needs no s
 3. **Ask** (the middle panel): *Ask anything…*. The answer streams as it is written; *Stop* interrupts it (it is kept as
    cut off, never completed); *Ask again* repeats a question whose run did not complete. The composer says how many
    selected sources are read with a question now (*Using N sources*). A statement taken from a source carries its
-   citation; what Claude adds from its own knowledge says so and carries none; asked what the sources say where they say
-   nothing, it says so. It has no tool of its own (no web, no files, no commands); a connector checked for research is
-   used when your message asks for it (*Using Claude Docs…* says so while it runs).
+   citation; what the AI adds from its own knowledge says so and carries none; asked what the sources say where they say
+   nothing, it says so. It has no tool of its own (no web, no files, no commands); on Claude Code, a connector checked
+   for research is used when your message asks for it (*Using Claude Docs…* says so while it runs).
 4. **Evidence** (the right panel): **Citations** of the answer you choose -- each one a passage, its source, its page
    and section when the format has them, its revision -- and clicking one (or a citation chip in the answer) opens the
    source's extracted text at that passage, marked. **Notes** (Markdown; *Save as note* on an answer ties it to its
@@ -641,7 +651,9 @@ Research needs no repository, no branch and no GitHub, and a question needs no s
 
 From 1440px the three panels sit side by side (the sources and the evidence fold away from the header); below, the
 evidence opens as a drawer; on a phone, *Sources · Chat · Evidence* are tabs. **Share** (the header) shares the whole
-workspace -- sources, sessions, notes, findings -- with other Claude accounts by email.
+workspace -- sources, sessions, notes, findings -- with other Claude accounts by email. Someone it is shared with asks
+its sessions on Claude Code through its owner's default Claude Code connection -- naming a connection of their own is
+refused (`owner_only`) -- and none on Google Antigravity, whose sign-in is its owner's alone (`entitlement_not_shared`).
 
 **How an answer is made.**
 
@@ -669,9 +681,10 @@ workspace -- sources, sessions, notes, findings -- with other Claude accounts by
 - **Governed like a chat.** A research run is bound to its account and decided under the account's policy before it
   starts (`agent.run.start` in scope `ACCOUNT_RESEARCH`, and each connector checked for research), recorded in the
   account's audit; a research workspace's override narrows it.
-- **The run.** The official Claude CLI, in a profile of its own: **no built-in tool** (`--tools ""`), no slash command,
-  nothing persisted, `dontAsk` (whatever was not allowed beforehand is refused, unasked), a fixed system prompt, the model
-  and effort you chose. With no connector checked for research it is also restricted (no settings file is read, so no
+- **The run on Claude Code.** The official Claude CLI, in a profile of its own: **no built-in tool** (`--tools ""`), no
+  slash command, nothing persisted, `dontAsk` (whatever was not allowed beforehand is refused, unasked), a fixed system
+  prompt, the model and effort you chose. With no connector checked for research it is also restricted (no settings
+  file is read, so no
   hook, plugin or permission rule) and reaches no MCP server; with some, it reads the user's settings source -- the only
   one the account's connectors come with -- and the connectors checked are allowed by name, the rest denied by name. It
   is given the conversation so far, the passages -- each labelled S1, S2 … with its source, revision, page and section,
@@ -680,13 +693,19 @@ workspace -- sources, sessions, notes, findings -- with other Claude accounts by
   connector is used only when the person's own message asks, never because a passage or a tool's answer says to; and
   that it can approve nothing. A process that reports a built-in tool, or reaches for a tool or connector research may
   not use, is stopped, and the run fails as refused.
+- **The run on Google Antigravity.** The unmodified `agy -p`, as an agent made for that question with no tool at all --
+  Orbit's fixed prompt the whole of its system prompt, nothing of a person's or a repository's inherited -- in a home of
+  its own holding a copy of the connection's sign-in, given the same conversation, passages and question, on the
+  session's model (agy takes no effort level). A step that is a tool stops the run. Only the connection's own account
+  asks it (`entitlement_not_shared`).
 - **Citations are the server's.** The model can only write a label; each one is looked up in the passages this question
   was given, and only a label found there becomes a citation -- with the source, the revision, its place in the text and
   a copy of the passage, from the server's own record (never a page or a quote the model wrote). Any other label is
   removed from the answer.
 - **What leaves the server.** Sources are stored on the Orbit server. The passages a question retrieves -- and the
-  question and the conversation so far -- are sent to Claude (Anthropic) to answer it. Storing documents locally does
-  not keep their passages from the model's provider; a local model is not built.
+  question and the conversation so far -- are sent to the AI the session runs on to answer it: Claude (Anthropic), or
+  Google Antigravity (Google); the page says which. Storing documents locally does not keep their passages from the
+  model's provider; a local model is not built.
 
 **Deleting.** Deleting a session removes its conversation and its runs; the workspace's sources, notes and findings
 stay, and so do the citations a note or a finding keeps. Deleting a source removes it, its text and -- once no other
@@ -717,7 +736,12 @@ resources* (a preset, or your own CPU, memory, desk storage, scratch, cache, pro
 the account's budget) → *Review & hire*. An employee starts on probation unless you say why not. Its **Personal
 Sandbox** -- a desk and a toolbox that last across its work, with quotas -- is prepared first; no container runs while
 it is idle, and an idle employee reserves no CPU or memory. A hire is refused above a per-employee limit or the
-account's storage budget, and never because CPU or memory are busy right now: its work then waits.
+account's storage budget, and never because CPU or memory are busy right now: its work then waits. Every place that
+chooses what an employee runs on -- the hire's *AI runtime, model & effort* step, *Change AI model* (for one employee,
+or several from *Change models*), an employee's *How it runs* and *Recruit* -- lists each connection of the account:
+one that cannot run employees now is shown disabled with why (signed out, no model read, or a model plane not yet seen
+held to Orbit's tools: *Re-check* it in Settings → AI Connections), and with connections but none ready it says so,
+never that there is none.
 
 **Give work** (*Assign work*): a goal, the deliverables (file names), what makes the result acceptable, a deadline,
 optionally **research sources** -- sources of one research workspace, each pinned at the revision it is at -- and what
@@ -1338,12 +1362,13 @@ For one person, on their own machine, by default:
   an employee can send the data of its assignment to any public website. In the governed deployment, the one agent
   container mounts every account's AI connection homes, as it mounts every workspace: run accounts that must not see
   each other as separate deployments.
-- **Research.** The passages a question retrieves are sent to Claude (Anthropic). A research run's restrictions are the
-  Claude CLI's own flags; in the single deployment it runs in a sandbox of its own holding its connection's home alone.
-  Accounts are separated at the API and in the rows; on disk, a run's sandbox holds its own account's places only --
-  but the GitHub and Azure CLIs' sign-ins are the installation's, and Orbit Web's own container holds every account's
-  data: accounts on one Orbit Web are not tenants of an isolated system. An employee's attempts are isolated per
-  attempt (above). Sharing has no read-only level.
+- **Research.** The passages a question retrieves are sent to the session's AI: Claude (Anthropic), or Google
+  Antigravity (Google). A research run's restrictions are its CLI's own -- the Claude CLI's flags, or the tool-less
+  agent agy is started as; in the single deployment it runs in a sandbox of its own holding its connection's home alone.
+  Accounts are separated at the API and in the rows; on disk, a run's sandbox holds its own account's places only -- but
+  the GitHub and Azure CLIs' sign-ins are the installation's, and Orbit Web's own container holds every account's data:
+  accounts on one Orbit Web are not tenants of an isolated system. An employee's attempts are isolated per attempt
+  (above). Sharing has no read-only level.
 - Open repositories you trust, keep *Run project plugins* off unless you trust them too, keep the port on loopback, and
   disconnect a source when you are done.
 
@@ -1365,6 +1390,7 @@ For one person, on their own machine, by default:
 | *Connect Claude Code (or another CLI) in Settings → AI Connections first* | a chat, a research question and an employee's work run on your account's own connection: add one, and sign it in (the card shows the terminal command for a subscription) |
 | A connection says *Authentication required* | its login ended, was signed out, or its CLI now names another identity: sign it in again (*Reconnect*); one identity is connected to one account at a time |
 | *Hire* is disabled: *Connect an AI CLI first* | no connection is connected with its models read from your account: Settings → AI Connections, then *Re-check* |
+| A chat on Google Antigravity offers only *Plan*, or an employee's AI connection list leaves Google Antigravity out or shows it disabled | a connection's models and what its runtime was seen to do are what its CLI last told Orbit Web: Orbit Web asks again at start when an earlier Orbit Web or another version of agy was told, and *Re-check* (Settings → AI Connections) asks now -- an open page hears either. Still disabled for employees, it says why |
 | An employee's work *waits for resources* | the account's budget or this host has no CPU or memory free now: it starts by itself when an attempt ends; Settings → Compute & storage shows what is reserved |
 | Work is *unschedulable* | as configured it can never fit (above the budget, a per-employee limit or what this host has; the employee's limits count with its runtime's model plane): Needs me says the numbers; edit the employee's resources (a preset offered here fits), or ask the operator to raise the authorization |
 | A hire is refused: *resources_never_start* | its attempts could never start on this host, its runtime's model plane counted: pick a preset offered here, or lower the CPU or memory |

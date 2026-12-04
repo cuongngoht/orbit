@@ -6,7 +6,7 @@ Orbit Web gains **runtime security** (ADR 0063): an independent security plane t
 programs actually do inside its attempt, prevents what the account's policy forbids, contains an attempt whose
 protection is lost, and claims nothing it did not prove on the host it runs on. It is off unless the operator adds
 `docker/compose.runtime-security.yaml`, and a new account's policy says *disabled*: without both, an attempt runs
-exactly as in 0.8.0. The plugin it bundles stays 0.6.0, unchanged. Migrations 2, 3 and 4 are additive and applied at
+exactly as in 0.8.0. The plugin it bundles stays 0.6.0, unchanged. Migrations 2 to 5 are additive and applied at
 start: a 0.8.0 database is migrated in place, and nothing is converted.
 
 **A prerelease.** `0.8.1-rc03` is the release candidate of 0.8.1: `0.8.1-rc01` (the build first tried as
@@ -206,6 +206,44 @@ one; `release.mjs kind` tells the workflow which it is, and the notes say so), s
     plane, so any runtime) and an assistant's resources (beside its runtime's). Only CPU and memory are lowered. Nothing
     is raised, nothing goes below the bounds, and values a person typed are never changed. Admission still never
     resizes an attempt.
+
+### What a page offers is what the connection's CLI said to this Orbit Web (0.8.1-rc03)
+
+- **A connection another Orbit Web read is read again when Orbit Web starts.** A connection's facts -- the models its
+  CLI lists (and which of them hold Autonomous) and what its runtime was seen to do (its model plane held to Orbit's
+  tools, its web search) -- are what its CLI said when it was last checked: at creation, at sign-in and at a Re-check,
+  never at start. A Google Antigravity connection checked under rc02 kept rc02's answers after the upgrade: every model
+  *Plan only* (Autonomous disabled in the composer, and refused by the API), and *AI employees: Not usable* (its split
+  never observed), so three of the office's pickers left it out. Each connection now keeps who read its facts
+  (`read_by`: Orbit Web's version, its build's commit when the image names one, and the CLI's version -- migration 5).
+  When Orbit Web starts it checks again, one at a time and in the background, each live connection whose facts another
+  Orbit Web or another version of its CLI read, exactly as a Re-check does: the pages, the connection's hooks and the
+  office hear it, and a sign-in or identity that moved is audited as a Re-check's is. A connection this Orbit Web read
+  is asked nothing; an observation is still made once per binary; nothing waits for the re-read, and a failure is
+  logged.
+- **Every page that lists the connections hears one change.** An open chat kept the connections it loaded until a
+  reload. Every page that lists them now reads them again on `connections.changed` (and on the office's connection
+  changes), so a Re-check, a sign-in or the re-read at start reaches an open composer at once.
+- **Every picker of the office shows each connection, and why one cannot run employees.** *Change AI model* (for one
+  employee, or several from *Change models*), an employee's *How it runs* and *Recruit* left out, without a word, a
+  connection that could not run employees. Each now lists every connection of the account, as the hire wizard does: one
+  that cannot run employees is shown disabled with why, and the default and any pick stay among the ready ones. With
+  connections but none ready, a picker says "None of your AI connections can run employees now (…)" and links to
+  Settings → AI Connections, never "No AI connection yet".
+- **A research session on Google Antigravity works as a chat on it does.** The session page offered Claude's models to a
+  session on Antigravity, held *Send* by whether ANY connection of the account could research, and said the passages go
+  to Claude (Anthropic). It now shows the session's AI and that connection's own models, is held by that connection's
+  own readiness (one removed since says so), and names who the passages are sent to; the empty chat mentions Claude
+  connectors only on Claude Code. A person a workspace is shared with could start a session there on a connection of
+  their own, which the server could then never ask: refused now, before anything is made (403 `entitlement_not_shared`
+  on Antigravity, `owner_only` on any other connection named), and the new-session form offers Antigravity only in a
+  workspace of one's own, where a model picked for one AI is never carried to another. A session whose connection was
+  removed can still be renamed, and a run records the effort its own model takes: none, for every Antigravity model.
+- **Nothing says Google Antigravity cannot do what it does.** A signed-out Antigravity connection said it "has no
+  command that lists its models"; its sign-in note said nothing of employees; the new-session page, Settings' default AI
+  and the office's activation named Claude Code and OpenAI Codex alone; a refused model said "this Claude account", and
+  a refused mode "Claude Code's auto mode". Each says what is true now.
+- **Migration 5** keeps who read a connection's facts (`app.ai_connections.read_by`).
 
 ## Orbit Web 0.8.0
 

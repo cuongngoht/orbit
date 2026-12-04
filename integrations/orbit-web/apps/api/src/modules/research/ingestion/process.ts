@@ -6,7 +6,7 @@ import type { ChunkDraft } from "../store/sources.js";
 import { ExtractionError, type Extracted } from "./blocks.js";
 import { chunkBlocks } from "./chunker.js";
 import { docxOf } from "./extract/docx.js";
-import { htmlOf } from "./extract/html.js";
+import { htmlOf, type HtmlReading } from "./extract/html.js";
 import { pdfOf } from "./extract/pdf.js";
 import { decodeText, markdownOf, textOf } from "./extract/text.js";
 
@@ -17,16 +17,19 @@ export interface Processed {
   title: string | null;
 }
 
-const READERS: Record<ResearchMediaType, (bytes: Buffer) => Extracted | Promise<Extracted>> = {
+// How a document is read: an HTML one whole (a mail's), or for its main content (a web page's).
+export type ReadOptions = HtmlReading;
+
+const READERS: Record<ResearchMediaType, (bytes: Buffer, o: ReadOptions) => Extracted | Promise<Extracted>> = {
   pdf: pdfOf,
   docx: docxOf,
-  html: (bytes) => htmlOf(decodeText(bytes)),
+  html: (bytes, o) => htmlOf(decodeText(bytes), o),
   markdown: markdownOf,
   text: textOf,
 };
 
-export async function processDocument(mediaType: ResearchMediaType, bytes: Buffer): Promise<Processed> {
-  const extracted = await READERS[mediaType](bytes);
+export async function processDocument(mediaType: ResearchMediaType, bytes: Buffer, o: ReadOptions = {}): Promise<Processed> {
+  const extracted = await READERS[mediaType](bytes, o);
   const { chunks, chars } = chunkBlocks(extracted.blocks);
   if (chunks.length === 0) throw new ExtractionError("No text could be read from it.");
   return { chunks, chars, pages: extracted.pages, title: extracted.title };

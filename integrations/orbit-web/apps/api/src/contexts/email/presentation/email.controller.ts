@@ -4,6 +4,8 @@
 //                                                   they send a person back to (what the installation registers there)
 //   GET   /api/email/connections                    the account's connections, disconnected ones too
 //   GET   /api/email/connections/:id                one connection
+//   GET   /api/email/connections/:id/folders        its folders (Microsoft) or labels (Gmail) as the provider lists them
+//                                                   now: what a grant of an employee's chooses from
 //   POST  /api/email/sign-ins                       { provider, send, connectionId } → { authorizationUrl, expiresAt }
 //   POST  /api/email/sign-ins/finish                { state, code } or { state, error } → the connection it made, or
 //                                                   signed in to again
@@ -13,15 +15,19 @@
 // A person's routes, in their own browser session: a sign-in is finished only by the session that started it. The
 // provider sends the person back to a page of Orbit Web's own (EMAIL_CALLBACK_PATH), which hands its answer to this app.
 import { Body, Controller, Get, HttpCode, Inject, Param, Post, Req } from "@nestjs/common";
-import type { EmailConnectionView, EmailSetupView, StartedEmailSignIn } from "@orbit-web/contracts";
+import type { EmailConnectionView, EmailSetupView, MailboxFoldersView, StartedEmailSignIn } from "@orbit-web/contracts";
 import type { Request } from "express";
 import { ownerActor } from "../../shared/application/commands.js";
 import { expectedVersion } from "../../shared/presentation/http.js";
 import { EmailConnectionsService } from "../application/email-connections.service.js";
+import { MailboxGrantsService } from "../application/mailbox-grants.service.js";
 
 @Controller("email")
 export class EmailController {
-  constructor(@Inject(EmailConnectionsService) private readonly email: EmailConnectionsService) {}
+  constructor(
+    @Inject(EmailConnectionsService) private readonly email: EmailConnectionsService,
+    @Inject(MailboxGrantsService) private readonly grants: MailboxGrantsService,
+  ) {}
 
   @Get("setup")
   setup(): EmailSetupView {
@@ -37,6 +43,11 @@ export class EmailController {
   @Get("connections/:id")
   get(@Param("id") id: string): Promise<EmailConnectionView> {
     return this.email.get(ownerActor().command.orbitId, id);
+  }
+
+  @Get("connections/:id/folders")
+  folders(@Param("id") id: string): Promise<MailboxFoldersView> {
+    return this.grants.folders(ownerActor(), id);
   }
 
   @Post("sign-ins")

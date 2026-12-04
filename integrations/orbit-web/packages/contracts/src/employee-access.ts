@@ -3,6 +3,7 @@
 // every repository that sign-in reaches, or only the ones chosen (an Azure DevOps project's work items and wiki with its
 // chosen repositories' projects). The same for the account's MCP servers (Settings → MCP servers): each off until a
 // person turns it on for the employee, and then its allowed tools.
+import { mailboxAccessOf, type MailboxGrantView, type UpdateMailboxAccess } from "./email.js";
 import { MAX_MCP_SERVERS } from "./mcp-servers.js";
 import type { Checked } from "./validate.js";
 
@@ -46,6 +47,8 @@ export interface EmployeeAccess {
   employeeId: string;
   connectors: ConnectorAccess[];
   knowledge: KnowledgeAccess[];
+  // (0.8.2) The account's mailboxes that are not disconnected: each off until a person lets the employee read it.
+  mailboxes: MailboxGrantView[];
 }
 
 export interface UpdateConnectorAccess {
@@ -62,10 +65,11 @@ export interface UpdateKnowledgeAccess {
   enabled: boolean;
 }
 
-// What a change names: connectors, MCP servers, or both.
+// What a change names: connectors, MCP servers, mailboxes -- any of them, at least one.
 export interface UpdateEmployeeAccessRequest {
   connectors?: UpdateConnectorAccess[];
   knowledge?: UpdateKnowledgeAccess[];
+  mailboxes?: UpdateMailboxAccess[];
 }
 
 const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
@@ -98,15 +102,14 @@ function knowledgeOf(list: unknown, errors: string[]): UpdateKnowledgeAccess[] {
   });
 }
 
-export function checkUpdateEmployeeAccess(body: unknown): Checked<Required<UpdateEmployeeAccessRequest>> {
-  if (!isRecord(body)) return { ok: false, errors: ["the body must be a JSON object"] };
-  const errors = Object.keys(body).filter((k) => k !== "connectors" && k !== "knowledge").map((k) => `${k} is not a field of this request`);
-  const knowledge = knowledgeOf(body.knowledge, errors);
-  if (body.connectors === undefined && body.knowledge !== undefined) return errors.length > 0 ? { ok: false, errors } : { ok: true, value: { connectors: [], knowledge } };
-  const list = body.connectors;
-  if (!Array.isArray(list) || list.length === 0 || list.length > ACCESS_CONNECTORS.length) return { ok: false, errors: [...errors, `connectors must name 1 to ${ACCESS_CONNECTORS.length} connectors`] };
+function connectorsOf(list: unknown, errors: string[]): UpdateConnectorAccess[] {
+  if (list === undefined) return [];
+  if (!Array.isArray(list) || list.length === 0 || list.length > ACCESS_CONNECTORS.length) {
+    errors.push(`connectors must name 1 to ${ACCESS_CONNECTORS.length} connectors`);
+    return [];
+  }
   const seen = new Set<string>();
-  const connectors = list.map((c: unknown, i): UpdateConnectorAccess => {
+  return list.map((c: unknown, i): UpdateConnectorAccess => {
     const at = `connectors[${i}]`;
     if (!isRecord(c)) {
       errors.push(`${at} must be an object`);
@@ -124,5 +127,14 @@ export function checkUpdateEmployeeAccess(body: unknown): Checked<Required<Updat
     if (!okRepos) errors.push(`${at}.repositories must be null (every repository) or a list of at most ${MAX_GRANTED_REPOSITORIES} repository ids`);
     return { connector: connector ?? "github", enabled: c.enabled === true, repositories: okRepos ? (repos as string[] | null) : null, write: c.write === true };
   });
-  return errors.length > 0 ? { ok: false, errors } : { ok: true, value: { connectors, knowledge } };
+}
+
+export function checkUpdateEmployeeAccess(body: unknown): Checked<Required<UpdateEmployeeAccessRequest>> {
+  if (!isRecord(body)) return { ok: false, errors: ["the body must be a JSON object"] };
+  const errors = Object.keys(body).filter((k) => !["connectors", "knowledge", "mailboxes"].includes(k)).map((k) => `${k} is not a field of this request`);
+  if (body.connectors === undefined && body.knowledge === undefined && body.mailboxes === undefined) errors.push("name the connectors, MCP servers or mailboxes to change");
+  const connectors = connectorsOf(body.connectors, errors);
+  const knowledge = knowledgeOf(body.knowledge, errors);
+  const mailboxes = body.mailboxes === undefined ? [] : mailboxAccessOf(body.mailboxes, errors);
+  return errors.length > 0 ? { ok: false, errors } : { ok: true, value: { connectors, knowledge, mailboxes } };
 }

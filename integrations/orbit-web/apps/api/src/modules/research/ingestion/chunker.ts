@@ -50,7 +50,7 @@ export function chunkBlocks(blocks: readonly Block[]): Chunked {
       const start = first ? 0 : offset + SEPARATOR.length;
       first = false;
       offset = start + piece.length;
-      if (offset > DOCUMENT_CHARS_LIMIT) throw new ExtractionError(`The document's text is longer than research reads (${DOCUMENT_CHARS_LIMIT.toLocaleString("en")} characters).`);
+      if (offset > DOCUMENT_CHARS_LIMIT) throw new ExtractionError(`The document's text is longer than Orbit Web reads (${DOCUMENT_CHARS_LIMIT.toLocaleString("en")} characters).`);
       if (block.heading !== null) section = piece.slice(0, SECTION_LENGTH);
       const current = open as { page: number | null; section: string | null; start: number; parts: string[] } | null;
       const fits = current !== null && current.page === block.page && block.heading === null && current.parts.join(SEPARATOR).length + SEPARATOR.length + piece.length <= CHUNK_TARGET;

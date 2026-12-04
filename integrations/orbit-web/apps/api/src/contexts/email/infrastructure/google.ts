@@ -5,11 +5,25 @@
 //
 // Both are RESTRICTED scopes: an installation whose OAuth client Google has not verified, in testing, gets sign-ins that
 // expire after seven days -- the connection then says a person must sign in again.
-import type { EmailProvider, EmailIdentity, EmailTokens } from "../application/email-provider.port.js";
+//
+// READING A MAILBOX (P4-2): Gmail has labels, not folders -- the inbox, sent, drafts, spam and trash, and a person's own
+// (Gmail's other system labels -- starred, important, unread, the inbox's categories -- are views, never offered). A
+// label's messages are listed newest first and each read as metadata (its headers, never its text); a search is a
+// structured one written as Gmail's search words; a message is read whole and its parts walked (gmail-mime.ts); an
+// attachment is found by its part id each time it is read. Spam and trash are never listed (Gmail leaves them out unless
+// asked), and a message carrying either label says it is set aside. A request the Gmail API says is over its rate --
+// 429, or 403 `rateLimitExceeded` / `userRateLimitExceeded` -- is asked again later (`throttled`). Gmail counts every
+// request against the installation's quota (a message read whole costs more than its metadata): Orbit Web asks five of
+// one mailbox at once (`concurrency`).
+import { EMAIL_LIMITS, isMailFolderId, type MailFolderKind } from "@orbit-web/contracts";
+import type { EmailProvider, EmailIdentity, EmailTokens, MailAttachmentContent, MailboxCall, MailFolder, MailFolders, MailMessage, MailPage, MailQuery, MailSummary } from "../application/email-provider.port.js";
 import { EmailProviderError } from "../application/email-provider.port.js";
-import type { HttpPort } from "./http.js";
+import { isSafeQuery, queryDay, queryWords } from "../application/mail-query.js";
+import type { HttpAnswer, HttpPort } from "./http.js";
 import { parsed, retryAfterMs } from "./answers.js";
-import { exchangeCode, problemOf, refreshTokens, revokeToken, type OAuthClient, type OAuthServer } from "./oauth.js";
+import { addressesOf, decodeText, headersOf, headerText, unescapeSnippet, walkMime, type MimeFile, type MimeText } from "./gmail-mime.js";
+import { byKindThenName, clipped, cut, dateOf, idOf, listOf, MAIL_BOUNDS, messageIdOf, readProblemOf, recordOf } from "./mail-fields.js";
+import { exchangeCode, refreshTokens, revokeToken, type OAuthClient, type OAuthServer } from "./oauth.js";
 
 export const GMAIL = "https://gmail.googleapis.com/gmail/v1";
 export const GMAIL_READ = "https://www.googleapis.com/auth/gmail.readonly";
@@ -26,8 +40,36 @@ export const GOOGLE_SERVER: OAuthServer = {
 const ADDRESS = /^[^\s@]{1,200}@[^\s@]{1,200}$/;
 const isAddress = (v: unknown): v is string => typeof v === "string" && v.length <= 320 && ADDRESS.test(v);
 
+// Gmail's system labels a person may choose, what each is and how it is shown.
+const SYSTEM_LABELS: Readonly<Record<string, readonly [MailFolderKind, string]>> = {
+  INBOX: ["inbox", "Inbox"],
+  SENT: ["sent", "Sent"],
+  DRAFT: ["drafts", "Drafts"],
+  SPAM: ["junk", "Spam"],
+  TRASH: ["trash", "Trash"],
+};
+const SET_ASIDE = ["SPAM", "TRASH"];
+// A listing reads each message as metadata: these headers of it, never its text.
+const METADATA = ["format=metadata", ...["From", "To", "Subject", "Date", "Message-ID"].map((h) => `metadataHeaders=${h}`)].join("&");
+const RATE_LIMITED = new Set(["rateLimitExceeded", "userRateLimitExceeded"]);
+// The bytes of a message's text Orbit Web fetches when Gmail keeps it apart from the message (as it does a large one).
+const TEXT_BYTES = 2 * 1024 * 1024;
+// A page token as Gmail gives one, kept in a cursor.
+const isPageToken = (v: unknown): v is string => typeof v === "string" && v.length >= 1 && v.length <= 1024 && /^[\x21-\x7e]+$/.test(v);
+
+interface Ask {
+  what: string;
+  maxBytes?: number;
+  // A 404 is an answer: there is no such thing (null).
+  missing?: boolean;
+}
+
+// The provider's direct line: identity is asked while a sign-in finishes, before any mailbox's turn exists.
+const direct = (accessToken: string): MailboxCall => ({ accessToken, turn: (request) => request() });
+
 export class GoogleMail implements EmailProvider {
   readonly kind = "google" as const;
+  readonly concurrency = 5;
 
   constructor(
     private readonly client: OAuthClient,
@@ -68,16 +110,7 @@ export class GoogleMail implements EmailProvider {
   // The Gmail profile: the mailbox's address is its id (Google names no other without asking for the person's profile).
   async identity(accessToken: string): Promise<EmailIdentity> {
     const what = "Reading whose mailbox this is";
-    let answer;
-    try {
-      answer = await this.http({ method: "GET", url: `${GMAIL}/users/me/profile`, headers: { authorization: `Bearer ${accessToken}`, accept: "application/json" } });
-    } catch (err) {
-      throw problemOf(err, what);
-    }
-    if (answer.status === 401) throw new EmailProviderError("auth", `${what}: Gmail no longer honours this sign-in (401)`);
-    if (answer.status === 429) throw new EmailProviderError("throttled", `${what}: Gmail asks Orbit Web to wait (429)`, retryAfterMs(answer.headers["retry-after"]));
-    if (answer.status >= 500) throw new EmailProviderError("unavailable", `${what}: Gmail failed (${answer.status})`);
-    if (answer.status !== 200) throw new EmailProviderError("refused", `${what}: Gmail refused it (${answer.status})`);
+    const answer = (await this.ask(direct(accessToken), `${GMAIL}/users/me/profile`, { what })) as HttpAnswer;
     const address = parsed(answer.body)?.emailAddress;
     // Its id is the address in lower case, which may be longer (a character may lower to two): it too fits what is kept.
     if (!isAddress(address) || address.toLowerCase().length > 320) throw new EmailProviderError("refused", `${what}: Gmail named no mailbox for this sign-in`);
@@ -91,4 +124,183 @@ export class GoogleMail implements EmailProvider {
   canSend(scopes: readonly string[]): boolean {
     return scopes.includes(GMAIL_SEND);
   }
+
+  async folders(call: MailboxCall): Promise<MailFolders> {
+    const body = await this.json(call, `${GMAIL}/users/me/labels`, { what: "Listing the mailbox's labels" });
+    const folders = listOf(body.labels).flatMap((v) => labelOf(v) ?? []);
+    folders.sort(byKindThenName);
+    return { folders: folders.slice(0, EMAIL_LIMITS.folders), truncated: folders.length > EMAIL_LIMITS.folders };
+  }
+
+  // async, so that a refusal (a search that is not Orbit Web's) is a rejection, never a throw.
+  async list(call: MailboxCall, labelId: string, page: string | null, limit: number): Promise<MailPage> {
+    return this.listed(call, labelId, null, page, limit, "Listing the label's messages");
+  }
+
+  async search(call: MailboxCall, labelId: string, q: MailQuery, page: string | null, limit: number): Promise<MailPage> {
+    return this.listed(call, labelId, gmailQueryOf(q), page, limit, "Searching the label");
+  }
+
+  async message(call: MailboxCall, messageId: string, maxChars: number): Promise<MailMessage | null> {
+    const what = "Reading the message";
+    const m = await this.json(call, `${GMAIL}/users/me/messages/${encodeURIComponent(idOrRefused(messageId, `${what}: that is not a message's id`))}?format=full`, { what, missing: true });
+    if (m === null) return null;
+    const summary = summaryOf(m);
+    if (summary === null) throw new EmailProviderError("refused", `${what}: Gmail's answer named no message`);
+    const headers = headersOf(recordOf(m.payload).headers);
+    const walk = walkMime(m.payload);
+    return {
+      ...summary,
+      hasAttachments: walk.files.length > 0,
+      cc: addressesOf(headers.get("cc")),
+      replyTo: addressesOf(headers.get("reply-to")),
+      body: await this.textOf(call, summary.id, walk.text, maxChars, what),
+      attachments: walk.files.map((f) => ({ id: f.partId, name: f.name, contentType: f.contentType, size: f.size, inline: f.inline, file: true })),
+      threadId: idOf(m.threadId),
+    };
+  }
+
+  // The attachment is found by its part id in the message as it is now, and its content fetched by the id Gmail gives
+  // it on this read -- after the size Gmail says is held to `maxBytes`.
+  async attachment(call: MailboxCall, messageId: string, partId: string, maxBytes: number): Promise<MailAttachmentContent | null> {
+    const what = "Reading the attachment";
+    const id = encodeURIComponent(idOrRefused(messageId, `${what}: that is not a message's id`));
+    const m = await this.json(call, `${GMAIL}/users/me/messages/${id}?format=full`, { what, missing: true });
+    if (m === null) return null;
+    const file = walkMime(m.payload).files.find((f) => f.partId === partId);
+    if (file === undefined) return null;
+    if (file.size > maxBytes) throw new EmailProviderError("refused", `${what}: it is larger than ${maxBytes} bytes`);
+    const bytes = await this.contentOf(call, id, file, maxBytes, what);
+    if (bytes === null) return null;
+    if (bytes.length > maxBytes) throw new EmailProviderError("refused", `${what}: it is larger than ${maxBytes} bytes`);
+    return { name: file.name, contentType: file.contentType, bytes };
+  }
+
+  // A page of a label's messages (those a search matches, when `q`), each read as metadata, in the order Gmail listed.
+  private async listed(call: MailboxCall, labelId: string, q: string | null, page: string | null, limit: number, what: string): Promise<MailPage> {
+    if (!isMailFolderId(labelId)) throw new EmailProviderError("refused", `${what}: that is not a label's id`);
+    if (page !== null && !isPageToken(page)) throw new EmailProviderError("refused", `${what}: that is not Gmail's way to a next page`);
+    const params = new URLSearchParams({ labelIds: labelId, maxResults: String(pageSize(limit)) });
+    if (q !== null) params.set("q", q);
+    if (page !== null) params.set("pageToken", page);
+    const body = await this.json(call, `${GMAIL}/users/me/messages?${params.toString()}`, { what });
+    const ids = listOf(body.messages)
+      .slice(0, EMAIL_LIMITS.pageSize)
+      .flatMap((v) => idOf(recordOf(v).id) ?? []);
+    // A message gone between the listing and its read (deleted meanwhile) is left out.
+    const read = await Promise.all(ids.map((id) => this.json(call, `${GMAIL}/users/me/messages/${encodeURIComponent(id)}?${METADATA}`, { what, missing: true })));
+    const messages = read.flatMap((m) => (m === null ? [] : (summaryOf(m) ?? [])));
+    return { messages, next: isPageToken(body.nextPageToken) ? body.nextPageToken : null };
+  }
+
+  // A message's text: in its part, or fetched apart (bounded by the size Gmail says it is), up to `maxChars` -- and not
+  // fetched apart when none of it is wanted (a read for the message's attachments).
+  private async textOf(call: MailboxCall, messageId: string, text: MimeText | null, maxChars: number, what: string): Promise<MailMessage["body"]> {
+    if (text === null) return { kind: "text", content: "", truncated: false };
+    let data = text.data;
+    if (data === null && text.attachmentId !== null && text.size <= TEXT_BYTES && maxChars > 0) {
+      const apart = await this.json(call, `${GMAIL}/users/me/messages/${encodeURIComponent(messageId)}/attachments/${encodeURIComponent(text.attachmentId)}`, { what, missing: true, maxBytes: encodedBytes(TEXT_BYTES) });
+      data = apart !== null && typeof apart.data === "string" ? apart.data : null;
+    }
+    const whole = data === null ? "" : decodeText(Buffer.from(data, "base64url"), text.charset);
+    const kept = data === null && text.size > 0;
+    return { kind: text.kind, content: cut(whole, maxChars), truncated: whole.length > maxChars || kept };
+  }
+
+  // An attachment's bytes: in its part, or by the id Gmail gave it on this read.
+  private async contentOf(call: MailboxCall, messageId: string, file: MimeFile, maxBytes: number, what: string): Promise<Buffer | null> {
+    if (file.data !== null) return Buffer.from(file.data, "base64url");
+    if (file.attachmentId === null) return null;
+    const a = await this.json(call, `${GMAIL}/users/me/messages/${messageId}/attachments/${encodeURIComponent(file.attachmentId)}`, { what, missing: true, maxBytes: encodedBytes(maxBytes) });
+    return a !== null && typeof a.data === "string" ? Buffer.from(a.data, "base64url") : null;
+  }
+
+  // A Gmail answer's JSON object (null for a 404 that is an answer), or why not.
+  private json(call: MailboxCall, url: string, o: Ask & { missing: true }): Promise<Record<string, unknown> | null>;
+  private json(call: MailboxCall, url: string, o: Ask): Promise<Record<string, unknown>>;
+  private async json(call: MailboxCall, url: string, o: Ask): Promise<Record<string, unknown> | null> {
+    const answer = await this.ask(call, url, o);
+    if (answer === null) return null;
+    const body = parsed(answer.body);
+    if (body === null) throw new EmailProviderError("unavailable", `${o.what}: Gmail's answer was not JSON`);
+    return body;
+  }
+
+  // One Gmail request, in its turn among the mailbox's: Gmail's answer, or why not.
+  private async ask(call: MailboxCall, url: string, o: Ask): Promise<HttpAnswer | null> {
+    let answer: HttpAnswer;
+    try {
+      answer = await call.turn(() => this.http({ method: "GET", url, headers: { authorization: `Bearer ${call.accessToken}`, accept: "application/json" }, ...(o.maxBytes === undefined ? {} : { maxBytes: o.maxBytes }) }));
+    } catch (err) {
+      throw readProblemOf(err, o.what, "Gmail");
+    }
+    if (answer.status === 404 && o.missing === true) return null;
+    if (answer.status === 401) throw new EmailProviderError("auth", `${o.what}: Gmail no longer honours this sign-in (401)`);
+    if (answer.status === 429) throw new EmailProviderError("throttled", `${o.what}: Gmail asks Orbit Web to wait (429)`, retryAfterMs(answer.headers["retry-after"]));
+    const reason = gmailReason(answer.body);
+    if (answer.status === 403 && reason !== null && RATE_LIMITED.has(reason)) throw new EmailProviderError("throttled", `${o.what}: Gmail asks Orbit Web to wait (403, ${reason})`, retryAfterMs(answer.headers["retry-after"]));
+    if (answer.status >= 500) throw new EmailProviderError("unavailable", `${o.what}: Gmail failed (${answer.status})`);
+    if (answer.status !== 200) throw new EmailProviderError("refused", `${o.what}: Gmail refused it (${answer.status}${reason === null ? "" : `, ${reason}`})`);
+    return answer;
+  }
+}
+
+// The Gmail API's own word for an error (`rateLimitExceeded`, …), when it gave one in the letters such a word is written in.
+function gmailReason(body: Buffer): string | null {
+  const reason = recordOf(listOf(recordOf(parsed(body)?.error).errors)[0]).reason;
+  return typeof reason === "string" && /^[A-Za-z][A-Za-z0-9_]{0,63}$/.test(reason) ? reason : null;
+}
+
+// A message's id as Orbit Web asks Gmail for it, or refused.
+function idOrRefused(id: string, said: string): string {
+  const ok = idOf(id);
+  if (ok === null) throw new EmailProviderError("refused", said);
+  return ok;
+}
+
+// What base64 makes of `bytes` bytes, with room for the answer around it.
+const encodedBytes = (bytes: number): number => Math.ceil(bytes / 3) * 4 + 64 * 1024;
+
+const pageSize = (limit: number): number => Math.min(Math.max(1, Math.trunc(limit) || 1), EMAIL_LIMITS.pageSize);
+
+// A label a person may choose -- null for one of Gmail's views, or an id Orbit Web cannot keep.
+function labelOf(v: unknown): MailFolder | null {
+  const l = recordOf(v);
+  if (!isMailFolderId(l.id)) return null;
+  const system = SYSTEM_LABELS[l.id];
+  if (system !== undefined) return { id: l.id, name: system[1], kind: system[0] };
+  if (l.type !== "user") return null;
+  return { id: l.id, name: clipped(l.name, EMAIL_LIMITS.folderNameLength) || "(no name)", kind: "other" };
+}
+
+// A message as a listing names it, from its labels and its headers -- null without an id Orbit Web can keep.
+function summaryOf(m: Record<string, unknown>): MailSummary | null {
+  const id = idOf(m.id);
+  if (id === null) return null;
+  const labels = listOf(m.labelIds).flatMap((l) => (isMailFolderId(l) ? [l] : []));
+  const headers = headersOf(recordOf(m.payload).headers);
+  const internal = typeof m.internalDate === "string" && /^\d{1,16}$/.test(m.internalDate) ? Number(m.internalDate) : null;
+  return {
+    id,
+    folderIds: labels,
+    setAside: labels.some((l) => SET_ASIDE.includes(l)),
+    from: addressesOf(headers.get("from"))[0] ?? null,
+    to: addressesOf(headers.get("to")),
+    subject: headerText(headers.get("subject"), MAIL_BOUNDS.subject),
+    receivedAt: internal === null ? dateOf(headers.get("date")) : dateOf(internal),
+    preview: cut(unescapeSnippet(clipped(m.snippet, MAIL_BOUNDS.preview)), MAIL_BOUNDS.preview),
+    hasAttachments: null,
+    internetMessageId: messageIdOf(headers.get("message-id")),
+  };
+}
+
+// A search as Gmail's search words: the sender, received on or after a day and before another (as seconds since the
+// epoch, so a day is UTC's and not Google's own time zone), and each word quoted -- nothing in it is an operator.
+export function gmailQueryOf(q: MailQuery): string {
+  if (!isSafeQuery(q)) throw new EmailProviderError("refused", "Searching the label: that is not a search Orbit Web asks");
+  const seconds = (d: string): number => {
+    const [y, m, dd] = queryDay(d) as [number, number, number];
+    return Date.UTC(y, m - 1, dd) / 1000;
+  };
+  return [...(q.from === null ? [] : [`from:${q.from}`]), ...(q.after === null ? [] : [`after:${seconds(q.after)}`]), ...(q.before === null ? [] : [`before:${seconds(q.before)}`]), ...(q.text === null ? [] : (queryWords(q.text) ?? []).map((w) => `"${w}"`))].join(" ");
 }

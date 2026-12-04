@@ -4,7 +4,7 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { test } from "node:test";
-import { checkFinishEmailSignIn, checkStartEmailSignIn, EMAIL_LIMITS, isEmailProviderKind } from "./email.js";
+import { checkFinishEmailSignIn, checkStartEmailSignIn, EMAIL_LIMITS, isEmailProviderKind, mailboxAccessOf, recipientAllowed, recipientEntryOf } from "./email.js";
 import type { Checked } from "./validate.js";
 
 const ok = <T>(c: Checked<T>): T => {
@@ -72,4 +72,76 @@ test("the providers are Microsoft and Google", () => {
   assert.ok(isEmailProviderKind("google"));
   assert.ok(!isEmailProviderKind("smtp"));
   assert.ok(!isEmailProviderKind(undefined));
+});
+
+test("a mailbox an employee may read: the folders a person chose, by their ids; attachments only when let; an expiry or none", () => {
+  const id = randomUUID();
+  const errors: string[] = [];
+  assert.deepEqual(mailboxAccessOf([{ connectionId: id, enabled: true, folders: ["AAMkAGI2LTk2=", "Label_12", "INBOX"], attachments: true, expiresInDays: 30 }], errors), [
+    { connectionId: id, enabled: true, folders: ["AAMkAGI2LTk2=", "Label_12", "INBOX"], attachments: true, reply: false, send: false, recipients: [], expiresInDays: 30 },
+  ]);
+  assert.deepEqual(errors, []);
+  // Turned off, it takes nothing else.
+  assert.deepEqual(mailboxAccessOf([{ connectionId: id, enabled: false }], errors), [{ connectionId: id, enabled: false, folders: [], attachments: false, reply: false, send: false, recipients: [], expiresInDays: null }]);
+  assert.deepEqual(errors, []);
+  const refused = (m: Record<string, unknown>): string => {
+    const e: string[] = [];
+    mailboxAccessOf([{ connectionId: id, enabled: true, folders: ["INBOX"], ...m }], e);
+    assert.ok(e.length > 0, `accepted: ${JSON.stringify(m)}`);
+    return e.join("; ");
+  };
+  assert.match(refused({ folders: [] }), /folders must name 1 to 50/);
+  assert.match(refused({ folders: Array.from({ length: EMAIL_LIMITS.grantFolders + 1 }, (_, i) => `F${i}`) }), /folders must name 1 to 50/);
+  assert.match(refused({ folders: ["INBOX", "INBOX"] }), /names a folder twice/);
+  assert.match(refused({ folders: ["../me/messages"] }), /folders must name/);
+  assert.match(refused({ folders: ["INBOX?x=1"] }), /folders must name/);
+  assert.match(refused({ folders: ["a".repeat(EMAIL_LIMITS.folderIdLength + 1)] }), /folders must name/);
+  assert.match(refused({ attachments: "yes" }), /attachments must be true or false/);
+  assert.match(refused({ expiresInDays: 0 }), /expiresInDays must be 1-365/);
+  assert.match(refused({ expiresInDays: 366 }), /expiresInDays must be 1-365/);
+  assert.match(refused({ token: "ya29.x" }), /token is not a field of a mailbox's access/);
+  assert.match(refused({ connectionId: "c-1" }), /connectionId must be a mailbox connection's id/);
+  const off = (m: Record<string, unknown>): string => {
+    const e: string[] = [];
+    mailboxAccessOf([{ connectionId: id, enabled: false, ...m }], e);
+    return e.join("; ");
+  };
+  for (const m of [{ folders: ["INBOX"] }, { attachments: true }, { expiresInDays: 3 }]) assert.match(off(m), /turned off: it takes no folders/, JSON.stringify(m));
+  // Each connection once; at least one, at most as many as an account keeps.
+  const twice: string[] = [];
+  mailboxAccessOf([{ connectionId: id, enabled: false }, { connectionId: id, enabled: false }], twice);
+  assert.match(twice.join(), /named twice/);
+  for (const list of [[], "all", Array.from({ length: EMAIL_LIMITS.connections + 1 }, () => ({ connectionId: randomUUID(), enabled: false }))]) {
+    const e: string[] = [];
+    mailboxAccessOf(list, e);
+    assert.match(e.join(), /mailboxes must name 1 to 20 mailbox connections/, JSON.stringify(list).slice(0, 60));
+  }
+});
+
+test("replying and sending wait for their own release step: a grant asks neither yet, and an allow-list means nothing without them", () => {
+  const id = randomUUID();
+  for (const m of [{ reply: true, recipients: ["ops@example.com"] }, { send: true, recipients: ["@example.com"] }]) {
+    const e: string[] = [];
+    mailboxAccessOf([{ connectionId: id, enabled: true, folders: ["INBOX"], ...m }], e);
+    assert.match(e.join(), /replying to and sending mail are not offered yet/, JSON.stringify(m));
+  }
+  const e: string[] = [];
+  mailboxAccessOf([{ connectionId: id, enabled: true, folders: ["INBOX"], recipients: ["ops@example.com"] }], e);
+  assert.match(e.join(), /recipients only matter to replying or sending/);
+});
+
+test("an allow-list names addresses or whole domains -- never a name, a route, a comment or a wildcard -- and binds as lower case", () => {
+  for (const [given, kept] of [["Ops@Example.COM", "ops@example.com"], ["@example.com", "@example.com"], ["first.last+tag@sub.example.co.uk", "first.last+tag@sub.example.co.uk"], ["o'brien@example.ie", "o'brien@example.ie"], ["a@xn--80ak6aa92e.com", "a@xn--80ak6aa92e.com"]] as const) {
+    assert.equal(recipientEntryOf(given), kept, given);
+  }
+  for (const bad of ["*@example.com", "@*.example.com", "ops@*", "Ops <ops@example.com>", "ops@example", "ops@localhost", "ops@127.0.0.1", "ops@[127.0.0.1]", "ops@example.com\r\nBcc: x@y.z", "ops", "@", "ops@", "a..b@example.com", ".a@example.com", "a@-example.com", "a@example.com.", "a%b@example.com", "\"a b\"@example.com", "ops@exa mple.com", `${"a".repeat(65)}@example.com`, `a@${"b".repeat(250)}.com`, 7, null]) {
+    assert.equal(recipientEntryOf(bad), null, String(bad));
+  }
+  const list = ["ops@example.com", "@partner.example"];
+  assert.equal(recipientAllowed(list, "OPS@example.com"), true);
+  assert.equal(recipientAllowed(list, "anyone@partner.example"), true);
+  assert.equal(recipientAllowed(list, "anyone@sub.partner.example"), false, "a domain allows itself, not the domains under it");
+  assert.equal(recipientAllowed(list, "other@example.com"), false);
+  assert.equal(recipientAllowed(list, "@partner.example"), false, "a domain is not an address to write to");
+  assert.equal(recipientAllowed(list, "Ops <ops@example.com>"), false);
 });

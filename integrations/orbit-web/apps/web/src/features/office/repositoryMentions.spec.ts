@@ -46,6 +46,7 @@ describe("diagnoseUnattachedRepositories", () => {
         },
       ],
       knowledge: [],
+      mailboxes: [],
     };
     const res = diagnoseUnattachedRepositories({
       mentions: ghMention,
@@ -66,6 +67,7 @@ describe("diagnoseUnattachedRepositories", () => {
       employeeId: "e1",
       connectors: [{ connector: "github", enabled: false, repositories: null, write: false, grantedAt: null }],
       knowledge: [],
+      mailboxes: [],
     };
     const res = diagnoseUnattachedRepositories({
       mentions: ghMention,

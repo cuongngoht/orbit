@@ -63,8 +63,10 @@ export class EmailConnectionRepository {
     return rows.map(viewOf);
   }
 
-  async get(orbitId: string, id: string, lock?: "update"): Promise<EmailConnectionRecord | null> {
-    const r = await this.db.one(`SELECT * FROM email.connections WHERE account_id = $1 AND id = $2${lock === "update" ? " FOR NO KEY UPDATE" : ""}`, [orbitId, id]);
+  // `update`: a change of the connection itself (a sign-in, a disconnect); `share`: what holds it as it is while a
+  // grant on it is written (a disconnect waits for that grant, then revokes it).
+  async get(orbitId: string, id: string, lock?: "update" | "share"): Promise<EmailConnectionRecord | null> {
+    const r = await this.db.one(`SELECT * FROM email.connections WHERE account_id = $1 AND id = $2${lock === "update" ? " FOR NO KEY UPDATE" : lock === "share" ? " FOR SHARE" : ""}`, [orbitId, id]);
     return r === null ? null : recordOf(r);
   }
 

@@ -1,5 +1,6 @@
 // What an employee may use of the account's connectors and MCP servers: the grants, their page, and the brokers that
-// ask GitHub, Azure DevOps and the MCP servers on an employee's behalf (together the Office's CONNECTOR_TOOLS).
+// ask GitHub, Azure DevOps and the MCP servers on an employee's behalf (together the Office's CONNECTOR_TOOLS). The
+// account's mailboxes are the email context's: it fills the MAILBOX_ACCESS slot this module keeps for its page.
 import { Module } from "@nestjs/common";
 import { ChangesModule } from "../changes/changes.module.js";
 import { GovernanceModule } from "../governance/governance.module.js";
@@ -13,13 +14,14 @@ import { EmployeeAccessService } from "./employee-access.service.js";
 import { EmployeeTools } from "./employee-tools.js";
 import { ConnectionGrantStore } from "./grants.store.js";
 import { KnowledgeBroker } from "./knowledge-broker.js";
+import { MAILBOX_ACCESS, MailboxAccessSlot } from "./mailbox-access.port.js";
 import { MissionRepositoryGrants } from "./mission-repositories.js";
 import { RepositoryBundler } from "./repository-bundler.js";
 
 @Module({
   imports: [GovernanceModule, SourcesModule, McpServersModule, ChangesModule],
-  providers: [ConnectionGrantStore, DefaultEmployeeAccessService, EmployeeAccessService, ConnectorBroker, ConnectorWrites, KnowledgeBroker, EmployeeTools, MissionRepositoryGrants, RepositoryBundler],
+  providers: [ConnectionGrantStore, DefaultEmployeeAccessService, EmployeeAccessService, ConnectorBroker, ConnectorWrites, KnowledgeBroker, EmployeeTools, MissionRepositoryGrants, RepositoryBundler, MailboxAccessSlot, { provide: MAILBOX_ACCESS, useExisting: MailboxAccessSlot }],
   controllers: [EmployeeAccessController],
-  exports: [DefaultEmployeeAccessService, EmployeeTools, MissionRepositoryGrants, RepositoryBundler],
+  exports: [DefaultEmployeeAccessService, EmployeeTools, MissionRepositoryGrants, RepositoryBundler, MailboxAccessSlot],
 })
 export class EmployeeAccessModule {}

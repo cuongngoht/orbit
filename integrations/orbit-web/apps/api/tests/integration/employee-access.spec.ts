@@ -7,6 +7,8 @@ import assert from "node:assert/strict";
 import { after, before, describe, test } from "node:test";
 import { DEFAULT_PRESETS, type EmployeeAccess, type EmployeeDetail, type MissionAccepted, type MissionDetail, type RuntimeConnection } from "@orbit-web/contracts";
 import { SANDBOX_PROVIDER } from "../../src/contexts/execution/application/sandbox.port.js";
+import { AccessHooks, type AccessChange } from "../../src/modules/governance/access-hooks.js";
+import { AuditService } from "../../src/modules/governance/audit.service.js";
 import { program, type Call } from "../../src/testing/fake-process.js";
 import { FakeSandboxProvider, scriptedEmployee, type ToolCaller } from "../../src/testing/fake-sandbox.js";
 import { AZURE, AZURE_REPOSITORY, azureSignedIn, eventually, startHarness, type Browser, type Harness } from "../../src/testing/harness.js";
@@ -213,6 +215,37 @@ describe("an employee uses the account's connectors", () => {
     const done = await b.send("POST", `/api/governance/approvals/${asked.id}/execute`, {});
     assert.equal(done.status, 200, JSON.stringify(done.body));
     assert.equal(posted().length, before + 1);
+  });
+
+  test("a change of an employee's access is written with its record or not at all, the record names the employee, and whoever keeps live attempts honest is told once it is committed", async () => {
+    const told: { accountId: string; change: AccessChange }[] = [];
+    h.app.get(AccessHooks).on((accountId, change) => void told.push({ accountId, change }));
+    const azure = async () => (await accessOf()).connectors.find((c) => c.connector === "azure");
+    const before = await azure();
+    // A record that cannot be written takes its change with it: nothing is changed, and nobody is told.
+    const audit = h.app.get(AuditService);
+    const record = audit.record.bind(audit);
+    audit.record = async (ctx, input) => {
+      if (input.type === "settings.privileged.changed") throw new Error("the audit chain cannot be written");
+      return record(ctx, input);
+    };
+    try {
+      const failed = await b.send("PUT", `/api/employees/${employee.id}/access`, { connectors: [{ connector: "azure", enabled: false, repositories: null }] });
+      assert.equal(failed.status, 500, JSON.stringify(failed.body));
+    } finally {
+      audit.record = record;
+    }
+    assert.deepEqual(await azure(), before, "nothing was changed without its record");
+    await new Promise((r) => setTimeout(r, 100));
+    assert.deepEqual(told, [], "nothing was said of a change that did not happen");
+    // Written: its record names the employee it was changed for, and the change is told once.
+    assert.equal((await b.send("PUT", `/api/employees/${employee.id}/access`, { connectors: [{ connector: "azure", enabled: false, repositories: null }] })).status, 200);
+    assert.equal((await azure())?.enabled, false);
+    const [last] = await h.sql("SELECT data FROM governance.audit_events WHERE event_type = 'settings.privileged.changed' ORDER BY recorded_at DESC, seq DESC LIMIT 1");
+    assert.deepEqual(last?.data, { setting: "employee_access.azure", value: "off", employeeId: employee.id });
+    const [{ account_id: accountId } = {}] = await h.sql("SELECT account_id FROM workforce.employees WHERE id = $1", [employee.id]);
+    await eventually(async () => told.length, (n) => n === 1);
+    assert.deepEqual(told, [{ accountId, change: { employeeId: employee.id, cause: "the employee's access changed" } }]);
   });
 });
 

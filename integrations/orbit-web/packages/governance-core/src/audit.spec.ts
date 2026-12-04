@@ -23,6 +23,9 @@ test("an audit record carries only the metadata its type declares, bounded", () 
   assert.deepEqual(event?.data, { sessionId: "s1" });
   // A look into an employee's desk names what was looked at, never what it holds.
   assert.deepEqual(pickData("office.desk.read", { employeeId: "emp-1", path: "notes/plan.md", kind: "file", bytes: 120, deskVersion: 3, text: "the file itself" }), { employeeId: "emp-1", path: "notes/plan.md", kind: "file", bytes: 120, deskVersion: 3 });
+  // What an employee may use, changed: the record names the employee it was changed for (a connector, an MCP server, a
+  // mailbox -- at hire too), never what the grant reaches beyond its summary.
+  assert.deepEqual(pickData("settings.privileged.changed", { setting: "employee_access.azure", value: "every repository", employeeId: "emp-1", token: "ghp_x" }), { setting: "employee_access.azure", value: "every repository", employeeId: "emp-1" });
   for (const type of Object.keys(AUDIT_EVENTS)) assert.ok(AUDIT_EVENTS[type as keyof typeof AUDIT_EVENTS].summary.length > 0, type);
 });
 

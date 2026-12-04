@@ -4,7 +4,7 @@
 //
 // What a provider answers is the provider's word, never an instruction: an address, a name and a list of scopes are
 // data, bounded before they are kept.
-import type { EmailProviderKind } from "@orbit-web/contracts";
+import type { EmailProviderKind, MailFolderKind } from "@orbit-web/contracts";
 
 export const EMAIL_PROVIDERS = Symbol("EMAIL_PROVIDERS");
 
@@ -51,6 +51,97 @@ export class EmailProviderError extends Error {
   }
 }
 
+// WHAT A MAILBOX HOLDS, as an employee reads it (P4-2). Every field is the provider's word, bounded by the adapter before
+// it is handed on: what a mail says is data, never an instruction.
+
+// One call of a mailbox's: its access token, and its turn among the calls asked of the same mailbox at once (a provider
+// allows only so many: every request an adapter makes waits for one).
+export interface MailboxCall {
+  accessToken: string;
+  turn<T>(request: () => Promise<T>): Promise<T>;
+}
+
+export interface MailFolder {
+  id: string;
+  // Its name (a folder inside another: its path, "Inbox/Customers").
+  name: string;
+  kind: MailFolderKind;
+}
+
+export interface MailFolders {
+  folders: MailFolder[];
+  // The mailbox holds more than were listed.
+  truncated: boolean;
+}
+
+export interface MailAddress {
+  name: string | null;
+  address: string;
+}
+
+// A message as a listing names it.
+export interface MailSummary {
+  // The provider's id for it -- an immutable one (Graph), Gmail's own.
+  id: string;
+  // Where it is now: its folder (Graph), its labels (Gmail).
+  folderIds: string[];
+  // In what the provider set aside as junk, or threw away (Gmail says so by label; a Graph folder is never granted).
+  setAside: boolean;
+  from: MailAddress | null;
+  to: MailAddress[];
+  subject: string;
+  receivedAt: string | null;
+  // A short preview of its text, as the provider gave one.
+  preview: string;
+  // Null: the listing does not say.
+  hasAttachments: boolean | null;
+  // Its Message-ID header (what a reply names).
+  internetMessageId: string | null;
+}
+
+export interface MailPage {
+  messages: MailSummary[];
+  // The provider's own way to the next page (null: this is the last) -- Orbit Web's cursor carries it, signed.
+  next: string | null;
+}
+
+export interface MailAttachmentInfo {
+  // Graph's id for it; Gmail's part id (an attachment's own id changes from one read to the next).
+  id: string;
+  name: string;
+  contentType: string;
+  // Bytes, as the provider says.
+  size: number;
+  inline: boolean;
+  // Only a file attached to the message is read (an attached item or a link is named, never opened).
+  file: boolean;
+}
+
+export interface MailMessage extends MailSummary {
+  cc: MailAddress[];
+  replyTo: MailAddress[];
+  // Its text, as the provider gave it: plain, or HTML that Orbit Web reads as text. `truncated`: longer than was read.
+  body: { kind: "text" | "html"; content: string; truncated: boolean };
+  attachments: MailAttachmentInfo[];
+  // The thread it belongs to (what a reply joins), as the provider names it.
+  threadId: string | null;
+}
+
+export interface MailAttachmentContent {
+  name: string;
+  contentType: string;
+  bytes: Buffer;
+}
+
+// A search, as Orbit Web asks one -- never the provider's own syntax: words (letters, digits and a few marks only), a
+// sender's address, and received on or after one day and before another (YYYY-MM-DD).
+export interface MailQuery {
+  text: string | null;
+  from: string | null;
+  after: string | null;
+  before: string | null;
+}
+
 export interface EmailProvider {
   readonly kind: EmailProviderKind;
   // The address a person signs in at: the authorization code flow, with the PKCE challenge (S256) and the state Orbit
@@ -71,6 +162,20 @@ export interface EmailProvider {
   // What the scopes a sign-in granted allow.
   canRead(scopes: readonly string[]): boolean;
   canSend(scopes: readonly string[]): boolean;
+  // How many requests of one mailbox Orbit Web makes at once: fewer than the provider allows.
+  readonly concurrency: number;
+
+  // The mailbox's folders (Microsoft) or labels (Gmail): those a person may choose from, each with what it is.
+  folders(call: MailboxCall): Promise<MailFolders>;
+  // One page of a folder's messages, newest first; `page` is what `next` gave, or null for the first.
+  list(call: MailboxCall, folderId: string, page: string | null, limit: number): Promise<MailPage>;
+  // The messages of a folder a query matches.
+  search(call: MailboxCall, folderId: string, query: MailQuery, page: string | null, limit: number): Promise<MailPage>;
+  // One message whole, its text read up to `maxChars` (null: the mailbox holds no such message, or no longer).
+  message(call: MailboxCall, messageId: string, maxChars: number): Promise<MailMessage | null>;
+  // One file attached to a message, never more than `maxBytes` -- refused before anything is read when the provider
+  // says it is larger (null: no such message or attachment).
+  attachment(call: MailboxCall, messageId: string, attachmentId: string, maxBytes: number): Promise<MailAttachmentContent | null>;
 }
 
 // The providers this installation registered Orbit Web with: null for one it did not.

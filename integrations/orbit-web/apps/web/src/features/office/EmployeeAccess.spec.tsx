@@ -16,7 +16,7 @@ beforeEach(() => rememberSession(authSession()));
 afterEach(() => rememberSession(null));
 
 const KB_ID = "0b5e2a7c-4d1f-4b8e-9c3a-6f7d8e9a0b1c";
-const off: EmployeeAccess = { employeeId: EMP_ANA, connectors: [{ connector: "github", enabled: false, repositories: null, write: false, grantedAt: null }, { connector: "azure", enabled: false, repositories: null, write: false, grantedAt: null }], knowledge: [] };
+const off: EmployeeAccess = { employeeId: EMP_ANA, connectors: [{ connector: "github", enabled: false, repositories: null, write: false, grantedAt: null }, { connector: "azure", enabled: false, repositories: null, write: false, grantedAt: null }], knowledge: [], mailboxes: [] };
 
 describe("one employee's access to the account's connectors", () => {
   test("off until a person lets it -- for the repositories chosen; a connector not signed in says where to sign it in", async () => {

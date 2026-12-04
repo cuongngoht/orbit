@@ -32,3 +32,18 @@ export function scriptedHttp(...answers: Scripted[]): ScriptedHttp {
   };
   return { port, asked, then: (...more) => void queue.push(...more) };
 }
+
+// A way out that answers by address, for requests made at once in whatever order they come: the first route whose
+// address is the request's (a string) or matches it (a pattern). A request no route answers fails the test.
+export function routedHttp(routes: Array<[string | RegExp, Scripted]>): { port: HttpPort; asked: HttpRequest[] } {
+  const asked: HttpRequest[] = [];
+  const port: HttpPort = async (r) => {
+    asked.push(r);
+    const hit = routes.find(([at]) => (typeof at === "string" ? at === r.url : at.test(r.url)));
+    if (hit === undefined) throw new Error(`no route answers ${r.method} ${r.url}`);
+    const answer = hit[1];
+    if (answer instanceof Error) throw answer;
+    return typeof answer === "function" ? answer(r) : answer;
+  };
+  return { port, asked };
+}

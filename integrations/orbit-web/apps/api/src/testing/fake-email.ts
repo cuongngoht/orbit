@@ -5,9 +5,29 @@
 // test plays the person at the provider (`signIn`), changes what the provider does next (`next`, `behaviour`, `moved`,
 // `endSignIns`, `hold`), and reads what it was asked (`calls`, `revoked`) and every value it handed out or was handed
 // (`secrets`): what must never be found in clear anywhere Orbit Web keeps or says anything.
+//
+// A MAILBOX'S CONTENT (P4-2) is the test's to set (`mailbox(subject)`: its folders -- Gmail's system labels or Outlook's
+// well-known folders to begin with -- and its messages, which a test adds, moves and removes as a person or a sender
+// would). It is read only by an access token that reaches the mailbox and may read mail, each request in the mailbox's
+// turn (`MailboxCall.turn`), as the real adapters make theirs.
 import { createHash, randomBytes } from "node:crypto";
-import type { EmailProviderKind } from "@orbit-web/contracts";
-import { EmailProviderError, type EmailIdentity, type EmailProvider, type EmailProviderRegistry, type EmailTokens } from "../contexts/email/application/email-provider.port.js";
+import type { EmailProviderKind, MailFolderKind } from "@orbit-web/contracts";
+import {
+  EmailProviderError,
+  type EmailIdentity,
+  type EmailProvider,
+  type EmailProviderRegistry,
+  type EmailTokens,
+  type MailAddress,
+  type MailAttachmentContent,
+  type MailboxCall,
+  type MailFolder,
+  type MailFolders,
+  type MailMessage,
+  type MailPage,
+  type MailQuery,
+  type MailSummary,
+} from "../contexts/email/application/email-provider.port.js";
 
 export const FAKE_READ = "mail.read";
 export const FAKE_SEND = "mail.send";
@@ -38,7 +58,49 @@ interface Grant {
   revoked: boolean;
 }
 
-type Asked = "exchange" | "refresh" | "identity" | "revoke";
+type Asked = "exchange" | "refresh" | "identity" | "revoke" | "folders" | "list" | "search" | "message" | "attachment";
+
+// A message a mailbox holds, as a test writes it.
+export interface FakeMessage {
+  id: string;
+  // Its folder (Microsoft: one) or its labels (Gmail).
+  folderIds: string[];
+  from: MailAddress | null;
+  to: MailAddress[];
+  cc: MailAddress[];
+  replyTo: MailAddress[];
+  subject: string;
+  receivedAt: string;
+  body: { kind: "text" | "html"; content: string };
+  attachments: FakeAttachment[];
+  internetMessageId: string | null;
+  threadId: string | null;
+}
+
+export interface FakeAttachment {
+  id: string;
+  name: string;
+  contentType: string;
+  bytes: Buffer;
+  inline: boolean;
+  // A file attached to the message (else an attached item or a link, which is never read).
+  file: boolean;
+}
+
+export interface FakeMailboxContent {
+  folders: MailFolder[];
+  messages: FakeMessage[];
+}
+
+// The folders a mailbox has to begin with: Outlook's well-known ones (ids of Graph's shape), or Gmail's system labels.
+export const FAKE_FOLDERS: Record<EmailProviderKind, Record<"inbox" | "sent" | "drafts" | "junk" | "trash", string>> = {
+  microsoft: { inbox: "AAMkAGInbox=", sent: "AAMkAGSent=", drafts: "AAMkAGDrafts=", junk: "AAMkAGJunk=", trash: "AAMkAGDeleted=" },
+  google: { inbox: "INBOX", sent: "SENT", drafts: "DRAFT", junk: "SPAM", trash: "TRASH" },
+};
+const FOLDER_NAMES: Record<EmailProviderKind, Record<keyof (typeof FAKE_FOLDERS)["google"], string>> = {
+  microsoft: { inbox: "Inbox", sent: "Sent Items", drafts: "Drafts", junk: "Junk Email", trash: "Deleted Items" },
+  google: { inbox: "Inbox", sent: "Sent", drafts: "Drafts", junk: "Spam", trash: "Trash" },
+};
 
 const made = (prefix: string): string => `${prefix}-${randomBytes(18).toString("base64url")}`;
 const s256 = (verifier: string): string => createHash("sha256").update(verifier).digest("base64url");
@@ -48,7 +110,7 @@ export class FakeMailProvider implements EmailProvider {
   readonly revoke: ((refreshToken: string) => Promise<void>) | null;
   // Every code, token and verifier this provider handed out or was handed.
   readonly secrets = new Set<string>();
-  readonly calls: Record<Asked, number> = { exchange: 0, refresh: 0, identity: 0, revoke: 0 };
+  readonly calls: Record<Asked, number> = { exchange: 0, refresh: 0, identity: 0, revoke: 0, folders: 0, list: 0, search: 0, message: 0, attachment: 0 };
   // The refresh tokens Orbit Web asked this provider to end.
   readonly revoked: string[] = [];
   // What the provider answers the next time it is asked (each used once).
@@ -65,12 +127,135 @@ export class FakeMailProvider implements EmailProvider {
   private readonly grants = new Map<string, Grant>();
   private readonly access = new Map<string, { refreshToken: string; expiresAt: number }>();
   private readonly holds = new Map<Asked, Promise<void>>();
+  // Each mailbox's content, by its subject.
+  private readonly contents = new Map<string, FakeMailboxContent>();
+  readonly concurrency: number;
 
   constructor(
     readonly kind: EmailProviderKind,
-    o: { revokes: boolean },
+    o: { revokes: boolean; concurrency?: number },
   ) {
     this.revoke = o.revokes ? (refreshToken) => this.end(refreshToken) : null;
+    this.concurrency = o.concurrency ?? (kind === "microsoft" ? 3 : 5);
+  }
+
+  // A mailbox's content, made with its provider's first folders the first time it is asked for.
+  mailbox(subject: string): FakeMailboxContent {
+    const had = this.contents.get(subject);
+    if (had !== undefined) return had;
+    const kinds = Object.keys(FAKE_FOLDERS[this.kind]) as Array<keyof (typeof FAKE_FOLDERS)["google"]>;
+    const made: FakeMailboxContent = { folders: kinds.map((k) => ({ id: FAKE_FOLDERS[this.kind][k], name: FOLDER_NAMES[this.kind][k], kind: k as MailFolderKind })), messages: [] };
+    this.contents.set(subject, made);
+    return made;
+  }
+
+  // A message arrives in a mailbox (the inbox unless it says where), the newest unless it says when.
+  deliver(subject: string, m: Partial<FakeMessage> & { subject: string }): FakeMessage {
+    const box = this.mailbox(subject);
+    const message: FakeMessage = {
+      id: m.id ?? `msg-${randomBytes(9).toString("base64url")}`,
+      folderIds: m.folderIds ?? [FAKE_FOLDERS[this.kind].inbox],
+      from: m.from ?? { name: "Sender", address: "sender@external.example" },
+      to: m.to ?? [],
+      cc: m.cc ?? [],
+      replyTo: m.replyTo ?? [],
+      subject: m.subject,
+      receivedAt: m.receivedAt ?? new Date(Date.now() + box.messages.length).toISOString(),
+      body: m.body ?? { kind: "text", content: "" },
+      attachments: m.attachments ?? [],
+      internetMessageId: m.internetMessageId ?? `<${randomBytes(9).toString("hex")}@external.example>`,
+      threadId: m.threadId ?? null,
+    };
+    box.messages.push(message);
+    return message;
+  }
+
+  // A person (or a rule of theirs) moves a message to other folders -- or labels -- of its mailbox.
+  move(subject: string, messageId: string, folderIds: string[]): void {
+    const m = this.mailbox(subject).messages.find((x) => x.id === messageId);
+    if (m === undefined) throw new Error(`the fake mailbox holds no message ${messageId}`);
+    m.folderIds = [...folderIds];
+  }
+
+  remove(subject: string, messageId: string): void {
+    const box = this.mailbox(subject);
+    box.messages = box.messages.filter((m) => m.id !== messageId);
+  }
+
+  async folders(call: MailboxCall): Promise<MailFolders> {
+    return call.turn(async () => {
+      const box = await this.reading("folders", call.accessToken);
+      return { folders: box.folders.map((f) => ({ ...f })), truncated: false };
+    });
+  }
+
+  list(call: MailboxCall, folderId: string, page: string | null, limit: number): Promise<MailPage> {
+    return call.turn(async () => this.paged(await this.reading("list", call.accessToken), folderId, () => true, page, limit));
+  }
+
+  search(call: MailboxCall, folderId: string, q: MailQuery, page: string | null, limit: number): Promise<MailPage> {
+    return call.turn(async () => this.paged(await this.reading("search", call.accessToken), folderId, (m) => matches(m, q), page, limit));
+  }
+
+  message(call: MailboxCall, messageId: string, maxChars: number): Promise<MailMessage | null> {
+    return call.turn(async () => {
+      const m = (await this.reading("message", call.accessToken)).messages.find((x) => x.id === messageId);
+      if (m === undefined) return null;
+      return {
+        ...this.summaryOf(m),
+        cc: m.cc.map((a) => ({ ...a })),
+        replyTo: m.replyTo.map((a) => ({ ...a })),
+        body: { kind: m.body.kind, content: m.body.content.slice(0, maxChars), truncated: m.body.content.length > maxChars },
+        attachments: m.attachments.map((a) => ({ id: a.id, name: a.name, contentType: a.contentType, size: a.bytes.length, inline: a.inline, file: a.file })),
+        threadId: m.threadId,
+      };
+    });
+  }
+
+  attachment(call: MailboxCall, messageId: string, attachmentId: string, maxBytes: number): Promise<MailAttachmentContent | null> {
+    return call.turn(async () => {
+      const m = (await this.reading("attachment", call.accessToken)).messages.find((x) => x.id === messageId);
+      const a = m?.attachments.find((x) => x.id === attachmentId);
+      if (a === undefined) return null;
+      if (!a.file) throw new EmailProviderError("refused", "Reading the attachment: only a file attached to a message is read (an attached item or a link is not)");
+      if (a.bytes.length > maxBytes) throw new EmailProviderError("refused", `Reading the attachment: it is larger than ${maxBytes} bytes`);
+      return { name: a.name, contentType: a.contentType, bytes: Buffer.from(a.bytes) };
+    });
+  }
+
+  // The mailbox an access token reaches, when it may read it -- as the providers answer a token that cannot.
+  private async reading(what: Asked, accessToken: string): Promise<FakeMailboxContent> {
+    await this.asking(what);
+    const a = this.access.get(accessToken);
+    const g = a === undefined ? undefined : this.grants.get(a.refreshToken);
+    if (a === undefined || g === undefined || g.revoked || a.expiresAt <= Date.now()) throw new EmailProviderError("auth", "Reading the mailbox: the provider no longer honours this sign-in (401)");
+    if (!g.scopes.includes(FAKE_READ)) throw new EmailProviderError("refused", "Reading the mailbox: the provider refused it (403)");
+    return this.mailbox((this.moved.get(g.mailbox.subject) ?? g.mailbox).subject);
+  }
+
+  // A folder's messages a filter keeps, newest first, a page at a time (a page is where it starts).
+  private paged(box: FakeMailboxContent, folderId: string, keep: (m: FakeMessage) => boolean, page: string | null, limit: number): MailPage {
+    const all = box.messages.filter((m) => m.folderIds.includes(folderId) && keep(m) && !(this.kind === "google" && m.folderIds.some((f) => f === "SPAM" || f === "TRASH") && folderId !== "SPAM" && folderId !== "TRASH"));
+    all.sort((a, b) => (a.receivedAt < b.receivedAt ? 1 : a.receivedAt > b.receivedAt ? -1 : 0));
+    const from = page === null ? 0 : Number(/^at:(\d+)$/.exec(page)?.[1] ?? Number.NaN);
+    if (!Number.isInteger(from)) throw new EmailProviderError("refused", "Listing the folder: the provider refused it (400)");
+    const size = Math.max(1, Math.min(limit, 25));
+    return { messages: all.slice(from, from + size).map((m) => this.summaryOf(m)), next: from + size < all.length ? `at:${from + size}` : null };
+  }
+
+  private summaryOf(m: FakeMessage): MailSummary {
+    return {
+      id: m.id,
+      folderIds: [...m.folderIds],
+      setAside: this.kind === "google" && m.folderIds.some((f) => f === "SPAM" || f === "TRASH"),
+      from: m.from === null ? null : { ...m.from },
+      to: m.to.map((a) => ({ ...a })),
+      subject: m.subject,
+      receivedAt: m.receivedAt,
+      preview: m.body.content.slice(0, 120),
+      hasAttachments: m.attachments.length > 0,
+      internetMessageId: m.internetMessageId,
+    };
   }
 
   authorizationUrl(o: { state: string; codeChallenge: string; redirectUri: string; send: boolean; loginHint: string | null }): string {
@@ -188,6 +373,14 @@ export class FakeMailProvider implements EmailProvider {
     this.access.set(accessToken, { refreshToken, expiresAt });
     return { accessToken, expiresAt, refreshToken: said, scopes: this.behaviour.saysScopes ? [...g.scopes] : null };
   }
+}
+
+// Whether a message matches a search: every word in its subject or text, from that sender, received in those days.
+function matches(m: FakeMessage, q: MailQuery): boolean {
+  const words = (q.text ?? "").toLowerCase().split(/\s+/).filter((w) => w !== "");
+  const haystack = `${m.subject} ${m.body.content}`.toLowerCase();
+  const day = m.receivedAt.slice(0, 10);
+  return words.every((w) => haystack.includes(w)) && (q.from === null || m.from?.address.toLowerCase() === q.from.toLowerCase()) && (q.after === null || day >= q.after) && (q.before === null || day < q.before);
 }
 
 // The registry a test binds for EMAIL_PROVIDERS: both providers registered, sending a person back to FAKE_REDIRECT_URI,

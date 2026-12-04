@@ -21,7 +21,7 @@ import { GovernanceModule } from "../modules/governance/governance.module.js";
 import { AccessWatch } from "./execution/application/access-watch.js";
 import { AttemptInputs } from "./execution/application/attempt-inputs.js";
 import { AttemptManifest } from "./execution/infrastructure/attempt-manifest.js";
-import { CONNECTOR_TOOLS } from "./execution/application/connector-tools.port.js";
+import { composeTools, CONNECTOR_TOOLS } from "./execution/application/connector-tools.port.js";
 import { REPOSITORY_BUNDLES } from "./execution/application/repository-bundles.port.js";
 import { MISSION_REPOSITORIES } from "./work/application/mission-repositories.port.js";
 import { SECURITY_HOLDS } from "./work/application/security-holds.port.js";
@@ -132,9 +132,16 @@ import { TriggerRulesController } from "./automation/presentation/trigger-rules.
 import { TriggerExecutionsController } from "./automation/presentation/trigger-executions.controller.js";
 import { HooksController } from "./automation/presentation/hooks.controller.js";
 import { EmailAccess } from "./email/application/email-access.js";
+import { EmailBroker } from "./email/application/email-broker.js";
 import { EmailConnectionsService } from "./email/application/email-connections.service.js";
 import { EMAIL_PROVIDERS } from "./email/application/email-provider.port.js";
+import { MailboxGrantsService } from "./email/application/mailbox-grants.service.js";
+import { MailCursors } from "./email/application/mail-cursors.js";
+import { MailboxReader } from "./email/application/mailbox-reader.js";
+import { MailboxTurns } from "./email/application/mailbox-turns.js";
 import { EmailConnectionRepository } from "./email/infrastructure/connections.repository.js";
+import { MailDocuments } from "./email/infrastructure/mail-documents.js";
+import { MailboxGrantRepository } from "./email/infrastructure/mailbox-grants.repository.js";
 import { emailProvidersOf } from "./email/infrastructure/providers.js";
 import { EmailSignInRepository } from "./email/infrastructure/sign-ins.repository.js";
 import { EmailController } from "./email/presentation/email.controller.js";
@@ -205,11 +212,20 @@ const PROVIDERS: Provider[] = [
   TriggerRulesService,
   TriggerDispatchService,
   TriggerExecutionsService,
-  // email (0.8.2): the account's mailbox connections, and the sign-ins that connect them
+  // email (0.8.2): the account's mailbox connections, the sign-ins that connect them, what each employee may read of them
+  // (filling the Access page's mailboxes), and the email tools that read them; every read of a mailbox takes its turn
+  // among that mailbox's reads
   EmailConnectionRepository,
   EmailSignInRepository,
   EmailAccess,
   EmailConnectionsService,
+  MailboxGrantRepository,
+  { provide: MailboxTurns, useFactory: () => new MailboxTurns() },
+  MailboxReader,
+  MailboxGrantsService,
+  MailCursors,
+  MailDocuments,
+  EmailBroker,
   // execution
   RunRepository,
   RunRequests,
@@ -256,7 +272,8 @@ export class OfficeModule {
     const defaults: Provider[] = [
       ...(bound.has(SANDBOX_PROVIDER) ? [] : [{ provide: SANDBOX_PROVIDER, useFactory: (config: AppConfig, inputs: AttemptInputs, process: ProcessPort) => sandboxProviderOf(config, (p) => inputs.read(p), process), inject: [APP_CONFIG, AttemptInputs, AGENT_PROCESS_PORT] }]),
       ...(bound.has(CONNECTION_SECRETS) ? [] : [{ provide: CONNECTION_SECRETS, useExisting: CredentialStore }]),
-      ...(bound.has(CONNECTOR_TOOLS) ? [] : [{ provide: CONNECTOR_TOOLS, useExisting: EmployeeTools }]),
+      // An employee's tools beyond everyone's: the connectors', the knowledge bases' and the mailboxes' it was let use.
+      ...(bound.has(CONNECTOR_TOOLS) ? [] : [{ provide: CONNECTOR_TOOLS, useFactory: (employee: EmployeeTools, email: EmailBroker) => composeTools([employee, email]), inject: [EmployeeTools, EmailBroker] }]),
       // A mission's repositories: held to its employee's grants, and brought into its attempts as git bundles.
       ...(bound.has(MISSION_REPOSITORIES) ? [] : [{ provide: MISSION_REPOSITORIES, useExisting: MissionRepositoryGrants }]),
       ...(bound.has(REPOSITORY_BUNDLES) ? [] : [{ provide: REPOSITORY_BUNDLES, useExisting: RepositoryBundler }]),

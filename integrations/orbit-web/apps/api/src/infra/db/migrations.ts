@@ -2854,6 +2854,46 @@ CREATE INDEX sign_ins_by_age ON email.sign_ins (expires_at);
 CREATE TRIGGER sign_ins_account_fixed BEFORE UPDATE ON email.sign_ins FOR EACH ROW EXECUTE FUNCTION app.account_never_moves();
 `;
 
+// 0.8.2 (P4): what an employee may read of one of the account's mailboxes. One live grant per employee and connection; a
+// change revokes it and writes the next (the history stays), and a disconnect revokes every grant of the connection.
+// Replying and sending name whom: the allow-list binds every recipient of every mail, a reply's sender too.
+const EMAIL_MAILBOX_GRANTS = String.raw`
+CREATE TABLE email.mailbox_grants (
+  id uuid PRIMARY KEY,
+  account_id uuid NOT NULL REFERENCES app.accounts (id),
+  employee_id uuid NOT NULL,
+  connection_id uuid NOT NULL,
+  -- The folders (Microsoft) or labels (Gmail) it may read, by the provider's ids, and their names when granted.
+  folder_ids text[] NOT NULL CHECK (cardinality(folder_ids) BETWEEN 1 AND 50 AND array_position(folder_ids, NULL) IS NULL),
+  -- (bounded by what EMAIL_LIMITS lets a grant name: 50 ids of at most 512 characters, names of at most 200)
+  folder_names jsonb NOT NULL CHECK (jsonb_typeof(folder_names) = 'object' AND octet_length(folder_names::text) <= 131072),
+  attachments boolean NOT NULL,
+  may_reply boolean NOT NULL,
+  may_send boolean NOT NULL,
+  -- Whom a reply or a new mail may go to: addresses, or @domains.
+  recipients text[] NOT NULL CHECK (cardinality(recipients) <= 50 AND array_position(recipients, NULL) IS NULL),
+  expires_at timestamptz,
+  created_by text NOT NULL,
+  created_at timestamptz NOT NULL,
+  revoked_by text,
+  revoked_at timestamptz,
+  revoked_reason text CHECK (length(revoked_reason) <= 300),
+  version integer NOT NULL DEFAULT 1 CHECK (version >= 1),
+  UNIQUE (account_id, id),
+  FOREIGN KEY (account_id, employee_id) REFERENCES workforce.employees (account_id, id),
+  FOREIGN KEY (account_id, connection_id) REFERENCES email.connections (account_id, id),
+  CHECK ((revoked_by IS NULL) = (revoked_at IS NULL)),
+  CHECK (revoked_reason IS NULL OR revoked_at IS NOT NULL),
+  CHECK (NOT (may_send OR may_reply) OR cardinality(recipients) > 0),
+  CHECK (expires_at IS NULL OR expires_at > created_at)
+);
+CREATE UNIQUE INDEX mailbox_grants_one_live ON email.mailbox_grants (account_id, employee_id, connection_id) WHERE revoked_at IS NULL;
+-- What a disconnect revokes, and what an employee's tools list: the live grants of a connection, of an employee.
+CREATE INDEX mailbox_grants_live_by_connection ON email.mailbox_grants (account_id, connection_id) WHERE revoked_at IS NULL;
+CREATE INDEX mailbox_grants_by_employee ON email.mailbox_grants (account_id, employee_id, created_at DESC);
+CREATE TRIGGER mailbox_grants_account_fixed BEFORE UPDATE ON email.mailbox_grants FOR EACH ROW EXECUTE FUNCTION app.account_never_moves();
+`;
+
 // 0.8.0 is Orbit Web's first PostgreSQL release: ONE initial migration (the owner's decision -- no database of an earlier
 // build is upgraded; `cli/db.js reset` empties one). Later releases add migrations after it.
 export const MIGRATIONS: readonly Migration[] = [
@@ -2918,5 +2958,10 @@ ${EXECUTIVE}`,
     version: 12,
     name: "email_connections",
     sql: EMAIL_CONNECTIONS,
+  },
+  {
+    version: 13,
+    name: "email_mailbox_grants",
+    sql: EMAIL_MAILBOX_GRANTS,
   },
 ];

@@ -3,6 +3,7 @@
 import { existsSync, readFileSync } from "node:fs";
 import { dirname, isAbsolute, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { isTenant } from "@orbit-web/contracts";
 import { keyFromText } from "../infra/security/secret-box.js";
 
 export interface DataDirs {
@@ -119,6 +120,24 @@ export interface EnterpriseApiConfig {
   hooksPerSourcePerMinute: number;
 }
 
+// (0.8.2) The mailbox providers the installation registered Orbit Web with -- its OWN registration at each (a client id
+// and secret the operator made there), never one of Orbit Web's: a person of an account signs a mailbox in through it
+// (delegated, with PKCE), and the provider sends that person back to the public origin's callback page.
+export interface EmailProviderRegistration {
+  clientId: string;
+  clientSecret: string;
+}
+
+// Null: not registered (no mailbox of that provider can be connected).
+export interface EmailConfig {
+  // ORBIT_WEB_EMAIL_MICROSOFT_CLIENT_ID and ORBIT_WEB_EMAIL_MICROSOFT_CLIENT_SECRET (or _FILE); the Microsoft Entra
+  // tenant people sign in from, ORBIT_WEB_EMAIL_MICROSOFT_TENANT (`common` by default: any work, school or personal
+  // account).
+  microsoft: (EmailProviderRegistration & { tenant: string }) | null;
+  // ORBIT_WEB_EMAIL_GOOGLE_CLIENT_ID and ORBIT_WEB_EMAIL_GOOGLE_CLIENT_SECRET (or _FILE).
+  google: EmailProviderRegistration | null;
+}
+
 // The cost of the password hash (scrypt). Production's is fixed here and read from no variable: only a test harness
 // lowers it, by replacing `identity.kdf` on the configuration it made.
 export interface KdfParams {
@@ -178,6 +197,10 @@ export interface AppConfig {
   identity: IdentityConfig;
   secrets: SecretsConfig;
   enterpriseApi: EnterpriseApiConfig;
+  // (0.8.2) The origin people reach this Orbit Web at (ORBIT_WEB_PUBLIC_ORIGIN): https, or http on a loopback name --
+  // where a mailbox provider sends a person back. Null: none (no mailbox can be connected).
+  publicOrigin: string | null;
+  email: EmailConfig;
 }
 
 export class ConfigError extends Error {}
@@ -427,6 +450,8 @@ export function loadConfig(env: Readonly<Record<string, string | undefined>>): A
   const trial = trialFlag(env.ORBIT_WEB_TRIAL);
   const refusal = trial ? trialRefusal(env, { widened, accessToken, deployment: governance.deployment }) : null;
   if (refusal !== null) throw new ConfigError(`ORBIT_WEB_TRIAL=1 refused: ${refusal}. The trial account's password is public, so a trial runs on this machine alone.`);
+  const allowedHosts = [...new Set([...LOOPBACK_HOSTS, ...extraHosts])];
+  const publicOrigin = publicOriginOf(env.ORBIT_WEB_PUBLIC_ORIGIN, allowedHosts);
   return {
     port,
     bind: env.ORBIT_WEB_BIND && env.ORBIT_WEB_BIND.length > 0 ? env.ORBIT_WEB_BIND : "127.0.0.1",
@@ -434,7 +459,7 @@ export function loadConfig(env: Readonly<Record<string, string | undefined>>): A
     pluginDir: absolute(env.ORBIT_PLUGIN_DIR, "/opt/orbit/plugin", "ORBIT_PLUGIN_DIR"),
     webDist: env.ORBIT_WEB_STATIC_DIR ? absolute(env.ORBIT_WEB_STATIC_DIR, "", "ORBIT_WEB_STATIC_DIR") : defaultWebDist(),
     buildInfoFile: absolute(env.ORBIT_WEB_BUILD_INFO, "/opt/orbit-web/build-info.json", "ORBIT_WEB_BUILD_INFO"),
-    allowedHosts: [...new Set([...LOOPBACK_HOSTS, ...extraHosts])],
+    allowedHosts,
     accessToken,
     secureCookie: env.ORBIT_WEB_COOKIE_SECURE === "1",
     maxBudgetUsd: budget(env.ORBIT_WEB_MAX_BUDGET_USD),
@@ -467,7 +492,57 @@ export function loadConfig(env: Readonly<Record<string, string | undefined>>): A
     identity: { kdf: { ...PRODUCTION_KDF }, trial, setupCode: standingSetupCode(env.ORBIT_WEB_SETUP_CODE) },
     secrets: secretsConfig(env),
     enterpriseApi: enterpriseApiConfig(env, trial),
+    publicOrigin,
+    email: emailConfig(env, publicOrigin),
   };
+}
+
+// ORBIT_WEB_PUBLIC_ORIGIN: an origin alone (a scheme, a host, a port), https -- or http on a loopback name, for an
+// installation reached on this machine only -- and a host this Orbit Web answers to (ORBIT_WEB_ALLOWED_HOSTS): the page
+// a provider sends people back to would be refused by the host guard otherwise.
+export function publicOriginOf(raw: string | undefined, allowedHosts: readonly string[]): string | null {
+  const text = (raw ?? "").trim();
+  if (text === "") return null;
+  let url: URL;
+  try {
+    url = new URL(text);
+  } catch {
+    throw new ConfigError("ORBIT_WEB_PUBLIC_ORIGIN must be an origin such as https://orbit.example.com");
+  }
+  const host = url.hostname.replace(/^\[|\]$/g, "").toLowerCase();
+  if (url.protocol !== "https:" && !(url.protocol === "http:" && LOOPBACK_HOSTS.includes(host))) throw new ConfigError("ORBIT_WEB_PUBLIC_ORIGIN must be https (http only on localhost, 127.0.0.1 or ::1)");
+  const rest = text.replace(/^[a-z][a-z0-9+.-]*:\/\//i, "").replace(/\/$/, "");
+  if (url.username !== "" || url.password !== "" || url.pathname !== "/" || url.search !== "" || url.hash !== "" || /[/?#@]/.test(rest)) {
+    throw new ConfigError("ORBIT_WEB_PUBLIC_ORIGIN is an origin alone: a scheme, a host and a port -- no path, query or user");
+  }
+  if (!allowedHosts.includes(host)) throw new ConfigError(`ORBIT_WEB_PUBLIC_ORIGIN names ${host}, a host this Orbit Web does not answer to: add it to ORBIT_WEB_ALLOWED_HOSTS`);
+  return url.origin;
+}
+
+// A client id as the providers issue them (Microsoft's a GUID, Google's `…apps.googleusercontent.com`).
+const CLIENT_ID = /^[A-Za-z0-9._-]{8,200}$/;
+const MICROSOFT_AUDIENCES = new Set(["common", "organizations", "consumers"]);
+
+// One provider's registration: both its client id and its secret, or neither. No message carries what either holds.
+function registrationOf(env: Readonly<Record<string, string | undefined>>, name: "MICROSOFT" | "GOOGLE"): EmailProviderRegistration | null {
+  const idName = `ORBIT_WEB_EMAIL_${name}_CLIENT_ID`;
+  const secretName = `ORBIT_WEB_EMAIL_${name}_CLIENT_SECRET`;
+  const clientId = (env[idName] ?? "").trim();
+  const clientSecret = valueOrFile(env, secretName).trim();
+  if (clientId === "" && clientSecret === "") return null;
+  if (clientId === "" || clientSecret === "") throw new ConfigError(`Set both ${idName} and ${secretName} (or ${secretName}_FILE): Orbit Web's registration at the provider`);
+  if (!CLIENT_ID.test(clientId)) throw new ConfigError(`${idName} must be the client id the provider issued`);
+  if (clientSecret.length > 1000 || /\s/.test(clientSecret)) throw new ConfigError(`${secretName} must be the client secret the provider issued`);
+  return { clientId, clientSecret };
+}
+
+export function emailConfig(env: Readonly<Record<string, string | undefined>>, publicOrigin: string | null): EmailConfig {
+  const microsoft = registrationOf(env, "MICROSOFT");
+  const google = registrationOf(env, "GOOGLE");
+  const tenant = (env.ORBIT_WEB_EMAIL_MICROSOFT_TENANT ?? "").trim() || "common";
+  if (!MICROSOFT_AUDIENCES.has(tenant) && !isTenant(tenant)) throw new ConfigError("ORBIT_WEB_EMAIL_MICROSOFT_TENANT must be common, organizations, consumers, a tenant id (GUID) or a domain name");
+  if ((microsoft !== null || google !== null) && publicOrigin === null) throw new ConfigError("A mailbox provider sends a person back to Orbit Web after the sign-in: set ORBIT_WEB_PUBLIC_ORIGIN");
+  return { microsoft: microsoft === null ? null : { ...microsoft, tenant }, google };
 }
 
 function enterpriseApiConfig(env: Readonly<Record<string, string | undefined>>, trial: boolean): EnterpriseApiConfig {

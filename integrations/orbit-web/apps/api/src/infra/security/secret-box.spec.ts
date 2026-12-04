@@ -4,7 +4,7 @@ import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, w
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
-import { generatedKey, keyFromText, openSecretBox, SecretBox } from "./secret-box.js";
+import { generatedKey, keyFromText, openSecretBox, SecretBox, SecretBoxError, SecretBoxKeyMissing } from "./secret-box.js";
 
 const freshKey = (): Buffer => randomBytes(32);
 const binding = { purpose: "email.refresh_token", accountId: "acc-1", recordId: "con-1" };
@@ -48,6 +48,23 @@ test("a replaced key still opens what it sealed while it is listed, and says wha
   assert.notEqual(box.keyId, new SecretBox(old).keyId);
   assert.equal(box.knows(new SecretBox(old).keyId), true);
   assert.equal(new SecretBox(freshKey()).knows(new SecretBox(old).keyId), false);
+});
+
+test("a value sealed with a key that is not listed is told apart from one that does not open: the first opens again once its key is listed", () => {
+  const old = freshKey();
+  const sealed = new SecretBox(old).seal("s3cret", binding);
+  const unlisted = (() => {
+    try {
+      return new SecretBox(freshKey()).open(sealed, binding);
+    } catch (err) {
+      return err;
+    }
+  })();
+  assert.ok(unlisted instanceof SecretBoxKeyMissing && unlisted instanceof SecretBoxError, String(unlisted));
+  assert.equal(new SecretBox(freshKey(), [old]).open(sealed, binding), "s3cret");
+  for (const never of [() => new SecretBox(old).open(tampered(sealed), binding), () => new SecretBox(old).open(sealed, { ...binding, recordId: "con-2" }), () => new SecretBox(old).open("typed", binding)]) {
+    assert.throws(never, (err: unknown) => err instanceof SecretBoxError && !(err instanceof SecretBoxKeyMissing));
+  }
 });
 
 test("a binding is a purpose and two ids, nothing else", () => {

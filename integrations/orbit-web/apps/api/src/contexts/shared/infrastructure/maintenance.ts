@@ -13,8 +13,10 @@
 //                               sent again from being taken twice (a GitHub delivery carries no time its signature
 //                               covers). An event whose execution still waits, or whose mission is still open, is kept
 //                               however old: its execution is what an automation grant counts as open, and what keeps a
-//                               replay from making a second mission beside it. Never an office event, an audit record,
-//                               a dead job or a dead delivery. What it removed is itself recorded.
+//                               replay from making a second mission beside it. Mailbox sign-ins nobody finished, once
+//                               they ran out (a start lets go of its own account's; this, of every account's). Never an
+//                               office event, an audit record, a dead job or a dead delivery. What it removed is itself
+//                               recorded.
 //     maintenance.audit-verify  checks every audit chain from its first record and moves its checkpoint (a start checks
 //                               only what was recorded since)
 import { Inject, Injectable, Logger, type OnApplicationBootstrap, type OnApplicationShutdown, type OnModuleInit } from "@nestjs/common";
@@ -43,6 +45,7 @@ export interface RetentionResult {
   rateWindows: number;
   eventFields: number;
   events: number;
+  signIns: number;
 }
 
 const brief = (err: unknown): string => (err instanceof Error ? err.message : String(err)).slice(0, 300);
@@ -152,9 +155,11 @@ export class Maintenance implements OnModuleInit, OnApplicationBootstrap, OnAppl
           LIMIT ${BATCH})`,
       [new Date(now.getTime() - EVENTS_KEPT_DAYS * DAY_MS).toISOString()],
     );
-    const result = { inbox, idempotencyKeys, jobs, rateWindows, eventFields, events };
-    if (inbox + idempotencyKeys + jobs + rateWindows + eventFields + events > 0) {
-      this.logger.log(`retention removed ${inbox} handled-event record(s), ${idempotencyKeys} expired idempotency key(s), ${jobs} finished job(s), ${rateWindows} rate window(s), the fields of ${eventFields} incoming event(s), ${events} incoming event(s)`);
+    // A mailbox sign-in nobody finished, once it ran out: nothing finishes it any more (0.8.2).
+    const signIns = await this.batched(`DELETE FROM email.sign_ins WHERE id IN (SELECT id FROM email.sign_ins WHERE expires_at <= $1 LIMIT ${BATCH})`, [now.toISOString()]);
+    const result = { inbox, idempotencyKeys, jobs, rateWindows, eventFields, events, signIns };
+    if (inbox + idempotencyKeys + jobs + rateWindows + eventFields + events + signIns > 0) {
+      this.logger.log(`retention removed ${inbox} handled-event record(s), ${idempotencyKeys} expired idempotency key(s), ${jobs} finished job(s), ${rateWindows} rate window(s), the fields of ${eventFields} incoming event(s), ${events} incoming event(s), ${signIns} unfinished mailbox sign-in(s)`);
       await this.audit.record(systemContext("orbit-web", null), { type: "maintenance.retention", outcome: "removed", accountId: null, data: { ...result, inboxBefore, jobsBefore } });
     }
     return result;

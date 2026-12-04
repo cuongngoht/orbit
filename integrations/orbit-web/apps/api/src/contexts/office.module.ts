@@ -131,6 +131,13 @@ import { EventSourcesController } from "./automation/presentation/event-sources.
 import { TriggerRulesController } from "./automation/presentation/trigger-rules.controller.js";
 import { TriggerExecutionsController } from "./automation/presentation/trigger-executions.controller.js";
 import { HooksController } from "./automation/presentation/hooks.controller.js";
+import { EmailAccess } from "./email/application/email-access.js";
+import { EmailConnectionsService } from "./email/application/email-connections.service.js";
+import { EMAIL_PROVIDERS } from "./email/application/email-provider.port.js";
+import { EmailConnectionRepository } from "./email/infrastructure/connections.repository.js";
+import { emailProvidersOf } from "./email/infrastructure/providers.js";
+import { EmailSignInRepository } from "./email/infrastructure/sign-ins.repository.js";
+import { EmailController } from "./email/presentation/email.controller.js";
 
 const PROVIDERS: Provider[] = [
   // runtime security (ADR 0063)
@@ -198,6 +205,11 @@ const PROVIDERS: Provider[] = [
   TriggerRulesService,
   TriggerDispatchService,
   TriggerExecutionsService,
+  // email (0.8.2): the account's mailbox connections, and the sign-ins that connect them
+  EmailConnectionRepository,
+  EmailSignInRepository,
+  EmailAccess,
+  EmailConnectionsService,
   // execution
   RunRepository,
   RunRequests,
@@ -252,12 +264,14 @@ export class OfficeModule {
       ...(bound.has(DEFAULT_EMPLOYEE_ACCESS) ? [] : [{ provide: DEFAULT_EMPLOYEE_ACCESS, useExisting: DefaultEmployeeAccessService }]),
       // A runtime security incident that needs a person holds its assignment from a Retry.
       ...(bound.has(SECURITY_HOLDS) ? [] : [{ provide: SECURITY_HOLDS, useExisting: SecurityRepository }]),
+      // The mailbox providers this installation registered Orbit Web with (a test binds fakes).
+      ...(bound.has(EMAIL_PROVIDERS) ? [] : [{ provide: EMAIL_PROVIDERS, useFactory: (config: AppConfig) => emailProvidersOf(config), inject: [APP_CONFIG] }]),
     ];
     return {
       module: OfficeModule,
       imports: [GovernanceModule, ConnectionsModule, EmployeeAccessModule],
       providers: [...PROVIDERS, AttemptInputs, ...defaults, ...bindings],
-      controllers: [OfficeController, AppointmentsController, DeskController, MissionsController, SchedulesController, TemplatesController, EventSourcesController, AutomationGrantsController, TriggerRulesController, TriggerExecutionsController, HooksController, ServiceAccountsController, EnterpriseApiController, EnterpriseRequestsController, ToolsController, ExecutiveController, RuntimeSecurityController, DeadLettersController],
+      controllers: [OfficeController, AppointmentsController, DeskController, MissionsController, SchedulesController, TemplatesController, EventSourcesController, AutomationGrantsController, TriggerRulesController, TriggerExecutionsController, HooksController, EmailController, ServiceAccountsController, EnterpriseApiController, EnterpriseRequestsController, ToolsController, ExecutiveController, RuntimeSecurityController, DeadLettersController],
       exports: [Outbox, EventDispatcher, JobQueue, ResourcesService, ExecutionWorker, SandboxProvisioner, MissionsService, SchedulesService, MissionTemplatesService, ArtifactStore, ResearchInputs, AttemptInputs, RuntimeSecurityService, RuntimeSecurityIngestion],
     };
   }

@@ -35,3 +35,4 @@ export * from "./desks.js";
 export * from "./runtime-security.js";
 export * from "./enterprise.js";
 export * from "./automation.js";
+export * from "./email.js";

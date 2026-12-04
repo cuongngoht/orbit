@@ -161,3 +161,52 @@ test("the Enterprise API is on unless an operator turns it off -- never in a tri
     assert.throws(() => loadConfig({ [name]: "many" }), ConfigError, name);
   }
 });
+
+test("the public origin is an origin alone, https -- http on a loopback name only -- and a host this Orbit Web answers to", () => {
+  assert.equal(loadConfig({}).publicOrigin, null, "none unless set: no mailbox can be connected");
+  const hosts = { ORBIT_WEB_ALLOWED_HOSTS: "orbit.example.com" };
+  assert.equal(loadConfig({ ...hosts, ORBIT_WEB_PUBLIC_ORIGIN: "https://orbit.example.com" }).publicOrigin, "https://orbit.example.com");
+  assert.equal(loadConfig({ ...hosts, ORBIT_WEB_PUBLIC_ORIGIN: "https://Orbit.Example.com:8443/" }).publicOrigin, "https://orbit.example.com:8443");
+  assert.equal(loadConfig({ ORBIT_WEB_PUBLIC_ORIGIN: "http://localhost:3000" }).publicOrigin, "http://localhost:3000");
+  assert.equal(loadConfig({ ORBIT_WEB_PUBLIC_ORIGIN: "http://[::1]:3000" }).publicOrigin, "http://[::1]:3000");
+  for (const [origin, why] of [
+    ["http://orbit.example.com", /must be https/],
+    ["ftp://orbit.example.com", /must be https/],
+    ["https://orbit.example.com/orbit", /an origin alone/],
+    ["https://orbit.example.com/?next=x", /an origin alone/],
+    ["https://orbit.example.com#x", /an origin alone/],
+    ["https://admin@orbit.example.com", /an origin alone/],
+    ["https://other.example.com", /does not answer to: add it to ORBIT_WEB_ALLOWED_HOSTS/],
+    ["orbit.example.com", /must be an origin such as/],
+  ] as const) {
+    assert.throws(() => loadConfig({ ...hosts, ORBIT_WEB_PUBLIC_ORIGIN: origin }), (err: Error) => err instanceof ConfigError && why.test(err.message), origin);
+  }
+});
+
+test("a mailbox provider is registered by both its client id and its secret -- or a file holding it -- and needs the public origin", () => {
+  const origin = { ORBIT_WEB_PUBLIC_ORIGIN: "http://localhost:3000" };
+  assert.deepEqual(loadConfig(origin).email, { microsoft: null, google: null });
+  const ms = { ORBIT_WEB_EMAIL_MICROSOFT_CLIENT_ID: "11111111-2222-3333-4444-555555555555", ORBIT_WEB_EMAIL_MICROSOFT_CLIENT_SECRET: "a~secret.value_1" };
+  assert.deepEqual(loadConfig({ ...origin, ...ms }).email.microsoft, { clientId: ms.ORBIT_WEB_EMAIL_MICROSOFT_CLIENT_ID, clientSecret: "a~secret.value_1", tenant: "common" });
+  assert.equal(loadConfig({ ...origin, ...ms, ORBIT_WEB_EMAIL_MICROSOFT_TENANT: "organizations" }).email.microsoft?.tenant, "organizations");
+  assert.equal(loadConfig({ ...origin, ...ms, ORBIT_WEB_EMAIL_MICROSOFT_TENANT: "contoso.onmicrosoft.com" }).email.microsoft?.tenant, "contoso.onmicrosoft.com");
+  assert.throws(() => loadConfig({ ...origin, ...ms, ORBIT_WEB_EMAIL_MICROSOFT_TENANT: "common/../x" }), /ORBIT_WEB_EMAIL_MICROSOFT_TENANT must be/);
+  const dir = mkdtempSync(join(tmpdir(), "orbit-email-config-"));
+  try {
+    const file = join(dir, "google-secret");
+    writeFileSync(file, "GOCSPX-file-held-secret\n");
+    const google = loadConfig({ ...origin, ORBIT_WEB_EMAIL_GOOGLE_CLIENT_ID: "123-abc.apps.googleusercontent.com", ORBIT_WEB_EMAIL_GOOGLE_CLIENT_SECRET_FILE: file }).email.google;
+    assert.deepEqual(google, { clientId: "123-abc.apps.googleusercontent.com", clientSecret: "GOCSPX-file-held-secret" });
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+  assert.throws(() => loadConfig({ ...origin, ORBIT_WEB_EMAIL_GOOGLE_CLIENT_ID: "123-abc.apps.googleusercontent.com" }), /Set both ORBIT_WEB_EMAIL_GOOGLE_CLIENT_ID and ORBIT_WEB_EMAIL_GOOGLE_CLIENT_SECRET/);
+  assert.throws(() => loadConfig({ ...origin, ORBIT_WEB_EMAIL_GOOGLE_CLIENT_SECRET: "only-a-secret" }), /Set both/);
+  assert.throws(() => loadConfig({ ...origin, ORBIT_WEB_EMAIL_GOOGLE_CLIENT_ID: "bad id", ORBIT_WEB_EMAIL_GOOGLE_CLIENT_SECRET: "s3cret-value" }), /must be the client id/);
+  // No message repeats the secret an operator typed.
+  assert.throws(
+    () => loadConfig({ ...origin, ORBIT_WEB_EMAIL_GOOGLE_CLIENT_ID: "123-abc.apps.googleusercontent.com", ORBIT_WEB_EMAIL_GOOGLE_CLIENT_SECRET: "has a space" }),
+    (err: Error) => /must be the client secret/.test(err.message) && !err.message.includes("has a space"),
+  );
+  assert.throws(() => loadConfig(ms), /set ORBIT_WEB_PUBLIC_ORIGIN/, "a provider sends a person back to the public origin");
+});

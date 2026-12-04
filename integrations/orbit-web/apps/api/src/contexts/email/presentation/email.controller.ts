@@ -1,0 +1,64 @@
+// MAILBOX CONNECTIONS' ROUTES (0.8.2, the owner's, Settings › Connectors):
+//
+//   GET   /api/email/setup                          which providers a mailbox can be connected at here, and the address
+//                                                   they send a person back to (what the installation registers there)
+//   GET   /api/email/connections                    the account's connections, disconnected ones too
+//   GET   /api/email/connections/:id                one connection
+//   POST  /api/email/sign-ins                       { provider, send, connectionId } → { authorizationUrl, expiresAt }
+//   POST  /api/email/sign-ins/finish                { state, code } or { state, error } → the connection it made, or
+//                                                   signed in to again
+//   POST  /api/email/connections/:id/check          whether its sign-in works now → the connection
+//   POST  /api/email/connections/:id/disconnect     (If-Match) → the connection, disconnected
+//
+// A person's routes, in their own browser session: a sign-in is finished only by the session that started it. The
+// provider sends the person back to a page of Orbit Web's own (EMAIL_CALLBACK_PATH), which hands its answer to this app.
+import { Body, Controller, Get, HttpCode, Inject, Param, Post, Req } from "@nestjs/common";
+import type { EmailConnectionView, EmailSetupView, StartedEmailSignIn } from "@orbit-web/contracts";
+import type { Request } from "express";
+import { ownerActor } from "../../shared/application/commands.js";
+import { expectedVersion } from "../../shared/presentation/http.js";
+import { EmailConnectionsService } from "../application/email-connections.service.js";
+
+@Controller("email")
+export class EmailController {
+  constructor(@Inject(EmailConnectionsService) private readonly email: EmailConnectionsService) {}
+
+  @Get("setup")
+  setup(): EmailSetupView {
+    ownerActor();
+    return this.email.setup();
+  }
+
+  @Get("connections")
+  list(): Promise<EmailConnectionView[]> {
+    return this.email.list(ownerActor().command.orbitId);
+  }
+
+  @Get("connections/:id")
+  get(@Param("id") id: string): Promise<EmailConnectionView> {
+    return this.email.get(ownerActor().command.orbitId, id);
+  }
+
+  @Post("sign-ins")
+  start(@Body() body: unknown): Promise<StartedEmailSignIn> {
+    return this.email.startSignIn(ownerActor(), body);
+  }
+
+  @Post("sign-ins/finish")
+  @HttpCode(200)
+  finish(@Body() body: unknown): Promise<EmailConnectionView> {
+    return this.email.finishSignIn(ownerActor(), body);
+  }
+
+  @Post("connections/:id/check")
+  @HttpCode(200)
+  check(@Param("id") id: string): Promise<EmailConnectionView> {
+    return this.email.check(ownerActor(), id);
+  }
+
+  @Post("connections/:id/disconnect")
+  @HttpCode(200)
+  disconnect(@Param("id") id: string, @Req() req: Request): Promise<EmailConnectionView> {
+    return this.email.disconnect(ownerActor(), id, expectedVersion(req));
+  }
+}

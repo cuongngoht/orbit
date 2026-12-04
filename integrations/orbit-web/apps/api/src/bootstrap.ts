@@ -7,7 +7,7 @@ import type { NestExpressApplication } from "@nestjs/platform-express";
 import type { Request } from "express";
 import { existsSync } from "node:fs";
 import type { IncomingMessage } from "node:http";
-import { join } from "node:path";
+import { join, relative } from "node:path";
 import { AppModule } from "./app.module.js";
 import { ApiExceptionFilter } from "./common/errors.js";
 import type { AppConfig } from "./config/config.js";
@@ -15,6 +15,15 @@ import { requestScope } from "./common/request-scope.js";
 import { accessGate, hookConnections, hostGuard, isHookPath, mutationGuard, noStore, securityHeaders } from "./infra/security/guards.js";
 
 export const BODY_LIMIT = "256kb";
+
+// How long a browser may keep a file of the built web app, by where it sits in it: a built asset (its name carries its
+// digest) for a year; a page of a mailbox's sign-in (under /oauth/, as EMAIL_CALLBACK_PATH is: the address it is opened
+// at carries the provider's code) never; anything else until it changes.
+export function staticCacheControl(root: string, file: string): string {
+  const first = relative(root, file).split(/[\\/]/)[0];
+  if (first === "oauth") return "no-store";
+  return first === "assets" ? "public, max-age=31536000, immutable" : "no-cache";
+}
 
 // What the JSON parser reads: a body whose type is JSON (as the parser itself would judge it) -- but an event source's
 // webhook's (0.8.2), whose route reads its bytes as they were sent, through their signature, and bounds them itself.
@@ -45,11 +54,9 @@ export function configureApp(app: NestExpressApplication, config: AppConfig): Ne
   app.setGlobalPrefix("api");
   app.useGlobalFilters(new ApiExceptionFilter());
   app.enableShutdownHooks();
-  if (config.webDist !== null && existsSync(join(config.webDist, "index.html"))) {
-    app.useStaticAssets(config.webDist, {
-      index: "index.html",
-      setHeaders: (res, path) => res.setHeader("Cache-Control", path.includes(`${"/"}assets${"/"}`) ? "public, max-age=31536000, immutable" : "no-cache"),
-    });
+  const webDist = config.webDist;
+  if (webDist !== null && existsSync(join(webDist, "index.html"))) {
+    app.useStaticAssets(webDist, { index: "index.html", setHeaders: (res, path) => res.setHeader("Cache-Control", staticCacheControl(webDist, path)) });
   }
   return app;
 }

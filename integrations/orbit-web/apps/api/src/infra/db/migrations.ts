@@ -2785,6 +2785,75 @@ CREATE UNIQUE INDEX trigger_executions_by_mission ON automation.trigger_executio
 CREATE TRIGGER trigger_executions_account_fixed BEFORE UPDATE ON automation.trigger_executions FOR EACH ROW EXECUTE FUNCTION app.account_never_moves();
 `;
 
+// EMAIL CONNECTIONS (Orbit Web 0.8.2): an account's mailboxes, each connected by a person's own sign-in at its provider,
+// and the sign-ins that connect them.
+//
+// - email.connections: one mailbox a person of the account connected. It keeps its sign-in's refresh token only SEALED
+//   (the secret box, bound to the account and the connection), and only while the sign-in works; one that needs a person
+//   to sign in again, or was disconnected, keeps nothing of it. Never deleted: a disconnected connection is a record. One
+//   live connection per mailbox (its provider's own id for it) in an account.
+// - email.sign_ins: one sign-in a person started and has not finished: a digest of its state (the state itself went to
+//   the person's browser alone), its PKCE verifier sealed, the browser session that may finish it, until it runs out.
+//   Taken -- deleted -- by the finish, once.
+const EMAIL_CONNECTIONS = String.raw`
+CREATE SCHEMA email;
+
+CREATE TABLE email.connections (
+  id uuid PRIMARY KEY,
+  account_id uuid NOT NULL REFERENCES app.accounts (id),
+  provider text NOT NULL CHECK (provider IN ('microsoft', 'google')),
+  -- The provider's own id for the mailbox's owner (what makes two sign-ins the same mailbox), its address and its name.
+  subject text NOT NULL CHECK (length(subject) BETWEEN 1 AND 320),
+  mailbox text NOT NULL CHECK (length(mailbox) BETWEEN 3 AND 320),
+  display_name text CHECK (length(display_name) <= 200),
+  -- What the sign-in granted, as the provider said.
+  scopes text[] NOT NULL CHECK (cardinality(scopes) <= 30),
+  can_read boolean NOT NULL,
+  can_send boolean NOT NULL,
+  state text NOT NULL CHECK (state IN ('connected', 'reauth_required', 'disconnected')),
+  refresh_sealed text CHECK (length(refresh_sealed) <= 16384),
+  checked_at timestamptz,
+  last_error text CHECK (length(last_error) <= 500),
+  connected_at timestamptz NOT NULL,
+  connected_by text NOT NULL,
+  disconnected_at timestamptz,
+  disconnected_by text,
+  created_at timestamptz NOT NULL,
+  updated_at timestamptz NOT NULL,
+  version integer NOT NULL DEFAULT 1 CHECK (version >= 1),
+  UNIQUE (account_id, id),
+  -- A sign-in is kept while, and only while, it works.
+  CHECK ((state = 'connected') = (refresh_sealed IS NOT NULL)),
+  CHECK ((state = 'disconnected') = (disconnected_at IS NOT NULL AND disconnected_by IS NOT NULL))
+);
+CREATE UNIQUE INDEX connections_one_live_mailbox ON email.connections (account_id, provider, subject) WHERE state <> 'disconnected';
+CREATE INDEX connections_by_account ON email.connections (account_id, connected_at DESC);
+-- What a disconnect asks: whether another connection of the installation holds a sign-in to the same mailbox.
+CREATE INDEX connections_by_mailbox ON email.connections (provider, subject) WHERE state = 'connected';
+CREATE TRIGGER connections_account_fixed BEFORE UPDATE ON email.connections FOR EACH ROW EXECUTE FUNCTION app.account_never_moves();
+
+CREATE TABLE email.sign_ins (
+  id uuid PRIMARY KEY,
+  account_id uuid NOT NULL REFERENCES app.accounts (id),
+  -- The browser session that started it: the only one that may finish it.
+  session_id uuid NOT NULL,
+  provider text NOT NULL CHECK (provider IN ('microsoft', 'google')),
+  -- A sign-in again to this connection's mailbox (null: a new connection).
+  connection_id uuid,
+  send boolean NOT NULL,
+  state_digest text NOT NULL UNIQUE CHECK (state_digest ~ '^[0-9a-f]{64}$'),
+  verifier_sealed text NOT NULL CHECK (length(verifier_sealed) <= 1024),
+  created_by text NOT NULL,
+  created_at timestamptz NOT NULL,
+  expires_at timestamptz NOT NULL CHECK (expires_at > created_at),
+  FOREIGN KEY (account_id, connection_id) REFERENCES email.connections (account_id, id)
+);
+CREATE INDEX sign_ins_by_account ON email.sign_ins (account_id, expires_at);
+-- What retention reads: the sign-ins of every account that ran out.
+CREATE INDEX sign_ins_by_age ON email.sign_ins (expires_at);
+CREATE TRIGGER sign_ins_account_fixed BEFORE UPDATE ON email.sign_ins FOR EACH ROW EXECUTE FUNCTION app.account_never_moves();
+`;
+
 // 0.8.0 is Orbit Web's first PostgreSQL release: ONE initial migration (the owner's decision -- no database of an earlier
 // build is upgraded; `cli/db.js reset` empties one). Later releases add migrations after it.
 export const MIGRATIONS: readonly Migration[] = [
@@ -2844,5 +2913,10 @@ ${EXECUTIVE}`,
     version: 11,
     name: "automation_rules",
     sql: AUTOMATION_RULES,
+  },
+  {
+    version: 12,
+    name: "email_connections",
+    sql: EMAIL_CONNECTIONS,
   },
 ];

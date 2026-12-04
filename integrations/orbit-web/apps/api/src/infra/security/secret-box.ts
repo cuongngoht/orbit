@@ -32,6 +32,10 @@ export interface SecretBinding {
 
 export class SecretBoxError extends Error {}
 
+// A value sealed with a key this installation does not list: it opens again once its operator lists that key in
+// ORBIT_WEB_SECRETS_PREVIOUS_KEYS_FILE -- unlike a value that does not open, which never will.
+export class SecretBoxKeyMissing extends SecretBoxError {}
+
 export const keyIdOf = (key: Buffer): string => createHash("sha256").update("orbit-web/secret-box/key-id\0").update(key).digest("hex").slice(0, 16);
 
 function aadOf(b: SecretBinding): Buffer {
@@ -73,7 +77,7 @@ export class SecretBox {
     const m = SEALED.exec(sealed);
     if (m === null) throw new SecretBoxError("not a value this secret box sealed");
     const key = this.keys.get(m[1] as string);
-    if (key === undefined) throw new SecretBoxError(`sealed with a key this installation does not have (key id ${m[1] as string}): set ORBIT_WEB_SECRETS_PREVIOUS_KEYS_FILE`);
+    if (key === undefined) throw new SecretBoxKeyMissing(`sealed with a key this installation does not have (key id ${m[1] as string}): set ORBIT_WEB_SECRETS_PREVIOUS_KEYS_FILE`);
     const body = Buffer.from(m[3] as string, "base64url");
     if (body.length < TAG_BYTES) throw new SecretBoxError("the sealed value does not open");
     try {

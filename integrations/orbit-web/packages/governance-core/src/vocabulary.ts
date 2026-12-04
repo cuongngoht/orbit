@@ -109,7 +109,7 @@ export const ACTIONS = {
   "artifact.publish": { summary: "Publish a handoff's files as immutable artifacts of the account.", subject: "resources", enforcement: "control", sensitive: false, ceiling: NOT_EXTERNAL, fingerprint: ["assignment"] },
   "notification.send": { summary: "Deliver an accepted result to a recipient.", subject: "resources", enforcement: "control", sensitive: true, ceiling: NOT_EXTERNAL, fingerprint: ["recipient", "digest"] },
   "budget.change": { summary: "Change the account's resource budget (never above the operator's authorization).", subject: "resources", enforcement: "control", sensitive: false, ceiling: PEOPLE_ONLY, fingerprint: ["account"] },
-  "connection.manage": { summary: "Add, change, sign out or remove an AI connection or an MCP server of the account, or change what an employee may use of its connectors.", subject: "credentials", enforcement: "control", sensitive: true, ceiling: PEOPLE_ONLY, fingerprint: ["connection"] },
+  "connection.manage": { summary: "Add, change, sign out or remove an AI connection, an MCP server or a mailbox of the account, or change what an employee may use of its connectors.", subject: "credentials", enforcement: "control", sensitive: true, ceiling: PEOPLE_ONLY, fingerprint: ["connection"] },
   // GOVERNED AUTONOMOUS OPERATIONS (0.8.2): work an external system or an event brings in, results delivered outside the
   // office, mail, what an employee learns, how it performs and what the company aims for -- each its own action, decided
   // as every other. An action that can wait for a person names the intent it is about (its own id) in its fingerprint,

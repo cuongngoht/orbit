@@ -2,13 +2,15 @@
 // parameters and their fingerprint), what it would change (read from Orbit Web's own copy of the repository, never the
 // agent's workspace), and the decision, which is the owner's alone (an agent never decides one). Approving binds the
 // fingerprint shown here; for a push, Orbit Web then pushes at once; for an external system's request or a trigger
-// rule's match (0.8.2), its mission is made at once.
+// rule's match (0.8.2), its mission is made at once; for a mail an employee proposed (0.8.2), the card shows the mail
+// itself, and Orbit Web hands it to its mailbox's provider once -- which never says it was delivered.
 import { Button, Dialog, DialogActions, DialogBody, DialogContent, DialogSurface, DialogTitle, Link, MessageBar, MessageBarBody, MessageBarTitle, Text, tokens } from "@fluentui/react-components";
 import type { ApprovalView } from "@orbit-web/contracts";
 import { useState } from "react";
 import { officeHref } from "../../hooks/useHashRoute";
 import { useI18n, type MessageKey } from "../../i18n";
 import { errorText, send } from "../../services/api";
+import { EmailSendDetail } from "./EmailSendDetail";
 import { Card, ErrorBar, Word, byWhom, useParts, when } from "./parts";
 
 const EMPLOYEE_PARAM_KEYS: Record<string, string> = {
@@ -21,6 +23,7 @@ const EMPLOYEE_PARAM_KEYS: Record<string, string> = {
 // by name where the account has one.
 const INTAKE = "enterprise.mission.create";
 const AUTOMATION = "automation.execute";
+const EMAIL_SEND = "email.send";
 const PARAM_LABELS: Readonly<Record<string, MessageKey>> = {
   requestId: "governance.approval.param.request",
   executionId: "governance.approval.param.execution",
@@ -31,6 +34,18 @@ const PARAM_LABELS: Readonly<Record<string, MessageKey>> = {
   template: "governance.approval.param.template",
   templateRevision: "governance.approval.param.templateRevision",
   inputDigest: "governance.approval.param.inputDigest",
+  outboundId: "governance.approval.param.outboundId",
+  connection: "governance.approval.param.connection",
+  mailbox: "governance.approval.param.mailbox",
+  operation: "governance.approval.param.operation",
+  recipients: "governance.approval.param.recipients",
+  contentDigest: "governance.approval.param.contentDigest",
+  inReplyTo: "governance.approval.param.inReplyTo",
+};
+// What a parameter that holds nothing means, by its key: a mail that answers none (a push's parameter that holds nothing
+// is a branch the remote does not have yet).
+const NONE_WORDS: Readonly<Record<string, MessageKey>> = {
+  inReplyTo: "governance.approval.param.inReplyToNone",
 };
 
 // The names a card shows ids by: the account's employees, departments, service accounts, templates, automation grants
@@ -127,7 +142,7 @@ export function ApprovalCard({
                   </td>
                   <td style={{ paddingTop: 3, paddingBottom: 3 }}>
                     <Text size={200} className={resolvedName ? undefined : s.mono} title={resolvedName && typeof v === "string" ? v : undefined}>
-                      {v === null ? t("governance.approval.noneNewBranch") : (resolvedName ?? String(v))}
+                      {v === null ? t(NONE_WORDS[k] ?? "governance.approval.noneNewBranch") : (resolvedName ?? String(v))}
                     </Text>
                   </td>
                 </tr>
@@ -169,6 +184,7 @@ export function ApprovalCard({
           )}
         </Text>
       )}
+      {approval.action === EMAIL_SEND && typeof p.outboundId === "string" && <EmailSendDetail outboundId={p.outboundId} />}
       {approval.outcome && (
         <MessageBar intent={wentWell(approval) ? "success" : "warning"}>
           <MessageBarBody>
@@ -216,7 +232,9 @@ export function ApprovalCard({
                     ? t("governance.approval.confirmIntake")
                     : approval.action === AUTOMATION
                       ? t("governance.approval.confirmAutomation")
-                      : t("governance.approval.confirmGeneric")}
+                      : approval.action === EMAIL_SEND
+                        ? t("governance.approval.confirmEmail")
+                        : t("governance.approval.confirmGeneric")}
               </Text>
             </DialogContent>
             <DialogActions>

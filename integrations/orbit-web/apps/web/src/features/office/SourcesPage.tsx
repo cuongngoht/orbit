@@ -1,6 +1,7 @@
 // EVENT SOURCES (0.8.2, Automation › Event sources): where the events automation reads come from -- a webhook an outside
 // system signs with a secret Orbit Web made (a system of its own, a GitHub repository, an Azure DevOps project), or
-// Orbit Web's own facts (a mission completed). A source says what it takes; a change of that is a new revision. Its secret
+// Orbit Web's own facts (a mission completed), or the mail arriving in one folder of a mailbox the account connected (an
+// email source, fixed to that folder when it is made). A source says what it takes; a change of that is a new revision. Its secret
 // is shown once, when it is made, and a new one may let the one it replaces verify a while longer, so the sender can be
 // changed without losing an event. A source is paused (its events are kept, ignored) or retired for ever, never deleted.
 // One source has a page of its own (#/office/automation/sources/<id>) with the events it sent, newest first: what each
@@ -40,6 +41,7 @@ import {
   type EventSourceState,
   type EventSourceView,
   type EventSourceWithSecret,
+  type SourceMailboxView,
   type IgnoredReason,
   type IncomingEventPage,
   type IncomingEventState,
@@ -50,11 +52,14 @@ import { useState } from "react";
 import { ScheduleIcon } from "../../components/SectionIcons";
 import { officeHref } from "../../hooks/useHashRoute";
 import { useResource } from "../../hooks/useResource";
+import { useStillAhead } from "../../hooks/useStillAhead";
 import { useI18n, type MessageKey } from "../../i18n";
 import { isStale } from "../../services/api";
 import { useOfficeRead } from "./api";
 import { automation } from "./automationApi";
-import { Confirm, Digest, LoadMore, Revisions, RevisionsToggle, StateBadge, useStillAhead, withRecord, type Tone } from "./AutomationParts";
+import { PROVIDER_NAME } from "../settings/emailWords";
+import { Confirm, Digest, LoadMore, Revisions, RevisionsToggle, StateBadge, withRecord, type Tone } from "./AutomationParts";
+import { MailboxFolderPicker } from "./MailboxFolderPicker";
 import { usePagedList } from "./pagedList";
 import { AsOf, EmptyState, ProblemBar, problemOf, useOfficeStyles, when, type Problem } from "./parts";
 
@@ -82,8 +87,6 @@ export const IGNORED_KEYS: Record<IgnoredReason, MessageKey> = {
 // The event types an internal or an email source takes, as a person reads them.
 const OWN_TYPE_KEYS: Readonly<Record<string, MessageKey>> = { MissionCompleted: "office.source.internal.MissionCompleted", MailReceived: "office.source.email.MailReceived" };
 const ownTypeKey = (type: string): MessageKey => OWN_TYPE_KEYS[type] ?? "office.source.internal.other";
-// The kinds a source is made of here: an email source names the folder it watches, chosen among its mailbox's.
-const FORM_KINDS = EVENT_SOURCE_KINDS.filter((k) => k !== "email");
 
 const useStyles = makeStyles({
   head: { display: "flex", alignItems: "center", gap: "8px", flexWrap: "wrap", minWidth: 0 },
@@ -171,6 +174,44 @@ function SecretDialog({ made, onClose }: { made: EventSourceWithSecret; onClose:
 
 // ---- a source, as a card says it ---------------------------------------------------------------------------------------
 
+// How Orbit Web's sync of an email source's folder stands: read through when, failing since when and why, places lost,
+// and mail passed over (its provider would not give it, or kept failing to) with why the last one was.
+function syncLine(m: SourceMailboxView, t: ReturnType<typeof useI18n>["t"]): string {
+  const read = m.lastSyncedAt === null ? t("office.source.mailbox.notReadYet") : t("office.source.mailbox.readThrough", { when: when(m.lastSyncedAt) });
+  const failing = m.failures > 0 ? ` ${t("office.source.mailbox.failing", { n: m.failures, error: m.lastError ?? "—" })}` : "";
+  const resyncs = m.resyncs > 0 ? ` ${t("office.source.mailbox.resyncs", { n: m.resyncs })}` : "";
+  const passed = m.passedOver > 0 ? ` ${t("office.source.mailbox.passedOver", { n: m.passedOver, why: m.lastPassedOver ?? "—" })}` : "";
+  return `${read}${failing}${resyncs}${passed}`;
+}
+
+const MAILBOX_STANDING: Readonly<Record<SourceMailboxView["connectionState"], MessageKey | null>> = {
+  connected: null,
+  reauth_required: "office.source.mailbox.reauth",
+  disconnected: "office.source.mailbox.disconnected",
+};
+
+function MailboxFacts({ m }: { m: SourceMailboxView }) {
+  const { t } = useI18n();
+  const o = useOfficeStyles();
+  const standing = MAILBOX_STANDING[m.connectionState];
+  return (
+    <>
+      <dt className={o.dt}>{t("office.source.facts.mailbox")}</dt>
+      <dd className={o.dd}>
+        {t("office.source.mailbox.watches", { folder: m.folderName, mailbox: m.mailbox, provider: t(PROVIDER_NAME[m.provider]) })}
+        {standing !== null && (
+          <>
+            {" "}
+            <Text weight="semibold">{t(standing)}</Text>
+          </>
+        )}
+      </dd>
+      <dt className={o.dt}>{t("office.source.facts.sync")}</dt>
+      <dd className={o.dd}>{syncLine(m, t)}</dd>
+    </>
+  );
+}
+
 function SourceFacts({ source }: { source: EventSourceView }) {
   const { t } = useI18n();
   const o = useOfficeStyles();
@@ -194,6 +235,7 @@ function SourceFacts({ source }: { source: EventSourceView }) {
             : t("office.source.takesWebhook", { kb: kb(st.maxBodyBytes), matches: st.matchesPerEvent })
           : t("office.source.takesInternal", { types: st.eventTypes.map((x) => t(ownTypeKey(x))).join(", "), matches: st.matchesPerEvent })}
       </dd>
+      {source.mailbox !== null && <MailboxFacts m={source.mailbox} />}
       {webhook && (
         <>
           <dt className={o.dt}>{t("office.source.facts.secret")}</dt>
@@ -356,12 +398,27 @@ interface SourceDraft {
   tolerance: string;
   matches: string;
   eventTypes: string[];
+  // An email source's: the mailbox connection and the folder (Microsoft) or label (Gmail) it watches -- chosen when it is
+  // made, fixed afterwards.
+  connectionId: string;
+  folderId: string;
 }
 
 function draftOf(s: EventSourceView | null): SourceDraft {
   const kind = s?.kind ?? "generic_webhook";
   const st = s?.settings ?? defaultSourceSettings(kind);
-  return { name: s?.name ?? "", description: s?.description ?? "", kind, maxKb: kb(st.maxBodyBytes), bytes: st.maxBodyBytes, tolerance: String(st.toleranceSeconds), matches: String(st.matchesPerEvent), eventTypes: [...st.eventTypes] };
+  return {
+    name: s?.name ?? "",
+    description: s?.description ?? "",
+    kind,
+    maxKb: kb(st.maxBodyBytes),
+    bytes: st.maxBodyBytes,
+    tolerance: String(st.toleranceSeconds),
+    matches: String(st.matchesPerEvent),
+    eventTypes: [...st.eventTypes],
+    connectionId: s?.mailbox?.connectionId ?? "",
+    folderId: s?.mailbox?.folderId ?? "",
+  };
 }
 
 const intOf = (v: string): number => (v.trim() === "" ? Number.NaN : Number(v.trim()));
@@ -384,7 +441,8 @@ function SourceForm({ initial, onSaved, onCancel }: { initial: EventSourceView |
   const set = (patch: Partial<SourceDraft>) => setD((now) => ({ ...now, ...patch }));
   const L = AUTOMATION_LIMITS;
   const save = async () => {
-    const body = base === null ? { name: d.name.trim(), description: d.description.trim(), kind: d.kind, settings: settingsOf(d) } : { name: d.name.trim(), description: d.description.trim(), settings: settingsOf(d) };
+    const mailbox = d.kind === "email" ? { mailbox: { connectionId: d.connectionId, folderId: d.folderId } } : {};
+    const body = base === null ? { name: d.name.trim(), description: d.description.trim(), kind: d.kind, settings: settingsOf(d), ...mailbox } : { name: d.name.trim(), description: d.description.trim(), settings: settingsOf(d) };
     // Held to the rules the API holds it to before it is sent.
     const checked = base === null ? checkCreateEventSource(body) : checkUpdateEventSource(body, base.kind);
     setProblems(checked.ok ? [] : checked.errors);
@@ -411,6 +469,8 @@ function SourceForm({ initial, onSaved, onCancel }: { initial: EventSourceView |
   };
   const title = base === null ? t("office.source.form.createTitle") : t("office.source.form.editTitle", { name: base.name });
   const webhook = isWebhookKind(d.kind);
+  // A new email source is made only once its folder is chosen.
+  const folderMissing = base === null && d.kind === "email" && (d.connectionId === "" || d.folderId === "");
   return (
     <section className={o.item} aria-label={title}>
       <Text weight="semibold">{title}</Text>
@@ -432,7 +492,7 @@ function SourceForm({ initial, onSaved, onCancel }: { initial: EventSourceView |
           </Field>
           <Field label={t("office.source.form.kind")} hint={base === null ? t("office.source.form.kindHint") : t("office.source.form.kindFixed")}>
             <Select value={d.kind} disabled={base !== null} onChange={(_, v) => setD((now) => ({ ...draftOf(null), name: now.name, description: now.description, kind: v.value as EventSourceKind, eventTypes: defaultSourceSettings(v.value as EventSourceKind).eventTypes }))}>
-              {(base === null ? FORM_KINDS : [d.kind]).map((k) => (
+              {(base === null ? EVENT_SOURCE_KINDS : [d.kind]).map((k) => (
                 <option key={k} value={k}>
                   {t(KIND_KEYS[k])}
                 </option>
@@ -443,6 +503,14 @@ function SourceForm({ initial, onSaved, onCancel }: { initial: EventSourceView |
         <Field label={t("office.source.form.description")}>
           <Textarea value={d.description} resize="vertical" maxLength={L.descriptionLength} onChange={(_, v) => set({ description: v.value })} />
         </Field>
+        {d.kind === "email" &&
+          (base === null ? (
+            <MailboxFolderPicker connectionId={d.connectionId} folderId={d.folderId} onChange={(connectionId, folderId) => set({ connectionId, folderId })} />
+          ) : (
+            <Text size={200} className={o.muted}>
+              {base.mailbox === null ? t("office.source.how.emailNone") : t("office.source.mailbox.fixed", { folder: base.mailbox.folderName, mailbox: base.mailbox.mailbox })}
+            </Text>
+          ))}
         <div className={o.formGrid}>
           {webhook && (
             <Field label={t("office.source.form.maxKb")} hint={t("office.source.form.maxKbHint", { min: L.maxBodyBytesMin / 1024, max: L.maxBodyBytesMax / 1024 })}>
@@ -497,7 +565,7 @@ function SourceForm({ initial, onSaved, onCancel }: { initial: EventSourceView |
         )}
         <ProblemBar problem={problem} />
         <div className={o.row}>
-          <Button type="submit" appearance="primary" className={o.touch} icon={busy ? <Spinner size="extra-tiny" /> : undefined} disabled={busy || d.name.trim() === ""}>
+          <Button type="submit" appearance="primary" className={o.touch} icon={busy ? <Spinner size="extra-tiny" /> : undefined} disabled={busy || d.name.trim() === "" || folderMissing}>
             {base === null ? t("office.source.form.create") : t("office.automation.save")}
           </Button>
           <Button className={o.touch} disabled={busy} onClick={onCancel}>

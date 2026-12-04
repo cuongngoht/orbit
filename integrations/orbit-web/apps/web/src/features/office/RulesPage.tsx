@@ -23,6 +23,7 @@ import {
   type FieldCondition,
   type IncomingEventPage,
   type InputSource,
+  type MissionTarget,
   type MissionTemplateRevisionView,
   type RuleSimulation,
   type SimulateRuleRequest,
@@ -898,6 +899,25 @@ function InputEditor({ schema, input, onChange }: { schema: TemplateInputSchema;
   );
 }
 
+// (0.8.2) What a rule on an email source needs: work its mail starts goes to ONE employee by name, who was let read the
+// source's folder -- so a template for a department or the CEO is refused, and the rule stands only while that employee
+// may read the folder (the API holds it to that when the rule is saved, at every match and at an approval).
+function EmailRuleNote({ folder, mailbox, target }: { folder: string; mailbox: string; target: MissionTarget | null }) {
+  const { t } = useI18n();
+  if (target !== null && target.kind !== "employee") {
+    return (
+      <MessageBar intent="warning" layout="multiline">
+        <MessageBarBody>{t(target.kind === "ceo" ? "office.rule.form.emailTargetCeo" : "office.rule.form.emailTargetDepartment", { folder, mailbox })}</MessageBarBody>
+      </MessageBar>
+    );
+  }
+  return (
+    <Text size={200}>
+      {t("office.rule.form.emailNote", { folder, mailbox })}
+    </Text>
+  );
+}
+
 function RuleForm({ initial, lists, onSaved, onCancel }: { initial: TriggerRuleView | null; lists: AutomationLists; onSaved: (r: TriggerRuleView) => void; onCancel: () => void }) {
   const { t } = useI18n();
   const o = useOfficeStyles();
@@ -920,6 +940,8 @@ function RuleForm({ initial, lists, onSaved, onCancel }: { initial: TriggerRuleV
   const revision = d.templateRevision ?? template?.revision ?? null;
   const current = template !== null && revision === template.revision ? template.document.inputSchema : null;
   const schema = current ?? revisions.data?.find((r) => r.revision === revision)?.document.inputSchema ?? null;
+  // Whom the chosen template revision's missions go to: what a rule on mail needs to be one employee by name.
+  const target = template !== null && revision === template.revision ? template.document.target : (revisions.data?.find((r) => r.revision === revision)?.document.target ?? null);
   const sources = (lists.sources ?? []).filter((x) => x.state !== "retired" || x.id === d.sourceId);
   const templates = (lists.templates ?? []).filter((x) => x.state === "active" || x.id === d.templateId);
   const grants = (lists.grants ?? []).filter((x) => x.state !== "revoked" || x.id === d.grantId);
@@ -1083,6 +1105,7 @@ function RuleForm({ initial, lists, onSaved, onCancel }: { initial: TriggerRuleV
           ) : (
             <InputEditor schema={schema} input={d.input} onChange={(name, x) => set({ input: { ...d.input, [name]: x } })} />
           ))}
+        {kind === "email" && source !== null && source.mailbox !== null && <EmailRuleNote folder={source.mailbox.folderName} mailbox={source.mailbox.mailbox} target={target} />}
         <div className={o.formGrid}>
           <Field label={t("office.rule.form.grant")} required hint={t("office.rule.form.grantHint")}>
             <Select value={d.grantId} onChange={(_, v) => set({ grantId: v.value })}>

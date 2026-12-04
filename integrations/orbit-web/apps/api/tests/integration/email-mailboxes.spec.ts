@@ -42,6 +42,7 @@ const JOAN = mailbox("ms-joan", "joan@contoso.example");
 const MARGARET = mailbox("ms-margaret", "margaret@contoso.example");
 // A mailbox whose sign-in sends too.
 const IDA = mailbox("ms-ida", "ida@contoso.example");
+const NORA = mailbox("ms-nora", "nora@contoso.example");
 
 // Until `done` holds (polled between turns of the event loop, so every continuation already due has run).
 async function until(done: () => boolean, what: string): Promise<void> {
@@ -387,6 +388,39 @@ describe("an employee is let read chosen folders of the account's mailboxes", ()
     );
     const again = await viewOf(an, lin);
     assert.deepEqual([again.enabled, again.folders, again.expiresAt], [true, [{ id: GM.inbox, name: "Inbox" }, { id: GM.sent, name: "Sent" }], null]);
+  });
+
+  test("a change may keep the end of the grant in force, to the second -- and when no grant in force runs out later there is no end to keep: refused, nothing written", async () => {
+    const nora = await connect(b, "microsoft", NORA);
+    ok<EmployeeAccess>(await give(an, nora, [MS.inbox], { expiresInDays: 10 }));
+    // As if it was given two days ago: the end kept is the one it has, never ten days from the change.
+    await h.sql("UPDATE email.mailbox_grants SET created_at = created_at - interval '2 days', expires_at = expires_at - interval '2 days' WHERE account_id = $1 AND employee_id = $2 AND connection_id = $3 AND revoked_at IS NULL", [accountId, an.id, nora.id]);
+    const end = (await viewOf(an, nora)).expiresAt;
+    assert.ok(end !== null && Math.abs(Date.parse(end) - (Date.now() + 8 * DAY)) < MINUTE, String(end));
+    const recordsBefore = (await records()).length;
+    const kept = ok<EmployeeAccess>(await give(an, nora, [MS.inbox, MS.sent], { expiresInDays: "keep" }));
+    const view = kept.mailboxes.find((m) => m.connectionId === nora.id) as MailboxGrantView;
+    assert.deepEqual([view.enabled, view.folders.map((f) => f.id), view.expiresAt], [true, [MS.inbox, MS.sent], end]);
+    assert.deepEqual((await grantsOf(an, nora)).map((g) => [g.folder_ids, g.revoked_reason, g.expires_at === null ? null : new Date(g.expires_at).toISOString()]), [
+      [[MS.inbox], "replaced by a change", end],
+      [[MS.inbox, MS.sent], null, end],
+    ]);
+    assert.deepEqual((await records()).slice(recordsBefore), [["authorized", { setting: `employee_access.mailbox.${nora.id}`, value: `2 folders, until ${end}`, employeeId: an.id }]]);
+    // Nothing to keep: a grant that never runs out, one that ran out already, and none at all.
+    const refusedKeep = async (why: string): Promise<void> => {
+      const grantsBefore = await allGrants();
+      const recordsAt = (await records()).length;
+      const r = await give(an, nora, [MS.inbox], { expiresInDays: "keep" });
+      assert.deepEqual([r.status, code(r)], [409, "nothing_to_keep"], `${why}: ${JSON.stringify(r.body)}`);
+      assert.deepEqual(await allGrants(), grantsBefore, why);
+      assert.equal((await records()).length, recordsAt, why);
+    };
+    await h.sql("UPDATE email.mailbox_grants SET created_at = now() - interval '1 day', expires_at = now() - interval '1 minute' WHERE account_id = $1 AND employee_id = $2 AND connection_id = $3 AND revoked_at IS NULL", [accountId, an.id, nora.id]);
+    await refusedKeep("a grant that ran out");
+    ok<EmployeeAccess>(await give(an, nora, [MS.inbox]));
+    await refusedKeep("a grant that never runs out");
+    ok<EmployeeAccess>(await takeBack(an, nora));
+    await refusedKeep("no grant");
   });
 
   test("the account's policy decides each change: refused, nothing is written, and the refusal names its decision", async () => {

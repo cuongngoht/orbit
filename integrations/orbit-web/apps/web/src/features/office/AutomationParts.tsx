@@ -4,7 +4,7 @@
 // over an older copy of it; a new record put where the list keeps it; and a time a line holds until.
 import { Badge, Button, Field, Input, MessageBar, MessageBarActions, MessageBarBody, MessageBarTitle, Spinner, Text } from "@fluentui/react-components";
 import type { AutomationGrantView, EventSourceView, MissionTemplateView, OfficeOperations, TriggerRuleView } from "@orbit-web/contracts";
-import { useEffect, useState, type ReactNode } from "react";
+import { useState, type ReactNode } from "react";
 import { useResource } from "../../hooks/useResource";
 import { useI18n, type MessageKey } from "../../i18n";
 import { useOfficeRead, wholeOperations } from "./api";
@@ -85,18 +85,6 @@ export function withRecord<T extends { id: string; name: string }>(list: readonl
   };
   const at = list.findIndex((x) => !before(x));
   return at === -1 ? [...list, record] : [...list.slice(0, at), record, ...list.slice(at)];
-}
-
-// Whether a time a line holds until is still to come: false from that moment on, so a page left open stops saying it
-// (the API stops when it is read again).
-export function useStillAhead(at: string | null): boolean {
-  const [passed, setPassed] = useState<string | null>(null);
-  useEffect(() => {
-    if (at === null) return;
-    const timer = setTimeout(() => setPassed(at), Math.min(Math.max(Date.parse(at) - Date.now(), 0), 2_147_483_647));
-    return () => clearTimeout(timer);
-  }, [at]);
-  return at !== null && passed !== at;
 }
 
 // A record's name by its id among `list` (`fallback` while the list is read, or once the record is no longer there).

@@ -99,6 +99,12 @@ test("a mailbox an employee may read: the folders a person chose, by their ids; 
   assert.match(refused({ attachments: "yes" }), /attachments must be true or false/);
   assert.match(refused({ expiresInDays: 0 }), /expiresInDays must be 1-365/);
   assert.match(refused({ expiresInDays: 366 }), /expiresInDays must be 1-365/);
+  // "keep": the end the grant in force has -- only that word.
+  assert.deepEqual(mailboxAccessOf([{ connectionId: id, enabled: true, folders: ["INBOX"], expiresInDays: "keep" }], errors), [
+    { connectionId: id, enabled: true, folders: ["INBOX"], attachments: false, reply: false, send: false, recipients: [], expiresInDays: "keep" },
+  ]);
+  assert.deepEqual(errors, []);
+  for (const v of ["Keep", "keep ", "30", true]) assert.match(refused({ expiresInDays: v }), /expiresInDays must be 1-365, null for a grant that does not expire, or "keep"/, JSON.stringify(v));
   assert.match(refused({ token: "ya29.x" }), /token is not a field of a mailbox's access/);
   assert.match(refused({ connectionId: "c-1" }), /connectionId must be a mailbox connection's id/);
   const off = (m: Record<string, unknown>): string => {
@@ -106,7 +112,7 @@ test("a mailbox an employee may read: the folders a person chose, by their ids; 
     mailboxAccessOf([{ connectionId: id, enabled: false, ...m }], e);
     return e.join("; ");
   };
-  for (const m of [{ folders: ["INBOX"] }, { attachments: true }, { expiresInDays: 3 }]) assert.match(off(m), /turned off: it takes no folders/, JSON.stringify(m));
+  for (const m of [{ folders: ["INBOX"] }, { attachments: true }, { expiresInDays: 3 }, { expiresInDays: "keep" }]) assert.match(off(m), /turned off: it takes no folders/, JSON.stringify(m));
   // Each connection once; at least one, at most as many as an account keeps.
   const twice: string[] = [];
   mailboxAccessOf([{ connectionId: id, enabled: false }, { connectionId: id, enabled: false }], twice);

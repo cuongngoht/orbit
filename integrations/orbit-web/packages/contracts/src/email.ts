@@ -219,8 +219,9 @@ export interface UpdateMailboxAccess {
   reply: boolean;
   send: boolean;
   recipients: string[];
-  // Days until the grant expires (null: it does not).
-  expiresInDays: number | null;
+  // Days until the grant expires (null: it does not), or "keep": exactly the end the grant in force has now -- refused
+  // when no grant in force runs out.
+  expiresInDays: number | null | "keep";
 }
 
 // A provider's id for a folder or a label: what Graph's (base64) and Gmail's ("INBOX", "Label_12") are made of -- never a dot,
@@ -275,10 +276,11 @@ function recipientsOf(v: unknown, at: string, errors: string[]): string[] {
   return out;
 }
 
-const daysOf = (v: unknown, at: string, errors: string[]): number | null => {
+const daysOf = (v: unknown, at: string, errors: string[]): number | null | "keep" => {
   if (v === undefined || v === null) return null;
+  if (v === "keep") return v;
   if (Number.isInteger(v) && (v as number) >= 1 && (v as number) <= EMAIL_LIMITS.grantDaysMax) return v as number;
-  errors.push(`${at}.expiresInDays must be 1-${EMAIL_LIMITS.grantDaysMax}, or null for a grant that does not expire`);
+  errors.push(`${at}.expiresInDays must be 1-${EMAIL_LIMITS.grantDaysMax}, null for a grant that does not expire, or "keep" for the end the grant in force has`);
   return null;
 };
 

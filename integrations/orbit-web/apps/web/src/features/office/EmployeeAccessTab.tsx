@@ -14,6 +14,7 @@ import { useResource } from "../../hooks/useResource";
 import { useI18n } from "../../i18n";
 import { errorText, get, send } from "../../services/api";
 import { office, wholeRoster } from "./api";
+import { EmployeeMailboxes } from "./EmployeeMailboxes";
 import { Callout, ProblemBar, humanizeActor, useAction, useOfficeStyles, when } from "./parts";
 
 const useStyles = makeStyles({
@@ -470,6 +471,7 @@ export function AccessTab({ e, onChanged }: { e: EmployeeDetail; onChanged: () =
           <ConnectorCard key={c.connector} employee={e} start={c} source={status.data?.sources.find((x) => x.source === c.connector)} />
         ))}
       </div>
+      <EmployeeMailboxes employee={e} start={access.data.mailboxes} />
       <KnowledgeCard employee={e} start={access.data.knowledge} />
       <DelegationCard employee={e} onChanged={onChanged} />
     </div>

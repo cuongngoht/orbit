@@ -78,14 +78,16 @@ export class MailboxGrantRepository {
     return rows.map((r) => ({ ...recordOf(r), mailbox: String(r.mailbox), provider: String(r.provider) as EmailProviderKind, canSend: r.can_send === true }));
   }
 
-  // Revokes the employee's live grant on a connection, if it has one: whether it had.
-  async revokeLive(orbitId: string, employeeId: string, connectionId: string, by: string, at: string, reason: string): Promise<boolean> {
-    const n = await this.db.run(
+  // Revokes the employee's live grant on a connection, if it has one: when that grant was to end (null: never) --
+  // undefined when it had none. (One live grant per employee and connection: a unique index says so.)
+  async revokeLive(orbitId: string, employeeId: string, connectionId: string, by: string, at: string, reason: string): Promise<{ expiresAt: string | null } | undefined> {
+    const r = await this.db.one(
       `UPDATE email.mailbox_grants SET revoked_at = $4, revoked_by = $5, revoked_reason = $6, version = version + 1
-        WHERE account_id = $1 AND employee_id = $2 AND connection_id = $3 AND revoked_at IS NULL`,
+        WHERE account_id = $1 AND employee_id = $2 AND connection_id = $3 AND revoked_at IS NULL
+        RETURNING expires_at`,
       [orbitId, employeeId, connectionId, at, by, reason.slice(0, 300)],
     );
-    return n > 0;
+    return r === null ? undefined : { expiresAt: maybeIso(r.expires_at) };
   }
 
   async insert(orbitId: string, id: string, g: NewMailboxGrant, by: string, at: string): Promise<void> {

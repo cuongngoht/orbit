@@ -42,6 +42,16 @@ function valueOf(g: NewMailboxGrant): string {
 
 const isLive = (expiresAt: string | null): boolean => expiresAt === null || Date.parse(expiresAt) > Date.now();
 
+// When a grant given at `at` ends: never, so many days later, or -- "keep" -- exactly when the grant it replaces was to,
+// which must be still to come (a grant that never ran out, or ran out already, has no end to keep).
+function endOf(days: number | null | "keep", at: string, replaced: { expiresAt: string | null } | undefined, nothing: () => string): string | null {
+  if (days === null) return null;
+  if (days !== "keep") return new Date(Date.parse(at) + days * DAY_MS).toISOString();
+  const end = replaced?.expiresAt ?? null;
+  if (end === null || Date.parse(end) <= Date.parse(at)) throw conflictWith("nothing_to_keep", nothing());
+  return end;
+}
+
 // Replying and sending are let only on a mailbox whose sign-in sends: a person signs in to it again, letting it send,
 // first (a sign-in again that stops sending takes them back at every send, as the grant is read then).
 function mayWrite(c: EmailConnectionRecord, change: { reply: boolean; send: boolean }): void {
@@ -135,6 +145,7 @@ export class MailboxGrantsService implements MailboxAccess, OnModuleInit {
     if (c.view.state !== "connected" || !c.view.canRead) throw conflictWith("connection_not_connected", `${c.view.mailbox} stopped working while the change was made: ${notConnected(c.view).message}`);
     mayWrite(c, change);
     await this.employed(orbitId, employeeId, employeeName, "share");
+    const replaced = await this.grants.revokeLive(orbitId, employeeId, connectionId, actor.command.actor, at, "replaced by a change");
     const grant: NewMailboxGrant = {
       id: randomUUID(),
       employeeId,
@@ -144,9 +155,8 @@ export class MailboxGrantsService implements MailboxAccess, OnModuleInit {
       reply: change.reply,
       send: change.send,
       recipients: change.recipients,
-      expiresAt: change.expiresInDays === null ? null : new Date(Date.parse(at) + change.expiresInDays * DAY_MS).toISOString(),
+      expiresAt: endOf(change.expiresInDays, at, replaced, () => `${employeeName} holds no grant on ${c.view.mailbox} that runs out later: there is no end to keep. Choose when it ends.`),
     };
-    await this.grants.revokeLive(orbitId, employeeId, connectionId, actor.command.actor, at, "replaced by a change");
     await this.grants.insert(orbitId, grant.id, grant, actor.command.actor, at);
     await this.audit.record(actor.governance, { type: "settings.privileged.changed", outcome: "authorized", data: { setting: `employee_access.mailbox.${connectionId}`, value: valueOf(grant), employeeId } });
   }

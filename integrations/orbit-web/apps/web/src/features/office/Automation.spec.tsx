@@ -10,6 +10,7 @@ import userEvent from "@testing-library/user-event";
 import type { AutomationGrantView, ConditionGroup, EventSourceView, IncomingEventView, SimulateRuleRequest, TriggerExecutionView, TriggerRuleView } from "@orbit-web/contracts";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import type { OfficeGo, OfficeKeep, OfficeParams } from "../../hooks/useHashRoute";
+import { useStillAhead } from "../../hooks/useStillAhead";
 import { rememberSession } from "../../services/account";
 import {
   APPROVAL_AUTOMATION,
@@ -39,7 +40,7 @@ import { FakeEventSource } from "../../testing/fakeEventSource";
 import { ACCOUNT_ID, authAccount, authSession } from "../../testing/fixtures";
 import { DEPT_LEGAL, MISSION_ID, officeOperations } from "../../testing/officeFixtures";
 import { renderLive } from "../../testing/render";
-import { useStillAhead, withRecord } from "./AutomationParts";
+import { withRecord } from "./AutomationParts";
 import { OfficeView } from "./OfficeView";
 import { conditionRows } from "./RulesPage";
 
@@ -900,6 +901,9 @@ describe("Automation's parts", () => {
       rerender({ at: "2026-11-21T08:00:00.000Z" });
       act(() => vi.advanceTimersByTime(0));
       expect(result.current).toBe(false);
+      // A time already past when the page first draws is never said to be ahead, not even on that first draw.
+      const late = renderHook(() => useStillAhead("2026-11-21T08:59:00.000Z"));
+      expect(late.result.current).toBe(false);
     } finally {
       vi.useRealTimers();
     }

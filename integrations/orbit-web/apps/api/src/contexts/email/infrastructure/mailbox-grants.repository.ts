@@ -4,7 +4,7 @@
 // connection works, which whoever reads it asks of the connection too.
 import { Inject, Injectable } from "@nestjs/common";
 import type { EmailProviderKind } from "@orbit-web/contracts";
-import { Db, type Row } from "../../../infra/db/db.js";
+import { Db, jsonParam, type Row } from "../../../infra/db/db.js";
 
 export interface MailboxGrantRecord {
   id: string;
@@ -91,7 +91,7 @@ export class MailboxGrantRepository {
     await this.db.query(
       `INSERT INTO email.mailbox_grants (id, account_id, employee_id, connection_id, folder_ids, folder_names, attachments, may_reply, may_send, recipients, expires_at, created_by, created_at)
        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)`,
-      [id, orbitId, g.employeeId, g.connectionId, g.folders.map((f) => f.id), JSON.stringify(Object.fromEntries(g.folders.map((f) => [f.id, f.name]))), g.attachments, g.reply, g.send, g.recipients, g.expiresAt, by, at],
+      [id, orbitId, g.employeeId, g.connectionId, g.folders.map((f) => f.id), jsonParam(Object.fromEntries(g.folders.map((f) => [f.id, f.name]))), g.attachments, g.reply, g.send, g.recipients, g.expiresAt, by, at],
     );
   }
 

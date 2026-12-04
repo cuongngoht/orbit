@@ -20,9 +20,9 @@ import type { ConnectorTools } from "../../execution/application/connector-tools
 import type { ToolAnswer, ToolSpec } from "../../execution/application/tools.service.js";
 import { DomainError } from "../../shared/domain.js";
 import { MailDocuments } from "../infrastructure/mail-documents.js";
-import { MAIL_BOUNDS } from "../infrastructure/mail-fields.js";
+import { idOf, MAIL_BOUNDS } from "../infrastructure/mail-fields.js";
 import { MailboxGrantRepository, type ReadableGrant } from "../infrastructure/mailbox-grants.repository.js";
-import { EmailProviderError, type EmailProviderProblem, type MailMessage, type MailQuery, type MailSummary } from "./email-provider.port.js";
+import { EmailProviderError, type EmailProviderProblem, type FolderStanding, type MailMessage, type MailQuery, type MailSummary } from "./email-provider.port.js";
 import { CURSOR_LENGTH, MailCursors, type CursorScope } from "./mail-cursors.js";
 import { mailQueryOf } from "./mail-query.js";
 import { attachmentText, listingText, mailboxesText, messageText, readableText, whereText, type MessageBody } from "./mail-text.js";
@@ -104,10 +104,10 @@ function refuse(message: string): never {
   throw new Refusal(message);
 }
 
-// A provider's id as an employee hands it back: printable characters without a space, and not too long.
+// A provider's id as an employee hands it back: one a provider's could be (idOf: printable characters without a space,
+// not too long, never dots alone).
 function idArg(v: unknown, field: string, max: number): string {
-  if (typeof v !== "string" || !/^[\x21-\x7e]+$/.test(v) || v.length > max) return refuse(`${field} must be the id email_list, email_search or email_read named.`);
-  return v;
+  return idOf(v, max) ?? refuse(`${field} must be the id email_list, email_search or email_read named.`);
 }
 
 function textArg(v: unknown, field: string, max: number): string {
@@ -123,6 +123,13 @@ function cursorArg(v: unknown): string | null {
 
 // A message in a folder the employee may read -- never one its provider set aside (Gmail's spam or trash).
 const inFolder = (m: MailSummary, folderId: string): boolean => m.folderIds.includes(folderId) && !m.setAside;
+
+// A granted folder that no longer stands where it may be read, as it stands.
+const NOT_STANDING: Record<Exclude<FolderStanding, "readable">, (mailbox: string) => string> = {
+  set_aside: (mailbox) => `That folder of ${mailbox} is in its junk or its trash now, which no employee is ever let read: nothing in it was read.`,
+  gone: (mailbox) => `That folder of ${mailbox} is gone (deleted since you were let read it): nothing in it was read.`,
+  unknown: (mailbox) => `Orbit Web could not tell where that folder of ${mailbox} is now, so nothing in it was read: try again later.`,
+};
 
 const digestOf = (q: MailQuery): string => createHash("sha256").update(JSON.stringify([q.text, q.from, q.after, q.before])).digest("base64url");
 
@@ -196,7 +203,7 @@ export class EmailBroker implements ConnectorTools {
     const scope: CursorScope = { orbitId: c.orbitId, employeeId: c.employeeId, connectionId: g.connectionId, folderId: folder.id, search: q === null ? "list" : digestOf(q) };
     const page = given === null ? null : (this.cursors.open(scope, given) ?? refuse(`That cursor is not one Orbit Web gave for this ${q === null ? "listing" : "search"} (a cursor leads only to the next page of the listing it came with, and none is good once Orbit Web restarted): ask for the first page again.`));
     await this.decided(c, g, folder);
-    const listed = await this.asked(c, g, (provider, call) => (q === null ? provider.list(call, folder.id, page, EMAIL_LIMITS.pageSize) : provider.search(call, folder.id, q, page, EMAIL_LIMITS.pageSize)));
+    const listed = await this.folderRead(c, g, folder, (provider, call) => (q === null ? provider.list(call, folder.id, page, EMAIL_LIMITS.pageSize) : provider.search(call, folder.id, q, page, EMAIL_LIMITS.pageSize)));
     const shown = listed.messages.filter((m) => inFolder(m, folder.id));
     const order = q === null ? "newest first" : "in the order the provider found them";
     const more = listed.next === null ? "That is the last of them." : `More: call ${c.name} again with the same mailbox, folder${q === null ? "" : " and search"}, and cursor "${this.cursors.make(scope, listed.next)}".`;
@@ -207,7 +214,7 @@ export class EmailBroker implements ConnectorTools {
     const messageId = idArg(c.args.message, "message", MAIL_BOUNDS.id);
     const { g, folder } = await this.granted(c);
     await this.decided(c, g, folder);
-    const m = await this.asked(c, g, (provider, call) => provider.message(call, messageId, READ_CHARS));
+    const m = await this.folderRead(c, g, folder, (provider, call) => provider.message(call, messageId, READ_CHARS));
     if (m === null || !inFolder(m, folder.id)) return answer(notThere(g), true);
     return answer(untrusted(LABELS.message, messageText(whereText(g.mailbox, folder.name), m, await this.bodyOf(m))));
   }
@@ -221,7 +228,7 @@ export class EmailBroker implements ConnectorTools {
     const { g, folder } = await this.granted(c);
     if (!g.attachments) refuse(`You were not let read the attachments of ${g.mailbox}: a person lets you on your Access page (Office → your page → Access).`);
     await this.decided(c, g, folder);
-    const m = await this.asked(c, g, (provider, call) => provider.message(call, messageId, 0));
+    const m = await this.folderRead(c, g, folder, (provider, call) => provider.message(call, messageId, 0));
     if (m === null || !inFolder(m, folder.id)) return answer(notThere(g), true);
     const a = m.attachments.find((x) => x.id === attachmentId) ?? refuse("That message has no such attachment: email_read names the files attached to it.");
     if (!a.file) refuse("That attachment is an attached item or a link, which Orbit Web does not open.");
@@ -259,6 +266,18 @@ export class EmailBroker implements ConnectorTools {
   private async decided(c: Call, g: ReadableGrant, folder: Granted["folder"]): Promise<void> {
     const decision = await this.policy.decide(c.ctx, { action: "email.read", resource: `email:${g.connectionId}/${folder.id}`, scope: "ACCOUNT_EMPLOYEE", params: { connection: g.connectionId, mailbox: g.mailbox, folder: folder.id }, grant: "held" });
     if (decision.verdict !== "allow") refuse(`The account's policy in effect does not let you read ${g.mailbox} (${decision.reasonCodes.join(", ") || decision.verdict}; decision ${decision.decisionId}).`);
+  }
+
+  // A read of a granted folder, asked in one read with where the folder stands now -- asked first, every time: a person
+  // may have moved it into the junk or the trash, or deleted it, since it was granted. Unless it still stands where it
+  // may be read, the read is refused and nothing in it is asked.
+  private async folderRead<T>(c: Call, g: ReadableGrant, folder: Granted["folder"], read: MailboxRead<T>): Promise<T> {
+    const r = await this.asked(c, g, async (provider, call): Promise<{ read: T } | { standing: Exclude<FolderStanding, "readable"> }> => {
+      const standing = await provider.standing(call, folder.id);
+      return standing === "readable" ? { read: await read(provider, call) } : { standing };
+    });
+    if ("standing" in r) return refuse(NOT_STANDING[r.standing](g.mailbox));
+    return r.read;
   }
 
   // One read of the mailbox, through the one way into it (its token, its turns): a trouble is said to the employee.

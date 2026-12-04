@@ -127,6 +127,16 @@ export class AuditService implements OnApplicationBootstrap {
     return v;
   }
 
+  // Holds the account's chain from here to the end of the caller's transaction (call it inside one). Records of one chain
+  // are written one after another, so whoever writes one holds the chain until it commits -- and a command whose decision
+  // is recorded holds it from its start, before it locks its rows. A transaction that would lock rows first and record
+  // after holds the chain FIRST instead: two transactions at once then wait for one another, never each for a lock the
+  // other holds (PostgreSQL would abort one of them for a deadlock).
+  async holdChain(accountId: string): Promise<void> {
+    if ((await this.store.head(accountId)) === null) await this.store.openChain(accountId);
+    await this.store.hold(accountId);
+  }
+
   // Writes one record onto its account's chain (inside the caller's transaction when there is one) and returns it as
   // sealed.
   async record(ctx: GovernanceContext, input: AuditInput): Promise<AuditEvent> {

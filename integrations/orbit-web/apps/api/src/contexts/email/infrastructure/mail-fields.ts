@@ -35,8 +35,10 @@ export function cut(s: string, max: number): string {
 // A text the provider gave, trimmed and cut ("" when it gave none).
 export const clipped = (v: unknown, max: number): string => (typeof v === "string" ? cut(v.trim(), max) : "");
 
-// A provider's id: printable characters without a space, and not too long -- or null.
-export const idOf = (v: unknown, max: number = MAIL_BOUNDS.id): string | null => (typeof v === "string" && v.length >= 1 && v.length <= max && /^[\x21-\x7e]+$/.test(v) ? v : null);
+// A provider's id: printable characters without a space, not too long, and never dots alone -- or null. Dots alone would
+// be a path's own "." or ".." once the id is put into a request's path (encoding leaves a dot as it is), and the request
+// would name another resource than the one meant.
+export const idOf = (v: unknown, max: number = MAIL_BOUNDS.id): string | null => (typeof v === "string" && v.length >= 1 && v.length <= max && /^[\x21-\x7e]+$/.test(v) && !/^\.+$/.test(v) ? v : null);
 
 // A date the provider gave, as an ISO date -- or null.
 export function dateOf(v: unknown): string | null {

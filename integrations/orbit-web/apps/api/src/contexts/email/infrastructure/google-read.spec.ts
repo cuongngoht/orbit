@@ -15,6 +15,7 @@ const TOKEN = "ya29.access-token";
 function counted(): { call: MailboxCall; turns: () => number } {
   let turns = 0;
   const call: MailboxCall = {
+    mailbox: "google:lin@gmail.example",
     accessToken: TOKEN,
     turn: (request) => {
       turns += 1;
@@ -88,6 +89,12 @@ test("the labels a person may choose: the inbox, sent, drafts, spam, trash and a
   const many = scripted(json(200, { labels: Array.from({ length: 230 }, (_, i) => ({ id: `Label_${i}`, name: `L${i}`, type: "user" })) }));
   const listed = await many.g.folders(many.call);
   assert.deepEqual([listed.folders.length, listed.truncated], [200, true]);
+});
+
+test("a label stands where it was granted: a label is never inside another, and Gmail is asked nothing", async () => {
+  const { http, g, call } = scripted();
+  assert.deepEqual([await g.standing(call, "Label_12"), await g.standing(call, "INBOX")], ["readable", "readable"]);
+  assert.equal(http.asked.length, 0);
 });
 
 test("a label's messages are listed and each read as metadata only, in turn; one gone meanwhile is left out", async () => {
@@ -288,6 +295,10 @@ test("a refusal is always a rejected promise -- never a throw a caller chaining 
     ["search by query", (g, call) => g.search(call, "INBOX", unsafe, null, 10)],
     ["message", (g, call) => g.message(call, "has space", 100)],
     ["attachment by message", (g, call) => g.attachment(call, "has space", "1", 100)],
+    // Dots alone would be a path's own "." or "..": Gmail would be asked for another resource than the one named.
+    ["message named by dots", (g, call) => g.message(call, "..", 100)],
+    ["attachment of a message named by dots", (g, call) => g.attachment(call, ".", "1", 100)],
+    ["where a label is", (g, call) => g.standing(call, "../INBOX")],
   ];
   for (const [name, ask] of calls) {
     const { http, g, call } = scripted();

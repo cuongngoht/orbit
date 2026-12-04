@@ -36,6 +36,10 @@ const GRACE = mailbox("ms-grace", "grace@contoso.example");
 const KATHERINE = mailbox("ms-katherine", "katherine@contoso.example");
 const ANNIE = mailbox("ms-annie", "annie@contoso.example");
 const HEDY = mailbox("ms-hedy", "hedy@fabrikam.example");
+const EMMY = mailbox("ms-emmy", "emmy@contoso.example");
+const MARY = mailbox("ms-mary", "mary@contoso.example");
+const JOAN = mailbox("ms-joan", "joan@contoso.example");
+const MARGARET = mailbox("ms-margaret", "margaret@contoso.example");
 
 // Until `done` holds (polled between turns of the event loop, so every continuation already due has run).
 async function until(done: () => boolean, what: string): Promise<void> {
@@ -120,6 +124,44 @@ describe("an employee is let read chosen folders of the account's mailboxes", ()
     ok<RevisionView>(await as.send("PUT", `/api/governance/revisions/${draft.id}`, { document: edited, expectedDigest: draft.digest }));
     const read = ok<RevisionView>(await as.send("POST", `/api/governance/revisions/${draft.id}/validate`));
     ok<RevisionView>(await as.send("POST", `/api/governance/revisions/${draft.id}/publish`, { digest: read.digest, base: read.base, acknowledgedRisk: read.impact?.risk ?? null }));
+  };
+  // The first access record whose setting `matches`, held -- before it is written, or once it is -- until it is let go:
+  // the change writing it waits there, inside its transaction, with every lock it took so far.
+  const holdRecord = (matches: (setting: string) => boolean, when: "before" | "after") => {
+    const audit = h.app.get(AuditService);
+    const record = audit.record.bind(audit);
+    let taken = false;
+    let reached = false;
+    let release: () => void = () => undefined;
+    const gate = new Promise<void>((resolve) => (release = resolve));
+    audit.record = async (ctx, input) => {
+      const setting = String((input.data as { setting?: unknown } | undefined)?.setting ?? "");
+      if (taken || input.type !== "settings.privileged.changed" || !matches(setting)) return record(ctx, input);
+      taken = true;
+      const written = when === "after" ? await record(ctx, input) : null;
+      reached = true;
+      await gate;
+      return written ?? record(ctx, input);
+    };
+    return { reached: () => reached, release: () => release(), restore: () => void (audit.record = record) };
+  };
+  // How many sessions of the database wait now for a lock another one holds.
+  const lockWaits = async (): Promise<number> => Number((await h.sql("SELECT count(*)::int AS n FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'"))[0]?.n ?? 0);
+  // `first` held at its record by `held`; `second` started, until it waits for a lock; then `first` let go. Both answers.
+  const overlapping = async (held: ReturnType<typeof holdRecord>, first: () => Promise<Reply>, second: () => Promise<Reply>): Promise<[Reply, Reply]> => {
+    const waiting = await lockWaits();
+    let one: Promise<Reply> | undefined;
+    let other: Promise<Reply> | undefined;
+    try {
+      one = first();
+      await until(held.reached, "the first reaches its record");
+      other = second();
+      await eventually(lockWaits, (n) => n > waiting);
+    } finally {
+      held.release();
+      held.restore();
+    }
+    return Promise.all([one, other] as [Promise<Reply>, Promise<Reply>]);
   };
   const office = async (as: Browser, name: string): Promise<void> => {
     assert.equal((await as.send("POST", "/api/office/setup", { name })).status, 200);
@@ -475,6 +517,74 @@ describe("an employee is let read chosen folders of the account's mailboxes", ()
     // A mailbox disconnected is no mailbox to give.
     const r = await give(minh, annie, [MS.inbox]);
     assert.deepEqual([r.status, code(r)], [409, "connection_not_connected"]);
+  });
+
+  test("a folder is kept by whatever name its provider gives it: a NUL or half of a surrogate pair in it is kept as U+FFFD, never a refusal of the change", async () => {
+    const emmy = await connect(b, "microsoft", EMMY);
+    const odd = "AAMkAGOdd=";
+    const [nul, half, replaced] = [String.fromCodePoint(0), String.fromCharCode(0xd800), String.fromCodePoint(0xfffd)];
+    fake.microsoft.mailbox(EMMY.subject).folders.push({ id: odd, name: `Odd${nul}name${half}`, kind: "other" });
+    const given = ok<EmployeeAccess>(await give(minh, emmy, [MS.inbox, odd]));
+    const view = given.mailboxes.find((m) => m.connectionId === emmy.id) as MailboxGrantView;
+    assert.deepEqual(view.folders, [{ id: MS.inbox, name: "Inbox" }, { id: odd, name: `Odd${replaced}name${replaced}` }]);
+    assert.deepEqual(await viewOf(minh, emmy), view, "what the change answered is what the page reads");
+  });
+
+  // EVERY CHANGE THAT RECORDS -- of an employee's access, of a mailbox's connection, of an employment -- holds the
+  // account's audit chain before it locks a row another may hold: two of them at once wait for one another, never each
+  // for the other (PostgreSQL would abort one of them for a deadlock, and it would answer 500).
+  test("taking a grant back while its mailbox is disconnected: both answer, one after the other", async () => {
+    const mary = await connect(b, "microsoft", MARY);
+    ok<EmployeeAccess>(await give(minh, mary, [MS.inbox]));
+    const version = (await connectionOf(mary)).version;
+    const [back, disconnected] = await overlapping(
+      holdRecord((s) => s === `employee_access.mailbox.${mary.id}`, "before"),
+      () => takeBack(minh, mary),
+      () => send(b, "POST", `/api/email/connections/${mary.id}/disconnect`, {}, ifMatch(version)),
+    );
+    assert.deepEqual([back.status, disconnected.status], [200, 200], JSON.stringify([back.body, disconnected.body]));
+    assert.deepEqual((await grantsOf(minh, mary)).map((g) => g.revoked_reason), ["turned off"], "taken back first, so the disconnect had nothing left to take");
+    assert.equal((await connectionOf(mary)).state, "disconnected");
+  });
+
+  test("giving a grant while its mailbox is signed in to again: both answer, one after the other", async () => {
+    const margaret = await connect(b, "microsoft", MARGARET);
+    const s = ok<StartedEmailSignIn>(await send(b, "POST", "/api/email/sign-ins", { provider: "microsoft", connectionId: margaret.id }), 201);
+    const answer = fake.microsoft.signIn(s.authorizationUrl, MARGARET);
+    const [given, again] = await overlapping(
+      holdRecord((x) => x === `employee_access.mailbox.${margaret.id}`, "before"),
+      () => give(an, margaret, [MS.inbox]),
+      () => send(b, "POST", "/api/email/sign-ins/finish", answer),
+    );
+    assert.deepEqual([given.status, again.status], [200, 200], JSON.stringify([given.body, again.body]));
+    assert.deepEqual((await grantsOf(an, margaret)).map((g) => [g.folder_ids, g.revoked_at === null]), [[[MS.inbox], true]]);
+    assert.equal((await connectionOf(margaret)).state, "connected");
+  });
+
+  test("a change of two sections while the mailbox it names is disconnected: both answer, one after the other", async () => {
+    const joan = await connect(b, "microsoft", JOAN);
+    const version = (await connectionOf(joan)).version;
+    const [changed, disconnected] = await overlapping(
+      // Held once the connector's part is recorded: the change holds the chain, and the mailbox's part is still to come.
+      holdRecord((x) => x === "employee_access.github", "after"),
+      () => change(b, minh, { connectors: [{ connector: "github", enabled: false, repositories: null }], mailboxes: [{ connectionId: joan.id, enabled: true, folders: [MS.inbox] }] }),
+      () => send(b, "POST", `/api/email/connections/${joan.id}/disconnect`, {}, ifMatch(version)),
+    );
+    assert.deepEqual([changed.status, disconnected.status], [200, 200], JSON.stringify([changed.body, disconnected.body]));
+    assert.deepEqual((await grantsOf(minh, joan)).map((g) => g.revoked_reason), ["the mailbox was disconnected"], "given first, then taken back by the disconnect");
+  });
+
+  test("a change of an employee's access while the employee is suspended: both answer, one after the other", async () => {
+    const thao = await hire(b, "Thao");
+    const detail = ok<EmployeeDetail>(await send(b, "GET", `/api/employees/${thao.id}`));
+    const [given, suspended] = await overlapping(
+      holdRecord((x) => x === `employee_access.mailbox.${ada.id}`, "before"),
+      () => give(thao, ada, [MS.inbox]),
+      () => send(b, "POST", `/api/employees/${thao.id}/employment`, { command: "suspend", reason: "on leave" }, ifMatch(detail.version)),
+    );
+    assert.deepEqual([given.status, suspended.status], [200, 200], JSON.stringify([given.body, suspended.body]));
+    assert.equal(ok<EmployeeDetail>(await send(b, "GET", `/api/employees/${thao.id}`)).employment, "suspended");
+    assert.deepEqual((await grantsOf(thao, ada)).map((g) => g.revoked_at === null), [true]);
   });
 
   test("no answer holds what a provider handed out or was handed: a code, a verifier, a token", () => {

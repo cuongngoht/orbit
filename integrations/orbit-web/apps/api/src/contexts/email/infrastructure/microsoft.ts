@@ -15,7 +15,7 @@
 // (Graph says not to take it apart) and followed only to Graph, on the same path, with no parameter Orbit Web did not
 // send but the page's own.
 import { EMAIL_LIMITS, isMailFolderId, type MailFolderKind } from "@orbit-web/contracts";
-import type { EmailProvider, EmailIdentity, EmailTokens, MailAddress, MailAttachmentContent, MailAttachmentInfo, MailboxCall, MailFolder, MailFolders, MailMessage, MailPage, MailQuery, MailSummary } from "../application/email-provider.port.js";
+import type { EmailIdentity, EmailProvider, EmailTokens, FolderStanding, MailAddress, MailAttachmentContent, MailAttachmentInfo, MailboxCall, MailFolder, MailFolders, MailMessage, MailPage, MailQuery, MailSummary } from "../application/email-provider.port.js";
 import { EmailProviderError } from "../application/email-provider.port.js";
 import { isSafeQuery, queryDay, queryWords } from "../application/mail-query.js";
 import type { HttpAnswer, HttpPort } from "./http.js";
@@ -51,6 +51,25 @@ const WELL_KNOWN: ReadonlyArray<readonly [string, MailFolderKind]> = [
 ];
 // Requests one listing of a mailbox's folders makes, at most (its pages and its folders' folders).
 const FOLDER_REQUESTS = 30;
+// The folders every mailbox has that tell where a folder stands, by Graph's well-known names: the top of the mailbox's
+// own folders, and those Exchange never lets a person move (its distinguished folders), above which a folder may be
+// read; and the junk and the trash, inside which it is set aside. The archive is walked past: whether it may be moved
+// is not something Orbit Web relies on.
+const STANDING_MARKS: ReadonlyArray<readonly [string, keyof FolderMarks]> = [
+  ["msgfolderroot", "top"],
+  ["inbox", "top"],
+  ["sentitems", "top"],
+  ["drafts", "top"],
+  ["junkemail", "aside"],
+  ["deleteditems", "aside"],
+];
+const ASIDE_MARKS = STANDING_MARKS.filter(([, mark]) => mark === "aside").length;
+// How far up a folder's parents Orbit Web reads, at most, before it says it cannot tell where the folder stands.
+export const FOLDER_DEPTH = 32;
+// How many mailboxes' marks this process remembers, and for how long: their ids never change, and an hour bounds what a
+// mailbox that is no longer the same could leave behind.
+export const MARKED_MAILBOXES = 256;
+const MARKS_MS = 60 * 60_000;
 // The parameters a next page may carry besides those Orbit Web sent.
 const PAGE_PARAMETERS = new Set(["$skip", "$skiptoken"]);
 // How much of an attachment's description Graph may answer (it holds no content: `$select` leaves it out).
@@ -88,13 +107,15 @@ interface Ask {
 }
 
 // The provider's direct line: identity is asked while a sign-in finishes, before any mailbox's turn exists.
-const direct = (accessToken: string): MailboxCall => ({ accessToken, turn: (request) => request() });
+const direct = (accessToken: string): MailboxCall => ({ mailbox: null, accessToken, turn: (request) => request() });
 
 export class MicrosoftMail implements EmailProvider {
   readonly kind = "microsoft" as const;
   readonly revoke = null;
   readonly concurrency = 3;
   private readonly server: OAuthServer;
+  // Each mailbox's marks (STANDING_MARKS), by the mailbox, until when they are kept.
+  private readonly marked = new Map<string, { until: number; marks: Promise<FolderMarks> }>();
 
   constructor(
     private readonly client: OAuthClient & { tenant: string },
@@ -163,6 +184,30 @@ export class MicrosoftMail implements EmailProvider {
     return { folders: folders.sort(byKindThenName), truncated: listed.truncated };
   }
 
+  // Where a folder stands now, read up its parents -- Graph's answer for each folder names its parent -- until a mark:
+  // the top, or a folder no person can move, and it is readable; the junk or the trash, and it is set aside. A folder
+  // Graph does not have is gone; a way up that cannot be followed (a parent not answered, none, a loop, deeper than
+  // FOLDER_DEPTH), or a mailbox whose junk and trash cannot both be found, is not known. Asked before every read of a
+  // folder: a person may have moved it since it was granted.
+  async standing(call: MailboxCall, folderId: string): Promise<FolderStanding> {
+    const what = "Finding where the folder is";
+    if (!isMailFolderId(folderId)) throw new EmailProviderError("refused", `${what}: that is not a folder's id`);
+    const marks = await this.marksOf(call, what);
+    if (marks.aside.size < ASIDE_MARKS) return "unknown";
+    const seen = new Set<string>();
+    let at = folderId;
+    while (!seen.has(at) && seen.size < FOLDER_DEPTH) {
+      if (marks.aside.has(at)) return "set_aside";
+      if (marks.top.has(at)) return "readable";
+      seen.add(at);
+      const v = await this.json(call, `${this.folderPath(at)}?$select=id,parentFolderId`, { what, missing: true });
+      if (v === null) return seen.size === 1 ? "gone" : "unknown";
+      if (!isMailFolderId(v.parentFolderId)) return "unknown";
+      at = v.parentFolderId;
+    }
+    return "unknown";
+  }
+
   // async, so that a refusal (a folder id that is none, a search that is not Orbit Web's) is a rejection, never a throw.
   async list(call: MailboxCall, folderId: string, page: string | null, limit: number): Promise<MailPage> {
     const first = `${this.folderPath(folderId)}/messages?${query({ $select: SUMMARY_FIELDS, $top: String(pageSize(limit)), $orderby: "receivedDateTime desc" })}`;
@@ -218,6 +263,41 @@ export class MicrosoftMail implements EmailProvider {
       }),
     );
     return new Map(found.flat());
+  }
+
+  // The marks of the mailbox the call is, asked once an hour at most (a call that is no mailbox's -- a sign-in's -- asks
+  // them anew); asked while another call asks them, that answer is shared.
+  private marksOf(call: MailboxCall, what: string): Promise<FolderMarks> {
+    const now = Date.now();
+    const kept = call.mailbox === null ? undefined : this.marked.get(call.mailbox);
+    if (kept !== undefined && kept.until > now) return kept.marks;
+    const marks = this.marksAsked(call, what);
+    if (call.mailbox !== null) this.remember(call.mailbox, { until: now + MARKS_MS, marks });
+    return marks;
+  }
+
+  // At most MARKED_MAILBOXES remembered, the one remembered longest ago forgotten first; marks that could not be asked
+  // are not remembered.
+  private remember(mailbox: string, kept: { until: number; marks: Promise<FolderMarks> }): void {
+    this.marked.delete(mailbox);
+    const oldest = this.marked.keys().next();
+    if (this.marked.size >= MARKED_MAILBOXES && oldest.done !== true) this.marked.delete(oldest.value);
+    this.marked.set(mailbox, kept);
+    kept.marks.catch(() => {
+      if (this.marked.get(mailbox) === kept) this.marked.delete(mailbox);
+    });
+  }
+
+  private async marksAsked(call: MailboxCall, what: string): Promise<FolderMarks> {
+    const top = new Set<string>();
+    const aside = new Set<string>();
+    await Promise.all(
+      STANDING_MARKS.map(async ([name, mark]) => {
+        const v = await this.json(call, `${GRAPH}/me/mailFolders/${name}?$select=id`, { what, missing: true });
+        if (v !== null && isMailFolderId(v.id)) (mark === "top" ? top : aside).add(v.id);
+      }),
+    );
+    return { top, aside };
   }
 
   // Every folder, breadth first, each named by its path -- up to EMAIL_LIMITS.folders and FOLDER_REQUESTS requests.
@@ -357,6 +437,12 @@ function samePath(path: string): string | null {
 
 // A page's size, as asked: 1 to EMAIL_LIMITS.pageSize.
 const pageSize = (limit: number): number => Math.min(Math.max(1, Math.trunc(limit) || 1), EMAIL_LIMITS.pageSize);
+
+// What tells where a folder stands, by the ids of the mailbox's own folders.
+interface FolderMarks {
+  top: ReadonlySet<string>;
+  aside: ReadonlySet<string>;
+}
 
 interface GraphFolder {
   id: string;

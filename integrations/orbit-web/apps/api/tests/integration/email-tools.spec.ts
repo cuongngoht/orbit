@@ -6,16 +6,20 @@
 // message is plain lines, its HTML read as text with nothing in it run or fetched, a subject that writes a line of its
 // own kept on its own; a message is answered only while it is in a folder the employee may read; an attachment is read
 // only when it may be, by its name and then its bytes, no larger than Orbit Web reads -- said before a byte is fetched;
-// every read is the account policy's to decide, recorded, before the provider is asked; a grant taken back ends the
-// reading at once; another account's mailbox never was one; and nothing a provider handed out is ever said or kept.
+// every read is the account policy's to decide, recorded, before the provider is asked (a read whose decision cannot be
+// recorded is not made); a grant is read again at every call -- its days, its mailbox's sign-in, its employee still
+// employed -- and one taken back ends the reading at once; a folder is read only while it stands where it may be read;
+// another account's mailbox never was one; and nothing a provider handed out is ever said or kept.
 import assert from "node:assert/strict";
 import { Logger } from "@nestjs/common";
 import { after, before, describe, test } from "node:test";
 import { DEFAULT_PRESETS, EMAIL_LIMITS, type EmailConnectionView, type EmployeeDetail, type MissionAccepted, type MissionDetail, type RevisionView, type RuntimeConnection, type StartedEmailSignIn } from "@orbit-web/contracts";
 import type { Constitution } from "@orbit-web/governance-core";
-import { EMAIL_PROVIDERS, EmailProviderError } from "../../src/contexts/email/application/email-provider.port.js";
+import { EMAIL_PROVIDERS, EmailProviderError, type MailFolder } from "../../src/contexts/email/application/email-provider.port.js";
 import { CONNECTOR_TOOLS, type ConnectorTools } from "../../src/contexts/execution/application/connector-tools.port.js";
 import { SANDBOX_PROVIDER } from "../../src/contexts/execution/application/sandbox.port.js";
+import type { GovernanceContext } from "../../src/modules/auth/principal.js";
+import { AuditService } from "../../src/modules/governance/audit.service.js";
 import { FAKE_FOLDERS, FakeEmail, type FakeAttachment, type FakeMailbox } from "../../src/testing/fake-email.js";
 import { program } from "../../src/testing/fake-process.js";
 import { FakeSandboxProvider, scriptedEmployee, type ToolCaller } from "../../src/testing/fake-sandbox.js";
@@ -128,12 +132,12 @@ describe("an employee reads the account's mailboxes through Orbit Web's email to
   };
   const emailTools = async (e: EmployeeDetail): Promise<string[]> => (await port.tools(accountId, e.id)).map((t) => t.name).filter((n) => n.startsWith("email_"));
 
-  // One attempt of Minh's: what `body` asks of the email tools, then a hand-in, accepted. An assertion that fails inside
-  // the attempt is thrown here, once the attempt has handed in.
-  async function attempt(goal: string, body: (ask: Ask) => Promise<void>): Promise<Seen> {
+  // One attempt of Minh's (or `who`'s): what `body` asks of the email tools, then a hand-in, accepted. An assertion that
+  // fails inside the attempt is thrown here, once the attempt has handed in.
+  async function attempt(goal: string, body: (ask: Ask) => Promise<void>, who: EmployeeDetail = minh): Promise<Seen> {
     script = body;
     seen = { tools: [], error: null };
-    const given = await b.send("POST", "/api/missions", { title: goal, goal, targetEmployeeId: minh.id, whenBusy: "enqueue", deliverables: [{ name: "summary.md", required: true }], acceptanceCriteria: [] }, { "Idempotency-Key": `k-${goal.replace(/[^A-Za-z0-9]/g, "-")}` });
+    const given = await b.send("POST", "/api/missions", { title: goal, goal, targetEmployeeId: who.id, whenBusy: "enqueue", deliverables: [{ name: "summary.md", required: true }], acceptanceCriteria: [] }, { "Idempotency-Key": `k-${goal.replace(/[^A-Za-z0-9]/g, "-")}` });
     assert.equal(given.status, 201, JSON.stringify(given.body));
     const m = await eventually(async () => (await b.get(`/api/missions/${(given.body as MissionAccepted).missionId}`)).body as MissionDetail, (d) => d.handoffs.length === 1, 20_000);
     const root = m.assignments[0] as { id: string; version: number };
@@ -385,6 +389,175 @@ describe("an employee reads the account's mailboxes through Orbit Web's email to
     assert.deepEqual([fake.google.calls.attachment - fetched.google, fake.google.calls.message - fetched.googleMessages], [0, 0], "a mailbox whose attachments were not let be read is not asked");
   });
 
+  test("a message or an attachment named by dots alone is no id: refused before anything is decided or asked, so no request ever names another resource than the one meant", async () => {
+    const m = fake.microsoft.deliver(ADA.subject, { subject: "Dots", attachments: [file("att-dots", "dots.pdf", makePdf(["Dots."]), { contentType: "application/pdf" })] });
+    const decided = async (): Promise<number> => Number((await h.sql("SELECT count(*) AS n FROM governance.audit_events WHERE account_id = $1 AND event_type = 'policy.decision' AND data->>'action' = 'email.read'", [accountId]))[0]?.n ?? 0);
+    const asked = { message: fake.microsoft.calls.message, attachment: fake.microsoft.calls.attachment, decisions: await decided() };
+    const a: Record<string, Answer> = {};
+    await attempt("Read by dots", async (ask) => {
+      a.message = await ask("email_read", { mailbox: ada.id, folder: MS.inbox, message: ".." });
+      a.one = await ask("email_read", { mailbox: ada.id, folder: MS.inbox, message: "." });
+      a.ofDots = await ask("email_attachment", { mailbox: ada.id, folder: MS.inbox, message: "..", attachment: "att-dots" });
+      a.attachment = await ask("email_attachment", { mailbox: ada.id, folder: MS.inbox, message: m.id, attachment: ".." });
+    });
+    for (const [k, field] of [["message", "message"], ["one", "message"], ["ofDots", "message"], ["attachment", "attachment"]] as const) {
+      assert.deepEqual([a[k]?.isError, a[k]?.text], [true, `${field} must be the id email_list, email_search or email_read named.`], k);
+    }
+    assert.deepEqual({ message: fake.microsoft.calls.message, attachment: fake.microsoft.calls.attachment, decisions: await decided() }, asked, "nothing was decided, and the provider was asked nothing");
+  });
+
+  test("a folder is read only while it stands where it may be read: moved into the junk or the trash, deleted, or where it is cannot be told -- refused, and nothing in it is read; moved back, it is read again", async () => {
+    const m = fake.microsoft.deliver(ADA.subject, { subject: "A customer writes", folderIds: [CUSTOMERS], attachments: [file("att-c", "c.pdf", makePdf(["C."]), { contentType: "application/pdf" })] });
+    const folders = fake.microsoft.mailbox(ADA.subject).folders;
+    const customers = folders.find((f) => f.id === CUSTOMERS) as MailFolder;
+    const asked = { standing: fake.microsoft.calls.standing, list: fake.microsoft.calls.list, search: fake.microsoft.calls.search, message: fake.microsoft.calls.message, attachment: fake.microsoft.calls.attachment };
+    const a: Record<string, Answer> = {};
+    const where = { mailbox: ada.id, folder: CUSTOMERS };
+    try {
+      await attempt("Read a folder a person moved", async (ask) => {
+        a.before = await ask("email_list", where);
+        // A person moves it into Deleted Items (deleting a folder in Outlook does as much).
+        customers.kind = "trash";
+        a.trash = await ask("email_list", where);
+        a.search = await ask("email_search", { ...where, text: "customer" });
+        a.read = await ask("email_read", { ...where, message: m.id });
+        a.attachment = await ask("email_attachment", { ...where, message: m.id, attachment: "att-c" });
+        customers.kind = "junk";
+        a.junk = await ask("email_list", where);
+        // Deleted for good.
+        folders.splice(folders.indexOf(customers), 1);
+        a.gone = await ask("email_read", { ...where, message: m.id });
+        // Back where it was, but its way up the mailbox's folders cannot be followed.
+        customers.kind = "other";
+        folders.push(customers);
+        fake.microsoft.untraceable.add(CUSTOMERS);
+        a.unknown = await ask("email_list", where);
+        fake.microsoft.untraceable.delete(CUSTOMERS);
+        a.back = await ask("email_read", { ...where, message: m.id });
+      });
+    } finally {
+      customers.kind = "other";
+      if (!folders.includes(customers)) folders.push(customers);
+      fake.microsoft.untraceable.delete(CUSTOMERS);
+    }
+    assert.ok(a.before?.isError === false && a.before.text.includes("subject: A customer writes\n"), a.before?.text);
+    const said = {
+      set_aside: "That folder of ada@contoso.example is in its junk or its trash now, which no employee is ever let read: nothing in it was read.",
+      gone: "That folder of ada@contoso.example is gone (deleted since you were let read it): nothing in it was read.",
+      unknown: "Orbit Web could not tell where that folder of ada@contoso.example is now, so nothing in it was read: try again later.",
+    };
+    for (const [k, standing] of [["trash", "set_aside"], ["search", "set_aside"], ["read", "set_aside"], ["attachment", "set_aside"], ["junk", "set_aside"], ["gone", "gone"], ["unknown", "unknown"]] as const) {
+      assert.deepEqual([a[k]?.isError, a[k]?.text], [true, said[standing]], k);
+    }
+    assert.ok(a.back?.isError === false && a.back.text.includes("subject: A customer writes\n"), a.back?.text);
+    assert.deepEqual(
+      { standing: fake.microsoft.calls.standing - asked.standing, list: fake.microsoft.calls.list - asked.list, search: fake.microsoft.calls.search - asked.search, message: fake.microsoft.calls.message - asked.message, attachment: fake.microsoft.calls.attachment - asked.attachment },
+      { standing: 9, list: 1, search: 0, message: 1, attachment: 0 },
+      "where the folder stands was asked before every read, and only the two reads of it where it may be read were made",
+    );
+  });
+
+  test("a grant is read again at every call: once its days are up, or while its mailbox's sign-in is lost, the mailbox is neither named nor read -- refused before anything is decided, and the provider is asked nothing", async () => {
+    const where = { mailbox: ada.id, folder: MS.inbox };
+    const decided = async (): Promise<number> => Number((await h.sql("SELECT count(*) AS n FROM governance.audit_events WHERE account_id = $1 AND event_type = 'policy.decision' AND data->>'action' = 'email.read'", [accountId]))[0]?.n ?? 0);
+    const [grant] = await h.sql("SELECT id, created_at, expires_at FROM email.mailbox_grants WHERE account_id = $1 AND employee_id = $2 AND connection_id = $3 AND revoked_at IS NULL", [accountId, minh.id, ada.id]);
+    const [signIn] = await h.sql("SELECT refresh_sealed FROM email.connections WHERE account_id = $1 AND id = $2", [accountId, ada.id]);
+    assert.ok(grant !== undefined && typeof signIn?.refresh_sealed === "string", "Minh may read Ada's mailbox, and its sign-in is kept");
+    // As it was: the grant's id and days, and the sign-in sealed for this connection.
+    const at = (v: unknown): Date | string | null => (v === null || v instanceof Date || typeof v === "string" ? v : String(v));
+    const kept = { id: String(grant.id), createdAt: at(grant.created_at), expiresAt: at(grant.expires_at), sealed: String(signIn.refresh_sealed) };
+    const renew = (): Promise<unknown> => h.sql("UPDATE email.mailbox_grants SET created_at = $2, expires_at = $3 WHERE id = $1", [kept.id, kept.createdAt, kept.expiresAt]);
+    const signBackIn = (): Promise<unknown> => h.sql("UPDATE email.connections SET state = 'connected', refresh_sealed = $3 WHERE account_id = $1 AND id = $2", [accountId, ada.id, kept.sealed]);
+    const asked = { standing: fake.microsoft.calls.standing, list: fake.microsoft.calls.list, message: fake.microsoft.calls.message, decisions: await decided() };
+    const a: Record<string, Answer> = {};
+    try {
+      await attempt("Read while a grant lapses", async (ask) => {
+        a.before = await ask("email_list", where);
+        // Its days are up (a grant is given for 1 to 365 days): nothing took it back, and nothing told the attempt.
+        await h.sql("UPDATE email.mailbox_grants SET created_at = now() - interval '3 days', expires_at = now() - interval '1 day' WHERE id = $1", [kept.id]);
+        a.expired = await ask("email_list", where);
+        a.expiredRead = await ask("email_read", { ...where, message: "AAMkAG-any=" });
+        a.expiredBoxes = await ask("email_mailboxes", {});
+        await renew();
+        a.renewed = await ask("email_list", where);
+        // The provider refused the mailbox's sign-in: a person must sign in again, and until then it is not read.
+        await h.sql("UPDATE email.connections SET state = 'reauth_required', refresh_sealed = NULL WHERE account_id = $1 AND id = $2", [accountId, ada.id]);
+        a.lost = await ask("email_list", where);
+        a.lostBoxes = await ask("email_mailboxes", {});
+        await signBackIn();
+        a.back = await ask("email_list", where);
+      });
+    } finally {
+      await renew();
+      await signBackIn();
+    }
+    for (const k of ["before", "renewed", "back"]) assert.equal(a[k]?.isError, false, `${k}: ${a[k]?.text ?? ""}`);
+    for (const k of ["expired", "expiredRead", "lost"]) assert.deepEqual([a[k]?.isError, a[k]?.text], [true, "You may not read that mailbox: email_mailboxes names those you may."], k);
+    for (const k of ["expiredBoxes", "lostBoxes"]) {
+      const inside = fenced(a[k]?.text ?? "").inside;
+      assert.ok(!inside.includes(ada.id) && !inside.includes(ADA.mailbox) && inside.includes(lin.id), `${k}: ${inside}`);
+    }
+    assert.deepEqual(
+      { standing: fake.microsoft.calls.standing - asked.standing, list: fake.microsoft.calls.list - asked.list, message: fake.microsoft.calls.message - asked.message, decisions: (await decided()) - asked.decisions },
+      { standing: 3, list: 3, message: 0, decisions: 3 },
+      "only the three reads of a live grant were decided and asked",
+    );
+  });
+
+  test("an employee who left is let read nothing, even by a call already on its way: its grant, never taken back, is read again at the call -- and the mailbox is asked nothing", async () => {
+    await give(an, ada, [MS.inbox]);
+    // The context the tool door asks the email tools under in An's attempt: what a call still on its way when An left
+    // would arrive with.
+    let door: GovernanceContext | null = null;
+    const call = port.call.bind(port);
+    port.call = async (ctx, ...rest) => {
+      door = ctx;
+      return call(ctx, ...rest);
+    };
+    const a: Record<string, Answer> = {};
+    try {
+      await attempt("Read before leaving", async (ask) => {
+        a.before = await ask("email_list", { mailbox: ada.id, folder: MS.inbox });
+      }, an);
+    } finally {
+      port.call = call;
+    }
+    assert.equal(a.before?.isError, false, a.before?.text);
+    assert.ok(door !== null, "the tool door asked the email tools");
+    const detail = ok<EmployeeDetail>(await b.get(`/api/employees/${an.id}`));
+    ok<EmployeeDetail>(await b.send("POST", `/api/employees/${an.id}/employment`, { command: "archive", reason: "left the company" }, { "if-match": `"${detail.version}"` }));
+    const asked = { standing: fake.microsoft.calls.standing, list: fake.microsoft.calls.list, message: fake.microsoft.calls.message };
+    const late = await port.call(door, accountId, an.id, "email_list", { mailbox: ada.id, folder: MS.inbox });
+    const lateRead = await port.call(door, accountId, an.id, "email_read", { mailbox: ada.id, folder: MS.inbox, message: "AAMkAG-any=" });
+    for (const r of [late, lateRead]) assert.deepEqual([r.isError, r.text], [true, "You were not let read any of the account's mailboxes: a person lets you on your Access page (Office → your page → Access)."]);
+    assert.deepEqual(await emailTools(an), [], "no email tool is offered to an employee who left");
+    assert.deepEqual({ standing: fake.microsoft.calls.standing, list: fake.microsoft.calls.list, message: fake.microsoft.calls.message }, asked, "the mailbox was asked nothing");
+    const [live] = await h.sql("SELECT count(*) AS n FROM email.mailbox_grants WHERE account_id = $1 AND employee_id = $2 AND revoked_at IS NULL", [accountId, an.id]);
+    assert.equal(Number(live?.n), 1, "leaving took no grant back: what refused the calls is the grant read again at each");
+  });
+
+  test("a read whose decision cannot be recorded is not made: the employee is told something went wrong, and the mailbox is asked nothing", async () => {
+    const audit = h.app.get(AuditService);
+    const record = audit.record.bind(audit);
+    audit.record = async (ctx, input) => {
+      if (input.type === "policy.decision" && (input.data as { action?: unknown } | undefined)?.action === "email.read") throw new Error("the audit chain cannot be written");
+      return record(ctx, input);
+    };
+    const asked = { standing: fake.microsoft.calls.standing, list: fake.microsoft.calls.list, message: fake.microsoft.calls.message, attachment: fake.microsoft.calls.attachment };
+    const a: Record<string, Answer> = {};
+    try {
+      await attempt("Read while nothing can be recorded", async (ask) => {
+        a.list = await ask("email_list", { mailbox: ada.id, folder: MS.inbox });
+        a.read = await ask("email_read", { mailbox: ada.id, folder: MS.inbox, message: "AAMkAG-any=" });
+        a.attachment = await ask("email_attachment", { mailbox: ada.id, folder: MS.inbox, message: "AAMkAG-any=", attachment: "att-report" });
+      });
+    } finally {
+      audit.record = record;
+    }
+    for (const k of ["list", "read", "attachment"]) assert.deepEqual([a[k]?.isError, a[k]?.text], [true, "Something went wrong inside Orbit Web. The server log has the details."], k);
+    assert.deepEqual({ standing: fake.microsoft.calls.standing, list: fake.microsoft.calls.list, message: fake.microsoft.calls.message, attachment: fake.microsoft.calls.attachment }, asked, "the mailbox was asked nothing");
+  });
+
   test("a provider's trouble is said to the employee in Orbit Web's words, with the wait it asked for", async () => {
     fake.microsoft.next.list = new EmailProviderError("throttled", "Listing the folder: Microsoft 365 asks Orbit Web to wait (429)", 2_500);
     const a: Record<string, Answer> = {};
@@ -399,7 +572,7 @@ describe("an employee reads the account's mailboxes through Orbit Web's email to
   test("every read is the account policy's to decide, recorded, before the provider is asked: denied, nothing is asked of the mailbox", async () => {
     const decisions = async (outcome: string): Promise<number> => Number((await h.sql("SELECT count(*) AS n FROM governance.audit_events WHERE account_id = $1 AND event_type = 'policy.decision' AND data->>'action' = 'email.read' AND outcome = $2", [accountId, outcome]))[0]?.n ?? 0);
     assert.ok((await decisions("allow")) >= 20, "every read let be made was decided and recorded");
-    const asked = { list: fake.microsoft.calls.list, message: fake.microsoft.calls.message, attachment: fake.microsoft.calls.attachment };
+    const asked = { standing: fake.microsoft.calls.standing, list: fake.microsoft.calls.list, message: fake.microsoft.calls.message, attachment: fake.microsoft.calls.attachment };
     const denied = await decisions("deny");
     await publish("email.read", "deny");
     const a: Record<string, Answer> = {};
@@ -416,7 +589,7 @@ describe("an employee reads the account's mailboxes through Orbit Web's email to
       assert.equal(a[k]?.isError, true, k);
       assert.match(a[k]?.text ?? "", /^The account's policy in effect does not let you read ada@contoso\.example \(.+; decision dec-[0-9a-f-]+\)\.$/, k);
     }
-    assert.deepEqual({ list: fake.microsoft.calls.list, message: fake.microsoft.calls.message, attachment: fake.microsoft.calls.attachment }, asked, "the provider was asked nothing");
+    assert.deepEqual({ standing: fake.microsoft.calls.standing, list: fake.microsoft.calls.list, message: fake.microsoft.calls.message, attachment: fake.microsoft.calls.attachment }, asked, "the provider was asked nothing");
     assert.equal((await decisions("deny")) - denied, 3, "each denial was recorded");
     const [resource] = await h.sql("SELECT data->>'resource' AS r FROM governance.audit_events WHERE account_id = $1 AND event_type = 'policy.decision' AND data->>'action' = 'email.read' AND outcome = 'deny' ORDER BY recorded_at DESC, seq DESC LIMIT 1", [accountId]);
     assert.equal(resource?.r, `email:${ada.id}/${MS.inbox}`);

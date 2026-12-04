@@ -134,6 +134,11 @@ export class AuditStore {
     await this.db.query("INSERT INTO audit_chains (id, account_id, head_seq, head_hash) VALUES ($1, $2, 0, NULL) ON CONFLICT (id) DO NOTHING", [chainOf(accountId), accountId]);
   }
 
+  // The account's chain, held by the caller's transaction until it ends (see AuditService.holdChain).
+  async hold(accountId: string | null): Promise<void> {
+    if ((await this.db.one("SELECT head_seq FROM audit_chains WHERE id = $1 FOR UPDATE", [chainOf(accountId)])) === null) throw new Error(`no audit chain ${chainOf(accountId)}`);
+  }
+
   async head(accountId: string | null): Promise<{ seq: number; hash: string } | null> {
     const row = await this.db.one("SELECT head_seq, head_hash FROM audit_chains WHERE id = $1", [chainOf(accountId)]);
     return row === null || Number(row.head_seq) === 0 ? null : { seq: Number(row.head_seq), hash: str(row.head_hash) };

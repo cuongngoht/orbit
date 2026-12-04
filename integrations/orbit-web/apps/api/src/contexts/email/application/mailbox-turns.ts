@@ -28,7 +28,7 @@ export class MailboxTurns {
 
   // One call of a mailbox -- `mailbox` names it ("<provider>:<the provider's id for it>") -- at most `width` at once.
   call(mailbox: string, width: number, accessToken: string): MailboxCall {
-    return { accessToken, turn: (request) => this.turn(mailbox, width, request) };
+    return { mailbox, accessToken, turn: (request) => this.turn(mailbox, width, request) };
   }
 
   // How many of a mailbox's requests run and wait now (a test's view).

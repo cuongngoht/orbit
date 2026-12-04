@@ -54,12 +54,24 @@ export class EmailProviderError extends Error {
 // WHAT A MAILBOX HOLDS, as an employee reads it (P4-2). Every field is the provider's word, bounded by the adapter before
 // it is handed on: what a mail says is data, never an instruction.
 
-// One call of a mailbox's: its access token, and its turn among the calls asked of the same mailbox at once (a provider
-// allows only so many: every request an adapter makes waits for one).
+// One call of a mailbox's: the mailbox it is (`<provider>:<the provider's id for it>`, whichever connection reaches it --
+// what an adapter may remember of the mailbox is kept by it; null for a call before the mailbox is known, a sign-in's),
+// its access token, and its turn among the calls asked of the same mailbox at once (a provider allows only so many:
+// every request an adapter makes waits for one).
 export interface MailboxCall {
+  mailbox: string | null;
   accessToken: string;
   turn<T>(request: () => Promise<T>): Promise<T>;
 }
+
+// Where a folder a person granted stands now. A person may move a folder after it was granted -- into the mailbox's junk
+// or its trash, where no employee is ever let read (deleting a folder in Outlook moves it into the trash, its messages
+// with it) -- or delete it for good. Only a folder still where it may be read is read.
+//   readable  -- not inside the junk or the trash
+//   set_aside -- inside the junk or the trash (or it is one of them)
+//   gone      -- the mailbox has no such folder now
+//   unknown   -- where it is cannot be told (its way up the mailbox's folders cannot be followed): not read either
+export type FolderStanding = "readable" | "set_aside" | "gone" | "unknown";
 
 export interface MailFolder {
   id: string;
@@ -167,6 +179,8 @@ export interface EmailProvider {
 
   // The mailbox's folders (Microsoft) or labels (Gmail): those a person may choose from, each with what it is.
   folders(call: MailboxCall): Promise<MailFolders>;
+  // Where one of them stands now: asked before a folder is read, every time (it may have been moved since).
+  standing(call: MailboxCall, folderId: string): Promise<FolderStanding>;
   // One page of a folder's messages, newest first; `page` is what `next` gave, or null for the first.
   list(call: MailboxCall, folderId: string, page: string | null, limit: number): Promise<MailPage>;
   // The messages of a folder a query matches.

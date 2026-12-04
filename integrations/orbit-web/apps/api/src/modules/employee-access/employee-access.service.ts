@@ -7,7 +7,9 @@
 // happens before anything is written), then every grant is written with its record in one transaction -- a record that
 // cannot be written takes the whole change with it -- one change of an employee's access at a time. Once it is
 // committed, whoever keeps live attempts honest is told (the access hooks), and every ask an employee makes reads its
-// grants again.
+// grants again. The transaction holds the account's audit chain before it locks anything: a disconnect, a sign-in again
+// or a change of the employment, which hold it from their decision on, then wait for the change or it for them -- never
+// each for the other.
 import { HttpStatus, Inject, Injectable } from "@nestjs/common";
 import { ACCESS_CONNECTOR_LABELS, ACCESS_CONNECTORS, checkUpdateEmployeeAccess, type AccessConnector, type EmployeeAccess, type GrantedRepository, type UpdateConnectorAccess, type UpdateKnowledgeAccess } from "@orbit-web/contracts";
 import { accepted, ApiError } from "../../common/errors.js";
@@ -61,6 +63,7 @@ export class EmployeeAccessService {
     for (const k of asked.knowledge) writes.push(await this.knowledge(actor, employeeId, name, servers, k));
     for (const m of asked.mailboxes) writes.push(await this.mailboxes.prepare(actor, employeeId, name, m));
     await this.db.tx(async () => {
+      await this.audit.holdChain(accountId);
       // One employee's access changes one at a time: a change made meanwhile waits for this one, then replaces what it
       // wrote (each section revokes its live grant before it writes the next, and only one may be live).
       await this.db.one("SELECT id FROM workforce.employees WHERE account_id = $1 AND id = $2 FOR NO KEY UPDATE", [accountId, employeeId]);

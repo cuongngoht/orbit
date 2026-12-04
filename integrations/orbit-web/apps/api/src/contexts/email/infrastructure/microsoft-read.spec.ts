@@ -7,17 +7,18 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { EgressError } from "../../../infra/egress/pinned-request.js";
 import { json, routedHttp, scriptedHttp, text, type Scripted } from "../../../testing/scripted-http.js";
-import { EmailProviderError, type MailboxCall } from "../application/email-provider.port.js";
+import { EmailProviderError, type FolderStanding, type MailboxCall } from "../application/email-provider.port.js";
 import type { HttpRequest } from "./http.js";
-import { GRAPH, kqlOf, MicrosoftMail } from "./microsoft.js";
+import { FOLDER_DEPTH, GRAPH, kqlOf, MARKED_MAILBOXES, MicrosoftMail } from "./microsoft.js";
 
 const CLIENT = { clientId: "11111111-2222-3333-4444-555555555555", clientSecret: "Client-Secret-Value", tenant: "organizations" };
 const TOKEN = "at-graph-token";
 const FILE = "#microsoft.graph.fileAttachment";
 
-function counted(): { call: MailboxCall; turns: () => number } {
+function counted(mailbox: string | null = "microsoft:ada"): { call: MailboxCall; turns: () => number } {
   let turns = 0;
   const call: MailboxCall = {
+    mailbox,
     accessToken: TOKEN,
     turn: (request) => {
       turns += 1;
@@ -134,6 +135,103 @@ test("a mailbox with more folders than Orbit Web lists says so: two hundred at m
   assert.equal(nested.truncated, true);
   assert.equal(deep.asked.filter((r) => !r.url.includes("?$select=id")).length, 30);
   assert.ok(nested.folders.every((f) => f.name.length <= 200));
+});
+
+// WHERE A FOLDER STANDS: read up its parents to a folder every mailbox has. The marks are Graph's well-known folders;
+// each other folder's parent is Graph's answer for it (a folder this table does not name, Graph does not have; null:
+// Graph names no parent).
+const MARKS = ["msgfolderroot", "inbox", "sentitems", "drafts", "junkemail", "deleteditems"] as const;
+const markRoutes = (except: readonly string[] = []): Array<[string, Scripted]> => MARKS.filter((n) => !except.includes(n)).map((n): [string, Scripted] => [`${GRAPH}/me/mailFolders/${n}?$select=id`, json(200, { id: `F-${n}` })]);
+const WALK = /^https:\/\/graph\.microsoft\.com\/v1\.0\/me\/mailFolders\/([^/?]+)\?\$select=id,parentFolderId$/;
+const walkRoute = (parents: Record<string, string | null>): [RegExp, Scripted] => [
+  WALK,
+  (r) => {
+    const id = decodeURIComponent(WALK.exec(r.url)?.[1] ?? "");
+    const parent = parents[id];
+    return parent === undefined ? json(404, { error: { code: "ErrorItemNotFound" } }) : json(200, { id, ...(parent === null ? {} : { parentFolderId: parent }) });
+  },
+];
+const markRequests = (asked: HttpRequest[]): number => asked.filter((r) => r.url.endsWith("?$select=id")).length;
+
+test("where a granted folder stands now, read up its parents: below the top, the inbox, sent items or drafts it is read; inside junk or deleted items it is set aside; one Graph does not have is gone; a way up that cannot be followed is not known", async () => {
+  const parents: Record<string, string | null> = {
+    "F-CUST": "F-inbox",
+    "F-PROJ": "F-msgfolderroot",
+    "F-ARCH": "F-msgfolderroot",
+    "F-OLD": "F-ARCH",
+    "F-BIN": "F-PROJ2",
+    "F-PROJ2": "F-deleteditems",
+    "F-JQ": "F-junkemail",
+    "F-ORPHAN": null,
+    "F-LOST": "F-NOWHERE",
+    "F-A": "F-B",
+    "F-B": "F-A",
+    ...Object.fromEntries(Array.from({ length: 40 }, (_, i) => [`F-D${i}`, i === 39 ? "F-msgfolderroot" : `F-D${i + 1}`])),
+  };
+  const { port, asked } = routedHttp([...markRoutes(), walkRoute(parents)]);
+  const ms = new MicrosoftMail(CLIENT, port);
+  const { call, turns } = counted();
+  const walked = (): number => asked.filter((r) => WALK.test(r.url)).length;
+  const cases: Array<[string, FolderStanding, number]> = [
+    ["F-inbox", "readable", 0],
+    ["F-CUST", "readable", 1],
+    ["F-PROJ", "readable", 1],
+    // The archive is walked past, to the top.
+    ["F-OLD", "readable", 2],
+    // A folder a person moved into deleted items (deleting one moves it there), inside a folder of its own there.
+    ["F-BIN", "set_aside", 2],
+    ["F-JQ", "set_aside", 1],
+    ["F-deleteditems", "set_aside", 0],
+    ["F-GONE", "gone", 1],
+    ["F-ORPHAN", "unknown", 1],
+    ["F-LOST", "unknown", 2],
+    ["F-A", "unknown", 2],
+    // Forty deep: Orbit Web reads FOLDER_DEPTH of its parents, then says it cannot tell.
+    ["F-D0", "unknown", FOLDER_DEPTH],
+  ];
+  for (const [id, standing, requests] of cases) {
+    const before = walked();
+    assert.equal(await ms.standing(call, id), standing, id);
+    assert.equal(walked() - before, requests, `${id}: folders read`);
+  }
+  assert.equal(markRequests(asked), MARKS.length, "the folders every mailbox has were asked once for the mailbox");
+  everyRequest(asked);
+  assert.equal(turns(), asked.length, "every request waited for its turn");
+  assert.deepEqual(at(asked.find((r) => WALK.test(r.url))?.url), { path: "/v1.0/me/mailFolders/F-CUST", params: { $select: "id,parentFolderId" } });
+  // Another mailbox has marks of its own; a call that is no mailbox's (a sign-in's) asks them every time.
+  await ms.standing(counted("microsoft:grace").call, "F-CUST");
+  assert.equal(markRequests(asked), 2 * MARKS.length);
+  await ms.standing(counted(null).call, "F-CUST");
+  await ms.standing(counted(null).call, "F-CUST");
+  assert.equal(markRequests(asked), 4 * MARKS.length);
+});
+
+test("where a folder stands is not known in a mailbox whose junk or trash cannot be found; marks asked at once are asked once, marks that could not be asked are asked again, and a process remembers so many mailboxes' marks", async () => {
+  // A mailbox whose deleted items Graph does not find: no folder of it is said to stand anywhere.
+  const noTrash = routedHttp([...markRoutes(["deleteditems"]), [`${GRAPH}/me/mailFolders/deleteditems?$select=id`, json(404, { error: { code: "ErrorItemNotFound" } })], walkRoute({ "F-CUST": "F-inbox" })]);
+  assert.equal(await new MicrosoftMail(CLIENT, noTrash.port).standing(counted().call, "F-CUST"), "unknown");
+  // Graph asks Orbit Web to wait while the marks are asked: the read is refused with the wait, and the marks are asked again.
+  let waits = 1;
+  const flaky = routedHttp([
+    [`${GRAPH}/me/mailFolders/msgfolderroot?$select=id`, () => (waits-- > 0 ? json(429, {}, { "retry-after": "2" }) : json(200, { id: "F-msgfolderroot" }))],
+    ...markRoutes(["msgfolderroot"]),
+    walkRoute({ "F-CUST": "F-inbox" }),
+  ]);
+  const ms = new MicrosoftMail(CLIENT, flaky.port);
+  const { call } = counted();
+  const err = await refused(ms.standing(call, "F-CUST"), /^Finding where the folder is: Microsoft Graph asks Orbit Web to wait \(429\)/);
+  assert.deepEqual([err.problem, err.retryAfterMs], ["throttled", 2_000]);
+  assert.deepEqual(await Promise.all([ms.standing(call, "F-CUST"), ms.standing(call, "F-inbox")]), ["readable", "readable"]);
+  assert.equal(markRequests(flaky.asked), 2 * MARKS.length, "asked again once, for both reads asking at once");
+  // MARKED_MAILBOXES mailboxes are remembered; one more, and the one remembered longest ago is asked again.
+  const many = routedHttp([...markRoutes(), walkRoute({})]);
+  const wide = new MicrosoftMail(CLIENT, many.port);
+  for (let i = 0; i <= MARKED_MAILBOXES; i += 1) await wide.standing(counted(`microsoft:m${i}`).call, "F-inbox");
+  assert.equal(markRequests(many.asked), (MARKED_MAILBOXES + 1) * MARKS.length);
+  await wide.standing(counted(`microsoft:m${MARKED_MAILBOXES}`).call, "F-inbox");
+  assert.equal(markRequests(many.asked), (MARKED_MAILBOXES + 1) * MARKS.length, "the last remembered still is");
+  await wide.standing(counted("microsoft:m0").call, "F-inbox");
+  assert.equal(markRequests(many.asked), (MARKED_MAILBOXES + 2) * MARKS.length, "the first was forgotten");
 });
 
 test("a folder's messages, newest first, each field bounded -- and the next page only by Graph's own link, kept whole", async () => {
@@ -324,7 +422,7 @@ test("a read's failures are the problems they are; a mailbox too busy to ask is 
   }
   const busy = new EmailProviderError("throttled", "The mailbox is busy with Orbit Web's other requests of it: ask again shortly", 15_000);
   const ms = new MicrosoftMail(CLIENT, scriptedHttp().port);
-  const err = await refused(ms.folders({ accessToken: TOKEN, turn: () => Promise.reject(busy) }), /busy/);
+  const err = await refused(ms.folders({ mailbox: "microsoft:ada", accessToken: TOKEN, turn: () => Promise.reject(busy) }), /busy/);
   assert.equal(err, busy);
 });
 
@@ -336,6 +434,11 @@ test("a refusal is always a rejected promise -- never a throw a caller chaining 
     ["search by query", (ms, call) => ms.search(call, "F-INBOX", unsafe, null, 10)],
     ["message", (ms, call) => ms.message(call, "has space", 100)],
     ["attachment", (ms, call) => ms.attachment(call, "m1", "has space", 100)],
+    // Dots alone would be a path's own "." or "..": Graph would be asked for another resource than the one named.
+    ["message named by dots", (ms, call) => ms.message(call, "..", 100)],
+    ["attachment of a message named by dots", (ms, call) => ms.attachment(call, ".", "a1", 100)],
+    ["attachment named by dots", (ms, call) => ms.attachment(call, "m1", "..", 100)],
+    ["where a folder is", (ms, call) => ms.standing(call, "../me/messages")],
   ];
   for (const [name, ask] of calls) {
     const { http, ms, call } = scripted();

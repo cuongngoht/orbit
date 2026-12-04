@@ -16,7 +16,7 @@
 // request against the installation's quota (a message read whole costs more than its metadata): Orbit Web asks five of
 // one mailbox at once (`concurrency`).
 import { EMAIL_LIMITS, isMailFolderId, type MailFolderKind } from "@orbit-web/contracts";
-import type { EmailProvider, EmailIdentity, EmailTokens, MailAttachmentContent, MailboxCall, MailFolder, MailFolders, MailMessage, MailPage, MailQuery, MailSummary } from "../application/email-provider.port.js";
+import type { EmailIdentity, EmailProvider, EmailTokens, FolderStanding, MailAttachmentContent, MailboxCall, MailFolder, MailFolders, MailMessage, MailPage, MailQuery, MailSummary } from "../application/email-provider.port.js";
 import { EmailProviderError } from "../application/email-provider.port.js";
 import { isSafeQuery, queryDay, queryWords } from "../application/mail-query.js";
 import type { HttpAnswer, HttpPort } from "./http.js";
@@ -65,7 +65,7 @@ interface Ask {
 }
 
 // The provider's direct line: identity is asked while a sign-in finishes, before any mailbox's turn exists.
-const direct = (accessToken: string): MailboxCall => ({ accessToken, turn: (request) => request() });
+const direct = (accessToken: string): MailboxCall => ({ mailbox: null, accessToken, turn: (request) => request() });
 
 export class GoogleMail implements EmailProvider {
   readonly kind = "google" as const;
@@ -135,6 +135,14 @@ export class GoogleMail implements EmailProvider {
   // async, so that a refusal (a search that is not Orbit Web's) is a rejection, never a throw.
   async list(call: MailboxCall, labelId: string, page: string | null, limit: number): Promise<MailPage> {
     return this.listed(call, labelId, null, page, limit, "Listing the label's messages");
+  }
+
+  // A label is never inside another (Gmail's "a/b" is only a label's name), and spam and trash are labels of their own
+  // that a message is read with (MailSummary.setAside: never read): a label stands where it was granted, and Gmail is
+  // asked nothing. (async, so that a refusal is a rejection, never a throw.)
+  async standing(_call: MailboxCall, labelId: string): Promise<FolderStanding> {
+    if (!isMailFolderId(labelId)) throw new EmailProviderError("refused", "Finding where the label is: that is not a label's id");
+    return "readable";
   }
 
   async search(call: MailboxCall, labelId: string, q: MailQuery, page: string | null, limit: number): Promise<MailPage> {

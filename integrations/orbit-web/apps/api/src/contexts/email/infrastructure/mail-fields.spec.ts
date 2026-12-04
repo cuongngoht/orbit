@@ -12,9 +12,10 @@ test("a text is cut at the bound, never between the halves of a character outsid
   assert.equal(cut("\u{1F4E7}", 0), "");
 });
 
-test("an id is printable characters without a space; a date is one; a size is a whole number", () => {
+test("an id is printable characters without a space, never dots alone (a path's \".\" or \"..\"); a date is one; a size is a whole number", () => {
   assert.equal(idOf("AAMkAD+/=-_"), "AAMkAD+/=-_");
-  for (const bad of ["", "has space", "new\nline", "é", 7, null, "x".repeat(1025)]) assert.equal(idOf(bad), null, String(bad));
+  assert.deepEqual([idOf("a.b"), idOf(".a"), idOf("a..")], ["a.b", ".a", "a.."]);
+  for (const bad of ["", "has space", "new\nline", "é", 7, null, "x".repeat(1025), ".", "..", "..."]) assert.equal(idOf(bad), null, String(bad));
   assert.deepEqual([dateOf("2026-12-03T09:00:00Z"), dateOf(0), dateOf("yesterday"), dateOf(Number.NaN), dateOf(-1), dateOf(null)], ["2026-12-03T09:00:00.000Z", "1970-01-01T00:00:00.000Z", null, null, null, null]);
   assert.deepEqual([sizeOf(10), sizeOf(-1), sizeOf(1.5), sizeOf("10")], [10, 0, 0, 0]);
 });

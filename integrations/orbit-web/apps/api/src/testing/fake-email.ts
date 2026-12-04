@@ -18,6 +18,7 @@ import {
   type EmailProvider,
   type EmailProviderRegistry,
   type EmailTokens,
+  type FolderStanding,
   type MailAddress,
   type MailAttachmentContent,
   type MailboxCall,
@@ -58,7 +59,7 @@ interface Grant {
   revoked: boolean;
 }
 
-type Asked = "exchange" | "refresh" | "identity" | "revoke" | "folders" | "list" | "search" | "message" | "attachment";
+type Asked = "exchange" | "refresh" | "identity" | "revoke" | "folders" | "standing" | "list" | "search" | "message" | "attachment";
 
 // A message a mailbox holds, as a test writes it.
 export interface FakeMessage {
@@ -110,7 +111,7 @@ export class FakeMailProvider implements EmailProvider {
   readonly revoke: ((refreshToken: string) => Promise<void>) | null;
   // Every code, token and verifier this provider handed out or was handed.
   readonly secrets = new Set<string>();
-  readonly calls: Record<Asked, number> = { exchange: 0, refresh: 0, identity: 0, revoke: 0, folders: 0, list: 0, search: 0, message: 0, attachment: 0 };
+  readonly calls: Record<Asked, number> = { exchange: 0, refresh: 0, identity: 0, revoke: 0, folders: 0, standing: 0, list: 0, search: 0, message: 0, attachment: 0 };
   // The refresh tokens Orbit Web asked this provider to end.
   readonly revoked: string[] = [];
   // What the provider answers the next time it is asked (each used once).
@@ -120,6 +121,9 @@ export class FakeMailProvider implements EmailProvider {
   readonly behaviour = { saysScopes: true, lasting: true, rotates: false, accessMs: 3_600_000 };
   // A mailbox whose sign-ins now reach another (by the first's subject): what `identity` answers for them.
   readonly moved = new Map<string, FakeMailbox>();
+  // Folders whose way up the mailbox's folders the provider cannot follow (Graph's, when a parent is not answered): where
+  // they stand is not known.
+  readonly untraceable = new Set<string>();
   // Every address a person was sent to sign in at, newest last.
   readonly asked: URL[] = [];
   private readonly authorizations = new Map<string, Authorization>();
@@ -186,6 +190,19 @@ export class FakeMailProvider implements EmailProvider {
     return call.turn(async () => {
       const box = await this.reading("folders", call.accessToken);
       return { folders: box.folders.map((f) => ({ ...f })), truncated: false };
+    });
+  }
+
+  // Where a folder stands, as the real adapters find out: gone when the mailbox has no such folder, set aside when it is
+  // junk or trash -- or inside them: a test gives a folder a person moved there the kind it has now -- and not known
+  // when the test made it so. A Gmail label is never inside another, so Gmail is asked nothing, as the real one is not.
+  standing(call: MailboxCall, folderId: string): Promise<FolderStanding> {
+    if (this.kind === "google") return Promise.resolve("readable");
+    return call.turn(async () => {
+      const f = (await this.reading("standing", call.accessToken)).folders.find((x) => x.id === folderId);
+      if (f === undefined) return "gone";
+      if (f.kind === "junk" || f.kind === "trash") return "set_aside";
+      return this.untraceable.has(folderId) ? "unknown" : "readable";
     });
   }
 

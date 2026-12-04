@@ -200,9 +200,11 @@ export class EmailConnectionsService {
     this.person(actor);
     const orbitId = actor.command.orbitId;
     const { ended, revoked } = await this.governance.command(actor, "email.connection.disconnect", id, async () => {
+      // Decided (and recorded) before the connection is locked, as a sign-in again and a change of an employee's access
+      // hold the account's audit chain before they lock it: they wait for one another, never each for the other.
+      await this.governance.authorize(actor, "connection.manage", `email:${id}`, { connection: "email" });
       const c = await this.record(orbitId, id, "update");
       if (c.view.version !== expectedVersion) throw stale("This mailbox connection changed since you read it: load the latest.", { version: c.view.version });
-      await this.governance.authorize(actor, "connection.manage", `email:${id}`, { connection: "email" });
       if (c.view.state === "disconnected") throw conflictWith("connection_disconnected", "This mailbox is already disconnected.");
       const at = now();
       await this.connections.disconnect(orbitId, id, actor.command.actor, at);

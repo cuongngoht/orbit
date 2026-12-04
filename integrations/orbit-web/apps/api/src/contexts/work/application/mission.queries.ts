@@ -177,7 +177,11 @@ function sentenceOf(type: string, p: Record<string, unknown>): string {
     case "ResourcesReleased":
       return "The attempt's resources were released.";
     case "DeskPublished":
-      return p.published === true ? `Published to the employee's desk (${num("changed")} file(s) changed).` : `Not published to the employee's desk: ${str("reason")}`;
+      if (p.published === true) return `Published to the employee's desk${typeof p.by === "string" ? " by its owner, once the desk could hold it" : ""} (${num("changed")} file(s) changed).`;
+      if (p.state === "kept") return `Kept with its workspace: the employee's desk could not take it (${str("reason")}). The employee's next work waits for your word in Needs me.`;
+      return `Not published to the employee's desk: ${str("reason")}`;
+    case "DeskTreeLetGo":
+      return "Let go: it never reaches the employee's desk, and its workspace goes.";
     case "StaleResultRejected":
       return "A result of a replaced attempt was kept as history, not acted on.";
     case "AssignmentDelegated":

@@ -16,6 +16,7 @@
 //
 // Every operation is idempotent by the ids it is given (a retry after a crash finds what the first call made), and a
 // stop or a removal is VERIFIED (read back from the runtime) before the worker releases what the attempt held.
+import type { PublishResult } from "../infrastructure/sandbox/allocator-protocol.js";
 import type { AttemptRuntimeSecurity, RuntimeHostProbe, RuntimePull } from "../infrastructure/sandbox/runtime-security-wire.js";
 import type { DeskCleanRequest, DeskEntry, EnforcementLevel, ProtectionEvidence, ResourceProfile, SandboxAttestation, StorageArea, StorageCapability, UsageView } from "@orbit-web/contracts";
 import type { ProcessPort } from "../../../infra/process/process.port.js";
@@ -197,9 +198,12 @@ export interface SandboxProvider {
   // The assignment's workspace (disk-backed scratch with its quota), seeded from the desk on first use; kept across the
   // attempts of one assignment (a revision continues in the same work tree) until the assignment ends.
   prepareWorkspace(ids: SandboxIds, assignmentId: string, scratchMiB: number): Promise<AreaState>;
-  // On acceptance: the workspace's changes are published to the desk if the desk is still at `expectedDeskVersion`.
-  // Its answer names the first changed paths (a bounded list) and how many there were (`changedTotal`).
-  publishWorkspace(ids: SandboxIds, assignmentId: string, expectedDeskVersion: number): Promise<{ published: boolean; deskVersion: number; changed: string[]; changedTotal: number; reason: string | null }>;
+  // On acceptance: the desk becomes a MIRROR of the workspace's work tree -- what left the tree leaves the desk -- if the
+  // desk is still at `expectedDeskVersion` AND the tree was made from that very version (one made from an older desk
+  // would put back what later accepted work changed: refused "moved"), within the desk's quota ("quota"). Its answer
+  // names the first changed paths (a bounded list), how many there were (`changedTotal`) and, when published, what the
+  // desk holds now by digest. Asked again for the assignment that produced the desk's version, it answers the same.
+  publishWorkspace(ids: SandboxIds, assignmentId: string, expectedDeskVersion: number): Promise<PublishResult>;
   // When the assignment ends: its workspace is removed (verified).
   removeWorkspace(ids: SandboxIds, assignmentId: string): Promise<{ gone: boolean; detail: string }>;
 

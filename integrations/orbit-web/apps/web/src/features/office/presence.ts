@@ -61,6 +61,7 @@ const WAIT: Record<WaitReason, MessageKey> = {
   recovering: "office.presence.wait.recovering",
   cancelling: "office.presence.wait.cancelling",
   suspended: "office.presence.wait.suspended",
+  desk_publication: "office.presence.wait.desk_publication",
 };
 
 // Who a count of waits is for, as a heading says it.

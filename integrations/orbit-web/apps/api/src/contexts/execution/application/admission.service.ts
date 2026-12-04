@@ -13,7 +13,11 @@
 // OF AN EMPLOYEE AT A TIME, both ways: a conversation run waits while an attempt of its employee is live, an attempt
 // waits while a conversation run of its employee is, and one pass admits at most one run of an employee. One that can
 // never start fails with why -- never a Needs-me item: its caller says it where it was asked.
-import { Inject, Injectable, Logger } from "@nestjs/common";
+//
+// THE DESK FIRST (0.8.2): an attempt of an employee whose accepted work has not reached its desk waits -- for the
+// publication Orbit Web finishes, or for the owner to publish or let go a tree the desk could not take -- because once
+// admitted it never waits again, and its work tree would be made from a desk without what was accepted.
+import { Inject, Injectable, Logger, Optional } from "@nestjs/common";
 import type { ResourceProfile } from "@orbit-web/contracts";
 import { Db, jsonParam, type Row } from "../../../infra/db/db.js";
 import { AuditService } from "../../../modules/governance/audit.service.js";
@@ -22,6 +26,7 @@ import { Outbox } from "../../shared/infrastructure/outbox.js";
 import { decideAdmissions, type AccountState, type Candidate, type HostState, type Verdict } from "../domain/admission.js";
 import { ConversationRunRepository, conversationRunOf, type ConversationRunRecord } from "../infrastructure/conversation-runs.repository.js";
 import { ResourcesService, SYSTEM_ACCOUNT } from "./resources.service.js";
+import { SANDBOX_PROVIDER, type SandboxProvider } from "./sandbox.port.js";
 
 export interface AdmissionPolicy {
   agingMinutes: number;
@@ -63,6 +68,11 @@ const ATTEMPT_BEHIND = "Its employee is running other work now: this attempt sta
 const PREVIOUS_ATTEMPT = "Its previous attempt is still stopping: this one starts once that attempt has ended.";
 // ... and one whose previous attempt's end could not be established (its worker went away): it waits for that too.
 const PREVIOUS_UNKNOWN = "Whether its previous attempt still runs could not be established: Orbit Web keeps checking, and this one starts once that attempt is gone.";
+// An attempt whose employee's accepted work has not reached its desk (0.8.2): started now, its work tree would be made
+// from a desk without what was accepted. It waits for the publication -- Orbit Web's to finish -- or, for a tree the desk
+// could not take, for the owner to publish it or let it go (Needs me).
+const DESK_PUBLISHING = "Its employee's accepted work is still being published to its desk: this attempt starts from the desk once it holds that work.";
+const DESK_KEPT = "Its employee's desk could not take accepted work: this attempt waits until you publish that work or let it go (Needs me).";
 
 interface PendingRow {
   run: Row;
@@ -75,12 +85,21 @@ interface PendingRow {
   busy: boolean;
   // The state of this assignment's own previous attempt that has not ended (null: none) -- still stopping, or not known.
   previous: string | null;
+  // Accepted work of its employee that has not reached the desk (0.8.2): a tree kept for the owner, or a publication still
+  // to happen. Null: none (or no sandbox provider here, which publishes nothing).
+  desk: "kept" | "publishing" | null;
 }
 
-// Why an attempt held behind another live run waits.
-function behind(p: PendingRow): Exclude<Verdict, { kind: "admit" }> {
-  const why = p.previous === null ? { code: "employee_running", reason: ATTEMPT_BEHIND } : { code: "previous_attempt", reason: p.previous === "unknown" ? PREVIOUS_UNKNOWN : PREVIOUS_ATTEMPT };
-  return { kind: "wait", runId: String(p.run.id), orbitId: String(p.run.account_id), ...why };
+type Held = Exclude<Verdict, { kind: "admit" }>;
+
+// Why an attempt that is no candidate waits: a tree kept for the owner first (a person's to answer), then another live
+// run of its employee or its own previous attempt, then a publication Orbit Web is finishing. Null: a candidate.
+function heldBy(p: PendingRow): Held | null {
+  const at = { kind: "wait" as const, runId: String(p.run.id), orbitId: String(p.run.account_id) };
+  if (p.desk === "kept") return { ...at, code: "desk_kept", reason: DESK_KEPT };
+  if (p.busy) return { ...at, ...(p.previous === null ? { code: "employee_running", reason: ATTEMPT_BEHIND } : { code: "previous_attempt", reason: p.previous === "unknown" ? PREVIOUS_UNKNOWN : PREVIOUS_ATTEMPT }) };
+  if (p.desk === "publishing") return { ...at, code: "desk_publishing", reason: DESK_PUBLISHING };
+  return null;
 }
 
 @Injectable()
@@ -93,6 +112,7 @@ export class AdmissionService {
     @Inject(Outbox) private readonly outbox: Outbox,
     @Inject(AuditService) private readonly audit: AuditService,
     @Inject(ConversationRunRepository) private readonly conversations: ConversationRunRepository,
+    @Optional() @Inject(SANDBOX_PROVIDER) private readonly provider: SandboxProvider | null = null,
   ) {}
 
   // One pass. The admitted runs are leased to `owner` (the worker that will dispatch them).
@@ -109,10 +129,13 @@ export class AdmissionService {
       }
       // One live run per employee, and one started attempt per assignment: an attempt whose employee runs something else
       // now, or whose own previous attempt is still stopping, is no candidate -- it waits, saying why (its code and words
-      // written only when they changed).
+      // written only when they changed). So is one whose employee's accepted work has not reached its desk (0.8.2).
       // An attempt that can never start as configured keeps that verdict and its open decision meanwhile.
-      for (const p of all.filter((x) => x.busy && String(x.run.state) !== "unschedulable")) await this.hold(p, behind(p));
-      const pending = all.filter((x) => !x.busy);
+      for (const p of all) {
+        const why = heldBy(p);
+        if (why !== null && String(p.run.state) !== "unschedulable") await this.hold(p, why);
+      }
+      const pending = all.filter((x) => heldBy(x) === null);
       const free = conversations.filter((x) => !x.busy);
       const accounts = new Map<string, AccountState>();
       for (const id of [...new Set([...pending.map((p) => String(p.run.account_id)), ...free.map((c) => c.run.orbitId)])].sort()) {
@@ -219,24 +242,47 @@ export class AdmissionService {
 
   private async pending(): Promise<PendingRow[]> {
     const rows = await this.db.query(
-      `SELECT r.*, e.resource_revision AS current_resources, er.profile AS resource_profile, a.mission_id,
+      `SELECT r.*, e.resource_revision AS current_resources, er.profile AS resource_profile, a.mission_id, b.busy, d.desk,
               EXISTS (SELECT 1 FROM workforce.storage_usage su WHERE su.account_id = r.account_id AND su.category = 'scratch' AND su.owner_ref = r.assignment_id::text) AS scratch_committed,
-              -- One live run per employee: a new attempt waits until its employee's previous one -- an attempt, or its
-              -- answer in CEO Chat -- has ended; and one started attempt per assignment (one_started_run): a new attempt
-              -- waits until its own previous one, still stopping, has ended.
-              (EXISTS (SELECT 1 FROM workforce.runs o WHERE o.account_id = r.account_id AND o.employee_id = r.employee_id AND o.id <> r.id AND o.state IN ('starting', 'running', 'unknown'))
-               OR EXISTS (SELECT 1 FROM workforce.conversation_runs c WHERE c.account_id = r.account_id AND c.employee_id = r.employee_id AND c.state IN ('starting', 'running'))
-               OR EXISTS (SELECT 1 FROM workforce.runs o WHERE o.account_id = r.account_id AND o.assignment_id = r.assignment_id AND o.id <> r.id AND o.state IN ('starting', 'running', 'unknown'))) AS busy,
               (SELECT o.state FROM workforce.runs o WHERE o.account_id = r.account_id AND o.assignment_id = r.assignment_id AND o.id <> r.id AND o.state IN ('starting', 'running', 'unknown') LIMIT 1) AS previous
        FROM workforce.runs r
        JOIN workforce.employees e ON e.account_id = r.account_id AND e.id = r.employee_id
        JOIN workforce.employee_resources er ON er.account_id = e.account_id AND er.employee_id = e.id AND er.revision = e.resource_revision
        JOIN workforce.assignments a ON a.account_id = r.account_id AND a.id = r.assignment_id
+       -- One live run per employee: a new attempt waits until its employee's previous one -- an attempt, or its answer in
+       -- CEO Chat -- has ended; and one started attempt per assignment (one_started_run): a new attempt waits until its
+       -- own previous one, still stopping, has ended.
+       CROSS JOIN LATERAL (SELECT (EXISTS (SELECT 1 FROM workforce.runs o WHERE o.account_id = r.account_id AND o.employee_id = r.employee_id AND o.id <> r.id AND o.state IN ('starting', 'running', 'unknown'))
+               OR EXISTS (SELECT 1 FROM workforce.conversation_runs c WHERE c.account_id = r.account_id AND c.employee_id = r.employee_id AND c.state IN ('starting', 'running'))
+               OR EXISTS (SELECT 1 FROM workforce.runs o WHERE o.account_id = r.account_id AND o.assignment_id = r.assignment_id AND o.id <> r.id AND o.state IN ('starting', 'running', 'unknown'))) AS busy) b
+       -- Its employee's accepted work reached the desk (0.8.2): none is kept for the owner, none is being published (a
+       -- claim the desk has not answered), and its latest accepted assignment has a publication (publications follow the
+       -- order work was accepted in). Only where a provider publishes.
+       CROSS JOIN LATERAL (SELECT CASE
+               WHEN NOT $1::boolean THEN NULL
+               WHEN EXISTS (SELECT 1 FROM workforce.desk_publications k WHERE k.account_id = r.account_id AND k.employee_id = r.employee_id AND k.state = 'kept') THEN 'kept'
+               WHEN EXISTS (SELECT 1 FROM workforce.desk_publications k WHERE k.account_id = r.account_id AND k.employee_id = r.employee_id AND k.state = 'publishing') THEN 'publishing'
+               WHEN (SELECT NOT EXISTS (SELECT 1 FROM workforce.desk_publications p WHERE p.account_id = l.account_id AND p.assignment_id = l.id)
+                     FROM workforce.assignments l
+                     WHERE l.account_id = r.account_id AND l.employee_id = r.employee_id AND l.state = 'COMPLETED' AND l.id <> r.assignment_id
+                     ORDER BY l.finished_at DESC, l.id DESC LIMIT 1) THEN 'publishing'
+             END AS desk) d
        WHERE r.state IN ('requested', 'waiting_for_resources', 'unschedulable')
-       -- Candidates first: attempts held behind their employee's other run never crowd them out of a pass.
-       ORDER BY busy, r.waiting_since, r.id LIMIT 500 FOR UPDATE OF r SKIP LOCKED`,
+       -- Candidates first: attempts held behind their employee's other run, or its desk, never crowd them out of a pass.
+       ORDER BY (b.busy OR d.desk IS NOT NULL), r.waiting_since, r.id LIMIT 500 FOR UPDATE OF r SKIP LOCKED`,
+      [this.provider !== null],
     );
-    return rows.map((r) => ({ run: r, profile: r.resource_profile as ResourceProfile, resourceRevision: Number(r.current_resources), runtime: String((r.requested as { runtime?: string }).runtime ?? "claude"), scratchCommitted: r.scratch_committed === true, missionId: String(r.mission_id), busy: r.busy === true, previous: r.previous === null || r.previous === undefined ? null : String(r.previous) }));
+    return rows.map((r) => ({
+      run: r,
+      profile: r.resource_profile as ResourceProfile,
+      resourceRevision: Number(r.current_resources),
+      runtime: String((r.requested as { runtime?: string }).runtime ?? "claude"),
+      scratchCommitted: r.scratch_committed === true,
+      missionId: String(r.mission_id),
+      busy: r.busy === true,
+      previous: r.previous === null || r.previous === undefined ? null : String(r.previous),
+      desk: r.desk === "kept" || r.desk === "publishing" ? r.desk : null,
+    }));
   }
 
   private async admit(p: PendingRow, c: Candidate, owner: string, leaseMs: number): Promise<void> {

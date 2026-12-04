@@ -14,7 +14,7 @@ import { contained } from "../../../../common/workspace-path.js";
 import type { ProcessPort } from "../../../../infra/process/process.port.js";
 import type { AreaState, AttemptEvidence, AttemptHandle, AttemptSpec, AttemptStatus, DeskCleaned, DeskCleanOrder, DeskListing, DeskRead, ExecRequest, ExecResult, FileEntry, HostCapabilities, ProvisionResult, SandboxIds } from "../../application/sandbox.port.js";
 import type { SandboxProvider } from "../../application/sandbox.port.js";
-import { AllocatorError, CHANGED_PATHS, checkAttemptSpec, checkDeskOrder, checkInputName, checkQuotas, checkSandboxIds, checkToolPath, deskRefusal, FILE_ROOTS, intIn, MAX_FILE_BYTES, type PublishResult } from "./allocator-protocol.js";
+import { AllocatorError, CHANGED_PATHS, checkAttemptSpec, checkDeskOrder, checkInputName, checkQuotas, checkSandboxIds, checkToolPath, deniedOf, deskRefusal, FILE_ROOTS, intIn, MAX_FILE_BYTES, movedSince, seededAtOf, unreadableTree, type PublishRefusal, type PublishResult } from "./allocator-protocol.js";
 import { attemptHash, cacheArea, checkDispatchKey, checkId, connectionSubpath, deskArea, employeeDir, sandboxMeta, SCRATCH_DIRS, scratchArea, teamArea, workspaceMeta, assignmentDir, type EmployeeIds } from "./ids.js";
 import { deskScript, nodeScript, syncScript } from "../../../../allocator/scripts/node-scripts.js";
 
@@ -153,12 +153,12 @@ export class ProcessSandboxProvider implements SandboxProvider {
     return [this.area("desk", record.deskMiB, deskArea(ids)), ...(record.cacheMiB > 0 ? [this.area("cache", record.cacheMiB, cacheArea(ids))] : [])];
   }
 
-  private sync(mode: "seed" | "publish", src: string, dst: string): { code: number | null; out: Record<string, unknown> } {
-    const r = spawnSync(process.execPath, ["-e", nodeScript(syncScript), mode, src, dst, String(CHANGED_PATHS)], { encoding: "utf8", maxBuffer: 64 * MiB });
+  private sync(mode: "seed" | "publish", src: string, dst: string, seededAtMs = 0): { code: number | null; stdout: string; out: Record<string, unknown> } {
+    const r = spawnSync(process.execPath, ["-e", nodeScript(syncScript), mode, src, dst, String(CHANGED_PATHS), String(seededAtMs)], { encoding: "utf8", maxBuffer: 64 * MiB });
     try {
-      return { code: r.status, out: JSON.parse(r.stdout) as Record<string, unknown> };
+      return { code: r.status, stdout: r.stdout, out: JSON.parse(r.stdout) as Record<string, unknown> };
     } catch {
-      return { code: r.status, out: { error: r.stderr } };
+      return { code: r.status, stdout: r.stdout, out: { error: r.stderr } };
     }
   }
 
@@ -174,7 +174,7 @@ export class ProcessSandboxProvider implements SandboxProvider {
       const desk = this.readJson<{ version: number }>(`${deskArea(ids)}/version`);
       const r = this.sync("seed", this.at(`${deskArea(ids)}/files`), this.at(`${scratch}/work`));
       if (r.code !== 0) throw new Error(`seeding the workspace failed: ${JSON.stringify(r.out)}`);
-      this.writeJson(workspaceMeta(ids, assignmentId), { assignmentId, seededFromDeskVersion: desk?.version ?? 0, scratchMiB, createdAt: this.now().toISOString() });
+      this.writeJson(workspaceMeta(ids, assignmentId), { assignmentId, seededFromDeskVersion: desk?.version ?? 0, seededAtMs: seededAtOf(r.stdout), scratchMiB, createdAt: this.now().toISOString() });
     }
     return this.area("scratch", scratchMiB, scratch);
   }
@@ -183,16 +183,22 @@ export class ProcessSandboxProvider implements SandboxProvider {
     const ids = checkSandboxIds(idsIn);
     const assignmentId = checkId(assignmentIdIn, "assignmentId");
     const expected = intIn(expectedIn, 0, Number.MAX_SAFE_INTEGER, "expectedDeskVersion");
-    const desk = this.readJson<{ version: number; by: string | null; from: number | null; changed: string[]; changedTotal: number }>(`${deskArea(ids)}/version`) ?? { version: 0, by: null, from: null, changed: [], changedTotal: 0 };
-    if (desk.by === assignmentId) return { published: true, deskVersion: desk.version, changed: desk.changed, changedTotal: desk.changedTotal, reason: null };
-    if (desk.version !== expected) return { published: false, deskVersion: desk.version, changed: [], changedTotal: 0, reason: `the desk is at version ${desk.version}, not ${expected}: it changed after this assignment's workspace was prepared` };
-    if (this.readJson(workspaceMeta(ids, assignmentId)) === null) return { published: false, deskVersion: desk.version, changed: [], changedTotal: 0, reason: "this assignment has no workspace" };
-    const r = this.sync("publish", this.at(`${scratchArea(ids, assignmentId)}/work`), this.at(`${deskArea(ids)}/files`));
-    if (r.code !== 0) return { published: false, deskVersion: desk.version, changed: [], changedTotal: 0, reason: String(r.out.reason ?? r.out.error ?? "the publish failed") };
+    type Version = { version: number; by: string | null; from: number | null; changed: string[]; changedTotal: number; digest?: string | null };
+    const desk = this.readJson<Version>(`${deskArea(ids)}/version`) ?? { version: 0, by: null, from: null, changed: [], changedTotal: 0, digest: null };
+    if (desk.by === assignmentId) return { published: true, deskVersion: desk.version, changed: desk.changed, changedTotal: desk.changedTotal, reason: null, refusal: null, digest: desk.digest ?? null };
+    const refused = (refusal: PublishRefusal, reason: string): PublishResult => ({ published: false, deskVersion: desk.version, changed: [], changedTotal: 0, reason, refusal, digest: null });
+    if (desk.version !== expected) return refused("moved", `the desk is at version ${desk.version}, not ${expected}: it changed after this assignment's workspace was prepared`);
+    const meta = this.readJson<{ seededFromDeskVersion: number; seededAtMs?: number }>(workspaceMeta(ids, assignmentId));
+    if (meta === null) return refused("no_workspace", "this assignment has no workspace");
+    if (meta.seededFromDeskVersion !== desk.version) return refused("moved", movedSince(meta.seededFromDeskVersion, desk.version));
+    const r = this.sync("publish", this.at(`${scratchArea(ids, assignmentId)}/work`), this.at(`${deskArea(ids)}/files`), Number.isSafeInteger(meta.seededAtMs) ? Number(meta.seededAtMs) : 0);
+    if (r.code === 7) return refused("quota", "the desk's quota cannot hold the work tree: nothing was published");
+    if (r.code === 8) return refused("unreadable", unreadableTree(deniedOf(r.stdout)));
+    if (r.code !== 0) throw new Error(`publishing the workspace to the desk failed: ${JSON.stringify(r.out)}`);
     const changed = ((r.out.changed as string[] | undefined) ?? []).slice(0, CHANGED_PATHS);
-    const changedTotal = Number(r.out.changedTotal ?? changed.length);
-    this.writeJson(`${deskArea(ids)}/version`, { version: desk.version + 1, by: assignmentId, from: expected, changed, changedTotal });
-    return { published: true, deskVersion: desk.version + 1, changed, changedTotal, reason: null };
+    const next: Version = { version: desk.version + 1, by: assignmentId, from: expected, changed, changedTotal: Number(r.out.changedTotal ?? changed.length), digest: String(r.out.digest) };
+    this.writeJson(`${deskArea(ids)}/version`, next);
+    return { published: true, deskVersion: next.version, changed, changedTotal: next.changedTotal, reason: null, refusal: null, digest: next.digest ?? null };
   }
 
   async deleteEmployee(idsIn: SandboxIds): Promise<{ gone: boolean; detail: string }> {

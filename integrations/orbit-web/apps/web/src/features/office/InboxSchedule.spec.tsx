@@ -58,6 +58,57 @@ describe("Needs me", () => {
     await waitFor(() => expect(api.calls.find((c) => c.path.endsWith("/answer"))?.body).toEqual({ answer: "The 2026 ledger" }));
   });
 
+  test("accepted work its desk could not take is answered on the employee's desk: Needs me opens it, and offers nothing else", async () => {
+    const api = fakeApi()
+      .on("GET", "/api/inbox", () =>
+        inbox([
+          inboxItem({
+            id: "1b000000-0000-4000-8000-000000000009",
+            kind: "desk_publication",
+            title: "Desk: Q3 report",
+            reason: "The desk's quota cannot hold it. Ana's next work waits for it. Publish it once the desk has room (its resources), or let it go.",
+            waiting: null,
+            pin: { assignmentVersion: null, handoffDigest: null, deliveryId: null },
+          }),
+        ]),
+      )
+      .on("GET", `/api/missions/${MISSION_ID}`, () => missionDetail());
+    window.location.hash = "#/office/inbox";
+    renderLive(<OfficeView page="inbox" item={null} tab={null} go={vi.fn()} account={authAccount()} />);
+    const item = await screen.findByRole("listitem", { name: "Desk: Q3 report" });
+    expect(within(item).getByText("Accepted work its desk could not take")).toBeInTheDocument();
+    expect(item.textContent).toContain("Ana's next work waits for it");
+    expect(within(item).getAllByRole("button").map((b) => b.textContent)).toEqual(["Open the desk", "Open the work"]);
+    await userEvent.click(within(item).getByRole("button", { name: "Open the desk" }));
+    await waitFor(() => expect(window.location.hash).toBe(`#/governance/desks/${EMP_ANA}`));
+    expect(api.calls.filter((c) => c.method === "POST")).toEqual([]);
+    window.location.hash = "";
+  });
+
+  test("a desk item whose work no longer names its assignment opens every desk -- each says what is kept for it -- never nothing", async () => {
+    fakeApi()
+      .on("GET", "/api/inbox", () =>
+        inbox([
+          inboxItem({
+            id: "1b000000-0000-4000-8000-000000000010",
+            kind: "desk_publication",
+            assignmentId: "a9000000-0000-4000-8000-000000000099",
+            title: "Desk: Q4 report",
+            reason: "The desk's quota cannot hold it.",
+            waiting: null,
+            pin: { assignmentVersion: null, handoffDigest: null, deliveryId: null },
+          }),
+        ]),
+      )
+      .on("GET", `/api/missions/${MISSION_ID}`, () => missionDetail());
+    window.location.hash = "#/office/inbox";
+    renderLive(<OfficeView page="inbox" item={null} tab={null} go={vi.fn()} account={authAccount()} />);
+    const item = await screen.findByRole("listitem", { name: "Desk: Q4 report" });
+    await userEvent.click(within(item).getByRole("button", { name: "Open the desk" }));
+    await waitFor(() => expect(window.location.hash).toBe("#/governance/desks"));
+    window.location.hash = "";
+  });
+
   test("a question moved up from a team says who asked it and that its lead moved it up; the answer goes to the asker against the version shown, and asked_of_lead is said as the server said it", async () => {
     let n = 0;
     const item = inboxItem({

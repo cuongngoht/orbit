@@ -6,9 +6,18 @@
 // clean happens only while the employee holds no work, so nothing it is doing is disturbed and no later publish of an
 // older work tree puts back what was removed; an employee that left keeps its desk read only.
 //
-// Orbit Web's own names at the top of a desk -- its publishing's stage, the file system's lost+found, the marker an
+// Orbit Web's own names at the top of a desk -- its publishing's stage, what a publish keeps of what it found in the desk
+// (`.orbit`, so that the digest it answers with reads only what changed), the file system's lost+found, the marker an
 // isolation check plants for a moment -- are never shown, read or removed. Only those: Orbit Web never seeds or
 // publishes such a name, so nothing an employee wrote is ever hidden from the person reviewing its desk.
+//
+// ACCEPTED WORK ITS DESK COULD NOT TAKE (0.8.2) is kept, never dropped: an accepted assignment's work tree that the desk
+// cannot hold (its quota), or that was made from the desk as it was before later accepted work changed it (published, it
+// would put back what that work changed), stays in its workspace, and the owner is asked in Needs me. The employee's
+// next work waits for it -- started, it would begin from a desk without what was accepted. The owner sees it apart from
+// the desk's listing (GET …/desk/kept), and publishes it once the desk can hold it (POST …/desk/kept/:assignmentId/publish:
+// 202 while the desk has not answered, Orbit asking on), or lets it go (…/let-go); each names the kept tree's version
+// (If-Match).
 import type { Checked } from "./validate.js";
 
 export const DESK_LIMITS = {
@@ -80,6 +89,58 @@ export interface DeskTree {
   // Whether the desk may be cleaned now, and why not.
   clean: { allowed: boolean; why: string | null };
   asOf: string;
+}
+
+// Why the desk could not take a tree: its quota cannot hold it (`quota`: publishable once the desk has room), the desk
+// moved since the tree was made from it (`moved`: published, it would put back what later accepted work changed), or the
+// tree holds what its own employee cannot read (`unreadable`). Only the first can be published later; the others can
+// only be let go.
+export const DESK_KEPT_REFUSALS = ["quota", "moved", "unreadable"] as const;
+export type DeskKeptRefusal = (typeof DESK_KEPT_REFUSALS)[number];
+
+// GET /api/employees/:id/desk/kept -- accepted work not on the desk that its owner sees, read apart from the desk's
+// listing (a desk that cannot be listed still shows what its employee's next work waits for): the oldest first.
+export interface DeskKept {
+  employee: { id: string; name: string; employment: string };
+  kept: DeskKeptTree[];
+  asOf: string;
+}
+
+export interface DeskKeptTree {
+  assignmentId: string;
+  missionId: string;
+  missionTitle: string;
+  // kept: refused by the desk, waiting for the owner. publishing: being published -- asked by the owner, or by Orbit on
+  // its own (refusal null) -- and the desk has not answered yet; nothing can be done to it meanwhile.
+  state: "kept" | "publishing";
+  // Why the desk refused it; null for accepted work Orbit is publishing on its own, which the desk has not refused.
+  refusal: DeskKeptRefusal | null;
+  // What the desk said (empty while it has not refused it).
+  reason: string;
+  // When it was kept (or claimed for publishing, for work Orbit publishes on its own).
+  keptAt: string;
+  // The desk's version then.
+  deskVersion: number;
+  // Whether publishing it may be tried now: it is kept for the quota, and its employee is in the office with a ready
+  // sandbox. Letting it go is possible while it is kept.
+  canPublish: boolean;
+  // While it is being published: why the last try got no answer (Orbit asks again), or null.
+  lastError: string | null;
+  // The kept tree's version: publishing it or letting it go names it (If-Match).
+  version: number;
+}
+
+// POST /api/employees/:id/desk/kept/:assignmentId/publish | /let-go (If-Match: the kept tree's version). A publish asked
+// of a desk that has not answered within a few seconds is `publishing` (202): Orbit keeps asking, and the desk shows how
+// it ends.
+export interface DeskKeptResult {
+  assignmentId: string;
+  state: "published" | "let_go" | "publishing";
+  // The desk's version after it: one more when it was published.
+  deskVersion: number;
+  // What the desk holds now, as the publish named it (null: not published yet, or let go).
+  digest: string | null;
+  version: number;
 }
 
 // GET /api/employees/:id/desk/file?path= -- one file's text, read now: the first DESK_LIMITS.readBytes of it. A file

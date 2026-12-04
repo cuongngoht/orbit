@@ -340,10 +340,11 @@ print(len(pids), err)
 
   test("publish: refused on a stale desk version; the same assignment's retry gets its answer again", async () => {
     const stale = await provider.publishWorkspace(idsA(), "asg-other", 0);
-    assert.deepEqual([stale.published, stale.deskVersion], [false, 1]);
+    assert.deepEqual([stale.published, stale.deskVersion, stale.refusal, stale.digest], [false, 1, "moved", null]);
     assert.match(stale.reason ?? "", /version 1, not 0/);
     const retry = await provider.publishWorkspace(idsA(), "asg-a", 0);
-    assert.deepEqual([retry.published, retry.deskVersion], [true, 1]);
+    assert.deepEqual([retry.published, retry.deskVersion, retry.refusal], [true, 1, null]);
+    assert.match(String(retry.digest), /^[0-9a-f]{64}$/, "the digest of what the desk took, said again on a retry");
     assert.ok(retry.changed.includes("private.txt"));
   });
 

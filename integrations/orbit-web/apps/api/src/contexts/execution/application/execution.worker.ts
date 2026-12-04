@@ -793,6 +793,8 @@ export class ExecutionWorker implements OnApplicationBootstrap, OnModuleDestroy 
       run.fence,
       this.owner,
     );
+    // Its work, accepted while this attempt was ending, waited for that end to reach the desk: asked for now.
+    await this.desk.attemptEnded(run.orbitId, run.assignmentId, run.id).catch((err: unknown) => this.logger.warn(`Asking for the desk after ${run.id} ended failed: ${this.messageOf(err)}`));
     await this.outbox.touched(run.orbitId, ["roster"], null);
     await this.governance.finished(plan, run.id, final.state, watched?.exit.code ?? null);
     await this.report(actor, run, final);
@@ -855,6 +857,8 @@ export class ExecutionWorker implements OnApplicationBootstrap, OnModuleDestroy 
 
   private async recover(): Promise<void> {
     await this.recoverConversations().catch((err: unknown) => this.logger.warn(`Recovery of conversation runs failed: ${this.messageOf(err)}`));
+    // Accepted work an attempt waits for (admission's `desk_publishing`), or a claim of it nobody settled: a job asks on.
+    await this.desk.wakeWaiting().catch((err: unknown) => this.logger.warn(`Asking on for accepted work that attempts wait for failed: ${this.messageOf(err)}`));
     for (const run of await this.runs.orphaned()) {
       if (this.active.has(run.id) || !(await this.runs.lease(run.orbitId, run.id, this.owner, this.timings.leaseMs))) continue;
       await this.reconcile(run).catch((err: unknown) => this.logger.warn(`Recovery of ${run.id} failed: ${this.messageOf(err)}`));

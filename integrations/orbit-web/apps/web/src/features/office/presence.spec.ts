@@ -54,6 +54,10 @@ describe("presence: what an employee is doing, from its operational status", () 
     expect(needsAttention(waiting("information_owner", owner))).toBe(true);
     expect(needsAttention(waiting("failed_attempt", owner))).toBe(true);
     expect(needsAttention(waiting("unschedulable", owner))).toBe(true);
+    // Accepted work its desk could not take: the owner's to publish or let go; while Orbit publishes it, nobody's.
+    expect(needsAttention(waiting("desk_publication", owner))).toBe(true);
+    expect(presenceSentence(presenceOf(waiting("desk_publication", owner)))).toBe("Waiting for accepted work to reach its desk");
+    expect(needsAttention(waiting("desk_publication", { kind: "orbit" }))).toBe(false);
     expect(needsAttention(employeeCard({ workLabel: "not_ready", notReadyReason: "its connection is signed out" }))).toBe(true);
     expect(needsAttention(employeeCard({ connectionWarning: "Its connection needs to sign in again." }))).toBe(true);
     expect(needsAttention(waiting("manager_review", lead))).toBe(false);

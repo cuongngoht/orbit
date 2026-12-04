@@ -136,6 +136,20 @@ export async function heldDecisions(db: Db, orbitId: string, only: string | null
   return new Map(rows.map((r) => [String(r.assignment_id), String(r.id)]));
 }
 
+// The open Needs-me item about accepted work each employee's desk could not take (0.8.2), the oldest first: what its next
+// attempt waits for, from the owner.
+export async function deskDecisions(db: Db, orbitId: string, only: string | null): Promise<Map<string, string>> {
+  const rows = await db.query(
+    `SELECT DISTINCT ON (p.employee_id) p.employee_id, d.id
+     FROM workforce.decisions d
+     JOIN workforce.desk_publications p ON p.account_id = d.account_id AND p.assignment_id = d.assignment_id AND p.state = 'kept'
+     WHERE d.account_id = $1 AND d.state = 'open' AND d.kind = 'desk_publication' AND ($2::uuid IS NULL OR p.employee_id = $2::uuid)
+     ORDER BY p.employee_id, d.created_at, d.id`,
+    [orbitId, only],
+  );
+  return new Map(rows.map((r) => [String(r.employee_id), String(r.id)]));
+}
+
 // Root missions still open, by the department of the employee holding (or queued with) their root. A mission is open
 // whoever holds it -- an employee archived with work still queued included -- so this counts what the Work page lists
 // as open, which the Overview's count opens; the cards' counts are of employees on the roster.

@@ -89,6 +89,9 @@ export interface OperationalFacts {
   // The employee's CEO Chat answer not ended yet (null: none).
   conversation: ConversationFacts | null;
   queue: { claimable: number; gated: number };
+  // The open Needs-me item about accepted work its desk could not take (0.8.2; null: none): what its next attempt waits
+  // for, from the owner.
+  deskDecisionId?: string | null;
 }
 
 export interface OperationalCard extends OperationalStatus {
@@ -122,6 +125,9 @@ function admissionWait(f: OperationalFacts, h: HeldFacts): Waiting {
   if (a !== null && (a.state === "requested" || a.state === "waiting_for_resources")) {
     if (a.waitingCode === "employee_running") return wait("employee_running", ORBIT, a.waitingSince ?? a.requestedAt, a.waitingReason);
     if (a.waitingCode === "previous_attempt") return wait("previous_attempt", ORBIT, a.waitingSince ?? a.requestedAt, a.waitingReason);
+    // Its employee's accepted work has not reached the desk: kept for the owner (Needs me), or still being published.
+    if (a.waitingCode === "desk_kept") return wait("desk_publication", owner(f.deskDecisionId ?? null), a.waitingSince ?? a.requestedAt, a.waitingReason);
+    if (a.waitingCode === "desk_publishing") return wait("desk_publication", ORBIT, a.waitingSince ?? a.requestedAt, a.waitingReason);
     return wait("queued_admission", { kind: "capacity", code: a.waitingCode }, a.waitingSince ?? a.requestedAt, a.waitingReason);
   }
   return wait("between_attempts", ORBIT, h.updatedAt, null);
@@ -169,6 +175,7 @@ const LABEL_OF: Record<WaitReason, WorkLabel> = {
   suspended: "paused",
   recovering: "reconciling",
   cancelling: "cancelling",
+  desk_publication: "waiting_resources",
 };
 
 function idleAvailability(notReady: string | null): "available" | "ineligible" {

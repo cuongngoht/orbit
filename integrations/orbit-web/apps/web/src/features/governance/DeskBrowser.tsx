@@ -3,16 +3,25 @@
 // text here) -- and a file that is not text is only named and sized. Every look is the account policy's to decide and is
 // recorded in the audit. The desk is cleaned up -- chosen paths, everything but the toolbox, the dependency cache --
 // only when its employee holds no work, and only at the version the person chose at: each clean is said in full first.
-import { Button, Checkbox, Dialog, DialogActions, DialogBody, DialogContent, DialogSurface, DialogTitle, MessageBar, MessageBarBody, Spinner, Table, TableBody, TableCell, TableHeader, TableHeaderCell, TableRow, Text, tokens } from "@fluentui/react-components";
-import { ArrowLeft16Regular, ChevronRight12Regular, Delete16Regular, Dismiss20Regular, Document16Regular, Folder16Regular, Link16Regular } from "@fluentui/react-icons";
-import { DESK_TOOLBOX_DIRS, type DeskCleanRequest, type DeskCleanResult, type DeskEntry, type DeskFile, type DeskTree } from "@orbit-web/contracts";
+//
+// ACCEPTED WORK ITS DESK COULD NOT TAKE (0.8.2) is listed first, read apart from the desk's listing (a desk that cannot be
+// listed still shows it): each tree kept for the person, with why. One the quota could not hold is published once the
+// desk has room (the employee's resources); one made from an older desk, or holding what its employee cannot read, can
+// only be let go -- as can every one of an employee who left. A tree being published (asked by the person, or by Orbit on
+// its own) is shown with how its last try went, and nothing can be done to it meanwhile; the list follows the office
+// while one is, so the page shows how it ends. Each answer names the version read, and what it did stays said after the
+// list it was asked from is gone.
+import { Button, Checkbox, Dialog, DialogActions, DialogBody, DialogContent, DialogSurface, DialogTitle, Link, MessageBar, MessageBarBody, Spinner, Table, TableBody, TableCell, TableHeader, TableHeaderCell, TableRow, Text, tokens } from "@fluentui/react-components";
+import { ArrowLeft16Regular, ArrowUpload16Regular, ChevronRight12Regular, Delete16Regular, Dismiss20Regular, Document16Regular, Folder16Regular, Link16Regular, Warning16Regular } from "@fluentui/react-icons";
+import { DESK_TOOLBOX_DIRS, type DeskCleanRequest, type DeskCleanResult, type DeskEntry, type DeskFile, type DeskKept, type DeskKeptResult, type DeskKeptTree, type DeskTree } from "@orbit-web/contracts";
 import { useState } from "react";
 import { CodeBlock } from "../../components/CodeBlock";
 import { DesksIcon } from "../../components/SectionIcons";
-import type { GovernancePage } from "../../hooks/useHashRoute";
-import { useResource } from "../../hooks/useResource";
+import { officeHref, type GovernancePage } from "../../hooks/useHashRoute";
+import { useResource, type Resource } from "../../hooks/useResource";
 import { t as tr, useI18n, type MessageKey } from "../../i18n";
 import { errorText, get, ifMatch, isStale, send } from "../../services/api";
+import { useOfficeRead } from "../office/api";
 import { bytesText, sizeText } from "../resources/format";
 import { Card, ErrorBar, Word, plural, useParts, when } from "./parts";
 
@@ -66,6 +75,123 @@ function FileView({ base, path, onClose }: { base: string; path: string; onClose
   );
 }
 
+type Said = { intent: "success" | "warning" | "info"; text: string };
+
+// A tree being published changes on its own (Orbit asks the desk until it answers): the list follows the office then.
+const beingPublished = (k: DeskKept): boolean => k.kept.some((tree) => tree.state === "publishing");
+
+// An employee that left the office keeps its desk read only: what was kept for it can only be let go.
+const leftOffice = (employment: string): boolean => employment === "archived" || employment === "deleted";
+
+// What a person reads about one kept tree before answering it: why the desk did not take it, and what can be done.
+function keptWhy(k: DeskKeptTree, name: string, left: boolean): string {
+  if (k.refusal === "moved") return tr("governance.desk.kept.moved");
+  if (k.refusal === "unreadable") return tr("governance.desk.kept.unreadable", { name });
+  if (left) return tr("governance.desk.kept.quotaLeft", { name });
+  return k.canPublish ? tr("governance.desk.kept.quota", { name }) : tr("governance.desk.kept.quotaNotNow", { name });
+}
+
+// A tree being published: nothing can be done to it until the desk has answered, and Orbit asks until it does.
+const publishingText = (k: DeskKeptTree): string => (k.lastError === null ? tr("governance.desk.kept.publishing") : tr("governance.desk.kept.publishingRetry", { error: k.lastError }));
+
+// What an answer did: published, let go, or asked of a desk that has not answered yet (202).
+function answered(r: DeskKeptResult, title: string): Said {
+  if (r.state === "published") return { intent: "success", text: tr("governance.desk.kept.publishedSaid", { title, version: r.deskVersion }) };
+  if (r.state === "publishing") return { intent: "info", text: tr("governance.desk.kept.publishingSaid", { title }) };
+  return { intent: "success", text: tr("governance.desk.kept.letGoSaid", { title }) };
+}
+
+// The trees kept for the person, each answered at the version read: published (once the desk can hold it) or let go.
+function KeptTrees({ kept, base, onSaid, onAnswered }: { kept: DeskKept; base: string; onSaid: (said: Said | null) => void; onAnswered: () => void }) {
+  const { t } = useI18n();
+  const s = useParts();
+  const [busy, setBusy] = useState(false);
+  const [letGo, setLetGo] = useState<DeskKeptTree | null>(null);
+  const name = kept.employee.name;
+  const left = leftOffice(kept.employee.employment);
+  const answer = async (k: DeskKeptTree, what: "publish" | "let-go") => {
+    setLetGo(null);
+    setBusy(true);
+    onSaid(null);
+    try {
+      onSaid(answered(await send<DeskKeptResult>("POST", `${base}/kept/${encodeURIComponent(k.assignmentId)}/${what}`, {}, ifMatch(k.version)), k.missionTitle));
+    } catch (err) {
+      onSaid({ intent: "warning", text: isStale(err) ? t("governance.desk.kept.stale") : errorText(err) });
+    } finally {
+      setBusy(false);
+      onAnswered();
+    }
+  };
+  return (
+    <Card title={t("governance.desk.kept.title", { count: kept.kept.length })} icon={<Warning16Regular />} tone="warning" label={t("governance.desk.kept.aria")} description={left ? t("governance.desk.kept.descriptionLeft", { name }) : t("governance.desk.kept.description", { name })}>
+      <ul role="list" className={s.page} style={{ listStyle: "none", margin: 0, padding: 0 }}>
+        {kept.kept.map((k) => (
+          <li key={k.assignmentId} aria-label={k.missionTitle} className={s.page}>
+            <Link href={officeHref("mission", k.missionId)} inline>
+              {k.missionTitle}
+            </Link>
+            {k.reason !== "" && <Text size={200}>{k.reason}</Text>}
+            <Text size={200} className={s.muted}>
+              {k.state === "publishing" ? publishingText(k) : keptWhy(k, name, left)}{" "}
+              {k.refusal === null ? t("governance.desk.kept.askedAt", { at: when(k.keptAt), version: k.deskVersion }) : t("governance.desk.kept.keptAt", { at: when(k.keptAt), version: k.deskVersion })}
+            </Text>
+            {k.state === "kept" && (
+              <div className={s.row}>
+                {k.refusal === "quota" && !left && (
+                  <Button size="small" appearance="primary" icon={<ArrowUpload16Regular />} disabled={busy || !k.canPublish} onClick={() => void answer(k, "publish")}>
+                    {t("governance.desk.kept.publish")}
+                  </Button>
+                )}
+                <Button size="small" icon={<Delete16Regular />} disabled={busy} onClick={() => setLetGo(k)}>
+                  {t("governance.desk.kept.letGo")}
+                </Button>
+                {k.refusal === "quota" && !left && (
+                  <Link href={officeHref("employee", kept.employee.id, "resources")} inline>
+                    {t("governance.desk.kept.resources", { name })}
+                  </Link>
+                )}
+              </div>
+            )}
+          </li>
+        ))}
+      </ul>
+      {letGo !== null && (
+        <Dialog open onOpenChange={(_, v) => !v.open && setLetGo(null)}>
+          <DialogSurface className="orbit-touch">
+            <DialogBody>
+              <DialogTitle>{t("governance.desk.kept.letGoTitle", { title: letGo.missionTitle })}</DialogTitle>
+              <DialogContent>
+                <p>{t("governance.desk.kept.letGoWarning", { name })}</p>
+                <p>{left ? t("governance.desk.kept.letGoUndoneLeft") : t("governance.desk.kept.letGoUndone", { name })}</p>
+              </DialogContent>
+              <DialogActions>
+                <Button onClick={() => setLetGo(null)}>{t("governance.approval.cancel")}</Button>
+                <Button appearance="primary" style={{ backgroundColor: tokens.colorPaletteRedBackground3, color: tokens.colorNeutralForegroundOnBrand }} onClick={() => void answer(letGo, "let-go")}>
+                  {t("governance.desk.kept.letGoAct")}
+                </Button>
+              </DialogActions>
+            </DialogBody>
+          </DialogSurface>
+        </Dialog>
+      )}
+    </Card>
+  );
+}
+
+// Accepted work not on the desk, and what the last answer to it did: shown whether or not the desk could be listed.
+function KeptSection({ kept, said, base, onSaid, onAnswered }: { kept: Resource<DeskKept>; said: Said | null; base: string; onSaid: (said: Said | null) => void; onAnswered: () => void }) {
+  return (
+    <>
+      {said !== null && (
+        <MessageBar intent={said.intent}>
+          <MessageBarBody>{said.text}</MessageBarBody>
+        </MessageBar>
+      )}
+      {kept.data === null ? kept.error !== null && <ErrorBar text={kept.error} /> : kept.data.kept.length > 0 && <KeptTrees kept={kept.data} base={base} onSaid={onSaid} onAnswered={onAnswered} />}
+    </>
+  );
+}
+
 export function DeskBrowser({ employeeId, go }: { employeeId: string; go: (page: GovernancePage, item?: string | null) => void }) {
   const { t } = useI18n();
   const s = useParts();
@@ -75,9 +201,11 @@ export function DeskBrowser({ employeeId, go }: { employeeId: string; go: (page:
   const [chosen, setChosen] = useState<string[]>([]);
   const [ask, setAsk] = useState<Ask | null>(null);
   const [busy, setBusy] = useState(false);
-  const [said, setSaid] = useState<{ intent: "success" | "warning"; text: string } | null>(null);
+  const [said, setSaid] = useState<Said | null>(null);
+  const [keptSaid, setKeptSaid] = useState<Said | null>(null);
   const base = `/api/employees/${encodeURIComponent(employeeId)}/desk`;
   const tree = useResource<DeskTree>(() => get(dir === "" ? base : `${base}?dir=${encodeURIComponent(dir)}`), [base, dir]);
+  const keptRead = useOfficeRead<DeskKept>((signal) => get<DeskKept>(`${base}/kept`, signal), [base], ["roster"], null, { followWhile: beingPublished });
   const back = (
     <div>
       <Button appearance="subtle" shape="circular" icon={<ArrowLeft16Regular />} onClick={() => go("desks")}>
@@ -85,10 +213,23 @@ export function DeskBrowser({ employeeId, go }: { employeeId: string; go: (page:
       </Button>
     </div>
   );
+  const keptSection = (
+    <KeptSection
+      kept={keptRead}
+      said={keptSaid}
+      base={base}
+      onSaid={setKeptSaid}
+      onAnswered={() => {
+        void keptRead.reload();
+        void tree.reload();
+      }}
+    />
+  );
   if (tree.data === null)
     return (
       <div className={s.page}>
         {back}
+        {keptSection}
         {tree.error ? <ErrorBar text={tree.error} /> : <Spinner label={t("governance.desk.readingDesk")} />}
       </div>
     );
@@ -132,6 +273,7 @@ export function DeskBrowser({ employeeId, go }: { employeeId: string; go: (page:
   return (
     <div className={s.page}>
       {back}
+      {keptSection}
       <Card
         title={
           <>

@@ -99,9 +99,11 @@ export const ACTIONS = {
   "employee.hire_assistant": { summary: "Engage a temporary assistant for one mission, within its lead's quota (the CEO's or a manager's).", subject: "execution", enforcement: "control", sensitive: true, ceiling: NOT_EXTERNAL, fingerprint: ["mission", "employee"] },
   "employee.resources.change": { summary: "Change the CPU, memory or storage an employee's attempts may use.", subject: "resources", enforcement: "control", sensitive: false, ceiling: PEOPLE_ONLY, fingerprint: ["employee"] },
   // AN EMPLOYEE'S DESK is the account's: a person looks into it (read only, every look recorded) and cleans it up when
-  // it fills -- never while its work could still change it, and never an agent.
+  // it fills -- never while its work could still change it, and never an agent. Accepted work the desk could not take
+  // (0.8.2) is a person's too: published once the desk has room, or let go.
   "employee.desk.read": { summary: "Look into an employee's desk: what it holds, and a file's text (read only).", subject: "resources", enforcement: "control", sensitive: true, ceiling: PEOPLE_ONLY, fingerprint: ["employee"] },
   "employee.desk.clean": { summary: "Remove files from an employee's desk, or empty its dependency cache, while it holds no work.", subject: "resources", enforcement: "control", sensitive: true, ceiling: PEOPLE_ONLY, fingerprint: ["employee"] },
+  "employee.desk.publish": { summary: "Publish accepted work an employee's desk could not take, or let it go.", subject: "resources", enforcement: "control", sensitive: true, ceiling: PEOPLE_ONLY, fingerprint: ["employee"] },
   // An external system's intake (enterprise.mission.create) gives its mission through this one: the only office action an
   // external principal reaches, and only once its own action was decided.
   "work.assign": { summary: "Give a mission to an employee, or decide on its result.", subject: "execution", enforcement: "control", sensitive: false, ceiling: { external: "allow" }, fingerprint: ["employee"] },

@@ -186,8 +186,9 @@ describe("the virtual office, end to end", () => {
     assert.equal(again.status, 409);
     d = await detail(c, m1);
     assert.equal(d.state, "completed");
-    const desk = await eventually(() => c.h.sql("SELECT published, desk_version FROM workforce.desk_publications WHERE account_id = $1 AND assignment_id = $2", [c.h.accountId as string, root(d).id]), (rows) => rows.length === 1);
-    assert.equal(desk[0]?.published, true);
+    const desk = await eventually(() => c.h.sql("SELECT state, desk_version, digest FROM workforce.desk_publications WHERE account_id = $1 AND assignment_id = $2", [c.h.accountId as string, root(d).id]), (rows) => rows.length === 1);
+    assert.equal(desk[0]?.state, "published");
+    assert.match(String(desk[0]?.digest), /^[0-9a-f]{64}$/);
 
     // The queued mission was claimed and its attempt found the script and the skill the first one wrote.
     const d2 = await waitFor(c, m2, (m) => root(m).state === "AWAITING_ACCEPTANCE");

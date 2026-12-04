@@ -49,6 +49,12 @@ describe("the operational state", () => {
     // A new attempt asked for while the assignment's previous one is still stopping waits for that one (0.8.2).
     const previous = status({ held: held("ASSIGNED"), attempt: attempt("waiting_for_resources", { waitingCode: "previous_attempt" }) });
     assert.deepEqual([previous.state, previous.waiting?.reason, previous.waiting?.responsible, previous.label], ["waiting", "previous_attempt", { kind: "orbit" }, "waiting_resources"]);
+    // Its employee's accepted work has not reached the desk (0.8.2): kept for the owner, who answers in Needs me, or
+    // still being published, which Orbit does.
+    const kept = status({ held: held("ASSIGNED"), attempt: attempt("waiting_for_resources", { waitingCode: "desk_kept" }), deskDecisionId: "d-desk" });
+    assert.deepEqual([kept.state, kept.waiting?.reason, kept.waiting?.responsible, kept.label], ["waiting", "desk_publication", { kind: "owner", decisionId: "d-desk" }, "waiting_resources"]);
+    const publishing = status({ held: held("ASSIGNED"), attempt: attempt("waiting_for_resources", { waitingCode: "desk_publishing" }) });
+    assert.deepEqual([publishing.waiting?.reason, publishing.waiting?.responsible], ["desk_publication", { kind: "orbit" }]);
     const never = status({ held: held("ASSIGNED", { decisionId: "d-9" }), attempt: attempt("unschedulable", { waitingReason: "Needs 9 vCPU." }) });
     assert.deepEqual([never.waiting?.reason, never.waiting?.responsible], ["unschedulable", { kind: "owner", decisionId: "d-9" }]);
   });

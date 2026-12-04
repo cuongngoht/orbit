@@ -30,6 +30,7 @@ import { PolicyService } from "../../../modules/governance/policy.service.js";
 import { GovernedResources } from "../../../modules/governance/resources.service.js";
 import { ResourcesService } from "../../execution/application/resources.service.js";
 import { SANDBOX_PROVIDER, type SandboxProvider } from "../../execution/application/sandbox.port.js";
+import { WorkspacePublisher } from "../../execution/application/workspace-publisher.js";
 import { EMPLOYEE_RUNTIMES } from "../../execution/infrastructure/employee-runtimes.js";
 import { OfficeGovernance, type Actor } from "../../shared/application/commands.js";
 import { conflictWith, DomainError, missing, refused, stale, unprocessable } from "../../shared/domain.js";
@@ -113,6 +114,7 @@ export class HiringService {
     @Inject(AppointmentRepository) private readonly appointments: AppointmentRepository,
     @Inject(PolicyService) private readonly policy: PolicyService,
     @Inject(EmployeeEligibility) private readonly eligibility: EmployeeEligibility,
+    @Inject(WorkspacePublisher) private readonly publisher: WorkspacePublisher,
     @Optional() @Inject(SANDBOX_PROVIDER) private readonly provider: SandboxProvider | null = null,
     // What says whether an OpenAI Codex model is held to Orbit's tools on the binary installed (observed).
     @Optional() @Inject(ConnectionProbe) private readonly probe: ConnectionProbe | null = null,
@@ -261,9 +263,12 @@ export class HiringService {
   // system actor; no person's employment command and no policy to refuse it -- the engagement was decided when it was
   // made, and this only ends what that decision bounded). Its open work is cancelled (each part wakes its lead), it is
   // archived and its desk deleted, so the storage it committed is freed once the provisioner reads the desk back gone.
-  // An assistant already released, or no assistant at all, changes nothing (false).
+  // An assistant already released, or no assistant at all, changes nothing (false). The account's audit chain is held
+  // first: a person's command takes it before the employee (a word on the desk's kept work), and this records on it
+  // after locking the employee -- each would otherwise wait for a lock the other holds.
   async releaseAssistant(actor: Actor, employeeId: string, reason: string): Promise<boolean> {
     const orbitId = actor.command.orbitId;
+    await this.governance.holdChain(actor);
     const e = await this.employees.get(orbitId, employeeId, true);
     if (e === null || e.data.kind !== "assistant" || e.data.employment === "archived" || e.data.employment === "deleted") return false;
     await this.heldWork?.cancelOpen(actor, employeeId, reason);
@@ -271,7 +276,7 @@ export class HiringService {
     const expected = e.data.version;
     e.release(reason, at);
     const v = await this.employees.save(e, expected);
-    await this.deleteDesk(orbitId, employeeId, at, `Released: ${reason}`);
+    await this.deleteDesk(actor, employeeId, at, `Released: ${reason}`);
     await this.outbox.append(actor.command, e.pullEvents().map((x) => ({ ...x, aggregateVersion: v })));
     await this.outbox.touched(orbitId, ["roster"]);
     await this.governance.recorded(actor, "employee.release_assistant", "employee", employeeId, v, reason);
@@ -388,7 +393,7 @@ export class HiringService {
         if (s !== null && s.state !== "ARCHIVED") await this.sandboxes.save({ ...s, state: "ARCHIVED", reason: "The employee was archived: the desk is kept, read-only." }, at);
         await this.resources.commit(orbitId, "cache", employeeId, 0);
       }
-      if (e.data.employment === "deleted") await this.deleteDesk(orbitId, employeeId, at);
+      if (e.data.employment === "deleted") await this.deleteDesk(actor, employeeId, at);
       await this.outbox.append(actor.command, events);
       await this.outbox.touched(orbitId, ["roster"]);
       await this.governance.recorded(actor, `employee.${req.command}`, "employee", employeeId, v, req.reason ?? "");
@@ -398,8 +403,11 @@ export class HiringService {
   // Its owner deleted an archived employee's desk (Governance → Employee desks): the sandbox goes DELETING, and the
   // provisioner removes it through the provider, tried again until it is read back gone (sandbox-provisioner.ts) -- only
   // then is its storage released. An employee with no sandbox has nothing to remove: its storage is released now.
-  private async deleteDesk(orbitId: string, employeeId: string, at: string, reason = "Its owner deleted the desk: it is being removed."): Promise<void> {
+  // Accepted work kept for the desk goes with it (0.8.2): nothing could ever reach a deleted desk.
+  private async deleteDesk(actor: Actor, employeeId: string, at: string, reason = "Its owner deleted the desk: it is being removed."): Promise<void> {
+    const orbitId = actor.command.orbitId;
     const s = await this.sandboxes.ofEmployee(orbitId, employeeId, true);
+    await this.publisher.letGoAllKept(actor, employeeId);
     if (s !== null && s.state !== "DELETED") {
       if (s.state !== "DELETING") await this.sandboxes.save({ ...s, state: "DELETING", reason, provisionAttempts: 0 }, at);
       return;

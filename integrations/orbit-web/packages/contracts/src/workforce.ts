@@ -224,6 +224,7 @@ export const WAIT_REASONS = [
   "recovering",
   "cancelling",
   "suspended",
+  "desk_publication",
 ] as const;
 export type WaitReason = (typeof WAIT_REASONS)[number];
 
@@ -243,6 +244,7 @@ export const WAIT_REASON_TEXT: Record<WaitReason, string> = {
   recovering: "Being recovered by Orbit",
   cancelling: "Being cancelled",
   suspended: "Suspended while holding work",
+  desk_publication: "Waiting for accepted work to reach its desk",
 };
 
 // Who a wait is for: the owner (a decision or an action of theirs; the open Needs-me item when there is one), another
@@ -392,7 +394,10 @@ export interface EmployeeDesk {
   measuredAt: string | null;
   // How many accepted results changed the desk.
   deskVersion: number;
-  // It holds an assignment, or an attempt of it is running: its desk is not cleaned now.
+  // Accepted work its desk could not take, kept for the owner to publish or let go (desks.ts, DeskKeptTree).
+  kept: number;
+  // It holds an assignment, an attempt of it is running, accepted work of it is still to reach the desk, or a tree is
+  // kept: its desk is not cleaned now.
   busy: boolean;
   canBrowse: boolean;
   canClean: boolean;
@@ -1112,7 +1117,7 @@ export interface CommandResult {
 
 // ---- needs me (the inbox) ------------------------------------------------------------------------------------------
 
-export const INBOX_KINDS = ["acceptance", "information", "external_action", "reconciliation", "delivery_channel", "unschedulable", "blocked", "report"] as const;
+export const INBOX_KINDS = ["acceptance", "information", "external_action", "reconciliation", "delivery_channel", "unschedulable", "blocked", "report", "desk_publication"] as const;
 export type InboxKind = (typeof INBOX_KINDS)[number];
 
 export const INBOX_KIND_TEXT: Record<InboxKind, string> = {
@@ -1124,6 +1129,7 @@ export const INBOX_KIND_TEXT: Record<InboxKind, string> = {
   unschedulable: "Work that can never start as configured",
   blocked: "Work that is blocked",
   report: "A report delivered to you",
+  desk_publication: "Accepted work its desk could not take",
 };
 
 export const INBOX_STATES = ["open", "resolved", "expired", "withdrawn"] as const;
@@ -1474,8 +1480,11 @@ export const INTEGRATION_EVENTS = {
   SandboxFailed: 1,
   // An archived employee's desk, deleted by its owner, read back gone (ADR 0061).
   SandboxDeleted: 1,
-  // An accepted assignment's workspace was published to its employee's desk (and its toolbox), or could not be.
+  // An accepted assignment's workspace was published to its employee's desk (and its toolbox), or could not be: kept
+  // for the owner (the desk could not take it), or not published (nothing was left to publish).
   DeskPublished: 1,
+  // The owner let a kept work tree go: it never reaches the desk, and its workspace goes (0.8.2).
+  DeskTreeLetGo: 1,
   EmployeeResourcesRevised: 1,
   ResourcesReserved: 1,
   RunWaitingForResources: 1,

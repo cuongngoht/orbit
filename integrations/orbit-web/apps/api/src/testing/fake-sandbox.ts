@@ -5,7 +5,8 @@
 // isolation (the container provider's own tests are).
 import type { DeskEntry, EnforcementLevel, ProtectionEvidence, UsageView } from "@orbit-web/contracts";
 import type { AreaState, AttemptEvidence, AttemptHandle, AttemptSpec, AttemptStatus, DeskCleaned, DeskCleanOrder, DeskListing, DeskRead, ExecRequest, ExecResult, FileEntry, HostCapabilities, ProvisionResult, SandboxIds, SandboxProvider } from "../contexts/execution/application/sandbox.port.js";
-import { AllocatorError, checkToolPath } from "../contexts/execution/infrastructure/sandbox/allocator-protocol.js";
+import { createHash } from "node:crypto";
+import { AllocatorError, CHANGED_PATHS, checkToolPath, movedSince, unreadableTree, type PublishRefusal, type PublishResult } from "../contexts/execution/infrastructure/sandbox/allocator-protocol.js";
 import type { RuntimePull } from "../contexts/execution/infrastructure/sandbox/runtime-security-wire.js";
 import { FakeProcessPort, type Call, type FakeChild, type SpawnScript } from "./fake-process.js";
 
@@ -23,15 +24,39 @@ const MiB = 1024 * 1024;
 // The desk as a person sees it: what /work held is at its root ("work/x" is x), the toolbox under toolbox/.
 const seen = (key: string): string => (key.startsWith("work/") ? key.slice("work/".length) : key);
 
+// What a publish carries from a work tree to the desk (and so may take away from it): /work and /toolbox, but never the
+// names production's sync leaves out at the top of the tree -- the handoff protocol's .orbit, its own staging, lost+found
+// and an isolation check's canary.
+const mirrored = (key: string): boolean => {
+  if (key.startsWith("toolbox/")) return true;
+  if (!key.startsWith("work/")) return false;
+  const top = key.slice("work/".length).split("/")[0] as string;
+  return ![".orbit", ".orbit-publish", "lost+found"].includes(top) && !/^\.orbit-canary-[0-9a-f]+$/.test(top);
+};
+
+// A desk named by what it holds: every file's path and the SHA-256 of its bytes, sorted.
+const digestOf = (files: Map<string, Buffer>): string =>
+  createHash("sha256")
+    .update(
+      [...files]
+        .map(([key, b]) => JSON.stringify(["file", seen(key), createHash("sha256").update(b).digest("hex")]))
+        .sort()
+        .join("\n"),
+    )
+    .digest("hex");
+
 const usage = (): UsageView => ({ cpuSeconds: 1.5, memoryCurrentMiB: 120, memoryPeakMiB: 180, oomKilled: false, pidsPeak: 12, diskUsedMiB: 3, networkBytesIn: 0, networkBytesOut: 0, sampledAt: new Date().toISOString() });
 
 export class FakeSandboxProvider implements SandboxProvider {
   readonly kind = "container" as const;
   readonly cli = new FakeProcessPort();
-  // By sandbox id: the desk's files ("work/…", "toolbox/…") and its version.
-  readonly desks = new Map<string, { version: number; files: Map<string, Buffer>; publishedBy: string | null }>();
+  // By sandbox id: the desk's files ("work/…", "toolbox/…"), its version, and the assignment whose publish made that
+  // version with the answer it had (a retry gets it again, as production's version record keeps it).
+  readonly desks = new Map<string, { version: number; files: Map<string, Buffer>; publishedBy: string | null; answer?: PublishResult }>();
   // By assignment id: the workspace's files ("/work/…", "/output/…", "/toolbox/…").
   readonly workspaces = new Map<string, Map<string, Buffer>>();
+  // By assignment id: the desk version its workspace was made from (production's seededFromDeskVersion).
+  readonly seeds = new Map<string, number>();
   // By assignment id: the sandbox its workspace belongs to (a clean is refused while one of the employee's is there).
   readonly workspaceOf = new Map<string, string>();
   // By sandbox id: the quotas it was provisioned with, and what the cache holds (bytes).
@@ -53,10 +78,22 @@ export class FakeSandboxProvider implements SandboxProvider {
   stopped: string[] = [];
   // What the probe says the host has (a test resizes it).
   host = { cpuMillis: 4000, memoryMiB: 16384, storageMiB: 200_000 };
+  // A publish, as a test controls it: work-tree keys ("work/…") the employee cannot read (production's sync refuses the
+  // tree naming one); how many publishes fail before they do anything (an allocator that cannot be reached); how many
+  // publish and then lose their answer (a crash between the publish and its record: a retry gets the answer again);
+  // and a gate every publish waits at first. `publishes`: each publish asked, by assignment.
+  readonly unreadable = new Set<string>();
+  publishFailures = 0;
+  publishAnswersLost = 0;
+  publishGate: Promise<void> | null = null;
+  readonly publishes: string[] = [];
   provisionFailures = 0;
   findFails = false;
   // Attempts whose planes the allocator still reads back running after a stop (a stop that did not take).
   readsBackRunning = new Set<string>();
+  // A gate every attempt's removal waits at first: an attempt whose CLI has ended is still ENDING -- its run not ended
+  // yet -- until it opens, as one is while its planes are being removed.
+  removeGate: Promise<void> | null = null;
   // How the provider reads an input's bytes from Orbit Web's own store (bound by the test to the real reader).
   readInput: ((storePath: string) => Promise<Buffer>) | null = null;
   // The handle is the attempt the command runs in: a test acts on THAT attempt (attemptOf), never on whichever runs first.
@@ -121,31 +158,61 @@ export class FakeSandboxProvider implements SandboxProvider {
       for (const [p, b] of desk?.files ?? []) files.set(`/${p}`, Buffer.from(b));
       this.workspaces.set(assignmentId, files);
       this.workspaceOf.set(assignmentId, ids.sandboxId);
+      this.seeds.set(assignmentId, desk?.version ?? 0);
     }
     return { area: "scratch", quotaMiB: scratchMiB, level: HARD, evidence: "fake", usedMiB: 0 };
   }
 
-  async publishWorkspace(ids: SandboxIds, assignmentId: string, expectedDeskVersion: number): Promise<{ published: boolean; deskVersion: number; changed: string[]; changedTotal: number; reason: string | null }> {
-    const desk = this.desks.get(ids.sandboxId);
-    const ws = this.workspaces.get(assignmentId);
-    if (desk === undefined || ws === undefined) return { published: false, deskVersion: desk?.version ?? 0, changed: [], changedTotal: 0, reason: "nothing to publish" };
-    if (desk.publishedBy === assignmentId) return { published: true, deskVersion: desk.version, changed: [], changedTotal: 0, reason: null };
-    if (desk.version !== expectedDeskVersion) return { published: false, deskVersion: desk.version, changed: [], changedTotal: 0, reason: "the desk moved" };
-    const changed: string[] = [];
-    for (const [p, b] of ws) {
-      if (!p.startsWith("/work/") && !p.startsWith("/toolbox/")) continue;
-      const key = p.slice(1);
-      if (!desk.files.get(key)?.equals(b)) changed.push(key);
-      desk.files.set(key, Buffer.from(b));
+  // As production publishes (allocator.ts, node-scripts.ts syncScript): only a tree made from the desk as it is now; the
+  // desk then MIRRORS it -- what left the tree leaves the desk, the protocol's own names at the top of /work never reach
+  // it -- within the desk's quota as the staging holds it (what the desk holds now and every changed file's bytes,
+  // together); the answer names the desk by a digest of what it holds, and a retry gets its answer again.
+  async publishWorkspace(ids: SandboxIds, assignmentId: string, expectedDeskVersion: number): Promise<PublishResult> {
+    this.publishes.push(assignmentId);
+    if (this.publishGate !== null) await this.publishGate;
+    if (this.publishFailures > 0) {
+      this.publishFailures -= 1;
+      throw new Error("the allocator could not be reached");
     }
+    const r = this.publishNow(ids, assignmentId, expectedDeskVersion);
+    if (r.published && this.publishAnswersLost > 0) {
+      this.publishAnswersLost -= 1;
+      throw new Error("the allocator's answer was lost");
+    }
+    return r;
+  }
+
+  private publishNow(ids: SandboxIds, assignmentId: string, expectedDeskVersion: number): PublishResult {
+    const desk = this.desks.get(ids.sandboxId);
+    const refused = (refusal: PublishRefusal, reason: string): PublishResult => ({ published: false, deskVersion: desk?.version ?? 0, changed: [], changedTotal: 0, reason, refusal, digest: null });
+    if (desk === undefined) return refused("no_workspace", "this employee has no desk");
+    if (desk.publishedBy === assignmentId && desk.answer !== undefined) return { ...desk.answer, changed: [...desk.answer.changed] };
+    if (desk.version !== expectedDeskVersion) return refused("moved", `the desk is at version ${desk.version}, not ${expectedDeskVersion}: it changed after this assignment's workspace was prepared`);
+    const ws = this.workspaces.get(assignmentId);
+    const seeded = this.seeds.get(assignmentId);
+    if (ws === undefined || seeded === undefined) return refused("no_workspace", "this assignment has no workspace");
+    if (seeded !== desk.version) return refused("moved", movedSince(seeded, desk.version));
+    const tree = new Map([...ws].map(([p, b]) => [p.slice(1), b] as const).filter(([key]) => mirrored(key)));
+    const denied = [...tree.keys()].find((key) => this.unreadable.has(key));
+    if (denied !== undefined) return refused("unreadable", unreadableTree(`${seen(denied)}: EACCES`));
+    const changed = [...tree].filter(([key, b]) => !desk.files.get(key)?.equals(b)).map(([key]) => key);
+    const removed = [...desk.files.keys()].filter((key) => mirrored(key) && !tree.has(key));
+    const bytes = (keys: Iterable<string>, from: Map<string, Buffer>): number => [...keys].reduce((n, k) => n + (from.get(k)?.length ?? 0), 0);
+    const quotaMiB = this.quotas.get(ids.sandboxId)?.deskMiB ?? Number.MAX_SAFE_INTEGER;
+    if (bytes(desk.files.keys(), desk.files) + bytes(changed, tree) > quotaMiB * MiB) return refused("quota", `the desk's quota (${quotaMiB} MiB) cannot hold the work tree: nothing was published`);
+    for (const key of removed) desk.files.delete(key);
+    for (const key of changed) desk.files.set(key, Buffer.from(tree.get(key) as Buffer));
+    const all = [...changed, ...removed].sort();
     desk.version += 1;
     desk.publishedBy = assignmentId;
-    return { published: true, deskVersion: desk.version, changed: changed.sort().slice(0, 500), changedTotal: changed.length, reason: null };
+    desk.answer = { published: true, deskVersion: desk.version, changed: all.slice(0, CHANGED_PATHS), changedTotal: all.length, reason: null, refusal: null, digest: digestOf(desk.files) };
+    return { ...desk.answer, changed: [...desk.answer.changed] };
   }
 
   async removeWorkspace(_ids: SandboxIds, assignmentId: string): Promise<{ gone: boolean; detail: string }> {
     this.workspaces.delete(assignmentId);
     this.workspaceOf.delete(assignmentId);
+    this.seeds.delete(assignmentId);
     return { gone: true, detail: "removed" };
   }
 
@@ -306,6 +373,7 @@ export class FakeSandboxProvider implements SandboxProvider {
   }
 
   async remove(handle: AttemptHandle): Promise<{ gone: boolean; detail: string }> {
+    if (this.removeGate !== null) await this.removeGate;
     const a = this.attempts.get(handle.dispatchKey);
     if (a !== undefined) {
       a.running = false;

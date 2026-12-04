@@ -12,14 +12,19 @@
 // provider checks again, under the employee's own lock, that no workspace or attempt container is left: a work tree
 // seeded before the clean would put back, when published, what the clean removed. The desk's version does not move (it
 // counts accepted results); the clean is recorded, and the desk's use measured again.
+//
+// ACCEPTED WORK ITS DESK COULD NOT TAKE (0.8.2) is shown with the desk, and the owner's to answer: published once the
+// desk can hold it (`employee.desk.kept.publish`), or let go (`employee.desk.kept.let_go`) -- a person's word only (anyone
+// else is refused, and the refusal recorded), on the kept tree's version, decided as `employee.desk.publish`. The desk
+// is not cleaned meanwhile.
 import { Inject, Injectable, Optional, type OnModuleInit } from "@nestjs/common";
-import { checkDeskClean, checkDeskDir, checkDeskPath, DESK_LIMITS, isWorkforceId, type DeskCleanResult, type DeskFile, type DeskTree } from "@orbit-web/contracts";
+import { checkDeskClean, checkDeskDir, checkDeskPath, DESK_LIMITS, isWorkforceId, type DeskCleanResult, type DeskFile, type DeskKept, type DeskKeptRefusal, type DeskKeptResult, type DeskKeptTree, type DeskTree } from "@orbit-web/contracts";
 import { accepted } from "../../../common/errors.js";
 import { Db } from "../../../infra/db/db.js";
 import { ResourcesService } from "../../execution/application/resources.service.js";
 import { SANDBOX_PROVIDER, type SandboxIds, type SandboxProvider } from "../../execution/application/sandbox.port.js";
 import { WorkspacePublisher } from "../../execution/application/workspace-publisher.js";
-import { OfficeGovernance, type Actor } from "../../shared/application/commands.js";
+import { assertPerson, OfficeGovernance, type Actor } from "../../shared/application/commands.js";
 import { conflictWith, DomainError, invalid, missing, stale } from "../../shared/domain.js";
 import { EventDispatcher } from "../../shared/infrastructure/consumers.js";
 import { Outbox } from "../../shared/infrastructure/outbox.js";
@@ -101,6 +106,15 @@ export class DeskService implements OnModuleInit {
     };
   }
 
+  // GET /api/employees/:id/desk/kept -- accepted work not on the desk that its owner sees, read apart from the desk's
+  // listing: a desk that cannot be listed still shows what its employee's next work waits for.
+  async kept(actor: Actor, employeeId: string): Promise<DeskKept> {
+    const orbitId = actor.command.orbitId;
+    const { name, employment, sandbox } = await this.found(orbitId, employeeId);
+    await this.governance.authorize(actor, "employee.desk.read", employeeId, { employee: employeeId });
+    return { employee: { id: employeeId, name, employment }, kept: await this.keptTrees(orbitId, employeeId, employment, sandbox), asOf: new Date().toISOString() };
+  }
+
   // GET /api/employees/:id/desk/file?path= -- a file's first DESK_LIMITS.readBytes, as text when it is text.
   async file(actor: Actor, employeeId: string, pathIn: unknown): Promise<DeskFile> {
     const { sandbox } = await this.found(actor.command.orbitId, employeeId);
@@ -145,6 +159,41 @@ export class DeskService implements OnModuleInit {
     return { removed: result.removed, paths: result.paths, missing: result.missing, cacheEmptied: result.cacheEmptied, deskVersion: result.deskVersion };
   }
 
+  // POST /api/employees/:id/desk/kept/:assignmentId/publish (If-Match: the kept tree's version): claimed in the person's
+  // command, then the desk asked once that is committed -- never inside it -- and its answer waited for a few seconds:
+  // published; refused again (409 desk_refused: nothing on the desk changed, the tree is kept as before); or not yet
+  // answered (`publishing`, 202: Orbit asks on, and the desk shows how it ends).
+  async publishKept(actor: Actor, employeeId: string, assignmentId: string, expected: number): Promise<DeskKeptResult> {
+    await this.answerKept(actor, employeeId, assignmentId, "publish", () => this.publisher.claimKept(actor, employeeId, assignmentId, expected));
+    return this.publisher.settleWithin(actor.command.orbitId, employeeId, assignmentId);
+  }
+
+  // POST /api/employees/:id/desk/kept/:assignmentId/let-go (If-Match: the kept tree's version): it never reaches the
+  // desk; its workspace goes.
+  async letGoKept(actor: Actor, employeeId: string, assignmentId: string, expected: number): Promise<DeskKeptResult> {
+    return this.answerKept(actor, employeeId, assignmentId, "let_go", () => this.publisher.letGoKept(actor, employeeId, assignmentId, expected));
+  }
+
+  // A person's word on a kept tree, in one command: decided as `employee.desk.publish`, under the employee's lock (which a
+  // claim of new work takes first), then its sandbox's and the tree's (the publisher's). Anyone but a person is refused
+  // inside the command, so the refusal is on the account's chain.
+  private async answerKept(actor: Actor, employeeId: string, assignmentId: string, what: "publish" | "let_go", answer: () => Promise<DeskKeptResult>): Promise<DeskKeptResult> {
+    const orbitId = actor.command.orbitId;
+    await this.found(orbitId, employeeId);
+    if (!isWorkforceId(assignmentId)) throw missing("Kept work tree");
+    const command = `employee.desk.kept.${what}`;
+    return this.governance.command(actor, command, employeeId, async () => {
+      assertPerson(actor, what === "publish" ? "publishes accepted work its desk could not take" : "lets accepted work its desk could not take go");
+      await this.governance.authorize(actor, "employee.desk.publish", employeeId, { employee: employeeId });
+      const e = await this.employees.get(orbitId, employeeId, true);
+      if (e === null) throw missing("Employee");
+      if (what === "publish" && (e.data.employment === "archived" || e.data.employment === "deleted")) throw conflictWith("desk_read_only", "This employee left the office: its desk is kept read only. Let the work go, or delete the desk.");
+      const r = await answer();
+      await this.governance.recorded(actor, command, "desk_publication", assignmentId, r.version, `${r.state}; the desk at version ${r.deskVersion}`);
+      return r;
+    });
+  }
+
   // The account's employee and its sandbox; another account's, or one with no sandbox, is not found.
   private async found(orbitId: string, employeeId: string): Promise<{ name: string; employment: string; sandbox: SandboxRecord }> {
     if (!isWorkforceId(employeeId)) throw missing("Employee");
@@ -163,12 +212,15 @@ export class DeskService implements OnModuleInit {
   // Why the employee's work could still change its desk now, or null.
   private async busy(orbitId: string, employeeId: string): Promise<string | null> {
     const r = await this.db.one(
-      `SELECT EXISTS (SELECT 1 FROM workforce.reservations WHERE account_id = $1 AND employee_id = $2) AS holds,
+      `SELECT EXISTS (SELECT 1 FROM workforce.desk_publications WHERE account_id = $1 AND employee_id = $2 AND state = 'kept') AS kept,
+              EXISTS (SELECT 1 FROM workforce.reservations WHERE account_id = $1 AND employee_id = $2) AS holds,
               EXISTS (SELECT 1 FROM workforce.runs WHERE account_id = $1 AND employee_id = $2 AND state IN ('starting', 'running', 'unknown')) AS running,
-              EXISTS (SELECT 1 FROM workforce.assignments a WHERE a.account_id = $1 AND a.employee_id = $2 AND a.state = 'COMPLETED'
+              EXISTS (SELECT 1 FROM workforce.desk_publications WHERE account_id = $1 AND employee_id = $2 AND state = 'publishing')
+                OR EXISTS (SELECT 1 FROM workforce.assignments a WHERE a.account_id = $1 AND a.employee_id = $2 AND a.state = 'COMPLETED'
                         AND NOT EXISTS (SELECT 1 FROM workforce.desk_publications p WHERE p.account_id = a.account_id AND p.assignment_id = a.id)) AS unpublished`,
       [orbitId, employeeId],
     );
+    if (r?.kept === true) return "Accepted work this employee's desk could not take is kept for you: publish it or let it go first.";
     if (r?.holds === true) return "This employee holds work: its work tree, made from the desk, would put back what is removed. Clean it once that work is done.";
     if (r?.running === true) return "An attempt of this employee's work is still ending. Clean the desk once it has.";
     if (r?.unpublished === true) return "Accepted work of this employee has not reached its desk yet. Clean it once it has.";
@@ -180,6 +232,35 @@ export class DeskService implements OnModuleInit {
     if (s.state !== "READY") return { allowed: false, why: `Its sandbox is ${s.state}.` };
     const busy = await this.busy(orbitId, employeeId);
     return { allowed: busy === null, why: busy };
+  }
+
+  // Accepted work not on the desk that the owner sees: the trees kept for them, and the one being published (asked by
+  // them, or by Orbit on its own), the oldest first. Publishing a kept one may be tried while it was kept for the quota
+  // and its employee is in the office with a ready sandbox; nothing is done to one being published.
+  private async keptTrees(orbitId: string, employeeId: string, employment: string, s: SandboxRecord): Promise<DeskKeptTree[]> {
+    const rows = await this.db.query(
+      `SELECT p.assignment_id, p.state, p.refusal, p.reason, p.at, p.desk_version, p.last_error, p.version, a.mission_id, m.title
+       FROM workforce.desk_publications p
+       JOIN workforce.assignments a ON a.account_id = p.account_id AND a.id = p.assignment_id
+       JOIN workforce.missions m ON m.account_id = a.account_id AND m.id = a.mission_id
+       WHERE p.account_id = $1 AND p.employee_id = $2 AND p.state IN ('kept', 'publishing')
+       ORDER BY p.at, p.assignment_id`,
+      [orbitId, employeeId],
+    );
+    const inOffice = employment !== "archived" && employment !== "deleted" && s.state === "READY";
+    return rows.map((r) => ({
+      assignmentId: String(r.assignment_id),
+      missionId: String(r.mission_id),
+      missionTitle: String(r.title),
+      state: r.state === "publishing" ? ("publishing" as const) : ("kept" as const),
+      refusal: r.refusal === null ? null : (String(r.refusal) as DeskKeptRefusal),
+      reason: String(r.reason ?? ""),
+      keptAt: String(r.at),
+      deskVersion: Number(r.desk_version),
+      canPublish: inOffice && r.state === "kept" && r.refusal === "quota",
+      lastError: r.last_error === null ? null : String(r.last_error),
+      version: Number(r.version),
+    }));
   }
 
   private async storage(orbitId: string, employeeId: string): Promise<DeskTree["storage"]> {

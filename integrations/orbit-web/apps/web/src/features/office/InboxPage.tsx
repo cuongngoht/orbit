@@ -6,6 +6,8 @@
 // A question says who asked it -- read from its mission -- and, when it came from a part of a team, that its lead moved
 // it up: what reaches the person from below is only what is theirs to decide. Its words are the server's, plain text.
 //
+// ACCEPTED WORK ITS DESK COULD NOT TAKE (0.8.2) opens the employee's desk, where it is published or let go.
+//
 // NOTICES (0.8.2) are apart from the decisions: a report delivered to the owner is read and marked as read, never
 // decided, and never counted among what waits for a decision. A live re-read keeps the pages loaded and the place in the
 // list; another tab or category is another read, never shown under this one.
@@ -14,7 +16,7 @@ import { Clock16Regular } from "@fluentui/react-icons";
 import { ShieldClearIcon } from "../../components/SectionIcons";
 import { INBOX_CATEGORIES, INBOX_KIND_TEXT, NOTICE_KINDS, type Inbox, type InboxCategory, type InboxCounts, type InboxItem, type MissionDetail } from "@orbit-web/contracts";
 import { useEffect, useState } from "react";
-import type { OfficeGo, OfficeKeep, OfficeParams } from "../../hooks/useHashRoute";
+import { hrefOf, type OfficeGo, type OfficeKeep, type OfficeParams } from "../../hooks/useHashRoute";
 import { useResource } from "../../hooks/useResource";
 import { useI18n } from "../../i18n";
 import { office, useOfficeRead } from "./api";
@@ -93,6 +95,14 @@ function Item({ item, go, onDone }: { item: InboxItem; go: Go; onDone: () => voi
       const m = await office.mission(item.missionId);
       const a = m.assignments.find((x) => x.id === item.assignmentId) ?? m.assignments.find((x) => x.id === m.assignment.id);
       if (a) go("employee", a.employeeId, "resources");
+    });
+  // Accepted work its desk could not take is published or let go on the employee's desk (Governance › Employee desks);
+  // when the work no longer names its employee, every desk is listed instead, each saying what is kept for it.
+  const openDesk = () =>
+    void act.run(async () => {
+      const m = await office.mission(item.missionId);
+      const a = m.assignments.find((x) => x.id === item.assignmentId);
+      window.location.hash = hrefOf({ view: { view: "governance", page: "desks", item: a?.employeeId ?? null }, settings: null });
     });
   const open = item.state === "open";
   const notice = isNotice(item);
@@ -181,6 +191,11 @@ function Item({ item, go, onDone }: { item: InboxItem; go: Go; onDone: () => voi
           {open && item.kind === "unschedulable" && (
             <Button className={o.touch} appearance="primary" disabled={act.busy} onClick={editResources}>
               {t("office.inbox.editResources")}
+            </Button>
+          )}
+          {open && item.kind === "desk_publication" && (
+            <Button className={o.touch} appearance="primary" disabled={act.busy} onClick={openDesk}>
+              {t("office.inbox.openDesk")}
             </Button>
           )}
           {open && item.kind === "blocked" && (

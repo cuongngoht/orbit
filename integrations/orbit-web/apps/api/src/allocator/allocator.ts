@@ -30,11 +30,16 @@ import {
   checkToolPath,
   intIn,
   MAX_FILE_BYTES,
+  deniedOf,
+  movedSince,
+  seededAtOf,
+  unreadableTree,
   type AllocatorApi,
   type AllocatorAttemptSpec,
   type AttemptRecord,
   type AttemptStatusRecord,
   type AttestRequest,
+  type PublishRefusal,
   type PublishResult,
   type SessionRecord,
   type SessionSpec,
@@ -92,11 +97,16 @@ interface DeskVersion {
   from: number | null;
   changed: string[];
   changedTotal: number;
+  // What the desk held after that publish, by digest (syncScript's digestOf); null before any.
+  digest: string | null;
 }
 
 interface WorkspaceRecord {
   assignmentId: string;
   seededFromDeskVersion: number;
+  // When the seed ended, by the storage worker's clock (epoch ms): a publish compares by bytes every file whose inode
+  // changed after it.
+  seededAtMs: number;
   scratchMiB: number;
   createdAt: string;
 }
@@ -254,7 +264,7 @@ export class Allocator implements AllocatorApi {
 
   private async deskVersion(ids: EmployeeIds): Promise<DeskVersion> {
     const raw = await this.storage.get(`${deskArea(ids)}/version`);
-    return raw === null ? { version: 0, by: null, from: null, changed: [], changedTotal: 0 } : (JSON.parse(raw.toString("utf8")) as DeskVersion);
+    return raw === null ? { version: 0, by: null, from: null, changed: [], changedTotal: 0, digest: null } : (JSON.parse(raw.toString("utf8")) as DeskVersion);
   }
 
   private areaState(st: StorageState, area: StorageArea, quotaMiB: number, usage: { usedBytes: number; limitBytes: number } | null): AreaState {
@@ -285,7 +295,7 @@ export class Allocator implements AllocatorApi {
         if (existing === null) {
           await this.storage.ensureDir(`${desk}/files`, "employee", "0700");
           for (const d of ["toolbox", "toolbox/skills", "toolbox/scripts"]) await this.storage.ensureDir(`${desk}/files/${d}`, "employee", "0755");
-          if ((await this.storage.get(`${desk}/version`)) === null) await this.storage.put(`${desk}/version`, Buffer.from(JSON.stringify({ version: 0, by: null, from: null, changed: [], changedTotal: 0 } satisfies DeskVersion)));
+          if ((await this.storage.get(`${desk}/version`)) === null) await this.storage.put(`${desk}/version`, Buffer.from(JSON.stringify({ version: 0, by: null, from: null, changed: [], changedTotal: 0, digest: null } satisfies DeskVersion)));
         }
         if (quotas.cacheMiB > 0) await this.storage.ensureArea(cacheArea(ids), quotas.cacheMiB * MiB, "employee", "0700");
         // A write in each area, as the employee.
@@ -391,8 +401,9 @@ export class Allocator implements AllocatorApi {
           ["node", "-e", nodeScript(syncScript), "seed", "/src", "/dst"],
         );
         if (r.code === 7) throw new AllocatorError("conflict", `the desk does not fit in the ${scratchMiB} MiB scratch quota`);
-        if (r.code !== 0) throw new Error(failure("seeding the workspace from the desk", r));
-        await this.storage.put(metaPath, Buffer.from(JSON.stringify({ assignmentId, seededFromDeskVersion: desk.version, scratchMiB, createdAt: this.iso() } satisfies WorkspaceRecord)));
+        if (r.code !== 0 || r.truncated) throw new Error(failure("seeding the workspace from the desk", r));
+        const seededAtMs = seededAtOf(text(r.stdout));
+        await this.storage.put(metaPath, Buffer.from(JSON.stringify({ assignmentId, seededFromDeskVersion: desk.version, seededAtMs, scratchMiB, createdAt: this.iso() } satisfies WorkspaceRecord)));
       } else if (existing.scratchMiB !== scratchMiB) {
         await this.storage.put(metaPath, Buffer.from(JSON.stringify({ ...existing, scratchMiB })));
       }
@@ -410,23 +421,30 @@ export class Allocator implements AllocatorApi {
       const desk = await this.deskVersion(ids);
       // This very assignment produced the desk's version (a retry after a crash between this publish and its record): the
       // answer it had, never a second publish or a refusal.
-      if (desk.by === assignmentId) return { published: true, deskVersion: desk.version, changed: desk.changed, changedTotal: desk.changedTotal, reason: null };
-      if (desk.version !== expected) return { published: false, deskVersion: desk.version, changed: [], changedTotal: 0, reason: `the desk is at version ${desk.version}, not ${expected}: it changed after this assignment's workspace was prepared` };
-      if ((await this.storage.get(workspaceMeta(ids, assignmentId))) === null) return { published: false, deskVersion: desk.version, changed: [], changedTotal: 0, reason: "this assignment has no workspace" };
+      if (desk.by === assignmentId) return { published: true, deskVersion: desk.version, changed: desk.changed, changedTotal: desk.changedTotal, reason: null, refusal: null, digest: desk.digest ?? null };
+      const refused = (refusal: PublishRefusal, reason: string): PublishResult => ({ published: false, deskVersion: desk.version, changed: [], changedTotal: 0, reason, refusal, digest: null });
+      if (desk.version !== expected) return refused("moved", `the desk is at version ${desk.version}, not ${expected}: it changed after this assignment's workspace was prepared`);
+      const meta = await this.storage.get(workspaceMeta(ids, assignmentId));
+      if (meta === null) return refused("no_workspace", "this assignment has no workspace");
+      // A desk MIRRORS the tree it takes: a tree made from an older desk would put back what later accepted work changed.
+      const ws = JSON.parse(meta.toString("utf8")) as Partial<WorkspaceRecord>;
+      const seeded = Number(ws.seededFromDeskVersion);
+      if (seeded !== desk.version) return refused("moved", movedSince(seeded, desk.version));
       const r = await this.storage.worker(
         [
           { volume: st.volume, subpath: `${scratchArea(ids, assignmentId)}/work`, target: "/src", readOnly: true },
           { volume: st.volume, subpath: `${deskArea(ids)}/files`, target: "/dst", readOnly: false },
         ],
-        ["node", "-e", nodeScript(syncScript), "publish", "/src", "/dst", String(CHANGED_PATHS)],
+        ["node", "-e", nodeScript(syncScript), "publish", "/src", "/dst", String(CHANGED_PATHS), String(Number.isSafeInteger(ws.seededAtMs) ? ws.seededAtMs : 0)],
       );
-      if (r.code === 7) return { published: false, deskVersion: desk.version, changed: [], changedTotal: 0, reason: `the desk's quota (${record.deskMiB} MiB) cannot hold the work tree: nothing was published` };
+      if (r.code === 7) return refused("quota", `the desk's quota (${record.deskMiB} MiB) cannot hold the work tree: nothing was published`);
+      if (r.code === 8) return refused("unreadable", unreadableTree(deniedOf(text(r.stdout))));
       if (r.code !== 0 || r.truncated) throw new Error(failure("publishing the workspace to the desk", r));
-      const said = JSON.parse(text(r.stdout)) as { changed: string[]; changedTotal: number };
+      const said = JSON.parse(text(r.stdout)) as { changed: string[]; changedTotal: number; digest: string };
       const changed = said.changed.slice(0, CHANGED_PATHS);
-      const next: DeskVersion = { version: desk.version + 1, by: assignmentId, from: expected, changed, changedTotal: said.changedTotal };
+      const next: DeskVersion = { version: desk.version + 1, by: assignmentId, from: expected, changed, changedTotal: said.changedTotal, digest: said.digest };
       await this.storage.put(`${deskArea(ids)}/version`, Buffer.from(JSON.stringify(next)));
-      return { published: true, deskVersion: next.version, changed, changedTotal: next.changedTotal, reason: null };
+      return { published: true, deskVersion: next.version, changed, changedTotal: next.changedTotal, reason: null, refusal: null, digest: next.digest };
     });
   }
 

@@ -1182,6 +1182,8 @@ CREATE UNIQUE INDEX one_root_per_mission ON workforce.assignments (account_id, m
 CREATE INDEX assignments_queue ON workforce.assignments (account_id, employee_id, priority DESC, eligible_at, id) WHERE state = 'QUEUED';
 CREATE INDEX assignments_by_mission ON workforce.assignments (account_id, mission_id);
 CREATE INDEX assignments_by_employee ON workforce.assignments (account_id, employee_id, updated_at DESC);
+-- An employee's latest accepted assignment: its next attempt waits until that one reached the desk (0.8.2).
+CREATE INDEX assignments_completed ON workforce.assignments (account_id, employee_id, finished_at DESC) WHERE state = 'COMPLETED';
 CREATE TRIGGER assignments_account_fixed BEFORE UPDATE ON workforce.assignments FOR EACH ROW EXECUTE FUNCTION app.account_never_moves();
 
 -- THE RESERVATION: an employee holds at most ONE assignment (the primary key), an assignment is held by at most one
@@ -1253,19 +1255,52 @@ CREATE TRIGGER assignment_holder_moves BEFORE UPDATE OF employee_id ON workforce
 -- An ACCEPTED assignment's workspace, published to its employee's desk once (this row is that "once"). The next attempt
 -- of the employee is prepared only after every accepted workspace of its reached the desk, so its next work starts from
 -- what was accepted (its toolbox included).
+-- publishing: CLAIMED before the provider is asked -- committed first, settled by what the provider answered in a
+-- transaction of its own -- so an answer that is lost (a crash, a timeout) leaves a claim that is asked again (a provider
+-- answers a retry of one publish as it did), never a tree let go after it may have reached the desk. One claim per
+-- employee at a time. tries and last_error: what asking it cost so far.
+-- kept: the provider REFUSED it, nothing written -- the desk's quota cannot hold it, the desk moved since the tree was made
+-- from it, or the tree holds what its own employee cannot read -- so the employee's next work waits until the owner
+-- publishes it (only for the quota: once the desk has room) or lets it go (0.8.2). not_published: nothing was left to
+-- publish. let_go: a person let it go, or its desk was deleted.
 CREATE TABLE workforce.desk_publications (
   account_id uuid NOT NULL,
   assignment_id uuid NOT NULL,
   employee_id uuid NOT NULL,
-  published boolean NOT NULL,
-  desk_version integer NOT NULL,
+  state text NOT NULL CHECK (state IN ('publishing', 'published', 'kept', 'let_go', 'not_published')),
+  refusal text CHECK (refusal IN ('moved', 'quota', 'unreadable', 'no_workspace')),
+  -- What the desk held once it was published: a digest of every file's path and content (sha-256, hex).
+  digest text CHECK (digest ~ '^[0-9a-f]{64}$'),
+  desk_version integer NOT NULL CHECK (desk_version >= 0),
   changed jsonb NOT NULL,
-  reason text,
+  changed_total integer NOT NULL CHECK (changed_total >= 0),
+  reason text CHECK (length(reason) <= 1000),
   at timestamptz NOT NULL,
+  -- The owner who published a kept tree (asked it again) or let it go, and when.
+  decided_by text,
+  decided_at timestamptz,
+  tries integer NOT NULL DEFAULT 0 CHECK (tries >= 0),
+  last_error text CHECK (length(last_error) <= 1000),
+  version integer NOT NULL DEFAULT 1,
   PRIMARY KEY (account_id, assignment_id),
   FOREIGN KEY (account_id, assignment_id) REFERENCES workforce.assignments (account_id, id),
-  FOREIGN KEY (account_id, employee_id) REFERENCES workforce.employees (account_id, id)
+  FOREIGN KEY (account_id, employee_id) REFERENCES workforce.employees (account_id, id),
+  CONSTRAINT desk_publication_digest CHECK ((state = 'published') = (digest IS NOT NULL)),
+  CONSTRAINT desk_publication_reason CHECK ((refusal IS NULL) = (reason IS NULL)),
+  CONSTRAINT desk_publication_decided CHECK ((decided_by IS NULL) = (decided_at IS NULL)),
+  CONSTRAINT desk_publication_tried CHECK (state = 'publishing' OR last_error IS NULL),
+  CONSTRAINT desk_publication_refusal CHECK (
+    (state = 'publishing' AND refusal IS NULL AND decided_by IS NULL)
+    OR (state = 'publishing' AND refusal = 'quota' AND decided_by IS NOT NULL)
+    OR (state = 'kept' AND refusal IN ('moved', 'quota', 'unreadable') AND decided_by IS NULL)
+    OR (state = 'let_go' AND decided_by IS NOT NULL)
+    OR (state = 'not_published' AND refusal = 'no_workspace' AND decided_by IS NULL)
+    OR (state = 'published' AND refusal IS NULL AND decided_by IS NULL)
+    OR (state = 'published' AND refusal = 'quota' AND decided_by IS NOT NULL))
 );
+CREATE INDEX desk_publications_held ON workforce.desk_publications (account_id, employee_id) WHERE state IN ('publishing', 'kept');
+CREATE UNIQUE INDEX desk_publications_one_claim ON workforce.desk_publications (account_id, employee_id) WHERE state = 'publishing';
+CREATE TRIGGER desk_publications_account_fixed BEFORE UPDATE ON workforce.desk_publications FOR EACH ROW EXECUTE FUNCTION app.account_never_moves();
 
 -- A RUN: one attempt of an assignment, from the durable intent (requested) to its end. Its lease says which worker
 -- drives it and until when; its fence is the assignment's at the attempt, and a result under an older fence is refused.
@@ -1499,7 +1534,7 @@ CREATE TRIGGER artifact_fixed BEFORE UPDATE ON workforce.artifacts FOR EACH ROW 
 CREATE TABLE workforce.decisions (
   id uuid PRIMARY KEY,
   account_id uuid NOT NULL,
-  kind text NOT NULL CHECK (kind IN ('acceptance', 'information', 'external_action', 'reconciliation', 'delivery_channel', 'unschedulable', 'blocked', 'report')),
+  kind text NOT NULL CHECK (kind IN ('acceptance', 'information', 'external_action', 'reconciliation', 'delivery_channel', 'unschedulable', 'blocked', 'report', 'desk_publication')),
   state text NOT NULL CHECK (state IN ('open', 'resolved', 'expired', 'withdrawn')),
   mission_id uuid NOT NULL,
   assignment_id uuid,

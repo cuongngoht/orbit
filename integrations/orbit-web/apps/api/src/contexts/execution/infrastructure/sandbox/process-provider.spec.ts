@@ -97,14 +97,16 @@ describe("the process provider (development only)", () => {
 
   test("publish: refused on a stale desk version; once per assignment, its answer again on a retry", async () => {
     const stale = await provider.publishWorkspace(ids, "asg-1", 7);
-    assert.deepEqual([stale.published, stale.deskVersion], [false, 0]);
+    assert.deepEqual([stale.published, stale.deskVersion, stale.refusal, stale.digest], [false, 0, "moved", null]);
     const first = await provider.publishWorkspace(ids, "asg-1", 0);
-    assert.deepEqual([first.published, first.deskVersion], [true, 1]);
+    assert.deepEqual([first.published, first.deskVersion, first.refusal], [true, 1, null]);
+    assert.match(String(first.digest), /^[0-9a-f]{64}$/, "what the desk holds now, by its digest");
     assert.ok(first.changed.includes("toolbox/scripts/run.py"));
     assert.deepEqual(await provider.publishWorkspace(ids, "asg-1", 0), first, "a retry after a crash gets the same answer");
     assert.deepEqual(await provider.publishWorkspace(ids, "asg-1", 1), first);
     assert.equal(existsSync(join(data, "workforce/accounts", O, "employees/emp-1/desk/files/toolbox/scripts/run.py")), true);
-    assert.equal((await provider.publishWorkspace(ids, "asg-2", 0)).published, false);
+    const none = await provider.publishWorkspace(ids, "asg-2", 1);
+    assert.deepEqual([none.published, none.refusal, none.digest], [false, "no_workspace", null]);
   });
 
   test("find after the provider is recreated; stop; remove and removeWorkspace verified -- and gone again when already gone", async () => {
@@ -149,7 +151,7 @@ describe("the process provider (development only)", () => {
     await assert.rejects(provider.cleanDesk(ids, { remove: ["reports"], empty: false, cache: false }, 0), conflict(/version 1/));
     const r = await provider.cleanDesk(ids, { remove: [], empty: true, cache: false }, 1);
     assert.equal(r.deskVersion, 1, "a clean does not move the desk's version");
-    assert.deepEqual(readdirSync(desk).sort(), [".orbit-canary-0123456789abcdef", "toolbox"]);
+    assert.deepEqual(readdirSync(desk).sort(), [".orbit", ".orbit-canary-0123456789abcdef", "toolbox"], "the toolbox and the names Orbit Web reserves stay");
     assert.equal(existsSync(join(data, "connections", O)), true, "a link's target is never touched");
   });
 
@@ -166,6 +168,37 @@ describe("the process provider (development only)", () => {
     assert.equal((await provider.removeWorkspace(ids, "asg-4")).gone, true);
     await provider.prepareWorkspace(ids, "asg-5", 64);
     assert.equal((await provider.removeWorkspace(ids, "asg-5")).gone, true);
+  });
+
+  test("a work tree made from an older desk is never published over a newer one; the desk mirrors the tree it took, named by its digest", async () => {
+    const desk = join(data, "workforce/accounts", O, "employees/emp-1/desk/files");
+    const work = (a: string) => join(data, "workforce/accounts", O, `employees/emp-1/assignments/${a}/scratch/work`);
+    // Two work trees made from the desk at version 2.
+    await provider.prepareWorkspace(ids, "asg-6", 64);
+    await provider.prepareWorkspace(ids, "asg-7", 64);
+    writeFileSync(join(work("asg-6"), "six.md"), "six\n");
+    rmSync(join(work("asg-6"), "many"), { recursive: true });
+    mkdirSync(join(work("asg-6"), ".orbit"), { recursive: true });
+    writeFileSync(join(work("asg-6"), ".orbit", "handoff.json"), "{}");
+    const six = await provider.publishWorkspace(ids, "asg-6", 2);
+    assert.deepEqual([six.published, six.deskVersion, six.refusal], [true, 3, null]);
+    assert.deepEqual([existsSync(join(desk, "six.md")), existsSync(join(desk, "many")), existsSync(join(desk, ".orbit", "handoff.json"))], [true, false, false], "what left the tree left the desk; the protocol's own files never reach it");
+    // The other one was made from version 2: published now, it would put back what the first one removed.
+    writeFileSync(join(work("asg-7"), "seven.md"), "seven\n");
+    const seven = await provider.publishWorkspace(ids, "asg-7", 3);
+    assert.deepEqual([seven.published, seven.deskVersion, seven.refusal, seven.digest], [false, 3, "moved", null]);
+    assert.match(String(seven.reason), /version 2/);
+    assert.deepEqual([existsSync(join(desk, "seven.md")), existsSync(join(desk, "many"))], [false, false], "the desk is left as it was");
+    // The digest is of what the desk holds, not of its version: the same content again is the same digest.
+    await provider.prepareWorkspace(ids, "asg-8", 64);
+    const same = await provider.publishWorkspace(ids, "asg-8", 3);
+    assert.deepEqual([same.published, same.deskVersion, same.digest], [true, 4, six.digest]);
+    await provider.prepareWorkspace(ids, "asg-9", 64);
+    writeFileSync(join(work("asg-9"), "six.md"), "six, changed\n");
+    const other = await provider.publishWorkspace(ids, "asg-9", 4);
+    assert.equal(other.published, true);
+    assert.notEqual(other.digest, six.digest);
+    for (const a of ["asg-6", "asg-7", "asg-8", "asg-9"]) assert.equal((await provider.removeWorkspace(ids, a)).gone, true);
   });
 });
 

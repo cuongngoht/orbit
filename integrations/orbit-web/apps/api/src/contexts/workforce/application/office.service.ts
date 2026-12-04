@@ -49,7 +49,7 @@ import { ResourcesService } from "../../execution/application/resources.service.
 import { countsOf } from "../../work/infrastructure/decisions.js";
 import { AppointmentRepository } from "../infrastructure/appointments.repository.js";
 import { connectionOf, ConnectionsReader, employeeUse, usesOf, type ConnectionFacts } from "../infrastructure/connections.reader.js";
-import { attemptOf, conversations, employeeRows, heldDecisions, heldOf, openDecisionKinds, openMissions, queues, teams } from "../infrastructure/operational-facts.js";
+import { attemptOf, conversations, deskDecisions, employeeRows, heldDecisions, heldOf, openDecisionKinds, openMissions, queues, teams } from "../infrastructure/operational-facts.js";
 import { DepartmentRepository, departmentView, EmployeeRepository, OfficeRepository, type DepartmentRecord } from "../infrastructure/repositories.js";
 
 const PAGE = 100;
@@ -408,9 +408,10 @@ export class OfficeService {
     const queued = await queues(this.db, orbitId, only);
     const team = await teams(this.db, orbitId, only);
     const decided = await heldDecisions(this.db, orbitId, only);
+    const desks = await deskDecisions(this.db, orbitId, only);
     const byId = new Map(departments.map((d) => [d.id, d]));
     const now = Date.now();
-    return rows.map((r) => this.cardOf(r, { office, byId, all, talks, queued, team, decided, now }));
+    return rows.map((r) => this.cardOf(r, { office, byId, all, talks, queued, team, decided, desks, now }));
   }
 
   private cardOf(
@@ -423,6 +424,7 @@ export class OfficeService {
       queued: Awaited<ReturnType<typeof queues>>;
       team: Awaited<ReturnType<typeof teams>>;
       decided: Map<string, string>;
+      desks: Map<string, string>;
       now: number;
     },
   ): EmployeeCard {
@@ -442,6 +444,7 @@ export class OfficeService {
         attempt: attemptOf(r),
         conversation: x.talks.get(id) ?? null,
         queue,
+        deskDecisionId: x.desks.get(id) ?? null,
       },
       x.now,
     );

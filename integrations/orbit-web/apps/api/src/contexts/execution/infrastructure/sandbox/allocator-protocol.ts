@@ -73,6 +73,13 @@ export interface AttestRequest {
 // every answer and record crosses a bounded channel (the storage helper's 4 MiB, a storage worker's 16 MiB).
 export const CHANGED_PATHS = 500;
 
+// Why a work tree was not published -- each a definite answer, nothing written to the desk: the desk moved since the
+// tree was made from it (published now, it would put back what later accepted work changed), the desk's quota cannot
+// hold it, the tree holds what its own employee cannot read (a folder it cannot list, a file it cannot open), or the
+// assignment has no workspace at all. Anything else is a failure, tried again.
+export const PUBLISH_REFUSALS = ["moved", "quota", "unreadable", "no_workspace"] as const;
+export type PublishRefusal = (typeof PUBLISH_REFUSALS)[number];
+
 export interface PublishResult {
   published: boolean;
   deskVersion: number;
@@ -80,7 +87,39 @@ export interface PublishResult {
   changed: string[];
   changedTotal: number;
   reason: string | null;
+  // Why it was not published (null when it was).
+  refusal: PublishRefusal | null;
+  // What the desk holds after the publish, by digest (null when nothing was published).
+  digest: string | null;
 }
+
+// The words of a refusal for a tree made from an older desk, the same from every provider.
+export const movedSince = (seeded: number, now: number): string => `this work tree was made from the desk at version ${seeded}, and the desk is at version ${now} now: published, it would put back what later accepted work changed`;
+
+// The words of a refusal for a tree that holds what its employee cannot read, the same from every provider: `denied`
+// is what the sync script named (printable ASCII, bounded).
+export const unreadableTree = (denied: string): string => `the work tree holds what its employee cannot read (${denied.slice(0, 300)}): nothing was published`;
+
+// When a seed ended, as its sync script said (epoch ms); 0 when it did not say -- then a publish compares every file by
+// its bytes.
+export const seededAtOf = (stdout: string): number => {
+  try {
+    const at = (JSON.parse(stdout) as { at?: unknown }).at;
+    return typeof at === "number" && Number.isSafeInteger(at) && at > 0 ? at : 0;
+  } catch {
+    return 0;
+  }
+};
+
+// What a publish's sync script said when it refused a tree it cannot read (exit 8): its words, or a fixed sentence.
+export const deniedOf = (stdout: string): string => {
+  try {
+    const said = JSON.parse(stdout) as { unreadable?: unknown };
+    return typeof said.unreadable === "string" ? said.unreadable : "a path it cannot read";
+  } catch {
+    return "a path it cannot read";
+  }
+};
 
 // A chat's or a research session's run in a sandbox of its own: ids and switches, nothing else (the allocator works out
 // the image, the mounts and the limits).

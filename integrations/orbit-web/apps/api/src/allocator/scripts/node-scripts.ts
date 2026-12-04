@@ -298,16 +298,21 @@ export function writeTestScript(): void {
   process.stdout.write(JSON.stringify(results));
 }
 
-// seed <src> <dst> | publish <src> <dst> [<maxPaths>] | inputs <dst> (JSON on stdin) -- in a storage worker that mounts exactly these
-// places of ONE employee, as that employee: a link in either tree is copied as a link, never followed. The work tree's
-// `.orbit/` (the handoff protocol's own files) is never carried to the desk.
+// seed <src> <dst> | publish <src> <dst> [<maxPaths> [<seededAtMs>]] | inputs <dst> (JSON on stdin) -- in a storage worker
+// that mounts exactly these places of ONE employee, as that employee: a link in either tree is copied as a link, never
+// followed. The work tree's `.orbit/` (the handoff protocol's own files) is never carried to the desk, and the desk's own
+// `.orbit/` (what a publish found there, for the digest) is never seeded into a work tree or taken away by a publish.
+//   7 the quota · 8 the work tree holds what its employee cannot read (named; nothing was published)
 export function syncScript(): void {
   const fs = process.getBuiltinModule("node:fs");
   const path = process.getBuiltinModule("node:path");
   const crypto = process.getBuiltinModule("node:crypto");
-  const [mode, a, b, maxRaw] = process.argv.slice(1);
+  const [mode, a, b, maxRaw, seededRaw] = process.argv.slice(1);
   // A publish names at most this many of the paths it changed (and how many there were): a work tree has no bound.
   const maxPaths = Number.isInteger(Number(maxRaw)) && Number(maxRaw) > 0 ? Number(maxRaw) : 500;
+  // When the work tree was seeded from the desk (its seed said so): a file whose inode changed after it -- which only
+  // the kernel can say, no tool can set it back -- is compared by its bytes. Unknown: every file is.
+  const seededAt = Number.isFinite(Number(seededRaw)) && Number(seededRaw) > 0 ? Number(seededRaw) : 0;
   const STAGE = ".orbit-publish";
   const SKIP = new Set([".orbit", STAGE, "lost+found"]);
   // The marker an isolation check plants in ANOTHER employee's desk for a moment: never seeded into a work tree, never
@@ -315,23 +320,37 @@ export function syncScript(): void {
   // desk's review never shows (deskScript) into its desk.
   const CANARY = /^\.orbit-canary-[0-9a-f]+$/;
   const errCode = (e: unknown): string => ((e as { errno?: number }).errno === -122 ? "EDQUOT" : ((e as { code?: string }).code ?? String(e)));
-  type Entry = { type: "file" | "dir" | "link"; size: number; mtimeMs: number; mode: number; target: string };
-  const walk = (root: string): Map<string, Entry> => {
+  // What the work tree holds that its employee cannot read -- a folder it cannot list, a file it cannot open: named (in
+  // printable ASCII), and the publish is REFUSED with it (8), since trying again would change nothing.
+  const DENIED = new Set(["EACCES", "EPERM"]);
+  const shown = (rel: string): string => (rel === "" ? "the work tree itself" : rel.replace(/[^\x20-\x7e]/g, "?").slice(0, 200));
+  const inTree = (rel: string, e: unknown): unknown => (DENIED.has(errCode(e)) ? Object.assign(new Error(errCode(e)), { denied: `${shown(rel)}: ${errCode(e)}` }) : e);
+  const deniedOf = (e: unknown): string | null => (e as { denied?: string } | null)?.denied ?? null;
+  type Entry = { type: "file" | "dir" | "link"; size: number; mtimeMs: number; ctimeMs: number; ino: number; mode: number; target: string };
+  // Every path under a root. `tree`: the root is a work tree, and what its employee cannot read there is named.
+  const walk = (root: string, tree = false): Map<string, Entry> => {
     const out = new Map<string, Entry>();
+    let at = "";
     const visit = (rel: string): void => {
+      at = rel;
       const abs = rel === "" ? root : path.join(root, rel);
       for (const name of fs.readdirSync(abs).sort()) {
         if (rel === "" && (SKIP.has(name) || CANARY.test(name))) continue;
         const r = rel === "" ? name : `${rel}/${name}`;
+        at = r;
         const st = fs.lstatSync(path.join(abs, name));
-        if (st.isSymbolicLink()) out.set(r, { type: "link", size: 0, mtimeMs: 0, mode: 0, target: fs.readlinkSync(path.join(abs, name)) });
+        if (st.isSymbolicLink()) out.set(r, { type: "link", size: 0, mtimeMs: 0, ctimeMs: 0, ino: 0, mode: 0, target: fs.readlinkSync(path.join(abs, name)) });
         else if (st.isDirectory()) {
-          out.set(r, { type: "dir", size: 0, mtimeMs: 0, mode: st.mode & 0o777, target: "" });
+          out.set(r, { type: "dir", size: 0, mtimeMs: 0, ctimeMs: 0, ino: 0, mode: st.mode & 0o777, target: "" });
           visit(r);
-        } else if (st.isFile()) out.set(r, { type: "file", size: st.size, mtimeMs: st.mtimeMs, mode: st.mode & 0o777, target: "" });
+        } else if (st.isFile()) out.set(r, { type: "file", size: st.size, mtimeMs: st.mtimeMs, ctimeMs: st.ctimeMs, ino: st.ino, mode: st.mode & 0o777, target: "" });
       }
     };
-    visit("");
+    try {
+      visit("");
+    } catch (e) {
+      throw tree ? inTree(at, e) : e;
+    }
     return out;
   };
   const hash = (p: string): string => {
@@ -351,6 +370,47 @@ export function syncScript(): void {
     process.stdout.write(JSON.stringify(result));
     process.exitCode = code;
   };
+  // What a desk holds, named by one digest: every path's kind, a file's mode and the SHA-256 of its bytes, a link's
+  // target (sorted; Orbit Web's own names at its top left out). A file is hashed again unless it is the very file the
+  // last publish hashed -- the same inode, unchanged since (its change time, which no tool can set back), with the same
+  // size, mode and modification time -- so a publish reads what changed, never the whole desk; what it found is kept
+  // beside the desk (in .orbit, never seeded or listed). A record that cannot be written is removed: the next publish
+  // reads the whole desk again, never a record older than the desk.
+  const digestOf = (root: string): string => {
+    const indexPath = path.join(root, ".orbit", "index.json");
+    type Known = [string, number, number, number, number, number, string];
+    let known: Map<string, Known>;
+    try {
+      known = new Map((JSON.parse(fs.readFileSync(indexPath, "utf8")) as Known[]).map((k) => [k[0], k]));
+    } catch {
+      known = new Map();
+    }
+    const index: Known[] = [];
+    const lines: string[] = [];
+    for (const [rel, e] of walk(root)) {
+      if (e.type === "dir") lines.push(JSON.stringify(["dir", rel]));
+      if (e.type === "link") lines.push(JSON.stringify(["link", rel, e.target]));
+      if (e.type !== "file") continue;
+      const k = known.get(rel);
+      const same = k !== undefined && k[1] === e.size && k[2] === e.mode && k[3] === e.mtimeMs && k[4] === e.ctimeMs && k[5] === e.ino;
+      const sha = same ? k[6] : hash(path.join(root, rel));
+      index.push([rel, e.size, e.mode, e.mtimeMs, e.ctimeMs, e.ino, sha]);
+      lines.push(JSON.stringify(["file", rel, e.mode, sha]));
+    }
+    try {
+      fs.mkdirSync(path.dirname(indexPath), { recursive: true, mode: 0o700 });
+      fs.writeFileSync(`${indexPath}.tmp`, JSON.stringify(index), { mode: 0o600 });
+      fs.renameSync(`${indexPath}.tmp`, indexPath);
+    } catch {
+      try {
+        fs.rmSync(`${indexPath}.tmp`, { force: true });
+        fs.rmSync(indexPath, { force: true });
+      } catch {
+        // Nothing more can be done here: the next publish finds what it finds.
+      }
+    }
+    return crypto.createHash("sha256").update(lines.sort().join("\n")).digest("hex");
+  };
   if (mode === "seed") {
     const src = a as string;
     const dst = b as string;
@@ -366,26 +426,49 @@ export function syncScript(): void {
     } catch (err) {
       return finish({ seeded: false, reason: errCode(err) }, errCode(err) === "EDQUOT" || errCode(err) === "ENOSPC" ? 7 : 1);
     }
-    return finish({ seeded: true, entries: entries.size });
+    // When it was seeded: every file a publish finds changed after this (by its inode) is compared by its bytes.
+    return finish({ seeded: true, entries: entries.size, at: Date.now() });
   }
   if (mode === "publish") {
     const src = a as string;
     const dst = b as string;
     const stage = path.join(dst, STAGE);
     fs.rmSync(stage, { recursive: true, force: true });
-    const from = walk(src);
-    const to = walk(dst);
+    const unreadable = (denied: string): void => finish({ published: false, unreadable: denied }, 8);
+    // A work tree's file is read through this: what its employee cannot read there is named.
+    const fromTree = <T>(rel: string, read: () => T): T => {
+      try {
+        return read();
+      } catch (e) {
+        throw inTree(rel, e);
+      }
+    };
+    // The same as the desk's: the same kind, size and mode -- and, for a file, the same modification time on a file
+    // nothing changed since the work tree was seeded; else its bytes are compared. A modification time is the
+    // employee's to set; an inode's change time is not.
     const same = (rel: string, x: Entry, y: Entry | undefined): boolean => {
       if (y === undefined || x.type !== y.type) return false;
       if (x.type === "link") return x.target === y.target;
       if (x.type === "dir") return true;
       if (x.size !== y.size || x.mode !== y.mode) return false;
-      return x.mtimeMs === y.mtimeMs || hash(path.join(src, rel)) === hash(path.join(dst, rel));
+      if (x.mtimeMs === y.mtimeMs && seededAt > 0 && x.ctimeMs < seededAt - 2000) return true;
+      return fromTree(rel, () => hash(path.join(src, rel))) === hash(path.join(dst, rel));
     };
-    const changed = [...from].filter(([rel, e]) => !same(rel, e, to.get(rel))).map(([rel]) => rel);
+    let from: Map<string, Entry>;
+    let to: Map<string, Entry>;
+    let changed: string[];
+    try {
+      from = walk(src, true);
+      to = walk(dst);
+      changed = [...from].filter(([rel, e]) => !same(rel, e, to.get(rel))).map(([rel]) => rel);
+    } catch (err) {
+      const denied = deniedOf(err);
+      if (denied !== null) return unreadable(denied);
+      throw err;
+    }
     const removed = [...to.keys()].filter((rel) => !from.has(rel));
-    // Phase 1: every new or changed file's bytes into the staging directory -- refused by the desk's quota here, the
-    // desk is left as it was.
+    // Phase 1: every new or changed file's bytes into the staging directory -- refused by the desk's quota here, or by
+    // a file its employee cannot read, the desk is left as it was.
     const staged = new Map<string, string>();
     try {
       fs.mkdirSync(stage, { mode: 0o700 });
@@ -394,11 +477,14 @@ export function syncScript(): void {
         const e = from.get(rel) as Entry;
         if (e.type !== "file") continue;
         const tmp = path.join(stage, String(n++));
+        fromTree(rel, () => fs.accessSync(path.join(src, rel), fs.constants.R_OK));
         copyFile(path.join(src, rel), tmp, e);
         staged.set(rel, tmp);
       }
     } catch (err) {
       fs.rmSync(stage, { recursive: true, force: true });
+      const denied = deniedOf(err);
+      if (denied !== null) return unreadable(denied);
       const quota = errCode(err) === "EDQUOT" || errCode(err) === "ENOSPC";
       return finish({ published: false, reason: quota ? "the desk's quota cannot hold the work tree" : errCode(err) }, quota ? 7 : 1);
     }
@@ -417,7 +503,7 @@ export function syncScript(): void {
     }
     fs.rmSync(stage, { recursive: true, force: true });
     const all = [...changed, ...removed].sort();
-    return finish({ published: true, changed: all.slice(0, maxPaths), changedTotal: all.length });
+    return finish({ published: true, changed: all.slice(0, maxPaths), changedTotal: all.length, digest: digestOf(dst) });
   }
   if (mode === "inputs") {
     const dst = a as string;
@@ -629,6 +715,9 @@ export function deskScript(): void {
         }
       if (req.cache === true && cache !== "")
         for (const n of fs.readdirSync(cache, { encoding: "buffer" })) if (!n.equals(Buffer.from("lost+found"))) remove(child(cache, n));
+      // What the last publish read of the desk (syncScript's digest index) is not kept past a clean: the next publish
+      // reads the desk whole again.
+      if (removed > 0) fs.rmSync(path.join(desk, ".orbit", "index.json"), { force: true });
     } catch (e) {
       return die(1, `${errCode(e)} after ${removed} removed`);
     }

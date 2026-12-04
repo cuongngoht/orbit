@@ -103,10 +103,10 @@ test("an employee's write through a connector waits for one approval by default,
   assert.deepEqual(ACTIONS["connector.write"].fingerprint, ["connector", "target", "operation", "digest"]);
 });
 
-test("an employee's desk is a person's to look into and to clean up, never an agent's: allowed by default, every decision recorded", () => {
+test("an employee's desk is a person's to look into, to clean up and to publish kept work into, never an agent's: allowed by default, every decision recorded", () => {
   const owner = { principalType: "human", principalId: "owner:acc-1" } as const;
   for (const deployment of ["single", "governed"] as const) {
-    for (const action of ["employee.desk.read", "employee.desk.clean"] as const) {
+    for (const action of ["employee.desk.read", "employee.desk.clean", "employee.desk.publish"] as const) {
       const p = policy(defaultAccountPolicy(ACCOUNT, deployment));
       assert.equal(evaluate(p, ask({ ...owner, action, resource: "emp-1" })).verdict, "allow", `${deployment} ${action}`);
       const agent = evaluate(policy(withRules([{ id: "all", action, effect: "allow" }])), ask({ action, resource: "emp-1" }));
@@ -114,7 +114,7 @@ test("an employee's desk is a person's to look into and to clean up, never an ag
       assert.ok(agent.reasonCodes.includes("PRINCIPAL_CEILING"), action);
     }
   }
-  for (const action of ["employee.desk.read", "employee.desk.clean"] as const) {
+  for (const action of ["employee.desk.read", "employee.desk.clean", "employee.desk.publish"] as const) {
     assert.equal(ACTIONS[action].sensitive, true, `${action} is recorded even where only refusals are`);
     assert.deepEqual(ACTIONS[action].fingerprint, ["employee"]);
   }

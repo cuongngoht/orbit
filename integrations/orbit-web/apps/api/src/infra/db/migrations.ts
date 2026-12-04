@@ -2220,6 +2220,13 @@ ALTER TABLE research.research_sessions
   ADD COLUMN connection_id uuid;
 `;
 
+// WHO READ A CONNECTION'S FACTS (Orbit Web 0.8.1-rc03): the Orbit Web and the CLI version whose reading the stored
+// catalog and capabilities are. A connection another one read is read again when Orbit Web starts (connections.service.ts
+// refreshStale). Null: read by an Orbit Web that did not say, or facts Orbit wrote itself (a disconnect).
+const CONNECTION_READER = String.raw`
+ALTER TABLE app.ai_connections ADD COLUMN read_by text;
+`;
+
 // 0.8.0 is Orbit Web's first PostgreSQL release: ONE initial migration (the owner's decision -- no database of an earlier
 // build is upgraded; `cli/db.js reset` empties one). Later releases add migrations after it.
 export const MIGRATIONS: readonly Migration[] = [
@@ -2244,5 +2251,10 @@ ${EXECUTIVE}`,
     version: 4,
     name: "antigravity_runs",
     sql: ANTIGRAVITY_RUNS,
+  },
+  {
+    version: 5,
+    name: "connection_reader",
+    sql: CONNECTION_READER,
   },
 ];

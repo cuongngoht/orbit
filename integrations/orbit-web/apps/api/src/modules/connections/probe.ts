@@ -8,9 +8,9 @@
 //   account above all -- is `auth_required` with `identity_already_connected`, and is never used.
 //   THE IDENTITY LINKED. Once connected, a connection is that identity's until it is disconnected: a CLI that names
 //   another one is `auth_required` (`identity_changed`); a login that is gone is `auth_required` (`login_ended`).
-import { mkdirSync, rmSync } from "node:fs";
+import { mkdirSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
-import { FALLBACK_CATALOG, type ConnectionCatalog, type ConnectionReason, type ModelCatalog, type RuntimeCapabilities, type RuntimeInstallation, type RuntimeKind } from "@orbit-web/contracts";
+import { FALLBACK_CATALOG, ORBIT_WEB_VERSION, type ConnectionCatalog, type ConnectionReason, type ModelCatalog, type RuntimeCapabilities, type RuntimeInstallation, type RuntimeKind } from "@orbit-web/contracts";
 import type { AppConfig } from "../../config/config.js";
 import { CredentialStore } from "../../infra/connections/credentials.js";
 import { ensureHome } from "../../infra/connections/homes.js";
@@ -72,6 +72,28 @@ const observationAgent = (webSearch: boolean): AgyAgent => agyEmployeeAgent({ br
 
 export const noCatalog = (at: string | null): ConnectionCatalog => ({ source: "none", models: [], recommended: null, checkedAt: at });
 
+// This Orbit Web: its version, and the commit its image was built from when the image says one (build-info.json).
+export interface OrbitBuild {
+  web: string;
+  commit: string | null;
+}
+
+export function orbitBuildOf(buildInfoFile: string): OrbitBuild {
+  try {
+    const info = JSON.parse(readFileSync(buildInfoFile, "utf8")) as { web?: unknown; orbitCommit?: unknown };
+    return { web: typeof info.web === "string" ? info.web : ORBIT_WEB_VERSION, commit: typeof info.orbitCommit === "string" && info.orbitCommit !== "" ? info.orbitCommit : null };
+  } catch {
+    return { web: ORBIT_WEB_VERSION, commit: null };
+  }
+}
+
+// WHO READ A CONNECTION'S FACTS: this Orbit Web and the CLI that answered it (its version, or why there is none). Facts
+// another reader read are read again when Orbit Web starts (connections.service.ts): a new Orbit Web may read the same
+// answer differently -- rc02 saved agy's models as Plan only and never observed its model plane -- and a new CLI may
+// answer differently.
+export const readerOf = (build: OrbitBuild, installation: Pick<RuntimeInstallation, "runtime" | "state" | "version">): string =>
+  `orbit-web ${build.web}${build.commit === null ? "" : `@${build.commit.slice(0, 12)}`} · ${installation.runtime} ${installation.state === "installed" ? (installation.version ?? "of no version it said") : installation.state}`;
+
 interface Reading extends StatusReading {
   reasonCode: ConnectionReason | null;
 }
@@ -97,7 +119,20 @@ export class ConnectionProbe {
   // Whether agy's Auto mode holds for a connection, in the place its runs run (agy-autonomy.ts): agy's own answers, kept.
   readonly agyModes = new AgyAutoModes();
 
+  private build: OrbitBuild | null = null;
+
   constructor(private readonly d: ProbeDeps) {}
+
+  // This Orbit Web, as its image says (read once).
+  orbitBuild(): OrbitBuild {
+    this.build ??= orbitBuildOf(this.d.config.buildInfoFile);
+    return this.build;
+  }
+
+  // Who would read a connection of `runtime` now: what a connection's `readBy` is held to.
+  async reader(runtime: RuntimeKind): Promise<string> {
+    return readerOf(this.orbitBuild(), await this.installation(runtime, INSTALLATION_MS));
+  }
 
   binaryOf(runtime: RuntimeKind): string {
     return this.d.config.binaries[runtime];
@@ -221,7 +256,7 @@ export class ConnectionProbe {
     // agy's own web search, OBSERVED the same way -- once its employees' model plane is held at all.
     const search = c.runtime === "agy" && split?.split === "yes" ? await this.agyEmployeeSearch() : null;
     const observed = { ...capabilities, ...(split === null ? {} : { toolPlaneSplit: split.split }), ...(search === null ? {} : { webSearch: search.split }) };
-    const status: ConnectionStatus = { authState: held.auth, reason: held.reason, reasonCode: held.reasonCode, identity: held.identity, identityKey: held.identityKey, catalog, capabilities: observed, checkedAt: at };
+    const status: ConnectionStatus = { authState: held.auth, reason: held.reason, reasonCode: held.reasonCode, identity: held.identity, identityKey: held.identityKey, catalog, capabilities: observed, checkedAt: at, readBy: readerOf(this.orbitBuild(), installation) };
     try {
       return (await this.d.connections.setStatus(c.accountId, c.id, status)) ?? c;
     } catch (err) {

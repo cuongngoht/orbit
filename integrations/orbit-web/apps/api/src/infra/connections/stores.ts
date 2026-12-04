@@ -36,6 +36,9 @@ export interface ConnectionRecord {
   catalog: ConnectionCatalog;
   capabilities: RuntimeCapabilities;
   checkedAt: string | null;
+  // Whose reading the catalog and capabilities are: the Orbit Web and the CLI version that read them (probe.ts readerOf).
+  // Null: read by an Orbit Web that did not say, or facts Orbit wrote itself.
+  readBy: string | null;
   pluginRevision: number;
   createdBy: string;
   createdAt: string;
@@ -53,6 +56,8 @@ export interface ConnectionStatus {
   catalog: ConnectionCatalog;
   capabilities: RuntimeCapabilities;
   checkedAt: string;
+  // The reader of a CLI's answer (probe.ts readerOf); null for what Orbit writes itself (a disconnect, a new key).
+  readBy: string | null;
 }
 
 const connectionOf = (r: Row): ConnectionRecord => ({
@@ -73,6 +78,7 @@ const connectionOf = (r: Row): ConnectionRecord => ({
   catalog: r.catalog as ConnectionCatalog,
   capabilities: r.capabilities as RuntimeCapabilities,
   checkedAt: strOrNull(r.checked_at),
+  readBy: strOrNull(r.read_by),
   pluginRevision: Number(r.plugin_revision),
   createdBy: str(r.created_by),
   createdAt: str(r.created_at),
@@ -114,7 +120,12 @@ export class ConnectionStore {
     return row === null ? null : connectionOf(row);
   }
 
-  async insert(c: Omit<ConnectionRecord, "pluginRevision" | "updatedAt" | "version" | "checkedAt">): Promise<void> {
+  // Every account's live connections, the longest unread first: what Orbit Web reads again when it starts.
+  async liveAll(): Promise<ConnectionRecord[]> {
+    return (await this.db.query(`SELECT * FROM ai_connections WHERE ${LIVE} ORDER BY checked_at NULLS FIRST, id`)).map(connectionOf);
+  }
+
+  async insert(c: Omit<ConnectionRecord, "pluginRevision" | "updatedAt" | "version" | "checkedAt" | "readBy">): Promise<void> {
     await this.db.query(
       "INSERT INTO ai_connections (id, account_id, runtime, label, is_default, method, home, credential_ref, cloud, auth_state, reason, reason_code, identity, identity_key, catalog, capabilities, created_by, created_at, updated_at) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9::jsonb, $10, $11, $12, $13, $14, $15::jsonb, $16::jsonb, $17, $18, $18)",
       [c.id, c.accountId, c.runtime, c.label, c.isDefault, c.method, c.home, c.credentialRef, c.cloud === null ? null : jsonParam(c.cloud), c.authState, c.reason, c.reasonCode, c.identity, c.identityKey, jsonParam(c.catalog), jsonParam(c.capabilities), c.createdBy, c.createdAt],
@@ -150,8 +161,8 @@ export class ConnectionStore {
     return this.db.tx(async () => {
       const before = await this.db.one(`SELECT * FROM ai_connections WHERE account_id = $1 AND id = $2 AND ${LIVE} FOR UPDATE`, [accountId, id]);
       const row = await this.db.one(
-        `UPDATE ai_connections SET auth_state = $3, reason = $4, reason_code = $10, identity = $5, identity_key = $6, catalog = $7::jsonb, capabilities = $8::jsonb, checked_at = $9, updated_at = $9, version = version + 1 WHERE account_id = $1 AND id = $2 AND ${LIVE} RETURNING *`,
-        [accountId, id, s.authState, s.reason, s.identity, s.identityKey, jsonParam(s.catalog), jsonParam(s.capabilities), s.checkedAt, s.reasonCode],
+        `UPDATE ai_connections SET auth_state = $3, reason = $4, reason_code = $10, identity = $5, identity_key = $6, catalog = $7::jsonb, capabilities = $8::jsonb, checked_at = $9, read_by = $11, updated_at = $9, version = version + 1 WHERE account_id = $1 AND id = $2 AND ${LIVE} RETURNING *`,
+        [accountId, id, s.authState, s.reason, s.identity, s.identityKey, jsonParam(s.catalog), jsonParam(s.capabilities), s.checkedAt, s.reasonCode, s.readBy],
       );
       if (row === null) return null;
       const after = connectionOf(row);

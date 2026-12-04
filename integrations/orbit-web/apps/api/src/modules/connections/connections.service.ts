@@ -7,7 +7,8 @@
 //                into the database, a route's answer, a log or an event. A subscription is signed in by the CLI's own
 //                sign-in: from its card (connection-sign-in.service.ts, ADR 0061), or by its owner in a terminal of the
 //                server (`terminalCommand`).
-//   check        the CLI asked now (probe.ts); `connected` only when its own status names the identity
+//   check        the CLI asked now (probe.ts); `connected` only when its own status names the identity -- and, when
+//                Orbit Web starts, again for every signed-in connection another Orbit Web or CLI read (refreshStale)
 //   disconnect   the CLI's own logout against that home, then the home's login removed (an API key forgotten); work in
 //                progress is not this module's: it says so (connection-hooks.ts, the app stream) and the execution side
 //                stops what it runs
@@ -15,7 +16,7 @@
 //   plugins      the account owner's consent to load the Orbit plugin, per use case, for exactly the digest the page saw
 //
 // Every change is recorded in the account's audit record.
-import { HttpStatus, Inject, Injectable, Logger } from "@nestjs/common";
+import { type BeforeApplicationShutdown, HttpStatus, Inject, Injectable, Logger, type OnApplicationBootstrap } from "@nestjs/common";
 import {
   checkCreateConnection,
   checkPluginGrant,
@@ -41,7 +42,7 @@ import { emptyHome, ensureHome, homeOf, removeHome } from "../../infra/connectio
 import { ConnectionStore, PluginGrantStore, type ConnectionRecord } from "../../infra/connections/stores.js";
 import { Db, pgCode, UNIQUE_VIOLATION } from "../../infra/db/db.js";
 import type { ProcessPort } from "../../infra/process/process.port.js";
-import { labelOf, type GovernanceContext, type Owner } from "../auth/principal.js";
+import { labelOf, systemContext, type GovernanceContext, type Owner } from "../auth/principal.js";
 import { stale, versionOf } from "../auth/identity.service.js";
 import { AuditService } from "../governance/audit.service.js";
 import { ClaudeConnectorsService } from "./claude-connectors.service.js";
@@ -64,8 +65,11 @@ export const CONNECT_SCRIPT = "/opt/orbit-web/apps/api/dist/cli/connect.js";
 export const terminalCommandOf = (connectionId: string): string => `docker compose exec orbit-web node ${CONNECT_SCRIPT} ${connectionId}`;
 
 @Injectable()
-export class ConnectionsService {
+export class ConnectionsService implements OnApplicationBootstrap, BeforeApplicationShutdown {
   private readonly logger = new Logger("Connections");
+  private stopping = false;
+  // The start's reading again (refreshStale), while it runs.
+  private refreshing: Promise<void> | null = null;
 
   constructor(
     @Inject(APP_CONFIG) private readonly config: AppConfig,
@@ -81,6 +85,44 @@ export class ConnectionsService {
     @Inject(ClaudeModelsService) private readonly models: ClaudeModelsService,
     @Inject(ClaudeConnectorsService) private readonly connectors: ClaudeConnectorsService,
   ) {}
+
+  // AFTER AN UPGRADE, what a connection shows is still what its CLI says to THIS Orbit Web: when Orbit Web starts, every
+  // signed-in connection whose facts another Orbit Web or another version of its CLI read (probe.ts readerOf) is asked
+  // again, one at a time and in the background -- the start never waits for it -- and what moved is said as a Re-check
+  // says it. A signed-out connection has nothing to read again: signing it in checks it.
+  onApplicationBootstrap(): void {
+    this.refreshing = this.refreshStale()
+      .catch((err: unknown) => this.logger.warn(`reading the connections again stopped: ${err instanceof Error ? err.message : String(err)}`))
+      .finally(() => {
+        this.refreshing = null;
+      });
+  }
+
+  beforeApplicationShutdown(): void {
+    this.stopping = true;
+  }
+
+  // Settles once the start's reading again is over (none: at once).
+  async refreshed(): Promise<void> {
+    await this.refreshing;
+  }
+
+  private async refreshStale(): Promise<void> {
+    for (const c of await this.connections.liveAll()) {
+      if (this.stopping) return;
+      if (c.authState === "disconnected") continue;
+      const reader = await this.probe.reader(c.runtime);
+      if (c.readBy === reader) continue;
+      await this.refresh(c, reader).catch((err: unknown) => this.logger.warn(`connection ${c.id} (${c.runtime}) could not be read again: ${err instanceof Error ? err.message : String(err)}`));
+    }
+  }
+
+  // One connection read again as its Re-check would read it, recorded in Orbit Web's own name when who it is moved.
+  private async refresh(c: ConnectionRecord, reader: string): Promise<void> {
+    const checked = await this.checked(c, "checked");
+    this.logger.log(`connection ${c.id} (${c.runtime}) read again: it was read by ${c.readBy ?? "an Orbit Web that did not say"}, now by ${reader}`);
+    await this.recordMoved(systemContext("connections", c.accountId), c, checked);
+  }
 
   // GET /api/connections: the account's connections, what is installed here, and which methods are offered.
   async view(owner: Owner): Promise<AiConnectionsView> {
@@ -107,7 +149,7 @@ export class ConnectionsService {
     const credentialRef = req.method === "api_key" ? this.credentials.refOf(owner.accountId, id) : null;
     if (credentialRef !== null) this.credentials.write(credentialRef, req.apiKey as string);
     const at = new Date().toISOString();
-    const record: Omit<ConnectionRecord, "pluginRevision" | "updatedAt" | "version" | "checkedAt"> = {
+    const record: Omit<ConnectionRecord, "pluginRevision" | "updatedAt" | "version" | "checkedAt" | "readBy"> = {
       id,
       accountId: owner.accountId,
       runtime: req.runtime,
@@ -168,7 +210,7 @@ export class ConnectionsService {
     }
     // A new key: the login it makes is a new one (the identity linked before goes with the old key).
     this.credentials.write(c.credentialRef as string, req.apiKey);
-    await this.connections.setStatus(owner.accountId, id, { authState: "disconnected", reason: null, reasonCode: null, identity: null, identityKey: null, catalog: noCatalog(at), capabilities: c.capabilities, checkedAt: at });
+    await this.connections.setStatus(owner.accountId, id, { authState: "disconnected", reason: null, reasonCode: null, identity: null, identityKey: null, catalog: noCatalog(at), capabilities: c.capabilities, checkedAt: at, readBy: null });
     c = (await this.own(owner, id)) as ConnectionRecord;
     if (c.runtime === "codex") await this.probe.codexKeyLogin(c, req.apiKey);
     return this.viewOf(await this.checked(c, "updated"));
@@ -178,8 +220,14 @@ export class ConnectionsService {
   async check(owner: Owner, ctx: GovernanceContext, id: string): Promise<RuntimeConnection> {
     const c = await this.own(owner, id);
     const checked = await this.checked(c, "checked");
-    if (checked.authState !== c.authState || checked.identity !== c.identity) await this.record(ctx, "checked", checked, `${checked.authState}${checked.reasonCode ? `:${checked.reasonCode}` : ""}`);
+    await this.recordMoved(ctx, c, checked);
     return this.viewOf(checked);
+  }
+
+  // A check that moved whether the connection is signed in, or as whom: recorded.
+  private async recordMoved(ctx: GovernanceContext, before: ConnectionRecord, after: ConnectionRecord): Promise<void> {
+    if (after.authState === before.authState && after.identity === before.identity) return;
+    await this.record(ctx, "checked", after, `${after.authState}${after.reasonCode ? `:${after.reasonCode}` : ""}`);
   }
 
   // POST …/disconnect: the CLI's own logout against the connection's home, then the login left there removed -- and an
@@ -191,7 +239,7 @@ export class ConnectionsService {
     this.credentials.remove(c.credentialRef);
     const at = new Date().toISOString();
     const done = await this.db.tx(async () => {
-      const after = await this.connections.setStatus(owner.accountId, id, { authState: "disconnected", reason: `Disconnected by ${owner.fullName} at ${at}.`, reasonCode: null, identity: null, identityKey: null, catalog: noCatalog(at), capabilities: c.capabilities, checkedAt: at });
+      const after = await this.connections.setStatus(owner.accountId, id, { authState: "disconnected", reason: `Disconnected by ${owner.fullName} at ${at}.`, reasonCode: null, identity: null, identityKey: null, catalog: noCatalog(at), capabilities: c.capabilities, checkedAt: at, readBy: null });
       await this.record(ctx, "disconnected", c, id);
       return after ?? c;
     });
@@ -301,7 +349,7 @@ export class ConnectionsService {
   }
 
   // Two connections created at once may both be the first of their runtime: the second is not the default.
-  private async insert(record: Omit<ConnectionRecord, "pluginRevision" | "updatedAt" | "version" | "checkedAt">): Promise<void> {
+  private async insert(record: Omit<ConnectionRecord, "pluginRevision" | "updatedAt" | "version" | "checkedAt" | "readBy">): Promise<void> {
     try {
       await this.db.tx(() => this.connections.insert(record));
     } catch (err) {

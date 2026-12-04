@@ -1,7 +1,10 @@
 // THE SCHEMA, as numbered migrations. Each is applied once, in order, and remembered with the SHA-256 of its text
 // (orbit.schema_migrations, migrate.ts): a migration already applied is never applied again, and one whose
 // text changed after it was applied is refused at start -- a database is never quietly moved onto a schema nobody
-// wrote down. A change of schema is a NEW migration at the end, never an edit of one that shipped.
+// wrote down. A change of schema is a NEW migration at the end, never an edit of one that shipped -- save once: Orbit
+// Web 0.8.2 starts from an empty database (its owner's decision; nothing of an earlier release is migrated), and its
+// initial migration no longer makes the deliveries table, which 0.8.2 makes beside its destinations (v15). A database an
+// earlier release made is refused at start, saying how to start afresh (migrate.ts).
 //
 // Three schemas, one per domain, each reached by its unqualified names (the connection's search path):
 //
@@ -21,7 +24,10 @@
 // pgvector is enabled (the `vector` type, cosine distance) and checked at every start; nothing stores a vector yet.
 //
 //   workforce   the virtual office: departments, employees and their Personal Sandboxes, missions, assignments and
-//               reservations, runs, resources, handoffs and artifacts, decisions, the outbox, schedules, deliveries
+//               reservations, runs, resources, handoffs and artifacts, decisions, the outbox, schedules
+//
+// Later releases add a schema per domain (executive, security, enterprise, automation, email, delivery), each in the
+// migration that introduces it.
 
 export interface Migration {
   version: number;
@@ -879,7 +885,7 @@ CREATE TABLE app.plugin_grants (
 -- THE VIRTUAL OFFICE (workforce): offices, departments, employees and their Personal Sandboxes; missions, assignments,
 -- the reservation that makes "one employee, one held assignment" a fact of the database; runs (attempts) with their
 -- lease and fence; handoffs and artifacts; resources (capacity, budgets, compute reservations); the outbox journal and
--- consumers' inbox; idempotency keys; decisions (Needs me); schedules, occurrences and deliveries.
+-- consumers' inbox; idempotency keys; decisions (Needs me); schedules and occurrences (their deliveries: delivery.*).
 -- Every row carries its account, and every child is held to its parent's account by a composite foreign key.
 -- ===================================================================================================================
 
@@ -1623,7 +1629,7 @@ CREATE TABLE workforce.connection_grants (
   UNIQUE (account_id, id)
 );
 
--- SCHEDULES: the rule that makes recurring work, its revisions, the periods it made (one per period), and deliveries.
+-- SCHEDULES: the rule that makes recurring work, its revisions, and the periods it made (one per period).
 CREATE TABLE workforce.schedules (
   id uuid PRIMARY KEY,
   account_id uuid NOT NULL,
@@ -1672,28 +1678,6 @@ CREATE TABLE workforce.occurrences (
   UNIQUE (account_id, schedule_id, period_key),
   FOREIGN KEY (account_id, schedule_id) REFERENCES workforce.schedules (account_id, id),
   FOREIGN KEY (account_id, mission_id) REFERENCES workforce.missions (account_id, id)
-);
-
-CREATE TABLE workforce.deliveries (
-  id uuid PRIMARY KEY,
-  account_id uuid NOT NULL,
-  mission_id uuid NOT NULL,
-  handoff_id uuid NOT NULL,
-  digest text NOT NULL,
-  recipient jsonb NOT NULL,
-  state text NOT NULL CHECK (state IN ('PENDING_CHANNEL', 'PENDING', 'SENDING', 'SENT', 'NEEDS_RECONCILIATION', 'FAILED')),
-  attempts integer NOT NULL DEFAULT 0,
-  receipt text,
-  detail text,
-  idempotency_key text NOT NULL,
-  next_attempt_at timestamptz,
-  created_at timestamptz NOT NULL,
-  updated_at timestamptz NOT NULL,
-  version integer NOT NULL DEFAULT 1,
-  UNIQUE (account_id, id),
-  UNIQUE (account_id, idempotency_key),
-  FOREIGN KEY (account_id, mission_id) REFERENCES workforce.missions (account_id, id),
-  FOREIGN KEY (account_id, handoff_id) REFERENCES workforce.handoffs (account_id, id)
 );
 
 -- An INCUMBENT appointment (active or suspended) stays true to its employee and its slot, checked at commit whatever
@@ -3029,8 +3013,153 @@ CREATE TABLE email.sync_state (
 CREATE TRIGGER sync_state_account_fixed BEFORE UPDATE ON email.sync_state FOR EACH ROW EXECUTE FUNCTION app.account_never_moves();
 `;
 
+// DELIVERY (Orbit Web 0.8.2): where a mission's accepted result goes, and what became of it.
+//
+// - delivery.destinations: somewhere outside a mission a result is delivered to, set up by a person: people of the
+//   account (inbox), an https webhook, or exact addresses mailed from a connected mailbox. A webhook signs what it sends
+//   with a secret Orbit Web made -- SEALED (the secret box, bound to the account and the destination), the one it replaced
+//   still signing beside it until previous_secret_until -- and forgets both once it is retired. Disabled, or retired (for
+//   ever), never deleted.
+// - delivery.destination_revisions: where a destination delivers to, kept as revisions that never change. A webhook's
+//   address is kept SEALED (a receiver often takes its own secret in it) and shown only by its origin.
+// - delivery.deliveries: one accepted result to one recipient -- a schedule's (its address: an account's person, or an
+//   outside one nothing of Orbit Web can send to) or a destination's at the revision it was decided for -- and how far
+//   it got. It names the hand-in the owner accepted (its digest) and, for a webhook or a mail, the digest of exactly what
+//   is sent: what an approval is given for.
+// - delivery.attempts: every try of a delivery, recorded BEFORE it is made: a try whose end nobody saw is never made
+//   again by itself (a person says what became of it).
+const DELIVERY = String.raw`
+CREATE SCHEMA delivery;
+
+CREATE TABLE delivery.destinations (
+  id uuid PRIMARY KEY,
+  account_id uuid NOT NULL REFERENCES app.accounts (id),
+  name text NOT NULL CHECK (length(name) BETWEEN 1 AND 80),
+  description text NOT NULL DEFAULT '' CHECK (length(description) <= 500),
+  kind text NOT NULL CHECK (kind IN ('inbox', 'webhook', 'email')),
+  state text NOT NULL CHECK (state IN ('enabled', 'disabled', 'retired')),
+  revision integer NOT NULL CHECK (revision >= 1),
+  secret_sealed text CHECK (length(secret_sealed) <= 1000),
+  secret_set_at timestamptz,
+  previous_secret_sealed text CHECK (length(previous_secret_sealed) <= 1000),
+  previous_secret_until timestamptz,
+  created_by text NOT NULL,
+  created_at timestamptz NOT NULL,
+  updated_at timestamptz NOT NULL,
+  version integer NOT NULL DEFAULT 1 CHECK (version >= 1),
+  UNIQUE (account_id, id),
+  UNIQUE (account_id, id, kind),
+  -- A webhook signs what it sends, until it is retired; nothing else has a secret.
+  CHECK ((kind = 'webhook' AND state <> 'retired') = (secret_sealed IS NOT NULL)),
+  CHECK ((secret_sealed IS NULL) = (secret_set_at IS NULL)),
+  CHECK ((previous_secret_sealed IS NULL) = (previous_secret_until IS NULL)),
+  CHECK (previous_secret_sealed IS NULL OR secret_sealed IS NOT NULL)
+);
+CREATE INDEX destinations_by_account ON delivery.destinations (account_id, lower(name), id);
+CREATE TRIGGER destinations_account_fixed BEFORE UPDATE ON delivery.destinations FOR EACH ROW EXECUTE FUNCTION app.account_never_moves();
+
+CREATE TABLE delivery.destination_revisions (
+  account_id uuid NOT NULL,
+  destination_id uuid NOT NULL,
+  revision integer NOT NULL CHECK (revision >= 1),
+  kind text NOT NULL CHECK (kind IN ('inbox', 'webhook', 'email')),
+  -- Where it delivers to, as it is shown: an inbox's addresses; a webhook's origin and whether it is inside the
+  -- installation's network; an email destination's recipients.
+  settings jsonb NOT NULL CHECK (jsonb_typeof(settings) = 'object' AND octet_length(settings::text) <= 8192 AND settings ->> 'kind' = kind),
+  url_sealed text CHECK (length(url_sealed) <= 4096),
+  connection_id uuid,
+  created_by text NOT NULL,
+  created_at timestamptz NOT NULL,
+  PRIMARY KEY (account_id, destination_id, revision),
+  UNIQUE (account_id, destination_id, revision, kind),
+  FOREIGN KEY (account_id, destination_id, kind) REFERENCES delivery.destinations (account_id, id, kind),
+  FOREIGN KEY (account_id, connection_id) REFERENCES email.connections (account_id, id),
+  CHECK ((kind = 'webhook') = (url_sealed IS NOT NULL)),
+  CHECK ((kind = 'email') = (connection_id IS NOT NULL))
+);
+CREATE INDEX destination_revisions_by_connection ON delivery.destination_revisions (account_id, connection_id) WHERE connection_id IS NOT NULL;
+CREATE FUNCTION delivery.revision_never_changes() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+  RAISE EXCEPTION 'a destination revision never changes' USING ERRCODE = 'P0001';
+END $$;
+CREATE TRIGGER destination_revisions_fixed BEFORE UPDATE OR DELETE ON delivery.destination_revisions FOR EACH ROW EXECUTE FUNCTION delivery.revision_never_changes();
+
+CREATE TABLE delivery.deliveries (
+  id uuid PRIMARY KEY,
+  account_id uuid NOT NULL REFERENCES app.accounts (id),
+  mission_id uuid NOT NULL,
+  handoff_id uuid NOT NULL,
+  -- The accepted hand-in's digest: what the owner accepted, and what is delivered.
+  digest text NOT NULL CHECK (length(digest) BETWEEN 1 AND 200),
+  -- How it goes: into a person's Needs me, by a person (a schedule's outside recipient), to a webhook, or by mail.
+  route text NOT NULL CHECK (route IN ('inbox', 'external', 'webhook', 'email')),
+  -- Whom it goes to, for a person reading it: an address, a destination's recipients, a webhook's origin.
+  recipient text NOT NULL CHECK (length(recipient) BETWEEN 1 AND 6000),
+  destination_id uuid,
+  destination_revision integer,
+  -- Of exactly what a webhook or a mail sends: what an approval is given for.
+  payload_digest text CHECK (payload_digest ~ '^[0-9a-f]{64}$'),
+  state text NOT NULL CHECK (state IN ('PENDING', 'PENDING_CHANNEL', 'AWAITING_APPROVAL', 'READY', 'SENDING', 'RETRY_WAIT', 'SENT', 'ACCEPTED_BY_PROVIDER', 'NEEDS_RECONCILIATION', 'FAILED', 'CANCELLED')),
+  -- Every try made (never reset), and the try it fails for good after (a person's resend gives it more).
+  attempts integer NOT NULL DEFAULT 0 CHECK (attempts >= 0),
+  attempt_limit integer NOT NULL DEFAULT 10 CHECK (attempt_limit BETWEEN 1 AND 1000),
+  receipt text CHECK (length(receipt) <= 1000),
+  detail text CHECK (length(detail) <= 1000),
+  approval_id text,
+  decision_id text CHECK (length(decision_id) <= 100),
+  next_attempt_at timestamptz,
+  sending_since timestamptz,
+  -- A mail's Message-ID, Orbit Web's own: a reply to it is known for one.
+  message_id text CHECK (length(message_id) BETWEEN 3 AND 998),
+  idempotency_key text NOT NULL CHECK (length(idempotency_key) BETWEEN 1 AND 600),
+  created_at timestamptz NOT NULL,
+  updated_at timestamptz NOT NULL,
+  version integer NOT NULL DEFAULT 1 CHECK (version >= 1),
+  UNIQUE (account_id, id),
+  UNIQUE (account_id, idempotency_key),
+  FOREIGN KEY (account_id, mission_id) REFERENCES workforce.missions (account_id, id),
+  FOREIGN KEY (account_id, handoff_id) REFERENCES workforce.handoffs (account_id, id),
+  -- A destination's delivery goes the way its destination's kind does, to the revision it was decided for.
+  FOREIGN KEY (account_id, destination_id, destination_revision, route) REFERENCES delivery.destination_revisions (account_id, destination_id, revision, kind),
+  FOREIGN KEY (account_id, approval_id) REFERENCES governance.approvals (account_id, id),
+  CHECK ((destination_id IS NULL) = (destination_revision IS NULL)),
+  CHECK (route IN ('inbox', 'external') OR destination_id IS NOT NULL),
+  CHECK (route <> 'external' OR destination_id IS NULL),
+  CHECK ((route IN ('webhook', 'email')) = (payload_digest IS NOT NULL)),
+  CHECK ((route = 'email') = (message_id IS NOT NULL)),
+  CHECK (attempts <= attempt_limit),
+  CHECK (state <> 'AWAITING_APPROVAL' OR approval_id IS NOT NULL),
+  CHECK ((state = 'SENDING') = (sending_since IS NOT NULL)),
+  CHECK ((state = 'RETRY_WAIT') = (next_attempt_at IS NOT NULL)),
+  -- A provider's acceptance is a mail's alone (it says nothing of the mail's delivery).
+  CHECK (state <> 'ACCEPTED_BY_PROVIDER' OR route = 'email')
+);
+CREATE INDEX deliveries_by_mission ON delivery.deliveries (account_id, mission_id, created_at, id);
+CREATE INDEX deliveries_by_destination ON delivery.deliveries (account_id, destination_id, created_at DESC, id) WHERE destination_id IS NOT NULL;
+CREATE UNIQUE INDEX deliveries_by_approval ON delivery.deliveries (account_id, approval_id) WHERE approval_id IS NOT NULL;
+CREATE UNIQUE INDEX deliveries_by_message ON delivery.deliveries (account_id, message_id) WHERE message_id IS NOT NULL;
+CREATE TRIGGER deliveries_account_fixed BEFORE UPDATE ON delivery.deliveries FOR EACH ROW EXECUTE FUNCTION app.account_never_moves();
+
+CREATE TABLE delivery.attempts (
+  account_id uuid NOT NULL,
+  delivery_id uuid NOT NULL,
+  attempt integer NOT NULL CHECK (attempt BETWEEN 1 AND 1000),
+  state text NOT NULL CHECK (state IN ('sending', 'succeeded', 'failed', 'unknown')),
+  started_at timestamptz NOT NULL,
+  ended_at timestamptz,
+  -- What the receiver answered (a webhook's HTTP status), and what Orbit Web made of it.
+  http_status integer CHECK (http_status BETWEEN 100 AND 599),
+  outcome text CHECK (length(outcome) <= 300),
+  PRIMARY KEY (account_id, delivery_id, attempt),
+  FOREIGN KEY (account_id, delivery_id) REFERENCES delivery.deliveries (account_id, id),
+  CHECK ((state = 'sending') = (ended_at IS NULL))
+);
+CREATE TRIGGER attempts_account_fixed BEFORE UPDATE ON delivery.attempts FOR EACH ROW EXECUTE FUNCTION app.account_never_moves();
+`;
+
 // 0.8.0 is Orbit Web's first PostgreSQL release: ONE initial migration (the owner's decision -- no database of an earlier
-// build is upgraded; `cli/db.js reset` empties one). Later releases add migrations after it.
+// build is upgraded; `cli/db.js reset` empties one). Later releases add migrations after it. 0.8.2 starts from an empty
+// database too (its owner's decision): its initial migration changed, so a database of 0.8.1 or before is refused.
 export const MIGRATIONS: readonly Migration[] = [
   {
     version: 1,
@@ -3103,5 +3232,10 @@ ${EXECUTIVE}`,
     version: 14,
     name: "email_outbound",
     sql: EMAIL_OUTBOUND,
+  },
+  {
+    version: 15,
+    name: "delivery",
+    sql: DELIVERY,
   },
 ];

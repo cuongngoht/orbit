@@ -44,7 +44,7 @@ describe("an empty PostgreSQL database becomes Orbit Web's", () => {
   test("every table belongs to an Orbit account: account_id uuid NOT NULL, tied by a foreign key toward app.accounts", async () => {
     // Every schema Orbit Web owns (the migrator's own aside), so a schema a later release adds is held too.
     const schemas = ownedSchemas().filter((x) => x !== MIGRATOR_SCHEMA);
-    assert.ok(schemas.includes("enterprise") && schemas.includes("security") && schemas.includes("automation") && schemas.includes("email"), schemas.join(", "));
+    assert.ok(schemas.includes("enterprise") && schemas.includes("security") && schemas.includes("automation") && schemas.includes("email") && schemas.includes("delivery"), schemas.join(", "));
     const tables = await db.query("SELECT table_schema AS s, table_name AS t FROM information_schema.tables WHERE table_type = 'BASE TABLE' AND table_schema = ANY($1::text[]) ORDER BY 1, 2", [schemas]);
     // The named exceptions: app.accounts (its id IS the OrbitId), orbit.schema_migrations (the migrator's), and
     // security.feed (the deployment's one stream of what its sensors saw, 0.8.1: not an account's).
@@ -69,7 +69,7 @@ describe("an empty PostgreSQL database becomes Orbit Web's", () => {
     assert.deepEqual(problems, []);
   });
 
-  test("what a record of automation, the Enterprise API or email names of its account -- an approval, a department, a template revision, a connection too -- is tied to it by a key that starts with account_id", async () => {
+  test("what a record of automation, the Enterprise API, email or delivery names of its account -- an approval, a department, a template revision, a connection, a destination's revision too -- is tied to it by a key that starts with account_id", async () => {
     // What names no row of Orbit Web's: a sender's own ids, a policy decision (kept in the audit chain), and a mail
     // provider's own ids for a message, a thread or a folder, or a Message-ID. And a mailbox sign-in's browser session,
     // which is never followed: the finish matches it to the caller's own session.
@@ -86,11 +86,13 @@ describe("an empty PostgreSQL database becomes Orbit Web's", () => {
       "email.outbound.provider_thread_id",
       "email.sync_state.folder_id",
       "email.watched_folders.folder_id",
+      "delivery.deliveries.decision_id",
+      "delivery.deliveries.message_id",
     ]);
     const columns = await db.query(
       `SELECT c.table_schema AS s, c.table_name AS t, c.column_name AS col FROM information_schema.columns c
          JOIN information_schema.tables x ON x.table_schema = c.table_schema AND x.table_name = c.table_name AND x.table_type = 'BASE TABLE'
-        WHERE c.table_schema IN ('automation', 'enterprise', 'email') AND c.column_name LIKE '%\\_id' AND c.column_name <> 'account_id'
+        WHERE c.table_schema IN ('automation', 'enterprise', 'email', 'delivery') AND c.column_name LIKE '%\\_id' AND c.column_name <> 'account_id'
         ORDER BY 1, 2, 3`,
     );
     assert.ok(columns.length > 10, String(columns.length));
@@ -125,9 +127,9 @@ describe("an empty PostgreSQL database becomes Orbit Web's", () => {
     assert.deepEqual(await db.query("SELECT version, checksum, applied_at FROM orbit.schema_migrations ORDER BY version"), before);
   });
 
-  test("a database a development build or release candidate of 0.8.0 made (rc01 too) is refused, with the fresh start to run -- and so is one a newer build migrated", async () => {
+  test("a database an earlier release or build made (0.8.1, an 0.8.0 release candidate) is refused, with the fresh start to run -- and so is one a newer build migrated", async () => {
     const changed = MIGRATIONS.map((m) => ({ ...m, sql: `${m.sql}\n-- edited` }));
-    await assert.rejects(migrate(db, changed), (err: unknown) => err instanceof SchemaError && /development build or release candidate/.test(err.message) && /0\.8\.0-rcNN/.test(err.message) && /db\.js reset --confirm=<database name> --with-data/.test(err.message));
+    await assert.rejects(migrate(db, changed), (err: unknown) => err instanceof SchemaError && /earlier release or build of Orbit Web \(0\.8\.1 or before/.test(err.message) && /0\.8\.0-rcNN/.test(err.message) && /starts from an empty database and migrates nothing/.test(err.message) && /db\.js reset --confirm=<database name> --with-data/.test(err.message));
     await assert.rejects(migrate(db, []), (err: unknown) => err instanceof SchemaError || err instanceof RangeError || err instanceof Error);
   });
 

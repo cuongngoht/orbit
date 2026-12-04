@@ -285,11 +285,17 @@ describe("the office's runs, interrupted, raced, recovered and scheduled", () =>
     const ok = await b.send("POST", `/api/assignments/${root(m).id}/accept`, { handoffDigest: h1?.digest }, ifMatch(root(m).version));
     assert.equal(ok.status, 200, JSON.stringify(ok.body));
     m = await eventually(() => mission(id), (x) => x.deliveries.length === 2);
-    const inboxDelivery = m.deliveries.find((d) => d.recipient.channel === "inbox") as DeliveryView;
-    const external = m.deliveries.find((d) => d.recipient.channel === "external") as DeliveryView;
+    const inboxDelivery = m.deliveries.find((d) => d.route === "inbox") as DeliveryView;
+    const external = m.deliveries.find((d) => d.route === "external") as DeliveryView;
     assert.equal(inboxDelivery.state, "SENT");
     assert.match(inboxDelivery.receipt ?? "", /^inbox:/);
     assert.equal(external.state, "PENDING_CHANNEL", "never sent on a guess");
+    // A person's word is no try: asked again and again, it is still theirs to settle.
+    for (let i = 0; i < 12; i += 1) {
+      const again = await b.send("POST", `/api/deliveries/${external.id}/resolve`, { outcome: "resend", reason: `Try ${i + 1}` });
+      assert.equal(again.status, 200, JSON.stringify(again.body));
+      assert.equal((again.body as DeliveryView).state, "PENDING_CHANNEL");
+    }
     const resolved = await b.send("POST", `/api/deliveries/${external.id}/resolve`, { outcome: "delivered", reason: "Sent by hand on 2026-01-02" });
     assert.equal(resolved.status, 200, JSON.stringify(resolved.body));
     assert.equal((resolved.body as DeliveryView).state, "SENT");

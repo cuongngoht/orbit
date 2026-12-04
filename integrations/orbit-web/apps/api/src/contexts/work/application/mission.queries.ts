@@ -37,7 +37,7 @@ import { Outbox } from "../../shared/infrastructure/outbox.js";
 import { DecisionRepository } from "../infrastructure/decisions.js";
 import { missionOriginOf } from "../infrastructure/repositories.js";
 import { originView } from "../domain/origin.js";
-import { DeliveriesService } from "./deliveries.service.js";
+import { DeliveriesService } from "../../delivery/application/deliveries.service.js";
 import { missionThread, ORBIT } from "../domain/mission-thread.js";
 
 const PAGE = 50;

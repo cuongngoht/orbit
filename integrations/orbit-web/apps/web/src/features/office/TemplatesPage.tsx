@@ -313,7 +313,8 @@ function fieldOf(f: FieldDraft): TemplateInputField {
 }
 
 // What the draft says, as the document the API keeps. What the form does not change is kept as it was: the research
-// sources a template already had, and whether each file it already named is required (a new one is).
+// sources a template already had, the destinations its results are delivered to, and whether each file it already named
+// is required (a new one is).
 function documentOf(d: TemplateDraft, base: MissionTemplateView | null): Record<string, unknown> {
   const wasRequired = new Map((base?.document.deliverables ?? []).map((x) => [x.name, x.required]));
   const properties: Record<string, TemplateInputField> = {};
@@ -335,6 +336,7 @@ function documentOf(d: TemplateDraft, base: MissionTemplateView | null): Record<
     deadlineHours: numberOf(d.deadline) ?? null,
     workspaceId: base?.document.workspaceId ?? null,
     sourceRevisionIds: base?.document.sourceRevisionIds ?? [],
+    destinationIds: base?.document.destinationIds ?? [],
     inputSchema: { type: "object", properties, required: d.fields.filter((f) => f.required).map((f) => f.name.trim()), additionalProperties: false },
   };
 }

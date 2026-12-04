@@ -1908,7 +1908,7 @@ function Delivery({ d, onDone }: { d: DeliveryView; onDone: () => void }) {
     <li className={o.item}>
       <div className={o.row}>
         <Text weight="semibold" size={200}>
-          {d.recipient.address}
+          {d.recipient}
         </Text>
         <Badge appearance="tint" color={d.state === "SENT" ? "success" : d.state === "FAILED" || d.state === "NEEDS_RECONCILIATION" ? "danger" : "informative"}>
           {DELIVERY_STATE_TEXT[d.state]}
@@ -1921,7 +1921,7 @@ function Delivery({ d, onDone }: { d: DeliveryView; onDone: () => void }) {
       {d.state === "NEEDS_RECONCILIATION" && (
         <form
           className={o.form}
-          aria-label={t("office.mission.settleDeliveryAria", { address: d.recipient.address })}
+          aria-label={t("office.mission.settleDeliveryAria", { address: d.recipient })}
           onSubmit={(e) => {
             e.preventDefault();
             void act.run(() => office.resolveDelivery(d.id, { outcome, reason: reason.trim() }).catch((err: unknown) => Promise.reject(isNotServed(err) ? new Error(t("office.mission.deliveriesNotServed")) : err))).then((ok) => ok && onDone());

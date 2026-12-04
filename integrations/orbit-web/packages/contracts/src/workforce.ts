@@ -10,6 +10,7 @@
 // THREE AXES, NEVER ONE WORD. An employee's EMPLOYMENT (candidate ... archived) is the organisation's; their
 // AVAILABILITY (available, busy, ineligible) is derived from the reservation and the conditions to run; the health of
 // their CONNECTION and the state of a RUN are separate again. The office shows a WORK LABEL worked out from them.
+import type { DeliveryState, DeliveryView } from "./delivery.js";
 import type { ProtectionEvidence } from "./runtime-security.js";
 import type { Checked } from "./validate.js";
 import { isRuntimeKind, RUNTIME_KINDS, type RuntimeKind } from "./ai-connections.js";
@@ -1273,32 +1274,8 @@ export interface OccurrenceView {
   createdAt: string;
 }
 
-// Acceptance and delivery are two states: a report is `SENT` only with the receiver's receipt.
-export const DELIVERY_STATES = ["PENDING_CHANNEL", "PENDING", "SENDING", "SENT", "NEEDS_RECONCILIATION", "FAILED"] as const;
-export type DeliveryState = (typeof DELIVERY_STATES)[number];
-
-export const DELIVERY_STATE_TEXT: Record<DeliveryState, string> = {
-  PENDING_CHANNEL: "No channel yet",
-  PENDING: "Waiting to send",
-  SENDING: "Sending",
-  SENT: "Sent",
-  NEEDS_RECONCILIATION: "Needs reconciliation",
-  FAILED: "Failed",
-};
-
-export interface DeliveryView {
-  id: string;
-  missionId: string;
-  handoffId: string;
-  digest: string;
-  recipient: ScheduleRecipient;
-  state: DeliveryState;
-  attempts: number;
-  receipt: string | null;
-  detail: string | null;
-  createdAt: string;
-  updatedAt: string;
-}
+// A delivery's states and its view: delivery.ts. Acceptance and delivery are two states: a report is `SENT` only with the
+// receiver's receipt.
 
 export interface ResolveDeliveryRequest {
   // A person's word about a delivery nobody can prove: it reached the receiver, or it is to be sent again.
@@ -1344,6 +1321,8 @@ export const TEMPLATE_LIMITS = {
   // A whole document, as JSON: what each part allows adds up to more than a template keeps.
   documentBytes: 65_536,
   deadlineHours: 8_760,
+  // The destinations its missions' results go to (Automation › Destinations).
+  destinations: 10,
 } as const;
 
 export const TEMPLATE_FIELD_TYPES = ["string", "number", "integer", "boolean"] as const;
@@ -1385,6 +1364,9 @@ export interface MissionTemplateDocument {
   workspaceId: string | null;
   sourceRevisionIds: string[];
   inputSchema: TemplateInputSchema;
+  // Where a result the owner accepted is delivered (0.8.2): destinations of the account, each once, none retired (none:
+  // it is delivered nowhere but the mission).
+  destinationIds: string[];
 }
 
 export const MISSION_TEMPLATE_STATES = ["active", "retired"] as const;
@@ -2165,13 +2147,14 @@ export function checkTemplateInput(schema: TemplateInputSchema, v: unknown): Che
 
 export function checkMissionTemplateDocument(v: unknown): Checked<MissionTemplateDocument> {
   if (!isRecord(v)) return { ok: false, errors: ["document must be a JSON object"] };
-  const errors = unknownFields(v, ["title", "goal", "target", "deliverables", "acceptanceCriteria", "priority", "deadlineHours", "workspaceId", "sourceRevisionIds", "inputSchema"]).map((e) => `document: ${e}`);
+  const errors = unknownFields(v, ["title", "goal", "target", "deliverables", "acceptanceCriteria", "priority", "deadlineHours", "workspaceId", "sourceRevisionIds", "inputSchema", "destinationIds"]).map((e) => `document: ${e}`);
   const title = line(v.title, WORKFORCE_LIMITS.titleLength);
   const goal = text(v.goal, WORKFORCE_LIMITS.goalLength);
   const target = targetOf(v.target, undefined, errors);
   const deliverables = deliverablesOf(v.deliverables ?? [], errors);
   const criteria = lines(v.acceptanceCriteria ?? [], WORKFORCE_LIMITS.listItems, WORKFORCE_LIMITS.itemLength);
   const sources = v.sourceRevisionIds ?? [];
+  const destinations = v.destinationIds ?? [];
   const schema = checkTemplateInputSchema(v.inputSchema ?? { type: "object", properties: {}, required: [], additionalProperties: false });
   if (title === null) errors.push(`document.title must be 1-${WORKFORCE_LIMITS.titleLength} printable characters`);
   if (goal === null) errors.push(`document.goal must be 1-${WORKFORCE_LIMITS.goalLength} characters`);
@@ -2181,6 +2164,8 @@ export function checkMissionTemplateDocument(v: unknown): Checked<MissionTemplat
   if (!optionalId(v.workspaceId)) errors.push("document.workspaceId must be a research workspace id or null");
   if (!Array.isArray(sources) || sources.length > WORKFORCE_LIMITS.sources || !sources.every(isWorkforceId)) errors.push(`document.sourceRevisionIds must be at most ${WORKFORCE_LIMITS.sources} revision ids`);
   else if (sources.length > 0 && (v.workspaceId === undefined || v.workspaceId === null)) errors.push("document.sourceRevisionIds needs the workspaceId they belong to");
+  if (!Array.isArray(destinations) || destinations.length > TEMPLATE_LIMITS.destinations || !destinations.every(isWorkforceId)) errors.push(`document.destinationIds must be at most ${TEMPLATE_LIMITS.destinations} destination ids`);
+  else if (new Set(destinations).size !== destinations.length) errors.push("document.destinationIds names a destination twice");
   if (!schema.ok) errors.push(...schema.errors);
   if (errors.length === 0 && utf8Length(JSON.stringify(v)) > TEMPLATE_LIMITS.documentBytes) errors.push(`the document is larger than ${TEMPLATE_LIMITS.documentBytes} bytes as JSON`);
   return checked(errors, () => ({
@@ -2194,6 +2179,7 @@ export function checkMissionTemplateDocument(v: unknown): Checked<MissionTemplat
     workspaceId: (v.workspaceId as string | null | undefined) ?? null,
     sourceRevisionIds: [...new Set(sources as string[])],
     inputSchema: (schema as { ok: true; value: TemplateInputSchema }).value,
+    destinationIds: destinations as string[],
   }));
 }
 

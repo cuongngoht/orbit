@@ -52,7 +52,7 @@ test("a mission is completed once, by its root's accepted hand-in: MissionComple
 });
 
 test("a template revision makes its mission from its own words, accepted by the owner, queued when its employee is busy, due its hours after it is made", () => {
-  const doc: MissionTemplateDocument = { title: "Answer a request", goal: "Read /input/request.json and answer it.", target: { kind: "department", departmentId: S }, deliverables: [{ name: "answer.md", required: true }], acceptanceCriteria: ["Answers it"], priority: 3, deadlineHours: 48, workspaceId: null, sourceRevisionIds: [], inputSchema: { type: "object", properties: { customer: { type: "string" } }, required: ["customer"], additionalProperties: false } };
+  const doc: MissionTemplateDocument = { title: "Answer a request", goal: "Read /input/request.json and answer it.", target: { kind: "department", departmentId: S }, deliverables: [{ name: "answer.md", required: true }], acceptanceCriteria: ["Answers it"], priority: 3, deadlineHours: 48, workspaceId: null, sourceRevisionIds: [], inputSchema: { type: "object", properties: { customer: { type: "string" } }, required: ["customer"], additionalProperties: false }, destinationIds: [] };
   const body = instantiate(doc, "2026-12-01T10:00:00.000Z");
   assert.deepEqual(body, { title: "Answer a request", goal: "Read /input/request.json and answer it.", target: { kind: "department", departmentId: S }, whenBusy: "enqueue", workspaceId: null, sourceRevisionIds: [], deliverables: [{ name: "answer.md", required: true }], acceptanceCriteria: ["Answers it"], acceptanceMode: "owner_review", deadline: "2026-12-03T10:00:00.000Z", priority: 3 });
   assert.equal(instantiate({ ...doc, deadlineHours: null }, "2026-12-01T10:00:00.000Z").deadline, null);

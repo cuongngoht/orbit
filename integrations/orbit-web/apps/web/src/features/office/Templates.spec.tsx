@@ -14,6 +14,8 @@ import { DEPT_LEGAL, officeOperations } from "../../testing/officeFixtures";
 import { renderLive } from "../../testing/render";
 import { OfficeView } from "./OfficeView";
 
+const DESTINATION = "7a1c2b3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d";
+
 const ONE = `/api/automation/templates/${TEMPLATE_TICKET}`;
 
 function office(templates: MissionTemplateView[] = [missionTemplate()]) {
@@ -95,6 +97,7 @@ describe("Automation › Templates", () => {
           deadlineHours: null,
           workspaceId: null,
           sourceRevisionIds: [],
+          destinationIds: [],
           inputSchema: { type: "object", properties: { amount: { type: "number", minimum: 0 } }, required: ["amount"], additionalProperties: false },
         },
       }),
@@ -140,7 +143,7 @@ describe("Automation › Templates", () => {
     expect(saved.textContent).toContain("revision 3");
   });
 
-  test("a change keeps what the form does not change: an optional file stays optional, and an allowed value with a comma stays whole", async () => {
+  test("a change keeps what the form does not change: an optional file stays optional, an allowed value with a comma stays whole, and where its results are delivered stays as it was", async () => {
     const tp = missionTemplate({
       document: templateDocument({
         deliverables: [
@@ -148,6 +151,7 @@ describe("Automation › Templates", () => {
           { name: "draft.md", required: false },
         ],
         inputSchema: { type: "object", properties: { terms: { type: "string", enum: ["Net 30, EOM", "Net 60"] } }, required: ["terms"], additionalProperties: false },
+        destinationIds: [DESTINATION],
       }),
     });
     const api = office([tp]).on("PATCH", ONE, (body) => {
@@ -170,6 +174,7 @@ describe("Automation › Templates", () => {
       { name: "draft.md", required: false },
     ]);
     expect(sent.document.inputSchema.properties.terms?.enum).toEqual(["Net 30, EOM", "Net 60"]);
+    expect(sent.document.destinationIds).toEqual([DESTINATION]);
   });
 
   test("a template is retired only once the owner confirms, against its version -- and is activated again the same way", async () => {

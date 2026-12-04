@@ -112,7 +112,7 @@ test("an input is at most 32 KB as JSON", () => {
 test("a template's document: the owner's words, a target, what is handed in, and its input schema -- every default said", () => {
   const employeeId = randomUUID();
   const doc = ok(checkMissionTemplateDocument({ title: "Answer a customer request", goal: "Read /input/request.json and draft the answer.", target: { kind: "employee", employeeId }, deliverables: [{ name: "answer.md", required: true }] }));
-  assert.deepEqual(doc, { title: "Answer a customer request", goal: "Read /input/request.json and draft the answer.", target: { kind: "employee", employeeId }, deliverables: [{ name: "answer.md", required: true }], acceptanceCriteria: [], priority: 5, deadlineHours: null, workspaceId: null, sourceRevisionIds: [], inputSchema: { type: "object", properties: {}, required: [], additionalProperties: false } });
+  assert.deepEqual(doc, { title: "Answer a customer request", goal: "Read /input/request.json and draft the answer.", target: { kind: "employee", employeeId }, deliverables: [{ name: "answer.md", required: true }], acceptanceCriteria: [], priority: 5, deadlineHours: null, workspaceId: null, sourceRevisionIds: [], inputSchema: { type: "object", properties: {}, required: [], additionalProperties: false }, destinationIds: [] });
   const department = ok(checkMissionTemplateDocument({ title: "T", goal: "G", target: { kind: "department", departmentId: employeeId }, priority: 2, deadlineHours: 48, inputSchema: { type: "object", properties: { ref: { type: "string" } }, required: ["ref"] } }));
   assert.deepEqual([department.priority, department.deadlineHours, department.inputSchema.required], [2, 48, ["ref"]]);
   refused(checkMissionTemplateDocument({ title: "T", goal: "G" }), /target must name who the mission is given to/);
@@ -121,6 +121,15 @@ test("a template's document: the owner's words, a target, what is handed in, and
   // A template's missions are always accepted by the owner.
   refused(checkMissionTemplateDocument({ title: "T", goal: "G", target: { kind: "ceo" }, acceptanceMode: "manager_review" }), /acceptanceMode is not a field/);
   refused(checkMissionTemplateDocument({ title: "T", goal: "G", target: { kind: "ceo" }, inputSchema: { type: "object", properties: { a: { type: "string", pattern: "x" } } } }), /not pattern/);
+});
+
+test("a template names where its missions' accepted results are delivered: at most 10 destinations, each once", () => {
+  const ids = Array.from({ length: TEMPLATE_LIMITS.destinations }, () => randomUUID());
+  assert.deepEqual(ok(checkMissionTemplateDocument({ title: "T", goal: "G", target: { kind: "ceo" }, destinationIds: ids })).destinationIds, ids);
+  refused(checkMissionTemplateDocument({ title: "T", goal: "G", target: { kind: "ceo" }, destinationIds: [...ids, randomUUID()] }), /destinationIds must be at most 10 destination ids/);
+  refused(checkMissionTemplateDocument({ title: "T", goal: "G", target: { kind: "ceo" }, destinationIds: [ids[0], ids[0]] }), /names a destination twice/);
+  refused(checkMissionTemplateDocument({ title: "T", goal: "G", target: { kind: "ceo" }, destinationIds: ["https://example.com/hook"] }), /destinationIds must be at most 10 destination ids/);
+  refused(checkMissionTemplateDocument({ title: "T", goal: "G", target: { kind: "ceo" }, destinationIds: "all" }), /destinationIds must be/);
 });
 
 test("a template's whole document is at most 64 KB as JSON: refused as such, never left for the database to refuse", () => {

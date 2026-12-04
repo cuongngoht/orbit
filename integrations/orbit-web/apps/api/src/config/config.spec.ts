@@ -210,3 +210,11 @@ test("a mailbox provider is registered by both its client id and its secret -- o
   );
   assert.throws(() => loadConfig(ms), /set ORBIT_WEB_PUBLIC_ORIGIN/, "a provider sends a person back to the public origin");
 });
+
+test("a delivery reaches inside the installation's network only where an operator listed the range, as IPv4 CIDR", () => {
+  assert.deepEqual(loadConfig({}).delivery, { privateAllow: [] }, "none unless set: no destination may be internal");
+  assert.deepEqual(loadConfig({ ORBIT_WEB_DELIVERY_PRIVATE_ALLOW: " 10.20.0.0/16, 192.168.5.0/24 " }).delivery.privateAllow, ["10.20.0.0/16", "192.168.5.0/24"]);
+  for (const bad of ["10.0.0.0", "10.0.0.0/33", "fd00::/8", "intranet.example.com", "300.1.1.1/8"]) {
+    assert.throws(() => loadConfig({ ORBIT_WEB_DELIVERY_PRIVATE_ALLOW: bad }), (err: Error) => err instanceof ConfigError && /ORBIT_WEB_DELIVERY_PRIVATE_ALLOW must be IPv4 CIDR ranges/.test(err.message), bad);
+  }
+});

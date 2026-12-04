@@ -65,6 +65,7 @@ export const templateDocument = (over: Partial<MissionTemplateDocument> = {}): M
     required: ["ticket"],
     additionalProperties: false,
   },
+  destinationIds: [],
   ...over,
 });
 

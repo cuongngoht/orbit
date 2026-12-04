@@ -54,7 +54,13 @@ import { JobQueue } from "./shared/infrastructure/jobs.js";
 import { Maintenance } from "./shared/infrastructure/maintenance.js";
 import { Outbox } from "./shared/infrastructure/outbox.js";
 import { DeadLettersController } from "./shared/presentation/dead-letters.controller.js";
-import { DeliveriesService } from "./work/application/deliveries.service.js";
+import { DeliveriesService } from "./delivery/application/deliveries.service.js";
+import { DestinationsService } from "./delivery/application/destinations.service.js";
+import { DestinationRepository } from "./delivery/infrastructure/destinations.repository.js";
+import { DeliveriesController } from "./delivery/presentation/deliveries.controller.js";
+import { DestinationsController } from "./delivery/presentation/destinations.controller.js";
+import { DESTINATION_CHECK } from "./work/application/destination-check.port.js";
+import { NoticesService } from "./work/application/notices.service.js";
 import { MissionQueries } from "./work/application/mission.queries.js";
 import { SchedulesService } from "./work/application/schedules.service.js";
 import { MissionTemplatesService } from "./work/application/mission-templates.service.js";
@@ -200,7 +206,7 @@ const PROVIDERS: Provider[] = [
   EnterpriseReadsService,
   EnterpriseIntakeService,
   MissionInputRepository,
-  DeliveriesService,
+  NoticesService,
   TeamService,
   AttemptDataService,
   OrgReader,
@@ -242,6 +248,10 @@ const PROVIDERS: Provider[] = [
   EmailSendTools,
   WatchedFolderRepository,
   SourceFolders,
+  // delivery (0.8.2): where accepted results go outside the office, and each delivery of them
+  DestinationRepository,
+  DestinationsService,
+  DeliveriesService,
   // execution
   RunRepository,
   RunRequests,
@@ -302,12 +312,14 @@ export class OfficeModule {
       // The folder an email source watches, kept and read by the email context.
       ...(bound.has(EMAIL_SOURCES) ? [] : [{ provide: EMAIL_SOURCES, useExisting: SourceFolders }]),
       ...(bound.has(MAIL_EVENTS) ? [] : [{ provide: MAIL_EVENTS, useExisting: MailEventKeeper }]),
+      // The destinations a template names, kept and checked by the delivery context.
+      ...(bound.has(DESTINATION_CHECK) ? [] : [{ provide: DESTINATION_CHECK, useExisting: DestinationsService }]),
     ];
     return {
       module: OfficeModule,
       imports: [GovernanceModule, ConnectionsModule, EmployeeAccessModule],
       providers: [...PROVIDERS, AttemptInputs, ...defaults, ...bindings],
-      controllers: [OfficeController, AppointmentsController, DeskController, MissionsController, SchedulesController, TemplatesController, EventSourcesController, AutomationGrantsController, TriggerRulesController, TriggerExecutionsController, HooksController, EmailController, ServiceAccountsController, EnterpriseApiController, EnterpriseRequestsController, ToolsController, ExecutiveController, RuntimeSecurityController, DeadLettersController],
+      controllers: [OfficeController, AppointmentsController, DeskController, MissionsController, SchedulesController, TemplatesController, EventSourcesController, AutomationGrantsController, TriggerRulesController, TriggerExecutionsController, HooksController, EmailController, DestinationsController, DeliveriesController, ServiceAccountsController, EnterpriseApiController, EnterpriseRequestsController, ToolsController, ExecutiveController, RuntimeSecurityController, DeadLettersController],
       exports: [Outbox, EventDispatcher, JobQueue, ResourcesService, ExecutionWorker, SandboxProvisioner, MissionsService, SchedulesService, MissionTemplatesService, ArtifactStore, ResearchInputs, AttemptInputs, RuntimeSecurityService, RuntimeSecurityIngestion],
     };
   }

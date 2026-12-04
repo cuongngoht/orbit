@@ -67,7 +67,8 @@ function nextDueOf(rule: ScheduleRule): string | null {
 }
 
 // The worst state of an occurrence's deliveries, for its one word.
-const DELIVERY_ORDER: DeliveryState[] = ["FAILED", "NEEDS_RECONCILIATION", "PENDING_CHANNEL", "PENDING", "SENDING", "SENT"];
+// What needs a person first, then what is still under way, then how it ended.
+const DELIVERY_ORDER: DeliveryState[] = ["FAILED", "NEEDS_RECONCILIATION", "PENDING_CHANNEL", "AWAITING_APPROVAL", "RETRY_WAIT", "PENDING", "READY", "SENDING", "CANCELLED", "ACCEPTED_BY_PROVIDER", "SENT"];
 
 @Injectable()
 export class SchedulesService implements OnApplicationBootstrap, OnModuleDestroy {
@@ -146,7 +147,7 @@ export class SchedulesService implements OnApplicationBootstrap, OnModuleDestroy
   private async occurrencesOf(orbitId: string, scheduleId: string, limit: number): Promise<OccurrenceView[]> {
     const rows = await this.db.query(
       `SELECT o.*, (SELECT a.state FROM workforce.assignments a WHERE a.account_id = o.account_id AND a.mission_id = o.mission_id AND a.parent_id IS NULL LIMIT 1) AS assignment_state,
-              (SELECT array_agg(d.state) FROM workforce.deliveries d WHERE d.account_id = o.account_id AND d.mission_id = o.mission_id) AS delivery_states
+              (SELECT array_agg(d.state) FROM delivery.deliveries d WHERE d.account_id = o.account_id AND d.mission_id = o.mission_id) AS delivery_states
        FROM workforce.occurrences o WHERE o.account_id = $1 AND o.schedule_id = $2 ORDER BY o.due_at DESC, o.id LIMIT $3`,
       [orbitId, scheduleId, limit],
     );

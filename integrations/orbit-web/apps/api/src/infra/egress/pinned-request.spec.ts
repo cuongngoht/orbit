@@ -3,7 +3,7 @@ import { createServer, type Server } from "node:http";
 import { createServer as createTcpServer, type AddressInfo } from "node:net";
 import { after, before, test } from "node:test";
 import { ORBIT_WEB_VERSION } from "@orbit-web/contracts";
-import { allowedPrivate } from "./addresses.js";
+import { allowedPrivate, forbiddenAddress } from "./addresses.js";
 import { destinationPolicy, EgressError, pinnedRequest, type AddressPolicy } from "./pinned-request.js";
 
 let server: Server;
@@ -79,6 +79,13 @@ test("a destination reaches the public internet on any port, and an internal ran
   assert.equal(installationSaidNo.allows("10.1.2.3", 443), false);
   for (const address of ["127.0.0.1", "169.254.169.254", "::1", "::ffff:10.1.2.3", "64:ff9b::a00:1", "192.168.1.1"]) assert.equal(open.allows(address, 443), address === "::ffff:10.1.2.3", address);
   assert.equal(open.allows("93.184.215.14", 0), false);
+});
+
+test("an installation's range never reaches this host: whatever it names, \"this network\" (0.0.0.0/8), loopback and the metadata service stay out", () => {
+  const everything = destinationPolicy({ installationAllows: allowedPrivate(["0.0.0.0/0"]), ownerAllowsPrivate: true });
+  for (const address of ["0.0.0.0", "0.1.2.3", "0.255.255.255", "127.0.0.1", "127.255.255.254", "169.254.169.254", "::ffff:0.0.0.0", "::ffff:127.0.0.1"]) assert.equal(everything.allows(address, 443), false, address);
+  for (const address of ["10.1.2.3", "172.16.0.1", "192.168.1.1", "100.64.0.1", "169.254.1.1"]) assert.equal(everything.allows(address, 443), true, address);
+  assert.equal(forbiddenAddress("0.0.0.0", new Set(), allowedPrivate(["0.0.0.0/8"])), true);
 });
 
 test("a failure says whether the request may have been read: refused at the door or before a handshake ended, never sent; taken and never answered, perhaps", async () => {

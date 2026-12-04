@@ -23,7 +23,7 @@ import { ApiError, notFound } from "../../../common/errors.js";
 import { ArtifactStore } from "../../execution/infrastructure/artifact-store.js";
 import { ownerActor } from "../../shared/application/commands.js";
 import { expectedVersion, sendStored } from "../../shared/presentation/http.js";
-import { DeliveriesService } from "../application/deliveries.service.js";
+import { NoticesService } from "../application/notices.service.js";
 import { MissionQueries } from "../application/mission.queries.js";
 import { MissionsService } from "../application/missions.service.js";
 import { TeamService } from "../application/team.service.js";
@@ -49,7 +49,7 @@ export class MissionsController {
     @Inject(MissionQueries) private readonly queries: MissionQueries,
     @Inject(ArtifactStore) private readonly artifacts: ArtifactStore,
     @Inject(TeamService) private readonly team: TeamService,
-    @Inject(DeliveriesService) private readonly deliveries: DeliveriesService,
+    @Inject(NoticesService) private readonly notices: NoticesService,
   ) {}
 
   @Get("missions")
@@ -169,7 +169,7 @@ export class MissionsController {
   @Post("inbox/:id/acknowledge")
   @HttpCode(HttpStatus.OK)
   acknowledge(@Param("id") id: string): Promise<InboxItem> {
-    return this.deliveries.acknowledge(ownerActor(), id);
+    return this.notices.acknowledge(ownerActor(), id);
   }
 
   // The bytes of an artifact of the session's account, verified against their hash before they are sent. Never shown as

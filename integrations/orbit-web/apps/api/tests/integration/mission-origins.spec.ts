@@ -210,7 +210,7 @@ describe("mission origins, MissionCompleted, and mission templates", () => {
     assert.equal(made.status, 201, JSON.stringify(made.body));
     const t = made.body as MissionTemplateView;
     assert.deepEqual([t.name, t.state, t.revision, t.version], ["Customer request", "active", 1, 1]);
-    assert.deepEqual(t.document, { ...document, priority: 5, deadlineHours: null, workspaceId: null, sourceRevisionIds: [], inputSchema: { type: "object", properties: {}, required: [], additionalProperties: false } });
+    assert.deepEqual(t.document, { ...document, priority: 5, deadlineHours: null, workspaceId: null, sourceRevisionIds: [], inputSchema: { type: "object", properties: {}, required: [], additionalProperties: false }, destinationIds: [] });
     assert.equal(t.digest, sha256(t.document));
     assert.deepEqual(((await b.get("/api/automation/templates")).body as MissionTemplateView[]).map((x) => x.id), [t.id]);
 

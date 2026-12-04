@@ -128,6 +128,13 @@ export interface EmailProviderRegistration {
   clientSecret: string;
 }
 
+// (0.8.2) Where a delivery may reach inside the installation's own network: the IPv4 ranges a webhook destination the
+// owner marked internal may resolve to (ORBIT_WEB_DELIVERY_PRIVATE_ALLOW, CIDR, comma-separated). Empty: none -- no
+// destination may be internal. Never this host, loopback or a cloud's metadata service, whatever it lists.
+export interface DeliveryConfig {
+  privateAllow: string[];
+}
+
 // Null: not registered (no mailbox of that provider can be connected).
 export interface EmailConfig {
   // ORBIT_WEB_EMAIL_MICROSOFT_CLIENT_ID and ORBIT_WEB_EMAIL_MICROSOFT_CLIENT_SECRET (or _FILE); the Microsoft Entra
@@ -201,6 +208,7 @@ export interface AppConfig {
   // where a mailbox provider sends a person back. Null: none (no mailbox can be connected).
   publicOrigin: string | null;
   email: EmailConfig;
+  delivery: DeliveryConfig;
 }
 
 export class ConfigError extends Error {}
@@ -494,7 +502,14 @@ export function loadConfig(env: Readonly<Record<string, string | undefined>>): A
     enterpriseApi: enterpriseApiConfig(env, trial),
     publicOrigin,
     email: emailConfig(env, publicOrigin),
+    delivery: deliveryConfig(env),
   };
+}
+
+function deliveryConfig(env: Readonly<Record<string, string | undefined>>): DeliveryConfig {
+  const privateAllow = hostList(env.ORBIT_WEB_DELIVERY_PRIVATE_ALLOW);
+  if (!privateAllow.every(isCidr)) throw new ConfigError("ORBIT_WEB_DELIVERY_PRIVATE_ALLOW must be IPv4 CIDR ranges (a.b.c.d/n), comma-separated");
+  return { privateAllow };
 }
 
 // ORBIT_WEB_PUBLIC_ORIGIN: an origin alone (a scheme, a host, a port), https -- or http on a loopback name, for an

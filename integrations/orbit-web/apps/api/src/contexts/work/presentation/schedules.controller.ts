@@ -1,4 +1,5 @@
-// RECURRING WORK's routes (the owner's): schedules, their occurrences, and a person's word on a delivery.
+// RECURRING WORK's routes (the owner's): schedules and their occurrences (a person's word on a delivery: delivery's
+// routes, contexts/delivery/presentation).
 //
 //   GET   /api/schedules                         every schedule, with its next runs and its last occurrence
 //   POST  /api/schedules                         create one
@@ -6,21 +7,16 @@
 //   GET   /api/schedules/:id                     one schedule (and, when its run failed, why and when it is tried again)
 //   PATCH /api/schedules/:id                     a new revision (If-Match), pause or resume
 //   GET   /api/schedules/:id/occurrences         what each period came to
-//   POST  /api/deliveries/:id/resolve            { outcome: delivered | resend, reason }
 import { Body, Controller, Get, HttpCode, HttpStatus, Inject, Param, Patch, Post, Req } from "@nestjs/common";
-import type { DeliveryView, OccurrenceView, ScheduleRun, ScheduleView } from "@orbit-web/contracts";
+import type { OccurrenceView, ScheduleRun, ScheduleView } from "@orbit-web/contracts";
 import type { Request } from "express";
 import { ownerActor } from "../../shared/application/commands.js";
 import { expectedVersion } from "../../shared/presentation/http.js";
-import { DeliveriesService } from "../application/deliveries.service.js";
 import { SchedulesService } from "../application/schedules.service.js";
 
 @Controller()
 export class SchedulesController {
-  constructor(
-    @Inject(SchedulesService) private readonly schedules: SchedulesService,
-    @Inject(DeliveriesService) private readonly deliveries: DeliveriesService,
-  ) {}
+  constructor(@Inject(SchedulesService) private readonly schedules: SchedulesService) {}
 
   @Get("schedules")
   list(): Promise<ScheduleView[]> {
@@ -52,11 +48,5 @@ export class SchedulesController {
   @Get("schedules/:id/occurrences")
   occurrences(@Param("id") id: string): Promise<OccurrenceView[]> {
     return this.schedules.occurrences(ownerActor().command.orbitId, id);
-  }
-
-  @Post("deliveries/:id/resolve")
-  @HttpCode(HttpStatus.OK)
-  resolve(@Param("id") id: string, @Body() body: unknown): Promise<DeliveryView> {
-    return this.deliveries.resolve(ownerActor(), id, body);
   }
 }

@@ -18,6 +18,7 @@ import { Outbox } from "../../shared/infrastructure/outbox.js";
 import type { MissionOrigin, TemplatePin } from "../domain/origin.js";
 import { instantiate } from "../domain/template.js";
 import { documentDigest, MissionTemplateRepository } from "../infrastructure/mission-templates.repository.js";
+import { DESTINATION_CHECK, type DestinationCheck } from "./destination-check.port.js";
 import { OrgReader } from "../infrastructure/org.reader.js";
 import { MissionsService } from "./missions.service.js";
 
@@ -31,6 +32,7 @@ export class MissionTemplatesService {
     @Inject(MissionTemplateRepository) private readonly templates: MissionTemplateRepository,
     @Inject(MissionsService) private readonly missions: MissionsService,
     @Inject(OrgReader) private readonly org: OrgReader,
+    @Inject(DESTINATION_CHECK) private readonly destinations: DestinationCheck,
   ) {}
 
   // ---- reading ------------------------------------------------------------------------------------------------------
@@ -63,7 +65,7 @@ export class MissionTemplatesService {
     const id = randomUUID();
     await this.governance.command(actor, "template.create", id, async () => {
       await this.governance.authorize(actor, "automation.configure", id, { subject: `template:${id}` });
-      await this.assertTarget(orbitId, req.document);
+      await this.assertDocument(orbitId, req.document);
       await this.templates.insert(orbitId, id, req.name, req.document, actor.command.actor, new Date().toISOString());
       await this.outbox.touched(orbitId, ["automation"]);
       await this.governance.recorded(actor, "template.create", "mission_template", id, 1, `revision 1, ${documentDigest(req.document).slice(0, 12)}`);
@@ -81,7 +83,7 @@ export class MissionTemplatesService {
       if (t.version !== expectedVersion) throw stale("This template changed since you read it: load the latest.", { version: t.version });
       await this.governance.authorize(actor, "automation.configure", id, { subject: `template:${id}` });
       const document = req.document === undefined || documentDigest(req.document) === t.digest ? null : req.document;
-      if (document !== null) await this.assertTarget(orbitId, document);
+      if (document !== null) await this.assertDocument(orbitId, document, t.document.destinationIds);
       const change = { name: req.name ?? t.name, state: req.state ?? t.state, document };
       await this.templates.update(t, orbitId, change, actor.command.actor, new Date().toISOString());
       await this.outbox.touched(orbitId, ["automation"]);
@@ -91,9 +93,13 @@ export class MissionTemplatesService {
     return this.get(orbitId, id);
   }
 
-  // Whom its missions go to is someone of this account (who fills a slot is worked out when each mission is made).
-  private async assertTarget(orbitId: string, document: MissionTemplateDocument): Promise<void> {
+  // Whom its missions go to is someone of this account (who fills a slot is worked out when each mission is made), and
+  // where their accepted results are delivered is the account's destinations, none retired -- but one the revision in
+  // force already named (`named`), retired since, may stay until a person takes it out: a change of anything else is
+  // never refused for it.
+  private async assertDocument(orbitId: string, document: MissionTemplateDocument, named: readonly string[] = []): Promise<void> {
     if (!(await this.org.known(orbitId, document.target))) throw missing(document.target.kind === "department" ? "The department" : "The employee");
+    await this.destinations.assertDestinations(orbitId, document.destinationIds, named);
   }
 
   // ---- making a mission ----------------------------------------------------------------------------------------------

@@ -6,8 +6,8 @@
 //   every run      this host's own addresses, loopback, link-local, the private, shared (CGNAT) and reserved ranges,
 //                  multicast, IPv6 unique-local, every IPv6 range that carries an IPv4 address, and the cloud metadata
 //                  service -- the last even when the installation names its range (ORBIT_WEB_EGRESS_PRIVATE_ALLOW), like
-//                  loopback. A chat's or a research session's connection may reach another internal range the installation
-//                  names; nothing else may.
+//                  loopback and "this network" (0.0.0.0/8, which a connection reaches as this host). A chat's or a
+//                  research session's connection may reach another internal range the installation names; nothing else may.
 //   an employee's  all of that, NO installation-named range (an employee works on the public internet only), and no
 //                  IPv4-mapped IPv6 address at all.
 import { BlockList, isIP } from "node:net";
@@ -34,6 +34,9 @@ function blockOf(v4: readonly string[], v6: readonly string[] = []): BlockList {
 
 const NOT_PUBLIC = blockOf(NOT_PUBLIC_V4, NOT_PUBLIC_V6);
 const METADATA = blockOf(METADATA_V4, METADATA_V6);
+// What no range an installation names ever covers: loopback, and "this network" (a connection to 0.0.0.0 reaches this
+// host).
+const NEVER_NAMED = blockOf(["0.0.0.0/8", "127.0.0.0/8"]);
 // Only ever asked about an IPv6 address (it would match every IPv4 one).
 const MAPPED = blockOf([], ["::ffff:0:0/96"]);
 
@@ -52,14 +55,14 @@ export function isMetadataAddress(address: string): boolean {
 }
 
 // Addresses no connection may reach whatever the policy says: this host's own, the cloud metadata service, and every
-// address that is not on the public internet -- unless the installation named its range in `allowed` (never loopback,
-// never the metadata service).
+// address that is not on the public internet -- unless the installation named its range in `allowed` (never loopback or
+// "this network", never the metadata service, never this host's own, whatever range it names).
 export function forbiddenAddress(address: string, own: ReadonlySet<string>, allowed: BlockList | null = null): boolean {
   const a = unmapped(address);
   const family = familyOf(a);
   if (isIP(a) === 0 || own.has(a) || isMetadataAddress(a)) return true;
   if (!NOT_PUBLIC.check(a, family)) return false;
-  return !(allowed !== null && family === "ipv4" && !a.startsWith("127.") && allowed.check(a, family));
+  return !(allowed !== null && family === "ipv4" && !NEVER_NAMED.check(a, family) && allowed.check(a, family));
 }
 
 // An employee's connection: the public internet only -- no range the installation named, and no IPv4-mapped IPv6

@@ -10,6 +10,7 @@ import { type DynamicModule, Module, type Provider } from "@nestjs/common";
 import type { AppConfig } from "../config/config.js";
 import { APP_CONFIG } from "../core/tokens.js";
 import { CredentialStore } from "../infra/connections/credentials.js";
+import { allowedPrivate } from "../infra/egress/proxy.js";
 import { AGENT_PROCESS_PORT, type ProcessPort } from "../infra/process/process.port.js";
 import { ConnectionsModule } from "../modules/connections/connections.module.js";
 import { DefaultEmployeeAccessService } from "../modules/employee-access/default-access.service.js";
@@ -55,8 +56,14 @@ import { Maintenance } from "./shared/infrastructure/maintenance.js";
 import { Outbox } from "./shared/infrastructure/outbox.js";
 import { DeadLettersController } from "./shared/presentation/dead-letters.controller.js";
 import { DeliveriesService } from "./delivery/application/deliveries.service.js";
+import { DeliveryEngine } from "./delivery/application/delivery-engine.js";
+import { DELIVERY_MAIL } from "./delivery/application/delivery-mail.port.js";
+import { DeliverySender } from "./delivery/application/delivery-sender.js";
 import { DestinationsService } from "./delivery/application/destinations.service.js";
+import { WEBHOOK_TRANSPORT } from "./delivery/application/webhook-transport.port.js";
+import { DeliveryRepository } from "./delivery/infrastructure/deliveries.repository.js";
 import { DestinationRepository } from "./delivery/infrastructure/destinations.repository.js";
+import { PinnedWebhookTransport } from "./delivery/infrastructure/webhook-transport.js";
 import { DeliveriesController } from "./delivery/presentation/deliveries.controller.js";
 import { DestinationsController } from "./delivery/presentation/destinations.controller.js";
 import { DESTINATION_CHECK } from "./work/application/destination-check.port.js";
@@ -140,6 +147,7 @@ import { TriggerExecutionsController } from "./automation/presentation/trigger-e
 import { HooksController } from "./automation/presentation/hooks.controller.js";
 import { EmailAccess } from "./email/application/email-access.js";
 import { EmailBroker } from "./email/application/email-broker.js";
+import { DeliveryMailer } from "./email/application/delivery-mail.js";
 import { EmailConnectionsService } from "./email/application/email-connections.service.js";
 import { EmailSendTools } from "./email/application/email-send-tools.js";
 import { EMAIL_PROVIDERS } from "./email/application/email-provider.port.js";
@@ -248,10 +256,15 @@ const PROVIDERS: Provider[] = [
   EmailSendTools,
   WatchedFolderRepository,
   SourceFolders,
-  // delivery (0.8.2): where accepted results go outside the office, and each delivery of them
+  // delivery (0.8.2): where accepted results go outside the office, and each delivery of them -- decided, sent by a job of
+  // its own (a mail through the email context's mailbox), approved by the owner when the policy asks
   DestinationRepository,
   DestinationsService,
+  DeliveryRepository,
+  DeliveryEngine,
+  DeliverySender,
   DeliveriesService,
+  DeliveryMailer,
   // execution
   RunRepository,
   RunRequests,
@@ -314,6 +327,12 @@ export class OfficeModule {
       ...(bound.has(MAIL_EVENTS) ? [] : [{ provide: MAIL_EVENTS, useExisting: MailEventKeeper }]),
       // The destinations a template names, kept and checked by the delivery context.
       ...(bound.has(DESTINATION_CHECK) ? [] : [{ provide: DESTINATION_CHECK, useExisting: DestinationsService }]),
+      // A delivery's mail goes out through the email context; a webhook's post through Orbit Web's one way out, to the
+      // internal ranges this installation names, if any (a test binds receivers of its own).
+      ...(bound.has(DELIVERY_MAIL) ? [] : [{ provide: DELIVERY_MAIL, useExisting: DeliveryMailer }]),
+      ...(bound.has(WEBHOOK_TRANSPORT)
+        ? []
+        : [{ provide: WEBHOOK_TRANSPORT, useFactory: (config: AppConfig) => new PinnedWebhookTransport(config.delivery.privateAllow.length === 0 ? null : allowedPrivate(config.delivery.privateAllow)), inject: [APP_CONFIG] }]),
     ];
     return {
       module: OfficeModule,

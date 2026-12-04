@@ -4,8 +4,9 @@
 //
 //   inbox    people of the account, by their verified address: each gets the result in their Needs me;
 //   webhook  an https address, kept SEALED (many receivers take a secret in the address) and shown only by its origin;
-//            what is delivered is signed with a secret Orbit Web made for it -- shown once, kept sealed -- and a new
-//            secret may be made while the one it replaces still signs beside it for a while. An address on an internal
+//            what is delivered is signed with a secret Orbit Web made for it -- shown once -- or one a person gave (the
+//            receiver's own: another Orbit Web's event source takes the secret IT made), kept sealed either way; a new
+//            secret may replace it while the one it replaces still signs beside it for a while. An address on an internal
 //            network is reached only when the installation names its range AND a person said this one is internal;
 //            this host, loopback and the cloud metadata service never;
 //   email    exact addresses, mailed from a mailbox the account connected whose sign-in may send.
@@ -99,7 +100,8 @@ export class DestinationsService implements DestinationCheck {
 
   // ---- changing (a person's) -----------------------------------------------------------------------------------------
 
-  // A new destination, at revision 1 -- a webhook's with its signing secret, the one answer that holds it.
+  // A new destination, at revision 1 -- a webhook's with its signing secret: one a person gave, or one Orbit Web makes,
+  // shown only in this answer.
   async create(actor: Actor, body: unknown): Promise<DestinationWithSecret> {
     const req = accepted(checkCreateDestination(body));
     const orbitId = actor.command.orbitId;
@@ -108,12 +110,14 @@ export class DestinationsService implements DestinationCheck {
       await this.governance.authorize(actor, "delivery.configure", id, { destination: id });
       if ((await this.destinations.countLocked(orbitId)) >= DELIVERY_LIMITS.destinations) throw conflictWith("destination_limit", `An account has at most ${DELIVERY_LIMITS.destinations} destinations: retire one it no longer needs first.`);
       const revision = await this.stored(orbitId, id, 1, req.settings);
-      const made = req.settings.kind === "webhook" ? newDestinationSecret() : null;
-      const sealed = made === null ? null : this.box.seal(made, destinationSecretBinding(orbitId, id));
+      // A secret a person gave signs as it is (the receiver's own, say), and is never shown back; one Orbit Web makes is
+      // shown this once.
+      const signing = req.settings.kind === "webhook" ? (req.secret ?? newDestinationSecret()) : null;
+      const sealed = signing === null ? null : this.box.seal(signing, destinationSecretBinding(orbitId, id));
       await this.destinations.insert(orbitId, id, { name: req.name, description: req.description, kind: req.settings.kind }, revision, sealed, actor.command.actor, now());
       await this.outbox.touched(orbitId, ["automation"]);
-      await this.governance.recorded(actor, "destination.create", "destination", id, 1, `${req.settings.kind}, revision 1`);
-      return made;
+      await this.governance.recorded(actor, "destination.create", "destination", id, 1, `${req.settings.kind}, revision 1${req.secret !== undefined ? ", a secret a person gave" : ""}`);
+      return req.secret !== undefined ? null : signing;
     });
     return { destination: await this.get(orbitId, id), secret };
   }
@@ -124,6 +128,8 @@ export class DestinationsService implements DestinationCheck {
     const orbitId = actor.command.orbitId;
     const req = accepted(checkUpdateDestination(body, (await this.get(orbitId, id)).kind));
     await this.governance.command(actor, "destination.update", id, async () => {
+      // The chain before the row: a delivery decided meanwhile holds the chain, then shares this row.
+      await this.governance.holdChain(actor);
       const cur = await this.locked(orbitId, id);
       if (cur.version !== expectedVersion) throw stale("This destination changed since you read it: load the latest.", { version: cur.version });
       await this.governance.authorize(actor, "delivery.configure", id, { destination: id });
@@ -137,24 +143,27 @@ export class DestinationsService implements DestinationCheck {
     return this.get(orbitId, id);
   }
 
-  // A new signing secret for a webhook destination: the one answer that holds it. The secret it replaces still signs
-  // beside it for `keepPreviousHours` (0: from now on only the new one does) -- one replaced secret at a time.
+  // A new signing secret for a webhook destination -- one Orbit Web makes (the one answer that holds it) or one a person
+  // gives (never shown back). The secret it replaces still signs beside it for `keepPreviousHours` (0: from now on only
+  // the new one does) -- one replaced secret at a time.
   async rotateSecret(actor: Actor, id: string, body: unknown): Promise<DestinationWithSecret> {
     const req = accepted(checkRotateDestinationSecret(body));
     const orbitId = actor.command.orbitId;
     const secret = await this.governance.command(actor, "destination.secret.rotate", id, async () => {
+      await this.governance.holdChain(actor);
       const cur = await this.locked(orbitId, id);
       await this.governance.authorize(actor, "delivery.configure", id, { destination: id });
       if (cur.kind !== "webhook") throw conflictWith("destination_no_secret", "Only a webhook signs what it is delivered: this destination has no secret.");
       if (cur.state === "retired") throw conflictWith("destination_retired", RETIRED);
       const kept = await this.destinations.secretSealed(orbitId, id);
       const at = now();
-      const made = newDestinationSecret();
+      const signing = req.secret ?? newDestinationSecret();
       const previous = req.keepPreviousHours > 0 && kept !== null ? { sealed: kept, until: new Date(Date.parse(at) + req.keepPreviousHours * HOUR_MS).toISOString() } : null;
-      await this.destinations.rotate(orbitId, id, this.box.seal(made, destinationSecretBinding(orbitId, id)), previous, at);
+      await this.destinations.rotate(orbitId, id, this.box.seal(signing, destinationSecretBinding(orbitId, id)), previous, at);
       await this.outbox.touched(orbitId, ["automation"]);
-      await this.governance.recorded(actor, "destination.secret.rotate", "destination", id, cur.version + 1, previous === null ? "the previous secret no longer signs" : `the previous secret signs until ${previous.until}`);
-      return made;
+      const whose = req.secret !== undefined ? "a secret a person gave; " : "";
+      await this.governance.recorded(actor, "destination.secret.rotate", "destination", id, cur.version + 1, `${whose}${previous === null ? "the previous secret no longer signs" : `the previous secret signs until ${previous.until}`}`);
+      return req.secret !== undefined ? null : signing;
     });
     return { destination: await this.get(orbitId, id), secret };
   }

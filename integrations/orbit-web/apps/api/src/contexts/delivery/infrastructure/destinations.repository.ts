@@ -68,9 +68,11 @@ export class DestinationRepository {
   }
 
   async get(orbitId: string, id: string, now: string, lock?: "update"): Promise<DestinationView | null> {
-    // Locked for a change that keeps its key: a delivery being decided meanwhile (which only shares its key) does not wait.
-    // The row alone is locked, and only then read with the revision in force: a change that committed while this one
-    // waited (a new revision among them) is what is read, never a revision it replaced.
+    // Locked for a change that keeps its key: a row that only names it (a delivery's foreign key) does not wait. A delivery
+    // being decided shares the row (FOR SHARE) until it ends, which this lock waits for and the other way round -- so
+    // both hold the account's audit chain first and take their turns. The row alone is locked, and only then read with
+    // the revision in force: a change that committed while this one waited (a new revision among them) is what is read,
+    // never a revision it replaced.
     if (lock === "update" && (await this.db.one("SELECT 1 AS held FROM delivery.destinations WHERE account_id = $1 AND id = $2 FOR NO KEY UPDATE", [orbitId, id])) === null) return null;
     const r = await this.db.one(`${CURRENT} WHERE d.account_id = $1 AND d.id = $2`, [orbitId, id]);
     return r === null ? null : viewOf(now)(r);

@@ -289,6 +289,8 @@ export interface PolicyWarning {
 // The actions an approval would only block: nothing asks a person to approve them, so a rule saying "a person approves
 // first" stops the work there (and an action that is decided so answers approval_unsupported, never waits).
 const NO_APPROVAL_FLOW: readonly ActionKind[] = [
+  // A result put in a person's Needs me: a verdict that asks for an approval leaves it for a person to deliver (0.8.2).
+  "notification.send",
   "work.delegate",
   "work.assign",
   "artifact.publish",

@@ -18,6 +18,8 @@
 //
 // A failure is tried again after a growing pause (with jitter); after its last attempt the job is DEAD: kept with its
 // reason, recorded on its account's chain, listed for the owner, and tried again only by the owner's act (recorded too).
+// What it was for is told so, in the same transaction (a handler's `dead`): nothing is left waiting for a job that will
+// not run again by itself.
 // A handler may also DEFER (a provider said "retry after"): no attempt is spent. Finished jobs are removed by the
 // retention sweep after a while; a dead one stays until it is requeued.
 import { Inject, Injectable, Logger, type OnApplicationBootstrap, type OnApplicationShutdown } from "@nestjs/common";
@@ -65,6 +67,10 @@ export interface JobHandler {
   deadlineMs: number;
   maxAttempts?: number;
   handle(job: JobRecord, ctx: JobContext): Promise<JobOutcome | void>;
+  // The job died (its last attempt failed, or its worker stopped during it): what it was for is moved on -- in the
+  // transaction that makes it dead, once that is recorded -- never left waiting for a try that will not come. A failure
+  // here is logged, and the job is dead and recorded all the same.
+  dead?(job: JobRecord, why: string): Promise<void>;
 }
 
 export interface EnqueueOptions {
@@ -273,8 +279,10 @@ export class JobQueue implements OnApplicationBootstrap, OnApplicationShutdown {
            RETURNING *`,
           [kinds, why],
         );
-        if (row !== null) await this.recordDead(jobOf(row), why);
-        return row !== null;
+        if (row === null) return false;
+        await this.recordDead(jobOf(row), why);
+        await this.toldDead(jobOf(row), why);
+        return true;
       });
       if (!reaped) return;
     }
@@ -336,7 +344,16 @@ export class JobQueue implements OnApplicationBootstrap, OnApplicationShutdown {
       const n = await this.db.run("UPDATE workforce.jobs SET state = 'dead', uncertain = $4, last_error = $3, lease_token = NULL, lease_until = NULL, updated_at = now() WHERE id = $1 AND lease_token = $2 AND state = 'leased'", [job.id, token, why, uncertain]);
       if (n === 0) return;
       await this.recordDead(job, why);
+      await this.toldDead(job, why);
     });
+  }
+
+  // What the dead job was for, told -- in a savepoint: a hook that fails leaves the job dead and recorded all the same.
+  private async toldDead(job: JobRecord, why: string): Promise<void> {
+    const handler = this.handlers.get(job.kind);
+    const dead = handler?.dead;
+    if (handler === undefined || dead === undefined) return;
+    await this.db.tx(() => dead.call(handler, job, why)).catch((err: unknown) => this.logger.error(`job ${job.kind} ${job.id} died, and what it was for could not be told: ${brief(err)}`));
   }
 
   private async recordDead(job: JobRecord, why: string): Promise<void> {

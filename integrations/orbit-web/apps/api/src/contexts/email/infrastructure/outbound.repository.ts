@@ -197,17 +197,31 @@ export class OutboundRepository {
     }
   }
 
-  // Whether the account sent (or proposed) a mail under this id: a mail that comes back saying it is one of Orbit Web's.
+  // Whether the account sent (or proposed) a mail under this id -- an employee's, or a delivery's of an accepted result:
+  // a mail that comes back saying it is one of Orbit Web's.
   async exists(orbitId: string, id: string): Promise<boolean> {
-    return (await this.db.one("SELECT 1 AS k FROM email.outbound WHERE account_id = $1 AND id = $2", [orbitId, id])) !== null;
+    const r = await this.db.one(
+      `SELECT 1 AS k FROM email.outbound WHERE account_id = $1 AND id = $2
+       UNION ALL SELECT 1 FROM delivery.deliveries WHERE account_id = $1 AND id = $2 AND route = 'email' LIMIT 1`,
+      [orbitId, id],
+    );
+    return r !== null;
   }
 
-  // How deep in automation the deepest of the account's mails a mail answers is: those its Message-IDs name -- else,
-  // when they name none, those of its connection handed to the provider into the same provider thread (null: it answers
-  // none of Orbit Web's).
+  // How deep in automation the deepest of the account's mails a mail answers is: those its Message-IDs name -- an
+  // employee's, or a delivery's (as deep as the mission whose result it delivered) -- else, when they name none, those of
+  // its connection handed to the provider into the same provider thread (null: it answers none of Orbit Web's).
   async answeredDepth(orbitId: string, connectionId: string, messageIds: readonly string[], threadId: string | null): Promise<number | null> {
     if (messageIds.length > 0) {
-      const named = await this.db.one("SELECT max(causal_depth) AS d FROM email.outbound WHERE account_id = $1 AND internet_message_id = ANY($2::text[])", [orbitId, [...messageIds]]);
+      const named = await this.db.one(
+        `SELECT max(depth) AS d FROM (
+           SELECT causal_depth AS depth FROM email.outbound WHERE account_id = $1 AND internet_message_id = ANY($2::text[])
+           UNION ALL
+           SELECT m.causal_depth FROM delivery.deliveries x JOIN workforce.missions m ON m.account_id = x.account_id AND m.id = x.mission_id
+            WHERE x.account_id = $1 AND x.route = 'email' AND x.message_id = ANY($2::text[])
+         ) answered`,
+        [orbitId, [...messageIds]],
+      );
       if (named?.d !== null && named?.d !== undefined) return Number(named.d);
     }
     if (threadId === null) return null;

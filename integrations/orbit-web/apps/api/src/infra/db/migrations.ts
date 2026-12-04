@@ -3024,8 +3024,9 @@ CREATE TRIGGER sync_state_account_fixed BEFORE UPDATE ON email.sync_state FOR EA
 //   address is kept SEALED (a receiver often takes its own secret in it) and shown only by its origin.
 // - delivery.deliveries: one accepted result to one recipient -- a schedule's (its address: an account's person, or an
 //   outside one nothing of Orbit Web can send to) or a destination's at the revision it was decided for -- and how far
-//   it got. It names the hand-in the owner accepted (its digest) and, for a webhook or a mail, the digest of exactly what
-//   is sent: what an approval is given for.
+//   it got. It names the hand-in the owner accepted (its digest) and, for a webhook or a mail, exactly what is sent and
+//   its digest (the database holds the two to each other): what an approval is given for. `send_job` names the one job
+//   that may act on it now: any other finds nothing to do.
 // - delivery.attempts: every try of a delivery, recorded BEFORE it is made: a try whose end nobody saw is never made
 //   again by itself (a person says what became of it).
 const DELIVERY = String.raw`
@@ -3097,7 +3098,9 @@ CREATE TABLE delivery.deliveries (
   recipient text NOT NULL CHECK (length(recipient) BETWEEN 1 AND 6000),
   destination_id uuid,
   destination_revision integer,
-  -- Of exactly what a webhook or a mail sends: what an approval is given for.
+  -- Exactly what a webhook or a mail sends -- a webhook's body; a mail's subject and text, as JSON -- kept to send it again
+  -- as it was decided, and its digest: what an approval is given for.
+  payload text CHECK (length(payload) <= 65536),
   payload_digest text CHECK (payload_digest ~ '^[0-9a-f]{64}$'),
   state text NOT NULL CHECK (state IN ('PENDING', 'PENDING_CHANNEL', 'AWAITING_APPROVAL', 'READY', 'SENDING', 'RETRY_WAIT', 'SENT', 'ACCEPTED_BY_PROVIDER', 'NEEDS_RECONCILIATION', 'FAILED', 'CANCELLED')),
   -- Every try made (never reset), and the try it fails for good after (a person's resend gives it more).
@@ -3111,6 +3114,9 @@ CREATE TABLE delivery.deliveries (
   sending_since timestamptz,
   -- A mail's Message-ID, Orbit Web's own: a reply to it is known for one.
   message_id text CHECK (length(message_id) BETWEEN 3 AND 998),
+  -- The key of the one job that may send it now (null: none may): a job of another key -- one a person's word or a
+  -- cancellation left behind -- does nothing.
+  send_job text CHECK (length(send_job) BETWEEN 1 AND 300),
   idempotency_key text NOT NULL CHECK (length(idempotency_key) BETWEEN 1 AND 600),
   created_at timestamptz NOT NULL,
   updated_at timestamptz NOT NULL,
@@ -3126,6 +3132,10 @@ CREATE TABLE delivery.deliveries (
   CHECK (route IN ('inbox', 'external') OR destination_id IS NOT NULL),
   CHECK (route <> 'external' OR destination_id IS NULL),
   CHECK ((route IN ('webhook', 'email')) = (payload_digest IS NOT NULL)),
+  CHECK ((route IN ('webhook', 'email')) = (payload IS NOT NULL)),
+  -- What is sent and its digest never part: an approval of one is an approval of the other.
+  CHECK (payload IS NULL OR payload_digest = encode(sha256(convert_to(payload, 'UTF8')), 'hex')),
+  CHECK (state NOT IN ('READY', 'SENDING', 'RETRY_WAIT') OR send_job IS NOT NULL),
   CHECK ((route = 'email') = (message_id IS NOT NULL)),
   CHECK (attempts <= attempt_limit),
   CHECK (state <> 'AWAITING_APPROVAL' OR approval_id IS NOT NULL),
@@ -3135,6 +3145,8 @@ CREATE TABLE delivery.deliveries (
   CHECK (state <> 'ACCEPTED_BY_PROVIDER' OR route = 'email')
 );
 CREATE INDEX deliveries_by_mission ON delivery.deliveries (account_id, mission_id, created_at, id);
+CREATE INDEX deliveries_by_account ON delivery.deliveries (account_id, created_at DESC, id);
+CREATE INDEX deliveries_by_state ON delivery.deliveries (account_id, state, created_at DESC, id);
 CREATE INDEX deliveries_by_destination ON delivery.deliveries (account_id, destination_id, created_at DESC, id) WHERE destination_id IS NOT NULL;
 CREATE UNIQUE INDEX deliveries_by_approval ON delivery.deliveries (account_id, approval_id) WHERE approval_id IS NOT NULL;
 CREATE UNIQUE INDEX deliveries_by_message ON delivery.deliveries (account_id, message_id) WHERE message_id IS NOT NULL;

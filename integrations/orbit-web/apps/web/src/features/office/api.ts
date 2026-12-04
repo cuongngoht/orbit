@@ -141,7 +141,8 @@ export const office = {
   previewSchedule: (rule: ScheduleRule) => send<ScheduleRun[]>("POST", "/api/schedules/preview", { rule }),
   updateSchedule: (s: ScheduleView, body: UpdateScheduleRequest) => send<ScheduleView>("PATCH", `/api/schedules/${id(s.id)}`, body, ifMatch(s.version)),
   occurrences: (scheduleId: string) => get<OccurrenceView[]>(`/api/schedules/${id(scheduleId)}/occurrences`),
-  resolveDelivery: (deliveryId: string, body: ResolveDeliveryRequest) => send<DeliveryView>("POST", `/api/deliveries/${id(deliveryId)}/resolve`, body),
+  // A person's word on a delivery, against the version of it they read.
+  resolveDelivery: (d: DeliveryView, body: ResolveDeliveryRequest) => send<DeliveryView>("POST", `/api/deliveries/${id(d.id)}/resolve`, body, ifMatch(d.version)),
   artifactHref: (artifactId: string) => `/api/artifacts/${id(artifactId)}/content`,
 };
 

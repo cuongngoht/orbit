@@ -188,7 +188,8 @@ test("a review names the digest of the handoff that was read; a cancel or a paus
   assert.deepEqual(checkAnswer({ answer: " 42 " }), { ok: true, value: { answer: "42" } });
   assert.deepEqual(errorsOf(checkAnswer({ answer: "   " })), ["answer must say something"]);
   assert.deepEqual(checkResolveDelivery({ outcome: "resend", reason: "the mailbox bounced" }), { ok: true, value: { outcome: "resend", reason: "the mailbox bounced" } });
-  assert.deepEqual(errorsOf(checkResolveDelivery({ outcome: "lost", reason: "" })), ["outcome must be delivered or resend", "reason says how this is known: it is recorded"]);
+  assert.deepEqual(checkResolveDelivery({ outcome: "cancel", reason: "the receiver was retired" }), { ok: true, value: { outcome: "cancel", reason: "the receiver was retired" } });
+  assert.deepEqual(errorsOf(checkResolveDelivery({ outcome: "lost", reason: "" })), ["outcome must be one of delivered, resend, cancel", "reason says why: it is recorded"]);
 });
 
 test("a schedule's rule: a kind, an IANA time zone -- never a UTC offset -- a local time, and the day its kind needs", () => {

@@ -4,7 +4,18 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { test } from "node:test";
-import { checkCreateDestination, checkRotateDestinationSecret, checkUpdateDestination, DELIVERY_LIMITS, DELIVERY_STATE_TEXT, DELIVERY_STATES, webhookUrlOf } from "./delivery.js";
+import {
+  checkCreateDestination,
+  checkRotateDestinationSecret,
+  checkUpdateDestination,
+  DELIVERY_ATTESTABLE,
+  DELIVERY_CANCELLABLE,
+  DELIVERY_LIMITS,
+  DELIVERY_RESENDABLE,
+  DELIVERY_STATE_TEXT,
+  DELIVERY_STATES,
+  webhookUrlOf,
+} from "./delivery.js";
 import type { Checked } from "./validate.js";
 
 const ok = <T>(c: Checked<T>): T => {
@@ -88,7 +99,27 @@ test("a webhook's signing secret is replaced at once, or with the old one still 
   assert.deepEqual(ok(checkRotateDestinationSecret({ keepPreviousHours: 168 })), { keepPreviousHours: 168 });
   refused(checkRotateDestinationSecret({ keepPreviousHours: 169 }), /keepPreviousHours must be 0-168/);
   refused(checkRotateDestinationSecret({ keepPreviousHours: 1.5 }), /keepPreviousHours must be 0-168/);
-  refused(checkRotateDestinationSecret({ keepPreviousHours: 1, secret: "orbdl_mine" }), /secret is not a field/);
+  refused(checkRotateDestinationSecret({ keepPreviousHours: 1, other: true }), /other is not a field/);
+});
+
+test("a person may give a webhook's signing secret -- a receiver's own -- printable, without spaces, long enough to guess by nobody", () => {
+  const theirs = `orbwh_${"A1b2_-".repeat(8)}`;
+  assert.deepEqual(ok(checkRotateDestinationSecret({ secret: theirs })), { keepPreviousHours: 0, secret: theirs });
+  assert.equal(ok(checkCreateDestination({ ...webhook("https://hooks.example.com/in"), secret: theirs })).secret, theirs);
+  assert.equal(ok(checkCreateDestination(webhook("https://hooks.example.com/in"))).secret, undefined);
+  for (const weak of ["short-secret", "x".repeat(DELIVERY_LIMITS.secretMaxLength + 1), `${"a".repeat(31)} b`, `${"a".repeat(40)}\n`, `${"é".repeat(40)}`, 1234567890123456])
+    refused(checkRotateDestinationSecret({ secret: weak }), /secret must be 32-256 printable characters without spaces/);
+  refused(checkCreateDestination({ ...inbox(["ann@example.com"]), secret: theirs }), /secret is a webhook's/);
+});
+
+test("what a person may say of a delivery depends on where it stands, and nothing is called off while a try is under way", () => {
+  for (const list of [DELIVERY_ATTESTABLE, DELIVERY_RESENDABLE, DELIVERY_CANCELLABLE]) for (const s of list) assert.ok(DELIVERY_STATES.includes(s), s);
+  assert.ok(!DELIVERY_CANCELLABLE.includes("SENDING"));
+  for (const done of ["SENT", "SENDING", "READY", "AWAITING_APPROVAL", "RETRY_WAIT", "ACCEPTED_BY_PROVIDER", "PENDING"] as const) {
+    assert.ok(!DELIVERY_ATTESTABLE.includes(done), done);
+    assert.ok(!DELIVERY_RESENDABLE.includes(done), done);
+  }
+  assert.ok(!DELIVERY_CANCELLABLE.includes("SENT") && !DELIVERY_CANCELLABLE.includes("CANCELLED") && !DELIVERY_CANCELLABLE.includes("ACCEPTED_BY_PROVIDER"));
 });
 
 test("every delivery state is said in words, and a provider's acceptance is never called a delivery", () => {

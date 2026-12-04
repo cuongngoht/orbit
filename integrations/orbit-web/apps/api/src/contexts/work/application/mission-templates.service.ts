@@ -78,6 +78,9 @@ export class MissionTemplatesService {
     const req = accepted(checkUpdateMissionTemplate(body));
     const orbitId = actor.command.orbitId;
     await this.governance.command(actor, "template.update", id, async () => {
+      // The chain before the row: a mission made from this template meanwhile (an intake, a trigger) holds the chain,
+      // then shares this row.
+      await this.governance.holdChain(actor);
       const t = isWorkforceId(id) ? await this.templates.get(orbitId, id, "update") : null;
       if (t === null) throw missing(TEMPLATE);
       if (t.version !== expectedVersion) throw stale("This template changed since you read it: load the latest.", { version: t.version });

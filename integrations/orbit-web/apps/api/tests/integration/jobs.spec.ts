@@ -2,7 +2,8 @@
 // workers never take one job; a failed try is tried again after a pause and, after its last attempt, is DEAD -- recorded
 // on its account's chain, listed for the owner, and tried again only by the owner's recorded act; a handler may put a
 // job off without spending an attempt; a try past its deadline settles nothing; and a job whose worker stopped is
-// claimed again and told so -- unless that was its last attempt, which makes it dead.
+// claimed again and told so -- unless that was its last attempt, which makes it dead. A job that dies, by either road,
+// tells its handler what it was for, in the transaction that records the death.
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { after, before, describe, test } from "node:test";
@@ -188,6 +189,51 @@ describe("durable jobs", () => {
     assert.equal(dead?.last_error, "its worker stopped during its last attempt");
     assert.equal((await recorded("job.dead", lastTry)).length, 1);
   });
+  test("a job that dies tells its handler what it was for, by either road -- its last try failed, or its worker stopped during it -- and what the handler writes then commits with the death; a handler that fails there leaves nothing of what it wrote, and the job dead and recorded all the same", async () => {
+    const told: string[] = [];
+    let failing = false;
+    jobs.register({ kind: "test.after", deadlineMs: 5000, handle: async () => undefined });
+    jobs.register({
+      kind: "test.told",
+      deadlineMs: 5000,
+      maxAttempts: 1,
+      handle: async () => {
+        throw new Error("the receiver refused it");
+      },
+      dead: async (job: JobRecord, why: string) => {
+        told.push(`${job.dedupKey}: ${why}`);
+        await jobs.enqueue(accountId, "test.after", `after-${job.dedupKey}`, {});
+        if (failing) throw new Error("the handler could not finish");
+      },
+    });
+    const followUp = async (key: string): Promise<number> => (await h.sql("SELECT id FROM workforce.jobs WHERE account_id = $1 AND kind = 'test.after' AND dedup_key = $2", [accountId, `after-${key}`])).length;
+
+    // Its last try failed.
+    const { id: refused } = await jobs.enqueue(accountId, "test.told", "refused", {});
+    await eventually(() => row(refused), (r) => r?.state === "dead");
+    // Its worker stopped during its last try: the sweep finds its lease run out.
+    const stopped = randomUUID();
+    await h.sql(
+      `INSERT INTO workforce.jobs (id, account_id, kind, dedup_key, state, payload, run_at, attempts, max_attempts, lease_token, lease_until, created_at, updated_at)
+       VALUES ($1, $2, 'test.told', 'stopped', 'leased', '{}', now() - interval '10 minutes', 1, 1, gen_random_uuid(), now() - interval '1 minute', now(), now())`,
+      [stopped, accountId],
+    );
+    jobs.kick();
+    await eventually(() => row(stopped), (r) => r?.state === "dead");
+    assert.deepEqual(told, ["refused: the receiver refused it", "stopped: its worker stopped during its last attempt"]);
+    assert.deepEqual([await followUp("refused"), await followUp("stopped")], [1, 1], "what the handler wrote commits with the death");
+
+    // Its handler fails while it is told.
+    failing = true;
+    const { id: broken } = await jobs.enqueue(accountId, "test.told", "broken", {});
+    const dead = await eventually(() => row(broken), (r) => r?.state === "dead");
+    assert.equal(dead?.last_error, "the receiver refused it");
+    assert.equal(told.at(-1), "broken: the receiver refused it");
+    assert.equal(await followUp("broken"), 0, "nothing of what a failed handler wrote is kept");
+    for (const id of [refused, stopped, broken]) assert.equal((await recorded("job.dead", id)).length, 1, "each death is recorded on the account's chain");
+    await jobs.drained();
+  });
+
   test("a try that outran its deadline leaves an outcome nobody knows: the next try is told so, and the late try keeps its slot until it ends", async () => {
     const told: boolean[] = [];
     let lateEnded = false;

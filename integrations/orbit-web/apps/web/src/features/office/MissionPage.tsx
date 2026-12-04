@@ -1924,7 +1924,7 @@ function Delivery({ d, onDone }: { d: DeliveryView; onDone: () => void }) {
           aria-label={t("office.mission.settleDeliveryAria", { address: d.recipient })}
           onSubmit={(e) => {
             e.preventDefault();
-            void act.run(() => office.resolveDelivery(d.id, { outcome, reason: reason.trim() }).catch((err: unknown) => Promise.reject(isNotServed(err) ? new Error(t("office.mission.deliveriesNotServed")) : err))).then((ok) => ok && onDone());
+            void act.run(() => office.resolveDelivery(d, { outcome, reason: reason.trim() }).catch((err: unknown) => Promise.reject(isNotServed(err) ? new Error(t("office.mission.deliveriesNotServed")) : err))).then((ok) => ok && onDone());
           }}
         >
           <RadioGroup value={outcome} onChange={(_, v) => setOutcome(v.value as "delivered" | "resend")}>

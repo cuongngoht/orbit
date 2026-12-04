@@ -99,6 +99,14 @@ export class OfficeGovernance {
     throw err;
   }
 
+  // Holds the account's audit chain to the end of the command's transaction (AuditService.holdChain). A command that locks
+  // a row before its decision is recorded -- to compare the version a person read, say -- holds the chain first: whoever
+  // holds the chain and then locks that row (a delivery decided, a mission made from a template) and this command then
+  // wait for one another in turn, never each for a lock the other holds.
+  async holdChain(actor: Actor): Promise<void> {
+    await this.audit.holdChain(actor.command.orbitId);
+  }
+
   async recorded(actor: Actor, command: string, aggregate: string, aggregateId: string, version: number, detail = ""): Promise<void> {
     await this.audit.record(actor.governance, { type: "office.command", outcome: "done", data: { command, aggregate, aggregateId, version, detail: detail.slice(0, 300) } });
   }

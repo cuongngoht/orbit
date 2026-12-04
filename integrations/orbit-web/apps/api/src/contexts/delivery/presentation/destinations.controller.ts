@@ -1,13 +1,15 @@
 // DELIVERY DESTINATIONS' ROUTES (0.8.2, the owner's, Automation › Destinations):
 //
 //   GET   /api/automation/destinations                  every destination of the account, retired ones too
-//   POST  /api/automation/destinations                  { name, description, settings } → { destination, secret } (a
-//                                                        webhook's signing secret, shown once; null for any other kind)
+//   POST  /api/automation/destinations                  { name, description, settings, secret? } → { destination, secret }
+//                                                        (a webhook's signing secret Orbit Web made, shown once; null for
+//                                                        any other kind, or when a person gave it)
 //   GET   /api/automation/destinations/:id              one destination
 //   GET   /api/automation/destinations/:id/revisions    every revision of where it delivers to, the newest first
 //   PATCH /api/automation/destinations/:id              a new name, description, state or settings (If-Match)
-//   POST  /api/automation/destinations/:id/secret       { keepPreviousHours } → { destination, secret }: a webhook's new
-//                                                        signing secret, shown once
+//   POST  /api/automation/destinations/:id/secret       { keepPreviousHours, secret? } → { destination, secret }: a
+//                                                        webhook's new signing secret (Orbit Web's shown once; a person's
+//                                                        never shown back)
 //
 // A webhook's address is never answered whole: a destination says where it delivers by the address's origin.
 import { Body, Controller, Get, HttpCode, Inject, Param, Patch, Post, Req } from "@nestjs/common";

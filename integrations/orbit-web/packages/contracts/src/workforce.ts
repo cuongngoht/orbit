@@ -1277,9 +1277,13 @@ export interface OccurrenceView {
 // A delivery's states and its view: delivery.ts. Acceptance and delivery are two states: a report is `SENT` only with the
 // receiver's receipt.
 
+// A person's word about a delivery (delivery.ts says which states each may be said of): it reached the receiver some
+// other way, it is to go again, or nothing more is done for it. Its reason is recorded.
+export const DELIVERY_OUTCOMES = ["delivered", "resend", "cancel"] as const;
+export type DeliveryOutcome = (typeof DELIVERY_OUTCOMES)[number];
+
 export interface ResolveDeliveryRequest {
-  // A person's word about a delivery nobody can prove: it reached the receiver, or it is to be sent again.
-  outcome: "delivered" | "resend";
+  outcome: DeliveryOutcome;
   reason: string;
 }
 
@@ -2006,9 +2010,9 @@ export function checkResolveDelivery(body: unknown): Checked<ResolveDeliveryRequ
   if (!isRecord(body)) return NOT_OBJECT;
   const errors = unknownFields(body, ["outcome", "reason"]);
   const reason = text(body.reason, WORKFORCE_LIMITS.noteLength);
-  if (body.outcome !== "delivered" && body.outcome !== "resend") errors.push("outcome must be delivered or resend");
-  if (reason === null) errors.push("reason says how this is known: it is recorded");
-  return checked(errors, () => ({ outcome: body.outcome as "delivered" | "resend", reason: reason as string }));
+  if (!(DELIVERY_OUTCOMES as readonly unknown[]).includes(body.outcome)) errors.push(`outcome must be one of ${DELIVERY_OUTCOMES.join(", ")}`);
+  if (reason === null) errors.push("reason says why: it is recorded");
+  return checked(errors, () => ({ outcome: body.outcome as DeliveryOutcome, reason: reason as string }));
 }
 
 // ---- mission templates: their documents, input schemas and inputs ----------------------------------------------------

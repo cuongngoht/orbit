@@ -20,6 +20,7 @@
 import { createHmac, timingSafeEqual } from "node:crypto";
 import { AUTOMATION_LIMITS, isExternalEventId, isSourceEventType, type EventSourceKind } from "@orbit-web/contracts";
 import { instantOf } from "../../shared/domain.js";
+import { signedPrefix } from "../../shared/infrastructure/orbit-signature.js";
 
 export type HeaderBag = Readonly<Record<string, string | string[] | undefined>>;
 
@@ -96,10 +97,6 @@ export interface HeaderReading {
 
 const NONE: HeaderReading = { externalEventId: null, eventType: null, generic: null, github: null, password: null, causalDepth: 0, correlationId: null, signedPrefix: "", problem: null };
 
-// What a generic webhook's signature covers before its body: its time, then each header that says what the event is, as
-// it was sent (nothing for one that was not), a line each.
-const genericPrefix = (t: number, said: readonly (string | null)[]): string => `${[String(t), ...said.map((v) => v ?? "")].join("\n")}\n`;
-
 function genericHeaders(h: HeaderBag): HeaderReading {
   const generic = parseOrbitSignature(one(h, "orbit-signature"));
   const id = one(h, "orbit-event-id");
@@ -114,8 +111,9 @@ function genericHeaders(h: HeaderBag): HeaderReading {
     : depth < 0 || depth > 100 ? "Orbit-Causal-Depth must be a whole number 0-100"
     : correlation !== null && !isExternalEventId(correlation) ? "Orbit-Correlation-Id must be 1-200 printable characters without spaces"
     : null;
-  const signedPrefix = generic === null ? "" : genericPrefix(generic.t, [id, type, depthText, correlation]);
-  return { ...NONE, generic, externalEventId: isExternalEventId(id) ? id : null, eventType: isSourceEventType(type) ? type : null, causalDepth: Math.max(0, depth), correlationId: correlation, signedPrefix, problem };
+  // What its signature covers before its body: the same text a delivery of Orbit Web's signs (shared/orbit-signature.ts).
+  const prefix = generic === null ? "" : signedPrefix(generic.t, [id, type, depthText, correlation]);
+  return { ...NONE, generic, externalEventId: isExternalEventId(id) ? id : null, eventType: isSourceEventType(type) ? type : null, causalDepth: Math.max(0, depth), correlationId: correlation, signedPrefix: prefix, problem };
 }
 
 function gitHubHeaders(h: HeaderBag): HeaderReading {

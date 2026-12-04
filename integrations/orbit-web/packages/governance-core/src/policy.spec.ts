@@ -303,12 +303,15 @@ test("an account's policy written before 0.8.2 names none of its actions: each i
   assert.equal(evaluate(fresh, ask({ principalType: "human", principalId: "owner:acc-1", action: "automation.configure", resource: "rule-1" })).verdict, "allow");
   assert.equal(evaluate(fresh, ask({ principalType: "service", principalId: "automation:grant-1", action: "automation.execute", resource: "rule-1" })).verdict, "allow");
   assert.equal(evaluate(fresh, ask({ principalType: "service", principalId: "delivery", action: "delivery.send", resource: "hook-1" })).verdict, "require_approval");
+  // A result put in a person's Needs me is the office's own: Orbit Web's delivery may put it there.
+  assert.equal(evaluate(fresh, ask({ principalType: "service", principalId: "delivery", action: "notification.send", resource: "user-1" })).verdict, "allow");
+  assert.deepEqual(lintDelegation(base()).filter((w) => w.code === "APPROVAL_UNSUPPORTED"), []);
   assert.equal(evaluate(fresh, ask({ principalType: "agent", action: "email.send", resource: "mbx-1" })).verdict, "require_approval");
   assert.equal(evaluate(fresh, ask({ principalType: "agent", action: "automation.execute", resource: "rule-1" })).verdict, "deny", "an agent never starts Automation");
 });
 
 test("an action nothing asks a person to approve is said so: approvalSupported, and the policy's lint warns of a rule that would stop it", () => {
-  for (const action of ["automation.configure", "email.read", "objective.evaluate", "work.assign"] as const) assert.equal(approvalSupported(action), false, action);
+  for (const action of ["automation.configure", "email.read", "objective.evaluate", "work.assign", "notification.send"] as const) assert.equal(approvalSupported(action), false, action);
   for (const action of ["enterprise.mission.create", "automation.execute", "delivery.send", "email.send", "repository.push"] as const) assert.equal(approvalSupported(action), true, action);
   const warned = lintDelegation({ rules: [{ id: "slow", action: "objective.manage", effect: "require_approval" }], delegation: undefined });
   assert.deepEqual(warned.map((w) => w.code), ["APPROVAL_UNSUPPORTED"]);

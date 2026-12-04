@@ -3,10 +3,10 @@ import userEvent from "@testing-library/user-event";
 import type { SessionDetail, ShareInfo, WorkBranches } from "@orbit-web/contracts";
 import { describe, expect, test, vi } from "vitest";
 import { fakeApi, withStatus, type FakeApi } from "../../testing/fakeApi";
-import { sessionStream } from "../../testing/events";
+import { pushApp, sessionStream } from "../../testing/events";
 import { SESSION_ID, inventory, sessionDetail, sessionSummary } from "../../testing/fixtures";
 import { CONN_CODEX, connection, connectionsView } from "../../testing/officeFixtures";
-import { renderUi } from "../../testing/render";
+import { renderLive, renderUi } from "../../testing/render";
 import { ChatScreen } from "./ChatScreen";
 
 const IMAGE = { id: "9a9a9a9a-1111-4222-8333-444444444444", mediaType: "image/png" as const, width: 1440, height: 900, bytes: 52_000 };
@@ -16,7 +16,8 @@ vi.mock("../../services/images", () => ({ uploadImage: vi.fn(async () => IMAGE) 
 
 const PATH = `/api/sessions/${SESSION_ID}`;
 
-function open(detail: SessionDetail = sessionDetail(), a: FakeApi = fakeApi()) {
+// `render`: renderLive for a chat that follows the app stream.
+function open(detail: SessionDetail = sessionDetail(), a: FakeApi = fakeApi(), render = renderUi) {
   let current = detail;
   a.on("GET", PATH, () => current)
     .on("PATCH", PATH, (body) => {
@@ -26,7 +27,7 @@ function open(detail: SessionDetail = sessionDetail(), a: FakeApi = fakeApi()) {
     .on("POST", `${PATH}/messages`, () => ({ sessionId: SESSION_ID, runId: "r1" }))
     .on("POST", `${PATH}/stop`, () => ({ stopping: true }));
   const updated = vi.fn();
-  renderUi(<ChatScreen sessionId={SESSION_ID} onUpdated={updated} />);
+  render(<ChatScreen sessionId={SESSION_ID} onUpdated={updated} />);
   return { api: a, updated, push: sessionStream(SESSION_ID) };
 }
 
@@ -127,6 +128,24 @@ describe("an open chat: the conversation, and the composer always at the bottom"
     push("session.completed", { subtype: "success", result: "Done", permissionDenials: 0, costUsd: null, turns: 1, durationMs: 100 });
     push("session.started", agyStart("auto", true));
     expect(await screen.findByText(/Continuing Google Antigravity · gemini-4-neon-high · Medium effort · Autonomous · Auto mode · own sandbox/)).toBeInTheDocument();
+  });
+
+  test("a chat on Google Antigravity offers Autonomous as soon as its connection is read again, without a reload", async () => {
+    const agyId = "c1000000-0000-4000-8000-000000000009";
+    let autoMode = false;
+    const agy = () => connection({ id: agyId, runtime: "agy", label: "Antigravity", plugins: null, catalog: { source: "account", models: [{ id: "gemini-4-neon-high", label: "Gemini 4 Neon (High)", description: null, efforts: [], autoMode }], recommended: "gemini-4-neon-high", checkedAt: null } });
+    const a = fakeApi().on("GET", "/api/connections", () => connectionsView({ connections: [connection(), agy()] }));
+    open(sessionDetail({ runtime: "agy", connectionId: agyId, model: "gemini-4-neon-high", mode: "plan" }), a, renderLive);
+    // What an earlier Orbit Web read of it: its every model plans only.
+    await userEvent.click(await screen.findByRole("button", { name: "Mode Plan" }));
+    expect(await screen.findByRole("menuitemradio", { name: /^Autonomous/ })).toHaveAttribute("aria-disabled", "true");
+    await userEvent.keyboard("{Escape}");
+    // Read again -- a Re-check, or Orbit Web's own when it starts: the open chat hears it.
+    autoMode = true;
+    pushApp("connections.changed", { connectionId: agyId, runtime: "agy", change: "checked", auth: "connected" });
+    await waitFor(() => expect(a.calls.filter((c) => c.method === "GET" && c.path === "/api/connections").length).toBeGreaterThan(1));
+    await userEvent.click(screen.getByRole("button", { name: "Mode Plan" }));
+    await waitFor(async () => expect(await screen.findByRole("menuitemradio", { name: /^Autonomous/ })).not.toHaveAttribute("aria-disabled", "true"));
   });
 
   test("a changed model, effort or mode is the chat's from its next message", async () => {

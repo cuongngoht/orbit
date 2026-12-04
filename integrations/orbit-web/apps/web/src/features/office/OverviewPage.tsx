@@ -23,7 +23,6 @@ import { settingsHref, type OfficePage } from "../../hooks/useHashRoute";
 import { useViewport } from "../../hooks/useViewport";
 import { useI18n } from "../../i18n";
 import { errorText } from "../../services/api";
-import { useAppEvent } from "../../services/events/AppEvents";
 import { useConnections } from "../connections/AiConnectionsSection";
 import { useExecutiveState } from "../executive/api";
 import { useResourceSummary } from "../resources/ComputeStorageSection";
@@ -309,7 +308,6 @@ function ActivateCompany({ account, onDone }: { account: AuthAccount | null; onD
   const s = useStyles();
   const o = useOfficeStyles();
   const connections = useConnections();
-  useAppEvent("connections.changed", () => void connections.reload());
   const [name, setName] = useState(account?.companyName ?? "");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);

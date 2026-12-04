@@ -936,12 +936,16 @@ function RuntimeCard({ runtime, view, onChanged }: { runtime: RuntimeKind; view:
 }
 
 // The account's connections, read again when the office says they changed and whenever the app stream reopens.
+// The account's connections, read again whenever one changes -- a check, a sign-in, a disconnect, or the reading again
+// Orbit Web does when it starts (connections.changed) -- when the office says its connections moved, and when the app
+// stream reopens: a page never offers what a connection was before it was read again.
 export function useConnections() {
   const { generation } = useAppStream();
   const [changed, setChanged] = useState(0);
   useAppEvent("office.changed", (e) => {
     if (e.data.areas.includes("connections")) setChanged((n) => n + 1);
   });
+  useAppEvent("connections.changed", () => setChanged((n) => n + 1));
   return useResource<AiConnectionsView>(() => get("/api/connections"), [generation, changed]);
 }
 

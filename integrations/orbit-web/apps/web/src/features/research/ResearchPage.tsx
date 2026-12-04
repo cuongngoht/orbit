@@ -171,9 +171,6 @@ export function ResearchPage({ sessionId, onUpdated, onOpenNav }: ResearchPagePr
   const detail = useResource<ResearchSessionDetail>(() => research.session(sessionId), [sessionId]);
   const { state, connected } = useResearchStream(sessionId);
   const connections = useConnections();
-  useAppEvent("connections.changed", () => {
-    void connections.reload();
-  });
   const workspaceId = detail.data?.workspaceId ?? null;
   const workspace = useResource<ResearchWorkspaceDetail>(workspaceId ? () => research.workspace(workspaceId) : null, [workspaceId]);
   const sources = useResource<ResearchSourceSummary[]>(workspaceId ? () => research.sources(workspaceId) : null, [workspaceId]);

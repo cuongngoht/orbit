@@ -3,7 +3,7 @@
 // list is only so long. What survives is still the provider's word -- and what a mail says, never an instruction.
 import type { MailFolderKind } from "@orbit-web/contracts";
 import { EgressError } from "../../../infra/egress/pinned-request.js";
-import { EmailProviderError, type MailAddress, type MailFolder } from "../application/email-provider.port.js";
+import { EmailProviderError, isMailHeaderName, MAIL_HEADER_CHARS, type MailAddress, type MailFolder, type MailHeaders } from "../application/email-provider.port.js";
 import { problemOf } from "./oauth.js";
 
 export const MAIL_BOUNDS = {
@@ -82,4 +82,24 @@ export function readProblemOf(err: unknown, what: string, provider: string): Ema
   if (err instanceof EmailProviderError) return err;
   if (err instanceof EgressError && err.problem === "too_large") return new EmailProviderError("refused", `${what}: ${provider}'s answer is larger than Orbit Web reads`);
   return problemOf(err, what);
+}
+
+// How many of a message's header fields are looked at, at most, for those Orbit Web reads.
+const HEADER_FIELDS = 500;
+
+// The headers Orbit Web reads (MAIL_HEADERS) of a message's header fields as a provider lists them (`{name, value}`): the
+// first value of each, unfolded into one line -- and none longer than MAIL_HEADER_CHARS (left out, as though absent).
+export function mailHeadersOf(list: unknown): MailHeaders {
+  const out: MailHeaders = {};
+  const seen = new Set<string>();
+  for (const h of listOf(list).slice(0, HEADER_FIELDS)) {
+    const { name, value } = recordOf(h);
+    if (typeof name !== "string" || typeof value !== "string") continue;
+    const key = name.trim().toLowerCase();
+    if (!isMailHeaderName(key) || seen.has(key)) continue;
+    seen.add(key);
+    const line = value.replace(/[\r\n]+[ \t]*/g, " ").trim();
+    if (line.length <= MAIL_HEADER_CHARS) out[key] = line;
+  }
+  return out;
 }

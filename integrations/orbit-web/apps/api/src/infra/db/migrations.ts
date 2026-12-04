@@ -2573,7 +2573,7 @@ CREATE TABLE automation.event_sources (
   account_id uuid NOT NULL REFERENCES app.accounts (id),
   name text NOT NULL CHECK (length(name) BETWEEN 1 AND 80),
   description text NOT NULL DEFAULT '' CHECK (length(description) <= 500),
-  kind text NOT NULL CHECK (kind IN ('generic_webhook', 'github', 'azure_devops', 'internal')),
+  kind text NOT NULL CHECK (kind IN ('generic_webhook', 'github', 'azure_devops', 'internal', 'email')),
   state text NOT NULL CHECK (state IN ('active', 'paused', 'retired')),
   revision integer NOT NULL CHECK (revision >= 1),
   secret_sealed text CHECK (length(secret_sealed) <= 1000),
@@ -2585,7 +2585,8 @@ CREATE TABLE automation.event_sources (
   updated_at timestamptz NOT NULL,
   version integer NOT NULL DEFAULT 1,
   UNIQUE (account_id, id),
-  CHECK ((kind = 'internal') = (secret_sealed IS NULL)),
+  -- A webhook signs what it sends with a secret of its own; Orbit Web's own facts and a mailbox's mail come with none.
+  CHECK ((kind IN ('internal', 'email')) = (secret_sealed IS NULL)),
   CHECK ((secret_sealed IS NULL) = (secret_set_at IS NULL)),
   CHECK ((previous_secret_sealed IS NULL) = (previous_secret_until IS NULL))
 );
@@ -2619,15 +2620,16 @@ CREATE TABLE automation.incoming_events (
   occurred_at timestamptz,
   received_at timestamptz NOT NULL,
   payload_digest text NOT NULL CHECK (payload_digest ~ '^[0-9a-f]{64}$'),
-  -- A GitHub event's body digest (null for any other kind's): GitHub signs its body alone -- its delivery id is not
-  -- signed -- so a body already taken is that event again, under whatever id it comes.
+  -- What else names the event: a GitHub event's body digest -- GitHub signs its body alone (its delivery id is not
+  -- signed), so a body already taken is that event again, under whatever id it comes -- or a mail's Message-ID digest
+  -- (a mail its provider names again by another id is that mail again); null for any other kind's.
   body_key text CHECK (body_key ~ '^[0-9a-f]{64}$'),
   payload_bytes integer NOT NULL CHECK (payload_bytes >= 0),
   projection jsonb CHECK (projection IS NULL OR (jsonb_typeof(projection) = 'object' AND octet_length(projection::text) <= 65536)),
   correlation_id text CHECK (length(correlation_id) <= 200),
   causal_depth integer NOT NULL DEFAULT 0 CHECK (causal_depth BETWEEN 0 AND 100),
   state text NOT NULL CHECK (state IN ('received', 'evaluated', 'ignored')),
-  ignored_reason text CHECK (ignored_reason IN ('too_large', 'source_paused', 'unparseable', 'too_deep')),
+  ignored_reason text CHECK (ignored_reason IN ('too_large', 'source_paused', 'unparseable', 'too_deep', 'own_mail', 'auto_reply')),
   matched integer NOT NULL DEFAULT 0 CHECK (matched >= 0),
   evaluated_at timestamptz,
   projection_cleared_at timestamptz,
@@ -2894,6 +2896,139 @@ CREATE INDEX mailbox_grants_by_employee ON email.mailbox_grants (account_id, emp
 CREATE TRIGGER mailbox_grants_account_fixed BEFORE UPDATE ON email.mailbox_grants FOR EACH ROW EXECUTE FUNCTION app.account_never_moves();
 `;
 
+// 0.8.2 (P4): mail an employee proposes, and the mail a mailbox receives that automation takes.
+//
+// - email.outbound: one mail an employee proposed -- a reply, or a new mail -- from one of the account's mailboxes, and
+//   what became of it: its intent and its sending in one row. Its sending is recorded BEFORE the provider is asked, so a
+//   crash in between leaves it `sending`, which is never sent again by itself (`unknown`: a person says whether it was).
+//   Its text is kept until EMAIL_LIMITS.outboundTextDays after it was settled; its digest (what an approval was given
+//   for), its addresses and its subject stay. Its Message-ID is Orbit Web's own, so a reply to it is known for one: what
+//   that reply starts is one automated step deeper than what proposed it.
+// - email.watched_folders: the folder (Microsoft) or label (Gmail) of a mailbox an email event source watches -- the
+//   source's own, fixed when it was made.
+// - email.sync_state: how far Orbit Web has read a watched folder (the provider's own cursor), and its trouble.
+const EMAIL_OUTBOUND = String.raw`
+CREATE TABLE email.outbound (
+  id uuid PRIMARY KEY,
+  account_id uuid NOT NULL REFERENCES app.accounts (id),
+  connection_id uuid NOT NULL,
+  employee_id uuid NOT NULL,
+  -- The grant it was proposed under (before it is sent, the employee's grant on the mailbox AS IT IS THEN must let it go).
+  grant_id uuid NOT NULL,
+  -- The attempt that proposed it: its run, its assignment and its mission.
+  run_id uuid,
+  assignment_id uuid,
+  mission_id uuid,
+  operation text NOT NULL CHECK (operation IN ('reply', 'send')),
+  -- A reply's: the provider's id of the mail it answers, that mail's Message-ID, the References it continues, and the
+  -- provider's thread it joins.
+  original_message_id text CHECK (length(original_message_id) BETWEEN 1 AND 512),
+  in_reply_to text CHECK (length(in_reply_to) BETWEEN 3 AND 998),
+  message_references text[] NOT NULL DEFAULT '{}' CHECK (cardinality(message_references) <= 10 AND array_position(message_references, NULL) IS NULL),
+  provider_thread_id text CHECK (length(provider_thread_id) BETWEEN 1 AND 512),
+  to_addresses text[] NOT NULL CHECK (cardinality(to_addresses) BETWEEN 1 AND 20 AND array_position(to_addresses, NULL) IS NULL),
+  cc_addresses text[] NOT NULL DEFAULT '{}' CHECK (cardinality(cc_addresses) <= 20 AND array_position(cc_addresses, NULL) IS NULL),
+  subject text NOT NULL CHECK (length(subject) <= 255),
+  body_text text CHECK (length(body_text) <= 32768),
+  body_cleared_at timestamptz,
+  -- Of its addresses, subject and text, in one canonical form: what an approval is given for.
+  content_digest text NOT NULL CHECK (content_digest ~ '^[0-9a-f]{64}$'),
+  -- The Message-ID Orbit Web gives it.
+  internet_message_id text NOT NULL CHECK (length(internet_message_id) BETWEEN 3 AND 998),
+  causal_depth integer NOT NULL DEFAULT 0 CHECK (causal_depth BETWEEN 0 AND 100),
+  state text NOT NULL CHECK (state IN ('draft', 'awaiting_approval', 'ready', 'sending', 'accepted_by_provider', 'unknown', 'needs_reconciliation', 'failed', 'refused', 'rejected', 'expired', 'cancelled')),
+  reason text CHECK (length(reason) <= 500),
+  approval_id text,
+  decision_id text CHECK (length(decision_id) <= 100),
+  attempts integer NOT NULL DEFAULT 0 CHECK (attempts >= 0),
+  sending_since timestamptz,
+  -- What the provider named it once it took it (Gmail's id for the message sent; Graph names none).
+  provider_message_id text CHECK (length(provider_message_id) BETWEEN 1 AND 512),
+  accepted_at timestamptz,
+  created_at timestamptz NOT NULL,
+  updated_at timestamptz NOT NULL,
+  version integer NOT NULL DEFAULT 1 CHECK (version >= 1),
+  UNIQUE (account_id, id),
+  UNIQUE (account_id, internet_message_id),
+  FOREIGN KEY (account_id, connection_id) REFERENCES email.connections (account_id, id),
+  FOREIGN KEY (account_id, employee_id) REFERENCES workforce.employees (account_id, id),
+  FOREIGN KEY (account_id, grant_id) REFERENCES email.mailbox_grants (account_id, id),
+  FOREIGN KEY (account_id, run_id) REFERENCES workforce.runs (account_id, id),
+  FOREIGN KEY (account_id, assignment_id) REFERENCES workforce.assignments (account_id, id),
+  FOREIGN KEY (account_id, mission_id) REFERENCES workforce.missions (account_id, id),
+  FOREIGN KEY (account_id, approval_id) REFERENCES governance.approvals (account_id, id),
+  CHECK ((operation = 'reply') = (original_message_id IS NOT NULL AND in_reply_to IS NOT NULL)),
+  -- A new mail continues nothing; the provider's thread it went into is known once the provider took it (Gmail's).
+  CHECK (operation = 'reply' OR cardinality(message_references) = 0),
+  CHECK (state <> 'awaiting_approval' OR approval_id IS NOT NULL),
+  CHECK ((state = 'sending') = (sending_since IS NOT NULL)),
+  CHECK ((state = 'accepted_by_provider') = (accepted_at IS NOT NULL)),
+  -- Its text is cleared only once it is settled.
+  CHECK ((body_text IS NULL) = (body_cleared_at IS NOT NULL)),
+  CHECK (body_text IS NOT NULL OR state IN ('accepted_by_provider', 'failed', 'refused', 'rejected', 'expired', 'cancelled'))
+);
+CREATE INDEX outbound_by_account ON email.outbound (account_id, created_at DESC, id);
+CREATE INDEX outbound_by_connection ON email.outbound (account_id, connection_id, created_at DESC, id);
+-- What a disconnect cancels: a connection's mail not handed to its provider.
+CREATE INDEX outbound_unsent ON email.outbound (account_id, connection_id) WHERE state IN ('draft', 'awaiting_approval', 'ready');
+CREATE UNIQUE INDEX outbound_by_approval ON email.outbound (account_id, approval_id) WHERE approval_id IS NOT NULL;
+-- What a mail that comes back is matched by when it names none of Orbit Web's Message-IDs: the provider's thread.
+CREATE INDEX outbound_by_thread ON email.outbound (account_id, connection_id, provider_thread_id) WHERE provider_thread_id IS NOT NULL;
+-- What retention reads: the texts still kept, and the drafts nobody proposed yet, of every account.
+CREATE INDEX outbound_by_age ON email.outbound (updated_at) WHERE body_text IS NOT NULL;
+CREATE INDEX outbound_drafts ON email.outbound (created_at) WHERE state = 'draft';
+CREATE TRIGGER outbound_account_fixed BEFORE UPDATE ON email.outbound FOR EACH ROW EXECUTE FUNCTION app.account_never_moves();
+
+CREATE TABLE email.watched_folders (
+  account_id uuid NOT NULL,
+  source_id uuid NOT NULL,
+  connection_id uuid NOT NULL,
+  -- The provider's id for the folder (Microsoft) or the label (Gmail), and its name when it was chosen.
+  folder_id text NOT NULL CHECK (length(folder_id) BETWEEN 1 AND 512),
+  folder_name text NOT NULL CHECK (length(folder_name) <= 200),
+  created_at timestamptz NOT NULL,
+  PRIMARY KEY (account_id, source_id),
+  FOREIGN KEY (account_id, source_id) REFERENCES automation.event_sources (account_id, id),
+  FOREIGN KEY (account_id, connection_id) REFERENCES email.connections (account_id, id)
+);
+-- What a sync reads: the sources watching a folder.
+CREATE INDEX watched_folders_by_folder ON email.watched_folders (account_id, connection_id, folder_id);
+CREATE TRIGGER watched_folders_account_fixed BEFORE UPDATE ON email.watched_folders FOR EACH ROW EXECUTE FUNCTION app.account_never_moves();
+
+CREATE TABLE email.sync_state (
+  account_id uuid NOT NULL,
+  connection_id uuid NOT NULL,
+  folder_id text NOT NULL CHECK (length(folder_id) BETWEEN 1 AND 512),
+  -- The provider's own way to what arrived since (Graph: the folder's delta link; Gmail: a history id). Null: not read
+  -- yet -- the first read starts at that moment, and takes nothing received before it.
+  cursor text CHECK (length(cursor) <= 4096),
+  started_at timestamptz NOT NULL,
+  last_received_at timestamptz,
+  last_synced_at timestamptz,
+  -- A sync of it under way holds it until then (another waits for its turn), as lease_holder: what a sync writes back
+  -- is written only while it still holds it.
+  lease_until timestamptz,
+  lease_holder uuid,
+  -- Its provider asked Orbit Web to wait (it throttled a read): no sync reads the mailbox's folders again before then.
+  wait_until timestamptz,
+  failures integer NOT NULL DEFAULT 0 CHECK (failures >= 0),
+  resyncs integer NOT NULL DEFAULT 0 CHECK (resyncs >= 0),
+  last_error text CHECK (length(last_error) <= 500),
+  -- The messages ahead of the cursor its provider failed to give (by their id there: in how many runs) -- each waited
+  -- for, so nothing after it is taken first, until it has failed so many runs; then it is passed over. Bounded: only the
+  -- page ahead of the cursor is ever in it.
+  unreadable jsonb NOT NULL DEFAULT '{}' CHECK (jsonb_typeof(unreadable) = 'object' AND octet_length(unreadable::text) <= 65536),
+  -- The messages passed over -- its provider would not give them, or kept failing to -- and why the last one was.
+  passed_over integer NOT NULL DEFAULT 0 CHECK (passed_over >= 0),
+  last_passed_over text CHECK (length(last_passed_over) <= 300),
+  updated_at timestamptz NOT NULL,
+  PRIMARY KEY (account_id, connection_id, folder_id),
+  CHECK ((lease_until IS NULL) = (lease_holder IS NULL)),
+  FOREIGN KEY (account_id, connection_id) REFERENCES email.connections (account_id, id)
+);
+CREATE TRIGGER sync_state_account_fixed BEFORE UPDATE ON email.sync_state FOR EACH ROW EXECUTE FUNCTION app.account_never_moves();
+`;
+
 // 0.8.0 is Orbit Web's first PostgreSQL release: ONE initial migration (the owner's decision -- no database of an earlier
 // build is upgraded; `cli/db.js reset` empties one). Later releases add migrations after it.
 export const MIGRATIONS: readonly Migration[] = [
@@ -2963,5 +3098,10 @@ ${EXECUTIVE}`,
     version: 13,
     name: "email_mailbox_grants",
     sql: EMAIL_MAILBOX_GRANTS,
+  },
+  {
+    version: 14,
+    name: "email_outbound",
+    sql: EMAIL_OUTBOUND,
   },
 ];

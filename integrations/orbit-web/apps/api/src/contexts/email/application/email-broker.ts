@@ -22,7 +22,7 @@ import { DomainError } from "../../shared/domain.js";
 import { MailDocuments } from "../infrastructure/mail-documents.js";
 import { idOf, MAIL_BOUNDS } from "../infrastructure/mail-fields.js";
 import { MailboxGrantRepository, type ReadableGrant } from "../infrastructure/mailbox-grants.repository.js";
-import { EmailProviderError, type EmailProviderProblem, type FolderStanding, type MailMessage, type MailQuery, type MailSummary } from "./email-provider.port.js";
+import { EmailProviderError, type EmailProviderProblem, type FolderStanding, type MailHeaders, type MailMessage, type MailQuery, type MailSummary } from "./email-provider.port.js";
 import { CURSOR_LENGTH, MailCursors, type CursorScope } from "./mail-cursors.js";
 import { mailQueryOf } from "./mail-query.js";
 import { attachmentText, listingText, mailboxesText, messageText, readableText, whereText, type MessageBody } from "./mail-text.js";
@@ -99,9 +99,9 @@ const TROUBLE: Record<EmailProviderProblem, string> = {
 const answer = (text: string, isError = false): ToolAnswer => ({ text, isError });
 
 // A call refused before, or instead of, an answer: said to the employee as it is.
-class Refusal extends Error {}
+export class MailRefusal extends Error {}
 function refuse(message: string): never {
-  throw new Refusal(message);
+  throw new MailRefusal(message);
 }
 
 // A provider's id as an employee hands it back: one a provider's could be (idOf: printable characters without a space,
@@ -183,7 +183,7 @@ export class EmailBroker implements ConnectorTools {
       if (name === ATTACHMENT_TOOL.name) return await this.attachment(c);
       return answer(`${name} is not a tool of the account's mailboxes.`, true);
     } catch (err) {
-      if (err instanceof Refusal) return answer(err.message, true);
+      if (err instanceof MailRefusal) return answer(err.message, true);
       throw err;
     }
   }
@@ -241,6 +241,22 @@ export class EmailBroker implements ConnectorTools {
     const read = await this.documents.read(confirmed.mediaType, content.bytes);
     if (!read.ok) refuse(`The attachment could not be read: ${read.reason}`);
     return answer(untrusted(LABELS.attachment, attachmentText(whereText(g.mailbox, folder.name), m.id, a, kind, read.pages, readableText(read.text))));
+  }
+
+  // THE MAIL A REPLY ANSWERS (P4-3), read as email_read reads one -- the grant and the folder named, the account's policy
+  // on the read (recorded), where the folder stands, the message in it -- with the headers its thread is continued by.
+  // Refused (MailRefusal) as a read is.
+  async original(c: { ctx: GovernanceContext; orbitId: string; employeeId: string; args: Record<string, unknown> }): Promise<{ g: ReadableGrant; folder: { id: string; name: string }; message: MailMessage; headers: MailHeaders }> {
+    const call: Call = { ...c, name: READ_TOOL.name };
+    const messageId = idArg(c.args.message, "message", MAIL_BOUNDS.id);
+    const { g, folder } = await this.granted(call);
+    await this.decided(call, g, folder);
+    const read = await this.folderRead(call, g, folder, async (provider, mc) => {
+      const m = await provider.message(mc, messageId, 0);
+      return m === null || !inFolder(m, folder.id) ? null : { m, headers: await provider.headers(mc, m.id) };
+    });
+    if (read === null || read.headers === null) return refuse(notThere(g));
+    return { g, folder, message: read.m, headers: read.headers };
   }
 
   // ---- inside ---------------------------------------------------------------------------------------------------------

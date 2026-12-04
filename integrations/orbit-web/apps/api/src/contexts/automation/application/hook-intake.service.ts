@@ -37,7 +37,7 @@
 // JSON object (`unparseable`), or it comes from a chain of automation already as deep as one may go (`too_deep`: no
 // mission may come of it). Its body is never kept, logged or shown: a digest, a size, a bounded projection of its fields.
 import { HttpStatus, Inject, Injectable, Logger } from "@nestjs/common";
-import { AUTOMATION_LIMITS, isWorkforceId, type EventProjection, type HookAnswer, type IgnoredReason } from "@orbit-web/contracts";
+import { AUTOMATION_LIMITS, isWebhookKind, isWorkforceId, type EventProjection, type HookAnswer, type IgnoredReason } from "@orbit-web/contracts";
 import { randomUUID } from "node:crypto";
 import type { IncomingHttpHeaders } from "node:http";
 import { ApiError } from "../../../common/errors.js";
@@ -111,7 +111,7 @@ export class HookIntakeService {
       throw tooLarge();
     }
     const src = isWorkforceId(sourceId) ? await this.sources.forHook(sourceId) : null;
-    if (src === null || src.kind === "internal" || src.state === "retired") return this.failed(req, sourceUnknown());
+    if (src === null || !isWebhookKind(src.kind) || src.state === "retired") return this.failed(req, sourceUnknown());
     const h = readHeaders(src.kind, req.headers);
     if (h.problem !== null) return this.failed(req, new ApiError(HttpStatus.BAD_REQUEST, "hook_invalid", h.problem));
     const form = mediaTypeOf(req.headers) === "application/x-www-form-urlencoded";
@@ -165,7 +165,7 @@ export class HookIntakeService {
   private async keep(src: HookSource, e: EventRead, body: BodyReading, at: string): Promise<TakenEvent> {
     const id = randomUUID();
     return this.db.tx(async () => {
-      const state = await this.sources.heldState(src.accountId, src.id);
+      const state = (await this.sources.held(src.accountId, src.id))?.state ?? null;
       if (state === null || state === "retired") throw sourceUnknown();
       const ignored: IgnoredReason | null = state === "paused" ? "source_paused" : e.ignored;
       const created = await this.keeper.keep({

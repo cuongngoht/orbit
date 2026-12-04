@@ -15,15 +15,28 @@
 // 429, or 403 `rateLimitExceeded` / `userRateLimitExceeded` -- is asked again later (`throttled`). Gmail counts every
 // request against the installation's quota (a message read whole costs more than its metadata): Orbit Web asks five of
 // one mailbox at once (`concurrency`).
+//
+// SENDING (P4-3): a mail Orbit Web wrote is handed to Gmail whole (`raw`), in the thread a reply joins, and Gmail keeps
+// it in the mailbox's Sent. Gmail answers the message it made; it is then asked once for the Message-ID the mail went out
+// with -- Gmail may give a mail one of its own. A reply's original is asked once more, as metadata, for the headers its
+// thread is continued by.
+//
+// WHAT ARRIVED IN A LABEL (P4-3, an email source's sync): Gmail's history of the mailbox, read from the history id the
+// mailbox had when the source was made, for messages added (received, or sent) and labels added -- a message labelled
+// into the watched label -- of that label alone. A round of pages starts where the last one's FIRST page said the
+// mailbox stood, so nothing that happens while a round is read is missed (what is read twice is taken once). The cursor
+// is where the round started, and, mid-way through one, where the next starts and the round's next page. A history id
+// Gmail no longer has (404: it keeps them about a week) is a lost cursor. Each message that arrived is read once, as
+// metadata, for who sent it to whom, its subject, when, and its headers that tell a mail an automation sent.
 import { EMAIL_LIMITS, isMailFolderId, type MailFolderKind } from "@orbit-web/contracts";
-import type { EmailIdentity, EmailProvider, EmailTokens, FolderStanding, MailAttachmentContent, MailboxCall, MailFolder, MailFolders, MailMessage, MailPage, MailQuery, MailSummary } from "../application/email-provider.port.js";
-import { EmailProviderError } from "../application/email-provider.port.js";
+import type { EmailIdentity, EmailProvider, EmailTokens, FolderStanding, MailArrival, MailAttachmentContent, MailboxCall, MailChanges, MailFolder, MailFolders, MailHeaders, MailMessage, MailPage, MailQuery, MailSent, MailSummary, MailToSend } from "../application/email-provider.port.js";
+import { EmailProviderError, MAIL_HEADERS } from "../application/email-provider.port.js";
 import { isSafeQuery, queryDay, queryWords } from "../application/mail-query.js";
 import type { HttpAnswer, HttpPort } from "./http.js";
 import { parsed, retryAfterMs } from "./answers.js";
 import { addressesOf, decodeText, headersOf, headerText, unescapeSnippet, walkMime, type MimeFile, type MimeText } from "./gmail-mime.js";
-import { byKindThenName, clipped, cut, dateOf, idOf, listOf, MAIL_BOUNDS, messageIdOf, readProblemOf, recordOf } from "./mail-fields.js";
-import { exchangeCode, refreshTokens, revokeToken, type OAuthClient, type OAuthServer } from "./oauth.js";
+import { byKindThenName, clipped, cut, dateOf, idOf, listOf, MAIL_BOUNDS, mailHeadersOf, messageIdOf, readProblemOf, recordOf } from "./mail-fields.js";
+import { exchangeCode, problemOf, refreshTokens, revokeToken, type OAuthClient, type OAuthServer } from "./oauth.js";
 
 export const GMAIL = "https://gmail.googleapis.com/gmail/v1";
 export const GMAIL_READ = "https://www.googleapis.com/auth/gmail.readonly";
@@ -51,11 +64,25 @@ const SYSTEM_LABELS: Readonly<Record<string, readonly [MailFolderKind, string]>>
 const SET_ASIDE = ["SPAM", "TRASH"];
 // A listing reads each message as metadata: these headers of it, never its text.
 const METADATA = ["format=metadata", ...["From", "To", "Subject", "Date", "Message-ID"].map((h) => `metadataHeaders=${h}`)].join("&");
+// A message read for the headers Orbit Web reads, and nothing else of it.
+const HEADERS_ONLY = ["format=metadata", ...Object.values(MAIL_HEADERS).map((h) => `metadataHeaders=${h}`)].join("&");
 const RATE_LIMITED = new Set(["rateLimitExceeded", "userRateLimitExceeded"]);
 // The bytes of a message's text Orbit Web fetches when Gmail keeps it apart from the message (as it does a large one).
 const TEXT_BYTES = 2 * 1024 * 1024;
+// How much of the answer to a mail handed over to send Orbit Web reads (the message Gmail made: its ids and labels).
+const SEND_ANSWER_BYTES = 64 * 1024;
 // A page token as Gmail gives one, kept in a cursor.
 const isPageToken = (v: unknown): v is string => typeof v === "string" && v.length >= 1 && v.length <= 1024 && /^[\x21-\x7e]+$/.test(v);
+// A message arrived, read as metadata: these headers of it -- who it is from and to, its subject and date, and those
+// Orbit Web reads (MAIL_HEADERS) -- never its text.
+const ARRIVAL = ["format=metadata", ...[...new Set(["From", "To", "Cc", "Reply-To", "Subject", "Date", ...Object.values(MAIL_HEADERS)])].map((h) => `metadataHeaders=${h}`)].join("&");
+// What a label's history is read for: messages added and labels added.
+const HISTORY_TYPES = ["messageAdded", "labelAdded"];
+// The most ids one page of a label's history is read for.
+export const HISTORY_IDS = 1000;
+// A history id as Gmail writes one: an unsigned 64-bit number, as text.
+const isHistoryId = (v: unknown): v is string => typeof v === "string" && /^[1-9][0-9]{0,19}$/.test(v);
+const historyIdOf = (v: unknown): string | null => (isHistoryId(v) ? v : typeof v === "number" && Number.isSafeInteger(v) && v > 0 ? String(v) : null);
 
 interface Ask {
   what: string;
@@ -132,6 +159,68 @@ export class GoogleMail implements EmailProvider {
     return { folders: folders.slice(0, EMAIL_LIMITS.folders), truncated: folders.length > EMAIL_LIMITS.folders };
   }
 
+  // The mailbox's history id now: what is added from then on is read (the source was made at `since`, just before).
+  async syncStart(call: MailboxCall, labelId: string, _since: string): Promise<string> {
+    const what = "Starting to read the label's changes";
+    if (!isMailFolderId(labelId)) throw new EmailProviderError("refused", `${what}: that is not a label's id`);
+    const start = historyIdOf((await this.json(call, `${GMAIL}/users/me/profile`, { what })).historyId);
+    if (start === null) throw new EmailProviderError("unavailable", `${what}: Gmail named no place in the mailbox's history`);
+    return historyCursor({ s: start, n: null, p: null });
+  }
+
+  // What arrived in the label from the cursor on. A cursor that is no place in Gmail's history Orbit Web wrote is a lost
+  // one, never a refusal: asked again it would be refused for ever; the sync starts the label afresh instead.
+  async changes(call: MailboxCall, labelId: string, cursor: string, limit: number): Promise<MailChanges> {
+    const what = "Reading what arrived in the label";
+    if (!isMailFolderId(labelId)) throw new EmailProviderError("refused", `${what}: that is not a label's id`);
+    const c = historyCursorOf(cursor);
+    if (c === null) return { lost: true };
+    const params = new URLSearchParams({ startHistoryId: c.s, labelId, maxResults: String(pageSize(limit)) });
+    for (const t of HISTORY_TYPES) params.append("historyTypes", t);
+    if (c.p !== null) params.set("pageToken", c.p);
+    const body = await this.json(call, `${GMAIL}/users/me/history?${params.toString()}`, { what, missing: true });
+    if (body === null) return { lost: true };
+    const arrived = new Set<string>();
+    for (const h of listOf(body.history)) {
+      const r = recordOf(h);
+      // A label added to a message is the watched label's only when it is the label added.
+      const added = [...listOf(r.messagesAdded), ...listOf(r.labelsAdded).filter((a) => listOf(recordOf(a).labelIds).includes(labelId))];
+      for (const a of added) {
+        const id = idOf(recordOf(recordOf(a).message).id);
+        if (id !== null && arrived.size < HISTORY_IDS) arrived.add(id);
+      }
+    }
+    // Where the next round starts: as the round's first page said the mailbox stood (else where this round started).
+    const next = c.n ?? historyIdOf(body.historyId) ?? c.s;
+    if (isPageToken(body.nextPageToken)) return { lost: false, arrived: [...arrived], cursor: historyCursor({ s: c.s, n: next, p: body.nextPageToken }), more: true };
+    return { lost: false, arrived: [...arrived], cursor: historyCursor({ s: next, n: null, p: null }), more: false };
+  }
+
+  async arrival(call: MailboxCall, messageId: string): Promise<MailArrival | null> {
+    const what = "Reading the mail that arrived";
+    const m = await this.json(call, `${GMAIL}/users/me/messages/${encodeURIComponent(idOrRefused(messageId, `${what}: that is not a message's id`))}?${ARRIVAL}`, { what, missing: true });
+    if (m === null) return null;
+    const id = idOf(m.id);
+    if (id === null) throw new EmailProviderError("refused", `${what}: Gmail's answer named no message`);
+    const labels = listOf(m.labelIds).flatMap((l) => (isMailFolderId(l) ? [l] : []));
+    const headers = headersOf(recordOf(m.payload).headers);
+    return {
+      id,
+      folderIds: labels,
+      setAside: labels.some((l) => SET_ASIDE.includes(l)),
+      from: addressesOf(headers.get("from"))[0] ?? null,
+      to: addressesOf(headers.get("to")),
+      cc: addressesOf(headers.get("cc")),
+      replyTo: addressesOf(headers.get("reply-to")),
+      subject: headerText(headers.get("subject"), MAIL_BOUNDS.subject),
+      receivedAt: receivedOf(m, headers),
+      hasAttachments: null,
+      internetMessageId: messageIdOf(headers.get("message-id")),
+      threadId: idOf(m.threadId),
+      headers: mailHeadersOf(recordOf(m.payload).headers),
+    };
+  }
+
   // async, so that a refusal (a search that is not Orbit Web's) is a rejection, never a throw.
   async list(call: MailboxCall, labelId: string, page: string | null, limit: number): Promise<MailPage> {
     return this.listed(call, labelId, null, page, limit, "Listing the label's messages");
@@ -182,6 +271,50 @@ export class GoogleMail implements EmailProvider {
     if (bytes === null) return null;
     if (bytes.length > maxBytes) throw new EmailProviderError("refused", `${what}: it is larger than ${maxBytes} bytes`);
     return { name: file.name, contentType: file.contentType, bytes };
+  }
+
+  async headers(call: MailboxCall, messageId: string): Promise<MailHeaders | null> {
+    const what = "Reading the message's headers";
+    const m = await this.json(call, `${GMAIL}/users/me/messages/${encodeURIComponent(idOrRefused(messageId, `${what}: that is not a message's id`))}?${HEADERS_ONLY}`, { what, missing: true });
+    return m === null ? null : mailHeadersOf(recordOf(m.payload).headers);
+  }
+
+  // Gmail asking Orbit Web to wait (429, or 403 over a rate) took nothing; a failure on its side (5xx) or an answer that
+  // never arrived may have sent the mail -- it is never handed over again blindly.
+  async send(call: MailboxCall, mail: MailToSend): Promise<MailSent> {
+    const what = "Sending the mail";
+    const threadId = mail.threadId === null ? null : idOrRefused(mail.threadId, `${what}: that is not a thread's id`);
+    const body = JSON.stringify({ raw: Buffer.from(mail.mime, "utf8").toString("base64url"), ...(threadId === null ? {} : { threadId }) });
+    const headers = { authorization: `Bearer ${call.accessToken}`, "content-type": "application/json", accept: "application/json" };
+    let answer: HttpAnswer;
+    try {
+      answer = await call.turn(() => this.http({ method: "POST", url: `${GMAIL}/users/me/messages/send`, headers, body, maxBytes: SEND_ANSWER_BYTES }));
+    } catch (err) {
+      // An answer larger than Orbit Web reads still came after the mail was handed over: whether it was sent is not known.
+      throw problemOf(err, what);
+    }
+    if (answer.status >= 200 && answer.status < 300) {
+      const sent = parsed(answer.body);
+      const id = idOf(sent?.id);
+      // The thread it went into: the one it continues, or the one Gmail started for a new mail (a reply to it is in it).
+      return { messageId: id, internetMessageId: id === null ? null : await this.sentMessageId(call, id), threadId: idOf(sent?.threadId) ?? threadId };
+    }
+    if (answer.status === 401) throw new EmailProviderError("auth", `${what}: Gmail no longer honours this sign-in (401)`);
+    const reason = gmailReason(answer.body);
+    if (answer.status === 429 || (answer.status === 403 && reason !== null && RATE_LIMITED.has(reason))) throw new EmailProviderError("throttled", `${what}: Gmail asks Orbit Web to wait (${answer.status}${reason === null ? "" : `, ${reason}`})`, retryAfterMs(answer.headers["retry-after"]));
+    if (answer.status >= 500) throw new EmailProviderError("unknown", `${what}: Gmail failed (${answer.status}), and whether it sent the mail is not known`);
+    throw new EmailProviderError("refused", `${what}: Gmail refused it (${answer.status}${reason === null ? "" : `, ${reason}`})`);
+  }
+
+  // The Message-ID a mail Gmail sent went out with -- null when it cannot be told (asking is never why a mail sent was
+  // not).
+  private async sentMessageId(call: MailboxCall, id: string): Promise<string | null> {
+    try {
+      const m = await this.json(call, `${GMAIL}/users/me/messages/${encodeURIComponent(id)}?format=metadata&metadataHeaders=Message-ID`, { what: "Reading the mail sent", missing: true });
+      return m === null ? null : messageIdOf(headersOf(recordOf(m.payload).headers).get("message-id"));
+    } catch {
+      return null;
+    }
   }
 
   // A page of a label's messages (those a search matches, when `q`), each read as metadata, in the order Gmail listed.
@@ -287,7 +420,6 @@ function summaryOf(m: Record<string, unknown>): MailSummary | null {
   if (id === null) return null;
   const labels = listOf(m.labelIds).flatMap((l) => (isMailFolderId(l) ? [l] : []));
   const headers = headersOf(recordOf(m.payload).headers);
-  const internal = typeof m.internalDate === "string" && /^\d{1,16}$/.test(m.internalDate) ? Number(m.internalDate) : null;
   return {
     id,
     folderIds: labels,
@@ -295,11 +427,44 @@ function summaryOf(m: Record<string, unknown>): MailSummary | null {
     from: addressesOf(headers.get("from"))[0] ?? null,
     to: addressesOf(headers.get("to")),
     subject: headerText(headers.get("subject"), MAIL_BOUNDS.subject),
-    receivedAt: internal === null ? dateOf(headers.get("date")) : dateOf(internal),
+    receivedAt: receivedOf(m, headers),
     preview: cut(unescapeSnippet(clipped(m.snippet, MAIL_BOUNDS.preview)), MAIL_BOUNDS.preview),
     hasAttachments: null,
     internetMessageId: messageIdOf(headers.get("message-id")),
   };
+}
+
+// When Gmail received a message: its own date for it (ms since the epoch, as text), else the date the mail says.
+function receivedOf(m: Record<string, unknown>, headers: Map<string, string>): string | null {
+  const internal = typeof m.internalDate === "string" && /^\d{1,16}$/.test(m.internalDate) ? Number(m.internalDate) : null;
+  return internal === null ? dateOf(headers.get("date")) : dateOf(internal);
+}
+
+// Where a label's history is read from: the history id a round starts at (`s`) -- and, mid-way through a round, the one
+// the next round starts at (`n`) and the round's next page (`p`).
+export interface HistoryCursor {
+  s: string;
+  n: string | null;
+  p: string | null;
+}
+
+export const historyCursor = (c: HistoryCursor): string => JSON.stringify(c.p === null ? { s: c.s } : { s: c.s, n: c.n, p: c.p });
+
+// A cursor Orbit Web kept, read back -- null for anything it does not write.
+export function historyCursorOf(cursor: string): HistoryCursor | null {
+  if (cursor.length > MAIL_BOUNDS.next) return null;
+  let v: unknown;
+  try {
+    v = JSON.parse(cursor);
+  } catch {
+    return null;
+  }
+  const c = recordOf(v);
+  if (Object.keys(c).some((k) => k !== "s" && k !== "n" && k !== "p") || !isHistoryId(c.s)) return null;
+  const n = c.n ?? null;
+  const p = c.p ?? null;
+  if ((n === null) !== (p === null) || (n !== null && !isHistoryId(n)) || (p !== null && !isPageToken(p))) return null;
+  return { s: c.s, n: n as string | null, p: p as string | null };
 }
 
 // A search as Gmail's search words: the sender, received on or after a day and before another (as seconds since the

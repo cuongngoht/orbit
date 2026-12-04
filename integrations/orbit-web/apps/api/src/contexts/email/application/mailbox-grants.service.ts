@@ -19,24 +19,15 @@ import { MailboxAccessSlot, type MailboxAccess, type PreparedMailboxChange } fro
 import { AuditService } from "../../../modules/governance/audit.service.js";
 import { PolicyService } from "../../../modules/governance/policy.service.js";
 import type { Actor } from "../../shared/application/commands.js";
-import { conflictWith, DomainError, limited, missing, refused, unprocessable } from "../../shared/domain.js";
+import { conflictWith, missing, refused, unprocessable } from "../../shared/domain.js";
 import { EmailConnectionRepository, type EmailConnectionRecord } from "../infrastructure/connections.repository.js";
 import { MailboxGrantRepository, type NewMailboxGrant } from "../infrastructure/mailbox-grants.repository.js";
-import { notConnected } from "./email-access.js";
-import { EmailProviderError, type MailFolders } from "./email-provider.port.js";
+import { notConnected, readRefusal } from "./email-access.js";
+import type { MailFolders } from "./email-provider.port.js";
 import { MailboxReader } from "./mailbox-reader.js";
 
 const DAY_MS = 86_400_000;
 const CONNECTION = "Mailbox connection";
-
-// What a provider answered a person's look into a mailbox, as that person is told it.
-function readRefusal(err: unknown): unknown {
-  if (!(err instanceof EmailProviderError)) return err;
-  if (err.problem === "throttled") return limited("provider_throttled", `${err.message}: try again in a moment.`, err.retryAfterMs === null ? null : Math.max(1, Math.ceil(err.retryAfterMs / 1000)));
-  if (err.problem === "auth") return conflictWith("connection_not_connected", err.message);
-  if (err.problem === "refused") return conflictWith("provider_refused", err.message);
-  return new DomainError("unavailable", "provider_unavailable", err.message);
-}
 
 // What a grant gives, as its record says it (never a folder's name: those are the mailbox's).
 function valueOf(g: NewMailboxGrant): string {
@@ -50,6 +41,14 @@ function valueOf(g: NewMailboxGrant): string {
 }
 
 const isLive = (expiresAt: string | null): boolean => expiresAt === null || Date.parse(expiresAt) > Date.now();
+
+// Replying and sending are let only on a mailbox whose sign-in sends: a person signs in to it again, letting it send,
+// first (a sign-in again that stops sending takes them back at every send, as the grant is read then).
+function mayWrite(c: EmailConnectionRecord, change: { reply: boolean; send: boolean }): void {
+  if ((change.reply || change.send) && !c.view.canSend) {
+    throw conflictWith("connection_cannot_send", `${c.view.mailbox}'s sign-in does not let Orbit Web send mail: a person signs in to it again, letting it send, before an employee may reply or send from it.`);
+  }
+}
 
 @Injectable()
 export class MailboxGrantsService implements MailboxAccess, OnModuleInit {
@@ -119,6 +118,7 @@ export class MailboxGrantsService implements MailboxAccess, OnModuleInit {
     }
     if (!change.enabled) return () => this.turnOff(actor, employeeId, c.view.id);
     if (c.view.state !== "connected" || !c.view.canRead) throw conflictWith("connection_not_connected", `${notConnected(c.view).message} Until then no employee is let read ${c.view.mailbox}.`);
+    mayWrite(c, change);
     await this.employed(orbitId, employeeId, employeeName, null);
     const folders = this.chosen(c, change.folders, await this.listed(orbitId, c));
     return () => this.give(actor, employeeId, employeeName, c.view.id, { ...change, folders });
@@ -133,6 +133,7 @@ export class MailboxGrantsService implements MailboxAccess, OnModuleInit {
     const c = await this.connections.get(orbitId, connectionId, "share");
     if (c === null) throw missing(CONNECTION);
     if (c.view.state !== "connected" || !c.view.canRead) throw conflictWith("connection_not_connected", `${c.view.mailbox} stopped working while the change was made: ${notConnected(c.view).message}`);
+    mayWrite(c, change);
     await this.employed(orbitId, employeeId, employeeName, "share");
     const grant: NewMailboxGrant = {
       id: randomUUID(),

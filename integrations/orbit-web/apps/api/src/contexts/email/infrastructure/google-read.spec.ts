@@ -299,6 +299,8 @@ test("a refusal is always a rejected promise -- never a throw a caller chaining 
     ["message named by dots", (g, call) => g.message(call, "..", 100)],
     ["attachment of a message named by dots", (g, call) => g.attachment(call, ".", "1", 100)],
     ["where a label is", (g, call) => g.standing(call, "../INBOX")],
+    ["headers", (g, call) => g.headers(call, "has space")],
+    ["headers of a message named by dots", (g, call) => g.headers(call, "..")],
   ];
   for (const [name, ask] of calls) {
     const { http, g, call } = scripted();
@@ -309,4 +311,28 @@ test("a refusal is always a rejected promise -- never a throw a caller chaining 
     await refused(made ?? Promise.resolve(), /not (a|Gmail's)/);
     assert.equal(http.asked.length, 0, name);
   }
+});
+
+test("a message's headers Orbit Web reads are asked of Gmail as metadata, by name, and nothing else of it; a message gone is none", async () => {
+  const headers = [
+    { name: "Message-ID", value: "<m1@gmail.example>" },
+    { name: "References", value: "<a@fabrikam.example> <b@fabrikam.example>" },
+    { name: "Precedence", value: "bulk" },
+    { name: "Subject", value: "not asked for" },
+  ];
+  const { http, g, call, turns } = scripted(json(200, { id: "18c0m1", payload: { headers } }), json(404, { error: { code: 404 } }));
+  assert.deepEqual(await g.headers(call, "18c0m1"), { "message-id": "<m1@gmail.example>", references: "<a@fabrikam.example> <b@fabrikam.example>", precedence: "bulk" });
+  assert.equal(await g.headers(call, "18c0gone"), null);
+  assert.equal(new URL(http.asked[0]?.url ?? "").pathname, "/gmail/v1/users/me/messages/18c0m1");
+  assert.deepEqual(params(http.asked[0]?.url), [
+    ["format", "metadata"],
+    ["metadataHeaders", "Message-ID"],
+    ["metadataHeaders", "In-Reply-To"],
+    ["metadataHeaders", "References"],
+    ["metadataHeaders", "Auto-Submitted"],
+    ["metadataHeaders", "Precedence"],
+    ["metadataHeaders", "X-Orbit-Web-Outbound"],
+  ]);
+  assert.equal(http.asked[0]?.headers?.authorization, `Bearer ${TOKEN}`);
+  assert.equal(turns(), 2);
 });

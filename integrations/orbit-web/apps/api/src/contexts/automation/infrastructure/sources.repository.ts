@@ -3,7 +3,7 @@
 // and never changed (a trigger in the database refuses it). When it last took an event is read off its events (an event
 // never writes its source's row: a busy source's events would wait on each other).
 import { Inject, Injectable } from "@nestjs/common";
-import { HOOK_PATH_PREFIX, type EventSourceKind, type EventSourceRevisionView, type EventSourceSettings, type EventSourceState, type EventSourceView } from "@orbit-web/contracts";
+import { HOOK_PATH_PREFIX, isWebhookKind, type EventSourceKind, type EventSourceRevisionView, type EventSourceSettings, type EventSourceState, type EventSourceView } from "@orbit-web/contracts";
 import { Db, jsonParam, type Row } from "../../../infra/db/db.js";
 
 const s = (v: unknown): string => String(v);
@@ -36,7 +36,9 @@ const viewOf = (now: string) => (r: Row): EventSourceView => ({
   state: s(r.state) as EventSourceState,
   revision: Number(r.revision),
   settings: settingsOf(r.settings),
-  hookPath: s(r.kind) === "internal" ? null : `${HOOK_PATH_PREFIX}${s(r.id)}`,
+  hookPath: isWebhookKind(s(r.kind) as EventSourceKind) ? `${HOOK_PATH_PREFIX}${s(r.id)}` : null,
+  // An email source's is the email context's to say (EventSourcesService reads it there).
+  mailbox: null,
   secretSetAt: maybe(r.secret_set_at),
   previousSecretUntil: stillAccepted(maybe(r.previous_secret_until), now),
   lastEventAt: maybe(r.last_event_at),
@@ -66,6 +68,13 @@ export interface InternalSource {
   id: string;
   revision: number;
   settings: EventSourceSettings;
+}
+
+// An account's email source that takes a mail: active, or paused (its event is kept ignored).
+export interface MailSource {
+  id: string;
+  revision: number;
+  state: EventSourceState;
 }
 
 export interface SourceChange {
@@ -185,11 +194,27 @@ export class EventSourceRepository {
     return rows.map((r) => ({ id: s(r.id), revision: Number(r.revision), settings: settingsOf(r.settings) }));
   }
 
-  // A webhook source's state as it stands, held (FOR SHARE) until the caller's transaction ends: an owner's change waits
-  // for the event being kept, and an event kept after one is kept under it (null: the source is gone).
-  async heldState(orbitId: string, id: string): Promise<EventSourceState | null> {
-    const r = await this.db.one("SELECT state FROM automation.event_sources WHERE account_id = $1 AND id = $2 FOR SHARE", [orbitId, id]);
-    return r === null ? null : (s(r.state) as EventSourceState);
+  // Of these email sources -- those that watch the folder a mail arrived in -- the ones still taking mail of one event
+  // type (not retired), of those made by the time the mail was received. Held and read as internal() holds and reads.
+  async mail(orbitId: string, ids: readonly string[], eventType: string, receivedAt: string): Promise<MailSource[]> {
+    if (ids.length === 0) return [];
+    await this.db.query("SELECT id FROM automation.event_sources WHERE account_id = $1 AND id = ANY($2::uuid[]) AND kind = 'email' AND state <> 'retired' ORDER BY id FOR SHARE", [orbitId, [...ids]]);
+    const rows = await this.db.query(
+      `SELECT s.id, s.revision, s.state FROM automation.event_sources s
+         JOIN automation.event_source_revisions r ON r.account_id = s.account_id AND r.source_id = s.id AND r.revision = s.revision
+        WHERE s.account_id = $1 AND s.id = ANY($2::uuid[]) AND s.kind = 'email' AND s.state <> 'retired' AND r.settings -> 'eventTypes' ? $3 AND s.created_at <= $4::timestamptz
+        ORDER BY s.id`,
+      [orbitId, [...ids], eventType, receivedAt],
+    );
+    return rows.map((r) => ({ id: s(r.id), revision: Number(r.revision), state: s(r.state) as EventSourceState }));
+  }
+
+  // A source's state (and its kind) as it stands, held (FOR SHARE) until the caller's transaction ends: an owner's change
+  // waits for the event being kept or the work being started, and one kept after a change is kept under it (null: the
+  // source is gone).
+  async held(orbitId: string, id: string): Promise<{ state: EventSourceState; kind: EventSourceKind } | null> {
+    const r = await this.db.one("SELECT state, kind FROM automation.event_sources WHERE account_id = $1 AND id = $2 FOR SHARE", [orbitId, id]);
+    return r === null ? null : { state: s(r.state) as EventSourceState, kind: s(r.kind) as EventSourceKind };
   }
 
   private async keepRevision(orbitId: string, id: string, revision: number, settings: EventSourceSettings, by: string, at: string): Promise<void> {

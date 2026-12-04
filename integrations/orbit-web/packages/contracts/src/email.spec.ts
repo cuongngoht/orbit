@@ -4,7 +4,7 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { test } from "node:test";
-import { checkFinishEmailSignIn, checkStartEmailSignIn, EMAIL_LIMITS, isEmailProviderKind, mailboxAccessOf, recipientAllowed, recipientEntryOf } from "./email.js";
+import { checkFinishEmailSignIn, checkReconcileEmailOutbound, checkStartEmailSignIn, EMAIL_LIMITS, EMAIL_RECONCILE_OUTCOMES, isEmailProviderKind, mailboxAccessOf, recipientAllowed, recipientEntryOf, type UpdateMailboxAccess } from "./email.js";
 import type { Checked } from "./validate.js";
 
 const ok = <T>(c: Checked<T>): T => {
@@ -118,16 +118,30 @@ test("a mailbox an employee may read: the folders a person chose, by their ids; 
   }
 });
 
-test("replying and sending wait for their own release step: a grant asks neither yet, and an allow-list means nothing without them", () => {
+test("a grant may let its employee reply and send, each only to its allow-list: replying or sending names somebody, and an allow-list means nothing without them", () => {
   const id = randomUUID();
-  for (const m of [{ reply: true, recipients: ["ops@example.com"] }, { send: true, recipients: ["@example.com"] }]) {
-    const e: string[] = [];
-    mailboxAccessOf([{ connectionId: id, enabled: true, folders: ["INBOX"], ...m }], e);
-    assert.match(e.join(), /replying to and sending mail are not offered yet/, JSON.stringify(m));
+  const given = (m: Record<string, unknown>): { errors: string[]; access: UpdateMailboxAccess | undefined } => {
+    const errors: string[] = [];
+    const access = mailboxAccessOf([{ connectionId: id, enabled: true, folders: ["INBOX"], ...m }], errors)[0];
+    return { errors, access };
+  };
+  const reply = given({ reply: true, recipients: ["Ops@Example.com", "@partner.example", "ops@example.com"] });
+  assert.deepEqual(reply.errors, []);
+  assert.deepEqual([reply.access?.reply, reply.access?.send, reply.access?.recipients], [true, false, ["ops@example.com", "@partner.example"]]);
+  const both = given({ reply: true, send: true, recipients: ["@example.com"] });
+  assert.deepEqual([both.errors, both.access?.reply, both.access?.send], [[], true, true]);
+  for (const m of [{ reply: true }, { send: true, recipients: [] }, { reply: true, send: true }]) {
+    assert.match(given(m).errors.join(), /recipients must name at least one address or @domain/, JSON.stringify(m));
   }
-  const e: string[] = [];
-  mailboxAccessOf([{ connectionId: id, enabled: true, folders: ["INBOX"], recipients: ["ops@example.com"] }], e);
-  assert.match(e.join(), /recipients only matter to replying or sending/);
+  assert.match(given({ recipients: ["ops@example.com"] }).errors.join(), /recipients only matter to replying or sending/);
+});
+
+test("a person's word on a mail whose sending is not known is one of three, and nothing more", () => {
+  assert.deepEqual([...EMAIL_RECONCILE_OUTCOMES], ["sent", "not_sent", "resend"]);
+  for (const outcome of EMAIL_RECONCILE_OUTCOMES) assert.deepEqual(ok(checkReconcileEmailOutbound({ outcome })), { outcome });
+  assert.match(errorsOf(checkReconcileEmailOutbound({ outcome: "delivered" })).join(), /outcome must be one of sent, not_sent, resend/);
+  assert.match(errorsOf(checkReconcileEmailOutbound({ outcome: "sent", note: "checked" })).join(), /note is not a field of this request/);
+  for (const body of [{}, "sent", null, [], { outcome: null }]) assert.equal(checkReconcileEmailOutbound(body).ok, false, JSON.stringify(body));
 });
 
 test("an allow-list names addresses or whole domains -- never a name, a route, a comment or a wildcard -- and binds as lower case", () => {

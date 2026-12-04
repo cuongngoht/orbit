@@ -16,6 +16,8 @@
 //                                                               refused  automation_grant_revoked · automation_grant_expired
 //   its template active; its missions going to a department; the grant covering the source, the template, the department
 //                                                               refused  template_retired · department_not_granted · grant_scope
+//   an email source's work going to one employee by name, let read the folder the source watches
+//                                                               refused  email_target_not_employee · mailbox_not_granted
 //   the event no deeper than automation may go, its fields kept refused  too_deep · event_cleared
 //   the rule's cooldown past since it last started work         skipped  cooldown
 //   the grant's limits not reached                              skipped  grant_limit
@@ -55,6 +57,7 @@ import { AutomationGrantRepository } from "../infrastructure/grants.repository.j
 import { AutomationOfficeReader } from "../infrastructure/office.reader.js";
 import { TriggerRuleRepository } from "../infrastructure/rules.repository.js";
 import { EventSourceRepository } from "../infrastructure/sources.repository.js";
+import { EMAIL_SOURCES, mailboxGap, type EmailSources } from "./email-sources.port.js";
 import { EVALUATE_JOB } from "./event-keeper.js";
 
 export const DISPATCH_JOB = "trigger.dispatch";
@@ -107,6 +110,7 @@ export class TriggerDispatchService implements OnModuleInit, Executor {
     @Inject(EventSourceRepository) private readonly sources: EventSourceRepository,
     @Inject(MissionTemplatesService) private readonly templates: MissionTemplatesService,
     @Inject(AutomationOfficeReader) private readonly office: AutomationOfficeReader,
+    @Inject(EMAIL_SOURCES) private readonly mail: EmailSources,
   ) {}
 
   onModuleInit(): void {
@@ -204,8 +208,8 @@ export class TriggerDispatchService implements OnModuleInit, Executor {
     if (rule === null || rule.state === "retired") return { end: ended("skipped", "rule_retired", "Its trigger rule is retired.") };
     if (rule.state === "disabled") return { end: ended("skipped", "rule_disabled", "Its trigger rule is disabled.") };
     if (rule.revision !== x.ruleRevision) return { end: ended("skipped", "rule_changed", `Its trigger rule changed since the event matched (revision ${x.ruleRevision}, now ${rule.revision}).`) };
-    const source = await this.sources.heldState(orbitId, rule.document.sourceId);
-    if (source !== "active") return { end: ended("skipped", source === "paused" ? "source_paused" : "source_retired", `Its event source is ${source ?? "gone"}.`) };
+    const source = await this.sources.held(orbitId, rule.document.sourceId);
+    if (source?.state !== "active") return { end: ended("skipped", source?.state === "paused" ? "source_paused" : "source_retired", `Its event source is ${source?.state ?? "gone"}.`) };
     const grant = await this.grants.get(orbitId, x.grantId, new Date().toISOString(), "update");
     if (grant === null || grant.state !== "active") return { end: ended("refused", `automation_grant_${grant?.state ?? "revoked"}`, `Its automation grant is ${grant?.state ?? "gone"}: it lets nothing start.`) };
     const template = await this.templates.get(orbitId, x.templateId);
@@ -218,6 +222,8 @@ export class TriggerDispatchService implements OnModuleInit, Executor {
     if (purpose === "approval" && departmentId !== x.departmentId) return { end: ended("refused", "department_changed", "Its template revision's missions now go to another department than the one approved.") };
     const gaps = grantGaps(grant.scope, { sourceId: rule.document.sourceId, templateId: x.templateId, departmentId });
     if (gaps.length > 0) return { end: ended("refused", "grant_scope", `Its automation grant no longer covers ${gapWords(gaps)}.`, { departmentId }) };
+    const mailbox = source.kind === "email" ? await mailboxGap(this.mail, orbitId, rule.document.sourceId, revision.document.target) : null;
+    if (mailbox !== null) return { end: ended("refused", mailbox.code, `Its mail may not start this work: ${mailbox.words}.`, { departmentId }) };
     return { ok: { rule, grant, revision, departmentId } };
   }
 

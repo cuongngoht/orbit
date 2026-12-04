@@ -10,23 +10,32 @@
 //   POST  /api/email/sign-ins/finish                { state, code } or { state, error } → the connection it made, or
 //                                                   signed in to again
 //   POST  /api/email/connections/:id/check          whether its sign-in works now → the connection
-//   POST  /api/email/connections/:id/disconnect     (If-Match) → the connection, disconnected
+//   POST  /api/email/connections/:id/disconnect     (If-Match) → the connection, disconnected; its unsent mail cancelled
+//   GET   /api/email/outbound                       ?state=&connectionId=&cursor=&limit= → the mail employees proposed,
+//                                                   newest first
+//   GET   /api/email/outbound/:id                   one of them
+//   POST  /api/email/outbound/:id/cancel            (If-Match) → it, cancelled (a draft, one awaiting approval, or one
+//                                                   not yet handed over)
+//   POST  /api/email/outbound/:id/reconcile         (If-Match) { outcome: sent | not_sent | resend } → a person's word on
+//                                                   a mail whose sending is not known
 //
 // A person's routes, in their own browser session: a sign-in is finished only by the session that started it. The
 // provider sends the person back to a page of Orbit Web's own (EMAIL_CALLBACK_PATH), which hands its answer to this app.
-import { Body, Controller, Get, HttpCode, Inject, Param, Post, Req } from "@nestjs/common";
-import type { EmailConnectionView, EmailSetupView, MailboxFoldersView, StartedEmailSignIn } from "@orbit-web/contracts";
+import { Body, Controller, Get, HttpCode, Inject, Param, Post, Query, Req } from "@nestjs/common";
+import type { EmailConnectionView, EmailOutboundPage, EmailOutboundView, EmailSetupView, MailboxFoldersView, StartedEmailSignIn } from "@orbit-web/contracts";
 import type { Request } from "express";
 import { ownerActor } from "../../shared/application/commands.js";
 import { expectedVersion } from "../../shared/presentation/http.js";
 import { EmailConnectionsService } from "../application/email-connections.service.js";
 import { MailboxGrantsService } from "../application/mailbox-grants.service.js";
+import { OutboundService } from "../application/outbound.service.js";
 
 @Controller("email")
 export class EmailController {
   constructor(
     @Inject(EmailConnectionsService) private readonly email: EmailConnectionsService,
     @Inject(MailboxGrantsService) private readonly grants: MailboxGrantsService,
+    @Inject(OutboundService) private readonly outbound: OutboundService,
   ) {}
 
   @Get("setup")
@@ -71,5 +80,27 @@ export class EmailController {
   @HttpCode(200)
   disconnect(@Param("id") id: string, @Req() req: Request): Promise<EmailConnectionView> {
     return this.email.disconnect(ownerActor(), id, expectedVersion(req));
+  }
+
+  @Get("outbound")
+  outboundPage(@Query("state") state?: string, @Query("connectionId") connectionId?: string, @Query("cursor") cursor?: string, @Query("limit") limit?: string): Promise<EmailOutboundPage> {
+    return this.outbound.page(ownerActor().command.orbitId, { state, connectionId, cursor, limit });
+  }
+
+  @Get("outbound/:id")
+  outboundOne(@Param("id") id: string): Promise<EmailOutboundView> {
+    return this.outbound.get(ownerActor().command.orbitId, id);
+  }
+
+  @Post("outbound/:id/cancel")
+  @HttpCode(200)
+  cancel(@Param("id") id: string, @Req() req: Request): Promise<EmailOutboundView> {
+    return this.outbound.cancel(ownerActor(), id, expectedVersion(req));
+  }
+
+  @Post("outbound/:id/reconcile")
+  @HttpCode(200)
+  reconcile(@Param("id") id: string, @Req() req: Request, @Body() body: unknown): Promise<EmailOutboundView> {
+    return this.outbound.reconcile(ownerActor(), id, expectedVersion(req), body);
   }
 }

@@ -86,7 +86,7 @@ const REFUSALS: Record<string, string> = {
   APPROVAL_CONSUMED: "This approval was already spent on its action: an approval is used once. The action is asked for, and approved, again.",
   APPROVAL_EXPIRED: "This approval ran out of time.",
   APPROVAL_NOT_GRANTED: "This approval was not granted.",
-  FINGERPRINT_MISMATCH: "The action is no longer the one that was approved (its commit, branch or remote moved): it is asked for, and approved, again.",
+  FINGERPRINT_MISMATCH: "The action is no longer the one that was approved: what it would do changed since it was asked for (a push's commit, branch or remote moved; a mail's recipients or text changed).",
   ACTION_NOT_CURRENT: "The approved action may no longer run as it stands now",
 };
 

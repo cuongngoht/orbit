@@ -40,6 +40,8 @@ const EMMY = mailbox("ms-emmy", "emmy@contoso.example");
 const MARY = mailbox("ms-mary", "mary@contoso.example");
 const JOAN = mailbox("ms-joan", "joan@contoso.example");
 const MARGARET = mailbox("ms-margaret", "margaret@contoso.example");
+// A mailbox whose sign-in sends too.
+const IDA = mailbox("ms-ida", "ida@contoso.example");
 
 // Until `done` holds (polled between turns of the event loop, so every continuation already due has run).
 async function until(done: () => boolean, what: string): Promise<void> {
@@ -271,7 +273,7 @@ describe("an employee is let read chosen folders of the account's mailboxes", ()
     assert.deepEqual(told.slice(toldBefore), [{ accountId, change: { employeeId: minh.id, cause: "the employee's access changed" } }]);
   });
 
-  test("junk, trash and a folder the mailbox does not have are refused -- and replying and sending are not offered yet: nothing is written, recorded or told", async () => {
+  test("junk, trash, a folder the mailbox does not have, and replying or sending from a mailbox whose sign-in only reads are refused: nothing is written, recorded or told", async () => {
     const grantsBefore = await allGrants();
     const recordsBefore = (await records()).length;
     const toldBefore = told.length;
@@ -288,10 +290,18 @@ describe("an employee is let read chosen folders of the account's mailboxes", ()
       const r = await give(an, c, [inboxOf(c), folder]);
       assert.deepEqual([r.status, code(r)], [422, why], JSON.stringify(r.body));
     }
-    // What a change may say is the contract's: replying and sending are not offered yet, and a folder is the provider's id.
-    for (const more of [{ reply: true, recipients: ["boss@contoso.example"] }, { send: true, recipients: ["@contoso.example"] }, { recipients: ["boss@contoso.example"] }]) {
+    // What a change may say is the contract's: an allow-list only with replying or sending, replying and sending only
+    // with somebody to write to, and a folder is the provider's id.
+    for (const more of [{ recipients: ["boss@contoso.example"] }, { reply: true }, { send: true, recipients: [] }]) {
       const r = await give(an, ada, [MS.inbox], more);
       assert.equal(r.status, 400, JSON.stringify(r.body));
+    }
+    // A mailbox whose sign-in only reads: nobody is let reply or send from it.
+    assert.equal(ada.canSend, false);
+    for (const more of [{ reply: true, recipients: ["boss@contoso.example"] }, { send: true, recipients: ["@contoso.example"] }]) {
+      const r = await give(an, ada, [MS.inbox], more);
+      assert.deepEqual([r.status, code(r)], [409, "connection_cannot_send"], JSON.stringify(r.body));
+      assert.match(JSON.stringify(r.body), /sign-in does not let Orbit Web send mail/);
     }
     for (const folders of [["../me/messages"], [], [MS.inbox, MS.inbox]]) assert.equal((await give(an, ada, folders)).status, 400, JSON.stringify(folders));
     assert.equal((await change(b, an, { mailboxes: [{ connectionId: ada.id, enabled: false, folders: [MS.inbox] }] })).status, 400, "a mailbox turned off takes no folders");
@@ -299,6 +309,32 @@ describe("an employee is let read chosen folders of the account's mailboxes", ()
     assert.equal((await records()).length, recordsBefore, "nothing was recorded");
     await new Promise((r) => setTimeout(r, 50));
     assert.equal(told.length, toldBefore, "nothing was told");
+  });
+
+  test("on a mailbox whose sign-in sends, a person lets an employee reply and send -- each only to the addresses and whole domains named: kept, shown and recorded", async () => {
+    const s = ok<StartedEmailSignIn>(await send(b, "POST", "/api/email/sign-ins", { provider: "microsoft", send: true }), 201);
+    const ida = ok<EmailConnectionView>(await send(b, "POST", "/api/email/sign-ins/finish", fake.microsoft.signIn(s.authorizationUrl, IDA)));
+    assert.deepEqual([ida.canRead, ida.canSend], [true, true]);
+    const recordsBefore = (await records()).length;
+    ok<EmployeeAccess>(await give(an, ida, [MS.inbox], { reply: true, send: true, recipients: ["Boss@Contoso.example", "@fabrikam.example"] }));
+    const v = await viewOf(an, ida);
+    assert.deepEqual([v.enabled, v.canSend, v.reply, v.send, v.recipients], [true, true, true, true, ["boss@contoso.example", "@fabrikam.example"]]);
+    const [row] = await h.sql("SELECT may_reply, may_send, recipients FROM email.mailbox_grants WHERE account_id = $1 AND employee_id = $2 AND connection_id = $3 AND revoked_at IS NULL", [accountId, an.id, ida.id]);
+    assert.deepEqual([row?.may_reply, row?.may_send, row?.recipients], [true, true, ["boss@contoso.example", "@fabrikam.example"]]);
+    const written = (await records()).slice(recordsBefore);
+    assert.deepEqual(
+      written.map(([outcome, data]) => [outcome, data.setting, data.employeeId]),
+      [["authorized", `employee_access.mailbox.${ida.id}`, an.id]],
+    );
+    assert.match(String(written[0]?.[1].value), /replies/);
+    assert.match(String(written[0]?.[1].value), /new mail/);
+    assert.match(String(written[0]?.[1].value), /2 allowed recipients/);
+    // Replying alone narrows it: what may go out is what the grant says now.
+    ok<EmployeeAccess>(await give(an, ida, [MS.inbox], { reply: true, recipients: ["boss@contoso.example"] }));
+    const narrowed = await viewOf(an, ida);
+    assert.deepEqual([narrowed.reply, narrowed.send, narrowed.recipients], [true, false, ["boss@contoso.example"]]);
+    ok<EmployeeAccess>(await takeBack(an, ida));
+    assert.equal((await viewOf(an, ida)).enabled, false);
   });
 
   test("a change keeps the history: the grant given is revoked and the next written; taken back, it is revoked with its record -- and taking back what was never given records nothing", async () => {

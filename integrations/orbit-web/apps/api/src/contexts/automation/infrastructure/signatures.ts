@@ -137,7 +137,7 @@ export function readHeaders(kind: EventSourceKind, h: HeaderBag): HeaderReading 
     const password = basicPassword(one(h, "authorization"));
     return { ...NONE, password, problem: password === null ? "Send basic authentication whose password is the source's secret (the service hook's Basic authentication password)" : null };
   }
-  return { ...NONE, problem: "An internal source takes no webhook" };
+  return { ...NONE, problem: "This source takes no webhook" };
 }
 
 // Whether a generic webhook's signature time is within the source's tolerance of `nowMs`.

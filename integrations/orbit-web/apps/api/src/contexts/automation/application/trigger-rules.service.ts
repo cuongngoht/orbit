@@ -6,7 +6,8 @@
 //
 // A rule is held to what it names whenever its document says something new and whenever it is to take events again: its
 // source takes events of those types, its template revision is there and its input mapped whole, and its grant is in
-// force and covers the source, the template and the department the template's missions are started in. An event is held
+// force and covers the source, the template and the department the template's missions are started in -- and, for an
+// email source, its missions go to one employee by name who is let read the folder the source watches. An event is held
 // to all of it again when it comes (the dispatch), since anything may have changed meanwhile.
 //
 // A SIMULATION says what a document would do with an event -- one recorded, or a sample -- and decides nothing: it writes
@@ -43,6 +44,7 @@ import { AutomationGrantRepository } from "../infrastructure/grants.repository.j
 import { AutomationOfficeReader } from "../infrastructure/office.reader.js";
 import { TriggerRuleRepository } from "../infrastructure/rules.repository.js";
 import { EventSourceRepository } from "../infrastructure/sources.repository.js";
+import { EMAIL_SOURCES, mailboxGap, type EmailSources } from "./email-sources.port.js";
 
 const RULE = "Trigger rule";
 const now = (): string => new Date().toISOString();
@@ -62,6 +64,7 @@ export class TriggerRulesService {
     @Inject(MissionTemplatesService) private readonly templates: MissionTemplatesService,
     @Inject(AutomationOfficeReader) private readonly office: AutomationOfficeReader,
     @Inject(PolicyService) private readonly policy: PolicyService,
+    @Inject(EMAIL_SOURCES) private readonly mail: EmailSources,
   ) {}
 
   // ---- reading ------------------------------------------------------------------------------------------------------
@@ -141,6 +144,8 @@ export class TriggerRulesService {
     if (departmentId === null) throw unprocessable("department_not_granted", `Automation cannot start this work: ${NO_DEPARTMENT}.`);
     const gaps = grantGaps(grant.scope, { sourceId: d.sourceId, templateId: d.templateId, departmentId });
     if (gaps.length > 0) throw unprocessable("grant_scope", `The automation grant does not cover ${gapWords(gaps)}.`, { gaps });
+    const mailbox = source.kind === "email" ? await mailboxGap(this.mail, orbitId, d.sourceId, revision.document.target) : null;
+    if (mailbox !== null) throw unprocessable(mailbox.code, `Mail of ${source.name} cannot start this work: ${mailbox.words}.`);
   }
 
   // ---- simulating (writes nothing) -----------------------------------------------------------------------------------
@@ -181,6 +186,8 @@ export class TriggerRulesService {
       const limit = limitReached(grant.scope.limits, grant.usage);
       if (limit !== null) blockers.push(limitWords(limit, grant.scope.limits));
     }
+    const mailbox = source?.kind === "email" && revision !== null ? await mailboxGap(this.mail, orbitId, d.sourceId, revision.document.target) : null;
+    if (mailbox !== null) blockers.push(mailbox.words);
     // What the policy in effect would say now, asked as the dispatch would ask -- recording nothing.
     const policy = grant === null || departmentId === null ? null : await this.preview(orbitId, grant.id, departmentId);
     if (policy?.verdict === "deny") blockers.push(`the account's policy does not allow automation.execute (${policy.reasonCodes.join(", ")})`);

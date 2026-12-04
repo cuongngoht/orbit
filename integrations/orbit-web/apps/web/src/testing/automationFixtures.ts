@@ -41,6 +41,7 @@ export const eventSource = (over: Partial<EventSourceView> = {}): EventSourceVie
   revision: 1,
   settings: { maxBodyBytes: 262_144, toleranceSeconds: 300, matchesPerEvent: 3, eventTypes: [] },
   hookPath: `/api/v1/hooks/${SOURCE_HOOK}`,
+  mailbox: null,
   secretSetAt: MADE,
   previousSecretUntil: null,
   lastEventAt: "2026-11-21T08:30:00.000Z",

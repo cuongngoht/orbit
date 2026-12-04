@@ -70,9 +70,23 @@ describe("an empty PostgreSQL database becomes Orbit Web's", () => {
   });
 
   test("what a record of automation, the Enterprise API or email names of its account -- an approval, a department, a template revision, a connection too -- is tied to it by a key that starts with account_id", async () => {
-    // What names no row of Orbit Web's: a sender's own ids, and a policy decision (kept in the audit chain). And a
-    // mailbox sign-in's browser session, which is never followed: the finish matches it to the caller's own session.
-    const NAMES_NO_ROW = new Set(["automation.incoming_events.correlation_id", "automation.incoming_events.external_event_id", "automation.trigger_executions.decision_id", "enterprise.requests.decision_id", "email.sign_ins.session_id"]);
+    // What names no row of Orbit Web's: a sender's own ids, a policy decision (kept in the audit chain), and a mail
+    // provider's own ids for a message, a thread or a folder, or a Message-ID. And a mailbox sign-in's browser session,
+    // which is never followed: the finish matches it to the caller's own session.
+    const NAMES_NO_ROW = new Set([
+      "automation.incoming_events.correlation_id",
+      "automation.incoming_events.external_event_id",
+      "automation.trigger_executions.decision_id",
+      "enterprise.requests.decision_id",
+      "email.sign_ins.session_id",
+      "email.outbound.decision_id",
+      "email.outbound.internet_message_id",
+      "email.outbound.original_message_id",
+      "email.outbound.provider_message_id",
+      "email.outbound.provider_thread_id",
+      "email.sync_state.folder_id",
+      "email.watched_folders.folder_id",
+    ]);
     const columns = await db.query(
       `SELECT c.table_schema AS s, c.table_name AS t, c.column_name AS col FROM information_schema.columns c
          JOIN information_schema.tables x ON x.table_schema = c.table_schema AND x.table_name = c.table_name AND x.table_type = 'BASE TABLE'

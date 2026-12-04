@@ -19,6 +19,7 @@
 // causal depth), and an event deeper than AUTOMATION_LIMITS.maxCausalDepth starts nothing.
 import type { Checked } from "./validate.js";
 import { checkTemplateInput, isWorkforceId, TEMPLATE_LIMITS, utf8Length, type MissionTarget, type TemplateInput, type TemplateInputSchema } from "./workforce.js";
+import { isMailFolderId, type EmailConnectionState, type EmailProviderKind } from "./email.js";
 
 const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
 // eslint-disable-next-line no-control-regex -- control characters are what is refused
@@ -96,8 +97,10 @@ export const AUTOMATION_LIMITS = {
 // repository's or organization's webhook, JSON or form-encoded (X-Hub-Signature-256 over the body alone, X-GitHub-Delivery,
 // X-GitHub-Event). `azure_devops`: an Azure DevOps service hook (Web Hooks), sent with basic authentication whose password
 // is the source's secret -- the event's own id and type are read from what it sends. `internal`: Orbit Web's own facts,
-// of an account's own work.
-export const EVENT_SOURCE_KINDS = ["generic_webhook", "github", "azure_devops", "internal"] as const;
+// of an account's own work. `email`: the mail that arrives in one folder (Microsoft) or label (Gmail) of a mailbox the
+// account connected, read by Orbit Web's own sync as the mailbox's own sign-in -- what each mail is (who sent it, to
+// whom, its subject, when), never what it says. Neither of the last two has an address or a secret.
+export const EVENT_SOURCE_KINDS = ["generic_webhook", "github", "azure_devops", "internal", "email"] as const;
 export type EventSourceKind = (typeof EVENT_SOURCE_KINDS)[number];
 export const WEBHOOK_SOURCE_KINDS: readonly EventSourceKind[] = ["generic_webhook", "github", "azure_devops"];
 export const isWebhookKind = (k: EventSourceKind): boolean => WEBHOOK_SOURCE_KINDS.includes(k);
@@ -105,6 +108,11 @@ export const isWebhookKind = (k: EventSourceKind): boolean => WEBHOOK_SOURCE_KIN
 // Orbit Web's own facts an internal source may take: a mission completed (its root result accepted by the owner).
 export const INTERNAL_EVENT_TYPES = ["MissionCompleted"] as const;
 export type InternalEventType = (typeof INTERNAL_EVENT_TYPES)[number];
+// What an email source takes: a mail received in its folder after the source was made.
+export const EMAIL_EVENT_TYPES = ["MailReceived"] as const;
+export type EmailEventType = (typeof EMAIL_EVENT_TYPES)[number];
+// The event types a source that is not a webhook takes, by its kind (a webhook's rules choose its own).
+export const OWN_EVENT_TYPES: Partial<Record<EventSourceKind, readonly string[]>> = { internal: INTERNAL_EVENT_TYPES, email: EMAIL_EVENT_TYPES };
 
 // What a webhook's address is, under the Enterprise API's door: this prefix and the source's id.
 export const HOOK_PATH_PREFIX = "/api/v1/hooks/";
@@ -116,7 +124,7 @@ export interface EventSourceSettings {
   toleranceSeconds: number;
   // How many rules one event of it may start work through (a rule beyond, matched too, is skipped and says so).
   matchesPerEvent: number;
-  // An internal source's: the facts it takes (empty for a webhook).
+  // An internal or an email source's: the event types it takes, of OWN_EVENT_TYPES (empty for a webhook).
   eventTypes: string[];
 }
 
@@ -134,6 +142,8 @@ export interface EventSourceView {
   settings: EventSourceSettings;
   // A webhook's address on this Orbit Web (its path; the page puts it after the address the outside reaches it by).
   hookPath: string | null;
+  // An email source's mailbox folder, and how Orbit Web's sync of it stands (null: not an email source).
+  mailbox: SourceMailboxView | null;
   // When its signing secret was made, and until when the one it replaced still verifies (null: none does).
   secretSetAt: string | null;
   previousSecretUntil: string | null;
@@ -145,6 +155,32 @@ export interface EventSourceView {
   createdAt: string;
   updatedAt: string;
   version: number;
+}
+
+// The folder an email source watches, fixed when it was made.
+export interface SourceMailboxView {
+  connectionId: string;
+  provider: EmailProviderKind;
+  // The mailbox's address, and the state of its connection: a source whose mailbox's sign-in does not work takes nothing
+  // until a person signs in to it again -- and nothing ever again once it was disconnected (connecting the mailbox again
+  // is a new connection, and a new source).
+  mailbox: string;
+  connectionState: EmailConnectionState;
+  // The provider's id for the folder (Microsoft) or the label (Gmail), and its name when the source was made.
+  folderId: string;
+  folderName: string;
+  // How Orbit Web's sync of the folder stands: when it last read it through (null: not yet), how many times in a row it
+  // could not since, and why the last time; how many times the provider lost its place, so it read again from shortly
+  // before the last mail it took.
+  lastSyncedAt: string | null;
+  failures: number;
+  lastError: string | null;
+  resyncs: number;
+  // How many arrived messages it passed over -- the provider would not give them as they arrived (an answer larger than
+  // Orbit Web reads, a refusal), or kept failing to run after run -- so the mail after them was not held up; and why the
+  // last one was (null: none was). A message passed over is no event.
+  passedOver: number;
+  lastPassedOver: string | null;
 }
 
 export interface EventSourceRevisionView {
@@ -159,6 +195,14 @@ export interface CreateEventSourceRequest {
   description: string;
   kind: EventSourceKind;
   settings: EventSourceSettings;
+  // An email source's (and only its): the connection and the folder (Microsoft) or label (Gmail) it watches, by the
+  // provider's id as GET /api/email/connections/:id/folders lists them -- never junk or trash. Fixed for ever.
+  mailbox?: SourceMailboxRequest | null;
+}
+
+export interface SourceMailboxRequest {
+  connectionId: string;
+  folderId: string;
 }
 
 // PATCH /api/automation/sources/:id (If-Match): a new name or description, paused, active again or retired (for ever),
@@ -176,7 +220,7 @@ export interface RotateSourceSecretRequest {
   keepPreviousHours: number;
 }
 
-// The one answer that holds a source's secret: shown once, never again (null: an internal source has none).
+// The one answer that holds a source's secret: shown once, never again (null: an internal or an email source has none).
 export interface EventSourceWithSecret {
   source: EventSourceView;
   secret: string | null;
@@ -197,8 +241,9 @@ export const INCOMING_EVENT_STATES = ["received", "evaluated", "ignored"] as con
 export type IncomingEventState = (typeof INCOMING_EVENT_STATES)[number];
 
 // Why a recorded event starts nothing: larger than its source takes, sent while its source was paused, not a JSON object,
-// or too many automated steps deep.
-export const IGNORED_REASONS = ["too_large", "source_paused", "unparseable", "too_deep"] as const;
+// too many automated steps deep -- or, of a mailbox, a mail the mailbox sent itself (or one Orbit Web sent), or one a
+// machine answered by itself (an automatic reply, a bulk mailing).
+export const IGNORED_REASONS = ["too_large", "source_paused", "unparseable", "too_deep", "own_mail", "auto_reply"] as const;
 export type IgnoredReason = (typeof IGNORED_REASONS)[number];
 
 export interface IncomingEventView {
@@ -489,7 +534,7 @@ export function defaultSourceSettings(kind: EventSourceKind): EventSourceSetting
     maxBodyBytes: AUTOMATION_LIMITS.maxBodyBytesDefault,
     toleranceSeconds: AUTOMATION_LIMITS.toleranceSecondsDefault,
     matchesPerEvent: AUTOMATION_LIMITS.matchesPerEventDefault,
-    eventTypes: kind === "internal" ? [...INTERNAL_EVENT_TYPES] : [],
+    eventTypes: [...(OWN_EVENT_TYPES[kind] ?? [])],
   };
 }
 
@@ -505,15 +550,32 @@ export function checkSourceSettings(kind: EventSourceKind, v: unknown): Checked<
   if (v.toleranceSeconds !== undefined && !intIn(v.toleranceSeconds, L.toleranceSecondsMin, L.toleranceSecondsMax)) errors.push(`settings.toleranceSeconds must be ${L.toleranceSecondsMin}-${L.toleranceSecondsMax}`);
   if (v.matchesPerEvent !== undefined && !intIn(v.matchesPerEvent, 1, L.matchesPerEventMax)) errors.push(`settings.matchesPerEvent must be 1-${L.matchesPerEventMax}`);
   const types = v.eventTypes ?? d.eventTypes;
-  if (kind === "internal") {
-    if (!Array.isArray(types) || types.length === 0 || !types.every((t) => (INTERNAL_EVENT_TYPES as readonly unknown[]).includes(t))) errors.push(`settings.eventTypes must be one or more of ${INTERNAL_EVENT_TYPES.join(", ")}`);
-  } else if (!Array.isArray(types) || types.length > 0) errors.push("settings.eventTypes is for an internal source: a webhook's rules choose its event types");
+  const own = OWN_EVENT_TYPES[kind];
+  if (own !== undefined) {
+    if (!Array.isArray(types) || types.length === 0 || !types.every((t) => own.includes(t as string))) errors.push(`settings.eventTypes must be one or more of ${own.join(", ")}`);
+  } else if (!Array.isArray(types) || types.length > 0) errors.push("settings.eventTypes is for an internal or an email source: a webhook's rules choose its event types");
   return checked(errors, () => ({
     maxBodyBytes: (v.maxBodyBytes as number | undefined) ?? d.maxBodyBytes,
     toleranceSeconds: (v.toleranceSeconds as number | undefined) ?? d.toleranceSeconds,
     matchesPerEvent: (v.matchesPerEvent as number | undefined) ?? d.matchesPerEvent,
-    eventTypes: kind === "internal" ? INTERNAL_EVENT_TYPES.filter((t) => (types as unknown[]).includes(t)) : [],
+    eventTypes: own === undefined ? [] : own.filter((t) => (types as unknown[]).includes(t)),
   }));
+}
+
+// An email source's folder: required of an email source, refused of any other.
+function checkSourceMailbox(kind: EventSourceKind, v: unknown, errors: string[]): SourceMailboxRequest | null {
+  if (kind !== "email") {
+    if (v !== undefined && v !== null) errors.push("mailbox is an email source's: the folder it watches");
+    return null;
+  }
+  if (!isRecord(v)) {
+    errors.push("mailbox must say which mailbox connection, and which of its folders (Microsoft) or labels (Gmail), the source watches");
+    return null;
+  }
+  errors.push(...unknownFields(v, ["connectionId", "folderId"]).map((e) => `mailbox: ${e}`));
+  if (!isWorkforceId(v.connectionId)) errors.push("mailbox.connectionId must be a mailbox connection's id");
+  if (!isMailFolderId(v.folderId)) errors.push("mailbox.folderId must be a folder's (or a label's) id, as the mailbox's folders list it");
+  return { connectionId: String(v.connectionId), folderId: String(v.folderId) };
 }
 
 function nameAndDescription(body: Record<string, unknown>, errors: string[], required: boolean): { name: string | undefined; description: string | undefined } {
@@ -527,12 +589,13 @@ function nameAndDescription(body: Record<string, unknown>, errors: string[], req
 
 export function checkCreateEventSource(body: unknown): Checked<CreateEventSourceRequest> {
   if (!isRecord(body)) return NOT_OBJECT;
-  const errors = unknownFields(body, ["name", "description", "kind", "settings"]);
+  const errors = unknownFields(body, ["name", "description", "kind", "settings", "mailbox"]);
   const { name, description } = nameAndDescription(body, errors, true);
   if (!isEventSourceKind(body.kind)) return { ok: false, errors: [...errors, `kind must be one of ${EVENT_SOURCE_KINDS.join(", ")}`] };
   const settings = checkSourceSettings(body.kind, body.settings);
   if (!settings.ok) errors.push(...settings.errors);
-  return checked(errors, () => ({ name: name as string, description: description as string, kind: body.kind as EventSourceKind, settings: (settings as { ok: true; value: EventSourceSettings }).value }));
+  const mailbox = checkSourceMailbox(body.kind, body.mailbox, errors);
+  return checked(errors, () => ({ name: name as string, description: description as string, kind: body.kind as EventSourceKind, settings: (settings as { ok: true; value: EventSourceSettings }).value, ...(mailbox === null ? {} : { mailbox }) }));
 }
 
 // A source's kind never changes, so its settings are checked against the kind the server keeps (`kind`).

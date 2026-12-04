@@ -54,10 +54,28 @@ test("a source refuses what it does not take: another field, another kind, setti
   refused(checkCreateEventSource({ name: "x", kind: "github", secret: "mine" }), /secret is not a field/);
   refused(checkCreateEventSource({ name: "x", kind: "github", settings: { maxBodyBytes: AUTOMATION_LIMITS.maxBodyBytesMax + 1 } }), /maxBodyBytes must be 1024-1048576/);
   refused(checkCreateEventSource({ name: "x", kind: "generic_webhook", settings: { toleranceSeconds: 5 } }), /toleranceSeconds must be 30-900/);
-  refused(checkCreateEventSource({ name: "x", kind: "github", settings: { eventTypes: ["push"] } }), /eventTypes is for an internal source/);
+  refused(checkCreateEventSource({ name: "x", kind: "github", settings: { eventTypes: ["push"] } }), /eventTypes is for an internal or an email source/);
   refused(checkCreateEventSource({ name: "x", kind: "internal", settings: { eventTypes: [] } }), /eventTypes must be one or more of MissionCompleted/);
   refused(checkCreateEventSource({ name: "x", kind: "internal", settings: { eventTypes: ["AssignmentAccepted"] } }), /eventTypes/);
   refused(checkCreateEventSource([]), /JSON object/);
+});
+
+test("an email source watches one folder of one mailbox connection, named when it is made, and takes mail received in it", () => {
+  const connectionId = "4b0d5f8e-6c1a-4f3e-9b8a-1d2c3e4f5a6b";
+  const s = ok(checkCreateEventSource({ name: "Support inbox", kind: "email", mailbox: { connectionId, folderId: "AAMkAGInbox=" } }));
+  assert.deepEqual(s, { name: "Support inbox", description: "", kind: "email", settings: defaultSourceSettings("email"), mailbox: { connectionId, folderId: "AAMkAGInbox=" } });
+  assert.deepEqual(s.settings.eventTypes, ["MailReceived"]);
+  assert.deepEqual(ok(checkCreateEventSource({ name: "Labelled", kind: "email", settings: { eventTypes: ["MailReceived"] }, mailbox: { connectionId, folderId: "Label_12" } })).mailbox, { connectionId, folderId: "Label_12" });
+  refused(checkCreateEventSource({ name: "x", kind: "email" }), /mailbox must say which mailbox connection/);
+  refused(checkCreateEventSource({ name: "x", kind: "email", mailbox: { connectionId: "nope", folderId: "INBOX" } }), /mailbox.connectionId must be/);
+  refused(checkCreateEventSource({ name: "x", kind: "email", mailbox: { connectionId, folderId: "../INBOX" } }), /mailbox.folderId must be/);
+  refused(checkCreateEventSource({ name: "x", kind: "email", mailbox: { connectionId, folderId: "INBOX", query: "is:unread" } }), /mailbox: query is not a field/);
+  refused(checkCreateEventSource({ name: "x", kind: "email", mailbox: { connectionId, folderId: "INBOX" }, settings: { eventTypes: ["MissionCompleted"] } }), /eventTypes must be one or more of MailReceived/);
+  refused(checkCreateEventSource({ name: "x", kind: "github", mailbox: { connectionId, folderId: "INBOX" } }), /mailbox is an email source's/);
+  refused(checkCreateEventSource({ name: "x", kind: "internal", settings: { eventTypes: ["MailReceived"] } }), /eventTypes must be one or more of MissionCompleted/);
+  // Its folder is fixed when it is made: a change names none.
+  refused(checkUpdateEventSource({ mailbox: { connectionId, folderId: "INBOX" } }, "email"), /mailbox is not a field/);
+  assert.deepEqual(ok(checkUpdateEventSource({ settings: { matchesPerEvent: 5 } }, "email")).settings?.eventTypes, ["MailReceived"]);
 });
 
 test("a change names what it changes -- a source's kind is never one of them -- and its settings are held to the kind it is", () => {
@@ -67,7 +85,7 @@ test("a change names what it changes -- a source's kind is never one of them -- 
   refused(checkUpdateEventSource({}, "github"), /send a name, a description, a state or settings/);
   refused(checkUpdateEventSource({ kind: "internal" }, "github"), /kind is not a field/);
   refused(checkUpdateEventSource({ state: "deleted" }, "github"), /state must be one of active, paused, retired/);
-  refused(checkUpdateEventSource({ settings: { eventTypes: ["MissionCompleted"] } }, "github"), /eventTypes is for an internal source/);
+  refused(checkUpdateEventSource({ settings: { eventTypes: ["MissionCompleted"] } }, "github"), /eventTypes is for an internal or an email source/);
 });
 
 test("a new secret keeps the one it replaces for at most a week, and nothing else is asked", () => {

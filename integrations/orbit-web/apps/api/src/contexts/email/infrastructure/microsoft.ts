@@ -14,14 +14,28 @@
 // of a mailbox at once: Orbit Web asks three (`concurrency`). A way to a next page is Graph's own link, kept whole
 // (Graph says not to take it apart) and followed only to Graph, on the same path, with no parameter Orbit Web did not
 // send but the page's own.
+//
+// SENDING (P4-3): a mail Orbit Web wrote is handed to Graph whole, as MIME, and Graph keeps a copy in Sent Items. Graph
+// answers 202 -- it TOOK the mail, and nothing more: it names neither the message nor the Message-ID it went out with. A
+// reply's original is asked once more, for the headers its thread is continued by (`internetMessageHeaders`).
+//
+// WHAT ARRIVED IN A FOLDER (P4-3, an email source's sync): Graph's delta of the folder's messages, asking only for those
+// created in it (`changeType=created`: received there, or moved there -- with an immutable id, a moved message keeps
+// its id) and only for their ids. The first delta asks for what was received from a little before the source was made
+// (a received date is the one thing a delta filters on, and Graph may still answer one that does not match); a page's
+// `@odata.nextLink` leads to the rest of the round, and the round's last page names its `@odata.deltaLink`, where the
+// next round starts. Each is kept whole, as the cursor, and followed only to Graph, on that folder's own delta, with no
+// parameter but a delta's. A message deleted or moved out (`@removed`) is passed over. A sync state Graph no longer has
+// (410 Gone, or a code that says it lost it) is a lost cursor. Each message that arrived is read once, for who sent it
+// to whom, its subject, when, and its headers that tell a mail an automation sent -- never its text or a preview.
 import { EMAIL_LIMITS, isMailFolderId, type MailFolderKind } from "@orbit-web/contracts";
-import type { EmailIdentity, EmailProvider, EmailTokens, FolderStanding, MailAddress, MailAttachmentContent, MailAttachmentInfo, MailboxCall, MailFolder, MailFolders, MailMessage, MailPage, MailQuery, MailSummary } from "../application/email-provider.port.js";
+import type { EmailIdentity, EmailProvider, EmailTokens, FolderStanding, MailAddress, MailArrival, MailAttachmentContent, MailAttachmentInfo, MailboxCall, MailChanges, MailFolder, MailFolders, MailHeaders, MailMessage, MailPage, MailQuery, MailSent, MailSummary, MailToSend } from "../application/email-provider.port.js";
 import { EmailProviderError } from "../application/email-provider.port.js";
 import { isSafeQuery, queryDay, queryWords } from "../application/mail-query.js";
 import type { HttpAnswer, HttpPort } from "./http.js";
 import { parsed, retryAfterMs } from "./answers.js";
-import { addressOf, byKindThenName, clipped, contentTypeOf, cut, dateOf, idOf, listOf, MAIL_BOUNDS, messageIdOf, readProblemOf, recordOf, sizeOf } from "./mail-fields.js";
-import { exchangeCode, refreshTokens, type OAuthClient, type OAuthServer } from "./oauth.js";
+import { addressOf, byKindThenName, clipped, contentTypeOf, cut, dateOf, idOf, listOf, MAIL_BOUNDS, mailHeadersOf, messageIdOf, readProblemOf, recordOf, sizeOf } from "./mail-fields.js";
+import { exchangeCode, problemOf, refreshTokens, type OAuthClient, type OAuthServer } from "./oauth.js";
 
 export const GRAPH = "https://graph.microsoft.com/v1.0";
 const GRAPH_ORIGIN = "https://graph.microsoft.com";
@@ -74,6 +88,23 @@ const MARKS_MS = 60 * 60_000;
 const PAGE_PARAMETERS = new Set(["$skip", "$skiptoken"]);
 // How much of an attachment's description Graph may answer (it holds no content: `$select` leaves it out).
 const DESCRIPTION_BYTES = 256 * 1024;
+// How much of the answer to a mail handed over to send Orbit Web reads (Graph answers none; an error, a few lines).
+const SEND_ANSWER_BYTES = 64 * 1024;
+// A message's header fields, as Graph lists them all (it reads no single one): read no further than this.
+const HEADER_ANSWER_BYTES = 1024 * 1024;
+// What a delta asks of each message (Graph names a message by its id; the date shows what the filter let through).
+const DELTA_FIELDS = "id,receivedDateTime";
+// The parameters a delta's links may carry: those of the first delta, and Graph's own tokens.
+const DELTA_PARAMETERS = new Set(["changeType", "$select", "$filter", "$orderby", "$top", "$skiptoken", "$deltatoken"]);
+// How long before the moment asked a first delta asks from: what was received then is still read, whatever the
+// difference between Orbit Web's clock and Microsoft's.
+export const DELTA_MARGIN_MS = 5 * 60_000;
+// The codes Graph says it no longer has a delta's sync state by (else 410 Gone).
+const LOST_CODES = new Set(["syncStateNotFound", "syncStateInvalid", "resyncRequired"]);
+// The most ids one page of a delta is read for (Graph pages by the size asked: odata.maxpagesize).
+export const DELTA_IDS = 1000;
+// What an arrived message is read for: never its text or its preview.
+const ARRIVAL_FIELDS = "id,parentFolderId,from,toRecipients,ccRecipients,replyTo,subject,receivedDateTime,hasAttachments,internetMessageId,conversationId,internetMessageHeaders";
 
 export const microsoftServer = (tenant: string): OAuthServer => ({
   issuer: `https://login.microsoftonline.com/${tenant}/v2.0`,
@@ -104,6 +135,8 @@ interface Ask {
   maxBytes?: number;
   // A 404 is an answer: there is no such thing (null).
   missing?: boolean;
+  // A sync state Graph no longer has is an answer: the cursor is lost (null).
+  lost?: boolean;
 }
 
 // The provider's direct line: identity is asked while a sign-in finishes, before any mailbox's turn exists.
@@ -245,6 +278,93 @@ export class MicrosoftMail implements EmailProvider {
     if (raw === null) return null;
     if (raw.body.length > maxBytes) throw new EmailProviderError("refused", `${what}: it is larger than ${maxBytes} bytes`);
     return { name: info.name, contentType: info.contentType, bytes: raw.body };
+  }
+
+  // A message's headers, as Graph lists them (`internetMessageHeaders`, only ever given when asked for by name): those
+  // Orbit Web reads.
+  async headers(call: MailboxCall, messageId: string): Promise<MailHeaders | null> {
+    const what = "Reading the message's headers";
+    const path = `${GRAPH}/me/messages/${encodeURIComponent(idOrRefused(messageId, `${what}: that is not a message's id`))}`;
+    const v = await this.json(call, `${path}?${query({ $select: "internetMessageHeaders" })}`, { what, missing: true, maxBytes: HEADER_ANSWER_BYTES });
+    return v === null ? null : mailHeadersOf(v.internetMessageHeaders);
+  }
+
+  // Graph asking Orbit Web to wait (429) took nothing; a failure on its side (any 5xx, 503 too) or an answer that never
+  // arrived may have sent the mail -- it is never handed over again blindly.
+  async send(call: MailboxCall, mail: MailToSend): Promise<MailSent> {
+    const what = "Sending the mail";
+    const headers = { authorization: `Bearer ${call.accessToken}`, "content-type": "text/plain", accept: "application/json" };
+    let answer: HttpAnswer;
+    try {
+      answer = await call.turn(() => this.http({ method: "POST", url: `${GRAPH}/me/sendMail`, headers, body: Buffer.from(mail.mime, "utf8").toString("base64"), maxBytes: SEND_ANSWER_BYTES }));
+    } catch (err) {
+      // An answer larger than Orbit Web reads still came after the mail was handed over: whether it was sent is not known.
+      throw problemOf(err, what);
+    }
+    if (answer.status >= 200 && answer.status < 300) return { messageId: null, internetMessageId: null, threadId: null };
+    if (answer.status === 401) throw new EmailProviderError("auth", `${what}: Microsoft Graph no longer honours this sign-in (401)`);
+    if (answer.status === 429) throw new EmailProviderError("throttled", `${what}: Microsoft Graph asks Orbit Web to wait (429)`, retryAfterMs(answer.headers["retry-after"]));
+    if (answer.status >= 500) throw new EmailProviderError("unknown", `${what}: Microsoft Graph failed (${answer.status}), and whether it sent the mail is not known`);
+    throw new EmailProviderError("refused", `${what}: Microsoft Graph refused it (${answer.status}${graphCode(answer.body)})`);
+  }
+
+  // The folder's delta, from `since` less DELTA_MARGIN_MS (to the second: the form Graph's filter takes) -- built, not
+  // asked: the first round asks it. (async, so that a refusal is a rejection, never a throw.)
+  async syncStart(_call: MailboxCall, folderId: string, since: string): Promise<string> {
+    const at = Date.parse(since);
+    if (!Number.isFinite(at)) throw new EmailProviderError("refused", "Starting to read the folder's changes: that is not a moment");
+    const from = `${new Date(Math.max(0, at - DELTA_MARGIN_MS)).toISOString().slice(0, 19)}Z`;
+    return `${this.folderPath(folderId)}/messages/delta?${query({ changeType: "created", $select: DELTA_FIELDS, $filter: `receivedDateTime ge ${from}` })}`;
+  }
+
+  // What arrived in the folder from the cursor on. A cursor Orbit Web does not follow -- one it holds, or the way on Graph
+  // gave -- is a lost one, never a refusal: asked again it would be refused for ever, and the folder read no further; the
+  // sync starts the folder afresh instead.
+  async changes(call: MailboxCall, folderId: string, cursor: string, limit: number): Promise<MailChanges> {
+    const what = "Reading what arrived in the folder";
+    const followed = deltaFollowed(cursor, folderId);
+    if (followed === null) return { lost: true };
+    const answer = await this.ask(call, followed, { what, accept: "application/json", prefer: `${IMMUTABLE}, odata.maxpagesize=${pageSize(limit)}`, lost: true });
+    if (answer === null) return { lost: true };
+    const body = parsed(answer.body);
+    if (body === null) throw new EmailProviderError("unavailable", `${what}: Microsoft Graph's answer was not JSON`);
+    const arrived = new Set<string>();
+    for (const v of listOf(body.value)) {
+      const m = recordOf(v);
+      const id = Object.hasOwn(m, "@removed") ? null : idOf(m.id);
+      if (id !== null && arrived.size < DELTA_IDS) arrived.add(id);
+    }
+    const next = body["@odata.nextLink"];
+    const delta = body["@odata.deltaLink"];
+    const way = typeof next === "string" ? next : typeof delta === "string" ? delta : null;
+    if (way === null) throw new EmailProviderError("unavailable", `${what}: Microsoft Graph's answer gave no way on`);
+    const on = deltaFollowed(way, folderId);
+    return on === null ? { lost: true } : { lost: false, arrived: [...arrived], cursor: on, more: typeof next === "string" };
+  }
+
+  async arrival(call: MailboxCall, messageId: string): Promise<MailArrival | null> {
+    const what = "Reading the mail that arrived";
+    const path = `${GRAPH}/me/messages/${encodeURIComponent(idOrRefused(messageId, `${what}: that is not a message's id`))}`;
+    const v = await this.json(call, `${path}?${query({ $select: ARRIVAL_FIELDS })}`, { what, missing: true, maxBytes: HEADER_ANSWER_BYTES });
+    if (v === null) return null;
+    const id = idOf(v.id);
+    if (id === null) throw new EmailProviderError("refused", `${what}: Microsoft Graph's answer named no message`);
+    const folder = idOf(v.parentFolderId);
+    return {
+      id,
+      folderIds: folder === null ? [] : [folder],
+      setAside: false,
+      from: recipientOf(v.from),
+      to: recipientsOf(v.toRecipients),
+      cc: recipientsOf(v.ccRecipients),
+      replyTo: recipientsOf(v.replyTo),
+      subject: clipped(v.subject, MAIL_BOUNDS.subject),
+      receivedAt: dateOf(v.receivedDateTime),
+      hasAttachments: typeof v.hasAttachments === "boolean" ? v.hasAttachments : null,
+      internetMessageId: messageIdOf(v.internetMessageId),
+      threadId: idOf(v.conversationId),
+      headers: mailHeadersOf(v.internetMessageHeaders),
+    };
   }
 
   // A folder's own address at Graph.
@@ -401,6 +521,7 @@ export class MicrosoftMail implements EmailProvider {
       throw readProblemOf(err, o.what, "Microsoft Graph");
     }
     if (answer.status === 404 && o.missing === true) return null;
+    if (o.lost === true && isLostSync(answer)) return null;
     if (answer.status === 401) throw new EmailProviderError("auth", `${o.what}: Microsoft Graph no longer honours this sign-in (401)`);
     if (answer.status === 429 || answer.status === 503) throw new EmailProviderError("throttled", `${o.what}: Microsoft Graph asks Orbit Web to wait (${answer.status})`, retryAfterMs(answer.headers["retry-after"]));
     if (answer.status >= 500) throw new EmailProviderError("unavailable", `${o.what}: Microsoft Graph failed (${answer.status})`);
@@ -410,9 +531,49 @@ export class MicrosoftMail implements EmailProvider {
 }
 
 // Graph's own error code (`ErrorAccessDenied`, …), when it gave one in the letters a code is written in.
-function graphCode(body: Buffer): string {
+function graphCodeOf(body: Buffer): string | null {
   const code = (parsed(body)?.error as { code?: unknown } | undefined)?.code;
-  return typeof code === "string" && /^[A-Za-z][A-Za-z0-9_.]{0,63}$/.test(code) ? `, ${code}` : "";
+  return typeof code === "string" && /^[A-Za-z][A-Za-z0-9_.]{0,63}$/.test(code) ? code : null;
+}
+
+function graphCode(body: Buffer): string {
+  const code = graphCodeOf(body);
+  return code === null ? "" : `, ${code}`;
+}
+
+// A delta's sync state Graph no longer has: 410 Gone, or a refusal whose code says so.
+function isLostSync(answer: HttpAnswer): boolean {
+  if (answer.status === 410) return true;
+  return answer.status >= 400 && answer.status < 500 && LOST_CODES.has(graphCodeOf(answer.body) ?? "");
+}
+
+// The folder a delta link is of (its id decoded), as Graph writes one -- `me/mailFolders/<id>/messages/delta` as Orbit
+// Web asks it, `me/mailfolders('<id>')/messages/delta` as Graph gives it back, the signed-in user as `me` or as theirs
+// by id -- or null for any other path.
+export function deltaFolderOf(pathname: string): string | null {
+  const m = /^\/v1\.0\/(?:me|users\/[^/]+|users\('[^'/]+'\))\/mailfolders(?:\('([^']+)'\)|\/([^/()']+))\/messages\/delta$/i.exec(pathname.replace(/%27/gi, "'"));
+  if (m === null) return null;
+  try {
+    return decodeURIComponent(m[1] ?? m[2] ?? "");
+  } catch {
+    return null;
+  }
+}
+
+// A link Graph gave to a folder's delta (or Orbit Web built), followed only when it is Graph's, on that folder's delta,
+// with no parameter but a delta's, none twice (null: it is not followed).
+function deltaFollowed(link: string, folderId: string): string | null {
+  if (link.length > MAIL_BOUNDS.next) return null;
+  let url: URL;
+  try {
+    url = new URL(link);
+  } catch {
+    return null;
+  }
+  const names = [...url.searchParams.keys()];
+  const foreign = names.some((n) => !DELTA_PARAMETERS.has(n)) || new Set(names).size !== names.length;
+  if (url.origin !== GRAPH_ORIGIN || url.username !== "" || url.password !== "" || url.hash !== "" || foreign || deltaFolderOf(url.pathname) !== folderId) return null;
+  return url.href;
 }
 
 // A message's or an attachment's id as Orbit Web asks Graph for it, or refused.

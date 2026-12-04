@@ -168,7 +168,7 @@ describe("maintenance", () => {
     }
     const eventsBefore = Number((await h.sql("SELECT count(*) AS n FROM workforce.events"))[0]?.n);
 
-    assert.deepEqual(await maintenance.retention(), { inbox: 2, idempotencyKeys: 1, jobs: 2, rateWindows: 1, eventFields: 1, events: 1, signIns: 1 });
+    assert.deepEqual(await maintenance.retention(), { inbox: 2, idempotencyKeys: 1, jobs: 2, rateWindows: 1, eventFields: 1, events: 1, signIns: 1, outboundDrafts: 0, outboundTexts: 0 });
     assert.deepEqual((await h.sql("SELECT state_digest FROM email.sign_ins WHERE account_id = $1", [accountId])).map((r) => String(r.state_digest)[0]), ["b"], "a sign-in still under way is kept");
     const incoming = await h.sql("SELECT external_event_id, projection IS NOT NULL AS said, projection_cleared_at IS NOT NULL AS cleared FROM automation.incoming_events WHERE source_id = $1 ORDER BY external_event_id", [source]);
     assert.deepEqual(
@@ -195,7 +195,7 @@ describe("maintenance", () => {
     assert.deepEqual([data.inbox, data.idempotencyKeys, data.jobs, data.rateWindows, data.eventFields, data.events, data.signIns], [2, 1, 2, 1, 1, 1, 1]);
     assert.equal(typeof data.inboxBefore, "string");
 
-    assert.deepEqual(await maintenance.retention(), { inbox: 0, idempotencyKeys: 0, jobs: 0, rateWindows: 0, eventFields: 0, events: 0, signIns: 0 });
+    assert.deepEqual(await maintenance.retention(), { inbox: 0, idempotencyKeys: 0, jobs: 0, rateWindows: 0, eventFields: 0, events: 0, signIns: 0, outboundDrafts: 0, outboundTexts: 0 });
     assert.equal((await h.sql("SELECT count(*) AS n FROM governance.audit_events WHERE event_type = 'maintenance.retention'"))[0]?.n, 1, "a run that removes nothing says nothing");
   });
 

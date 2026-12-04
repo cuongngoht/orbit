@@ -116,6 +116,7 @@ import { EventSourcesService } from "./automation/application/event-sources.serv
 import { EventKeeper } from "./automation/application/event-keeper.js";
 import { HookIntakeService } from "./automation/application/hook-intake.service.js";
 import { InternalEvents } from "./automation/application/internal-events.consumer.js";
+import { MailEventKeeper } from "./automation/application/mail-events.js";
 import { IncomingEventRepository } from "./automation/infrastructure/events.repository.js";
 import { EventSourceRepository } from "./automation/infrastructure/sources.repository.js";
 import { AutomationGrantsService } from "./automation/application/automation-grants.service.js";
@@ -134,16 +135,24 @@ import { HooksController } from "./automation/presentation/hooks.controller.js";
 import { EmailAccess } from "./email/application/email-access.js";
 import { EmailBroker } from "./email/application/email-broker.js";
 import { EmailConnectionsService } from "./email/application/email-connections.service.js";
+import { EmailSendTools } from "./email/application/email-send-tools.js";
 import { EMAIL_PROVIDERS } from "./email/application/email-provider.port.js";
 import { MailboxGrantsService } from "./email/application/mailbox-grants.service.js";
 import { MailCursors } from "./email/application/mail-cursors.js";
 import { MailboxReader } from "./email/application/mailbox-reader.js";
+import { MAIL_EVENTS } from "./email/application/mail-events.port.js";
+import { MailSync } from "./email/application/mail-sync.js";
 import { MailboxTurns } from "./email/application/mailbox-turns.js";
+import { OutboundService } from "./email/application/outbound.service.js";
+import { SourceFolders } from "./email/application/source-folders.js";
 import { EmailConnectionRepository } from "./email/infrastructure/connections.repository.js";
 import { MailDocuments } from "./email/infrastructure/mail-documents.js";
 import { MailboxGrantRepository } from "./email/infrastructure/mailbox-grants.repository.js";
+import { OutboundRepository } from "./email/infrastructure/outbound.repository.js";
 import { emailProvidersOf } from "./email/infrastructure/providers.js";
 import { EmailSignInRepository } from "./email/infrastructure/sign-ins.repository.js";
+import { WatchedFolderRepository } from "./email/infrastructure/watched-folders.repository.js";
+import { EMAIL_SOURCES } from "./automation/application/email-sources.port.js";
 import { EmailController } from "./email/presentation/email.controller.js";
 
 const PROVIDERS: Provider[] = [
@@ -204,6 +213,7 @@ const PROVIDERS: Provider[] = [
   EventKeeper,
   HookIntakeService,
   InternalEvents,
+  MailEventKeeper,
   AutomationGrantRepository,
   TriggerRuleRepository,
   TriggerExecutionRepository,
@@ -213,8 +223,8 @@ const PROVIDERS: Provider[] = [
   TriggerDispatchService,
   TriggerExecutionsService,
   // email (0.8.2): the account's mailbox connections, the sign-ins that connect them, what each employee may read of them
-  // (filling the Access page's mailboxes), and the email tools that read them; every read of a mailbox takes its turn
-  // among that mailbox's reads
+  // (filling the Access page's mailboxes), the email tools that read them, and the mail employees propose with the tools
+  // that propose it; every read of a mailbox -- and every hand-over of a mail -- takes its turn among that mailbox's calls
   EmailConnectionRepository,
   EmailSignInRepository,
   EmailAccess,
@@ -222,10 +232,16 @@ const PROVIDERS: Provider[] = [
   MailboxGrantRepository,
   { provide: MailboxTurns, useFactory: () => new MailboxTurns() },
   MailboxReader,
+  MailSync,
   MailboxGrantsService,
   MailCursors,
   MailDocuments,
   EmailBroker,
+  OutboundRepository,
+  OutboundService,
+  EmailSendTools,
+  WatchedFolderRepository,
+  SourceFolders,
   // execution
   RunRepository,
   RunRequests,
@@ -273,7 +289,7 @@ export class OfficeModule {
       ...(bound.has(SANDBOX_PROVIDER) ? [] : [{ provide: SANDBOX_PROVIDER, useFactory: (config: AppConfig, inputs: AttemptInputs, process: ProcessPort) => sandboxProviderOf(config, (p) => inputs.read(p), process), inject: [APP_CONFIG, AttemptInputs, AGENT_PROCESS_PORT] }]),
       ...(bound.has(CONNECTION_SECRETS) ? [] : [{ provide: CONNECTION_SECRETS, useExisting: CredentialStore }]),
       // An employee's tools beyond everyone's: the connectors', the knowledge bases' and the mailboxes' it was let use.
-      ...(bound.has(CONNECTOR_TOOLS) ? [] : [{ provide: CONNECTOR_TOOLS, useFactory: (employee: EmployeeTools, email: EmailBroker) => composeTools([employee, email]), inject: [EmployeeTools, EmailBroker] }]),
+      ...(bound.has(CONNECTOR_TOOLS) ? [] : [{ provide: CONNECTOR_TOOLS, useFactory: (employee: EmployeeTools, email: EmailBroker, sending: EmailSendTools) => composeTools([employee, email, sending]), inject: [EmployeeTools, EmailBroker, EmailSendTools] }]),
       // A mission's repositories: held to its employee's grants, and brought into its attempts as git bundles.
       ...(bound.has(MISSION_REPOSITORIES) ? [] : [{ provide: MISSION_REPOSITORIES, useExisting: MissionRepositoryGrants }]),
       ...(bound.has(REPOSITORY_BUNDLES) ? [] : [{ provide: REPOSITORY_BUNDLES, useExisting: RepositoryBundler }]),
@@ -283,6 +299,9 @@ export class OfficeModule {
       ...(bound.has(SECURITY_HOLDS) ? [] : [{ provide: SECURITY_HOLDS, useExisting: SecurityRepository }]),
       // The mailbox providers this installation registered Orbit Web with (a test binds fakes).
       ...(bound.has(EMAIL_PROVIDERS) ? [] : [{ provide: EMAIL_PROVIDERS, useFactory: (config: AppConfig) => emailProvidersOf(config), inject: [APP_CONFIG] }]),
+      // The folder an email source watches, kept and read by the email context.
+      ...(bound.has(EMAIL_SOURCES) ? [] : [{ provide: EMAIL_SOURCES, useExisting: SourceFolders }]),
+      ...(bound.has(MAIL_EVENTS) ? [] : [{ provide: MAIL_EVENTS, useExisting: MailEventKeeper }]),
     ];
     return {
       module: OfficeModule,

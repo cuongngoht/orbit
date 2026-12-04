@@ -8,7 +8,7 @@ import { Add16Regular, Delete16Regular, Edit16Regular } from "@fluentui/react-ic
 import {
   AUTOMATION_LIMITS,
   CONDITION_OPS,
-  INTERNAL_EVENT_TYPES,
+  OWN_EVENT_TYPES,
   checkConditions,
   checkCreateTriggerRule,
   checkSimulateRule,
@@ -69,6 +69,7 @@ const TYPES_HINT_KEYS: Record<EventSourceKind, MessageKey> = {
   github: "office.rule.form.typesHint.github",
   azure_devops: "office.rule.form.typesHint.azure_devops",
   internal: "office.rule.form.typesHint.internal",
+  email: "office.rule.form.typesHint.email",
 };
 
 const useStyles = makeStyles({
@@ -1015,7 +1016,8 @@ function RuleForm({ initial, lists, onSaved, onCancel }: { initial: TriggerRuleV
               value={d.sourceId}
               onChange={(_, v) => {
                 const next = lists.sources?.find((x) => x.id === v.value) ?? null;
-                const sameFamily = (next?.kind === "internal") === (kind === "internal");
+                // Event types carry over between two sources that take the same ones (any two webhooks).
+                const sameFamily = (next === null ? undefined : OWN_EVENT_TYPES[next.kind]) === (kind === null ? undefined : OWN_EVENT_TYPES[kind]);
                 set({ sourceId: v.value, eventTypes: sameFamily ? d.eventTypes : "" });
               }}
             >
@@ -1027,12 +1029,12 @@ function RuleForm({ initial, lists, onSaved, onCancel }: { initial: TriggerRuleV
               ))}
             </Select>
           </Field>
-          {kind === "internal" ? (
+          {kind !== null && OWN_EVENT_TYPES[kind] !== undefined ? (
             <div role="group" aria-label={t("office.rule.form.eventTypes")}>
               <Text weight="semibold" size={200}>
                 {t("office.rule.form.eventTypes")}
               </Text>
-              {INTERNAL_EVENT_TYPES.map((x) => (
+              {(OWN_EVENT_TYPES[kind] ?? []).map((x) => (
                 <Checkbox
                   key={x}
                   checked={chosenTypes.includes(x)}

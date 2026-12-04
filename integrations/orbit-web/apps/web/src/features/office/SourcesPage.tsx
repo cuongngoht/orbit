@@ -31,7 +31,7 @@ import {
   AUTOMATION_LIMITS,
   EVENT_SOURCE_KINDS,
   INCOMING_EVENT_STATES,
-  INTERNAL_EVENT_TYPES,
+  OWN_EVENT_TYPES,
   checkCreateEventSource,
   checkUpdateEventSource,
   defaultSourceSettings,
@@ -63,6 +63,7 @@ export const KIND_KEYS: Record<EventSourceKind, MessageKey> = {
   github: "office.source.kind.github",
   azure_devops: "office.source.kind.azure_devops",
   internal: "office.source.kind.internal",
+  email: "office.source.kind.email",
 };
 
 const STATE_KEYS: Record<EventSourceState, MessageKey> = { active: "office.source.state.active", paused: "office.source.state.paused", retired: "office.source.state.retired" };
@@ -75,8 +76,14 @@ export const IGNORED_KEYS: Record<IgnoredReason, MessageKey> = {
   source_paused: "office.event.ignored.source_paused",
   unparseable: "office.event.ignored.unparseable",
   too_deep: "office.event.ignored.too_deep",
+  own_mail: "office.event.ignored.own_mail",
+  auto_reply: "office.event.ignored.auto_reply",
 };
-const INTERNAL_TYPE_KEYS: Record<(typeof INTERNAL_EVENT_TYPES)[number], MessageKey> = { MissionCompleted: "office.source.internal.MissionCompleted" };
+// The event types an internal or an email source takes, as a person reads them.
+const OWN_TYPE_KEYS: Readonly<Record<string, MessageKey>> = { MissionCompleted: "office.source.internal.MissionCompleted", MailReceived: "office.source.email.MailReceived" };
+const ownTypeKey = (type: string): MessageKey => OWN_TYPE_KEYS[type] ?? "office.source.internal.other";
+// The kinds a source is made of here: an email source names the folder it watches, chosen among its mailbox's.
+const FORM_KINDS = EVENT_SOURCE_KINDS.filter((k) => k !== "email");
 
 const useStyles = makeStyles({
   head: { display: "flex", alignItems: "center", gap: "8px", flexWrap: "wrap", minWidth: 0 },
@@ -98,14 +105,15 @@ function HowToSend({ source }: { source: EventSourceView }) {
   const { t } = useI18n();
   const o = useOfficeStyles();
   const s = useStyles();
+  if (source.kind === "email") return <Text size={200}>{source.mailbox === null ? t("office.source.how.emailNone") : t("office.source.how.email", { folder: source.mailbox.folderName, mailbox: source.mailbox.mailbox })}</Text>;
   if (source.hookPath === null) return <Text size={200}>{t("office.source.how.internal")}</Text>;
-  const how: Record<Exclude<EventSourceKind, "internal">, MessageKey> = { generic_webhook: "office.source.how.generic_webhook", github: "office.source.how.github", azure_devops: "office.source.how.azure_devops" };
+  const how: Record<Exclude<EventSourceKind, "internal" | "email">, MessageKey> = { generic_webhook: "office.source.how.generic_webhook", github: "office.source.how.github", azure_devops: "office.source.how.azure_devops" };
   return (
     <div className={o.stack}>
       <Text size={200} className={s.address}>
         {hookAddress(source.hookPath)}
       </Text>
-      <Text size={200}>{t(how[source.kind as Exclude<EventSourceKind, "internal">], { tolerance: source.settings.toleranceSeconds })}</Text>
+      <Text size={200}>{t(how[source.kind as Exclude<EventSourceKind, "internal" | "email">], { tolerance: source.settings.toleranceSeconds })}</Text>
       <Text size={200} className={o.muted}>
         {t("office.source.how.reach", { path: source.hookPath })}
       </Text>
@@ -184,7 +192,7 @@ function SourceFacts({ source }: { source: EventSourceView }) {
           ? source.kind === "generic_webhook"
             ? t("office.source.takesGeneric", { kb: kb(st.maxBodyBytes), tolerance: st.toleranceSeconds, matches: st.matchesPerEvent })
             : t("office.source.takesWebhook", { kb: kb(st.maxBodyBytes), matches: st.matchesPerEvent })
-          : t("office.source.takesInternal", { types: st.eventTypes.map((x) => t(INTERNAL_TYPE_KEYS[x as keyof typeof INTERNAL_TYPE_KEYS] ?? "office.source.internal.other")).join(", "), matches: st.matchesPerEvent })}
+          : t("office.source.takesInternal", { types: st.eventTypes.map((x) => t(ownTypeKey(x))).join(", "), matches: st.matchesPerEvent })}
       </dd>
       {webhook && (
         <>
@@ -360,7 +368,7 @@ const intOf = (v: string): number => (v.trim() === "" ? Number.NaN : Number(v.tr
 
 function settingsOf(d: SourceDraft): Record<string, unknown> {
   const maxBodyBytes = d.maxKb.trim() === kb(d.bytes) ? d.bytes : intOf(d.maxKb) * 1024;
-  return { maxBodyBytes, toleranceSeconds: intOf(d.tolerance), matchesPerEvent: intOf(d.matches), eventTypes: d.kind === "internal" ? d.eventTypes : [] };
+  return { maxBodyBytes, toleranceSeconds: intOf(d.tolerance), matchesPerEvent: intOf(d.matches), eventTypes: OWN_EVENT_TYPES[d.kind] === undefined ? [] : d.eventTypes };
 }
 
 function SourceForm({ initial, onSaved, onCancel }: { initial: EventSourceView | null; onSaved: (made: EventSourceWithSecret) => void; onCancel: () => void }) {
@@ -424,7 +432,7 @@ function SourceForm({ initial, onSaved, onCancel }: { initial: EventSourceView |
           </Field>
           <Field label={t("office.source.form.kind")} hint={base === null ? t("office.source.form.kindHint") : t("office.source.form.kindFixed")}>
             <Select value={d.kind} disabled={base !== null} onChange={(_, v) => setD((now) => ({ ...draftOf(null), name: now.name, description: now.description, kind: v.value as EventSourceKind, eventTypes: defaultSourceSettings(v.value as EventSourceKind).eventTypes }))}>
-              {EVENT_SOURCE_KINDS.map((k) => (
+              {(base === null ? FORM_KINDS : [d.kind]).map((k) => (
                 <option key={k} value={k}>
                   {t(KIND_KEYS[k])}
                 </option>
@@ -450,16 +458,16 @@ function SourceForm({ initial, onSaved, onCancel }: { initial: EventSourceView |
             <Input inputMode="numeric" value={d.matches} onChange={(_, v) => set({ matches: v.value })} />
           </Field>
         </div>
-        {d.kind === "internal" && (
+        {OWN_EVENT_TYPES[d.kind] !== undefined && (
           <div role="group" aria-label={t("office.source.form.eventTypes")} className={o.stack}>
             <Text weight="semibold" size={200}>
               {t("office.source.form.eventTypes")}
             </Text>
-            {INTERNAL_EVENT_TYPES.map((type) => (
+            {(OWN_EVENT_TYPES[d.kind] ?? []).map((type) => (
               <Checkbox
                 key={type}
                 checked={d.eventTypes.includes(type)}
-                label={t(INTERNAL_TYPE_KEYS[type])}
+                label={t(ownTypeKey(type))}
                 onChange={(_, v) => set({ eventTypes: v.checked === true ? [...d.eventTypes, type] : d.eventTypes.filter((x) => x !== type) })}
               />
             ))}

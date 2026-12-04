@@ -8,9 +8,14 @@
 //   a SIGN-IN     one attempt to connect a mailbox (or to sign in to a connected one again): started by a person, and
 //                 finished only by the same person's browser session, once, within EMAIL_LIMITS.signInMinutes.
 //   a GRANT       what one employee may read of one connection (Employee → Access → Mailboxes): only the folders (Microsoft)
-//                 or labels (Gmail) a person chose -- never junk or trash -- and attachments only when let. Connecting a
-//                 mailbox lets no employee read it. A grant gives nothing while its connection does not work, and nothing
-//                 once it expires or is taken back.
+//                 or labels (Gmail) a person chose -- never junk or trash -- and attachments only when let; and, when let
+//                 on a mailbox whose sign-in sends, the replies and new mail it may PROPOSE, each only to the addresses
+//                 and domains a person named (every recipient, a reply's sender too). Connecting a mailbox lets no
+//                 employee read it. A grant gives nothing while its connection does not work, and nothing once it
+//                 expires or is taken back.
+//   an OUTBOUND   one mail an employee proposed: the account's policy decides it (`email.send`) -- by default the owner
+//                 approves each one -- and Orbit Web sends it with the mailbox's sign-in, on its own side, once, checked
+//                 again just before. What a provider accepted is never called delivered.
 import type { Checked } from "./validate.js";
 import { isWorkforceId } from "./workforce.js";
 
@@ -59,6 +64,13 @@ export const EMAIL_LIMITS = {
   attachmentBytes: 10 * 1024 * 1024,
   // Characters a search's words may be.
   queryChars: 200,
+  // A mail an employee proposes: whom it goes to (To and Cc, each), its subject, and its text -- plain text, no attachment.
+  outboundRecipients: 20,
+  subjectLength: 255,
+  outboundBodyChars: 32_768,
+  // Days a proposed mail's text is kept once it is settled (its digest, its addresses and its subject stay), and a draft
+  // nobody proposed waits.
+  outboundTextDays: 30,
 } as const;
 
 // Where a provider sends a person back after a mailbox sign-in: a page of Orbit Web's own at its public origin. It hands
@@ -289,7 +301,7 @@ function mailboxOf(m: unknown, at: string, errors: string[]): UpdateMailboxAcces
     return { connectionId: String(m.connectionId), enabled: false, folders: [], attachments: false, reply: false, send: false, recipients: [], expiresInDays: null };
   }
   const folders = foldersOf(m.folders, at, errors);
-  if (reply || send) errors.push(`${at}: replying to and sending mail are not offered yet`);
+  if ((reply || send) && recipients.length === 0) errors.push(`${at}.recipients must name at least one address or @domain: every recipient of a reply or a new mail must be on it`);
   if (recipients.length > 0 && !reply && !send) errors.push(`${at}.recipients only matter to replying or sending: give none without them`);
   return { connectionId: String(m.connectionId), enabled: true, folders, attachments: m.attachments === true, reply, send, recipients, expiresInDays };
 }
@@ -310,4 +322,96 @@ export function mailboxAccessOf(list: unknown, errors: string[]): UpdateMailboxA
     out.push(one);
   });
   return out;
+}
+
+// ---- mail an employee proposes ---------------------------------------------------------------------------------------
+
+// What became of a mail an employee proposed (a reply, or a new mail). Orbit Web never says one was delivered: a provider
+// that accepted it says only that it took it to send.
+//   draft                 written for a person to read, and never sent by itself (its employee may propose it)
+//   awaiting_approval     the account's policy asked the owner (Governance → Approvals)
+//   ready                 let go: Orbit Web sends it next
+//   sending               handed to the provider; what the provider answered is not recorded yet
+//   accepted_by_provider  the provider took it to send -- or a person said it was sent
+//   unknown               the provider may have taken it, and what it did is not known: Orbit Web never sends it again by
+//                         itself -- a person says whether it was sent
+//   needs_reconciliation  Orbit Web handed it to the provider and stopped before it heard the answer (its try ran out of
+//                         time, or Orbit Web stopped): it may have been sent -- as for unknown, a person says whether
+//   failed                not sent: the provider refused it, its mailbox's sign-in no longer works, or a person said so
+//   refused               not sent: the account's policy, the employee's grant or the mailbox did not let it go
+//   rejected              the owner did not approve it
+//   expired               nobody approved it in time, or nobody proposed the draft in time
+//   cancelled             a person cancelled it, or its mailbox was disconnected, before it was sent
+export const EMAIL_OUTBOUND_STATES = ["draft", "awaiting_approval", "ready", "sending", "accepted_by_provider", "unknown", "needs_reconciliation", "failed", "refused", "rejected", "expired", "cancelled"] as const;
+export type EmailOutboundState = (typeof EMAIL_OUTBOUND_STATES)[number];
+// What a person settles -- whether it was sent -- since Orbit Web cannot know.
+export const EMAIL_OUTBOUND_RECONCILABLE: readonly EmailOutboundState[] = ["unknown", "needs_reconciliation"];
+// What nothing happens to any more.
+export const EMAIL_OUTBOUND_ENDED: readonly EmailOutboundState[] = ["accepted_by_provider", "failed", "refused", "rejected", "expired", "cancelled"];
+// What a person may still cancel: what was not handed to the provider.
+export const EMAIL_OUTBOUND_CANCELLABLE: readonly EmailOutboundState[] = ["draft", "awaiting_approval", "ready"];
+
+export const EMAIL_OUTBOUND_OPERATIONS = ["reply", "send"] as const;
+export type EmailOutboundOperation = (typeof EMAIL_OUTBOUND_OPERATIONS)[number];
+
+// A mail an employee proposed, as the owner reads it (Settings › Connectors, Governance → Approvals). Everything an
+// employee wrote in it -- its subject and its text -- is the employee's word, shown as text.
+export interface EmailOutboundView {
+  id: string;
+  connectionId: string;
+  provider: EmailProviderKind;
+  mailbox: string;
+  employeeId: string;
+  employeeName: string;
+  // The mission whose attempt proposed it (null: none).
+  missionId: string | null;
+  operation: EmailOutboundOperation;
+  // Whom it goes to (each on the employee's allow-list when it was proposed, and checked again before it is sent).
+  to: string[];
+  cc: string[];
+  subject: string;
+  // Its text, plain. Null once it is no longer kept (EMAIL_LIMITS.outboundTextDays after it was settled).
+  body: string | null;
+  // A reply's: the Message-ID of the mail it answers.
+  inReplyTo: string | null;
+  // The Message-ID it goes out with (its provider's own, when the provider gave it another): what finds it in the
+  // mailbox's sent mail.
+  messageId: string;
+  state: EmailOutboundState;
+  // Why it stands so, in a sentence (null: nothing more to say).
+  reason: string | null;
+  // The approval it waited for, and the account's decision on it (null: none yet).
+  approvalId: string | null;
+  decisionId: string | null;
+  // How many times Orbit Web handed it to the provider.
+  attempts: number;
+  createdAt: string;
+  updatedAt: string;
+  // When the provider took it to send, or a person said it was sent.
+  acceptedAt: string | null;
+  version: number;
+}
+
+export interface EmailOutboundPage {
+  items: EmailOutboundView[];
+  nextCursor: string | null;
+}
+
+// POST /api/email/outbound/:id/reconcile (If-Match): a person's word on a mail whose sending is not known --
+//   sent      it was sent (the mailbox's sent mail holds it): accepted_by_provider
+//   not_sent  it was not, and it stays unsent: failed
+//   resend    it was not, and Orbit Web sends it again -- once the account's policy, the employee's grant and the mailbox
+//             are checked again
+export const EMAIL_RECONCILE_OUTCOMES = ["sent", "not_sent", "resend"] as const;
+export type EmailReconcileOutcome = (typeof EMAIL_RECONCILE_OUTCOMES)[number];
+
+export interface ReconcileEmailOutboundRequest {
+  outcome: EmailReconcileOutcome;
+}
+
+export function checkReconcileEmailOutbound(body: unknown): Checked<ReconcileEmailOutboundRequest> {
+  if (!isRecord(body)) return NOT_OBJECT;
+  const errors = unknownFields(body, ["outcome"]);
+  if (!(EMAIL_RECONCILE_OUTCOMES as readonly unknown[]).includes(body.outcome)) errors.push(`outcome must be one of ${EMAIL_RECONCILE_OUTCOMES.join(", ")}`);
+  return checked(errors, () => ({ outcome: body.outcome as EmailReconcileOutcome }));
 }

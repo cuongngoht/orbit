@@ -10,7 +10,7 @@ import { conflictWith, missing } from "../../shared/domain.js";
 import { JobQueue } from "../../shared/infrastructure/jobs.js";
 import { Outbox } from "../../shared/infrastructure/outbox.js";
 import { TriggerExecutionRepository, viewOf } from "../infrastructure/executions.repository.js";
-import { idFilter, nextCursorOf, pageOf, stateFilter } from "./paging.js";
+import { idFilter, nextCursorOf, pageOf, stateFilter } from "../../shared/application/paging.js";
 import { DISPATCH_JOB } from "./trigger-dispatch.service.js";
 
 const EXECUTION = "Execution";

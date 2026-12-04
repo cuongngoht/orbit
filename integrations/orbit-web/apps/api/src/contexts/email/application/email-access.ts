@@ -17,7 +17,7 @@
 import { Inject, Injectable, Logger } from "@nestjs/common";
 import type { EmailConnectionView, EmailProviderKind } from "@orbit-web/contracts";
 import { SecretBox, SecretBoxError, SecretBoxKeyMissing } from "../../../infra/security/secret-box.js";
-import { missing } from "../../shared/domain.js";
+import { conflictWith, DomainError, limited, missing } from "../../shared/domain.js";
 import { Outbox } from "../../shared/infrastructure/outbox.js";
 import { EmailConnectionRepository, type EmailConnectionRecord } from "../infrastructure/connections.repository.js";
 import { refreshTokenBinding } from "../infrastructure/sealing.js";
@@ -51,6 +51,16 @@ const keyOf = (orbitId: string, connectionId: string): string => `${orbitId}:${c
 
 export const notConnected = (c: EmailConnectionView): EmailProviderError =>
   new EmailProviderError("auth", c.state === "disconnected" ? "This mailbox was disconnected." : "This mailbox's sign-in no longer works: a person of the account signs in to it again.");
+
+// What a provider answered a person's look into a mailbox (its folders, where a source would start), as that person is
+// told it.
+export function readRefusal(err: unknown): unknown {
+  if (!(err instanceof EmailProviderError)) return err;
+  if (err.problem === "throttled") return limited("provider_throttled", `${err.message}: try again in a moment.`, err.retryAfterMs === null ? null : Math.max(1, Math.ceil(err.retryAfterMs / 1000)));
+  if (err.problem === "auth") return conflictWith("connection_not_connected", err.message);
+  if (err.problem === "refused") return conflictWith("provider_refused", err.message);
+  return new DomainError("unavailable", "provider_unavailable", err.message);
+}
 
 // A connection as it is kept now, while it may be used.
 interface Usable {

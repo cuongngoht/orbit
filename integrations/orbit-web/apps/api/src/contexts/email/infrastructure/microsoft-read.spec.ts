@@ -7,7 +7,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { EgressError } from "../../../infra/egress/pinned-request.js";
 import { json, routedHttp, scriptedHttp, text, type Scripted } from "../../../testing/scripted-http.js";
-import { EmailProviderError, type FolderStanding, type MailboxCall } from "../application/email-provider.port.js";
+import { EmailProviderError, MAIL_HEADER_CHARS, type FolderStanding, type MailboxCall } from "../application/email-provider.port.js";
 import type { HttpRequest } from "./http.js";
 import { FOLDER_DEPTH, GRAPH, kqlOf, MARKED_MAILBOXES, MicrosoftMail } from "./microsoft.js";
 
@@ -439,6 +439,8 @@ test("a refusal is always a rejected promise -- never a throw a caller chaining 
     ["attachment of a message named by dots", (ms, call) => ms.attachment(call, ".", "a1", 100)],
     ["attachment named by dots", (ms, call) => ms.attachment(call, "m1", "..", 100)],
     ["where a folder is", (ms, call) => ms.standing(call, "../me/messages")],
+    ["headers", (ms, call) => ms.headers(call, "has space")],
+    ["headers of a message named by dots", (ms, call) => ms.headers(call, "..")],
   ];
   for (const [name, ask] of calls) {
     const { http, ms, call } = scripted();
@@ -449,4 +451,28 @@ test("a refusal is always a rejected promise -- never a throw a caller chaining 
     await refused(made ?? Promise.resolve(), /not a/);
     assert.equal(http.asked.length, 0, name);
   }
+});
+
+test("a message's headers Orbit Web reads, asked of Graph by the list's name: the first value of each, unfolded -- one too long is left out, a header it does not read is never kept -- and a message gone is none", async () => {
+  const { http, ms, call, turns } = scripted(
+    json(200, {
+      internetMessageHeaders: [
+        { name: "Received", value: "from mx.fabrikam.example" },
+        { name: "Message-ID", value: "<m1@fabrikam.example>" },
+        { name: "references", value: "<m0@fabrikam.example>\r\n <m00@fabrikam.example>" },
+        { name: "In-Reply-To", value: "<m0@fabrikam.example>" },
+        { name: "In-Reply-To", value: "<second@fabrikam.example>" },
+        { name: "Auto-Submitted", value: `auto-replied; ${"x".repeat(MAIL_HEADER_CHARS)}` },
+        { name: "Precedence", value: " bulk " },
+        { name: 7, value: "not a name" },
+        { name: "X-Orbit-Web-Outbound", value: 7 },
+      ],
+    }),
+    json(404, { error: { code: "ErrorItemNotFound" } }),
+  );
+  assert.deepEqual(await ms.headers(call, "AAMkAGmsg="), { "message-id": "<m1@fabrikam.example>", references: "<m0@fabrikam.example> <m00@fabrikam.example>", "in-reply-to": "<m0@fabrikam.example>", precedence: "bulk" });
+  assert.equal(await ms.headers(call, "AAMkAGgone="), null);
+  everyRequest(http.asked);
+  assert.deepEqual(at(http.asked[0]?.url), { path: "/v1.0/me/messages/AAMkAGmsg=", params: { $select: "internetMessageHeaders" } });
+  assert.equal(turns(), 2);
 });

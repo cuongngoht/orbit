@@ -14,12 +14,15 @@
 //                               covers). An event whose execution still waits, or whose mission is still open, is kept
 //                               however old: its execution is what an automation grant counts as open, and what keeps a
 //                               replay from making a second mission beside it. Mailbox sign-ins nobody finished, once
-//                               they ran out (a start lets go of its own account's; this, of every account's). Never an
-//                               office event, an audit record, a dead job or a dead delivery. What it removed is itself
-//                               recorded.
+//                               they ran out (a start lets go of its own account's; this, of every account's). A mail an
+//                               employee drafted and nobody proposed in EMAIL_LIMITS.outboundTextDays ends expired, and
+//                               a settled mail's text is cleared that long after it was settled (its digest, addresses
+//                               and subject stay: what was sent, and to whom, is still said). Never an office event, an
+//                               audit record, a dead job or a dead delivery. What it removed is itself recorded.
 //     maintenance.audit-verify  checks every audit chain from its first record and moves its checkpoint (a start checks
 //                               only what was recorded since)
 import { Inject, Injectable, Logger, type OnApplicationBootstrap, type OnApplicationShutdown, type OnModuleInit } from "@nestjs/common";
+import { EMAIL_LIMITS, EMAIL_OUTBOUND_ENDED } from "@orbit-web/contracts";
 import { Db, type Param } from "../../../infra/db/db.js";
 import { SYSTEM_ACCOUNT_ID } from "../../../infra/accounts/stores.js";
 import { systemContext } from "../../../modules/auth/principal.js";
@@ -46,6 +49,8 @@ export interface RetentionResult {
   eventFields: number;
   events: number;
   signIns: number;
+  outboundDrafts: number;
+  outboundTexts: number;
 }
 
 const brief = (err: unknown): string => (err instanceof Error ? err.message : String(err)).slice(0, 300);
@@ -157,9 +162,25 @@ export class Maintenance implements OnModuleInit, OnApplicationBootstrap, OnAppl
     );
     // A mailbox sign-in nobody finished, once it ran out: nothing finishes it any more (0.8.2).
     const signIns = await this.batched(`DELETE FROM email.sign_ins WHERE id IN (SELECT id FROM email.sign_ins WHERE expires_at <= $1 LIMIT ${BATCH})`, [now.toISOString()]);
-    const result = { inbox, idempotencyKeys, jobs, rateWindows, eventFields, events, signIns };
-    if (inbox + idempotencyKeys + jobs + rateWindows + eventFields + events + signIns > 0) {
-      this.logger.log(`retention removed ${inbox} handled-event record(s), ${idempotencyKeys} expired idempotency key(s), ${jobs} finished job(s), ${rateWindows} rate window(s), the fields of ${eventFields} incoming event(s), ${events} incoming event(s), ${signIns} unfinished mailbox sign-in(s)`);
+    // A mail an employee drafted that nobody proposed in time, and the text of a mail long settled (0.8.2). The state is
+    // read again on the row each update locks, so a draft proposed meanwhile is not ended.
+    const outboundBefore = new Date(now.getTime() - EMAIL_LIMITS.outboundTextDays * DAY_MS).toISOString();
+    const outboundDrafts = await this.batched(
+      `UPDATE email.outbound SET state = 'expired', reason = 'Nobody proposed it in time.', updated_at = $2, version = version + 1
+        WHERE state = 'draft' AND created_at < $1 AND (account_id, id) IN (SELECT account_id, id FROM email.outbound WHERE state = 'draft' AND created_at < $1 LIMIT ${BATCH})`,
+      [outboundBefore, now.toISOString()],
+    );
+    const outboundTexts = await this.batched(
+      `UPDATE email.outbound SET body_text = NULL, body_cleared_at = $2
+        WHERE body_text IS NOT NULL AND updated_at < $1 AND state = ANY($3::text[])
+          AND (account_id, id) IN (SELECT account_id, id FROM email.outbound WHERE body_text IS NOT NULL AND updated_at < $1 AND state = ANY($3::text[]) LIMIT ${BATCH})`,
+      [outboundBefore, now.toISOString(), [...EMAIL_OUTBOUND_ENDED]],
+    );
+    const result = { inbox, idempotencyKeys, jobs, rateWindows, eventFields, events, signIns, outboundDrafts, outboundTexts };
+    if (inbox + idempotencyKeys + jobs + rateWindows + eventFields + events + signIns + outboundDrafts + outboundTexts > 0) {
+      this.logger.log(
+        `retention removed ${inbox} handled-event record(s), ${idempotencyKeys} expired idempotency key(s), ${jobs} finished job(s), ${rateWindows} rate window(s), the fields of ${eventFields} incoming event(s), ${events} incoming event(s), ${signIns} unfinished mailbox sign-in(s), the text of ${outboundTexts} settled mail(s), and ended ${outboundDrafts} draft(s) nobody proposed`,
+      );
       await this.audit.record(systemContext("orbit-web", null), { type: "maintenance.retention", outcome: "removed", accountId: null, data: { ...result, inboxBefore, jobsBefore } });
     }
     return result;

@@ -1,8 +1,9 @@
-// HOW AUTOMATION'S LISTS ARE READ A PAGE AT A TIME (0.8.2): newest first, each page ending where the next begins -- the
-// time and id of its last item, said back exactly as the page gave it. A filter that names no record of the account is an
-// empty page, never an error; one in no shape a filter takes is refused.
+// HOW A LIST OF RECORDS IS READ A PAGE AT A TIME (0.8.2) -- automation's sources and executions, the mail employees
+// proposed: newest first, each page ending where the next begins -- the time and id of its last item, said back exactly
+// as the page gave it. A filter that names no record of the account is an empty page, never an error; one in no shape a
+// filter takes is refused.
 import { isWorkforceId } from "@orbit-web/contracts";
-import { instantOf, invalid } from "../../shared/domain.js";
+import { instantOf, invalid } from "../domain.js";
 
 export const PAGE = 50;
 export const PAGE_MAX = 100;

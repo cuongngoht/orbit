@@ -145,6 +145,66 @@ export interface MailAttachmentContent {
   bytes: Buffer;
 }
 
+// A MAIL TO SEND (P4-3): the whole message as Orbit Web wrote it (RFC 5322 with MIME: domain/mime-builder.ts), and for a
+// reply the provider's thread it joins (Gmail threads a reply only when told; Graph reads its headers).
+export interface MailToSend {
+  mime: string;
+  threadId: string | null;
+}
+
+// What the provider said once it TOOK a mail -- never that anyone received it: its own id for the message sent, and the
+// Message-ID the mail went out with (each null when it named none: Graph names neither, it only accepts).
+export interface MailSent {
+  messageId: string | null;
+  internetMessageId: string | null;
+  // The provider's thread it went into (Gmail names the one a new mail starts; Graph's sendMail names nothing).
+  threadId: string | null;
+}
+
+// WHAT A MAIL'S HEADERS SAY THAT ORBIT WEB READS (P4-3), by name in lower case (each with the name a request writes): how
+// a reply continues its thread (In-Reply-To, References), and what tells a mail an automation sent -- Orbit Web's own
+// (X-Orbit-Web-Outbound) or another's (Auto-Submitted, Precedence) -- from a person's. Each is the provider's word,
+// unfolded into one line: the first value of each, and none longer than MAIL_HEADER_CHARS (a longer one is left out, as
+// though the mail had none).
+export const MAIL_HEADERS = {
+  "message-id": "Message-ID",
+  "in-reply-to": "In-Reply-To",
+  references: "References",
+  "auto-submitted": "Auto-Submitted",
+  precedence: "Precedence",
+  "x-orbit-web-outbound": "X-Orbit-Web-Outbound",
+} as const;
+export type MailHeaderName = keyof typeof MAIL_HEADERS;
+export type MailHeaders = Partial<Record<MailHeaderName, string>>;
+export const MAIL_HEADER_CHARS = 16_384;
+export const isMailHeaderName = (v: string): v is MailHeaderName => Object.hasOwn(MAIL_HEADERS, v);
+
+// WHAT ARRIVED IN A FOLDER (P4-3, an email source's sync): the provider's own place in a folder's changes is a CURSOR
+// Orbit Web keeps between two reads -- Graph: the folder's delta link, kept whole; Gmail: the mailbox's history id
+// (with, mid-way through a read, the page it is on). A read takes the ids of the messages that arrived (Gmail: or were
+// labelled into it) in the order the provider tells them, a page at a time, and the cursor to read from next. `more`:
+// the provider has more to tell now. A cursor the provider no longer knows is LOST (Graph: 410 Gone, or a sync state it
+// says it lost; Gmail: 404): what arrived since is read again a bounded way, and the cursor started afresh.
+export type MailChanges = { lost: false; arrived: string[]; cursor: string; more: boolean } | { lost: true };
+
+// One arrived message as a sync reads it: what it is -- who sent it, to whom, its subject, when, its headers that tell a
+// mail an automation sent -- never what it says: no text, no preview, no attachment.
+export interface MailArrival {
+  id: string;
+  folderIds: string[];
+  setAside: boolean;
+  from: MailAddress | null;
+  to: MailAddress[];
+  cc: MailAddress[];
+  replyTo: MailAddress[];
+  subject: string;
+  receivedAt: string | null;
+  hasAttachments: boolean | null;
+  internetMessageId: string | null;
+  threadId: string | null;
+  headers: MailHeaders;
+}
+
 // A search, as Orbit Web asks one -- never the provider's own syntax: words (letters, digits and a few marks only), a
 // sender's address, and received on or after one day and before another (YYYY-MM-DD).
 export interface MailQuery {
@@ -190,6 +250,22 @@ export interface EmailProvider {
   // One file attached to a message, never more than `maxBytes` -- refused before anything is read when the provider
   // says it is larger (null: no such message or attachment).
   attachment(call: MailboxCall, messageId: string, attachmentId: string, maxBytes: number): Promise<MailAttachmentContent | null>;
+  // Those of one message's headers Orbit Web reads (MAIL_HEADERS), and nothing else of it (null: the mailbox holds no
+  // such message, or no longer).
+  headers(call: MailboxCall, messageId: string): Promise<MailHeaders | null>;
+  // Hands a mail to the provider to send, by a sign-in that may send. A failure's problem says what became of the mail:
+  // `unavailable` or `throttled` -- it was not sent, and may be handed over again; `auth` or `refused` -- it was not
+  // sent, and handing it over again changes nothing; `unknown` -- it may have been sent, and it is never handed over
+  // again blindly.
+  send(call: MailboxCall, mail: MailToSend): Promise<MailSent>;
+
+  // Where a folder's changes are read from, from now on: what is received from `since` (Graph's delta asks for what was
+  // received from then; Gmail's history id is the mailbox's now, which `since` precedes).
+  syncStart(call: MailboxCall, folderId: string, since: string): Promise<string>;
+  // What arrived in a folder since `cursor`: one page of at most `limit` changes.
+  changes(call: MailboxCall, folderId: string, cursor: string, limit: number): Promise<MailChanges>;
+  // One arrived message, read once (null: the mailbox holds no such message, or no longer).
+  arrival(call: MailboxCall, messageId: string): Promise<MailArrival | null>;
 }
 
 // The providers this installation registered Orbit Web with: null for one it did not.

@@ -21,10 +21,11 @@ export interface MailboxGrantRecord {
   createdBy: string;
 }
 
-// A grant an employee may read with now, and the mailbox its connection reaches.
+// A grant an employee may read with now, the mailbox its connection reaches, and whether its sign-in may send.
 export interface ReadableGrant extends MailboxGrantRecord {
   mailbox: string;
   provider: EmailProviderKind;
+  canSend: boolean;
 }
 
 // What a new grant holds (its id, when and by whom are the writer's).
@@ -65,7 +66,7 @@ export class MailboxGrantRepository {
   // every call: what was taken back, or stopped working, since the last one gives nothing.
   async readable(orbitId: string, employeeId: string): Promise<ReadableGrant[]> {
     const rows = await this.db.query(
-      `SELECT g.*, c.mailbox, c.provider FROM email.mailbox_grants g
+      `SELECT g.*, c.mailbox, c.provider, c.can_send FROM email.mailbox_grants g
          JOIN email.connections c ON c.account_id = g.account_id AND c.id = g.connection_id
          JOIN workforce.employees e ON e.account_id = g.account_id AND e.id = g.employee_id
         WHERE g.account_id = $1 AND g.employee_id = $2 AND g.revoked_at IS NULL AND (g.expires_at IS NULL OR g.expires_at > now())
@@ -74,7 +75,7 @@ export class MailboxGrantRepository {
         ORDER BY c.mailbox, c.id`,
       [orbitId, employeeId],
     );
-    return rows.map((r) => ({ ...recordOf(r), mailbox: String(r.mailbox), provider: String(r.provider) as EmailProviderKind }));
+    return rows.map((r) => ({ ...recordOf(r), mailbox: String(r.mailbox), provider: String(r.provider) as EmailProviderKind, canSend: r.can_send === true }));
   }
 
   // Revokes the employee's live grant on a connection, if it has one: whether it had.

@@ -2,7 +2,8 @@
 // that is one, an address that is one, a Message-ID in its brackets, a media type or the one that says nothing.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { addressOf, contentTypeOf, cut, dateOf, idOf, messageIdOf, sizeOf } from "./mail-fields.js";
+import { MAIL_HEADER_CHARS } from "../application/email-provider.port.js";
+import { addressOf, contentTypeOf, cut, dateOf, idOf, mailHeadersOf, messageIdOf, sizeOf } from "./mail-fields.js";
 
 test("a text is cut at the bound, never between the halves of a character outside the basic plane", () => {
   assert.equal(cut("abc", 5), "abc");
@@ -31,4 +32,23 @@ test("an address is one: something@something without a space or a bracket, its n
 test("a Message-ID is in its brackets; a media type is one, lower case, or the type that says nothing", () => {
   assert.deepEqual([messageIdOf(" <a.b@c> "), messageIdOf("a.b@c"), messageIdOf("<a b@c>"), messageIdOf("<>")], ["<a.b@c>", null, null, null]);
   assert.deepEqual([contentTypeOf("Application/PDF; name=x.pdf"), contentTypeOf("text/plain"), contentTypeOf("evil"), contentTypeOf(null), contentTypeOf("a/b\nc")], ["application/pdf", "text/plain", "application/octet-stream", "application/octet-stream", "application/octet-stream"]);
+});
+
+test("of a message's headers, only those Orbit Web reads are kept: the first of each, unfolded, none longer than it reads -- a longer one is as though absent", () => {
+  const fields = [
+    { name: " IN-REPLY-TO ", value: "<a@x.example>" },
+    { name: "In-Reply-To", value: "<b@x.example>" },
+    { name: "References", value: "<a@x.example>\r\n\t<c@x.example>\n <d@x.example>" },
+    { name: "Precedence", value: "x".repeat(MAIL_HEADER_CHARS + 1) },
+    { name: "Precedence", value: "bulk" },
+    { name: "Subject", value: "never kept" },
+    { name: "x-orbit-web-outbound", value: "4f1e9a2b-7c3d-4e5f-8a9b-0c1d2e3f4a5b" },
+    "not a field",
+    { name: "Auto-Submitted" },
+  ];
+  assert.deepEqual(mailHeadersOf(fields), { "in-reply-to": "<a@x.example>", references: "<a@x.example> <c@x.example> <d@x.example>", "x-orbit-web-outbound": "4f1e9a2b-7c3d-4e5f-8a9b-0c1d2e3f4a5b" });
+  assert.deepEqual(mailHeadersOf(null), {});
+  // Only so many fields are looked at: a mail cannot make Orbit Web read without end.
+  const many = [...Array.from({ length: 500 }, (_, i) => ({ name: "Received", value: `hop ${i}` })), { name: "Precedence", value: "bulk" }];
+  assert.deepEqual(mailHeadersOf(many), {});
 });

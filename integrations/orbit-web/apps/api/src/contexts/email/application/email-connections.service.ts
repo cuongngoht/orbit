@@ -13,8 +13,9 @@
 // installation still holds a sign-in to that mailbox, which one grant serves.
 //
 // Nothing here gives an employee anything: what an employee may read or send of a mailbox is its grants'. A disconnect
-// takes every grant on the mailbox back with it (each recorded for its employee), and whoever keeps live attempts honest
-// is told once it is committed.
+// takes every grant on the mailbox back with it (each recorded for its employee) and cancels every mail of it not yet
+// handed over (one being handed over ends as its provider answers), and whoever keeps live attempts honest is told once
+// it is committed.
 import { Inject, Injectable, Logger } from "@nestjs/common";
 import {
   checkFinishEmailSignIn,
@@ -38,6 +39,7 @@ import { conflictWith, DomainError, limited, missing, refused, stale } from "../
 import { Outbox } from "../../shared/infrastructure/outbox.js";
 import { EmailConnectionRepository, type EmailConnectionRecord, type SignedIn } from "../infrastructure/connections.repository.js";
 import { MailboxGrantRepository } from "../infrastructure/mailbox-grants.repository.js";
+import { OutboundRepository } from "../infrastructure/outbound.repository.js";
 import { pkce } from "../infrastructure/oauth.js";
 import { refreshTokenBinding, verifierBinding } from "../infrastructure/sealing.js";
 import { EmailSignInRepository } from "../infrastructure/sign-ins.repository.js";
@@ -79,6 +81,7 @@ export class EmailConnectionsService {
     @Inject(EmailAccess) private readonly access: EmailAccess,
     @Inject(SecretBox) private readonly box: SecretBox,
     @Inject(MailboxGrantRepository) private readonly grants: MailboxGrantRepository,
+    @Inject(OutboundRepository) private readonly outbound: OutboundRepository,
     @Inject(AuditService) private readonly audit: AuditService,
     @Inject(AccessHooks) private readonly hooks: AccessHooks,
   ) {}
@@ -194,8 +197,9 @@ export class EmailConnectionsService {
     return this.get(orbitId, id);
   }
 
-  // Forgets the sign-in at once and keeps the record, and takes back every grant on the mailbox. Asked of the provider
-  // too, where it can end one (after the record says disconnected, so nothing uses it meanwhile).
+  // Forgets the sign-in at once and keeps the record, takes back every grant on the mailbox and cancels every mail of it
+  // not yet handed over. Asked of the provider too, where it can end one (after the record says disconnected, so nothing
+  // uses it meanwhile).
   async disconnect(actor: Actor, id: string, expectedVersion: number): Promise<EmailConnectionView> {
     this.person(actor);
     const orbitId = actor.command.orbitId;
@@ -212,8 +216,10 @@ export class EmailConnectionsService {
       for (const employeeId of employees) {
         await this.audit.record(actor.governance, { type: "settings.privileged.changed", outcome: "narrowed", data: { setting: `employee_access.mailbox.${id}`, value: "off (the mailbox was disconnected)", employeeId } });
       }
+      const cancelled = await this.outbound.cancelUnsent(orbitId, id, "Its mailbox was disconnected before it was sent.", at);
       await this.outbox.touched(orbitId, ["email"]);
-      await this.governance.recorded(actor, "email.connection.disconnect", "email_connection", id, c.view.version + 1, `${c.view.provider}${employees.length > 0 ? `, ${employees.length} employees' grants taken back` : ""}`);
+      const said = [c.view.provider, ...(employees.length > 0 ? [`${employees.length} employees' grants taken back`] : []), ...(cancelled > 0 ? [`${cancelled} unsent mails cancelled`] : [])];
+      await this.governance.recorded(actor, "email.connection.disconnect", "email_connection", id, c.view.version + 1, said.join(", "));
       return { ended: c, revoked: employees };
     });
     this.access.forget(orbitId, id);

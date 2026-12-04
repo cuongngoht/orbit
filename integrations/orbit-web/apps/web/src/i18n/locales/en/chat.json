@@ -208,7 +208,7 @@
   "workBranch.invalidName": "Branch names cannot have spaces or ~, ^, :, ?, *, [ characters.",
 
   "newSession.kind.coding.title": "Chat / Coding",
-  "newSession.kind.coding.text": "Chat with Claude Code or OpenAI Codex, work with repositories, run tools and develop software.",
+  "newSession.kind.coding.text": "Chat with Claude Code, OpenAI Codex or Google Antigravity, work with repositories, run tools and develop software.",
   "newSession.kind.research.title": "Research",
   "newSession.kind.research.text": "Research topics, organize sources, ask grounded questions and collect evidence.",
   "newSession.kindAria": "Kind of session",
@@ -222,7 +222,7 @@
   "newSession.researchSub": "Gather sources in a workspace and ask anything: Claude Code or Google Antigravity reads them as references and cites what it takes from them -- Claude Code with your Claude connectors too. Keep what you find -- with citations you can open.",
   "newSession.codingHeading": "What should Orbit work on?",
   "newSession.codingSub": "Describe a task or ask a question. Start from a repository on GitHub or Azure DevOps — or from none, in an empty workspace of its own.",
-  "newSession.noAiBanner": "Sign in to Claude Code or OpenAI Codex in Settings → AI Connections to start a chat.",
+  "newSession.noAiBanner": "Sign in to Claude Code, OpenAI Codex or Google Antigravity in Settings → AI Connections to start a chat.",
   "newSession.startersAria": "Suggested starting prompts",
   "newSession.starter1": "Inspect this repository and summarize its architecture",
   "newSession.starter2": "Find the root cause of a failing test and propose a fix",

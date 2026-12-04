@@ -102,7 +102,7 @@ describe("the models a run may use are its account's own Claude Code connection'
     assert.equal(((await h.get("/api/claude/models")).body as ModelCatalog).models.some((m) => m.id === "claude-mythos-5"), false, "Alice's account does not see it");
     const refused = await h.send("POST", "/api/sessions", { model: "claude-mythos-5", mode: "plan" });
     assert.equal(refused.status, 400);
-    assert.match(JSON.stringify(refused.body), /not a model this Claude account can use/);
+    assert.match(JSON.stringify(refused.body), /not a model this connection's account can use/);
   });
 
   test("each account's chat runs on its own connection's home: Alice's run never sees Bob's, nor Bob's Alice's", async () => {

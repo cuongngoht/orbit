@@ -85,7 +85,7 @@ describe("Settings → AI Connections: three CLIs, each said as its own CLI says
     expect(uses.textContent).toBe("ChatUsableResearchUsableAI employeesUsable");
     const codex = await within(await card("OpenAI Codex")).findByRole("listitem", { name: "Connection ChatGPT" });
     const codexUses = within(codex).getByLabelText("What this connection can be used for");
-    // Research runs on Claude Code: it is not shown as "off" on Codex, it is not shown at all.
+    // Research runs on Claude Code or Google Antigravity: it is not shown as "off" on Codex, it is not shown at all.
     expect(codexUses.textContent).toBe("ChatUsableAI employeesNot usable");
     expect(within(codex).getByText(/^AI employees: its model plane is not held to Orbit's tools/)).toBeInTheDocument();
   });
@@ -272,7 +272,7 @@ describe("Settings → AI Connections: three CLIs, each said as its own CLI says
     expect(screen.getByText(/To hire employees, connect at least one CLI/)).toBeInTheDocument();
   });
 
-  test("no model list says why, by runtime: not connected yet, its CLI not answering, or a CLI that lists none", async () => {
+  test("no model list says why: not connected yet, or its CLI not answering -- Google Antigravity's as every other's", async () => {
     const installed = connectionsView().installations.map((i) => ({ ...i, state: "installed" as const, version: "1", detail: null }));
     const none = { source: "none" as const, models: [], recommended: null, checkedAt: "2026-11-22T03:41:00.000Z" };
     fakeApi().on("GET", "/api/connections", () =>
@@ -290,7 +290,9 @@ describe("Settings → AI Connections: three CLIs, each said as its own CLI says
     expect(codex.textContent).toContain("Its CLI did not say which models this connection may use: Re-check.");
     expect(codex.textContent).not.toMatch(/once it is connected/);
     const agy = await within(await card("Google Antigravity")).findByRole("listitem", { name: "Connection Gemini" });
-    expect(agy.textContent).toContain("Google Antigravity has no command that lists its models: none is read.");
+    // agy lists its models (`agy models`): signed out, it says what any CLI does.
+    expect(agy.textContent).toContain("Its models are read from its CLI once it is connected.");
+    expect(agy.textContent).not.toMatch(/no command that lists its models/);
     const claude = await within(await card("Claude Code")).findByRole("listitem", { name: "Connection Claude subscription" });
     expect(claude.textContent).toContain("Its models are read from its CLI once it is connected.");
   });

@@ -29,7 +29,8 @@ const READY: ConnectionUse = { ready: true, reason: null, reasonCode: null };
 const not = (reasonCode: NonNullable<ConnectionUse["reasonCode"]>, reason: string): ConnectionUse => ({ ready: false, reason, reasonCode });
 const notConnected = (c: UseFacts): ConnectionUse => not("not_connected", `not connected (${c.reason ?? "its CLI says it is not signed in"})`);
 
-// A chat runs on Claude Code or OpenAI Codex, signed in, with the models its CLI listed (as the web app offers it).
+// A chat runs on Claude Code, OpenAI Codex or Google Antigravity, signed in, with the models its CLI listed (as the web
+// app offers it).
 function chatUse(c: UseFacts): ConnectionUse {
   if (!(CHAT_RUNTIMES as readonly string[]).includes(c.runtime)) return not("runtime_not_supported", `${RUNTIME_LABELS[c.runtime]} runs no chat in Orbit Web.`);
   if (c.auth !== "connected") return notConnected(c);

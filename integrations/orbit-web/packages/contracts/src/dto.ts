@@ -233,8 +233,8 @@ export interface SessionDetail extends SessionSummary {
 export interface CreateSessionRequest {
   repository?: RepositoryRef | null;
   branch?: string | null;
-  // The account's connection the chat runs on (Claude Code or OpenAI Codex), its model one of that connection's own
-  // catalog. Absent: the account's default Claude Code connection. Fixed for the chat's life.
+  // The account's connection the chat runs on (Claude Code, OpenAI Codex or Google Antigravity), its model one of that
+  // connection's own catalog. Absent: the account's default Claude Code connection. Fixed for the chat's life.
   connectionId?: string | null;
   model: ModelChoice;
   effort?: EffortChoice;

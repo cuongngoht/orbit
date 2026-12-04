@@ -123,10 +123,10 @@ export function effortFor(option: ModelOption | null, wanted: EffortChoice): Eff
 export function catalogRefusals(catalog: ModelCatalog, run: { model: ModelChoice; effort?: EffortChoice | null; mode?: ModeChoice | null }): string[] {
   if (catalog.source !== "account") return [];
   const option = modelOf(catalog, run.model);
-  if (option === null) return [`${run.model} is not a model this Claude account can use (it can use ${catalog.models.map((m) => m.id).join(", ")})`];
+  if (option === null) return [`${run.model} is not a model this connection's account can use (it can use ${catalog.models.map((m) => m.id).join(", ")})`];
   const errors: string[] = [];
   if (run.effort !== undefined && run.effort !== null && option.efforts.length > 0 && !option.efforts.includes(run.effort)) errors.push(`${option.label} takes the effort levels ${option.efforts.join(", ")}`);
-  if (run.mode === "autonomous" && !option.autoMode) errors.push(`Autonomous (Claude Code's auto mode) is not available with ${option.label}: choose Plan, or another model`);
+  if (run.mode === "autonomous" && !option.autoMode) errors.push(`Autonomous is not available with ${option.label} on this connection: choose Plan, or another model`);
   return errors;
 }
 

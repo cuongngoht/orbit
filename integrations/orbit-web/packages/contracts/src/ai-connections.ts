@@ -120,7 +120,7 @@ export interface PluginGrantView {
 //   uses.employee        whether its runtime and models can run a governed AI employee now (= `employeeReady`)
 // A use the adapter does not have at all is `runtime_not_supported` (a page hides it rather than showing it "off").
 //   not_connected             its CLI does not say it is signed in
-//   runtime_not_supported     this runtime does not do that here (Antigravity runs no employee; research runs on Claude Code)
+//   runtime_not_supported     this runtime does not do that here (research runs on Claude Code or Google Antigravity)
 //   not_default               research runs on the account's DEFAULT Claude Code connection, and this is another one
 //   catalog_not_from_account  its models were not read from the account (a fallback list never serves an employee)
 //   no_models                 its CLI listed no model

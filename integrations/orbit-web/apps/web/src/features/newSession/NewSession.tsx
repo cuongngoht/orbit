@@ -150,8 +150,8 @@ export function NewSession({
   const [error, setError] = useState<unknown>(null);
   const [draftText, setDraftText] = useState("");
   const [starterKey, setStarterKey] = useState(0);
-  // Which connection the chat runs on: one of the account's Claude Code or OpenAI Codex connections, signed in, with
-  // models to choose from -- the one a person names, else the one of the AI Settings names (chatConnections.ts).
+  // Which connection the chat runs on: one of the account's Claude Code, OpenAI Codex or Google Antigravity connections,
+  // signed in, with models to choose from -- the one a person names, else the one of the AI Settings names (chatConnections.ts).
   const [connectionId, setConnectionId] = useState<string | null>(null);
   const connections = useConnections();
   const chatConnections = chatConnectionsOf(connections.data);

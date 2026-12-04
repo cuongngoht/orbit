@@ -490,7 +490,6 @@ function Capabilities({ caps }: { caps: RuntimeCapabilities }) {
 function useNoCatalogText() {
   const { t } = useI18n();
   return (c: RuntimeConnection): string => {
-    if (c.runtime === "agy") return t("settings.connections.catalog.agy", { label: RUNTIME_LABELS[c.runtime] });
     if (c.auth !== "connected") return t("settings.connections.catalog.notConnected");
     return t("settings.connections.catalog.empty");
   };

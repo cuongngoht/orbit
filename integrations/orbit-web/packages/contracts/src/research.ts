@@ -4,7 +4,7 @@
 // those passages by the server -- never taken from the model's word. None of it needs a repository, and none of it is
 // approved policy: a finding a person marked `reviewed` is a reviewed research conclusion, nothing more.
 import type { AccessLevel } from "./dto.js";
-import { cleanTitle, type Checked } from "./validate.js";
+import { cleanTitle, EFFORTS_SAID, MODELS_SAID, type Checked } from "./validate.js";
 import { isEffortChoice, isModelChoice, type EffortChoice, type ModelChoice } from "./models.js";
 
 export const RESEARCH_LIMITS = {
@@ -508,8 +508,8 @@ export function checkCreateResearchSession(body: unknown): Checked<CreateResearc
   const sources = body.sources === undefined ? undefined : idList(body.sources, RESEARCH_LIMITS.selection);
   const question = body.question === undefined ? undefined : cleanText(body.question, RESEARCH_LIMITS.questionLength);
   if (title === null) errors.push(`title must be 1-${RESEARCH_LIMITS.titleLength} printable characters`);
-  if (!isModelChoice(body.model)) errors.push("model must be a model the Claude CLI names");
-  if (body.effort !== undefined && !isEffortChoice(body.effort)) errors.push("effort must be an effort level the Claude CLI names");
+  if (!isModelChoice(body.model)) errors.push(MODELS_SAID);
+  if (body.effort !== undefined && !isEffortChoice(body.effort)) errors.push(EFFORTS_SAID);
   if (sources === null) errors.push(`sources must be a list of at most ${RESEARCH_LIMITS.selection} source ids`);
   if (question === null) errors.push(`question must be 1-${RESEARCH_LIMITS.questionLength} characters`);
   return checked(errors, () => ({
@@ -529,8 +529,8 @@ export function checkUpdateResearchSession(body: unknown): Checked<UpdateResearc
   if (fields.every((f) => body[f] === undefined)) errors.push("nothing to change: send title, model or effort");
   const title = body.title === undefined ? undefined : cleanTitle(body.title);
   if (title === null) errors.push("title must be 1-120 printable characters");
-  if (body.model !== undefined && !isModelChoice(body.model)) errors.push("model must be a model the Claude CLI names");
-  if (body.effort !== undefined && !isEffortChoice(body.effort)) errors.push("effort must be an effort level the Claude CLI names");
+  if (body.model !== undefined && !isModelChoice(body.model)) errors.push(MODELS_SAID);
+  if (body.effort !== undefined && !isEffortChoice(body.effort)) errors.push(EFFORTS_SAID);
   return checked(errors, () => ({
     ...(title ? { title } : {}),
     ...(body.model !== undefined ? { model: body.model as ModelChoice } : {}),

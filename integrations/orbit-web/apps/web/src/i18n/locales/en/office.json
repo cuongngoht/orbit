@@ -56,7 +56,7 @@
   "overview.activate.nameHint": "From Settings → Account; change it here if you like.",
   "overview.activate.connectionsAria": "What your AI connections can be used for",
   "overview.activate.connectionsTitle": "Your AI connections",
-  "overview.activate.noConnection": "No AI connection yet. Connect Claude Code or OpenAI Codex first.",
+  "overview.activate.noConnection": "No AI connection yet. Connect Claude Code, OpenAI Codex or Google Antigravity first.",
   "overview.activate.runsNothing": "Orbit Web runs nothing on {runtime} yet.",
   "overview.activate.useChat": "Chat",
   "overview.activate.useResearch": "Research",

@@ -33,7 +33,7 @@ describe("the office: its overview", () => {
     show();
     const form = await screen.findByRole("form", { name: "Activate your company" });
     expect(within(form).getByRole("textbox", { name: /Company name/ })).toHaveValue("Octo & Co");
-    expect(await within(form).findByText("No AI connection yet. Connect Claude Code or OpenAI Codex first.")).toBeInTheDocument();
+    expect(await within(form).findByText("No AI connection yet. Connect Claude Code, OpenAI Codex or Google Antigravity first.")).toBeInTheDocument();
     expect(within(form).getByRole("link", { name: "Open Settings → AI Connections" })).toHaveAttribute("href", "#/?settings=ai-connections");
     expect(within(form).queryAllByRole("checkbox")).toHaveLength(0);
     expect(within(form).getByRole("status")).toHaveTextContent(/Connect an AI CLI first/);

@@ -124,8 +124,8 @@ export class SessionsService {
   async create(body: unknown): Promise<SessionSummary> {
     const req = accepted(checkCreateSession(body));
     const who = viewer();
-    // A chat runs on the connection it names (the account's own Claude Code or OpenAI Codex), or on the account's
-    // default Claude Code connection: none connected, no chat (409, nothing made).
+    // A chat runs on the connection it names (the account's own Claude Code, OpenAI Codex or Google Antigravity), or on
+    // the account's default Claude Code connection: none connected, no chat (409, nothing made).
     const connectionId = req.connectionId ?? null;
     const on = await this.connections.requireChat(who.accountId, connectionId);
     // The first message's images: the creator's own uploads, unsent -- held before anything is made.

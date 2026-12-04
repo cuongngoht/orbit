@@ -1,5 +1,5 @@
-// THE AIs A CHAT MAY RUN ON, as the account has them: its Claude Code and OpenAI Codex connections that are signed in and
-// said which models they may use -- and the one a new chat starts on: that AI's default connection when it is signed
+// THE AIs A CHAT MAY RUN ON, as the account has them: its Claude Code, OpenAI Codex and Google Antigravity connections that
+// are signed in and said which models they may use -- and the one a new chat starts on: that AI's default connection when it is signed
 // in, else the first of that AI that is (as the API picks it: run-connections.ts `signedInOf`), else another AI's.
 import { CHAT_RUNTIMES, isChatRuntime, type AiConnectionsView, type ChatRuntime, type RuntimeConnection } from "@orbit-web/contracts";
 

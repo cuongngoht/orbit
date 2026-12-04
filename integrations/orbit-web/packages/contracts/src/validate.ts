@@ -114,8 +114,8 @@ const checked = <T>(errors: string[], value: () => T): Checked<T> => (errors.len
 const CONNECTION_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 
 // Which models and efforts an account may use is its catalog's (the API holds a choice to it); here, their shape.
-const MODELS_SAID = "model must be a model the connection's CLI names (an alias such as sonnet, or a model id)";
-const EFFORTS_SAID = "effort must be an effort level the connection's CLI names (such as low, medium or high)";
+export const MODELS_SAID = "model must be a model the connection's CLI names (an alias such as sonnet, or a model id)";
+export const EFFORTS_SAID = "effort must be an effort level the connection's CLI names (such as low, medium or high)";
 const MODES_SAID = `mode must be one of ${MODE_CHOICES.join(", ")}`;
 const REPOSITORY_SAID = `repository must be { source: ${REPOSITORY_SOURCES.join(" | ")}, id } (GitHub owner/name, Azure DevOps organization/<repository id>)`;
 

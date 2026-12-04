@@ -1,7 +1,7 @@
 // THE CEO ANSWERS (Executive, application; ADR 0062): what runs a turn once the admission pass admitted its conversation
 // run (CONVERSATION_DISPATCH). Before anything starts, everything is checked again as it is NOW: the CEO in office is
 // still the one the turn was asked of (else `ceo_changed` -- never another employee's answer), the employee can work, its
-// runtime has a strategy here (executive-runtimes.ts: Claude Code or OpenAI Codex) that PROVES its connection answers
+// runtime has a strategy here (one in executive-runtimes.ts) that PROVES its connection answers
 // with that model holding no tool, its connection is connected and offers its model, and the company's policy lets it
 // run, as the employee, on that model (governance run kind `executive`). Then the CLI runs in a sandbox of its own (its
 // connection's home alone) with NO tool: one that starts with a tool or tries one is stopped. Its answer streams out as

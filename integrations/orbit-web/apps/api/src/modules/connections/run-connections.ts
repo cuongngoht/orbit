@@ -1,8 +1,9 @@
-// WHICH CONNECTION A RUN OF AN ACCOUNT USES. A research question runs on the account's DEFAULT Claude Code connection; a
-// chat on the connection it named when it was made (Claude Code or OpenAI Codex, the account's own) or, naming none, on
-// that default -- its own config home (and, for a Claude Code API-key connection, its own key): never another
-// account's, never a login of the server's. With no such connection, or one that is not connected, nothing starts: 409
-// `connection_required` / `connection_unavailable`, pointing to Settings → AI Connections.
+// WHICH CONNECTION A RUN OF AN ACCOUNT USES. A chat runs on the connection it named when it was made (Claude Code, OpenAI
+// Codex or Google Antigravity, the account's own), a research question on the one its session named (Claude Code or
+// Google Antigravity), and either, naming none, on the account's DEFAULT Claude Code connection -- its own config home
+// (and, for a Claude Code API-key connection, its own key): never another account's, never a login of the server's.
+// With no such connection, or one that is not connected, nothing starts: 409 `connection_required` /
+// `connection_unavailable`, pointing to Settings → AI Connections.
 //
 // The Orbit plugin is loaded into a chat only when the account's owner approved it for chats, on that connection, for
 // the plugin's digest as it is now (an upgraded plugin waits for the owner's confirmation).

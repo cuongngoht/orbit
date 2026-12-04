@@ -22,7 +22,7 @@ test("a model and an effort are the CLI's words: never an option, never whitespa
 
 test("the account's catalog refuses a model it does not list, an effort the model does not take, and Autonomous without auto mode", () => {
   assert.deepEqual(catalogRefusals(account, { model: "sonnet", effort: "medium", mode: "autonomous" }), []);
-  assert.match(catalogRefusals(account, { model: "opus" })[0] ?? "", /not a model this Claude account can use/);
+  assert.match(catalogRefusals(account, { model: "opus" })[0] ?? "", /not a model this connection's account can use/);
   assert.match(catalogRefusals(account, { model: "claude-mythos-5", effort: "low" })[0] ?? "", /takes the effort levels high, max/);
   assert.match(catalogRefusals(account, { model: "claude-mythos-5", effort: "high", mode: "autonomous" })[0] ?? "", /not available with Mythos 5/);
   assert.deepEqual(catalogRefusals(account, { model: "claude-haiku-4-5-20251001", effort: "max", mode: "plan" }), [], "a model that takes no effort level ignores one");

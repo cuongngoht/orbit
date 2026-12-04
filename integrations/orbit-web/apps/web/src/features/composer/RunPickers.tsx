@@ -1,6 +1,6 @@
-// How a chat runs, in the composer's toolbar: the AI it runs on (Claude Code or OpenAI Codex, one of the account's
-// connections) first, then a model of that AI's own and its effort (one menu, the effort a submenu, as in Claude
-// Code), and the mode -- Autonomous (Claude Code's auto mode) or Plan (its plan mode). The models and the efforts each
+// How a chat runs, in the composer's toolbar: the AI it runs on (Claude Code, OpenAI Codex or Google Antigravity, one of
+// the account's connections) first, then a model of that AI's own and its effort (one menu, the effort a submenu, as in
+// Claude Code), and the mode -- Autonomous (the AI's own way of running without asking) or Plan (its plan mode). The models and the efforts each
 // takes are the signed-in account's own (services/models): a model a program gives the account appears for it alone.
 import { Button, Menu, MenuDivider, MenuGroup, MenuGroupHeader, MenuItem, MenuItemRadio, MenuList, MenuPopover, MenuTrigger, Text, Tooltip, makeStyles, mergeClasses, shorthands, tokens } from "@fluentui/react-components";
 import { Checkmark16Regular, ChevronDown12Regular, ClipboardTaskList16Regular, Flash16Regular } from "@fluentui/react-icons";

@@ -15,7 +15,7 @@ test("three answers kept apart: a connected default Claude Code connection is us
 test("a use the runtime does not have here is said as that -- never as 'off' -- so a page leaves it out", () => {
   const codex = connectionUses(facts({ runtime: "codex", label: "ChatGPT" }));
   assert.equal(codex.chat.ready, true);
-  assert.equal(codex.research.reasonCode, "runtime_not_supported", "research runs on Claude Code");
+  assert.equal(codex.research.reasonCode, "runtime_not_supported", "research runs on Claude Code or Google Antigravity");
   const agy = connectionUses(facts({ runtime: "agy", label: "Gemini", catalog: { ...catalog, models: [] } }));
   assert.deepEqual([agy.chat.reasonCode, agy.research.reasonCode, agy.employee.reasonCode], ["no_models", "no_models", "no_models"], "Antigravity runs chats, research and employees -- each with a model listed");
   assert.deepEqual([connectionUses(facts({ runtime: "agy", label: "Gemini", isDefault: false })).research.ready], [true], "research names an Antigravity connection: no default needed");

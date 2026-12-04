@@ -92,7 +92,9 @@ describe("one employee", () => {
     await userEvent.click(within(runs).getByRole("button", { name: "Change how it runs" }));
     const form = await screen.findByRole("form", { name: "Change how it runs" });
     const conn = within(form).getByRole("combobox", { name: /^AI connection/ });
-    expect(within(conn).getAllByRole("option").map((o) => o.textContent)).toEqual(["Claude Code — Claude subscription", "OpenAI Codex — ChatGPT"]);
+    // Every connection of the account: one that cannot run employees there with why, and never chosen.
+    expect(within(conn).getAllByRole("option").map((o) => o.textContent)).toEqual(["Claude Code — Claude subscription", "OpenAI Codex — ChatGPT", "OpenAI Codex — Other key: its model plane is not held to Orbit's tools (Run without local tools: unknown)"]);
+    expect(within(conn).getByRole("option", { name: /^OpenAI Codex — Other key/ })).toBeDisabled();
     await userEvent.selectOptions(conn, CONN_CODEX);
     const model = within(form).getByRole("combobox", { name: /^Model/ });
     expect(within(model).getAllByRole("option").map((o) => o.textContent)).toEqual(["GPT-6.1-Sol (recommended)", "GPT-5.5"]);

@@ -81,7 +81,7 @@ import { useFloorPrefs } from "./floorPrefs";
 import { useConnections } from "../connections/AiConnectionsSection";
 import { useExecutiveState } from "../executive/api";
 import { DraftWithAi, type DraftFields } from "./DraftWithAi";
-import { AssistantsField, DefaultsThatApply, INHERITED, inheritsModel, usableForEmployees } from "./HireWizard";
+import { AssistantsField, DefaultsThatApply, EmployeeConnectionOptions, INHERITED, inheritsModel, NoEmployeeConnection, usableForEmployees } from "./HireWizard";
 import { AsOf, Callout, EmptyState, ProblemBar, StateBadge, WorkLabelBadge, humanizeActor, humanizeWaitingOn, useAction, useOfficeStyles, when } from "./parts";
 import { EmployeeDeskScene, deskMoodText } from "./VirtualDesk";
 import { ResourceFields, resourceProblems, storageProblem } from "./ResourceFields";
@@ -613,7 +613,8 @@ function RunsOnForm({ e, onSaved, onCancel }: { e: EmployeeDetail; onSaved: (d: 
   const act = useAction();
   const connections = useConnections();
   const x = e.profile.execution;
-  const ready = (connections.data?.connections ?? []).filter(usableForEmployees);
+  const all = connections.data?.connections ?? [];
+  const ready = all.filter(usableForEmployees);
   const [connectionId, setConnectionId] = useState<string | null>(x.connectionId);
   const [modelId, setModelId] = useState<string | null>(x.model);
   const [effortId, setEffortId] = useState<string | null>(x.effort);
@@ -632,6 +633,16 @@ function RunsOnForm({ e, onSaved, onCancel }: { e: EmployeeDetail; onSaved: (d: 
       onSaved(await office.updateEmployee(e, { profile: { ...e.profile, execution }, note: t("office.employee.runsOnNote", { runtime: RUNTIME_LABELS[connection.runtime], label: connection.label, model: inherit || model === null ? t("office.employee.defaultModelNote") : model.label }) }));
     });
   if (connections.data === null) return <Spinner size="tiny" label={t("office.hire.readingConnections")} />;
+  if (ready.length === 0) {
+    return (
+      <div className={s.inlineFormBox}>
+        <NoEmployeeConnection all={all} />
+        <div className={s.actionRow}>
+          <Button onClick={onCancel}>{t("office.assign.cancel")}</Button>
+        </div>
+      </div>
+    );
+  }
   return (
     <form
       aria-label={t("office.employee.runsOnFormAria")}
@@ -651,11 +662,7 @@ function RunsOnForm({ e, onSaved, onCancel }: { e: EmployeeDetail; onSaved: (d: 
               setEffortId(null);
             }}
           >
-            {ready.map((c) => (
-              <option key={c.id} value={c.id}>
-                {`${RUNTIME_LABELS[c.runtime]} — ${c.label}`}
-              </option>
-            ))}
+            <EmployeeConnectionOptions all={all} />
           </Select>
         </Field>
         {!inherit && (

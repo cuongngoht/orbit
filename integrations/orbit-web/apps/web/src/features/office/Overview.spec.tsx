@@ -625,6 +625,48 @@ describe("the office: who leads it, and what its employees run on by default", (
     expect(patches[1]?.headers["if-match"]).toBe('"7"');
   });
 
+  // A Google Antigravity connection whose model plane no Re-check has yet observed held to Orbit's tools.
+  const unheldAgy = () =>
+    connection({
+      id: "c1000000-0000-4000-8000-000000000009",
+      runtime: "agy",
+      label: "Gemini",
+      plugins: null,
+      catalog: { source: "account", models: [{ id: "gemini-4-neon-high", label: "Gemini 4 Neon (High)", description: null, efforts: [], autoMode: true }], recommended: "gemini-4-neon-high", checkedAt: null },
+      capabilities: capabilities({ toolPlaneSplit: "unknown", webSearch: "unknown" }),
+    });
+  const UNHELD_AGY_OPTION = "Google Antigravity — Gemini: its model plane is not held to Orbit's tools (Run without local tools: unknown)";
+
+  test("Change model offers every AI connection: one that cannot run employees is greyed out with why, and never chosen", async () => {
+    fakeApi()
+      .on("GET", "/api/connections", () => connectionsView({ connections: [connection(), unheldAgy()] }))
+      .on("GET", "/api/office/roster", () => roster())
+      .on("GET", `/api/employees/${EMP_ANA}`, () => employeeDetail());
+    show();
+    await userEvent.click(await screen.findByRole("button", { name: "Change AI model for Ana" }));
+    const dialog = await screen.findByRole("dialog", { name: "Change model — Ana" });
+    const conn = await within(dialog).findByRole("combobox", { name: /^AI connection/ });
+    expect(within(conn).getAllByRole("option").map((o) => o.textContent)).toEqual(["Claude Code — Claude subscription", UNHELD_AGY_OPTION]);
+    expect(within(conn).getByRole("option", { name: UNHELD_AGY_OPTION })).toBeDisabled();
+    expect(conn).toHaveValue(CONN_CLAUDE);
+  });
+
+  test("Change models with no AI connection that can run employees says which there are and why each cannot, and where to re-check them -- nothing to apply", async () => {
+    const api = fakeApi()
+      .on("GET", "/api/connections", () => connectionsView({ connections: [unheldAgy()] }))
+      .on("GET", "/api/office/roster", () => roster())
+      .on("GET", `/api/employees/${EMP_ANA}`, () => employeeDetail())
+      .on("GET", `/api/employees/${EMP_BAO}`, () => ({ ...employeeDetail(), ...busyBao() }));
+    show();
+    await userEvent.click(await screen.findByRole("button", { name: "Change models" }));
+    const dialog = await screen.findByRole("dialog", { name: "Change AI model" });
+    expect(await within(dialog).findByText(`None of your AI connections can run employees now (${UNHELD_AGY_OPTION}).`)).toBeInTheDocument();
+    expect(within(dialog).getByRole("link", { name: "Re-check them in Settings → AI Connections" })).toHaveAttribute("href", "#/?settings=ai-connections");
+    expect(within(dialog).queryByRole("combobox", { name: /^AI connection/ })).toBeNull();
+    expect(within(dialog).getByRole("button", { name: "Apply to 2 agent(s)" })).toBeDisabled();
+    expect(api.calls.some((c) => c.method === "PATCH")).toBe(false);
+  });
+
   test("zero active attempts and one employee waiting for information: Working is 0, Waiting / blocked is 1, and summary counts agree with filter results", async () => {
     const waitingAna = employeeCard({
       availability: "busy",

@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { rememberSession } from "../../services/account";
 import { fakeApi, withStatus, type FakeApi } from "../../testing/fakeApi";
 import { authAccount, authSession } from "../../testing/fixtures";
-import { APPOINTMENT_ID, AS_OF, CONN_CLAUDE, DEPT_LEGAL, EMP_ANA, connection, connectionsView, presets, resourceSummary, roster } from "../../testing/officeFixtures";
+import { APPOINTMENT_ID, AS_OF, CONN_CLAUDE, DEPT_LEGAL, EMP_ANA, capabilities, connection, connectionsView, presets, resourceSummary, roster } from "../../testing/officeFixtures";
 import { renderLive } from "../../testing/render";
 import { OfficeView } from "./OfficeView";
 
@@ -111,5 +111,46 @@ describe("recruit: the owner's hiring request, planned by the CEO", () => {
     await userEvent.click(await screen.findByRole("menuitem", { name: "Recruit for this department" }));
     const dialog = await screen.findByRole("dialog", { name: "Recruit with the CEO" });
     expect(within(dialog).getByRole("combobox", { name: /^For/ })).toHaveValue(DEPT_LEGAL);
+  });
+
+  // A Google Antigravity connection whose model plane no Re-check has yet observed held to Orbit's tools.
+  const unheldAgy = () =>
+    connection({
+      id: "c1000000-0000-4000-8000-000000000009",
+      runtime: "agy",
+      label: "Gemini",
+      plugins: null,
+      catalog: { source: "account", models: [{ id: "gemini-4-neon-high", label: "Gemini 4 Neon (High)", description: null, efforts: [], autoMode: true }], recommended: "gemini-4-neon-high", checkedAt: null },
+      capabilities: capabilities({ toolPlaneSplit: "unknown", webSearch: "unknown" }),
+    });
+  const UNHELD_AGY_OPTION = "Google Antigravity — Gemini: its model plane is not held to Orbit's tools (Run without local tools: unknown)";
+
+  async function openRecruit() {
+    const recruit = await screen.findByRole("button", { name: "Recruit" });
+    await waitFor(() => expect(recruit).toBeEnabled());
+    await userEvent.click(recruit);
+    return screen.findByRole("dialog", { name: "Recruit with the CEO" });
+  }
+
+  test("every AI connection is offered: one that cannot run employees is greyed out with why, and the hires run on one that can", async () => {
+    api().on("GET", "/api/connections", () => connectionsView({ connections: [connection(), unheldAgy()] }));
+    show();
+    const dialog = await openRecruit();
+    const conn = await within(dialog).findByRole("combobox", { name: /^AI connection/ });
+    expect(within(conn).getAllByRole("option").map((o) => o.textContent)).toEqual(["Claude Code — Claude subscription", UNHELD_AGY_OPTION]);
+    expect(within(conn).getByRole("option", { name: UNHELD_AGY_OPTION })).toBeDisabled();
+    expect(conn).toHaveValue(CONN_CLAUDE);
+  });
+
+  test("with no AI connection that can run employees, the request says which there are and why each cannot, and where to re-check them -- it cannot be sent", async () => {
+    const a = api().on("GET", "/api/connections", () => connectionsView({ connections: [unheldAgy()] }));
+    show();
+    const dialog = await openRecruit();
+    expect(await within(dialog).findByText(`None of your AI connections can run employees now (${UNHELD_AGY_OPTION}).`)).toBeInTheDocument();
+    expect(within(dialog).getByRole("link", { name: "Re-check them in Settings → AI Connections" })).toHaveAttribute("href", "#/?settings=ai-connections");
+    expect(within(dialog).queryByRole("combobox", { name: /^AI connection/ })).toBeNull();
+    await userEvent.type(within(dialog).getByRole("textbox", { name: /What does the company need/ }), "Two analysts for Legal.");
+    expect(within(dialog).getByRole("button", { name: "Send to Ana" })).toBeDisabled();
+    expect(a.calls.some((c) => c.method === "POST" && c.path === "/api/executive/staffing")).toBe(false);
   });
 });

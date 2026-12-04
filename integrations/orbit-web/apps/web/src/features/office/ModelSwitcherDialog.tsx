@@ -12,7 +12,6 @@ import {
   DialogSurface,
   DialogTitle,
   Field,
-  Link,
   MessageBar,
   MessageBarBody,
   Select,
@@ -35,13 +34,12 @@ import {
   type RuntimeConnection,
 } from "@orbit-web/contracts";
 import { useState } from "react";
-import { settingsHref } from "../../hooks/useHashRoute";
 import { useResource } from "../../hooks/useResource";
 import { useI18n } from "../../i18n";
 import { errorText } from "../../services/api";
 import { useConnections } from "../connections/AiConnectionsSection";
 import { office, wholeRoster } from "./api";
-import { DefaultsThatApply, INHERITED, inheritsModel, usableForEmployees } from "./HireWizard";
+import { DefaultsThatApply, EmployeeConnectionOptions, INHERITED, inheritsModel, NoEmployeeConnection, usableForEmployees } from "./HireWizard";
 import { ProblemBar, useAction, useOfficeStyles } from "./parts";
 
 export type ModelSwitcherTarget =
@@ -87,6 +85,7 @@ function SingleAgentBody({
   employee,
   departments,
   companyDefaults,
+  all,
   ready,
   onClose,
   onDone,
@@ -94,6 +93,7 @@ function SingleAgentBody({
   employee: EmployeeCard;
   departments: Department[];
   companyDefaults: ExecutionDefaults;
+  all: RuntimeConnection[];
   ready: RuntimeConnection[];
   onClose: () => void;
   onDone: () => void;
@@ -159,12 +159,7 @@ function SingleAgentBody({
               <Spinner size="tiny" label={t("office.modelSwitcher.readingAgent", { name: employee.name })} />
             )
           ) : ready.length === 0 ? (
-            <MessageBar intent="warning">
-              <MessageBarBody>
-                {t("office.hire.noConnectionYet")}
-                <Link href={settingsHref("ai-connections")}>{t("office.hire.connectInSettings")}</Link>
-              </MessageBarBody>
-            </MessageBar>
+            <NoEmployeeConnection all={all} />
           ) : (
             <>
               <Field label={t("office.hire.connectionLabel")}>
@@ -176,11 +171,7 @@ function SingleAgentBody({
                     setEffortId(null);
                   }}
                 >
-                  {ready.map((c) => (
-                    <option key={c.id} value={c.id}>
-                      {`${RUNTIME_LABELS[c.runtime]} — ${c.label}`}
-                    </option>
-                  ))}
+                  <EmployeeConnectionOptions all={all} />
                 </Select>
               </Field>
               {!inherit && (
@@ -245,11 +236,13 @@ function SingleAgentBody({
 
 function BulkAgentsBody({
   initialScope,
+  all,
   ready,
   onClose,
   onDone,
 }: {
   initialScope: string;
+  all: RuntimeConnection[];
   ready: RuntimeConnection[];
   onClose: () => void;
   onDone: () => void;
@@ -349,12 +342,7 @@ function BulkAgentsBody({
               <Spinner size="tiny" label={t("office.modelSwitcher.readingRoster")} />
             )
           ) : ready.length === 0 ? (
-            <MessageBar intent="warning">
-              <MessageBarBody>
-                {t("office.hire.noConnectionYet")}
-                <Link href={settingsHref("ai-connections")}>{t("office.hire.connectInSettings")}</Link>
-              </MessageBarBody>
-            </MessageBar>
+            <NoEmployeeConnection all={all} />
           ) : (
             <>
               <Field label={t("office.modelSwitcher.applyToLabel")}>
@@ -394,11 +382,7 @@ function BulkAgentsBody({
                     setEffortId(null);
                   }}
                 >
-                  {ready.map((c) => (
-                    <option key={c.id} value={c.id}>
-                      {`${RUNTIME_LABELS[c.runtime]} — ${c.label}`}
-                    </option>
-                  ))}
+                  <EmployeeConnectionOptions all={all} />
                 </Select>
               </Field>
               {!inherit && (
@@ -489,7 +473,8 @@ export function ModelSwitcherDialog({
   const { t } = useI18n();
   const s = useStyles();
   const connections = useConnections();
-  const ready = (connections.data?.connections ?? []).filter(usableForEmployees);
+  const all = connections.data?.connections ?? [];
+  const ready = all.filter(usableForEmployees);
   return (
     <Dialog open onOpenChange={(_, d) => !d.open && onClose()}>
       <DialogSurface className={`orbit-touch ${s.surface}`}>
@@ -509,6 +494,7 @@ export function ModelSwitcherDialog({
             employee={target.employee}
             departments={departments}
             companyDefaults={companyDefaults}
+            all={all}
             ready={ready}
             onClose={onClose}
             onDone={onDone}
@@ -516,6 +502,7 @@ export function ModelSwitcherDialog({
         ) : (
           <BulkAgentsBody
             initialScope={target.initialScope ?? "all"}
+            all={all}
             ready={ready}
             onClose={onClose}
             onDone={onDone}

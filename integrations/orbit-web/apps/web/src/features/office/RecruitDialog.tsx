@@ -25,7 +25,6 @@ import {
 } from "@fluentui/react-components";
 import {
   DEFAULT_PRESETS,
-  RUNTIME_LABELS,
   STAFFING_LIMITS,
   effortFor,
   effortLabel,
@@ -40,7 +39,6 @@ import {
   type StaffingView,
 } from "@orbit-web/contracts";
 import { useEffect, useState } from "react";
-import { settingsHref } from "../../hooks/useHashRoute";
 import { useResource } from "../../hooks/useResource";
 import { useViewport } from "../../hooks/useViewport";
 import { useI18n } from "../../i18n";
@@ -49,7 +47,7 @@ import { useConnections } from "../connections/AiConnectionsSection";
 import { executive } from "../executive/api";
 import { useResourceSummary } from "../resources/ComputeStorageSection";
 import { office } from "./api";
-import { DefaultsThatApply, INHERITED, usableForEmployees } from "./HireWizard";
+import { DefaultsThatApply, EmployeeConnectionOptions, INHERITED, NoEmployeeConnection, usableForEmployees } from "./HireWizard";
 import { useOfficeStyles } from "./parts";
 import { profileLine } from "./ResourceFields";
 
@@ -103,7 +101,8 @@ export function RecruitDialog({
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
 
-  const usable = (connections.data?.connections ?? []).filter(usableForEmployees);
+  const all = connections.data?.connections ?? [];
+  const usable = all.filter(usableForEmployees);
   const connection = usable.find((c) => c.id === connectionId) ?? usable.find((c) => c.isDefault) ?? usable[0] ?? null;
   const models = connection?.catalog.models ?? [];
   const model = models.find((m) => m.id === modelId) ?? models.find((m) => m.id === connection?.catalog.recommended) ?? models[0] ?? null;
@@ -188,20 +187,12 @@ export function RecruitDialog({
                   </Select>
                 </Field>
                 {connections.data !== null && usable.length === 0 ? (
-                  <MessageBar intent="warning">
-                    <MessageBarBody>
-                      {t("office.recruit.noConnection")} <Link href={settingsHref("ai-connections")}>{t("office.hire.connectInSettings")}</Link>
-                    </MessageBarBody>
-                  </MessageBar>
+                  <NoEmployeeConnection all={all} />
                 ) : (
                   <div className={o.formGrid}>
                     <Field label={t("office.recruit.connectionLabel")} hint={t("office.recruit.connectionHint")}>
                       <Select value={connection?.id ?? ""} onChange={(_, d) => { setConnectionId(d.value); setModelId(null); setEffortPick(null); }}>
-                        {usable.map((c) => (
-                          <option key={c.id} value={c.id}>
-                            {`${RUNTIME_LABELS[c.runtime]} — ${c.label}`}
-                          </option>
-                        ))}
+                        <EmployeeConnectionOptions all={all} />
                       </Select>
                     </Field>
                     <Field label={t("office.recruit.defaultsLabel")}>

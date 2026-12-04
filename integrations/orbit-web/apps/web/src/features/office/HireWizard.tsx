@@ -184,6 +184,37 @@ export function AssistantsField({ value, onChange }: { value: number; onChange: 
 
 const whyNot = (c: RuntimeConnection): string => c.employeeReady.reason ?? tr("office.hire.cannotRunEmployees");
 
+// A connection as every picker of the office names it: its AI and label -- and, when it cannot run employees, why (the
+// server's employeeReady). Every picker lists each of the account's connections, one that cannot run employees disabled
+// with why: one left out would leave a person not knowing why their connection is not offered.
+export const employeeConnectionLabel = (c: RuntimeConnection): string => `${RUNTIME_LABELS[c.runtime]} — ${c.label}${usableForEmployees(c) ? "" : `: ${whyNot(c)}`}`;
+
+// The account's connections as a picker's options (a Select's): one that cannot run employees there, disabled, with why.
+export function EmployeeConnectionOptions({ all }: { all: readonly RuntimeConnection[] }) {
+  return (
+    <>
+      {all.map((c) => (
+        <option key={c.id} value={c.id} disabled={!usableForEmployees(c)}>
+          {employeeConnectionLabel(c)}
+        </option>
+      ))}
+    </>
+  );
+}
+
+// No connection an employee may be put on now: none at all -- or none that can run employees, each said with why.
+export function NoEmployeeConnection({ all }: { all: readonly RuntimeConnection[] }) {
+  const { t } = useI18n();
+  return (
+    <MessageBar intent="warning">
+      <MessageBarBody>
+        {all.length === 0 ? t("office.hire.noConnectionYet") : t("office.hire.noConnectionReady", { reasons: all.map(employeeConnectionLabel).join("; ") })}
+        <Link href={settingsHref("ai-connections")}>{all.length === 0 ? t("office.hire.connectInSettings") : t("office.hire.recheckInSettings")}</Link>
+      </MessageBarBody>
+    </MessageBar>
+  );
+}
+
 // The Orbit plugin may be asked for an employee only on Claude Code, with the owner's grant for employees on exactly the
 // plugin's current version.
 const pluginAllowed = (c: RuntimeConnection): boolean => c.runtime === "claude" && c.plugins !== null && c.plugins.installed && c.plugins.useCases.employee.approved && !c.plugins.useCases.employee.needsConfirmation;
@@ -531,7 +562,7 @@ export function HireWizard({ departments, initialDepartmentId = null, appointRol
                     <Field label={t("office.hire.connectionLabel")} hint={t("office.hire.connectionHint")}>
                       <RadioGroup value={connection?.id ?? ""} onChange={(_, d) => set({ connectionId: d.value, model: null, effort: null, webSearch: false, orbitPlugin: false })}>
                         {all.map((c) => (
-                          <Radio key={c.id} value={c.id} disabled={!usableForEmployees(c)} label={`${RUNTIME_LABELS[c.runtime]} — ${c.label}${usableForEmployees(c) ? "" : `: ${whyNot(c)}`}`} />
+                          <Radio key={c.id} value={c.id} disabled={!usableForEmployees(c)} label={employeeConnectionLabel(c)} />
                         ))}
                       </RadioGroup>
                     </Field>

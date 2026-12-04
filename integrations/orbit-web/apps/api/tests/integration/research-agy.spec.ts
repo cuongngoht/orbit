@@ -2,13 +2,14 @@
 // and one of its own models; a question is one `agy -p` (a stand-in speaking agy 1.5.21's stream-json) as Orbit
 // Research's own agent with no tool at all -- seen offering its model nothing that acts before the first question -- in
 // a HOME of the run's own (the connection's sign-in copied in, nothing else of its home: not what a chat planted there),
-// the passages on stdin; its answer is cited from them; a step that is a tool stops the run; and only the session's own
-// account asks it (one person's Google sign-in is never shared).
+// the passages on stdin; its answer is cited from them, with the effort its own model takes (none); a step that is a
+// tool stops the run; only the session's own account asks it or starts one on it (one person's Google sign-in is never
+// shared); and a session whose connection was removed is still renamed.
 import assert from "node:assert/strict";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { after, before, describe, test } from "node:test";
-import type { ResearchSessionDetail, ResearchSourceSummary, RuntimeConnection } from "@orbit-web/contracts";
+import type { ResearchSessionDetail, ResearchSessionSummary, ResearchSourceSummary, RuntimeConnection } from "@orbit-web/contracts";
 import { NodeProcessPort } from "../../src/infra/process/node-process.js";
 import { AGY_RESEARCH_AGENT } from "../../src/modules/research/runner/research-runner.service.js";
 import { agyNoTurn, isAgyCheck } from "../../src/testing/fake-agy.js";
@@ -134,6 +135,12 @@ describe("research on Google Antigravity", () => {
     assert.ok(fake.calls.some((c) => isRun(c.file, c.args) && isObservation(c) && c.args.includes(AGY_RESEARCH_AGENT.name)), "seen offering nothing that acts, first (the agent's content)");
   });
 
+  test("its run says the effort its own model takes -- none, as every Google Antigravity model -- never one Claude's catalog would give", async () => {
+    const { events } = await h.events(`/api/research/sessions/${session.id}/events`, { until: (es) => es.some((e) => e.type === "research.run.started") });
+    const started = events.find((e) => e.type === "research.run.started")?.data as { model: string; effort: string | null };
+    assert.deepEqual([started.model, started.effort], ["gemini-4-neon-high", null]);
+  });
+
   test("a step that is a tool stops the run, and nothing it said is kept", async () => {
     mode = "tool";
     try {
@@ -154,5 +161,28 @@ describe("research on Google Antigravity", () => {
     assert.equal(refused.status, 403, JSON.stringify(refused.body));
     assert.equal(errorCode(refused), "entitlement_not_shared");
     assert.equal(fake.children.filter((c) => isRun(c.call.file, c.call.args) && !isObservation(c.call)).length, runs, "nothing ran");
+  });
+
+  test("nor may they start a session there on a Google Antigravity sign-in of their own: it is refused before anything is made", async () => {
+    const bob = await h.as("bob", { connect: false });
+    const bobs = (await bob.send("POST", "/api/connections", { runtime: "agy", method: "subscription" })).body as RuntimeConnection;
+    const sessions = async () => ((await h.send("GET", `/api/research/workspaces/${session.workspaceId}/sessions`)).body as ResearchSessionSummary[]).map((x) => x.id);
+    const before = await sessions();
+    const refused = await bob.send("POST", `/api/research/workspaces/${session.workspaceId}/sessions`, { connectionId: bobs.id, model: "gemini-4-neon-high", question: "May I?" });
+    assert.equal(refused.status, 403, JSON.stringify(refused.body));
+    assert.equal(errorCode(refused), "entitlement_not_shared");
+    assert.deepEqual(await sessions(), before, "no session was made");
+  });
+
+  test("a session whose connection was removed is still renamed; its model can no longer be changed", async () => {
+    const other = (await h.send("POST", "/api/connections", { runtime: "agy", method: "subscription", label: "Second Google account" })).body as RuntimeConnection;
+    const made = await h.send("POST", `/api/research/workspaces/${session.workspaceId}/sessions`, { connectionId: other.id, model: "gemini-4-neon-high" });
+    assert.equal(made.status, 201, JSON.stringify(made.body));
+    const id = (made.body as ResearchSessionDetail).id;
+    assert.equal((await h.send("DELETE", `/api/connections/${other.id}`)).status, 204);
+    const renamed = await h.send("PATCH", `/api/research/sessions/${id}`, { title: "Kept for its notes" });
+    assert.equal(renamed.status, 200, JSON.stringify(renamed.body));
+    assert.equal((renamed.body as ResearchSessionSummary).title, "Kept for its notes");
+    assert.equal((await h.send("PATCH", `/api/research/sessions/${id}`, { model: "gemini-4-neon-high" })).status, 404);
   });
 });

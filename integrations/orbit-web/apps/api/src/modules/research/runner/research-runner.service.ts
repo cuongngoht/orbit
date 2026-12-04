@@ -174,7 +174,7 @@ export class ResearchRunnerService implements OnModuleInit, BeforeApplicationShu
     if (this.isRunning(session.id) || session.status === "running") throw conflict("run_active", "This research session is still answering. Stop it or wait for it to finish.");
     // Asked of the connection the session names (or the account's default Claude Code one), or not at all (409
     // connection_required / _unavailable).
-    await this.connections.requireResearch(session.accountId, session.connectionId);
+    const asked = await this.connections.requireResearch(session.accountId, session.connectionId);
     if (session.runtime === "agy") this.agyMayAsk(session, startedBy);
     // Held from here: a second question at the same moment finds this one under way.
     this.starting.add(session.id);
@@ -194,7 +194,7 @@ export class ResearchRunnerService implements OnModuleInit, BeforeApplicationShu
       );
       if (session.draftQuestion !== null) await this.sessions.update(session.id, { draftQuestion: null });
       await this.setStatus(session.id, "running", null, runId);
-      const effort = await this.effortOf(session);
+      const effort = await this.effortOf(session, asked);
       await this.stream.publish(session.id, "research.run.started", { model: session.model, effort, sources: frozen, passages: passages.length, matched: passages.filter((p) => p.match === "fts").length }, runId);
       const revisions = await this.sources.revisionsByIds([...new Set(passages.map((p) => p.chunk.revisionId))]);
       const prompt = researchPrompt({ question, history, passages: passages.map((p) => this.promptPassage(p, frozen, revisions)), nonce: newNonce() });
@@ -235,10 +235,12 @@ export class ResearchRunnerService implements OnModuleInit, BeforeApplicationShu
     await Promise.all(runs.filter((r) => this.active.has(r.session.id)).map((r) => this.finalize(r, { code: null, signal: "SIGKILL", spawnError: null })));
   }
 
-  // The effort the account's catalog says this model takes (none, for a model that takes no level).
-  private async effortOf(session: ResearchSessionRecord): Promise<string | null> {
-    const catalog = await this.models.catalog(session.accountId);
-    return effortFor(modelOf(catalog, session.model), session.effort);
+  // The effort the session's own catalog says this model takes -- its connection's, or the account's default Claude Code
+  // one --: none for a model that takes no level (every Google Antigravity model), the session's own where no catalog
+  // says.
+  private async effortOf(session: ResearchSessionRecord, asked: RunConnection): Promise<string | null> {
+    const catalog = await this.models.catalogFor(session.accountId, session.connectionId === null ? null : asked.connection).catch(() => null);
+    return effortFor(catalog === null ? null : modelOf(catalog, session.model), session.effort);
   }
 
   private promptPassage(p: RetrievedPassage, frozen: readonly FrozenRevision[], revisions: ReadonlyMap<string, RevisionRecord>) {

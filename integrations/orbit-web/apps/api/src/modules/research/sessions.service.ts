@@ -7,9 +7,10 @@ import { checkCreateResearchSession, checkQuestion, checkSelection, checkUpdateR
 import { randomUUID } from "node:crypto";
 import type { Request, Response } from "express";
 import { EventBus } from "../../core/events/event-bus.js";
-import { accepted, conflict, notFound } from "../../common/errors.js";
+import { accepted, conflict, forbidden, notFound, type ApiError } from "../../common/errors.js";
 import { redactSecrets } from "../../infra/security/redact.js";
 import type { Owner } from "../auth/principal.js";
+import type { ConnectionRecord } from "../../infra/connections/stores.js";
 import { ClaudeModelsService } from "../connections/claude-models.service.js";
 import { RunConnections } from "../connections/run-connections.js";
 import { SettingsService } from "../settings/settings.module.js";
@@ -21,6 +22,12 @@ import { SourceStore } from "./store/sources.js";
 import { WorkspaceStore, type WorkspaceRecord } from "./store/workspaces.js";
 import { ResearchStream } from "./stream.js";
 import { ResearchViews } from "./views.js";
+
+// Why a person a workspace is shared with names no AI connection for a session there.
+const sharedNamesNone = (named: ConnectionRecord): ApiError =>
+  named.runtime === "agy"
+    ? forbidden("entitlement_not_shared", "This workspace is shared with you, and a Google Antigravity sign-in is only ever used by its own account: start a session in a workspace of your own to ask Google Antigravity.")
+    : forbidden("owner_only", "This workspace is shared with you: its sessions ask its owner's default Claude Code connection, and only its owner may name another.");
 
 // A session's title from its first question (masked by token shape before it is cut, as a chat's is).
 export const researchTitle = (question: string | undefined, workspace: string): string => {
@@ -71,8 +78,10 @@ export class ResearchSessionsService {
     const defaults = await this.settings.get(viewer.accountId);
     // The connection it names, held to its own catalog -- or the account's default Claude Code one.
     const named = req.connectionId === undefined ? null : await this.connections.researchConnectionOf(viewer.accountId, req.connectionId);
-    const catalog = named === null ? await this.models.catalog(viewer.accountId) : await this.models.catalogFor(viewer.accountId, named);
-    const run = this.models.settleWith(catalog, { model: req.model, effort: defaults.defaultEffort, mode: null }, req.effort ? { effort: req.effort } : {});
+    // A session asks the connections of the account it belongs to, the workspace's: in a workspace shared with you it
+    // names none of yours -- it could never be asked -- and a Google Antigravity sign-in is only ever its own account's.
+    if (named !== null && w.accountId !== viewer.accountId) throw sharedNamesNone(named);
+    const run = this.models.settleWith(await this.models.catalogFor(viewer.accountId, named), { model: req.model, effort: defaults.defaultEffort, mode: null }, req.effort ? { effort: req.effort } : {});
     const selection = req.sources === undefined ? (await this.sources.list(w.id)).map((s) => s.id) : await this.ownSources(w, req.sources);
     const runtime = named === null ? "claude" : named.runtime === "agy" ? "agy" : "claude";
     const session = await this.sessions.create({ id: randomUUID(), workspaceId: w.id, title: req.title ?? researchTitle(req.question, w.name), model: run.model, effort: run.effort, runtime, connectionId: named?.id ?? null, draftQuestion: req.question ?? null, createdBy: viewer.email }, selection);
@@ -102,9 +111,11 @@ export class ResearchSessionsService {
   async update(id: string, body: unknown, viewer: Owner): Promise<ResearchSessionSummary> {
     const { session, workspace } = await this.access.session(id, viewer);
     const change = accepted(checkUpdateResearchSession(body));
-    const named = session.connectionId === null ? null : await this.connections.researchConnectionOf(session.accountId, session.connectionId);
-    const catalog = change.model !== undefined || change.effort !== undefined ? (named === null ? await this.models.catalog(session.accountId) : await this.models.catalogFor(session.accountId, named)) : null;
-    const run = catalog !== null ? this.models.settleWith(catalog, { model: session.model, effort: session.effort, mode: null }, change) : null;
+    const runChanged = change.model !== undefined || change.effort !== undefined;
+    // Held to the session's own connection's catalog (the account's default Claude Code one when it names none). Its title
+    // alone asks no connection: a session whose connection was removed is still renamed.
+    const named = runChanged && session.connectionId !== null ? await this.connections.researchConnectionOf(session.accountId, session.connectionId) : null;
+    const run = runChanged ? this.models.settleWith(await this.models.catalogFor(session.accountId, named), { model: session.model, effort: session.effort, mode: null }, change) : null;
     const updated = await this.sessions.update(session.id, { ...(change.title ? { title: change.title } : {}), ...(run !== null ? { model: run.model, effort: run.effort } : {}) });
     await this.views.notifySession(session.id);
     return this.summary(updated, workspace, viewer);

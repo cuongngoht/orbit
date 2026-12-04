@@ -4,20 +4,21 @@
 // away); on a phone, one panel at a time behind tabs. Each panel scrolls on its own; the composer stays in view.
 import { Badge, Button, Dialog, DialogActions, DialogBody, DialogContent, DialogSurface, DialogTitle, DialogTrigger, MessageBar, MessageBarBody, OverlayDrawer, Spinner, Tab, TabList, Text, ToggleButton, Tooltip, makeStyles, mergeClasses, shorthands, tokens } from "@fluentui/react-components";
 import { BookOpen20Regular, Dismiss20Regular, Navigation20Regular, PanelLeftContract20Regular, PanelLeftExpand20Regular, PanelRightContract20Regular, PanelRightExpand20Regular, People20Regular } from "@fluentui/react-icons";
-import type { ResearchCitation, ResearchFinding, ResearchNote, ResearchSessionDetail, ResearchSessionSummary, ResearchSourceSummary, ResearchWorkspaceDetail } from "@orbit-web/contracts";
+import { RUNTIME_LABELS, type ResearchCitation, type ResearchFinding, type ResearchNote, type ResearchSessionDetail, type ResearchSessionSummary, type ResearchSourceSummary, type ResearchWorkspaceDetail } from "@orbit-web/contracts";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { SessionStatusBadge } from "../../components/StatusBadge";
 import { useResource } from "../../hooks/useResource";
 import { useViewport } from "../../hooks/useViewport";
 import { useI18n } from "../../i18n";
 import { useAppEvent } from "../../services/events/AppEvents";
-import { ModelEffortPicker } from "../composer/RunPickers";
+import { catalogOfConnection, ModelCatalogOverride, useModelCatalog } from "../../services/models/ModelCatalog";
+import { AiPicker, ModelEffortPicker } from "../composer/RunPickers";
 import { useConnections } from "../connections/AiConnectionsSection";
 import { PeopleAccess } from "../share/PeopleAccess";
 import { AddSourcesDialog } from "./AddSourcesDialog";
 import { research } from "./api";
 import { EvidencePanel, previewOf, type EvidenceTab, type FindingDraft, type NoteDraft } from "./EvidencePanel";
-import { searchable } from "./labels";
+import { RESEARCH_PROVIDERS, searchable } from "./labels";
 import { ResearchChat } from "./ResearchChat";
 import type { LiveMessage } from "./researchReducer";
 import { SourcesPanel } from "./SourcesPanel";
@@ -171,6 +172,7 @@ export function ResearchPage({ sessionId, onUpdated, onOpenNav }: ResearchPagePr
   const detail = useResource<ResearchSessionDetail>(() => research.session(sessionId), [sessionId]);
   const { state, connected } = useResearchStream(sessionId);
   const connections = useConnections();
+  const accountCatalog = useModelCatalog();
   const workspaceId = detail.data?.workspaceId ?? null;
   const workspace = useResource<ResearchWorkspaceDetail>(workspaceId ? () => research.workspace(workspaceId) : null, [workspaceId]);
   const sources = useResource<ResearchSourceSummary[]>(workspaceId ? () => research.sources(workspaceId) : null, [workspaceId]);
@@ -258,18 +260,23 @@ export function ResearchPage({ sessionId, onUpdated, onOpenNav }: ResearchPagePr
       setError(err);
     }
   };
-  const connectionsView = connections.data;
-  const researchReady =
-    connectionsView === null
-      ? true
-      : connectionsView.activation?.uses.research === true ||
-        connectionsView.connections.some((c) => c.uses.research.ready);
-  const missingClaude = connectionsView !== null && !researchReady;
-  const claudeConnection = connectionsView?.connections.find((c) => c.runtime === "claude") ?? null;
-  const missingClaudeReason = missingClaude && claudeConnection !== null ? claudeConnection.uses.research.reason : null;
+  // The AI this session asks: the connection it names, else the account's default Claude Code one (none while the
+  // connections are read, or cannot be).
+  const namedId = detail.data?.connectionId ?? null;
+  const all = connections.data?.connections ?? null;
+  const asked = all?.find((c) => (namedId === null ? c.runtime === "claude" && c.isDefault : c.id === namedId)) ?? null;
+  const named = namedId !== null ? asked : null;
+  const removed = all !== null && namedId !== null && named === null;
+  // A session on a connection it names offers that connection's own models; else the account's.
+  const catalog = named !== null ? catalogOfConnection(named) : accountCatalog;
+  // Whether a question can be asked of it now, as its own readiness for research says: a connection removed since, or no
+  // Claude Code connection at all, cannot be. Nothing is held back while the connections are not read.
+  const readiness = all === null ? null : (asked?.uses.research ?? { ready: false, reason: removed ? t("research.page.connectionRemoved") : null });
+  const missingAi = readiness !== null && !readiness.ready;
+  const missingAiReason = readiness !== null && !readiness.ready ? readiness.reason : null;
 
   const ask = async (text: string): Promise<boolean> => {
-    if (missingClaude) return false;
+    if (missingAi) return false;
     setBusy(true);
     setError(null);
     setChosen(null);
@@ -321,6 +328,9 @@ export function ResearchPage({ sessionId, onUpdated, onOpenNav }: ResearchPagePr
   if (detail.data === null || workspaceId === null) return <Spinner className={s.center} label={t("research.page.opening")} />;
   const session = detail.data;
   const status = state.status ?? session.status;
+  // The AI the session asks, said for every session: the connection it names, else its own runtime (the default Claude
+  // Code).
+  const ai = named ?? { id: session.connectionId ?? "default", runtime: session.runtime, label: RUNTIME_LABELS[session.runtime] };
 
   const sourcesPanel = (
     <SourcesPanel
@@ -334,6 +344,7 @@ export function ResearchPage({ sessionId, onUpdated, onOpenNav }: ResearchPagePr
         openEvidence("notes");
       }}
       onPreview={(source) => openEvidence(tab, { sourceId: source.id, revisionId: null, chunkOrdinal: null, title: source.title, quote: null })}
+      provider={RESEARCH_PROVIDERS[session.runtime]}
     />
   );
   const evidencePanel = (
@@ -381,8 +392,9 @@ export function ResearchPage({ sessionId, onUpdated, onOpenNav }: ResearchPagePr
       draftQuestion={session.draftQuestion}
       busy={busy}
       error={error}
-      missingClaude={missingClaude}
-      missingClaudeReason={missingClaudeReason}
+      runtime={session.runtime}
+      missingAi={missingAi}
+      missingAiReason={missingAiReason}
       initialDraft={initialDraft}
       onDraftChange={(text) => writeSavedDraft(sessionId, text)}
       onAsk={ask}
@@ -400,7 +412,13 @@ export function ResearchPage({ sessionId, onUpdated, onOpenNav }: ResearchPagePr
         else if (list.length === 0) setAdding(true);
         else setShowSources(true);
       }}
-      right={<ModelEffortPicker model={session.model} effort={session.effort} onModel={(model) => void updateRun({ model })} onEffort={(effort) => void updateRun({ effort })} disabled={status === "running"} />}
+      right={
+        <ModelCatalogOverride catalog={catalog}>
+          {/* The AI a session asks is its own for its whole life: said, never offered again. */}
+          <AiPicker choices={[ai]} value={ai.id} readOnly />
+          <ModelEffortPicker model={session.model} effort={session.effort} onModel={(model) => void updateRun({ model })} onEffort={(effort) => void updateRun({ effort })} disabled={status === "running" || removed} />
+        </ModelCatalogOverride>
+      }
     />
   );
 

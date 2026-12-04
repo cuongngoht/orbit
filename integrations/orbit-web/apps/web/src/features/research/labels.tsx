@@ -1,7 +1,7 @@
 // How research's records are said on a page: a source's kind (its icon) and its state, a citation's place.
 import { Badge, Spinner, Tooltip, makeStyles, mergeClasses, tokens } from "@fluentui/react-components";
 import { DocumentPdf20Regular, DocumentText20Regular, Globe20Regular, TextDescription20Regular } from "@fluentui/react-icons";
-import { RESEARCH_MEDIA_LABELS, type ResearchCitation, type ResearchSourceSummary } from "@orbit-web/contracts";
+import { RESEARCH_MEDIA_LABELS, type ResearchCitation, type ResearchRuntime, type ResearchSourceSummary } from "@orbit-web/contracts";
 import { t as tr, useI18n } from "../../i18n";
 
 const useStyles = makeStyles({
@@ -72,5 +72,8 @@ export function placeOf(c: Pick<ResearchCitation, "page" | "section" | "revision
 }
 
 export const searchable = (s: ResearchSourceSummary): boolean => s.revision !== null;
+
+// Who the passages a question retrieves are sent to, as a person reads it: the AI a session asks, and whose model it is.
+export const RESEARCH_PROVIDERS: Record<ResearchRuntime, string> = { claude: "Claude (Anthropic)", agy: "Google Antigravity (Google)" };
 
 export const when = (iso: string): string => new Date(iso).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" });

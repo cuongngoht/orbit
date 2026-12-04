@@ -219,7 +219,7 @@
   "newSession.accountFallback": "Account",
   "newSession.accountAria": "Account and settings",
   "newSession.researchHeading": "What do you want to research?",
-  "newSession.researchSub": "Gather sources in a workspace and ask anything: Claude reads them as references, cites what it takes from them, and can use your Claude connectors. Keep what you find -- with citations you can open.",
+  "newSession.researchSub": "Gather sources in a workspace and ask anything: Claude Code or Google Antigravity reads them as references and cites what it takes from them -- Claude Code with your Claude connectors too. Keep what you find -- with citations you can open.",
   "newSession.codingHeading": "What should Orbit work on?",
   "newSession.codingSub": "Describe a task or ask a question. Start from a repository on GitHub or Azure DevOps — or from none, in an empty workspace of its own.",
   "newSession.noAiBanner": "Sign in to Claude Code or OpenAI Codex in Settings → AI Connections to start a chat.",

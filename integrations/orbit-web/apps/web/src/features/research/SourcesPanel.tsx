@@ -282,6 +282,8 @@ export interface SourcesPanelProps {
   onAdd: () => void;
   onNewNote: () => void;
   onPreview: (source: ResearchSourceSummary) => void;
+  // Who the passages a question retrieves are sent to: the AI the session asks, and whose model it is.
+  provider: string;
   // The workspace's owner, or whoever added it, may delete a source: the server decides; a refusal is shown.
   disabled?: boolean;
 }
@@ -471,7 +473,7 @@ export function SourcesPanel(p: SourcesPanelProps) {
       )}
       <div className={s.privacy}>
         <ShieldCheckmark16Regular className={s.privacyIcon} />
-        <Text size={100}>{t("research.sources.privacy")}</Text>
+        <Text size={100}>{t("research.sources.privacy", { provider: p.provider })}</Text>
       </div>
       {renaming && <RenameSource source={renaming} onClose={() => setRenaming(null)} />}
       {deleting && <DeleteSource source={deleting} onClose={() => setDeleting(null)} />}

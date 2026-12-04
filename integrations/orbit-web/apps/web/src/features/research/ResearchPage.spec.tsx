@@ -290,4 +290,55 @@ describe("a research session", () => {
     await userEvent.click(enabledSend);
     await waitFor(() => expect(a.calls.find((c) => c.method === "POST" && c.path.endsWith("/messages"))?.body).toEqual({ text: "What are the egress rules?" }));
   });
+
+  // A Google Antigravity connection of the account, its CLI signed in or not.
+  const AGY_ID = "c1000000-0000-4000-8000-000000000009";
+  const agyConnection = (signedIn: boolean) =>
+    connection({ id: AGY_ID, runtime: "agy", label: "Antigravity", plugins: null, auth: signedIn ? "connected" : "auth_required", catalog: { source: "account", models: [{ id: "gemini-4-neon-high", label: "Gemini 4 Neon (High)", description: null, efforts: [], autoMode: true }], recommended: "gemini-4-neon-high", checkedAt: null } });
+  const agySession = () => researchDetail({ runtime: "agy", connectionId: AGY_ID, model: "gemini-4-neon-high", messages: [], selection: [SOURCE_A] });
+
+  test("a session on Google Antigravity says so, offers that connection's own models, says who the passages go to, and is held by that connection alone", async () => {
+    window.sessionStorage.clear();
+    wideViewport();
+    let signedIn = false;
+    const a = api(agySession()).on("GET", "/api/connections", () => connectionsView({ connections: [connection(), agyConnection(signedIn)] }));
+    show();
+    expect(await screen.findByRole("button", { name: "AI Google Antigravity" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Model Gemini 4 Neon (High), effort No effort level" })).toBeEnabled();
+    const sources = await screen.findByRole("region", { name: "Sources" });
+    expect(within(sources).getByText(/The passages a question retrieves are sent to Google Antigravity \(Google\) to answer it/)).toBeInTheDocument();
+    const chat = screen.getByRole("region", { name: "Research chat" });
+    expect(within(chat).getByText(/references Google Antigravity reads with each question/)).toBeInTheDocument();
+    expect(within(chat).queryByText(/Claude connectors/)).toBeNull();
+    // Claude Code could answer, but this session asks Google Antigravity: its own connection decides.
+    expect(await screen.findByRole("status")).toHaveTextContent("asking questions requires a usable Google Antigravity connection (not connected (its CLI says it is not signed in)).");
+    const box = screen.getByRole("textbox", { name: "Message" });
+    await userEvent.type(box, "What does it say?");
+    expect(screen.getByRole("button", { name: "Send" })).toBeDisabled();
+    signedIn = true;
+    pushApp("connections.changed", { connectionId: AGY_ID, runtime: "agy", change: "checked", auth: "connected" });
+    await waitFor(() => expect(screen.getByRole("button", { name: "Send" })).toBeEnabled());
+    await userEvent.click(screen.getByRole("button", { name: "Send" }));
+    await waitFor(() => expect(a.calls.find((c) => c.method === "POST" && c.path.endsWith("/messages"))?.body).toEqual({ text: "What does it say?" }));
+  });
+
+  test("a session whose Google Antigravity connection was removed says so: it cannot be asked, and its model is not offered", async () => {
+    wideViewport();
+    api(agySession()).on("GET", "/api/connections", () => connectionsView({ connections: [connection()] }));
+    show();
+    expect(await screen.findByRole("button", { name: "AI Google Antigravity" })).toBeDisabled();
+    expect(await screen.findByRole("status")).toHaveTextContent("requires a usable Google Antigravity connection (the AI connection this session asks was removed: start a new session to ask again)");
+    expect(screen.getByRole("button", { name: "Send" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: /^Model / })).toBeDisabled();
+  });
+
+  test("a session on Claude Code is held by the account's Claude Code connection, whatever Google Antigravity could answer", async () => {
+    wideViewport();
+    api(researchDetail({ messages: [], selection: [SOURCE_A] })).on("GET", "/api/connections", () => connectionsView({ connections: [agyConnection(true)] }));
+    show();
+    expect(await screen.findByRole("button", { name: "AI Claude Code" })).toBeDisabled();
+    expect(await screen.findByRole("status")).toHaveTextContent("asking questions requires a usable Claude Code connection.");
+    expect(screen.getByRole("button", { name: "Send" })).toBeDisabled();
+    expect(within(screen.getByRole("region", { name: "Research chat" })).getByText(/It can use your Claude connectors too/)).toBeInTheDocument();
+  });
 });

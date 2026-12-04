@@ -8,7 +8,7 @@
 import assert from "node:assert/strict";
 import { createHash, randomBytes } from "node:crypto";
 import { after, before, describe, test } from "node:test";
-import { RUN_TOKEN_HEADER, type ResearchFinding, type ResearchNote, type ResearchSessionDetail, type ResearchSessionSummary, type ResearchSourceSummary, type ResearchWorkspaceSummary, type SessionSummary } from "@orbit-web/contracts";
+import { RUN_TOKEN_HEADER, type AiConnectionsView, type ResearchFinding, type ResearchNote, type ResearchSessionDetail, type ResearchSessionSummary, type ResearchSourceSummary, type ResearchWorkspaceSummary, type SessionSummary } from "@orbit-web/contracts";
 import { RunBindingStore } from "../../src/infra/governance/stores.js";
 import { NodeProcessPort } from "../../src/infra/process/node-process.js";
 import { RESEARCH_SYSTEM_PROMPT } from "../../src/modules/research/runner/research-args.js";
@@ -253,6 +253,13 @@ describe("one account's research is not another's", () => {
     assert.deepEqual(listed.find((w) => w.id === alice.workspace.id)?.access, "shared");
     assert.equal((await bob.send("POST", `/api/research/sessions/${alice.session.id}/messages`, { text: "Anything else?" })).status, 202);
     await answered(bob, alice.session.id);
+    // A session Bob starts there asks the workspace's account, as Alice's do: one naming a connection of his own -- which
+    // it could never ask -- is refused before anything is made.
+    const bobsClaude = ((await bob.get("/api/connections")).body as AiConnectionsView).connections.find((c) => c.runtime === "claude");
+    assert.ok(bobsClaude, "Bob has a Claude Code connection of his own");
+    assert.equal(errorCode(await bob.send("POST", `/api/research/workspaces/${alice.workspace.id}/sessions`, { connectionId: bobsClaude.id, model: "sonnet" })), "owner_only");
+    const started = await bob.send("POST", `/api/research/workspaces/${alice.workspace.id}/sessions`, { model: "sonnet" });
+    assert.deepEqual([started.status, (started.body as ResearchSessionDetail).connectionId], [201, null]);
     assert.equal(errorCode(await bob.send("DELETE", `/api/research/workspaces/${alice.workspace.id}`, { confirmName: "Alice's research" })), "owner_only");
     assert.equal(errorCode(await bob.send("PUT", `/api/research/workspaces/${alice.workspace.id}/access`, { people: [] })), "owner_only");
     assert.equal(errorCode(await bob.send("DELETE", `/api/research/notes/${note.id}`)), "owner_only", "a note is its writer's or the owner's to delete");

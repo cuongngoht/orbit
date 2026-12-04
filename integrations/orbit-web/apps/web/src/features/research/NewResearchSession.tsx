@@ -14,6 +14,7 @@ import { catalogOfConnection, ModelCatalogOverride, useModelCatalog } from "../.
 import { useConnections } from "../connections/AiConnectionsSection";
 import { AiPicker, ModelEffortPicker } from "../composer/RunPickers";
 import { research } from "./api";
+import { RESEARCH_PROVIDERS } from "./labels";
 
 const useStyles = makeStyles({
   form: { display: "flex", flexDirection: "column", gap: "16px", width: "100%", maxWidth: "640px", textAlign: "left", minWidth: 0 },
@@ -54,30 +55,42 @@ export function NewResearchSession({ settings, onCreated }: { settings: Settings
   const { isMobile, isCoarse } = useViewport();
   const workspaces = useResource<ResearchWorkspaceSummary[]>(() => research.workspaces(), []);
   const connections = useConnections();
-  const noClaude =
+  const noAi =
     connections.data !== null &&
     !(connections.data.activation?.uses.research === true || connections.data.connections.some((c) => c.uses.research.ready));
+  const [mode, setMode] = useState<"new" | "existing">("new");
+  const [name, setName] = useState("");
+  const [description, setDescription] = useState("");
+  const [existing, setExisting] = useState<string | null>(null);
+  const list = workspaces.data ?? [];
+  const chosen = mode === "existing" ? (existing ?? list[0]?.id ?? null) : null;
+  // A workspace shared with this account is its owner's, and its sessions ask its owner's account -- never a Google
+  // Antigravity sign-in, which is only ever its own account's: there research asks Claude Code.
+  const shared = list.find((w) => w.id === chosen)?.access === "shared";
   // The AIs research may ask: the account's default Claude Code connection, and each Google Antigravity one, signed in
   // with models -- the default Claude Code one first. A session names the one chosen (none: the default Claude Code).
-  const researchAis = (connections.data?.connections ?? []).filter((c): c is RuntimeConnection => isResearchRuntime(c.runtime) && c.uses.research.ready).sort((a, b) => Number(b.runtime === "claude") - Number(a.runtime === "claude"));
+  const researchAis = (connections.data?.connections ?? []).filter((c): c is RuntimeConnection => isResearchRuntime(c.runtime) && c.uses.research.ready && (!shared || c.runtime === "claude")).sort((a, b) => Number(b.runtime === "claude") - Number(a.runtime === "claude"));
   const [connectionId, setConnectionId] = useState<string | null>(null);
   const chosenAi = researchAis.find((c) => c.id === connectionId) ?? researchAis[0] ?? null;
   const named = chosenAi !== null && chosenAi.runtime !== "claude" ? chosenAi : null;
   const accountCatalog = useModelCatalog();
   const catalog = named === null ? accountCatalog : catalogOfConnection(named);
-  const [mode, setMode] = useState<"new" | "existing">("new");
-  const [name, setName] = useState("");
-  const [description, setDescription] = useState("");
-  const [existing, setExisting] = useState<string | null>(null);
   const [question, setQuestion] = useState("");
   const [model, setModel] = useState<string | null>(null);
   const [effort, setEffort] = useState<string | null>(null);
+  // A model and effort picked are the AI's they were picked for: another one -- chosen, or the one a workspace shared
+  // with this account leaves -- starts from its own defaults.
+  const aiId = chosenAi?.id ?? null;
+  const [pickedFor, setPickedFor] = useState(aiId);
+  if (pickedFor !== aiId) {
+    setPickedFor(aiId);
+    setModel(null);
+    setEffort(null);
+  }
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<unknown>(null);
   const preferred = named === null ? (settings?.defaultModel ?? DEFAULT_MODEL) : catalog.recommended;
   const run = { model: model ?? (catalog.source !== "account" || modelOf(catalog, preferred) !== null ? preferred : catalog.recommended), effort: effort ?? settings?.defaultEffort ?? DEFAULT_EFFORT };
-  const list = workspaces.data ?? [];
-  const chosen = mode === "existing" ? (existing ?? list[0]?.id ?? null) : null;
   const ready = mode === "new" ? name.trim().length > 0 : chosen !== null;
 
   const start = async () => {
@@ -104,10 +117,10 @@ export function NewResearchSession({ settings, onCreated }: { settings: Settings
       }}
     >
       <div className={s.card}>
-        {noClaude && (
+        {noAi && (
           <MessageBar intent="warning" layout="multiline">
             <MessageBarBody>
-              {t("research.newSession.noClaudeBanner")}{" "}
+              {t("research.newSession.noAiBanner")}{" "}
               <Link href={settingsHref("ai-connections")} inline>
                 {t("research.newSession.openAiConnections")}
               </Link>
@@ -158,15 +171,7 @@ export function NewResearchSession({ settings, onCreated }: { settings: Settings
           </Text>
           <ModelCatalogOverride catalog={catalog}>
             {researchAis.length > 1 && chosenAi !== null && (
-              <AiPicker
-                choices={researchAis}
-                value={chosenAi.id}
-                onChange={(id) => {
-                  setConnectionId(id);
-                  setModel(null);
-                  setEffort(null);
-                }}
-              />
+              <AiPicker choices={researchAis} value={chosenAi.id} onChange={setConnectionId} />
             )}
             <ModelEffortPicker model={run.model} effort={run.effort} onModel={setModel} onEffort={setEffort} />
           </ModelCatalogOverride>
@@ -193,7 +198,7 @@ export function NewResearchSession({ settings, onCreated }: { settings: Settings
           <div className={s.privacy}>
             <ShieldCheckmark16Regular className={s.privacyIcon} aria-hidden />
             <Text size={200}>
-              {t("research.newSession.privacy")}
+              {t("research.newSession.privacy", { provider: RESEARCH_PROVIDERS[named?.runtime === "agy" ? "agy" : "claude"] })}
             </Text>
           </div>
           <Button className={s.start} appearance="primary" type="submit" disabled={!ready || busy}>

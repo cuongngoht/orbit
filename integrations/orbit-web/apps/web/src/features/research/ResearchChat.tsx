@@ -4,7 +4,7 @@
 // A conversation like a chat: the selected sources are references read with each question, and none is needed to ask.
 import { Badge, Button, MessageBar, MessageBarActions, MessageBarBody, Spinner, Text, Tooltip, makeStyles, mergeClasses, shorthands, tokens } from "@fluentui/react-components";
 import { Add16Regular, ArrowClockwise16Regular, ArrowDown16Regular, BookOpen24Regular, Checkmark16Regular, Copy16Regular, Dismiss16Regular, Edit16Regular, Info16Regular, Lightbulb16Regular, NoteAdd16Regular, TextBulletListSquare16Regular } from "@fluentui/react-icons";
-import type { ResearchCitation, ResearchMessage } from "@orbit-web/contracts";
+import { RUNTIME_LABELS, type ResearchCitation, type ResearchMessage, type ResearchRuntime } from "@orbit-web/contracts";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { ApiErrorBar } from "../../components/ApiErrorBar";
 import { Markdown } from "../../components/Markdown";
@@ -277,9 +277,11 @@ export interface ResearchChatProps {
   onOpenSources?: () => void;
   // The last refusal, as the API said it (a question that needs an AI connection says where to connect one).
   error: unknown;
-  // True when the account has no usable Claude Code connection for Research questions (sources can still be added/indexed).
-  missingClaude?: boolean;
-  missingClaudeReason?: string | null;
+  // The AI this session asks (the account's default Claude Code connection unless it names another).
+  runtime?: ResearchRuntime;
+  // True when that AI cannot be asked now (sources can still be added and indexed), and why where its connection says.
+  missingAi?: boolean;
+  missingAiReason?: string | null;
   // Draft text preserved across opening Settings → AI Connections or reloads.
   initialDraft?: string;
   onDraftChange?: (text: string) => void;
@@ -309,6 +311,8 @@ function copyText(text: string): void {
 
 export function ResearchChat(p: ResearchChatProps) {
   const { t } = useI18n();
+  const runtime = p.runtime ?? "claude";
+  const ai = RUNTIME_LABELS[runtime];
   const s = useStyles();
   const { isMobile, isCoarse } = useViewport();
   const touch = isMobile || isCoarse;
@@ -379,7 +383,9 @@ export function ResearchChat(p: ResearchChatProps) {
                   {t("research.chat.askAnything")}
                 </Text>
                 <Text className={s.emptyCopy}>
-                  {t("research.chat.emptyCopy")}
+                  {t("research.chat.emptyCopy", { ai })}
+                  {/* Claude's connectors are Claude Code's: a session asking another AI reaches none. */}
+                  {runtime === "claude" && ` ${t("research.chat.emptyConnectors")}`}
                 </Text>
                 {p.usable === 0 ? (
                   <>
@@ -447,7 +453,7 @@ export function ResearchChat(p: ResearchChatProps) {
                 <MessageBarBody>{p.stream.ended.message}</MessageBarBody>
                 {lastQuestion !== null && (
                   <MessageBarActions>
-                    <Button size="small" icon={<ArrowClockwise16Regular />} disabled={p.missingClaude === true} onClick={() => p.onAsk(lastQuestion)}>
+                    <Button size="small" icon={<ArrowClockwise16Regular />} disabled={p.missingAi === true} onClick={() => p.onAsk(lastQuestion)}>
                       {t("research.chat.askAgain")}
                     </Button>
                   </MessageBarActions>
@@ -486,20 +492,20 @@ export function ResearchChat(p: ResearchChatProps) {
           onDraftChange={p.onDraftChange}
           autoFocus={!touch && p.usable > 0}
           placeholder={t(p.usable > 0 ? "research.chat.placeholderReady" : p.selected > 0 ? "research.chat.placeholderPreparing" : "research.chat.placeholderEmpty")}
-          canSend={!running && !p.busy && p.missingClaude !== true}
-          sendDisabledReason={p.missingClaude === true ? t("research.chat.missingClaudeSendReason") : undefined}
+          canSend={!running && !p.busy && p.missingAi !== true}
+          sendDisabledReason={p.missingAi === true ? t("research.chat.missingAiSendReason", { ai }) : undefined}
           running={running}
           busy={p.busy}
           onSend={p.onAsk}
           onStop={p.onStop}
           above={
             <>
-              {p.missingClaude === true && (
+              {p.missingAi === true && (
                 <MessageBar intent="warning" layout="multiline" role="status">
                   <MessageBarBody>
-                    {p.missingClaudeReason
-                      ? t("research.chat.missingClaudeWithReason", { reason: p.missingClaudeReason })
-                      : t("research.chat.missingClaudeBody")}
+                    {p.missingAiReason
+                      ? t("research.chat.missingAiWithReason", { ai, reason: p.missingAiReason })
+                      : t("research.chat.missingAiBody", { ai })}
                   </MessageBarBody>
                   <MessageBarActions>
                     <Button as="a" href={settingsHref("ai-connections")} size="small" appearance="primary">
@@ -540,7 +546,7 @@ export function ResearchChat(p: ResearchChatProps) {
                       className={mergeClasses(s.draftBtn, touch && s.draftBtnTouch)}
                       size="small"
                       appearance={p.usable > 0 ? "primary" : "secondary"}
-                      disabled={running || p.missingClaude === true}
+                      disabled={running || p.missingAi === true}
                       onClick={() => void p.onAsk(p.draftQuestion as string)}
                     >
                       {t("research.chat.askItNow")}
@@ -559,7 +565,7 @@ export function ResearchChat(p: ResearchChatProps) {
             </>
           }
           left={
-            <Tooltip content={t("research.chat.sourcesTooltip")} relationship="description">
+            <Tooltip content={t("research.chat.sourcesTooltip", { ai })} relationship="description">
               {sourceTrigger ? (
                 <button
                   type="button"

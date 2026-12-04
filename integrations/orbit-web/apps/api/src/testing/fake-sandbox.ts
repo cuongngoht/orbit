@@ -6,7 +6,7 @@
 import type { DeskEntry, EnforcementLevel, ProtectionEvidence, UsageView } from "@orbit-web/contracts";
 import type { AreaState, AttemptEvidence, AttemptHandle, AttemptSpec, AttemptStatus, DeskCleaned, DeskCleanOrder, DeskListing, DeskRead, ExecRequest, ExecResult, FileEntry, HostCapabilities, ProvisionResult, SandboxIds, SandboxProvider } from "../contexts/execution/application/sandbox.port.js";
 import { createHash } from "node:crypto";
-import { AllocatorError, CHANGED_PATHS, checkToolPath, movedSince, unreadableTree, type PublishRefusal, type PublishResult } from "../contexts/execution/infrastructure/sandbox/allocator-protocol.js";
+import { AllocatorError, CHANGED_PATHS, checkToolPath, cutShort, failedPublish, frozenDesk, movedSince, unreadableTree, type PublishRefusal, type PublishResult } from "../contexts/execution/infrastructure/sandbox/allocator-protocol.js";
 import type { RuntimePull } from "../contexts/execution/infrastructure/sandbox/runtime-security-wire.js";
 import { FakeProcessPort, type Call, type FakeChild, type SpawnScript } from "./fake-process.js";
 
@@ -80,13 +80,27 @@ export class FakeSandboxProvider implements SandboxProvider {
   host = { cpuMillis: 4000, memoryMiB: 16384, storageMiB: 200_000 };
   // A publish, as a test controls it: work-tree keys ("work/…") the employee cannot read (production's sync refuses the
   // tree naming one); how many publishes fail before they do anything (an allocator that cannot be reached); how many
-  // publish and then lose their answer (a crash between the publish and its record: a retry gets the answer again);
-  // and a gate every publish waits at first. `publishes`: each publish asked, by assignment.
+  // publish and then lose their answer (a crash between the publish and its record: a retry gets the answer again); how
+  // many fail before they write the desk (refused, `failed`); how many are cut short while they write it (the desk holds
+  // the tree, its version does not move, there is no answer: asked again, the same assignment's publish finishes it);
+  // a gate every publish waits at first; and gates for one ask of one claim ("<assignment>#<claim>"), each taken by the
+  // first ask of that claim. `publishes`: each publish asked, by assignment; `asked`: by assignment and claim.
   readonly unreadable = new Set<string>();
   publishFailures = 0;
   publishAnswersLost = 0;
+  copyFails = 0;
+  interrupted = 0;
   publishGate: Promise<void> | null = null;
+  readonly publishHolds = new Map<string, Promise<void>>();
   readonly publishes: string[] = [];
+  readonly asked: { assignmentId: string; claim: number }[] = [];
+  // As production keeps them: by assignment id, the refusal its tree was last given and the claim it was given to (asked
+  // again by that claim or an older one, the same answer -- never a second publish); by sandbox id, a publish cut short
+  // while it wrote the desk (its .orbit/publishing.json: part of the tree on the desk); the sandboxes whose employee is
+  // archived (their desks frozen).
+  readonly answers = new Map<string, { claim: number; result: PublishResult }>();
+  readonly markers = new Map<string, { assignment: string; phase: "writing" | "written"; changed: string[]; changedTotal: number }>();
+  readonly archived = new Set<string>();
   provisionFailures = 0;
   findFails = false;
   // Attempts whose planes the allocator still reads back running after a stop (a stop that did not take).
@@ -129,7 +143,9 @@ export class FakeSandboxProvider implements SandboxProvider {
     };
   }
 
-  async archiveEmployee(): Promise<void> {}
+  async archiveEmployee(ids: SandboxIds): Promise<void> {
+    this.archived.add(ids.sandboxId);
+  }
 
   // What the test controls: whether a deletion finds nothing left of the employee (false: an attempt's container stays).
   deleteGone = true;
@@ -166,15 +182,22 @@ export class FakeSandboxProvider implements SandboxProvider {
   // As production publishes (allocator.ts, node-scripts.ts syncScript): only a tree made from the desk as it is now; the
   // desk then MIRRORS it -- what left the tree leaves the desk, the protocol's own names at the top of /work never reach
   // it -- within the desk's quota as the staging holds it (what the desk holds now and every changed file's bytes,
-  // together); the answer names the desk by a digest of what it holds, and a retry gets its answer again.
-  async publishWorkspace(ids: SandboxIds, assignmentId: string, expectedDeskVersion: number): Promise<PublishResult> {
+  // together); the answer names the desk by a digest of what it holds, and a retry gets its answer again. A refusal is
+  // given again to its claim and to any older one; a newer claim is tried afresh. A frozen desk takes nothing.
+  async publishWorkspace(ids: SandboxIds, assignmentId: string, expectedDeskVersion: number, claim: number): Promise<PublishResult> {
     this.publishes.push(assignmentId);
+    this.asked.push({ assignmentId, claim });
+    const hold = this.publishHolds.get(`${assignmentId}#${claim}`);
+    if (hold !== undefined) {
+      this.publishHolds.delete(`${assignmentId}#${claim}`);
+      await hold;
+    }
     if (this.publishGate !== null) await this.publishGate;
     if (this.publishFailures > 0) {
       this.publishFailures -= 1;
       throw new Error("the allocator could not be reached");
     }
-    const r = this.publishNow(ids, assignmentId, expectedDeskVersion);
+    const r = this.publishNow(ids, assignmentId, expectedDeskVersion, claim);
     if (r.published && this.publishAnswersLost > 0) {
       this.publishAnswersLost -= 1;
       throw new Error("the allocator's answer was lost");
@@ -182,30 +205,69 @@ export class FakeSandboxProvider implements SandboxProvider {
     return r;
   }
 
-  private publishNow(ids: SandboxIds, assignmentId: string, expectedDeskVersion: number): PublishResult {
+  private publishNow(ids: SandboxIds, assignmentId: string, expectedDeskVersion: number, claim: number): PublishResult {
     const desk = this.desks.get(ids.sandboxId);
     const refused = (refusal: PublishRefusal, reason: string): PublishResult => ({ published: false, deskVersion: desk?.version ?? 0, changed: [], changedTotal: 0, reason, refusal, digest: null });
     if (desk === undefined) return refused("no_workspace", "this employee has no desk");
     if (desk.publishedBy === assignmentId && desk.answer !== undefined) return { ...desk.answer, changed: [...desk.answer.changed] };
-    if (desk.version !== expectedDeskVersion) return refused("moved", `the desk is at version ${desk.version}, not ${expectedDeskVersion}: it changed after this assignment's workspace was prepared`);
     const ws = this.workspaces.get(assignmentId);
     const seeded = this.seeds.get(assignmentId);
     if (ws === undefined || seeded === undefined) return refused("no_workspace", "this assignment has no workspace");
-    if (seeded !== desk.version) return refused("moved", movedSince(seeded, desk.version));
+    const answered = this.answers.get(assignmentId);
+    if (answered !== undefined && answered.claim >= claim) return { ...answered.result, changed: [] };
+    const marker = this.markers.get(ids.sandboxId);
+    if (this.archived.has(ids.sandboxId)) return refused("failed", frozenDesk(marker?.assignment === assignmentId ? marker.phase : null));
+    const kept = (refusal: PublishRefusal, reason: string): PublishResult => {
+      const result = refused(refusal, reason);
+      this.answers.set(assignmentId, { claim, result });
+      return { ...result };
+    };
+    if (desk.version !== expectedDeskVersion) return kept("moved", `the desk is at version ${desk.version}, not ${expectedDeskVersion}: it changed after this assignment's workspace was prepared`);
+    if (seeded !== desk.version) return kept("moved", movedSince(seeded, desk.version));
     const tree = new Map([...ws].map(([p, b]) => [p.slice(1), b] as const).filter(([key]) => mirrored(key)));
     const denied = [...tree.keys()].find((key) => this.unreadable.has(key));
-    if (denied !== undefined) return refused("unreadable", unreadableTree(`${seen(denied)}: EACCES`));
     const changed = [...tree].filter(([key, b]) => !desk.files.get(key)?.equals(b)).map(([key]) => key);
     const removed = [...desk.files.keys()].filter((key) => mirrored(key) && !tree.has(key));
     const bytes = (keys: Iterable<string>, from: Map<string, Buffer>): number => [...keys].reduce((n, k) => n + (from.get(k)?.length ?? 0), 0);
     const quotaMiB = this.quotas.get(ids.sandboxId)?.deskMiB ?? Number.MAX_SAFE_INTEGER;
-    if (bytes(desk.files.keys(), desk.files) + bytes(changed, tree) > quotaMiB * MiB) return refused("quota", `the desk's quota (${quotaMiB} MiB) cannot hold the work tree: nothing was published`);
-    for (const key of removed) desk.files.delete(key);
-    for (const key of changed) desk.files.set(key, Buffer.from(tree.get(key) as Buffer));
+    const fits = bytes(desk.files.keys(), desk.files) + bytes(changed, tree) <= quotaMiB * MiB;
+    const write = (keys: string[]): void => {
+      for (const key of removed) desk.files.delete(key);
+      for (const key of keys) desk.files.set(key, Buffer.from(tree.get(key) as Buffer));
+    };
+    // A publish of this tree cut short while it wrote the desk: part of it is there, so it is finished -- and when it
+    // cannot be, no answer, saying why (a refusal would let a tree go that is half on the desk).
+    if (marker?.assignment === assignmentId) {
+      if (denied !== undefined) throw new Error(cutShort({ cause: "unreadable", detail: `${seen(denied)}: EACCES` }));
+      if (!fits) throw new Error(cutShort({ cause: "quota", detail: "EDQUOT" }));
+      write(changed);
+      return this.recorded(ids, desk, assignmentId, marker.changed, marker.changedTotal);
+    }
+    if (denied !== undefined) return kept("unreadable", unreadableTree(`${seen(denied)}: EACCES`));
+    if (!fits) return kept("quota", `the desk's quota (${quotaMiB} MiB) cannot hold the work tree: nothing was published`);
+    if (this.copyFails > 0) {
+      this.copyFails -= 1;
+      return kept("failed", failedPublish("EIO"));
+    }
     const all = [...changed, ...removed].sort();
+    if (this.interrupted > 0) {
+      // Cut short while it wrote the desk: what went away gone, the first half of what changed in place, its marker left.
+      this.interrupted -= 1;
+      write([...changed].sort().slice(0, Math.floor(changed.length / 2)));
+      this.markers.set(ids.sandboxId, { assignment: assignmentId, phase: "writing", changed: all.slice(0, CHANGED_PATHS), changedTotal: all.length });
+      throw new Error("the publish was cut short while it wrote the desk");
+    }
+    write(changed);
+    return this.recorded(ids, desk, assignmentId, all.slice(0, CHANGED_PATHS), all.length);
+  }
+
+  // The desk's new version, made by this assignment's tree: recorded with its answer, and the marker of any publish cut
+  // short gone (this one's, or another tree's this one mirrored over).
+  private recorded(ids: SandboxIds, desk: { version: number; files: Map<string, Buffer>; publishedBy: string | null; answer?: PublishResult }, assignmentId: string, changed: string[], changedTotal: number): PublishResult {
     desk.version += 1;
     desk.publishedBy = assignmentId;
-    desk.answer = { published: true, deskVersion: desk.version, changed: all.slice(0, CHANGED_PATHS), changedTotal: all.length, reason: null, refusal: null, digest: digestOf(desk.files) };
+    desk.answer = { published: true, deskVersion: desk.version, changed: [...changed], changedTotal, reason: null, refusal: null, digest: digestOf(desk.files) };
+    this.markers.delete(ids.sandboxId);
     return { ...desk.answer, changed: [...desk.answer.changed] };
   }
 

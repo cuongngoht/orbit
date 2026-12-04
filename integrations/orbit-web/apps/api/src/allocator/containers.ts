@@ -53,14 +53,37 @@ export interface OnceBody {
   [k: string]: unknown;
 }
 
+// A program whose end could not be seen -- it outran its time, or asking how it went failed -- in a container that could
+// not be removed: it may still be running. Its container is named, so whoever ran it can hold what it may still write.
+export class StillRunning extends Error {
+  constructor(
+    readonly containerId: string,
+    message: string,
+  ) {
+    super(message);
+  }
+}
+
+// One program in a container of its own, gone after it. A program whose end was not seen may still be running: it is
+// answered only once its container is gone -- one that could not be removed is StillRunning, never an answer or the
+// error that hid its end -- so nothing it does can land after what its caller decides from that answer.
 export async function runOnce(engine: DockerEngine, prefix: string, body: OnceBody, cmd: string[], o: ExecOptions): Promise<ExecOutcome> {
   const name = `${prefix}-task-${randomBytes(6).toString("hex")}`;
   const created = await engine.containerCreate(name, { ...body, HostConfig: { ...body.HostConfig, AutoRemove: true } });
   if (created === null) throw new Error(`a container named ${name} already exists`);
+  const removed = (): Promise<boolean> =>
+    engine.containerRemove(created.id, true).then(
+      () => true,
+      () => false,
+    );
+  let outcome: ExecOutcome;
   try {
     await engine.containerStart(created.id);
-    return await execIn(engine, created.id, cmd, o);
-  } finally {
-    await engine.containerRemove(created.id, true).catch(() => undefined);
+    outcome = await execIn(engine, created.id, cmd, o);
+  } catch (err) {
+    if (!(await removed())) throw new StillRunning(created.id, `${name} could not be removed after ${err instanceof Error ? err.message : String(err)}: it may still be running`);
+    throw err;
   }
+  if (!(await removed()) && outcome.timedOut) throw new StillRunning(created.id, `${name} outran its time and could not be removed: it may still be running`);
+  return outcome;
 }

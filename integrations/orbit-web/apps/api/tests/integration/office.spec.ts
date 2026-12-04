@@ -186,7 +186,8 @@ describe("the virtual office, end to end", () => {
     assert.equal(again.status, 409);
     d = await detail(c, m1);
     assert.equal(d.state, "completed");
-    const desk = await eventually(() => c.h.sql("SELECT state, desk_version, digest FROM workforce.desk_publications WHERE account_id = $1 AND assignment_id = $2", [c.h.accountId as string, root(d).id]), (rows) => rows.length === 1);
+    // The publication is claimed (publishing) before the desk is asked, and settled by its answer.
+    const desk = await eventually(() => c.h.sql("SELECT state, desk_version, digest FROM workforce.desk_publications WHERE account_id = $1 AND assignment_id = $2", [c.h.accountId as string, root(d).id]), (rows) => rows.length === 1 && rows[0]?.state !== "publishing");
     assert.equal(desk[0]?.state, "published");
     assert.match(String(desk[0]?.digest), /^[0-9a-f]{64}$/);
 

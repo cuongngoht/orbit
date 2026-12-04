@@ -35,7 +35,7 @@ async function dispatch(api: AllocatorApi, op: Operation, a: Record<string, unkn
     case "prepareWorkspace":
       return api.prepareWorkspace(a.ids as never, s("assignmentId"), n("scratchMiB"));
     case "publishWorkspace":
-      return api.publishWorkspace(a.ids as never, s("assignmentId"), n("expectedDeskVersion"));
+      return api.publishWorkspace(a.ids as never, s("assignmentId"), n("expectedDeskVersion"), n("claim"));
     case "removeWorkspace":
       return api.removeWorkspace(a.ids as never, s("assignmentId"));
     case "listDesk":

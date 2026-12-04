@@ -72,8 +72,8 @@ export class ContainerSandboxProvider implements SandboxProvider {
     return this.allocator.prepareWorkspace(ids, assignmentId, scratchMiB);
   }
 
-  publishWorkspace(ids: SandboxIds, assignmentId: string, expectedDeskVersion: number) {
-    return this.allocator.publishWorkspace(ids, assignmentId, expectedDeskVersion);
+  publishWorkspace(ids: SandboxIds, assignmentId: string, expectedDeskVersion: number, claim: number) {
+    return this.allocator.publishWorkspace(ids, assignmentId, expectedDeskVersion, claim);
   }
 
   removeWorkspace(ids: SandboxIds, assignmentId: string): Promise<{ gone: boolean; detail: string }> {

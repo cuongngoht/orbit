@@ -1,15 +1,17 @@
 // THE DEVELOPMENT PROVIDER does what the container provider does with directories -- and says it is not isolated: no
 // shell, ever; file tools held to the attempt's own places through links; the desk published under its version check,
-// once per assignment; every removal read back.
+// once per assignment, a refusal given again to the claim it was given to; a frozen desk takes nothing; a publish cut
+// short while it wrote the desk is finished -- or, when it cannot be, says why and what a person does; every removal read
+// back.
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, describe, test } from "node:test";
 import { DEFAULT_PRESETS, type ResourceProfile } from "@orbit-web/contracts";
 import { NodeProcessPort } from "../../../../infra/process/node-process.js";
 import type { AttemptHandle, AttemptSpec } from "../../application/sandbox.port.js";
-import { AllocatorError, FILE_AREAS } from "./allocator-protocol.js";
+import { AllocatorError, cutShort, FILE_AREAS, frozenDesk, PUBLISH_MARKER } from "./allocator-protocol.js";
 import { ProcessSandboxProvider } from "./process-provider.js";
 
 const O = "0f1e2d3c-0000-4000-8000-0000000000aa";
@@ -95,17 +97,18 @@ describe("the process provider (development only)", () => {
     rmSync(join(work, "updir"));
   });
 
-  test("publish: refused on a stale desk version; once per assignment, its answer again on a retry", async () => {
-    const stale = await provider.publishWorkspace(ids, "asg-1", 7);
+  test("publish: refused on a stale desk version, its claim answered so again; once per assignment, its answer again on a retry", async () => {
+    const stale = await provider.publishWorkspace(ids, "asg-1", 7, 1);
     assert.deepEqual([stale.published, stale.deskVersion, stale.refusal, stale.digest], [false, 0, "moved", null]);
-    const first = await provider.publishWorkspace(ids, "asg-1", 0);
+    assert.deepEqual(await provider.publishWorkspace(ids, "asg-1", 0, 1), stale, "a claim asked again gets the answer it had");
+    const first = await provider.publishWorkspace(ids, "asg-1", 0, 2);
     assert.deepEqual([first.published, first.deskVersion, first.refusal], [true, 1, null]);
     assert.match(String(first.digest), /^[0-9a-f]{64}$/, "what the desk holds now, by its digest");
     assert.ok(first.changed.includes("toolbox/scripts/run.py"));
-    assert.deepEqual(await provider.publishWorkspace(ids, "asg-1", 0), first, "a retry after a crash gets the same answer");
-    assert.deepEqual(await provider.publishWorkspace(ids, "asg-1", 1), first);
+    assert.deepEqual(await provider.publishWorkspace(ids, "asg-1", 0, 2), first, "a retry after a crash gets the same answer");
+    assert.deepEqual(await provider.publishWorkspace(ids, "asg-1", 1, 1), first);
     assert.equal(existsSync(join(data, "workforce/accounts", O, "employees/emp-1/desk/files/toolbox/scripts/run.py")), true);
-    const none = await provider.publishWorkspace(ids, "asg-2", 1);
+    const none = await provider.publishWorkspace(ids, "asg-2", 1, 1);
     assert.deepEqual([none.published, none.refusal, none.digest], [false, "no_workspace", null]);
   });
 
@@ -160,11 +163,11 @@ describe("the process provider (development only)", () => {
     const work = join(data, "workforce/accounts", O, "employees/emp-1/assignments/asg-4/scratch/work");
     mkdirSync(join(work, "many"), { recursive: true });
     for (let i = 0; i < 650; i += 1) writeFileSync(join(work, "many", `f${i}.txt`), "x");
-    const r = await provider.publishWorkspace(ids, "asg-4", 1);
+    const r = await provider.publishWorkspace(ids, "asg-4", 1, 1);
     assert.deepEqual([r.published, r.deskVersion, r.changed.length, r.changedTotal], [true, 2, 500, 651]);
     const record = statSync(join(data, "workforce/accounts", O, "employees/emp-1/desk/version")).size;
     assert.ok(record < 64 * 1024, `the desk's version record is ${record} bytes`);
-    assert.deepEqual(await provider.publishWorkspace(ids, "asg-4", 1), r, "a retry after a crash gets the same answer, its count too");
+    assert.deepEqual(await provider.publishWorkspace(ids, "asg-4", 1, 1), r, "a retry after a crash gets the same answer, its count too");
     assert.equal((await provider.removeWorkspace(ids, "asg-4")).gone, true);
     await provider.prepareWorkspace(ids, "asg-5", 64);
     assert.equal((await provider.removeWorkspace(ids, "asg-5")).gone, true);
@@ -180,25 +183,116 @@ describe("the process provider (development only)", () => {
     rmSync(join(work("asg-6"), "many"), { recursive: true });
     mkdirSync(join(work("asg-6"), ".orbit"), { recursive: true });
     writeFileSync(join(work("asg-6"), ".orbit", "handoff.json"), "{}");
-    const six = await provider.publishWorkspace(ids, "asg-6", 2);
+    const six = await provider.publishWorkspace(ids, "asg-6", 2, 1);
     assert.deepEqual([six.published, six.deskVersion, six.refusal], [true, 3, null]);
     assert.deepEqual([existsSync(join(desk, "six.md")), existsSync(join(desk, "many")), existsSync(join(desk, ".orbit", "handoff.json"))], [true, false, false], "what left the tree left the desk; the protocol's own files never reach it");
     // The other one was made from version 2: published now, it would put back what the first one removed.
     writeFileSync(join(work("asg-7"), "seven.md"), "seven\n");
-    const seven = await provider.publishWorkspace(ids, "asg-7", 3);
+    const seven = await provider.publishWorkspace(ids, "asg-7", 3, 1);
     assert.deepEqual([seven.published, seven.deskVersion, seven.refusal, seven.digest], [false, 3, "moved", null]);
     assert.match(String(seven.reason), /version 2/);
     assert.deepEqual([existsSync(join(desk, "seven.md")), existsSync(join(desk, "many"))], [false, false], "the desk is left as it was");
     // The digest is of what the desk holds, not of its version: the same content again is the same digest.
     await provider.prepareWorkspace(ids, "asg-8", 64);
-    const same = await provider.publishWorkspace(ids, "asg-8", 3);
+    const same = await provider.publishWorkspace(ids, "asg-8", 3, 1);
     assert.deepEqual([same.published, same.deskVersion, same.digest], [true, 4, six.digest]);
     await provider.prepareWorkspace(ids, "asg-9", 64);
     writeFileSync(join(work("asg-9"), "six.md"), "six, changed\n");
-    const other = await provider.publishWorkspace(ids, "asg-9", 4);
+    const other = await provider.publishWorkspace(ids, "asg-9", 4, 1);
     assert.equal(other.published, true);
     assert.notEqual(other.digest, six.digest);
     for (const a of ["asg-6", "asg-7", "asg-8", "asg-9"]) assert.equal((await provider.removeWorkspace(ids, a)).gone, true);
+  });
+});
+
+describe("a publish that could not finish", () => {
+  let data: string;
+  let provider: ProcessSandboxProvider;
+  const two = { orbitId: O, employeeId: "emp-2", sandboxId: "sbx-2" };
+  const desk = () => join(data, "workforce/accounts", O, "employees/emp-2/desk/files");
+  const work = (a: string) => join(data, "workforce/accounts", O, `employees/emp-2/assignments/${a}/scratch/work`);
+  before(async () => {
+    data = mkdtempSync(join(tmpdir(), "process-provider-publish-"));
+    provider = new ProcessSandboxProvider({ dataRoot: data, process: new NodeProcessPort() });
+    await provider.provisionEmployee(two, { deskMiB: 256, cacheMiB: 0 });
+  });
+  after(() => rmSync(data, { recursive: true, force: true }));
+
+  test("one that failed before it wrote the desk is refused (failed), that claim answered so again; a newer claim publishes", async () => {
+    await provider.prepareWorkspace(two, "asg-1", 64);
+    writeFileSync(join(work("asg-1"), "a.md"), "a\n");
+    renameSync(desk(), `${desk()}.away`);
+    writeFileSync(desk(), "not a desk");
+    const failed = await provider.publishWorkspace(two, "asg-1", 0, 1);
+    assert.deepEqual([failed.published, failed.deskVersion, failed.refusal], [false, 0, "failed"]);
+    assert.match(String(failed.reason), /failed before it wrote the desk \(ENOTDIR\)/);
+    rmSync(desk());
+    renameSync(`${desk()}.away`, desk());
+    assert.deepEqual(await provider.publishWorkspace(two, "asg-1", 0, 1), failed);
+    const again = await provider.publishWorkspace(two, "asg-1", 0, 2);
+    assert.deepEqual([again.published, again.deskVersion, existsSync(join(desk(), "a.md"))], [true, 1, true]);
+  });
+
+  test("one cut short while it wrote the desk is finished when asked again, and its marker goes", async () => {
+    await provider.prepareWorkspace(two, "asg-2", 64);
+    writeFileSync(join(work("asg-2"), "b.md"), "b\n");
+    rmSync(join(work("asg-2"), "a.md"));
+    mkdirSync(join(desk(), ".orbit"), { recursive: true });
+    writeFileSync(join(desk(), PUBLISH_MARKER), JSON.stringify({ assignment: "asg-2", phase: "writing", changed: ["a.md", "b.md"], changedTotal: 2, exact: false }));
+    const r = await provider.publishWorkspace(two, "asg-2", 1, 1);
+    assert.deepEqual([r.published, r.deskVersion, r.changed, r.changedTotal], [true, 2, ["a.md", "b.md"], 2], "the answer the cut-short publish would have given");
+    assert.deepEqual([existsSync(join(desk(), "b.md")), existsSync(join(desk(), "a.md")), existsSync(join(desk(), PUBLISH_MARKER))], [true, false, false], "the desk mirrors the tree, what left it gone");
+  });
+
+  test("a frozen desk (its employee archived) takes nothing, and says what of a tree cut short is on it: part of it, or all of it with no version", async () => {
+    await provider.prepareWorkspace(two, "asg-3", 64);
+    await provider.prepareWorkspace(two, "asg-4", 64);
+    writeFileSync(join(desk(), PUBLISH_MARKER), JSON.stringify({ assignment: "asg-3", phase: "writing", changed: [], changedTotal: 0, exact: false }));
+    await provider.archiveEmployee(two);
+    const part = await provider.publishWorkspace(two, "asg-3", 2, 1);
+    assert.deepEqual([part.published, part.refusal], [false, "failed"]);
+    assert.equal(part.reason, frozenDesk("writing"));
+    writeFileSync(join(desk(), PUBLISH_MARKER), JSON.stringify({ assignment: "asg-3", phase: "written", changed: [], changedTotal: 0, exact: false }));
+    assert.equal((await provider.publishWorkspace(two, "asg-3", 2, 2)).reason, frozenDesk("written"), "all of it there: only the desk's version was never recorded");
+    assert.match(String((await provider.publishWorkspace(two, "asg-4", 2, 1)).reason), /nothing of this tree was published/);
+    assert.equal((await provider.publishWorkspace(two, "asg-2", 1, 5)).published, true, "the tree that made the desk's version keeps its answer");
+    await assert.rejects(provider.publishWorkspace({ ...two, sandboxId: "sbx-other" }, "asg-4", 2, 1), (e: unknown) => e instanceof AllocatorError && e.code === "conflict");
+  });
+});
+
+describe("a publish cut short that cannot finish", () => {
+  let data: string;
+  let provider: ProcessSandboxProvider;
+  const three = { orbitId: O, employeeId: "emp-3", sandboxId: "sbx-3" };
+  const desk = () => join(data, "workforce/accounts", O, "employees/emp-3/desk/files");
+  const work = (a: string) => join(data, "workforce/accounts", O, `employees/emp-3/assignments/${a}/scratch/work`);
+  before(async () => {
+    data = mkdtempSync(join(tmpdir(), "process-provider-room-"));
+    provider = new ProcessSandboxProvider({ dataRoot: data, process: new NodeProcessPort() });
+    await provider.provisionEmployee(three, { deskMiB: 256, cacheMiB: 0 });
+  });
+  after(() => rmSync(data, { recursive: true, force: true }));
+
+  test("for the room the desk has not got: no answer, each time it is asked, saying why and what a person does -- its marker kept -- and published once there is room", async () => {
+    await provider.prepareWorkspace(three, "asg-1", 64);
+    for (const f of ["a.md", "b.md"]) writeFileSync(join(work("asg-1"), f), `${f}\n`);
+    mkdirSync(join(desk(), ".orbit"), { recursive: true });
+    const planted = JSON.stringify({ assignment: "asg-1", phase: "writing", changed: ["a.md", "b.md"], changedTotal: 2, exact: false });
+    writeFileSync(join(desk(), PUBLISH_MARKER), planted);
+    // The desk's quota refuses what is put into place, every time, until it has room.
+    const full = join(data, "full.cjs");
+    writeFileSync(full, 'const fs = require("node:fs"); const rename = fs.renameSync; fs.renameSync = function (from, to) { if (String(to).endsWith("b.md")) throw Object.assign(new Error("ENOSPC: no space left on device"), { code: "ENOSPC" }); return rename.apply(this, arguments); };');
+    const options = process.env.NODE_OPTIONS;
+    process.env.NODE_OPTIONS = `${options ?? ""} --require=${full}`.trim();
+    try {
+      for (const claim of [1, 2]) await assert.rejects(provider.publishWorkspace(three, "asg-1", 0, claim), (e: unknown) => e instanceof Error && e.message === cutShort({ cause: "quota", detail: "ENOSPC" }));
+    } finally {
+      if (options === undefined) delete process.env.NODE_OPTIONS;
+      else process.env.NODE_OPTIONS = options;
+    }
+    assert.equal(readFileSync(join(desk(), PUBLISH_MARKER), "utf8"), planted, "its marker kept: part of the tree is on the desk");
+    const r = await provider.publishWorkspace(three, "asg-1", 0, 3);
+    assert.deepEqual([r.published, r.deskVersion, r.changed, existsSync(join(desk(), PUBLISH_MARKER))], [true, 1, ["a.md", "b.md"], false]);
   });
 });
 

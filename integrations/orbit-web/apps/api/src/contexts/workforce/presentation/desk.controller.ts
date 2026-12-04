@@ -4,7 +4,8 @@
 //   GET   /api/employees/:id/desk?dir=          one folder of the desk, the biggest first
 //   GET   /api/employees/:id/desk/file?path=    a file's first 512 KiB, as text when it is text
 //   POST  /api/employees/:id/desk/clean         named paths, everything but the toolbox, the cache   (If-Match: desk version)
-//   GET   /api/employees/:id/desk/kept          accepted work not on the desk: kept for the owner, or being published
+//   GET   /api/employees/:id/desk/kept?asked=   accepted work not on the desk: kept for the owner, or being published --
+//                                               and how the tree `asked` names stands now
 //   POST  /api/employees/:id/desk/kept/:assignmentId/publish   a kept tree, published now (202 while the desk has not
 //                                                              answered: Orbit asks on)
 //   POST  /api/employees/:id/desk/kept/:assignmentId/let-go    ... or let go                       (If-Match: its version)
@@ -36,8 +37,8 @@ export class DeskController {
   }
 
   @Get("employees/:id/desk/kept")
-  kept(@Param("id") id: string): Promise<DeskKept> {
-    return this.desks.kept(ownerActor(), id);
+  kept(@Param("id") id: string, @Query("asked") asked: unknown): Promise<DeskKept> {
+    return this.desks.kept(ownerActor(), id, asked);
   }
 
   @Post("employees/:id/desk/kept/:assignmentId/publish")

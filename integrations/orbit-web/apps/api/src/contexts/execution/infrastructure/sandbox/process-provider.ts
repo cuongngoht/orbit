@@ -7,14 +7,14 @@ import { spawnSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { closeSync, existsSync, fsyncSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statfsSync, statSync, writeFileSync, writeSync, chmodSync, constants as fsConstants } from "node:fs";
 import { availableParallelism, totalmem } from "node:os";
-import { dirname, join, relative } from "node:path";
+import { basename, dirname, join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
 import { checkDeskDir, checkDeskPath, DESK_LIMITS, type UsageView } from "@orbit-web/contracts";
 import { contained } from "../../../../common/workspace-path.js";
 import type { ProcessPort } from "../../../../infra/process/process.port.js";
 import type { AreaState, AttemptEvidence, AttemptHandle, AttemptSpec, AttemptStatus, DeskCleaned, DeskCleanOrder, DeskListing, DeskRead, ExecRequest, ExecResult, FileEntry, HostCapabilities, ProvisionResult, SandboxIds } from "../../application/sandbox.port.js";
 import type { SandboxProvider } from "../../application/sandbox.port.js";
-import { AllocatorError, CHANGED_PATHS, checkAttemptSpec, checkDeskOrder, checkInputName, checkQuotas, checkSandboxIds, checkToolPath, deniedOf, deskRefusal, FILE_ROOTS, intIn, MAX_FILE_BYTES, movedSince, seededAtOf, unreadableTree, type PublishRefusal, type PublishResult } from "./allocator-protocol.js";
+import { AllocatorError, CHANGED_PATHS, checkAttemptSpec, checkDeskOrder, checkInputName, checkQuotas, checkSandboxIds, checkToolPath, cutShort, deniedOf, deskRefusal, failedOf, failedPublish, FILE_ROOTS, frozenDesk, intIn, markerOf, MAX_FILE_BYTES, movedSince, ownPhase, partWayOf, PUBLISH_MARKER, seededAtOf, unreadableTree, type PublishRefusal, type PublishResult } from "./allocator-protocol.js";
 import { attemptHash, cacheArea, checkDispatchKey, checkId, connectionSubpath, deskArea, employeeDir, sandboxMeta, SCRATCH_DIRS, scratchArea, teamArea, workspaceMeta, assignmentDir, type EmployeeIds } from "./ids.js";
 import { deskScript, nodeScript, syncScript } from "../../../../allocator/scripts/node-scripts.js";
 
@@ -153,8 +153,8 @@ export class ProcessSandboxProvider implements SandboxProvider {
     return [this.area("desk", record.deskMiB, deskArea(ids)), ...(record.cacheMiB > 0 ? [this.area("cache", record.cacheMiB, cacheArea(ids))] : [])];
   }
 
-  private sync(mode: "seed" | "publish", src: string, dst: string, seededAtMs = 0): { code: number | null; stdout: string; out: Record<string, unknown> } {
-    const r = spawnSync(process.execPath, ["-e", nodeScript(syncScript), mode, src, dst, String(CHANGED_PATHS), String(seededAtMs)], { encoding: "utf8", maxBuffer: 64 * MiB });
+  private sync(mode: "seed" | "publish", src: string, dst: string, seededAtMs = 0, assignmentId: string | null = null): { code: number | null; stdout: string; out: Record<string, unknown> } {
+    const r = spawnSync(process.execPath, ["-e", nodeScript(syncScript), mode, src, dst, String(CHANGED_PATHS), String(seededAtMs), ...(assignmentId === null ? [] : [assignmentId])], { encoding: "utf8", maxBuffer: 64 * MiB });
     try {
       return { code: r.status, stdout: r.stdout, out: JSON.parse(r.stdout) as Record<string, unknown> };
     } catch {
@@ -174,31 +174,76 @@ export class ProcessSandboxProvider implements SandboxProvider {
       const desk = this.readJson<{ version: number }>(`${deskArea(ids)}/version`);
       const r = this.sync("seed", this.at(`${deskArea(ids)}/files`), this.at(`${scratch}/work`));
       if (r.code !== 0) throw new Error(`seeding the workspace failed: ${JSON.stringify(r.out)}`);
-      this.writeJson(workspaceMeta(ids, assignmentId), { assignmentId, seededFromDeskVersion: desk?.version ?? 0, seededAtMs: seededAtOf(r.stdout), scratchMiB, createdAt: this.now().toISOString() });
+      // Recorded only once the seed says it ended -- the work tree whole -- and when.
+      const seededAtMs = seededAtOf(r.stdout);
+      if (seededAtMs === 0) throw new Error(`seeding the workspace did not say it ended: ${JSON.stringify(r.out)}`);
+      this.writeJson(workspaceMeta(ids, assignmentId), { assignmentId, seededFromDeskVersion: desk?.version ?? 0, seededAtMs, scratchMiB, createdAt: this.now().toISOString() });
     }
     return this.area("scratch", scratchMiB, scratch);
   }
 
-  async publishWorkspace(idsIn: SandboxIds, assignmentIdIn: string, expectedIn: number): Promise<PublishResult> {
+  // As the allocator publishes (allocator.ts): the answer this assignment's publish had, should it have made the desk's
+  // version; a refusal given again to its claim and to any older one; a frozen desk (its employee archived) takes
+  // nothing; a publish cut short while it wrote the desk is finished when asked again.
+  async publishWorkspace(idsIn: SandboxIds, assignmentIdIn: string, expectedIn: number, claimIn: number): Promise<PublishResult> {
     const ids = checkSandboxIds(idsIn);
     const assignmentId = checkId(assignmentIdIn, "assignmentId");
     const expected = intIn(expectedIn, 0, Number.MAX_SAFE_INTEGER, "expectedDeskVersion");
+    const claim = intIn(claimIn, 1, Number.MAX_SAFE_INTEGER, "claim");
+    const record = this.readJson<{ sandboxId: string; archived: boolean }>(sandboxMeta(ids));
+    if (record === null || record.sandboxId !== ids.sandboxId) throw new AllocatorError("conflict", "the employee's sandbox is not READY (it was never provisioned)");
     type Version = { version: number; by: string | null; from: number | null; changed: string[]; changedTotal: number; digest?: string | null };
     const desk = this.readJson<Version>(`${deskArea(ids)}/version`) ?? { version: 0, by: null, from: null, changed: [], changedTotal: 0, digest: null };
     if (desk.by === assignmentId) return { published: true, deskVersion: desk.version, changed: desk.changed, changedTotal: desk.changedTotal, reason: null, refusal: null, digest: desk.digest ?? null };
     const refused = (refusal: PublishRefusal, reason: string): PublishResult => ({ published: false, deskVersion: desk.version, changed: [], changedTotal: 0, reason, refusal, digest: null });
-    if (desk.version !== expected) return refused("moved", `the desk is at version ${desk.version}, not ${expected}: it changed after this assignment's workspace was prepared`);
-    const meta = this.readJson<{ seededFromDeskVersion: number; seededAtMs?: number }>(workspaceMeta(ids, assignmentId));
+    const metaPath = workspaceMeta(ids, assignmentId);
+    const meta = this.readJson<{ seededFromDeskVersion: number; seededAtMs?: number; answered?: { claim: number; result: PublishResult } }>(metaPath);
     if (meta === null) return refused("no_workspace", "this assignment has no workspace");
-    if (meta.seededFromDeskVersion !== desk.version) return refused("moved", movedSince(meta.seededFromDeskVersion, desk.version));
-    const r = this.sync("publish", this.at(`${scratchArea(ids, assignmentId)}/work`), this.at(`${deskArea(ids)}/files`), Number.isSafeInteger(meta.seededAtMs) ? Number(meta.seededAtMs) : 0);
-    if (r.code === 7) return refused("quota", "the desk's quota cannot hold the work tree: nothing was published");
-    if (r.code === 8) return refused("unreadable", unreadableTree(deniedOf(r.stdout)));
-    if (r.code !== 0) throw new Error(`publishing the workspace to the desk failed: ${JSON.stringify(r.out)}`);
+    if (meta.answered !== undefined && meta.answered.claim >= claim) return meta.answered.result;
+    if (record.archived) return refused("failed", frozenDesk(ownPhase(this.markerOn(ids), assignmentId)));
+    const kept = (refusal: PublishRefusal, reason: string): PublishResult => {
+      const result = refused(refusal, reason);
+      this.writeJson(metaPath, { ...meta, answered: { claim, result } });
+      return result;
+    };
+    if (desk.version !== expected) return kept("moved", `the desk is at version ${desk.version}, not ${expected}: it changed after this assignment's workspace was prepared`);
+    if (meta.seededFromDeskVersion !== desk.version) return kept("moved", movedSince(meta.seededFromDeskVersion, desk.version));
+    // The marker the publish that made the desk's version left (removing it failed then): its work is recorded.
+    if (desk.by !== null && this.markerOn(ids)?.assignment === desk.by) this.dropMarker(ids);
+    const r = this.sync("publish", this.at(`${scratchArea(ids, assignmentId)}/work`), this.at(`${deskArea(ids)}/files`), Number.isSafeInteger(meta.seededAtMs) ? Number(meta.seededAtMs) : 0, assignmentId);
+    if (r.code === 7) return kept("quota", "the desk's quota cannot hold the work tree: nothing was published");
+    if (r.code === 8) return kept("unreadable", unreadableTree(deniedOf(r.stdout)));
+    if (r.code === 9) return kept("failed", failedPublish(failedOf(r.stdout)));
+    if (r.code !== 0) {
+      // Cut short while it wrote the desk (its marker says so): no answer now -- asked again, it is finished.
+      if (this.markerOn(ids)?.assignment === assignmentId) throw new Error(r.code === 10 ? cutShort(partWayOf(r.stdout)) : `publishing the workspace to the desk was cut short while it wrote the desk (asked again, it is finished): ${JSON.stringify(r.out)}`);
+      rmSync(this.at(`${deskArea(ids)}/files/.orbit-publish`), { recursive: true, force: true });
+      return kept("failed", failedPublish(`its worker exited with ${r.code}`));
+    }
     const changed = ((r.out.changed as string[] | undefined) ?? []).slice(0, CHANGED_PATHS);
     const next: Version = { version: desk.version + 1, by: assignmentId, from: expected, changed, changedTotal: Number(r.out.changedTotal ?? changed.length), digest: String(r.out.digest) };
     this.writeJson(`${deskArea(ids)}/version`, next);
+    this.dropMarker(ids);
     return { published: true, deskVersion: next.version, changed, changedTotal: next.changedTotal, reason: null, refusal: null, digest: next.digest ?? null };
+  }
+
+  // The marker a publish cut short left on the desk (.orbit/publishing.json), read as the storage helper reads one: no
+  // link is followed (one on its path means there is no marker).
+  private markerOn(ids: SandboxIds): ReturnType<typeof markerOf> {
+    const parts = PUBLISH_MARKER.split("/");
+    let p = this.at(`${deskArea(ids)}/files`);
+    for (const [i, part] of parts.entries()) {
+      p = join(p, part);
+      const st = lstatSync(p, { throwIfNoEntry: false });
+      if (st === undefined || (i < parts.length - 1 ? !st.isDirectory() : !st.isFile())) return null;
+    }
+    return markerOf(readFileSync(p));
+  }
+
+  // The marker removed, never through a link.
+  private dropMarker(ids: SandboxIds): void {
+    const dir = join(this.at(`${deskArea(ids)}/files`), dirname(PUBLISH_MARKER));
+    if (lstatSync(dir, { throwIfNoEntry: false })?.isDirectory() === true) rmSync(join(dir, basename(PUBLISH_MARKER)), { force: true });
   }
 
   async deleteEmployee(idsIn: SandboxIds): Promise<{ gone: boolean; detail: string }> {

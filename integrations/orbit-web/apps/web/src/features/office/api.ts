@@ -37,6 +37,7 @@ import type {
   OccurrenceView,
   Office,
   OfficeArea,
+  OfficeChangedData,
   OfficeOperations,
   ReplaceAppointmentRequest,
   ResolveDeliveryRequest,
@@ -215,9 +216,9 @@ export interface OfficeReadOptions<T> {
   // The office version the data was read at (a roster's, the operations snapshot's): a notification for a version not
   // newer than it is already in what is shown.
   versionOf?: (data: T) => number;
-  // Whether notifications are followed at all while this is shown: for a read that is itself recorded (a desk's), followed
-  // only while what it shows changes on its own. Unset: always.
-  followWhile?: (data: T) => boolean;
+  // Whether a notification about its areas is followed, given what is shown and what the notification says: for a read
+  // that is itself recorded (a desk's), only one that can move what it shows. Unset: every one.
+  followWhile?: (data: T, change: OfficeChangedData) => boolean;
 }
 
 export function useOfficeRead<T>(load: Loader<T> | null, deps: unknown[], areas: readonly OfficeArea[], missionId: string | null = null, options: OfficeReadOptions<T> = {}): Resource<T> {
@@ -238,7 +239,7 @@ export function useOfficeRead<T>(load: Loader<T> | null, deps: unknown[], areas:
   };
   useAppEvent("office.changed", (e) => {
     if (!(e.data.areas.some((a) => areas.includes(a)) || (missionId !== null && e.data.missionId === missionId))) return;
-    if (followWhile !== undefined && (res.data === null || !followWhile(res.data))) return;
+    if (followWhile !== undefined && (res.data === null || !followWhile(res.data, e.data))) return;
     if (versionOf !== undefined && res.current && res.data !== null && versionOf(res.data) >= e.data.version) return;
     if (timer.current === null) timer.current = setTimeout(bump, COALESCE_MS);
   });

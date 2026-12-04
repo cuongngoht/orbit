@@ -16,10 +16,10 @@
 import { randomBytes } from "node:crypto";
 import type { EnforcementLevel, StorageMechanism } from "@orbit-web/contracts";
 import type { SandboxConfig } from "../config/sandbox-config.js";
-import { isAreaPath } from "../contexts/execution/infrastructure/sandbox/ids.js";
+import { isAreaPath, LABELS } from "../contexts/execution/infrastructure/sandbox/ids.js";
 import { TOOL_PLANE } from "../contexts/execution/infrastructure/sandbox/layout.js";
 import { chooseMechanism, hostProtectionOf, IMPLEMENTED, MECHANISM_ORDER, type CandidateResult } from "../contexts/execution/infrastructure/sandbox/storage-policy.js";
-import { execIn, failure, runOnce, text, type ExecOutcome } from "./containers.js";
+import { execIn, failure, runOnce, StillRunning, text, type ExecOutcome } from "./containers.js";
 import type { DockerEngine } from "./docker/engine.js";
 import { HELPER_SH } from "./scripts/helper-sh.js";
 import { nodeScript, writeProbeScript } from "./scripts/node-scripts.js";
@@ -64,8 +64,14 @@ export class WorkforceStorage {
   state: StorageState | null = null;
   private helperId: string | null = null;
   private ensuring: Promise<StorageState> | null = null;
+  // Whether this process removed the storage workers an earlier one left (it may have stopped while one ran).
+  private leftoversRemoved = false;
   // Area creations are serialized (an XFS project id is allocated from a counter).
   private areaChain: Promise<unknown> = Promise.resolve();
+  // The workers that may still be running (StillRunning), by the employee whose areas they mounted: until each is gone
+  // -- removed, or found ended -- no other worker of that employee runs, which would write where the first may still
+  // write. A process that stops forgets them: the next one removes every worker an earlier one left before its own.
+  private readonly lingering = new Map<string, string>();
 
   constructor(
     private readonly engine: DockerEngine,
@@ -98,9 +104,31 @@ export class WorkforceStorage {
     return text(r.stdout);
   }
 
-  // An employee's own data, as the employee: nothing else mounted, no network, no capability.
-  async worker(mounts: VolumeMount[], cmd: string[], stdin: Buffer | null = null, timeoutMs = 600_000): Promise<ExecOutcome> {
-    return runOnce(this.engine, this.names.prefix, storageWorkerBody({ image: this.config.images.workstation, prefix: this.names.prefix, mounts }), cmd, { stdin, timeoutMs, maxOutputBytes: 16 * 1024 * 1024, user: `${TOOL_PLANE.uid}:${TOOL_PLANE.gid}` });
+  // An employee's own data, as the employee: nothing else mounted, no network, no capability. `employee` names whose
+  // areas it mounts (its directory), held while a worker of theirs may still be running; null for one that writes
+  // only a file of its own (a probe).
+  async worker(employee: string | null, mounts: VolumeMount[], cmd: string[], stdin: Buffer | null = null, timeoutMs = 600_000): Promise<ExecOutcome> {
+    if (employee !== null) await this.goneBefore(employee);
+    try {
+      return await runOnce(this.engine, this.names.prefix, storageWorkerBody({ image: this.config.images.workstation, prefix: this.names.prefix, mounts }), cmd, { stdin, timeoutMs, maxOutputBytes: 16 * 1024 * 1024, user: `${TOOL_PLANE.uid}:${TOOL_PLANE.gid}` });
+    } catch (err) {
+      if (employee !== null && err instanceof StillRunning) this.lingering.set(employee, err.containerId);
+      throw err;
+    }
+  }
+
+  // A worker of this employee that may still be running: removed now, or found ended (its container gone, or stopped,
+  // which ends every program in it), or no other worker of theirs runs.
+  private async goneBefore(employee: string): Promise<void> {
+    const id = this.lingering.get(employee);
+    if (id === undefined) return;
+    const removed = await this.engine.containerRemove(id, true).then(
+      () => true,
+      () => false,
+    );
+    const ended = removed || (await this.engine.containerInspect(id).then((c) => c === null || !c.State.Running, () => false));
+    if (!ended) throw new Error("a storage worker of this employee could not be removed and may still be running: no other worker of theirs runs until it is gone");
+    this.lingering.delete(employee);
   }
 
   private async startHelper(mounts: VolumeMount[]): Promise<void> {
@@ -114,7 +142,7 @@ export class WorkforceStorage {
 
   // The over-quota write: as the employee, into an area whose quota was just set.
   private async overQuotaWrite(volume: string, subpath: string, quotaBytes: number): Promise<{ written: number; code: string | null }> {
-    const r = await this.worker([{ volume, subpath, target: "/probe", readOnly: false }], ["node", "-e", nodeScript(writeProbeScript), "/probe/.orbit-quota-probe", String(quotaBytes * 3)]);
+    const r = await this.worker(null, [{ volume, subpath, target: "/probe", readOnly: false }], ["node", "-e", nodeScript(writeProbeScript), "/probe/.orbit-quota-probe", String(quotaBytes * 3)]);
     if (r.code !== 0) throw new Error(failure("the over-quota write", r));
     return JSON.parse(text(r.stdout)) as { written: number; code: string | null };
   }
@@ -137,6 +165,7 @@ export class WorkforceStorage {
   }
 
   private async probeAndSetUp(): Promise<StorageState> {
+    await this.removeLeftoverWorkers();
     const missing = [];
     for (const [what, ref] of [["storage helper", this.config.images.storageHelper], ["workstation", this.config.images.workstation]] as const) if ((await this.engine.imageInspect(ref)) === null) missing.push(`${what} image ${ref}`);
     if (missing.length > 0) {
@@ -167,6 +196,16 @@ export class WorkforceStorage {
     }
     this.state = await this.setUp(chosen ?? "measured", results);
     return this.state;
+  }
+
+  // The storage workers an earlier allocator process left -- one stopped while a worker wrote a desk -- removed before
+  // this process runs a worker of its own (its first setting up comes first), so nothing of theirs lands on a desk
+  // after this process has looked at it. Once a process; tried again on the next setting up should a removal fail.
+  private async removeLeftoverWorkers(): Promise<void> {
+    if (this.leftoversRemoved) return;
+    const left = await this.engine.containerList({ [LABELS.prefix]: this.names.prefix, [LABELS.role]: "storage-worker" });
+    for (const c of left) await this.engine.containerRemove(c.Id, true);
+    this.leftoversRemoved = true;
   }
 
   private none(reason: string): StorageState {

@@ -11,11 +11,13 @@ import { join } from "node:path";
 import { after, before, describe, test } from "node:test";
 import { DEFAULT_PRESETS, type ResourceProfile } from "@orbit-web/contracts";
 import { AllocatorClient } from "../contexts/execution/infrastructure/sandbox/allocator-client.js";
-import { AllocatorError, deniedOf, seededAtOf, unreadableTree, type AllocatorApi } from "../contexts/execution/infrastructure/sandbox/allocator-protocol.js";
+import { AllocatorError, cutShort, deniedOf, frozenDesk, partWayOf, seededAtOf, unreadableTree, type AllocatorApi } from "../contexts/execution/infrastructure/sandbox/allocator-protocol.js";
 import { MODEL_PLANE } from "../contexts/execution/infrastructure/sandbox/layout.js";
 import { check, hardeningProblems, mountProblems, mountRootProblems, parseMountInfo } from "./attest-checks.js";
 import { cgroupUsage, limitsMatch, observedLimits } from "./cgroup.js";
-import type { ContainerInspect } from "./docker/engine.js";
+import type { SandboxConfig } from "../config/sandbox-config.js";
+import { runOnce, StillRunning } from "./containers.js";
+import type { ContainerInspect, DockerEngine } from "./docker/engine.js";
 import { demuxAll, StdStreamDemuxer } from "./docker/stdstream.js";
 import { deskScript, nodeScript, syncScript, toolFileScript } from "./scripts/node-scripts.js";
 import { allocatorServer } from "./server.js";
@@ -184,12 +186,21 @@ describe("the desk's copy (the same program a storage worker runs)", () => {
     const r = spawnSync(process.execPath, ["-e", nodeScript(syncScript), ...args], { encoding: "utf8" });
     return { code: r.status, out: JSON.parse(r.stdout || "{}") as Record<string, unknown>, err: r.stderr };
   };
+  // A publish names its assignment, and leaves a marker on the desk until its answer is recorded: the allocator removes
+  // it once the desk's version is written, as this does.
+  const MARKER = ".orbit/publishing.json";
+  const publish = (work: string, desk: string, max = "500", at = "0", assignment = "asg-t") => {
+    const r = run("publish", work, desk, max, at, assignment);
+    rmSync(join(desk, MARKER), { force: true });
+    return r;
+  };
+  const markerOf = (desk: string): unknown => JSON.parse(readFileSync(join(desk, MARKER), "utf8"));
   before(() => {
     dir = mkdtempSync(join(tmpdir(), "desk-sync-"));
   });
   after(() => rmSync(dir, { recursive: true, force: true }));
 
-  test("seed copies the desk into an empty work tree, links as links (never followed), and only once", () => {
+  test("seed copies the desk into a work tree emptied first, links as links (never followed): what a seed cut short left goes", () => {
     const desk = join(dir, "desk");
     const work = join(dir, "work");
     mkdirSync(join(desk, "toolbox/scripts"), { recursive: true });
@@ -203,7 +214,15 @@ describe("the desk's copy (the same program a storage worker runs)", () => {
     assert.equal(readFileSync(join(work, "toolbox/scripts/run.py"), "utf8"), "print(1)\n");
     assert.equal(lstatSync(join(work, "toolbox/scripts/run.py")).mode & 0o777, 0o755);
     assert.equal(readlinkSync(join(work, "link")), join(dir, "secret"));
-    assert.deepEqual(run("seed", desk, work).out, { seeded: false, reason: "the work tree is not empty" });
+    // A seed cut short (the quota, a crash) left part of the desk and nothing recorded it: seeded again, the work tree is
+    // exactly the desk -- never a part of it a publish would take for the whole and mirror back.
+    rmSync(join(work, "toolbox/scripts/run.py"));
+    writeFileSync(join(work, "stray.md"), "left by nobody's work");
+    mkdirSync(join(work, "lost+found"));
+    const again = run("seed", desk, work);
+    assert.deepEqual([again.code, again.out.seeded, again.out.entries], [0, true, 4], again.err);
+    assert.deepEqual(readdirSync(work).sort(), ["link", "lost+found", "toolbox"], "the file system's own folder stays");
+    assert.equal(readFileSync(join(work, "toolbox/scripts/run.py"), "utf8"), "print(1)\n");
   });
 
   test("publish mirrors the work tree onto the desk: added, changed and removed paths, `.orbit/` never carried", () => {
@@ -215,14 +234,14 @@ describe("the desk's copy (the same program a storage worker runs)", () => {
     rmSync(join(work, "link"));
     mkdirSync(join(work, ".orbit"));
     writeFileSync(join(work, ".orbit/handoff.json"), "{}");
-    const r = run("publish", work, desk);
+    const r = publish(work, desk);
     assert.equal(r.code, 0, r.err);
     const { digest, ...said } = r.out;
     assert.deepEqual(said, { published: true, changed: ["link", "new.md", "toolbox/scripts/run.py"], changedTotal: 3 });
     assert.match(String(digest), /^[0-9a-f]{64}$/, "what the desk holds now, by its digest");
     assert.equal(readFileSync(join(desk, "toolbox/scripts/run.py"), "utf8"), "print(2)\n");
     assert.deepEqual([existsSync(join(desk, "link")), existsSync(join(desk, ".orbit/handoff.json")), existsSync(join(desk, ".orbit-publish"))], [false, false, false]);
-    assert.deepEqual(run("publish", work, desk).out, { published: true, changed: [], changedTotal: 0, digest }, "nothing changed: the same digest");
+    assert.deepEqual(publish(work, desk).out, { published: true, changed: [], changedTotal: 0, digest }, "nothing changed: the same digest");
   });
 
   test("an edit that keeps a file's size and puts its modification time back is still published: it changed after the seed", () => {
@@ -239,14 +258,14 @@ describe("the desk's copy (the same program a storage worker runs)", () => {
     assert.ok(Number.isSafeInteger(at) && at > 0, "the seed says when it ended");
     writeFileSync(join(work, "plan.md"), "plan: two\n");
     utimesSync(join(work, "plan.md"), then, then);
-    const r = run("publish", work, desk, "500", String(at));
+    const r = publish(work, desk, "500", String(at));
     assert.equal(r.code, 0, r.err);
     assert.deepEqual(r.out.changed, ["plan.md"]);
     assert.equal(readFileSync(join(desk, "plan.md"), "utf8"), "plan: two\n");
     // With no seed time said, every file is compared by its bytes: the same answer.
     writeFileSync(join(work, "plan.md"), "plan: six\n");
     utimesSync(join(work, "plan.md"), then, then);
-    assert.deepEqual(run("publish", work, desk, "500", "0").out.changed, ["plan.md"]);
+    assert.deepEqual(publish(work, desk, "500", "0").out.changed, ["plan.md"]);
     assert.equal(readFileSync(join(desk, "plan.md"), "utf8"), "plan: six\n");
   });
 
@@ -260,21 +279,21 @@ describe("the desk's copy (the same program a storage worker runs)", () => {
     utimesSync(join(desk, "notes/a.md"), then, then);
     symlinkSync("notes/a.md", join(desk, "a-link"));
     const at = run("seed", desk, work).out.at as number;
-    const first = run("publish", work, desk, "500", String(at));
+    const first = publish(work, desk, "500", String(at));
     assert.deepEqual([first.code, first.out.changed], [0, []], first.err);
     assert.match(String(first.out.digest), /^[0-9a-f]{64}$/);
     assert.equal(existsSync(join(desk, ".orbit/index.json")), true, "what it read is kept beside the desk");
     // Other bytes of the same size, the time put back: published -- a new file in its place, read again for the digest.
     writeFileSync(join(work, "notes/a.md"), "bbbb\n");
     utimesSync(join(work, "notes/a.md"), then, then);
-    const second = run("publish", work, desk, "500", String(at));
+    const second = publish(work, desk, "500", String(at));
     assert.deepEqual(second.out.changed, ["notes/a.md"]);
     assert.notEqual(second.out.digest, first.out.digest);
     // Read whole -- with no record, or with one that is not a record -- the desk has the same digest.
     rmSync(join(desk, ".orbit/index.json"));
-    assert.deepEqual(run("publish", work, desk, "500", String(at)).out, { published: true, changed: [], changedTotal: 0, digest: second.out.digest });
+    assert.deepEqual(publish(work, desk, "500", String(at)).out, { published: true, changed: [], changedTotal: 0, digest: second.out.digest });
     writeFileSync(join(desk, ".orbit/index.json"), "not a record");
-    assert.equal(run("publish", work, desk, "500", String(at)).out.digest, second.out.digest);
+    assert.equal(publish(work, desk, "500", String(at)).out.digest, second.out.digest);
     // The record stays with the desk: a work tree seeded from it never gets it.
     const fresh = join(dir, "work5b");
     mkdirSync(fresh);
@@ -287,7 +306,7 @@ describe("the desk's copy (the same program a storage worker runs)", () => {
     const root = mkdtempSync(join(tmpdir(), "desk-unreadable-"));
     const asEmployee = process.getuid?.() === 0 ? { uid: 65534, gid: 65534 } : {};
     const publish = (work: string, desk: string) => {
-      const r = spawnSync(process.execPath, ["-e", nodeScript(syncScript), "publish", work, desk, "500", "0"], { encoding: "utf8", cwd: root, ...asEmployee });
+      const r = spawnSync(process.execPath, ["-e", nodeScript(syncScript), "publish", work, desk, "500", "0", "asg-u"], { encoding: "utf8", cwd: root, ...asEmployee });
       return { code: r.status, out: JSON.parse(r.stdout || "{}") as Record<string, unknown>, err: r.stderr };
     };
     try {
@@ -312,6 +331,14 @@ describe("the desk's copy (the same program a storage worker runs)", () => {
       assert.equal(folder.code, 8, folder.err);
       assert.deepEqual(folder.out, { published: false, unreadable: "notes: EACCES" });
       assert.deepEqual(readdirSync(desk), ["kept.md"]);
+      // Its own publish, cut short while it wrote the desk, is never refused -- part of the tree is on the desk, and a
+      // refusal would let it go -- it ends 10, to be asked again.
+      mkdirSync(join(desk, ".orbit"));
+      writeFileSync(join(desk, ".orbit/publishing.json"), JSON.stringify({ assignment: "asg-u", phase: "writing", changed: ["kept.md"], changedTotal: 1, exact: false }));
+      if (process.getuid?.() === 0) spawnSync("chown", ["-R", "65534:65534", desk]);
+      const cut = publish(work, desk);
+      assert.deepEqual([cut.code, cut.out], [10, { published: false, partWay: "notes: EACCES", cause: "unreadable" }], cut.err);
+      rmSync(join(desk, ".orbit"), { recursive: true });
       // Readable again, it is published.
       chmodSync(join(work, "notes"), 0o700);
       const ok = publish(work, desk);
@@ -322,13 +349,134 @@ describe("the desk's copy (the same program a storage worker runs)", () => {
     }
   });
 
+  test("a publish leaves its marker until it is recorded: asked again it is answered as it was; a marker it does not know is trusted in nothing", () => {
+    const desk = join(dir, "desk6");
+    const work = join(dir, "work6");
+    const then = new Date(1_700_000_000_000);
+    mkdirSync(desk);
+    mkdirSync(work);
+    writeFileSync(join(desk, "a.md"), "aaaa\n");
+    utimesSync(join(desk, "a.md"), then, then);
+    const at = run("seed", desk, work).out.at as number;
+    writeFileSync(join(work, "b.md"), "new\n");
+    assert.deepEqual(run("publish", work, desk, "500", String(at)).code, 2, "a publish names its assignment");
+    const first = run("publish", work, desk, "500", String(at), "asg-1");
+    assert.equal(first.code, 0, first.err);
+    assert.deepEqual([first.out.published, first.out.changed, first.out.changedTotal], [true, ["b.md"], 1]);
+    assert.deepEqual(markerOf(desk), { assignment: "asg-1", phase: "written", changed: ["b.md"], changedTotal: 1, exact: false });
+    assert.equal(lstatSync(join(desk, MARKER)).mode & 0o777, 0o600);
+    // Its answer lost before the desk's version was written: asked again, the answer it had -- nothing published twice.
+    assert.deepEqual(run("publish", work, desk, "500", String(at), "asg-1").out, first.out);
+    rmSync(join(desk, MARKER));
+    assert.deepEqual(publish(work, desk, "500", String(at), "asg-1").out, { published: true, changed: [], changedTotal: 0, digest: first.out.digest }, "recorded: nothing left to publish");
+    // A desk file changed behind the work tree, its size, mode and time kept: with no marker, a file nothing changed
+    // since the seed is taken by its times...
+    const future = String(Date.now() + 10_000);
+    writeFileSync(join(desk, "a.md"), "zzzz\n");
+    utimesSync(join(desk, "a.md"), then, then);
+    assert.deepEqual(publish(work, desk, "500", future, "asg-2").out.changed, []);
+    // ...but behind another publish's marker (cut short, never recorded) nothing of the desk is trusted: every file is
+    // compared by its bytes, and the marker it leaves says so.
+    for (const planted of [JSON.stringify({ assignment: "asg-gone", phase: "writing", changed: [], changedTotal: 0, exact: false }), "not a marker"]) {
+      writeFileSync(join(desk, "a.md"), "zzzz\n");
+      utimesSync(join(desk, "a.md"), then, then);
+      writeFileSync(join(desk, MARKER), planted);
+      const exact = run("publish", work, desk, "500", future, "asg-3");
+      assert.deepEqual([exact.code, exact.out.changed], [0, ["a.md"]], exact.err);
+      assert.equal(readFileSync(join(desk, "a.md"), "utf8"), "aaaa\n");
+      assert.deepEqual(markerOf(desk), { assignment: "asg-3", phase: "written", changed: ["a.md"], changedTotal: 1, exact: true });
+      rmSync(join(desk, MARKER));
+    }
+  });
+
+  test("a publish cut short while it wrote the desk is finished by its assignment asking again, and answered as it began", () => {
+    const desk = join(dir, "desk7");
+    const work = join(dir, "work7");
+    mkdirSync(join(desk, ".orbit"), { recursive: true });
+    mkdirSync(work);
+    for (const [f, said] of [["a.md", "old a"], ["b.md", "old b"], ["gone.md", "gone"]]) writeFileSync(join(desk, f), `${said}\n`);
+    for (const f of ["a.md", "b.md", "c.md"]) writeFileSync(join(work, f), `new ${f}\n`);
+    // Half of it on the desk: a.md put in place and gone.md removed; b.md and c.md not yet.
+    writeFileSync(join(desk, "a.md"), "new a.md\n");
+    rmSync(join(desk, "gone.md"));
+    writeFileSync(join(desk, MARKER), JSON.stringify({ assignment: "asg-7", phase: "writing", changed: ["a.md", "b.md", "c.md", "gone.md"], changedTotal: 4, exact: false }));
+    const r = run("publish", work, desk, "500", "0", "asg-7");
+    assert.equal(r.code, 0, r.err);
+    assert.deepEqual([r.out.published, r.out.changed, r.out.changedTotal], [true, ["a.md", "b.md", "c.md", "gone.md"], 4], "what it changed, as it began");
+    assert.deepEqual(readdirSync(desk).sort(), [".orbit", "a.md", "b.md", "c.md"]);
+    for (const f of ["a.md", "b.md", "c.md"]) assert.equal(readFileSync(join(desk, f), "utf8"), `new ${f}\n`);
+    assert.equal((markerOf(desk) as { phase: string }).phase, "written");
+    // Written, its answer lost: asked again, the desk's digest only -- the work tree is not read (it may be gone).
+    assert.deepEqual(run("publish", join(dir, "no-such-tree"), desk, "500", "0", "asg-7").out, r.out);
+  });
+
+  test("a publish that fails before it writes the desk says so (9), and the desk is as it was", () => {
+    const work = join(dir, "work9");
+    const notADesk = join(dir, "not-a-desk");
+    mkdirSync(work);
+    writeFileSync(join(work, "a.md"), "a\n");
+    writeFileSync(notADesk, "a file");
+    const r = run("publish", work, notADesk, "500", "0", "asg-9");
+    assert.deepEqual([r.code, r.out], [9, { published: false, failed: "ENOTDIR" }], r.err);
+    assert.equal(readFileSync(notADesk, "utf8"), "a file");
+  });
+
+  // The sync script run with a module loaded first that makes the file system refuse what the test names.
+  const runWith = (preload: string, ...args: string[]) => {
+    const r = spawnSync(process.execPath, ["-r", preload, "-e", nodeScript(syncScript), ...args], { encoding: "utf8" });
+    return { code: r.status, out: JSON.parse(r.stdout || "{}") as Record<string, unknown>, err: r.stderr };
+  };
+
+  test("a publish cut short that cannot finish says why each time its assignment asks -- the room the desk has not got -- and keeps its marker; given room, it finishes", () => {
+    const desk = join(dir, "desk10");
+    const work = join(dir, "work10");
+    mkdirSync(join(desk, ".orbit"), { recursive: true });
+    mkdirSync(work);
+    writeFileSync(join(desk, "a.md"), "old a\n");
+    for (const f of ["a.md", "b.md"]) writeFileSync(join(work, f), `new ${f}\n`);
+    const planted = { assignment: "asg-10", phase: "writing", changed: ["a.md", "b.md"], changedTotal: 2, exact: false };
+    writeFileSync(join(desk, MARKER), JSON.stringify(planted));
+    // The desk's quota refuses what is put into place (a block, a directory entry): every time, until it has room.
+    const full = join(dir, "full.cjs");
+    writeFileSync(full, 'const fs = require("node:fs"); const rename = fs.renameSync; fs.renameSync = function (from, to) { if (String(to).endsWith("b.md")) throw Object.assign(new Error("ENOSPC: no space left on device"), { code: "ENOSPC" }); return rename.apply(this, arguments); };');
+    for (const time of ["first", "second"]) {
+      const r = runWith(full, "publish", work, desk, "500", "0", "asg-10");
+      assert.deepEqual([r.code, r.out], [10, { published: false, partWay: "ENOSPC", cause: "quota" }], `${time}: ${r.err}`);
+      assert.deepEqual(markerOf(desk), planted, "its marker kept: part of the tree is on the desk");
+    }
+    assert.equal(readFileSync(join(desk, "a.md"), "utf8"), "new a.md\n", "part of it is there");
+    const done = run("publish", work, desk, "500", "0", "asg-10");
+    assert.deepEqual([done.code, done.out.published, done.out.changed], [0, true, ["a.md", "b.md"]], done.err);
+    for (const f of ["a.md", "b.md"]) assert.equal(readFileSync(join(desk, f), "utf8"), `new ${f}\n`);
+  });
+
+  test("a publish that fails before it writes the desk takes its marker with it -- and where its marker took another's place, puts that one back as it was, so the next publish still trusts nothing of the desk", () => {
+    const desk = join(dir, "desk11");
+    const work = join(dir, "work11");
+    mkdirSync(join(desk, ".orbit"), { recursive: true });
+    mkdirSync(work);
+    writeFileSync(join(work, "a.md"), "a\n");
+    // A folder's sync fails (EIO): the marker is in place by then, over whatever was there.
+    const eio = join(dir, "eio.cjs");
+    writeFileSync(eio, 'const fs = require("node:fs"); const fsync = fs.fsyncSync; fs.fsyncSync = function (fd) { if (fs.fstatSync(fd).isDirectory()) throw Object.assign(new Error("EIO: i/o error, fsync"), { code: "EIO" }); return fsync.apply(this, arguments); };');
+    for (const planted of [JSON.stringify({ assignment: "asg-gone", phase: "writing", changed: [], changedTotal: 0, exact: false }), "not a marker", null]) {
+      rmSync(join(desk, MARKER), { force: true });
+      if (planted !== null) writeFileSync(join(desk, MARKER), planted);
+      const r = runWith(eio, "publish", work, desk, "500", "0", "asg-11");
+      assert.deepEqual([r.code, r.out], [9, { published: false, failed: "EIO" }], r.err);
+      assert.deepEqual(readdirSync(desk), [".orbit"], "nothing written");
+      assert.deepEqual(readdirSync(join(desk, ".orbit")), planted === null ? [] : ["publishing.json"], "no marker of its own left");
+      if (planted !== null) assert.equal(readFileSync(join(desk, MARKER), "utf8"), planted, "the marker that was there, as it was");
+    }
+  });
+
   test("a publish of more paths than an answer may name publishes them all, and names the first of them with how many there were", () => {
     const desk = join(dir, "desk3");
     const work = join(dir, "work3");
     mkdirSync(desk);
     mkdirSync(join(work, "many"), { recursive: true });
     for (let i = 0; i < 650; i += 1) writeFileSync(join(work, "many", `f${String(i).padStart(4, "0")}.txt`), String(i));
-    const r = run("publish", work, desk, "500");
+    const r = publish(work, desk, "500");
     assert.equal(r.code, 0, r.err);
     assert.deepEqual([(r.out.changed as string[]).length, r.out.changedTotal], [500, 651]);
     assert.deepEqual((r.out.changed as string[]).slice(0, 2), ["many", "many/f0000.txt"]);
@@ -346,7 +494,7 @@ describe("the desk's copy (the same program a storage worker runs)", () => {
     assert.equal(existsSync(join(work, ".orbit-canary-0123456789abcdef")), false);
     // A publish while the marker sits in the desk leaves it there; a marker-named file of the work tree never reaches it.
     writeFileSync(join(work, ".orbit-canary-fedcba9876543210"), "the employee's");
-    const { digest: _, ...said } = run("publish", work, desk).out;
+    const { digest: _, ...said } = publish(work, desk).out;
     assert.deepEqual(said, { published: true, changed: [], changedTotal: 0 });
     assert.equal(readFileSync(join(desk, ".orbit-canary-0123456789abcdef"), "utf8"), "nonce");
     assert.equal(existsSync(join(desk, ".orbit-canary-fedcba9876543210")), false);
@@ -360,12 +508,136 @@ test("what a sync script said, read the same by every provider: a seed's time, w
   for (const said of ['{"published":false}', '{"unreadable":7}', "cut sho"]) assert.equal(deniedOf(said), "a path it cannot read", said);
   assert.equal(unreadableTree("notes: EACCES"), "the work tree holds what its employee cannot read (notes: EACCES): nothing was published");
   assert.ok(unreadableTree("x".repeat(5000)).length < 400, "bounded");
+  // A publish cut short that could not finish: why, in the words every provider gives.
+  assert.deepEqual(partWayOf('{"published":false,"partWay":"EDQUOT","cause":"quota"}'), { cause: "quota", detail: "EDQUOT" });
+  assert.deepEqual(partWayOf('{"published":false,"partWay":"notes: EACCES","cause":"unreadable"}'), { cause: "unreadable", detail: "notes: EACCES" });
+  for (const said of ['{"published":false,"partWay":"EIO"}', '{"partWay":7,"cause":"quota"}', '{"partWay":"x","cause":"other"}', "not json"]) assert.equal(partWayOf(said)?.cause ?? "failed", "failed", said);
+  assert.equal(cutShort({ cause: "quota", detail: "EDQUOT" }), "the desk's quota cannot hold the rest of this work tree, and part of it is on the desk already: give the desk room (the employee's resources), and Orbit finishes it");
+  assert.match(cutShort({ cause: "unreadable", detail: "notes: EACCES" }), /^the work tree now holds what its employee cannot read \(notes: EACCES\), and part of it is on the desk already/);
+  assert.match(cutShort({ cause: "failed", detail: "EIO" }), /^publishing it was cut short while it wrote the desk \(EIO\): asked again, it is finished$/);
+  assert.match(cutShort(null), /^publishing it was cut short while it wrote the desk: asked again, it is finished$/);
+  assert.ok(cutShort({ cause: "failed", detail: "\u202ex".repeat(500) }).length < 400, "bounded, printable");
+  // A frozen desk says what its own marker says of the tree: nothing of it, part of it, or all of it with no version.
+  assert.match(frozenDesk(null), /nothing of this tree was published$/);
+  assert.match(frozenDesk("writing"), /cut short while it wrote the desk, so part of it may be there$/);
+  assert.match(frozenDesk("written"), /wrote all of it to the desk, but the desk's version was never recorded$/);
 });
 
 test("a record the storage helper read back cut short is refused, never taken as the whole record", async () => {
   const storage = Object.create(WorkforceStorage.prototype) as WorkforceStorage;
   storage.helper = async () => ({ code: 0, stdout: Buffer.from('{"version":1,"changed":["a'), stderr: Buffer.alloc(0), timedOut: false, truncated: true });
   await assert.rejects(storage.get("accounts/o/employees/e/desk/version"), /accounts\/o\/employees\/e\/desk\/version is larger than/);
+});
+
+describe("a program in a container of its own, gone after it", () => {
+  // An engine that runs nothing: the program ends (or outruns its time) as the test says; each removal is recorded.
+  const engineOf = (o: { timedOut?: boolean; startFails?: boolean; execFails?: boolean; removeFails?: boolean } = {}) => {
+    const removed: string[] = [];
+    const engine = {
+      containerCreate: async (name: string) => ({ id: `id-${name}`, warnings: [] }),
+      containerStart: async () => {
+        if (o.startFails === true) throw new Error("the container did not start");
+      },
+      execCreate: async () => "exec-1",
+      execStart: async () => {
+        if (o.execFails === true) throw new Error("the container runtime hung up");
+        return { timedOut: o.timedOut === true, truncatedStream: false };
+      },
+      execInspect: async () => ({ ExitCode: o.timedOut === true ? null : 0, Running: o.timedOut === true, Pid: 1 }),
+      containerRemove: async (id: string) => {
+        removed.push(id);
+        if (o.removeFails === true) throw new Error("the container runtime did not answer");
+        return "removed" as const;
+      },
+    };
+    return { engine: engine as unknown as DockerEngine, removed };
+  };
+  const once = (engine: DockerEngine) => runOnce(engine, "x", { HostConfig: {} }, ["true"], { timeoutMs: 1000, maxOutputBytes: 1024 });
+
+  test("its answer comes once its container is gone; one that ended is answered though its container could not be removed", async () => {
+    const ok = engineOf();
+    assert.deepEqual([(await once(ok.engine)).code, ok.removed.length], [0, 1]);
+    const lingers = engineOf({ removeFails: true });
+    assert.equal((await once(lingers.engine)).code, 0, "it ended: what is left of its container only sleeps");
+  });
+
+  test("one that outran its time is answered once its container is gone -- and when that cannot be done, never: it may still be running", async () => {
+    const gone = engineOf({ timedOut: true });
+    assert.deepEqual([(await once(gone.engine)).timedOut, gone.removed.length], [true, 1]);
+    const left = engineOf({ timedOut: true, removeFails: true });
+    await assert.rejects(once(left.engine), /outran its time and could not be removed: it may still be running/);
+  });
+
+  test("one whose end was not seen -- asking how it went failed -- is answered by that error once its container is gone, and when that cannot be done, as one that may still be running", async () => {
+    const gone = engineOf({ execFails: true });
+    await assert.rejects(once(gone.engine), (err: Error) => err.message === "the container runtime hung up" && !(err instanceof StillRunning));
+    const left = engineOf({ execFails: true, removeFails: true });
+    await assert.rejects(once(left.engine), (err: Error) => err instanceof StillRunning && err.containerId.startsWith("id-x-task-") && /could not be removed after the container runtime hung up: it may still be running$/.test(err.message));
+  });
+
+  test("one whose container did not start is removed and says why", async () => {
+    const e = engineOf({ startFails: true });
+    await assert.rejects(once(e.engine), /did not start/);
+    assert.equal(e.removed.length, 1);
+  });
+});
+
+test("the storage's first setting up in a process removes the storage workers an earlier one left, before running any of its own", async () => {
+  const calls: string[] = [];
+  let failRemoval = true;
+  const engine = {
+    containerList: async (labels: Record<string, string>) => {
+      calls.push(`list ${labels["orbit-web.prefix"]} ${labels["orbit-web.role"]}`);
+      return [{ Id: "w1", Names: ["/x-task-1"], Labels: {}, State: "running" }];
+    },
+    containerRemove: async (id: string) => {
+      calls.push(`remove ${id}`);
+      if (failRemoval) {
+        failRemoval = false;
+        throw new Error("the container runtime did not answer");
+      }
+      return "removed" as const;
+    },
+    imageInspect: async () => {
+      calls.push("image");
+      return null;
+    },
+  };
+  const storage = new WorkforceStorage(engine as unknown as DockerEngine, { names: { prefix: "x" }, images: { storageHelper: "h:1", workstation: "w:1" } } as unknown as SandboxConfig);
+  await assert.rejects(storage.ensure(), /did not answer/, "a worker that could not be removed: nothing goes on");
+  assert.deepEqual(calls, ["list x storage-worker", "remove w1"]);
+  assert.equal((await storage.ensure()).mechanism, "none");
+  assert.deepEqual(calls.slice(2), ["list x storage-worker", "remove w1", "image", "image"], "tried again, then the setting up goes on");
+  await storage.ensure(true);
+  assert.deepEqual(calls.slice(6), ["image", "image"], "once a process");
+});
+
+test("a storage worker that outran its time and could not be removed holds the employee's areas until it is gone: no other worker of that employee runs meanwhile, another employee's does", async () => {
+  let removable = false;
+  const created: string[] = [];
+  const engine = {
+    containerCreate: async (name: string) => {
+      created.push(name);
+      return { id: `id-${created.length}`, warnings: [] };
+    },
+    containerStart: async () => undefined,
+    execCreate: async () => "exec-1",
+    execStart: async () => ({ timedOut: created.length === 1, truncatedStream: false }),
+    execInspect: async () => (created.length === 1 ? { ExitCode: null, Running: true, Pid: 1 } : { ExitCode: 0, Running: false, Pid: 1 }),
+    containerRemove: async (id: string) => {
+      if (id === "id-1" && !removable) throw new Error("the container runtime did not answer");
+      return "removed" as const;
+    },
+    containerInspect: async (id: string) => (id === "id-1" && !removable ? ({ State: { Running: true } } as unknown as ContainerInspect) : null),
+  };
+  const storage = new WorkforceStorage(engine as unknown as DockerEngine, { names: { prefix: "x" }, images: { storageHelper: "h:1", workstation: "w:1" } } as unknown as SandboxConfig);
+  await assert.rejects(storage.worker("o/e1", [], ["true"], null, 1000), /outran its time and could not be removed: it may still be running/);
+  await assert.rejects(storage.worker("o/e1", [], ["true"], null, 1000), /a storage worker of this employee could not be removed and may still be running: no other worker of theirs runs until it is gone/);
+  assert.equal(created.length, 1, "no second worker on what the first may still be writing");
+  assert.equal((await storage.worker("o/e2", [], ["true"], null, 1000)).code, 0, "another employee's worker runs");
+  removable = true;
+  assert.equal((await storage.worker("o/e1", [], ["true"], null, 1000)).code, 0, "gone: the employee's workers run again");
+  assert.equal(created.length, 3);
 });
 
 describe("an employee's desk, looked into and cleaned up (the program a storage worker runs)", () => {

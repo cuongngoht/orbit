@@ -249,7 +249,7 @@ print(len(pids), err)
   test("employee A's desk is unreadable from employee B's attempt, over the signed wire", async () => {
     const marker = `desk-of-a-${randomBytes(6).toString("hex")}`;
     await provider.writeFile(handle, "/work/private.txt", Buffer.from(marker));
-    const published = await provider.publishWorkspace(idsA(), "asg-a", 0);
+    const published = await provider.publishWorkspace(idsA(), "asg-a", 0, 1);
     assert.deepEqual([published.published, published.deskVersion], [true, 1]);
     // B's whole attempt through the allocator's HTTP door, signed.
     const server = allocatorServer(lab.allocator, lab.secret);
@@ -338,11 +338,14 @@ print(len(pids), err)
     assert.equal((await provider.removeWorkspace(idsB(), "asg-b3")).gone, true);
   });
 
-  test("publish: refused on a stale desk version; the same assignment's retry gets its answer again", async () => {
-    const stale = await provider.publishWorkspace(idsA(), "asg-other", 0);
+  test("publish: refused on a stale desk version, the same answer to its claim again; the same assignment's retry gets its answer again", async () => {
+    await provider.prepareWorkspace(idsA(), "asg-other", 256);
+    const stale = await provider.publishWorkspace(idsA(), "asg-other", 0, 1);
     assert.deepEqual([stale.published, stale.deskVersion, stale.refusal, stale.digest], [false, 1, "moved", null]);
     assert.match(stale.reason ?? "", /version 1, not 0/);
-    const retry = await provider.publishWorkspace(idsA(), "asg-a", 0);
+    assert.deepEqual(await provider.publishWorkspace(idsA(), "asg-other", 0, 1), stale, "a claim asked again gets the answer it had");
+    assert.equal((await provider.removeWorkspace(idsA(), "asg-other")).gone, true);
+    const retry = await provider.publishWorkspace(idsA(), "asg-a", 0, 2);
     assert.deepEqual([retry.published, retry.deskVersion, retry.refusal], [true, 1, null]);
     assert.match(String(retry.digest), /^[0-9a-f]{64}$/, "the digest of what the desk took, said again on a retry");
     assert.ok(retry.changed.includes("private.txt"));
@@ -392,7 +395,7 @@ print(len(pids), err)
     assert.match(w.stdout, /ok/, w.stderr);
     await provider.stop(hc, 1000);
     assert.equal((await provider.remove(hc)).gone, true);
-    assert.equal((await provider.publishWorkspace(idsC(), "asg-c", 0)).deskVersion, 1);
+    assert.equal((await provider.publishWorkspace(idsC(), "asg-c", 0, 1)).deskVersion, 1);
     assert.equal((await provider.removeWorkspace(idsC(), "asg-c")).gone, true);
 
     const top = await timed("list the desk", () => provider.listDesk(idsC(), "", 100));

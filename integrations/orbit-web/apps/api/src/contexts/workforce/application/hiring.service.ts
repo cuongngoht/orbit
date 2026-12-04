@@ -265,12 +265,14 @@ export class HiringService {
   // archived and its desk deleted, so the storage it committed is freed once the provisioner reads the desk back gone.
   // An assistant already released, or no assistant at all, changes nothing (false). The account's audit chain is held
   // first: a person's command takes it before the employee (a word on the desk's kept work), and this records on it
-  // after locking the employee -- each would otherwise wait for a lock the other holds.
+  // after locking the employee -- each would otherwise wait for a lock the other holds. Its sandbox is locked next, before
+  // its work is cancelled: a publish settling takes the sandbox before what the office shows, which a cancel takes.
   async releaseAssistant(actor: Actor, employeeId: string, reason: string): Promise<boolean> {
     const orbitId = actor.command.orbitId;
     await this.governance.holdChain(actor);
     const e = await this.employees.get(orbitId, employeeId, true);
     if (e === null || e.data.kind !== "assistant" || e.data.employment === "archived" || e.data.employment === "deleted") return false;
+    await this.sandboxes.ofEmployee(orbitId, employeeId, true);
     await this.heldWork?.cancelOpen(actor, employeeId, reason);
     const at = new Date().toISOString();
     const expected = e.data.version;
@@ -367,13 +369,15 @@ export class HiringService {
   }
 
   // Employment moves. Suspending or archiving an employee who holds work: the held assignment is paused (kept) or
-  // cancelled, as the owner chose -- never silently dropped.
+  // cancelled, as the owner chose -- never silently dropped. The employee is locked, then its sandbox, before its work is
+  // touched: a publish settling takes the sandbox before what the office shows, which pausing or cancelling work takes.
   async employment(actor: Actor, employeeId: string, body: unknown, expectedVersion: number): Promise<void> {
     const req = accepted(checkEmployment(body));
     const orbitId = actor.command.orbitId;
     await this.governance.command(actor, `employee.${req.command}`, employeeId, async () => {
       await this.governance.authorize(actor, "employee.hire", employeeId, { employee: employeeId });
       const e = await this.employee(orbitId, employeeId, expectedVersion);
+      await this.sandboxes.ofEmployee(orbitId, employeeId, true);
       if (req.command === "archive" || req.command === "reject" || req.command === "delete") {
         const held = await this.appointments.heldBy(orbitId, employeeId);
         if (held !== null) throw conflictWith("employee_appointed", `${e.data.name} holds an appointment (${held.data.role === "ceo" ? "CEO" : "manager"}): replace or revoke it first.`, { appointmentId: held.id });

@@ -77,8 +77,8 @@ export class AllocatorClient implements AllocatorApi {
     return this.call("prepareWorkspace", { ids, assignmentId, scratchMiB });
   }
 
-  publishWorkspace(ids: SandboxIds, assignmentId: string, expectedDeskVersion: number): Promise<PublishResult> {
-    return this.call("publishWorkspace", { ids, assignmentId, expectedDeskVersion });
+  publishWorkspace(ids: SandboxIds, assignmentId: string, expectedDeskVersion: number, claim: number): Promise<PublishResult> {
+    return this.call("publishWorkspace", { ids, assignmentId, expectedDeskVersion, claim });
   }
 
   removeWorkspace(ids: SandboxIds, assignmentId: string): Promise<{ gone: boolean; detail: string }> {

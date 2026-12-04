@@ -6,21 +6,25 @@
 // `publishing` row: one per employee at a time, in the order its work was accepted) is committed under the employee's
 // sandbox lock first; the provider is asked with no transaction open; what it answered is settled in a transaction of its
 // own. An answer that is lost -- a crash, a timeout, a provider that could not be reached -- leaves the claim, which is
-// asked again (the provider answers a retry of one publish as it answered the first), never a tree let go after it may
-// have reached the desk. A durable job drives it (`desk.publish`): asked for when an assignment is accepted, when an
+// asked again (the provider answers a retry of one publish as it answered the first, and finishes one cut short while it
+// wrote the desk), never a tree let go after it may have reached the desk. Every ask names its claim (the row's version
+// when it was claimed): an answer settles only the claim it was asked for, so one that straggles in after a newer claim
+// was made settles nothing. A claim the desk has not answered three times is told to the owner in Needs me (Orbit asks
+// on). A durable job drives it (`desk.publish`), one tree a try: asked for when an assignment is accepted, when an
 // attempt it waited for has ended, when a sandbox is ready again, after a tree is let go, and by the worker's recovery for
 // attempts that wait; the worker also brings the desk up to date itself before it prepares the employee's next attempt.
 // A removal is verified before the scratch it committed goes back to the account's storage budget; one that cannot be
 // verified is tried again.
 //
-// A TREE THE DESK COULD NOT TAKE -- the provider REFUSED it and wrote nothing: its quota cannot hold it, it was made from
-// the desk before later accepted work changed it, or it holds what its own employee cannot read -- is KEPT, never
-// dropped: its workspace and its scratch stay, the owner is asked in Needs me, and the employee's next attempt waits
-// (admission.service.ts), since it would begin from a desk without what was accepted. No later tree of the employee is
-// published past it. The owner publishes it once the desk can hold it (one kept for the quota: a person's claim, asked
-// and settled the same way), or lets it go (inside the owner's command); a tree let go never reaches the desk, and its
-// workspace goes. Only a refusal keeps a tree, so letting one go never drops what reached the desk. A desk that is
-// deleted lets every tree kept, claimed or still to publish for it go.
+// A TREE THE DESK COULD NOT TAKE -- the provider REFUSED it: its quota cannot hold it, it was made from the desk before
+// later accepted work changed it, it holds what its own employee cannot read, or its publish failed before it wrote the
+// desk (or the desk is frozen, its employee archived) -- is KEPT, never dropped: its workspace and its scratch stay, the
+// owner is asked in Needs me, and the employee's next attempt waits (admission.service.ts), since it would begin from a
+// desk without what was accepted. No later tree of the employee is published past it. The owner publishes it again (one
+// kept for the quota or a failure, while its employee is in the office: a person's claim, asked and settled the same
+// way), or lets it go (inside the owner's command); a tree let go never reaches the desk, and its workspace goes. Only a
+// refusal keeps a tree, so letting one go never drops what reached the desk -- but for a frozen desk, whose refusal says
+// when part of the tree may be on it. A desk that is deleted lets every tree kept, claimed or still to publish for it go.
 import { Inject, Injectable, Optional, type OnModuleInit } from "@nestjs/common";
 import { isWorkforceId, type DeskKeptResult, type IntegrationEvent } from "@orbit-web/contracts";
 import { Db, jsonParam, type Row } from "../../../infra/db/db.js";
@@ -36,9 +40,11 @@ import { AdmissionService } from "./admission.service.js";
 import { SANDBOX_PROVIDER, type SandboxIds, type SandboxProvider } from "./sandbox.port.js";
 
 export const DESK_PUBLISH_JOB = "desk.publish";
-// One try asks the provider for at most PER_PASS trees, each bounded by the provider's own deadline (15 minutes).
+// One try asks the provider for ONE tree, bounded by the provider's own deadline (15 minutes) -- well inside the try's.
 const DEADLINE_MS = 20 * 60_000;
-const PER_PASS = 10;
+const PER_PASS = 1;
+// A claim the desk has not answered this many times is told to the owner (Orbit asks on).
+const TOLD_AFTER_TRIES = 3;
 // How long a person's publish waits for the desk's answer before it answers `publishing` (and Orbit asks on).
 export const OWNER_WAIT_MS = 15_000;
 // A claim nobody settled in this long is asked again by the worker's recovery.
@@ -66,11 +72,17 @@ interface Claim {
   missionId: string;
   // The desk's version the tree is published onto: the sandbox's, as Orbit last recorded it.
   deskVersion: number;
+  // The claim: the row's version when it was claimed (nothing else moves it while it is being published). An answer
+  // settles only the claim it was asked for.
+  claim: number;
+  // Its employee was archived when it was claimed: the desk is frozen (the provider told so first) before it is asked.
+  frozen: boolean;
 }
 
 // What one step of an employee's publishing found: a claim to ask, or why there is none. done: nothing left (or no desk
 // to publish to); kept: a tree waits for the owner; not_ready: the sandbox cannot take a tree now (its SandboxReady asks
-// again); ending: an attempt of the next tree is still ending.
+// again); ending: an attempt of the next tree is still ending. A frozen desk (its employee archived) is asked too: it
+// answers every claim -- published, if the tree reached it before it froze; else refused, kept for the owner.
 type Next = { kind: "claim"; claim: Claim } | { kind: "done" } | { kind: "kept" } | { kind: "not_ready"; why: string } | { kind: "ending" };
 type Ended = Exclude<Next, { kind: "claim" }> | { kind: "more" };
 
@@ -123,27 +135,46 @@ export class WorkspacePublisher implements OnModuleInit {
 
   // The worker's recovery: an employee whose next attempt waits for accepted work to reach its desk, or whose claim went
   // unsettled for a while, is asked on by a job -- at most one an hour each, so a desk that keeps failing is not asked on
-  // every pass. Only for a sandbox that can take a tree (a ready one's SandboxReady asks on its own).
+  // every pass. Only for a sandbox that can answer (a ready one, or a frozen one; a ready one's SandboxReady asks on its
+  // own), the longest waiting first, those asked this hour left out -- so 200 a pass reach every employee in turn.
   async wakeWaiting(): Promise<void> {
     if (this.provider === null) return;
-    const rows = await this.db.query(
-      `SELECT DISTINCT w.account_id, w.employee_id FROM (
-         SELECT account_id, employee_id FROM workforce.runs WHERE state = 'waiting_for_resources' AND waiting_code = 'desk_publishing'
-         UNION ALL
-         SELECT account_id, employee_id FROM workforce.desk_publications WHERE state = 'publishing' AND COALESCE(decided_at, at) < now() - make_interval(mins => $1)
-       ) w
-       JOIN workforce.sandboxes s ON s.account_id = w.account_id AND s.employee_id = w.employee_id AND s.state = 'READY'
-       LIMIT 200`,
-      [STALE_CLAIM_MINUTES],
-    );
     const hour = Math.floor(Date.now() / 3_600_000);
+    const rows = await this.db.query(
+      `SELECT w.account_id, w.employee_id, min(w.since) AS since FROM (
+         SELECT account_id, employee_id, COALESCE(waiting_since, created_at) AS since FROM workforce.runs WHERE state = 'waiting_for_resources' AND waiting_code = 'desk_publishing'
+         UNION ALL
+         SELECT account_id, employee_id, COALESCE(decided_at, at) AS since FROM workforce.desk_publications WHERE state = 'publishing' AND COALESCE(decided_at, at) < now() - make_interval(mins => $1)
+       ) w
+       JOIN workforce.sandboxes s ON s.account_id = w.account_id AND s.employee_id = w.employee_id AND s.state IN ('READY', 'ARCHIVED')
+       WHERE NOT EXISTS (SELECT 1 FROM workforce.jobs j WHERE j.account_id = w.account_id AND j.kind = $2 AND j.dedup_key = 'sweep:' || w.employee_id || ':' || $3)
+       GROUP BY w.account_id, w.employee_id
+       ORDER BY since, w.account_id, w.employee_id
+       LIMIT 200`,
+      [STALE_CLAIM_MINUTES, DESK_PUBLISH_JOB, String(hour)],
+    );
     for (const r of rows) await this.jobs.enqueue(String(r.account_id), DESK_PUBLISH_JOB, `sweep:${String(r.employee_id)}:${hour}`, { employeeId: String(r.employee_id) });
+  }
+
+  // A person's clean refused because accepted work has not reached the desk (DeskService, after its command): the
+  // employee's publishing is asked on by a job -- only when a tree is still to publish or being published, at most once an
+  // hour. Never published inline: a person's request does not wait on the desk.
+  async nudge(orbitId: string, employeeId: string): Promise<void> {
+    if (this.provider === null) return;
+    const r = await this.db.one(
+      `SELECT EXISTS (SELECT 1 FROM workforce.desk_publications WHERE account_id = $1 AND employee_id = $2 AND state = 'publishing')
+           OR EXISTS (SELECT 1 FROM workforce.assignments a WHERE a.account_id = $1 AND a.employee_id = $2 AND a.state = 'COMPLETED'
+                        AND NOT EXISTS (SELECT 1 FROM workforce.desk_publications p WHERE p.account_id = a.account_id AND p.assignment_id = a.id)) AS owed`,
+      [orbitId, employeeId],
+    );
+    if (r?.owed !== true) return;
+    await this.jobs.enqueue(orbitId, DESK_PUBLISH_JOB, `nudge:${employeeId}:${Math.floor(Date.now() / 3_600_000)}`, { employeeId });
   }
 
   // POST …/desk/kept/:assignmentId/publish, inside the owner's command (DeskService): the kept tree CLAIMED for publishing
   // -- committed with the command and asked after it (`settleWithin`), and by a job should that answer not come. Only a
-  // tree kept for the quota, once its sandbox is READY; one made from an older desk, or holding what its employee cannot
-  // read, can only be let go.
+  // tree kept for the quota or for a failure, once its sandbox is READY; one made from an older desk, or holding what its
+  // employee cannot read, can only be let go.
   async claimKept(actor: Actor, employeeId: string, assignmentId: string, expected: number): Promise<DeskKeptResult> {
     if (this.provider === null) throw new DomainError("unavailable", "desk_unavailable", "No sandbox provider is configured.");
     const orbitId = actor.command.orbitId;
@@ -151,13 +182,14 @@ export class WorkspacePublisher implements OnModuleInit {
     const k = await this.kept(orbitId, employeeId, assignmentId, expected);
     if (s === null || s.state !== "READY") throw conflictWith("desk_unavailable", `The employee's sandbox is ${s === null ? "gone" : String(s.state)}: a kept work tree is published once it is READY.`);
     if (k.refusal === "moved") throw conflictWith("desk_refused", "This work tree was made from the desk before later accepted work changed it: published, it would put back what that work changed. It can only be let go.", { refusal: "moved" });
-    if (k.refusal !== "quota") throw conflictWith("desk_refused", "This work tree holds what its employee cannot read: the desk cannot take it. It can only be let go.", { refusal: String(k.refusal) });
+    if (k.refusal !== "quota" && k.refusal !== "failed") throw conflictWith("desk_refused", "This work tree holds what its employee cannot read: the desk cannot take it. It can only be let go.", { refusal: String(k.refusal) });
     const r = await this.db.one(
       "UPDATE workforce.desk_publications SET state = 'publishing', decided_by = $3, decided_at = $4, tries = 0, last_error = NULL, version = version + 1 WHERE account_id = $1 AND assignment_id = $2 RETURNING version",
       [orbitId, assignmentId, actor.command.actor, new Date().toISOString()],
     );
     const version = Number(r?.version);
-    // Should its answer not come within the person's wait, a job asks on (and goes on to the employee's later work).
+    // Should its answer not come within the person's wait, a job asks on (and goes on to the employee's later work). The
+    // item asking the owner stays open until the claim settles.
     await this.jobs.enqueue(orbitId, DESK_PUBLISH_JOB, `kept:${assignmentId}:${version}`, { employeeId }, { runAt: later(this.ownerWaitMs + 5000) });
     await this.outbox.touched(orbitId, ["roster", "missions"], String(k.mission_id));
     return { assignmentId, state: "publishing", deskVersion: Number(s.desk_version), digest: null, version };
@@ -244,16 +276,16 @@ export class WorkspacePublisher implements OnModuleInit {
     return this.db.tx(async (): Promise<Next> => {
       const s = await this.sandboxOf(orbitId, employeeId);
       if (s === null || s.state === "DELETING" || s.state === "DELETED") return { kind: "done" };
-      if (s.state !== "READY") return { kind: "not_ready", why: `its sandbox is ${String(s.state)}` };
-      const claim = (assignmentId: string, missionId: string): Next => ({ kind: "claim", claim: { orbitId, employeeId, sandboxId: String(s.id), assignmentId, missionId, deskVersion: Number(s.desk_version) } });
+      if (s.state !== "READY" && s.state !== "ARCHIVED") return { kind: "not_ready", why: `its sandbox is ${String(s.state)}` };
+      const claim = (assignmentId: string, missionId: string, version: number): Next => ({ kind: "claim", claim: { orbitId, employeeId, sandboxId: String(s.id), assignmentId, missionId, deskVersion: Number(s.desk_version), claim: version, frozen: s.state === "ARCHIVED" } });
       const held = await this.db.one(
-        `SELECT p.assignment_id, p.state, a.mission_id FROM workforce.desk_publications p
+        `SELECT p.assignment_id, p.state, p.version, a.mission_id FROM workforce.desk_publications p
            JOIN workforce.assignments a ON a.account_id = p.account_id AND a.id = p.assignment_id
           WHERE p.account_id = $1 AND p.employee_id = $2 AND p.state IN ('publishing', 'kept')
           ORDER BY p.state = 'publishing' DESC, p.at, p.assignment_id LIMIT 1`,
         [orbitId, employeeId],
       );
-      if (held !== null) return held.state === "publishing" ? claim(String(held.assignment_id), String(held.mission_id)) : { kind: "kept" };
+      if (held !== null) return held.state === "publishing" ? claim(String(held.assignment_id), String(held.mission_id), Number(held.version)) : { kind: "kept" };
       const next = await this.db.one(
         `SELECT a.id, a.mission_id,
                 EXISTS (SELECT 1 FROM workforce.runs r WHERE r.account_id = a.account_id AND r.assignment_id = a.id AND r.state IN ('starting', 'running', 'unknown')) AS ending
@@ -265,39 +297,72 @@ export class WorkspacePublisher implements OnModuleInit {
       );
       if (next === null) return { kind: "done" };
       if (next.ending === true) return { kind: "ending" };
-      await this.db.query(
-        "INSERT INTO workforce.desk_publications (account_id, assignment_id, employee_id, state, desk_version, changed, changed_total, at) VALUES ($1, $2, $3, 'publishing', $4, '[]'::jsonb, 0, $5)",
+      const made = await this.db.one(
+        "INSERT INTO workforce.desk_publications (account_id, assignment_id, employee_id, state, desk_version, changed, changed_total, at) VALUES ($1, $2, $3, 'publishing', $4, '[]'::jsonb, 0, $5) RETURNING version",
         [orbitId, String(next.id), employeeId, Number(s.desk_version), new Date().toISOString()],
       );
-      return claim(String(next.id), String(next.mission_id));
+      return claim(String(next.id), String(next.mission_id), Number(made?.version));
     });
   }
 
   // The provider asked, with no transaction open. A try that got no answer (or one that is not an answer) is recorded on
-  // the claim -- what asking it cost -- and thrown: the claim stays, asked again.
+  // its claim -- what asking it cost -- and thrown: the claim stays, asked again; past TOLD_AFTER_TRIES the owner is told.
+  // The desk of an archived employee is frozen first (archiving it records only Orbit's own row): it answers what reached
+  // it before, and takes nothing more.
   private async ask(c: Claim): Promise<PublishResult> {
     const provider = this.provider;
     if (provider === null) throw new Error("no sandbox provider is configured");
+    const ids: SandboxIds = { orbitId: c.orbitId, employeeId: c.employeeId, sandboxId: c.sandboxId };
     try {
-      const r = await provider.publishWorkspace({ orbitId: c.orbitId, employeeId: c.employeeId, sandboxId: c.sandboxId }, c.assignmentId, c.deskVersion);
+      if (c.frozen) await provider.archiveEmployee(ids);
+      const r = await provider.publishWorkspace(ids, c.assignmentId, c.deskVersion, c.claim);
       if (r.published && (typeof r.digest !== "string" || !/^[0-9a-f]{64}$/.test(r.digest))) throw new Error("the desk answered published without naming what it holds (a digest)");
       if (!r.published && !(PUBLISH_REFUSALS as readonly (string | null)[]).includes(r.refusal)) throw new Error(`the desk answered neither published nor a refusal it may give (${String(r.refusal)})`);
       return r;
     } catch (err) {
       const why = messageOf(err);
-      await this.db.query("UPDATE workforce.desk_publications SET tries = tries + 1, last_error = $3 WHERE account_id = $1 AND assignment_id = $2 AND state = 'publishing'", [c.orbitId, c.assignmentId, why]);
+      await this.unanswered(c, why);
       throw new Error(`the desk gave no answer: ${why}`, { cause: err });
     }
   }
 
+  // A try of a claim the desk did not answer, recorded on it (only while it is that claim) and told to the office (a desk
+  // page shows how the last try went); told to the owner once it has gone unanswered TOLD_AFTER_TRIES times -- the item
+  // says Orbit asks on, and goes once the claim settles. Its sandbox's lock first, then the claim's: the order every
+  // claim, settle and word on a kept tree takes, so none of them waits on another in turn.
+  private async unanswered(c: Claim, why: string): Promise<void> {
+    await this.db.tx(async () => {
+      await this.sandboxOf(c.orbitId, c.employeeId);
+      const r = await this.db.one("UPDATE workforce.desk_publications SET tries = tries + 1, last_error = $3 WHERE account_id = $1 AND assignment_id = $2 AND state = 'publishing' AND version = $4 RETURNING tries", [c.orbitId, c.assignmentId, why, c.claim]);
+      if (r === null) return;
+      await this.outbox.touched(c.orbitId, ["roster", "missions"], c.missionId);
+      const tries = Number(r.tries);
+      if (tries < TOLD_AFTER_TRIES) return;
+      const e = await this.namesOf(c);
+      await this.decisions.open({
+        orbitId: c.orbitId,
+        kind: "desk_publication",
+        missionId: c.missionId,
+        assignmentId: c.assignmentId,
+        title: `Desk: ${e.title}`,
+        reason: `Publishing this accepted work to the desk has not ended in ${tries} tries (the last: ${why.slice(0, 300)}). ${c.frozen ? `${e.name} has left the office: once the desk answers, the tree is kept for you to let go;` : `${e.name}'s next work waits for it;`} Orbit keeps asking.`,
+        waiting: null,
+        deadline: null,
+        pin: { assignmentVersion: null, handoffDigest: null, deliveryId: null },
+        dedupKey: deskItem(c.assignmentId),
+      });
+    });
+  }
+
   // What the desk answered, settled in a transaction of its own (its sandbox's lock, then the claim's): published -- the
   // desk moved, and is told; refused -- kept for the owner and asked about, or not published when nothing was left.
-  // Nothing when the claim was settled already (another asker) or let go with its desk.
+  // Nothing when the claim is not the one asked: settled already (another asker), let go with its desk, or claimed anew
+  // since (an answer straggling in for an older claim). Either way the item about it is answered or kept current.
   private async settle(c: Claim, r: PublishResult): Promise<void> {
     await this.db.tx(async () => {
       const s = await this.sandboxOf(c.orbitId, c.employeeId);
-      const p = await this.db.one("SELECT state, decided_by FROM workforce.desk_publications WHERE account_id = $1 AND assignment_id = $2 FOR UPDATE", [c.orbitId, c.assignmentId]);
-      if (s === null || p === null || p.state !== "publishing") return;
+      const p = await this.db.one("SELECT state, decided_by, version FROM workforce.desk_publications WHERE account_id = $1 AND assignment_id = $2 FOR UPDATE", [c.orbitId, c.assignmentId]);
+      if (s === null || p === null || p.state !== "publishing" || Number(p.version) !== c.claim) return;
       const by = p.decided_by === null ? null : String(p.decided_by);
       const ids: SandboxIds = { orbitId: c.orbitId, employeeId: c.employeeId, sandboxId: String(s.id) };
       const at = new Date().toISOString();
@@ -310,7 +375,7 @@ export class WorkspacePublisher implements OnModuleInit {
           [c.orbitId, c.assignmentId, r.digest, r.deskVersion, jsonParam(r.changed.slice(0, 500)), r.changedTotal, at],
         );
         const version = await this.moved(ids, r.deskVersion, at);
-        if (by !== null) await this.decisions.close(c.orbitId, deskItem(c.assignmentId), "resolved", "published", by);
+        await this.decisions.close(c.orbitId, deskItem(c.assignmentId), "resolved", "published", by);
         await this.told(ids, version, c, r, state, by);
         return;
       }
@@ -321,8 +386,8 @@ export class WorkspacePublisher implements OnModuleInit {
           WHERE account_id = $1 AND assignment_id = $2`,
         [c.orbitId, c.assignmentId, state, r.refusal, reasonOf(r), r.deskVersion, at],
       );
-      if (state === "kept") await this.askOwner(c, r);
-      if (state === "not_published" && by !== null) await this.decisions.close(c.orbitId, deskItem(c.assignmentId), "withdrawn", "nothing was left to publish", by);
+      if (state === "kept") await this.askOwner(c, r, s.state === "ARCHIVED");
+      if (state === "not_published") await this.decisions.close(c.orbitId, deskItem(c.assignmentId), "withdrawn", "nothing was left to publish", by);
       await this.told(ids, Number(s.version), c, r, state, by);
     });
   }
@@ -385,13 +450,13 @@ export class WorkspacePublisher implements OnModuleInit {
   // The claim a person's publish made, as asking it needs it; null when it is no longer being published.
   private async claimOf(orbitId: string, employeeId: string, assignmentId: string): Promise<Claim | null> {
     const r = await this.db.one(
-      `SELECT s.id AS sandbox_id, s.desk_version, a.mission_id FROM workforce.desk_publications p
+      `SELECT s.id AS sandbox_id, s.state AS sandbox_state, s.desk_version, p.version, a.mission_id FROM workforce.desk_publications p
          JOIN workforce.sandboxes s ON s.account_id = p.account_id AND s.employee_id = p.employee_id
          JOIN workforce.assignments a ON a.account_id = p.account_id AND a.id = p.assignment_id
         WHERE p.account_id = $1 AND p.employee_id = $2 AND p.assignment_id = $3 AND p.state = 'publishing'`,
       [orbitId, employeeId, assignmentId],
     );
-    return r === null ? null : { orbitId, employeeId, sandboxId: String(r.sandbox_id), assignmentId, missionId: String(r.mission_id), deskVersion: Number(r.desk_version) };
+    return r === null ? null : { orbitId, employeeId, sandboxId: String(r.sandbox_id), assignmentId, missionId: String(r.mission_id), deskVersion: Number(r.desk_version), claim: Number(r.version), frozen: r.sandbox_state === "ARCHIVED" };
   }
 
   // How a kept tree a person asked to publish stands now: published, still publishing, or refused again (409).
@@ -402,7 +467,7 @@ export class WorkspacePublisher implements OnModuleInit {
     if (p.state === "published") return { assignmentId, state: "published", deskVersion: Number(p.desk_version), digest: String(p.digest), version };
     if (p.state === "publishing") return { assignmentId, state: "publishing", deskVersion: Number(p.desk_version), digest: null, version };
     if (p.state === "let_go") throw conflictWith("not_kept", "This work tree was let go: its desk was deleted.");
-    const then = p.refusal === "quota" ? "Give the desk more room (the employee's resources), or let it go." : p.refusal === "no_workspace" ? "Nothing was left of it to publish." : "It can only be let go.";
+    const then = p.refusal === "quota" ? "Give the desk more room (the employee's resources), or let it go." : p.refusal === "failed" ? "Publish it again, or let it go." : p.refusal === "no_workspace" ? "Nothing was left of it to publish." : "It can only be let go.";
     throw conflictWith("desk_refused", `The desk could not take it: ${String(p.reason ?? "it was not published")}. ${then}`, { refusal: String(p.refusal), version });
   }
 
@@ -434,21 +499,28 @@ export class WorkspacePublisher implements OnModuleInit {
     return Number(r?.version ?? 0);
   }
 
-  // The owner is asked about a kept tree in Needs me: one item per tree, its reason the desk's latest.
-  private async askOwner(c: Claim, r: PublishResult): Promise<void> {
+  // The employee's name and the mission's title, as an item about one of its trees says them.
+  private async namesOf(c: Claim): Promise<{ name: string; title: string }> {
     const e = await this.db.one(
       "SELECT (SELECT name FROM workforce.employees WHERE account_id = $1 AND id = $2) AS name, (SELECT title FROM workforce.missions WHERE account_id = $1 AND id = $3) AS title",
       [c.orbitId, c.employeeId, c.missionId],
     );
-    const name = e === null || e.name === null ? "The employee" : String(e.name);
-    const then = r.refusal === "quota" ? "Publish it once the desk has room (its resources), or let it go" : "It can only be let go";
+    return { name: e === null || e.name === null ? "The employee" : String(e.name), title: e === null || e.title === null ? "accepted work" : String(e.title) };
+  }
+
+  // The owner is asked about a kept tree in Needs me: one item per tree, its reason the desk's latest. A frozen desk's
+  // tree (its employee archived) can only be let go.
+  private async askOwner(c: Claim, r: PublishResult, frozen: boolean): Promise<void> {
+    const e = await this.namesOf(c);
+    const again = !frozen && (r.refusal === "quota" || r.refusal === "failed");
+    const then = !again ? "It can only be let go" : r.refusal === "quota" ? "Publish it once the desk has room (its resources), or let it go" : "Publish it again, or let it go";
     await this.decisions.open({
       orbitId: c.orbitId,
       kind: "desk_publication",
       missionId: c.missionId,
       assignmentId: c.assignmentId,
-      title: `Desk: ${e === null || e.title === null ? "accepted work" : String(e.title)}`,
-      reason: `${reasonOf(r)}. ${name}'s next work waits for it. ${then}.`,
+      title: `Desk: ${e.title}`,
+      reason: `${reasonOf(r)}. ${frozen ? "Its employee left the office" : `${e.name}'s next work waits for it`}. ${then}.`,
       waiting: null,
       deadline: null,
       pin: { assignmentVersion: null, handoffDigest: null, deliveryId: null },

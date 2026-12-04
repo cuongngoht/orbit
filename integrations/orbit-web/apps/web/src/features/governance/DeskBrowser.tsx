@@ -6,15 +6,19 @@
 //
 // ACCEPTED WORK ITS DESK COULD NOT TAKE (0.8.2) is listed first, read apart from the desk's listing (a desk that cannot be
 // listed still shows it): each tree kept for the person, with why. One the quota could not hold is published once the
-// desk has room (the employee's resources); one made from an older desk, or holding what its employee cannot read, can
-// only be let go -- as can every one of an employee who left. A tree being published (asked by the person, or by Orbit on
-// its own) is shown with how its last try went, and nothing can be done to it meanwhile; the list follows the office
-// while one is, so the page shows how it ends. Each answer names the version read, and what it did stays said after the
-// list it was asked from is gone.
+// desk has room (the employee's resources), one whose publish failed is published again; one made from an older desk, or
+// holding what its employee cannot read, can only be let go -- as can every one of an employee who left. A tree being
+// published (asked by the person, or by Orbit on its own) is shown with how its last try went, and nothing can be done to
+// it meanwhile; the list is read again when the office says the mission of a tree being published changed (a try, the
+// desk's answer) -- and at nothing else, since every read of a desk is recorded: a tree only kept moves by a person's
+// word alone, and one given on a stale read is refused. Each answer names the version read, and what it did stays said
+// after the list it was asked from is gone: a publish the desk had not answered (202) is said as its publication's record
+// stands, read with the list, until that says how it ended. The desk's listing is read again when the list shows a tree
+// kept, published or let go since it was read.
 import { Button, Checkbox, Dialog, DialogActions, DialogBody, DialogContent, DialogSurface, DialogTitle, Link, MessageBar, MessageBarBody, Spinner, Table, TableBody, TableCell, TableHeader, TableHeaderCell, TableRow, Text, tokens } from "@fluentui/react-components";
 import { ArrowLeft16Regular, ArrowUpload16Regular, ChevronRight12Regular, Delete16Regular, Dismiss20Regular, Document16Regular, Folder16Regular, Link16Regular, Warning16Regular } from "@fluentui/react-icons";
-import { DESK_TOOLBOX_DIRS, type DeskCleanRequest, type DeskCleanResult, type DeskEntry, type DeskFile, type DeskKept, type DeskKeptResult, type DeskKeptTree, type DeskTree } from "@orbit-web/contracts";
-import { useState } from "react";
+import { DESK_TOOLBOX_DIRS, type DeskCleanRequest, type DeskCleanResult, type DeskEntry, type DeskFile, type DeskKept, type DeskKeptAsked, type DeskKeptResult, type DeskKeptTree, type DeskTree, type OfficeChangedData } from "@orbit-web/contracts";
+import { useEffect, useRef, useState } from "react";
 import { CodeBlock } from "../../components/CodeBlock";
 import { DesksIcon } from "../../components/SectionIcons";
 import { officeHref, type GovernancePage } from "../../hooks/useHashRoute";
@@ -77,16 +81,37 @@ function FileView({ base, path, onClose }: { base: string; path: string; onClose
 
 type Said = { intent: "success" | "warning" | "info"; text: string };
 
-// A tree being published changes on its own (Orbit asks the desk until it answers): the list follows the office then.
-const beingPublished = (k: DeskKept): boolean => k.kept.some((tree) => tree.state === "publishing");
+// A publish the person asked of a desk that had not answered (202): which tree, of which mission.
+type Asked = { assignmentId: string; missionId: string; title: string };
+// What the person's last answer to a kept tree did: said as it was answered (published, let go, refused), or asked and
+// said as the publication's record stands.
+type KeptAnswer = { said: Said } | { asked: Asked };
+const askedOf = (a: KeptAnswer | null): Asked | null => (a !== null && "asked" in a ? a.asked : null);
+
+// Whether a read says how the publish `asked` names ended (its record no longer says it is being published).
+const settled = (k: DeskKept, asked: Asked): boolean => k.asked !== null && k.asked.assignmentId === asked.assignmentId && k.asked.state !== "publishing";
+
+// A change the office tells that the kept list is read again for: one about the mission of a tree it shows being
+// published (Orbit asking the desk for it -- a try that did not end, the answer), or of a publish the person asked for
+// until its record says how it ended. Nothing else -- every read of a desk is recorded: a tree only kept changes by a
+// person's word alone (Orbit never takes one up on its own), and one given on a stale read is refused.
+function following(k: DeskKept, change: OfficeChangedData, asked: Asked | null): boolean {
+  if (change.missionId === null) return false;
+  if (k.kept.some((tree) => tree.state === "publishing" && tree.missionId === change.missionId)) return true;
+  return asked !== null && asked.missionId === change.missionId && !settled(k, asked);
+}
 
 // An employee that left the office keeps its desk read only: what was kept for it can only be let go.
 const leftOffice = (employment: string): boolean => employment === "archived" || employment === "deleted";
+
+// A tree kept for the quota or a failure may be published again while its employee is in the office.
+const publishable = (k: DeskKeptTree): boolean => k.refusal === "quota" || k.refusal === "failed";
 
 // What a person reads about one kept tree before answering it: why the desk did not take it, and what can be done.
 function keptWhy(k: DeskKeptTree, name: string, left: boolean): string {
   if (k.refusal === "moved") return tr("governance.desk.kept.moved");
   if (k.refusal === "unreadable") return tr("governance.desk.kept.unreadable", { name });
+  if (k.refusal === "failed") return left ? tr("governance.desk.kept.failedLeft", { name }) : k.canPublish ? tr("governance.desk.kept.failed") : tr("governance.desk.kept.failedNotNow", { name });
   if (left) return tr("governance.desk.kept.quotaLeft", { name });
   return k.canPublish ? tr("governance.desk.kept.quota", { name }) : tr("governance.desk.kept.quotaNotNow", { name });
 }
@@ -94,15 +119,30 @@ function keptWhy(k: DeskKeptTree, name: string, left: boolean): string {
 // A tree being published: nothing can be done to it until the desk has answered, and Orbit asks until it does.
 const publishingText = (k: DeskKeptTree): string => (k.lastError === null ? tr("governance.desk.kept.publishing") : tr("governance.desk.kept.publishingRetry", { error: k.lastError }));
 
-// What an answer did: published, let go, or asked of a desk that has not answered yet (202).
+// What an answer the desk gave at once did: published, or let go.
 function answered(r: DeskKeptResult, title: string): Said {
   if (r.state === "published") return { intent: "success", text: tr("governance.desk.kept.publishedSaid", { title, version: r.deskVersion }) };
-  if (r.state === "publishing") return { intent: "info", text: tr("governance.desk.kept.publishingSaid", { title }) };
   return { intent: "success", text: tr("governance.desk.kept.letGoSaid", { title }) };
 }
 
+// How a publish the desk had not answered stands, from its publication's record as last read (null: not read yet).
+function askedSaid(o: DeskKeptAsked | null, title: string): Said {
+  if (o === null || o.state === "publishing") return { intent: "info", text: tr("governance.desk.kept.publishingSaid", { title }) };
+  if (o.state === "published") return { intent: "success", text: tr("governance.desk.kept.publishedSaid", { title, version: o.deskVersion }) };
+  if (o.state === "let_go") return { intent: "info", text: tr("governance.desk.kept.letGoSaid", { title }) };
+  if (o.state === "kept") return { intent: "warning", text: tr("governance.desk.kept.refusedSaid", { title }) };
+  return { intent: "warning", text: tr("governance.desk.kept.notPublishedSaid", { title, reason: o.reason ?? "" }) };
+}
+
+// What the banner says about the last answer: as given, or as the record of the publish it asked for stands.
+function saidOf(a: KeptAnswer, kept: DeskKept | null): Said {
+  if ("said" in a) return a.said;
+  const o = kept !== null && kept.asked !== null && kept.asked.assignmentId === a.asked.assignmentId ? kept.asked : null;
+  return askedSaid(o, a.asked.title);
+}
+
 // The trees kept for the person, each answered at the version read: published (once the desk can hold it) or let go.
-function KeptTrees({ kept, base, onSaid, onAnswered }: { kept: DeskKept; base: string; onSaid: (said: Said | null) => void; onAnswered: () => void }) {
+function KeptTrees({ kept, base, onAnswer }: { kept: DeskKept; base: string; onAnswer: (answer: KeptAnswer | null) => void }) {
   const { t } = useI18n();
   const s = useParts();
   const [busy, setBusy] = useState(false);
@@ -112,14 +152,15 @@ function KeptTrees({ kept, base, onSaid, onAnswered }: { kept: DeskKept; base: s
   const answer = async (k: DeskKeptTree, what: "publish" | "let-go") => {
     setLetGo(null);
     setBusy(true);
-    onSaid(null);
+    let said: KeptAnswer | null = null;
     try {
-      onSaid(answered(await send<DeskKeptResult>("POST", `${base}/kept/${encodeURIComponent(k.assignmentId)}/${what}`, {}, ifMatch(k.version)), k.missionTitle));
+      const r = await send<DeskKeptResult>("POST", `${base}/kept/${encodeURIComponent(k.assignmentId)}/${what}`, {}, ifMatch(k.version));
+      said = r.state === "publishing" ? { asked: { assignmentId: k.assignmentId, missionId: k.missionId, title: k.missionTitle } } : { said: answered(r, k.missionTitle) };
     } catch (err) {
-      onSaid({ intent: "warning", text: isStale(err) ? t("governance.desk.kept.stale") : errorText(err) });
+      said = { said: { intent: "warning", text: isStale(err) ? t("governance.desk.kept.stale") : errorText(err) } };
     } finally {
       setBusy(false);
-      onAnswered();
+      onAnswer(said);
     }
   };
   return (
@@ -137,7 +178,7 @@ function KeptTrees({ kept, base, onSaid, onAnswered }: { kept: DeskKept; base: s
             </Text>
             {k.state === "kept" && (
               <div className={s.row}>
-                {k.refusal === "quota" && !left && (
+                {publishable(k) && !left && (
                   <Button size="small" appearance="primary" icon={<ArrowUpload16Regular />} disabled={busy || !k.canPublish} onClick={() => void answer(k, "publish")}>
                     {t("governance.desk.kept.publish")}
                   </Button>
@@ -179,7 +220,8 @@ function KeptTrees({ kept, base, onSaid, onAnswered }: { kept: DeskKept; base: s
 }
 
 // Accepted work not on the desk, and what the last answer to it did: shown whether or not the desk could be listed.
-function KeptSection({ kept, said, base, onSaid, onAnswered }: { kept: Resource<DeskKept>; said: Said | null; base: string; onSaid: (said: Said | null) => void; onAnswered: () => void }) {
+function KeptSection({ kept, answer, base, onAnswer }: { kept: Resource<DeskKept>; answer: KeptAnswer | null; base: string; onAnswer: (answer: KeptAnswer | null) => void }) {
+  const said = answer === null ? null : saidOf(answer, kept.data);
   return (
     <>
       {said !== null && (
@@ -187,7 +229,7 @@ function KeptSection({ kept, said, base, onSaid, onAnswered }: { kept: Resource<
           <MessageBarBody>{said.text}</MessageBarBody>
         </MessageBar>
       )}
-      {kept.data === null ? kept.error !== null && <ErrorBar text={kept.error} /> : kept.data.kept.length > 0 && <KeptTrees kept={kept.data} base={base} onSaid={onSaid} onAnswered={onAnswered} />}
+      {kept.data === null ? kept.error !== null && <ErrorBar text={kept.error} /> : kept.data.kept.length > 0 && <KeptTrees kept={kept.data} base={base} onAnswer={onAnswer} />}
     </>
   );
 }
@@ -202,10 +244,26 @@ export function DeskBrowser({ employeeId, go }: { employeeId: string; go: (page:
   const [ask, setAsk] = useState<Ask | null>(null);
   const [busy, setBusy] = useState(false);
   const [said, setSaid] = useState<Said | null>(null);
-  const [keptSaid, setKeptSaid] = useState<Said | null>(null);
+  const [keptAnswer, setKeptAnswer] = useState<KeptAnswer | null>(null);
+  // The tree the kept read asks about (`?asked=`): the publish the person asked for that the desk had not answered.
+  const askedId = useRef<string | null>(null);
   const base = `/api/employees/${encodeURIComponent(employeeId)}/desk`;
   const tree = useResource<DeskTree>(() => get(dir === "" ? base : `${base}?dir=${encodeURIComponent(dir)}`), [base, dir]);
-  const keptRead = useOfficeRead<DeskKept>((signal) => get<DeskKept>(`${base}/kept`, signal), [base], ["roster"], null, { followWhile: beingPublished });
+  const keptRead = useOfficeRead<DeskKept>((signal) => get<DeskKept>(askedId.current === null ? `${base}/kept` : `${base}/kept?asked=${encodeURIComponent(askedId.current)}`, signal), [base], ["roster"], null, {
+    followWhile: (k, change) => following(k, change, askedOf(keptAnswer)),
+  });
+  // The desk's listing moves with the accepted work not on it -- its version once one is published, whether it may be
+  // cleaned while one is kept or being published: read again when the kept list shows one kept, being published,
+  // published or let go since the listing was read, and never on a read that showed nothing new.
+  const keptShape = keptRead.data === null ? null : keptRead.data.kept.map((k) => `${k.assignmentId}:${k.state}`).join(",");
+  const listedWith = useRef<string | null>(null);
+  const relist = tree.reload;
+  useEffect(() => {
+    if (keptShape === null) return;
+    const before = listedWith.current;
+    listedWith.current = keptShape;
+    if (before !== null && before !== keptShape) void relist();
+  }, [keptShape, relist]);
   const back = (
     <div>
       <Button appearance="subtle" shape="circular" icon={<ArrowLeft16Regular />} onClick={() => go("desks")}>
@@ -216,12 +274,12 @@ export function DeskBrowser({ employeeId, go }: { employeeId: string; go: (page:
   const keptSection = (
     <KeptSection
       kept={keptRead}
-      said={keptSaid}
+      answer={keptAnswer}
       base={base}
-      onSaid={setKeptSaid}
-      onAnswered={() => {
+      onAnswer={(a) => {
+        setKeptAnswer(a);
+        askedId.current = askedOf(a)?.assignmentId ?? null;
         void keptRead.reload();
-        void tree.reload();
       }}
     />
   );

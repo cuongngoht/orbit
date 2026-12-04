@@ -92,18 +92,37 @@ export interface DeskTree {
 }
 
 // Why the desk could not take a tree: its quota cannot hold it (`quota`: publishable once the desk has room), the desk
-// moved since the tree was made from it (`moved`: published, it would put back what later accepted work changed), or the
-// tree holds what its own employee cannot read (`unreadable`). Only the first can be published later; the others can
-// only be let go.
-export const DESK_KEPT_REFUSALS = ["quota", "moved", "unreadable"] as const;
+// moved since the tree was made from it (`moved`: published, it would put back what later accepted work changed), the
+// tree holds what its own employee cannot read (`unreadable`), or its publish failed before it wrote the desk -- or the
+// desk is frozen, its employee archived (`failed`). A tree kept for the quota or a failure can be published again while
+// its employee is in the office; the others can only be let go.
+export const DESK_KEPT_REFUSALS = ["quota", "moved", "unreadable", "failed"] as const;
 export type DeskKeptRefusal = (typeof DESK_KEPT_REFUSALS)[number];
 
-// GET /api/employees/:id/desk/kept -- accepted work not on the desk that its owner sees, read apart from the desk's
-// listing (a desk that cannot be listed still shows what its employee's next work waits for): the oldest first.
+// GET /api/employees/:id/desk/kept[?asked=<assignmentId>] -- accepted work not on the desk that its owner sees, read
+// apart from the desk's listing (a desk that cannot be listed still shows what its employee's next work waits for): the
+// oldest first.
 export interface DeskKept {
   employee: { id: string; name: string; employment: string };
   kept: DeskKeptTree[];
+  // How the tree named by `asked` stands now; null when the read asked about none, or this employee has no accepted work
+  // by that id.
+  asked: DeskKeptAsked | null;
   asOf: string;
+}
+
+// How one accepted tree of the employee stands, read from its publication's own record -- so a page answered 202 says how
+// the publish it asked for ended, never guesses it from the tree leaving the list: still being published, published (at
+// the desk version it made), refused again and kept, let go, or not published (its work tree was gone).
+export const DESK_ASKED_STATES = ["publishing", "published", "kept", "let_go", "not_published"] as const;
+export type DeskAskedState = (typeof DESK_ASKED_STATES)[number];
+export interface DeskKeptAsked {
+  assignmentId: string;
+  state: DeskAskedState;
+  // The desk's version: the one it made, once published; otherwise as it was when the tree was last answered.
+  deskVersion: number;
+  // What the desk said when it did not take it (kept, not published); null otherwise.
+  reason: string | null;
 }
 
 export interface DeskKeptTree {
@@ -121,8 +140,8 @@ export interface DeskKeptTree {
   keptAt: string;
   // The desk's version then.
   deskVersion: number;
-  // Whether publishing it may be tried now: it is kept for the quota, and its employee is in the office with a ready
-  // sandbox. Letting it go is possible while it is kept.
+  // Whether publishing it may be tried now: it is kept for the quota or a failure, and its employee is in the office with
+  // a ready sandbox. Letting it go is possible while it is kept.
   canPublish: boolean;
   // While it is being published: why the last try got no answer (Orbit asks again), or null.
   lastError: string | null;
@@ -131,8 +150,8 @@ export interface DeskKeptTree {
 }
 
 // POST /api/employees/:id/desk/kept/:assignmentId/publish | /let-go (If-Match: the kept tree's version). A publish asked
-// of a desk that has not answered within a few seconds is `publishing` (202): Orbit keeps asking, and the desk shows how
-// it ends.
+// of a desk that has not answered within a few seconds is `publishing` (202): Orbit keeps asking, and the kept read asked
+// about it (`?asked=`) says how it ends.
 export interface DeskKeptResult {
   assignmentId: string;
   state: "published" | "let_go" | "publishing";

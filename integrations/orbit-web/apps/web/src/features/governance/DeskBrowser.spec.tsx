@@ -1,6 +1,6 @@
 import { act, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import type { DeskEntry, DeskFile, DeskKept, DeskKeptResult, DeskKeptTree, DeskTree } from "@orbit-web/contracts";
+import type { DeskEntry, DeskFile, DeskKept, DeskKeptAsked, DeskKeptResult, DeskKeptTree, DeskTree } from "@orbit-web/contracts";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { rememberSession } from "../../services/account";
 import { pushApp } from "../../testing/events";
@@ -45,7 +45,8 @@ const keptTree = (over: Partial<DeskKeptTree> = {}): DeskKeptTree => ({
   version: 2,
   ...over,
 });
-const keptOf = (trees: DeskKeptTree[], employment = "active"): DeskKept => ({ employee: { id: ID, name: "Lan", employment }, kept: trees, asOf: "2026-11-23T01:00:00.000Z" });
+const keptOf = (trees: DeskKeptTree[], employment = "active", asked: DeskKeptAsked | null = null): DeskKept => ({ employee: { id: ID, name: "Lan", employment }, kept: trees, asked, asOf: "2026-11-23T01:00:00.000Z" });
+const MISSION = "m1000000-0000-4000-8000-000000000001";
 const result = (assignmentId: string, state: DeskKeptResult["state"], over: Partial<DeskKeptResult> = {}): DeskKeptResult => ({ assignmentId, state, deskVersion: 3, digest: null, version: 3, ...over });
 const KEPT_URL = `/api/employees/${ID}/desk/kept`;
 const REGION = "Accepted work not on the desk";
@@ -53,11 +54,12 @@ const ROOT = [entry({ name: "reports", path: "reports", type: "dir", bytes: 3 * 
 const REPORTS = [entry({ name: "q3.html", path: "reports/q3.html", bytes: 31 })];
 const file = (over: Partial<DeskFile>): DeskFile => ({ path: "reports/q3.html", bytes: 31, text: "<script>alert(1)</script>", truncated: false, deskVersion: 3, modifiedAt: "2026-11-23T01:00:00.000Z", ...over });
 
-// The desk, and the accepted work not on it -- read apart, as the page reads them.
-function desk(over: Partial<DeskTree> = {}, kept: () => DeskKept = () => keptOf([])) {
+// The desk, and the accepted work not on it -- read apart, as the page reads them (the kept read names the tree it asks
+// about, if any).
+function desk(over: Partial<DeskTree> = {}, kept: (url: URL) => DeskKept = () => keptOf([])) {
   return fakeApi()
     .on("GET", `/api/employees/${ID}/desk`, (_b, url) => (url.searchParams.get("dir") === "reports" ? tree("reports", REPORTS, over) : tree("", ROOT, over)))
-    .on("GET", KEPT_URL, () => kept())
+    .on("GET", KEPT_URL, (_b, url) => kept(url))
     .on("GET", `/api/employees/${ID}/desk/file`, (_b, url) => (url.searchParams.get("path") === "data.bin" ? file({ path: "data.bin", bytes: 4, text: null }) : file({})));
 }
 
@@ -197,40 +199,110 @@ describe("an employee's desk, looked into and cleaned up", () => {
     expect(api.calls.find((c) => c.method === "POST")?.headers["if-match"]).toBe('"2"');
   });
 
-  test("a publish the desk has not answered yet (202) is said as such; a tree being published offers nothing, says how its last try went, and is read again as the office moves -- only while one is, since every read of a desk is recorded", async () => {
+  test("a publish the desk has not answered yet (202) is said as such, then as its record says it ended; a tree being published offers nothing and says how its last try went; the list is read again only when the office says the mission of a tree being published -- or of the publish asked -- changed, since every read of a desk is recorded", async () => {
     let trees = [keptTree()];
-    const api = desk({}, () => keptOf(trees)).on("POST", `${KEPT_URL}/${KEPT_QUOTA}/publish`, () => {
+    let asked: DeskKeptAsked | null = null;
+    const api = desk({}, (url) => keptOf(trees, "active", url.searchParams.get("asked") === KEPT_QUOTA ? asked : null)).on("POST", `${KEPT_URL}/${KEPT_QUOTA}/publish`, () => {
       trees = [keptTree({ state: "publishing", canPublish: false, version: 3 })];
+      asked = { assignmentId: KEPT_QUOTA, state: "publishing", deskVersion: 3, reason: null };
       return withStatus(202, result(KEPT_QUOTA, "publishing"));
     });
     renderLive(<DeskBrowser employeeId={ID} go={() => undefined} />);
     const kept = await screen.findByRole("region", { name: REGION });
-    const reads = () => api.calls.filter((c) => c.method === "GET" && c.path === KEPT_URL).length;
+    const reads = () => api.calls.filter((c) => c.method === "GET" && c.path.split("?")[0] === KEPT_URL);
+    const listings = () => api.calls.filter((c) => c.method === "GET" && c.path === `/api/employees/${ID}/desk`).length;
     const settled = () => act(() => new Promise<void>((done) => setTimeout(done, COALESCE_MS + 100)));
-    // Nothing is being published: the office moving reads nothing again (the stream opening was the last read).
+    // What the office says about no mission shown reads nothing again (the stream opening was the last read) -- nor about
+    // the mission of a tree only kept: it changes by a person's word alone, and one given on a stale read is refused.
     await settled();
-    const first = reads();
+    const first = reads().length;
     pushApp("office.changed", { areas: ["roster"], missionId: null, version: 2 });
+    pushApp("office.changed", { areas: ["roster", "missions"], missionId: "m9000000-0000-4000-8000-000000000009", version: 3 });
+    pushApp("office.changed", { areas: ["roster", "missions"], missionId: MISSION, version: 3 });
     await settled();
-    expect(reads()).toBe(first);
+    expect(reads().length).toBe(first);
 
     await userEvent.click(within(kept).getByRole("button", { name: "Publish it" }));
     expect(await screen.findByText(/“Q3 notes” is being published: the desk has not answered yet/)).toBeInTheDocument();
     expect(screen.queryByText(/is on the desk now/)).toBeNull();
     expect(await within(kept).findByText(/Being published: Orbit is asking the desk/)).toBeInTheDocument();
     expect(within(kept).queryByRole("button")).toBeNull();
+    expect(reads().at(-1)?.path).toBe(`${KEPT_URL}?asked=${KEPT_QUOTA}`);
 
-    // The desk did not answer its last try: said, and Orbit asks again.
-    const before = reads();
+    // Its last try did not end: the office says so about the tree's mission, and the list is read again once.
+    await settled();
+    const before = reads().length;
     trees = [keptTree({ state: "publishing", canPublish: false, lastError: "the allocator could not be reached", version: 4 })];
-    pushApp("office.changed", { areas: ["roster"], missionId: null, version: 3 });
-    expect(await within(kept).findByText(/did not answer the last try \(the allocator could not be reached\)/)).toBeInTheDocument();
-    expect(reads()).toBe(before + 1);
+    pushApp("office.changed", { areas: ["roster", "missions"], missionId: MISSION, version: 4 });
+    expect(await within(kept).findByText(/the last try did not end \(the allocator could not be reached\)/)).toBeInTheDocument();
+    expect(reads().length).toBe(before + 1);
+    expect(screen.getByText(/“Q3 notes” is being published/)).toBeInTheDocument();
 
-    // It reached the desk: the list follows, and nothing is left.
+    // It reached the desk: said with the version it made, the list is gone, and the desk's listing is read again.
+    await settled();
+    const listed = listings();
     trees = [];
-    pushApp("office.changed", { areas: ["roster", "missions"], missionId: null, version: 4 });
+    asked = { assignmentId: KEPT_QUOTA, state: "published", deskVersion: 4, reason: null };
+    pushApp("office.changed", { areas: ["roster", "missions"], missionId: MISSION, version: 5 });
+    expect(await screen.findByText(/“Q3 notes” is on the desk now: desk version 4/)).toBeInTheDocument();
+    expect(screen.queryByText(/is being published/)).toBeNull();
     await waitFor(() => expect(screen.queryByRole("region", { name: REGION })).toBeNull());
+    await waitFor(() => expect(listings()).toBe(listed + 1));
+
+    // Nothing shown is followed any more.
+    await settled();
+    const last = reads().length;
+    pushApp("office.changed", { areas: ["roster", "missions"], missionId: MISSION, version: 6 });
+    await settled();
+    expect(reads().length).toBe(last);
+  });
+
+  test("a publish the desk had not answered and then refused is said as refused, and the tree is kept again -- to publish once there is room, or let go", async () => {
+    let trees = [keptTree()];
+    let asked: DeskKeptAsked | null = null;
+    desk({}, (url) => keptOf(trees, "active", url.searchParams.get("asked") === KEPT_QUOTA ? asked : null)).on("POST", `${KEPT_URL}/${KEPT_QUOTA}/publish`, () => {
+      trees = [keptTree({ state: "publishing", canPublish: false, version: 3 })];
+      asked = { assignmentId: KEPT_QUOTA, state: "publishing", deskVersion: 3, reason: null };
+      return withStatus(202, result(KEPT_QUOTA, "publishing"));
+    });
+    renderLive(<DeskBrowser employeeId={ID} go={() => undefined} />);
+    const kept = await screen.findByRole("region", { name: REGION });
+    await userEvent.click(within(kept).getByRole("button", { name: "Publish it" }));
+    expect(await within(kept).findByText(/Being published: Orbit is asking the desk/)).toBeInTheDocument();
+
+    const why = "the desk's quota cannot hold it: 1.2 MiB is more than its 1 MiB";
+    trees = [keptTree({ reason: why, version: 4 })];
+    asked = { assignmentId: KEPT_QUOTA, state: "kept", deskVersion: 3, reason: why };
+    pushApp("office.changed", { areas: ["roster", "missions"], missionId: MISSION, version: 3 });
+    expect(await screen.findByText(/The desk did not take “Q3 notes”: it is kept for you again/)).toBeInTheDocument();
+    const again = within(kept).getByRole("listitem", { name: "Q3 notes" });
+    expect(again.textContent).toContain("1.2 MiB is more than its 1 MiB");
+    expect(within(again).getByRole("button", { name: "Publish it" })).toBeEnabled();
+    expect(screen.queryByText(/is being published/)).toBeNull();
+  });
+
+  test("a tree whose publish failed is published again while its employee is in the office -- once its sandbox is ready -- and only let go once it left; the employee's resources are offered for the quota alone", async () => {
+    const failed = (over: Partial<DeskKeptTree> = {}) => keptTree({ refusal: "failed", reason: "the publish failed before it wrote the desk (EIO)", ...over });
+    desk({}, () => keptOf([failed(), failed({ assignmentId: KEPT_MOVED, missionTitle: "Q2 notes", canPublish: false })]));
+    const inOffice = renderLive(<DeskBrowser employeeId={ID} go={() => undefined} />);
+    const kept = await screen.findByRole("region", { name: REGION });
+    const now = within(kept).getByRole("listitem", { name: "Q3 notes" });
+    expect(now.textContent).toContain("Its publish failed, so the desk did not take it: publish it again, or let it go");
+    expect(now.textContent).toContain("(EIO)");
+    expect(within(now).getByRole("button", { name: "Publish it" })).toBeEnabled();
+    expect(within(now).queryByRole("link", { name: "Lan's resources" })).toBeNull();
+    const notNow = within(kept).getByRole("listitem", { name: "Q2 notes" });
+    expect(notNow.textContent).toContain("It can be published again once Lan's sandbox is ready");
+    expect(within(notNow).getByRole("button", { name: "Publish it" })).toBeDisabled();
+    inOffice.unmount();
+
+    desk({}, () => keptOf([failed({ canPublish: false, reason: "the employee is archived and its desk frozen: nothing of this tree was published" })], "archived"));
+    renderLive(<DeskBrowser employeeId={ID} go={() => undefined} />);
+    const left = within(await screen.findByRole("region", { name: REGION })).getByRole("listitem", { name: "Q3 notes" });
+    expect(left.textContent).toContain("Lan has left the office: its desk is read only, so it can only be let go");
+    expect(left.textContent).toContain("nothing of this tree was published");
+    expect(within(left).queryByRole("button", { name: "Publish it" })).toBeNull();
+    expect(within(left).getByRole("button", { name: "Let it go…" })).toBeEnabled();
   });
 
   test("Orbit publishing accepted work on its own is shown as asked, not kept; an employee who left is never offered a publish -- what was kept for it can only be let go, and the desk stays as it is", async () => {

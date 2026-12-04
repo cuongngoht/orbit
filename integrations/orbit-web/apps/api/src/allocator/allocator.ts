@@ -31,7 +31,15 @@ import {
   intIn,
   MAX_FILE_BYTES,
   deniedOf,
+  failedOf,
+  failedPublish,
+  cutShort,
+  frozenDesk,
+  markerOf,
+  ownPhase,
+  partWayOf,
   movedSince,
+  PUBLISH_MARKER,
   seededAtOf,
   unreadableTree,
   type AllocatorApi,
@@ -109,6 +117,9 @@ interface WorkspaceRecord {
   seededAtMs: number;
   scratchMiB: number;
   createdAt: string;
+  // The last refusal its tree was given, and the claim it was given to: given again to that claim and to any older one
+  // (an answer lost, a straggling ask) -- never a second publish -- while a newer claim is tried afresh.
+  answered?: { claim: number; result: PublishResult };
 }
 
 const SIGNALS: Record<number, string> = Object.fromEntries(Object.entries(osConstants.signals).map(([name, n]) => [n, name]));
@@ -300,7 +311,9 @@ export class Allocator implements AllocatorApi {
         if (quotas.cacheMiB > 0) await this.storage.ensureArea(cacheArea(ids), quotas.cacheMiB * MiB, "employee", "0700");
         // A write in each area, as the employee.
         const mounts: VolumeMount[] = [{ volume: st.volume, subpath: `${desk}/files`, target: "/desk", readOnly: false }, ...(quotas.cacheMiB > 0 ? [{ volume: st.volume, subpath: cacheArea(ids), target: "/cache", readOnly: false }] : [])];
-        const w = await this.storage.worker(mounts, ["node", "-e", nodeScript(writeTestScript), ...mounts.map((m) => m.target)]);
+        // It writes only a probe of its own: a worker of this employee that may still be running does not hold it, so a
+        // sandbox's provisioning is never failed by one.
+        const w = await this.storage.worker(null, mounts, ["node", "-e", nodeScript(writeTestScript), ...mounts.map((m) => m.target)]);
         if (w.code !== 0) return { state: "FAILED", areas: [], reason: failure("the write test", w) };
         const tests = JSON.parse(text(w.stdout)) as { dir: string; ok: boolean; code: string | null }[];
         const failed = tests.filter((t) => !t.ok);
@@ -323,15 +336,18 @@ export class Allocator implements AllocatorApi {
     });
   }
 
+  // An archived employee's desk is frozen: its areas first, then its record -- so a freeze that failed part-way is done
+  // again when asked again, and one that is recorded is not (Orbit asks this before it asks a frozen desk to publish).
   async archiveEmployee(idsIn: SandboxIds): Promise<void> {
     const ids = checkSandboxIds(idsIn);
     await this.locks.run(`employee:${ids.orbitId}/${ids.employeeId}`, async () => {
       await this.ready();
       const record = await this.sandboxRecord(ids);
       if (record === null || record.sandboxId !== ids.sandboxId) throw new AllocatorError("not_found", "no such sandbox");
-      await this.storage.put(sandboxMeta(ids), Buffer.from(JSON.stringify({ ...record, archived: true, updatedAt: this.iso() } satisfies SandboxRecord)));
+      if (record.archived) return;
       await this.storage.freeze(deskArea(ids));
       if (record.cacheMiB > 0) await this.storage.freeze(cacheArea(ids));
+      await this.storage.put(sandboxMeta(ids), Buffer.from(JSON.stringify({ ...record, archived: true, updatedAt: this.iso() } satisfies SandboxRecord)));
     });
   }
 
@@ -394,6 +410,7 @@ export class Allocator implements AllocatorApi {
       if (existing === null) {
         const desk = await this.deskVersion(ids);
         const r = await this.storage.worker(
+          employeeDir(ids),
           [
             { volume: st.volume, subpath: `${deskArea(ids)}/files`, target: "/src", readOnly: true },
             { volume: st.volume, subpath: `${scratch}/work`, target: "/dst", readOnly: false },
@@ -402,7 +419,9 @@ export class Allocator implements AllocatorApi {
         );
         if (r.code === 7) throw new AllocatorError("conflict", `the desk does not fit in the ${scratchMiB} MiB scratch quota`);
         if (r.code !== 0 || r.truncated) throw new Error(failure("seeding the workspace from the desk", r));
+        // Recorded only once the seed says it ended -- the work tree whole -- and when.
         const seededAtMs = seededAtOf(text(r.stdout));
+        if (seededAtMs === 0) throw new Error(failure("seeding the workspace from the desk (it did not say it ended)", r));
         await this.storage.put(metaPath, Buffer.from(JSON.stringify({ assignmentId, seededFromDeskVersion: desk.version, seededAtMs, scratchMiB, createdAt: this.iso() } satisfies WorkspaceRecord)));
       } else if (existing.scratchMiB !== scratchMiB) {
         await this.storage.put(metaPath, Buffer.from(JSON.stringify({ ...existing, scratchMiB })));
@@ -411,39 +430,62 @@ export class Allocator implements AllocatorApi {
     });
   }
 
-  async publishWorkspace(idsIn: SandboxIds, assignmentIdIn: string, expectedIn: number): Promise<PublishResult> {
+  async publishWorkspace(idsIn: SandboxIds, assignmentIdIn: string, expectedIn: number, claimIn: number): Promise<PublishResult> {
     const ids = checkSandboxIds(idsIn);
     const assignmentId = checkId(assignmentIdIn, "assignmentId");
     const expected = intIn(expectedIn, 0, Number.MAX_SAFE_INTEGER, "expectedDeskVersion");
+    const claim = intIn(claimIn, 1, Number.MAX_SAFE_INTEGER, "claim");
     return this.locks.run(`employee:${ids.orbitId}/${ids.employeeId}`, async () => {
       const st = await this.ready();
-      const record = await this.readySandbox(ids);
+      const record = await this.sandboxRecord(ids);
+      if (record === null || record.sandboxId !== ids.sandboxId) throw new AllocatorError("conflict", "the employee's sandbox is not READY (it was never provisioned)");
       const desk = await this.deskVersion(ids);
       // This very assignment produced the desk's version (a retry after a crash between this publish and its record): the
-      // answer it had, never a second publish or a refusal.
+      // answer it had, never a second publish or a refusal -- frozen desk or not.
       if (desk.by === assignmentId) return { published: true, deskVersion: desk.version, changed: desk.changed, changedTotal: desk.changedTotal, reason: null, refusal: null, digest: desk.digest ?? null };
       const refused = (refusal: PublishRefusal, reason: string): PublishResult => ({ published: false, deskVersion: desk.version, changed: [], changedTotal: 0, reason, refusal, digest: null });
-      if (desk.version !== expected) return refused("moved", `the desk is at version ${desk.version}, not ${expected}: it changed after this assignment's workspace was prepared`);
-      const meta = await this.storage.get(workspaceMeta(ids, assignmentId));
+      const metaPath = workspaceMeta(ids, assignmentId);
+      const meta = await this.storage.get(metaPath);
       if (meta === null) return refused("no_workspace", "this assignment has no workspace");
+      const ws = JSON.parse(meta.toString("utf8")) as WorkspaceRecord;
+      if (ws.answered !== undefined && ws.answered.claim >= claim) return ws.answered.result;
+      const markerPath = `${deskArea(ids)}/files/${PUBLISH_MARKER}`;
+      const marker = async () => markerOf(await this.storage.get(markerPath));
+      if (record.archived) return refused("failed", frozenDesk(ownPhase(await marker(), assignmentId)));
+      const kept = async (refusal: PublishRefusal, reason: string): Promise<PublishResult> => {
+        const result = refused(refusal, reason);
+        await this.storage.put(metaPath, Buffer.from(JSON.stringify({ ...ws, answered: { claim, result } } satisfies WorkspaceRecord)));
+        return result;
+      };
+      if (desk.version !== expected) return kept("moved", `the desk is at version ${desk.version}, not ${expected}: it changed after this assignment's workspace was prepared`);
       // A desk MIRRORS the tree it takes: a tree made from an older desk would put back what later accepted work changed.
-      const ws = JSON.parse(meta.toString("utf8")) as Partial<WorkspaceRecord>;
       const seeded = Number(ws.seededFromDeskVersion);
-      if (seeded !== desk.version) return refused("moved", movedSince(seeded, desk.version));
+      if (seeded !== desk.version) return kept("moved", movedSince(seeded, desk.version));
+      // The marker the publish that made the desk's version left (removing it failed then): its work is recorded.
+      if (desk.by !== null && (await marker())?.assignment === desk.by) await this.storage.removeDir(markerPath).catch(() => undefined);
       const r = await this.storage.worker(
+        employeeDir(ids),
         [
           { volume: st.volume, subpath: `${scratchArea(ids, assignmentId)}/work`, target: "/src", readOnly: true },
           { volume: st.volume, subpath: `${deskArea(ids)}/files`, target: "/dst", readOnly: false },
         ],
-        ["node", "-e", nodeScript(syncScript), "publish", "/src", "/dst", String(CHANGED_PATHS), String(Number.isSafeInteger(ws.seededAtMs) ? ws.seededAtMs : 0)],
+        ["node", "-e", nodeScript(syncScript), "publish", "/src", "/dst", String(CHANGED_PATHS), String(Number.isSafeInteger(ws.seededAtMs) ? ws.seededAtMs : 0), assignmentId],
       );
-      if (r.code === 7) return refused("quota", `the desk's quota (${record.deskMiB} MiB) cannot hold the work tree: nothing was published`);
-      if (r.code === 8) return refused("unreadable", unreadableTree(deniedOf(text(r.stdout))));
-      if (r.code !== 0 || r.truncated) throw new Error(failure("publishing the workspace to the desk", r));
+      if (r.code === 7) return kept("quota", `the desk's quota (${record.deskMiB} MiB) cannot hold the work tree: nothing was published`);
+      if (r.code === 8) return kept("unreadable", unreadableTree(deniedOf(text(r.stdout))));
+      if (r.code === 9) return kept("failed", failedPublish(failedOf(text(r.stdout))));
+      if (r.code !== 0 || r.truncated) {
+        // Cut short while it wrote the desk (its marker says so): no answer now -- asked again, it is finished.
+        if ((await marker())?.assignment === assignmentId) throw new Error(r.code === 10 ? cutShort(partWayOf(text(r.stdout))) : failure("publishing the workspace to the desk (cut short while it wrote the desk; asked again, it is finished)", r));
+        await this.storage.removeDir(`${deskArea(ids)}/files/.orbit-publish`).catch(() => undefined);
+        return kept("failed", failedPublish(r.timedOut ? "it ran out of time" : `its worker exited with ${r.code}`));
+      }
       const said = JSON.parse(text(r.stdout)) as { changed: string[]; changedTotal: number; digest: string };
       const changed = said.changed.slice(0, CHANGED_PATHS);
       const next: DeskVersion = { version: desk.version + 1, by: assignmentId, from: expected, changed, changedTotal: said.changedTotal, digest: said.digest };
       await this.storage.put(`${deskArea(ids)}/version`, Buffer.from(JSON.stringify(next)));
+      // Recorded: the marker goes (one left is removed by the next publish).
+      await this.storage.removeDir(markerPath).catch(() => undefined);
       return { published: true, deskVersion: next.version, changed, changedTotal: next.changedTotal, reason: null, refusal: null, digest: next.digest };
     });
   }
@@ -531,7 +573,7 @@ export class Allocator implements AllocatorApi {
   private deskWorker(st: StorageState & { volume: string }, ids: EmployeeIds, args: string[], clean: { cache: boolean } | null, stdin: Buffer | null = null): Promise<ExecOutcome> {
     const mounts: VolumeMount[] = [{ volume: st.volume, subpath: `${deskArea(ids)}/files`, target: "/desk", readOnly: clean === null }];
     if (clean?.cache === true) mounts.push({ volume: st.volume, subpath: cacheArea(ids), target: "/cache", readOnly: false });
-    return this.storage.worker(mounts, ["node", "-e", nodeScript(deskScript), ...args], stdin, 120_000);
+    return this.storage.worker(employeeDir(ids), mounts, ["node", "-e", nodeScript(deskScript), ...args], stdin, 120_000);
   }
 
   private deskError(r: ExecOutcome, what: string): AllocatorError {
@@ -659,7 +701,7 @@ export class Allocator implements AllocatorApi {
         const scratch = scratchArea(s, s.assignmentId);
         const team = s.teamRoom === null ? null : teamArea(s.orbitId, s.teamRoom.id);
         if (team !== null && s.teamRoom !== null) await this.storage.ensureArea(team, s.teamRoom.quotaMiB * MiB, "employee", "0700");
-        const inputs = await this.storage.worker([{ volume: st.volume, subpath: `${scratch}/input`, target: "/dst", readOnly: false }], ["node", "-e", nodeScript(syncScript), "inputs", "/dst"], Buffer.from(JSON.stringify(s.inputs)));
+        const inputs = await this.storage.worker(employeeDir(s), [{ volume: st.volume, subpath: `${scratch}/input`, target: "/dst", readOnly: false }], ["node", "-e", nodeScript(syncScript), "inputs", "/dst"], Buffer.from(JSON.stringify(s.inputs)));
         if (inputs.code !== 0) throw new Error(failure("materializing the inputs", inputs));
         const body = toolPlaneBody({ image: this.config.images.workstation, network: nets.tool, workforceVolume: st.volume, labels: { ...attemptLabels(this.prefix, s, "tool-plane"), ...this.security.labels(s.runtimeSecurity) }, areas: { scratch, cache: record.cacheMiB > 0 ? cacheArea(s) : null, team }, resources: s.resources, egress: s.egress });
         await this.engine.containerCreate(names.tool, body);

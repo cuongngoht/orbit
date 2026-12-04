@@ -203,7 +203,10 @@ export interface SandboxProvider {
   // would put back what later accepted work changed: refused "moved"), within the desk's quota ("quota"). Its answer
   // names the first changed paths (a bounded list), how many there were (`changedTotal`) and, when published, what the
   // desk holds now by digest. Asked again for the assignment that produced the desk's version, it answers the same.
-  publishWorkspace(ids: SandboxIds, assignmentId: string, expectedDeskVersion: number): Promise<PublishResult>;
+  // `claim` names the ask (a number that grows with every new claim of the tree): a refusal is kept with the workspace
+  // and given again to that claim and any older one -- a straggling ask never runs a second publish -- while a newer
+  // claim is tried afresh. A publish cut short while it wrote the desk gives no answer; asked again, it is finished.
+  publishWorkspace(ids: SandboxIds, assignmentId: string, expectedDeskVersion: number, claim: number): Promise<PublishResult>;
   // When the assignment ends: its workspace is removed (verified).
   removeWorkspace(ids: SandboxIds, assignmentId: string): Promise<{ gone: boolean; detail: string }>;
 

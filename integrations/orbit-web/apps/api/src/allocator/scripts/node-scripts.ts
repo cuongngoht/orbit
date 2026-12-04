@@ -298,21 +298,24 @@ export function writeTestScript(): void {
   process.stdout.write(JSON.stringify(results));
 }
 
-// seed <src> <dst> | publish <src> <dst> [<maxPaths> [<seededAtMs>]] | inputs <dst> (JSON on stdin) -- in a storage worker
-// that mounts exactly these places of ONE employee, as that employee: a link in either tree is copied as a link, never
-// followed. The work tree's `.orbit/` (the handoff protocol's own files) is never carried to the desk, and the desk's own
-// `.orbit/` (what a publish found there, for the digest) is never seeded into a work tree or taken away by a publish.
-//   7 the quota · 8 the work tree holds what its employee cannot read (named; nothing was published)
+// seed <src> <dst> | publish <src> <dst> <maxPaths> <seededAtMs> <assignment> | inputs <dst> (JSON on stdin) -- in a
+// storage worker that mounts exactly these places of ONE employee, as that employee: a link in either tree is copied as
+// a link, never followed. The work tree's `.orbit/` (the handoff protocol's own files) is never carried to the desk, and
+// the desk's own `.orbit/` (the digest's index, a publish's marker) is never seeded into a work tree or taken away by a
+// publish.
+//   7 the quota · 8 the work tree holds what its employee cannot read (named) · 9 it failed before it wrote the desk:
+//   for all three nothing was published · 10 it failed part-way through writing the desk: its marker stays, and its
+//   assignment asking again finishes it
 export function syncScript(): void {
   const fs = process.getBuiltinModule("node:fs");
   const path = process.getBuiltinModule("node:path");
   const crypto = process.getBuiltinModule("node:crypto");
-  const [mode, a, b, maxRaw, seededRaw] = process.argv.slice(1);
+  const [mode, a, b, maxRaw, seededRaw, assignment] = process.argv.slice(1);
   // A publish names at most this many of the paths it changed (and how many there were): a work tree has no bound.
   const maxPaths = Number.isInteger(Number(maxRaw)) && Number(maxRaw) > 0 ? Number(maxRaw) : 500;
   // When the work tree was seeded from the desk (its seed said so): a file whose inode changed after it -- which only
   // the kernel can say, no tool can set it back -- is compared by its bytes. Unknown: every file is.
-  const seededAt = Number.isFinite(Number(seededRaw)) && Number(seededRaw) > 0 ? Number(seededRaw) : 0;
+  const seededAtSaid = Number.isFinite(Number(seededRaw)) && Number(seededRaw) > 0 ? Number(seededRaw) : 0;
   const STAGE = ".orbit-publish";
   const SKIP = new Set([".orbit", STAGE, "lost+found"]);
   // The marker an isolation check plants in ANOTHER employee's desk for a moment: never seeded into a work tree, never
@@ -320,6 +323,7 @@ export function syncScript(): void {
   // desk's review never shows (deskScript) into its desk.
   const CANARY = /^\.orbit-canary-[0-9a-f]+$/;
   const errCode = (e: unknown): string => ((e as { errno?: number }).errno === -122 ? "EDQUOT" : ((e as { code?: string }).code ?? String(e)));
+  const quota = (e: unknown): boolean => errCode(e) === "EDQUOT" || errCode(e) === "ENOSPC";
   // What the work tree holds that its employee cannot read -- a folder it cannot list, a file it cannot open: named (in
   // printable ASCII), and the publish is REFUSED with it (8), since trying again would change nothing.
   const DENIED = new Set(["EACCES", "EPERM"]);
@@ -374,8 +378,9 @@ export function syncScript(): void {
   // target (sorted; Orbit Web's own names at its top left out). A file is hashed again unless it is the very file the
   // last publish hashed -- the same inode, unchanged since (its change time, which no tool can set back), with the same
   // size, mode and modification time -- so a publish reads what changed, never the whole desk; what it found is kept
-  // beside the desk (in .orbit, never seeded or listed). A record that cannot be written is removed: the next publish
-  // reads the whole desk again, never a record older than the desk.
+  // beside the desk (in .orbit, never seeded or listed), and kept as it goes (about once a minute) so a digest cut short
+  // by its time is not begun again. A record that cannot be written is removed: the next publish reads the whole desk
+  // again, never a record older than the desk.
   const digestOf = (root: string): string => {
     const indexPath = path.join(root, ".orbit", "index.json");
     type Known = [string, number, number, number, number, number, string];
@@ -385,38 +390,51 @@ export function syncScript(): void {
     } catch {
       known = new Map();
     }
+    const save = (entries: Known[]): void => {
+      try {
+        fs.mkdirSync(path.dirname(indexPath), { recursive: true, mode: 0o700 });
+        fs.writeFileSync(`${indexPath}.tmp`, JSON.stringify(entries), { mode: 0o600 });
+        fs.renameSync(`${indexPath}.tmp`, indexPath);
+      } catch {
+        try {
+          fs.rmSync(`${indexPath}.tmp`, { force: true });
+          fs.rmSync(indexPath, { force: true });
+        } catch {
+          // Nothing more can be done here: the next publish finds what it finds.
+        }
+      }
+    };
     const index: Known[] = [];
     const lines: string[] = [];
+    let savedAt = Date.now();
     for (const [rel, e] of walk(root)) {
       if (e.type === "dir") lines.push(JSON.stringify(["dir", rel]));
       if (e.type === "link") lines.push(JSON.stringify(["link", rel, e.target]));
       if (e.type !== "file") continue;
       const k = known.get(rel);
+      // What is left in `known` is what this walk has not reached yet (kept by a save on the way).
+      known.delete(rel);
       const same = k !== undefined && k[1] === e.size && k[2] === e.mode && k[3] === e.mtimeMs && k[4] === e.ctimeMs && k[5] === e.ino;
       const sha = same ? k[6] : hash(path.join(root, rel));
       index.push([rel, e.size, e.mode, e.mtimeMs, e.ctimeMs, e.ino, sha]);
       lines.push(JSON.stringify(["file", rel, e.mode, sha]));
-    }
-    try {
-      fs.mkdirSync(path.dirname(indexPath), { recursive: true, mode: 0o700 });
-      fs.writeFileSync(`${indexPath}.tmp`, JSON.stringify(index), { mode: 0o600 });
-      fs.renameSync(`${indexPath}.tmp`, indexPath);
-    } catch {
-      try {
-        fs.rmSync(`${indexPath}.tmp`, { force: true });
-        fs.rmSync(indexPath, { force: true });
-      } catch {
-        // Nothing more can be done here: the next publish finds what it finds.
+      if (Date.now() - savedAt > 60_000) {
+        save([...index, ...known.values()]);
+        savedAt = Date.now();
       }
     }
+    save(index);
     return crypto.createHash("sha256").update(lines.sort().join("\n")).digest("hex");
   };
   if (mode === "seed") {
     const src = a as string;
     const dst = b as string;
-    if (fs.readdirSync(dst).filter((n) => !SKIP.has(n)).length > 0) return finish({ seeded: false, reason: "the work tree is not empty" });
     const entries = walk(src);
     try {
+      // A work tree is seeded before any attempt of its assignment starts (nothing records it until its seed ends), so
+      // what it holds is what a seed cut short left: it goes, and the desk is copied whole -- a part of it would be
+      // taken for the whole by the publish that mirrors it back.
+      for (const name of fs.readdirSync(dst)) if (name !== "lost+found") fs.rmSync(path.join(dst, name), { recursive: true, force: true });
       for (const [rel, e] of entries) {
         const to = path.join(dst, rel);
         if (e.type === "dir") fs.mkdirSync(to, { mode: e.mode | 0o700 });
@@ -424,7 +442,7 @@ export function syncScript(): void {
         else copyFile(path.join(src, rel), to, e);
       }
     } catch (err) {
-      return finish({ seeded: false, reason: errCode(err) }, errCode(err) === "EDQUOT" || errCode(err) === "ENOSPC" ? 7 : 1);
+      return finish({ seeded: false, reason: errCode(err) }, quota(err) ? 7 : 1);
     }
     // When it was seeded: every file a publish finds changed after this (by its inode) is compared by its bytes.
     return finish({ seeded: true, entries: entries.size, at: Date.now() });
@@ -432,9 +450,55 @@ export function syncScript(): void {
   if (mode === "publish") {
     const src = a as string;
     const dst = b as string;
+    if (assignment === undefined || assignment === "") return finish({ error: "a publish names its assignment" }, 2);
     const stage = path.join(dst, STAGE);
-    fs.rmSync(stage, { recursive: true, force: true });
-    const unreadable = (denied: string): void => finish({ published: false, unreadable: denied }, 8);
+    // THE MARKER: before a publish writes the desk it says so beside it -- whose tree, what it changes -- durably, and
+    // after it has written it, that it has; the allocator removes it once the desk's version is recorded. Its own
+    // assignment asking again (an answer lost, a worker cut short) is answered by it: finished if it was cut short, the
+    // digest only if it was written, never refused. Any other marker, or one that is not a marker, is a publish cut
+    // short and never recorded: nothing of the desk is trusted then, every file is compared by its bytes.
+    const markerPath = path.join(dst, ".orbit", "publishing.json");
+    type Marker = { assignment: string; phase: "writing" | "written"; changed: string[]; changedTotal: number; exact: boolean };
+    const markerOk = (m: Partial<Marker> | null): m is Marker =>
+      typeof m === "object" && m !== null && typeof m.assignment === "string" && (m.phase === "writing" || m.phase === "written") && Array.isArray(m.changed) && m.changed.every((c) => typeof c === "string") && Number.isSafeInteger(m.changedTotal) && typeof m.exact === "boolean";
+    let present = true;
+    let found: Marker | null = null;
+    // What was there, as it was: a publish that fails before it writes the desk puts it back where its own took its place.
+    let before: Buffer | null = null;
+    try {
+      before = fs.readFileSync(markerPath);
+      const m = JSON.parse(before.toString("utf8")) as Partial<Marker> | null;
+      found = markerOk(m) ? m : null;
+    } catch (e) {
+      present = errCode(e) !== "ENOENT";
+    }
+    const ours = found !== null && found.assignment === assignment ? found : null;
+    const syncDir = (d: string): void => {
+      const fd = fs.openSync(d, "r");
+      try {
+        fs.fsyncSync(fd);
+      } finally {
+        fs.closeSync(fd);
+      }
+    };
+    const writeMarker = (m: Marker): void => {
+      const dir = path.dirname(markerPath);
+      const made = fs.mkdirSync(dir, { recursive: true, mode: 0o700 }) !== undefined;
+      const tmp = `${markerPath}.tmp`;
+      fs.rmSync(tmp, { force: true });
+      const fd = fs.openSync(tmp, "wx", 0o600);
+      try {
+        fs.writeSync(fd, JSON.stringify(m));
+        fs.fsyncSync(fd);
+      } finally {
+        fs.closeSync(fd);
+      }
+      fs.renameSync(tmp, markerPath);
+      syncDir(dir);
+      if (made) syncDir(dst);
+    };
+    const exact = ours !== null ? ours.exact : present;
+    const seededAt = exact ? 0 : seededAtSaid;
     // A work tree's file is read through this: what its employee cannot read there is named.
     const fromTree = <T>(rel: string, read: () => T): T => {
       try {
@@ -454,23 +518,16 @@ export function syncScript(): void {
       if (x.mtimeMs === y.mtimeMs && seededAt > 0 && x.ctimeMs < seededAt - 2000) return true;
       return fromTree(rel, () => hash(path.join(src, rel))) === hash(path.join(dst, rel));
     };
-    let from: Map<string, Entry>;
-    let to: Map<string, Entry>;
-    let changed: string[];
-    try {
-      from = walk(src, true);
-      to = walk(dst);
-      changed = [...from].filter(([rel, e]) => !same(rel, e, to.get(rel))).map(([rel]) => rel);
-    } catch (err) {
-      const denied = deniedOf(err);
-      if (denied !== null) return unreadable(denied);
-      throw err;
-    }
-    const removed = [...to.keys()].filter((rel) => !from.has(rel));
-    // Phase 1: every new or changed file's bytes into the staging directory -- refused by the desk's quota here, or by
-    // a file its employee cannot read, the desk is left as it was.
-    const staged = new Map<string, string>();
-    try {
+    type Plan = { from: Map<string, Entry>; to: Map<string, Entry>; changed: string[]; removed: string[]; staged: Map<string, string> };
+    // What differs, and (Phase 1) every new or changed file's bytes into the staging directory: the desk is not
+    // written yet -- refused by its quota here, or by a file its employee cannot read, it is left as it was.
+    const prepare = (): Plan => {
+      fs.rmSync(stage, { recursive: true, force: true });
+      const from = walk(src, true);
+      const to = walk(dst);
+      const changed = [...from].filter(([rel, e]) => !same(rel, e, to.get(rel))).map(([rel]) => rel);
+      const removed = [...to.keys()].filter((rel) => !from.has(rel));
+      const staged = new Map<string, string>();
       fs.mkdirSync(stage, { mode: 0o700 });
       let n = 0;
       for (const rel of changed) {
@@ -481,29 +538,97 @@ export function syncScript(): void {
         copyFile(path.join(src, rel), tmp, e);
         staged.set(rel, tmp);
       }
-    } catch (err) {
-      fs.rmSync(stage, { recursive: true, force: true });
-      const denied = deniedOf(err);
-      if (denied !== null) return unreadable(denied);
-      const quota = errCode(err) === "EDQUOT" || errCode(err) === "ENOSPC";
-      return finish({ published: false, reason: quota ? "the desk's quota cannot hold the work tree" : errCode(err) }, quota ? 7 : 1);
-    }
+      return { from, to, changed, removed, staged };
+    };
     // Phase 2: what went away or changed its kind, deepest first; then directories, files and links into place.
-    const gone = [...removed, ...changed.filter((rel) => to.has(rel) && (to.get(rel) as Entry).type !== (from.get(rel) as Entry).type)];
-    for (const rel of gone.sort((x, y) => y.length - x.length)) fs.rmSync(path.join(dst, rel), { recursive: true, force: true });
-    for (const rel of changed.filter((r) => (from.get(r) as Entry).type === "dir").sort((x, y) => x.length - y.length)) fs.mkdirSync(path.join(dst, rel), { recursive: true, mode: 0o755 });
-    for (const rel of changed) {
-      const e = from.get(rel) as Entry;
-      const target = path.join(dst, rel);
-      if (e.type === "file") fs.renameSync(staged.get(rel) as string, target);
-      if (e.type === "link") {
-        fs.rmSync(target, { force: true });
-        fs.symlinkSync(e.target, target);
+    const write = (p: Plan): void => {
+      const gone = [...p.removed, ...p.changed.filter((rel) => p.to.has(rel) && (p.to.get(rel) as Entry).type !== (p.from.get(rel) as Entry).type)];
+      for (const rel of gone.sort((x, y) => y.length - x.length)) fs.rmSync(path.join(dst, rel), { recursive: true, force: true });
+      for (const rel of p.changed.filter((r) => (p.from.get(r) as Entry).type === "dir").sort((x, y) => x.length - y.length)) fs.mkdirSync(path.join(dst, rel), { recursive: true, mode: 0o755 });
+      for (const rel of p.changed) {
+        const e = p.from.get(rel) as Entry;
+        const target = path.join(dst, rel);
+        if (e.type === "file") fs.renameSync(p.staged.get(rel) as string, target);
+        if (e.type === "link") {
+          fs.rmSync(target, { force: true });
+          fs.symlinkSync(e.target, target);
+        }
+      }
+      fs.rmSync(stage, { recursive: true, force: true });
+    };
+    // Cut short while it wrote the desk, or asked again and unable to finish: no answer -- part of the tree is on the desk,
+    // so only finishing it answers -- saying why: the room the desk has not got, what the work tree holds that its
+    // employee cannot read, or another error.
+    const partWay = (err: unknown): void => {
+      const denied = deniedOf(err);
+      finish({ published: false, partWay: denied ?? errCode(err), cause: denied !== null ? "unreadable" : quota(err) ? "quota" : "failed" }, 10);
+    };
+    // A marker this publish wrote and nothing else did: its own, still saying it writes.
+    const ownMarker = (): boolean => {
+      try {
+        const m = JSON.parse(fs.readFileSync(markerPath, "utf8")) as Partial<Marker> | null;
+        return markerOk(m) && m.assignment === assignment && m.phase === "writing";
+      } catch {
+        return false;
+      }
+    };
+    // Nothing was written: its own marker goes -- and where it took the place of another's, or of what was not a marker,
+    // that is put back as it was (or, unread, a marker nobody owns), so the next publish still trusts nothing of the desk.
+    const undoMarker = (): void => {
+      if (!ownMarker()) return;
+      if (!present) {
+        fs.rmSync(markerPath, { force: true });
+        return;
+      }
+      const tmp = `${markerPath}.tmp`;
+      fs.rmSync(tmp, { force: true });
+      fs.writeFileSync(tmp, before ?? "{}", { flag: "wx", mode: 0o600 });
+      fs.renameSync(tmp, markerPath);
+    };
+    if (ours !== null) {
+      try {
+        if (ours.phase === "writing") {
+          write(prepare());
+          writeMarker({ ...ours, phase: "written" });
+        }
+        const digest = digestOf(dst);
+        return finish({ published: true, changed: ours.changed.slice(0, maxPaths), changedTotal: ours.changedTotal, digest });
+      } catch (err) {
+        return partWay(err);
       }
     }
-    fs.rmSync(stage, { recursive: true, force: true });
-    const all = [...changed, ...removed].sort();
-    return finish({ published: true, changed: all.slice(0, maxPaths), changedTotal: all.length, digest: digestOf(dst) });
+    let plan: Plan;
+    let said: Marker;
+    try {
+      plan = prepare();
+      const all = [...plan.changed, ...plan.removed].sort();
+      said = { assignment, phase: "writing", changed: all.slice(0, maxPaths), changedTotal: all.length, exact };
+      writeMarker(said);
+    } catch (err) {
+      try {
+        undoMarker();
+      } catch {
+        // Left saying it writes: asked again, this assignment finishes the publish -- from a desk it trusts nothing of.
+      }
+      try {
+        fs.rmSync(stage, { recursive: true, force: true });
+        fs.rmSync(`${markerPath}.tmp`, { force: true });
+      } catch {
+        // The next publish removes the staging directory first.
+      }
+      const denied = deniedOf(err);
+      if (denied !== null) return finish({ published: false, unreadable: denied }, 8);
+      if (quota(err)) return finish({ published: false, reason: "the desk's quota cannot hold the work tree" }, 7);
+      return finish({ published: false, failed: errCode(err) }, 9);
+    }
+    try {
+      write(plan);
+      writeMarker({ ...said, phase: "written" });
+      const digest = digestOf(dst);
+      return finish({ published: true, changed: said.changed, changedTotal: said.changedTotal, digest });
+    } catch (err) {
+      return partWay(err);
+    }
   }
   if (mode === "inputs") {
     const dst = a as string;

@@ -73,12 +73,32 @@ export interface AttestRequest {
 // every answer and record crosses a bounded channel (the storage helper's 4 MiB, a storage worker's 16 MiB).
 export const CHANGED_PATHS = 500;
 
-// Why a work tree was not published -- each a definite answer, nothing written to the desk: the desk moved since the
-// tree was made from it (published now, it would put back what later accepted work changed), the desk's quota cannot
-// hold it, the tree holds what its own employee cannot read (a folder it cannot list, a file it cannot open), or the
-// assignment has no workspace at all. Anything else is a failure, tried again.
-export const PUBLISH_REFUSALS = ["moved", "quota", "unreadable", "no_workspace"] as const;
+// Why a work tree was not published -- each a definite answer: the desk moved since the tree was made from it
+// (published now, it would put back what later accepted work changed), the desk's quota cannot hold it, the tree holds
+// what its own employee cannot read (a folder it cannot list, a file it cannot open), the publish failed before it
+// wrote the desk -- or the desk is frozen (its employee archived) --, or the assignment has no workspace at all. Every
+// refusal but the last two is kept with the workspace and given again to the same claim (an answer lost); a provider
+// that gives no answer at all, or a publish cut short while it wrote the desk, is asked again.
+export const PUBLISH_REFUSALS = ["moved", "quota", "unreadable", "failed", "no_workspace"] as const;
 export type PublishRefusal = (typeof PUBLISH_REFUSALS)[number];
+
+// Where a publish says on the desk, before it writes it, whose tree it writes and what it changes -- and after, that it
+// has (syncScript): under the desk's files, in the folder no work tree is seeded from or publishes into.
+export const PUBLISH_MARKER = ".orbit/publishing.json";
+
+// The phase of a marker that is this assignment's own (null: none, another's, or not a marker).
+export const ownPhase = (m: { assignment: string; phase: "writing" | "written" } | null, assignmentId: string): "writing" | "written" | null => (m !== null && m.assignment === assignmentId ? m.phase : null);
+
+// Whose publish a marker read back from a desk names (null: none, or not a marker).
+export const markerOf = (raw: Buffer | string | null): { assignment: string; phase: "writing" | "written" } | null => {
+  if (raw === null) return null;
+  try {
+    const m = JSON.parse(raw.toString()) as { assignment?: unknown; phase?: unknown } | null;
+    return m !== null && typeof m.assignment === "string" && (m.phase === "writing" || m.phase === "written") ? { assignment: m.assignment, phase: m.phase } : null;
+  } catch {
+    return null;
+  }
+};
 
 export interface PublishResult {
   published: boolean;
@@ -99,6 +119,53 @@ export const movedSince = (seeded: number, now: number): string => `this work tr
 // The words of a refusal for a tree that holds what its employee cannot read, the same from every provider: `denied`
 // is what the sync script named (printable ASCII, bounded).
 export const unreadableTree = (denied: string): string => `the work tree holds what its employee cannot read (${denied.slice(0, 300)}): nothing was published`;
+
+// The words of a refusal for a publish that failed before it wrote the desk: `code` is what its sync script named, or
+// how its worker ended.
+export const failedPublish = (code: string): string => `the publish failed before it wrote the desk (${code.replace(/[^\x20-\x7e]/g, "?").slice(0, 200)}): nothing was published`;
+
+// The words of a refusal for a desk that is frozen -- its employee archived -- by what this tree's own marker on it says:
+// none (nothing of the tree was published), `writing` (cut short while it wrote the desk: part of it may be there), or
+// `written` (all of it is there; only the desk's version was never recorded).
+export const frozenDesk = (own: "writing" | "written" | null): string => {
+  if (own === "written") return "the employee is archived and its desk frozen: this tree's publish wrote all of it to the desk, but the desk's version was never recorded";
+  if (own === "writing") return "the employee is archived and its desk frozen: this tree's publish was cut short while it wrote the desk, so part of it may be there";
+  return "the employee is archived and its desk frozen: nothing of this tree was published";
+};
+
+// Why a publish cut short while it wrote the desk could not be finished when its assignment asked again (the sync
+// script's exit 10): the room the desk has not got, what the work tree holds that its employee cannot read, or another
+// error -- with what the script named (a code, or a path and a code).
+export type PartWayCause = "quota" | "unreadable" | "failed";
+export const partWayOf = (stdout: string): { cause: PartWayCause; detail: string } | null => {
+  try {
+    const said = JSON.parse(stdout) as { partWay?: unknown; cause?: unknown };
+    if (typeof said.partWay !== "string") return null;
+    return { cause: said.cause === "quota" || said.cause === "unreadable" ? said.cause : "failed", detail: said.partWay };
+  } catch {
+    return null;
+  }
+};
+
+// The words every provider gives -- thrown, never a refusal: part of the tree is on the desk, so only finishing it
+// answers, and a refusal would let the tree go -- for a publish cut short that could not be finished, saying what a
+// person does when there is something to do.
+export const cutShort = (p: { cause: PartWayCause; detail: string } | null): string => {
+  const detail = p === null ? "" : p.detail.replace(/[^\x20-\x7e]/g, "?").slice(0, 200);
+  if (p?.cause === "quota") return "the desk's quota cannot hold the rest of this work tree, and part of it is on the desk already: give the desk room (the employee's resources), and Orbit finishes it";
+  if (p?.cause === "unreadable") return `the work tree now holds what its employee cannot read (${detail}), and part of it is on the desk already: Orbit asks again until it can finish it`;
+  return `publishing it was cut short while it wrote the desk${p === null ? "" : ` (${detail})`}: asked again, it is finished`;
+};
+
+// What a publish's sync script named when it failed before it wrote the desk (exit 9): its code, or a fixed word.
+export const failedOf = (stdout: string): string => {
+  try {
+    const said = JSON.parse(stdout) as { failed?: unknown };
+    return typeof said.failed === "string" ? said.failed : "an error it did not name";
+  } catch {
+    return "an error it did not name";
+  }
+};
 
 // When a seed ended, as its sync script said (epoch ms); 0 when it did not say -- then a publish compares every file by
 // its bytes.
@@ -141,7 +208,7 @@ export interface AllocatorApi {
   deleteEmployee(ids: SandboxIds): Promise<{ gone: boolean; detail: string }>;
   measure(ids: SandboxIds): Promise<AreaState[]>;
   prepareWorkspace(ids: SandboxIds, assignmentId: string, scratchMiB: number): Promise<AreaState>;
-  publishWorkspace(ids: SandboxIds, assignmentId: string, expectedDeskVersion: number): Promise<PublishResult>;
+  publishWorkspace(ids: SandboxIds, assignmentId: string, expectedDeskVersion: number, claim: number): Promise<PublishResult>;
   removeWorkspace(ids: SandboxIds, assignmentId: string): Promise<{ gone: boolean; detail: string }>;
   listDesk(ids: SandboxIds, dir: string, maxEntries: number): Promise<DeskListing>;
   readDesk(ids: SandboxIds, path: string, maxBytes: number): Promise<DeskRead>;

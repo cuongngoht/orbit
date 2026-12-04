@@ -1259,16 +1259,17 @@ CREATE TRIGGER assignment_holder_moves BEFORE UPDATE OF employee_id ON workforce
 -- transaction of its own -- so an answer that is lost (a crash, a timeout) leaves a claim that is asked again (a provider
 -- answers a retry of one publish as it did), never a tree let go after it may have reached the desk. One claim per
 -- employee at a time. tries and last_error: what asking it cost so far.
--- kept: the provider REFUSED it, nothing written -- the desk's quota cannot hold it, the desk moved since the tree was made
--- from it, or the tree holds what its own employee cannot read -- so the employee's next work waits until the owner
--- publishes it (only for the quota: once the desk has room) or lets it go (0.8.2). not_published: nothing was left to
--- publish. let_go: a person let it go, or its desk was deleted.
+-- kept: the provider REFUSED it -- the desk's quota cannot hold it, the desk moved since the tree was made from it, the
+-- tree holds what its own employee cannot read, or its publish failed before it wrote the desk (or the desk is frozen,
+-- its employee archived) -- so the employee's next work waits until the owner publishes it again (for the quota or a
+-- failure) or lets it go (0.8.2). not_published: nothing was left to publish. let_go: a person let it go, or its desk was
+-- deleted. version: the claim -- what an answer of the desk is settled against.
 CREATE TABLE workforce.desk_publications (
   account_id uuid NOT NULL,
   assignment_id uuid NOT NULL,
   employee_id uuid NOT NULL,
   state text NOT NULL CHECK (state IN ('publishing', 'published', 'kept', 'let_go', 'not_published')),
-  refusal text CHECK (refusal IN ('moved', 'quota', 'unreadable', 'no_workspace')),
+  refusal text CHECK (refusal IN ('moved', 'quota', 'unreadable', 'failed', 'no_workspace')),
   -- What the desk held once it was published: a digest of every file's path and content (sha-256, hex).
   digest text CHECK (digest ~ '^[0-9a-f]{64}$'),
   desk_version integer NOT NULL CHECK (desk_version >= 0),
@@ -1291,12 +1292,12 @@ CREATE TABLE workforce.desk_publications (
   CONSTRAINT desk_publication_tried CHECK (state = 'publishing' OR last_error IS NULL),
   CONSTRAINT desk_publication_refusal CHECK (
     (state = 'publishing' AND refusal IS NULL AND decided_by IS NULL)
-    OR (state = 'publishing' AND refusal = 'quota' AND decided_by IS NOT NULL)
-    OR (state = 'kept' AND refusal IN ('moved', 'quota', 'unreadable') AND decided_by IS NULL)
+    OR (state = 'publishing' AND refusal IN ('quota', 'failed') AND decided_by IS NOT NULL)
+    OR (state = 'kept' AND refusal IN ('moved', 'quota', 'unreadable', 'failed') AND decided_by IS NULL)
     OR (state = 'let_go' AND decided_by IS NOT NULL)
     OR (state = 'not_published' AND refusal = 'no_workspace' AND decided_by IS NULL)
     OR (state = 'published' AND refusal IS NULL AND decided_by IS NULL)
-    OR (state = 'published' AND refusal = 'quota' AND decided_by IS NOT NULL))
+    OR (state = 'published' AND refusal IN ('quota', 'failed') AND decided_by IS NOT NULL))
 );
 CREATE INDEX desk_publications_held ON workforce.desk_publications (account_id, employee_id) WHERE state IN ('publishing', 'kept');
 CREATE UNIQUE INDEX desk_publications_one_claim ON workforce.desk_publications (account_id, employee_id) WHERE state = 'publishing';

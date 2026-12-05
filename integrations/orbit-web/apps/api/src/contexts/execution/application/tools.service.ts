@@ -246,6 +246,11 @@ export class ToolsService {
     this.doors.delete(runId);
   }
 
+  // Whether a connector's tool reads only what the employee itself keeps (no company system).
+  private ownOnly(name: string): boolean {
+    return this.connectors?.ownOnly?.(name) === true;
+  }
+
   // The tools of this run: everyone's, a team's where it applies, and the connectors' the employee was let use.
   async list(runId: string): Promise<ToolSpec[]> {
     const run = await this.runs.byId(runId);
@@ -253,8 +258,9 @@ export class ToolsService {
     const ctx = await this.outcomes.current(run.orbitId, run.assignmentId, run.fence);
     if (ctx === null) return [...TOOLS, askOf(null)];
     const team = ctx.team;
-    // What its role withholds (Work's roles): never offered -- and refused at the door below.
-    const connectors = this.connectors === null || team.connectorsDenied !== null ? [] : await this.connectors.tools(run.orbitId, run.employeeId);
+    // What its role withholds (Work's roles): never offered -- and refused at the door below. A tool that reads only what
+    // the employee itself keeps reads no company system: it is offered to every role.
+    const connectors = this.connectors === null ? [] : (await this.connectors.tools(run.orbitId, run.employeeId)).filter((t) => team.connectorsDenied === null || this.ownOnly(t.name));
     const offered = [...TOOLS, askOf(team.lead), ...(team.canDelegate ? [DELEGATE] : []), ...(team.units.length > 0 ? [REVIEW_UNIT] : []), ...(team.questions.length > 0 ? [ANSWER_QUESTION, ESCALATE_QUESTION] : []), ...(ctx.employee.appointment?.active === true ? [PROPOSE_POLICY] : []), ...(this.experience === null ? [] : [EXPERIENCE_VALIDATE]), ...connectors];
     return offered.filter((t) => !team.denied.some((d) => d.name === t.name));
   }
@@ -270,7 +276,7 @@ export class ToolsService {
     const h = run.handle;
     // A tool its role withholds is refused here too, saying why (it was never offered: a model may still name it).
     const isConnector = this.connectors?.owns(name) === true;
-    const withheld = cur.team.denied.find((d) => d.name === name)?.why ?? (isConnector ? cur.team.connectorsDenied : null);
+    const withheld = cur.team.denied.find((d) => d.name === name)?.why ?? (isConnector && !this.ownOnly(name) ? cur.team.connectorsDenied : null);
     if (withheld !== null) return { text: withheld, isError: true };
     if (isConnector) {
       if (this.connectors === null) throw refused("no_connectors", "No connector is bound.");

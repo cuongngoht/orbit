@@ -9,7 +9,7 @@ import { createHash, createHmac, randomBytes, timingSafeEqual } from "node:crypt
 import { readFileSync, statSync } from "node:fs";
 import { posix } from "node:path";
 import { checkDeskClean, checkResourceProfile, type UsageView } from "@orbit-web/contracts";
-import type { AreaState, AttemptEvidence, AttemptSpec, DeskCleaned, DeskCleanOrder, DeskListing, DeskRead, ExecRequest, ExecResult, FileEntry, HostCapabilities, ProvisionResult, SandboxIds } from "../../application/sandbox.port.js";
+import type { AreaState, AttemptEvidence, AttemptSpec, DeskCleaned, DeskCleanOrder, DeskListing, DeskRead, ExecRequest, ExecResult, ExperienceFile, ExperiencePut, ExperienceRemoved, FileEntry, HostCapabilities, ProvisionResult, SandboxIds } from "../../application/sandbox.port.js";
 import { checkDispatchKey, checkEmployeeIds, checkId, connectionSubpath, SandboxInputError, type SessionPlaces } from "./ids.js";
 import { isRuntimeControlId, isRuntimeMode } from "@orbit-web/governance-core";
 import type { ProtectionEvidence } from "@orbit-web/contracts";
@@ -213,6 +213,10 @@ export interface AllocatorApi {
   listDesk(ids: SandboxIds, dir: string, maxEntries: number): Promise<DeskListing>;
   readDesk(ids: SandboxIds, path: string, maxBytes: number): Promise<DeskRead>;
   cleanDesk(ids: SandboxIds, order: DeskCleanOrder, expectedDeskVersion: number): Promise<DeskCleaned>;
+  // (0.8.2) The notes an employee keeps, in its desk's experience folder (sandbox.port.ts).
+  putExperience(ids: SandboxIds, experienceId: string, content: Buffer): Promise<ExperiencePut>;
+  readExperience(ids: SandboxIds, experienceIds: readonly string[]): Promise<ExperienceFile[]>;
+  removeExperience(ids: SandboxIds, experienceIds: readonly string[]): Promise<ExperienceRemoved>;
   startAttempt(spec: AllocatorAttemptSpec): Promise<AttemptRecord>;
   // The gate (ADR 0063): the model plane's runner credential, released only once the attempt's required protection is
   // proven -- the tool plane's shell is refused until then.
@@ -234,7 +238,7 @@ export interface AllocatorApi {
   runtimeSecurityPull(cursor: { epoch: string | null; seq: number }, max: number): Promise<RuntimePull>;
 }
 
-export const OPERATIONS = ["probe", "provisionEmployee", "archiveEmployee", "deleteEmployee", "measure", "prepareWorkspace", "publishWorkspace", "removeWorkspace", "listDesk", "readDesk", "cleanDesk", "startAttempt", "openAttempt", "findAttempt", "attest", "exec", "readFile", "writeFile", "list", "usage", "stop", "remove", "startSession", "removeSession", "sweepSessions", "runtimeSecurityPull"] as const;
+export const OPERATIONS = ["probe", "provisionEmployee", "archiveEmployee", "deleteEmployee", "measure", "prepareWorkspace", "publishWorkspace", "removeWorkspace", "listDesk", "readDesk", "cleanDesk", "putExperience", "readExperience", "removeExperience", "startAttempt", "openAttempt", "findAttempt", "attest", "exec", "readFile", "writeFile", "list", "usage", "stop", "remove", "startSession", "removeSession", "sweepSessions", "runtimeSecurityPull"] as const;
 export type Operation = (typeof OPERATIONS)[number];
 
 // An error the allocator says on purpose: a code a caller can act on, and words.
@@ -325,6 +329,38 @@ export function checkDeskOrder(v: unknown): DeskCleanOrder {
   const c = checkDeskClean(v);
   if (!c.ok) throw new AllocatorError("bad_request", c.errors.join("; "));
   return c.value;
+}
+
+// (0.8.2) Why a desk did not take a kept note: the same words from every provider.
+export const experienceRefused = (refusal: "quota" | "frozen"): ExperiencePut => ({
+  written: false,
+  refusal,
+  reason: refusal === "frozen" ? "the employee is archived and its desk frozen: the note was not written" : "the desk's quota has no room for the note: it was not written",
+});
+
+// (0.8.2) A kept note's file as it travels (and as the storage worker's program answers it): bytes as base64.
+export interface WireExperienceFile {
+  id: string;
+  base64: string | null;
+  bytes: number;
+  digest: string | null;
+  tooLarge: boolean;
+}
+export const experienceFileOf = (f: WireExperienceFile): ExperienceFile => ({ id: f.id, data: f.base64 === null ? null : Buffer.from(f.base64, "base64"), bytes: f.bytes, digest: f.digest, tooLarge: f.tooLarge });
+export const wireExperienceFile = (f: ExperienceFile): WireExperienceFile => ({ id: f.id, base64: f.data === null ? null : f.data.toString("base64"), bytes: f.bytes, digest: f.digest, tooLarge: f.tooLarge });
+
+// (0.8.2) The kept notes one read or removal names: 1 to `max` experience ids, each once.
+export function checkExperienceIds(v: unknown, max: number): string[] {
+  if (!Array.isArray(v) || v.length === 0 || v.length > max) return bad(`experienceIds must be a list of 1 to ${max} ids`);
+  const ids = v.map((id: unknown, n) => checkId(id, `experienceIds[${n}]`));
+  if (new Set(ids).size !== ids.length) bad("experienceIds names an id twice");
+  return ids;
+}
+
+// (0.8.2) A kept note's content as a desk holds it: bytes, at most what one note may be.
+export function checkExperienceContent(v: unknown, maxBytes: number): Buffer {
+  if (!Buffer.isBuffer(v) || v.length === 0 || v.length > maxBytes) return bad(`content must be 1 to ${maxBytes} bytes`);
+  return v;
 }
 
 export function checkQuotas(v: unknown): { deskMiB: number; cacheMiB: number } {

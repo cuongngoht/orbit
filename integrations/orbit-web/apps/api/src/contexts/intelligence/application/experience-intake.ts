@@ -7,7 +7,8 @@
 // named.
 //
 // Then it waits for its mission's end (domain/settlement.ts), settled by whichever comes second of its taking and that
-// end -- one writer at a time per mission. Nothing of the attempt's own outcome ever depends on any of it.
+// end -- one writer at a time per mission. A note accepted is kept from there by its own job, asked for in the same
+// transaction (experience-publisher.ts). Nothing of the attempt's own outcome ever depends on any of it.
 import { Inject, Injectable, Logger, type OnModuleInit } from "@nestjs/common";
 import { EXPERIENCE_LIMITS, evidenceText, readExperienceNote, type EvidenceRef, type ExperienceNote, type IntegrationEvent } from "@orbit-web/contracts";
 import { createHash, randomUUID } from "node:crypto";
@@ -17,6 +18,7 @@ import { GRANT_USE, type GrantUses } from "../../execution/application/grant-use
 import { EventDispatcher } from "../../shared/infrastructure/consumers.js";
 import { settle } from "../domain/settlement.js";
 import { ExperienceRepository, INTAKE_ACTOR, type TakenNote } from "../infrastructure/experiences.repository.js";
+import { ExperiencePublisher } from "./experience-publisher.js";
 
 // The most grants one note can rest on (more: it is refused, saying so).
 const MAX_DEPENDENCIES = 500;
@@ -39,6 +41,7 @@ export class ExperienceIntakeService implements ExperienceIntake, GrantUses, OnM
     @Inject(ExperienceRepository) private readonly experiences: ExperienceRepository,
     @Inject(Db) private readonly db: Db,
     @Inject(EventDispatcher) private readonly dispatcher: EventDispatcher,
+    @Inject(ExperiencePublisher) private readonly publisher: ExperiencePublisher,
   ) {}
 
   onModuleInit(): void {
@@ -147,6 +150,9 @@ export class ExperienceIntakeService implements ExperienceIntake, GrantUses, OnM
     const waiting = await this.experiences.waitingIn(orbitId, missionId);
     if (waiting.length === 0) return;
     const work = await this.experiences.workOf(orbitId, missionId);
-    for (const s of settle(end, waiting, work)) await this.experiences.move(orbitId, s.id, ["validated"], s.state, s.reason, INTAKE_ACTOR, null, at);
+    for (const s of settle(end, waiting, work)) {
+      const moved = await this.experiences.move(orbitId, s.id, ["validated"], s.state, s.reason, INTAKE_ACTOR, null, at);
+      if (moved !== null && s.state === "accepted") await this.publisher.accepted(orbitId, s.id);
+    }
   }
 }

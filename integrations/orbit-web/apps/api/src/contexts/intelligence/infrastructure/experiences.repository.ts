@@ -3,6 +3,7 @@
 // version, so two moves of one record are made one after the other by its row lock.
 import { Inject, Injectable } from "@nestjs/common";
 import { Db, jsonParam } from "../../../infra/db/db.js";
+import { searchVectorOf } from "../domain/recall.js";
 import type { NoteToSettle, WorkFacts, MissionEnd } from "../domain/settlement.js";
 
 export interface TakenNote {
@@ -24,6 +25,36 @@ export interface TakenNote {
   digest: string | null;
   state: "validated" | "invalid";
   reason: string;
+}
+
+// A note a person accepted, as keeping it needs it -- with its employee's employment and its sandbox as they are now.
+export interface NoteToKeep {
+  id: string;
+  employeeId: string;
+  name: string;
+  state: string;
+  content: string | null;
+  digest: string | null;
+  dependencies: string[];
+  version: number;
+  // null: no such employee, or it has no sandbox.
+  employment: string | null;
+  sandboxId: string | null;
+  sandbox: string | null;
+}
+
+// A note its employee keeps (active), as recalling it needs it.
+export interface KeptNote {
+  id: string;
+  name: string;
+  kind: string;
+  title: string;
+  summary: string;
+  tags: string[];
+  dependencies: string[];
+  content: string;
+  digest: string;
+  keptAt: string;
 }
 
 export interface HandIn {
@@ -64,11 +95,11 @@ export class ExperienceRepository {
   // note was already taken with that hand-in.
   async take(orbitId: string, n: TakenNote, at: Date): Promise<boolean> {
     const made = await this.db.one(
-      `INSERT INTO intelligence.experiences (id, account_id, employee_id, mission_id, assignment_id, run_id, handoff_revision, name, kind, title, summary, tags, evidence, dependencies, content, size, content_digest, state, reason, created_at, updated_at, version)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $20, 2)
+      `INSERT INTO intelligence.experiences (id, account_id, employee_id, mission_id, assignment_id, run_id, handoff_revision, name, kind, title, summary, tags, evidence, dependencies, content, size, content_digest, state, reason, search, created_at, updated_at, version)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $21::tsvector, $20, $20, 2)
        ON CONFLICT (account_id, assignment_id, handoff_revision, name) DO NOTHING
        RETURNING id`,
-      [n.id, orbitId, n.employeeId, n.missionId, n.assignmentId, n.runId, n.revision, n.name, n.kind, n.title, n.summary, n.tags, jsonParam(n.evidence), n.dependencies, n.content, n.size, n.digest, n.state, n.reason, at],
+      [n.id, orbitId, n.employeeId, n.missionId, n.assignmentId, n.runId, n.revision, n.name, n.kind, n.title, n.summary, n.tags, jsonParam(n.evidence), n.dependencies, n.content, n.size, n.digest, n.state, n.reason, at, searchVectorOf(n)],
     );
     if (made === null) return false;
     await this.history(orbitId, n.id, 1, "candidate", `Taken with hand-in ${n.revision}.`, INTAKE_ACTOR, null, at);
@@ -76,17 +107,18 @@ export class ExperienceRepository {
     return true;
   }
 
-  // An experience moved from one of `from` to `to`, with its line of history; false when it was not in one of `from`.
-  async move(orbitId: string, id: string, from: readonly string[], to: string, reason: string, actor: string, decisionId: string | null, at: Date): Promise<boolean> {
+  // An experience moved from one of `from` to `to`, with its line of history: the version it is at now -- null when it was
+  // not in one of `from`.
+  async move(orbitId: string, id: string, from: readonly string[], to: string, reason: string, actor: string, decisionId: string | null, at: Date): Promise<number | null> {
     const r = await this.db.one(
       `UPDATE intelligence.experiences SET state = $4, reason = $5, updated_at = $6, version = version + 1
         WHERE account_id = $1 AND id = $2 AND state = ANY($3::text[])
         RETURNING version`,
       [orbitId, id, [...from], to, reason, at],
     );
-    if (r === null) return false;
+    if (r === null) return null;
     await this.history(orbitId, id, Number(r.version), to, reason, actor, decisionId, at);
-    return true;
+    return Number(r.version);
   }
 
   private async history(orbitId: string, id: string, seq: number, state: string, reason: string, actor: string, decisionId: string | null, at: Date): Promise<void> {
@@ -160,6 +192,155 @@ export class ExperienceRepository {
   async usedFor(orbitId: string, work: { assignmentId: string; employeeId: string }, max: number): Promise<string[]> {
     const rows = await this.db.query("SELECT DISTINCT scope FROM intelligence.grant_uses WHERE account_id = $1 AND assignment_id = $2 AND employee_id = $3 ORDER BY scope LIMIT $4", [orbitId, work.assignmentId, work.employeeId, max + 1]);
     return rows.map((r) => String(r.scope));
+  }
+
+  // ---- what keeping a note reads -------------------------------------------------------------------------------------
+
+  // Who a note is of, and its name (neither ever changes): what its publishing is held by.
+  async ownerOf(orbitId: string, id: string): Promise<{ employeeId: string; name: string } | null> {
+    const r = await this.db.one("SELECT employee_id, name FROM intelligence.experiences WHERE account_id = $1 AND id = $2", [orbitId, id]);
+    return r === null ? null : { employeeId: String(r.employee_id), name: String(r.name) };
+  }
+
+  // Notes of one employee and name are kept one at a time (a later one replaces the one before it): whoever keeps or
+  // retires one holds this first, before it locks the note.
+  async lockName(orbitId: string, employeeId: string, name: string): Promise<void> {
+    await this.db.query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))", [`experience-name:${orbitId}:${employeeId}:${name}`]);
+  }
+
+  // A note, locked, with its employee's employment and its sandbox as they are now.
+  async toKeep(orbitId: string, id: string): Promise<NoteToKeep | null> {
+    const r = await this.db.one(
+      `SELECT x.id, x.employee_id, x.name, x.state, x.content, x.content_digest, x.dependencies, x.version,
+              e.employment, s.id AS sandbox_id, s.state AS sandbox_state
+         FROM intelligence.experiences x
+         LEFT JOIN workforce.employees e ON e.account_id = x.account_id AND e.id = x.employee_id
+         LEFT JOIN workforce.sandboxes s ON s.account_id = x.account_id AND s.employee_id = x.employee_id
+        WHERE x.account_id = $1 AND x.id = $2
+          FOR UPDATE OF x`,
+      [orbitId, id],
+    );
+    if (r === null) return null;
+    return {
+      id: String(r.id),
+      employeeId: String(r.employee_id),
+      name: String(r.name),
+      state: String(r.state),
+      content: r.content === null ? null : String(r.content),
+      digest: r.content_digest === null ? null : String(r.content_digest),
+      dependencies: (r.dependencies as string[] | null) ?? [],
+      version: Number(r.version),
+      employment: r.employment === null ? null : String(r.employment),
+      sandboxId: r.sandbox_id === null ? null : String(r.sandbox_id),
+      sandbox: r.sandbox_state === null ? null : String(r.sandbox_state),
+    };
+  }
+
+  // A note of the same employee and name, accepted after this one (by when each was accepted, then taken, then by id),
+  // that is kept: the one that replaced it.
+  async newerKept(orbitId: string, n: Pick<NoteToKeep, "id" | "employeeId" | "name">): Promise<string | null> {
+    const r = await this.db.one(
+      `WITH acceptance AS (
+         SELECT x.id, x.created_at, (SELECT max(hi.at) FROM intelligence.experience_history hi WHERE hi.account_id = x.account_id AND hi.experience_id = x.id AND hi.state = 'accepted') AS at
+           FROM intelligence.experiences x
+          WHERE x.account_id = $1 AND x.employee_id = $2 AND x.name = $3
+       )
+       SELECT y.id FROM intelligence.experiences y
+         JOIN acceptance ya ON ya.id = y.id
+         JOIN acceptance me ON me.id = $4
+        WHERE y.account_id = $1 AND y.employee_id = $2 AND y.name = $3 AND y.id <> $4 AND y.state IN ('published', 'active')
+          AND (ya.at, ya.created_at, ya.id) > (me.at, me.created_at, me.id)
+        LIMIT 1`,
+      [orbitId, n.employeeId, n.name, n.id],
+    );
+    return r === null ? null : String(r.id);
+  }
+
+  // The other kept notes of the same employee and name (each older than this one, which is about to replace them), locked.
+  async keptBefore(orbitId: string, n: NoteToKeep): Promise<string[]> {
+    const rows = await this.db.query("SELECT id FROM intelligence.experiences WHERE account_id = $1 AND employee_id = $2 AND name = $3 AND id <> $4 AND state IN ('published', 'active') ORDER BY created_at, id FOR UPDATE", [orbitId, n.employeeId, n.name, n.id]);
+    return rows.map((r) => String(r.id));
+  }
+
+  // What a note rests on that its employee is not let use now: a connector's reads or a knowledge base whose grant to it
+  // was revoked or ran out, a mailbox likewise, a share of its mission's data that was revoked. A connector stands only
+  // while its employee holds a grant of its own: one used through its mission's repositories alone is not its to keep.
+  async ungranted(orbitId: string, employeeId: string, scopes: readonly string[]): Promise<string[]> {
+    if (scopes.length === 0) return [];
+    const rows = await this.db.query(
+      `SELECT d FROM unnest($3::text[]) AS d
+        WHERE NOT CASE
+          WHEN d ~ '^connector:(github|azure)$' THEN EXISTS (
+            SELECT 1 FROM workforce.connection_grants g
+             WHERE g.account_id = $1 AND g.grantee_kind = 'employee' AND g.grantee_id = $2 AND g.operation = substr(d, 11) || '.read'
+               AND g.revoked_at IS NULL AND (g.expires_at IS NULL OR g.expires_at > now()))
+          WHEN d ~ '^knowledge:[0-9a-f-]{36}$' THEN EXISTS (
+            SELECT 1 FROM workforce.connection_grants g
+             WHERE g.account_id = $1 AND g.grantee_kind = 'employee' AND g.grantee_id = $2 AND g.operation = 'mcp:' || substr(d, 11) || '.read'
+               AND g.revoked_at IS NULL AND (g.expires_at IS NULL OR g.expires_at > now()))
+          WHEN d ~ '^mailbox:[0-9a-f-]{36}$' THEN EXISTS (
+            SELECT 1 FROM email.mailbox_grants m
+             WHERE m.account_id = $1 AND m.employee_id = $2 AND m.connection_id = substr(d, 9)::uuid
+               AND m.revoked_at IS NULL AND (m.expires_at IS NULL OR m.expires_at > now()))
+          WHEN d ~ '^share:[0-9a-f-]{36}$' THEN EXISTS (
+            SELECT 1 FROM workforce.data_shares s WHERE s.account_id = $1 AND s.id = substr(d, 7)::uuid AND s.revoked_at IS NULL)
+          ELSE false
+        END
+        ORDER BY d`,
+      [orbitId, employeeId, [...scopes]],
+    );
+    return rows.map((r) => String(r.d));
+  }
+
+  // What removing a note's file needs: its state and version, and its employee's sandbox.
+  async toRemove(orbitId: string, id: string): Promise<{ state: string; employeeId: string; sandboxId: string | null; sandbox: string | null } | null> {
+    const r = await this.db.one(
+      `SELECT x.state, x.employee_id, s.id AS sandbox_id, s.state AS sandbox_state
+         FROM intelligence.experiences x
+         LEFT JOIN workforce.sandboxes s ON s.account_id = x.account_id AND s.employee_id = x.employee_id
+        WHERE x.account_id = $1 AND x.id = $2`,
+      [orbitId, id],
+    );
+    return r === null ? null : { state: String(r.state), employeeId: String(r.employee_id), sandboxId: r.sandbox_id === null ? null : String(r.sandbox_id), sandbox: r.sandbox_state === null ? null : String(r.sandbox_state) };
+  }
+
+  // ---- what recalling reads -----------------------------------------------------------------------------------------
+
+  // Whether an employee keeps any note (what offers it experience_search).
+  async keepsAny(orbitId: string, employeeId: string): Promise<boolean> {
+    const r = await this.db.one("SELECT EXISTS (SELECT 1 FROM intelligence.experiences WHERE account_id = $1 AND employee_id = $2 AND state = 'active') AS kept", [orbitId, employeeId]);
+    return r?.kept === true;
+  }
+
+  // An employee's OWN kept notes that a search matches (`query`: a text search made only of quoted words, tsqueryOf),
+  // best first: a title matched before a summary or tags, those before the text; then the most lately kept.
+  async searchKept(orbitId: string, employeeId: string, query: string, limit: number): Promise<KeptNote[]> {
+    const rows = await this.db.query(
+      `SELECT x.id, x.name, x.kind, x.title, x.summary, x.tags, x.dependencies, x.content, x.content_digest, x.updated_at
+         FROM intelligence.experiences x, CAST($3 AS tsquery) q
+        WHERE x.account_id = $1 AND x.employee_id = $2 AND x.state = 'active' AND x.search @@ q
+        ORDER BY ts_rank(x.search, q) DESC, x.updated_at DESC, x.id
+        LIMIT $4`,
+      [orbitId, employeeId, query, limit],
+    );
+    return rows.map((r) => ({
+      id: String(r.id),
+      name: String(r.name),
+      kind: String(r.kind),
+      title: String(r.title),
+      summary: String(r.summary),
+      tags: (r.tags as string[] | null) ?? [],
+      dependencies: (r.dependencies as string[] | null) ?? [],
+      content: String(r.content),
+      digest: String(r.content_digest),
+      keptAt: new Date(r.updated_at as string).toISOString(),
+    }));
+  }
+
+  // An employee's desk (its sandbox), as it is now.
+  async deskOf(orbitId: string, employeeId: string): Promise<{ sandboxId: string; state: string } | null> {
+    const r = await this.db.one("SELECT id, state FROM workforce.sandboxes WHERE account_id = $1 AND employee_id = $2", [orbitId, employeeId]);
+    return r === null ? null : { sandboxId: String(r.id), state: String(r.state) };
   }
 
   // What one attempt used under a grant (each scope once per attempt: the first use is kept).

@@ -3213,8 +3213,10 @@ CREATE TRIGGER attempts_account_fixed BEFORE UPDATE ON delivery.attempts FOR EAC
 //   are staged; never by the employee. What an experience rests on is read from here, never from what its note says.
 // - intelligence.experiences: one note an employee wrote in its work tree (/work/.orbit/experience/<name>.md), as Orbit
 //   Web took it with one hand-in: what it says, the evidence it names (resolved to what its employee was given), what its
-//   employee's attempts of that work used (its dependencies), and how far it got. What was taken never changes; only its
-//   state moves, each move a line of its history.
+//   employee's attempts of that work used (its dependencies), and how far it got. What was taken never changes (what its
+//   employee's search finds it by included); only its state moves, each move a line of its history. A note is KEPT
+//   (published, then active) once it is written into its employee's desk and read back by its digest: one kept note of a
+//   name per employee, and only active ones are searched.
 // - intelligence.experience_history: every state an experience was put in, why, and by whom -- only ever added to.
 const INTELLIGENCE = String.raw`
 CREATE SCHEMA intelligence;
@@ -3262,6 +3264,10 @@ CREATE TABLE intelligence.experiences (
   state text NOT NULL CHECK (state IN ('candidate', 'validated', 'invalid', 'accepted', 'discarded', 'published', 'active', 'quarantined', 'retired')),
   -- Why it is in its state: a refused note's problems, why it was discarded, quarantined or retired.
   reason text CHECK (length(reason) BETWEEN 1 AND 2000),
+  -- What its employee's search finds it by (experience_search): the words of what it says, as it is taken -- its
+  -- title's weighed A, its summary's and tags' B, the text's after its header D -- read by Orbit Web as it reads the
+  -- words searched with (no language's rules, and never this database's own parser).
+  search tsvector NOT NULL,
   created_at timestamptz NOT NULL,
   updated_at timestamptz NOT NULL,
   version integer NOT NULL DEFAULT 1 CHECK (version >= 1),
@@ -3280,11 +3286,15 @@ CREATE TABLE intelligence.experiences (
 -- What a mission's end settles: its notes still waiting for it.
 CREATE INDEX experiences_open_by_mission ON intelligence.experiences (account_id, mission_id) WHERE state IN ('candidate', 'validated');
 CREATE INDEX experiences_by_employee ON intelligence.experiences (account_id, employee_id, state, updated_at DESC);
+-- One kept note of a name per employee: a note kept later of that name replaces the one before it.
+CREATE UNIQUE INDEX experiences_one_kept_per_name ON intelligence.experiences (account_id, employee_id, name) WHERE state IN ('published', 'active');
+-- What an employee's search reads: its own active notes.
+CREATE INDEX experiences_search ON intelligence.experiences USING gin (search) WHERE state = 'active';
 CREATE TRIGGER experiences_account_fixed BEFORE UPDATE ON intelligence.experiences FOR EACH ROW EXECUTE FUNCTION app.account_never_moves();
 CREATE FUNCTION intelligence.experience_fixed() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN
-  IF (NEW.id, NEW.employee_id, NEW.mission_id, NEW.assignment_id, NEW.run_id, NEW.handoff_revision, NEW.name, NEW.kind, NEW.title, NEW.summary, NEW.tags, NEW.evidence, NEW.dependencies, NEW.content, NEW.size, NEW.content_digest, NEW.created_at)
-     IS DISTINCT FROM (OLD.id, OLD.employee_id, OLD.mission_id, OLD.assignment_id, OLD.run_id, OLD.handoff_revision, OLD.name, OLD.kind, OLD.title, OLD.summary, OLD.tags, OLD.evidence, OLD.dependencies, OLD.content, OLD.size, OLD.content_digest, OLD.created_at) THEN
+  IF (NEW.id, NEW.employee_id, NEW.mission_id, NEW.assignment_id, NEW.run_id, NEW.handoff_revision, NEW.name, NEW.kind, NEW.title, NEW.summary, NEW.tags, NEW.evidence, NEW.dependencies, NEW.content, NEW.size, NEW.content_digest, NEW.search, NEW.created_at)
+     IS DISTINCT FROM (OLD.id, OLD.employee_id, OLD.mission_id, OLD.assignment_id, OLD.run_id, OLD.handoff_revision, OLD.name, OLD.kind, OLD.title, OLD.summary, OLD.tags, OLD.evidence, OLD.dependencies, OLD.content, OLD.size, OLD.content_digest, OLD.search, OLD.created_at) THEN
     RAISE EXCEPTION 'experience % is what its note said when it was taken: only its state moves', OLD.id USING ERRCODE = 'P0001';
   END IF;
   RETURN NEW;

@@ -171,6 +171,8 @@ import { EmailController } from "./email/presentation/email.controller.js";
 import { EXPERIENCE_INTAKE } from "./execution/application/experience-intake.port.js";
 import { GRANT_USES } from "./execution/application/grant-uses.port.js";
 import { ExperienceIntakeService } from "./intelligence/application/experience-intake.js";
+import { ExperienceBroker } from "./intelligence/application/experience-broker.js";
+import { ExperiencePublisher } from "./intelligence/application/experience-publisher.js";
 import { ExperienceRepository } from "./intelligence/infrastructure/experiences.repository.js";
 
 const PROVIDERS: Provider[] = [
@@ -303,10 +305,12 @@ const PROVIDERS: Provider[] = [
   ExecutiveService,
   ExecutiveNotices,
   { provide: CONVERSATION_DISPATCH, useExisting: TurnRunner },
-  // employee intelligence (0.8.2): the notes a hand-in takes, what its mission's end makes of them, and the grants an
-  // attempt used.
+  // employee intelligence (0.8.2): the notes a hand-in takes, what its mission's end makes of them, the grants an
+  // attempt used, the notes a person accepted kept in their employee's desk, and what an employee recalls of them.
   ExperienceRepository,
+  ExperiencePublisher,
   ExperienceIntakeService,
+  ExperienceBroker,
 ];
 
 @Module({})
@@ -319,8 +323,11 @@ export class OfficeModule {
     const defaults: Provider[] = [
       ...(bound.has(SANDBOX_PROVIDER) ? [] : [{ provide: SANDBOX_PROVIDER, useFactory: (config: AppConfig, inputs: AttemptInputs, process: ProcessPort) => sandboxProviderOf(config, (p) => inputs.read(p), process), inject: [APP_CONFIG, AttemptInputs, AGENT_PROCESS_PORT] }]),
       ...(bound.has(CONNECTION_SECRETS) ? [] : [{ provide: CONNECTION_SECRETS, useExisting: CredentialStore }]),
-      // An employee's tools beyond everyone's: the connectors', the knowledge bases' and the mailboxes' it was let use.
-      ...(bound.has(CONNECTOR_TOOLS) ? [] : [{ provide: CONNECTOR_TOOLS, useFactory: (employee: EmployeeTools, email: EmailBroker, sending: EmailSendTools) => composeTools([employee, email, sending]), inject: [EmployeeTools, EmailBroker, EmailSendTools] }]),
+      // An employee's tools beyond everyone's: the connectors', the knowledge bases' and the mailboxes' it was let use, and
+      // the notes it keeps.
+      ...(bound.has(CONNECTOR_TOOLS)
+        ? []
+        : [{ provide: CONNECTOR_TOOLS, useFactory: (employee: EmployeeTools, email: EmailBroker, sending: EmailSendTools, kept: ExperienceBroker) => composeTools([employee, email, sending, kept]), inject: [EmployeeTools, EmailBroker, EmailSendTools, ExperienceBroker] }]),
       // A mission's repositories: held to its employee's grants, and brought into its attempts as git bundles.
       ...(bound.has(MISSION_REPOSITORIES) ? [] : [{ provide: MISSION_REPOSITORIES, useExisting: MissionRepositoryGrants }]),
       ...(bound.has(REPOSITORY_BUNDLES) ? [] : [{ provide: REPOSITORY_BUNDLES, useExisting: RepositoryBundler }]),

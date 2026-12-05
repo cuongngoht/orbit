@@ -851,6 +851,163 @@ export function deskScript(): void {
   die(2, "unknown operation");
 }
 
+// put <folder> <id> (the note on stdin) | read <folder> <ids, comma-separated> <maxBytes> | remove <folder> <ids>
+// -- (0.8.2) the notes ONE employee keeps (Employee intelligence), in a storage worker that mounts only its desk's
+// experience folder (read only for a read), as that employee. A note's file is `<id>.md` directly in that folder, and
+// nothing in it is followed: what stands in a file's place and is not a file (a link, a folder) is no note's file, and a
+// put or a removal takes it away as itself. A put writes beside the file, syncs, renames, syncs the folder and reads the
+// file back: it answers the size and SHA-256 of what it READ. No room at any step a put takes it -- what stood in the
+// file's place taken away, its file made, written, synced or renamed (a quota counts each) -- is said as no room, and a
+// put that fails leaves nothing of itself beside the note. A read leaves a file larger than `maxBytes` unread. A removal
+// names what it removed (one already gone is not named), and takes away what a put cut short left beside it.
+//   2 not a note's id · 7 out of quota (EDQUOT / ENOSPC) · 1 anything else (said on stderr)
+export function experienceScript(): void {
+  const fs = process.getBuiltinModule("node:fs");
+  const path = process.getBuiltinModule("node:path");
+  const crypto = process.getBuiltinModule("node:crypto");
+  const [op, root, arg, limitRaw] = process.argv.slice(1);
+  const folder = root as string;
+  const ID = /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/;
+  const die = (code: number, message: string): never => {
+    process.stderr.write(message);
+    process.exit(code);
+  };
+  const errCode = (e: unknown): string => ((e as { errno?: number }).errno === -122 ? "EDQUOT" : ((e as { code?: string }).code ?? String(e)));
+  // The code a failure is said with: no room (7), or anything else (1).
+  const exitOf = (e: unknown): number => (errCode(e) === "EDQUOT" || errCode(e) === "ENOSPC" ? 7 : 1);
+  const out = (v: unknown): void => {
+    process.stdout.write(JSON.stringify(v));
+  };
+  const idsOf = (raw: string | undefined): string[] => {
+    const ids = (raw ?? "").split(",");
+    if (ids.some((id) => !ID.test(id))) die(2, "not a note's id");
+    return ids;
+  };
+  const fileOf = (id: string): string => path.join(folder, `${id}.md`);
+  // Where a put writes before it renames: one name per note (the employee's lock lets one worker in at a time).
+  const stageOf = (id: string): string => path.join(folder, `.${id}.md.tmp`);
+  const sha256 = (b: Buffer): string => crypto.createHash("sha256").update(b).digest("hex");
+  // Whether anything stands at a place (a link is looked at itself).
+  const there = (p: string): boolean => {
+    try {
+      fs.lstatSync(p);
+      return true;
+    } catch (e) {
+      return errCode(e) === "ENOENT" ? false : die(1, errCode(e));
+    }
+  };
+  // Takes away what stands at a place as itself: a link as a link, a folder whole (nothing in it is followed).
+  const takeAway = (p: string): void => {
+    try {
+      fs.rmSync(p, { recursive: true, force: true });
+    } catch (e) {
+      die(exitOf(e), `${errCode(e)}: what stands in a note's place could not be taken away`);
+    }
+  };
+  // What a put cut short leaves beside the note: closed and taken away (what cannot be is taken away by the next put, or a
+  // removal).
+  const leaveNothing = (fd: number | null, stage: string): void => {
+    try {
+      if (fd !== null) fs.closeSync(fd);
+    } catch {
+      // closed or not, it is taken away
+    }
+    try {
+      fs.rmSync(stage, { force: true });
+    } catch {
+      // left: the next put, or a removal, takes it away
+    }
+  };
+  // A note's file, opened without following a link (never waiting on what is not a file): null when no file stands
+  // there; `data` null when it holds more than `max` bytes, left unread.
+  const readAt = (p: string, max: number): { data: Buffer | null; bytes: number } | null => {
+    let fd: number;
+    try {
+      fd = fs.openSync(p, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW | fs.constants.O_NONBLOCK);
+    } catch (e) {
+      return errCode(e) === "ENOENT" || errCode(e) === "ELOOP" ? null : die(1, errCode(e));
+    }
+    try {
+      const st = fs.fstatSync(fd);
+      if (!st.isFile()) return null;
+      if (st.size > max) return { data: null, bytes: st.size };
+      const buf = Buffer.alloc(max + 1);
+      let n = 0;
+      while (n < buf.length) {
+        const r = fs.readSync(fd, buf, n, buf.length - n, n);
+        if (r === 0) break;
+        n += r;
+      }
+      return n > max ? { data: null, bytes: n } : { data: Buffer.from(buf.subarray(0, n)), bytes: n };
+    } finally {
+      fs.closeSync(fd);
+    }
+  };
+
+  if (op === "put") {
+    const id = idsOf(arg)[0] as string;
+    const file = fileOf(id);
+    const stage = stageOf(id);
+    const bytes = fs.readFileSync(0);
+    let isFile = false;
+    try {
+      isFile = fs.lstatSync(file).isFile();
+    } catch (e) {
+      if (errCode(e) !== "ENOENT") die(1, errCode(e));
+    }
+    if (!isFile && there(file)) takeAway(file);
+    if (there(stage)) takeAway(stage);
+    // Made, written, synced and put in place as one step, said whole: what fails leaves nothing of itself beside the note.
+    let fd: number | null = null;
+    try {
+      fd = fs.openSync(stage, fs.constants.O_WRONLY | fs.constants.O_CREAT | fs.constants.O_EXCL | fs.constants.O_NOFOLLOW, 0o600);
+      let n = 0;
+      while (n < bytes.length) n += fs.writeSync(fd, bytes, n, bytes.length - n);
+      fs.fsyncSync(fd);
+      fs.closeSync(fd);
+      fd = null;
+      fs.renameSync(stage, file);
+    } catch (e) {
+      leaveNothing(fd, stage);
+      return die(exitOf(e), errCode(e));
+    }
+    const dir = fs.openSync(folder, fs.constants.O_RDONLY);
+    try {
+      fs.fsyncSync(dir);
+    } catch {
+      // a folder this file system cannot sync: the rename stands
+    } finally {
+      fs.closeSync(dir);
+    }
+    const back = readAt(file, bytes.length);
+    if (back === null || back.data === null) return die(1, "the note's file could not be read back as it was written");
+    return out({ bytes: back.bytes, digest: sha256(back.data) });
+  }
+
+  if (op === "read") {
+    const max = Number(limitRaw ?? "0");
+    const files = idsOf(arg).map((id) => {
+      const r = readAt(fileOf(id), max);
+      if (r === null) return { id, base64: null, bytes: 0, digest: null, tooLarge: false };
+      if (r.data === null) return { id, base64: null, bytes: r.bytes, digest: null, tooLarge: true };
+      return { id, base64: r.data.toString("base64"), bytes: r.bytes, digest: sha256(r.data), tooLarge: false };
+    });
+    return out({ files });
+  }
+
+  if (op === "remove") {
+    const removed: string[] = [];
+    for (const id of idsOf(arg)) {
+      if (there(stageOf(id))) takeAway(stageOf(id));
+      if (!there(fileOf(id))) continue;
+      takeAway(fileOf(id));
+      removed.push(id);
+    }
+    return out({ removed });
+  }
+  die(2, "unknown operation");
+}
+
 // plant <path> <nonce> | unplant <path> | absent <path> | ready <port>  -- in a MODEL PLANE, as its user.
 export function modelPlaneScript(): void {
   const fs = process.getBuiltinModule("node:fs");

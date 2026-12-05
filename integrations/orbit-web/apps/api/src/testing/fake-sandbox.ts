@@ -3,10 +3,11 @@
 // employee below calls Orbit Web's real tool endpoint over HTTP with its run's token, as the real bridge would). What it
 // attests is what the test sets (a shell by default). It isolates nothing: it is the logic's stand-in, never evidence of
 // isolation (the container provider's own tests are).
-import type { DeskEntry, EnforcementLevel, ProtectionEvidence, UsageView } from "@orbit-web/contracts";
-import type { AreaState, AttemptEvidence, AttemptHandle, AttemptSpec, AttemptStatus, DeskCleaned, DeskCleanOrder, DeskListing, DeskRead, ExecRequest, ExecResult, FileEntry, HostCapabilities, ProvisionResult, SandboxIds, SandboxProvider } from "../contexts/execution/application/sandbox.port.js";
+import { EXPERIENCE_LIMITS, type DeskEntry, type EnforcementLevel, type ProtectionEvidence, type UsageView } from "@orbit-web/contracts";
+import { EXPERIENCE_FILES_PER_READ, EXPERIENCE_FILES_PER_REMOVAL, type AreaState, type AttemptEvidence, type AttemptHandle, type AttemptSpec, type AttemptStatus, type DeskCleaned, type DeskCleanOrder, type DeskListing, type DeskRead, type ExecRequest, type ExecResult, type ExperienceFile, type ExperiencePut, type ExperienceRemoved, type FileEntry, type HostCapabilities, type ProvisionResult, type SandboxIds, type SandboxProvider } from "../contexts/execution/application/sandbox.port.js";
 import { createHash } from "node:crypto";
-import { AllocatorError, CHANGED_PATHS, checkToolPath, FILE_ROOTS, toolPath, cutShort, failedPublish, frozenDesk, movedSince, unreadableTree, type PublishRefusal, type PublishResult } from "../contexts/execution/infrastructure/sandbox/allocator-protocol.js";
+import { AllocatorError, CHANGED_PATHS, checkExperienceContent, checkExperienceIds, checkToolPath, experienceRefused, FILE_ROOTS, toolPath, cutShort, failedPublish, frozenDesk, movedSince, unreadableTree, type PublishRefusal, type PublishResult } from "../contexts/execution/infrastructure/sandbox/allocator-protocol.js";
+import { checkId } from "../contexts/execution/infrastructure/sandbox/ids.js";
 import type { RuntimePull } from "../contexts/execution/infrastructure/sandbox/runtime-security-wire.js";
 import { FakeProcessPort, type Call, type FakeChild, type SpawnScript } from "./fake-process.js";
 
@@ -101,6 +102,8 @@ export class FakeSandboxProvider implements SandboxProvider {
   readonly answers = new Map<string, { claim: number; result: PublishResult }>();
   readonly markers = new Map<string, { assignment: string; phase: "writing" | "written"; changed: string[]; changedTotal: number }>();
   readonly archived = new Set<string>();
+  // Whose each sandbox is, as it was provisioned (by sandbox id).
+  private readonly owners = new Map<string, { orbitId: string; employeeId: string }>();
   provisionFailures = 0;
   findFails = false;
   // Attempts whose planes the allocator still reads back running after a stop (a stop that did not take).
@@ -132,6 +135,7 @@ export class FakeSandboxProvider implements SandboxProvider {
       throw new Error("the fake volume could not be made");
     }
     if (!this.desks.has(ids.sandboxId)) this.desks.set(ids.sandboxId, { version: 0, files: new Map(), publishedBy: null });
+    this.owners.set(ids.sandboxId, { orbitId: ids.orbitId, employeeId: ids.employeeId });
     this.quotas.set(ids.sandboxId, { ...quotas });
     return {
       state: "READY",
@@ -153,13 +157,14 @@ export class FakeSandboxProvider implements SandboxProvider {
 
   async deleteEmployee(ids: SandboxIds): Promise<{ gone: boolean; detail: string }> {
     this.deleted.push({ ...ids });
+    if (this.deleteGone) this.kept.delete(ids.sandboxId);
     return this.deleteGone ? { gone: true, detail: "the fake sandbox is gone" } : { gone: false, detail: "1 container(s) of this employee's attempts still exist: they are removed first" };
   }
 
   async measure(ids: SandboxIds): Promise<AreaState[]> {
     const quotas = this.quotas.get(ids.sandboxId);
     if (quotas === undefined) throw new AllocatorError("not_found", "no such sandbox");
-    const deskBytes = [...(this.desks.get(ids.sandboxId)?.files.values() ?? [])].reduce((n, b) => n + b.length, 0);
+    const deskBytes = [...(this.desks.get(ids.sandboxId)?.files.values() ?? []), ...(this.kept.get(ids.sandboxId)?.values() ?? [])].reduce((n, b) => n + b.length, 0);
     const mib = (bytes: number): number => Math.round((bytes / MiB) * 100) / 100;
     return [
       { area: "desk", quotaMiB: quotas.deskMiB, level: HARD, evidence: "fake: measured", usedMiB: mib(deskBytes) },
@@ -327,6 +332,71 @@ export class FakeSandboxProvider implements SandboxProvider {
     if (cacheEmptied) this.caches.set(ids.sandboxId, 0);
     const missing = order.remove.filter((r) => !gone.some((k) => seen(k) === r || seen(k).startsWith(`${r}/`)));
     return { removed: gone.length, paths: order.empty ? [...new Set(gone.map((k) => seen(k).split("/")[0] as string))] : order.remove.filter((r) => !missing.includes(r)), missing, cacheEmptied, deskVersion: desk.version };
+  }
+
+  // ---- (0.8.2) the notes an employee keeps, in its desk's area beside its files ------------------------------------
+  // What the test reads and controls: each sandbox's kept notes by experience id (write one to tamper with it, or to
+  // leave one that is too large); the desks with no room for a note (by sandbox id); the calls naming a note that fail,
+  // by its experience id -- how many more, and how: as an allocator that cannot be reached (`unavailable`), or as one
+  // that answered with a failure (`internal`); what a write reads back as (a write whose read-back differs); what a read
+  // answers (an answer whose digest is not its bytes'); a write of a note held, once asked, until the test lets it go
+  // (to move its note meanwhile), by its experience id; and every call, in order. As the allocator, a sandbox is named
+  // by its account and employee too: another's ids find no such sandbox. An archived employee's desk takes no note and
+  // loses none, as production's frozen desk.
+  readonly kept = new Map<string, Map<string, Buffer>>();
+  readonly noRoom = new Set<string>();
+  readonly experienceFailures = new Map<string, { times: number; code: "unavailable" | "internal" }>();
+  readsBackAs: ((experienceId: string, content: Buffer) => Buffer) | null = null;
+  readsAs: ((file: ExperienceFile) => ExperienceFile) | null = null;
+  readonly putHeld = new Map<string, Promise<void>>();
+  readonly experienceCalls: { op: "put" | "read" | "remove"; sandboxId: string; ids: string[] }[] = [];
+
+  private keptOf(ids: SandboxIds, op: "put" | "read" | "remove", experienceIds: string[]): Map<string, Buffer> {
+    this.deskOf(ids);
+    const owner = this.owners.get(ids.sandboxId);
+    if (owner !== undefined && (owner.orbitId !== ids.orbitId || owner.employeeId !== ids.employeeId)) throw new AllocatorError("not_found", "no such sandbox");
+    this.experienceCalls.push({ op, sandboxId: ids.sandboxId, ids: experienceIds });
+    for (const id of experienceIds) {
+      const failing = this.experienceFailures.get(id);
+      if (failing === undefined || failing.times <= 0) continue;
+      failing.times -= 1;
+      throw new AllocatorError(failing.code, failing.code === "unavailable" ? "the fake allocator cannot be reached" : "the fake allocator failed");
+    }
+    const kept = this.kept.get(ids.sandboxId) ?? new Map<string, Buffer>();
+    this.kept.set(ids.sandboxId, kept);
+    return kept;
+  }
+
+  async putExperience(ids: SandboxIds, experienceId: string, content: Buffer): Promise<ExperiencePut> {
+    const id = checkId(experienceId, "experienceId");
+    const bytes = checkExperienceContent(content, EXPERIENCE_LIMITS.fileBytes);
+    const kept = this.keptOf(ids, "put", [id]);
+    const held = this.putHeld.get(id);
+    if (held !== undefined) await held;
+    if (this.archived.has(ids.sandboxId)) return experienceRefused("frozen");
+    if (this.noRoom.has(ids.sandboxId)) return experienceRefused("quota");
+    const back = Buffer.from(this.readsBackAs?.(id, bytes) ?? bytes);
+    kept.set(id, back);
+    return { written: true, bytes: back.length, digest: createHash("sha256").update(back).digest("hex") };
+  }
+
+  async readExperience(ids: SandboxIds, experienceIds: readonly string[]): Promise<ExperienceFile[]> {
+    const wanted = checkExperienceIds(experienceIds, EXPERIENCE_FILES_PER_READ);
+    const kept = this.keptOf(ids, "read", wanted);
+    return wanted.map((id) => {
+      const data = kept.get(id);
+      if (data === undefined) return { id, data: null, bytes: 0, digest: null, tooLarge: false };
+      if (data.length > EXPERIENCE_LIMITS.fileBytes) return { id, data: null, bytes: data.length, digest: null, tooLarge: true };
+      const file: ExperienceFile = { id, data: Buffer.from(data), bytes: data.length, digest: createHash("sha256").update(data).digest("hex"), tooLarge: false };
+      return this.readsAs?.(file) ?? file;
+    });
+  }
+
+  async removeExperience(ids: SandboxIds, experienceIds: readonly string[]): Promise<ExperienceRemoved> {
+    const wanted = checkExperienceIds(experienceIds, EXPERIENCE_FILES_PER_REMOVAL);
+    const kept = this.keptOf(ids, "remove", wanted);
+    if (this.archived.has(ids.sandboxId)) return { removed: [], frozen: true };
+    return { removed: wanted.filter((id) => kept.delete(id)), frozen: false };
   }
 
   async startAttempt(spec: AttemptSpec): Promise<AttemptHandle> {

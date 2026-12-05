@@ -11,7 +11,7 @@ import { contained } from "../../../../common/workspace-path.js";
 import type { SandboxConfig } from "../../../../config/sandbox-config.js";
 import type { ProcessPort } from "../../../../infra/process/process.port.js";
 import { RunnerProcessPort } from "../../../../infra/process/runner-port.js";
-import type { AreaState, AttemptEvidence, AttemptHandle, AttemptSpec, AttemptStatus, DeskCleaned, DeskCleanOrder, DeskListing, DeskRead, ExecRequest, ExecResult, FileEntry, HostCapabilities, ProvisionResult, SandboxIds, SandboxProvider } from "../../application/sandbox.port.js";
+import type { AreaState, AttemptEvidence, AttemptHandle, AttemptSpec, AttemptStatus, DeskCleaned, DeskCleanOrder, DeskListing, DeskRead, ExecRequest, ExecResult, ExperienceFile, ExperiencePut, ExperienceRemoved, FileEntry, HostCapabilities, ProvisionResult, SandboxIds, SandboxProvider } from "../../application/sandbox.port.js";
 import { AllocatorClient } from "./allocator-client.js";
 import type { RuntimePull } from "./runtime-security-wire.js";
 import { readSecret, type AllocatorApi, type AttemptRecord, type AttestProbes } from "./allocator-protocol.js";
@@ -90,6 +90,18 @@ export class ContainerSandboxProvider implements SandboxProvider {
 
   cleanDesk(ids: SandboxIds, order: DeskCleanOrder, expectedDeskVersion: number): Promise<DeskCleaned> {
     return this.allocator.cleanDesk(ids, order, expectedDeskVersion);
+  }
+
+  putExperience(ids: SandboxIds, experienceId: string, content: Buffer): Promise<ExperiencePut> {
+    return this.allocator.putExperience(ids, experienceId, content);
+  }
+
+  readExperience(ids: SandboxIds, experienceIds: readonly string[]): Promise<ExperienceFile[]> {
+    return this.allocator.readExperience(ids, experienceIds);
+  }
+
+  removeExperience(ids: SandboxIds, experienceIds: readonly string[]): Promise<ExperienceRemoved> {
+    return this.allocator.removeExperience(ids, experienceIds);
   }
 
   private handleOf(r: AttemptRecord): AttemptHandle {

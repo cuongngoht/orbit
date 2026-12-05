@@ -7,16 +7,17 @@
 //
 //   npm run test:sandbox -w @orbit-web/api
 import assert from "node:assert/strict";
-import { randomBytes, randomUUID } from "node:crypto";
+import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { after, before, describe, test, type TestContext } from "node:test";
 import { DEFAULT_PRESETS, type ResourceProfile } from "@orbit-web/contracts";
 import { Allocator } from "../../src/allocator/allocator.js";
 import { allocatorServer } from "../../src/allocator/server.js";
 import type { AttemptHandle, AttemptSpec, HostCapabilities } from "../../src/contexts/execution/application/sandbox.port.js";
 import { AllocatorClient } from "../../src/contexts/execution/infrastructure/sandbox/allocator-client.js";
-import { AllocatorError } from "../../src/contexts/execution/infrastructure/sandbox/allocator-protocol.js";
+import { AllocatorError, experienceRefused } from "../../src/contexts/execution/infrastructure/sandbox/allocator-protocol.js";
 import type { ContainerSandboxProvider } from "../../src/contexts/execution/infrastructure/sandbox/container-provider.js";
-import { attemptNetworks, runnerToken } from "../../src/contexts/execution/infrastructure/sandbox/ids.js";
+import { attemptNetworks, deskArea, employeeDir, runnerToken } from "../../src/contexts/execution/infrastructure/sandbox/ids.js";
+import { TOOL_PLANE } from "../../src/contexts/execution/infrastructure/sandbox/layout.js";
 import { RunnerProcessPort } from "../../src/infra/process/runner-port.js";
 import { createLab, dockerUnavailable, ensureImages, type Lab } from "./harness.js";
 
@@ -416,6 +417,52 @@ print(len(pids), err)
     assert.deepEqual([left.includes("big"), left.includes("passwd-link"), left.includes("etc-link"), left.includes("private.txt"), left.includes("toolbox")], [false, false, true, true, true]);
     const after = (await provider.measure(idsC())).find((a) => a.area === "desk")?.usedMiB ?? null;
     if (before !== null && after !== null) assert.ok(after < before, `the desk's measured use went down (${before} → ${after} MiB)`);
+  });
+
+  test("the notes an employee keeps: its own folder in its desk's area, read back by digest, out of every attempt's reach; refused for room past the desk's quota; a frozen desk takes none and loses none", async (t: TestContext) => {
+    // An employee of its own: its desk is filled to its quota below.
+    const idsD = () => ({ orbitId: lab.orbitA, employeeId: "emp-d", sandboxId: "sbx-d" });
+    const N = randomUUID();
+    const sha = (b: Buffer): string => createHash("sha256").update(b).digest("hex");
+    assert.equal((await timed("provision D", () => provider.provisionEmployee(idsD(), { deskMiB: 256, cacheMiB: 0 }))).state, "READY");
+    const st = await lab.allocator.storage.ensure();
+    const volume = st.volume as string;
+    const owner = () => lab.allocator.storage.worker(employeeDir(idsD()), [{ volume, subpath: deskArea(idsD()), target: "/area", readOnly: true }], ["stat", "-c", "%u:%g %a", "/area/experience"]);
+    assert.equal((await owner()).stdout.toString().trim(), `${TOOL_PLANE.uid}:${TOOL_PLANE.gid} 700`, "the employee's own folder, open to nobody else, made with the desk: a note's first write needs no room for it");
+    assert.deepEqual(await provider.readExperience(idsD(), [N]), [{ id: N, data: null, bytes: 0, digest: null, tooLarge: false }], "nothing kept yet");
+    const note = Buffer.from(`{"kind":"lesson"}\n---\n${"x".repeat(1000)}\n`);
+    assert.deepEqual(await timed("keep a note", () => provider.putExperience(idsD(), N, note)), { written: true, bytes: note.length, digest: sha(note) });
+    assert.deepEqual((await timed("read kept notes", () => provider.readExperience(idsD(), [N])))[0]?.data, note);
+    assert.equal((await owner()).stdout.toString().trim(), `${TOOL_PLANE.uid}:${TOOL_PLANE.gid} 700`, "a write leaves it so");
+
+    // An attempt of the employee: nothing it mounts holds the note.
+    await provider.prepareWorkspace(idsD(), "asg-d", 256);
+    const hd = await timed("start attempt (notes)", () => provider.startAttempt(spec(idsD(), "run-d:1", "asg-d")));
+    await provider.open(hd);
+    const look = await run(lab, provider, hd, `find / -xdev -name '${N}*' 2>/dev/null; find /work /toolbox /input /output -name '${N}*' 2>/dev/null; echo end`);
+    assert.equal(look.stdout.trim(), "end", `a kept note is within an attempt's reach: ${look.stdout}`);
+    await provider.stop(hd, 1000);
+    assert.equal((await provider.remove(hd)).gone, true);
+    assert.equal((await provider.removeWorkspace(idsD(), "asg-d")).gone, true);
+
+    // Past the desk's quota, as the employee: no room for a note -- said, never thrown; room made, it is written.
+    const fill = (script: string) => lab.allocator.storage.worker(employeeDir(idsD()), [{ volume, subpath: `${deskArea(idsD())}/files`, target: "/desk", readOnly: false }], ["sh", "-c", script], null, 120_000);
+    await fill("head -c 400000000 /dev/zero > /desk/fill; sync; true");
+    const M = randomUUID();
+    const full = await timed("a note past the quota", () => provider.putExperience(idsD(), M, note));
+    t.diagnostic(`a note on a full desk: ${JSON.stringify(full)}; storage per area: ${caps.storage.perArea}`);
+    if (caps.storage.perArea === "HARD_ENFORCED") {
+      assert.deepEqual(full, experienceRefused("quota"));
+      assert.equal((await provider.readExperience(idsD(), [M]))[0]?.data, null, "nothing of it is left");
+    } else assert.equal(full.written, true);
+    await fill("rm -f /desk/fill");
+    assert.equal((await provider.putExperience(idsD(), M, note)).written, true);
+    assert.deepEqual(await provider.removeExperience(idsD(), [M, randomUUID()]), { removed: [M], frozen: false });
+
+    await provider.archiveEmployee(idsD());
+    assert.deepEqual(await provider.putExperience(idsD(), M, note), experienceRefused("frozen"));
+    assert.deepEqual(await provider.removeExperience(idsD(), [N]), { removed: [], frozen: true });
+    assert.deepEqual((await provider.readExperience(idsD(), [N]))[0]?.data, note, "a frozen desk's notes are still read");
   });
 
   test("an archived employee's sandbox is frozen: no new workspace", async () => {

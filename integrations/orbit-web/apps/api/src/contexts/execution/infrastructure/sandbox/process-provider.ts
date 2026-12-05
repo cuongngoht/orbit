@@ -9,14 +9,14 @@ import { closeSync, existsSync, fsyncSync, lstatSync, mkdirSync, openSync, readd
 import { availableParallelism, totalmem } from "node:os";
 import { basename, dirname, join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
-import { checkDeskDir, checkDeskPath, DESK_LIMITS, type UsageView } from "@orbit-web/contracts";
+import { checkDeskDir, checkDeskPath, DESK_LIMITS, EXPERIENCE_LIMITS, type UsageView } from "@orbit-web/contracts";
 import { contained } from "../../../../common/workspace-path.js";
 import type { ProcessPort } from "../../../../infra/process/process.port.js";
-import type { AreaState, AttemptEvidence, AttemptHandle, AttemptSpec, AttemptStatus, DeskCleaned, DeskCleanOrder, DeskListing, DeskRead, ExecRequest, ExecResult, FileEntry, HostCapabilities, ProvisionResult, SandboxIds } from "../../application/sandbox.port.js";
+import { EXPERIENCE_FILES_PER_READ, EXPERIENCE_FILES_PER_REMOVAL, type AreaState, type AttemptEvidence, type AttemptHandle, type AttemptSpec, type AttemptStatus, type DeskCleaned, type DeskCleanOrder, type DeskListing, type DeskRead, type ExecRequest, type ExecResult, type ExperienceFile, type ExperiencePut, type ExperienceRemoved, type FileEntry, type HostCapabilities, type ProvisionResult, type SandboxIds } from "../../application/sandbox.port.js";
 import type { SandboxProvider } from "../../application/sandbox.port.js";
-import { AllocatorError, CHANGED_PATHS, checkAttemptSpec, checkDeskOrder, checkInputName, checkQuotas, checkSandboxIds, checkToolPath, cutShort, deniedOf, deskRefusal, failedOf, failedPublish, FILE_ROOTS, frozenDesk, intIn, markerOf, MAX_FILE_BYTES, movedSince, ownPhase, partWayOf, PUBLISH_MARKER, seededAtOf, unreadableTree, type PublishRefusal, type PublishResult } from "./allocator-protocol.js";
-import { attemptHash, cacheArea, checkDispatchKey, checkId, connectionSubpath, deskArea, employeeDir, sandboxMeta, SCRATCH_DIRS, scratchArea, teamArea, workspaceMeta, assignmentDir, type EmployeeIds } from "./ids.js";
-import { deskScript, nodeScript, syncScript } from "../../../../allocator/scripts/node-scripts.js";
+import { AllocatorError, CHANGED_PATHS, checkAttemptSpec, checkDeskOrder, checkExperienceContent, checkExperienceIds, checkInputName, checkQuotas, checkSandboxIds, checkToolPath, cutShort, deniedOf, deskRefusal, experienceFileOf, experienceRefused, failedOf, failedPublish, FILE_ROOTS, frozenDesk, intIn, markerOf, MAX_FILE_BYTES, movedSince, ownPhase, partWayOf, PUBLISH_MARKER, seededAtOf, unreadableTree, type PublishRefusal, type PublishResult, type WireExperienceFile } from "./allocator-protocol.js";
+import { attemptHash, cacheArea, checkDispatchKey, checkId, connectionSubpath, deskArea, employeeDir, experienceArea, sandboxMeta, SCRATCH_DIRS, scratchArea, teamArea, workspaceMeta, assignmentDir, type EmployeeIds } from "./ids.js";
+import { deskScript, experienceScript, nodeScript, syncScript } from "../../../../allocator/scripts/node-scripts.js";
 
 const MiB = 1024 * 1024;
 const NOT_ISOLATED = "development provider: the CLI runs as a local process beside Orbit Web, with no container, no limit and no isolation -- no shell is granted, file tools only";
@@ -125,7 +125,8 @@ export class ProcessSandboxProvider implements SandboxProvider {
     const existing = this.readJson<{ sandboxId: string; archived: boolean }>(sandboxMeta(ids));
     if (existing !== null && existing.sandboxId !== ids.sandboxId) return { state: "FAILED", areas: [], reason: `this employee's sandbox is ${existing.sandboxId}, not ${ids.sandboxId}` };
     if (existing?.archived) return { state: "FAILED", areas: [], reason: "the employee is archived" };
-    for (const d of ["files/toolbox/skills", "files/toolbox/scripts"]) mkdirSync(this.at(`${deskArea(ids)}/${d}`), { recursive: true, mode: 0o700 });
+    // The notes it keeps too, made with the desk as the allocator makes them.
+    for (const d of ["files/toolbox/skills", "files/toolbox/scripts", "experience"]) mkdirSync(this.at(`${deskArea(ids)}/${d}`), { recursive: true, mode: 0o700 });
     if (this.readJson(`${deskArea(ids)}/version`) === null) this.writeJson(`${deskArea(ids)}/version`, { version: 0, by: null, from: null, changed: [] });
     if (quotas.cacheMiB > 0) mkdirSync(this.at(cacheArea(ids)), { recursive: true, mode: 0o700 });
     for (const dir of [`${deskArea(ids)}/files`, ...(quotas.cacheMiB > 0 ? [cacheArea(ids)] : [])]) {
@@ -320,6 +321,50 @@ export class ProcessSandboxProvider implements SandboxProvider {
     const r = this.deskRun(["clean", this.at(`${deskArea(ids)}/files`), cache ? this.at(cacheArea(ids)) : ""], JSON.stringify(order));
     if (r.code !== 0) throw deskRefusal(r.code, r.said, "cleaning the desk");
     return { ...(JSON.parse(r.out) as Omit<DeskCleaned, "deskVersion">), deskVersion };
+  }
+
+  // ---- (0.8.2) the notes an employee keeps: the storage worker's program, run here ----------------------------------
+  // As the allocator does, in the desk's area beside its files; an archived employee's desk takes no note and loses none.
+
+  private experienceRun(args: string[], stdin: Buffer | null = null): { code: number | null; out: string; said: string } {
+    const r = spawnSync(process.execPath, ["-e", nodeScript(experienceScript), ...args], { encoding: "utf8", input: stdin ?? "", maxBuffer: 64 * MiB });
+    return { code: r.status, out: r.stdout, said: r.stderr };
+  }
+
+  async putExperience(idsIn: SandboxIds, experienceIdIn: string, contentIn: Buffer): Promise<ExperiencePut> {
+    const ids = checkSandboxIds(idsIn);
+    const id = checkId(experienceIdIn, "experienceId");
+    const content = checkExperienceContent(contentIn, EXPERIENCE_LIMITS.fileBytes);
+    if (this.ownSandbox(ids).archived) return experienceRefused("frozen");
+    const folder = this.at(experienceArea(ids));
+    mkdirSync(folder, { recursive: true, mode: 0o700 });
+    const r = this.experienceRun(["put", folder, id], content);
+    if (r.code === 7) return experienceRefused("quota");
+    if (r.code !== 0) throw deskRefusal(r.code, r.said, `writing the kept note ${id}`);
+    const o = JSON.parse(r.out) as { bytes: number; digest: string };
+    return { written: true, bytes: o.bytes, digest: o.digest };
+  }
+
+  async readExperience(idsIn: SandboxIds, experienceIdsIn: readonly string[]): Promise<ExperienceFile[]> {
+    const ids = checkSandboxIds(idsIn);
+    const wanted = checkExperienceIds(experienceIdsIn, EXPERIENCE_FILES_PER_READ);
+    this.ownSandbox(ids);
+    const folder = this.at(experienceArea(ids));
+    if (!existsSync(folder)) return wanted.map((id) => ({ id, data: null, bytes: 0, digest: null, tooLarge: false }));
+    const r = this.experienceRun(["read", folder, wanted.join(","), String(EXPERIENCE_LIMITS.fileBytes)]);
+    if (r.code !== 0) throw deskRefusal(r.code, r.said, "reading kept notes");
+    return (JSON.parse(r.out) as { files: WireExperienceFile[] }).files.map(experienceFileOf);
+  }
+
+  async removeExperience(idsIn: SandboxIds, experienceIdsIn: readonly string[]): Promise<ExperienceRemoved> {
+    const ids = checkSandboxIds(idsIn);
+    const wanted = checkExperienceIds(experienceIdsIn, EXPERIENCE_FILES_PER_REMOVAL);
+    if (this.ownSandbox(ids).archived) return { removed: [], frozen: true };
+    const folder = this.at(experienceArea(ids));
+    if (!existsSync(folder)) return { removed: [], frozen: false };
+    const r = this.experienceRun(["remove", folder, wanted.join(",")]);
+    if (r.code !== 0) throw deskRefusal(r.code, r.said, "removing kept notes");
+    return { removed: (JSON.parse(r.out) as { removed: string[] }).removed, frozen: false };
   }
 
   private attemptDir(dispatchKey: string): string {

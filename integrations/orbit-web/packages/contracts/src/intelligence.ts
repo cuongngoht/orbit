@@ -186,6 +186,18 @@ function utf8Text(bytes: Uint8Array): string | null {
   return out;
 }
 
+// A note's text split where its header ends -- at its first line --- -- into the header and the text after it (trimmed);
+// null when no line --- follows a header.
+function partsOf(text: string): { header: string; body: string } | null {
+  const lines = text.split("\n");
+  const end = lines.findIndex((l) => SEPARATOR.test(l));
+  return end < 1 ? null : { header: lines.slice(0, end).join("\n"), body: lines.slice(end + 1).join("\n").trim() };
+}
+
+// The text of a note kept as it was read (ExperienceNote.text): what follows its header -- all of it, trimmed, were there
+// no header.
+export const noteBodyOf = (text: string): string => partsOf(text)?.body ?? text.trim();
+
 // A note's file, as the employee wrote it: what it says -- or every reason it is refused. Its bytes are read as UTF-8
 // (a byte-order mark aside); CRLF line ends are read as LF. What is checked is the text that is kept, whole.
 export function readExperienceNote(bytes: Uint8Array): Checked<ExperienceNote> {
@@ -194,11 +206,10 @@ export function readExperienceNote(bytes: Uint8Array): Checked<ExperienceNote> {
   if (text === null) return { ok: false, errors: ["the note is not UTF-8 text"] };
   const unsafe = unsafeLines(text);
   if (unsafe.length > 0) return { ok: false, errors: unsafe };
-  const lines = text.split("\n");
-  const end = lines.findIndex((l) => SEPARATOR.test(l));
-  if (end < 1) return { ok: false, errors: ["the note must start with its JSON header, then a line ---, then its text"] };
+  const parts = partsOf(text);
+  if (parts === null) return { ok: false, errors: ["the note must start with its JSON header, then a line ---, then its text"] };
   const errors: string[] = [];
-  const headerText = lines.slice(0, end).join("\n");
+  const headerText = parts.header;
   const h = headerOf(headerText, errors);
   if (h === null) return { ok: false, errors };
   const named = topKeysOf(headerText);
@@ -210,7 +221,7 @@ export function readExperienceNote(bytes: Uint8Array): Checked<ExperienceNote> {
   const summary = lineOf(h.summary, "summary", EXPERIENCE_LIMITS.summaryLength, errors);
   const tags = listOf(h.tags, "tags", EXPERIENCE_LIMITS.tags, (s) => (TAG.test(s) ? s : null), errors);
   const evidence = listOf(h.evidence, "evidence", EXPERIENCE_LIMITS.evidence, evidenceRefOf, errors);
-  const body = lines.slice(end + 1).join("\n").trim();
+  const body = parts.body;
   if (body.length > EXPERIENCE_LIMITS.bodyChars) errors.push(`the text after --- must be at most ${EXPERIENCE_LIMITS.bodyChars} characters`);
   if (errors.length > 0 || kind === undefined) return { ok: false, errors };
   return { ok: true, value: { kind, title, summary, tags, evidence, body, text } };

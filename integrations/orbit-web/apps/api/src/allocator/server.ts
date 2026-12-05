@@ -3,7 +3,7 @@
 // secret (allocator-protocol.ts: method, path, time, a single-use nonce, the body's digest) or it is refused before its
 // body is even parsed. Bytes travel as base64. `GET /healthz` says only that the process answers.
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
-import { AllocatorError, NonceCache, OPERATIONS, toAllocatorError, verifySigned, type AllocatorApi, type Operation } from "../contexts/execution/infrastructure/sandbox/allocator-protocol.js";
+import { AllocatorError, NonceCache, OPERATIONS, toAllocatorError, verifySigned, wireExperienceFile, type AllocatorApi, type Operation } from "../contexts/execution/infrastructure/sandbox/allocator-protocol.js";
 
 // A 64 MiB file as base64, and the JSON around it.
 export const MAX_BODY_BYTES = 96 * 1024 * 1024;
@@ -46,6 +46,12 @@ async function dispatch(api: AllocatorApi, op: Operation, a: Record<string, unkn
     }
     case "cleanDesk":
       return api.cleanDesk(a.ids as never, a.order as never, n("expectedDeskVersion"));
+    case "putExperience":
+      return api.putExperience(a.ids as never, s("experienceId"), bytesOf(a.base64, "base64"));
+    case "readExperience":
+      return (await api.readExperience(a.ids as never, a.experienceIds as never)).map(wireExperienceFile);
+    case "removeExperience":
+      return api.removeExperience(a.ids as never, a.experienceIds as never);
     case "startAttempt":
       return api.startAttempt(a.spec as never);
     case "openAttempt":

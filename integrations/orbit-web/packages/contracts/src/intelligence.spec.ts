@@ -3,7 +3,7 @@
 // refused, each reason named, when it holds text that reads one way and runs another.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { EXPERIENCE_LIMITS, evidenceRefOf, evidenceText, experienceNameOf, noteQuoted, readExperienceNote } from "./intelligence.js";
+import { EXPERIENCE_LIMITS, evidenceRefOf, evidenceText, experienceNameOf, noteBodyOf, noteQuoted, readExperienceNote } from "./intelligence.js";
 
 const enc = (s: string): Uint8Array => new TextEncoder().encode(s);
 const header = (h: Record<string, unknown>): string => JSON.stringify({ kind: "lesson", title: "Check the quota first", summary: "A full desk refuses a publish.", ...h });
@@ -176,4 +176,16 @@ test("wherever a control or direction character is put in a note, raw or escaped
     for (const v of [r.value.text, r.value.title, r.value.summary, ...r.value.tags]) assert.doesNotMatch(v, unsafe, JSON.stringify(note));
   }
   assert.ok(taken > 100, `only ${taken} of the notes were taken`);
+});
+
+test("a kept note's text after its header is what the note was read to say -- whatever line --- ended its header", () => {
+  for (const note of [`${header({})}\r\n---\r\nBody\n`, `${header({})}\n---  \nBody\n`, `${header({})}\n---\t\n\nBody\n\n`, `${header({})}\n---\n`, `${header({})}\n---`, `${header({})}\n---\nBody\n---\nmore`]) {
+    const r = readExperienceNote(enc(note));
+    assert.ok(r.ok, JSON.stringify(note));
+    if (r.ok) assert.equal(noteBodyOf(r.value.text), r.value.body, JSON.stringify(note));
+  }
+  assert.equal(noteBodyOf(`${header({})}\n---\nBody\n---\nmore`), "Body\n---\nmore");
+  // No header: all of it, trimmed.
+  assert.equal(noteBodyOf("  just text\n"), "just text");
+  assert.equal(noteBodyOf("---\nafter"), "---\nafter");
 });

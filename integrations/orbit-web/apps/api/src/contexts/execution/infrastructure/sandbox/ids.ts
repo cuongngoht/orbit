@@ -190,6 +190,9 @@ export function sessionMounts(s: SessionPlaces): SessionMount[] {
 
 export const employeeDir = (ids: EmployeeIds): string => `accounts/${checkId(ids.orbitId, "orbitId")}/employees/${checkId(ids.employeeId, "employeeId")}`;
 export const deskArea = (ids: EmployeeIds): string => `${employeeDir(ids)}/desk`;
+// (0.8.2) The notes an employee keeps, in its desk's area beside its files (never under them: nothing seeds a work tree
+// from it, and nothing publishes over it).
+export const experienceArea = (ids: EmployeeIds): string => `${deskArea(ids)}/experience`;
 export const cacheArea = (ids: EmployeeIds): string => `${employeeDir(ids)}/cache`;
 export const sandboxMeta = (ids: EmployeeIds): string => `${employeeDir(ids)}/sandbox.json`;
 export const assignmentDir = (ids: EmployeeIds, assignmentId: string): string => `${employeeDir(ids)}/assignments/${checkId(assignmentId, "assignmentId")}`;

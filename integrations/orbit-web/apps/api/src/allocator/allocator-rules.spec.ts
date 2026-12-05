@@ -3,6 +3,7 @@
 // checks find wrong, how the desk is copied (links never followed, `.orbit/` never carried), and the signed HTTP door.
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { request, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
@@ -19,7 +20,7 @@ import type { SandboxConfig } from "../config/sandbox-config.js";
 import { runOnce, StillRunning } from "./containers.js";
 import type { ContainerInspect, DockerEngine } from "./docker/engine.js";
 import { demuxAll, StdStreamDemuxer } from "./docker/stdstream.js";
-import { deskScript, nodeScript, syncScript, toolFileScript } from "./scripts/node-scripts.js";
+import { deskScript, experienceScript, nodeScript, syncScript, toolFileScript } from "./scripts/node-scripts.js";
 import { allocatorServer } from "./server.js";
 import { MiB, modelPlaneBody, sessionPlaneBody, toolPlaneBody, toolPlaneMounts } from "./specs.js";
 import { quotaHeld, WorkforceStorage } from "./storage.js";
@@ -758,6 +759,126 @@ describe("an employee's desk, looked into and cleaned up (the program a storage 
   });
 });
 
+describe("the notes an employee keeps (the program a storage worker runs on its desk's experience folder)", () => {
+  let dir: string;
+  let folder: string;
+  const A = "0b9e1c52-6a0e-4d1f-9a57-1f1a2b3c4d5e";
+  const B = "7c1d2e3f-0000-4000-8000-00000000000b";
+  const sha = (b: Buffer | string): string => createHash("sha256").update(b).digest("hex");
+  const run = (args: string[], stdin: Buffer | string = "") => {
+    const r = spawnSync(process.execPath, ["-e", nodeScript(experienceScript), ...args], { encoding: "utf8", input: stdin });
+    return { code: r.status, out: JSON.parse(r.stdout || "{}") as Record<string, unknown>, err: r.stderr };
+  };
+  type Read = { id: string; base64: string | null; bytes: number; digest: string | null; tooLarge: boolean };
+  const read = (ids: string[], max = 32 * 1024) => {
+    const r = run(["read", folder, ids.join(","), String(max)]);
+    assert.equal(r.code, 0, r.err);
+    return r.out.files as Read[];
+  };
+  before(() => {
+    dir = mkdtempSync(join(tmpdir(), "experience-"));
+    folder = join(dir, "experience");
+    mkdirSync(folder, { mode: 0o700 });
+    writeFileSync(join(dir, "secret"), "outside the folder");
+  });
+  after(() => rmSync(dir, { recursive: true, force: true }));
+
+  test("a note is written whole and read back: it answers the size and SHA-256 of what it read; asked again, the same bytes", () => {
+    const note = Buffer.from('{"kind":"lesson","title":"T","summary":"S"}\n---\nBody \u00e9\n');
+    const r = run(["put", folder, A], note);
+    assert.equal(r.code, 0, r.err);
+    assert.deepEqual(r.out, { bytes: note.length, digest: sha(note) });
+    assert.deepEqual(readFileSync(join(folder, `${A}.md`)), note);
+    assert.deepEqual(readdirSync(folder), [`${A}.md`], "nothing is left beside it");
+    assert.deepEqual(run(["put", folder, A], note).out, r.out);
+    const other = Buffer.from("another text");
+    assert.deepEqual(run(["put", folder, A], other).out, { bytes: other.length, digest: sha(other) }, "a write replaces what the file held");
+    assert.deepEqual(run(["put", folder, A], note).out, r.out);
+  });
+
+  test("a read answers each note's bytes and digest, one not there as none, one larger than asked unread", () => {
+    writeFileSync(join(folder, `${B}.md`), "y".repeat(100));
+    const [a, missing, big] = read([A, "0000-missing", B], 64);
+    assert.deepEqual([a?.id, a?.tooLarge, a?.bytes, a?.digest], [A, false, readFileSync(join(folder, `${A}.md`)).length, sha(readFileSync(join(folder, `${A}.md`)))]);
+    assert.deepEqual(Buffer.from(a?.base64 ?? "", "base64"), readFileSync(join(folder, `${A}.md`)));
+    assert.deepEqual(missing, { id: "0000-missing", base64: null, bytes: 0, digest: null, tooLarge: false });
+    assert.deepEqual(big, { id: B, base64: null, bytes: 100, digest: null, tooLarge: true });
+    assert.equal(read([B], 100)[0]?.digest, sha("y".repeat(100)), "at the limit, it is read");
+  });
+
+  test("nothing in its place is followed: a link, a folder or a pipe is no note -- read as none, never waited on -- and a put or a removal takes it away as itself", () => {
+    const C = "c0ffee00-0000-4000-8000-00000000000c";
+    symlinkSync(join(dir, "secret"), join(folder, `${C}.md`));
+    assert.deepEqual(read([C])[0], { id: C, base64: null, bytes: 0, digest: null, tooLarge: false });
+    assert.deepEqual(run(["put", folder, C], "mine").out, { bytes: 4, digest: sha("mine") });
+    assert.equal(lstatSync(join(folder, `${C}.md`)).isFile(), true, "the link was replaced, never written through");
+    assert.equal(readFileSync(join(dir, "secret"), "utf8"), "outside the folder");
+    rmSync(join(folder, `${C}.md`));
+    symlinkSync(join(dir, "secret"), join(folder, `${C}.md`));
+    assert.deepEqual(run(["remove", folder, C]).out, { removed: [C] });
+    assert.deepEqual([existsSync(join(folder, `${C}.md`)), readFileSync(join(dir, "secret"), "utf8")], [false, "outside the folder"], "a link goes as a link");
+    mkdirSync(join(folder, `${C}.md`, "deeper"), { recursive: true });
+    assert.equal(read([C])[0]?.base64, null);
+    assert.deepEqual(run(["put", folder, C], "mine").out, { bytes: 4, digest: sha("mine") }, "a folder in its place is taken away");
+    rmSync(join(folder, `${C}.md`));
+    assert.equal(spawnSync("mkfifo", [join(folder, `${C}.md`)]).status, 0);
+    assert.deepEqual(read([C])[0], { id: C, base64: null, bytes: 0, digest: null, tooLarge: false }, "a pipe is never opened to wait on");
+    assert.deepEqual(run(["remove", folder, C]).out, { removed: [C] });
+  });
+
+  test("a removal names what it removed -- one already gone is not named -- and takes away what a put cut short left beside a note", () => {
+    writeFileSync(join(folder, `.${B}.md.tmp`), "half a note");
+    assert.deepEqual(run(["remove", folder, `${B},${A}`]).out, { removed: [B, A] });
+    assert.deepEqual(readdirSync(folder), []);
+    assert.deepEqual(run(["remove", folder, A]).out, { removed: [] });
+    writeFileSync(join(folder, `.${A}.md.tmp`), "half a note");
+    assert.deepEqual(run(["put", folder, A], "whole").out, { bytes: 5, digest: sha("whole") }, "and a put starts again from nothing");
+    assert.deepEqual(readdirSync(folder), [`${A}.md`]);
+  });
+
+  // The program run with a module loaded first that makes the file system refuse one call, as the test names it.
+  const refusing = (call: "openSync" | "writeSync" | "fsyncSync" | "renameSync", code: string, errno: number) => {
+    const p = join(dir, `refuse-${call}-${code}.cjs`);
+    // Only the note's own calls: the stage made (its name ends .md.tmp), a write or sync of a file (never stdout or
+    // stderr), the file put in place.
+    const which = { openSync: 'String(a[0]).endsWith(".md.tmp")', writeSync: "a[0] > 2", fsyncSync: "a[0] > 2", renameSync: 'String(a[1]).endsWith(".md")' }[call];
+    writeFileSync(p, `const fs = require("node:fs"); const real = fs.${call}; fs.${call} = function (...a) { if (${which}) throw Object.assign(new Error("${code}"), { code: "${code}", errno: ${errno} }); return real.apply(this, a); };`);
+    return (args: string[], stdin: string) => {
+      const r = spawnSync(process.execPath, ["-r", p, "-e", nodeScript(experienceScript), ...args], { encoding: "utf8", input: stdin });
+      return { code: r.status, err: r.stderr };
+    };
+  };
+
+  test("no room at any step a note takes it -- its file made, written, synced or put in place (a quota counts each) -- is said as no room (7), and nothing of the try is left beside the note it would have replaced", () => {
+    const D = "d0d0d0d0-0000-4000-8000-00000000000d";
+    const kept = Buffer.from("the note as it was kept");
+    assert.equal(run(["put", folder, D], kept).code, 0);
+    for (const [call, code, errno] of [["openSync", "ENOSPC", -28], ["writeSync", "EDQUOT", -122], ["fsyncSync", "ENOSPC", -28], ["renameSync", "EDQUOT", -122]] as const) {
+      const r = refusing(call, code, errno)(["put", folder, D], "a note with no room");
+      assert.equal(r.code, 7, `${call} ${code}: ${r.err}`);
+      assert.match(r.err, new RegExp(code));
+      assert.deepEqual(readFileSync(join(folder, `${D}.md`)), kept, `${call}: the note it would have replaced stands`);
+      assert.deepEqual(readdirSync(folder).filter((f) => f.includes(D)), [`${D}.md`], `${call}: nothing of the try is left`);
+    }
+    // Anything else is said as itself (1), and leaves nothing either.
+    const r = refusing("renameSync", "EIO", -5)(["put", folder, D], "a note");
+    assert.equal(r.code, 1, r.err);
+    assert.match(r.err, /EIO/);
+    assert.deepEqual(readdirSync(folder).filter((f) => f.includes(D)), [`${D}.md`]);
+    assert.deepEqual(run(["remove", folder, D]).out, { removed: [D] });
+  });
+
+  test("an id that is not a plain id is refused (2), and nothing is touched", () => {
+    for (const bad of ["../secret", "", "a/b", `${A},..`, "-x"]) {
+      assert.equal(run(["put", folder, bad], "x").code, 2, bad);
+      assert.equal(run(["read", folder, bad, "100"]).code, 2, bad);
+      assert.equal(run(["remove", folder, bad]).code, 2, bad);
+    }
+    assert.equal(readFileSync(join(dir, "secret"), "utf8"), "outside the folder");
+    assert.deepEqual(readdirSync(folder), [`${A}.md`]);
+  });
+});
+
 describe("the allocator's HTTP door", () => {
   const secret = "z".repeat(48);
   let server: Server;
@@ -779,6 +900,15 @@ describe("the allocator's HTTP door", () => {
     cleanDesk: async (_ids: unknown, req: { remove: string[] }, expected: number) => {
       if (expected !== 3) throw new AllocatorError("conflict", "the desk is at version 3");
       return { removed: req.remove.length, paths: req.remove, missing: [], cacheEmptied: false, deskVersion: 3 };
+    },
+    putExperience: async (_ids: unknown, id: string, content: Buffer) => {
+      calls.push(`put ${id} ${[...content].join(",")}`);
+      return id === "full" ? { written: false, refusal: "quota", reason: "no room" } : { written: true, bytes: content.length, digest: "d".repeat(64) };
+    },
+    readExperience: async (_ids: unknown, idList: string[]) => idList.map((id) => (id === "gone" ? { id, data: null, bytes: 0, digest: null, tooLarge: false } : { id, data: Buffer.from([0, 255, 10]), bytes: 3, digest: "e".repeat(64), tooLarge: false })),
+    removeExperience: async (_ids: unknown, idList: string[]) => {
+      if (idList.includes("frozen")) return { removed: [], frozen: true };
+      throw new AllocatorError("unavailable", "no storage worker");
     },
   } as unknown as AllocatorApi;
   before(async () => {
@@ -804,6 +934,17 @@ describe("the allocator's HTTP door", () => {
     assert.deepEqual([[...read.data], read.bytes, read.modifiedAt], [[0, 1, 2, 255], 4, "for notes/a.md"]);
     assert.deepEqual((await client.cleanDesk(ids, { remove: ["notes"], empty: false, cache: false }, 3)).paths, ["notes"]);
     await assert.rejects(client.cleanDesk(ids, { remove: ["notes"], empty: false, cache: false }, 2), (e: unknown) => e instanceof AllocatorError && e.code === "conflict");
+  });
+
+  test("the notes an employee keeps pass through as they were: a note's bytes as bytes both ways, a refusal and an error with their codes", async () => {
+    const ids = { orbitId: "o", employeeId: "e", sandboxId: "s" };
+    assert.deepEqual(await client.putExperience(ids, "n1", Buffer.from([255, 0, 13])), { written: true, bytes: 3, digest: "d".repeat(64) });
+    assert.deepEqual(calls.slice(-1), ["put n1 255,0,13"]);
+    assert.deepEqual(await client.putExperience(ids, "full", Buffer.from("x")), { written: false, refusal: "quota", reason: "no room" });
+    const files = await client.readExperience(ids, ["n1", "gone"]);
+    assert.deepEqual(files.map((f) => [f.id, f.data === null ? null : [...f.data], f.bytes, f.digest]), [["n1", [0, 255, 10], 3, "e".repeat(64)], ["gone", null, 0, null]]);
+    assert.deepEqual(await client.removeExperience(ids, ["frozen"]), { removed: [], frozen: true });
+    await assert.rejects(client.removeExperience(ids, ["n1"]), (e: unknown) => e instanceof AllocatorError && e.code === "unavailable");
   });
 
   test("an unsigned, wrongly signed or replayed request is refused before it is read", async () => {

@@ -88,6 +88,37 @@ export interface DeskCleaned {
   deskVersion: number;
 }
 
+// (0.8.2) WHAT AN EMPLOYEE'S ACCEPTED WORK TAUGHT IT, kept in its desk (Employee intelligence): one file per kept note, in
+// the desk's own area beside its files -- never seeded into a work tree, never published over, never in a person's look
+// into the desk. A write answers what it READ BACK (its size and SHA-256), or why the desk did not take it: its quota
+// has no room, or it is frozen (its employee archived).
+export type ExperiencePut = { written: true; bytes: number; digest: string } | { written: false; refusal: "quota" | "frozen"; reason: string };
+
+// How many kept notes' files one read names, and one removal.
+export const EXPERIENCE_FILES_PER_READ = 5;
+export const EXPERIENCE_FILES_PER_REMOVAL = 50;
+
+// A provider that gave no answer: it could not be reached, its answer broke off or did not come in time, or it has
+// nowhere to work now. An outage, never an answer -- every provider says so by an error whose code is `unavailable`.
+export const providerOutage = (err: unknown): boolean => typeof err === "object" && err !== null && (err as { code?: unknown }).code === "unavailable";
+
+// One kept note's file as the desk holds it: `data` null when there is no such file -- or when it holds more than a note
+// may (`tooLarge`, left unread); `digest` the SHA-256 of what was read.
+export interface ExperienceFile {
+  id: string;
+  data: Buffer | null;
+  bytes: number;
+  digest: string | null;
+  tooLarge: boolean;
+}
+
+// What a removal of kept notes' files did: the ones it removed (one already gone is not named), or nothing at all from a
+// desk that is frozen.
+export interface ExperienceRemoved {
+  removed: string[];
+  frozen: boolean;
+}
+
 export interface ProvisionResult {
   state: "READY" | "FAILED";
   areas: AreaState[];
@@ -220,6 +251,14 @@ export interface SandboxProvider {
   // is disturbed, and no later publish of a work tree seeded before the clean puts back what went. The desk's version
   // does not move (it counts accepted results).
   cleanDesk(ids: SandboxIds, order: DeskCleanOrder, expectedDeskVersion: number): Promise<DeskCleaned>;
+
+  // (0.8.2) THE NOTES AN EMPLOYEE KEEPS (Employee intelligence), each a file named by its experience's id in the desk's
+  // experience folder, under the employee's lock, as the employee (its desk's quota holds them). Asked again, a write
+  // writes the same bytes; a read is of at most EXPERIENCE_FILES_PER_READ files; a removal of a file already gone is no
+  // error. Another sandbox's ids are not_found.
+  putExperience(ids: SandboxIds, experienceId: string, content: Buffer): Promise<ExperiencePut>;
+  readExperience(ids: SandboxIds, experienceIds: readonly string[]): Promise<ExperienceFile[]>;
+  removeExperience(ids: SandboxIds, experienceIds: readonly string[]): Promise<ExperienceRemoved>;
 
   // Both planes of one attempt. Idempotent by `dispatchKey`.
   startAttempt(spec: AttemptSpec): Promise<AttemptHandle>;

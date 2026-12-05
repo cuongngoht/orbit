@@ -12,6 +12,9 @@ export interface ConnectorTools {
   tools(orbitId: string, employeeId: string): Promise<ToolSpec[]>;
   // Whether a tool name is one of these (granted or not: a call of one not granted is refused, saying why).
   owns(name: string): boolean;
+  // Whether a tool reads nothing but what the employee itself keeps (its kept notes) -- no system of the company's: a
+  // role whose connectors are withheld is still offered it. Absent: every tool of the set reads one.
+  ownOnly?(name: string): boolean;
   call(ctx: GovernanceContext, orbitId: string, employeeId: string, name: string, args: Record<string, unknown>): Promise<ToolAnswer>;
 }
 
@@ -23,6 +26,7 @@ export function composeTools(parts: readonly ConnectorTools[]): ConnectorTools {
       return (await Promise.all(parts.map((p) => p.tools(orbitId, employeeId)))).flat();
     },
     owns: (name) => parts.some((p) => p.owns(name)),
+    ownOnly: (name) => parts.find((p) => p.owns(name))?.ownOnly?.(name) === true,
     call(ctx, orbitId, employeeId, name, args) {
       const part = parts.find((p) => p.owns(name));
       if (part === undefined) return Promise.resolve({ text: `${name} is not a tool of the account's connectors.`, isError: true });

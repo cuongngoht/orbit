@@ -10,9 +10,9 @@ import { randomBytes } from "node:crypto";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { constants as osConstants } from "node:os";
-import { checkDeskDir, checkDeskPath, DESK_LIMITS, type EnforcementLevel, type StorageArea, type UsageView } from "@orbit-web/contracts";
+import { checkDeskDir, checkDeskPath, DESK_LIMITS, EXPERIENCE_LIMITS, type EnforcementLevel, type StorageArea, type UsageView } from "@orbit-web/contracts";
 import type { SandboxConfig } from "../config/sandbox-config.js";
-import type { AreaState, AttemptEvidence, DeskCleaned, DeskCleanOrder, DeskListing, DeskRead, ExecRequest, ExecResult, FileEntry, HostCapabilities, ProvisionResult, SandboxIds } from "../contexts/execution/application/sandbox.port.js";
+import { EXPERIENCE_FILES_PER_READ, EXPERIENCE_FILES_PER_REMOVAL, type AreaState, type AttemptEvidence, type DeskCleaned, type DeskCleanOrder, type DeskListing, type DeskRead, type ExecRequest, type ExecResult, type ExperienceFile, type ExperiencePut, type ExperienceRemoved, type FileEntry, type HostCapabilities, type ProvisionResult, type SandboxIds } from "../contexts/execution/application/sandbox.port.js";
 import {
   AllocatorError,
   areaWords,
@@ -20,7 +20,11 @@ import {
   CHANGED_PATHS,
   checkAttestSpec,
   checkDeskOrder,
+  checkExperienceContent,
+  checkExperienceIds,
   deskRefusal,
+  experienceFileOf,
+  experienceRefused,
   checkExecRequest,
   checkProbes,
   checkPullCursor,
@@ -51,16 +55,17 @@ import {
   type PublishResult,
   type SessionRecord,
   type SessionSpec,
+  type WireExperienceFile,
   toolFileAreas,
 } from "../contexts/execution/infrastructure/sandbox/allocator-protocol.js";
-import { assignmentDir, attemptLabels, attemptNetworks, cacheArea, checkDispatchKey, checkId, connectionSubpath, deskArea, employeeDir, LABELS, planeNames, runnerToken, sandboxMeta, SCRATCH_DIRS, scratchArea, sessionLabels, sessionMounts, sessionNames, subnetBlocks, teamArea, workspaceMeta, type EmployeeIds } from "../contexts/execution/infrastructure/sandbox/ids.js";
+import { assignmentDir, attemptLabels, attemptNetworks, cacheArea, checkDispatchKey, checkId, connectionSubpath, deskArea, employeeDir, experienceArea, LABELS, planeNames, runnerToken, sandboxMeta, SCRATCH_DIRS, scratchArea, sessionLabels, sessionMounts, sessionNames, subnetBlocks, teamArea, workspaceMeta, type EmployeeIds } from "../contexts/execution/infrastructure/sandbox/ids.js";
 import { MODEL_PLANE, SESSION_PLANE, TOOL_PLANE } from "../contexts/execution/infrastructure/sandbox/layout.js";
 import { storageAdmits, tmpSizeMiB, type AreaLevel } from "../contexts/execution/infrastructure/sandbox/storage-policy.js";
 import { check, hardeningProblems, mountProblems, mountRootProblems, parseMountInfo, type Check } from "./attest-checks.js";
 import { cgroupUsage, limitsMatch, observedLimits, parseReading, type CgroupReading } from "./cgroup.js";
 import { execIn, failure, text, type ExecOutcome } from "./containers.js";
 import { DockerEngine, DockerError, type ContainerInspect, type NetworkInspect as NetworkInfo } from "./docker/engine.js";
-import { attestProbeScript, cgroupScript, deskScript, modelPlaneScript, nodeScript, syncScript, toolFileScript, writeTestScript, type AttestProbeConfig } from "./scripts/node-scripts.js";
+import { attestProbeScript, cgroupScript, deskScript, experienceScript, modelPlaneScript, nodeScript, syncScript, toolFileScript, writeTestScript, type AttestProbeConfig } from "./scripts/node-scripts.js";
 import { limitsProbeBody, MiB, MODEL_PLANE_PIDS, MODEL_PLANE_TMPFS, modelPlaneBody, modelPlaneMounts, PROBE_LIMITS, sessionPlaneBody, toolPlaneBody, toolPlaneMounts, type VolumeMount } from "./specs.js";
 import { WorkforceStorage, type StorageState } from "./storage.js";
 import type { OpenedAttempt, RuntimePull } from "../contexts/execution/infrastructure/sandbox/runtime-security-wire.js";
@@ -306,6 +311,8 @@ export class Allocator implements AllocatorApi {
         if (existing === null) {
           await this.storage.ensureDir(`${desk}/files`, "employee", "0700");
           for (const d of ["toolbox", "toolbox/skills", "toolbox/scripts"]) await this.storage.ensureDir(`${desk}/files/${d}`, "employee", "0755");
+          // The notes it keeps: made with the desk, while it has room, so no note's first write needs room for a folder.
+          await this.storage.ensureDir(experienceArea(ids), "employee", "0700");
           if ((await this.storage.get(`${desk}/version`)) === null) await this.storage.put(`${desk}/version`, Buffer.from(JSON.stringify({ version: 0, by: null, from: null, changed: [], changedTotal: 0, digest: null } satisfies DeskVersion)));
         }
         if (quotas.cacheMiB > 0) await this.storage.ensureArea(cacheArea(ids), quotas.cacheMiB * MiB, "employee", "0700");
@@ -561,6 +568,65 @@ export class Allocator implements AllocatorApi {
       if (r.code !== 0 || r.truncated) throw this.deskError(r, "cleaning the desk");
       return { ...(JSON.parse(text(r.stdout)) as Omit<DeskCleaned, "deskVersion">), deskVersion: desk.version };
     });
+  }
+
+  // ---- (0.8.2) the notes an employee keeps (Employee intelligence) -------------------------------------------------------
+  // In the desk's own area, beside its files: `experience/<id>.md`, the employee's folder (0700), made with the desk.
+  // Nothing mounts it but these operations -- never an attempt's plane, never a person's look into the desk -- and each
+  // is one storage worker, as the employee, no network, mounting that folder alone (read only for a read), under the
+  // employee's lock. The desk's quota holds it; an archived employee's desk is frozen, and neither written nor emptied.
+
+  async putExperience(idsIn: SandboxIds, experienceIdIn: string, contentIn: Buffer): Promise<ExperiencePut> {
+    const ids = checkSandboxIds(idsIn);
+    const id = checkId(experienceIdIn, "experienceId");
+    const content = checkExperienceContent(contentIn, EXPERIENCE_LIMITS.fileBytes);
+    return this.locks.run(`employee:${ids.orbitId}/${ids.employeeId}`, async () => {
+      const st = await this.ready();
+      if ((await this.ownSandbox(ids)).archived) return experienceRefused("frozen");
+      if (!(await this.hasExperience(ids))) await this.storage.ensureDir(experienceArea(ids), "employee", "0700");
+      const r = await this.experienceWorker(st, ids, ["put", "/experience", id], false, content);
+      if (r.code === 7) return experienceRefused("quota");
+      if (r.code !== 0 || r.truncated) throw this.deskError(r, `writing the kept note ${id}`);
+      const o = JSON.parse(text(r.stdout)) as { bytes: number; digest: string };
+      return { written: true, bytes: o.bytes, digest: o.digest };
+    });
+  }
+
+  async readExperience(idsIn: SandboxIds, experienceIdsIn: readonly string[]): Promise<ExperienceFile[]> {
+    const ids = checkSandboxIds(idsIn);
+    const wanted = checkExperienceIds(experienceIdsIn, EXPERIENCE_FILES_PER_READ);
+    return this.locks.run(`employee:${ids.orbitId}/${ids.employeeId}`, async () => {
+      const st = await this.ready();
+      await this.ownSandbox(ids);
+      if (!(await this.hasExperience(ids))) return wanted.map((id) => ({ id, data: null, bytes: 0, digest: null, tooLarge: false }));
+      const r = await this.experienceWorker(st, ids, ["read", "/experience", wanted.join(","), String(EXPERIENCE_LIMITS.fileBytes)], true, null);
+      if (r.code !== 0 || r.truncated) throw this.deskError(r, "reading kept notes");
+      return (JSON.parse(text(r.stdout)) as { files: WireExperienceFile[] }).files.map(experienceFileOf);
+    });
+  }
+
+  async removeExperience(idsIn: SandboxIds, experienceIdsIn: readonly string[]): Promise<ExperienceRemoved> {
+    const ids = checkSandboxIds(idsIn);
+    const wanted = checkExperienceIds(experienceIdsIn, EXPERIENCE_FILES_PER_REMOVAL);
+    return this.locks.run(`employee:${ids.orbitId}/${ids.employeeId}`, async () => {
+      const st = await this.ready();
+      if ((await this.ownSandbox(ids)).archived) return { removed: [], frozen: true };
+      if (!(await this.hasExperience(ids))) return { removed: [], frozen: false };
+      const r = await this.experienceWorker(st, ids, ["remove", "/experience", wanted.join(",")], false, null);
+      if (r.code !== 0 || r.truncated) throw this.deskError(r, "removing kept notes");
+      return { removed: (JSON.parse(text(r.stdout)) as { removed: string[] }).removed, frozen: false };
+    });
+  }
+
+  // Whether the desk's experience folder is there (a worker cannot mount a folder that is not): made with the desk, it is
+  // missing only from a desk made before (then the first write makes it).
+  private async hasExperience(ids: EmployeeIds): Promise<boolean> {
+    return (await this.storage.subdirs(deskArea(ids))).includes("experience");
+  }
+
+  private experienceWorker(st: StorageState & { volume: string }, ids: EmployeeIds, args: string[], readOnly: boolean, stdin: Buffer | null): Promise<ExecOutcome> {
+    const mounts: VolumeMount[] = [{ volume: st.volume, subpath: experienceArea(ids), target: "/experience", readOnly }];
+    return this.storage.worker(employeeDir(ids), mounts, ["node", "-e", nodeScript(experienceScript), ...args], stdin, 120_000);
   }
 
   // The employee's sandbox, as Orbit Web names it (an archived one too: it is read only, never unreadable).

@@ -4,6 +4,7 @@
 // short while it wrote the desk is finished -- or, when it cannot be, says why and what a person does; every removal read
 // back.
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -11,7 +12,7 @@ import { after, before, describe, test } from "node:test";
 import { DEFAULT_PRESETS, type ResourceProfile } from "@orbit-web/contracts";
 import { NodeProcessPort } from "../../../../infra/process/node-process.js";
 import type { AttemptHandle, AttemptSpec } from "../../application/sandbox.port.js";
-import { AllocatorError, cutShort, FILE_AREAS, frozenDesk, PUBLISH_MARKER } from "./allocator-protocol.js";
+import { AllocatorError, cutShort, experienceRefused, FILE_AREAS, frozenDesk, PUBLISH_MARKER } from "./allocator-protocol.js";
 import { ProcessSandboxProvider } from "./process-provider.js";
 
 const O = "0f1e2d3c-0000-4000-8000-0000000000aa";
@@ -328,5 +329,72 @@ describe("what an attempt was handed, in /input", () => {
       if (a.root === "/team") await assert.rejects(provider.list(handle, a.root, 10), /\/team is not part of this attempt/);
       else assert.ok(Array.isArray(await provider.list(handle, a.root, 10)), a.root);
     }
+  });
+});
+
+describe("the notes an employee keeps (0.8.2), in its desk's area beside its files", () => {
+  let data: string;
+  let provider: ProcessSandboxProvider;
+  const three = { orbitId: O, employeeId: "emp-3", sandboxId: "sbx-3" };
+  const N = "0b9e1c52-6a0e-4d1f-9a57-1f1a2b3c4d5e";
+  const M = "7c1d2e3f-0000-4000-8000-00000000000b";
+  const area = () => join(data, "workforce/accounts", O, "employees/emp-3/desk");
+  const sha = (b: Buffer): string => createHash("sha256").update(b).digest("hex");
+  const code = (c: string) => (e: unknown) => e instanceof AllocatorError && e.code === c;
+  before(async () => {
+    data = mkdtempSync(join(tmpdir(), "process-provider-experience-"));
+    provider = new ProcessSandboxProvider({ dataRoot: data, process: new NodeProcessPort() });
+    await provider.provisionEmployee(three, { deskMiB: 256, cacheMiB: 0 });
+  });
+  after(() => rmSync(data, { recursive: true, force: true }));
+
+  test("a note is written into the employee's own folder and read back by digest -- never seeded into a work tree, published over or shown to a person's look", async () => {
+    assert.equal(statSync(join(area(), "experience")).mode & 0o777, 0o700, "the folder is made with the desk: a note's first write needs no room for it");
+    assert.deepEqual(await provider.readExperience(three, [N]), [{ id: N, data: null, bytes: 0, digest: null, tooLarge: false }], "nothing kept yet");
+    assert.deepEqual(await provider.removeExperience(three, [N]), { removed: [], frozen: false });
+    const note = Buffer.from("a kept note\n");
+    assert.deepEqual(await provider.putExperience(three, N, note), { written: true, bytes: note.length, digest: sha(note) });
+    assert.deepEqual(readFileSync(join(area(), "experience", `${N}.md`)), note);
+    assert.equal(statSync(join(area(), "experience")).mode & 0o777, 0o700);
+    const [file] = await provider.readExperience(three, [N]);
+    assert.deepEqual([file?.data, file?.bytes, file?.digest, file?.tooLarge], [note, note.length, sha(note), false]);
+    await provider.prepareWorkspace(three, "asg-1", 64);
+    const work = join(data, "workforce/accounts", O, "employees/emp-3/assignments/asg-1/scratch/work");
+    assert.equal(readdirSync(work, { recursive: true }).some((p) => String(p).includes(N)), false, "never seeded into a work tree");
+    writeFileSync(join(work, "out.md"), "work");
+    assert.equal((await provider.publishWorkspace(three, "asg-1", 0, 1)).published, true);
+    assert.deepEqual(readFileSync(join(area(), "experience", `${N}.md`)), note, "a publish never writes over it");
+    assert.equal((await provider.listDesk(three, "", 100)).entries.some((e) => e.name === "experience" || e.name.includes(N)), false, "a person's look into the desk never shows it");
+  });
+
+  test("a file larger than a note may be is left unread; one changed since is read as it now is", async () => {
+    writeFileSync(join(area(), "experience", `${M}.md`), Buffer.alloc(32 * 1024 + 1, 0x41));
+    const [big, changed] = await provider.readExperience(three, [M, N]);
+    assert.deepEqual(big, { id: M, data: null, bytes: 32 * 1024 + 1, digest: null, tooLarge: true });
+    writeFileSync(join(area(), "experience", `${N}.md`), "not what was kept");
+    assert.notEqual((await provider.readExperience(three, [N]))[0]?.digest, changed?.digest);
+  });
+
+  test("its bounds: at most five notes a read, fifty a removal, each named once, a note at most 32 KiB; another sandbox's ids are not found", async () => {
+    await assert.rejects(provider.readExperience(three, ["a", "b", "c", "d", "e", "f"]), /1 to 5 ids/);
+    await assert.rejects(provider.readExperience(three, [N, N]), /names an id twice/);
+    await assert.rejects(provider.readExperience(three, ["../x"]), /identifier/);
+    await assert.rejects(provider.removeExperience(three, Array.from({ length: 51 }, (_, i) => `n${i}`)), /1 to 50 ids/);
+    await assert.rejects(provider.putExperience(three, N, Buffer.alloc(32 * 1024 + 1)), /1 to 32768 bytes/);
+    await assert.rejects(provider.putExperience(three, N, Buffer.alloc(0)), /1 to 32768 bytes/);
+    await assert.rejects(provider.putExperience(three, "../x", Buffer.from("x")), /identifier/);
+    const other = { ...three, sandboxId: "sbx-other" };
+    await assert.rejects(provider.readExperience(other, [N]), code("not_found"));
+    await assert.rejects(provider.putExperience(other, N, Buffer.from("x")), code("not_found"));
+    await assert.rejects(provider.removeExperience(other, [N]), code("not_found"));
+  });
+
+  test("a removal names what it removed; an archived employee's desk is frozen: it takes no note and loses none, and is still read", async () => {
+    assert.deepEqual(await provider.removeExperience(three, [M, "never-there"]), { removed: [M], frozen: false });
+    await provider.archiveEmployee(three);
+    assert.deepEqual(await provider.putExperience(three, M, Buffer.from("m")), experienceRefused("frozen"));
+    assert.deepEqual(await provider.removeExperience(three, [N]), { removed: [], frozen: true });
+    assert.equal(existsSync(join(area(), "experience", `${N}.md`)), true);
+    assert.equal((await provider.readExperience(three, [N]))[0]?.data?.toString("utf8"), "not what was kept");
   });
 });

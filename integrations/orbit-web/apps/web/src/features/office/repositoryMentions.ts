@@ -1,8 +1,9 @@
 // REPOSITORY URL MENTIONS IN A MISSION BRIEF: extracts GitHub and Azure DevOps repository references from free text
 // (the mission goal) and diagnoses which prerequisite is missing when a mentioned repository is not attached to the
-// mission -- keeping access grants, mission attachment, and availability to delegated employees strictly separate.
-// Never attaches a repository or grants access automatically.
-import type { AccessConnector, EmployeeAccess, MissionRepositoryRequest, RepositoryList, SourcesStatus } from "@orbit-web/contracts";
+// mission (0.8.2): the company has not registered it, nobody the work could go to may read it (its department's access,
+// or the employee's own), or its connector is not connected -- keeping access, mission attachment and availability to
+// delegated employees strictly separate. Never attaches a repository or grants access automatically.
+import type { AccessConnector, MissionRepositoryRequest, RepositoryCatalogEntry, SourcesStatus } from "@orbit-web/contracts";
 
 export interface MentionedRepository {
   source: AccessConnector;
@@ -10,17 +11,19 @@ export interface MentionedRepository {
   url: string;
 }
 
+// A registered repository the work may bring (GET /api/missions/target), and whose access lets it.
 export interface OfferedRepository {
   source: AccessConnector;
   id: string;
   fullName: string;
+  readableBy?: "employee" | "department";
 }
 
 export type MentionedRepositoryDiagnosis =
   | { kind: "ready_to_attach"; mention: MentionedRepository; repo: OfferedRepository; delegating: boolean }
   | { kind: "connector_disconnected"; mention: MentionedRepository; delegating: boolean }
-  | { kind: "missing_access_grant"; mention: MentionedRepository; connectorEnabled: boolean }
-  | { kind: "not_listed"; mention: MentionedRepository; delegating: boolean }
+  | { kind: "not_registered"; mention: MentionedRepository }
+  | { kind: "not_readable"; mention: MentionedRepository; delegating: boolean }
   | { kind: "unknown_availability"; mention: MentionedRepository; delegating: boolean };
 
 const URL_RE = /https?:\/\/[^\s<>()[\]"'`]+/gi;
@@ -169,63 +172,32 @@ export function diagnoseUnattachedRepositories(input: {
   chosen: readonly MissionRepositoryRequest[];
   offered: readonly OfferedRepository[];
   delegating: boolean;
-  access: EmployeeAccess | null;
+  // The company's live registered repositories (null: not read, or could not be).
+  catalog: readonly RepositoryCatalogEntry[] | null;
   sources: SourcesStatus | null;
-  listed: Record<AccessConnector, RepositoryList | null>;
   loading: boolean;
 }): MentionedRepositoryDiagnosis[] {
   const out: MentionedRepositoryDiagnosis[] = [];
   for (const mention of input.mentions) {
     if (isMentionAttached(mention, input.chosen, input.offered)) continue;
-
     const offeredMatch = input.offered.find((r) => sameRepo(r, mention)) ?? null;
     if (offeredMatch !== null) {
       out.push({ kind: "ready_to_attach", mention, repo: offeredMatch, delegating: input.delegating });
       continue;
     }
-
     const sourceStatus = input.sources?.sources.find((s) => s.source === mention.source) ?? null;
     if (sourceStatus !== null && sourceStatus.state !== "connected") {
       out.push({ kind: "connector_disconnected", mention, delegating: input.delegating });
       continue;
     }
-
-    if (!input.delegating) {
-      if (input.access !== null) {
-        const grant = input.access.connectors.find((c) => c.connector === mention.source);
-        if (grant === undefined || !grant.enabled) {
-          out.push({ kind: "missing_access_grant", mention, connectorEnabled: false });
-          continue;
-        }
-        if (grant.repositories !== null) {
-          // Granted only specific repositories, and this one was not among offeredMatch.
-          out.push({ kind: "missing_access_grant", mention, connectorEnabled: true });
-          continue;
-        }
-        // Granted every repository on the connector: check whether the connector listing has loaded.
-        if (input.listed[mention.source] !== null) {
-          out.push({ kind: "not_listed", mention, delegating: false });
-          continue;
-        }
-        if (input.loading) continue;
-        out.push({ kind: "unknown_availability", mention, delegating: false });
-        continue;
-      }
-      if (input.loading) continue;
-      out.push({ kind: "unknown_availability", mention, delegating: false });
+    if (input.loading) continue;
+    if (input.catalog === null) {
+      out.push({ kind: "unknown_availability", mention, delegating: input.delegating });
       continue;
     }
-
-    // Delegating (CEO or Department): attachment draws from connected account repositories.
-    if (sourceStatus !== null && sourceStatus.state === "connected") {
-      if (input.listed[mention.source] !== null) {
-        out.push({ kind: "not_listed", mention, delegating: true });
-        continue;
-      }
-      if (input.loading) continue;
-    }
-    if (input.loading) continue;
-    out.push({ kind: "unknown_availability", mention, delegating: true });
+    // Registered but not offered: nobody the work could go to may read it (at its default branch).
+    if (input.catalog.some((r) => sameRepo(r, mention))) out.push({ kind: "not_readable", mention, delegating: input.delegating });
+    else out.push({ kind: "not_registered", mention });
   }
   return out;
 }

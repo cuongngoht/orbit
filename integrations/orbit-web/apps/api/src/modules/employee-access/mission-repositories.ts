@@ -1,56 +1,85 @@
-// A MISSION'S REPOSITORIES, held to its employee's grants: asked when the work is given (each one as the connector
-// lists it now, and only one the employee may use on that connector -- every repository or the ones chosen), kept in
-// workforce.connection_grants as the MISSION's grants (one row per repository, "<connector>.repository"), and read back.
-import { randomUUID } from "node:crypto";
+// A MISSION'S REPOSITORIES (0.8.2): each one a repository the company REGISTERED (its catalog), held when the work is given
+// to what the access resolver lets read it -- the employee the work is given to, or, for work its receiver passes on, the
+// departments it may pass it to (a department's work: that department; an appointed manager's: the department it
+// manages; the CEO's: any department in office) -- at the branch asked (else the repository's default), kept in
+// workforce.mission_repositories, and read back. What is kept names a repository, never a grant: each attempt is held
+// again, at its start, to what ITS employee may read then (repository-bundler.ts), and the access watch stops an attempt
+// whose repository is no longer its employee's to read.
 import { HttpStatus, Inject, Injectable } from "@nestjs/common";
-import { ACCESS_CONNECTOR_LABELS, type MissionRepositoryRequest } from "@orbit-web/contracts";
+import { ACCESS_CONNECTOR_LABELS, branchAllowed, type MissionRepositoryOffer, type MissionRepositoryRequest, type RepositoryCatalogEntry } from "@orbit-web/contracts";
 import { ApiError } from "../../common/errors.js";
-import type { MissionRepositories, MissionRepository } from "../../contexts/work/application/mission-repositories.port.js";
-import { Db, jsonParam } from "../../infra/db/db.js";
+import type { MissionRepositories, MissionRepository, RepositoryHolders } from "../../contexts/work/application/mission-repositories.port.js";
 import { SourcesService } from "../sources/sources.module.js";
-import { inScope } from "./connector-text.js";
-import { ConnectionGrantStore } from "./grants.store.js";
+import { AccessStore } from "./access.store.js";
+import { EffectiveAccessService, readable, type AccessMap } from "./effective-access.service.js";
 
-const OPERATION = /^(github|azure)\.repository$/;
+const repositoryOf = (entry: RepositoryCatalogEntry, branch: string | null): MissionRepository => ({ repositoryId: entry.id, source: entry.source, id: entry.externalId, fullName: entry.fullName, owner: entry.owner, project: entry.project, name: entry.name, branch });
+
+// Whether one holder's map lets the repository be read at that branch (null: the default branch, which must then be known
+// where the holder may read only some branches).
+function readsAt(map: AccessMap, entryId: string, branch: string | null): boolean {
+  const held = map.repositories.find((r) => r.entry.id === entryId);
+  if (held === undefined || !readable(held.access)) return false;
+  return branch === null ? held.access.branches.length === 0 : branchAllowed(held.access, branch);
+}
 
 @Injectable()
 export class MissionRepositoryGrants implements MissionRepositories {
   constructor(
-    @Inject(Db) private readonly db: Db,
-    @Inject(ConnectionGrantStore) private readonly grants: ConnectionGrantStore,
+    @Inject(AccessStore) private readonly store: AccessStore,
+    @Inject(EffectiveAccessService) private readonly access: EffectiveAccessService,
     @Inject(SourcesService) private readonly sources: SourcesService,
   ) {}
 
-  async resolve(orbitId: string, employeeId: string, asked: readonly MissionRepositoryRequest[], allowDelegated = false): Promise<MissionRepository[]> {
-    const live = allowDelegated ? null : await this.grants.live(orbitId, employeeId);
+  async resolve(orbitId: string, employeeId: string, asked: readonly MissionRepositoryRequest[], via: RepositoryHolders = []): Promise<MissionRepository[]> {
+    if (asked.length === 0) return [];
+    const maps = await this.holders(orbitId, employeeId, via);
     const out: MissionRepository[] = [];
     for (const r of asked) {
       const label = ACCESS_CONNECTOR_LABELS[r.source];
-      const grant = live?.get(r.source);
-      if (!allowDelegated && grant === undefined) throw new ApiError(HttpStatus.FORBIDDEN, "repository_not_granted", `This employee may not use ${label}: let it on its Access page (Office → the employee → Access) first.`);
-      const repo = await this.sources.authorized(r.source, r.id);
-      if (!allowDelegated && grant !== undefined && !inScope(grant.repositories, { owner: repo.owner, project: repo.project, name: repo.name })) throw new ApiError(HttpStatus.FORBIDDEN, "repository_not_granted", `${repo.fullName} is not among the repositories this employee may use on ${label}: change that on its Access page first.`);
-      out.push({ source: r.source, id: repo.id, fullName: repo.fullName, owner: repo.owner, project: repo.project, name: repo.name, branch: r.branch });
+      const entry = await this.store.entryOf(orbitId, r.source, r.id);
+      if (entry === null || entry.archivedAt !== null) throw new ApiError(HttpStatus.FORBIDDEN, "repository_not_registered", `${r.id} is not a repository the company registered on ${label}: a person registers it (Office → Company settings → Repositories) and lets its departments use it first.`);
+      const branch = r.branch ?? entry.defaultBranch;
+      if (!maps.some((m) => readsAt(m, entry.id, branch))) {
+        const who = via === "all" ? "Neither this employee nor any department may" : via.length > 0 ? "Neither this employee nor the department it passes the work to may" : "This employee may not";
+        throw new ApiError(HttpStatus.FORBIDDEN, "repository_not_granted", `${who} read ${entry.fullName}${branch === null ? "" : ` at ${branch}`}: change that in its department's access (or the employee's own Access page) first.`);
+      }
+      // The connector must still list it: an attempt clones it through the connector's sign-in.
+      await this.sources.authorized(entry.source, entry.externalId);
+      out.push(repositoryOf(entry, r.branch));
+    }
+    return out;
+  }
+
+  async offered(orbitId: string, employeeId: string, via: RepositoryHolders = []): Promise<MissionRepositoryOffer[]> {
+    const catalog = await this.store.catalog(orbitId);
+    if (catalog.length === 0) return [];
+    const [own, ...departments] = await this.holderMaps(orbitId, employeeId, via);
+    const out: MissionRepositoryOffer[] = [];
+    for (const entry of catalog) {
+      const readableBy = own !== null && readsAt(own, entry.id, entry.defaultBranch) ? "employee" : departments.some((m) => m !== null && readsAt(m, entry.id, entry.defaultBranch)) ? "department" : null;
+      if (readableBy !== null) out.push({ source: entry.source, id: entry.externalId, fullName: entry.fullName, defaultBranch: entry.defaultBranch, readableBy });
     }
     return out;
   }
 
   async keep(orbitId: string, missionId: string, repositories: readonly MissionRepository[], by: string): Promise<void> {
-    for (const r of repositories) {
-      await this.db.query(
-        `INSERT INTO workforce.connection_grants (id, account_id, grantee_kind, grantee_id, operation, scope, created_by, created_at)
-         VALUES ($1, $2, 'mission', $3, $4, $5::jsonb, $6, now())`,
-        [randomUUID(), orbitId, missionId, `${r.source}.repository`, jsonParam(r), by],
-      );
-    }
+    await this.store.keepMissionRepositories(orbitId, missionId, repositories.map((r) => ({ repositoryId: r.repositoryId, branch: r.branch })), by);
   }
 
   async of(orbitId: string, missionId: string): Promise<MissionRepository[]> {
-    const rows = await this.db.query(
-      `SELECT operation, scope FROM workforce.connection_grants
-        WHERE account_id = $1 AND grantee_kind = 'mission' AND grantee_id = $2 AND revoked_at IS NULL ORDER BY created_at, id`,
-      [orbitId, missionId],
-    );
-    return rows.filter((r) => OPERATION.test(String(r.operation))).map((r) => (typeof r.scope === "string" ? JSON.parse(r.scope) : r.scope) as MissionRepository);
+    return (await this.store.missionRepositories(orbitId, missionId)).map((r) => repositoryOf(r.entry, r.branch));
+  }
+
+  // Whose access the repositories are held to: the employee's own, and the departments' the work may be passed to.
+  private async holders(orbitId: string, employeeId: string, via: RepositoryHolders): Promise<AccessMap[]> {
+    return (await this.holderMaps(orbitId, employeeId, via)).filter((m): m is AccessMap => m !== null);
+  }
+
+  // The employee's own map first (null: it holds nothing now), then each department's.
+  private async holderMaps(orbitId: string, employeeId: string, via: RepositoryHolders): Promise<(AccessMap | null)[]> {
+    const own = (await this.access.ofEmployee(orbitId, employeeId))?.map ?? null;
+    const departments = via === "all" ? (await this.access.ofDepartments(orbitId)).map((d) => d.map) : await Promise.all(via.map((id) => this.access.ofDepartment(orbitId, id)));
+    return [own, ...departments];
   }
 }

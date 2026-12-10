@@ -1,11 +1,13 @@
 // AN EMPLOYEE'S ASKS OF THE ACCOUNT'S CONNECTORS, made by Orbit Web with the installation's own sign-ins -- GitHub CLI's
 // (`gh api`) and the Azure CLI's (`az rest`, Azure DevOps' resource) -- on the control plane: the sign-in never reaches an
-// employee's sandbox. Each ask is held to what the employee was let use (the connector, and every repository or the
-// chosen ones -- an Azure DevOps project's work items and wiki with a chosen repository's project), then decided by the
-// account's policy (`tool.connector`, the repository or project its resource), recorded, and answered as data the
-// employee must not take instructions from, cut to a size. Reads only: nothing here writes to a repository or a board.
+// employee's sandbox. Each ask is held to what the employee holds of the company's REGISTERED repositories (0.8.2: the
+// access resolver, every layer read again at each ask -- connector-access.ts): a repository it may read, an Azure DevOps
+// project's work items and wiki when it may read one of the project's repositories, a file at a branch its access lets;
+// then decided by the account's policy (`tool.connector`, the repository or project its resource), recorded, and answered
+// as data the employee must not take instructions from, cut to a size. Reads only: a write is proposed
+// (connector-writes.ts), and only where the employee may write.
 import { Inject, Injectable } from "@nestjs/common";
-import { ACCESS_CONNECTOR_LABELS, type AccessConnector } from "@orbit-web/contracts";
+import { ACCESS_CONNECTOR_LABELS, ACCESS_CONNECTORS, type AccessConnector } from "@orbit-web/contracts";
 import type { AppConfig } from "../../config/config.js";
 import type { ConnectorTools } from "../../contexts/execution/application/connector-tools.port.js";
 import type { ToolAnswer, ToolSpec } from "../../contexts/execution/application/tools.service.js";
@@ -16,9 +18,10 @@ import { redactSecrets } from "../../infra/security/redact.js";
 import type { GovernanceContext } from "../auth/principal.js";
 import { PolicyService } from "../governance/policy.service.js";
 import { AZURE_DEVOPS_RESOURCE } from "../sources/azure-parse.js";
-import { inScope, parseWorkItemUrl, untrusted, workItemText } from "./connector-text.js";
+import { ofConnector, readOf, refRefusal, writeRefusal } from "./connector-access.js";
+import { parseWorkItemUrl, untrusted, workItemText } from "./connector-text.js";
 import { ConnectorWrites, type ConnectorWrite } from "./connector-writes.js";
-import { ConnectionGrantStore } from "./grants.store.js";
+import { EffectiveAccessService, readable, writable } from "./effective-access.service.js";
 import { asked, asking, type Asks } from "./provider-asks.js";
 
 const obj = (properties: Record<string, unknown>, required: string[]): Record<string, unknown> => ({ type: "object", properties, required, additionalProperties: false });
@@ -112,6 +115,10 @@ type Json = Record<string, unknown>;
 const isRecord = (v: unknown): v is Json => typeof v === "object" && v !== null && !Array.isArray(v);
 const text = (v: unknown, name: string, max = 4000): string => (typeof v === "string" && v.trim() !== "" && v.length <= max ? v.trim() : refuse(`${name} is required (text of at most ${max} characters).`));
 const named = (v: unknown, name: string, pattern = NAME): string => (typeof v === "string" && pattern.test(v.trim()) ? v.trim() : refuse(`${name} must be a plain name.`));
+// A branch, tag or commit as git names one (release/1.2 included): git's own characters, never a leading "-" or "/",
+// "..", "//", "@{", a trailing "/" or ".lock".
+const REF = /^(?![-/])(?!.*(?:\.\.|\/\/|@\{))[A-Za-z0-9._/+-]{1,255}(?<!\/|\.lock)$/;
+const refNamed = (v: unknown, name: string): string => (typeof v === "string" && REF.test(v.trim()) ? v.trim() : refuse(`${name} must be a branch, tag or commit as git names it.`));
 const number = (v: unknown, name: string): number => (typeof v === "number" && Number.isInteger(v) && v > 0 && v < 1e10 ? v : refuse(`${name} must be a positive whole number.`));
 // A path inside a repository: no way above its root.
 const repoPath = (v: unknown): string => {
@@ -131,50 +138,67 @@ export class ConnectorBroker implements ConnectorTools {
   constructor(
     @Inject(APP_CONFIG) private readonly config: AppConfig,
     @Inject(PROCESS_PORT) private readonly process: ProcessPort,
-    @Inject(ConnectionGrantStore) private readonly grants: ConnectionGrantStore,
+    @Inject(EffectiveAccessService) private readonly access: EffectiveAccessService,
     @Inject(PolicyService) private readonly policy: PolicyService,
     @Inject(ConnectorWrites) private readonly writes: ConnectorWrites,
   ) {}
 
+  // A connector's tools while the employee may read one of the company's repositories on it; its write tools while it may
+  // write to one.
   async tools(orbitId: string, employeeId: string): Promise<ToolSpec[]> {
-    const live = await this.grants.live(orbitId, employeeId);
-    return [...live.entries()].flatMap(([c, g]) => [...TOOLS[c], ...(g.write ? WRITE_TOOLS[c] : [])]);
+    const map = (await this.access.ofEmployee(orbitId, employeeId))?.map;
+    if (map === undefined) return [];
+    return ACCESS_CONNECTORS.flatMap((c) => {
+      const repos = ofConnector(map, c);
+      return [...(repos.some((r) => readable(r.access)) ? TOOLS[c] : []), ...(repos.some((r) => writable(r.access)) ? WRITE_TOOLS[c] : [])];
+    });
   }
 
   owns(name: string): boolean {
     return NAMES.has(name);
   }
 
-  // The grant is told as used (ToolAnswer.uses) only when its provider was asked (provider-asks.ts): a call refused before
-  // the ask -- a bad argument, no grant, outside it, the policy's word -- was answered without it.
+  // What was used is told (ToolAnswer.uses) only when its provider was asked (provider-asks.ts): a call refused before the
+  // ask -- a bad argument, nothing held, the policy's word -- was answered without it. A call on one repository used that
+  // repository (repository:<catalog entry>); a call on an Azure DevOps project, the connector.
   async call(ctx: GovernanceContext, orbitId: string, employeeId: string, name: string, args: Record<string, unknown>): Promise<ToolAnswer> {
     const connector: AccessConnector = name.startsWith("github_") ? "github" : "azure";
     const asks: Asks = { asked: false };
-    const told = (a: ToolAnswer): ToolAnswer => (asks.asked ? { ...a, uses: [`connector:${connector}`] } : a);
+    const used = { scope: `connector:${connector}` };
+    const told = (a: ToolAnswer): ToolAnswer => (asks.asked ? { ...a, uses: [used.scope] } : a);
     try {
-      return told(await asking(asks, () => this.answered(ctx, orbitId, employeeId, connector, name, args)));
+      return told(await asking(asks, () => this.answered(ctx, orbitId, employeeId, connector, name, args, used)));
     } catch (err) {
       if (err instanceof Refusal) return told(answer(err.message, true));
       throw err;
     }
   }
 
-  private async answered(ctx: GovernanceContext, orbitId: string, employeeId: string, connector: AccessConnector, name: string, args: Json): Promise<ToolAnswer> {
+  private async answered(ctx: GovernanceContext, orbitId: string, employeeId: string, connector: AccessConnector, name: string, args: Json, used: { scope: string }): Promise<ToolAnswer> {
     const label = ACCESS_CONNECTOR_LABELS[connector];
-    const grant = (await this.grants.live(orbitId, employeeId)).get(connector);
-    if (grant === undefined) refuse(`You were not let use ${label}: a person lets you on your Access page (Office → your page → Access).`);
+    const map = (await this.access.ofEmployee(orbitId, employeeId))?.map;
+    if (map === undefined || !ofConnector(map, connector).some((r) => readable(r.access))) refuse(`You may use no repository of the company on ${label}: a person lets you (its department's access, or yours on your Access page).`);
     const target = this.targetOf(name, args);
-    if (!inScope(grant?.repositories ?? null, target)) refuse(`${this.said(target)} is not among the repositories you were let use on ${label}.`);
+    const read = readOf(map as NonNullable<typeof map>, connector, target);
+    if (read.refusal !== null) refuse(read.refusal);
+    if (read.repository !== null) used.scope = `repository:${read.repository.entry.id}`;
     const resource = connector === "github" ? `github:${target.owner}/${target.name ?? ""}` : `azure-devops:${target.owner}/${target.project ?? ""}`;
     const decision = await this.policy.decide(ctx, { action: "tool.connector", resource, scope: "ACCOUNT_EMPLOYEE", params: { connector: resource }, grant: "held" });
     if (decision.verdict !== "allow") refuse(`The account's policy in effect does not let you use ${resource} (${decision.reasonCodes.join(", ") || decision.verdict}; decision ${decision.decisionId}).`);
-    // A write passes every gate a read does first (above: the grant, its scope, the policy's word on this resource),
-    // then its own: let write, the item its project's, and the write's own decision (connector-writes.ts).
+    // A write passes every gate a read does first (above: what is held, the policy's word on this resource), then its
+    // own: what it may write (a branch it may write, never a protected one), the item its project's, and the write's own
+    // decision (connector-writes.ts).
     if (WRITE_NAMES.has(name)) {
-      if (grant?.write !== true) refuse(`You were let read ${label}, not write to it: a person lets you write on your Access page.`);
       const write = this.writeOf(name, args, target);
+      const why = writeRefusal(map as NonNullable<typeof map>, write);
+      if (why !== null) refuse(why);
       if (write.connector === "azure" && write.operation !== "pull_request") await this.ownItem(write.owner, write.container, write.item);
       return this.writes.propose(ctx, write);
+    }
+    if (read.repository !== null && (name === "github_file" || name === "azure_devops_file")) {
+      const ref = name === "github_file" ? args.ref : args.branch;
+      const why = refRefusal(read.repository, ref === undefined || ref === null ? null : refNamed(ref, name === "github_file" ? "ref" : "branch"));
+      if (why !== null) refuse(why);
     }
     return answer(await this.ask(name, args, target));
   }
@@ -207,10 +231,6 @@ export class ConnectorBroker implements ConnectorTools {
     return { connector: "azure", operation: "comment", owner: t.owner, container: t.project ?? "", item: id, value: text(args.text, "text", 8000) };
   }
 
-  private said(t: Target): string {
-    return t.project === null ? `${t.owner}/${t.name ?? ""}` : t.name === undefined ? `The project ${t.owner}/${t.project}` : `${t.owner}/${t.project}/${t.name}`;
-  }
-
   // What an ask reaches: a GitHub repository, an Azure DevOps project, or one of its repositories.
   private targetOf(name: string, args: Json): Target {
     if (name.startsWith("github_")) {
@@ -234,7 +254,7 @@ export class ConnectorBroker implements ConnectorTools {
       case "github_pull_request":
         return this.githubPull(`${t.owner}/${t.name ?? ""}`, number(args.number, "number"));
       case "github_file":
-        return this.githubFile(`${t.owner}/${t.name ?? ""}`, repoPath(args.path), args.ref === undefined ? null : named(args.ref, "ref"));
+        return this.githubFile(`${t.owner}/${t.name ?? ""}`, repoPath(args.path), args.ref === undefined ? null : refNamed(args.ref, "ref"));
       case "azure_devops_work_item": {
         const id = typeof args.url === "string" ? (parseWorkItemUrl(args.url)?.id ?? 0) : number(args.id, "id");
         return this.workItem(t.owner, t.project ?? "", id);
@@ -244,7 +264,7 @@ export class ConnectorBroker implements ConnectorTools {
       case "azure_devops_wiki_page":
         return this.wiki(t.owner, t.project ?? "", named(args.wiki, "wiki"), `/${repoPath(args.path)}`);
       case "azure_devops_file":
-        return this.azureFile(t.owner, t.project ?? "", t.name ?? "", repoPath(args.path), args.branch === undefined ? null : named(args.branch, "branch"));
+        return this.azureFile(t.owner, t.project ?? "", t.name ?? "", repoPath(args.path), args.branch === undefined ? null : refNamed(args.branch, "branch"));
       default:
         return refuse(`There is no tool named ${name}.`);
     }

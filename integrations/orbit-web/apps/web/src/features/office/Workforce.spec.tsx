@@ -228,7 +228,7 @@ describe("the office: who leads it, and what its employees run on by default", (
     expect(within(legal).getByText("Suspended")).toBeInTheDocument();
     // A suspended manager is reinstated, never suspended again.
     await userEvent.click(within(legal).getByRole("button", { name: "Leadership actions for Legal" }));
-    expect((await screen.findAllByRole("menuitem")).map((m) => m.textContent)).toEqual(["Replace", "Reinstate", "Revoke", "Execution defaults"]);
+    expect((await screen.findAllByRole("menuitem")).map((m) => m.textContent)).toEqual(["Replace", "Reinstate", "Revoke", "Department settings", "Execution defaults"]);
     await userEvent.keyboard("{Escape}");
     await userEvent.click(within(ceo).getByRole("button", { name: "CEO appointment actions" }));
     await userEvent.click(await screen.findByRole("menuitem", { name: "Appoint" }));
@@ -699,5 +699,20 @@ describe("the office: who leads it, and what its employees run on by default", (
     await waitFor(() => expect(rosterReads(api).some((c) => c.path.includes("status=waiting"))).toBe(true));
     const ana = await screen.findByRole("article", { name: "Ana" });
     expect(within(ana).getByText("Waiting for your answer")).toBeInTheDocument();
+  });
+});
+
+describe("the company's and a department's settings (0.8.2)", () => {
+  test("open from the office's menus: the company's from its settings menu, a department's from its leadership actions", async () => {
+    fakeApi()
+      .on("GET", "/api/connections", () => connectionsView())
+      .on("GET", "/api/office/roster", () => roster());
+    const go = show();
+    await userEvent.click(await screen.findByRole("button", { name: "Manage office settings and structure" }));
+    await userEvent.click(await screen.findByRole("menuitem", { name: "Company settings" }));
+    expect(go).toHaveBeenCalledWith("company");
+    await userEvent.click(within(await screen.findByRole("region", { name: "Leadership" })).getByRole("button", { name: "Leadership actions for Accounting" }));
+    await userEvent.click(await screen.findByRole("menuitem", { name: "Department settings" }));
+    expect(go).toHaveBeenCalledWith("department", DEPT_ACCOUNTING);
   });
 });

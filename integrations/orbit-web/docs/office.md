@@ -84,8 +84,9 @@ flowchart LR
 - **Automation** (`contexts/automation`, migrations 10–11): signed webhook sources, internal completion events,
   automation grants, trigger rules, and trigger executions (`origin.kind = "trigger"` with causal depth bounds).
 - **Email** (`contexts/email`, migrations 12–14): OAuth-connected Microsoft and Google mailboxes (tokens sealed at rest),
-  per-employee folder grants (`email_search` / `email_read`), watched-folder automation sources, and governed outbound
-  mail proposals (`email.send`).
+  folder grants to a department (every member reads through it) or to one employee (in its department's place)
+  (`email_search` / `email_read`; `ReadableMailboxes` holds each to the access resolver), watched-folder automation
+  sources, and governed outbound mail proposals (`email.send`).
 - **Delivery** (`contexts/delivery`, migration 15): immutable external destination revisions (account recipients, signed
   webhooks, mailbox mail) attached to mission templates; accepted results are sent once via durable `JobQueue` jobs
   under policy, with owner reconciliation.
@@ -96,6 +97,21 @@ flowchart LR
 - **Performance** (`contexts/performance`): single-snapshot read-only measures (`performance.read`) across company,
   departments, and employees over closed windows (`7d`, `30d`, `90d`, `all`), reporting honest `null` rates on zero
   denominators.
+- **Access** (`contexts/workforce/domain/access.ts`, `modules/employee-access`, migration 1): ONE resolver,
+  `resolveAccess`, decides what an employee holds of each repository the company registered
+  (`workforce.repository_catalog`), each MCP server and each mailbox, from the rules of `workforce.access_rules`, read
+  live at every use and never copied down: not employed or not usable → nothing; the company's ceiling at *No access*
+  → nothing (a mandatory restriction); the company's default; the department's mode, then the employee's own (a
+  restriction, or an exception) replace it (*Inherit* does not); a restriction only lowers; the company's ceiling caps;
+  a temporary assistant never holds more than its lead. Branch lists only narrow, and the company's protected branches
+  are never written to. *Read & write* lets an employee propose writes (each still `connector.write`'s), never push,
+  merge or deploy. Every reader asks it (`EffectiveAccessService`): the Access, Company settings and Department settings
+  pages, a mission's repositories (`MissionRepositoryGrants`: registered, and readable by its receiver or the
+  departments it may pass the work to), an attempt's clone, the connector and knowledge tools, the mailbox tools, the
+  access watch and an experience's dependencies. A hire holds nothing of its own; registering a repository grants
+  nobody anything. A change of a rule (`access.manage`, people only, at the version read: `stale_rule`) or a transfer
+  fires `AccessHooks`: live attempts holding what is no longer theirs stop (`ACCESS_REVOKED`), and experience notes
+  resting on it are quarantined.
 - **Objectives** (`contexts/objectives`, migration 17): company and department OKRs (`#/objectives`), manual and
   live-performance key results, append-only `objectives.evaluations` (manual or scheduled `objective.evaluate` durable
   jobs), and governed work proposals (`objective.propose` / `objective.manage`) that spawn missions with

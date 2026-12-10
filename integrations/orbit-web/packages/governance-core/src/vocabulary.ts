@@ -111,7 +111,7 @@ export const ACTIONS = {
   "artifact.publish": { summary: "Publish a handoff's files as immutable artifacts of the account.", subject: "resources", enforcement: "control", sensitive: false, ceiling: NOT_EXTERNAL, fingerprint: ["assignment"] },
   "notification.send": { summary: "Deliver an accepted result to a recipient.", subject: "resources", enforcement: "control", sensitive: true, ceiling: NOT_EXTERNAL, fingerprint: ["recipient", "digest"] },
   "budget.change": { summary: "Change the account's resource budget (never above the operator's authorization).", subject: "resources", enforcement: "control", sensitive: false, ceiling: PEOPLE_ONLY, fingerprint: ["account"] },
-  "connection.manage": { summary: "Add, change, sign out or remove an AI connection, an MCP server or a mailbox of the account, or change what an employee may use of its connectors.", subject: "credentials", enforcement: "control", sensitive: true, ceiling: PEOPLE_ONLY, fingerprint: ["connection"] },
+  "connection.manage": { summary: "Add, change, sign out or remove an AI connection, an MCP server or a mailbox of the account, or an employee's own grant of a mailbox.", subject: "credentials", enforcement: "control", sensitive: true, ceiling: PEOPLE_ONLY, fingerprint: ["connection"] },
   // GOVERNED AUTONOMOUS OPERATIONS (0.8.2): work an external system or an event brings in, results delivered outside the
   // office, mail, what an employee learns, how it performs and what the company aims for -- each its own action, decided
   // as every other. An action that can wait for a person names the intent it is about (its own id) in its fingerprint,
@@ -133,6 +133,9 @@ export const ACTIONS = {
   // 0.8.2 operational hardening: the company's records -- the accepted work it keeps (corporate and department records).
   "records.read": { summary: "Read the company's records: accepted documents, their provenance and their files.", subject: "resources", enforcement: "control", sensitive: true, ceiling: PEOPLE_ONLY, fingerprint: ["record"] },
   "records.manage": { summary: "Change how the company keeps a record (its classification, its retention) or publish it again.", subject: "governance", enforcement: "control", sensitive: false, ceiling: PEOPLE_ONLY, fingerprint: ["record"] },
+  // 0.8.2 operational hardening: what the company's employees may use of its repositories, MCP servers and mailboxes --
+  // the repository catalog, the company's and each department's access, an employee's restriction or exception.
+  "access.manage": { summary: "Set what the company's employees may use: register its repositories, and set the company's, a department's or an employee's access to a repository, an MCP server or a mailbox.", subject: "governance", enforcement: "control", sensitive: true, ceiling: PEOPLE_ONLY, fingerprint: ["account"] },
 } as const satisfies Record<string, ActionSpec>;
 
 export type ActionKind = keyof typeof ACTIONS;

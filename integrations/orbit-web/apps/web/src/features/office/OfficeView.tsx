@@ -4,7 +4,7 @@
 // (`#/office/...`, the workforce's filters included), so a reload or a link comes back to it. Nothing here needs an AI
 // connection to open: hiring and work say where to connect one.
 import { Button, Text, makeStyles, mergeClasses, shorthands, tokens } from "@fluentui/react-components";
-import { ArrowLeft20Regular, DataTrending16Regular, Navigation20Regular } from "@fluentui/react-icons";
+import { ArrowLeft20Regular, DataTrending16Regular, Navigation20Regular, ShieldLock16Regular } from "@fluentui/react-icons";
 import type { AuthAccount } from "@orbit-web/contracts";
 import { useCallback, useState, type ReactElement } from "react";
 import {
@@ -21,6 +21,8 @@ import {
 import { isAutomationPage, officeParamsKey, type AutomationPage as AutomationPlace, type OfficeGo, type OfficeKeep, type OfficePage, type OfficeParams } from "../../hooks/useHashRoute";
 import { useViewport } from "../../hooks/useViewport";
 import { useI18n, type MessageKey } from "../../i18n";
+import { CompanySettingsPage } from "./CompanySettingsPage";
+import { DepartmentSettingsPage } from "./DepartmentSettingsPage";
 import { EmployeePage } from "./EmployeePage";
 import { InboxPage } from "./InboxPage";
 import { MissionPage } from "./MissionPage";
@@ -41,6 +43,7 @@ const NAV: { page: OfficePage; labelKey: MessageKey; tone: IconTone; icon: (acti
   { page: "inbox", labelKey: "office.nav.inbox", tone: "warning", icon: (active) => <InboxActionIcon size={16} active={active} /> },
   { page: "performance", labelKey: "office.nav.performance", tone: "teal", icon: () => <DataTrending16Regular /> },
   { page: "automation", labelKey: "office.nav.automation", tone: "teal", icon: (active) => <ScheduleIcon size={16} active={active} /> },
+  { page: "company", labelKey: "office.nav.company", tone: "neutral", icon: () => <ShieldLock16Regular /> },
 ];
 
 const TOP_LEVEL: readonly OfficePage[] = NAV.map((n) => n.page);
@@ -52,7 +55,9 @@ const TITLE_KEYS: Record<OfficePage, MessageKey> = {
   inbox: "office.nav.inbox",
   performance: "office.nav.performance",
   automation: "office.nav.automationSchedules",
+  company: "office.nav.company",
   employee: "office.nav.employee",
+  department: "office.nav.department",
   mission: "office.nav.mission",
 };
 
@@ -150,6 +155,8 @@ const useStyles = makeStyles({
 function Page({ page, item, tab, params, opened, go, keep, account }: { page: OfficePage; item: string | null; tab: string | null; params: OfficeParams | null; opened: string; go: Go; keep: OfficeKeep; account: AuthAccount | null }) {
   if (page === "employee" && item !== null) return <EmployeePage key={item} id={item} tab={tab} go={go} />;
   if (page === "mission" && item !== null) return <MissionPage key={item} id={item} tab={tab} go={go} />;
+  if (page === "department" && item !== null) return <DepartmentSettingsPage key={item} id={item} section={tab} go={go} />;
+  if (page === "company") return <CompanySettingsPage section={item} go={go} />;
   if (page === "workforce") return <WorkforcePage key={opened} params={params} go={go} keep={keep} account={account} />;
   if (page === "work") return <WorkPage go={go} />;
   if (page === "inbox") return <InboxPage key={opened} params={params} go={go} keep={keep} />;
@@ -231,10 +238,10 @@ export function OfficeView({
   );
   // Where a detail screen was opened from (with the workforce's filters then), so Back returns there.
   const [origin, setOrigin] = useState<Origin | null>(null);
-  const detail = page === "employee" || page === "mission";
+  const detail = page === "employee" || page === "mission" || page === "department";
   const goTracked: Go = (...args) => {
     const [nextPage] = args;
-    if (!detail && (nextPage === "employee" || nextPage === "mission")) setOrigin({ page, item, params });
+    if (!detail && (nextPage === "employee" || nextPage === "mission" || nextPage === "department")) setOrigin({ page, item, params });
     else if (TOP_LEVEL.includes(nextPage)) setOrigin(null);
     go(...args);
   };

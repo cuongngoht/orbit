@@ -313,32 +313,14 @@ export class ExperienceRepository {
     return rows.map((r) => String(r.id));
   }
 
-  // What a note rests on that its employee is not let use now: a connector's reads or a knowledge base whose grant to it
-  // was revoked or ran out, a mailbox likewise, a share of its mission's data that was revoked. A connector stands only
-  // while its employee holds a grant of its own: one used through its mission's repositories alone is not its to keep.
-  async ungranted(orbitId: string, employeeId: string, scopes: readonly string[]): Promise<string[]> {
+  // Of these shares of a mission's data (`share:<id>`), the ones revoked or gone (what a note resting on one no longer has).
+  async revokedShares(orbitId: string, scopes: readonly string[]): Promise<string[]> {
     if (scopes.length === 0) return [];
     const rows = await this.db.query(
-      `SELECT d FROM unnest($3::text[]) AS d
-        WHERE NOT CASE
-          WHEN d ~ '^connector:(github|azure)$' THEN EXISTS (
-            SELECT 1 FROM workforce.connection_grants g
-             WHERE g.account_id = $1 AND g.grantee_kind = 'employee' AND g.grantee_id = $2 AND g.operation = substr(d, 11) || '.read'
-               AND g.revoked_at IS NULL AND (g.expires_at IS NULL OR g.expires_at > now()))
-          WHEN d ~ '^knowledge:[0-9a-f-]{36}$' THEN EXISTS (
-            SELECT 1 FROM workforce.connection_grants g
-             WHERE g.account_id = $1 AND g.grantee_kind = 'employee' AND g.grantee_id = $2 AND g.operation = 'mcp:' || substr(d, 11) || '.read'
-               AND g.revoked_at IS NULL AND (g.expires_at IS NULL OR g.expires_at > now()))
-          WHEN d ~ '^mailbox:[0-9a-f-]{36}$' THEN EXISTS (
-            SELECT 1 FROM email.mailbox_grants m
-             WHERE m.account_id = $1 AND m.employee_id = $2 AND m.connection_id = substr(d, 9)::uuid
-               AND m.revoked_at IS NULL AND (m.expires_at IS NULL OR m.expires_at > now()))
-          WHEN d ~ '^share:[0-9a-f-]{36}$' THEN EXISTS (
-            SELECT 1 FROM workforce.data_shares s WHERE s.account_id = $1 AND s.id = substr(d, 7)::uuid AND s.revoked_at IS NULL)
-          ELSE false
-        END
+      `SELECT d FROM unnest($2::text[]) AS d
+        WHERE NOT EXISTS (SELECT 1 FROM workforce.data_shares s WHERE s.account_id = $1 AND s.id = substr(d, 7)::uuid AND s.revoked_at IS NULL)
         ORDER BY d`,
-      [orbitId, employeeId, [...scopes]],
+      [orbitId, [...scopes]],
     );
     return rows.map((r) => String(r.d));
   }
@@ -511,7 +493,10 @@ export class ExperienceRepository {
             [orbitId],
           )
         : await this.db.query(
-            "SELECT id, employee_id, name, state, dependencies FROM intelligence.experiences WHERE account_id = $1 AND employee_id = $2 AND state IN ('accepted', 'published', 'active') AND cardinality(dependencies) > 0 ORDER BY created_at, id",
+            // Its own notes, and those of the temporary assistants it engaged (whose access its own bounds).
+            `SELECT id, employee_id, name, state, dependencies FROM intelligence.experiences
+              WHERE account_id = $1 AND (employee_id = $2 OR employee_id IN (SELECT e.id FROM workforce.employees e WHERE e.account_id = $1 AND e.engaged_by = $2))
+                AND state IN ('accepted', 'published', 'active') AND cardinality(dependencies) > 0 ORDER BY employee_id, created_at, id`,
             [orbitId, employeeId],
           );
     return rows.map((r) => ({

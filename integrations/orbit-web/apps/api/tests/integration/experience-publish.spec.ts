@@ -21,11 +21,11 @@ import { AttemptInputs } from "../../src/contexts/execution/application/attempt-
 import { CONNECTOR_TOOLS, type ConnectorTools } from "../../src/contexts/execution/application/connector-tools.port.js";
 import { SANDBOX_PROVIDER } from "../../src/contexts/execution/application/sandbox.port.js";
 import { ExperienceBroker } from "../../src/contexts/intelligence/application/experience-broker.js";
+import { ExperienceGrants } from "../../src/contexts/intelligence/application/experience-grants.js";
 import { ExperiencePublisher } from "../../src/contexts/intelligence/application/experience-publisher.js";
 import { FILE_DIFFERS, FILE_MISSING } from "../../src/contexts/intelligence/domain/publication.js";
 import { ExperienceRepository } from "../../src/contexts/intelligence/infrastructure/experiences.repository.js";
 import { JobQueue } from "../../src/contexts/shared/infrastructure/jobs.js";
-import { ConnectionGrantStore } from "../../src/modules/employee-access/grants.store.js";
 import { MCP_ADDRESS_POLICY, type McpAddressPolicy } from "../../src/modules/mcp-servers/mcp-client.js";
 import { program } from "../../src/testing/fake-process.js";
 import { startFakeMcp, type FakeMcp } from "../../src/testing/fake-mcp.js";
@@ -206,7 +206,7 @@ describe("experience: a note the owner accepted is written into its employee's d
       assert.equal(hired.status, 201, JSON.stringify(hired.body));
       staff[name] = await eventually(async () => (await b.get(`/api/employees/${(hired.body as EmployeeDetail).id}`)).body as EmployeeDetail, (d) => d.sandbox.state === "READY");
     }
-    ok<EmployeeAccess>(await b.send("PUT", `/api/employees/${staff.Lan?.id}/access`, { knowledge: [{ serverId: server.id, enabled: true }] }));
+    ok<EmployeeAccess>(await b.send("PUT", `/api/employees/${staff.Lan?.id}/access`, { rules: [{ kind: "mcp_server", resourceId: server.id, mode: "READ_ONLY" }] }));
   });
   after(async () => {
     await h?.close();
@@ -293,7 +293,7 @@ describe("experience: a note the owner accepted is written into its employee's d
   test("a note resting on a grant revoked before it was kept is quarantined, naming it, and never written", async () => {
     const { id, note } = await acceptedNote("Lan", "Look up how reports export [kb] [note:kb-export]");
     assert.deepEqual(note.dependencies, [`knowledge:${server.id}`], "what its attempt used under a grant");
-    ok<EmployeeAccess>(await b.send("PUT", `/api/employees/${staff.Lan?.id}/access`, { knowledge: [{ serverId: server.id, enabled: false }] }));
+    ok<EmployeeAccess>(await b.send("PUT", `/api/employees/${staff.Lan?.id}/access`, { rules: [{ kind: "mcp_server", resourceId: server.id, mode: "NO_ACCESS" }] }));
     await accept(id);
     const [quarantined] = (await settledAs(id, "quarantined")) as [Note];
     assert.equal(quarantined.reason, `It rests on what its employee is no longer let use: knowledge:${server.id}.`);
@@ -465,7 +465,7 @@ describe("experience: a note the owner accepted is written into its employee's d
   });
 
   test("the grants the notes recalled rest on are told as used: a note written from them rests on them; once one is revoked they are not recalled", async () => {
-    ok<EmployeeAccess>(await b.send("PUT", `/api/employees/${staff.Hoa?.id}/access`, { knowledge: [{ serverId: server.id, enabled: true }] }));
+    ok<EmployeeAccess>(await b.send("PUT", `/api/employees/${staff.Hoa?.id}/access`, { rules: [{ kind: "mcp_server", resourceId: server.id, mode: "READ_ONLY" }] }));
     const { id: learnt } = await acceptedNote("Hoa", "Look up how reports are exported [kb] [note:kb-howto]");
     await accept(learnt);
     const [howto] = (await settledAs(learnt, "active")) as [Note];
@@ -481,10 +481,10 @@ describe("experience: a note the owner accepted is written into its employee's d
     await accept(first.id);
     const [fromRecall] = (await settledAs(first.id, "active")) as [Note];
     await assertKept("Hoa", fromRecall);
-    // The grant expired before the periodic sweep runs: neither is recalled -- ExperienceBroker catches it at recall
-    // time, quarantining each, naming the expired grant, and removing its file. (Immediate revocation via PUT /access
-    // is covered in experience-lifecycle.spec.ts.)
-    await h.sql("UPDATE workforce.connection_grants SET expires_at = now() - interval '1 minute' WHERE account_id = $1 AND grantee_id = $2 AND operation = $3", [account(), staff.Hoa?.id as string, `mcp:${server.id}.read`]);
+    // Access taken away where no hook fires (the employee's own setting removed in the database), before the periodic
+    // sweep runs: neither is recalled -- ExperienceBroker catches it at recall time, quarantining each, naming what it
+    // rests on, and removing its file. (Immediate revocation via PUT /access is covered in experience-lifecycle.spec.ts.)
+    await h.sql("DELETE FROM workforce.access_rules WHERE account_id = $1 AND employee_id = $2 AND resource_kind = 'mcp_server' AND resource_id = $3", [account(), staff.Hoa?.id as string, server.id]);
     const second = await recall("Hoa", "hoa-2", [{ query: "howto recall" }, { query: "dates" }]);
     assert.equal(fenced(second.answers[0] as Answer), "None of your kept notes that match could be given back.\n\n2 matching notes are no longer recalled (their files in your desk were not what you kept, or they rest on what you are no longer let use): left out.");
     assert.deepEqual(titlesIn(fenced(second.answers[1] as Answer)), ["report-dates"]);
@@ -605,22 +605,25 @@ describe("experience: a note the owner accepted is written into its employee's d
     for (const name of ["email_read", "email_propose_send", "kb_teamkb_search", "no_such_tool"]) assert.equal(tools.ownOnly?.(name), false, name);
   });
 
-  test("what a note rests on stands only while its employee holds a grant of its own to it, in its account -- every kind of use, and one nobody grants never stands", async () => {
-    const repo = h.app.get(ExperienceRepository);
-    const grants = h.app.get(ConnectionGrantStore);
+  test("what a note rests on stands only while its employee may still use it, as the access resolver says, in its account -- every kind of use, and one nobody grants never stands", async () => {
+    const grants = h.app.get(ExperienceGrants);
     const minh = staff.Minh?.id as string;
-    const kinds = ["connector:github", "connector:azure", `knowledge:${server.id}`, `mailbox:${randomUUID()}`, `share:${randomUUID()}`];
-    const nobodys = ["connector:gitlab", "knowledge:teamkb", "mailbox:inbox", "share:", "printer:office", "github"];
-    assert.deepEqual((await repo.ungranted(account(), randomUUID(), [...kinds, ...nobodys])).sort(), [...kinds, ...nobodys].sort(), "an employee holding nothing");
-    await grants.replace(account(), minh, "github", null, "owner:test");
+    // A repository the company registered (as its connector listed it): nobody may read it until a rule says so.
+    const repositoryId = randomUUID();
+    await h.sql("INSERT INTO workforce.repository_catalog (id, account_id, source, external_id, full_name, owner, project, name, default_branch, registered_by, registered_at) VALUES ($1, $2, 'github', 'octo/app', 'octo/app', 'octo', NULL, 'app', 'main', 'owner:test', now())", [repositoryId, account()]);
+    const kinds = ["connector:github", "connector:azure", `repository:${repositoryId}`, `knowledge:${server.id}`, `mailbox:${randomUUID()}`, `share:${randomUUID()}`];
+    const nobodys = ["connector:gitlab", "knowledge:teamkb", "mailbox:inbox", "share:", "printer:office", "github", "repository:octo/app"];
+    assert.deepEqual((await grants.ungranted(account(), randomUUID(), [...kinds, ...nobodys])).sort(), [...kinds, ...nobodys].sort(), "an employee holding nothing");
+    const own = (mode: string) => b.send("PUT", `/api/employees/${minh}/access`, { rules: [{ kind: "repository", resourceId: repositoryId, mode }] });
+    ok<EmployeeAccess>(await own("READ_ONLY"));
     try {
-      assert.deepEqual(await repo.ungranted(account(), minh, ["connector:github", "connector:azure"]), ["connector:azure"], "its own grant stands");
-      assert.deepEqual(await repo.ungranted(account(), staff.Hoa?.id as string, ["connector:github"]), ["connector:github"], "another employee's grant is not its");
-      assert.deepEqual(await repo.ungranted(randomUUID(), minh, ["connector:github"]), ["connector:github"], "nor one in another account");
+      assert.deepEqual(await grants.ungranted(account(), minh, ["connector:github", "connector:azure", `repository:${repositoryId}`]), ["connector:azure"], "what it may read stands -- the repository, and its connector");
+      assert.deepEqual(await grants.ungranted(account(), staff.Hoa?.id as string, ["connector:github", `repository:${repositoryId}`]), ["connector:github", `repository:${repositoryId}`], "another employee's access is not its");
+      assert.deepEqual(await grants.ungranted(randomUUID(), minh, ["connector:github", `repository:${repositoryId}`]), ["connector:github", `repository:${repositoryId}`], "nor in another account");
     } finally {
-      await grants.replace(account(), minh, "github", undefined, "owner:test");
+      ok<EmployeeAccess>(await own("INHERIT"));
     }
-    assert.deepEqual(await repo.ungranted(account(), minh, ["connector:github"]), ["connector:github"], "revoked, it no longer stands");
+    assert.deepEqual(await grants.ungranted(account(), minh, ["connector:github", `repository:${repositoryId}`]), ["connector:github", `repository:${repositoryId}`], "taken away, it no longer stands");
   });
 
   test("an employee's notes are its account's: asked under another account, its search is neither offered nor answered with them", async () => {

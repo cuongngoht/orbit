@@ -33,6 +33,7 @@ import {
   ownerRetireReason,
 } from "../domain/lifecycle.js";
 import { ExperienceRepository } from "../infrastructure/experiences.repository.js";
+import { ExperienceGrants } from "./experience-grants.js";
 import { ExperiencePublisher } from "./experience-publisher.js";
 
 const EXPERIENCE = "Experience";
@@ -55,6 +56,7 @@ function queryFilter(v: unknown): string | null {
 export class ExperiencesService {
   constructor(
     @Inject(ExperienceRepository) private readonly experiences: ExperienceRepository,
+    @Inject(ExperienceGrants) private readonly grants: ExperienceGrants,
     @Inject(ExperiencePublisher) private readonly publisher: ExperiencePublisher,
     @Inject(OfficeGovernance) private readonly governance: OfficeGovernance,
     @Inject(Outbox) private readonly outbox: Outbox,
@@ -78,7 +80,7 @@ export class ExperiencesService {
   async detail(orbitId: string, id: string): Promise<ExperienceDetail> {
     const found = isWorkforceId(id) ? await this.experiences.detail(orbitId, id) : null;
     if (found === null) throw missing(EXPERIENCE);
-    const ungrantedDependencies = await this.experiences.ungranted(orbitId, found.summary.employeeId, found.summary.dependencies);
+    const ungrantedDependencies = await this.grants.ungranted(orbitId, found.summary.employeeId, found.summary.dependencies);
     return {
       experience: found.summary,
       content: found.content,
@@ -152,7 +154,7 @@ export class ExperiencesService {
       const note = await this.experiences.toKeep(orbitId, id);
       if (note === null) throw missing(EXPERIENCE);
       if (note.version !== expectedVersion) throw stale("This note changed since you read it: load the latest.", { version: note.version });
-      const ungranted = await this.experiences.ungranted(orbitId, note.employeeId, note.dependencies);
+      const ungranted = await this.grants.ungranted(orbitId, note.employeeId, note.dependencies);
       const checked = checkRestore({ state: note.state, employment: note.employment, sandbox: note.sandbox, ungranted });
       if (!checked.ok) throw conflictWith(checked.code, checked.message, ungranted.length > 0 ? { ungrantedDependencies: ungranted } : undefined);
       await this.governance.authorize(actor, "intelligence.promote", `experience:${note.id}`, { employee: note.employeeId, experience: note.id, contentDigest: note.digest ?? "" });

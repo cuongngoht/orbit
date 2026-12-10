@@ -13,7 +13,6 @@ import { CredentialStore } from "../infra/connections/credentials.js";
 import { allowedPrivate } from "../infra/egress/proxy.js";
 import { AGENT_PROCESS_PORT, type ProcessPort } from "../infra/process/process.port.js";
 import { ConnectionsModule } from "../modules/connections/connections.module.js";
-import { DefaultEmployeeAccessService } from "../modules/employee-access/default-access.service.js";
 import { MissionRepositoryGrants } from "../modules/employee-access/mission-repositories.js";
 import { RepositoryBundler } from "../modules/employee-access/repository-bundler.js";
 import { EmployeeTools } from "../modules/employee-access/employee-tools.js";
@@ -97,7 +96,6 @@ import { ServiceAccountsController } from "./enterprise/presentation/service-acc
 import { AppointmentsService } from "./workforce/application/appointments.service.js";
 import { AssistantReleases } from "./workforce/application/assistant-releases.js";
 import { EmployeeEligibility } from "./workforce/application/eligibility.js";
-import { DEFAULT_EMPLOYEE_ACCESS } from "./workforce/application/default-access.port.js";
 import { DeskService } from "./workforce/application/desk.service.js";
 import { EmployeeQueries } from "./workforce/application/employee.queries.js";
 import { HiringService } from "./workforce/application/hiring.service.js";
@@ -162,6 +160,7 @@ import { SourceFolders } from "./email/application/source-folders.js";
 import { EmailConnectionRepository } from "./email/infrastructure/connections.repository.js";
 import { MailDocuments } from "./email/infrastructure/mail-documents.js";
 import { MailboxGrantRepository } from "./email/infrastructure/mailbox-grants.repository.js";
+import { ReadableMailboxes } from "./email/application/readable-mailboxes.js";
 import { OutboundRepository } from "./email/infrastructure/outbound.repository.js";
 import { emailProvidersOf } from "./email/infrastructure/providers.js";
 import { EmailSignInRepository } from "./email/infrastructure/sign-ins.repository.js";
@@ -176,6 +175,7 @@ import { ExperienceLifecycle } from "./intelligence/application/experience-lifec
 import { ExperiencePublisher } from "./intelligence/application/experience-publisher.js";
 import { ExperiencesService } from "./intelligence/application/experiences.service.js";
 import { ExperienceRepository } from "./intelligence/infrastructure/experiences.repository.js";
+import { ExperienceGrants } from "./intelligence/application/experience-grants.js";
 import { ExperiencesController } from "./intelligence/presentation/experiences.controller.js";
 import { PerformanceService } from "./performance/application/performance.service.js";
 import { PerformanceReader } from "./performance/infrastructure/performance.reader.js";
@@ -263,6 +263,7 @@ const PROVIDERS: Provider[] = [
   EmailAccess,
   EmailConnectionsService,
   MailboxGrantRepository,
+  ReadableMailboxes,
   { provide: MailboxTurns, useFactory: () => new MailboxTurns() },
   MailboxReader,
   MailSync,
@@ -322,6 +323,7 @@ const PROVIDERS: Provider[] = [
   // attempt used, the notes a person accepted kept in their employee's desk, what an employee recalls of them, their
   // lifecycle sweep, and what the owner inspects and moderates.
   ExperienceRepository,
+  ExperienceGrants,
   ExperiencePublisher,
   ExperienceIntakeService,
   ExperienceBroker,
@@ -354,11 +356,10 @@ export class OfficeModule {
       ...(bound.has(CONNECTOR_TOOLS)
         ? []
         : [{ provide: CONNECTOR_TOOLS, useFactory: (employee: EmployeeTools, email: EmailBroker, sending: EmailSendTools, kept: ExperienceBroker) => composeTools([employee, email, sending, kept]), inject: [EmployeeTools, EmailBroker, EmailSendTools, ExperienceBroker] }]),
-      // A mission's repositories: held to its employee's grants, and brought into its attempts as git bundles.
+      // A mission's repositories: the company's registered ones its employee (or the departments it passes the work to) may
+      // read, brought into its attempts as git bundles -- each held again to what that attempt's employee may read.
       ...(bound.has(MISSION_REPOSITORIES) ? [] : [{ provide: MISSION_REPOSITORIES, useExisting: MissionRepositoryGrants }]),
       ...(bound.has(REPOSITORY_BUNDLES) ? [] : [{ provide: REPOSITORY_BUNDLES, useExisting: RepositoryBundler }]),
-      // Default connector access granted at hire (read-only Azure DevOps when connected).
-      ...(bound.has(DEFAULT_EMPLOYEE_ACCESS) ? [] : [{ provide: DEFAULT_EMPLOYEE_ACCESS, useExisting: DefaultEmployeeAccessService }]),
       // A runtime security incident that needs a person holds its assignment from a Retry.
       ...(bound.has(SECURITY_HOLDS) ? [] : [{ provide: SECURITY_HOLDS, useExisting: SecurityRepository }]),
       // The mailbox providers this installation registered Orbit Web with (a test binds fakes).

@@ -9,7 +9,7 @@ import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { rememberSession } from "../../services/account";
 import { FOLDER_CUSTOMERS, FOLDER_INBOX, MAIL_CONN, mailboxFolders, mailboxGrant } from "../../testing/emailFixtures";
 import { fakeApi, withStatus } from "../../testing/fakeApi";
-import { authAccount, authSession, sources } from "../../testing/fixtures";
+import { authAccount, authSession } from "../../testing/fixtures";
 import { EMP_ANA, employeeDetail } from "../../testing/officeFixtures";
 import { renderLive } from "../../testing/render";
 import { allowListOf } from "./EmployeeMailboxes";
@@ -19,21 +19,12 @@ beforeEach(() => rememberSession(authSession()));
 afterEach(() => rememberSession(null));
 
 const ACCESS_PATH = `/api/employees/${EMP_ANA}/access`;
-const accessWith = (mailboxes: MailboxGrantView[]): EmployeeAccess => ({
-  employeeId: EMP_ANA,
-  connectors: [
-    { connector: "github", enabled: false, repositories: null, write: false, grantedAt: null },
-    { connector: "azure", enabled: false, repositories: null, write: false, grantedAt: null },
-  ],
-  knowledge: [],
-  mailboxes,
-});
+const accessWith = (mailboxes: MailboxGrantView[]): EmployeeAccess => ({ employeeId: EMP_ANA, departmentId: null, assistantOf: null, rules: [], effective: [], mailboxes });
 
 function office(mailboxes: MailboxGrantView[], saved?: (body: unknown) => MailboxGrantView) {
   return fakeApi()
     .on("GET", `/api/employees/${EMP_ANA}`, () => employeeDetail())
     .on("GET", ACCESS_PATH, () => accessWith(mailboxes))
-    .on("GET", "/api/sources", () => sources("not_connected", "not_connected"))
     .on("GET", `/api/email/connections/${MAIL_CONN}/folders`, () => mailboxFolders())
     .on("PUT", ACCESS_PATH, (body) => accessWith([saved === undefined ? mailboxes[0] : saved(body)]));
 }

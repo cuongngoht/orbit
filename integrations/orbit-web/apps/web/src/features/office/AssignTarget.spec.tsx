@@ -141,7 +141,14 @@ describe("giving work to a department or to the CEO", () => {
       .on("GET", "/api/office/roster", () => roster())
       .on("GET", "/api/office/operations", () => officeOperations())
       .on("GET", "/api/connections", () => connectionsView())
-      .on("GET", "/api/missions/target", () => (++previews === 1 ? targetPreview() : targetPreview({ responsible: null, code: "no_manager", reason: "Accounting has no manager: appoint one, or give the work to an employee of it." })))
+      // The employee the dialog opens on is previewed too (for its repositories); only the department's are counted.
+      .on("GET", "/api/missions/target", (_, url) =>
+        url.searchParams.get("kind") !== "department"
+          ? targetPreview({ target: { kind: "employee", employeeId: EMP_ANA }, responsible: { employeeId: EMP_ANA, appointmentId: null, appointmentRevision: null, employeeName: "Ana", role: null, departmentName: null } })
+          : ++previews === 1
+            ? targetPreview()
+            : targetPreview({ responsible: null, code: "no_manager", reason: "Accounting has no manager: appoint one, or give the work to an employee of it." }),
+      )
       .on("POST", "/api/missions", () => withStatus(409, { error: { code: "no_manager", message: "Accounting has no manager: appoint one, or give the work to an employee of it.", details: { target: { kind: "department", departmentId: DEPT_ACCOUNTING } } } }));
     const dialog = await openAssign();
     await userEvent.click(within(dialog).getByRole("radio", { name: "A department" }));
@@ -161,84 +168,85 @@ describe("unattached repository URL warnings in mission briefs (Issue #4)", () =
       { source: "azure", state: "connected", account: "contoso", detail: null, checkedAt: "2026-11-26T00:00:00Z" },
     ],
   };
-
-  test("direct employee with Access grant: warns when GitHub URL is not attached, never auto-attaches, and lets owner attach explicitly", async () => {
-    const api = fakeApi()
+  const GH_REPO = "7c000000-0000-4000-8000-000000000001";
+  const AZ_REPO = "7c000000-0000-4000-8000-000000000002";
+  const entry = (id: string, source: "github" | "azure", fullName: string) => ({ id, source, externalId: fullName, fullName, owner: fullName.split("/")[0], project: source === "azure" ? fullName.split("/")[1] : null, name: fullName.split("/").at(-1), defaultBranch: "main", registeredBy: "owner:x", registeredAt: "2026-11-26T00:00:00Z", archivedAt: null, version: 1 });
+  const anaPreview = (repositories: unknown[]) => targetPreview({ target: { kind: "employee", employeeId: EMP_ANA }, responsible: { employeeId: EMP_ANA, appointmentId: null, appointmentRevision: null, employeeName: "Ana", role: null, departmentName: null }, repositories: repositories as never });
+  const office = (repositories: unknown[], catalog: unknown[]) =>
+    fakeApi()
       .on("GET", "/api/office/roster", () => roster())
       .on("GET", "/api/office/operations", () => officeOperations())
       .on("GET", "/api/connections", () => connectionsView())
       .on("GET", "/api/sources", () => connectedSources)
-      .on("GET", `/api/employees/${EMP_ANA}/access`, () => ({
-        employeeId: EMP_ANA,
-        connectors: [
-          { connector: "github", enabled: true, repositories: [{ id: "octo/orbit", fullName: "octo/orbit" }], write: false },
-          { connector: "azure", enabled: false, repositories: null, write: false },
-        ],
-        knowledge: [],
-      }))
+      .on("GET", "/api/company/repositories", () => ({ repositories: catalog }))
+      .on("GET", "/api/missions/target", () => anaPreview(repositories))
       .on("POST", "/api/missions", () => withStatus(201, accepted(EMP_ANA)));
+
+  test("a registered repository the employee may read: warns when it is not attached, never auto-attaches, and lets the owner attach it", async () => {
+    const api = office([{ source: "github", id: GH_REPO, fullName: "octo/orbit", defaultBranch: "main", readableBy: "employee" }], [entry(GH_REPO, "github", "octo/orbit")]);
     const dialog = await openAssign();
     await userEvent.type(within(dialog).getByRole("textbox", { name: /^Goal/ }), "Review https://github.com/octo/orbit/tree/main for QA issues");
 
-    // Warning appears BEFORE assignment and distinguishes Access grant from mission attachment.
+    // Said BEFORE anything is sent, keeping being allowed to read it apart from attaching it.
     const alert = await within(dialog).findByRole("alert");
     expect(alert).toHaveTextContent("Repository mentioned in the brief is not attached to this mission");
-    expect(alert).toHaveTextContent(/Ana has an Access grant, but the repository is not attached to this mission/);
-    expect(alert).toHaveTextContent(/Granting read access does not attach a repository to a mission/);
+    expect(alert).toHaveTextContent(/Ana may read it, but it is not attached to this mission/);
+    expect(alert).toHaveTextContent(/Being allowed to read a repository does not attach it to a mission/);
 
-    // Not auto-attached: the checkbox remains unchecked until the owner explicitly clicks Attach.
+    // Not attached until the owner says so.
     const checkbox = within(dialog).getByRole("checkbox", { name: "octo/orbit (GitHub)" });
     expect(checkbox).not.toBeChecked();
     expect(posts(api)).toHaveLength(0);
-
-    // Owner clicks the explicit Attach action.
     await userEvent.click(within(alert).getByRole("button", { name: "Attach octo/orbit" }));
     expect(checkbox).toBeChecked();
     expect(within(dialog).queryByRole("alert")).toBeNull();
 
-    // Submitting sends the explicitly attached repository.
+    // The request names the registered repository by its id.
     await userEvent.click(within(dialog).getByRole("button", { name: "Start now" }));
     expect(await screen.findByRole("dialog", { name: "Started" })).toBeInTheDocument();
-    expect(posts(api)[0]?.body).toMatchObject({ repositories: [{ source: "github", id: "octo/orbit", branch: null }] });
+    expect(posts(api)[0]?.body).toMatchObject({ repositories: [{ source: "github", id: GH_REPO, branch: null }] });
   });
 
-  test("direct employee without Access grant: states both Access grant and mission attachment are missing and never auto-grants or offers attach", async () => {
-    const api = fakeApi()
-      .on("GET", "/api/office/roster", () => roster())
-      .on("GET", "/api/office/operations", () => officeOperations())
-      .on("GET", "/api/connections", () => connectionsView())
-      .on("GET", "/api/sources", () => connectedSources)
-      .on("GET", `/api/employees/${EMP_ANA}/access`, () => ({
-        employeeId: EMP_ANA,
-        connectors: [
-          { connector: "github", enabled: false, repositories: null, write: false },
-          { connector: "azure", enabled: false, repositories: null, write: false },
-        ],
-        knowledge: [],
-      }));
+  test("registered, but the employee may not read it: says so and where to let it, and never grants anything or offers to attach", async () => {
+    const api = office([], [entry(GH_REPO, "github", "octo/private-app")]);
     const dialog = await openAssign();
     await userEvent.type(within(dialog).getByRole("textbox", { name: /^Goal/ }), "Check https://github.com/octo/private-app");
 
     const alert = await within(dialog).findByRole("alert");
-    expect(alert).toHaveTextContent(/missing both an Access grant for Ana and mission attachment/);
-    expect(alert).toHaveTextContent(/never silently stages an unauthorized repository/);
+    expect(alert).toHaveTextContent(/registered by the company, but Ana may not read it/);
     expect(within(alert).getByRole("link", { name: "Open Ana's Access page" })).toHaveAttribute("href", `#/office/employee/${EMP_ANA}/access`);
     expect(within(alert).queryByRole("button", { name: /^Attach / })).toBeNull();
-    // No Access grant mutation was issued automatically.
-    expect(api.calls.some((c) => c.method === "PUT" && c.path.includes("/access"))).toBe(false);
+    // Nothing of anybody's access is changed for it.
+    expect(api.calls.some((c) => c.method === "PUT")).toBe(false);
+    // The picker offers nothing, and says where repositories are registered and let.
+    const group = within(dialog).getByRole("group", { name: "Repositories" });
+    expect(within(group).getByRole("link", { name: "Company settings → Repositories" })).toHaveAttribute("href", "#/office/company/repositories");
+    expect(within(group).getByRole("link", { name: "its Access page" })).toHaveAttribute("href", `#/office/employee/${EMP_ANA}/access`);
   });
 
-  test("CEO target with Azure DevOps URL: warns before assignment, distinguishes mission attachment from delegated employee access, and attaches only on click", async () => {
+  test("one the company never registered: says the company has not, and where it registers one -- nothing is attached or granted", async () => {
+    const api = office([], []);
+    const dialog = await openAssign();
+    await userEvent.type(within(dialog).getByRole("textbox", { name: /^Goal/ }), "Check https://github.com/octo/elsewhere");
+
+    const alert = await within(dialog).findByRole("alert");
+    expect(alert).toHaveTextContent(/the company has not registered it/);
+    expect(within(alert).getByRole("link", { name: "Open Company settings → Repositories" })).toHaveAttribute("href", "#/office/company/repositories");
+    expect(within(alert).queryByRole("button", { name: /^Attach / })).toBeNull();
+    expect(api.calls.some((c) => c.method === "PUT" || (c.method === "POST" && c.path !== "/api/missions"))).toBe(false);
+  });
+
+  test("CEO target with Azure DevOps URL: warns before assignment, keeps attaching apart from each teammate's own access, and attaches only on click", async () => {
     const api = fakeApi()
       .on("GET", "/api/office/roster", () => roster())
       .on("GET", "/api/office/operations", () => officeOperations())
       .on("GET", "/api/connections", () => connectionsView())
-      .on("GET", "/api/missions/target", () => targetPreview({ target: { kind: "ceo" }, responsible: { employeeId: EMP_BAO, appointmentId: CEO_APPOINTMENT, appointmentRevision: 2, employeeName: "Bao", role: "ceo", departmentName: null } }))
       .on("GET", "/api/sources", () => connectedSources)
-      .on("GET", "/api/repositories", (_, url) =>
-        url.searchParams.get("source") === "azure"
-          ? { source: "azure", repositories: [{ source: "azure", id: "contoso/repo-1", fullName: "contoso/Core/billing-api", owner: "contoso", project: "Core", name: "billing-api", defaultBranch: "main", private: true, cloneUrl: "https://dev.azure.com/contoso/Core/_git/billing-api", webUrl: "https://dev.azure.com/contoso/Core/_git/billing-api", updatedAt: null }], truncated: false }
-          : { source: "github", repositories: [], truncated: false },
+      .on("GET", "/api/company/repositories", () => ({ repositories: [entry(AZ_REPO, "azure", "contoso/Core/billing-api")] }))
+      .on("GET", "/api/missions/target", (_, url) =>
+        url.searchParams.get("kind") === "ceo"
+          ? targetPreview({ target: { kind: "ceo" }, responsible: { employeeId: EMP_BAO, appointmentId: CEO_APPOINTMENT, appointmentRevision: 2, employeeName: "Bao", role: "ceo", departmentName: null }, repositories: [{ source: "azure", id: AZ_REPO, fullName: "contoso/Core/billing-api", defaultBranch: "main", readableBy: "department" }] })
+          : anaPreview([]),
       )
       .on("POST", "/api/missions", () => withStatus(201, accepted(EMP_BAO)));
 
@@ -250,17 +258,17 @@ describe("unattached repository URL warnings in mission briefs (Issue #4)", () =
     const alert = await within(dialog).findByRole("alert");
     expect(alert).toHaveTextContent(/contoso\/Core\/billing-api \(Azure DevOps\)/);
     expect(alert).toHaveTextContent(/not attached to this mission/);
-    expect(alert).toHaveTextContent(/each delegated employee must also have read access on its own Access page/);
-    // Not auto-attached before clicking Attach.
-    expect(within(dialog).getByRole("checkbox", { name: "contoso/Core/billing-api (Azure DevOps)" })).not.toBeChecked();
+    expect(alert).toHaveTextContent(/each teammate must also be allowed to read it/);
+    const checkbox = within(dialog).getByRole("checkbox", { name: /^contoso\/Core\/billing-api \(Azure DevOps\) — read through a department's access/ });
+    expect(checkbox).not.toBeChecked();
 
     await userEvent.click(within(alert).getByRole("button", { name: "Attach contoso/Core/billing-api" }));
     expect(within(dialog).queryByRole("alert")).toBeNull();
-    expect(within(dialog).getByRole("checkbox", { name: "contoso/Core/billing-api (Azure DevOps)" })).toBeChecked();
-    expect(within(dialog).getByText(/each delegated employee still needs read access on its own Access page/)).toBeInTheDocument();
+    expect(checkbox).toBeChecked();
+    expect(within(dialog).getByText(/one it may not read is never staged/)).toBeInTheDocument();
 
     await userEvent.click(within(dialog).getByRole("button", { name: "Start now" }));
     expect(await screen.findByRole("dialog", { name: "Started" })).toBeInTheDocument();
-    expect(posts(api)[0]?.body).toMatchObject({ repositories: [{ source: "azure", id: "contoso/repo-1", branch: null }] });
+    expect(posts(api)[0]?.body).toMatchObject({ repositories: [{ source: "azure", id: AZ_REPO, branch: null }] });
   });
 });

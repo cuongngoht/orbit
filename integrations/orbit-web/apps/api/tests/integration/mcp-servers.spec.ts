@@ -1,7 +1,8 @@
 // THE ACCOUNT'S MCP SERVERS, through the real API: a person of the account adds a knowledge base (Orbit Web reads its
-// tools and allows the read-only ones), turns it on for an employee, and the employee asks it through Orbit's tools --
-// Orbit Web connects, with the server's credential on its own side; only the tools allowed are offered; every ask is the
-// account policy's decision, recorded; turned off, the next ask is refused. A credential is never sent in the clear and
+// tools and allows the read-only ones), lets the company's employees use it (0.8.2: the company's default -- a
+// department's access or an employee's own setting could too), and the employee asks it through Orbit's tools -- Orbit
+// Web connects, with the server's credential on its own side; only the tools allowed are offered; every ask is the
+// account policy's decision, recorded; restricted, the next ask is refused. A credential is never sent in the clear and
 // never said back.
 import assert from "node:assert/strict";
 import { join } from "node:path";
@@ -123,14 +124,15 @@ describe("the account's MCP servers, and an employee's use of them", () => {
 
   let first = "";
 
-  test("an employee uses a server only once a person turns it on -- its allowed tools, asked by Orbit Web, decided and recorded", async () => {
-    assert.deepEqual(
-      (await accessOf()).knowledge.map((k) => [k.name, k.enabled, k.tools]),
-      [["Team KB", false, 1]],
-    );
-    const on = await b.send("PUT", `/api/employees/${employee.id}/access`, { knowledge: [{ serverId: server.id, enabled: true }] });
+  const serverHeld = async () => (await accessOf()).effective.filter((e) => e.kind === "mcp_server").map((e) => [e.name, e.mode, e.decidedBy]);
+
+  test("an employee uses a server only once the company (or its department, or a person) lets it -- its allowed tools, asked by Orbit Web, decided and recorded", async () => {
+    // Adding a server lets nobody use it.
+    assert.deepEqual(await serverHeld(), [["Team KB", "NO_ACCESS", "company_default"]]);
+    // The company lets every employee use it: the employee holds it at once, through the company's default.
+    const on = await b.send("PUT", "/api/company/access", { rules: [{ kind: "mcp_server", resourceId: server.id, mode: "READ_ONLY" }] });
     assert.equal(on.status, 200, JSON.stringify(on.body));
-    assert.equal((on.body as EmployeeAccess).knowledge[0]?.enabled, true);
+    assert.deepEqual(await serverHeld(), [["Team KB", "READ_ONLY", "company_default"]]);
     const allowed = await b.send("PUT", `/api/mcp-servers/${server.id}`, { allowedTools: ["search", "fetch"] });
     assert.equal(allowed.status, 200, JSON.stringify(allowed.body));
     kb.asked.length = 0;
@@ -151,15 +153,16 @@ describe("the account's MCP servers, and an employee's use of them", () => {
     assert.ok(decisions.some((d) => d.resource === "mcp:teamkb/search"), JSON.stringify(decisions));
   });
 
-  test("turned off, the tools are no longer offered and the next ask is refused", async () => {
+  test("restricted for this employee, the tools are no longer offered and the next ask is refused", async () => {
     await accept(first);
-    assert.equal((await b.send("PUT", `/api/employees/${employee.id}/access`, { knowledge: [{ serverId: server.id, enabled: false }] })).status, 200);
+    assert.equal((await b.send("PUT", `/api/employees/${employee.id}/access`, { rules: [{ kind: "mcp_server", resourceId: server.id, mode: "NO_ACCESS" }] })).status, 200);
+    assert.deepEqual(await serverHeld(), [["Team KB", "NO_ACCESS", "employee"]]);
     kb.asked.length = 0;
     await work("Find how reports export again");
     const s = seen.at(-1) as Seen;
     assert.equal(s.tools.some((n) => n.startsWith("kb_")), false, s.tools.join(", "));
     assert.equal(s.answers.search?.isError, true);
-    assert.match(s.answers.search?.text ?? "", /Access/);
+    assert.match(s.answers.search?.text ?? "", /Access page/);
     assert.equal(kb.asked.length, 0, "the server is not asked");
   });
 });

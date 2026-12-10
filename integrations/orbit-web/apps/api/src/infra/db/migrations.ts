@@ -912,12 +912,13 @@ CREATE TABLE workforce.offices (
 );
 
 -- defaults: its execution defaults (above the company's); manager_revision: the counter its manager appointments are
--- numbered by.
+-- numbered by; responsibilities: what the department is for, in a person's words (what the CEO routes work by).
 CREATE TABLE workforce.departments (
   id uuid PRIMARY KEY,
   account_id uuid NOT NULL REFERENCES app.accounts (id),
   name text NOT NULL,
   position integer NOT NULL DEFAULT 0,
+  responsibilities text NOT NULL DEFAULT '' CHECK (length(responsibilities) <= 2000),
   defaults jsonb NOT NULL DEFAULT '{}' CONSTRAINT department_defaults_object CHECK (jsonb_typeof(defaults) = 'object'),
   manager_revision integer NOT NULL DEFAULT 0,
   archived_at timestamptz,
@@ -1653,21 +1654,84 @@ CREATE TABLE workforce.team_room_changes (
 );
 CREATE INDEX team_room_changes_by_room ON workforce.team_room_changes (account_id, room_id, path, seq);
 
--- What an employee (or a mission) may do with an external connection, typed, scoped, revocable.
-CREATE TABLE workforce.connection_grants (
+-- WHAT THE COMPANY'S EMPLOYEES MAY USE (0.8.2). Read live by ONE resolver (contexts/workforce/domain/access.ts), in
+-- one order: the company's mandatory restrictions and ceiling, its default, the employee's department, the employee's
+-- own restriction or exception -- never copied into the employees below, so a new employee holds its department's access
+-- at once and a transferred one loses the old department's.
+--
+-- workforce.repository_catalog: the repositories the company registered, each as its connector listed it then (one
+-- entry per repository; archived, nobody holds it and its rules are gone). Registering grants nobody anything.
+CREATE TABLE workforce.repository_catalog (
   id uuid PRIMARY KEY,
   account_id uuid NOT NULL REFERENCES app.accounts (id),
-  grantee_kind text NOT NULL CHECK (grantee_kind IN ('employee', 'mission')),
-  grantee_id uuid NOT NULL,
-  operation text NOT NULL,
-  scope jsonb NOT NULL,
-  expires_at timestamptz,
-  revoked_at timestamptz,
+  source text NOT NULL CHECK (source IN ('github', 'azure')),
+  external_id text NOT NULL CHECK (length(external_id) BETWEEN 1 AND 300),
+  full_name text NOT NULL CHECK (length(full_name) BETWEEN 1 AND 600),
+  owner text NOT NULL,
+  project text,
+  name text NOT NULL,
+  default_branch text,
+  registered_by text NOT NULL,
+  registered_at timestamptz NOT NULL,
+  archived_by text,
+  archived_at timestamptz,
+  version integer NOT NULL DEFAULT 1 CHECK (version >= 1),
+  UNIQUE (account_id, id),
+  UNIQUE (account_id, source, external_id),
+  CHECK ((archived_by IS NULL) = (archived_at IS NULL))
+);
+CREATE TRIGGER repository_catalog_account_fixed BEFORE UPDATE ON workforce.repository_catalog FOR EACH ROW EXECUTE FUNCTION app.account_never_moves();
+
+-- workforce.access_rules: one rule per scope and resource -- the company's (its default for everybody, its ceiling, the
+-- branches it protects), a department's, an employee's (a restriction, or an exception up to the ceiling). A resource is
+-- a catalog entry, an MCP server the account registered, or a mailbox connection. A rule that says nothing (INHERIT and
+-- no branches) is never kept: the row goes, and the audit keeps what it was.
+CREATE TABLE workforce.access_rules (
+  id uuid PRIMARY KEY,
+  account_id uuid NOT NULL REFERENCES app.accounts (id),
+  scope text NOT NULL CHECK (scope IN ('company', 'department', 'employee')),
+  department_id uuid,
+  employee_id uuid,
+  resource_kind text NOT NULL CHECK (resource_kind IN ('repository', 'mcp_server', 'mailbox')),
+  resource_id uuid NOT NULL,
+  mode text NOT NULL CHECK (mode IN ('INHERIT', 'NO_ACCESS', 'READ_ONLY', 'READ_WRITE')),
+  ceiling text CHECK (ceiling IN ('NO_ACCESS', 'READ_ONLY', 'READ_WRITE')),
+  branches text[] NOT NULL DEFAULT '{}' CHECK (cardinality(branches) <= 20 AND array_position(branches, NULL) IS NULL),
+  set_by text NOT NULL,
+  set_at timestamptz NOT NULL,
+  version integer NOT NULL DEFAULT 1 CHECK (version >= 1),
+  UNIQUE (account_id, id),
+  FOREIGN KEY (account_id, department_id) REFERENCES workforce.departments (account_id, id),
+  FOREIGN KEY (account_id, employee_id) REFERENCES workforce.employees (account_id, id),
+  CHECK ((scope = 'department') = (department_id IS NOT NULL)),
+  CHECK ((scope = 'employee') = (employee_id IS NOT NULL)),
+  CHECK (scope = 'company' OR ceiling IS NULL),
+  CHECK (scope <> 'company' OR mode <> 'INHERIT'),
+  CHECK (mode <> 'INHERIT' OR cardinality(branches) > 0),
+  CHECK (resource_kind = 'repository' OR cardinality(branches) = 0)
+);
+CREATE UNIQUE INDEX access_rules_one ON workforce.access_rules (account_id, scope, coalesce(department_id, employee_id, '00000000-0000-0000-0000-000000000000'::uuid), resource_kind, resource_id);
+CREATE INDEX access_rules_by_resource ON workforce.access_rules (account_id, resource_kind, resource_id);
+CREATE TRIGGER access_rules_account_fixed BEFORE UPDATE ON workforce.access_rules FOR EACH ROW EXECUTE FUNCTION app.account_never_moves();
+
+-- workforce.mission_repositories: the repositories a mission's work may clone, each a catalog entry at a branch (null:
+-- its default branch), in the order asked -- what its attempts are handed, within what their employee may read when they
+-- start.
+CREATE TABLE workforce.mission_repositories (
+  account_id uuid NOT NULL REFERENCES app.accounts (id),
+  mission_id uuid NOT NULL,
+  position integer NOT NULL CHECK (position >= 0),
+  repository_id uuid NOT NULL,
+  branch text CHECK (length(branch) BETWEEN 1 AND 200),
   created_by text NOT NULL,
   created_at timestamptz NOT NULL,
-  version integer NOT NULL DEFAULT 1,
-  UNIQUE (account_id, id)
+  PRIMARY KEY (account_id, mission_id, position),
+  UNIQUE (account_id, mission_id, repository_id),
+  FOREIGN KEY (account_id, mission_id) REFERENCES workforce.missions (account_id, id),
+  FOREIGN KEY (account_id, repository_id) REFERENCES workforce.repository_catalog (account_id, id)
 );
+CREATE INDEX mission_repositories_by_repository ON workforce.mission_repositories (account_id, repository_id);
+CREATE TRIGGER mission_repositories_account_fixed BEFORE UPDATE ON workforce.mission_repositories FOR EACH ROW EXECUTE FUNCTION app.account_never_moves();
 
 -- SCHEDULES: the rule that makes recurring work, its revisions, and the periods it made (one per period).
 CREATE TABLE workforce.schedules (
@@ -2880,14 +2944,18 @@ CREATE INDEX sign_ins_by_age ON email.sign_ins (expires_at);
 CREATE TRIGGER sign_ins_account_fixed BEFORE UPDATE ON email.sign_ins FOR EACH ROW EXECUTE FUNCTION app.account_never_moves();
 `;
 
-// 0.8.2 (P4): what an employee may read of one of the account's mailboxes. One live grant per employee and connection; a
-// change revokes it and writes the next (the history stays), and a disconnect revokes every grant of the connection.
-// Replying and sending name whom: the allow-list binds every recipient of every mail, a reply's sender too.
+// 0.8.2 (P4): what may be read of one of the account's mailboxes -- by a department's employees (its grant, which they
+// hold while they are its members) or by one employee (its own grant, which takes the place of its department's). One
+// live grant per department or employee and connection; a change revokes it and writes the next (the history stays), and
+// a disconnect revokes every grant of the connection. Replying and sending name whom: the allow-list binds every
+// recipient of every mail, a reply's sender too. What a grant lets is bounded again, at every use, by the company's
+// ceiling for the mailbox and the employee's own restriction (workforce.access_rules).
 const EMAIL_MAILBOX_GRANTS = String.raw`
 CREATE TABLE email.mailbox_grants (
   id uuid PRIMARY KEY,
   account_id uuid NOT NULL REFERENCES app.accounts (id),
-  employee_id uuid NOT NULL,
+  employee_id uuid,
+  department_id uuid,
   connection_id uuid NOT NULL,
   -- The folders (Microsoft) or labels (Gmail) it may read, by the provider's ids, and their names when granted.
   folder_ids text[] NOT NULL CHECK (cardinality(folder_ids) BETWEEN 1 AND 50 AND array_position(folder_ids, NULL) IS NULL),
@@ -2907,16 +2975,21 @@ CREATE TABLE email.mailbox_grants (
   version integer NOT NULL DEFAULT 1 CHECK (version >= 1),
   UNIQUE (account_id, id),
   FOREIGN KEY (account_id, employee_id) REFERENCES workforce.employees (account_id, id),
+  FOREIGN KEY (account_id, department_id) REFERENCES workforce.departments (account_id, id),
   FOREIGN KEY (account_id, connection_id) REFERENCES email.connections (account_id, id),
+  CONSTRAINT mailbox_grant_holder CHECK ((employee_id IS NULL) <> (department_id IS NULL)),
   CHECK ((revoked_by IS NULL) = (revoked_at IS NULL)),
   CHECK (revoked_reason IS NULL OR revoked_at IS NOT NULL),
   CHECK (NOT (may_send OR may_reply) OR cardinality(recipients) > 0),
   CHECK (expires_at IS NULL OR expires_at > created_at)
 );
-CREATE UNIQUE INDEX mailbox_grants_one_live ON email.mailbox_grants (account_id, employee_id, connection_id) WHERE revoked_at IS NULL;
--- What a disconnect revokes, and what an employee's tools list: the live grants of a connection, of an employee.
+CREATE UNIQUE INDEX mailbox_grants_one_live ON email.mailbox_grants (account_id, employee_id, connection_id) WHERE revoked_at IS NULL AND employee_id IS NOT NULL;
+CREATE UNIQUE INDEX mailbox_grants_one_live_per_department ON email.mailbox_grants (account_id, department_id, connection_id) WHERE revoked_at IS NULL AND department_id IS NOT NULL;
+-- What a disconnect revokes, and what an employee's tools list: the live grants of a connection, of an employee, of a
+-- department.
 CREATE INDEX mailbox_grants_live_by_connection ON email.mailbox_grants (account_id, connection_id) WHERE revoked_at IS NULL;
-CREATE INDEX mailbox_grants_by_employee ON email.mailbox_grants (account_id, employee_id, created_at DESC);
+CREATE INDEX mailbox_grants_by_employee ON email.mailbox_grants (account_id, employee_id, created_at DESC) WHERE employee_id IS NOT NULL;
+CREATE INDEX mailbox_grants_by_department ON email.mailbox_grants (account_id, department_id, created_at DESC) WHERE department_id IS NOT NULL;
 CREATE TRIGGER mailbox_grants_account_fixed BEFORE UPDATE ON email.mailbox_grants FOR EACH ROW EXECUTE FUNCTION app.account_never_moves();
 `;
 
@@ -3212,8 +3285,8 @@ CREATE TRIGGER attempts_account_fixed BEFORE UPDATE ON delivery.attempts FOR EAC
 // 0.8.2 (P6): what an employee's accepted work taught it -- its experience -- and what that rests on.
 //
 // - intelligence.grant_uses: what one attempt used under a grant, in a closed vocabulary -- a connector's reads
-//   (connector:github, connector:azure), a knowledge base (knowledge:<server>), a mailbox (mailbox:<connection>), a share
-//   of its mission's data (share:<share>). Written by the tool door as a granted tool answers, and as an attempt's inputs
+//   (connector:github, connector:azure), one of the company's repositories (repository:<catalog entry>), a knowledge base
+//   (knowledge:<server>), a mailbox (mailbox:<connection>), a share of its mission's data (share:<share>). Written by the tool door as a granted tool answers, and as an attempt's inputs
 //   are staged; never by the employee. What an experience rests on is read from here, never from what its note says.
 // - intelligence.experiences: one note an employee wrote in its work tree (/work/.orbit/experience/<name>.md), as Orbit
 //   Web took it with one hand-in: what it says, the evidence it names (resolved to what its employee was given), what its
@@ -3230,7 +3303,7 @@ CREATE TABLE intelligence.grant_uses (
   run_id uuid NOT NULL,
   employee_id uuid NOT NULL,
   assignment_id uuid NOT NULL,
-  scope text NOT NULL CHECK (scope ~ '^(connector:(github|azure)|(knowledge|mailbox|share):[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$'),
+  scope text NOT NULL CHECK (scope ~ '^(connector:(github|azure)|(knowledge|mailbox|share|repository):[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$'),
   first_used_at timestamptz NOT NULL,
   PRIMARY KEY (account_id, run_id, scope),
   FOREIGN KEY (account_id, run_id) REFERENCES workforce.runs (account_id, id),

@@ -1,8 +1,8 @@
-// GET/PUT /api/employees/:id/access: what an employee may use of the account's connectors (GitHub's and Azure DevOps'
-// sign-ins of Settings → Connectors), read and changed by a signed-in person of its account.
+// GET/PUT /api/employees/:id/access: what an employee holds of the company's repositories, MCP servers and mailboxes (and
+// which layer decided each), and its own settings -- read and changed by a signed-in person of its account.
 import { Body, Controller, Get, Inject, Param, Put } from "@nestjs/common";
 import type { EmployeeAccess } from "@orbit-web/contracts";
-import { ownerActor } from "../../contexts/shared/application/commands.js";
+import { assertPerson, ownerActor } from "../../contexts/shared/application/commands.js";
 import { EmployeeAccessService } from "./employee-access.service.js";
 
 @Controller("employees/:id/access")
@@ -16,6 +16,8 @@ export class EmployeeAccessController {
 
   @Put()
   update(@Param("id") id: string, @Body() body: unknown): Promise<EmployeeAccess> {
-    return this.access.update(ownerActor(), id, body);
+    const actor = ownerActor();
+    assertPerson(actor, "sets what an employee may use");
+    return this.access.update(actor, id, body);
   }
 }

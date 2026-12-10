@@ -16,7 +16,7 @@
 //   RECOVER   a run whose lease ran out (its worker died) is taken over: what the provider still has of it is stopped and
 //             removed, and Work is told the attempt was interrupted -- never a second spawn to guess. When the provider
 //             cannot say, the run is `unknown`, the assignment RECOVERING, and a person decides.
-import { REPOSITORY_BUNDLES, type AttemptRepository, type RepositoryBundles, type RepositoryInputs } from "./repository-bundles.port.js";
+import { REPOSITORY_BUNDLES, repositoryRef, type AttemptRepository, type RepositoryBundles, type RepositoryInputs } from "./repository-bundles.port.js";
 import { CONVERSATION_DISPATCH, type ConversationDispatch } from "./conversation-dispatch.port.js";
 import { WorkerSignals } from "./worker-signals.js";
 import { ConversationRunRepository } from "../infrastructure/conversation-runs.repository.js";
@@ -402,14 +402,14 @@ export class ExecutionWorker implements OnApplicationBootstrap, OnModuleDestroy 
     // The mission's repositories, as git bundles: read by the provider as it starts the attempt, then released.
     const repositories = await this.repositoryInputs(run, ctx.repositories, ctx.team.connectorsDenied);
     // What it may read (ADR 0061 §9): staged from its grant alone, written down with why each, recorded -- before it starts.
-    const staged: StagedInput[] = [...this.inputs.stagedOf(run.orbitId, { sources: ctx.sources, handoffs: ctx.data.handoffs, input: ctx.data.input }), ...repositories.inputs.map((i) => ({ name: i.name, storePath: i.storePath, origin: "repository" as const, ref: null, why: "a repository of the mission" }))];
+    const staged: StagedInput[] = [...this.inputs.stagedOf(run.orbitId, { sources: ctx.sources, handoffs: ctx.data.handoffs, input: ctx.data.input }), ...repositories.inputs.map((i) => ({ name: i.name, storePath: i.storePath, origin: "repository" as const, ref: repositoryRef(i.repositoryId, i.branch), why: "a repository of the mission" }))];
     try {
       const digest = await this.manifest.write(run.orbitId, run.id, staged);
       await this.audit.record(actor.governance, { type: "office.run.inputs", outcome: "staged", runId: run.id, data: { runId: run.id, assignmentId: run.assignmentId, inputs: staged.length, digest } });
       await provider.prepareWorkspace(ids, run.assignmentId, profile.scratchStorageMiB);
       handle = await provider.startAttempt({ ...spec, inputs: staged.map((i) => ({ name: i.name, storePath: attemptInputPath(run.orbitId, run.id, i.name) })) });
-      // What it was handed under a grant, recorded as used: each share of its mission's data, each repository's connector.
-      await this.recordUses(run, [...staged.filter((i) => i.origin === "share" && i.ref !== null).map((i) => `share:${i.ref as string}`), ...repositories.inputs.map((i) => `connector:${i.source}`)]);
+      // What it was handed under a grant, recorded as used: each share of its mission's data, each repository.
+      await this.recordUses(run, [...staged.filter((i) => i.origin === "share" && i.ref !== null).map((i) => `share:${i.ref as string}`), ...repositories.inputs.map((i) => `repository:${i.repositoryId}`)]);
     } catch (err) {
       return this.failedStart(run, actor, prep.plan, `The sandbox could not be started: ${this.messageOf(err)}`);
     } finally {
@@ -784,7 +784,7 @@ export class ExecutionWorker implements OnApplicationBootstrap, OnModuleDestroy 
     if (why === "replaced") return { state: "cancelled", detail: "Stopped: a newer attempt of the assignment replaced it.", stoppedFor: "cancel" };
     if (why === "disconnected") return { state: "failed", detail: "Stopped: the AI connection it ran on was disconnected. Connect it again in Settings → AI Connections, then retry.", stoppedFor: null };
     if (why === "security") return { state: "failed", detail: "Stopped by runtime security: an incident's response required it (Governance → Runtime security). It is held for a person's review before it may run again.", stoppedFor: null };
-    if (why === "access_revoked") return { state: "failed", detail: "Stopped: something it was given to read is no longer its to read (a share revoked, or its employee moved to another department). Nothing it did after is handed in; retry once access is settled.", stoppedFor: null };
+    if (why === "access_revoked") return { state: "failed", detail: "Stopped: something it was given to read is no longer its to read (a share revoked, a repository its employee may no longer read, or its employee moved to another department). Nothing it did after is handed in; retry once access is settled.", stoppedFor: null };
     if (why === "timeout") return { state: "failed", detail: `It ran past its limit of ${profile.timeoutMinutes} minutes and was stopped.`, stoppedFor: "timeout" };
     if (why === "shutdown") return { state: "interrupted", detail: "Orbit Web was shut down while this attempt ran: it was stopped. Retry it when Orbit Web is back.", stoppedFor: null };
     return { state: "interrupted", detail: "This worker lost the attempt's lease: another worker reconciles it.", stoppedFor: "recover" };

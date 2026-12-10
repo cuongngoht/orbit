@@ -1,13 +1,14 @@
-// ONE EMPLOYEE'S ACCESS: the account's connectors (GitHub's and Azure DevOps' sign-ins of Settings → Connectors) it may
-// use -- each off until a person turns it on, for every repository or the ones chosen; one not signed in says where to
-// sign it in, and cannot be turned on.
+// ONE EMPLOYEE'S ACCESS (0.8.2): what it holds of each of the company's repositories, MCP servers and mailboxes, and
+// which layer decided it -- read live from the company's and its department's settings -- with its OWN setting beside
+// each: a restriction, or an exception a person authorizes up to the company's ceiling, saved against the version read.
+// A temporary assistant is offered restrictions only, and reads a mailbox only through its lead's grant.
 import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import type { EmployeeAccess } from "@orbit-web/contracts";
+import type { EffectiveAccessView, EmployeeAccess } from "@orbit-web/contracts";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { rememberSession } from "../../services/account";
 import { fakeApi, withStatus } from "../../testing/fakeApi";
-import { AZURE_REPOSITORY_ID, authAccount, authSession, azureRepository, sources } from "../../testing/fixtures";
+import { authAccount, authSession } from "../../testing/fixtures";
 import { DEPT_ACCOUNTING, EMP_ANA, EMP_BAO, GRANT_ID, delegationGrant, employeeDetail, roster } from "../../testing/officeFixtures";
 import { renderLive } from "../../testing/render";
 import { OfficeView } from "./OfficeView";
@@ -15,84 +16,117 @@ import { OfficeView } from "./OfficeView";
 beforeEach(() => rememberSession(authSession()));
 afterEach(() => rememberSession(null));
 
-const KB_ID = "0b5e2a7c-4d1f-4b8e-9c3a-6f7d8e9a0b1c";
-const off: EmployeeAccess = { employeeId: EMP_ANA, connectors: [{ connector: "github", enabled: false, repositories: null, write: false, grantedAt: null }, { connector: "azure", enabled: false, repositories: null, write: false, grantedAt: null }], knowledge: [], mailboxes: [] };
+const REPO = "7c000000-0000-4000-8000-000000000001";
+const KB = "0b5e2a7c-4d1f-4b8e-9c3a-6f7d8e9a0b1c";
+const MAILBOX = "6d000000-0000-4000-8000-000000000001";
+const ACCESS = `/api/employees/${EMP_ANA}/access`;
 
-describe("one employee's access to the account's connectors", () => {
-  test("off until a person lets it -- for the repositories chosen; a connector not signed in says where to sign it in", async () => {
-    const api = fakeApi()
-      .on("GET", `/api/employees/${EMP_ANA}`, () => employeeDetail())
-      .on("GET", `/api/employees/${EMP_ANA}/access`, () => off)
-      .on("GET", "/api/sources", () => sources("not_connected", "connected"))
-      .on("GET", "/api/repositories", (_, url) => ({ source: url.searchParams.get("source"), repositories: [azureRepository()], fetchedAt: "2026-11-22T00:00:00.000Z", partial: false }))
-      .on("PUT", `/api/employees/${EMP_ANA}/access`, (body) => ({ ...off, connectors: [off.connectors[0], { connector: "azure", enabled: true, repositories: [{ id: AZURE_REPOSITORY_ID, fullName: "contoso/Platform/api", owner: "contoso", project: "Platform", name: "api" }], write: false, grantedAt: "2026-11-22T00:00:00.000Z" }], _sent: body }));
-    renderLive(<OfficeView page="employee" item={EMP_ANA} tab="access" go={vi.fn()} account={authAccount()} />);
-    const github = await screen.findByRole("region", { name: "GitHub" });
-    expect(within(github).getByText(/not connected/i)).toBeInTheDocument();
-    expect(within(github).getByRole("link", { name: /Settings → Connectors/ })).toHaveAttribute("href", expect.stringContaining("settings=connectors"));
-    expect(within(github).getByRole("switch")).toBeDisabled();
-    const azure = screen.getByRole("region", { name: "Azure DevOps" });
-    expect(within(azure).getByText(/dev@contoso\.com/)).toBeInTheDocument();
-    expect(screen.getByText(/never enters (its|the employee's) sandbox/i)).toBeInTheDocument();
-    await userEvent.click(within(azure).getByRole("switch"));
-    await userEvent.click(within(azure).getByRole("radio", { name: "Only the repositories chosen" }));
-    await userEvent.click(await within(azure).findByRole("checkbox", { name: "contoso/Platform/api" }));
-    await userEvent.click(within(azure).getByRole("button", { name: "Save" }));
-    await waitFor(() => expect(api.calls.find((c) => c.method === "PUT")?.body).toEqual({ connectors: [{ connector: "azure", enabled: true, repositories: [AZURE_REPOSITORY_ID], write: false }] }));
-    expect(await within(azure).findByText(/Saved/)).toBeInTheDocument();
-  });
+const holds = (over: Partial<EffectiveAccessView> & Pick<EffectiveAccessView, "kind" | "resourceId" | "name">): EffectiveAccessView => ({ mode: "NO_ACCESS", decidedBy: "company_default", branches: [], protectedBranches: [], ...over });
+const effective = (repo: Partial<EffectiveAccessView> = {}): EffectiveAccessView[] => [
+  holds({ kind: "repository", resourceId: REPO, name: "octo/app", mode: "READ_ONLY", decidedBy: "department", branches: [["main", "release/*"]], ...repo }),
+  holds({ kind: "mcp_server", resourceId: KB, name: "Team KB" }),
+  holds({ kind: "mailbox", resourceId: MAILBOX, name: "support@contoso.example" }),
+];
+const off: EmployeeAccess = { employeeId: EMP_ANA, departmentId: DEPT_ACCOUNTING, assistantOf: null, rules: [], effective: effective(), mailboxes: [] };
 
-  test("on for every repository, it says so", async () => {
+const open = () => renderLive(<OfficeView page="employee" item={EMP_ANA} tab="access" go={vi.fn()} account={authAccount()} />);
+const optionsOf = (select: HTMLElement): (string | null)[] => within(select).getAllByRole("option").map((o) => o.textContent);
+
+describe("one employee's access to the company's resources", () => {
+  test("what it holds of each, and which layer decided it -- read live, with links to where the company and its department set it", async () => {
     fakeApi()
       .on("GET", `/api/employees/${EMP_ANA}`, () => employeeDetail())
-      .on("GET", `/api/employees/${EMP_ANA}/access`, () => ({ ...off, connectors: [{ connector: "github", enabled: true, repositories: null, write: false, grantedAt: "2026-11-22T00:00:00.000Z" }, off.connectors[1]] }))
-      .on("GET", "/api/sources", () => sources("connected", "not_connected"));
-    renderLive(<OfficeView page="employee" item={EMP_ANA} tab="access" go={vi.fn()} account={authAccount()} />);
-    const github = await screen.findByRole("region", { name: "GitHub" });
-    expect(within(github).getByRole("switch")).toBeChecked();
-    expect(within(github).getByRole("radio", { name: "Every repository this sign-in reaches" })).toBeChecked();
+      .on("GET", ACCESS, () => off);
+    open();
+    const card = await screen.findByRole("region", { name: "What it may use" });
+    expect(screen.getByRole("link", { name: "Company settings → Access" })).toHaveAttribute("href", "#/office/company/access");
+    expect(screen.getByRole("link", { name: "Its department's access" })).toHaveAttribute("href", `#/office/department/${DEPT_ACCOUNTING}/access`);
+    const repo = within(within(card).getByRole("region", { name: "Repositories" })).getByRole("group", { name: "octo/app" });
+    expect(repo).toHaveTextContent("Read only");
+    expect(repo).toHaveTextContent("decided by its department");
+    expect(repo).toHaveTextContent("only main | release/*");
+    // Its own setting: inherit, or a mode of its own -- a restriction or an authorized exception.
+    expect(optionsOf(within(repo).getByRole("combobox", { name: "Its own setting" }))).toEqual(["Inherit", "No access", "Read only", "Read & write"]);
+    // Nothing to save until something changed.
+    expect(within(repo).getByRole("button", { name: "Save the access to octo/app" })).toBeDisabled();
+    // An MCP server is used or not: never written to.
+    const kb = within(within(card).getByRole("region", { name: "MCP servers" })).getByRole("group", { name: "Team KB" });
+    expect(kb).toHaveTextContent("decided by the company's default");
+    expect(optionsOf(within(kb).getByRole("combobox", { name: "Its own setting" }))).toEqual(["Inherit", "No access", "Read only"]);
+    // A mailbox rule only ever restricts what a grant lets.
+    const mailbox = within(within(card).getByRole("region", { name: "Mailbox limits" })).getByRole("group", { name: "support@contoso.example" });
+    expect(optionsOf(within(mailbox).getByRole("combobox", { name: "Its own setting" }))).toEqual(["Inherit", "No access", "Read only"]);
+    // Its own mailbox grants are their own card.
+    expect(screen.getByRole("region", { name: "Mailboxes" })).toBeInTheDocument();
   });
 
-  test("reading only, until a person also lets it write -- each write still waiting for the account's approval", async () => {
+  test("a restriction is saved against the version read, and what it then holds is read again", async () => {
+    let now = off;
     const api = fakeApi()
       .on("GET", `/api/employees/${EMP_ANA}`, () => employeeDetail())
-      .on("GET", `/api/employees/${EMP_ANA}/access`, () => ({ ...off, connectors: [{ connector: "github", enabled: true, repositories: null, write: false, grantedAt: "2026-11-22T00:00:00.000Z" }, off.connectors[1]] }))
-      .on("GET", "/api/sources", () => sources("connected", "not_connected"))
-      .on("PUT", `/api/employees/${EMP_ANA}/access`, () => ({ ...off, connectors: [{ connector: "github", enabled: true, repositories: null, write: true, grantedAt: "2026-11-22T00:00:00.000Z" }, off.connectors[1]] }));
-    renderLive(<OfficeView page="employee" item={EMP_ANA} tab="access" go={vi.fn()} account={authAccount()} />);
-    const github = await screen.findByRole("region", { name: "GitHub" });
-    const write = within(github).getByRole("checkbox", { name: /Also write/ });
-    expect(write).not.toBeChecked();
-    await userEvent.click(write);
-    await userEvent.click(within(github).getByRole("button", { name: "Save" }));
-    await waitFor(() => expect(api.calls.find((c) => c.method === "PUT")?.body).toEqual({ connectors: [{ connector: "github", enabled: true, repositories: null, write: true }] }));
+      .on("GET", ACCESS, () => now)
+      .on("PUT", ACCESS, () => {
+        now = { ...off, rules: [{ kind: "repository", resourceId: REPO, mode: "NO_ACCESS", ceiling: null, branches: [], setBy: "owner:x", setAt: "2026-11-22T00:00:00.000Z", version: 1 }], effective: effective({ mode: "NO_ACCESS", decidedBy: "employee", branches: [] }) };
+        return now;
+      });
+    open();
+    const repo = within(await screen.findByRole("region", { name: "Repositories" })).getByRole("group", { name: "octo/app" });
+    await userEvent.selectOptions(within(repo).getByRole("combobox", { name: "Its own setting" }), "No access");
+    await userEvent.click(within(repo).getByRole("button", { name: "Save the access to octo/app" }));
+    await waitFor(() => expect(api.calls.find((c) => c.method === "PUT")?.body).toEqual({ rules: [{ kind: "repository", resourceId: REPO, mode: "NO_ACCESS", branches: [], version: 0 }] }));
+    const after = await screen.findByRole("group", { name: "octo/app" });
+    await waitFor(() => expect(after).toHaveTextContent("decided by its own setting"));
+    expect(within(after).getByRole("combobox", { name: "Its own setting" })).toHaveValue("NO_ACCESS");
+    expect(api.calls.filter((c) => c.method === "GET" && c.path === ACCESS)).toHaveLength(2);
   });
 
-  test("knowledge bases: each of the account's MCP servers off until a person turns it on, saved at once", async () => {
-    const withKb: EmployeeAccess = { ...off, knowledge: [{ serverId: KB_ID, name: "Team KB", enabled: false, grantedAt: null, tools: 2 }] };
+  test("an exception narrowed to some branches; a branch that is not one is refused before anything is sent", async () => {
     const api = fakeApi()
       .on("GET", `/api/employees/${EMP_ANA}`, () => employeeDetail())
-      .on("GET", `/api/employees/${EMP_ANA}/access`, () => withKb)
-      .on("GET", "/api/sources", () => sources("connected", "connected"))
-      .on("PUT", `/api/employees/${EMP_ANA}/access`, () => ({ ...withKb, knowledge: [{ ...withKb.knowledge[0], enabled: true, grantedAt: "2026-11-22T00:00:00.000Z" }] }));
-    renderLive(<OfficeView page="employee" item={EMP_ANA} tab="access" go={vi.fn()} account={authAccount()} />);
-    const knowledge = await screen.findByRole("region", { name: "Knowledge bases (MCP)" });
-    expect(knowledge.textContent).toContain("2 tools");
-    const toggle = within(knowledge).getByRole("switch", { name: /Team KB/ });
-    expect(toggle).not.toBeChecked();
-    await userEvent.click(toggle);
-    await waitFor(() => expect(api.calls.find((c) => c.method === "PUT")?.body).toEqual({ knowledge: [{ serverId: KB_ID, enabled: true }] }));
-    await waitFor(() => expect(within(knowledge).getByRole("switch", { name: /Team KB/ })).toBeChecked());
+      .on("GET", ACCESS, () => off)
+      .on("PUT", ACCESS, () => off);
+    open();
+    const repo = within(await screen.findByRole("region", { name: "Repositories" })).getByRole("group", { name: "octo/app" });
+    // By its value: the option's "&" is escaped in its markup.
+    await userEvent.selectOptions(within(repo).getByRole("combobox", { name: "Its own setting" }), "READ_WRITE");
+    const branches = within(repo).getByRole("textbox", { name: /Only these branches/ });
+    await userEvent.type(branches, "../main");
+    expect(within(repo).getByRole("button", { name: "Save the access to octo/app" })).toBeDisabled();
+    expect(repo).toHaveTextContent(/branches must be/);
+    await userEvent.clear(branches);
+    await userEvent.type(branches, "feature/*, main");
+    await userEvent.click(within(repo).getByRole("button", { name: "Save the access to octo/app" }));
+    await waitFor(() => expect(api.calls.find((c) => c.method === "PUT")?.body).toEqual({ rules: [{ kind: "repository", resourceId: REPO, mode: "READ_WRITE", branches: ["feature/*", "main"], version: 0 }] }));
   });
 
-  test("an account with no MCP server says where to add one", async () => {
+  test("a rule changed meanwhile is refused as stale: said as the API said it, and what is set now is read again", async () => {
+    const api = fakeApi()
+      .on("GET", `/api/employees/${EMP_ANA}`, () => employeeDetail())
+      .on("GET", ACCESS, () => off)
+      .on("PUT", ACCESS, () => withStatus(409, { error: { code: "stale_rule", message: "Ana's rule for octo/app changed since it was read: read it again." } }));
+    open();
+    const repo = within(await screen.findByRole("region", { name: "Repositories" })).getByRole("group", { name: "octo/app" });
+    await userEvent.selectOptions(within(repo).getByRole("combobox", { name: "Its own setting" }), "No access");
+    await userEvent.click(within(repo).getByRole("button", { name: "Save the access to octo/app" }));
+    expect(await within(repo).findByText(/changed since it was read/)).toBeInTheDocument();
+    await waitFor(() => expect(api.calls.filter((c) => c.method === "GET" && c.path === ACCESS)).toHaveLength(2));
+  });
+
+  test("a temporary assistant is offered restrictions only, and reads a mailbox only through its lead's grant", async () => {
     fakeApi()
       .on("GET", `/api/employees/${EMP_ANA}`, () => employeeDetail())
-      .on("GET", `/api/employees/${EMP_ANA}/access`, () => off)
-      .on("GET", "/api/sources", () => sources());
-    renderLive(<OfficeView page="employee" item={EMP_ANA} tab="access" go={vi.fn()} account={authAccount()} />);
-    const knowledge = await screen.findByRole("region", { name: "Knowledge bases (MCP)" });
-    expect(within(knowledge).getByRole("link", { name: /Settings → MCP servers/ })).toHaveAttribute("href", expect.stringContaining("settings=mcp-servers"));
+      .on("GET", ACCESS, () => ({ ...off, assistantOf: { employeeId: EMP_BAO, name: "Bao" }, effective: effective({ decidedBy: "lead" }) }));
+    open();
+    const card = await screen.findByRole("region", { name: "What it may use" });
+    expect(screen.getByText(/temporary assistant of Bao/)).toBeInTheDocument();
+    const repo = within(within(card).getByRole("region", { name: "Repositories" })).getByRole("group", { name: "octo/app" });
+    expect(repo).toHaveTextContent("decided by the lead that engaged it");
+    expect(optionsOf(within(repo).getByRole("combobox", { name: "Its own setting" }))).toEqual(["Inherit", "No access", "Read only"]);
+    const kb = within(within(card).getByRole("region", { name: "MCP servers" })).getByRole("group", { name: "Team KB" });
+    expect(optionsOf(within(kb).getByRole("combobox", { name: "Its own setting" }))).toEqual(["Inherit", "No access"]);
+    // No mailbox grant of its own.
+    expect(screen.queryByRole("region", { name: "Mailboxes" })).toBeNull();
+    expect(screen.getByText(/only through the grant Bao reads it through/)).toBeInTheDocument();
   });
 });
 
@@ -102,7 +136,6 @@ describe("whom one employee may give work to without an appointment", () => {
     const api = fakeApi()
       .on("GET", `/api/employees/${EMP_ANA}`, () => employeeDetail({ delegationGrants: grants }))
       .on("GET", `/api/employees/${EMP_ANA}/access`, () => off)
-      .on("GET", "/api/sources", () => sources())
       .on("GET", "/api/office/roster", () => roster())
       .on("POST", `/api/delegation-grants/${GRANT_ID}/revoke`, () => {
         grants = [delegationGrant({ state: "revoked", revokedBy: "Ann Owner", revokedAt: "2026-11-21T09:00:00.000Z", version: 3 })];
@@ -142,7 +175,6 @@ describe("whom one employee may give work to without an appointment", () => {
     const api = fakeApi()
       .on("GET", `/api/employees/${EMP_ANA}`, () => employeeDetail())
       .on("GET", `/api/employees/${EMP_ANA}/access`, () => off)
-      .on("GET", "/api/sources", () => sources())
       .on("GET", "/api/office/roster", () => roster())
       .on("POST", `/api/employees/${EMP_ANA}/delegation-grants`, () => withStatus(409, { error: { code: "delegation_exists", message: "Ana may give work to Accounting already." } }));
     renderLive(<OfficeView page="employee" item={EMP_ANA} tab="access" go={vi.fn()} account={authAccount()} />);

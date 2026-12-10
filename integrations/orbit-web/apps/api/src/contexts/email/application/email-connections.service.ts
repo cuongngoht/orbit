@@ -212,18 +212,23 @@ export class EmailConnectionsService {
       if (c.view.state === "disconnected") throw conflictWith("connection_disconnected", "This mailbox is already disconnected.");
       const at = now();
       await this.connections.disconnect(orbitId, id, actor.command.actor, at);
-      const employees = await this.grants.revokeConnection(orbitId, id, actor.command.actor, at, "the mailbox was disconnected");
+      const { employeeIds: employees, departmentIds: departments } = await this.grants.revokeConnection(orbitId, id, actor.command.actor, at, "the mailbox was disconnected");
       for (const employeeId of employees) {
         await this.audit.record(actor.governance, { type: "settings.privileged.changed", outcome: "narrowed", data: { setting: `employee_access.mailbox.${id}`, value: "off (the mailbox was disconnected)", employeeId } });
       }
+      for (const departmentId of departments) {
+        await this.audit.record(actor.governance, { type: "settings.privileged.changed", outcome: "narrowed", data: { setting: `department_access.${departmentId}.mailbox.${id}`, value: "off (the mailbox was disconnected)" } });
+      }
       const cancelled = await this.outbound.cancelUnsent(orbitId, id, "Its mailbox was disconnected before it was sent.", at);
       await this.outbox.touched(orbitId, ["email"]);
-      const said = [c.view.provider, ...(employees.length > 0 ? [`${employees.length} employees' grants taken back`] : []), ...(cancelled > 0 ? [`${cancelled} unsent mails cancelled`] : [])];
+      const taken = [...(employees.length > 0 ? [`${employees.length} employees' grants taken back`] : []), ...(departments.length > 0 ? [`${departments.length} departments' grants taken back`] : [])];
+      const said = [c.view.provider, ...taken, ...(cancelled > 0 ? [`${cancelled} unsent mails cancelled`] : [])];
       await this.governance.recorded(actor, "email.connection.disconnect", "email_connection", id, c.view.version + 1, said.join(", "));
-      return { ended: c, revoked: employees };
+      return { ended: c, revoked: { employees, departments } };
     });
     this.access.forget(orbitId, id);
-    for (const employeeId of revoked) this.hooks.changed(orbitId, { employeeId, cause: "a mailbox the employee could read was disconnected" });
+    for (const employeeId of revoked.employees) this.hooks.changed(orbitId, { employeeId, cause: "a mailbox the employee could read was disconnected" });
+    for (const departmentId of revoked.departments) this.hooks.changed(orbitId, { departmentId, cause: "a mailbox the department's employees could read was disconnected" });
     const provider = this.providers.get(ended.view.provider);
     const sealed = ended.refreshSealed;
     if (provider !== null && sealed !== null) await this.endSignIn(provider, ended.subject, id, () => this.box.open(sealed, refreshTokenBinding(orbitId, id)), "a disconnected mailbox's sign-in");

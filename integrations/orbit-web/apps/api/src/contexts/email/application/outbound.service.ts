@@ -44,7 +44,8 @@ import { backoffMs, JobQueue, type JobOutcome, type JobRecord } from "../../shar
 import { Outbox } from "../../shared/infrastructure/outbox.js";
 import { isOutboundMessageId, mimeOf, MimeRefusal, outboundMessageId } from "../domain/mime-builder.js";
 import { contentOf, notAllowed, recipientsParam, referencesOf, replyRecipients, replySubjectOf, sendRecipients, subjectProblem, textProblem } from "../domain/outbound.js";
-import { MailboxGrantRepository, type ReadableGrant } from "../infrastructure/mailbox-grants.repository.js";
+import type { ReadableGrant } from "../infrastructure/mailbox-grants.repository.js";
+import { ReadableMailboxes } from "./readable-mailboxes.js";
 import { OutboundRepository, outboundViewOf, type NewOutbound, type OutboundChange, type OutboundRecord } from "../infrastructure/outbound.repository.js";
 import { EmailBroker, MailRefusal } from "./email-broker.js";
 import { EmailProviderError, type EmailProviderProblem, type MailSent } from "./email-provider.port.js";
@@ -211,7 +212,7 @@ export class OutboundService implements OnModuleInit, Executor {
   constructor(
     @Inject(Db) private readonly db: Db,
     @Inject(OutboundRepository) private readonly outbound: OutboundRepository,
-    @Inject(MailboxGrantRepository) private readonly grants: MailboxGrantRepository,
+    @Inject(ReadableMailboxes) private readonly grants: ReadableMailboxes,
     @Inject(PolicyService) private readonly policy: PolicyService,
     @Inject(ApprovalService) private readonly approvals: ApprovalService,
     @Inject(AuditService) private readonly audit: AuditService,

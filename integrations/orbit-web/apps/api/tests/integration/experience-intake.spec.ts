@@ -164,7 +164,7 @@ describe("experience: notes taken with a hand-in, held to what their employee wa
       assert.equal(hired.status, 201, JSON.stringify(hired.body));
       staff[name] = await eventually(async () => (await b.get(`/api/employees/${(hired.body as EmployeeDetail).id}`)).body as EmployeeDetail, (d) => d.sandbox.state === "READY");
     }
-    ok<EmployeeAccess>(await b.send("PUT", `/api/employees/${staff.Lan?.id}/access`, { knowledge: [{ serverId: server.id, enabled: true }] }));
+    ok<EmployeeAccess>(await b.send("PUT", `/api/employees/${staff.Lan?.id}/access`, { rules: [{ kind: "mcp_server", resourceId: server.id, mode: "READ_ONLY" }] }));
     const granted = await b.send("POST", `/api/employees/${staff.Ana?.id}/delegation-grants`, { target: { kind: "employee", employeeId: staff.Minh?.id } });
     assert.equal(granted.status, 201, JSON.stringify(granted.body));
   });

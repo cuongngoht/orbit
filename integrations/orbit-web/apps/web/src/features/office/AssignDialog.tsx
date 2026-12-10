@@ -31,7 +31,7 @@ import {
 import { useEffect, useMemo, useRef, useState } from "react";
 import { ConnectionRequired, isConnectionRequired } from "../../components/ApiErrorBar";
 import { DesksIcon, IconBadge, PolicyIcon, QueuedIcon, WorkMissionIcon } from "../../components/SectionIcons";
-import { settingsHref } from "../../hooks/useHashRoute";
+import { officeHref, settingsHref } from "../../hooks/useHashRoute";
 import { useResource } from "../../hooks/useResource";
 import { useViewport } from "../../hooks/useViewport";
 import { useI18n, type I18nContextValue } from "../../i18n";
@@ -276,8 +276,9 @@ function responsibleText(t: I18nContextValue["t"], r: Pick<Responsible, "employe
 }
 
 // Pre-assignment warning when the brief names a GitHub or Azure DevOps repository URL that is not attached to the
-// mission: explains which prerequisite is missing (connector, employee Access grant, mission attachment, or delegated
-// employee access) and offers explicit review/attach actions without ever attaching or granting access automatically.
+// mission: explains which prerequisite is missing (the company's registration, read access for whoever the work could go
+// to, the connector, or the mission's attachment) and offers explicit review/attach actions without ever attaching or
+// granting access automatically.
 function UnattachedRepositoriesWarning({
   items,
   employeeId,
@@ -301,14 +302,12 @@ function UnattachedRepositoriesWarning({
     if (d.kind === "ready_to_attach") {
       return t(d.delegating ? "office.repos.unattachedReadyDelegating" : "office.repos.unattachedReadyDirect", { repo, connector, name: employeeName });
     }
-    if (d.kind === "missing_access_grant") {
-      return t("office.repos.unattachedMissingGrant", { repo, connector, name: employeeName });
+    if (d.kind === "not_registered") return t("office.repos.unattachedNotRegistered", { repo, connector });
+    if (d.kind === "not_readable") {
+      return t(d.delegating ? "office.repos.unattachedNotReadableDelegating" : "office.repos.unattachedNotReadableDirect", { repo, connector, name: employeeName });
     }
     if (d.kind === "connector_disconnected") {
       return t(d.delegating ? "office.repos.unattachedDisconnectedDelegating" : "office.repos.unattachedDisconnectedDirect", { repo, connector, name: employeeName });
-    }
-    if (d.kind === "not_listed") {
-      return t(d.delegating ? "office.repos.unattachedNotListedDelegating" : "office.repos.unattachedNotListedDirect", { repo, connector });
     }
     return t("office.repos.unattachedUnknown", { repo, connector });
   };
@@ -330,12 +329,22 @@ function UnattachedRepositoriesWarning({
                       {t("office.repos.attachRepoAction", { repo: d.repo.fullName })}
                     </Button>
                   )}
-                  {(d.kind === "missing_access_grant" || (d.kind === "connector_disconnected" && !d.delegating)) && employeeId !== "" && (
-                    <Link href={`#/office/employee/${employeeId}/access`} inline>
+                  {d.kind === "not_registered" && (
+                    <Link href={officeHref("company", "repositories")} inline>
+                      {t("office.repos.openCompanyRepositories")}
+                    </Link>
+                  )}
+                  {d.kind === "not_readable" && !d.delegating && employeeId !== "" && (
+                    <Link href={officeHref("employee", employeeId, "access")} inline>
                       {t("office.repos.openEmployeeAccess", { name: employeeName })}
                     </Link>
                   )}
-                  {(d.kind === "connector_disconnected" || d.kind === "not_listed") && (
+                  {d.kind === "not_readable" && d.delegating && (
+                    <Link href={officeHref("company", "access")} inline>
+                      {t("office.repos.openCompanyAccess")}
+                    </Link>
+                  )}
+                  {d.kind === "connector_disconnected" && (
                     <Link href={settingsHref("connectors")} inline>
                       {t("office.repos.openConnectorsSettings")}
                     </Link>
@@ -452,7 +461,8 @@ export function AssignDialog({ employees, employeeId = null, onClose, onOpenMiss
   const missionTarget: MissionTarget | null = kind === "ceo" ? { kind: "ceo" } : kind === "department" ? (departmentId === "" ? null : { kind: "department", departmentId }) : target === "" ? null : { kind: "employee", employeeId: target };
 
   // Who a department or the CEO would give it to now (an employee is named by the person: nothing to ask).
-  const previewKey = missionTarget === null || missionTarget.kind === "employee" ? null : JSON.stringify(missionTarget);
+  // (0.8.2) An employee is previewed too: the preview offers the registered repositories the work may bring.
+  const previewKey = missionTarget === null ? null : JSON.stringify(missionTarget);
   const [preview, setPreview] = useState<{ key: string; value: MissionTargetPreview | null; error: unknown } | null>(null);
   const [previewRound, setPreviewRound] = useState(0);
   useEffect(() => {
@@ -482,7 +492,7 @@ export function AssignDialog({ employees, employeeId = null, onClose, onOpenMiss
     [repositories.for, repositories.list, recipientId],
   );
   const briefMentions = useMemo(() => extractMentionedRepositories(goal), [goal]);
-  const repoState = useMissionRepositories(recipientId, delegating, briefMentions.length > 0);
+  const repoState = useMissionRepositories(shown?.value?.repositories ?? null, missionTarget !== null && shown === null, shown !== null && shown.value === null, briefMentions.length > 0);
   const unattachedMentions = useMemo(
     () =>
       recipientId === ""
@@ -492,12 +502,11 @@ export function AssignDialog({ employees, employeeId = null, onClose, onOpenMiss
             chosen: chosenRepositories,
             offered: repoState.offered,
             delegating,
-            access: repoState.access,
+            catalog: repoState.catalog,
             sources: repoState.sources,
-            listed: repoState.listed,
             loading: repoState.loadingBase || repoState.reading,
           }),
-    [recipientId, briefMentions, chosenRepositories, repoState.offered, delegating, repoState.access, repoState.sources, repoState.listed, repoState.loadingBase, repoState.reading],
+    [recipientId, briefMentions, chosenRepositories, repoState.offered, delegating, repoState.catalog, repoState.sources, repoState.loadingBase, repoState.reading],
   );
   const attachRepository = (repo: OfferedRepository) => {
     if (recipientId === "") return;
@@ -554,7 +563,7 @@ export function AssignDialog({ employees, employeeId = null, onClose, onOpenMiss
       setOutcome({ kind: "failed", error: err });
       return;
     }
-    setPreview({ key: JSON.stringify(to), value: { target: to, responsible: current, code: null, reason: null }, error: null });
+    setPreview({ key: JSON.stringify(to), value: { target: to, responsible: current, code: null, reason: null, repositories: shown?.value?.repositories ?? [] }, error: null });
     setOutcome({ kind: "changed", responsible: current });
   };
 
@@ -765,7 +774,7 @@ export function AssignDialog({ employees, employeeId = null, onClose, onOpenMiss
                       </Select>
                     </Field>
                   ))}
-                {previewKey !== null && <TargetResponsible preview={shown?.value ?? null} loading={shown === null} error={shown?.error ?? null} />}
+                {previewKey !== null && kind !== "employee" && <TargetResponsible preview={shown?.value ?? null} loading={shown === null} error={shown?.error ?? null} />}
               </div>
 
               <div className={s.sectionCard}>

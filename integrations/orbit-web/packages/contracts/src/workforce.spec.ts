@@ -99,7 +99,10 @@ test("the office and its departments: names on one line; a member moves to a dep
   assert.deepEqual(checkCreateDepartment({ name: "  Finance " }), { ok: true, value: { name: "Finance" } });
   assert.deepEqual(errorsOf(checkCreateDepartment({ name: "a\u0007b" })), ["name must be 1-80 printable characters"]);
   assert.deepEqual(checkUpdateDepartment({ position: 0 }), { ok: true, value: { position: 0 } });
-  assert.deepEqual(errorsOf(checkUpdateDepartment({})), ["nothing to change: send name, position or defaults"]);
+  assert.deepEqual(errorsOf(checkUpdateDepartment({})), ["nothing to change: send name, position, defaults or responsibilities"]);
+  assert.deepEqual(checkUpdateDepartment({ responsibilities: "  Build and run the company's software.\nKeep its repositories.  " }), { ok: true, value: { responsibilities: "Build and run the company's software.\nKeep its repositories." } });
+  assert.deepEqual(errorsOf(checkUpdateDepartment({ responsibilities: "x".repeat(2001) })), ["responsibilities must be text of at most 2000 characters"]);
+  assert.deepEqual(errorsOf(checkUpdateDepartment({ responsibilities: "a\u0007b" })), ["responsibilities must be text of at most 2000 characters"]);
   assert.deepEqual(errorsOf(checkUpdateDepartment({ position: 1000 })), ["position must be 0-999"]);
   assert.deepEqual(checkArchiveDepartment(undefined), { ok: true, value: {} });
   assert.deepEqual(checkArchiveDepartment({ moveTo: null }), { ok: true, value: { moveTo: null } });

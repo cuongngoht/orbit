@@ -17,6 +17,7 @@ import type { ToolAnswer, ToolSpec } from "../../execution/application/tools.ser
 import { FILE_DIFFERS, FILE_MISSING, restsOnRevoked } from "../domain/publication.js";
 import { recallAnswer, recallAskOf, RECALL_LIMITS, tsqueryOf } from "../domain/recall.js";
 import { ExperienceRepository, type KeptNote } from "../infrastructure/experiences.repository.js";
+import { ExperienceGrants } from "./experience-grants.js";
 import { ExperiencePublisher } from "./experience-publisher.js";
 
 const LABEL = "your kept notes";
@@ -48,6 +49,7 @@ function fileProblem(n: KeptNote, f: ExperienceFile | undefined): string | null 
 export class ExperienceBroker implements ConnectorTools {
   constructor(
     @Inject(ExperienceRepository) private readonly experiences: ExperienceRepository,
+    @Inject(ExperienceGrants) private readonly grants: ExperienceGrants,
     @Inject(ExperiencePublisher) private readonly publisher: ExperiencePublisher,
     @Inject(SANDBOX_PROVIDER) private readonly provider: SandboxProvider,
   ) {}
@@ -82,7 +84,7 @@ export class ExperienceBroker implements ConnectorTools {
 
   // The notes found that rest only on what their employee is still let use; the others quarantined, naming what.
   private async stillGranted(orbitId: string, employeeId: string, found: readonly KeptNote[]): Promise<KeptNote[]> {
-    const revoked = new Set(await this.experiences.ungranted(orbitId, employeeId, [...new Set(found.flatMap((n) => n.dependencies))]));
+    const revoked = new Set(await this.grants.ungranted(orbitId, employeeId, [...new Set(found.flatMap((n) => n.dependencies))]));
     const kept: KeptNote[] = [];
     for (const n of found) {
       const gone = n.dependencies.filter((d) => revoked.has(d));

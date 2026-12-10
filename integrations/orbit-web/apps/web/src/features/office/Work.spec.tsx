@@ -1,10 +1,11 @@
 import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import type { MissionTargetPreview } from "@orbit-web/contracts";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { rememberSession } from "../../services/account";
 import { fakeApi, withStatus } from "../../testing/fakeApi";
 import { CSRF, authAccount, authSession } from "../../testing/fixtures";
-import { ASSIGNMENT_ID, EMP_ANA, EMP_BAO, HANDOFF_DIGEST, MISSION_ID, SOURCE_REVISION_ID, assignmentView, busyBao, connectionsView, handoff, missionDetail, missionList, missionSummary, officeOperations, roster, runView } from "../../testing/officeFixtures";
+import { ASSIGNMENT_ID, EMP_ANA, EMP_BAO, HANDOFF_DIGEST, MISSION_ID, SOURCE_REVISION_ID, assignmentView, busyBao, connectionsView, handoff, missionDetail, missionList, missionSummary, officeOperations, roster, runView, targetPreview } from "../../testing/officeFixtures";
 import { renderLive } from "../../testing/render";
 import { REVISION_A, SOURCE_B, WORKSPACE_ID, source, workspaceSummary } from "../../testing/researchFixtures";
 import { NETWORK_DISCLOSURE } from "./parts";
@@ -275,14 +276,15 @@ describe("the work and one mission", () => {
 });
 
 describe("a mission with repositories", () => {
-  const AZURE_REPO = { id: "contoso/3f1d2c4b-5a6e-4f70-8a9b-0c1d2e3f4a5b", fullName: "contoso/Platform/api", owner: "contoso", project: "Platform", name: "api" };
+  const REPO = "7c000000-0000-4000-8000-000000000002";
+  const anaOffers = (repositories: MissionTargetPreview["repositories"]) => targetPreview({ target: { kind: "employee", employeeId: EMP_ANA }, responsible: { employeeId: EMP_ANA, appointmentId: null, appointmentRevision: null, employeeName: "Ana", role: null, departmentName: null }, repositories });
 
-  test("only a repository the employee may use is offered; the request names the ones checked", async () => {
+  test("only a registered repository the employee may read is offered; the request names the ones checked", async () => {
     const api = fakeApi()
       .on("GET", "/api/office/roster", () => roster())
       .on("GET", "/api/office/operations", () => officeOperations())
       .on("GET", "/api/connections", () => connectionsView())
-      .on("GET", `/api/employees/${EMP_ANA}/access`, () => ({ employeeId: EMP_ANA, connectors: [{ connector: "github", enabled: false, repositories: null, write: false, grantedAt: null }, { connector: "azure", enabled: true, repositories: [AZURE_REPO], write: false, grantedAt: "2026-11-22T00:00:00.000Z" }], knowledge: [] }))
+      .on("GET", "/api/missions/target", () => anaOffers([{ source: "azure", id: REPO, fullName: "contoso/Platform/api", defaultBranch: "main", readableBy: "employee" }]))
       .on("POST", "/api/missions", () => withStatus(201, accepted("ASSIGNED")));
     renderLive(<OfficeView page="workforce" item={null} tab={null} go={vi.fn()} account={authAccount()} />);
     await userEvent.click(await screen.findByRole("button", { name: "Assign work to Ana" }));
@@ -292,20 +294,22 @@ describe("a mission with repositories", () => {
     await userEvent.click(await within(group).findByRole("checkbox", { name: "contoso/Platform/api (Azure DevOps)" }));
     await userEvent.click(within(dialog).getByRole("button", { name: "Start now" }));
     expect(await screen.findByRole("dialog", { name: "Started" })).toBeInTheDocument();
+    expect(api.calls.map((c) => c.path)).toContain(`/api/missions/target?kind=employee&employeeId=${EMP_ANA}`);
     const post = api.calls.find((c) => c.method === "POST" && c.path === "/api/missions");
-    expect(post?.body).toMatchObject({ goal: "Fix the export", repositories: [{ source: "azure", id: AZURE_REPO.id, branch: null }] });
+    expect(post?.body).toMatchObject({ goal: "Fix the export", repositories: [{ source: "azure", id: REPO, branch: null }] });
   });
 
-  test("an employee that may use no repository says where to let it", async () => {
+  test("an employee that may read no registered repository says where the company registers one and where to let it", async () => {
     fakeApi()
       .on("GET", "/api/office/roster", () => roster())
       .on("GET", "/api/office/operations", () => officeOperations())
       .on("GET", "/api/connections", () => connectionsView())
-      .on("GET", `/api/employees/${EMP_ANA}/access`, () => ({ employeeId: EMP_ANA, connectors: [{ connector: "github", enabled: false, repositories: null, write: false, grantedAt: null }, { connector: "azure", enabled: false, repositories: null, write: false, grantedAt: null }], knowledge: [] }));
+      .on("GET", "/api/missions/target", () => anaOffers([]));
     renderLive(<OfficeView page="workforce" item={null} tab={null} go={vi.fn()} account={authAccount()} />);
     await userEvent.click(await screen.findByRole("button", { name: "Assign work to Ana" }));
     const group = within(await screen.findByRole("dialog", { name: "Assign work" })).getByRole("group", { name: "Repositories" });
-    expect(await within(group).findByRole("link", { name: /Access/ })).toHaveAttribute("href", `#/office/employee/${EMP_ANA}/access`);
+    expect(await within(group).findByRole("link", { name: "its Access page" })).toHaveAttribute("href", `#/office/employee/${EMP_ANA}/access`);
+    expect(within(group).getByRole("link", { name: "Company settings → Repositories" })).toHaveAttribute("href", "#/office/company/repositories");
   });
 });
 

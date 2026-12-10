@@ -108,7 +108,7 @@ describe("experience lifecycle, sweep and owner moderation (P6-4)", () => {
       assert.equal(hired.status, 201);
       staff[name] = await eventually(async () => (await b.get(`/api/employees/${(hired.body as EmployeeDetail).id}`)).body as EmployeeDetail, (d) => d.sandbox.state === "READY");
     }
-    ok<EmployeeAccess>(await b.send("PUT", `/api/employees/${staff.An?.id}/access`, { knowledge: [{ serverId: server.id, enabled: true }] }));
+    ok<EmployeeAccess>(await b.send("PUT", `/api/employees/${staff.An?.id}/access`, { rules: [{ kind: "mcp_server", resourceId: server.id, mode: "READ_ONLY" }] }));
   });
 
   after(async () => {
@@ -156,13 +156,13 @@ describe("experience lifecycle, sweep and owner moderation (P6-4)", () => {
     assert.equal((await b.send("POST", `/api/experiences/${active.experience.id}/restore`, { reason: "try again" }, ifMatch(retired.experience.version))).status, 409);
   });
 
-  test("revoking a grant immediately quarantines active notes resting on it, blocks restore until re-granted, and time-based expiry is caught by sweep", async () => {
+  test("revoking access immediately quarantines active notes resting on it, blocks restore until it is given back, and a change no hook told of is caught by the sweep", async () => {
     const note = await produceActiveNote("An", "kb-note", " [kb]");
     assert.deepEqual(note.experience.dependencies, [`knowledge:${server.id}`]);
     assert.deepEqual(note.ungrantedDependencies, []);
 
-    // Revoke KB access -> AccessHooks triggers ExperienceLifecycle.checkGrants immediately
-    ok<EmployeeAccess>(await b.send("PUT", `/api/employees/${staff.An?.id}/access`, { knowledge: [{ serverId: server.id, enabled: false }] }));
+    // Restrict KB access -> AccessHooks triggers ExperienceLifecycle.checkGrants immediately
+    ok<EmployeeAccess>(await b.send("PUT", `/api/employees/${staff.An?.id}/access`, { rules: [{ kind: "mcp_server", resourceId: server.id, mode: "NO_ACCESS" }] }));
     const afterRevoke = await eventually(async () => ok<ExperienceDetail>(await b.get(`/api/experiences/${note.experience.id}`)), (d) => d.experience.state === "quarantined", 15_000);
     assert.deepEqual(afterRevoke.ungrantedDependencies, [`knowledge:${server.id}`]);
     await eventually(async () => (await keptOn("An")).has(note.experience.id), (has) => !has, 15_000);
@@ -171,13 +171,14 @@ describe("experience lifecycle, sweep and owner moderation (P6-4)", () => {
     const refused = await b.send("POST", `/api/experiences/${note.experience.id}/restore`, { reason: "restore early" }, ifMatch(afterRevoke.experience.version));
     assert.equal(refused.status, 409);
 
-    // Re-grant KB access -> restore succeeds and becomes active again
-    ok<EmployeeAccess>(await b.send("PUT", `/api/employees/${staff.An?.id}/access`, { knowledge: [{ serverId: server.id, enabled: true }] }));
+    // Give KB access back -> restore succeeds and becomes active again
+    ok<EmployeeAccess>(await b.send("PUT", `/api/employees/${staff.An?.id}/access`, { rules: [{ kind: "mcp_server", resourceId: server.id, mode: "READ_ONLY" }] }));
     const restored = ok<ExperienceDetail>(await b.send("POST", `/api/experiences/${note.experience.id}/restore`, { reason: "grant restored" }, ifMatch(afterRevoke.experience.version)));
     await eventually(async () => ok<ExperienceDetail>(await b.get(`/api/experiences/${restored.experience.id}`)), (d) => d.experience.state === "active", 15_000);
 
-    // Simulate time-based expiration in DB (no hook fires) -> ExperienceLifecycle.sweep() quarantines it
-    await h.sql("UPDATE workforce.connection_grants SET expires_at = now() - interval '1 minute' WHERE account_id = $1 AND grantee_id = $2", [account(), staff.An?.id as string]);
+    // A change made where no hook fires (the employee's own setting removed in the database: it holds nothing of the
+    // server again, the company's default) -> ExperienceLifecycle.sweep() quarantines it
+    await h.sql("DELETE FROM workforce.access_rules WHERE account_id = $1 AND employee_id = $2 AND resource_kind = 'mcp_server'", [account(), staff.An?.id as string]);
     const swept = await h.app.get(ExperienceLifecycle).sweep(account());
     assert.ok(swept.quarantined >= 1);
     const expiredNote = ok<ExperienceDetail>(await b.get(`/api/experiences/${note.experience.id}`));

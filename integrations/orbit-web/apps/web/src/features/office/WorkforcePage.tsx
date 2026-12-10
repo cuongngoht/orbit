@@ -360,6 +360,7 @@ function Leadership({ roster, prefs, canHire, go, onAppointment, onDefaults, onH
                 )}
               </div>
               <AppointmentMenu slot={{ role: "manager", department: d, incumbent: d.manager ?? null }} label={t("office.leadership.departmentActions", { name: d.name })} onPick={onAppointment}>
+                <MenuItem onClick={() => go("department", d.id)}>{t("office.leadership.settings")}</MenuItem>
                 <MenuItem onClick={() => onDefaults(d)}>{t("office.leadership.defaults")}</MenuItem>
               </AppointmentMenu>
             </li>
@@ -973,6 +974,9 @@ export function WorkforcePage({ go, keep, account, params = null }: { go: Go; ke
                     <MenuGroupHeader>{t("office.overview.manageAdvanced")}</MenuGroupHeader>
                     <MenuItem icon={<Options16Regular />} onClick={() => setDefaultsOf({ kind: "company", office: company })}>
                       {t("office.overview.companyDefaults")}
+                    </MenuItem>
+                    <MenuItem icon={<Options16Regular />} onClick={() => go("company")}>
+                      {t("office.overview.companySettings")}
                     </MenuItem>
                   </MenuGroup>
                 </MenuList>

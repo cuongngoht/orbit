@@ -8,7 +8,7 @@ import type { GovernanceContext } from "../../../modules/auth/principal.js";
 import type { ConnectorTools } from "../../execution/application/connector-tools.port.js";
 import type { ToolAnswer, ToolSpec } from "../../execution/application/tools.service.js";
 import { MAIL_BOUNDS } from "../infrastructure/mail-fields.js";
-import { MailboxGrantRepository } from "../infrastructure/mailbox-grants.repository.js";
+import { ReadableMailboxes } from "./readable-mailboxes.js";
 import { MailRefusal } from "./email-broker.js";
 import { OutboundService, proposerOf, type Proposer } from "./outbound.service.js";
 
@@ -79,7 +79,7 @@ function addressesOf(v: unknown, field: string): string[] {
 @Injectable()
 export class EmailSendTools implements ConnectorTools {
   constructor(
-    @Inject(MailboxGrantRepository) private readonly grants: MailboxGrantRepository,
+    @Inject(ReadableMailboxes) private readonly grants: ReadableMailboxes,
     @Inject(OutboundService) private readonly outbound: OutboundService,
   ) {}
 

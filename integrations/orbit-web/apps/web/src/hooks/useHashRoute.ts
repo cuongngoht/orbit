@@ -21,9 +21,10 @@ export type GovernancePage = (typeof GOVERNANCE_PAGES)[number];
 // The pages of the office: the overview (`#/office`), the workforce (its employees on the floor or in a list, filtered
 // by `?department=&status=&waitingFor=&view=`), the work, what needs the owner (`?category=`), automation
 // (`#/office/automation/<page>[/<id>]`, its execution history filtered by `?rule=&event=&state=`; `#/office/schedule` is
-// kept as the address of its schedules) -- and one employee or one mission, each its own screen (`#/office/employee/<id>`,
+// kept as the address of its schedules), Company settings (`#/office/company[/<section>]`, 0.8.2) -- and one employee, one
+// department or one mission, each its own screen (`#/office/employee/<id>`, `#/office/department/<id>`,
 // `#/office/mission/<id>`, with an optional tab).
-export const OFFICE_PAGES = ["overview", "workforce", "work", "inbox", "performance", "automation", "employee", "mission"] as const;
+export const OFFICE_PAGES = ["overview", "workforce", "work", "inbox", "performance", "automation", "company", "employee", "department", "mission"] as const;
 
 export type OfficePage = (typeof OFFICE_PAGES)[number];
 
@@ -62,7 +63,15 @@ export const officeParamsKey = (params: OfficeParams | null | undefined): string
   );
 
 // The pages that show one record and need its id.
-const OFFICE_DETAIL: readonly OfficePage[] = ["employee", "mission"];
+const OFFICE_DETAIL: readonly OfficePage[] = ["employee", "department", "mission"];
+
+// The sections of Company settings (0.8.2), each its own address (#/office/company/<section>): what every employee may use
+// of the company's resources, and the repositories it registered.
+export const COMPANY_SECTIONS = ["access", "repositories"] as const;
+
+export type CompanySection = (typeof COMPANY_SECTIONS)[number];
+
+export const isCompanySection = (v: string | null | undefined): v is CompanySection => typeof v === "string" && (COMPANY_SECTIONS as readonly string[]).includes(v);
 
 // The pages of the CEO Desk (0.8.2): the company's and its departments' records (one opens as
 // `#/ceo/desk/records/<id>`), the departments' records counted per department, the missions done, the objectives, and the
@@ -107,6 +116,7 @@ function officeOf(parts: string[], query: URLSearchParams): View {
     if (item === "history" && tab === null) return { view: "office", page, item, tab, params: paramsOf(query, HISTORY_PARAMS) };
     return { view: "office", page, item, tab };
   }
+  if (page === "company") return { view: "office", page, item: isCompanySection(parts[2]) ? parts[2] : null, tab: null };
   const keys = PAGE_PARAMS[page];
   if (keys !== undefined) return { view: "office", page, item: null, tab: null, params: paramsOf(query, keys) };
   const item = parts[2] ? decodeURIComponent(parts[2]) : null;
@@ -142,6 +152,7 @@ function officePath(v: Extract<View, { view: "office" }>): string {
     const query = q.toString();
     return query === "" ? `#/office/automation/${item}` : `#/office/automation/${item}?${query}`;
   }
+  if (v.page === "company") return isCompanySection(v.item) ? `#/office/company/${v.item}` : "#/office/company";
   const keys = PAGE_PARAMS[v.page];
   if (keys !== undefined) {
     const q = new URLSearchParams();

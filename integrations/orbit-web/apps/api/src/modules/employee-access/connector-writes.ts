@@ -17,7 +17,6 @@ import { fingerprintOf } from "@orbit-web/governance-core";
 import { ACCESS_CONNECTOR_LABELS, isBranchName, type AccessConnector } from "@orbit-web/contracts";
 import type { AppConfig } from "../../config/config.js";
 import { APP_CONFIG } from "../../core/tokens.js";
-import { Db } from "../../infra/db/db.js";
 import { RunBindingStore, sha256, type ApprovalRecord } from "../../infra/governance/stores.js";
 import { azureEnv, controlEnv, ghEnv, gitEnv } from "../../infra/process/env.js";
 import { PROCESS_PORT, succeeded, type ProcessPort } from "../../infra/process/process.port.js";
@@ -29,8 +28,8 @@ import { ApprovalService, type ExecutionResult, type Executor } from "../governa
 import { PolicyService } from "../governance/policy.service.js";
 import { AZURE_DEVOPS_RESOURCE } from "../sources/azure-parse.js";
 import { SourcesService } from "../sources/sources.module.js";
-import { inScope } from "./connector-text.js";
-import { ConnectionGrantStore } from "./grants.store.js";
+import { writeRefusal } from "./connector-access.js";
+import { EffectiveAccessService } from "./effective-access.service.js";
 import { asked } from "./provider-asks.js";
 
 const ENVIRONMENT = "development" as const;
@@ -94,13 +93,6 @@ const targetOf = (w: ConnectorWrite): string => {
 };
 
 const resourceOf = (w: ConnectorWrite): string => (w.connector === "azure" ? `azure-devops:${w.owner}/${w.container}` : `github:${w.owner}/${w.container}`);
-
-// What a grant's scope is held against: the repository (GitHub), the project (an Azure DevOps item) or the project's
-// repository (an Azure DevOps pull request) -- as the broker read it when the write was proposed.
-const scopeOf = (w: ConnectorWrite): { owner: string; project: string | null; name?: string } => {
-  if (w.connector === "github") return { owner: w.owner, project: null, name: w.container };
-  return w.operation === "pull_request" ? { owner: w.owner, project: w.container, name: w.repository } : { owner: w.owner, project: w.container };
-};
 
 const paramsOf = (w: ConnectorWrite, repoId?: string): Params => {
   if (w.operation === "pull_request") {
@@ -172,9 +164,8 @@ export class ConnectorWrites implements Executor, OnModuleInit {
     @Inject(ApprovalService) private readonly approvals: ApprovalService,
     @Optional() @Inject(SourcesService) private readonly sources: SourcesService | null = null,
     @Optional() @Inject(GitGateway) private readonly git: GitGateway | null = null,
-    @Optional() @Inject(Db) private readonly db: Db | null = null,
     @Optional() @Inject(RunBindingStore) private readonly bindings: RunBindingStore | null = null,
-    @Optional() @Inject(ConnectionGrantStore) private readonly grants: ConnectionGrantStore | null = null,
+    @Optional() @Inject(EffectiveAccessService) private readonly access: EffectiveAccessService | null = null,
   ) {}
 
   onModuleInit(): void {
@@ -206,20 +197,19 @@ export class ConnectorWrites implements Executor, OnModuleInit {
   }
 
   // (0.8.2) Whether the approved write may still be made, as it stands now: the employee that proposed it (its run's
-  // binding names it) still active, still let write on that connector, the target still inside what it was granted, and
-  // the account's policy in effect -- asked again AS that employee, never as the person who approved -- not denying the
-  // connector or the write. Null: it may.
+  // binding names it) still employed, still holding -- by the access resolver, every layer read again -- write access to
+  // the repository (or one of the project's) and to the pull request's branches, and the account's policy in effect --
+  // asked again AS that employee, never as the person who approved -- not denying the connector or the write. Null: it may.
   async revalidate(approval: ApprovalRecord): Promise<string | null> {
-    if (this.db === null || this.bindings === null || this.grants === null) return null;
+    if (this.bindings === null || this.access === null) return null;
     const binding = approval.runId === null ? null : await this.bindings.get(approval.accountId, approval.runId);
     if (binding === null || binding.resourceKind !== "employee") return "the run that proposed this write is not an employee's";
     const employeeId = binding.resourceId;
-    const row = await this.db.one("SELECT employment FROM workforce.employees WHERE account_id = $1 AND id = $2", [approval.accountId, employeeId]);
-    if (row === null || String(row.employment) !== "active") return "the employee that proposed it is no longer active";
+    const held = await this.access.ofEmployee(approval.accountId, employeeId);
+    if (held === null || !held.holder.active) return "the employee that proposed it is no longer employed";
     const w = writeOf(approval.params);
-    const grant = (await this.grants.live(approval.accountId, employeeId)).get(w.connector);
-    if (grant === undefined || !grant.write) return `the employee is no longer let write on ${ACCESS_CONNECTOR_LABELS[w.connector]}`;
-    if (!inScope(grant.repositories, scopeOf(w))) return `${resourceOf(w)} is no longer among what the employee was let use`;
+    const why = writeRefusal(held.map, w.operation === "pull_request" ? { ...w, baseBranch: w.baseBranch === "" ? null : w.baseBranch } : w);
+    if (why !== null) return `the employee may no longer make it on ${ACCESS_CONNECTOR_LABELS[w.connector]}: ${why}`;
     const requester: Principal = { kind: "agent", binding };
     const ctx = contextOf(requester);
     const resource = resourceOf(w);

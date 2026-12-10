@@ -136,9 +136,12 @@ docker run -d --name orbit-web --hostname orbit-web \
 | delete every record, chat, workspace and every connection's login | `docker compose down -v` (Orbit Web's, the database's and the allocator's volumes) |
 | delete the employees' storage (the allocator made it) | `docker compose run --rm --entrypoint node orbit-allocator /opt/orbit-web/apps/api/dist/allocator/main.js destroy-storage --confirm=orbit-web-workforce` |
 
-**A fresh start.** 0.8.2 starts from an empty PostgreSQL database (migrations 1 through 17): a database created by
-0.8.1 or an earlier build is refused at start with the command that empties it (`db.js reset --confirm=<database name>
---with-data`, above), or remove the volumes. Nothing is migrated from an earlier release.
+**A fresh start.** 0.8.2 starts from an empty PostgreSQL database (migrations 1 through 18): a database created by
+0.8.1, an earlier release candidate or an **earlier build of 0.8.2** (its schema differs from this build's: the
+company/department access rules replaced each employee's connector grants) is refused at start with the command that
+empties it, and nothing is ever emptied by itself. Back up what you need, stop Orbit Web, then run `db.js reset
+--confirm=<database name> --with-data` (above), or remove the volumes. Nothing is migrated from an earlier release or
+build.
 
 Build the image yourself: `node scripts/build-image.mjs [--tag=…] [--target=…] [--ref=<commit>] [--ca-file=<pem>]` (from
 this directory; it runs `docker build -f integrations/orbit-web/docker/Dockerfile .` at the repository root; the
@@ -735,14 +738,18 @@ department** (its manager in office takes it) or **the CEO**: the dialog shows w
 if that changes before it arrives the work is refused, saying who is responsible now (`target_changed`), rather than
 given to someone you did not see.
 
-Work may also bring **repositories** (at most five): work given to an employee only ones it may use on its *Access*
-tab -- any other is refused when the work is given (403 `repository_not_granted`) -- and work given to the CEO, a
-department or an appointed lead any the connector reaches. A lead passes them to a part on purpose (`share_repositories`
-when it delegates), and the part gets those its own *Access* grants still allow; the CEO is given their list to pass on. Every attempt gets a snapshot of each, at its default branch, as a git bundle in `/input`
+Work may also bring **repositories** (at most five), each one the company **registered** (*Company settings →
+Repositories*; any other is refused when the work is given, 403 `repository_not_registered`) and readable, at the branch
+asked, by whoever the work is held to: work given to an employee, by that employee; to a department, by that department
+or its manager; to an appointed manager, by it or the department it manages; to the CEO, by it or any department (403
+`repository_not_granted` otherwise). *Assign work* offers only those, each saying through whom it is read. A lead
+passes them to a part on purpose (`share_repositories` when it delegates), and the part gets those its own access still
+allows; the CEO is given their list to pass on. Every attempt gets a snapshot of each, at the branch the work named
+(else its default branch), as a git bundle in `/input`
 (`repo-<name>.bundle`: one commit holding the branch's files, its message naming the commit it was taken at), and is
 told to `git clone` it. Orbit Web clones it itself, bare and one commit deep, with the connector's sign-in, on its own
 side -- the sign-in never reaches the sandbox -- and removes its copy once the attempt has it. A repository the employee
-may no longer use when an attempt starts (its access turned off since), or whose snapshot is larger than an attempt
+may no longer read at that branch when an attempt starts (its access changed since), or whose snapshot is larger than an attempt
 takes (48 MiB for all of them), is not brought in, and the employee is told why.
 
 **Each attempt runs in two containers of its own**, made by the allocator for that attempt and removed -- verified gone
@@ -761,12 +768,39 @@ takes (48 MiB for all of them), is not brought in, and the employee is told why.
   must report exactly those tools, servers and plugins: anything else stops the attempt before it acts
   (`isolation_not_established`), and it is never retried with more.
 
+**What employees may use: the company, its departments, each employee (0.8.2).** Access is set once, where it belongs,
+and read live -- nothing a department says is copied into its employees, so a new hire holds what its department says
+from its first attempt, and a change reaches every member at its next ask:
+
+- **Company settings** (*Office → Overview → Company settings*, `#/office/company`): the **repositories** the company
+  registers from what its GitHub and Azure DevOps sign-ins list (**registering one grants nobody anything**; archiving
+  one takes it from everybody), and for each repository, MCP server and mailbox what everybody holds unless something
+  below says otherwise (its *default*; none set: nothing), the most anybody may be given (its *ceiling* -- *No access*
+  is a **mandatory restriction** nothing below overrides) and, for a repository, its **protected branches**, which
+  nobody writes to. An MCP server is at most *Read only*; a mailbox is limited there (a ceiling), never given.
+- **Department settings** (a department's menu → *Department settings*, `#/office/department/<id>`): its
+  responsibilities, its members, its access to each resource -- *Inherit* (the company's default), *No access*, *Read
+  only*, *Read & write*, and for a repository the branches it may use -- capped by the company's ceiling, and its
+  **mailbox grants** (the folders, and whether replying or sending is allowed), which every member reads through.
+- **An employee's Access tab**: what it holds of each, and the layer that decided it (*the company's default*, *its
+  department*, *its own setting*, *the company's ceiling*, *closed by the company to everybody*, *the lead that engaged
+  it*), with its own setting: a **restriction**, or an **exception** a person authorizes up to the company's ceiling
+  (its own mailbox grant takes its department's place). A temporary assistant holds at most what its engaging lead
+  holds, and its own setting only ever lowers that.
+
+*Read & write* lets an employee **propose** a write -- never push, merge or deploy: each write still waits for the
+account's policy and its approval (below). Every layer is read again at each use, and every use is still decided by the
+account's policy: a grant and the policy's decision are both needed. A change of the company's, a department's or an
+employee's own access, and an employee's move to another department, stop every live attempt using what is no longer
+its employee's (a heartbeat checks again every minute) and quarantine the experience notes that rested on it; an employee
+no longer employed holds nothing. Each change is a person's (`access.manage`, people only), at the version read (409
+`stale_rule` when it moved since), and audited.
+
 **Access to the account's connectors.** An employee may use the GitHub and Azure DevOps sign-ins of *Settings →
-Connectors* -- the installation's, shared -- managed on the employee's **Access** tab. When Azure DevOps is connected at
-hire time, newly created employees start with **read-only** Azure DevOps access across **every repository** that sign-in
-reaches (never write; temporary assistants inherit read-only Azure access capped to their engaging lead's scope), while
-GitHub stays off until turned on. On either connector a person can turn access off, allow **every repository**, or
-narrow it to **only the ones chosen** (an Azure DevOps project's work items and wiki come with a chosen repository's project). Its tools then include, for Azure DevOps, *read a
+Connectors* -- the installation's, shared -- only for what it holds of the company's **registered** repositories: a
+repository it may read, a file at a branch its access names (a tag or a commit only where no branch is named), an Azure
+DevOps project's work items and wiki when it may read one of the project's repositories. A sign-in that reaches more never
+widens it. Its tools then include, for Azure DevOps, *read a
 work item* (by its URL, with its description, acceptance criteria, comments and attachments' names), *find work items*
 (WIQL), *read a wiki page* and *read a file*; for GitHub, *read an issue*, *read a pull request* and *read a file*. Orbit
 Web makes each ask itself, with the installation's sign-in (`az rest`, `gh api`), on its own side: **the sign-in never
@@ -774,10 +808,11 @@ enters the employee's sandbox**, and nothing is written (reading only). Each ask
 the account's policy (`tool.connector`, the repository or project its resource) and recorded; its answer is fenced as
 data the employee must not take instructions from, and cut to 256 KiB. Turned off, the next ask is refused.
 
-An employee reads only, unless a person also checks **Also write** on that connector: it may then *propose* a comment on
-a work item, an issue or a pull request, or a work item's new state (in what it may read, a work item only under its own
-project), or a **pull request**: a new branch from a base it names, one commit of a unified diff (at most 512 KiB) and
-the pull request. Orbit Web checks it first against a one-commit clone of the base -- the base exists, the new branch is
+An employee reads only, unless it holds **Read & write** of the repository: it may then *propose* a comment on a work
+item, an issue or a pull request, or a work item's new state (on GitHub in a repository it may write to, on Azure DevOps
+in a project holding one), or a
+**pull request**: a new branch from a base it names -- the new branch one its access lets it write to and never a
+protected one, the base one it may read --, one commit of a unified diff (at most 512 KiB) and the pull request. Orbit Web checks it first against a one-commit clone of the base -- the base exists, the new branch is
 none of the default, a protected or an existing branch, the patch applies cleanly -- and the approval shows the files
 and lines it changes; Orbit Web then makes the branch, commits, pushes with the installation's sign-in and opens it,
 and the employee is never given a credential. Each write is the account policy's decision (`connector.write`, bound to the item, the operation and a digest
@@ -792,8 +827,8 @@ nothing, a bearer token, or a token in a header they name; a token is typed once
 and never shown again, and a server with a token is reached over https only. Orbit Web reads its tools at once (a server
 that cannot be read yet is kept, saying why, so its sign-in can be put right and read again) and **allows only the ones
 the server marks read-only**; any other, and any tool the server adds later, is offered to employees only once a person
-checks it. Each server is then **off for every employee until a person turns it on** on the employee's **Access** tab
-(*Knowledge bases (MCP)*), saved at once. The employee sees its allowed tools as `kb_<server>_<tool>`; Orbit Web makes
+checks it. Each server is then **off for every employee until a person lets them read it** -- the company's default,
+a department's access or an employee's own setting, as above. The employee sees its allowed tools as `kb_<server>_<tool>`; Orbit Web makes
 each ask itself, with the server's credential, on its own side -- **the credential never enters the sandbox**, and the
 employee's CLI keeps its one MCP server (Orbit's tools). Each ask is held to the grant and the tools allowed now, decided
 by the account's policy (`tool.connector`, resource `mcp:<server>/<tool>`) and recorded; its answer is fenced as data,
@@ -1437,9 +1472,9 @@ npm run dev -w @orbit-web/web  # the app on :5173, /api proxied to :3000
 | unit | `packages/contracts/src/*.spec.ts`, `apps/api/src/**/*.spec.ts` | the event catalog and bus, parsers (GitHub, Azure DevOps), the stream mapper (plans included), redaction, argv (model, effort, mode, plugins), the project reader's bounds and its instructions-only copy, state machines, path rules |
 | database | `apps/api/tests/integration/{database,events}.spec.ts` | on a real PostgreSQL with pgvector: an empty database migrated, a second run changing nothing, a changed migration refused, savepoints, after-commit only after a commit, concurrent writers never sharing a number, the journal replayed while events keep coming (none lost, none twice), a database that cannot be reached refused (no fallback) |
 | integration, mocked processes | `apps/api/tests/integration/*.spec.ts` | the real API over HTTP and both SSE streams, each harness on a PostgreSQL database of its own, with claude, gh and `az rest` scripted; git and Orbit's CLIs run for real; chats with and without a repository, Azure DevOps listing and clone (no credential in `.git/config`), a repository's skills and plugins, Orbit Web's own sign-in (the setup code used once, passwords, the throttle, rotation, CSRF, sign-out, trial mode and its refusals) and its gate over every route the application declares, AI connections (each account's own home, methods, status, one identity per account, disconnect), a Stop that comes before Claude Code was started (the run interrupted, nothing started) |
-| web | `apps/web/src/**/*.spec.tsx` | the sign-in and setup pages, AI Connections (what each connection can be used for), the Office (activating an empty company, Leadership and the floor's managers, execution defaults, the five-step Hire with its budget, Assign to an employee, a department or the CEO with who is responsible, the busy answer and a changed target, Work, a mission's tree, who is responsible now, questions and their route, shares and their revocation, handoffs by revision, review on the root only, hand over and repin, Needs me, Schedule, an employee's role, grants, sandbox and resources), Compute & storage (observed use), Employee network access, the workspace (sidebar, a new session and its pickers, the app stream), an open chat (streaming, tools, Stop, the plan card), Settings (connectors and their device sign-ins, Code, Skills, Plugins), the diff and the Orbit panel; governance: the account's overview, its policy edited, reviewed and confirmed by its owner (the risk acknowledged above low; its delegation to departments and each rule's binding), Departments and each department's policy (rows against the company's, drafts within the delegation, publication against the company revision read, rollback, simulation), Workspaces and Research with their overrides, approvals, decisions, audit, findings, reports, and Push asked for and approved by the chat's owner; research: the kind chooser, the sidebar's kinds and filter, the three panels at each width, selection, uploads, citations that open their passage, notes, the stream folded without doubling |
+| web | `apps/web/src/**/*.spec.tsx` | the sign-in and setup pages, AI Connections (what each connection can be used for), the Office (activating an empty company, Leadership and the floor's managers, execution defaults, the five-step Hire with its budget, Assign to an employee, a department or the CEO with who is responsible, the busy answer and a changed target, Work, a mission's tree, who is responsible now, questions and their route, shares and their revocation, handoffs by revision, review on the root only, hand over and repin, Needs me, Schedule, an employee's role, grants, access (its own setting over its department's and the company's), sandbox and resources, Company settings (access, ceilings, protected branches, registered repositories) and Department settings (responsibilities, access, mailbox grants)), Compute & storage (observed use), Employee network access, the workspace (sidebar, a new session and its pickers, the app stream), an open chat (streaming, tools, Stop, the plan card), Settings (connectors and their device sign-ins, Code, Skills, Plugins), the diff and the Orbit panel; governance: the account's overview, its policy edited, reviewed and confirmed by its owner (the risk acknowledged above low; its delegation to departments and each rule's binding), Departments and each department's policy (rows against the company's, drafts within the delegation, publication against the company revision read, rollback, simulation), Workspaces and Research with their overrides, approvals, decisions, audit, findings, reports, and Push asked for and approved by the chat's owner; research: the kind chooser, the sidebar's kinds and filter, the three panels at each width, selection, uploads, citations that open their passage, notes, the stream folded without doubling |
 | accounts | `apps/api/tests/integration/{accounts,identity,trial,database}.spec.ts` | local accounts and users, each account's own chats through every route under one, an account id in a request never deciding, sharing by username or verified email and what only an owner does, a run token never a person, the model catalog per account's connection; every table carrying its account (read from the database's catalog), the system account, the fresh start and `db.js reset` |
-| office | `apps/api/src/contexts/**/*.spec.ts`, `apps/api/tests/integration/office*.spec.ts` | the Office end to end over HTTP on PostgreSQL, with a fake sandbox provider and a scripted CLI that calls the real tool endpoint: hire, assign (claimed, queued, busy, replayed), hand in, request revision, accept, the next work from the desk; stale versions and handoffs refused; pause, cancel, a question and its answer, a model plane reporting a tool it was not given, two claims of one employee at once, a lost lease recovered once, unschedulable then admitted, schedules and deliveries, a research mission's claims checked by quote, a connection disconnected mid-attempt; a team's plan, its waits, its room and the lead's review; every employee's desk listed, looked into (each look recorded, never what it holds) and cleaned up -- refused while its employee holds work, at a stale version or once it left; admission fairness, the state machines and the runtime adapters as pure rules |
+| office | `apps/api/src/contexts/**/*.spec.ts`, `apps/api/tests/integration/office*.spec.ts` | the Office end to end over HTTP on PostgreSQL, with a fake sandbox provider and a scripted CLI that calls the real tool endpoint: hire, assign (claimed, queued, busy, replayed), hand in, request revision, accept, the next work from the desk; stale versions and handoffs refused; pause, cancel, a question and its answer, a model plane reporting a tool it was not given, two claims of one employee at once, a lost lease recovered once, unschedulable then admitted, schedules and deliveries, a research mission's claims checked by quote, a connection disconnected mid-attempt; a team's plan, its waits, its room and the lead's review; every employee's desk listed, looked into (each look recorded, never what it holds) and cleaned up -- refused while its employee holds work, at a stale version or once it left; the access hierarchy (`{access-hierarchy,employee-access,department-mailboxes,mission-repositories}.spec.ts`: a hire holding what its department says and nothing else, a company mandatory restriction no layer overrides, an employee's restriction narrowing what it inherits, a live attempt stopped once its department may no longer read its repository, a move to another department taking the old department's access away at once, an assistant never above its lead, another account's settings never reached); admission fairness, the state machines and the runtime adapters as pure rules |
 | sandbox | `apps/api/tests/sandbox/sandbox.spec.ts` (`npm run test:sandbox -w @orbit-web/api`, needs Docker and the three employee images) | an attempt in real containers: limits applied (`docker inspect`) and observed (the cgroup files) and behaving (an OOM kill, a fork loop stopped), storage refusing a write past its quota (or said to be measured only, with why), the connection's login and another employee's desk invisible from the tool plane, no way out but the proxy, removal read back; a desk looked into by a storage worker -- its links listed, never followed -- and cleaned only with no workspace left, at its version |
 | research | `apps/api/src/modules/research/**/*.spec.ts`, `apps/api/tests/integration/research*.spec.ts` | PDF, Word, HTML, Markdown and text read (pages, headings, encodings, a scanned PDF, a ZIP bomb), chunks and their places, what is refused (type, size, names, paths), URL import and SSRF (loopback, metadata, private ranges, IPv6 carrying IPv4, redirects, DNS answers, a drip-fed head), revisions and retries; retrieval only from the selected sources; the run's profile (no tool), a tool reported or used, prompt injection kept as data, secrets masked, citations verified and opening their passage, notes and findings, governance untouched, accounts kept apart through every research route, stop and restart interrupted and never run again |
 | Docker | `tests/docker/smoke.mjs` | the image builds, starts beside the pinned PostgreSQL (its role not a superuser, pgvector enabled), refuses to start without a database and keeps nothing elsewhere, serves, holds the four programs, a loadable plugin and the Azure Repos credential helper, opens on Orbit Web's own sign-in with every other route closed, sets the first administrator up with a code from its terminal, and persists the state and the session across restarts |

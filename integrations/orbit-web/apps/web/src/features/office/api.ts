@@ -9,10 +9,12 @@ import type {
   AppointmentView,
   ArchiveDepartmentRequest,
   CommandResult,
+  CompanyAccess,
   CreateMissionRequest,
   CreateScheduleRequest,
   DelegationGrantView,
   Department,
+  DepartmentAccess,
   DepartmentPerformance,
   DeliveryDetail,
   DeliveryPage,
@@ -48,7 +50,9 @@ import type {
   OfficeOperations,
   OfficePerformance,
   PerformanceWindow,
+  RegisterRepositoryRequest,
   ReplaceAppointmentRequest,
+  RepositoryCatalogEntry,
   ResolveDeliveryRequest,
   ResourcePreset,
   Roster,
@@ -118,6 +122,14 @@ export const office = {
   // Execution defaults, saved whole: the company's against the office's version, a department's against its own.
   setCompanyDefaults: (o: Office, defaults: ExecutionDefaults) => send<Office>("PATCH", "/api/office/defaults", { defaults }, ifMatch(o.version)),
   setDepartmentDefaults: (d: Department, defaults: ExecutionDefaults) => send<Department>("PATCH", `/api/office/departments/${id(d.id)}`, { defaults }, ifMatch(d.version)),
+  // (0.8.2) What a department is for, in a person's words: what the CEO routes work by.
+  setResponsibilities: (d: Department, responsibilities: string) => send<Department>("PATCH", `/api/office/departments/${id(d.id)}`, { responsibilities }, ifMatch(d.version)),
+  // (0.8.2) What the company's employees may use: the company's rules and the repositories it registered, and one
+  // department's rules and mailbox grants. Registering a repository grants nobody anything.
+  companyAccess: (signal?: AbortSignal) => get<CompanyAccess>("/api/company/access", signal),
+  registerRepository: (body: RegisterRepositoryRequest) => send<RepositoryCatalogEntry>("POST", "/api/company/repositories", body),
+  archiveRepository: (entryId: string) => send<RepositoryCatalogEntry>("DELETE", `/api/company/repositories/${id(entryId)}`),
+  departmentAccess: (departmentId: string, signal?: AbortSignal) => get<DepartmentAccess>(`/api/departments/${id(departmentId)}/access`, signal),
   // The company's authority: an empty slot is appointed to; an incumbent is replaced, suspended, reinstated or revoked
   // against the version of the appointment read.
   appoint: (body: AppointRequest) => send<AppointmentView>("POST", "/api/office/appointments", body),

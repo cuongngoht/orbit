@@ -211,7 +211,7 @@ export class OfficeService {
       await this.governance.authorize(actor, "office.department.manage", actor.command.orbitId, { account: actor.command.orbitId });
       const at = new Date().toISOString();
       const position = (await this.departments.list(actor.command.orbitId)).length;
-      const d: DepartmentRecord = { id: randomUUID(), orbitId: actor.command.orbitId, name: req.name, position, archivedAt: null, version: 1 };
+      const d: DepartmentRecord = { id: randomUUID(), orbitId: actor.command.orbitId, name: req.name, position, responsibilities: "", archivedAt: null, version: 1 };
       await this.departments.insert(d, at);
       await this.outbox.append(actor.command, [{ type: "DepartmentCreated", aggregateType: "department", aggregateId: d.id, aggregateVersion: 1, payload: { name: d.name } }]);
       await this.outbox.touched(actor.command.orbitId, ["roster"]);
@@ -228,9 +228,9 @@ export class OfficeService {
       if (d.archivedAt !== null) throw conflictWith("department_archived", "This department is archived.");
       if (d.version !== expectedVersion) throw stale("This department changed since it was read: read it again.");
       if (req.defaults !== undefined) await this.checkDefaults(actor.command.orbitId, req.defaults);
-      const next = { ...d, name: req.name ?? d.name, position: req.position ?? d.position, ...(req.defaults !== undefined ? { defaults: req.defaults } : {}) };
+      const next = { ...d, name: req.name ?? d.name, position: req.position ?? d.position, responsibilities: req.responsibilities ?? d.responsibilities, ...(req.defaults !== undefined ? { defaults: req.defaults } : {}) };
       const version = await this.departments.save(next, expectedVersion, new Date().toISOString());
-      await this.outbox.append(actor.command, [{ type: "DepartmentChanged", aggregateType: "department", aggregateId: d.id, aggregateVersion: version, payload: { name: next.name, position: next.position, defaults: req.defaults !== undefined } }]);
+      await this.outbox.append(actor.command, [{ type: "DepartmentChanged", aggregateType: "department", aggregateId: d.id, aggregateVersion: version, payload: { name: next.name, position: next.position, defaults: req.defaults !== undefined, responsibilities: req.responsibilities !== undefined } }]);
       await this.outbox.touched(actor.command.orbitId, ["roster"]);
       await this.governance.recorded(actor, "department.update", "department", d.id, version, next.name);
       return departmentView({ ...next, version }, (await this.departments.members(actor.command.orbitId)).get(d.id) ?? 0, (await this.appointments.incumbents(actor.command.orbitId)).managers.get(d.id) ?? null);

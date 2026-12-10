@@ -22,6 +22,7 @@ import {
 } from "../domain/lifecycle.js";
 import { restsOnRevoked } from "../domain/publication.js";
 import { ExperienceRepository } from "../infrastructure/experiences.repository.js";
+import { ExperienceGrants } from "./experience-grants.js";
 import { ExperiencePublisher } from "./experience-publisher.js";
 
 const SWEEP_INTERVAL_MS = 5 * 60_000;
@@ -41,6 +42,7 @@ export class ExperienceLifecycle implements OnModuleInit, OnModuleDestroy {
 
   constructor(
     @Inject(ExperienceRepository) private readonly experiences: ExperienceRepository,
+    @Inject(ExperienceGrants) private readonly grants: ExperienceGrants,
     @Inject(ExperiencePublisher) private readonly publisher: ExperiencePublisher,
     @Inject(EventDispatcher) private readonly dispatcher: EventDispatcher,
     @Inject(AccessHooks) private readonly accessHooks: AccessHooks,
@@ -93,7 +95,7 @@ export class ExperienceLifecycle implements OnModuleInit, OnModuleDestroy {
     let count = 0;
     for (const [empId, list] of byEmployee) {
       const allScopes = [...new Set(list.flatMap((n) => n.dependencies))];
-      const revoked = new Set(await this.experiences.ungranted(orbitId, empId, allScopes));
+      const revoked = new Set(await this.grants.ungranted(orbitId, empId, allScopes));
       if (revoked.size === 0) continue;
       for (const n of list) {
         const gone = n.dependencies.filter((d) => revoked.has(d));

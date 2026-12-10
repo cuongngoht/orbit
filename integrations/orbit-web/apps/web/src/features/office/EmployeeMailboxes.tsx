@@ -1,5 +1,6 @@
-// ONE EMPLOYEE'S MAILBOXES (0.8.2): the account's mailboxes (Settings › Connectors), each off until a person lets the
-// employee read it -- then only the folders (Microsoft) or labels (Gmail) chosen, never junk or trash; their attachments
+// ONE EMPLOYEE'S -- OR ONE DEPARTMENT'S -- MAILBOXES (0.8.2): the account's mailboxes (Settings › Connectors), each off
+// until a person lets the employee (or every member of the department, unless its own grant says otherwise) read it --
+// then only the folders (Microsoft) or labels (Gmail) chosen, never junk or trash; their attachments
 // only if let; and, if the mailbox's sign-in may send, replies and new mail only to the addresses or @domains on the
 // grant's allow-list (every recipient of every mail, a reply's too), each mail decided by the account's policy. A grant
 // may run out. Orbit Web reads for the employee with the mailbox's own sign-in, which never enters its sandbox. While
@@ -8,7 +9,7 @@
 // offering to keep that end, and asks how long instead -- never a default that would widen the grant.
 import { Badge, Button, Checkbox, Field, Link, MessageBar, MessageBarBody, Select, Spinner, Switch, Text, Textarea, makeStyles, shorthands, tokens } from "@fluentui/react-components";
 import { CheckmarkCircle16Regular, Mail20Regular } from "@fluentui/react-icons";
-import { EMAIL_LIMITS, recipientEntryOf, type EmployeeAccess, type EmployeeDetail, type MailboxFoldersView, type MailboxGrantView, type UpdateMailboxAccess } from "@orbit-web/contracts";
+import { EMAIL_LIMITS, recipientEntryOf, type EmployeeDetail, type MailboxFoldersView, type MailboxGrantView, type UpdateMailboxAccess } from "@orbit-web/contracts";
 import { useState } from "react";
 import { IconBadge } from "../../components/SectionIcons";
 import { settingsHref } from "../../hooks/useHashRoute";
@@ -160,7 +161,17 @@ function FolderChoice({ g, form, setFolders }: { g: MailboxGrantView; form: Form
   );
 }
 
-function MailboxCard({ employee, start }: { employee: EmployeeDetail; start: MailboxGrantView }) {
+// Whose grants these are: an employee's own, or a department's (what its members read unless their own grant says
+// otherwise).
+export interface MailboxHolder {
+  kind: "employee" | "department";
+  id: string;
+  name: string;
+}
+
+const accessPathOf = (h: MailboxHolder): string => (h.kind === "employee" ? `/api/employees/${h.id}/access` : `/api/departments/${h.id}/access`);
+
+function MailboxCard({ holder, start }: { holder: MailboxHolder; start: MailboxGrantView }) {
   const { t } = useI18n();
   const o = useOfficeStyles();
   const s = useStyles();
@@ -190,7 +201,7 @@ function MailboxCard({ employee, start }: { employee: EmployeeDetail; start: Mai
     setError(null);
     setSaid(false);
     try {
-      const next = await send<EmployeeAccess>("PUT", `/api/employees/${employee.id}/access`, { mailboxes: [changeOf(saved, choice, entries)] });
+      const next = await send<{ mailboxes: MailboxGrantView[] }>("PUT", accessPathOf(holder), { mailboxes: [changeOf(saved, choice, entries)] });
       const mine = next.mailboxes.find((m) => m.connectionId === saved.connectionId);
       if (mine !== undefined) {
         setSaved(mine);
@@ -234,7 +245,7 @@ function MailboxCard({ employee, start }: { employee: EmployeeDetail; start: Mai
           {t("office.mailboxes.notWorkingAfter")}
         </Text>
       )}
-      <Switch checked={form.enabled} disabled={!working && !form.enabled} label={t("office.mailboxes.letRead", { name: employee.name, mailbox: saved.mailbox })} onChange={(_, d) => set({ enabled: d.checked })} />
+      <Switch checked={form.enabled} disabled={!working && !form.enabled} label={t(holder.kind === "employee" ? "office.mailboxes.letRead" : "office.mailboxes.letDepartmentRead", { name: holder.name, mailbox: saved.mailbox })} onChange={(_, d) => set({ enabled: d.checked })} />
       {form.enabled && (
         <div className={s.box}>
           {!working && (
@@ -299,7 +310,7 @@ function MailboxCard({ employee, start }: { employee: EmployeeDetail; start: Mai
   );
 }
 
-export function EmployeeMailboxes({ employee, start }: { employee: EmployeeDetail; start: MailboxGrantView[] }) {
+export function MailboxGrants({ holder, start }: { holder: MailboxHolder; start: MailboxGrantView[] }) {
   const { t } = useI18n();
   const o = useOfficeStyles();
   const s = useStyles();
@@ -310,7 +321,7 @@ export function EmployeeMailboxes({ employee, start }: { employee: EmployeeDetai
           {t("office.mailboxes.title")}
         </Text>
         <Text size={200} className={o.muted}>
-          {t("office.mailboxes.about", { name: employee.name })}
+          {t(holder.kind === "employee" ? "office.mailboxes.about" : "office.mailboxes.aboutDepartment", { name: holder.name })}
         </Text>
       </div>
       {start.length === 0 ? (
@@ -320,8 +331,12 @@ export function EmployeeMailboxes({ employee, start }: { employee: EmployeeDetai
           {t("office.mailboxes.noneAfter")}
         </Text>
       ) : (
-        start.map((g) => <MailboxCard key={g.connectionId} employee={employee} start={g} />)
+        start.map((g) => <MailboxCard key={g.connectionId} holder={holder} start={g} />)
       )}
     </section>
   );
+}
+
+export function EmployeeMailboxes({ employee, start }: { employee: EmployeeDetail; start: MailboxGrantView[] }) {
+  return <MailboxGrants holder={{ kind: "employee", id: employee.id, name: employee.name }} start={start} />;
 }

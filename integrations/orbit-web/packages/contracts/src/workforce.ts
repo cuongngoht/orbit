@@ -48,6 +48,8 @@ const lines = (v: unknown, maxItems: number, maxLength: number): string[] | null
 
 export const WORKFORCE_LIMITS = {
   nameLength: 80,
+  // (0.8.2) A department's responsibilities, in a person's words.
+  responsibilitiesLength: 2000,
   titleLength: 120,
   goalLength: 8000,
   textLength: 8000,
@@ -154,6 +156,8 @@ export interface Department {
   // Its manager's appointment (null: none -- a department may have no manager yet), and its execution defaults.
   manager: AppointmentSummary | null;
   defaults: ExecutionDefaults;
+  // (0.8.2) What it is responsible for, in a person's words: how the CEO chooses which department does what.
+  responsibilities: string;
 }
 
 // An incumbent appointment, as a card or a page shows it.
@@ -531,6 +535,8 @@ export interface CreateDepartmentRequest {
 export interface UpdateDepartmentRequest {
   name?: string;
   position?: number;
+  // (0.8.2) What it is responsible for (empty: not said).
+  responsibilities?: string;
   // Its execution defaults, whole (what its employees run on where their profile leaves a field to it).
   defaults?: ExecutionDefaults;
 }
@@ -680,6 +686,21 @@ export interface MissionTargetPreview {
   responsible: (ExpectedAssignee & { employeeName: string; role: "ceo" | "manager" | null; departmentName: string | null }) | null;
   code: "no_ceo" | "no_manager" | "appointment_suspended" | "not_working" | "ceo_needs_departments" | null;
   reason: string | null;
+  // The company's registered repositories work given to this target may bring now (0.8.2), as the access resolver lets
+  // its receiver -- or a department the work may be passed to -- read them at their default branch: what the mission is
+  // then held to (none while nobody is responsible). Each attempt is held again to what its own employee may read.
+  repositories: MissionRepositoryOffer[];
+}
+
+// A registered repository a mission may bring, and whose access lets it: the receiver's own, or a department the work
+// may be passed to (its department's work, a manager's department, any department for the CEO's).
+export interface MissionRepositoryOffer {
+  source: "github" | "azure";
+  // As GET /api/repositories names it: what CreateMissionRequest.repositories names.
+  id: string;
+  fullName: string;
+  defaultBranch: string | null;
+  readableBy: "employee" | "department";
 }
 
 // What an assignment was given to, as kept on it: the target asked and the appointment that resolved it.
@@ -1643,17 +1664,20 @@ export function checkCreateDepartment(body: unknown): Checked<CreateDepartmentRe
 
 export function checkUpdateDepartment(body: unknown): Checked<UpdateDepartmentRequest> {
   if (!isRecord(body)) return NOT_OBJECT;
-  const errors = unknownFields(body, ["name", "position", "defaults"]);
+  const errors = unknownFields(body, ["name", "position", "defaults", "responsibilities"]);
   const name = body.name === undefined ? undefined : line(body.name, WORKFORCE_LIMITS.nameLength);
   if (name === null) errors.push(`name must be 1-${WORKFORCE_LIMITS.nameLength} printable characters`);
   if (body.position !== undefined && (!Number.isInteger(body.position) || (body.position as number) < 0 || (body.position as number) > 999)) errors.push("position must be 0-999");
   const defaults = body.defaults === undefined ? undefined : checkExecutionDefaults(body.defaults);
   if (defaults !== undefined && !defaults.ok) errors.push(...defaults.errors);
-  if (body.name === undefined && body.position === undefined && body.defaults === undefined) errors.push("nothing to change: send name, position or defaults");
+  const responsibilities = body.responsibilities === undefined ? undefined : typeof body.responsibilities === "string" && body.responsibilities.length <= WORKFORCE_LIMITS.responsibilitiesLength && !CONTROL.test(body.responsibilities) ? body.responsibilities.trim() : null;
+  if (responsibilities === null) errors.push(`responsibilities must be text of at most ${WORKFORCE_LIMITS.responsibilitiesLength} characters`);
+  if (body.name === undefined && body.position === undefined && body.defaults === undefined && body.responsibilities === undefined) errors.push("nothing to change: send name, position, defaults or responsibilities");
   return checked(errors, () => ({
     ...(name !== undefined ? { name: name as string } : {}),
     ...(body.position !== undefined ? { position: body.position as number } : {}),
     ...(defaults !== undefined && defaults.ok ? { defaults: defaults.value } : {}),
+    ...(typeof responsibilities === "string" ? { responsibilities } : {}),
   }));
 }
 

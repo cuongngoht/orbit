@@ -3,6 +3,7 @@ import { hrefOf, officeHref, parseRoute } from "./useHashRoute";
 
 const EMP = "e1000000-0000-4000-8000-000000000001";
 const MISSION = "a1000000-0000-4000-8000-000000000001";
+const DEPT = "d1000000-0000-4000-8000-000000000001";
 
 describe("the page's place, in the URL hash", () => {
   test("every office place survives a reload: the hash it is written as reads back as the same place", () => {
@@ -35,6 +36,11 @@ describe("the page's place, in the URL hash", () => {
       `#/office/employee/${EMP}/resources`,
       `#/office/mission/${MISSION}`,
       `#/office/mission/${MISSION}/handoffs`,
+      "#/office/company",
+      "#/office/company/access",
+      "#/office/company/repositories",
+      `#/office/department/${DEPT}`,
+      `#/office/department/${DEPT}/access`,
       "#/office/work?settings=ai-connections",
       "#/?settings=compute",
       "#/governance/policy/rev-2",
@@ -83,6 +89,16 @@ describe("the page's place, in the URL hash", () => {
     expect(parseRoute("#/office/automation/history/x-1?rule=r1").view).toEqual({ view: "office", page: "automation", item: "history", tab: "x-1" });
     expect(officeHref("automation", "history", "x-1", { rule: "r1" })).toBe("#/office/automation/history/x-1");
     expect(officeHref("automation", "rules", null, { rule: "r1" })).toBe("#/office/automation/rules");
+  });
+
+  test("Company settings has its sections; a section that does not exist is its first; a department without its id is the overview", () => {
+    expect(parseRoute("#/office/company/repositories").view).toEqual({ view: "office", page: "company", item: "repositories", tab: null });
+    expect(parseRoute("#/office/company/nowhere").view).toEqual({ view: "office", page: "company", item: null, tab: null });
+    expect(hrefOf(parseRoute("#/office/company/nowhere"))).toBe("#/office/company");
+    expect(officeHref("company", "access")).toBe("#/office/company/access");
+    expect(parseRoute(`#/office/department/${DEPT}/access`).view).toEqual({ view: "office", page: "department", item: DEPT, tab: "access" });
+    expect(officeHref("department", DEPT, "access")).toBe(`#/office/department/${DEPT}/access`);
+    expect(parseRoute("#/office/department").view).toEqual({ view: "office", page: "overview", item: null, tab: null });
   });
 
   test("an office detail without its record, or a page that does not exist, is the overview", () => {

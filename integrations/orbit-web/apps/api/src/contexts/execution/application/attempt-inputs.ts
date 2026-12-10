@@ -22,7 +22,8 @@ export interface StagedInput {
   // repo-bundle:).
   storePath: string;
   origin: "mission" | "share" | "supervision" | "repository";
-  // The share that gave it (null: the mission's own, supervision, a repository).
+  // The share that gave it; a repository's snapshot: the company's repository and its branch (repositoryRef); null: the
+  // mission's own, supervision.
   ref: string | null;
   // What the employee is told of it.
   why: string;

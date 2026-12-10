@@ -8,9 +8,9 @@
 // in between is not read. A second source on a folder another source already watches shares that folder's sync: it
 // takes what the sync reads after the source was made.
 //
-// What a rule of an email source may start is held to a mailbox grant: the employee its work goes to is let read that
-// folder, or nothing is started (`standing`, asked when a rule is written, when it starts work and when an approval of it
-// is carried out).
+// What a rule of an email source may start is held to what the employee its work goes to may read: the access resolver
+// lets it read that folder (through its own grant or its department's), or nothing is started (`standing`, asked when a
+// rule is written, when it starts work and when an approval of it is carried out).
 import { Inject, Injectable } from "@nestjs/common";
 import { EMAIL_LIMITS, isWorkforceId, UNGRANTED_FOLDER_KINDS, type SourceMailboxRequest, type SourceMailboxView } from "@orbit-web/contracts";
 import type { EmailSources, MailboxStanding, PreparedWatch } from "../../automation/application/email-sources.port.js";
@@ -19,6 +19,7 @@ import { EmailConnectionRepository } from "../infrastructure/connections.reposit
 import { WatchedFolderRepository } from "../infrastructure/watched-folders.repository.js";
 import { notConnected, readRefusal } from "./email-access.js";
 import { MailboxReader } from "./mailbox-reader.js";
+import { ReadableMailboxes } from "./readable-mailboxes.js";
 
 const CONNECTION = "Mailbox connection";
 
@@ -28,6 +29,7 @@ export class SourceFolders implements EmailSources {
     @Inject(EmailConnectionRepository) private readonly connections: EmailConnectionRepository,
     @Inject(MailboxReader) private readonly reader: MailboxReader,
     @Inject(WatchedFolderRepository) private readonly watched: WatchedFolderRepository,
+    @Inject(ReadableMailboxes) private readonly mailboxes: ReadableMailboxes,
   ) {}
 
   async prepare(orbitId: string, m: SourceMailboxRequest): Promise<PreparedWatch> {
@@ -66,10 +68,11 @@ export class SourceFolders implements EmailSources {
     return this.watched.describe(orbitId, sourceIds);
   }
 
-  // A grant is what lets an employee read the folder; whether the mailbox's sign-in works now is the reading's to say (a
-  // grant gives nothing while it does not, and gives again once a person signs in again -- a disconnect revokes it).
+  // What the employee holds is what lets it read the folder; whether the mailbox's sign-in works now is the reading's to
+  // say (a grant gives nothing while it does not, and gives again once a person signs in again -- a disconnect revokes it).
   async standing(orbitId: string, sourceId: string, employeeId: string): Promise<MailboxStanding | null> {
-    const w = await this.watched.standing(orbitId, sourceId, employeeId);
-    return w === null ? null : { mailbox: w.mailbox, folderName: w.folderName, granted: w.granted };
+    const w = await this.watched.standing(orbitId, sourceId);
+    if (w === null) return null;
+    return { mailbox: w.mailbox, folderName: w.folderName, granted: await this.mailboxes.mayRead(orbitId, employeeId, w.connectionId, w.folderId) };
   }
 }

@@ -12,6 +12,8 @@ import { accepted, ApiError, badRequest } from "../../common/errors.js";
 import type { Actor } from "../../contexts/shared/application/commands.js";
 import { AccountSettingsStore } from "../../infra/accounts/stores.js";
 import { CredentialStore } from "../../infra/connections/credentials.js";
+import { Db } from "../../infra/db/db.js";
+import { AccessHooks } from "../governance/access-hooks.js";
 import { AuditService } from "../governance/audit.service.js";
 import { PolicyService } from "../governance/policy.service.js";
 import { callMcpTool, listMcpTools, MCP_ADDRESS_POLICY, McpError, type McpAddressPolicy, type McpCallResult, type McpTarget, type McpToolInfo } from "./mcp-client.js";
@@ -77,6 +79,8 @@ export class McpRegistry {
     @Inject(MCP_ADDRESS_POLICY) private readonly addresses: McpAddressPolicy,
     @Inject(PolicyService) private readonly policy: PolicyService,
     @Inject(AuditService) private readonly audit: AuditService,
+    @Inject(Db) private readonly db: Db,
+    @Inject(AccessHooks) private readonly hooks: AccessHooks,
   ) {}
 
   async servers(accountId: string): Promise<StoredServer[]> {
@@ -136,16 +140,21 @@ export class McpRegistry {
     });
   }
 
+  // A server removed takes with it what the company, its departments and its employees were let use of it (their access
+  // rules), and what a live attempt or a kept note rested on it is checked again.
   async remove(actor: Actor, id: string): Promise<McpServerList> {
     const accountId = actor.command.orbitId;
-    return this.changing(accountId, async (servers) => {
+    const list = await this.changing(accountId, async (servers) => {
       const server = this.found(servers, id);
       await this.allowed(actor, server.slug, "remove");
       this.credentials.remove(server.auth.ref);
       await this.audit.record(actor.governance, { type: "settings.privileged.changed", outcome: "narrowed", data: { setting: `mcp_server.${server.slug}`, value: "removed" } });
+      await this.db.run("DELETE FROM workforce.access_rules WHERE account_id = $1 AND resource_kind = 'mcp_server' AND resource_id = $2", [accountId, server.id]);
       const left = servers.filter((s) => s.id !== server.id);
       return { servers: left, result: { servers: left.map(viewOf) } };
     });
+    this.hooks.changed(accountId, { cause: "an MCP server was removed" });
+    return list;
   }
 
   // How Orbit Web reaches a server: its URL, and its credential as it is sent, read now.

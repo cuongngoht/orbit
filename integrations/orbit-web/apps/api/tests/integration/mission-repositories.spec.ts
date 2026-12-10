@@ -1,5 +1,5 @@
-// A MISSION'S REPOSITORIES, through the real API: work given to an employee may bring repositories the employee may use
-// (its Access tab) -- never another. Each attempt gets a snapshot of each one, at its branch, as a git bundle in /input
+// A MISSION'S REPOSITORIES, through the real API: work given to an employee may bring repositories the company registered
+// and the employee may read (0.8.2: its department's access, or a person's exception for it) -- never another. Each attempt gets a snapshot of each one, at its branch, as a git bundle in /input
 // that the employee clones with its own git: Orbit Web cloned it with the installation's sign-in, on its own side, and
 // nothing of that sign-in reaches the sandbox. The bundles are gone from Orbit Web once the attempt has them.
 import assert from "node:assert/strict";
@@ -8,7 +8,7 @@ import { existsSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } fro
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, describe, test } from "node:test";
-import { DEFAULT_PRESETS, type Department, type EmployeeDetail, type MissionAccepted, type MissionDetail, type MissionTargetPreview, type RuntimeConnection } from "@orbit-web/contracts";
+import { DEFAULT_PRESETS, type Department, type EmployeeAccess, type EmployeeDetail, type MissionAccepted, type MissionDetail, type MissionTargetPreview, type RepositoryCatalogEntry, type RuntimeConnection } from "@orbit-web/contracts";
 import { AttemptInputs } from "../../src/contexts/execution/application/attempt-inputs.js";
 import { SANDBOX_PROVIDER } from "../../src/contexts/execution/application/sandbox.port.js";
 import { program } from "../../src/testing/fake-process.js";
@@ -21,6 +21,7 @@ describe("a mission's repositories", () => {
   let h: Harness;
   let b: Browser;
   let employee: EmployeeDetail;
+  let repository: RepositoryCatalogEntry;
   const sandbox = new FakeSandboxProvider();
   const prompts: string[] = [];
 
@@ -54,19 +55,32 @@ describe("a mission's repositories", () => {
   const give = (goal: string, repositories: unknown) =>
     b.send("POST", "/api/missions", { title: goal, goal, targetEmployeeId: employee.id, whenBusy: "enqueue", repositories, deliverables: [{ name: "summary.md", required: true }], acceptanceCriteria: [] }, { "Idempotency-Key": `k-${goal.replace(/[^A-Za-z0-9]/g, "-")}` });
 
-  test("a newly hired employee starts with default Azure DevOps read access; revoking it refuses repositories when work is given", async () => {
-    const initialAccess = (await b.get(`/api/employees/${employee.id}/access`)).body as { connectors: { connector: string; enabled: boolean; repositories: unknown; write: boolean }[] };
-    const azure = initialAccess.connectors.find((c) => c.connector === "azure");
-    assert.deepEqual(azure && { enabled: azure.enabled, repositories: azure.repositories, write: azure.write }, { enabled: true, repositories: null, write: false });
-    // Revoke the default Azure read grant to verify unauthorized repositories are refused.
-    assert.equal((await b.send("PUT", `/api/employees/${employee.id}/access`, { connectors: [{ connector: "azure", enabled: false, repositories: null }] })).status, 200);
+  // The employee's own setting of the registered repository (a person's exception or restriction).
+  const setOwn = async (mode: string): Promise<void> => {
+    const r = await b.send("PUT", `/api/employees/${employee.id}/access`, { rules: [{ kind: "repository", resourceId: repository.id, mode }] });
+    assert.equal(r.status, 200, JSON.stringify(r.body));
+  };
+  // What a person is offered before giving it the work (GET /api/missions/target).
+  const preview = async (): Promise<MissionTargetPreview> => (await b.get(`/api/missions/target?kind=employee&employeeId=${employee.id}`)).body as MissionTargetPreview;
+
+  test("a repository the company has not registered, or one the employee may not read, is refused when work is given -- a hire holds nothing by itself", async () => {
+    const unregistered = await give("Read the unregistered web app", [{ source: "azure", id: AZURE_REPOSITORY }]);
+    assert.equal(unregistered.status, 403, JSON.stringify(unregistered.body));
+    assert.equal((unregistered.body as { error?: { code?: string } }).error?.code, "repository_not_registered");
+    const registered = await b.send("POST", "/api/company/repositories", { source: "azure", id: AZURE_REPOSITORY });
+    assert.equal(registered.status, 201, JSON.stringify(registered.body));
+    repository = registered.body as RepositoryCatalogEntry;
     const r = await give("Read the web app", [{ source: "azure", id: AZURE_REPOSITORY }]);
     assert.equal(r.status, 403, JSON.stringify(r.body));
-    assert.match(JSON.stringify(r.body), /Access/);
+    assert.equal((r.body as { error?: { code?: string } }).error?.code, "repository_not_granted");
+    assert.match(JSON.stringify(r.body), /This employee may not read Fabrikam\/Fiber\/Web at main/);
+    // What the person is offered before giving the work is what giving it would hold it to: nothing yet.
+    assert.deepEqual((await preview()).repositories, []);
   });
 
-  test("a granted repository reaches the attempt as a git bundle the employee clones: the branch's files, Orbit Web's sign-in nowhere", async () => {
-    assert.equal((await b.send("PUT", `/api/employees/${employee.id}/access`, { connectors: [{ connector: "azure", enabled: true, repositories: [AZURE_REPOSITORY] }] })).status, 200);
+  test("a readable repository reaches the attempt as a git bundle the employee clones: the branch's files, Orbit Web's sign-in nowhere", async () => {
+    await setOwn("READ_ONLY");
+    assert.deepEqual((await preview()).repositories, [{ source: "azure", id: AZURE_REPOSITORY, fullName: `${AZURE.organization}/${AZURE.project}/${AZURE.name}`, defaultBranch: "main", readableBy: "employee" }]);
     const given = await give("Read the web app now", [{ source: "azure", id: AZURE_REPOSITORY }]);
     assert.equal(given.status, 201, JSON.stringify(given.body));
     const missionId = (given.body as MissionAccepted).missionId;
@@ -75,9 +89,9 @@ describe("a mission's repositories", () => {
     const attempt = [...sandbox.attempts.values()].at(-1);
     const input = attempt?.spec.inputs.find((i) => i.name.endsWith(".bundle"));
     assert.equal(input?.name, `repo-${AZURE.name}.bundle`);
-    // What it was handed under a grant is recorded as used (0.8.2, intelligence.grant_uses): the connector it came through.
+    // What it was handed is recorded as used (0.8.2, intelligence.grant_uses): the registered repository it read.
     const uses = await h.sql("SELECT scope FROM intelligence.grant_uses WHERE account_id = $1 AND assignment_id = $2", [h.accountId as string, attempt?.spec.assignmentId as string]);
-    assert.deepEqual(uses.map((u) => u.scope), ["connector:azure"]);
+    assert.deepEqual(uses.map((u) => u.scope), [`repository:${repository.id}`]);
     const bytes = sandbox.workspaces.get(attempt?.spec.assignmentId as string)?.get(`/input/${input?.name}`) as Buffer;
     assert.ok(bytes !== undefined && bytes.length > 0, "the bundle is in /input");
     const dir = mkdtempSync(join(tmpdir(), "ow-bundle-"));
@@ -102,7 +116,7 @@ describe("a mission's repositories", () => {
     // Given while the last work still waits for review: it waits its turn.
     const queued = await give("Read the web app later", [{ source: "azure", id: AZURE_REPOSITORY }]);
     assert.equal(queued.status, 202, JSON.stringify(queued.body));
-    assert.equal((await b.send("PUT", `/api/employees/${employee.id}/access`, { connectors: [{ connector: "azure", enabled: false, repositories: null }] })).status, 200);
+    await setOwn("NO_ACCESS");
     const done = (await b.get(`/api/missions/${first}`)).body as MissionDetail;
     const root = done.assignments[0] as { id: string; version: number };
     assert.equal((await b.send("POST", `/api/assignments/${root.id}/accept`, { handoffDigest: done.handoffs.at(-1)?.digest }, { "if-match": `"${root.version}"` })).status, 200);
@@ -110,13 +124,13 @@ describe("a mission's repositories", () => {
     await eventually(async () => (await b.get(`/api/missions/${later}`)).body as MissionDetail, (x) => x.handoffs.length === 1, 15_000);
     const attempt = [...sandbox.attempts.values()].at(-1);
     assert.equal(attempt?.spec.inputs.some((i) => i.name.endsWith(".bundle")), false);
-    assert.match(prompts.at(-1) ?? "", /not brought in -- you may no longer use it on Azure DevOps/);
+    assert.match(prompts.at(-1) ?? "", /not brought in -- you may no longer read it/);
     assert.deepEqual(await h.sql("SELECT scope FROM intelligence.grant_uses WHERE account_id = $1 AND assignment_id = $2", [h.accountId as string, attempt?.spec.assignmentId as string]), [], "a repository not brought in was not used");
   });
 
   test("a repository URL mentioned in the brief is never auto-attached or staged even when the employee has Access", async () => {
-    // Re-grant Azure access to Nam and accept the prior mission so Nam is free.
-    assert.equal((await b.send("PUT", `/api/employees/${employee.id}/access`, { connectors: [{ connector: "azure", enabled: true, repositories: [AZURE_REPOSITORY] }] })).status, 200);
+    // Let Nam read the repository again and accept the prior mission so Nam is free.
+    await setOwn("READ_ONLY");
     const prev = (await b.get(`/api/missions/${first}`)).body as MissionDetail;
     const prevOpen = ((await b.get("/api/missions?state=open")).body as { missions: { id: string }[] }).missions;
     for (const openM of prevOpen) {
@@ -150,6 +164,7 @@ describe("CEO-routed repository attachment and per-assignee authorization (Issue
   let h: Harness;
   let b: Browser;
   const sandbox = new FakeSandboxProvider();
+  let engineering = "";
   const attemptMeta = new Map<string, { prompt: string; inputs: string[]; bundleBytes: Buffer | null }>();
   const unitLines = (p: string, keys: string[]): string[] => p.split("\n").filter((l) => new RegExp(`^- (${keys.join("|")}): `).test(l));
   const digestOf = (line: string): string | undefined => /digest ([0-9a-f]{64})/.exec(line)?.[1];
@@ -163,6 +178,7 @@ describe("CEO-routed repository attachment and per-assignee authorization (Issue
     const connection = ((await b.get("/api/connections")).body as { connections: RuntimeConnection[] }).connections.find((c) => c.runtime === "claude" && c.auth === "connected") as RuntimeConnection;
     const model = connection.catalog.models[0] as { id: string; efforts: string[] };
     const dept = ((await b.send("POST", "/api/office/departments", { name: "Engineering" })).body as Department).id;
+    engineering = dept;
 
     const hire = async (name: string, departmentId: string | null, title: string): Promise<EmployeeDetail> => {
       const r = await b.send("POST", "/api/employees", {
@@ -184,11 +200,19 @@ describe("CEO-routed repository attachment and per-assignee authorization (Issue
 
     assert.equal((await b.send("POST", "/api/office/appointments", { role: "ceo", employeeId: ceo.id })).status, 201);
     assert.equal((await b.send("POST", "/api/office/appointments", { role: "manager", departmentId: dept, employeeId: manager.id })).status, 201);
-    // Revoke default Azure read access on CEO, Manager, and Linh so only Nam retains read access to the Azure repository.
-    for (const emp of [ceo, manager, unauthorized]) {
-      assert.equal((await b.send("PUT", `/api/employees/${emp.id}/access`, { connectors: [{ connector: "azure", enabled: false, repositories: null }] })).status, 200);
+    // The company registers the repository and lets Engineering read it; a person restricts the manager and Linh, so of
+    // Engineering only Nam may read it -- and the CEO, in no department, holds nothing of it.
+    const registered = await b.send("POST", "/api/company/repositories", { source: "azure", id: AZURE_REPOSITORY });
+    assert.equal(registered.status, 201, JSON.stringify(registered.body));
+    const repositoryId = (registered.body as RepositoryCatalogEntry).id;
+    assert.equal((await b.send("PUT", `/api/departments/${dept}/access`, { rules: [{ kind: "repository", resourceId: repositoryId, mode: "READ_ONLY" }] })).status, 200);
+    for (const emp of [manager, unauthorized]) {
+      assert.equal((await b.send("PUT", `/api/employees/${emp.id}/access`, { rules: [{ kind: "repository", resourceId: repositoryId, mode: "NO_ACCESS" }] })).status, 200);
     }
-    assert.equal((await b.send("PUT", `/api/employees/${permitted.id}/access`, { connectors: [{ connector: "azure", enabled: true, repositories: [AZURE_REPOSITORY] }] })).status, 200);
+    const held = async (id: string) => ((await b.get(`/api/employees/${id}/access`)).body as EmployeeAccess).effective.map((e) => [e.mode, e.decidedBy]);
+    assert.deepEqual(await held(ceo.id), [["NO_ACCESS", "company_default"]]);
+    assert.deepEqual(await held(permitted.id), [["READ_ONLY", "department"]]);
+    assert.deepEqual(await held(unauthorized.id), [["NO_ACCESS", "employee"]]);
 
     const recordAttempt = (tag: string, t: ToolCaller) => {
       const prompt = t.prompt;
@@ -278,6 +302,11 @@ describe("CEO-routed repository attachment and per-assignee authorization (Issue
   test("explicitly attached repository reaches only the permitted delegated assignee and is never silently staged for unauthorized or unshared assignees", async () => {
     const preview = (await b.get("/api/missions/target?kind=ceo")).body as MissionTargetPreview;
     assert.ok(preview.responsible !== null);
+    // The CEO holds nothing of it, Engineering does: the CEO's work may bring it, for the department it passes it to --
+    // and so may Engineering's (its manager restricted, the department not).
+    const offer = { source: "azure", id: AZURE_REPOSITORY, fullName: `${AZURE.organization}/${AZURE.project}/${AZURE.name}`, defaultBranch: "main", readableBy: "department" };
+    assert.deepEqual(preview.repositories, [offer]);
+    assert.deepEqual(((await b.get(`/api/missions/target?kind=department&departmentId=${engineering}`)).body as MissionTargetPreview).repositories, [offer]);
     const given = await b.send(
       "POST",
       "/api/missions",
@@ -304,12 +333,12 @@ describe("CEO-routed repository attachment and per-assignee authorization (Issue
     assert.equal(ceoMeta.bundleBytes, null);
     assert.match(ceoMeta.prompt, new RegExp(`${AZURE.organization}/${AZURE.project}/${AZURE.name}`));
 
-    // Manager without an Access grant never receives a git bundle either.
+    // The manager, restricted below its department's access, never receives a git bundle either.
     const mgrMeta = attemptMeta.get("manager");
     assert.ok(mgrMeta !== undefined);
     assert.equal(mgrMeta.bundleBytes, null);
 
-    // Permitted delegated engineer (Nam, with Access grant + share_repositories: true) receives and can clone the snapshot.
+    // Permitted delegated engineer (Nam, reading through its department + share_repositories: true) receives and can clone the snapshot.
     const permittedMeta = attemptMeta.get("permitted");
     assert.ok(permittedMeta !== undefined);
     assert.ok(permittedMeta.inputs.includes(`repo-${AZURE.name}.bundle`), `expected bundle in ${JSON.stringify(permittedMeta.inputs)}`);
@@ -319,12 +348,12 @@ describe("CEO-routed repository attachment and per-assignee authorization (Issue
     assert.equal(spawnSync("git", ["clone", "-q", join(dir, "r.bundle"), join(dir, "work")], { encoding: "utf8" }).status, 0);
     assert.equal(readFileSync(join(dir, "work", "README.md"), "utf8"), "# sum fixture\n");
 
-    // Unauthorized delegated engineer (Linh, NO Access grant, even with share_repositories: true) NEVER receives a bundle.
+    // Unauthorized delegated engineer (Linh, restricted to no access, even with share_repositories: true) NEVER receives a bundle.
     const unauthMeta = attemptMeta.get("unauthorized");
     assert.ok(unauthMeta !== undefined);
     assert.equal(unauthMeta.bundleBytes, null);
     assert.equal(unauthMeta.inputs.some((n) => n.endsWith(".bundle")), false);
-    assert.match(unauthMeta.prompt, /not brought in -- you may no longer use it on Azure DevOps/);
+    assert.match(unauthMeta.prompt, /not brought in -- you may no longer read it/);
 
     // Permitted engineer on a part where lead did NOT set share_repositories NEVER receives a bundle either.
     const unsharedMeta = attemptMeta.get("unshared");

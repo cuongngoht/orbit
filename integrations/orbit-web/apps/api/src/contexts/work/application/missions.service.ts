@@ -21,7 +21,7 @@ import { agingMinutesOf } from "../../../config/scheduling-config.js";
 import { APP_CONFIG } from "../../../core/tokens.js";
 import { Inject, Injectable, type OnModuleInit, Optional } from "@nestjs/common";
 import type { MissionRepositoryRequest, RunPurpose } from "@orbit-web/contracts";
-import { MISSION_REPOSITORIES, type MissionRepositories, type MissionRepository as ResolvedRepository } from "./mission-repositories.port.js";
+import { MISSION_REPOSITORIES, type MissionRepositories, type MissionRepository as ResolvedRepository, type RepositoryHolders } from "./mission-repositories.port.js";
 import {
   checkAccept,
   checkHandOver,
@@ -92,6 +92,14 @@ const canonical = (v: unknown): string => {
 export const handoffDigest = (o: { assignmentId: string; revision: number; summary: string; artifacts: { name: string; sha256: string; size: number }[]; claims: unknown[] }): string =>
   createHash("sha256").update(canonical({ ...o, artifacts: [...o.artifacts].sort((a, b) => a.name.localeCompare(b.name)).map((a) => ({ name: a.name, sha256: a.sha256, size: a.size })) })).digest("hex");
 
+
+// Whose access, besides the employee's own, lets a new mission bring a repository in: the departments the work may be
+// passed to -- a department's work, that department; an appointed manager's, the department it manages; the CEO's, any.
+function repositoryHolders(target: { kind: string; departmentId?: string }, appointment: { role: "ceo" | "manager"; departmentId: string | null; active: boolean } | null): RepositoryHolders {
+  if (target.kind === "ceo" || (appointment?.active === true && appointment.role === "ceo")) return "all";
+  if (target.kind === "department" && target.departmentId !== undefined) return [target.departmentId];
+  return appointment?.active === true && appointment.departmentId !== null ? [appointment.departmentId] : [];
+}
 @Injectable()
 export class MissionsService implements OnModuleInit, RunOutcomes {
   constructor(
@@ -177,8 +185,7 @@ export class MissionsService implements OnModuleInit, RunOutcomes {
         // The CEO gives work only to departments (roles.ts): by its slot or by its name, work for it waits for nobody.
         if (el.appointment?.role === "ceo" && el.appointment.active && (await this.org.departmentsManaged(orbitId)) === 0) throw conflictWith("ceo_needs_departments", CEO_NEEDS_DEPARTMENTS, { target: req.target });
         if (req.workspaceId !== null) await this.sources.check(orbitId, req.workspaceId, req.sourceRevisionIds);
-        const allowDelegatedRepos = req.target.kind === "ceo" || req.target.kind === "department" || (el.appointment !== null && el.appointment.active);
-        const repositories = await this.repositoriesFor(orbitId, employeeId, req.repositories, allowDelegatedRepos);
+        const repositories = await this.repositoriesFor(orbitId, employeeId, req.repositories, repositoryHolders(req.target, el.appointment));
         const execution = req.execution === undefined ? el.execution : await this.hiring.executionFor(orbitId, { ...el.execution, ...(req.execution.model !== undefined ? { model: req.execution.model } : {}), ...(req.execution.effort !== undefined ? { effort: req.execution.effort } : {}) }, el.departmentId);
         const held = await this.assignments.heldBy(orbitId, employeeId);
         if ((held !== null || !el.eligible) && req.whenBusy === "reject") throw await this.busy(orbitId, employeeId, held, el, actor.command.correlationId);
@@ -230,8 +237,12 @@ export class MissionsService implements OnModuleInit, RunOutcomes {
   async preview(orbitId: string, target: MissionTarget): Promise<MissionTargetPreview> {
     const slot = await this.org.slot(orbitId, target, false);
     const r = resolveMissionTarget(target, slot);
-    if ("code" in r) return { target, responsible: null, code: r.code, reason: r.message };
-    return { target, responsible: await this.previewOf(orbitId, target, r), code: null, reason: null };
+    if ("code" in r) return { target, responsible: null, code: r.code, reason: r.message, repositories: [] };
+    const responsible = await this.previewOf(orbitId, target, r);
+    // What work given to it may bring: held as giving it holds it (its receiver's access, or the departments it may pass it to).
+    const el = this.repositories === null ? null : await this.eligibility.of(orbitId, r.employeeId, false);
+    const repositories = el === null || this.repositories === null ? [] : await this.repositories.offered(orbitId, r.employeeId, repositoryHolders(target, el.appointment));
+    return { target, responsible, code: null, reason: null, repositories };
   }
 
   private async previewOf(orbitId: string, target: MissionTarget, r: ResolvedMissionTarget): Promise<MissionTargetPreview["responsible"]> {
@@ -527,7 +538,7 @@ export class MissionsService implements OnModuleInit, RunOutcomes {
       deliverables: b.deliverables,
       sources: data?.sources ?? [],
       data: { handoffs: data?.handoffs ?? [], withheld: data?.withheld ?? [], input: data?.input ?? null },
-      // The mission's repositories come to the root and to delegated parts whose lead shared them (each employee's own Access grants are still checked when staging bundles).
+      // The mission's repositories come to the root and to delegated parts whose lead shared them (each attempt held again to what its own employee may read).
       repositories: data?.repositories === true && this.repositories !== null ? await this.repositories.of(orbitId, a.data.missionId) : [],
       team: {
         phase: a.state === "REVIEWING" ? "review" : a.state === "ANSWERING" ? "answer" : "work",
@@ -552,12 +563,12 @@ export class MissionsService implements OnModuleInit, RunOutcomes {
     return a === null ? null : this.team.roomFor(orbitId, a.data.missionId, departmentId);
   }
 
-  // The repositories a new mission asks for, each held to what its employee may use (or authorized on the connector
-  // when assigned to a delegating lead whose teammates' Access grants are checked at attempt start).
-  private async repositoriesFor(orbitId: string, employeeId: string, asked: readonly MissionRepositoryRequest[], allowDelegated = false): Promise<ResolvedRepository[]> {
+  // The repositories a new mission asks for, each held to what its employee -- or the departments it may pass the work to
+  // -- may read.
+  private async repositoriesFor(orbitId: string, employeeId: string, asked: readonly MissionRepositoryRequest[], via: RepositoryHolders): Promise<ResolvedRepository[]> {
     if (asked.length === 0) return [];
     if (this.repositories === null) throw invalid("repositories_unavailable", "This installation brings no repository into an employee's work.");
-    return this.repositories.resolve(orbitId, employeeId, asked, allowDelegated);
+    return this.repositories.resolve(orbitId, employeeId, asked, via);
   }
 
   async started(actor: Actor, assignmentId: string, fence: number): Promise<void> {

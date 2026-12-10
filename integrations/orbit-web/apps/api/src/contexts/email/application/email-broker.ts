@@ -21,7 +21,8 @@ import type { ToolAnswer, ToolSpec } from "../../execution/application/tools.ser
 import { DomainError } from "../../shared/domain.js";
 import { MailDocuments } from "../infrastructure/mail-documents.js";
 import { idOf, MAIL_BOUNDS } from "../infrastructure/mail-fields.js";
-import { MailboxGrantRepository, type ReadableGrant } from "../infrastructure/mailbox-grants.repository.js";
+import type { ReadableGrant } from "../infrastructure/mailbox-grants.repository.js";
+import { ReadableMailboxes } from "./readable-mailboxes.js";
 import { EmailProviderError, type EmailProviderProblem, type FolderStanding, type MailHeaders, type MailMessage, type MailQuery, type MailSummary } from "./email-provider.port.js";
 import { CURSOR_LENGTH, MailCursors, type CursorScope } from "./mail-cursors.js";
 import { mailQueryOf } from "./mail-query.js";
@@ -151,7 +152,7 @@ interface Granted {
 @Injectable()
 export class EmailBroker implements ConnectorTools {
   constructor(
-    @Inject(MailboxGrantRepository) private readonly grants: MailboxGrantRepository,
+    @Inject(ReadableMailboxes) private readonly grants: ReadableMailboxes,
     @Inject(PolicyService) private readonly policy: PolicyService,
     @Inject(MailboxReader) private readonly reader: MailboxReader,
     @Inject(MailCursors) private readonly cursors: MailCursors,

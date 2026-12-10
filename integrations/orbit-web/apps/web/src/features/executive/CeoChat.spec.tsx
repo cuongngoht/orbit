@@ -103,7 +103,7 @@ describe("CEO Chat", () => {
     };
     const api = fakeApi()
       .on("GET", `/api/executive/conversations/${CONV}`, () => detail)
-      .on("GET", "/api/missions/target", () => ({ target: { kind: "ceo" }, responsible: { employeeId: AN, appointmentId: APPT, appointmentRevision: 1, employeeName: "An", role: "ceo", departmentName: null }, code: null, reason: null }))
+      .on("GET", "/api/missions/target", () => ({ target: { kind: "ceo" }, responsible: { employeeId: AN, appointmentId: APPT, appointmentRevision: 1, employeeName: "An", role: "ceo", departmentName: null }, code: null, reason: null, repositories: [] }))
       .on("POST", `/api/executive/conversations/${CONV}/missions`, () => ({ missionId: "x1", assignmentId: "y1", state: "QUEUED", employeeId: AN, resourceVersion: 1, href: "#/office/mission/x1", correlationId: "c" }));
     show(available, CONV);
     expect(await screen.findByText("fine")).toBeTruthy();
@@ -146,8 +146,8 @@ describe("CEO Chat", () => {
 describe("a proposal the CEO cannot be given yet", () => {
   test("it says why and where to fix it, and is checked again when the office changes: a manager appointed lets it be given", async () => {
     const proposal = { title: "FX hiring", goal: "Assess FX hiring needs.", deliverables: [{ name: "report.md", required: true }], acceptanceCriteria: [], deadline: null, priority: 5 };
-    const refused = { target: { kind: "ceo" }, responsible: null, code: "ceo_needs_departments", reason: "The CEO gives work only to departments, and none has a manager yet: create a department and appoint its manager, or give the work to an employee." };
-    const given = { target: { kind: "ceo" }, responsible: { employeeId: AN, appointmentId: APPT, appointmentRevision: 1, employeeName: "An", role: "ceo", departmentName: null }, code: null, reason: null };
+    const refused = { target: { kind: "ceo" }, responsible: null, code: "ceo_needs_departments", reason: "The CEO gives work only to departments, and none has a manager yet: create a department and appoint its manager, or give the work to an employee.", repositories: [] };
+    const given = { target: { kind: "ceo" }, responsible: { employeeId: AN, appointmentId: APPT, appointmentRevision: 1, employeeName: "An", role: "ceo", departmentName: null }, code: null, reason: null, repositories: [] };
     let preview: unknown = refused;
     fakeApi().on("GET", "/api/missions/target", () => preview);
     renderLive(<MissionProposalCard conversationId={CONV} message={ceoSaid({ id: "m4", proposal, proposalState: "open" })} canAssign />);

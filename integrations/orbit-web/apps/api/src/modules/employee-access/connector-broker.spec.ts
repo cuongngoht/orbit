@@ -1,30 +1,82 @@
-// A WRITE THROUGH A CONNECTOR PASSES EVERY GATE A READ DOES, FIRST: the policy's word on the employee using that
-// connector on that resource at all (`tool.connector`) comes before anything is asked of the connector -- even the read
-// that checks a work item's project -- and before a write is proposed.
+// AN EMPLOYEE'S ASKS OF A CONNECTOR ARE HELD TO WHAT IT HOLDS OF THE COMPANY'S REGISTERED REPOSITORIES (0.8.2), THEN TO
+// THE POLICY: a write passes every gate a read does first -- the access resolver's word on the repository (or the
+// project), then the policy's word on the employee using that connector on that resource at all (`tool.connector`) --
+// before anything is asked of the connector, even the read that checks a work item's project, and before a write is
+// proposed. What was asked is told as used: the repository (`repository:<catalog entry>`), or the connector for a
+// project's work items.
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import type { AccessMode, RepositoryCatalogEntry } from "@orbit-web/contracts";
 import type { AppConfig } from "../../config/config.js";
 import type { ProcessPort } from "../../infra/process/process.port.js";
 import type { GovernanceContext } from "../auth/principal.js";
-import type { PolicyService } from "../governance/policy.service.js";
 import type { ApprovalService } from "../governance/approvals.service.js";
+import type { PolicyService } from "../governance/policy.service.js";
 import { ConnectorBroker } from "./connector-broker.js";
 import { ConnectorWrites } from "./connector-writes.js";
-import type { ConnectionGrantStore } from "./grants.store.js";
+import type { AccessMap, EffectiveAccessService } from "./effective-access.service.js";
 
-function brokerWith(deny: string) {
+interface Held {
+  id: string;
+  source: "github" | "azure";
+  owner: string;
+  project?: string | null;
+  name: string;
+  mode: Exclude<AccessMode, "INHERIT">;
+  branches?: string[];
+  protectedBranches?: string[];
+  defaultBranch?: string | null;
+}
+
+const entryOf = (h: Held): RepositoryCatalogEntry => ({
+  id: h.id,
+  source: h.source,
+  externalId: `${h.owner}/${h.name}`,
+  fullName: h.project ? `${h.owner}/${h.project}/${h.name}` : `${h.owner}/${h.name}`,
+  owner: h.owner,
+  project: h.project ?? null,
+  name: h.name,
+  defaultBranch: h.defaultBranch === undefined ? "main" : h.defaultBranch,
+  registeredBy: "owner",
+  registeredAt: "2026-12-01T00:00:00.000Z",
+  archivedAt: null,
+  version: 1,
+});
+
+// What the resolver says the employee holds: these repositories, nothing else.
+function accessOf(held: readonly Held[]): EffectiveAccessService {
+  const map: AccessMap = {
+    repositories: held.map((h) => ({ entry: entryOf(h), access: { mode: h.mode, decidedBy: "department", branches: h.branches === undefined ? [] : [h.branches], protectedBranches: h.protectedBranches ?? [] } })),
+    mcpServers: [],
+    mailboxes: [],
+  };
+  return { ofEmployee: async () => ({ holder: { id: "emp", name: "Lan", assistant: false, departmentId: "dep", engagedBy: null, active: true }, lead: null, map }) } as unknown as EffectiveAccessService;
+}
+
+const FIBER: Held = { id: "11111111-1111-4111-8111-111111111111", source: "azure", owner: "Fabrikam", project: "Fiber", name: "Web", mode: "READ_WRITE" };
+const TOOLKIT: Held = { id: "22222222-2222-4222-8222-222222222222", source: "github", owner: "octo", name: "toolkit", mode: "READ_WRITE" };
+
+function brokerWith(deny: string, held: readonly Held[] = [FIBER]) {
   const runs: string[][] = [];
   const proposed: unknown[] = [];
   const decided: string[] = [];
   const config = { binaries: { az: "az", gh: "gh" }, controlHome: "/tmp/control", sourceEnv: {}, governance: { deployment: "single" }, data: { home: "/tmp/home", azure: "/tmp/azure" } } as unknown as AppConfig;
   const process = { run: async (_file: string, args: string[]) => (runs.push(args), { code: 0, signal: null, stdout: JSON.stringify({ fields: { "System.TeamProject": "Fiber" } }), stderr: "", timedOut: false, truncated: false, spawnError: null }) } as unknown as ProcessPort;
-  const grants = { live: async () => new Map([["azure", { repositories: null, write: true, grantedAt: "2026-11-22T00:00:00.000Z" }]]) } as unknown as ConnectionGrantStore;
   const policy = { decide: async (_ctx: unknown, ask: { action: string }) => (decided.push(ask.action), { verdict: ask.action === deny ? "deny" : "allow", reasonCodes: ["RULE_MATCHED"], decisionId: "dec-1" }) } as unknown as PolicyService;
   const writes = { propose: async (_ctx: unknown, w: unknown) => (proposed.push(w), { text: "asked", isError: false }) } as unknown as ConnectorWrites;
-  return { broker: new ConnectorBroker(config, process, grants, policy, writes), runs, proposed, decided };
+  return { broker: new ConnectorBroker(config, process, accessOf(held), policy, writes), runs, proposed, decided };
 }
 
 const COMMENT = { url: "https://dev.azure.com/Fabrikam/Fiber/_workitems/edit/42", text: "PDF export is in the summary." };
+
+test("a connector's tools are offered while the employee may read one of its repositories; its write tools while it may write to one", async () => {
+  const names = async (held: Held[]) => (await brokerWith("none", held).broker.tools("acct", "emp")).map((t) => t.name);
+  assert.deepEqual(await names([]), [], "nothing held: no connector tool");
+  const reading = await names([{ ...TOOLKIT, mode: "READ_ONLY" }, { ...FIBER, mode: "NO_ACCESS" }]);
+  assert.ok(reading.includes("github_file") && !reading.includes("github_comment") && !reading.some((n) => n.startsWith("azure_")), reading.join(","));
+  const writing = await names([TOOLKIT]);
+  assert.ok(writing.includes("github_comment") && writing.includes("github_create_pull_request"), writing.join(","));
+});
 
 test("a resource the policy keeps the employee from is neither read nor written, whatever the write's own rule says", async () => {
   const { broker, runs, proposed, decided } = brokerWith("tool.connector");
@@ -44,19 +96,47 @@ test("a resource the policy lets the employee use: the work item's project is ch
   assert.deepEqual(decided, ["tool.connector"]);
   assert.equal(runs.length, 1);
   assert.deepEqual(proposed, [{ connector: "azure", operation: "comment", owner: "Fabrikam", container: "Fiber", item: 42, value: COMMENT.text }]);
-  assert.deepEqual(a.uses, ["connector:azure"], "the grant it was asked under is said to the tool door");
+  assert.deepEqual(a.uses, ["connector:azure"], "a project's work item was asked through the connector");
 });
 
-test("a read the policy lets is told as used under its grant, whatever the connector answered; one refused before it is not", async () => {
-  const { broker } = brokerWith("none");
-  const read = await broker.call({} as GovernanceContext, "acct", "emp", "azure_devops_work_item", { url: COMMENT.url });
+test("a project's work items are read only where one of its repositories is readable; written only where one is writable", async () => {
+  const reading = brokerWith("none", [{ ...FIBER, mode: "READ_ONLY" }]);
+  const read = await reading.broker.call({} as GovernanceContext, "acct", "emp", "azure_devops_work_item", { url: COMMENT.url });
   assert.deepEqual(read.uses, ["connector:azure"], read.text);
-  const outside = await broker.call({} as GovernanceContext, "acct", "emp", "github_issue", { repository: "octo/toolkit", number: 1 });
-  assert.equal(outside.isError, true);
-  assert.equal(outside.uses, undefined, "a connector it was not let use was not used");
+  const write = await reading.broker.call({} as GovernanceContext, "acct", "emp", "azure_devops_comment", COMMENT);
+  assert.equal(write.isError, true);
+  assert.match(write.text, /no repository of the company you may write to/);
+  assert.deepEqual(reading.proposed, []);
+  const other = await reading.broker.call({} as GovernanceContext, "acct", "emp", "azure_devops_work_item", { url: "https://dev.azure.com/Fabrikam/Other/_workitems/edit/1" });
+  assert.equal(other.isError, true);
+  assert.match(other.text, /holds no repository of the company you may read/);
+  assert.equal(other.uses, undefined);
 });
 
-test("a read refused for its arguments asked nothing, and its grant is not told as used", async () => {
+test("a repository nobody registered is never reached, whatever the connector's sign-in could reach; a registered one is told as used", async () => {
+  const { broker, runs } = brokerWith("none", [{ ...TOOLKIT, mode: "READ_ONLY" }]);
+  const outside = await broker.call({} as GovernanceContext, "acct", "emp", "github_issue", { repository: "octo/secret", number: 1 });
+  assert.equal(outside.isError, true);
+  assert.match(outside.text, /not a repository the company registered/);
+  assert.equal(outside.uses, undefined, "nothing was asked");
+  assert.deepEqual(runs, []);
+  const inside = await broker.call({} as GovernanceContext, "acct", "emp", "github_issue", { repository: "Octo/Toolkit", number: 1 });
+  assert.deepEqual(inside.uses, [`repository:${TOOLKIT.id}`], inside.text);
+});
+
+test("a file is read only at a branch the employee's access names (its default branch when none is asked)", async () => {
+  const { broker, runs } = brokerWith("none", [{ ...TOOLKIT, mode: "READ_ONLY", branches: ["release/*"], defaultBranch: "main" }]);
+  const onDefault = await broker.call({} as GovernanceContext, "acct", "emp", "github_file", { repository: "octo/toolkit", path: "README.md" });
+  assert.equal(onDefault.isError, true);
+  assert.match(onDefault.text, /You may not read main of octo\/toolkit/);
+  const onTag = await broker.call({} as GovernanceContext, "acct", "emp", "github_file", { repository: "octo/toolkit", path: "README.md", ref: "v1.0" });
+  assert.equal(onTag.isError, true, onTag.text);
+  assert.deepEqual(runs, [], "nothing was asked of GitHub");
+  const onRelease = await broker.call({} as GovernanceContext, "acct", "emp", "github_file", { repository: "octo/toolkit", path: "README.md", ref: "release/1.2" });
+  assert.equal(runs.length, 1, onRelease.text);
+});
+
+test("a read refused for its arguments asked nothing, and nothing is told as used", async () => {
   const { broker, runs } = brokerWith("none");
   const query = await broker.call({} as GovernanceContext, "acct", "emp", "azure_devops_query", { organization: "Fabrikam", project: "Fiber", wiql: "" });
   const item = await broker.call({} as GovernanceContext, "acct", "emp", "azure_devops_work_item", { organization: "Fabrikam", project: "Fiber", id: "forty-two" });
@@ -71,10 +151,9 @@ function writingBroker(write: "allow" | "deny" | "require_approval") {
   const runs: string[][] = [];
   const config = { binaries: { az: "az", gh: "gh" }, controlHome: "/tmp/control", sourceEnv: {}, governance: { deployment: "single" }, data: { home: "/tmp/home", azure: "/tmp/azure", control: "/tmp/control" } } as unknown as AppConfig;
   const process = { run: async (_file: string, args: string[]) => (runs.push(args), { code: 0, signal: null, stdout: "{}", stderr: "", timedOut: false, truncated: false, spawnError: null }) } as unknown as ProcessPort;
-  const grants = { live: async () => new Map([["github", { repositories: null, write: true, grantedAt: "2026-11-22T00:00:00.000Z" }]]) } as unknown as ConnectionGrantStore;
   const policy = { decide: async (_ctx: unknown, ask: { action: string }) => ({ verdict: ask.action === "connector.write" ? write : "allow", reasonCodes: ["RULE_MATCHED"], decisionId: "dec-w", fingerprint: "fp-w" }) } as unknown as PolicyService;
   const approvals = { request: async () => ({ id: "apr-1" }) } as unknown as ApprovalService;
-  return { broker: new ConnectorBroker(config, process, grants, policy, new ConnectorWrites(config, process, policy, approvals)), runs };
+  return { broker: new ConnectorBroker(config, process, accessOf([TOOLKIT]), policy, new ConnectorWrites(config, process, policy, approvals)), runs };
 }
 
 const ctxOf = { principal: { kind: "person" } } as unknown as GovernanceContext;
@@ -99,40 +178,41 @@ test("a write made now asks the connector and is told as used; two calls at once
   const [written, refused] = await Promise.all([broker.call(ctxOf, "acct", "emp", "github_comment", COMMENT_ON), broker.call(ctxOf, "acct", "emp", "github_comment", { ...COMMENT_ON, text: "" })]);
   assert.equal(written.isError, false, written.text);
   assert.equal(runs.length, 1, "one comment was written");
-  assert.deepEqual(written.uses, ["connector:github"]);
+  assert.deepEqual(written.uses, [`repository:${TOOLKIT.id}`]);
   assert.equal(refused.uses, undefined, "the call refused beside it asked nothing");
 });
 
-test("github_create_pull_request checks grant scope and tool.connector policy before proposing a pull_request write", async () => {
-  const proposed: unknown[] = [];
-  const config = { binaries: { az: "az", gh: "gh" }, controlHome: "/tmp/control", sourceEnv: {}, governance: { deployment: "single" }, data: { home: "/tmp/home", azure: "/tmp/azure" } } as unknown as AppConfig;
-  const process = { run: async () => ({ code: 0, signal: null, stdout: "{}", stderr: "", timedOut: false, truncated: false, spawnError: null }) } as unknown as ProcessPort;
-  const grants = {
-    live: async () => new Map([["github", { repositories: [{ owner: "octo", project: null, name: "toolkit" }], write: true, grantedAt: "2026-11-22T00:00:00.000Z" }]]),
-  } as unknown as ConnectionGrantStore;
-  const policy = { decide: async () => ({ verdict: "allow", reasonCodes: ["RULE_MATCHED"], decisionId: "dec-pr" }) } as unknown as PolicyService;
-  const writes = { propose: async (_ctx: unknown, w: unknown) => (proposed.push(w), { text: "proposed pr", isError: false }) } as unknown as ConnectorWrites;
-  const broker = new ConnectorBroker(config, process, grants, policy, writes);
+test("read-only access never writes: a comment is refused before the policy is asked", async () => {
+  const { broker, proposed, decided } = brokerWith("none", [{ ...TOOLKIT, mode: "READ_ONLY" }]);
+  const a = await broker.call({} as GovernanceContext, "acct", "emp", "github_comment", COMMENT_ON);
+  assert.equal(a.isError, true);
+  assert.match(a.text, /You may read octo\/toolkit, not write to it/);
+  assert.deepEqual(proposed, []);
+  assert.deepEqual(decided, ["tool.connector"], "the read gate's word was asked; the write never reached its own");
+});
+
+test("a pull request: only from a branch the employee may write, never a protected one, onto a branch it may read", async () => {
+  const held: Held = { ...TOOLKIT, branches: ["orbit/*", "main"], protectedBranches: ["main"] };
+  const { broker, proposed } = brokerWith("none", [held]);
   const tools = await broker.tools("acct", "emp");
   assert.ok(tools.some((t) => t.name === "github_create_pull_request"));
-  const denied = await broker.call({} as GovernanceContext, "acct", "emp", "github_create_pull_request", {
-    repository: "octo/other",
-    headBranch: "orbit/feat",
-    title: "Add feature",
-    patch: "diff --git a/a.txt b/a.txt\n",
-  });
-  assert.equal(denied.isError, true);
-  assert.match(denied.text, /not among the repositories/);
-  const ok = await broker.call({} as GovernanceContext, "acct", "emp", "github_create_pull_request", {
-    repository: "octo/toolkit",
-    headBranch: "orbit/feat",
-    baseBranch: "main",
-    title: "Add feature",
-    body: "Details",
-    patch: "diff --git a/a.txt b/a.txt\n",
-    draft: true,
-  });
-  assert.deepEqual([ok.isError, ok.text], [false, "proposed pr"]);
+  const pr = (headBranch: string, baseBranch?: string) =>
+    broker.call({} as GovernanceContext, "acct", "emp", "github_create_pull_request", { repository: "octo/toolkit", headBranch, ...(baseBranch === undefined ? {} : { baseBranch }), title: "Add feature", body: "Details", patch: "diff --git a/a.txt b/a.txt\n", draft: true });
+  const protectedHead = await pr("main");
+  assert.equal(protectedHead.isError, true);
+  assert.match(protectedHead.text, /main of octo\/toolkit is protected/);
+  const outsideHead = await pr("feature/x");
+  assert.equal(outsideHead.isError, true);
+  assert.match(outsideHead.text, /You may not write to feature\/x/);
+  const outsideBase = await pr("orbit/feat", "develop");
+  assert.equal(outsideBase.isError, true);
+  assert.match(outsideBase.text, /You may not use develop/);
+  const notRegistered = await broker.call({} as GovernanceContext, "acct", "emp", "github_create_pull_request", { repository: "octo/other", headBranch: "orbit/feat", title: "Add feature", patch: "diff --git a/a.txt b/a.txt\n" });
+  assert.equal(notRegistered.isError, true);
+  assert.match(notRegistered.text, /not a repository the company registered/);
+  assert.deepEqual(proposed, [], "nothing refused was proposed");
+  const ok = await pr("orbit/feat", "main");
+  assert.deepEqual([ok.isError, ok.text], [false, "asked"]);
   assert.deepEqual(proposed, [
     {
       connector: "github",

@@ -26,6 +26,8 @@ import {
 import { randomUUID } from "node:crypto";
 import { accepted } from "../../../common/errors.js";
 import { modelAllowed } from "@orbit-web/governance-core";
+import { Db } from "../../../infra/db/db.js";
+import { AccessHooks } from "../../../modules/governance/access-hooks.js";
 import { PolicyService } from "../../../modules/governance/policy.service.js";
 import { GovernedResources } from "../../../modules/governance/resources.service.js";
 import { ResourcesService } from "../../execution/application/resources.service.js";
@@ -39,7 +41,6 @@ import { Appointment } from "../domain/appointment.js";
 import { Employee, managerCycle, type EmploymentMove } from "../domain/employee.js";
 import { resolveExecution } from "../domain/execution-precedence.js";
 import { AppointmentRepository } from "../infrastructure/appointments.repository.js";
-import { DEFAULT_EMPLOYEE_ACCESS, type DefaultEmployeeAccess } from "./default-access.port.js";
 import { EmployeeEligibility } from "./eligibility.js";
 import { ConnectionsReader, usable, type ConnectionFacts } from "../infrastructure/connections.reader.js";
 import { ConnectionProbe } from "../../../modules/connections/probe.js";
@@ -80,7 +81,6 @@ export interface Engagement {
   readonly expiresAt: string;
   readonly profile: EmployeeProfile;
   readonly resources: ResourceProfile;
-  readonly azureConnected?: boolean;
 }
 
 // A lead's assistants now: its profile's maxAssistants, and how many are engaged and not released or expired.
@@ -115,11 +115,11 @@ export class HiringService {
     @Inject(PolicyService) private readonly policy: PolicyService,
     @Inject(EmployeeEligibility) private readonly eligibility: EmployeeEligibility,
     @Inject(WorkspacePublisher) private readonly publisher: WorkspacePublisher,
+    @Inject(Db) private readonly db: Db,
+    @Inject(AccessHooks) private readonly hooks: AccessHooks,
     @Optional() @Inject(SANDBOX_PROVIDER) private readonly provider: SandboxProvider | null = null,
     // What says whether an OpenAI Codex model is held to Orbit's tools on the binary installed (observed).
     @Optional() @Inject(ConnectionProbe) private readonly probe: ConnectionProbe | null = null,
-    // Default connector access for newly created employees (read-only Azure DevOps when connected).
-    @Optional() @Inject(DEFAULT_EMPLOYEE_ACCESS) private readonly defaultAccess: DefaultEmployeeAccess | null = null,
   ) {}
 
   useHeldWork(port: HeldWorkPort): void {
@@ -131,7 +131,6 @@ export class HiringService {
     const orbitId = actor.command.orbitId;
     const id = randomUUID();
     const appointCeo = req.appointRole === "ceo";
-    const azureConnected = this.defaultAccess === null ? false : await this.defaultAccess.isAzureConnected();
     return this.governance.command(actor, "employee.hire", id, async () => {
       if ((await this.offices.get(orbitId)) === null) throw conflictWith("office_not_set_up", "Set up the office first.");
       await this.governance.authorize(actor, "employee.hire", id, { employee: id });
@@ -154,7 +153,6 @@ export class HiringService {
         { skip: req.skipProbation === true, reason: req.skipReason ?? "" },
       );
       await this.employ(actor, e, { ...req.profile, execution }, req.resources, req.templateId ? `from template ${req.templateId}` : "", at);
-      if (this.defaultAccess !== null) await this.defaultAccess.grantForHire(actor, id, azureConnected);
       await this.governance.recorded(actor, "employee.hire", "employee", id, 1, `${req.name} on ${execution.runtime} ${execution.model}${execution.effort ? ` (${execution.effort})` : ""}`);
       if (appointCeo) {
         const appointmentId = randomUUID();
@@ -230,8 +228,7 @@ export class HiringService {
     const resources = await this.resources.fit(orbitId, ASSISTANT_RESOURCES.profile, execution.runtime);
     await this.resources.checkProfile(orbitId, resources, execution.runtime, { deskMiB: -ask.before.deskMiB, cacheMiB: -ask.before.cacheMiB });
     const profile: EmployeeProfile = { title: ask.hire.title, duties: ask.hire.duties, instructions: "You are a temporary assistant, engaged for one mission: do the part you are given and hand it in.", skills: ask.hire.skills, languages: ask.hire.languages, knowledge: [], execution, handoffStandard: "", reportingRule: "", canDelegate: false, maxAssistants: 0, canHirePermanent: false };
-    const azureConnected = this.defaultAccess === null ? false : await this.defaultAccess.isAzureConnected();
-    return { id, leadId: ask.leadId, missionId: ask.missionId, departmentId: ask.departmentId, managerId: ask.managerId, name: ask.hire.name, expiresAt: new Date(ends).toISOString(), profile, resources, azureConnected };
+    return { id, leadId: ask.leadId, missionId: ask.missionId, departmentId: ask.departmentId, managerId: ask.managerId, name: ask.hire.name, expiresAt: new Date(ends).toISOString(), profile, resources };
   }
 
   // What an assistant runs on: its department's default for its lead's runtime -- else the company's -- inherited as a
@@ -253,7 +250,6 @@ export class HiringService {
     const at = new Date().toISOString();
     const e = Employee.engage({ id: g.id, orbitId, name: g.name, departmentId: g.departmentId, managerId: g.managerId, connectionId: g.profile.execution.connectionId, missionScope: g.missionId, engagedBy: g.leadId, expiresAt: g.expiresAt, createdBy: actor.command.actor, createdAt: at });
     await this.employ(actor, e, g.profile, g.resources, `engaged by ${g.leadId} for mission ${g.missionId}`, at);
-    if (this.defaultAccess !== null) await this.defaultAccess.grantForAssistant(actor, g.leadId, g.id, g.azureConnected === true);
     await this.outbox.touched(orbitId, ["roster"]);
     await this.governance.recorded(actor, "employee.hire_assistant", "employee", g.id, 1, `${g.name} for mission ${g.missionId}, engaged by ${g.leadId} until ${g.expiresAt}`);
     return g.id;
@@ -365,6 +361,9 @@ export class HiringService {
       await this.outbox.append(actor.command, e.pullEvents().map((x) => ({ ...x, aggregateVersion: v })));
       await this.outbox.touched(orbitId, ["roster"]);
       await this.governance.recorded(actor, "employee.move", "employee", employeeId, v, req.departmentId ?? "unassigned");
+      // What it holds is its new department's at once (the access resolver reads the department live): what it -- or an
+      // assistant it engaged -- was given under its old one is checked again once this commits.
+      this.db.afterCommit(() => this.hooks.changed(orbitId, { employeeId, cause: "the employee moved to another department" }));
     });
   }
 

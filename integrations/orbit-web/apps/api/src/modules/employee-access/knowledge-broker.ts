@@ -1,8 +1,9 @@
 // AN EMPLOYEE'S ASKS OF THE ACCOUNT'S MCP SERVERS (its knowledge bases), made by Orbit Web -- with the server's
 // credential, on the control plane: nothing of it reaches the employee's sandbox. The employee sees a server's allowed
-// tools as kb_<server>_<tool> once a person turned the server on for it; each ask is held to that grant and to the tools
-// allowed now, then decided by the account's policy (`tool.connector`, resource `mcp:<server>/<tool>`), recorded, and
-// answered as data the employee must not take instructions from, cut to a size.
+// tools as kb_<server>_<tool> while the access resolver lets it read the server (0.8.2: the company's rule, its
+// department's, its own -- every layer read again at each ask); each ask is held to that and to the tools allowed now,
+// then decided by the account's policy (`tool.connector`, resource `mcp:<server>/<tool>`), recorded, and answered as data
+// the employee must not take instructions from, cut to a size.
 import { Inject, Injectable } from "@nestjs/common";
 import type { ConnectorTools } from "../../contexts/execution/application/connector-tools.port.js";
 import type { ToolAnswer, ToolSpec } from "../../contexts/execution/application/tools.service.js";
@@ -11,7 +12,7 @@ import { PolicyService } from "../governance/policy.service.js";
 import { McpError, type McpCallResult } from "../mcp-servers/mcp-client.js";
 import { employeeToolName, McpRegistry } from "../mcp-servers/mcp-registry.js";
 import { untrusted } from "./connector-text.js";
-import { ConnectionGrantStore } from "./grants.store.js";
+import { EffectiveAccessService, readable } from "./effective-access.service.js";
 
 const PREFIX = "kb_";
 const answer = (text: string, isError = false): ToolAnswer => ({ text, isError });
@@ -37,14 +38,20 @@ function textOf(result: McpCallResult): string {
 export class KnowledgeBroker implements ConnectorTools {
   constructor(
     @Inject(McpRegistry) private readonly registry: McpRegistry,
-    @Inject(ConnectionGrantStore) private readonly grants: ConnectionGrantStore,
+    @Inject(EffectiveAccessService) private readonly access: EffectiveAccessService,
     @Inject(PolicyService) private readonly policy: PolicyService,
   ) {}
 
+  // The servers the employee may read now (each as the registry holds it now).
+  private async held(orbitId: string, employeeId: string): Promise<Set<string>> {
+    const map = (await this.access.ofEmployee(orbitId, employeeId))?.map;
+    return new Set((map?.mcpServers ?? []).filter((m) => readable(m.access)).map((m) => m.server.id));
+  }
+
   async tools(orbitId: string, employeeId: string): Promise<ToolSpec[]> {
-    const [servers, live] = await Promise.all([this.registry.servers(orbitId), this.grants.liveKnowledge(orbitId, employeeId)]);
+    const [servers, held] = await Promise.all([this.registry.servers(orbitId), this.held(orbitId, employeeId)]);
     return servers
-      .filter((s) => live.has(s.id))
+      .filter((s) => held.has(s.id))
       .flatMap((s) =>
         s.tools
           .filter((t) => s.allowed.includes(t.name))
@@ -60,7 +67,7 @@ export class KnowledgeBroker implements ConnectorTools {
     const found = (await this.registry.servers(orbitId)).flatMap((s) => s.tools.map((t) => ({ s, t }))).find(({ s, t }) => employeeToolName(s.slug, t.name) === name);
     if (found === undefined) return answer(`${name} is not a tool of the account's knowledge bases.`, true);
     const { s, t } = found;
-    if (!(await this.grants.liveKnowledge(orbitId, employeeId)).has(s.id)) return answer(`You were not let use the knowledge base "${s.name}": a person lets you on your Access page (Office → your page → Access).`, true);
+    if (!(await this.held(orbitId, employeeId)).has(s.id)) return answer(`You may not use the knowledge base "${s.name}": a person lets you (its department's access, or yours on your Access page).`, true);
     if (!s.allowed.includes(t.name)) return answer(`${t.name} is not among the tools of "${s.name}" the account lets employees use.`, true);
     const resource = `mcp:${s.slug}/${t.name}`;
     const decision = await this.policy.decide(ctx, { action: "tool.connector", resource, scope: "ACCOUNT_EMPLOYEE", params: { connector: resource }, grant: "held" });

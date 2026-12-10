@@ -61,7 +61,8 @@ export interface WatchStanding {
   folderName: string;
   connectionState: EmailConnectionState;
   canRead: boolean;
-  granted: boolean;
+  connectionId: string;
+  folderId: string;
 }
 
 @Injectable()
@@ -213,19 +214,17 @@ export class WatchedFolderRepository {
     );
   }
 
-  // Whether an employee holds a live grant on the folder an email source watches (null: the source watches none).
-  async standing(orbitId: string, sourceId: string, employeeId: string): Promise<WatchStanding | null> {
+  // The folder an email source watches, and the mailbox it is of (null: the source watches none). Whether an employee
+  // may read it is the access resolver's (ReadableMailboxes).
+  async standing(orbitId: string, sourceId: string): Promise<WatchStanding | null> {
     const r = await this.db.one(
-      `SELECT w.folder_name, c.mailbox, c.state, c.can_read,
-              EXISTS (SELECT 1 FROM email.mailbox_grants g
-                       WHERE g.account_id = w.account_id AND g.employee_id = $3 AND g.connection_id = w.connection_id
-                         AND g.revoked_at IS NULL AND (g.expires_at IS NULL OR g.expires_at > now()) AND w.folder_id = ANY (g.folder_ids)) AS granted
+      `SELECT w.folder_name, w.folder_id, w.connection_id, c.mailbox, c.state, c.can_read
          FROM email.watched_folders w
          JOIN email.connections c ON c.account_id = w.account_id AND c.id = w.connection_id
         WHERE w.account_id = $1 AND w.source_id = $2`,
-      [orbitId, sourceId, employeeId],
+      [orbitId, sourceId],
     );
     if (r === null) return null;
-    return { mailbox: s(r.mailbox), folderName: s(r.folder_name), connectionState: s(r.state) as EmailConnectionState, canRead: r.can_read === true, granted: r.granted === true };
+    return { mailbox: s(r.mailbox), folderName: s(r.folder_name), connectionState: s(r.state) as EmailConnectionState, canRead: r.can_read === true, connectionId: s(r.connection_id), folderId: s(r.folder_id) };
   }
 }

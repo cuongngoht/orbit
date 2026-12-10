@@ -233,8 +233,18 @@ export class RunRepository {
   }
 
   // The live attempts of an account (of one employee, when named) nobody asked to stop yet.
+  // The live attempts of the account -- of one employee, when named, and of the temporary assistants it engaged (whose
+  // access its own bounds).
   async liveOf(orbitId: string, employeeId: string | null): Promise<RunRecord[]> {
-    return (await this.db.query("SELECT * FROM workforce.runs WHERE account_id = $1 AND ($2::uuid IS NULL OR employee_id = $2) AND state IN ('starting', 'running') AND stop_requested IS NULL ORDER BY created_at", [orbitId, employeeId])).map(runOf);
+    return (
+      await this.db.query(
+        `SELECT * FROM workforce.runs
+          WHERE account_id = $1 AND state IN ('starting', 'running') AND stop_requested IS NULL
+            AND ($2::uuid IS NULL OR employee_id = $2 OR employee_id IN (SELECT e.id FROM workforce.employees e WHERE e.account_id = $1 AND e.engaged_by = $2))
+          ORDER BY created_at`,
+        [orbitId, employeeId],
+      )
+    ).map(runOf);
   }
 
   // The accounts with live attempts (the access watch's heartbeat).

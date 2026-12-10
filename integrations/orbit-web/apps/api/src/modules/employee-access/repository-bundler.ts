@@ -1,5 +1,5 @@
-// AN ATTEMPT'S REPOSITORIES AS GIT BUNDLES. For each repository its mission brings in that its employee may STILL use
-// (its grants now, not when the work was given), Orbit Web clones the branch -- bare, one commit deep, through the
+// AN ATTEMPT'S REPOSITORIES AS GIT BUNDLES. For each repository its mission brings in that its employee may STILL read at
+// that branch (the access resolver now, every layer read again -- not when the work was given), Orbit Web clones the branch -- bare, one commit deep, through the
 // source's own sign-in, in a room of the control plane's own -- and bundles ONE commit holding that branch's files as
 // they are: a shallow clone cannot be bundled whole, so the snapshot is a root commit of the same tree, its message
 // naming the repository, the branch and the commit it was taken at. The sandbox provider reads each bundle once; the
@@ -9,7 +9,7 @@
 import { mkdirSync, readFileSync, rmSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { Inject, Injectable, type OnModuleInit } from "@nestjs/common";
-import { ACCESS_CONNECTOR_LABELS } from "@orbit-web/contracts";
+import { ACCESS_CONNECTOR_LABELS, branchAllowed } from "@orbit-web/contracts";
 import type { AppConfig } from "../../config/config.js";
 import { REPO_BUNDLE_PREFIX, type AttemptRepository, type RepositoryBundles, type RepositoryInputs } from "../../contexts/execution/application/repository-bundles.port.js";
 import { APP_CONFIG } from "../../core/tokens.js";
@@ -18,8 +18,7 @@ import { succeeded, type RunResult } from "../../infra/process/process.port.js";
 import { redactSecrets } from "../../infra/security/redact.js";
 import { GitGateway } from "../changes/git.gateway.js";
 import { SourcesService } from "../sources/sources.module.js";
-import { inScope } from "./connector-text.js";
-import { ConnectionGrantStore } from "./grants.store.js";
+import { EffectiveAccessService, readable } from "./effective-access.service.js";
 
 // What an attempt's repositories may weigh together: its inputs travel to the allocator in one request (base64).
 export const MAX_REPOSITORY_BYTES = 48 * 1024 * 1024;
@@ -40,7 +39,7 @@ interface Made {
 export class RepositoryBundler implements RepositoryBundles, OnModuleInit {
   constructor(
     @Inject(APP_CONFIG) private readonly config: AppConfig,
-    @Inject(ConnectionGrantStore) private readonly grants: ConnectionGrantStore,
+    @Inject(EffectiveAccessService) private readonly access: EffectiveAccessService,
     @Inject(SourcesService) private readonly sources: SourcesService,
     @Inject(GitGateway) private readonly git: GitGateway,
   ) {}
@@ -51,19 +50,28 @@ export class RepositoryBundler implements RepositoryBundles, OnModuleInit {
 
   async prepare(orbitId: string, employeeId: string, runId: string, repositories: readonly AttemptRepository[]): Promise<RepositoryInputs> {
     if (repositories.length === 0) return { inputs: [], lines: [] };
-    const live = await this.grants.live(orbitId, employeeId);
+    const map = (await this.access.ofEmployee(orbitId, employeeId))?.map ?? null;
     const room = this.room(runId);
     mkdirSync(room, { recursive: true, mode: 0o700 });
     const out: RepositoryInputs = { inputs: [], lines: [] };
     let left = MAX_REPOSITORY_BYTES;
     for (const [i, r] of repositories.entries()) {
       const label = ACCESS_CONNECTOR_LABELS[r.source];
-      const grant = live.get(r.source);
-      if (grant === undefined || !inScope(grant.repositories, r)) {
-        out.lines.push(`- ${r.fullName}: not brought in -- you may no longer use it on ${label} (your Access page).`);
+      const held = map?.repositories.find((x) => x.entry.id === r.repositoryId && x.entry.archivedAt === null) ?? null;
+      if (held === null || !readable(held.access)) {
+        out.lines.push(`- ${r.fullName}: not brought in -- you may no longer read it (its department's access, or yours on your Access page).`);
         continue;
       }
-      const made = await this.bundle(room, i, r);
+      const branch = await this.branchOf(r, held.entry.defaultBranch);
+      if (branch === null) {
+        out.lines.push(`- ${r.fullName}: not brought in -- it names no default branch (the connector no longer lists it, or it is empty).`);
+        continue;
+      }
+      if (!branchAllowed(held.access, branch)) {
+        out.lines.push(`- ${r.fullName}: not brought in -- you may not read its branch ${branch}.`);
+        continue;
+      }
+      const made = await this.bundle(room, i, r, branch);
       if (typeof made === "string") {
         out.lines.push(`- ${r.fullName}: not brought in -- ${made}. Read it through your ${label} tools instead.`);
         continue;
@@ -76,7 +84,7 @@ export class RepositoryBundler implements RepositoryBundles, OnModuleInit {
       left -= made.size;
       const base = `repo-${safe(r.name)}`;
       const name = out.inputs.some((x) => x.name === `${base}.bundle`) ? `${base}-${i + 1}.bundle` : `${base}.bundle`;
-      out.inputs.push({ name, storePath: `${REPO_BUNDLE_PREFIX}${runId}/${i}`, source: r.source });
+      out.inputs.push({ name, storePath: `${REPO_BUNDLE_PREFIX}${runId}/${i}`, source: r.source, repositoryId: r.repositoryId, branch: made.branch });
       out.lines.push(`- /input/${name}: ${r.fullName} at ${made.branch} (commit ${made.commit.slice(0, 12)}) -- open it with \`git clone /input/${name} ${safe(r.name)}\` (one commit: the branch's files as they were when this attempt started).`);
     }
     return out;
@@ -101,15 +109,20 @@ export class RepositoryBundler implements RepositoryBundles, OnModuleInit {
     return join(this.rooms(), runId);
   }
 
-  // One repository's snapshot as a bundle, or why there is none.
-  private async bundle(room: string, i: number, r: AttemptRepository): Promise<Made | string> {
-    let branch = r.branch;
+  // The branch an attempt takes: its mission's, else the repository's default (as registered, else as the connector
+  // lists it now). Null: none is known.
+  private async branchOf(r: AttemptRepository, registered: string | null): Promise<string | null> {
+    if (r.branch !== null && r.branch !== "") return r.branch;
+    if (registered !== null && registered !== "") return registered;
     try {
-      branch ??= (await this.sources.authorized(r.source, r.id)).defaultBranch;
+      return (await this.sources.authorized(r.source, r.id)).defaultBranch || null;
     } catch {
-      return "the connector no longer lists it";
+      return null;
     }
-    if (branch === null || branch === undefined || branch === "") return "it names no default branch";
+  }
+
+  // One repository's snapshot as a bundle, or why there is none.
+  private async bundle(room: string, i: number, r: AttemptRepository, branch: string): Promise<Made | string> {
     const dir = join(room, `${i}.git`);
     const cloned = await this.sources.clone({ source: r.source, id: r.id, branch }, `${i}.git`, room, ["--bare", "--depth=1", "--single-branch"]);
     if (!succeeded(cloned)) return `it could not be cloned (${said(cloned)})`;

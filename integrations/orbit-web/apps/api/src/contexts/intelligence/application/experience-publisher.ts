@@ -31,6 +31,7 @@ import { systemActor } from "../../shared/application/commands.js";
 import { JobQueue, type JobOutcome, type JobRecord } from "../../shared/infrastructure/jobs.js";
 import { gaveUp, KEPT, promotion, refusedBy, replacedBy, standingOf, WRITTEN, type Standing } from "../domain/publication.js";
 import { ExperienceRepository, INTAKE_ACTOR, type NoteToKeep } from "../infrastructure/experiences.repository.js";
+import { ExperienceGrants } from "./experience-grants.js";
 
 export const PUBLISH_JOB = "experience.publish";
 export const UNPUBLISH_JOB = "experience.unpublish";
@@ -60,6 +61,7 @@ export class ExperiencePublisher implements OnModuleInit {
   constructor(
     @Inject(Db) private readonly db: Db,
     @Inject(ExperienceRepository) private readonly experiences: ExperienceRepository,
+    @Inject(ExperienceGrants) private readonly grants: ExperienceGrants,
     @Inject(JobQueue) private readonly jobs: JobQueue,
     @Inject(PolicyService) private readonly policy: PolicyService,
     @Inject(AuditService) private readonly audit: AuditService,
@@ -185,7 +187,7 @@ export class ExperiencePublisher implements OnModuleInit {
   private async standing(orbitId: string, n: NoteToKeep, written: boolean): Promise<Standing> {
     const plain = standingOf({ employment: n.employment, sandbox: n.sandbox, newerKept: null, ungranted: [] }, written);
     if (plain.kind !== "go") return plain;
-    return standingOf({ employment: n.employment, sandbox: n.sandbox, newerKept: await this.experiences.newerKept(orbitId, n), ungranted: await this.experiences.ungranted(orbitId, n.employeeId, n.dependencies) }, written);
+    return standingOf({ employment: n.employment, sandbox: n.sandbox, newerKept: await this.experiences.newerKept(orbitId, n), ungranted: await this.grants.ungranted(orbitId, n.employeeId, n.dependencies) }, written);
   }
 
   // An accepted note ended, saying why (and by which decision): an earlier try may have written it, so its file goes.

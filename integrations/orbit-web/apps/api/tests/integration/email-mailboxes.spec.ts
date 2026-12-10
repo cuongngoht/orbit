@@ -128,8 +128,9 @@ describe("an employee is let read chosen folders of the account's mailboxes", ()
     const read = ok<RevisionView>(await as.send("POST", `/api/governance/revisions/${draft.id}/validate`));
     ok<RevisionView>(await as.send("POST", `/api/governance/revisions/${draft.id}/publish`, { digest: read.digest, base: read.base, acknowledgedRisk: read.impact?.risk ?? null }));
   };
-  // The first access record whose setting `matches`, held -- before it is written, or once it is -- until it is let go:
-  // the change writing it waits there, inside its transaction, with every lock it took so far.
+  // The first access record whose setting `matches` (a mailbox grant's `employee_access.mailbox.<connection>`, an access
+  // rule's `access_rule.<kind>.<resource>`), held -- before it is written, or once it is -- until it is let go: the
+  // change writing it waits there, inside its transaction, with every lock it took so far.
   const holdRecord = (matches: (setting: string) => boolean, when: "before" | "after") => {
     const audit = h.app.get(AuditService);
     const record = audit.record.bind(audit);
@@ -138,8 +139,9 @@ describe("an employee is let read chosen folders of the account's mailboxes", ()
     let release: () => void = () => undefined;
     const gate = new Promise<void>((resolve) => (release = resolve));
     audit.record = async (ctx, input) => {
-      const setting = String((input.data as { setting?: unknown } | undefined)?.setting ?? "");
-      if (taken || input.type !== "settings.privileged.changed" || !matches(setting)) return record(ctx, input);
+      const data = (input.data ?? {}) as { setting?: unknown; kind?: unknown; resourceId?: unknown };
+      const setting = input.type === "settings.privileged.changed" ? String(data.setting ?? "") : input.type === "office.access.changed" ? `access_rule.${String(data.kind)}.${String(data.resourceId)}` : null;
+      if (taken || setting === null || !matches(setting)) return record(ctx, input);
       taken = true;
       const written = when === "after" ? await record(ctx, input) : null;
       reached = true;
@@ -499,15 +501,16 @@ describe("an employee is let read chosen folders of the account's mailboxes", ()
   });
 
   test("a change is all or nothing: a mailbox's part that is refused, or whose record cannot be written, takes every other part with it", async () => {
-    const azure = async () => (await accessOf(an)).connectors.find((c) => c.connector === "azure");
-    const was = await azure();
-    assert.equal(was?.enabled, false);
+    // The employee's own rule of the mailbox (a restriction to reading it): none is set yet.
+    const rule = async () => (await accessOf(an)).rules.find((r) => r.kind === "mailbox" && r.resourceId === ada.id);
+    const was = await rule();
+    assert.equal(was, undefined);
     const grantsBefore = await allGrants();
-    const both = (folders: string[]) => ({ connectors: [{ connector: "azure", enabled: true, repositories: null }], mailboxes: [{ connectionId: ada.id, enabled: true, folders }] });
+    const both = (folders: string[]) => ({ rules: [{ kind: "mailbox", resourceId: ada.id, mode: "READ_ONLY" }], mailboxes: [{ connectionId: ada.id, enabled: true, folders }] });
     const refusedPart = await change(b, an, both([MS.junk]));
     assert.deepEqual([refusedPart.status, code(refusedPart)], [422, "folder_not_grantable"]);
-    assert.deepEqual(await azure(), was);
-    // A mailbox's record that cannot be written takes the connector's part with it.
+    assert.deepEqual(await rule(), was);
+    // A mailbox's record that cannot be written takes the rule's part with it.
     const audit = h.app.get(AuditService);
     const record = audit.record.bind(audit);
     audit.record = async (ctx, input) => {
@@ -521,7 +524,7 @@ describe("an employee is let read chosen folders of the account's mailboxes", ()
     } finally {
       audit.record = record;
     }
-    assert.deepEqual(await azure(), was, "the connector's part went with it");
+    assert.deepEqual(await rule(), was, "the rule's part went with it");
     assert.deepEqual(await allGrants(), grantsBefore, "and so did the mailbox's");
   });
 
@@ -635,9 +638,9 @@ describe("an employee is let read chosen folders of the account's mailboxes", ()
     const joan = await connect(b, "microsoft", JOAN);
     const version = (await connectionOf(joan)).version;
     const [changed, disconnected] = await overlapping(
-      // Held once the connector's part is recorded: the change holds the chain, and the mailbox's part is still to come.
-      holdRecord((x) => x === "employee_access.github", "after"),
-      () => change(b, minh, { connectors: [{ connector: "github", enabled: false, repositories: null }], mailboxes: [{ connectionId: joan.id, enabled: true, folders: [MS.inbox] }] }),
+      // Held once the rule's part is recorded: the change holds the chain, and the mailbox's part is still to come.
+      holdRecord((x) => x === `access_rule.mailbox.${joan.id}`, "after"),
+      () => change(b, minh, { rules: [{ kind: "mailbox", resourceId: joan.id, mode: "READ_ONLY" }], mailboxes: [{ connectionId: joan.id, enabled: true, folders: [MS.inbox] }] }),
       () => send(b, "POST", `/api/email/connections/${joan.id}/disconnect`, {}, ifMatch(version)),
     );
     assert.deepEqual([changed.status, disconnected.status], [200, 200], JSON.stringify([changed.body, disconnected.body]));

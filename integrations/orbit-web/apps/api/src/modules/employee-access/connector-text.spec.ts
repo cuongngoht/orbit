@@ -3,8 +3,7 @@
 // every answer said as data the employee must not take orders from, cut to a size.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import type { GrantedRepository } from "@orbit-web/contracts";
-import { htmlToText, inScope, parseWorkItemUrl, untrusted, workItemText } from "./connector-text.js";
+import { htmlToText, parseWorkItemUrl, untrusted, workItemText } from "./connector-text.js";
 
 test("a work item's URL names its organization, project and id -- on dev.azure.com and on <org>.visualstudio.com", () => {
   assert.deepEqual(parseWorkItemUrl("https://dev.azure.com/qssoltfs/PortalTalk365/_workitems/edit/112089"), { organization: "qssoltfs", project: "PortalTalk365", id: 112089 });
@@ -23,17 +22,6 @@ test("a work item's fields and comments, as text", () => {
   const comments = { comments: [{ text: "<p>Please add PDF too.</p>", createdBy: { displayName: "Lan" }, createdDate: "2026-11-20T10:00:00Z" }] };
   const t = workItemText(item, comments);
   for (const want of ["User Story 112089: Export reports", "State: Active", "Assigned to: Cuong", "Project: PortalTalk365", "Tags: export; reports", "Users export a report.", "- CSV", "Attachments: mock.png", "Lan (2026-11-20T10:00:00Z): Please add PDF too."]) assert.ok(t.includes(want), want);
-});
-
-test("a repository or project is reached only inside what was granted: every one, or the chosen ones", () => {
-  const chosen: GrantedRepository[] = [{ id: "Fabrikam/278d", fullName: "Fabrikam/Fiber/Web", owner: "Fabrikam", project: "Fiber", name: "Web" }];
-  assert.equal(inScope(null, { owner: "anyone", project: "Any" }), true, "every repository");
-  assert.equal(inScope(chosen, { owner: "fabrikam", project: "fiber" }), true, "a chosen repository's project, any case");
-  assert.equal(inScope(chosen, { owner: "Fabrikam", project: "Fiber", name: "Web" }), true);
-  assert.equal(inScope(chosen, { owner: "Fabrikam", project: "Fiber", name: "Api" }), false, "another repository of the same project");
-  assert.equal(inScope(chosen, { owner: "Fabrikam", project: "Other" }), false);
-  assert.equal(inScope([{ id: "octo/app", fullName: "octo/app", owner: "octo", project: null, name: "app" }], { owner: "octo", project: null, name: "app" }), true);
-  assert.equal(inScope([], { owner: "octo", project: null, name: "app" }), false, "chosen: none");
 });
 
 test("an answer is data: said as such, and cut to a size", () => {

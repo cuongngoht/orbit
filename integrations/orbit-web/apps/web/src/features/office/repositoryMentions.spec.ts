@@ -1,5 +1,5 @@
 import { describe, expect, test } from "vitest";
-import type { EmployeeAccess, RepositoryList, SourcesStatus } from "@orbit-web/contracts";
+import type { RepositoryCatalogEntry, SourcesStatus } from "@orbit-web/contracts";
 import { diagnoseUnattachedRepositories, extractMentionedRepositories, isMentionAttached } from "./repositoryMentions";
 
 describe("extractMentionedRepositories", () => {
@@ -28,105 +28,62 @@ describe("diagnoseUnattachedRepositories", () => {
       { source: "azure", state: "connected", account: "contoso" },
     ],
   };
-  const emptyList: RepositoryList = { source: "github", repositories: [], fetchedAt: "2026-11-26T00:00:00Z", partial: false };
   const ghMention = extractMentionedRepositories("Inspect https://github.com/octo/app");
   const azMention = extractMentionedRepositories("Inspect https://dev.azure.com/contoso/Core/_git/api");
+  const registered = (over: Partial<RepositoryCatalogEntry> = {}): RepositoryCatalogEntry => ({
+    id: "7c000000-0000-4000-8000-000000000001",
+    source: "github",
+    externalId: "octo/app",
+    fullName: "octo/app",
+    owner: "octo",
+    project: null,
+    name: "app",
+    defaultBranch: "main",
+    registeredBy: "owner:x",
+    registeredAt: "2026-11-26T00:00:00Z",
+    archivedAt: null,
+    version: 1,
+    ...over,
+  });
+  const base = { chosen: [], offered: [], delegating: false, catalog: [], sources: connectedSources, loading: false };
 
-  test("distinguishes missing mission attachment when employee already has access", () => {
-    const offered = [{ source: "github" as const, id: "octo/app", fullName: "octo/app" }];
-    const access: EmployeeAccess = {
-      employeeId: "e1",
-      connectors: [
-        {
-          connector: "github",
-          enabled: true,
-          repositories: [{ id: "octo/app", fullName: "octo/app", owner: "octo", project: null, name: "app" }],
-          write: false,
-          grantedAt: "2026-11-26T00:00:00Z",
-        },
-      ],
-      knowledge: [],
-      mailboxes: [],
-    };
-    const res = diagnoseUnattachedRepositories({
-      mentions: ghMention,
-      chosen: [],
-      offered,
-      delegating: false,
-      access,
-      sources: connectedSources,
-      listed: { github: null, azure: null },
-      loading: false,
-    });
-    expect(res).toEqual([{ kind: "ready_to_attach", mention: ghMention[0], repo: offered[0], delegating: false }]);
-    expect(isMentionAttached(ghMention[0]!, [{ source: "github", id: "octo/app", branch: null }], offered)).toBe(true);
+  test("a registered repository the employee may read, mentioned but not attached: ready to attach -- and attached, nothing is said", () => {
+    const offered = [{ source: "github" as const, id: registered().id, fullName: "octo/app", readableBy: "employee" as const }];
+    expect(diagnoseUnattachedRepositories({ ...base, mentions: ghMention, offered, catalog: [registered()] })).toEqual([{ kind: "ready_to_attach", mention: ghMention[0], repo: offered[0], delegating: false }]);
+    // Attached by its catalog id: recognized through what was offered.
+    expect(isMentionAttached(ghMention[0]!, [{ source: "github", id: registered().id, branch: null }], offered)).toBe(true);
+    expect(diagnoseUnattachedRepositories({ ...base, mentions: ghMention, offered, chosen: [{ source: "github", id: registered().id, branch: null }] })).toEqual([]);
   });
 
-  test("distinguishes missing access grant on direct employee when connector is connected", () => {
-    const access: EmployeeAccess = {
-      employeeId: "e1",
-      connectors: [{ connector: "github", enabled: false, repositories: null, write: false, grantedAt: null }],
-      knowledge: [],
-      mailboxes: [],
-    };
-    const res = diagnoseUnattachedRepositories({
-      mentions: ghMention,
-      chosen: [],
-      offered: [],
-      delegating: false,
-      access,
-      sources: connectedSources,
-      listed: { github: emptyList, azure: null },
-      loading: false,
-    });
-    expect(res).toEqual([{ kind: "missing_access_grant", mention: ghMention[0], connectorEnabled: false }]);
+  test("one the company has not registered says so -- whoever the work goes to, nothing is granted for it", () => {
+    expect(diagnoseUnattachedRepositories({ ...base, mentions: ghMention })).toEqual([{ kind: "not_registered", mention: ghMention[0] }]);
+    expect(diagnoseUnattachedRepositories({ ...base, mentions: azMention, delegating: true, catalog: [registered()] })).toEqual([{ kind: "not_registered", mention: azMention[0] }]);
   });
 
-  test("reports disconnected connector for Azure DevOps when connector is not signed in", () => {
+  test("one registered that nobody the work could go to may read: not readable, for the employee or the departments", () => {
+    const azure = registered({ id: "7c000000-0000-4000-8000-000000000002", source: "azure", externalId: "9f1e", fullName: "contoso/Core/api", owner: "contoso", project: "Core", name: "api" });
+    expect(diagnoseUnattachedRepositories({ ...base, mentions: azMention, catalog: [azure] })).toEqual([{ kind: "not_readable", mention: azMention[0], delegating: false }]);
+    expect(diagnoseUnattachedRepositories({ ...base, mentions: azMention, delegating: true, catalog: [azure] })).toEqual([{ kind: "not_readable", mention: azMention[0], delegating: true }]);
+  });
+
+  test("a connector that is not connected is said first: nothing of it can be brought in", () => {
     const sources: SourcesStatus = {
       sources: [
         { source: "github", state: "connected", account: "octocat" },
         { source: "azure", state: "not_connected", account: null },
       ],
     };
-    const res = diagnoseUnattachedRepositories({
-      mentions: azMention,
-      chosen: [],
-      offered: [],
-      delegating: true,
-      access: null,
-      sources,
-      listed: { github: null, azure: null },
-      loading: false,
-    });
-    expect(res).toEqual([{ kind: "connector_disconnected", mention: azMention[0], delegating: true }]);
+    expect(diagnoseUnattachedRepositories({ ...base, mentions: azMention, delegating: true, sources })).toEqual([{ kind: "connector_disconnected", mention: azMention[0], delegating: true }]);
   });
 
-  test("reports ready_to_attach with delegating=true for CEO/department when attached list is empty", () => {
-    const offered = [{ source: "azure" as const, id: "contoso/repo-uuid-1", fullName: "contoso/Core/api" }];
-    const res = diagnoseUnattachedRepositories({
-      mentions: azMention,
-      chosen: [],
-      offered,
-      delegating: true,
-      access: null,
-      sources: connectedSources,
-      listed: { github: null, azure: { source: "azure", repositories: [], fetchedAt: "2026-11-26T00:00:00Z", partial: false } },
-      loading: false,
-    });
-    expect(res).toEqual([{ kind: "ready_to_attach", mention: azMention[0], repo: offered[0], delegating: true }]);
-    // Once attached by UUID, isMentionAttached recognizes it via offered fullName.
-    expect(
-      diagnoseUnattachedRepositories({
-        mentions: azMention,
-        chosen: [{ source: "azure", id: "contoso/repo-uuid-1", branch: null }],
-        offered,
-        delegating: true,
-        access: null,
-        sources: connectedSources,
-        listed: { github: null, azure: null },
-        loading: false,
-      }),
-    ).toEqual([]);
+  test("ready to attach for a CEO or a department too, through a department's access -- and attached by id, nothing is said", () => {
+    const offered = [{ source: "azure" as const, id: "7c000000-0000-4000-8000-000000000002", fullName: "contoso/Core/api", readableBy: "department" as const }];
+    expect(diagnoseUnattachedRepositories({ ...base, mentions: azMention, offered, delegating: true })).toEqual([{ kind: "ready_to_attach", mention: azMention[0], repo: offered[0], delegating: true }]);
+    expect(diagnoseUnattachedRepositories({ ...base, mentions: azMention, offered, delegating: true, chosen: [{ source: "azure", id: offered[0]!.id, branch: null }] })).toEqual([]);
+  });
+
+  test("while the company's repositories are read, nothing is guessed; when they cannot be read, availability is unknown", () => {
+    expect(diagnoseUnattachedRepositories({ ...base, mentions: ghMention, catalog: null, loading: true })).toEqual([]);
+    expect(diagnoseUnattachedRepositories({ ...base, mentions: ghMention, catalog: null })).toEqual([{ kind: "unknown_availability", mention: ghMention[0], delegating: false }]);
   });
 });

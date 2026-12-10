@@ -281,7 +281,7 @@ test("every action names its ceiling for an external system; under the default p
     }
     // Whatever a rule says, the office, people's settings, credentials and governance stay a person's.
     const generous = policy(withRules(ACTION_KINDS.map((action, i): Rule => ({ id: `all-${i}`, action, effect: "allow" }))));
-    for (const action of ACTION_KINDS.filter((a) => /^(office|employee|governance)\./.test(a) || ["budget.change", "connection.manage", "service_account.manage", "automation.configure", "delivery.configure", "objective.manage", "credential.read_raw"].includes(a))) {
+    for (const action of ACTION_KINDS.filter((a) => /^(office|employee|governance)\./.test(a) || ["budget.change", "connection.manage", "access.manage", "service_account.manage", "automation.configure", "delivery.configure", "objective.manage", "credential.read_raw"].includes(a))) {
       assert.equal(evaluate(generous, ask({ principalType: "external", principalId: "external:sa-1", action, resource: "x" })).verdict, "deny", action);
     }
   }

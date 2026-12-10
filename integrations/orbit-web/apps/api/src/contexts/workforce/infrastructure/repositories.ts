@@ -38,15 +38,17 @@ export interface DepartmentRecord {
   orbitId: string;
   name: string;
   position: number;
+  // What the department is for, in a person's words (0.8.2).
+  responsibilities: string;
   archivedAt: string | null;
   version: number;
   // Its execution defaults (read; written by a command of their own).
   defaults?: ExecutionDefaults;
 }
 
-const departmentOf = (r: Row): DepartmentRecord => ({ id: str(r.id), orbitId: str(r.account_id), name: str(r.name), position: Number(r.position), archivedAt: strOrNull(r.archived_at), version: Number(r.version), defaults: (r.defaults ?? {}) as ExecutionDefaults });
+const departmentOf = (r: Row): DepartmentRecord => ({ id: str(r.id), orbitId: str(r.account_id), name: str(r.name), position: Number(r.position), responsibilities: typeof r.responsibilities === "string" ? r.responsibilities : "", archivedAt: strOrNull(r.archived_at), version: Number(r.version), defaults: (r.defaults ?? {}) as ExecutionDefaults });
 
-export const departmentView = (d: DepartmentRecord, members: number, manager: AppointmentSummary | null = null): Department => ({ id: d.id, name: d.name, position: d.position, archived: d.archivedAt !== null, version: d.version, members, manager, defaults: d.defaults ?? {} });
+export const departmentView = (d: DepartmentRecord, members: number, manager: AppointmentSummary | null = null): Department => ({ id: d.id, name: d.name, position: d.position, responsibilities: d.responsibilities, archived: d.archivedAt !== null, version: d.version, members, manager, defaults: d.defaults ?? {} });
 
 export interface SandboxRecord {
   id: string;
@@ -127,7 +129,7 @@ export class DepartmentRepository {
   async insert(d: DepartmentRecord, at: string): Promise<void> {
     try {
       await this.db.tx(async () => {
-        await this.db.query("INSERT INTO workforce.departments (id, account_id, name, position, created_at, updated_at) VALUES ($1, $2, $3, $4, $5, $5)", [d.id, d.orbitId, d.name, d.position, at]);
+        await this.db.query("INSERT INTO workforce.departments (id, account_id, name, position, responsibilities, created_at, updated_at) VALUES ($1, $2, $3, $4, $5, $6, $6)", [d.id, d.orbitId, d.name, d.position, d.responsibilities, at]);
       });
     } catch (err) {
       if (pgCode(err) === UNIQUE_VIOLATION) throw conflictWith("department_name_taken", `A department named "${d.name}" already exists.`);
@@ -139,8 +141,8 @@ export class DepartmentRepository {
     try {
       return await this.db.tx(async () => {
         const row = await this.db.one(
-          "UPDATE workforce.departments SET name = $3, position = $4, archived_at = $5, defaults = COALESCE($8::jsonb, defaults), updated_at = $6, version = version + 1 WHERE account_id = $1 AND id = $2 AND version = $7 RETURNING version",
-          [d.orbitId, d.id, d.name, d.position, d.archivedAt, at, expectedVersion, d.defaults === undefined ? null : jsonParam(d.defaults)],
+          "UPDATE workforce.departments SET name = $3, position = $4, archived_at = $5, defaults = COALESCE($8::jsonb, defaults), responsibilities = $9, updated_at = $6, version = version + 1 WHERE account_id = $1 AND id = $2 AND version = $7 RETURNING version",
+          [d.orbitId, d.id, d.name, d.position, d.archivedAt, at, expectedVersion, d.defaults === undefined ? null : jsonParam(d.defaults), d.responsibilities],
         );
         if (row === null) throw stale("This department changed since it was read: read it again.");
         return Number(row.version);

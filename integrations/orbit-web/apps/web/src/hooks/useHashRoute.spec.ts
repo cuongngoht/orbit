@@ -38,6 +38,8 @@ describe("the page's place, in the URL hash", () => {
       "#/office/work?settings=ai-connections",
       "#/?settings=compute",
       "#/governance/policy/rev-2",
+      "#/objectives",
+      `#/objectives/${MISSION}`,
       `#/chat/${EMP}`,
       "#/ceo",
       `#/ceo/${MISSION}`,

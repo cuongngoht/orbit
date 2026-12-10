@@ -15,7 +15,10 @@ export type MissionOrigin =
   // (0.8.2) A trigger rule that matched an event: the rule (the record a reference is unique for, so one rule makes one
   // mission of one event), its execution, the event (the reference), the automation grant it started under, and how many
   // automated steps led to the event.
-  | { kind: "trigger"; ruleId: string; executionId: string; eventId: string; grantId: string; causalDepth: number };
+  | { kind: "trigger"; ruleId: string; executionId: string; eventId: string; grantId: string; causalDepth: number }
+  // (0.8.2) An objective's accepted work proposal: the objective (origin_ref) and the proposal (external_ref, unique
+  // for that objective so one proposal never makes two missions).
+  | { kind: "objective"; objectiveId: string; proposalId: string };
 
 export const BY_A_PERSON: MissionOrigin = { kind: "person" };
 
@@ -55,6 +58,7 @@ export function originRecord(o: MissionOrigin, template: TemplatePin | null = nu
   if (o.kind === "ceo_chat") return { ...none, kind: "ceo_chat", ref: o.conversationId };
   if (o.kind === "enterprise") return { ...none, kind: "enterprise", ref: o.serviceAccountId, externalRef: o.externalRef };
   if (o.kind === "trigger") return { ...none, kind: "trigger", ref: o.ruleId, externalRef: o.eventId, causalDepth: o.causalDepth };
+  if (o.kind === "objective") return { ...none, kind: "objective", ref: o.objectiveId, externalRef: o.proposalId };
   return { ...none, kind: "person", ref: null };
 }
 

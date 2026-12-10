@@ -44,7 +44,7 @@ describe("an empty PostgreSQL database becomes Orbit Web's", () => {
   test("every table belongs to an Orbit account: account_id uuid NOT NULL, tied by a foreign key toward app.accounts", async () => {
     // Every schema Orbit Web owns (the migrator's own aside), so a schema a later release adds is held too.
     const schemas = ownedSchemas().filter((x) => x !== MIGRATOR_SCHEMA);
-    assert.ok(["enterprise", "security", "automation", "email", "delivery", "intelligence"].every((s) => schemas.includes(s)), schemas.join(", "));
+    assert.ok(["enterprise", "security", "automation", "email", "delivery", "intelligence", "objectives"].every((s) => schemas.includes(s)), schemas.join(", "));
     const tables = await db.query("SELECT table_schema AS s, table_name AS t FROM information_schema.tables WHERE table_type = 'BASE TABLE' AND table_schema = ANY($1::text[]) ORDER BY 1, 2", [schemas]);
     // The named exceptions: app.accounts (its id IS the OrbitId), orbit.schema_migrations (the migrator's), and
     // security.feed (the deployment's one stream of what its sensors saw, 0.8.1: not an account's).
@@ -69,7 +69,7 @@ describe("an empty PostgreSQL database becomes Orbit Web's", () => {
     assert.deepEqual(problems, []);
   });
 
-  test("what a record of automation, the Enterprise API, email, delivery or an employee's experience names of its account -- an approval, a department, a template revision, a connection, a destination's revision, a hand-in too -- is tied to it by a key that starts with account_id", async () => {
+  test("what a record of automation, the Enterprise API, email, delivery, an employee's experience or objectives names of its account -- an approval, a department, a template revision, a connection, a destination's revision, a hand-in too -- is tied to it by a key that starts with account_id", async () => {
     // What names no row of Orbit Web's: a sender's own ids, a policy decision (kept in the audit chain), and a mail
     // provider's own ids for a message, a thread or a folder, or a Message-ID. And a mailbox sign-in's browser session,
     // which is never followed: the finish matches it to the caller's own session.
@@ -89,11 +89,13 @@ describe("an empty PostgreSQL database becomes Orbit Web's", () => {
       "delivery.deliveries.decision_id",
       "delivery.deliveries.message_id",
       "intelligence.experience_history.decision_id",
+      "objectives.evaluations.decision_id",
+      "objectives.proposals.decision_id",
     ]);
     const columns = await db.query(
       `SELECT c.table_schema AS s, c.table_name AS t, c.column_name AS col FROM information_schema.columns c
          JOIN information_schema.tables x ON x.table_schema = c.table_schema AND x.table_name = c.table_name AND x.table_type = 'BASE TABLE'
-        WHERE c.table_schema IN ('automation', 'enterprise', 'email', 'delivery', 'intelligence') AND c.column_name LIKE '%\\_id' AND c.column_name <> 'account_id'
+        WHERE c.table_schema IN ('automation', 'enterprise', 'email', 'delivery', 'intelligence', 'objectives') AND c.column_name LIKE '%\\_id' AND c.column_name <> 'account_id'
         ORDER BY 1, 2, 3`,
     );
     assert.ok(columns.length > 10, String(columns.length));

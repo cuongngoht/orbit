@@ -54,6 +54,7 @@ import {
   Server20Regular,
   Settings20Regular,
   SignOut20Regular,
+  Target20Regular,
 } from "@fluentui/react-icons";
 import type { AuthAccount, AuthUser, ResearchSessionSummary, SessionSummary } from "@orbit-web/contracts";
 import { useEffect, useMemo, useState } from "react";
@@ -160,6 +161,9 @@ export interface SidebarProps {
   // The office is open (and its entry is the current page).
   office?: boolean;
   onOffice?: () => void;
+  // Objectives is open (and its entry is the current page).
+  objectives?: boolean;
+  onObjectives?: () => void;
   // The Governance console is open (and its entry is the current page).
   governance?: boolean;
   onGovernance?: () => void;
@@ -248,7 +252,7 @@ export function Sidebar(p: SidebarProps) {
   const [filter, setFilter] = useState<Filter>("all");
   const hasResearch = (p.research?.length ?? 0) > 0;
   const activeFilter: Filter = hasResearch ? filter : "all";
-  const isNewSession = p.selected === null && !p.governance && !p.office && !p.ceo;
+  const isNewSession = p.selected === null && !p.governance && !p.office && !p.objectives && !p.ceo;
   const { collapsed, onToggle } = p;
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -348,6 +352,17 @@ export function Sidebar(p: SidebarProps) {
               />
             </Tooltip>
           )}
+          {p.onObjectives && (
+            <Tooltip content={t("common.sidebar.objectives")} relationship="label">
+              <Button
+                appearance="subtle"
+                className={mergeClasses(s.accountCollapsed, p.objectives && s.navSelected)}
+                icon={<Target20Regular />}
+                aria-current={p.objectives ? "page" : undefined}
+                onClick={p.onObjectives}
+              />
+            </Tooltip>
+          )}
           {p.onGovernance && (
             <Tooltip content={t("common.sidebar.governance")} relationship="label">
               <Button appearance="subtle" className={mergeClasses(s.accountCollapsed, p.governance && s.navSelected)} icon={<GovernanceIcon size={18} active={p.governance} />} aria-current={p.governance ? "page" : undefined} onClick={p.onGovernance} />
@@ -383,7 +398,7 @@ export function Sidebar(p: SidebarProps) {
         </Tooltip>
       </div>
       <div className={s.nav}>
-        <Button className={mergeClasses(s.navItem, p.selected === null && !p.governance && !p.office && !p.ceo && s.navSelected)} appearance="subtle" icon={<Add20Regular />} aria-current={p.selected === null && !p.governance && !p.office && !p.ceo ? "page" : undefined} onClick={p.onNew}>
+        <Button className={mergeClasses(s.navItem, isNewSession && s.navSelected)} appearance="subtle" icon={<Add20Regular />} aria-current={isNewSession ? "page" : undefined} onClick={p.onNew}>
           {t("common.sidebar.newSession")}
         </Button>
         {searching ? (
@@ -425,6 +440,11 @@ export function Sidebar(p: SidebarProps) {
         {p.onOffice && (
           <Button className={mergeClasses(s.navItem, p.office && s.navSelected)} appearance="subtle" icon={p.company === null ? <Building20Regular /> : <OfficeIcon size={18} active={p.office} />} aria-current={p.office ? "page" : undefined} onClick={p.onOffice}>
             {p.company === null ? t("executive.nav.createCompany") : t("common.sidebar.office")}
+          </Button>
+        )}
+        {p.onObjectives && (
+          <Button className={mergeClasses(s.navItem, p.objectives && s.navSelected)} appearance="subtle" icon={<Target20Regular />} aria-current={p.objectives ? "page" : undefined} onClick={p.onObjectives}>
+            {t("common.sidebar.objectives")}
           </Button>
         )}
         {p.onGovernance && (

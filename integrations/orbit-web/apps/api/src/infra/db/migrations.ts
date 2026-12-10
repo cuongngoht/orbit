@@ -3323,6 +3323,127 @@ CREATE TRIGGER experience_history_only_added BEFORE UPDATE OR DELETE ON intellig
 CREATE TRIGGER experience_history_never_truncated BEFORE TRUNCATE ON intelligence.experience_history FOR EACH STATEMENT EXECUTE FUNCTION intelligence.history_only_added();
 `;
 
+// MIGRATION 17 (0.8.2, P8): COMPANY & DEPARTMENT OBJECTIVES (OKRs)
+// - objectives.objectives: company or department goals with evaluation cadence, target date, and current status/progress.
+// - objectives.key_results: measurable targets (manual or live performance metrics) attached to an objective.
+// - objectives.evaluations: append-only history of scheduled and manual evaluations with per-KR measurements.
+// - objectives.proposals: work proposals toward an objective; an accepted proposal spawns one mission with
+//   origin_kind = 'objective', origin_ref = objective_id, external_ref = proposal_id.
+const OBJECTIVES = String.raw`
+CREATE SCHEMA objectives;
+
+CREATE TABLE objectives.objectives (
+  id uuid PRIMARY KEY,
+  account_id uuid NOT NULL REFERENCES app.accounts (id),
+  title text NOT NULL CHECK (length(title) BETWEEN 1 AND 160),
+  description text NOT NULL DEFAULT '' CHECK (length(description) <= 4000),
+  scope text NOT NULL CHECK (scope IN ('company', 'department')),
+  department_id uuid,
+  owner_employee_id uuid,
+  state text NOT NULL CHECK (state IN ('draft', 'active', 'achieved', 'missed', 'cancelled')),
+  cadence text NOT NULL CHECK (cadence IN ('manual', 'daily', 'weekly')),
+  target_at timestamptz,
+  next_eval_at timestamptz,
+  last_eval_at timestamptz,
+  last_status text CHECK (last_status IN ('on_track', 'at_risk', 'off_track', 'achieved', 'not_measured')),
+  progress_pct numeric(5, 2) CHECK (progress_pct BETWEEN 0 AND 100),
+  created_by text NOT NULL CHECK (length(created_by) BETWEEN 1 AND 200),
+  created_at timestamptz NOT NULL,
+  updated_at timestamptz NOT NULL,
+  version integer NOT NULL DEFAULT 1 CHECK (version >= 1),
+  UNIQUE (account_id, id),
+  CHECK ((scope = 'department') = (department_id IS NOT NULL)),
+  FOREIGN KEY (account_id, department_id) REFERENCES workforce.departments (account_id, id),
+  FOREIGN KEY (account_id, owner_employee_id) REFERENCES workforce.employees (account_id, id)
+);
+CREATE INDEX objectives_by_account ON objectives.objectives (account_id, state, updated_at DESC);
+CREATE INDEX objectives_due_eval ON objectives.objectives (next_eval_at, id) WHERE state = 'active' AND cadence <> 'manual' AND next_eval_at IS NOT NULL;
+CREATE TRIGGER objectives_account_fixed BEFORE UPDATE ON objectives.objectives FOR EACH ROW EXECUTE FUNCTION app.account_never_moves();
+
+CREATE TABLE objectives.key_results (
+  id uuid PRIMARY KEY,
+  account_id uuid NOT NULL REFERENCES app.accounts (id),
+  objective_id uuid NOT NULL,
+  title text NOT NULL CHECK (length(title) BETWEEN 1 AND 160),
+  metric_kind text NOT NULL CHECK (metric_kind IN ('manual', 'missions_completed', 'completion_rate', 'first_pass_rate', 'on_time_rate', 'active_experiences')),
+  metric_window text NOT NULL DEFAULT '30d' CHECK (metric_window IN ('7d', '30d', '90d', 'all')),
+  department_id uuid,
+  employee_id uuid,
+  unit text NOT NULL DEFAULT '' CHECK (length(unit) <= 40),
+  direction text NOT NULL DEFAULT 'increase' CHECK (direction IN ('increase', 'decrease')),
+  start_value double precision NOT NULL DEFAULT 0,
+  target_value double precision NOT NULL,
+  current_value double precision,
+  progress_pct numeric(5, 2) CHECK (progress_pct BETWEEN 0 AND 100),
+  weight integer NOT NULL DEFAULT 1 CHECK (weight BETWEEN 1 AND 100),
+  last_measured_at timestamptz,
+  created_at timestamptz NOT NULL,
+  updated_at timestamptz NOT NULL,
+  version integer NOT NULL DEFAULT 1 CHECK (version >= 1),
+  UNIQUE (account_id, id),
+  CHECK (start_value <> target_value),
+  FOREIGN KEY (account_id, objective_id) REFERENCES objectives.objectives (account_id, id),
+  FOREIGN KEY (account_id, department_id) REFERENCES workforce.departments (account_id, id),
+  FOREIGN KEY (account_id, employee_id) REFERENCES workforce.employees (account_id, id)
+);
+CREATE INDEX key_results_by_objective ON objectives.key_results (account_id, objective_id, created_at ASC);
+CREATE TRIGGER key_results_account_fixed BEFORE UPDATE ON objectives.key_results FOR EACH ROW EXECUTE FUNCTION app.account_never_moves();
+
+CREATE TABLE objectives.evaluations (
+  id uuid PRIMARY KEY,
+  account_id uuid NOT NULL REFERENCES app.accounts (id),
+  objective_id uuid NOT NULL,
+  trigger text NOT NULL CHECK (trigger IN ('scheduled', 'manual')),
+  status text NOT NULL CHECK (status IN ('on_track', 'at_risk', 'off_track', 'achieved', 'not_measured')),
+  progress_pct numeric(5, 2) CHECK (progress_pct BETWEEN 0 AND 100),
+  summary text NOT NULL CHECK (length(summary) BETWEEN 1 AND 2000),
+  measurements jsonb NOT NULL CHECK (jsonb_typeof(measurements) = 'array'),
+  decision_id text CHECK (length(decision_id) <= 100),
+  actor text NOT NULL CHECK (length(actor) BETWEEN 1 AND 200),
+  evaluated_at timestamptz NOT NULL,
+  UNIQUE (account_id, id),
+  FOREIGN KEY (account_id, objective_id) REFERENCES objectives.objectives (account_id, id)
+);
+CREATE INDEX evaluations_by_objective ON objectives.evaluations (account_id, objective_id, evaluated_at DESC);
+CREATE FUNCTION objectives.evaluations_only_added() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+  RAISE EXCEPTION 'objective evaluations are append-only' USING ERRCODE = 'P0001';
+END $$;
+CREATE TRIGGER evaluations_only_added BEFORE UPDATE OR DELETE ON objectives.evaluations FOR EACH ROW EXECUTE FUNCTION objectives.evaluations_only_added();
+CREATE TRIGGER evaluations_never_truncated BEFORE TRUNCATE ON objectives.evaluations FOR EACH STATEMENT EXECUTE FUNCTION objectives.evaluations_only_added();
+
+CREATE TABLE objectives.proposals (
+  id uuid PRIMARY KEY,
+  account_id uuid NOT NULL REFERENCES app.accounts (id),
+  objective_id uuid NOT NULL,
+  title text NOT NULL CHECK (length(title) BETWEEN 1 AND 160),
+  goal text NOT NULL CHECK (length(goal) BETWEEN 1 AND 8000),
+  deliverables jsonb NOT NULL DEFAULT '[]'::jsonb CHECK (jsonb_typeof(deliverables) = 'array'),
+  acceptance_criteria text[] NOT NULL DEFAULT '{}'::text[] CHECK (cardinality(acceptance_criteria) <= 20 AND array_position(acceptance_criteria, NULL) IS NULL),
+  target jsonb NOT NULL CHECK (jsonb_typeof(target) = 'object'),
+  rationale text NOT NULL CHECK (length(rationale) BETWEEN 1 AND 2000),
+  priority integer NOT NULL DEFAULT 5 CHECK (priority BETWEEN 1 AND 10),
+  deadline timestamptz,
+  state text NOT NULL CHECK (state IN ('pending', 'accepted', 'rejected', 'withdrawn')),
+  proposed_by text NOT NULL CHECK (length(proposed_by) BETWEEN 1 AND 200),
+  decision_id text CHECK (length(decision_id) <= 100),
+  decided_by text CHECK (length(decided_by) BETWEEN 1 AND 200),
+  decided_at timestamptz,
+  decision_reason text CHECK (length(decision_reason) BETWEEN 1 AND 1000),
+  mission_id uuid,
+  created_at timestamptz NOT NULL,
+  updated_at timestamptz NOT NULL,
+  version integer NOT NULL DEFAULT 1 CHECK (version >= 1),
+  UNIQUE (account_id, id),
+  CHECK ((state = 'accepted') = (mission_id IS NOT NULL)),
+  CHECK ((state = 'pending') = (decided_at IS NULL)),
+  FOREIGN KEY (account_id, objective_id) REFERENCES objectives.objectives (account_id, id),
+  FOREIGN KEY (account_id, mission_id) REFERENCES workforce.missions (account_id, id)
+);
+CREATE INDEX proposals_by_objective ON objectives.proposals (account_id, objective_id, created_at DESC);
+CREATE TRIGGER proposals_account_fixed BEFORE UPDATE ON objectives.proposals FOR EACH ROW EXECUTE FUNCTION app.account_never_moves();
+`;
+
 // 0.8.0 is Orbit Web's first PostgreSQL release: ONE initial migration (the owner's decision -- no database of an earlier
 // build is upgraded; `cli/db.js reset` empties one). Later releases add migrations after it. 0.8.2 starts from an empty
 // database too (its owner's decision): its initial migration changed, so a database of 0.8.1 or before is refused.
@@ -3408,5 +3529,10 @@ ${EXECUTIVE}`,
     version: 16,
     name: "intelligence",
     sql: INTELLIGENCE,
+  },
+  {
+    version: 17,
+    name: "objectives",
+    sql: OBJECTIVES,
   },
 ];

@@ -90,9 +90,9 @@ export class OfficeGovernance {
   // The account's policy decides the action (and records the decision); anything but allow refuses the command. `grant`:
   // whether the actor holds what the action needs beyond the rules (a lead's room in its quota of assistants), established
   // by the caller -- one not held is a deny the decision records as NO_GRANT, whatever the rules say.
-  async authorize(actor: Actor, action: string, resource: string, params: Record<string, unknown> = {}, scope: EnforcementScope = scopeOf(actor.principal), grant?: "held" | "not_held"): Promise<void> {
+  async authorize(actor: Actor, action: string, resource: string, params: Record<string, unknown> = {}, scope: EnforcementScope = scopeOf(actor.principal), grant?: "held" | "not_held"): Promise<Decision> {
     const decision = await this.policy.decide(actor.governance, { action, resource, scope, params, ...(grant !== undefined ? { grant } : {}), grantDepartmentId: actor.grantDepartmentId ?? null });
-    if (decision.verdict === "allow") return;
+    if (decision.verdict === "allow") return decision;
     const why = decision.verdict === "require_approval" ? "needs an approval the office does not ask for yet" : `is not allowed (${decision.reasonCodes.join(", ")})`;
     const err = refused("policy_denied", `The account's policy ${why}: ${action}. Decision ${decision.decisionId}.`, { decisionId: decision.decisionId, action, reasonCodes: decision.reasonCodes });
     REFUSED_ON.set(err, decision);

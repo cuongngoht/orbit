@@ -69,6 +69,7 @@ export type View =
   | { view: "research"; sessionId: string }
   | { view: "governance"; page: GovernancePage; item: string | null }
   | { view: "office"; page: OfficePage; item: string | null; tab: string | null; params?: OfficeParams | null }
+  | { view: "objectives"; item: string | null }
   | { view: "ceo"; conversationId: string | null };
 
 const isGovernancePage = (v: string | undefined): v is GovernancePage => v !== undefined && (GOVERNANCE_PAGES as readonly string[]).includes(v);
@@ -108,6 +109,7 @@ function viewOf(parts: string[], query: URLSearchParams): View {
   if (parts[0] === "research" && parts[1]) return { view: "research", sessionId: decodeURIComponent(parts[1]) };
   if (parts[0] === "governance") return { view: "governance", page: isGovernancePage(parts[1]) ? parts[1] : "overview", item: parts[2] ? decodeURIComponent(parts[2]) : null };
   if (parts[0] === "office") return officeOf(parts, query);
+  if (parts[0] === "objectives") return { view: "objectives", item: parts[1] ? decodeURIComponent(parts[1]) : null };
   if (parts[0] === "ceo") return { view: "ceo", conversationId: parts[1] ? decodeURIComponent(parts[1]) : null };
   return { view: "new" };
 }
@@ -138,6 +140,7 @@ function pathOf(v: View): string {
   if (v.view === "research") return `#/research/${encodeURIComponent(v.sessionId)}`;
   if (v.view === "governance") return `#/governance/${v.page}${v.item ? `/${encodeURIComponent(v.item)}` : ""}`;
   if (v.view === "office") return officePath(v);
+  if (v.view === "objectives") return v.item === null ? "#/objectives" : `#/objectives/${encodeURIComponent(v.item)}`;
   if (v.view === "ceo") return v.conversationId === null ? "#/ceo" : `#/ceo/${encodeURIComponent(v.conversationId)}`;
   return "#/";
 }

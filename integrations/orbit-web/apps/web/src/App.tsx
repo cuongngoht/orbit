@@ -14,6 +14,7 @@ import { useSignOut, type SignOut } from "./features/auth/useSignOut";
 import { ChatScreen } from "./features/chat/ChatScreen";
 import { GovernanceView } from "./features/governance/GovernanceView";
 import { NewSession } from "./features/newSession/NewSession";
+import { ObjectivesView } from "./features/objectives/ObjectivesView";
 import { OfficeView } from "./features/office/OfficeView";
 import { useExecutiveState } from "./features/executive/api";
 import { CeoChatView } from "./features/executive/CeoChatView";
@@ -136,6 +137,7 @@ function Workspace({ auth, settings, onAuth, reloadAuth, signOut }: WorkspacePro
   const selected = route.view.view === "chat" || route.view.view === "research" ? route.view.sessionId : null;
   const governance = route.view.view === "governance" ? route.view : null;
   const office = route.view.view === "office" ? route.view : null;
+  const objectives = route.view.view === "objectives" ? route.view : null;
   const ceo = route.view.view === "ceo" ? route.view : null;
   // CEO Chat is a company's: with no company, its route is not a place to be.
   useEffect(() => {
@@ -201,6 +203,8 @@ function Workspace({ auth, settings, onAuth, reloadAuth, signOut }: WorkspacePro
     onSettings: closeDrawer(() => openSettings("account")),
     office: office !== null,
     onOffice: closeDrawer(() => goOffice("overview")),
+    objectives: objectives !== null,
+    onObjectives: closeDrawer(() => open({ view: "objectives", item: null })),
     governance: governance !== null,
     onGovernance: closeDrawer(() => goGovernance("overview")),
     company,
@@ -257,6 +261,8 @@ function Workspace({ auth, settings, onAuth, reloadAuth, signOut }: WorkspacePro
         <div className={s.view}>
           {ceo !== null ? (
             company === null ? null : <CeoChatView state={executiveState} conversationId={ceo.conversationId} go={(conversationId) => open({ view: "ceo", conversationId })} onOpenNav={onOpenNav} />
+          ) : objectives !== null ? (
+            <ObjectivesView item={objectives.item} go={(item) => open({ view: "objectives", item })} goMission={(missionId) => goOffice("mission", missionId)} onOpenNav={onOpenNav} />
           ) : office !== null ? (
             <OfficeView page={office.page} item={office.item} tab={office.tab} params={office.params ?? null} go={goOffice} keepParams={keepOfficeParams} account={auth.account} onOpenNav={onOpenNav} />
           ) : governance !== null ? (

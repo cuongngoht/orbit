@@ -39,3 +39,4 @@ export * from "./email.js";
 export * from "./delivery.js";
 export * from "./intelligence.js";
 export * from "./performance.js";
+export * from "./objectives.js";

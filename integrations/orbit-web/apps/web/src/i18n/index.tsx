@@ -3,6 +3,7 @@ import chatEn from "./locales/en/chat.json";
 import commonEn from "./locales/en/common.json";
 import executiveEn from "./locales/en/executive.json";
 import governanceEn from "./locales/en/governance.json";
+import objectivesEn from "./locales/en/objectives.json";
 import officeEn from "./locales/en/office.json";
 import researchEn from "./locales/en/research.json";
 import settingsEn from "./locales/en/settings.json";
@@ -22,6 +23,7 @@ function prefix<P extends string, T extends StringMap>(ns: P, dict: T): PrefixKe
 export const EN_MESSAGES = {
   ...prefix("common", commonEn),
   ...prefix("office", officeEn),
+  ...prefix("objectives", objectivesEn),
   ...prefix("governance", governanceEn),
   ...prefix("chat", chatEn),
   ...prefix("research", researchEn),

@@ -513,6 +513,20 @@ export class RuntimeSecurityService {
     this.settle(rec, "OBSERVING", "Observed again: the sensor restarted and the attempt's policy was put back.");
   }
 
+  // (0.8.2) Every attempt this process holds, when no backend runs here any more (a restart after runtime security was
+  // turned off): one held to enforce is contained -- nothing can prove it again -- and one held to observe goes on, said
+  // DEGRADED. What each came to, for the log.
+  async withoutBackend(cause: string): Promise<{ dispatchKey: string; mode: RuntimeMode; state: ProtectionState }[]> {
+    const settled: { dispatchKey: string; mode: RuntimeMode; state: ProtectionState }[] = [];
+    for (const rec of [...this.records.values()]) {
+      if (rec.mode === "disabled" || rec.state === "CONTAINED" || rec.state === "CLEANED_UP") continue;
+      if (rec.mode === "enforce") await this.contain(rec, cause);
+      else if (rec.state !== "DEGRADED") this.settle(rec, "DEGRADED", `Observation degraded: ${cause}.`);
+      settled.push({ dispatchKey: rec.req.dispatchKey, mode: rec.mode, state: rec.state });
+    }
+    return settled;
+  }
+
   // Exactly this attempt's two containers, stopped by the allocator itself, then read back stopped.
   async contain(rec: ProtectionRecord, cause: string): Promise<void> {
     this.settle(rec, "CONTAINING", `Containing: ${cause}.`);

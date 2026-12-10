@@ -4,6 +4,10 @@
 // kept by account and judged by the rules; a deterministic response that stops exactly the attempt it is about and holds
 // its work until a person's review authorizes a retry; telemetry bounded per run and by age; one account's evidence never
 // another's. The real kernel's part is tests/sandbox/runtime-security.spec.ts.
+//
+// (0.8.2) The deployment says ONE thing: Orbit Web and the allocator run the same backend (here both "tetragon"). Where
+// they do not, an attempt held to observe or enforce is refused before any container -- never run unobserved, nor
+// observed with nobody reading -- while an attempt held to nothing runs as ever, and the page says what to set.
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { after, afterEach, before, describe, test } from "node:test";
@@ -103,9 +107,11 @@ describe("runtime security through Orbit Web: requirement, gate, evidence, incid
   };
 
   before(async () => {
-    h = await startHarness({ overrides: [[SANDBOX_PROVIDER, sandbox]], env: FAST });
+    h = await startHarness({ overrides: [[SANDBOX_PROVIDER, sandbox]], env: { ...FAST, ORBIT_WEB_RUNTIME_SECURITY: "tetragon" } });
     sandbox.readInput = (p) => h.app.get(AttemptInputs).read(p);
     ingest = h.app.get(RuntimeSecurityIngestion);
+    // The tests pull themselves (ingest.tick), one queued pull at a time: the two-second loop never takes one first.
+    ingest.onApplicationShutdown();
     b = h.owner as Browser;
     connection = ((await b.get("/api/connections")).body as { connections: RuntimeConnection[] }).connections.find((x) => x.runtime === "claude" && x.auth === "connected") as RuntimeConnection;
     assert.equal((await b.send("POST", "/api/office/setup", { name: "Secure office" })).status, 200);
@@ -132,14 +138,14 @@ describe("runtime security through Orbit Web: requirement, gate, evidence, incid
     await h?.close();
   });
 
-  test("disabled (a new account's policy): the attempt runs as in 0.8.0 -- nothing claimed, the page says protection is off", async () => {
+  test("disabled (a new account's policy): the attempt runs as in 0.8.0 -- nothing claimed, the page says the account's protection is off", async () => {
     const e = await hire("Ada");
     const m = await give(e.id, "Write the report.");
     const { run } = await eventually(() => runOf(m), (x) => x.run?.state === "succeeded");
     assert.equal(run?.sandbox?.protection?.state, "UNREGISTERED");
     assert.equal(run?.sandbox?.protection?.mode, "disabled");
     const o = (await b.get("/api/governance/runtime-security")).body as RuntimeSecurityOverview;
-    assert.deepEqual([o.configured.mode, o.effective.mode, o.host.backend, o.host.sensor.state], ["disabled", "disabled", "disabled", "DISABLED"]);
+    assert.deepEqual([o.configured.mode, o.effective.mode, o.host.backend], ["disabled", "disabled", "tetragon"]);
     assert.equal(o.coverage.protected, 0);
   });
 
@@ -159,7 +165,32 @@ describe("runtime security through Orbit Web: requirement, gate, evidence, incid
     }
   });
 
+  test("(0.8.2) observe where the allocator runs no backend: refused before any container (the deployment says two things), never run unobserved", async () => {
+    await publish(b, mode("observe"));
+    sandbox.runtimeBackend = "disabled";
+    try {
+      const e = await hire("Cai");
+      const m = await give(e.id, "Write the report.");
+      const { run } = await eventually(() => runOf(m), (x) => x.run?.state === "failed");
+      assert.match(run?.detail ?? "", /^runtime_security_mismatch: the policy requires observed runtime security \(.+\), and Orbit Web's configuration says ORBIT_WEB_RUNTIME_SECURITY=tetragon but the allocator runs no runtime security backend/);
+      assert.equal([...(sandbox as unknown as { attempts: Map<string, unknown> }).attempts.keys()].includes(run?.dispatch_key ?? ""), false, "no container was made");
+      const refused = await h.sql("SELECT data FROM governance.audit_events WHERE event_type = 'runtime_security.admission.refused' AND run_id = $1", [run?.id ?? ""]);
+      assert.equal((refused[0]?.data as { mode?: string } | undefined)?.mode, "observe");
+      // The page reads the probe kept with the capacity: read the host again, as the office does on its next look.
+      await h.app.get(ResourcesService).refreshCapacity();
+      const o = (await b.get("/api/governance/runtime-security")).body as RuntimeSecurityOverview;
+      const host = o.host;
+      assert.equal(o.effective.mode, "observe");
+      assert.equal(host.sensor.state, "UNAVAILABLE");
+      assert.match(host.sensor.detail, /Orbit Web is configured for a runtime security backend \(tetragon\), but the allocator runs none: set the same in both services/);
+    } finally {
+      sandbox.runtimeBackend = "tetragon";
+      await h.app.get(ResourcesService).refreshCapacity();
+    }
+  });
+
   test("enforce whose protection is not proven: the attempt is never opened, its containers go", async () => {
+    await publish(b, mode("enforce"));
     sandbox.protectionHolds = false;
     try {
       const e = await hire("Cy");
@@ -461,5 +492,81 @@ describe("runtime security on a fresh installation: the page's first look at the
     assert.equal(host.backend, "tetragon");
     assert.equal(host.capabilities.find((c) => c.capability === "prevent.exec")?.state, "SUPPORTED");
     assert.notEqual(host.probedAt, null);
+  });
+});
+
+// (0.8.2) Orbit Web's configuration says off -- the default -- while the allocator runs a backend (the override was half
+// applied, or one service was not restarted): what the sensor observes would be read by nobody. An attempt held to
+// observe is refused before any container; one held to nothing runs as ever; the page says what to set; and Orbit Web
+// takes no telemetry and holds no sensor reserve.
+describe("runtime security when the two services disagree: Orbit Web off, the allocator on", () => {
+  let h: Harness;
+  let b: Browser;
+  const sandbox = new FakeSandboxProvider();
+  before(async () => {
+    h = await startHarness({ overrides: [[SANDBOX_PROVIDER, sandbox]], env: FAST });
+    sandbox.readInput = (p) => h.app.get(AttemptInputs).read(p);
+    b = h.owner as Browser;
+    assert.equal((await b.send("POST", "/api/office/setup", { name: "Half-configured office" })).status, 200);
+    sandbox.cli.on(program("claude"), {
+      spawn: scriptedEmployee(async (t: ToolCaller) => {
+        await t.call("write_file", { path: "/output/report.md", content: "done" });
+        await t.call("submit_handoff", { summary: "Done.", claims: [] });
+      }),
+    });
+  });
+  after(async () => {
+    await h?.close();
+  });
+
+  // One employee per mission: a finished mission holds its employee until a person accepts it.
+  const hire = async (name: string): Promise<EmployeeDetail> => {
+    const connection = ((await b.get("/api/connections")).body as { connections: RuntimeConnection[] }).connections.find((x) => x.runtime === "claude" && x.auth === "connected") as RuntimeConnection;
+    const model = connection.catalog.models[0];
+    assert.ok(model !== undefined);
+    const r = await b.send("POST", "/api/employees", {
+      name,
+      profile: { title: "Engineer", duties: "Builds.", instructions: "", skills: [], languages: ["en"], knowledge: [], execution: { runtime: "claude", connectionId: connection.id, model: model.id, effort: model.efforts[0] ?? null, webSearch: false, orbitPlugin: false }, handoffStandard: "", reportingRule: "", canDelegate: false, maxAssistants: 0, canHirePermanent: false },
+      resources: DEFAULT_PRESETS[0]?.profile,
+      skipProbation: true,
+      skipReason: "a test employee",
+    });
+    assert.equal(r.status, 201, JSON.stringify(r.body));
+    return eventually(async () => (await b.get(`/api/employees/${(r.body as EmployeeDetail).id}`)).body as EmployeeDetail, (d) => d.sandbox.state === "READY");
+  };
+  const give = async (employeeId: string, goal: string): Promise<string> => {
+    const r = await b.send("POST", "/api/missions", { title: goal, goal, targetEmployeeId: employeeId, whenBusy: "reject", deliverables: [{ name: "report.md", required: true }], acceptanceCriteria: ["Correct"] }, key());
+    assert.equal(r.status, 201, JSON.stringify(r.body));
+    return (r.body as MissionAccepted).missionId;
+  };
+  const runOf = async (missionId: string) => {
+    const a = ((await b.get(`/api/missions/${missionId}`)).body as MissionDetail).assignments.find((x) => x.parentId === null) as AssignmentView;
+    const rows = await h.sql("SELECT id, dispatch_key, state, detail, sandbox FROM workforce.runs WHERE assignment_id = $1 ORDER BY attempt_no DESC", [a.id]);
+    return rows[0] as { id: string; dispatch_key: string; state: string; detail: string | null; sandbox: { protection?: { state: string; mode: string } | null } | null } | undefined;
+  };
+
+  test("held to nothing it runs; held to observe it is refused before any container; the page says what to set", async () => {
+    const m1 = await give((await hire("Noa")).id, "Write the first report.");
+    const first = await eventually(() => runOf(m1), (r) => r?.state === "succeeded");
+    assert.deepEqual([first?.sandbox?.protection?.mode, first?.sandbox?.protection?.state], ["disabled", "UNREGISTERED"]);
+
+    await publish(b, mode("observe"));
+    const m = await give((await hire("Oli")).id, "Write the second report.");
+    const refused = await eventually(() => runOf(m), (r) => r?.state === "failed");
+    assert.match(refused?.detail ?? "", /^runtime_security_mismatch: the policy requires observed runtime security \(.+\), and the allocator runs a runtime security backend \(tetragon\) but Orbit Web's configuration says ORBIT_WEB_RUNTIME_SECURITY=off/);
+    assert.equal([...(sandbox as unknown as { attempts: Map<string, unknown> }).attempts.keys()].includes(refused?.dispatch_key ?? ""), false, "no container was made");
+    const audit = await h.sql("SELECT data FROM governance.audit_events WHERE event_type = 'runtime_security.admission.refused' AND run_id = $1", [refused?.id ?? ""]);
+    assert.equal((audit[0]?.data as { mode?: string } | undefined)?.mode, "observe");
+
+    await h.app.get(ResourcesService).refreshCapacity();
+    const host = ((await b.get("/api/governance/runtime-security")).body as RuntimeSecurityOverview).host;
+    assert.deepEqual([host.backend, host.sensor.state], ["disabled", "UNAVAILABLE"]);
+    assert.match(host.sensor.detail, /^Orbit Web's configuration says ORBIT_WEB_RUNTIME_SECURITY=off, but the allocator runs a runtime security backend \(tetragon\): set the same in both services/);
+  });
+
+  test("Orbit Web off takes no telemetry and holds nothing for a sensor", async () => {
+    assert.deepEqual((h.app.get(RuntimeSecurityIngestion) as unknown as { timers: unknown[] }).timers, [], "no pull or prune loop runs");
+    const capacity = await h.app.get(ResourcesService).capacity();
+    assert.equal(capacity.headroom.cpuMillis, Math.ceil(capacity.total.cpuMillis / 10), "only the OS reserve: no sensor's");
   });
 });

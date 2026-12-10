@@ -33,6 +33,9 @@
 //   ORBIT_WEB_CAPACITY_CPU / _MEMORY / _STORAGE          what employee containers may use, instead of what is detected
 //   ORBIT_WEB_CONTROL_PLANE_LIMITS        the control plane's fixed limits, "name:cpus:memory,..." (the compose files
 //                                         pass their own knobs here)
+//   ORBIT_WEB_CONTROL_PLANE_LIMITS_OVERRIDE  entries that replace the same-named ones above: what an override file that
+//                                         raises a service's limits says, whichever compose file it is laid over (each
+//                                         lists its own services); a name the list does not hold is refused
 //   ORBIT_WEB_CAPACITY_RESERVE_CPU / _MEMORY / _STORAGE  the OS and container runtime's reserve: an amount ("1",
 //                                         "2g") or a share of the total ("10%", the default)
 //   ORBIT_WEB_MODEL_PLANE_<RUNTIME>_CPU / _MEMORY        what one attempt's model plane reserves beside the employee's
@@ -42,7 +45,9 @@
 // floor into every account's requirement, and the allocator applies it again itself:
 //   ORBIT_WEB_RUNTIME_SECURITY            off | tetragon (default off: Orbit Web 0.8.0's behaviour)
 //   ORBIT_WEB_RUNTIME_SECURITY_FLOOR      disabled | observe | enforce: the least every employee attempt is held to,
-//                                         whatever an account says (with no backend, an attempt it covers is refused)
+//                                         whatever an account says (default disabled). A floor above disabled needs
+//                                         the backend: with ORBIT_WEB_RUNTIME_SECURITY=off it is refused at start,
+//                                         never quietly held lower
 //   ORBIT_WEB_RUNTIME_SECURITY_SENSOR     the sensor's container (default orbit-tetragon), reached by the allocator alone
 //   ORBIT_WEB_RUNTIME_SECURITY_EVENTS_DIR where the sensor's export file is mounted, read-only, in the allocator
 //   ORBIT_WEB_RUNTIME_SECURITY_CONTAIN_AFTER_MS  how long an enforced attempt may run with its protection unproven
@@ -161,15 +166,29 @@ function parseReserve(raw: string | undefined, name: string, amount: (v: string,
 }
 
 // "orbit-web:1.0:2g,postgres:0.5:768m,allocator:0.25:256m"
-export function parseControlPlane(raw: string | undefined): { name: string; cpuMillis: number; memoryMiB: number }[] {
+export function parseControlPlane(raw: string | undefined, variable = "ORBIT_WEB_CONTROL_PLANE_LIMITS"): { name: string; cpuMillis: number; memoryMiB: number }[] {
   if (!given(raw)) return [];
   return raw.split(",").map((part) => {
     const [name, cpu, memory, ...rest] = part.trim().split(":");
     if (!name || !/^[a-z0-9][a-z0-9-]{0,40}$/.test(name) || cpu === undefined || memory === undefined || rest.length > 0) {
-      throw new SandboxConfigError("ORBIT_WEB_CONTROL_PLANE_LIMITS must be name:cpus:memory entries, separated by commas");
+      throw new SandboxConfigError(`${variable} must be name:cpus:memory entries, separated by commas`);
     }
-    return { name, cpuMillis: parseCpuMillis(cpu, `ORBIT_WEB_CONTROL_PLANE_LIMITS (${name} cpus)`), memoryMiB: parseMiB(memory, `ORBIT_WEB_CONTROL_PLANE_LIMITS (${name} memory)`) };
+    return { name, cpuMillis: parseCpuMillis(cpu, `${variable} (${name} cpus)`), memoryMiB: parseMiB(memory, `${variable} (${name} memory)`) };
   });
+}
+
+// The control plane as the deployment runs it: the compose file's own list, with what an override file raises put in
+// place by name. An override cannot say the whole list again -- the file it is laid over decides which services there
+// are (the governed deployment has an agent the others do not) -- so it names only what it changes, and a name the list
+// does not hold is refused rather than counted as nothing: the limits it meant to raise would be under-counted in silence.
+export function controlPlaneOf(env: Env): { name: string; cpuMillis: number; memoryMiB: number }[] {
+  const listed = parseControlPlane(env.ORBIT_WEB_CONTROL_PLANE_LIMITS);
+  const raised = parseControlPlane(env.ORBIT_WEB_CONTROL_PLANE_LIMITS_OVERRIDE, "ORBIT_WEB_CONTROL_PLANE_LIMITS_OVERRIDE");
+  const unknown = raised.filter((r) => !listed.some((l) => l.name === r.name)).map((r) => r.name);
+  if (unknown.length > 0) {
+    throw new SandboxConfigError(`ORBIT_WEB_CONTROL_PLANE_LIMITS_OVERRIDE names ${unknown.join(", ")}, which ORBIT_WEB_CONTROL_PLANE_LIMITS does not list: an override replaces a listed service's limits, and never adds one`);
+  }
+  return listed.map((l) => raised.find((r) => r.name === l.name) ?? l);
 }
 
 const absolute = (raw: string | undefined, fallback: string, name: string): string => {
@@ -299,7 +318,7 @@ export function loadSandboxConfig(env: Env): SandboxConfig {
       storageMiB: given(storage) ? parseMiB(storage, "ORBIT_WEB_CAPACITY_STORAGE") : null,
     },
     headroom: {
-      controlPlane: parseControlPlane(env.ORBIT_WEB_CONTROL_PLANE_LIMITS),
+      controlPlane: controlPlaneOf(env),
       reserve: {
         cpu: parseReserve(env.ORBIT_WEB_CAPACITY_RESERVE_CPU, "ORBIT_WEB_CAPACITY_RESERVE_CPU", parseCpuMillis),
         memory: parseReserve(env.ORBIT_WEB_CAPACITY_RESERVE_MEMORY, "ORBIT_WEB_CAPACITY_RESERVE_MEMORY", parseMiB),
@@ -317,6 +336,10 @@ function runtimeSecurityOf(env: Env): RuntimeSecurityConfig {
   if (backend !== "off" && backend !== "tetragon") throw new SandboxConfigError("ORBIT_WEB_RUNTIME_SECURITY must be off or tetragon");
   const floor = given(env.ORBIT_WEB_RUNTIME_SECURITY_FLOOR) ? env.ORBIT_WEB_RUNTIME_SECURITY_FLOOR.trim() : "disabled";
   if (!isRuntimeMode(floor)) throw new SandboxConfigError("ORBIT_WEB_RUNTIME_SECURITY_FLOOR must be disabled, observe or enforce");
+  // (0.8.2) A floor is a requirement this host must hold: with no backend nothing could observe or prevent, so an observed
+  // attempt would run unobserved -- a requirement weakened in silence. Refused here, where both sides read it: the
+  // allocator does not start and Orbit Web makes no sandbox, so no employee runs until the deployment says one thing.
+  if (backend === "off" && floor !== "disabled") throw new SandboxConfigError(`ORBIT_WEB_RUNTIME_SECURITY_FLOOR=${floor} needs a runtime security backend, and ORBIT_WEB_RUNTIME_SECURITY is off: add docker/compose.runtime-security.yaml (it runs the sensor and turns the backend on in both services), or set the floor to disabled to run without runtime security`);
   return {
     backend,
     floor,

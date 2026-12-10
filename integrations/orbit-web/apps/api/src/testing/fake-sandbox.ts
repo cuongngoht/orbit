@@ -80,8 +80,10 @@ export class FakeSandboxProvider implements SandboxProvider {
   readonly execs: { dispatchKey: string; argv: string[]; cwd: string | undefined }[] = [];
   // What the test controls.
   shell = true;
-  // Runtime security (ADR 0063), as a test sets it: the host's prevention (probe), whether an enforced attempt's
-  // protection is proven, and whether the gate refuses. Its evidence says backend "test": never production evidence.
+  // Runtime security (ADR 0063), as a test sets it: the backend the allocator runs (probe: a deployment where Orbit Web
+  // says otherwise is a mismatch, 0.8.2), the host's prevention (probe), whether an enforced attempt's protection is
+  // proven, and whether the gate refuses. Its evidence says backend "test": never production evidence.
+  runtimeBackend: "tetragon" | "disabled" = "tetragon";
   runtimePrevention: "SUPPORTED" | "UNSUPPORTED" | "UNKNOWN" = "SUPPORTED";
   protectionHolds = true;
   refuseOpen = false;
@@ -136,7 +138,7 @@ export class FakeSandboxProvider implements SandboxProvider {
       storage: { mechanism: "none", areas: [], hostDiskProtection: HARD, evidence: "fake", probedAt: new Date().toISOString() } as never,
       host: { ...this.host },
       shellPossible: true,
-      runtimeSecurity: { backend: "tetragon", backendVersion: "test", backendImage: "test", hostKind: "unknown", kernel: null, arch: null, floor: "disabled", sensor: { state: "HEALTHY", generation: "test", since: null, version: "test", image: "test", detail: "fake" }, capabilities: [{ capability: "prevent.exec", state: this.runtimePrevention, detail: "fake", checkedAt: null }], resources: { cpuPercent: null, memoryMiB: null }, probedAt: new Date().toISOString() },
+      runtimeSecurity: { backend: this.runtimeBackend, backendVersion: "test", backendImage: "test", hostKind: "unknown", kernel: null, arch: null, floor: "disabled", sensor: this.runtimeBackend === "disabled" ? { state: "DISABLED", generation: null, since: null, version: null, image: null, detail: "No runtime security backend is configured on this host (fake)." } : { state: "HEALTHY", generation: "test", since: null, version: "test", image: "test", detail: "fake" }, capabilities: [{ capability: "prevent.exec", state: this.runtimeBackend === "disabled" ? "UNSUPPORTED" : this.runtimePrevention, detail: "fake", checkedAt: null }], resources: { cpuPercent: null, memoryMiB: null }, probedAt: new Date().toISOString() },
       probedAt: new Date().toISOString(),
     };
   }

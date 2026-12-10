@@ -2,7 +2,7 @@
 // the model plane, and a refusal -- naming the variable -- for anything else.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { loadSandboxConfig, MODEL_PLANE_DEFAULTS, parseControlPlane, parseCpuMillis, parseMiB, SandboxConfigError } from "./sandbox-config.js";
+import { controlPlaneOf, loadSandboxConfig, MODEL_PLANE_DEFAULTS, parseControlPlane, parseCpuMillis, parseMiB, SandboxConfigError } from "./sandbox-config.js";
 
 test("sizes and CPUs as an operator writes them", () => {
   assert.deepEqual([parseMiB("512", "x"), parseMiB("512m", "x"), parseMiB("20g", "x"), parseMiB("1.5G", "x"), parseMiB("1t", "x"), parseMiB("2GiB", "x")], [512, 512, 20480, 1536, 1048576, 2048]);
@@ -14,6 +14,25 @@ test("sizes and CPUs as an operator writes them", () => {
     { name: "postgres", cpuMillis: 500, memoryMiB: 768 },
   ]);
   assert.throws(() => parseControlPlane("orbit-web:1"), /name:cpus:memory/);
+});
+
+// (0.8.2) An override file that raises one service's limits names that service alone, whichever compose file it is laid
+// over: the entry is put in place of the listed one, every other stays as listed, and a name the list does not hold is
+// refused -- counted as nothing, the limits it meant to raise would be under-counted in silence.
+test("an override replaces a listed service's control-plane limits by name, and never adds one", () => {
+  const listed = "orbit-web:1:2g,orbit-agent:1:2g,postgres:0.5:768m,allocator:0.25:256m";
+  assert.deepEqual(controlPlaneOf({ ORBIT_WEB_CONTROL_PLANE_LIMITS: listed }), parseControlPlane(listed));
+  assert.deepEqual(controlPlaneOf({ ORBIT_WEB_CONTROL_PLANE_LIMITS: listed, ORBIT_WEB_CONTROL_PLANE_LIMITS_OVERRIDE: "allocator:0.5:512m" }), [
+    { name: "orbit-web", cpuMillis: 1000, memoryMiB: 2048 },
+    { name: "orbit-agent", cpuMillis: 1000, memoryMiB: 2048 },
+    { name: "postgres", cpuMillis: 500, memoryMiB: 768 },
+    { name: "allocator", cpuMillis: 500, memoryMiB: 512 },
+  ]);
+  assert.throws(() => controlPlaneOf({ ORBIT_WEB_CONTROL_PLANE_LIMITS: listed, ORBIT_WEB_CONTROL_PLANE_LIMITS_OVERRIDE: "alocator:0.5:512m" }), /ORBIT_WEB_CONTROL_PLANE_LIMITS_OVERRIDE names alocator, which ORBIT_WEB_CONTROL_PLANE_LIMITS does not list/);
+  assert.throws(() => controlPlaneOf({ ORBIT_WEB_CONTROL_PLANE_LIMITS_OVERRIDE: "allocator:0.5:512m" }), /does not list/);
+  assert.throws(() => controlPlaneOf({ ORBIT_WEB_CONTROL_PLANE_LIMITS: listed, ORBIT_WEB_CONTROL_PLANE_LIMITS_OVERRIDE: "allocator:0.5" }), /ORBIT_WEB_CONTROL_PLANE_LIMITS_OVERRIDE must be name:cpus:memory/);
+  const loaded = loadSandboxConfig({ ORBIT_WEB_CONTROL_PLANE_LIMITS: listed, ORBIT_WEB_CONTROL_PLANE_LIMITS_OVERRIDE: "allocator:0.5:512m" });
+  assert.deepEqual(loaded.headroom.controlPlane.map((c) => `${c.name}:${c.cpuMillis}:${c.memoryMiB}`), ["orbit-web:1000:2048", "orbit-agent:1000:2048", "postgres:500:768", "allocator:500:512"]);
 });
 
 test("defaults: the process provider without an allocator, the container provider with one -- never a silent mix", () => {
@@ -71,8 +90,12 @@ test("runtime security is OFF unless the operator names a backend, with no floor
   assert.equal(on.runtimeSecurity.containAfterMs, 5000);
   assert.equal(on.runtimeSecurity.retentionDays, 3);
   assert.deepEqual(on.runtimeSecurity.reserve, { cpuMillis: 500, memoryMiB: 512 });
-  // A floor with no backend is kept as said: every attempt it covers is then refused, never run unprotected.
-  assert.equal(loadSandboxConfig({ ORBIT_WEB_RUNTIME_SECURITY_FLOOR: "observe" }).runtimeSecurity.floor, "observe");
+  // (0.8.2) A floor needs a backend that can hold it. Without one, an observed attempt would run unobserved (protection
+  // DEGRADED, its gate open), so the configuration is refused where both sides read it -- never kept and quietly not held.
+  assert.throws(() => loadSandboxConfig({ ORBIT_WEB_RUNTIME_SECURITY_FLOOR: "observe" }), /ORBIT_WEB_RUNTIME_SECURITY_FLOOR=observe needs a runtime security backend, and ORBIT_WEB_RUNTIME_SECURITY is off/);
+  assert.throws(() => loadSandboxConfig({ ORBIT_WEB_RUNTIME_SECURITY: "off", ORBIT_WEB_RUNTIME_SECURITY_FLOOR: "enforce" }), /ORBIT_WEB_RUNTIME_SECURITY_FLOOR=enforce needs a runtime security backend/);
+  assert.equal(loadSandboxConfig({ ORBIT_WEB_RUNTIME_SECURITY: "off", ORBIT_WEB_RUNTIME_SECURITY_FLOOR: "disabled" }).runtimeSecurity.floor, "disabled");
+  assert.equal(loadSandboxConfig({ ORBIT_WEB_RUNTIME_SECURITY: "tetragon", ORBIT_WEB_RUNTIME_SECURITY_FLOOR: "observe" }).runtimeSecurity.floor, "observe");
   assert.throws(() => loadSandboxConfig({ ORBIT_WEB_RUNTIME_SECURITY: "falco" }), /ORBIT_WEB_RUNTIME_SECURITY must be off or tetragon/);
   assert.throws(() => loadSandboxConfig({ ORBIT_WEB_RUNTIME_SECURITY_FLOOR: "strict" }), /ORBIT_WEB_RUNTIME_SECURITY_FLOOR must be disabled, observe or enforce/);
   assert.throws(() => loadSandboxConfig({ ORBIT_WEB_RUNTIME_SECURITY_CONTAIN_AFTER_MS: "10" }), /ORBIT_WEB_RUNTIME_SECURITY_CONTAIN_AFTER_MS/);

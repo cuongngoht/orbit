@@ -986,7 +986,8 @@ export class Allocator implements AllocatorApi {
 
   runtimeSecurityPull(cursorIn: { epoch: string | null; seq: number }, maxIn: number): Promise<RuntimePull> {
     const { cursor, max } = checkPullCursor(cursorIn, maxIn);
-    this.security.service.ingest();
+    // Off (0.8.2): no sensor exports anything here; the ring stays empty and nothing is read.
+    if (this.security.enabled) this.security.service.ingest();
     return Promise.resolve(this.security.service.pull(cursor, max));
   }
 

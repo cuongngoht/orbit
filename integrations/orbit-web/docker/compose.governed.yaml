@@ -47,6 +47,10 @@ x-hardened: &hardened
 
 x-employees: &employees
   ORBIT_WEB_SANDBOX_PREFIX: orbit-web-governed
+  # Runtime security is off here (it needs docker/compose.runtime-security.yaml, which runs the sensor). A floor set in
+  # .env is still read by both services, so removing that file never lowers it in silence: a floor above disabled with
+  # no backend stops both from running employees' work, and says why, until the floor is set back to disabled.
+  ORBIT_WEB_RUNTIME_SECURITY_FLOOR: ${ORBIT_WEB_RUNTIME_SECURITY_FLOOR:-disabled}
   ORBIT_WEB_SANDBOX_HOST: orbit-web
   ORBIT_WEB_ALLOCATOR_SECRET_FILE: /run/secrets/orbit-allocator
 

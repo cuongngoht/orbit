@@ -47,6 +47,10 @@ name: orbit-web
 
 x-employees: &employees
   ORBIT_WEB_SANDBOX_PREFIX: orbit-web
+  # Runtime security is off here (it needs docker/compose.runtime-security.yaml, which runs the sensor). A floor set in
+  # .env is still read by both services, so removing that file never lowers it in silence: a floor above disabled with
+  # no backend stops both from running employees' work, and says why, until the floor is set back to disabled.
+  ORBIT_WEB_RUNTIME_SECURITY_FLOOR: ${ORBIT_WEB_RUNTIME_SECURITY_FLOOR:-disabled}
   # Chats and research: each run in a sandbox of its own (this image's runner, holding that run's places alone) --
   # its limits (read by the allocator) and how many at once (read by Orbit Web; a run beyond waits for one to end).
   ORBIT_WEB_SESSION_SANDBOX_CPU: ${ORBIT_WEB_SESSION_SANDBOX_CPU:-}

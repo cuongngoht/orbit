@@ -287,7 +287,7 @@ export class HostSecurity {
   // protection record is gone -- a write that failed, a crash before it landed -- cannot be proven again from anything
   // this process holds: both its planes are stopped, never left running unprotected. An observed one is left to run:
   // observation is never containment.
-  private async containUnrecorded(): Promise<number> {
+  private async containUnrecorded(why = "ran under enforce with no protection record after a restart"): Promise<number> {
     const known = new Set(this.service.exportRecords().map((r) => r.req.dispatchKey));
     let stopped = 0;
     for (const c of await this.o.engine.containerList({ [LABELS.managed]: "1", [SECURITY_LABELS.mode]: "enforce" })) {
@@ -295,7 +295,7 @@ export class HostSecurity {
       if (key === undefined || known.has(key) || c.State !== "running") continue;
       await this.o.engine.containerStop(c.Id, 0);
       stopped += 1;
-      this.log(`runtime security: ${c.Names[0] ?? c.Id.slice(0, 12)} of ${key} ran under enforce with no protection record after a restart: stopped`);
+      this.log(`runtime security: ${c.Names[0] ?? c.Id.slice(0, 12)} of ${key} ${why}: stopped`);
     }
     return stopped;
   }
@@ -303,6 +303,7 @@ export class HostSecurity {
   // At a start: what the previous process protected is restored for the watchdog to prove again, an enforced attempt
   // with no record is contained, and the loops run -- whatever the restore met.
   async begin(): Promise<number | null> {
+    if (!this.enabled) return this.beginWithoutBackend();
     let kept: number | null = null;
     try {
       kept = await this.restore();
@@ -310,6 +311,25 @@ export class HostSecurity {
       this.log(`runtime security: the previous process's attempts could not be restored (${err instanceof Error ? err.message : String(err)}); the watchdog runs anyway`);
     }
     this.start();
+    return kept;
+  }
+
+  // (0.8.2) A start with no backend (ORBIT_WEB_RUNTIME_SECURITY=off, the default): no loop runs, and no sensor, canary or
+  // policy is touched. The attempts' records are still read back -- a shell opens only on an attempt's record (the gate),
+  // whatever its mode -- and nothing can prove an attempt here again, so one held to enforce is contained (by its record,
+  // or by its containers' labels when it has none) and one held to observe goes on, said DEGRADED. Turning runtime
+  // security off never leaves an enforced attempt running unprotected.
+  private async beginWithoutBackend(): Promise<number | null> {
+    let kept: number | null = null;
+    try {
+      kept = await this.restore();
+    } catch (err) {
+      this.log(`runtime security: the previous process's attempts could not be restored (${err instanceof Error ? err.message : String(err)}): an attempt it had opened gets no shell here until it starts again`);
+      await this.containUnrecorded("ran under enforce, and runtime security is now off on this host").catch((e: unknown) => this.log(`runtime security: the attempts left under enforce could not be listed (${e instanceof Error ? e.message : String(e)}): none of them is given a shell here (no record opens one)`));
+    }
+    const settled = await this.service.withoutBackend("runtime security is off on this host now: nothing here can prove it again");
+    for (const x of settled) this.log(`runtime security: ${x.dispatchKey}, held to ${x.mode} before runtime security went off on this host: ${x.state.toLowerCase()}`);
+    this.persist();
     return kept;
   }
 

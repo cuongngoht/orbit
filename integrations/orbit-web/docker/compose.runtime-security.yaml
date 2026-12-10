@@ -21,6 +21,13 @@
 # not proven it can prevent (Governance → Runtime security shows what this host proved). An account may raise its own
 # mode in its policy; nothing an account says goes below the floor. Removing this file while the floor in an account's
 # policy says enforce does not bypass it: those attempts are refused, never run unprotected.
+#
+# (0.8.2) Exactly one sensor per host: its container name is fixed, so a second deployment's copy of this file cannot
+# start another, and the allocator counts running containers labelled orbit-web.runtime-security=sensor -- more than one
+# is a DEGRADED sensor (nothing is proven while they run). Both services must run the same backend: one restarted without
+# the other refuses every attempt held to observe or enforce until both are (`docker compose up -d` recreates both). To
+# turn it off, follow the README's "Turn it off, safely": every compose file passes a floor set in .env to both services,
+# so removing this file never lowers it in silence -- with no backend, a floor above disabled refuses to start.
 services:
   orbit-tetragon:
     image: quay.io/cilium/tetragon:v1.8.0@sha256:5ed9088a1582131d71b06c98e0d549a37a71ae63ab13aabefc7a47553c822a9d
@@ -87,6 +94,10 @@ services:
       # What the sensor takes of the host, taken from what employees may use (keep equal to its cpus / mem_limit).
       ORBIT_WEB_RUNTIME_SECURITY_RESERVE_CPU: ${ORBIT_WEB_RUNTIME_SECURITY_CPUS:-1.0}
       ORBIT_WEB_RUNTIME_SECURITY_RESERVE_MEMORY: ${ORBIT_WEB_RUNTIME_SECURITY_MEMORY:-1g}
+      # The allocator's limits as raised above (keep equal to its cpus / mem_limit here), put in place of the allocator's
+      # entry in the control plane's list the compose file below this one gives -- every other entry stays its own (the
+      # governed deployment's agent among them): what employees may use is what is left.
+      ORBIT_WEB_CONTROL_PLANE_LIMITS_OVERRIDE: "allocator:${ORBIT_WEB_ALLOCATOR_CPUS:-0.5}:${ORBIT_WEB_ALLOCATOR_MEMORY:-512m}"
 
 volumes:
   orbit-web-runtime-security:

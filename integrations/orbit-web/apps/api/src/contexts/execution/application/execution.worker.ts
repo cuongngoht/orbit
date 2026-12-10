@@ -25,6 +25,7 @@ import { EXPERIENCE_DIR, EXPERIENCE_LIMITS, experienceNameOf, noteQuoted, RUNTIM
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { hostname } from "node:os";
 import type { AppConfig } from "../../../config/config.js";
+import { loadSandboxConfig } from "../../../config/sandbox-config.js";
 import { agingMinutesOf } from "../../../config/scheduling-config.js";
 import { APP_CONFIG } from "../../../core/tokens.js";
 import { Db } from "../../../infra/db/db.js";
@@ -324,16 +325,35 @@ export class ExecutionWorker implements OnApplicationBootstrap, OnModuleDestroy 
     }
   }
 
-  // Why this host cannot hold an attempt to ENFORCED runtime security, from the allocator's last probe (null: it proved
-  // it can prevent -- the canary refused where its policy names it, and ran where it does not).
-  private async runtimeSecurityUnavailable(provider: SandboxProvider): Promise<string | null> {
-    if (provider.kind === "process") return "the development provider runs attempts without a container: runtime security cannot hold them";
+  // Orbit Web's own runtime security backend (ORBIT_WEB_RUNTIME_SECURITY), read once; a sandbox configuration that does not
+  // load makes no provider, so nothing is dispatched to ask this.
+  private ownBackend: "off" | "tetragon" | null = null;
+  private runtimeBackend(): "off" | "tetragon" {
+    if (this.ownBackend === null) this.ownBackend = loadSandboxConfig(this.config.sourceEnv).runtimeSecurity.backend;
+    return this.ownBackend;
+  }
+
+  // Why this host cannot hold an attempt to the runtime security its policy requires (observe or enforce), from the
+  // allocator's last probe (null: it can):
+  //   - (0.8.2) Orbit Web and the allocator run the SAME backend -- the deployment says one thing. Orbit Web off and the
+  //     allocator on: what the sensor observes is never read here (no incident, no evidence). Orbit Web on and the
+  //     allocator off: nothing observes. Either way the requirement would be weakened in silence, so the attempt is refused
+  //     -- for observe as for enforce;
+  //   - enforce: the host proved it can prevent -- the canary refused where its policy names it, and ran where it does not.
+  private async runtimeSecurityRefusal(provider: SandboxProvider, mode: "observe" | "enforce"): Promise<{ code: "runtime_protection_unavailable" | "runtime_security_mismatch"; cause: string } | null> {
+    const unavailable = (cause: string) => ({ code: "runtime_protection_unavailable" as const, cause });
+    if (provider.kind === "process") return unavailable("the development provider runs attempts without a container: runtime security cannot hold them");
     const caps = await provider.probe(false).catch(() => null);
     const rs = caps?.runtimeSecurity;
-    if (rs === undefined) return "the allocator reported no runtime security probe";
-    if (rs.backend === "disabled") return "this host runs no runtime security backend (ORBIT_WEB_RUNTIME_SECURITY=off)";
+    if (rs === undefined) return unavailable("the allocator reported no runtime security probe");
+    const own = this.runtimeBackend();
+    if ((own === "off") !== (rs.backend === "disabled")) {
+      return { code: "runtime_security_mismatch", cause: own === "off" ? `the allocator runs a runtime security backend (${rs.backend}) but Orbit Web's configuration says ORBIT_WEB_RUNTIME_SECURITY=off, so nothing it observes would be read: set the same in both services (docker/compose.runtime-security.yaml does) and restart them` : "Orbit Web's configuration says ORBIT_WEB_RUNTIME_SECURITY=tetragon but the allocator runs no runtime security backend, so nothing would observe the attempt: set the same in both services (docker/compose.runtime-security.yaml does) and restart them" };
+    }
+    if (mode === "observe") return null;
+    if (rs.backend === "disabled") return unavailable("this host runs no runtime security backend (ORBIT_WEB_RUNTIME_SECURITY=off)");
     const prevent = rs.capabilities.find((c) => c.capability === "prevent.exec");
-    if (prevent?.state !== "SUPPORTED") return `this host has not proven it can prevent (prevent.exec ${prevent?.state ?? "UNKNOWN"}: ${prevent?.detail ?? "never probed"})`;
+    if (prevent?.state !== "SUPPORTED") return unavailable(`this host has not proven it can prevent (prevent.exec ${prevent?.state ?? "UNKNOWN"}: ${prevent?.detail ?? "never probed"})`);
     return null;
   }
 
@@ -381,12 +401,14 @@ export class ExecutionWorker implements OnApplicationBootstrap, OnModuleDestroy 
       runtimeSecurity: { mode: prep.runtimeSecurity.mode, controls: prep.runtimeSecurity.controls },
     };
     // Runtime security (ADR 0063): an attempt the policy holds to ENFORCE is never started on a host that has not proven it
-    // can prevent -- refused here, before any container, and never quietly observed instead.
-    if (prep.runtimeSecurity.mode === "enforce") {
-      const unavailable = await this.runtimeSecurityUnavailable(provider);
-      if (unavailable !== null) {
-        await this.audit.record(actor.governance, { type: "runtime_security.admission.refused", outcome: "refused", runId: run.id, data: { runId: run.id, mode: "enforce", cause: unavailable } }).catch(() => undefined);
-        return this.unstarted(run, actor, prep.plan, { state: "failed", detail: `runtime_protection_unavailable: the policy requires enforced runtime security (${prep.runtimeSecurity.from.mode}), and ${unavailable}`, stoppedFor: "refused" });
+    // can prevent -- refused here, before any container, and never quietly observed instead. (0.8.2) Nor is one held to
+    // observe or enforce where Orbit Web and the allocator do not run the same backend.
+    if (prep.runtimeSecurity.mode !== "disabled") {
+      const mode = prep.runtimeSecurity.mode;
+      const refused = await this.runtimeSecurityRefusal(provider, mode);
+      if (refused !== null) {
+        await this.audit.record(actor.governance, { type: "runtime_security.admission.refused", outcome: "refused", runId: run.id, data: { runId: run.id, mode, cause: refused.cause } }).catch(() => undefined);
+        return this.unstarted(run, actor, prep.plan, { state: "failed", detail: `${refused.code}: the policy requires ${mode === "enforce" ? "enforced" : "observed"} runtime security (${prep.runtimeSecurity.from.mode}), and ${refused.cause}`, stoppedFor: "refused" });
       }
     }
 

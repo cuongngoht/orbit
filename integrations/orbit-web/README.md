@@ -201,6 +201,7 @@ moves by hand (the Azure CLI's hashed lock, Antigravity's manifest, the base ima
 | `ORBIT_WEB_CAPACITY_CPU` / `_MEMORY` / `_STORAGE` | detected | what employees' containers may use in all, instead of what the allocator detects |
 | `ORBIT_WEB_CAPACITY_RESERVE_CPU` / `_MEMORY` / `_STORAGE` | `10%` | the OS's and the container runtime's reserve: an amount (`1`, `2g`) or a share |
 | `ORBIT_WEB_CONTROL_PLANE_LIMITS` | the compose files' | the control plane's own fixed limits (`name:cpus:memory,…`), taken from what employees may use |
+| `ORBIT_WEB_CONTROL_PLANE_LIMITS_OVERRIDE` | unset (`allocator:0.5:512m` with the [runtime security](#runtime-security) override) | entries that replace the same-named ones of that list: what an override file that raises one service's limits says, whichever compose file it is laid over; a name the list does not hold is refused at start |
 | `ORBIT_WEB_MODEL_PLANE_<CLAUDE\|CODEX\|AGY>_CPU` / `_MEMORY` | per runtime | what one attempt's model plane reserves beside the employee's own limits |
 | `ORBIT_WEB_ACCEPT_SOFT_STORAGE` | `0` | `1`: a shell may run where storage areas are only measured, and only while the host's disk is protected |
 | `ORBIT_WEB_WORKFORCE_POOL_SIZE` / `_PREALLOCATE` | `20g` / `1` | the loop-backed pool the employees' storage lives in, where this host's kernel enforces its quotas |
@@ -212,12 +213,12 @@ moves by hand (the Azure CLI's hashed lock, Antigravity's manifest, the base ima
 | `ORBIT_WEB_REPOSITORY_DEPTH` | `50` | how many commits of a branch's upstream history a managed repository keeps, from its tip (1-10000): never all of it -- for a copy holding accepted work on a revision the branch has moved further past, fetched deeper as far as it takes to reach it, at most 256 times this |
 | `ORBIT_WEB_REPOSITORY_TRANSFER_MIB` | `64` | the most one sync may carry into an employee's sandbox (1-64: the allocator's request limit); a sync that needs more fails and says so |
 | `ORBIT_WEB_AGING_MINUTES` / `ORBIT_WEB_STARVATION_GUARD_MINUTES` | `30` / `60` | how fast waiting work gains priority -- in the claim queue and in admission alike -- and how long a large attempt may be passed by smaller ones of its class or after before freed capacity is kept for it (reviews go first whatever their age) |
-| `ORBIT_WEB_RUNTIME_SECURITY` | `off` | [Runtime security](#runtime-security): `tetragon` turns the security plane on in the allocator and Orbit Web (`compose.runtime-security.yaml` sets it in both) |
-| `ORBIT_WEB_RUNTIME_SECURITY_FLOOR` | `disabled` (`observe` with the override) | the least every account's employee attempts are held to -- `disabled`, `observe` or `enforce`; an account's policy may only go higher. Read by Orbit Web and again by the allocator |
+| `ORBIT_WEB_RUNTIME_SECURITY` | `off` | [Runtime security](#runtime-security): `tetragon` turns the security plane on in the allocator and Orbit Web (`compose.runtime-security.yaml` sets it in both). The two must say the same: while they do not, every attempt held to observe or enforce is refused (`runtime_security_mismatch`) |
+| `ORBIT_WEB_RUNTIME_SECURITY_FLOOR` | `disabled` (`observe` with the override) | the least every account's employee attempts are held to -- `disabled`, `observe` or `enforce`; an account's policy may only go higher. Read by Orbit Web and again by the allocator; every compose file passes the value in `.env` to both. A floor above `disabled` needs the backend: with `ORBIT_WEB_RUNTIME_SECURITY=off` it is refused at start -- the allocator does not start, Orbit Web runs no employee's work and its *Runtime security* page says why -- never held lower in silence |
 | `ORBIT_WEB_RUNTIME_SECURITY_SENSOR` / `_EVENTS_DIR` | `orbit-tetragon` / `/run/orbit-runtime-security/events` | the allocator's: the sensor's container, and where the sensor's export is mounted (read-only) |
 | `ORBIT_WEB_RUNTIME_SECURITY_CONTAIN_AFTER_MS` / `_FRESH_MS` | `15000` / `60000` | the allocator's: how long an enforced attempt whose protection is lost has to be proven again before both its containers are stopped (1 s-10 min), and how long a proof stays fresh |
 | `ORBIT_WEB_RUNTIME_SECURITY_RETENTION_DAYS` / `_MAX_EVENTS_PER_RUN` | `14` / `20000` | how long runtime events are kept, and how many of one attempt (information and notable events each; the rest is counted, not kept) |
-| `ORBIT_WEB_RUNTIME_SECURITY_RESERVE_CPU` / `_MEMORY` | `1000m` / `1g` | what the sensor takes of the host, taken from what employees may use (keep equal to its limits, `ORBIT_WEB_RUNTIME_SECURITY_CPUS` / `_MEMORY` in the override) |
+| `ORBIT_WEB_RUNTIME_SECURITY_RESERVE_CPU` / `_MEMORY` | `1000m` / `1g` | what the sensor takes of the host, taken from what employees may use (keep equal to its limits, `ORBIT_WEB_RUNTIME_SECURITY_CPUS` / `_MEMORY` in the override) -- only while a backend is on: off, nothing is reserved for it |
 
 **Telemetry.** With a collector named, every Claude Code process Orbit Web starts exports as a person's own Claude
 Code would with the same settings, and only Claude Code gets the variables (never git, gh, az or Orbit's own commands):
@@ -1064,6 +1065,11 @@ what the account's policy forbids, and say only what it proved ([ADR 0063](../..
 [threat model](docs/runtime-security-threat-model.md)). It is off unless the operator turns it on, and an account's
 policy decides how much of it holds that account's employees.
 
+**Off** -- every compose file's default -- means no sensor container, no privileged container, no eBPF program and
+no kernel requirement of its own (no BPF LSM, no BTF), nothing of the host reserved for it, and no loop running for it:
+the allocator runs no sensor check, canary, watchdog or telemetry reader, and Orbit Web pulls nothing. The sandbox,
+governance, the egress proxies, credential isolation, resource limits and the audit record hold as they do with it on.
+
 **Turn it on.** Add the override, which runs ONE pinned [Tetragon](THIRD_PARTY.md) sensor for the host (privileged,
 with no network and no Docker socket; only the allocator talks to it) and sets an `observe` floor:
 
@@ -1071,6 +1077,15 @@ with no network and no Docker socket; only the allocator talks to it) and sets a
 cd integrations/orbit-web/docker
 docker compose -f compose.yaml -f compose.runtime-security.yaml up -d   # or COMPOSE_FILE=compose.yaml:compose.runtime-security.yaml in .env
 ```
+
+Compose restarts both services with it, since their environment changed: both must run the same backend (below). The
+override also raises the allocator's limits and puts them in place of its entry in the control plane's list
+(`ORBIT_WEB_CONTROL_PLANE_LIMITS_OVERRIDE`, whichever compose file it is laid over), so the sensor's reserve and the
+allocator's raise are both taken from what employees may use. **One sensor per host**: the override names the
+sensor's container `orbit-tetragon` -- a second deployment's override cannot start another -- and labels it
+`orbit-web.runtime-security=sensor`. While more than one running container carries that label, the sensor is
+DEGRADED: enforced attempts are refused and running ones contained after the deadline, observed ones are said DEGRADED,
+until one is left. A sensor started some other way, without the label, is not counted.
 
 Then **Governance → Runtime security** shows what this host proved -- the sensor, and each capability with the probe
 that decided it: `observe.process`, `observe.fileless`, `prevent.exec`, `scope.workload`. A capability is SUPPORTED
@@ -1085,14 +1100,18 @@ department may only raise them; lowering one is a high-risk change you acknowled
 - **Disabled** -- 0.8.0's behaviour.
 - **Observe** -- each attempt's programs are recorded (every exec and exit, its parent, its binary; never its
   arguments, its environment or a file's contents), and a match of a control is reported as *detected*: the operation
-  ran. Observation is not prevention.
+  ran. Observation is not prevention. On a host whose backend is off, an account's observe runs its attempts
+  DEGRADED -- said on each attempt and on the page: nothing observes them. A floor cannot ask for it there (refused at
+  start).
 - **Enforce** -- before anything the employee runs may start, the attempt's own policy is installed and read back and
   a canary program is refused in both of its containers; only then is the attempt opened (the AI CLI and the shell
   wait for it). A control's match is refused by the kernel (*prevented*). If the proof is lost while it runs -- the
   sensor stops or restarts, the policy goes, a container restarts -- the attempt opens no new connection from then
   on, and both its containers are stopped within 15 s unless the proof returns. On a host that has not proven it can
   prevent, an enforced attempt is refused before any container (`runtime_protection_unavailable`), never quietly
-  observed.
+  observed. Where Orbit Web and the allocator disagree about the backend -- one restarted with a changed setting and
+  not the other -- an attempt held to observe or enforce is refused the same way (`runtime_security_mismatch`), and the
+  page says which side says what.
 
 The one control that prevents is **No program runs from a shared area** (`exec.shared-areas`: the team room,
 `/output`, `/input`, and the model plane's connection home). It does not prevent an interpreter reading a script
@@ -1116,10 +1135,35 @@ active list (`cat /sys/kernel/security/lsm` shows `bpf`) and BTF; a host without
 Not run: native Linux, x86_64, a cloud VM, rootless Docker -- the page's probe says what each host proves. The
 governed deployment's shared agent container is not covered, and chats, research and CEO Chat are observed only.
 
-**Upgrade, restart, disable.** 0.8.1 adds migration 3 (`security.*`); nothing is converted. Restarting the sensor
-drops every policy: enforced attempts are contained, observed ones get their policy back. To disable, remove the
-override -- but an account whose policy (or a floor) requires enforce then has its attempts refused, never run
-unprotected: lower those policies first if that is what you mean.
+**Restart.** A change of `ORBIT_WEB_RUNTIME_SECURITY` or of the floor -- adding or removing the override is one --
+holds once both services run with it: `docker compose up -d` recreates both, since their environment changed. Until
+both have, they disagree, and attempts held to observe or enforce are refused. An account's or a department's mode
+needs no restart: the next attempt is held to it. Restarting the sensor drops every policy: enforced attempts are
+contained, observed ones get their policy back. The database starts fresh ([Run it](#run-it): *A fresh start*); nothing
+of an earlier release is converted.
+
+**Turn it off, safely.** Only the operator can: no page, employee or AI reaches the Docker socket or the sensor.
+
+1. In **Governance → Policy** of each account, set *Runtime security* to *Disabled* (and each department that raised
+   it). Lowering it is a high-risk change you acknowledge. Attempts that start from then on need no protection; running
+   ones keep what they started with.
+2. Wait until **Governance → Runtime security** shows no running attempt *protected* or *observing*
+   (`runtime-security status`, below, counts the same).
+3. If `.env` sets `ORBIT_WEB_RUNTIME_SECURITY_FLOOR`, set it to `disabled`: every compose file passes it to both
+   services, and a floor above `disabled` with no backend refuses to start -- removing the override never lowers it in
+   silence.
+4. Remove the override from the command line or `COMPOSE_FILE`, then `docker compose up -d --remove-orphans`: both
+   services restart with runtime security off, and the sensor is stopped and removed (without `--remove-orphans` the
+   privileged sensor keeps running, orphaned). Its policies go with it.
+5. At its start the allocator reads its attempt records back -- a shell opens only on one -- stops both containers of
+   any attempt still held to enforce, which would otherwise run unprotected, and says an observed one DEGRADED. It then
+   runs no sensor check, canary, watchdog or telemetry reader, and Orbit Web pulls nothing and reserves nothing for a
+   sensor.
+6. Incidents, reviews, the audit record and the telemetry already kept stay: nothing is deleted, and telemetry is
+   pruned by age only while runtime security is on.
+
+An account whose policy (or a floor) still requires enforce has its attempts refused from then on, never run
+unprotected.
 
 **Troubleshooting.** `docker compose exec orbit-web node /opt/orbit-web/apps/api/dist/cli/governance.js runtime-security
 status` says, from the server, what this host proved, how the sensor stands as Orbit Web last pulled it, the telemetry's
@@ -1128,6 +1172,14 @@ loss counters, and how many running attempts each protection state holds -- coun
 - *`prevent.exec` UNSUPPORTED*: the kernel's LSM list has no `bpf`, or its config lacks `CONFIG_BPF_LSM`; the detail
   names which. Use observe here, or a host whose kernel has it.
 - *Sensor not healthy*: `docker compose logs orbit-tetragon`; it needs `/sys/kernel` and a privileged container.
+- *Sensor DEGRADED: "2 runtime security sensors run on this host"*: another running container is labelled
+  `orbit-web.runtime-security=sensor` (a second deployment, or one started by hand): stop it.
+- *`runtime_security_mismatch`*: Orbit Web and the allocator run with different `ORBIT_WEB_RUNTIME_SECURITY` -- one was
+  restarted with a change and not the other. `docker compose up -d` with the same files restarts both; the page says
+  which side says what.
+- *The page says the sandbox configuration is refused*: a setting both services read does not load -- most often a
+  floor above `disabled` with `ORBIT_WEB_RUNTIME_SECURITY=off` (the override removed, the floor left in `.env`). The
+  allocator does not start, and its log says the same; no employee's work runs until it is fixed.
 - *`runtime_protection_not_established`*: the attempt's proof did not hold before it opened -- the run's details and
   the incident say which check failed (identity, policy read back, canary).
 - *Events lost / unattributed* on the page: the allocator's ring overflowed before Orbit Web read it (said, never

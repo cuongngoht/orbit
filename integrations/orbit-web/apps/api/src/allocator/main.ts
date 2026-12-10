@@ -20,7 +20,9 @@ function main(): void {
   server.listen(config.allocatorServer.port, config.allocatorServer.bind, () => log(`listening on ${config.allocatorServer.bind}:${config.allocatorServer.port}`));
   // Runtime security (ADR 0063): what the previous process protected is restored for the watchdog to prove again, an
   // enforced attempt with no record is contained, and the ingest, watchdog and canary loops run -- whatever the restore met.
-  void allocator.security.begin().then((kept) => log(`runtime security: backend ${config.runtimeSecurity.backend}, floor ${config.runtimeSecurity.floor}, ${kept ?? "no"} attempt(s) restored for re-proof`));
+  // Off (the default, 0.8.2): no sensor, canary or loop; the attempts' records are read back (a shell opens only on its
+  // attempt's record) and one left running under enforce is contained.
+  void allocator.security.begin().then((kept) => log(allocator.security.enabled ? `runtime security: backend ${config.runtimeSecurity.backend}, floor ${config.runtimeSecurity.floor}, ${kept ?? "no"} attempt(s) restored for re-proof` : `runtime security: off (ORBIT_WEB_RUNTIME_SECURITY=off): no sensor, canary or loop; ${kept ?? "no"} attempt record(s) read back`));
   allocator
     .probe(true)
     .then((caps) => log(`probe: runtime ${caps.runtime.reachable ? caps.runtime.detail : "UNREACHABLE"}; limits cpu ${caps.limits.cpu}, memory ${caps.limits.memory}, pids ${caps.limits.pids}; storage ${caps.storage.mechanism} per area ${caps.storage.perArea}, host ${caps.storage.hostProtection}; shell possible: ${caps.shellPossible}. ${caps.storage.evidence}`))

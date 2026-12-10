@@ -4,7 +4,7 @@
 // a mode or releases a contained attempt by itself: the policy is published through its own lifecycle, and a retry is a
 // person's, only once a review authorized it.
 import { Inject, Injectable, Optional } from "@nestjs/common";
-import { checkReviewIncident, protectionBadge, type CapabilityResult, type EmployeeRuntimeSecurityView, type HostKind, type IncidentView, type RuntimeEventPage, type RuntimeHostView, type RuntimeSecurityOverview, type RuntimeWorkloadList, type IncidentList, type WorkloadProtectionView } from "@orbit-web/contracts";
+import { checkReviewIncident, protectionBadge, type SensorState, type CapabilityResult, type EmployeeRuntimeSecurityView, type HostKind, type IncidentView, type RuntimeEventPage, type RuntimeHostView, type RuntimeSecurityOverview, type RuntimeWorkloadList, type IncidentList, type WorkloadProtectionView } from "@orbit-web/contracts";
 import { composeRuntimeSecurity, isRuntimeMode, runtimeSecurityOf, type RuntimeMode } from "@orbit-web/governance-core";
 import { accepted, ApiError, notFound } from "../../../common/errors.js";
 import type { AppConfig } from "../../../config/config.js";
@@ -25,6 +25,9 @@ const DAY = 86_400_000;
 @Injectable()
 export class RuntimeSecurityService {
   private readonly rs: { backend: "off" | "tetragon"; floor: RuntimeMode; retentionDays: number };
+  // (0.8.2) Why this deployment's sandbox configuration is refused (null: it loads). Then no sandbox is made and no
+  // employee's work runs, and the page says that -- never a backend that is merely off.
+  private readonly refused: string | null;
 
   constructor(
     @Inject(APP_CONFIG) config: AppConfig,
@@ -36,13 +39,16 @@ export class RuntimeSecurityService {
     @Optional() @Inject(ResourcesService) private readonly resources: ResourcesService | null = null,
   ) {
     let rs = { backend: "off" as "off" | "tetragon", floor: "disabled" as RuntimeMode, retentionDays: 14 };
+    let refused: string | null = null;
     try {
       const c = loadSandboxConfig(config.sourceEnv).runtimeSecurity;
       rs = { backend: c.backend, floor: c.floor, retentionDays: c.retentionDays };
-    } catch {
-      // Said where the sandbox is made.
+    } catch (err) {
+      // Logged where the sandbox is made (none is); the page says it too.
+      refused = err instanceof Error ? err.message : String(err);
     }
     this.rs = rs;
+    this.refused = refused;
   }
 
   private async effectiveOf(accountId: string, departmentId: string | null) {
@@ -60,6 +66,7 @@ export class RuntimeSecurityService {
     const feed = await this.repo.feed();
     const sensor = feed.sensor ?? probe?.sensor ?? null;
     const disabled = this.rs.backend === "off";
+    const mismatch = this.mismatch(probe);
     return {
       backend: disabled ? "disabled" : "tetragon",
       backendVersion: sensor?.version ?? probe?.backendVersion ?? null,
@@ -68,12 +75,31 @@ export class RuntimeSecurityService {
       kernel: probe?.kernel ?? null,
       arch: probe?.arch ?? null,
       // UNKNOWN is never healthy: no report from the allocator is said as such.
-      sensor: { state: disabled ? "DISABLED" : (sensor?.state ?? "UNKNOWN"), generation: sensor?.generation ?? null, since: sensor?.since ?? null, detail: disabled ? "No runtime security backend is configured on this host (ORBIT_WEB_RUNTIME_SECURITY=off)." : (sensor?.detail ?? "The allocator has not reported the sensor yet."), cpuPercent: probe?.resources.cpuPercent ?? null, memoryMiB: probe?.resources.memoryMiB ?? null },
+      sensor: { ...this.sensorSaid(disabled, mismatch, sensor), generation: sensor?.generation ?? null, since: sensor?.since ?? null, cpuPercent: probe?.resources.cpuPercent ?? null, memoryMiB: probe?.resources.memoryMiB ?? null },
       capabilities: (probe?.capabilities ?? []) as CapabilityResult[],
       probedAt: probe?.probedAt ?? null,
       floor: this.rs.floor,
       telemetry: { lastEventAt: feed.lastEventAt, lost: feed.lost, unattributed: feed.unattributed, retentionDays: this.rs.retentionDays },
     };
+  }
+
+  // The sensor's state and its sentence, first rule that holds: a refused configuration (nothing runs); the two services
+  // disagreeing (0.8.2: a fault to fix, never a chosen off); backend off; else what the sensor last said.
+  private sensorSaid(disabled: boolean, mismatch: string | null, sensor: { state: string; detail: string } | null): { state: SensorState; detail: string } {
+    if (this.refused !== null) return { state: "UNAVAILABLE", detail: `This deployment's sandbox configuration is refused, so no employee's work runs on this host: ${this.refused}.` };
+    if (mismatch !== null) return { state: "UNAVAILABLE", detail: mismatch };
+    if (disabled) return { state: "DISABLED", detail: "No runtime security backend is configured on this host (ORBIT_WEB_RUNTIME_SECURITY=off)." };
+    return { state: (sensor?.state ?? "UNKNOWN") as SensorState, detail: sensor?.detail ?? "The allocator has not reported the sensor yet." };
+  }
+
+  // (0.8.2) Orbit Web and the allocator must run the same backend: what the page says when the allocator's last probe
+  // says otherwise (the worker refuses every attempt held to observe or enforce until they agree).
+  private mismatch(probe: RuntimeHostProbe | null): string | null {
+    if (probe === null) return null;
+    const until = "set the same in both services (docker/compose.runtime-security.yaml does) and restart them. Until then every attempt held to observe or enforce is refused.";
+    if (this.rs.backend === "off" && probe.backend !== "disabled") return `Orbit Web's configuration says ORBIT_WEB_RUNTIME_SECURITY=off, but the allocator runs a runtime security backend (${probe.backend}): ${until}`;
+    if (this.rs.backend !== "off" && probe.backend === "disabled") return `Orbit Web is configured for a runtime security backend (${this.rs.backend}), but the allocator runs none: ${until}`;
+    return null;
   }
 
   private async firstLook(): Promise<unknown> {

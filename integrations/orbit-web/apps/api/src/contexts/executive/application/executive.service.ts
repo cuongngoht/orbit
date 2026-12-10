@@ -8,9 +8,14 @@
 //                 anything is kept when the CEO cannot answer. A message is sent under an Idempotency-Key: sent twice, it
 //                 is one message.
 //   REPORTS       a quick action asks Orbit's records (executive-reports.ts): a system message, never the CEO's words.
-//   MISSIONS      a proposal (or the owner's own words) given to the CEO IS the existing mission creation -- target the
-//                 CEO, the responsible the owner saw (expectedAssignee), work.assign, its idempotency, its queue -- and
-//                 the mission is linked to the conversation and the message it came from.
+//   MISSIONS      a proposal (or the owner's own words) given IS the existing mission creation -- the responsible the
+//                 owner saw (expectedAssignee), work.assign, its idempotency, its queue -- and the mission is linked to
+//                 the conversation and the message it came from. (0.8.2) Where a proposal goes is its PLAN's, confirmed
+//                 by the owner giving it: one department -- to that department (its manager), no CEO attempt; several --
+//                 to the CEO, its delegation held to those departments (workforce.missions.delegation). The plan is
+//                 checked again first (executive-plans.ts): what stands in the way refuses it, a mission like it still
+//                 open is given only when the owner says it is not the same work, and a proposal is given once.
+//                 The owner's own words go to the CEO, as before.
 import { Inject, Injectable } from "@nestjs/common";
 import {
   checkExecutiveMission,
@@ -36,9 +41,13 @@ import {
   type ExecutiveState,
   type ExecutiveTurn,
   type Employment,
+  type ExecutiveIntent,
   type ExecutiveMissionFields,
   type ExpectedAssignee,
   type MissionAccepted,
+  type MissionDelegation,
+  type MissionTarget,
+  isMissionIntent,
 } from "@orbit-web/contracts";
 import type { Request, Response } from "express";
 import { randomUUID } from "node:crypto";
@@ -63,8 +72,10 @@ import { ResourcesService } from "../../execution/application/resources.service.
 import { StaffingRepository, staffingView } from "../infrastructure/staffing.repository.js";
 import { DraftRepository, draftView } from "../infrastructure/drafts.repository.js";
 import { titleOf } from "../domain/conversation.js";
+import { routeOf } from "../domain/intent.js";
 import { ExecutiveRepository, messageView, summaryOf, turnView, type ConversationRecord } from "../infrastructure/executive.repository.js";
 import { ExecutiveStream } from "../infrastructure/executive-stream.js";
+import { ExecutivePlans } from "./executive-plans.js";
 import { ExecutiveReports } from "./executive-reports.js";
 import { TurnRunner } from "./turn-runner.js";
 import { ExecutiveTurns, NO_CEO, type CeoForTurn } from "./turns.js";
@@ -101,6 +112,7 @@ export class ExecutiveService {
     @Inject(HiringService) private readonly hiring: HiringService,
     @Inject(ResourcesService) private readonly resources: ResourcesService,
     @Inject(DraftRepository) private readonly drafts: DraftRepository,
+    @Inject(ExecutivePlans) private readonly plans: ExecutivePlans,
   ) {}
 
   // ---- what CEO Chat is now -------------------------------------------------------------------------------------------
@@ -399,35 +411,63 @@ export class ExecutiveService {
 
   // ---- missions ------------------------------------------------------------------------------------------------------
 
-  // Give the CEO a mission from this conversation: the existing mission creation (the CEO as target, held to the
-  // responsible the owner saw, queued when the CEO is busy), linked to the conversation and to the message it came from.
+  // Give a mission from this conversation -- a proposal of the CEO's, where its plan sends it, or the owner's own words,
+  // to the CEO: the existing mission creation (held to the responsible the owner saw, queued when it is busy), linked to
+  // the conversation and to the message it came from. Sent again under its key, it answers what it answered the first
+  // time; a proposal already given is not given again under another.
   async giveMission(actor: Actor, owner: Owner, conversationId: string, body: unknown, key: unknown): Promise<StoredAnswer> {
     const req = accepted(checkExecutiveMission(body));
     if (!isIdempotencyKey(key)) throw invalid("idempotency_key_required", "Send an Idempotency-Key header (8-128 letters, digits, dots, dashes, colons or underscores) with every new mission.");
     const orbitId = actor.command.orbitId;
+    const scope: IdempotencyScope = { orbitId, actor: actor.command.actor, operation: `executive.mission:${conversationId}`, key };
     return this.governance.command(actor, "executive.mission", conversationId, async () => {
+      const prior = await this.idempotency.begin(scope, req);
+      if (prior !== null) return prior;
       await this.requireOffice(orbitId);
       const c = await this.conversationOf(orbitId, conversationId, true);
-      return this.giveIn(actor, owner, c, req.proposalMessageId, req.mission, req.expectedAssignee, key);
+      const answer = await this.giveIn(actor, owner, c, req.proposalMessageId, req.mission, req.expectedAssignee, key, req.confirmDuplicate);
+      if (answer.status === 201 || answer.status === 202) await this.idempotency.complete(scope, req, answer);
+      return answer;
     });
   }
 
-  // Inside the command's transaction: the proposal checked (or the owner's own words kept), the mission made, linked.
-  private async giveIn(actor: Actor, owner: Owner, c: ConversationRecord, proposalMessageId: string | null, fields: ExecutiveMissionFields, expectedAssignee: ExpectedAssignee, key: string): Promise<StoredAnswer> {
+  // Inside the command's transaction: the proposal checked (or the owner's own words kept), the mission made where it
+  // goes, linked.
+  private async giveIn(actor: Actor, owner: Owner, c: ConversationRecord, proposalMessageId: string | null, fields: ExecutiveMissionFields, expectedAssignee: ExpectedAssignee, key: string, confirmDuplicate = false): Promise<StoredAnswer> {
     const orbitId = c.orbitId;
     const proposal = proposalMessageId === null ? null : await this.repo.message(orbitId, proposalMessageId, true);
     if (proposalMessageId !== null && (proposal === null || String(proposal.conversation_id) !== c.id || proposal.proposal === null)) throw missing("The proposal");
     if (proposal !== null && proposal.proposal_state === "dismissed") throw conflictWith("proposal_dismissed", "That proposal was set aside: ask the CEO again, or give the work in your own words.");
-    const answer = await this.missions.create(actor, { ...fields, target: { kind: "ceo" }, expectedAssignee, whenBusy: "enqueue" }, key, { kind: "ceo_chat", conversationId: c.id });
+    if (proposal !== null && proposal.proposal_state === "given") throw conflictWith("proposal_given", "That proposal was given already: follow its mission, or ask the CEO for new work.", { missionId: proposal.mission_id === null ? null : String(proposal.mission_id) });
+    const routed = await this.routed(orbitId, proposal === null ? null : ((proposal.intent as ExecutiveIntent | null) ?? null), fields, confirmDuplicate, actor.command.actor);
+    const answer = await this.missions.create(actor, { ...fields, target: routed.target, expectedAssignee, whenBusy: "enqueue" }, key, { kind: "ceo_chat", conversationId: c.id }, null, routed.delegation);
     if (answer.status !== 201 && answer.status !== 202) return answer;
     const missionId = (answer.body as MissionAccepted).missionId;
     const at = new Date().toISOString();
     const messageId = proposal !== null ? String(proposal.id) : await this.ownWords(c, owner, fields.title, fields.goal, at);
     if (!(await this.repo.link({ orbitId, missionId, conversationId: c.id, messageId, by: actor.command.actor, at }))) return answer;
     const given = proposal !== null ? await this.repo.setProposal(orbitId, messageId, "given", missionId) : null;
-    await this.outbox.append(actor.command, [{ type: "ExecutiveMissionLinked", aggregateType: "conversation", aggregateId: c.id, aggregateVersion: 1, missionId, payload: { conversationId: c.id, messageId } }]);
+    // Where it went, as the mission's timeline says it: a department (a plan of one), or the CEO -- held to the departments
+    // the owner confirmed (a plan of several).
+    const where = { ...(routed.department !== null ? { department: routed.department } : {}), ...(routed.delegation !== null ? { confirmed: routed.delegation.departments.map((d) => d.name).join(", ") } : {}) };
+    await this.outbox.append(actor.command, [{ type: "ExecutiveMissionLinked", aggregateType: "conversation", aggregateId: c.id, aggregateVersion: 1, missionId, payload: { conversationId: c.id, messageId, ...where } }]);
     await this.stream.publish(orbitId, c.id, "executive.mission.linked", { link: { missionId, messageId, title: fields.title, linkedAt: at }, message: given === null ? null : messageView(given, await this.currentAppointment(orbitId)) }, null);
     return answer;
+  }
+
+  // Where a proposal's mission goes -- by the plan the owner confirms by giving it, checked again as the company stands now:
+  // a plan that cannot be given now is refused (with what stands in the way), and the same work still open only when the
+  // owner says it is not the same. Without a plan (the owner's own words): to the CEO.
+  private async routed(orbitId: string, intent: ExecutiveIntent | null, fields: ExecutiveMissionFields, confirmDuplicate: boolean, by: string): Promise<{ target: MissionTarget; delegation: MissionDelegation | null; department: string | null }> {
+    if (intent === null || !isMissionIntent(intent.kind)) return { target: { kind: "ceo" }, delegation: null, department: null };
+    const problems = await this.plans.problems(orbitId, intent, fields);
+    const blocking = problems.filter((p) => p.blocking);
+    if (blocking.length > 0) throw conflictWith("plan_not_givable", blocking.map((p) => p.message).join(" "), { problems });
+    const same = problems.filter((p) => p.code === "duplicate_mission");
+    if (same.length > 0 && !confirmDuplicate) throw conflictWith("duplicate_mission", `${same.map((p) => p.message).join(" ")} Give it again, saying it is not the same work, to give it anyway.`, { problems: same });
+    const delegation: MissionDelegation | null = intent.kind === "MULTI_DEPARTMENT_MISSION" ? { departments: intent.departments.map((d) => ({ departmentId: d.id, name: d.name, contribution: d.contribution, deliverable: d.deliverable })), confirmedBy: by, confirmedAt: new Date().toISOString() } : null;
+    const target = routeOf(intent) ?? { kind: "ceo" };
+    return { target, delegation, department: target.kind === "department" ? (intent.departments[0]?.name ?? null) : null };
   }
 
   // The owner's own words, kept as the message the mission came from.

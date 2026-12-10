@@ -20,7 +20,7 @@ import type { AppConfig } from "../../../config/config.js";
 import { agingMinutesOf } from "../../../config/scheduling-config.js";
 import { APP_CONFIG } from "../../../core/tokens.js";
 import { Inject, Injectable, type OnModuleInit, Optional } from "@nestjs/common";
-import type { MissionRepositoryRequest, RunPurpose } from "@orbit-web/contracts";
+import type { MissionDelegation, MissionRepositoryRequest, RunPurpose } from "@orbit-web/contracts";
 import { MISSION_REPOSITORIES, type MissionRepositories, type MissionRepository as ResolvedRepository, type RepositoryHolders } from "./mission-repositories.port.js";
 import {
   checkAccept,
@@ -152,8 +152,10 @@ export class MissionsService implements OnModuleInit, RunOutcomes {
 
   // `origin`: who or what gave it (a person, a schedule's occurrence, the CEO conversation) -- said by every caller, and a
   // person's only when the actor is the account's owner. `from`: the template revision it is made from and its input (a
-  // template's mission: its key answers the same template revision and input again).
-  async create(actor: Actor, body: unknown, key: unknown, origin: MissionOrigin, from: FromTemplate | null = null): Promise<StoredAnswer> {
+  // template's mission: its key answers the same template revision and input again). `delegation` (0.8.2): the
+  // departments the owner confirmed for a plan the CEO proposed -- kept on the mission, and what its repositories are held
+  // to (the CEO passes the work to those departments alone).
+  async create(actor: Actor, body: unknown, key: unknown, origin: MissionOrigin, from: FromTemplate | null = null, delegation: MissionDelegation | null = null): Promise<StoredAnswer> {
     if (!originFits(origin, actor.principal.kind)) throw refused("origin_not_a_person", "Only a person gives a person's mission: whatever else gives one says where it came from.");
     if (isRecord(body) && body.target !== undefined && body.targetEmployeeId !== undefined) {
       const t = body.target as { kind?: unknown; employeeId?: unknown };
@@ -165,7 +167,7 @@ export class MissionsService implements OnModuleInit, RunOutcomes {
     const scope: IdempotencyScope = { orbitId, actor: actor.command.actor, operation: "missions.create", key };
     // What the key names: the request -- or, for a template's mission, the template revision and the input (what it is
     // made of then, its deadline among it, follows from them).
-    const asked: unknown = from === null ? req : { template: from.template, input: from.input };
+    const asked: unknown = from === null ? (delegation === null ? req : { ...req, delegation: delegation.departments }) : { template: from.template, input: from.input };
     try {
       return await this.governance.command(actor, "mission.create", req.target.kind === "employee" ? req.target.employeeId : req.target.kind, async () => {
         // A replay answers what the first request was answered, even after the slot moved.
@@ -185,12 +187,12 @@ export class MissionsService implements OnModuleInit, RunOutcomes {
         // The CEO gives work only to departments (roles.ts): by its slot or by its name, work for it waits for nobody.
         if (el.appointment?.role === "ceo" && el.appointment.active && (await this.org.departmentsManaged(orbitId)) === 0) throw conflictWith("ceo_needs_departments", CEO_NEEDS_DEPARTMENTS, { target: req.target });
         if (req.workspaceId !== null) await this.sources.check(orbitId, req.workspaceId, req.sourceRevisionIds);
-        const repositories = await this.repositoriesFor(orbitId, employeeId, req.repositories, repositoryHolders(req.target, el.appointment));
+        const repositories = await this.repositoriesFor(orbitId, employeeId, req.repositories, delegation !== null ? delegation.departments.map((d) => d.departmentId) : repositoryHolders(req.target, el.appointment));
         const execution = req.execution === undefined ? el.execution : await this.hiring.executionFor(orbitId, { ...el.execution, ...(req.execution.model !== undefined ? { model: req.execution.model } : {}), ...(req.execution.effort !== undefined ? { effort: req.execution.effort } : {}) }, el.departmentId);
         const held = await this.assignments.heldBy(orbitId, employeeId);
         if ((held !== null || !el.eligible) && req.whenBusy === "reject") throw await this.busy(orbitId, employeeId, held, el, actor.command.correlationId);
         const at = new Date().toISOString();
-        const mission = Mission.create({ id: randomUUID(), orbitId, title: req.title, goal: req.goal, createdBy: actor.command.actor, acceptanceMode: req.acceptanceMode, acceptanceCriteria: req.acceptanceCriteria, deliverables: req.deliverables, researchWorkspaceId: req.workspaceId, sourceRevisionIds: req.sourceRevisionIds, deadline: req.deadline, priority: req.priority, origin: originRecord(origin, from?.template ?? null), createdAt: at });
+        const mission = Mission.create({ id: randomUUID(), orbitId, title: req.title, goal: req.goal, createdBy: actor.command.actor, acceptanceMode: req.acceptanceMode, acceptanceCriteria: req.acceptanceCriteria, deliverables: req.deliverables, researchWorkspaceId: req.workspaceId, sourceRevisionIds: req.sourceRevisionIds, deadline: req.deadline, priority: req.priority, origin: originRecord(origin, from?.template ?? null), delegation, createdAt: at });
         const target = { kind: req.target.kind, departmentId: req.target.kind === "department" ? req.target.departmentId : null, appointmentId: resolved.appointmentId, appointmentRevision: resolved.appointmentRevision };
         const a = Assignment.queued({ id: randomUUID(), orbitId, missionId: mission.id, parentId: null, unitKey: "root", employeeId, brief: { goal: req.goal, deliverables: req.deliverables, acceptanceCriteria: req.acceptanceCriteria, revisions: [], answers: [] }, execution: req.execution ?? null, priority: req.priority, eligibleAt: at, deadline: req.deadline, createdBy: actor.command.actor, createdAt: at, target });
         await this.missions.insert(mission);
@@ -547,7 +549,7 @@ export class MissionsService implements OnModuleInit, RunOutcomes {
         connectorsDenied: rules.connectorsDenied,
         canDelegate: canDelegate(scope, facts.appointment, assistants),
         assistants,
-        scope: { employees: scope.employees.map((e) => ({ id: e.id, name: e.name, title: e.title, departmentName: e.departmentName, via: e.via })), departments: scope.departments.map((d) => ({ id: d.id, name: d.name, managerName: d.manager?.name ?? null, via: d.via })) },
+        scope: { employees: scope.employees.map((e) => ({ id: e.id, name: e.name, title: e.title, departmentName: e.departmentName, via: e.via })), departments: scope.departments.map((d) => ({ id: d.id, name: d.name, managerName: d.manager?.name ?? null, via: d.via, plan: d.plan ?? null })) },
         units: await this.team.units(orbitId, a.id),
         questions: (await this.team.openQuestions(orbitId, a.id)).map((q) => ({ id: q.id, askerName: q.askerName, unitKey: q.askerUnit, question: q.question, askedAt: q.askedAt })),
         lead: leadName === null ? null : { name: leadName },

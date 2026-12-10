@@ -17,7 +17,7 @@ const repositoryOf = (entry: RepositoryCatalogEntry, branch: string | null): Mis
 
 // Whether one holder's map lets the repository be read at that branch (null: the default branch, which must then be known
 // where the holder may read only some branches).
-function readsAt(map: AccessMap, entryId: string, branch: string | null): boolean {
+export function readsAt(map: AccessMap, entryId: string, branch: string | null): boolean {
   const held = map.repositories.find((r) => r.entry.id === entryId);
   if (held === undefined || !readable(held.access)) return false;
   return branch === null ? held.access.branches.length === 0 : branchAllowed(held.access, branch);

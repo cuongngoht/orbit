@@ -2,9 +2,9 @@
 // (no company: 409 office_not_set_up everywhere but its state); a company without a CEO shows Orbit's records and
 // refuses a message; the CEO in office answers -- as itself (its appointment and revision), with no tool, on its own
 // model, given the company's records -- through a conversation run, streamed and replayed; a message sent twice under one
-// key is one; a proposal the CEO writes is inert until the owner gives it (the existing mission creation, the
-// responsible the owner saw), linked to the conversation; a stop cuts an answer where it is; a CLI that tries a tool is
-// stopped; another account sees nothing of it.
+// key is one; a proposal the CEO writes -- with the plan of departments it decides it with (0.8.2) -- is inert until the
+// owner gives it (the existing mission creation, where the plan sends it, the responsible the owner saw), linked to the
+// conversation; a stop cuts an answer where it is; a CLI that tries a tool is stopped; another account sees nothing of it.
 import assert from "node:assert/strict";
 import { after, before, describe, test } from "node:test";
 import { applyDelta, DEFAULT_PRESETS, type Department, type EmployeeDetail, type ExecutiveConversationDetail, type ExecutiveSent, type ExecutiveState, type MissionAccepted, type MissionDetail, type MissionTargetPreview, type RuntimeConnection } from "@orbit-web/contracts";
@@ -21,6 +21,13 @@ let n = 0;
 const key = () => ({ "idempotency-key": `ceo-chat-${Date.now()}-${(n += 1)}` });
 
 const PROPOSAL = '```orbit-mission\n{"title": "AI agent market", "goal": "Research the AI agent market and size it.", "deliverables": ["market.md"], "acceptanceCriteria": ["Three segments sized"], "deadline": null, "priority": 6}\n```';
+// The plan the CEO decides a proposal with (0.8.2): two departments, each for its own part -- named by the labels the CEO
+// was given them under -- so the mission goes to the CEO, held to them.
+const PLAN = (prompt: string): string => {
+  const label = (name: string): string => new RegExp(`^(D\\d+): ${name};`, "m").exec(prompt)?.[1] ?? "D0";
+  const plan = { intent: "MULTI_DEPARTMENT_MISSION", departments: [{ department: label("Research"), contribution: "Size the market.", deliverable: "market.md" }, { department: label("Legal"), contribution: "Check the terms of the data used.", deliverable: "terms.md" }] };
+  return `\`\`\`orbit-intent\n${JSON.stringify(plan)}\n\`\`\``;
+};
 
 describe("CEO Chat: company-aware, the actual CEO answers with no tool, a proposal becomes a mission only when the owner gives it", () => {
   let h: Harness;
@@ -144,12 +151,16 @@ describe("CEO Chat: company-aware, the actual CEO answers with no tool, a propos
 
   test("a proposal is inert until the owner gives it: then it is the CEO's mission, held to who the owner saw, linked, replayed under its key", async () => {
     const id = ((await b.get("/api/executive/conversations")).body as { conversations: { id: string }[] }).conversations[0]?.id as string;
-    answer = () => `I propose we size the AI agent market first.\n\n${PROPOSAL}`;
+    const legal = ((await b.send("POST", "/api/office/departments", { name: "Legal" })).body as Department).id;
+    await hire("Lan", legal);
+    assert.equal((await b.send("POST", "/api/office/appointments", { role: "manager", departmentId: legal, employeeId: ids.Lan, reason: "leadership" })).status, 201);
+    answer = (p) => `I propose we size the AI agent market first.\n\n${PROPOSAL}\n\n${PLAN(p)}`;
     assert.equal((await b.send("POST", `/api/executive/conversations/${id}/messages`, { text: "Research the AI agent market." }, key())).status, 202);
     const d = await answered(id, 3);
     const proposed = d.messages.at(-1);
-    assert.equal(proposed?.text, "I propose we size the AI agent market first.", "the block is taken out of the words shown");
+    assert.equal(proposed?.text, "I propose we size the AI agent market first.", "the blocks are taken out of the words shown");
     assert.deepEqual([proposed?.proposal?.title, proposed?.proposal?.deliverables, proposed?.proposalState], ["AI agent market", [{ name: "market.md", required: true }], "open"]);
+    assert.deepEqual([proposed?.intent?.kind, proposed?.intent?.departments.map((d) => d.name), proposed?.intent?.route], ["MULTI_DEPARTMENT_MISSION", ["Research", "Legal"], { kind: "ceo" }]);
     assert.equal(Number((await h.sql("SELECT count(*) AS n FROM workforce.missions WHERE account_id = $1", [h.accountId as string]))[0]?.n), 0, "a proposal made no mission");
 
     const preview = (await b.get("/api/missions/target?kind=ceo")).body as MissionTargetPreview;
@@ -167,6 +178,8 @@ describe("CEO Chat: company-aware, the actual CEO answers with no tool, a propos
     assert.deepEqual([after.messages.find((m) => m.id === proposed?.id)?.proposalState, after.messages.find((m) => m.id === proposed?.id)?.missionId], ["given", missionId]);
     const m = (await b.get(`/api/missions/${missionId}`)).body as MissionDetail;
     assert.deepEqual([m.target?.kind, m.assignments.find((a) => a.parentId === null)?.employeeId], ["ceo", ids.An]);
+    const held = (await h.sql("SELECT delegation FROM workforce.missions WHERE account_id = $1 AND id = $2", [h.accountId as string, missionId]))[0]?.delegation as { departments: { name: string }[] };
+    assert.deepEqual(held.departments.map((d) => d.name), ["Research", "Legal"], "the CEO is held to the departments the owner confirmed");
     assert.deepEqual(m.origin, { kind: "ceo_chat", ref: id, externalRef: null, template: null, causalDepth: 0 }, "it came from this conversation");
     assert.ok(m.timeline.some((t) => /Given to the CEO from CEO Chat/.test(t.summary)), JSON.stringify(m.timeline.map((t) => t.summary)));
     assert.equal(code(await b.send("POST", `/api/executive/conversations/${id}/proposals/${proposed?.id}/dismiss`, {})), "proposal_not_open");

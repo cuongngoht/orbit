@@ -23,6 +23,18 @@ export interface AcceptedHandIn {
   files: { artifactId: string; name: string; kind: "deliverable" | "attachment"; mediaType: string; size: number; sha256: string }[];
 }
 
+// (0.8.2) A record as CEO Chat is given it (forCeo).
+export interface CeoRecordRow {
+  id: string;
+  title: string;
+  scope: RecordScope;
+  departmentName: string | null;
+  missionTitle: string;
+  producer: string;
+  acceptedAt: string;
+  text: string;
+}
+
 // A record as its publication reads it.
 export interface PublishingRecord {
   id: string;
@@ -325,6 +337,23 @@ export class RecordsRepository {
       files: files.map(fileOf),
       versions: versions.map((v): RecordVersion => ({ id: s(v.id), acceptedAt: iso(v.accepted_at), handoffRevision: Number(v.handoff_revision), missionId: s(v.mission_id), missionTitle: s(v.mission_title), publication: s(v.publication) as RecordPublicationState })),
     };
+  }
+
+  // (0.8.2) What CEO Chat may stand on for the owner's words: records PUBLISHED and INTERNAL only (a restricted record is
+  // people's alone, and one not published yet is not the company's record of it yet) -- those the words find first, by
+  // rank (`query`: a tsquery of plain words, as domain/context.ts makes it; null: none), then the latest of the rest.
+  // Each with what it says: its hand-in's summary, else the text read from its files, cut to `text` characters.
+  async forCeo(orbitId: string, query: string | null, limits: { matched: number; latest: number; text: number }): Promise<CeoRecordRow[]> {
+    const columns = `d.id, d.title, d.scope, dd.name AS department_name, m.title AS mission_title, pe.name AS producer_name, d.accepted_at,
+            left(coalesce(nullif(btrim(d.summary), ''), d.excerpt, ''), $2) AS text`;
+    const from = `FROM records.documents d
+       JOIN workforce.missions m ON m.account_id = d.account_id AND m.id = d.mission_id
+       JOIN workforce.employees pe ON pe.account_id = d.account_id AND pe.id = d.producer_employee_id
+       LEFT JOIN workforce.departments dd ON dd.account_id = d.account_id AND dd.id = d.department_id
+      WHERE d.account_id = $1 AND d.publication = 'published' AND d.classification = 'internal'`;
+    const matched = query === null ? [] : await this.db.query(`SELECT ${columns} ${from} AND d.search @@ to_tsquery('simple', $3) ORDER BY ts_rank(d.search, to_tsquery('simple', $3)) DESC, d.accepted_at DESC, d.id DESC LIMIT $4`, [orbitId, limits.text, query, limits.matched]);
+    const latest = await this.db.query(`SELECT ${columns} ${from} AND NOT (d.id = ANY($3::uuid[])) ORDER BY d.accepted_at DESC, d.id DESC LIMIT $4`, [orbitId, limits.text, matched.map((r) => s(r.id)), limits.latest]);
+    return [...matched, ...latest].map((r) => ({ id: s(r.id), title: s(r.title), scope: s(r.scope) as RecordScope, departmentName: maybe(r.department_name), missionTitle: s(r.mission_title), producer: s(r.producer_name), acceptedAt: iso(r.accepted_at), text: s(r.text) }));
   }
 
   async file(orbitId: string, recordId: string, fileId: string): Promise<RecordFile | null> {

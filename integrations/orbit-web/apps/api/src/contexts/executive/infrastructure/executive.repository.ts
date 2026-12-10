@@ -3,8 +3,9 @@
 // events. Every read and write is scoped by the account; a message's place is taken from its conversation's row in the
 // transaction that writes it, so two messages never share one.
 import { Inject, Injectable } from "@nestjs/common";
-import type { AnyExecutiveEvent, DurableExecutiveEventType, EventDataMap, ExecutiveConversationSummary, ExecutiveMessage, ExecutiveMissionLink, ExecutiveReport, ExecutiveTurn, ExecutiveTurnKind, ExecutiveTurnState, MissionProposal, ProposalState } from "@orbit-web/contracts";
+import type { AnyExecutiveEvent, DurableExecutiveEventType, EventDataMap, ExecutiveConversationSummary, ExecutiveIntent, ExecutiveMessage, ExecutiveMissionLink, ExecutiveReport, ExecutiveTurn, ExecutiveTurnKind, ExecutiveTurnState, MissionProposal, ProposalState } from "@orbit-web/contracts";
 import { Db, jsonParam, type Row } from "../../../infra/db/db.js";
+import { labelsOf, type ContextLabels } from "../domain/context.js";
 
 const iso = (v: unknown): string | null => (v === null || v === undefined ? null : new Date(String(v)).toISOString());
 const strOrNull = (v: unknown): string | null => (v === null || v === undefined ? null : String(v));
@@ -37,6 +38,7 @@ export interface NewMessage {
   report?: ExecutiveReport | null;
   proposal?: MissionProposal | null;
   proposalNote?: string | null;
+  intent?: ExecutiveIntent | null;
   missionId?: string | null;
   turnId?: string | null;
   noticeKey?: string | null;
@@ -60,6 +62,8 @@ export interface TurnRecord {
   code: string | null;
   detail: string | null;
   records: string[];
+  // (0.8.2) What each label the turn gave the CEO names (read back when its answer is kept).
+  labels: ContextLabels;
   createdAt: string;
   startedAt: string | null;
   endedAt: string | null;
@@ -96,6 +100,7 @@ export const turnOf = (r: Row): TurnRecord => ({
   code: strOrNull(r.code),
   detail: strOrNull(r.detail),
   records: Array.isArray((r.context as { records?: unknown } | null)?.records) ? ((r.context as { records: unknown[] }).records.map(String)) : [],
+  labels: labelsOf((r.context as { labels?: unknown } | null)?.labels),
   createdAt: iso(r.created_at) as string,
   startedAt: iso(r.started_at),
   endedAt: iso(r.ended_at),
@@ -145,6 +150,7 @@ export function messageView(r: Row, currentAppointmentId: string | null): Execut
     proposal: (r.proposal as MissionProposal | null) ?? null,
     proposalState: (strOrNull(r.proposal_state) as ProposalState | null) ?? null,
     proposalNote: strOrNull(r.proposal_note),
+    intent: (r.intent as ExecutiveIntent | null | undefined) ?? null,
     missionId: strOrNull(r.mission_id),
     turnId: strOrNull(r.turn_id),
     createdAt: iso(r.created_at) as string,
@@ -196,8 +202,8 @@ export class ExecutiveRepository {
     );
     if (place === null) throw new Error(`no conversation ${m.conversationId}`);
     return this.db.one(
-      `INSERT INTO executive.messages (id, account_id, conversation_id, position, role, author_name, user_id, employee_id, appointment_id, appointment_revision, text, partial, model, effort, report, proposal, proposal_state, proposal_note, mission_id, turn_id, notice_key, created_at)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15::jsonb, $16::jsonb, $17, $18, $19, $20, $21, $22) RETURNING *`,
+      `INSERT INTO executive.messages (id, account_id, conversation_id, position, role, author_name, user_id, employee_id, appointment_id, appointment_revision, text, partial, model, effort, report, proposal, proposal_state, proposal_note, mission_id, turn_id, notice_key, created_at, intent)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15::jsonb, $16::jsonb, $17, $18, $19, $20, $21, $22, $23::jsonb) RETURNING *`,
       [
         m.id,
         m.orbitId,
@@ -221,6 +227,7 @@ export class ExecutiveRepository {
         m.turnId ?? null,
         m.noticeKey ?? null,
         m.at,
+        m.intent === undefined || m.intent === null ? null : jsonParam(m.intent),
       ],
     );
   }
@@ -285,7 +292,7 @@ export class ExecutiveRepository {
     return row === null ? null : turnOf(row);
   }
 
-  async updateTurn(orbitId: string, id: string, from: readonly ExecutiveTurnState[], set: { state?: ExecutiveTurnState; requestMessageId?: string; responseMessageId?: string; runId?: string; waitingReason?: string | null; code?: string | null; detail?: string | null; records?: string[]; startedAt?: string; endedAt?: string }): Promise<TurnRecord | null> {
+  async updateTurn(orbitId: string, id: string, from: readonly ExecutiveTurnState[], set: { state?: ExecutiveTurnState; requestMessageId?: string; responseMessageId?: string; runId?: string; waitingReason?: string | null; code?: string | null; detail?: string | null; context?: { records: string[]; labels: ContextLabels }; startedAt?: string; endedAt?: string }): Promise<TurnRecord | null> {
     const sets = ["updated_at = now()", "version = version + 1"];
     const params: unknown[] = [orbitId, id, [...from]];
     const add = (sql: string, v: unknown) => {
@@ -299,7 +306,7 @@ export class ExecutiveRepository {
     if (set.waitingReason !== undefined) add("waiting_reason = ?", set.waitingReason);
     if (set.code !== undefined) add("code = ?", set.code);
     if (set.detail !== undefined) add("detail = ?", set.detail === null ? null : set.detail.slice(0, 2000));
-    if (set.records !== undefined) add("context = ?::jsonb", jsonParam({ records: set.records }));
+    if (set.context !== undefined) add("context = ?::jsonb", jsonParam(set.context));
     if (set.startedAt !== undefined) add("started_at = ?", set.startedAt);
     if (set.endedAt !== undefined) add("ended_at = ?", set.endedAt);
     const row = await this.db.one(`UPDATE executive.turns SET ${sets.join(", ")} WHERE account_id = $1 AND id = $2 AND state = ANY($3) RETURNING *`, params as never);

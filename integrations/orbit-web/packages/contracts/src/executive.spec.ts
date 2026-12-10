@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { checkExecutiveMission, checkExecutiveReport, checkExecutiveText, checkHiringRequest, checkMissionFields, checkStaffingPlan, EXECUTIVE_LIMITS, STAFFING_LIMITS } from "./executive.js";
+import { checkExecutiveMission, checkExecutiveReport, checkExecutiveText, checkHiringRequest, checkMissionFields, checkStaffingPlan, EXECUTIVE_INTENTS, EXECUTIVE_LIMITS, isMissionIntent, OPERATIONAL_ACTION_PAGES, OPERATIONAL_ACTIONS, STAFFING_LIMITS } from "./executive.js";
 import { DEFAULT_PRESETS } from "./resources.js";
 
 const ID = "c1000000-0000-4000-8000-000000000001";
@@ -24,15 +24,25 @@ test("work for the CEO: a mission's own fields, checked as the mission will be, 
   const seen = { employeeId: ID, appointmentId: ID, appointmentRevision: 1 };
   const ok = checkExecutiveMission({ proposalMessageId: ID, mission, expectedAssignee: seen });
   assert.ok(ok.ok);
-  assert.deepEqual(ok.value, { proposalMessageId: ID, mission, expectedAssignee: seen });
+  assert.deepEqual(ok.value, { proposalMessageId: ID, mission: { ...mission, repositories: [] }, expectedAssignee: seen, confirmDuplicate: false });
   assert.ok(checkExecutiveMission({ mission, expectedAssignee: seen }).ok, "no proposal: the owner's own words");
+  // (0.8.2) The owner confirms a mission like one still open, and the company's repositories it brings are a mission's own.
+  const confirmed = checkExecutiveMission({ proposalMessageId: ID, mission: { ...mission, repositories: [{ source: "github", id: "octo/app", branch: null }] }, expectedAssignee: seen, confirmDuplicate: true });
+  assert.ok(confirmed.ok && confirmed.value.confirmDuplicate && confirmed.value.mission.repositories.length === 1, JSON.stringify(confirmed));
+  assert.equal(checkExecutiveMission({ mission, expectedAssignee: seen, confirmDuplicate: "yes" }).ok, false, "a confirmation is true or false");
   for (const sneaky of [{ target: { kind: "employee", employeeId: ID } }, { targetEmployeeId: ID }, { execution: { model: "opus" } }, { whenBusy: "reject" }]) {
     const r = checkExecutiveMission({ proposalMessageId: null, mission: { ...mission, ...sneaky }, expectedAssignee: seen });
     assert.equal(r.ok, false, JSON.stringify(sneaky));
   }
   assert.equal(checkExecutiveMission({ proposalMessageId: null, mission }).ok, false, "who the owner saw is required");
   assert.equal(checkMissionFields({ ...mission, goal: "" }).ok, false);
-  assert.deepEqual(checkMissionFields({ goal: "Close the books." }), { ok: true, value: { title: "Close the books.", goal: "Close the books.", deliverables: [], acceptanceCriteria: [], deadline: null, priority: 5 } });
+  assert.deepEqual(checkMissionFields({ goal: "Close the books." }), { ok: true, value: { title: "Close the books.", goal: "Close the books.", deliverables: [], acceptanceCriteria: [], deadline: null, priority: 5, repositories: [] } });
+});
+
+test("an answer's intent: its kinds, the intents that propose work, and the pages where a person makes an operational change", () => {
+  assert.deepEqual([...EXECUTIVE_INTENTS], ["DIRECT_ANSWER", "RETRIEVE_EXISTING_RECORD", "FOLLOW_UP_EXISTING_MISSION", "CLARIFICATION_REQUIRED", "SINGLE_DEPARTMENT_MISSION", "MULTI_DEPARTMENT_MISSION", "OPERATIONAL_ACTION_PROPOSAL"]);
+  assert.deepEqual(EXECUTIVE_INTENTS.filter(isMissionIntent), ["SINGLE_DEPARTMENT_MISSION", "MULTI_DEPARTMENT_MISSION"], "only a plan of departments proposes work");
+  for (const kind of OPERATIONAL_ACTIONS) assert.match(OPERATIONAL_ACTION_PAGES[kind].href, /^#\//, `${kind} is a page of the app`);
 });
 
 const EXECUTION = { runtime: "claude", connectionId: ID, model: "claude-sonnet-5-5", effort: "medium", webSearch: false, orbitPlugin: false };

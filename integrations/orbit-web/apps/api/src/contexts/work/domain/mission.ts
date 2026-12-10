@@ -5,7 +5,10 @@
 // (0.8.2) It keeps where it came from (domain/origin.ts), and its completion is ONE fact: MissionCompleted, raised in the
 // transaction that accepted its root assignment's hand-in -- naming that hand-in (its id, revision and digest), who
 // accepted it, and the origin and template it was made from -- for whatever acts on an accepted outcome.
-import type { AcceptanceMode, Deliverable, MissionState } from "@orbit-web/contracts";
+//
+// (0.8.2) A mission given from a CEO's plan of several departments keeps the plan the owner confirmed (`delegation`): its
+// root gives parts only to those departments (domain/authority.ts). It is fixed when the mission is made.
+import type { AcceptanceMode, Deliverable, MissionDelegation, MissionState } from "@orbit-web/contracts";
 import { AccountOwned, conflictWith, type OrbitId, type RaisedEvent } from "../../shared/domain.js";
 import type { OriginRecord } from "./origin.js";
 
@@ -34,6 +37,7 @@ export interface MissionData {
   priority: number;
   planRevision: number;
   origin: OriginRecord;
+  delegation: MissionDelegation | null;
   createdAt: string;
   updatedAt: string;
   version: number;
@@ -50,8 +54,8 @@ export class Mission extends AccountOwned {
     return new Mission({ ...d });
   }
 
-  static create(o: Omit<MissionData, "state" | "planRevision" | "updatedAt" | "version">): Mission {
-    const m = new Mission({ ...o, state: "open", planRevision: 1, updatedAt: o.createdAt, version: 0 });
+  static create(o: Omit<MissionData, "state" | "planRevision" | "updatedAt" | "version" | "delegation"> & { delegation?: MissionDelegation | null }): Mission {
+    const m = new Mission({ ...o, delegation: o.delegation ?? null, state: "open", planRevision: 1, updatedAt: o.createdAt, version: 0 });
     m.raise("MissionCreated", { title: o.title, deadline: o.deadline, scheduleId: o.origin.scheduleId, occurrenceId: o.origin.occurrenceId, originKind: o.origin.kind, templateId: o.origin.template?.id ?? null, templateRevision: o.origin.template?.revision ?? null });
     return m;
   }

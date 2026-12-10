@@ -12,9 +12,14 @@
 //             plan out at once on the owner's authority, within the request's bounds (POST /api/executive/staffing);
 //   draft     a PROFILE DRAFT: the CEO drafts one employee's profile from the owner's description of the job; it only
 //             fills a form the owner reviews (Hire, an employee's profile), and hires nobody (POST /api/executive/drafts).
+//   decide    (0.8.2) every answer says what it IS, in one ```orbit-intent``` block the server reads: an answer, a record
+//             already accepted, a mission already given, a question back, work for one department or several (each with
+//             its own contribution and deliverable), or an operational change a PERSON makes. It names what it stands
+//             on by the labels Orbit gave that turn (R# a record, M# a mission, D# a department, G# a repository): the
+//             server maps them to what they name, and the model never sees an id.
 import { checkResourceProfile, type ResourceProfile } from "./resources.js";
 import type { Checked } from "./validate.js";
-import { checkCreateMission, checkExecutionProfile, isWorkforceId, WORKFORCE_LIMITS, type CreateMissionRequest, type Deliverable, type Employment, type ExecutionProfile, type ExecutionSources, type ExpectedAssignee } from "./workforce.js";
+import { checkCreateMission, checkExecutionProfile, isWorkforceId, WORKFORCE_LIMITS, type CreateMissionRequest, type Deliverable, type Employment, type ExecutionProfile, type ExecutionSources, type ExpectedAssignee, type MissionRepositoryRequest, type MissionTarget } from "./workforce.js";
 
 export const EXECUTIVE_LIMITS = {
   textLength: 8000,
@@ -76,7 +81,8 @@ export interface ExecutiveConversationList {
 
 export type ExecutiveRole = "owner" | "ceo" | "system";
 
-// What the CEO proposed: a mission's own fields, checked like a mission (an invalid one is not kept).
+// What the CEO proposed: a mission's own fields, checked like a mission (an invalid one is not kept) -- and the company's
+// registered repositories it brings (named by the CEO with the G# labels it was given; empty: none).
 export interface MissionProposal {
   title: string;
   goal: string;
@@ -84,6 +90,89 @@ export interface MissionProposal {
   acceptanceCriteria: string[];
   deadline: string | null;
   priority: number;
+  repositories: MissionRepositoryRequest[];
+}
+
+// ---- what an answer is (0.8.2) ------------------------------------------------------------------------------------------
+
+export const EXECUTIVE_INTENTS = ["DIRECT_ANSWER", "RETRIEVE_EXISTING_RECORD", "FOLLOW_UP_EXISTING_MISSION", "CLARIFICATION_REQUIRED", "SINGLE_DEPARTMENT_MISSION", "MULTI_DEPARTMENT_MISSION", "OPERATIONAL_ACTION_PROPOSAL"] as const;
+export type ExecutiveIntentKind = (typeof EXECUTIVE_INTENTS)[number];
+
+// The intents that propose work: the only ones a mission the CEO writes is kept with.
+export const MISSION_INTENTS: readonly ExecutiveIntentKind[] = ["SINGLE_DEPARTMENT_MISSION", "MULTI_DEPARTMENT_MISSION"];
+export const isMissionIntent = (kind: ExecutiveIntentKind): boolean => MISSION_INTENTS.includes(kind);
+
+// What the CEO may PROPOSE that a person changes -- and never changes itself: each kind is the page where a person does
+// it (the CEO never raises a budget, changes a policy, grants access, hires or schedules on its own).
+export const OPERATIONAL_ACTIONS = ["budget", "access", "policy", "staffing", "schedule", "settings"] as const;
+export type OperationalActionKind = (typeof OPERATIONAL_ACTIONS)[number];
+export const OPERATIONAL_ACTION_PAGES: Readonly<Record<OperationalActionKind, { page: string; href: string }>> = {
+  budget: { page: "Settings → Compute & storage", href: "#/settings/compute" },
+  access: { page: "Company settings → Access", href: "#/office/company/access" },
+  policy: { page: "Governance → Policy", href: "#/governance/policy" },
+  staffing: { page: "Office → Workforce", href: "#/office/workforce" },
+  schedule: { page: "Automation → Schedules", href: "#/office/automation/schedules" },
+  settings: { page: "Company settings", href: "#/office/company" },
+};
+
+// How much an intent may hold, so a model's block cannot grow what is kept.
+export const INTENT_LIMITS = {
+  records: 10,
+  missions: 10,
+  // A plan's departments: a mission that needs more is given to the CEO in parts.
+  departments: 8,
+  contributionLength: 400,
+  deliverableLength: 160,
+  questionLength: 1000,
+  summaryLength: 600,
+  rationaleLength: 600,
+  notes: 10,
+} as const;
+
+// What stands in the way of giving a mission plan -- found when the answer is kept, and found again when the owner gives
+// it (what was found then may have changed since). `blocking` ones refuse giving it; a mission like one still open is
+// given only when the owner confirms it is not the same work.
+export const PLAN_PROBLEMS = ["department_gone", "no_manager", "appointment_suspended", "repository_not_registered", "repository_not_readable", "duplicate_mission"] as const;
+export type PlanProblemCode = (typeof PLAN_PROBLEMS)[number];
+
+export interface PlanProblem {
+  code: PlanProblemCode;
+  message: string;
+  blocking: boolean;
+  departmentId: string | null;
+  missionId: string | null;
+}
+
+// What the CEO decided its answer is. No block, or one that did not read: an answer only (`notes` says why).
+export interface ExecutiveIntent {
+  kind: ExecutiveIntentKind;
+  // The accepted records it stands on (R#) -- what was accepted and when: history, never what is true now.
+  records: { label: string; id: string; title: string; acceptedAt: string; href: string }[];
+  // The missions it follows up or points to (M#), as they stood when it answered.
+  missions: { label: string; id: string; title: string; state: string; href: string }[];
+  // A mission plan's departments (D#), each with the distinct contribution and deliverable it is chosen for.
+  departments: { label: string; id: string; name: string; contribution: string; deliverable: string }[];
+  // CLARIFICATION_REQUIRED: what the owner is asked.
+  question: string | null;
+  // OPERATIONAL_ACTION_PROPOSAL: what a person would change, and the page where they do it.
+  action: { kind: OperationalActionKind; summary: string; page: string; href: string } | null;
+  // Why the CEO chose so (its departments before their availability).
+  rationale: string | null;
+  // What Orbit left out of what the CEO wrote (a label it was not given, a plan that did not read).
+  notes: string[];
+  // A mission plan's problems when the answer was kept (they are checked again when it is given).
+  problems: PlanProblem[];
+  // Where giving the proposal sends it: one department -- that department (its manager); several -- the CEO, held to
+  // them; null: no plan (nothing to give).
+  route: MissionTarget | null;
+}
+
+// The plan a mission given from CEO Chat carries (MULTI_DEPARTMENT_MISSION): the departments the owner confirmed, each
+// with its contribution and deliverable. Its root -- the CEO -- gives parts only to these departments.
+export interface MissionDelegation {
+  departments: { departmentId: string; name: string; contribution: string; deliverable: string }[];
+  confirmedBy: string;
+  confirmedAt: string;
 }
 
 export const PROPOSAL_STATES = ["open", "given", "dismissed"] as const;
@@ -120,6 +209,8 @@ export interface ExecutiveMessage {
   proposalState: ProposalState | null;
   // Why a proposal the CEO wrote was not kept (it did not read as a mission).
   proposalNote: string | null;
+  // (0.8.2) What a CEO's answer is (null: the owner's, Orbit's, or an answer cut off).
+  intent: ExecutiveIntent | null;
   missionId: string | null;
   turnId: string | null;
   createdAt: string;
@@ -188,14 +279,16 @@ export interface ExecutiveSent {
   turn: ExecutiveTurn;
 }
 
-export type ExecutiveMissionFields = Pick<Required<CreateMissionRequest>, "goal" | "deliverables" | "acceptanceCriteria" | "deadline" | "priority"> & { title: string };
+export type ExecutiveMissionFields = Pick<Required<CreateMissionRequest>, "goal" | "deliverables" | "acceptanceCriteria" | "deadline" | "priority" | "repositories"> & { title: string };
 
-// POST …/missions: a mission for the CEO from this conversation -- its proposal (or the owner's own words: no proposal),
-// held to the responsible the owner saw.
+// POST …/missions: a mission from this conversation -- its proposal (or the owner's own words: no proposal, for the
+// CEO), held to the responsible the owner saw: where the proposal's plan routes it (one department: its manager; several:
+// the CEO). `confirmDuplicate`: the owner saw the open missions like it, and gives it all the same.
 export interface ExecutiveMissionRequest {
   proposalMessageId: string | null;
   mission: ExecutiveMissionFields;
   expectedAssignee: ExpectedAssignee;
+  confirmDuplicate?: boolean;
 }
 
 const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
@@ -221,18 +314,19 @@ export function checkExecutiveReport(body: unknown): Checked<{ kind: ExecutiveRe
 
 // A mission's fields, checked as the mission itself will be (checkCreateMission, the CEO as its target).
 export function checkMissionFields(v: unknown): Checked<ExecutiveMissionFields> {
-  if (!isRecord(v)) return { ok: false, errors: ["mission must be { title, goal, deliverables, acceptanceCriteria, deadline, priority }"] };
-  const extra = Object.keys(v).filter((k) => !["title", "goal", "deliverables", "acceptanceCriteria", "deadline", "priority"].includes(k));
+  if (!isRecord(v)) return { ok: false, errors: ["mission must be { title, goal, deliverables, acceptanceCriteria, deadline, priority, repositories }"] };
+  const extra = Object.keys(v).filter((k) => !["title", "goal", "deliverables", "acceptanceCriteria", "deadline", "priority", "repositories"].includes(k));
   if (extra.length > 0) return { ok: false, errors: extra.map((k) => `mission.${k} is not a field of a mission given from CEO Chat`) };
   const c = checkCreateMission({ ...v, target: { kind: "ceo" } });
   if (!c.ok) return c;
-  return { ok: true, value: { title: c.value.title, goal: c.value.goal, deliverables: c.value.deliverables, acceptanceCriteria: c.value.acceptanceCriteria, deadline: c.value.deadline, priority: c.value.priority } };
+  return { ok: true, value: { title: c.value.title, goal: c.value.goal, deliverables: c.value.deliverables, acceptanceCriteria: c.value.acceptanceCriteria, deadline: c.value.deadline, priority: c.value.priority, repositories: c.value.repositories ?? [] } };
 }
 
 export function checkExecutiveMission(body: unknown): Checked<ExecutiveMissionRequest> {
   if (!isRecord(body)) return NOT_OBJECT;
-  const errors = Object.keys(body).filter((k) => !["proposalMessageId", "mission", "expectedAssignee"].includes(k)).map((k) => `${k} is not a field of this request`);
+  const errors = Object.keys(body).filter((k) => !["proposalMessageId", "mission", "expectedAssignee", "confirmDuplicate"].includes(k)).map((k) => `${k} is not a field of this request`);
   if (!(body.proposalMessageId === null || body.proposalMessageId === undefined || isWorkforceId(body.proposalMessageId))) errors.push("proposalMessageId must be a message id or null");
+  if (!(body.confirmDuplicate === undefined || typeof body.confirmDuplicate === "boolean")) errors.push("confirmDuplicate must be true or false");
   const mission = checkMissionFields(body.mission);
   if (!mission.ok) errors.push(...mission.errors);
   const e = body.expectedAssignee;
@@ -240,7 +334,7 @@ export function checkExecutiveMission(body: unknown): Checked<ExecutiveMissionRe
   if (!expected) errors.push("expectedAssignee must be { employeeId, appointmentId, appointmentRevision }: who the owner saw responsible");
   if (errors.length > 0 || !mission.ok) return { ok: false, errors };
   const x = e as { employeeId: string; appointmentId: string | null; appointmentRevision: number | null };
-  return { ok: true, value: { proposalMessageId: (body.proposalMessageId as string | null | undefined) ?? null, mission: mission.value, expectedAssignee: { employeeId: x.employeeId, appointmentId: x.appointmentId, appointmentRevision: x.appointmentRevision } } };
+  return { ok: true, value: { proposalMessageId: (body.proposalMessageId as string | null | undefined) ?? null, mission: mission.value, expectedAssignee: { employeeId: x.employeeId, appointmentId: x.appointmentId, appointmentRevision: x.appointmentRevision }, confirmDuplicate: body.confirmDuplicate === true } };
 }
 
 // ---- staffing: a hiring request, the CEO's plan, what was carried out -------------------------------------------------

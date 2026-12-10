@@ -111,6 +111,8 @@ import { OfficeController } from "./workforce/presentation/office.controller.js"
 import { CONVERSATION_DISPATCH } from "./execution/application/conversation-dispatch.port.js";
 import { WorkerSignals } from "./execution/application/worker-signals.js";
 import { ConversationRunRepository } from "./execution/infrastructure/conversation-runs.repository.js";
+import { ExecutiveContext } from "./executive/application/executive-context.js";
+import { ExecutivePlans } from "./executive/application/executive-plans.js";
 import { ExecutiveReports } from "./executive/application/executive-reports.js";
 import { ExecutiveService } from "./executive/application/executive.service.js";
 import { ExecutiveNotices } from "./executive/application/notices.consumer.js";
@@ -312,6 +314,8 @@ const PROVIDERS: Provider[] = [
   ExecutiveStream,
   ExecutiveTurns,
   ExecutiveReports,
+  ExecutiveContext,
+  ExecutivePlans,
   StaffingRepository,
   StaffingRunner,
   DraftRepository,

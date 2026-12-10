@@ -27,8 +27,8 @@ Codex, Google Antigravity -- each with a login or an API key of its own: never t
   department performance**.
 - **Objectives (`#/objectives`)**: company and department OKRs with manual or live-performance key results, scheduled
   and on-demand evaluations, and governed work proposals that create missions on acceptance.
-- **[CEO Chat](#ceo-chat)**: once your company exists, talk to its AI CEO -- ask about the company, discuss ideas, and
-  give it work, which it hands to the departments.
+- **[CEO Chat](#ceo-chat)**: once your company exists, talk to its AI CEO -- ask about the company and its accepted
+  records, discuss ideas, and give it work, which goes only to the departments it needs.
 - **[Governance](#governance)**: each account's policy, approvals and hash-chained audit record.
 
 ![Orbit Web workspace for Chat / Coding and Research](docs/images/workspace-chat.png)
@@ -938,13 +938,27 @@ Office's own hire and appointment dialogs; nobody is appointed for you.
 - **Talk.** Ask, discuss, think aloud: the CEO answers on its own connection, model and effort, with NO tool (it runs
   no command and reads no company system). Its answer is a run of the CEO like any other: while the CEO's own work runs,
   your message waits and the page says why; while the CEO only waits for its departments, it answers at once.
+- **What it answers from.** Before each answer Orbit gives the CEO what the company knows for your words: the accepted
+  records that match them (the company's and its departments' -- published and *internal* only: a record you marked
+  *restricted* and every employee's private desk are never given), the missions open and lately ended, each department
+  (what it is responsible for, its manager and people, what it may read, its work and reviews, its last 30 days, its
+  objectives), the registered repositories and the capacity there is -- each fact under a label, never an id. The CEO
+  cites the records it stands on (*[R1]*, a link to the record on the CEO Desk, with when it was accepted: history, not
+  what is true now) and says what its answer is: an answer, a record, a follow-up of a mission (linked, nothing new
+  made), a question for you, a mission plan, or a change only you make (a budget, access, a policy, staffing, a
+  schedule, a setting -- shown with a link to the page where you make it; the CEO changes none of it).
 - **Orbit's records.** The quick actions (*Company status*, *Active missions*, *Department performance*, *Resource
   usage*, *Pending decisions*) show Orbit's own records, labelled as such -- available even when the CEO is busy or
   cannot answer.
-- **Work.** When you ask for work, the CEO proposes a mission (title, goal, deliverables, criteria). Nothing happens
-  until you press **Give it to the CEO**: the mission goes to the CEO in office exactly as from the Office (who you saw
-  responsible, queued if the CEO is busy), the CEO gives it to its departments, and the conversation is told as it is
-  handed in, accepted, blocked or cancelled. *Assign work* gives the CEO work in your own words.
+- **Work.** When you ask for work, the CEO proposes a mission (title, goal, deliverables, criteria, the repositories it
+  brings) with the departments it chose -- by what they are responsible for and may read before who is free -- each
+  with its own contribution and deliverable, and why. Nothing happens until you give it, exactly as from the Office
+  (who you saw responsible, queued if busy): work for ONE department goes straight to that department's manager
+  (**Give it to Research**), with no CEO run; work for SEVERAL goes to the CEO (**Give it to the CEO**), which may give
+  parts only to the departments you confirmed, each for its own part. A plan a department cannot carry (no manager in
+  office, a repository it may not read) says so and cannot be given; one like a mission still open asks you first
+  whether it is the same work; a proposal is given once. The conversation is told as the work is handed in, accepted,
+  blocked or cancelled. *Assign work* gives the CEO work in your own words.
 - **A new CEO.** Replacing the CEO keeps every conversation; what the former CEO said stays theirs, and an answer it had
   not started is not answered by the new one (*Ask again* asks the new CEO).
 - **Recruit.** One request staffs the company: say what it needs, for one department or the whole company, and choose

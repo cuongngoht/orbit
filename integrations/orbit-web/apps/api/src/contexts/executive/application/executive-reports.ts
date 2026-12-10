@@ -15,7 +15,7 @@ import { recordLines, reportOf, type CompanyRecords, type PersonRecord } from ".
 const DOING: Record<ActivityKind, string> = { work: "Executing its work", review: "Reviewing its team's parts", answer: "Answering its team", conversation: "Answering in CEO Chat" };
 
 // What the office says an employee is doing now, from its operational status (0.8.2): executing only with a live run.
-function stateOf(e: EmployeeCard): string {
+export function employeeState(e: EmployeeCard): string {
   const o = e.operational;
   if (o.activity !== null) return DOING[o.activity.kind];
   if (o.waiting !== null) {
@@ -26,7 +26,7 @@ function stateOf(e: EmployeeCard): string {
   return o.state === "available" ? "Available" : "Not ready";
 }
 
-const person = (e: EmployeeCard): PersonRecord => ({ name: e.name, state: stateOf(e), work: e.holding?.title ?? null });
+const person = (e: EmployeeCard): PersonRecord => ({ name: e.name, state: employeeState(e), work: e.holding?.title ?? null });
 
 const vcpu = (m: number): string => `${(m / 1000).toFixed(m % 1000 === 0 ? 0 : 1)} vCPU`;
 

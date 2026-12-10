@@ -1,9 +1,11 @@
 // CEO CHAT's cards: a report of Orbit's records (never the CEO's words), a mission the CEO proposed (inert until the
-// owner gives it: the existing mission creation, held to who the owner saw responsible), and a mission given from the
-// conversation, followed live from its own record.
+// owner gives it: the existing mission creation, held to who the owner saw responsible -- where its PLAN sends it, with
+// the departments the CEO chose and what stands in the way, 0.8.2), what an answer is (the records it stands on, the
+// missions it follows up, a change only a person makes), and a mission given from the conversation, followed live from
+// its own record.
 import { Badge, Button, Field, Input, Link, MessageBar, MessageBarBody, Spinner, Text, Textarea, makeStyles, tokens } from "@fluentui/react-components";
-import { Briefcase20Regular, Checkmark16Regular, DataBarVertical20Regular } from "@fluentui/react-icons";
-import { checkMissionFields, type ExecutiveMessage, type ExecutiveReport, type ExpectedAssignee, type MissionDetail, type MissionTargetPreview } from "@orbit-web/contracts";
+import { Briefcase20Regular, Checkmark16Regular, DataBarVertical20Regular, Lightbulb20Regular } from "@fluentui/react-icons";
+import { checkMissionFields, type ExecutiveIntent, type ExecutiveMessage, type ExecutiveReport, type ExpectedAssignee, type MissionDetail, type MissionTarget, type MissionTargetPreview } from "@orbit-web/contracts";
 import { useEffect, useRef, useState } from "react";
 import { useI18n } from "../../i18n";
 import { ApiError, errorCode, errorText, newIdempotencyKey } from "../../services/api";
@@ -70,11 +72,17 @@ const linesOf = (v: string): string[] =>
     .filter((l) => l.length > 0);
 
 // A mission the CEO proposed: edited, then given in one click -- held to who the owner saw responsible (the API refuses
-// target_changed when that moved, and the card reads who is responsible now).
+// target_changed when that moved, and the card reads who is responsible now). (0.8.2) It goes where its plan sends it:
+// one department -- to that department's manager; several -- to the CEO, who gives each department only its part.
 export function MissionProposalCard({ conversationId, message, canAssign, onGiven }: { conversationId: string; message: ExecutiveMessage; canAssign: boolean; onGiven?: (missionId: string) => void }) {
   const { t } = useI18n();
   const s = useStyles();
   const p = message.proposal;
+  const intent = message.intent;
+  const route: MissionTarget = intent?.route ?? { kind: "ceo" };
+  const routeKey = route.kind === "department" ? `department:${route.departmentId}` : route.kind;
+  const department = route.kind === "department" ? (intent?.departments.find((d) => d.id === route.departmentId) ?? null) : null;
+  const [duplicate, setDuplicate] = useState<string | null>(null);
   const [title, setTitle] = useState(p?.title ?? "");
   const [goal, setGoal] = useState(p?.goal ?? "");
   const [deliverables, setDeliverables] = useState((p?.deliverables ?? []).map((d) => d.name).join("\n"));
@@ -95,20 +103,21 @@ export function MissionProposalCard({ conversationId, message, canAssign, onGive
     if (!open) return undefined;
     let current = true;
     office
-      .targetPreview({ kind: "ceo" })
+      .targetPreview(route)
       .then((v) => current && setPreview(v))
       .catch(() => current && setPreview(null));
     return () => {
       current = false;
     };
-  }, [open, round]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- the route is read by its key: one plan, one target
+  }, [open, round, routeKey]);
 
   if (p === null) return null;
   if (!open)
     return (
       <div className={s.row}>
         <Badge appearance="tint" color={message.proposalState === "given" ? "success" : "informative"} icon={message.proposalState === "given" ? <Checkmark16Regular /> : undefined}>
-          {message.proposalState === "given" ? t("executive.proposal.given") : t("executive.proposal.dismissedState")}
+          {message.proposalState !== "given" ? t("executive.proposal.dismissedState") : department !== null ? t("executive.proposal.givenTo", { name: department.name }) : t("executive.proposal.given")}
         </Badge>
         <Text size={200} className={s.muted}>
           {p.title}
@@ -118,20 +127,22 @@ export function MissionProposalCard({ conversationId, message, canAssign, onGive
 
   const responsible = preview?.responsible ?? null;
   const expected: ExpectedAssignee | null = responsible === null ? null : { employeeId: responsible.employeeId, appointmentId: responsible.appointmentId, appointmentRevision: responsible.appointmentRevision };
-  const give = async () => {
+  // `notSame`: the owner says a mission like it still open is not the same work (after the API said one is).
+  const give = async (notSame = false) => {
     if (expected === null) return;
-    const mission = { title: title.trim(), goal: goal.trim(), deliverables: linesOf(deliverables).map((name) => ({ name, required: true })), acceptanceCriteria: linesOf(criteria), deadline: p.deadline, priority: p.priority };
+    const mission = { title: title.trim(), goal: goal.trim(), deliverables: linesOf(deliverables).map((name) => ({ name, required: true })), acceptanceCriteria: linesOf(criteria), deadline: p.deadline, priority: p.priority, repositories: p.repositories };
     const checked = checkMissionFields(mission);
     if (!checked.ok) {
       setProblem(checked.errors.join("; "));
       return;
     }
-    const body = { proposalMessageId: message.id, mission: checked.value, expectedAssignee: expected };
+    const body = { proposalMessageId: message.id, mission: checked.value, expectedAssignee: expected, ...(notSame ? { confirmDuplicate: true } : {}) };
     const text = JSON.stringify(body);
     const key = sent.current?.body === text ? sent.current.key : newIdempotencyKey();
     sent.current = { body: text, key };
     setBusy(true);
     setProblem(null);
+    setDuplicate(null);
     try {
       const made = await executive.give(conversationId, body, key);
       onGiven?.(made.missionId);
@@ -141,7 +152,8 @@ export function MissionProposalCard({ conversationId, message, canAssign, onGive
         const now = (err.details as { current?: { employeeName?: string } } | null)?.current?.employeeName ?? "";
         setProblem(t("executive.proposal.changed", { who: now }));
         setRound((n) => n + 1);
-      } else setProblem(errorText(err));
+      } else if (err instanceof ApiError && errorCode(err) === "duplicate_mission") setDuplicate(errorText(err));
+      else setProblem(errorText(err));
     } finally {
       setBusy(false);
     }
@@ -182,10 +194,21 @@ export function MissionProposalCard({ conversationId, message, canAssign, onGive
           {t("executive.proposal.deadlineInfo", { at: new Date(p.deadline).toLocaleString() })}
         </Text>
       )}
+      {p.repositories.length > 0 && (
+        <Text size={200} className={s.muted}>
+          {t("executive.proposal.repositories", { names: p.repositories.map((r) => (r.branch === null ? r.id : `${r.id} (${r.branch})`)).join(", ") })}
+        </Text>
+      )}
+      {intent !== null && intent.departments.length > 0 && <PlanDepartments intent={intent} />}
+      {intent?.problems.map((x) => (
+        <MessageBar key={`${x.code}-${x.departmentId ?? ""}-${x.missionId ?? ""}`} intent={x.blocking ? "warning" : "info"} layout="multiline">
+          <MessageBarBody>{x.message}</MessageBarBody>
+        </MessageBar>
+      ))}
       {preview === null && open && <Spinner size="tiny" label={t("executive.proposal.checking")} />}
       {preview !== null && responsible !== null && (
         <Text size={200} className={s.muted}>
-          {t("executive.proposal.responsible", { who: responsible.employeeName })} {t("executive.proposal.inert")}
+          {department !== null ? t("executive.proposal.responsibleDepartment", { who: responsible.employeeName, department: department.name }) : t("executive.proposal.responsible", { who: responsible.employeeName })} {t("executive.proposal.inert")}
         </Text>
       )}
       {preview !== null && responsible === null && <NobodyResponsible reason={preview.reason} />}
@@ -194,14 +217,106 @@ export function MissionProposalCard({ conversationId, message, canAssign, onGive
           <MessageBarBody>{problem}</MessageBarBody>
         </MessageBar>
       )}
+      {duplicate !== null && (
+        <MessageBar intent="warning" layout="multiline">
+          <MessageBarBody>{duplicate}</MessageBarBody>
+        </MessageBar>
+      )}
       <div className={s.row}>
         <Button appearance="primary" disabled={busy || expected === null || !canAssign} onClick={() => void give()}>
-          {busy ? t("executive.proposal.giving") : t("executive.proposal.give")}
+          {busy ? t("executive.proposal.giving") : department !== null ? t("executive.proposal.giveTo", { name: department.name }) : t("executive.proposal.give")}
         </Button>
+        {duplicate !== null && (
+          <Button appearance="secondary" disabled={busy || expected === null || !canAssign} onClick={() => void give(true)}>
+            {t("executive.proposal.giveAnyway")}
+          </Button>
+        )}
         <Button appearance="subtle" disabled={busy} onClick={() => void dismiss()}>
           {t("executive.proposal.dismiss")}
         </Button>
       </div>
+    </section>
+  );
+}
+
+// The departments a plan chose, each with its own contribution and deliverable, and why the CEO chose them.
+function PlanDepartments({ intent }: { intent: ExecutiveIntent }) {
+  const { t } = useI18n();
+  const s = useStyles();
+  return (
+    <div className={s.grid}>
+      <Text size={200} weight="semibold">
+        {intent.kind === "MULTI_DEPARTMENT_MISSION" ? t("executive.proposal.planMulti") : t("executive.proposal.planSingle")}
+      </Text>
+      <ul className={s.items}>
+        {intent.departments.map((d) => (
+          <li key={d.id}>
+            <Text size={200}>{t("executive.proposal.planDepartment", { name: d.name, contribution: d.contribution, deliverable: d.deliverable })}</Text>
+          </li>
+        ))}
+      </ul>
+      {intent.rationale !== null && (
+        <Text size={200} className={s.muted}>
+          {t("executive.proposal.rationale", { text: intent.rationale })}
+        </Text>
+      )}
+    </div>
+  );
+}
+
+// What an answer IS beyond its words (0.8.2): the accepted records it stands on (history, with when each was accepted),
+// the missions it follows up rather than proposing again, the question it waits on, a change only a person makes (and
+// where), and what Orbit could not take from it. Nothing here acts: each is a link to where a person looks or acts.
+export function IntentCard({ intent }: { intent: ExecutiveIntent }) {
+  const { t } = useI18n();
+  const s = useStyles();
+  const empty = intent.records.length === 0 && intent.missions.length === 0 && intent.action === null && intent.question === null && intent.notes.length === 0;
+  if (intent.kind === "DIRECT_ANSWER" && empty) return null;
+  return (
+    <section className={s.card} aria-label={t("executive.intent.title")}>
+      <div className={s.head}>
+        <Lightbulb20Regular />
+        <Badge appearance="tint">{t(`executive.intent.kind.${intent.kind}`)}</Badge>
+      </div>
+      {intent.records.length > 0 && (
+        <ul className={s.items} aria-label={t("executive.intent.records")}>
+          {intent.records.map((r) => (
+            <li key={r.id}>
+              <Link href={r.href}>{`[${r.label}] ${r.title}`}</Link>
+              <Text size={200} className={s.muted}>
+                {" "}
+                — {t("executive.intent.acceptedOn", { date: new Date(r.acceptedAt).toLocaleDateString() })}
+              </Text>
+            </li>
+          ))}
+        </ul>
+      )}
+      {intent.missions.length > 0 && (
+        <ul className={s.items} aria-label={t("executive.intent.missions")}>
+          {intent.missions.map((m) => (
+            <li key={m.id}>
+              <Link href={m.href}>{m.title}</Link>
+              <Text size={200} className={s.muted}>
+                {" "}
+                — {m.state}
+              </Text>
+            </li>
+          ))}
+        </ul>
+      )}
+      {intent.question !== null && <Text size={200}>{t("executive.intent.question", { text: intent.question })}</Text>}
+      {intent.action !== null && (
+        <MessageBar intent="info" layout="multiline">
+          <MessageBarBody>
+            {t("executive.intent.action", { summary: intent.action.summary })} <Link href={intent.action.href}>{t(`executive.intent.page.${intent.action.kind}`)}</Link>
+          </MessageBarBody>
+        </MessageBar>
+      )}
+      {intent.notes.map((n) => (
+        <Text key={n} size={200} className={s.muted}>
+          {n}
+        </Text>
+      ))}
     </section>
   );
 }

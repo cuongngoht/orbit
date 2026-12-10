@@ -225,7 +225,7 @@ export interface TeamPrompt {
   canDelegate: boolean;
   // Its temporary assistants (an appointee in force's): its quota, how many are engaged, how many more it may engage.
   assistants?: { max: number; engaged: number; left: number } | null;
-  scope: { employees: { id: string; name: string; title: string; departmentName: string | null; via: string }[]; departments: { id: string; name: string; managerName: string | null; via: string }[] };
+  scope: { employees: { id: string; name: string; title: string; departmentName: string | null; via: string }[]; departments: { id: string; name: string; managerName: string | null; via: string; plan?: { contribution: string; deliverable: string } | null }[] };
   units: { key: string; employeeName: string; state: string; handoff: { revision: number; digest: string; summary: string; artifacts: { name: string; stagedName?: string }[] } | null }[];
   questions: { id: string; askerName: string; unitKey: string | null; question: string }[];
   lead: { name: string } | null;
@@ -312,9 +312,10 @@ function teamText(t: TeamPrompt | undefined): string {
   }
   if (t.canDelegate) {
     const people = t.scope.employees.map((e) => `- ${e.name} (${e.id})${e.title ? ` -- ${e.title}` : ""}${e.departmentName ? `, ${e.departmentName}` : ""}`);
-    const departments = t.scope.departments.map((d) => `- department ${d.name} (${d.id}): ${d.managerName === null ? "no manager in office -- it takes nothing" : `its manager ${d.managerName} takes it`}`);
+    const departments = t.scope.departments.map((d) => `- department ${d.name} (${d.id}): ${d.managerName === null ? "no manager in office -- it takes nothing" : `its manager ${d.managerName} takes it`}${d.plan ? ` -- confirmed by the owner for: ${d.plan.contribution} (deliverable: ${d.plan.deliverable})` : ""}`);
     const whom = [...people, ...departments];
-    out.push(`You may give parts of this work with the delegate tool (you stay responsible for the result)${whom.length > 0 ? ` -- to these, and nobody else:\n${whom.join("\n")}\n` : ". "}A part reads only what you share with it (share_sources, share_repositories, receives). Plans given so far: ${t.planCount}.`);
+    const planned = t.scope.departments.some((d) => d.plan) ? " The owner confirmed this mission's plan: give each department the part it was confirmed for, and no other department." : "";
+    out.push(`You may give parts of this work with the delegate tool (you stay responsible for the result)${whom.length > 0 ? ` -- to these, and nobody else:\n${whom.join("\n")}\n` : ". "}A part reads only what you share with it (share_sources, share_repositories, receives). Plans given so far: ${t.planCount}.${planned}`);
     const engage = assistantsText(role, t.assistants ?? null);
     if (engage !== "") out.push(engage);
   }

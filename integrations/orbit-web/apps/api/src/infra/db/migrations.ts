@@ -1123,6 +1123,9 @@ CREATE TABLE workforce.missions (
   deadline timestamptz,
   priority integer NOT NULL DEFAULT 5,
   plan_revision integer NOT NULL DEFAULT 1,
+  -- (0.8.2) A mission given from a CEO's plan of several departments: the departments the owner confirmed, each with its
+  -- contribution and deliverable -- its root gives parts only to these. NULL: no such plan.
+  delegation jsonb CONSTRAINT mission_delegation CHECK (delegation IS NULL OR jsonb_typeof(delegation -> 'departments') = 'array'),
   schedule_id uuid,
   occurrence_id uuid,
   created_at timestamptz NOT NULL,
@@ -2009,6 +2012,9 @@ CREATE TABLE executive.messages (
   proposal jsonb,
   proposal_state text CHECK (proposal_state IN ('open', 'given', 'dismissed')),
   proposal_note text,
+  -- (0.8.2) What a CEO's answer is (domain/intent.ts): its kind, the records, missions and departments it names (their
+  -- labels mapped to what they name), and a mission plan's problems and route as found when it was kept.
+  intent jsonb,
   mission_id uuid,
   turn_id uuid,
   notice_key text,
@@ -2023,7 +2029,8 @@ CREATE TABLE executive.messages (
   CONSTRAINT message_owner CHECK ((role = 'owner') = (user_id IS NOT NULL)),
   CONSTRAINT message_ceo CHECK ((role = 'ceo') = (employee_id IS NOT NULL AND appointment_id IS NOT NULL AND appointment_revision IS NOT NULL)),
   CONSTRAINT message_report CHECK (report IS NULL OR role = 'system'),
-  CONSTRAINT message_proposal CHECK ((proposal IS NULL) = (proposal_state IS NULL) AND (proposal IS NULL OR role = 'ceo'))
+  CONSTRAINT message_proposal CHECK ((proposal IS NULL) = (proposal_state IS NULL) AND (proposal IS NULL OR role = 'ceo')),
+  CONSTRAINT message_intent CHECK (intent IS NULL OR (role = 'ceo' AND jsonb_typeof(intent) = 'object'))
 );
 CREATE UNIQUE INDEX one_notice ON executive.messages (account_id, notice_key) WHERE notice_key IS NOT NULL;
 CREATE TRIGGER messages_account_fixed BEFORE UPDATE ON executive.messages FOR EACH ROW EXECUTE FUNCTION app.account_never_moves();

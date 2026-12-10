@@ -43,4 +43,20 @@ describe("who an employee may give work to", () => {
     assert.deepEqual(s.departments.map((d) => d.id), ["L"], "Finance's manager is its own lead: not a target");
     assert.match((resolveTarget(s, { department: "Legal" }) as { problem: string }).problem, /no manager in office/);
   });
+
+  test("(0.8.2) a plan the owner confirmed holds the CEO's root to its departments -- each told what it was confirmed for -- and nothing else", () => {
+    const plan = [{ departmentId: "F", name: "Finance", contribution: "Cost the launch.", deliverable: "costs.md" }];
+    const s = delegationScope({ ...base, self: "an", appointment: { role: "ceo", departmentId: null }, confirmed: plan });
+    assert.deepEqual(s.departments.map((d) => [d.id, d.plan?.deliverable]), [["F", "costs.md"]], "Research was not confirmed");
+    assert.deepEqual(s.employees.map((e) => e.id), ["hoa"], "Finance's manager, not Research's");
+    assert.deepEqual(s.confirmed, ["Finance"]);
+    assert.deepEqual(resolveTarget(s, { department: "Finance" }), { employeeId: "hoa", target: { kind: "department", departmentId: "F", appointmentId: "ap-f", appointmentRevision: 2 } });
+    assert.match((resolveTarget(s, { department: "Research" }) as { problem: string }).problem, /outside the departments the owner confirmed for this mission \(Finance\)/);
+    assert.match((resolveTarget(s, { employee: "Minh" }) as { problem: string }).problem, /plan the owner confirmed for this mission holds it to Finance/);
+    // A grant reaches no further than the plan either.
+    const granted = delegationScope({ ...base, self: "an", appointment: { role: "ceo", departmentId: null }, grants: [{ kind: "employee", employeeId: "lan" }], confirmed: plan });
+    assert.ok(!granted.employees.some((e) => e.id === "lan"), "Lan is in Research, which the plan leaves out");
+    // No plan (or a part's own lead): the CEO's scope as before.
+    assert.equal(delegationScope({ ...base, self: "an", appointment: { role: "ceo", departmentId: null }, confirmed: null }).departments.length, 2);
+  });
 });

@@ -33,7 +33,7 @@ import type { TeamRoom } from "../../execution/application/run-outcomes.port.js"
 import { HiringService, type Engagement } from "../../workforce/application/hiring.service.js";
 import { Assignment, type AssignmentTargetData } from "../domain/assignment.js";
 import { placeHire, type Quota } from "../domain/assistants.js";
-import { delegationScope, resolveTarget, scopeIsEmpty, type AuthorityFacts, type DelegationScope } from "../domain/authority.js";
+import { delegationScope, resolveTarget, scopeIsEmpty, type AuthorityFacts, type ConfirmedDepartment, type DelegationScope } from "../domain/authority.js";
 import { roleFrom, type WorkRole } from "../domain/roles.js";
 import { allEnded, DONE, leadNext, planProblems } from "../domain/team.js";
 import { ClarificationRepository } from "../infrastructure/clarifications.repository.js";
@@ -138,9 +138,16 @@ export class TeamService implements OnModuleInit {
   // domain/roles.ts), and -- an appointee in force -- its quota of temporary assistants.
   async standing(orbitId: string, a: Assignment): Promise<{ scope: DelegationScope; role: WorkRole; facts: AuthorityFacts; assistants: Quota | null }> {
     const chain = await this.org.chainOf(orbitId, a.id);
-    const facts = await this.org.authority(orbitId, a.data.employeeId, chain, a.data.missionId);
+    const facts: AuthorityFacts = { ...(await this.org.authority(orbitId, a.data.employeeId, chain, a.data.missionId)), confirmed: await this.confirmedPlan(orbitId, a) };
     const assistants = facts.appointment === null ? null : await this.hiring.assistantQuota(orbitId, a.data.employeeId);
     return { scope: delegationScope(facts), role: roleFrom(facts), facts, assistants };
+  }
+
+  // (0.8.2) The departments the owner confirmed for this mission (a CEO's plan of several), when this assignment is its
+  // root: a part is held by its own lead's authority, never by the plan.
+  private async confirmedPlan(orbitId: string, a: Assignment): Promise<ConfirmedDepartment[] | null> {
+    if (a.data.parentId !== null) return null;
+    return (await this.missions.get(orbitId, a.data.missionId))?.data.delegation?.departments ?? null;
   }
 
   // The questions its team asked this lead, still open.

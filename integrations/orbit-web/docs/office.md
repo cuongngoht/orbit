@@ -65,7 +65,8 @@ flowchart LR
   RUN of the CEO in office (`workforce.conversation_runs`), admitted by the same pass as attempts and never at the same
   time as another run of the CEO (both ways); it runs the Claude CLI with no tool in a session sandbox of kind
   `executive`, decided by governance as the employee (run kind `executive`). Quick actions are Orbit's records
-  (`executive/domain/records.ts`); a proposal becomes a mission only through `MissionsService.create`.
+  (`executive/domain/records.ts`); a proposal becomes a mission only through `MissionsService.create`, where the CEO's
+  plan sends it (0.8.2, below).
 - **The CEO belongs to no department**: an employee appointed CEO from a department leaves it in the same transaction
   (`EmployeeDepartmentChanged`), a move of the CEO into one is refused (`appointed_ceo`), and the database's
   `appointment_matches()` holds it at commit -- so the CEO's work is the company's: its policy, its room, its defaults.
@@ -136,6 +137,34 @@ flowchart LR
   released. An employee that leaves archives its copies (`ARCHIVED`); one that is idle runs nothing. A person reads them
   (`GET /api/employees/:id/repositories`) and syncs one now (`POST …/:repoId/sync`); every move is audited
   (`office.repository.changed`).
+- **CEO intelligence** (`contexts/executive`, 0.8.2): before each answer the backend reads what the company knows for the
+  owner's words (`ExecutiveContext`) and hands it to the CEO's tool-less CLI in sections of their own, fenced like the
+  rest of the prompt and marked as data: the ACCEPTED records that match them (`RecordsRepository.forCeo`: published and
+  internal only -- never a restricted record, never a desk -- found by a text search over the owner's words with nothing
+  a query language reads as an operator, the latest filling the rest; each true as of when it was accepted, at most 10
+  and 8 KiB), the missions open and lately ended, each department (its responsibilities, its manager and whether it is
+  free, its people and their duties, the repositories it may read, its work, the reviews it owes, its last 30 days, its
+  objectives, its records), the registered repositories with who may read and write them, and the capacity there is.
+  Each fact is one bounded line under a LABEL (`R1` a record, `M1` a mission, `D1` a department, `G1` a repository); the
+  labels map to ids only on the server (kept on the turn, `executive.turns.context`), so the model never sees an id,
+  and a label it was not given is left out of what it says, said so. The CEO ends each answer with one `orbit-intent`
+  block (`executive/domain/intent.ts`): `DIRECT_ANSWER`, `RETRIEVE_EXISTING_RECORD`, `FOLLOW_UP_EXISTING_MISSION`,
+  `CLARIFICATION_REQUIRED`, `SINGLE_DEPARTMENT_MISSION`, `MULTI_DEPARTMENT_MISSION` or `OPERATIONAL_ACTION_PROPOSAL`
+  (`executive.messages.intent`). A mission it writes is kept only with a plan of departments that reads as written --
+  one department, or several, each once with its own contribution and deliverable -- so a question, a record or a
+  follow-up never makes one. What the plan means against the company now (`executive/domain/plan.ts`,
+  `ExecutivePlans`) is found when the answer is kept and again when the owner gives it: a department gone, without a
+  manager in office or with a suspended one, a repository the company did not register or no chosen department may
+  read, refuse giving it (`plan_not_givable`); a mission still open with the same title or goal is given only when the
+  owner says it is not the same work (`duplicate_mission`, then `confirmDuplicate`). Availability is shown to plan with,
+  never a refusal: the admission pass decides when work starts. Giving it (one click, the existing mission creation,
+  held to who the owner saw) sends a plan of ONE department to that department -- its manager; the CEO runs nothing for
+  it -- and a plan of SEVERAL to the CEO with the confirmed plan kept on the mission (`workforce.missions.delegation`):
+  `TeamService` holds the CEO's delegation to those departments (anything else is "outside the departments the owner
+  confirmed"), each told what it was confirmed for, and the mission's repositories to what they may read. A proposal is
+  given once (`proposal_given`, naming its mission); under its key it answers what it answered. A change only a person
+  makes -- a budget, access, a policy, staffing, a schedule, a setting -- is proposed on the page where a person makes
+  it (`OPERATIONAL_ACTION_PAGES`) and changes nothing: the CEO never raises a budget, changes a policy or grants access.
 - **Objectives** (`contexts/objectives`, migration 17): company and department OKRs (`#/objectives`), manual and
   live-performance key results, append-only `objectives.evaluations` (manual or scheduled `objective.evaluate` durable
   jobs), and governed work proposals (`objective.propose` / `objective.manage`) that spawn missions with
@@ -257,7 +286,7 @@ each event they handled in the inbox (`consumer_inbox`) in the transaction of th
 | `AssignmentCancelling`, `AssignmentCancelled`, `AssignmentFailed` | Work | `work.team`, `work.cascade` (a lead's open parts end with it; its question is withdrawn), `execution.workspace-cleanup`, `workforce.assistants` (a root's: its mission's assistants are released) |
 | `EmployeeDepartmentChanged` | Workforce | `execution.access` (an attempt holding another department's room is stopped) |
 | `ReservationReleased` | Work (the employee is free) | `work.scheduler` (its next queued work) |
-| `ExecutiveMissionLinked` | Executive (a mission given from a CEO Chat conversation) | the mission's timeline ("Given to the CEO from CEO Chat") |
+| `ExecutiveMissionLinked` | Executive (a mission given from a CEO Chat conversation) | the mission's timeline ("Given to Research from CEO Chat, as the CEO's plan proposed"; "Given to the CEO from CEO Chat, held to the departments the owner confirmed: …") |
 | `HandoffSubmitted`, `AssignmentAccepted`, `AssignmentBlocked`, `AssignmentFailed`, `AssignmentCancelled`, `ClarificationRequested`, `RunUnschedulable` | Work / Execution | also `executive.notices`: one system message in the conversation a mission was given from (its root's end, a question for the owner, work that cannot start) |
 | `DecisionRequested`, `DecisionResolved` | Work (Needs me) | the pages |
 | `OccurrenceCreated` | Work (a schedule's period) | the pages |

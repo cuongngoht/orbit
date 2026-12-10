@@ -45,6 +45,7 @@ const missionOf = (r: Row): Mission =>
     priority: Number(r.priority),
     planRevision: Number(r.plan_revision),
     origin: missionOriginOf(r),
+    delegation: (r.delegation as MissionData["delegation"] | undefined) ?? null,
     createdAt: str(r.created_at),
     updatedAt: str(r.updated_at),
     version: Number(r.version),
@@ -101,9 +102,9 @@ export class MissionRepository {
     const o = d.origin;
     await this.db.query(
       `INSERT INTO workforce.missions (id, account_id, title, goal, state, created_by, acceptance_mode, acceptance_criteria, deliverables, research_workspace_id, source_revision_ids, deadline, priority, plan_revision, schedule_id, occurrence_id,
-                                       origin_kind, origin_ref, external_ref, template_id, template_revision, causal_depth, created_at, updated_at, version)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8::jsonb, $9::jsonb, $10, $11::jsonb, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, $23, 1)`,
-      [d.id, d.orbitId, d.title, d.goal, d.state, d.createdBy, d.acceptanceMode, jsonParam(d.acceptanceCriteria), jsonParam(d.deliverables), d.researchWorkspaceId, jsonParam(d.sourceRevisionIds), d.deadline, d.priority, d.planRevision, o.scheduleId, o.occurrenceId, o.kind, o.ref, o.externalRef, o.template?.id ?? null, o.template?.revision ?? null, o.causalDepth, d.createdAt],
+                                       origin_kind, origin_ref, external_ref, template_id, template_revision, causal_depth, delegation, created_at, updated_at, version)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8::jsonb, $9::jsonb, $10, $11::jsonb, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23::jsonb, $24, $24, 1)`,
+      [d.id, d.orbitId, d.title, d.goal, d.state, d.createdBy, d.acceptanceMode, jsonParam(d.acceptanceCriteria), jsonParam(d.deliverables), d.researchWorkspaceId, jsonParam(d.sourceRevisionIds), d.deadline, d.priority, d.planRevision, o.scheduleId, o.occurrenceId, o.kind, o.ref, o.externalRef, o.template?.id ?? null, o.template?.revision ?? null, o.causalDepth, d.delegation === null ? null : jsonParam(d.delegation), d.createdAt],
     );
   }
 

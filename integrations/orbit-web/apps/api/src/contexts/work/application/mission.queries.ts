@@ -129,6 +129,11 @@ function nextActionOf(a: AssignmentSummary, queuedBehind: QueuedBehind | null = 
   }
 }
 
+// Where a mission given from CEO Chat went (0.8.2): a department, as the CEO's plan for one proposed; or the CEO -- held to
+// the departments the owner confirmed, for a plan of several.
+const linkedSentence = (department: string, confirmed: string): string =>
+  department !== "" ? `Given to ${department} from CEO Chat, as the CEO's plan proposed.` : confirmed !== "" ? `Given to the CEO from CEO Chat, held to the departments the owner confirmed: ${confirmed}.` : "Given to the CEO from CEO Chat.";
+
 // One sentence per kind of event the timeline shows (the payload's words, never a model's text).
 function sentenceOf(type: string, p: Record<string, unknown>): string {
   const str = (k: string): string => (typeof p[k] === "string" ? (p[k] as string) : "");
@@ -201,7 +206,7 @@ function sentenceOf(type: string, p: Record<string, unknown>): string {
     case "ClarificationWithdrawn":
       return "A question was withdrawn: the one who asked ended.";
     case "ExecutiveMissionLinked":
-      return "Given to the CEO from CEO Chat.";
+      return linkedSentence(str("department"), str("confirmed"));
     case "AssignmentHandedOver":
       return "The work was handed over to another employee.";
     default:

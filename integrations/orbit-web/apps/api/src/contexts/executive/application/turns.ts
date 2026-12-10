@@ -12,7 +12,7 @@ import { conflictWith } from "../../shared/domain.js";
 import { OrgReader } from "../../work/infrastructure/org.reader.js";
 import { EmployeeEligibility } from "../../workforce/application/eligibility.js";
 import { PENDING_TURN_STATES, TURN_FAILURES, type TurnFailure } from "../domain/conversation.js";
-import { executiveRuntimeOf } from "../infrastructure/executive-runtimes.js";
+import { EXECUTIVE_RUNTIMES, executiveRuntimeOf } from "../infrastructure/executive-runtimes.js";
 import { TurnTasks } from "./turn-tasks.js";
 import { ExecutiveRepository, turnView, type TurnRecord } from "../infrastructure/executive.repository.js";
 import { ExecutiveStream } from "../infrastructure/executive-stream.js";
@@ -27,6 +27,9 @@ export interface CeoForTurn {
 }
 
 export const NO_CEO = "The company has no CEO yet: hire a CEO, or appoint an existing employee as CEO in the Office.";
+
+// The AI CLIs CEO Chat can hold to answering without tools, as a sentence ("A, B or C"): every runtime with a strategy.
+const ANSWERS_THROUGH = ((labels: string[]) => (labels.length < 2 ? labels.join("") : `${labels.slice(0, -1).join(", ")} or ${labels.at(-1)}`))(Object.values(EXECUTIVE_RUNTIMES).map((r) => r.label));
 
 @Injectable()
 export class ExecutiveTurns {
@@ -49,7 +52,7 @@ export class ExecutiveTurns {
     if (i.state === "suspended") throw conflictWith("appointment_suspended", `${i.employeeName}'s appointment as CEO is suspended: reinstate it, or appoint another CEO, before asking the CEO anything.`);
     const el = await this.eligibility.of(orbitId, i.employeeId, false);
     if (el === null || !el.eligible) throw conflictWith("ceo_unavailable", `${i.employeeName} cannot answer now: ${el?.reason ?? "the employee no longer exists."}`);
-    if (executiveRuntimeOf(el.execution.runtime) === null) throw conflictWith("runtime_unsupported", `${i.employeeName} runs on ${el.execution.runtime}, which CEO Chat cannot hold to answering without tools: CEO Chat answers through Claude Code or OpenAI Codex. Work you give the CEO still goes to ${i.employeeName}.`);
+    if (executiveRuntimeOf(el.execution.runtime) === null) throw conflictWith("runtime_unsupported", `${i.employeeName} runs on ${el.execution.runtime}, which CEO Chat cannot hold to answering without tools: CEO Chat answers through ${ANSWERS_THROUGH}. Work you give the CEO still goes to ${i.employeeName}.`);
     if (el.execution.model === null || el.execution.model === "") throw conflictWith("ceo_unavailable", `${i.employeeName}'s profile names no model: choose one on the profile, or set a default.`);
     return { employeeId: i.employeeId, name: i.employeeName, appointmentId: i.appointmentId, appointmentRevision: i.slotRevision, execution: { runtime: el.execution.runtime, connectionId: el.execution.connectionId, model: el.execution.model, effort: el.execution.effort } };
   }

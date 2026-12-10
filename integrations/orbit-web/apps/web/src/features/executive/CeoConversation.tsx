@@ -16,7 +16,7 @@ import { useAppEvent } from "../../services/events/AppEvents";
 import { Composer } from "../composer/Composer";
 import { Callout } from "../office/parts";
 import { executive } from "./api";
-import { MissionLinkCard, MissionProposalCard, SystemReportCard } from "./cards";
+import { IntentCard, MissionLinkCard, MissionProposalCard, SystemReportCard } from "./cards";
 import { AssignWorkCard, QuickActions } from "./CeoParts";
 import { RecruitFromChat } from "../office/RecruitDialog";
 import { openTurns } from "./executiveReducer";
@@ -175,6 +175,7 @@ function OneMessage({ m, conversationId, canAssign, links }: { m: ExecutiveMessa
           )}
         </div>
         <Markdown text={m.text} />
+        {m.intent !== null && <IntentCard intent={m.intent} />}
         {m.proposalNote !== null && <Callout tone="info">{m.proposalNote}</Callout>}
         {m.proposal !== null && <MissionProposalCard conversationId={conversationId} message={m} canAssign={canAssign} />}
         {linked.map((l) => (

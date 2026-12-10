@@ -127,7 +127,7 @@ export interface AttemptContext {
     // are engaged now, and how many more it may engage for this mission.
     assistants: { max: number; engaged: number; left: number } | null;
     // Whom: employees (by appointment or grant) and departments (each to its manager in office).
-    scope: { employees: { id: string; name: string; title: string; departmentName: string | null; via: string }[]; departments: { id: string; name: string; managerName: string | null; via: string }[] };
+    scope: { employees: { id: string; name: string; title: string; departmentName: string | null; via: string }[]; departments: { id: string; name: string; managerName: string | null; via: string; plan?: { contribution: string; deliverable: string } | null }[] };
     units: { key: string; assignmentId: string; employeeId: string; employeeName: string; state: string; dependsOn: string[]; handoff: { revision: number; digest: string; summary: string; artifacts: { name: string; sha256: string }[] } | null }[];
     // The questions its team asked it, still open (each answered with answer_question, or moved up).
     questions: { id: string; askerName: string; unitKey: string | null; question: string; askedAt: string }[];

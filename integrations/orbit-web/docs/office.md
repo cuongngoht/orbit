@@ -76,6 +76,31 @@ flowchart LR
 - **Synchronous edges** stay inside one transaction (eligibility at a claim, the reservation, the run intent);
   everything else crosses as a durable event or a stop request on the run row.
 
+## 0.8.2 bounded contexts (Governed Autonomous Operations)
+
+- **Enterprise** (`contexts/enterprise`, migration 8): department-scoped service accounts, signed API keys, and
+  mission intake (`origin.kind = "enterprise"`) via versioned mission templates; external principals cannot decide on
+  work outcomes (`PEOPLE_ONLY`).
+- **Automation** (`contexts/automation`, migrations 10–11): signed webhook sources, internal completion events,
+  automation grants, trigger rules, and trigger executions (`origin.kind = "trigger"` with causal depth bounds).
+- **Email** (`contexts/email`, migrations 12–14): OAuth-connected Microsoft and Google mailboxes (tokens sealed at rest),
+  per-employee folder grants (`email_search` / `email_read`), watched-folder automation sources, and governed outbound
+  mail proposals (`email.send`).
+- **Delivery** (`contexts/delivery`, migration 15): immutable external destination revisions (account recipients, signed
+  webhooks, mailbox mail) attached to mission templates; accepted results are sent once via durable `JobQueue` jobs
+  under policy, with owner reconciliation.
+- **Employee intelligence** (`contexts/intelligence`, migration 16): structured experience notes taken at hand-in,
+  validated, accepted with the work, published to the employee's desk with SHA-256 verification, recalled via
+  `experience_search`, swept/quarantined immediately on grant revocation (`AccessHooks`) or departure, woken on
+  `SandboxReady`, and moderated by the owner (`GET/POST /api/experiences/...`).
+- **Performance** (`contexts/performance`): single-snapshot read-only measures (`performance.read`) across company,
+  departments, and employees over closed windows (`7d`, `30d`, `90d`, `all`), reporting honest `null` rates on zero
+  denominators.
+- **Objectives** (`contexts/objectives`, migration 17): company and department OKRs (`#/objectives`), manual and
+  live-performance key results, append-only `objectives.evaluations` (manual or scheduled `objective.evaluate` durable
+  jobs), and governed work proposals (`objective.propose` / `objective.manage`) that spawn missions with
+  `origin.kind = "objective"` on acceptance.
+
 ## Temporary assistants
 
 The CEO and a department's manager (an appointment in force) engage TEMPORARY ASSISTANTS for the mission at hand: a part

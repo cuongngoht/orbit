@@ -1,4 +1,4 @@
-# Orbit Web 0.8.1
+# Orbit Web 0.8.2
 
 Orbit's **Governed Agentic Workplace** ([what it is](../../README.md)), self-hosted in Docker: a **virtual office of AI
 employees**, each working in containers of its own under the account's policy, approvals and audit record -- and,
@@ -21,7 +21,12 @@ Codex, Google Antigravity -- each with a login or an API key of its own: never t
 - **[The Office](#the-office-ai-employees)**: hire AI employees -- a CLI, a model and an effort each, and a personal
   sandbox with limits of its own -- give them work, and review what they hand in. Every attempt runs in two containers of
   its own; you request a revision or accept, and the employee takes its next work. Work may pin research sources, be
-  split across a team, or recur on a schedule.
+  split across a team, recur on a schedule, arrive through the **Enterprise API** or **event-driven automation** (signed
+  webhooks, internal completions, and watched Microsoft/Google mailboxes), deliver accepted results to **external
+  destinations**, capture and recall **employee intelligence** notes on each desk, and track live **employee and
+  department performance**.
+- **Objectives (`#/objectives`)**: company and department OKRs with manual or live-performance key results, scheduled
+  and on-demand evaluations, and governed work proposals that create missions on acceptance.
 - **[CEO Chat](#ceo-chat)**: once your company exists, talk to its AI CEO -- ask about the company, discuss ideas, and
   give it work, which it hands to the departments.
 - **[Governance](#governance)**: each account's policy, approvals and hash-chained audit record.
@@ -39,7 +44,7 @@ files run the pinned `pgvector/pgvector:0.8.1-pg17` image beside it). The image 
 | git | 2.39 (Debian 12) | the base image's digest |
 | Node.js | 24 | the base image's digest (`node:24-bookworm`) |
 | Orbit plugin | the commit the image is built from (0.6.0 today) | `git archive` of that commit |
-| Orbit Web (NestJS API + React/Fluent UI v9 app) | 0.8.1 | `package-lock.json`, exact versions |
+| Orbit Web (NestJS API + React/Fluent UI v9 app) | 0.8.2 | `package-lock.json`, exact versions |
 | tini | 0.19.0 | release binary, SHA-256 per architecture |
 
 `GET /api/setup/status` (and Settings → System) reports every one of these versions, the Orbit commit included.
@@ -59,7 +64,7 @@ cd integrations/orbit-web/docker
 printf 'ORBIT_WEB_DB_PASSWORD=%s\nORBIT_WEB_POSTGRES_PASSWORD=%s\n' "$(openssl rand -hex 16)" "$(openssl rand -hex 16)" > .env
 (umask 027 && openssl rand -hex 32 > allocator.secret) && sudo chown 0:10001 allocator.secret
 (cd ../../.. && for t in workstation model-plane storage-helper; do
-  docker build -f integrations/orbit-web/docker/Dockerfile --target "$t" -t "ghcr.io/cuongngoht/orbit-web-$t:0.8.1" . ; done)
+  docker build -f integrations/orbit-web/docker/Dockerfile --target "$t" -t "ghcr.io/cuongngoht/orbit-web-$t:0.8.2" . ; done)
 docker compose up -d --build        # builds from the repository root; the plugin is `git archive HEAD`
 docker compose exec orbit-web node /opt/orbit-web/apps/api/dist/cli/governance.js owner setup-code
 open http://localhost:3000          # "Set up Orbit Web", with the code printed above
@@ -94,7 +99,7 @@ public origin, no Secure cookie setting -- and names the condition that failed. 
 person can reach.
 
 **The published images, without this repository.** [`docker/compose.published.yaml`](docker/compose.published.yaml) is
-one file that runs `ghcr.io/cuongngoht/orbit-web*:0.8.1` (linux/amd64 and linux/arm64: macOS, Windows with WSL2,
+one file that runs `ghcr.io/cuongngoht/orbit-web*:0.8.2` (linux/amd64 and linux/arm64: macOS, Windows with WSL2,
 Linux) with nothing built: the database's first-start script is written into it, and a one-shot `secret-init` service
 makes the allocator's secret in a volume. Copy it alone into an empty directory as `compose.yaml`, then
 `docker compose pull && docker compose up -d` and the setup code above; its header lists the settings a `.env` may give
@@ -110,7 +115,7 @@ docker run -d --name orbit-web --hostname orbit-web \
   -p 127.0.0.1:3000:3000 -v orbit-web-data:/data \
   -e ORBIT_WEB_DATABASE_URL=postgres://orbit:<password>@<host>:5432/orbit \
   --cap-drop ALL --security-opt no-new-privileges:true \
-  ghcr.io/cuongngoht/orbit-web:0.8.1
+  ghcr.io/cuongngoht/orbit-web:0.8.2
 ```
 
 | what | command |
@@ -131,14 +136,9 @@ docker run -d --name orbit-web --hostname orbit-web \
 | delete every record, chat, workspace and every connection's login | `docker compose down -v` (Orbit Web's, the database's and the allocator's volumes) |
 | delete the employees' storage (the allocator made it) | `docker compose run --rm --entrypoint node orbit-allocator /opt/orbit-web/apps/api/dist/allocator/main.js destroy-storage --confirm=orbit-web-workforce` |
 
-**A fresh start.** 0.8.0 is Orbit Web's initial schema, and it starts from an empty database: nothing of an earlier Orbit
-Web is imported -- not the SQLite files of an older one (`/data/app/orbit-web.db`, `/data/governance/governance.db` stay
-in the data volume until you remove them), and not the Claude CLI's sign-in in `/data/claude` (each account connects its
-own CLIs). A database a development build or release candidate of 0.8.0 migrated under another initial schema --
-0.8.0-rc01's included: the schema changed in place before the release (appointments, department policies, data shares,
-questions) -- is refused at start, with the command that empties it (`db.js reset --confirm=<database name>
---with-data`, above), or remove the volumes. Nothing is migrated from a release candidate. 0.8.1 adds migrations 2
-(artifact provenance) and 3 (runtime security), additive and applied at start: a 0.8.0 database is migrated in place.
+**A fresh start.** 0.8.2 starts from an empty PostgreSQL database (migrations 1 through 17): a database created by
+0.8.1 or an earlier build is refused at start with the command that empties it (`db.js reset --confirm=<database name>
+--with-data`, above), or remove the volumes. Nothing is migrated from an earlier release.
 
 Build the image yourself: `node scripts/build-image.mjs [--tag=…] [--target=…] [--ref=<commit>] [--ca-file=<pem>]` (from
 this directory; it runs `docker build -f integrations/orbit-web/docker/Dockerfile .` at the repository root; the

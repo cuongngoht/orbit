@@ -1,5 +1,80 @@
 # Changelog
 
+## Orbit Web 0.8.2
+
+Orbit Web **0.8.2** turns the virtual office into a **governed autonomous operations** platform: durable background
+execution, an Enterprise API for external systems, event-driven automation, governed Microsoft and Google mailbox
+integration, external result delivery, desk-stored employee intelligence, live employee and department performance
+measures, and company/department Objectives (OKRs). The Orbit plugin it bundles stays 0.6.0, unchanged. **0.8.2 starts
+from an empty PostgreSQL database** (migrations 1 through 17): a database made by 0.8.1 or earlier is refused at start
+with the `db.js reset --confirm=<database name> --with-data` command.
+
+### Operational floor & durable operations (P0–P1)
+
+- **Operational Office & live counts:** the Office floor, roster and Overview show what each employee is doing and who
+  it is waiting on, derived from records in a single snapshot; UI acceptance can be captured across viewports and themes
+  on seeded organizations (`tests/ui/capture.mjs`).
+- **External principals, approvals & sealed secrets:** external service accounts are first-class principals with their
+  own governance ceiling (`NOT_EXTERNAL` / `PEOPLE_ONLY`); approved actions are verified and executed under their
+  approval; credentials are envelope-encrypted with a key kept outside PostgreSQL, and outbound HTTP calls go through
+  one pinned client.
+- **Durable jobs, retention & engine liveness:** background jobs (`workforce.jobs`) survive restarts with leasing,
+  retries, dead-letter inspection/requeue, and retention sweeps (`Maintenance`); audit chains verify from checkpoints;
+  a failing schedule never stalls another, resumed waits wake on missed events, and automated work holds when a security
+  incident requires a person's review.
+
+### Enterprise API & mission templates (P2)
+
+- **Mission origins & versioned templates:** every mission records where it came from (`person`, `schedule`, `ceo_chat`,
+  `enterprise`, `trigger`, `objective`); versioned mission templates validate typed scalar inputs strictly as data.
+- **Scoped service accounts:** owners issue department-scoped keys (`api_access`) so external systems submit and read
+  missions for that department without deciding on results, with secret masking across logs and responses.
+
+### Event-driven automation (P3)
+
+- **Sources, rules, grants & history (`#/office/automation`):** ingest signed webhook events (verified before reading
+  payloads, deduplicated per sender event id) and internal completion events; match them against owner-defined trigger
+  rules under explicit automation grants (`automation.trigger`), with full execution history and causal depth limits.
+
+### Governed email (P4)
+
+- **Microsoft & Google mailbox connections:** owners connect mailboxes via OAuth (tokens kept sealed), grant employees
+  read access to specific folders (`email_search`, `email_read`), watch folders to trigger automation without loops, and
+  allow employees to propose outbound mail (`email.send`) that Orbit Web sends only within allowed recipients and policy
+  (with owner approval inspection and uncertain-outcome reconciliation).
+
+### External delivery (P5)
+
+- **Immutable destination revisions & governed sending:** owners configure delivery destinations (account recipients,
+  signed webhooks, connected mailboxes) and attach them to mission templates; accepted mission results are delivered
+  once via durable jobs under policy, with owner reconciliation and exact approval previews.
+
+### Employee intelligence (P6)
+
+- **Governed desk knowledge:** employees write structured experience notes (`/work/.orbit/experience/<name>.md`) with
+  hand-ins; notes are validated against strict schema/UTF-8/control-char rules, accepted when a person accepts the work,
+  published with SHA-256 verification onto the employee's desk, and recalled by that employee alone (`experience_search`).
+- **Lifecycle, wake & owner moderation:** revoking a grant or archiving an employee immediately quarantines or retires
+  dependent notes and removes desk files; `SandboxReady` wakes deferred publications; a periodic sweep enforces grant
+  expirations; owners inspect notes, evidence, live grant status, and immutable history on the employee's *Experience*
+  tab and quarantine, restore, or retire notes with `If-Match`.
+
+### Employee & department performance (P7)
+
+- **Single-snapshot live measures (`#/office/performance`, Employee → *Performance*):** company, department and employee
+  completion rate, first-pass acceptance rate, mean revisions, on-time rate, median turnaround, run counts,
+  clarifications, and active experience notes over closed windows (`7d`, `30d`, `90d`, `all`), governed by
+  `performance.read`. Zero denominators render honestly as `null` / `—`.
+
+### Company & department objectives / OKRs (P8)
+
+- **OKRs & key results (`#/objectives`):** migration 17 (`objectives`) adds company and department objectives with
+  manual or live-performance key results (`missions_completed`, `completion_rate`, `first_pass_rate`, `on_time_rate`,
+  `active_experiences`), weighted progress, schedule-aware status, and immutable append-only evaluation history.
+- **Periodic evaluation & work proposals:** active daily/weekly objectives are evaluated on schedule via durable
+  `objective.evaluate` jobs or on demand; work proposals (`objective.propose`) accepted by the owner (`objective.manage`)
+  create real missions with `origin.kind = "objective"`, linked directly back to the objective.
+
 ## Orbit Web 0.8.1
 
 Orbit Web gains **runtime security** (ADR 0063): an independent security plane that records what an AI employee's

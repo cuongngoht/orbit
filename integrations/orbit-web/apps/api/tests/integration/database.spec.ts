@@ -44,7 +44,7 @@ describe("an empty PostgreSQL database becomes Orbit Web's", () => {
   test("every table belongs to an Orbit account: account_id uuid NOT NULL, tied by a foreign key toward app.accounts", async () => {
     // Every schema Orbit Web owns (the migrator's own aside), so a schema a later release adds is held too.
     const schemas = ownedSchemas().filter((x) => x !== MIGRATOR_SCHEMA);
-    assert.ok(["enterprise", "security", "automation", "email", "delivery", "intelligence", "objectives"].every((s) => schemas.includes(s)), schemas.join(", "));
+    assert.ok(["enterprise", "security", "automation", "email", "delivery", "intelligence", "objectives", "records"].every((s) => schemas.includes(s)), schemas.join(", "));
     const tables = await db.query("SELECT table_schema AS s, table_name AS t FROM information_schema.tables WHERE table_type = 'BASE TABLE' AND table_schema = ANY($1::text[]) ORDER BY 1, 2", [schemas]);
     // The named exceptions: app.accounts (its id IS the OrbitId), orbit.schema_migrations (the migrator's), and
     // security.feed (the deployment's one stream of what its sensors saw, 0.8.1: not an account's).
@@ -95,7 +95,7 @@ describe("an empty PostgreSQL database becomes Orbit Web's", () => {
     const columns = await db.query(
       `SELECT c.table_schema AS s, c.table_name AS t, c.column_name AS col FROM information_schema.columns c
          JOIN information_schema.tables x ON x.table_schema = c.table_schema AND x.table_name = c.table_name AND x.table_type = 'BASE TABLE'
-        WHERE c.table_schema IN ('automation', 'enterprise', 'email', 'delivery', 'intelligence', 'objectives') AND c.column_name LIKE '%\\_id' AND c.column_name <> 'account_id'
+        WHERE c.table_schema IN ('automation', 'enterprise', 'email', 'delivery', 'intelligence', 'objectives', 'records') AND c.column_name LIKE '%\\_id' AND c.column_name <> 'account_id'
         ORDER BY 1, 2, 3`,
     );
     assert.ok(columns.length > 10, String(columns.length));
@@ -130,10 +130,22 @@ describe("an empty PostgreSQL database becomes Orbit Web's", () => {
     assert.deepEqual(await db.query("SELECT version, checksum, applied_at FROM orbit.schema_migrations ORDER BY version"), before);
   });
 
-  test("a database an earlier release or build made (0.8.1, an 0.8.0 release candidate) is refused, with the fresh start to run -- and so is one a newer build migrated", async () => {
+  test("a database an earlier release or build made (0.8.1, an 0.8.0 release candidate, an earlier 0.8.2 build) is refused, with the fresh start to run -- and so is one a newer build migrated", async () => {
     const changed = MIGRATIONS.map((m) => ({ ...m, sql: `${m.sql}\n-- edited` }));
-    await assert.rejects(migrate(db, changed), (err: unknown) => err instanceof SchemaError && /earlier release or build of Orbit Web \(0\.8\.1 or before/.test(err.message) && /0\.8\.0-rcNN/.test(err.message) && /starts from an empty database and migrates nothing/.test(err.message) && /db\.js reset --confirm=<database name> --with-data/.test(err.message));
+    await assert.rejects(migrate(db, changed), (err: unknown) => err instanceof SchemaError && /earlier release or build of Orbit Web \(0\.8\.1 or before/.test(err.message) && /0\.8\.0-rcNN/.test(err.message) && /an earlier build of 0\.8\.2/.test(err.message) && /starts from an empty database and migrates nothing/.test(err.message) && /db\.js reset --confirm=<database name> --with-data/.test(err.message));
+    // A later migration an earlier 0.8.2 build applied with other text: refused the same way, naming the fresh start.
+    const later = MIGRATIONS.map((m) => (m.version === MIGRATIONS.length ? { ...m, sql: `${m.sql}\n-- edited` } : m));
+    await assert.rejects(migrate(db, later), (err: unknown) => err instanceof SchemaError && /its text changed after it was applied \(an earlier build of 0\.8\.2 made it\)/.test(err.message) && /db\.js reset --confirm=<database name> --with-data/.test(err.message));
     await assert.rejects(migrate(db, []), (err: unknown) => err instanceof SchemaError || err instanceof RangeError || err instanceof Error);
+  });
+
+  test("a record's files keep their bytes: the blob a record names cannot be deleted, and a record is never deleted or rewritten", async () => {
+    const rule = await db.one(
+      `SELECT c.confdeltype AS del FROM pg_constraint c WHERE c.conrelid = 'records.files'::regclass AND c.conname = 'record_file_blob'`,
+    );
+    assert.equal(rule?.del, "r", "ON DELETE RESTRICT");
+    const triggers = await db.query("SELECT tgname FROM pg_trigger WHERE tgrelid = 'records.documents'::regclass AND NOT tgisinternal ORDER BY 1");
+    assert.deepEqual(triggers.map((r) => String(r.tgname)), ["document_fixed", "document_kept", "documents_account_fixed"]);
   });
 
   test("pgvector answers: the vector type and cosine distance", async () => {

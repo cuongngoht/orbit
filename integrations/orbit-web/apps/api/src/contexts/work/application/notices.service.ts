@@ -19,6 +19,8 @@ export class NoticesService {
   async acknowledge(actor: Actor, id: string): Promise<InboxItem> {
     const orbitId = actor.command.orbitId;
     return this.governance.command(actor, "notice.acknowledge", id, async () => {
+      // The account's audit chain first, then the office's version: every transaction takes them in that order.
+      await this.governance.holdChain(actor);
       if (actor.owner === null) throw refused("owner_required", "Only a person of the account reads its notices.");
       const item = isWorkforceId(id) ? await this.decisions.acknowledge(orbitId, id, actor.command.actor) : null;
       if (item === null) throw missing("Open notice");

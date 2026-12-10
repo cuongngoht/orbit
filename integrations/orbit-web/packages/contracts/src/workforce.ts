@@ -1117,7 +1117,7 @@ export interface CommandResult {
 
 // ---- needs me (the inbox) ------------------------------------------------------------------------------------------
 
-export const INBOX_KINDS = ["acceptance", "information", "external_action", "reconciliation", "delivery_channel", "unschedulable", "blocked", "report", "desk_publication"] as const;
+export const INBOX_KINDS = ["acceptance", "information", "external_action", "reconciliation", "delivery_channel", "unschedulable", "blocked", "report", "desk_publication", "record_publication"] as const;
 export type InboxKind = (typeof INBOX_KINDS)[number];
 
 export const INBOX_KIND_TEXT: Record<InboxKind, string> = {
@@ -1130,6 +1130,7 @@ export const INBOX_KIND_TEXT: Record<InboxKind, string> = {
   blocked: "Work that is blocked",
   report: "A report delivered to you",
   desk_publication: "Accepted work its desk could not take",
+  record_publication: "An accepted record that could not be published",
 };
 
 export const INBOX_STATES = ["open", "resolved", "expired", "withdrawn"] as const;
@@ -1422,7 +1423,7 @@ export interface UpdateMissionTemplateRequest {
 // accounts of the Enterprise API, their keys, and the requests external systems made. `email` (0.8.2): the account's
 // mailbox connections. `intelligence` (0.8.2): an employee's kept notes. `objectives` (0.8.2): company objectives, key
 // results, evaluations and work proposals.
-export const OFFICE_AREAS = ["roster", "missions", "inbox", "schedules", "connections", "automation", "enterprise", "email", "intelligence", "objectives"] as const;
+export const OFFICE_AREAS = ["roster", "missions", "inbox", "schedules", "connections", "automation", "enterprise", "email", "intelligence", "objectives", "records"] as const;
 export type OfficeArea = (typeof OFFICE_AREAS)[number];
 
 // An invalidation, never content: the page reads what it may read again. `version` is the account's office version

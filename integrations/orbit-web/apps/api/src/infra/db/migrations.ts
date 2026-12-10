@@ -26,8 +26,8 @@
 //   workforce   the virtual office: departments, employees and their Personal Sandboxes, missions, assignments and
 //               reservations, runs, resources, handoffs and artifacts, decisions, the outbox, schedules
 //
-// Later releases add a schema per domain (executive, security, enterprise, automation, email, delivery), each in the
-// migration that introduces it.
+// Later releases add a schema per domain (executive, security, enterprise, automation, email, delivery, records), each in
+// the migration that introduces it.
 
 export interface Migration {
   version: number;
@@ -1535,7 +1535,7 @@ CREATE TRIGGER artifact_fixed BEFORE UPDATE ON workforce.artifacts FOR EACH ROW 
 CREATE TABLE workforce.decisions (
   id uuid PRIMARY KEY,
   account_id uuid NOT NULL,
-  kind text NOT NULL CHECK (kind IN ('acceptance', 'information', 'external_action', 'reconciliation', 'delivery_channel', 'unschedulable', 'blocked', 'report', 'desk_publication')),
+  kind text NOT NULL CHECK (kind IN ('acceptance', 'information', 'external_action', 'reconciliation', 'delivery_channel', 'unschedulable', 'blocked', 'report', 'desk_publication', 'record_publication')),
   state text NOT NULL CHECK (state IN ('open', 'resolved', 'expired', 'withdrawn')),
   mission_id uuid NOT NULL,
   assignment_id uuid,
@@ -3444,6 +3444,130 @@ CREATE INDEX proposals_by_objective ON objectives.proposals (account_id, objecti
 CREATE TRIGGER proposals_account_fixed BEFORE UPDATE ON objectives.proposals FOR EACH ROW EXECUTE FUNCTION app.account_never_moves();
 `;
 
+// THE COMPANY'S RECORDS (0.8.2 operational hardening, P10): accepted work the company keeps, apart from any employee's
+// desk. A DOCUMENT is one accepted hand-in kept in one scope -- the company's (the owner accepted a mission's final
+// result) or one department's (its manager, the CEO above it, or the owner accepted what it produced) -- and its FILES
+// are the hand-in's artifacts, named by id and hash: their bytes stay where the hand-in keeps them, and a blob a record
+// names can never be deleted (ON DELETE RESTRICT). What a document says of its provenance never changes; only how it is
+// kept (classification, retention) and its publication move. Records key on the company and the hand-in, never on whoever
+// holds the CEO's or a manager's appointment: replacing them changes no record.
+const RECORDS = String.raw`
+CREATE SCHEMA records;
+
+CREATE TABLE records.documents (
+  id uuid PRIMARY KEY,
+  account_id uuid NOT NULL REFERENCES app.accounts (id),
+  scope text NOT NULL CONSTRAINT record_scope CHECK (scope IN ('company', 'department')),
+  department_id uuid,
+  mission_id uuid NOT NULL,
+  assignment_id uuid NOT NULL,
+  handoff_id uuid NOT NULL,
+  handoff_revision integer NOT NULL CONSTRAINT record_handoff_revision CHECK (handoff_revision >= 1),
+  handoff_digest text NOT NULL CONSTRAINT record_handoff_digest CHECK (handoff_digest ~ '^[0-9a-f]{64}$'),
+  title text NOT NULL CONSTRAINT record_title CHECK (char_length(title) BETWEEN 1 AND 300),
+  summary text NOT NULL CONSTRAINT record_summary CHECK (char_length(summary) <= 20000),
+  file_names text NOT NULL DEFAULT '',
+  excerpt text CONSTRAINT record_excerpt CHECK (excerpt IS NULL OR char_length(excerpt) <= 8000),
+  producer_employee_id uuid NOT NULL,
+  producer_department_id uuid,
+  accepted_by text NOT NULL,
+  accepted_by_kind text NOT NULL CONSTRAINT record_acceptor CHECK (accepted_by_kind IN ('owner', 'ceo', 'manager')),
+  accepted_by_employee_id uuid,
+  accepted_at timestamptz NOT NULL,
+  origin_kind text NOT NULL CONSTRAINT record_origin CHECK (origin_kind IN ('person', 'schedule', 'ceo_chat', 'enterprise', 'trigger', 'objective')),
+  template_id uuid,
+  schedule_id uuid,
+  series_key text NOT NULL CONSTRAINT record_series CHECK (char_length(series_key) BETWEEN 1 AND 200),
+  classification text NOT NULL DEFAULT 'internal' CONSTRAINT record_classification CHECK (classification IN ('internal', 'restricted')),
+  retention text NOT NULL DEFAULT 'permanent' CONSTRAINT record_retention CHECK (retention IN ('permanent', 'until')),
+  retain_until timestamptz,
+  publication text NOT NULL DEFAULT 'pending' CONSTRAINT record_publication CHECK (publication IN ('pending', 'published', 'failed')),
+  attempts integer NOT NULL DEFAULT 0 CONSTRAINT record_attempts CHECK (attempts >= 0),
+  last_error text,
+  published_at timestamptz,
+  search tsvector GENERATED ALWAYS AS (to_tsvector('simple', title || ' ' || summary || ' ' || file_names || ' ' || coalesce(excerpt, ''))) STORED,
+  created_at timestamptz NOT NULL,
+  updated_at timestamptz NOT NULL,
+  version integer NOT NULL DEFAULT 1,
+  CONSTRAINT record_account_id UNIQUE (account_id, id),
+  CONSTRAINT record_department FOREIGN KEY (account_id, department_id) REFERENCES workforce.departments (account_id, id),
+  CONSTRAINT record_mission FOREIGN KEY (account_id, mission_id) REFERENCES workforce.missions (account_id, id),
+  CONSTRAINT record_assignment FOREIGN KEY (account_id, assignment_id) REFERENCES workforce.assignments (account_id, id),
+  CONSTRAINT record_handoff FOREIGN KEY (account_id, handoff_id) REFERENCES workforce.handoffs (account_id, id),
+  CONSTRAINT record_producer FOREIGN KEY (account_id, producer_employee_id) REFERENCES workforce.employees (account_id, id),
+  CONSTRAINT record_producer_department FOREIGN KEY (account_id, producer_department_id) REFERENCES workforce.departments (account_id, id),
+  CONSTRAINT record_acceptor_employee FOREIGN KEY (account_id, accepted_by_employee_id) REFERENCES workforce.employees (account_id, id),
+  CONSTRAINT record_template FOREIGN KEY (account_id, template_id) REFERENCES workforce.mission_templates (account_id, id),
+  CONSTRAINT record_schedule FOREIGN KEY (account_id, schedule_id) REFERENCES workforce.schedules (account_id, id),
+  CONSTRAINT record_scope_department CHECK ((scope = 'department') = (department_id IS NOT NULL)),
+  CONSTRAINT record_acceptor_named CHECK ((accepted_by_kind = 'owner') = (accepted_by_employee_id IS NULL)),
+  CONSTRAINT record_kept_until CHECK ((retention = 'until') = (retain_until IS NOT NULL)),
+  CONSTRAINT record_published CHECK ((publication = 'published') = (published_at IS NOT NULL)),
+  CONSTRAINT record_failed CHECK (publication <> 'failed' OR last_error IS NOT NULL)
+);
+-- One record of a hand-in per scope (and department): an acceptance told twice makes nothing new.
+CREATE UNIQUE INDEX one_record_per_handoff ON records.documents (account_id, scope, department_id, handoff_id) NULLS NOT DISTINCT;
+CREATE INDEX records_recent ON records.documents (account_id, accepted_at DESC, id);
+CREATE INDEX records_by_department ON records.documents (account_id, department_id, accepted_at DESC) WHERE scope = 'department';
+CREATE INDEX records_by_mission ON records.documents (account_id, mission_id);
+CREATE INDEX records_by_series ON records.documents (account_id, series_key, accepted_at DESC);
+CREATE INDEX records_unpublished ON records.documents (account_id, created_at) WHERE publication <> 'published';
+CREATE INDEX records_search ON records.documents USING GIN (search);
+CREATE TRIGGER documents_account_fixed BEFORE UPDATE ON records.documents FOR EACH ROW EXECUTE FUNCTION app.account_never_moves();
+-- What a record says of where it came from is kept as it was accepted.
+CREATE FUNCTION records.document_fixed() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+  IF NEW.scope <> OLD.scope OR NEW.department_id IS DISTINCT FROM OLD.department_id OR NEW.mission_id <> OLD.mission_id OR NEW.assignment_id <> OLD.assignment_id
+     OR NEW.handoff_id <> OLD.handoff_id OR NEW.handoff_revision <> OLD.handoff_revision OR NEW.handoff_digest <> OLD.handoff_digest OR NEW.title <> OLD.title
+     OR NEW.summary <> OLD.summary OR NEW.file_names <> OLD.file_names OR NEW.producer_employee_id <> OLD.producer_employee_id
+     OR NEW.producer_department_id IS DISTINCT FROM OLD.producer_department_id OR NEW.accepted_by <> OLD.accepted_by OR NEW.accepted_by_kind <> OLD.accepted_by_kind
+     OR NEW.accepted_by_employee_id IS DISTINCT FROM OLD.accepted_by_employee_id OR NEW.accepted_at <> OLD.accepted_at OR NEW.origin_kind <> OLD.origin_kind
+     OR NEW.template_id IS DISTINCT FROM OLD.template_id OR NEW.schedule_id IS DISTINCT FROM OLD.schedule_id OR NEW.series_key <> OLD.series_key OR NEW.created_at <> OLD.created_at THEN
+    RAISE EXCEPTION 'record % keeps what it was accepted as', OLD.id USING ERRCODE = 'P0001';
+  END IF;
+  RETURN NEW;
+END $$;
+CREATE TRIGGER document_fixed BEFORE UPDATE ON records.documents FOR EACH ROW EXECUTE FUNCTION records.document_fixed();
+CREATE FUNCTION records.document_kept() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+  RAISE EXCEPTION 'record % is the company''s: it is never deleted here', OLD.id USING ERRCODE = 'P0001';
+END $$;
+CREATE TRIGGER document_kept BEFORE DELETE ON records.documents FOR EACH ROW EXECUTE FUNCTION records.document_kept();
+
+CREATE TABLE records.files (
+  id uuid PRIMARY KEY,
+  account_id uuid NOT NULL REFERENCES app.accounts (id),
+  document_id uuid NOT NULL,
+  artifact_id uuid NOT NULL,
+  name text NOT NULL,
+  kind text NOT NULL CONSTRAINT record_file_kind CHECK (kind IN ('deliverable', 'attachment')),
+  media_type text NOT NULL,
+  size bigint NOT NULL CONSTRAINT record_file_size CHECK (size >= 0),
+  sha256 text NOT NULL CONSTRAINT record_file_sha256 CHECK (sha256 ~ '^[0-9a-f]{64}$'),
+  verified_at timestamptz,
+  CONSTRAINT record_file_account_id UNIQUE (account_id, id),
+  CONSTRAINT record_file_once UNIQUE (account_id, document_id, artifact_id),
+  CONSTRAINT record_file_document FOREIGN KEY (account_id, document_id) REFERENCES records.documents (account_id, id),
+  CONSTRAINT record_file_artifact FOREIGN KEY (account_id, artifact_id) REFERENCES workforce.artifacts (account_id, id),
+  -- The bytes a record names are never deleted while it names them.
+  CONSTRAINT record_file_blob FOREIGN KEY (account_id, sha256) REFERENCES workforce.blobs (account_id, sha256) ON DELETE RESTRICT
+);
+CREATE INDEX record_files_by_document ON records.files (account_id, document_id, name);
+CREATE TRIGGER files_account_fixed BEFORE UPDATE ON records.files FOR EACH ROW EXECUTE FUNCTION app.account_never_moves();
+CREATE FUNCTION records.file_fixed() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+  IF TG_OP = 'DELETE' THEN
+    RAISE EXCEPTION 'file % of a record is the company''s: it is never deleted here', OLD.id USING ERRCODE = 'P0001';
+  END IF;
+  IF NEW.document_id <> OLD.document_id OR NEW.artifact_id <> OLD.artifact_id OR NEW.name <> OLD.name OR NEW.kind <> OLD.kind OR NEW.media_type <> OLD.media_type
+     OR NEW.size <> OLD.size OR NEW.sha256 <> OLD.sha256 THEN
+    RAISE EXCEPTION 'file % of a record keeps what it was accepted as', OLD.id USING ERRCODE = 'P0001';
+  END IF;
+  RETURN NEW;
+END $$;
+CREATE TRIGGER file_fixed BEFORE UPDATE OR DELETE ON records.files FOR EACH ROW EXECUTE FUNCTION records.file_fixed();
+`;
+
 // 0.8.0 is Orbit Web's first PostgreSQL release: ONE initial migration (the owner's decision -- no database of an earlier
 // build is upgraded; `cli/db.js reset` empties one). Later releases add migrations after it. 0.8.2 starts from an empty
 // database too (its owner's decision): its initial migration changed, so a database of 0.8.1 or before is refused.
@@ -3534,5 +3658,10 @@ ${EXECUTIVE}`,
     version: 17,
     name: "objectives",
     sql: OBJECTIVES,
+  },
+  {
+    version: 18,
+    name: "records",
+    sql: RECORDS,
   },
 ];

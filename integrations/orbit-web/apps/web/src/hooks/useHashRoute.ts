@@ -1,7 +1,8 @@
 // The page's place, kept in the URL hash so a reload or a bookmark comes back to it and the server needs no route but
 // `/`: `#/` is a new session, `#/chat/<id>` an open chat, `#/research/<id>` an open research session,
 // `#/governance/<page>[/<item>]` the Governance console, `#/office[/<page>[/<item>[/<tab>]]]` the virtual office,
-// `#/ceo[/<conversationId>]` CEO Chat (a company's: the page sends a person with no company back to `#/`), and
+// `#/ceo[/<conversationId>]` CEO Chat (a company's: the page sends a person with no company back to `#/`),
+// `#/ceo/desk[/<page>[/<id>]]` the CEO Desk (the company's records and what it decided; a company's too), and
 // `?settings=<section>` opens Settings over any of them.
 import { useCallback, useEffect, useState } from "react";
 
@@ -63,6 +64,15 @@ export const officeParamsKey = (params: OfficeParams | null | undefined): string
 // The pages that show one record and need its id.
 const OFFICE_DETAIL: readonly OfficePage[] = ["employee", "mission"];
 
+// The pages of the CEO Desk (0.8.2): the company's and its departments' records (one opens as
+// `#/ceo/desk/records/<id>`), the departments' records counted per department, the missions done, the objectives, and the
+// decisions a person took. `desk` is never a conversation's id (those are UUIDs), so `#/ceo/<id>` keeps its meaning.
+export const DESK_PAGES = ["records", "departments", "missions", "objectives", "decisions"] as const;
+
+export type DeskPage = (typeof DESK_PAGES)[number];
+
+export const isDeskPage = (v: string | undefined): v is DeskPage => v !== undefined && (DESK_PAGES as readonly string[]).includes(v);
+
 export type View =
   | { view: "new" }
   | { view: "chat"; sessionId: string }
@@ -70,7 +80,8 @@ export type View =
   | { view: "governance"; page: GovernancePage; item: string | null }
   | { view: "office"; page: OfficePage; item: string | null; tab: string | null; params?: OfficeParams | null }
   | { view: "objectives"; item: string | null }
-  | { view: "ceo"; conversationId: string | null };
+  | { view: "ceo"; conversationId: string | null }
+  | { view: "desk"; page: DeskPage; item: string | null };
 
 const isGovernancePage = (v: string | undefined): v is GovernancePage => v !== undefined && (GOVERNANCE_PAGES as readonly string[]).includes(v);
 const isOfficePage = (v: string | undefined): v is OfficePage => v !== undefined && (OFFICE_PAGES as readonly string[]).includes(v);
@@ -104,12 +115,19 @@ function officeOf(parts: string[], query: URLSearchParams): View {
   return { view: "office", page, item: OFFICE_DETAIL.includes(page) ? item : null, tab: OFFICE_DETAIL.includes(page) && parts[3] ? decodeURIComponent(parts[3]) : null };
 }
 
+// A page of the Desk that does not exist is its records; only a record has an address of its own.
+function deskOf(parts: string[]): View {
+  const page = isDeskPage(parts[2]) ? parts[2] : "records";
+  return { view: "desk", page, item: page === "records" && parts[3] ? decodeURIComponent(parts[3]) : null };
+}
+
 function viewOf(parts: string[], query: URLSearchParams): View {
   if (parts[0] === "chat" && parts[1]) return { view: "chat", sessionId: decodeURIComponent(parts[1]) };
   if (parts[0] === "research" && parts[1]) return { view: "research", sessionId: decodeURIComponent(parts[1]) };
   if (parts[0] === "governance") return { view: "governance", page: isGovernancePage(parts[1]) ? parts[1] : "overview", item: parts[2] ? decodeURIComponent(parts[2]) : null };
   if (parts[0] === "office") return officeOf(parts, query);
   if (parts[0] === "objectives") return { view: "objectives", item: parts[1] ? decodeURIComponent(parts[1]) : null };
+  if (parts[0] === "ceo" && parts[1] === "desk") return deskOf(parts);
   if (parts[0] === "ceo") return { view: "ceo", conversationId: parts[1] ? decodeURIComponent(parts[1]) : null };
   return { view: "new" };
 }
@@ -142,6 +160,7 @@ function pathOf(v: View): string {
   if (v.view === "office") return officePath(v);
   if (v.view === "objectives") return v.item === null ? "#/objectives" : `#/objectives/${encodeURIComponent(v.item)}`;
   if (v.view === "ceo") return v.conversationId === null ? "#/ceo" : `#/ceo/${encodeURIComponent(v.conversationId)}`;
+  if (v.view === "desk") return v.page !== "records" ? `#/ceo/desk/${v.page}` : v.item === null ? "#/ceo/desk" : `#/ceo/desk/records/${encodeURIComponent(v.item)}`;
   return "#/";
 }
 

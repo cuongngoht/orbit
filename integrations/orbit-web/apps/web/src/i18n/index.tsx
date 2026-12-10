@@ -5,6 +5,7 @@ import executiveEn from "./locales/en/executive.json";
 import governanceEn from "./locales/en/governance.json";
 import objectivesEn from "./locales/en/objectives.json";
 import officeEn from "./locales/en/office.json";
+import recordsEn from "./locales/en/records.json";
 import researchEn from "./locales/en/research.json";
 import settingsEn from "./locales/en/settings.json";
 
@@ -24,6 +25,7 @@ export const EN_MESSAGES = {
   ...prefix("common", commonEn),
   ...prefix("office", officeEn),
   ...prefix("objectives", objectivesEn),
+  ...prefix("records", recordsEn),
   ...prefix("governance", governanceEn),
   ...prefix("chat", chatEn),
   ...prefix("research", researchEn),

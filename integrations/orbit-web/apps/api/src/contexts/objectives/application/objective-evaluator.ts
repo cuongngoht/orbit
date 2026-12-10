@@ -123,6 +123,8 @@ export class ObjectiveEvaluator implements OnApplicationBootstrap, OnApplication
     const nextEval = nextEvaluationAt(obj.cadence, obj.state, now);
 
     await this.db.tx(async () => {
+      // The account's audit chain first, then the office's version: every transaction takes them in that order.
+      await this.governance.holdChain(actor);
       for (const u of updates) {
         if (u.measured) await this.repo.updateKeyResultMeasurement(orbitId, u.id, u.value, u.progressPct, at);
       }

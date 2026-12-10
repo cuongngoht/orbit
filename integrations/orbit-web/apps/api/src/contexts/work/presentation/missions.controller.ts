@@ -22,25 +22,13 @@ import type { Request, Response } from "express";
 import { ApiError, notFound } from "../../../common/errors.js";
 import { ArtifactStore } from "../../execution/infrastructure/artifact-store.js";
 import { ownerActor } from "../../shared/application/commands.js";
-import { expectedVersion, sendStored } from "../../shared/presentation/http.js";
+import { expectedVersion, sendStored, sendVerifiedFile } from "../../shared/presentation/http.js";
 import { NoticesService } from "../application/notices.service.js";
 import { MissionQueries } from "../application/mission.queries.js";
 import { MissionsService } from "../application/missions.service.js";
 import { TeamService } from "../application/team.service.js";
 import { BY_A_PERSON } from "../domain/origin.js";
 
-// What a browser may show in place (a sandboxed page, never script); everything else downloads.
-const INLINE: Record<string, string> = {
-  "text/markdown": "text/plain; charset=utf-8",
-  "text/plain": "text/plain; charset=utf-8",
-  "text/csv": "text/plain; charset=utf-8",
-  "application/json": "application/json; charset=utf-8",
-  "image/png": "image/png",
-  "image/jpeg": "image/jpeg",
-  "application/pdf": "application/pdf",
-};
-
-const safeName = (name: string): string => name.replace(/[^\w.\- ]/g, "_").slice(0, 120) || "artifact";
 
 @Controller()
 export class MissionsController {
@@ -181,12 +169,6 @@ export class MissionsController {
     if (a === null) throw notFound("The artifact");
     const bytes = this.artifacts.read(orbitId, a.sha256);
     if (bytes === null) throw new ApiError(HttpStatus.CONFLICT, "artifact_unavailable", "The artifact's bytes are missing or do not match their hash: restore them from a backup.");
-    const inline = INLINE[a.mediaType];
-    res.setHeader("X-Content-Type-Options", "nosniff");
-    res.setHeader("Content-Security-Policy", "sandbox; default-src 'none'; img-src 'self' data:; style-src 'unsafe-inline'");
-    res.setHeader("Content-Type", inline ?? "application/octet-stream");
-    res.setHeader("Content-Disposition", `${inline !== undefined ? "inline" : "attachment"}; filename="${safeName(a.name)}"`);
-    res.setHeader("ETag", `"${a.sha256}"`);
-    return new StreamableFile(bytes);
+    return sendVerifiedFile(res, { name: a.name, mediaType: a.mediaType, sha256: a.sha256, bytes });
   }
 }

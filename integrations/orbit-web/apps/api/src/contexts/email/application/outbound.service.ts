@@ -573,6 +573,8 @@ export class OutboundService implements OnModuleInit, Executor {
     assertPerson(actor, "cancels a mail an employee proposed");
     const orbitId = actor.command.orbitId;
     await this.governance.command(actor, "email.outbound.cancel", id, async () => {
+      // The account's audit chain first, then the office's version: every transaction takes them in that order.
+      await this.governance.holdChain(actor);
       const o = await this.owned(actor, id, expectedVersion);
       if (!EMAIL_OUTBOUND_CANCELLABLE.includes(o.state)) throw conflictWith("outbound_not_cancellable", `This mail is ${o.state}: only one not yet handed to its provider is cancelled.`);
       await this.outbound.write(orbitId, o, { state: "cancelled", reason: "A person of the account cancelled it." }, new Date().toISOString());
@@ -589,6 +591,8 @@ export class OutboundService implements OnModuleInit, Executor {
     const req = accepted(checkReconcileEmailOutbound(body));
     const orbitId = actor.command.orbitId;
     await this.governance.command(actor, "email.outbound.reconcile", id, async () => {
+      // The account's audit chain first, then the office's version: every transaction takes them in that order.
+      await this.governance.holdChain(actor);
       const o = await this.owned(actor, id, expectedVersion);
       if (!EMAIL_OUTBOUND_RECONCILABLE.includes(o.state)) throw conflictWith("outbound_not_reconcilable", `This mail is ${o.state}: a person says whether a mail was sent only while that is not known.`);
       const at = new Date().toISOString();

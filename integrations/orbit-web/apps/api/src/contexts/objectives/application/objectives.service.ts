@@ -82,6 +82,8 @@ export class ObjectivesService {
     const at = now.toISOString();
     const nextEval = nextEvaluationAt(req.cadence, req.state, now);
     await this.db.tx(async () => {
+      // The account's audit chain first, then the office's version: every transaction takes them in that order.
+      await this.governance.holdChain(actor);
       await this.repo.insertObjective({
         id,
         orbitId,
@@ -120,6 +122,8 @@ export class ObjectivesService {
     const cadenceOrStateChanged = nextState !== existing.state || nextCadence !== existing.cadence;
     const nextEval = cadenceOrStateChanged ? nextEvaluationAt(nextCadence, nextState, now) : existing.nextEvalAt;
     await this.db.tx(async () => {
+      // The account's audit chain first, then the office's version: every transaction takes them in that order.
+      await this.governance.holdChain(actor);
       const ok = await this.repo.updateObjective(orbitId, id, expectedVersion, {
         title: patch.title ?? existing.title,
         description: patch.description ?? existing.description,
@@ -155,6 +159,8 @@ export class ObjectivesService {
     const krId = randomUUID();
     const progressPct = keyResultProgress(req.direction, req.startValue, req.targetValue, req.currentValue);
     await this.db.tx(async () => {
+      // The account's audit chain first, then the office's version: every transaction takes them in that order.
+      await this.governance.holdChain(actor);
       await this.repo.insertKeyResult({
         id: krId,
         orbitId,
@@ -198,6 +204,8 @@ export class ObjectivesService {
     const progressPct = keyResultProgress(direction, startValue, targetValue, kr.currentValue);
     const now = new Date();
     await this.db.tx(async () => {
+      // The account's audit chain first, then the office's version: every transaction takes them in that order.
+      await this.governance.holdChain(actor);
       const ok = await this.repo.updateKeyResult(orbitId, objectiveId, krId, expectedVersion, {
         title: patch.title ?? kr.title,
         metricWindow: patch.metricWindow ?? kr.metricWindow,
@@ -226,6 +234,8 @@ export class ObjectivesService {
     await this.governance.authorize(actor, "objective.manage", objectiveId, { objective: objectiveId });
     const now = new Date();
     await this.db.tx(async () => {
+      // The account's audit chain first, then the office's version: every transaction takes them in that order.
+      await this.governance.holdChain(actor);
       await this.repo.deleteKeyResult(orbitId, objectiveId, krId);
       await this.recomputeRollup(orbitId, objectiveId, now);
       await this.outbox.touched(orbitId, ["objectives"], objectiveId);
@@ -249,6 +259,8 @@ export class ObjectivesService {
     const at = now.toISOString();
     const progressPct = keyResultProgress(kr.direction, kr.startValue, kr.targetValue, req.value);
     await this.db.tx(async () => {
+      // The account's audit chain first, then the office's version: every transaction takes them in that order.
+      await this.governance.holdChain(actor);
       await this.repo.updateKeyResultMeasurement(orbitId, krId, req.value, progressPct, at);
       await this.recomputeRollup(orbitId, objectiveId, now);
       await this.outbox.touched(orbitId, ["objectives"], objectiveId);
@@ -278,6 +290,8 @@ export class ObjectivesService {
     const id = randomUUID();
     const at = new Date().toISOString();
     await this.db.tx(async () => {
+      // The account's audit chain first, then the office's version: every transaction takes them in that order.
+      await this.governance.holdChain(actor);
       await this.repo.insertProposal({
         id,
         orbitId,
@@ -334,6 +348,8 @@ export class ObjectivesService {
     const nextState = req.decision === "accept" ? "accepted" : req.decision === "reject" ? "rejected" : "withdrawn";
     const at = new Date().toISOString();
     await this.db.tx(async () => {
+      // The account's audit chain first, then the office's version: every transaction takes them in that order.
+      await this.governance.holdChain(actor);
       const ok = await this.repo.settleProposal(orbitId, objectiveId, proposalId, expectedVersion, {
         state: nextState,
         decidedBy: actor.command.actor,

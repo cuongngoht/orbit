@@ -305,6 +305,8 @@ const NO_APPROVAL_FLOW: readonly ActionKind[] = [
   "objective.manage",
   "objective.evaluate",
   "objective.propose",
+  "records.read",
+  "records.manage",
 ];
 
 // Whether a require_approval verdict on this action can be carried to a person and back.
@@ -351,6 +353,8 @@ export const UPGRADE_ACTIONS: readonly ActionKind[] = [
   "objective.manage",
   "objective.evaluate",
   "objective.propose",
+  "records.read",
+  "records.manage",
 ];
 
 // What an account's policy in effect does not say about the actions a release added: those no rule of it names.
@@ -454,6 +458,8 @@ export function defaultAccountPolicy(accountId: string, deployment: PolicyDeploy
       { id: "objectives-manage", action: "objective.manage", effect: "allow" },
       { id: "objectives-evaluate", action: "objective.evaluate", effect: "allow" },
       { id: "objectives-propose", action: "objective.propose", effect: "allow" },
+      { id: "records-read", action: "records.read", effect: "allow" },
+      { id: "records-manage", action: "records.manage", effect: "allow" },
     ],
   };
 }

@@ -153,8 +153,9 @@ export class EnterpriseIntakeService implements OnModuleInit, Executor {
       }
       await this.withinLimits(p.accountId, sa, at);
       const row = await this.decideAndKeep(actor, sa, { id: requestId, key, digest, at, template: t, input, externalRef: req.externalRef, credentialId: p.credentialId });
-      await this.outbox.touched(p.accountId, ["enterprise"]);
+      // Recorded on the chain its decision already holds, then the office's version: the order every transaction takes them in.
       await this.governance.recorded(actor, "enterprise.request", "enterprise_request", requestId, 1, `${row.state}${row.reasonCode !== null ? `: ${row.reasonCode}` : ""}, template ${t.id} revision ${t.revision}`);
+      await this.outbox.touched(p.accountId, ["enterprise"]);
       return { row, replayed: false };
     });
     const view = await this.reads.requestView(p.accountId, outcome.row);

@@ -130,6 +130,9 @@ export const ACTIONS = {
   "objective.manage": { summary: "Create, change or close the company's objectives and their key results.", subject: "governance", enforcement: "control", sensitive: false, ceiling: PEOPLE_ONLY, fingerprint: ["objective"] },
   "objective.evaluate": { summary: "Evaluate an objective's progress from its measurements, on its cadence.", subject: "execution", enforcement: "control", sensitive: false, ceiling: { agent: "deny", external: "deny" }, fingerprint: ["objective"] },
   "objective.propose": { summary: "Propose work towards an objective, for the account's owner to decide.", subject: "governance", enforcement: "control", sensitive: false, ceiling: NOT_EXTERNAL, fingerprint: ["objective"] },
+  // 0.8.2 operational hardening: the company's records -- the accepted work it keeps (corporate and department records).
+  "records.read": { summary: "Read the company's records: accepted documents, their provenance and their files.", subject: "resources", enforcement: "control", sensitive: true, ceiling: PEOPLE_ONLY, fingerprint: ["record"] },
+  "records.manage": { summary: "Change how the company keeps a record (its classification, its retention) or publish it again.", subject: "governance", enforcement: "control", sensitive: false, ceiling: PEOPLE_ONLY, fingerprint: ["record"] },
 } as const satisfies Record<string, ActionSpec>;
 
 export type ActionKind = keyof typeof ACTIONS;

@@ -39,6 +39,7 @@ import {
   Building20Regular,
   BookOpen16Regular,
   ChatSparkle20Regular,
+  Desk20Regular,
   ChevronDown12Regular,
   Code16Regular,
   Delete16Regular,
@@ -174,6 +175,9 @@ export interface SidebarProps {
   // CEO Chat is open (and its entry is the current page).
   ceo?: boolean;
   onCeo?: () => void;
+  // The CEO Desk is open (and its entry is the current page).
+  desk?: boolean;
+  onDesk?: () => void;
   // Resources: Settings → Compute.
   onResources?: () => void;
   onSignOut: () => void;
@@ -252,7 +256,7 @@ export function Sidebar(p: SidebarProps) {
   const [filter, setFilter] = useState<Filter>("all");
   const hasResearch = (p.research?.length ?? 0) > 0;
   const activeFilter: Filter = hasResearch ? filter : "all";
-  const isNewSession = p.selected === null && !p.governance && !p.office && !p.objectives && !p.ceo;
+  const isNewSession = p.selected === null && !p.governance && !p.office && !p.objectives && !p.ceo && !p.desk;
   const { collapsed, onToggle } = p;
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -339,6 +343,11 @@ export function Sidebar(p: SidebarProps) {
           {p.company && p.onCeo && (
             <Tooltip content={t("executive.nav.ceoChat")} relationship="label">
               <Button appearance="subtle" className={mergeClasses(s.accountCollapsed, p.ceo && s.navSelected)} icon={<ChatSparkle20Regular />} aria-current={p.ceo ? "page" : undefined} onClick={p.onCeo} />
+            </Tooltip>
+          )}
+          {p.company && p.onDesk && (
+            <Tooltip content={t("records.nav.desk")} relationship="label">
+              <Button appearance="subtle" className={mergeClasses(s.accountCollapsed, p.desk && s.navSelected)} icon={<Desk20Regular />} aria-current={p.desk ? "page" : undefined} onClick={p.onDesk} />
             </Tooltip>
           )}
           {p.onOffice && (
@@ -435,6 +444,11 @@ export function Sidebar(p: SidebarProps) {
         {p.company && p.onCeo && (
           <Button className={mergeClasses(s.navItem, p.ceo && s.navSelected)} appearance="subtle" icon={<ChatSparkle20Regular />} aria-current={p.ceo ? "page" : undefined} onClick={p.onCeo}>
             {t("executive.nav.ceoChat")}
+          </Button>
+        )}
+        {p.company && p.onDesk && (
+          <Button className={mergeClasses(s.navItem, p.desk && s.navSelected)} appearance="subtle" icon={<Desk20Regular />} aria-current={p.desk ? "page" : undefined} onClick={p.onDesk}>
+            {t("records.nav.desk")}
           </Button>
         )}
         {p.onOffice && (

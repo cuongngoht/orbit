@@ -44,6 +44,12 @@ describe("the page's place, in the URL hash", () => {
       "#/ceo",
       `#/ceo/${MISSION}`,
       "#/ceo?settings=compute",
+      "#/ceo/desk",
+      `#/ceo/desk/records/${MISSION}`,
+      "#/ceo/desk/departments",
+      "#/ceo/desk/missions",
+      "#/ceo/desk/objectives",
+      "#/ceo/desk/decisions?settings=compute",
       "#/",
     ])
       expect(hrefOf(parseRoute(hash))).toBe(hash);
@@ -95,5 +101,17 @@ describe("the page's place, in the URL hash", () => {
   test("CEO Chat: its home, and one conversation", () => {
     expect(parseRoute("#/ceo").view).toEqual({ view: "ceo", conversationId: null });
     expect(parseRoute(`#/ceo/${MISSION}`).view).toEqual({ view: "ceo", conversationId: MISSION });
+  });
+
+  test("the CEO Desk: its pages, one record, and an unknown page is its records", () => {
+    expect(parseRoute("#/ceo/desk").view).toEqual({ view: "desk", page: "records", item: null });
+    expect(parseRoute("#/ceo/desk/records").view).toEqual({ view: "desk", page: "records", item: null });
+    expect(hrefOf(parseRoute("#/ceo/desk/records"))).toBe("#/ceo/desk");
+    expect(parseRoute(`#/ceo/desk/records/${MISSION}`).view).toEqual({ view: "desk", page: "records", item: MISSION });
+    expect(parseRoute("#/ceo/desk/departments").view).toEqual({ view: "desk", page: "departments", item: null });
+    // Only a record has an address of its own; a page that does not exist is the records.
+    expect(parseRoute("#/ceo/desk/missions/x").view).toEqual({ view: "desk", page: "missions", item: null });
+    expect(parseRoute("#/ceo/desk/nowhere").view).toEqual({ view: "desk", page: "records", item: null });
+    expect(hrefOf({ view: { view: "desk", page: "records", item: "r 1" }, settings: null })).toBe("#/ceo/desk/records/r%201");
   });
 });

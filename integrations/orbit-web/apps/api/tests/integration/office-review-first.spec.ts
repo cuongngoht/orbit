@@ -3,12 +3,15 @@
 // before new work, whatever path that work came by and however long it has waited. A review that could start holds the
 // capacity it needs: new work that would fit beside it waits (`reserved_for_reviews`, said on its run), and starts once
 // the review has. A review a person must do holds nothing. A lead whose wake was lost is woken by the sweep, which also
-// runs once at start.
+// runs once at start. And no hand-in or lead's decision slips past an admission pass in progress: each waits on the
+// barrier the pass holds, so a pass sees a review whole or not at all.
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { after, before, describe, test } from "node:test";
+import pg from "pg";
 import { DEFAULT_PRESETS, type AssignmentView, type EmployeeDetail, type MissionAccepted, type MissionDetail, type ObjectiveDetail, type ResourceSummary, type RuntimeConnection, type ScheduleView } from "@orbit-web/contracts";
 import { AttemptInputs } from "../../src/contexts/execution/application/attempt-inputs.js";
+import { SYSTEM_ACCOUNT } from "../../src/contexts/execution/application/resources.service.js";
 import { SANDBOX_PROVIDER } from "../../src/contexts/execution/application/sandbox.port.js";
 import { deferredOwnerActor, systemActor } from "../../src/contexts/shared/application/commands.js";
 import { EventDispatcher } from "../../src/contexts/shared/infrastructure/consumers.js";
@@ -167,7 +170,9 @@ describe("review first: a hand-in is reviewed at once, and reviews go before new
           if (r.isError) problems.push(r.text);
           return;
         }
-        // A review: decide on every part handed in; integrate once every part ended.
+        // A review: decide on every part handed in; integrate once every part ended. (r5's lead decides only once the
+        // test lets it.)
+        if (round === "r5") await gates.wait("review:r5");
         const lines = p.split("\n").filter((l) => /^- [ab]: /.test(l));
         for (const l of lines.filter((x) => x.includes("awaiting acceptance"))) await t.call("review_unit", { part: (l.match(/^- ([ab]):/) as RegExpMatchArray)[1], decision: "accept" });
         if (lines.some((l) => !l.includes("awaiting acceptance") && !l.includes(", completed"))) return;
@@ -331,6 +336,63 @@ describe("review first: a hand-in is reviewed at once, and reviews go before new
     for (const kind of Object.keys(made)) gates.release(`nw:${kind.replace("_", "-")}`);
     await accept(id);
     for (const m of Object.values(made)) await accept(m);
+    await quiet();
+  });
+
+  test("concurrent scheduling cannot pass the allocation barrier: a hand-in, and its lead's decision on it, made while an admission pass runs wait for that pass and commit nothing before it ends", async () => {
+    await budget({ maxConcurrent: 4, cpuMillis: 8000 });
+    // A pass in progress, as PostgreSQL sees one: the capacity row held FOR UPDATE for the pass's whole transaction
+    // (AdmissionService.pass -> ResourcesService.capacity(true)), by a side connection the test ends.
+    const passRunning = async (): Promise<{ pid: number; end: () => Promise<void> }> => {
+      const c = new pg.Client({ connectionString: h.database.url });
+      await c.connect();
+      const pid = Number((await c.query("SELECT pg_backend_pid() AS pid")).rows[0]?.pid);
+      await c.query("BEGIN");
+      await c.query("SELECT 1 FROM workforce.capacity WHERE account_id = $1 FOR UPDATE", [SYSTEM_ACCOUNT]);
+      return {
+        pid,
+        end: async () => {
+          await c.query("COMMIT");
+          await c.end();
+        },
+      };
+    };
+    // What waits on that pass at the barrier (the fence a hand-in or a lead's decision takes first), as PostgreSQL says it.
+    const atTheBarrier = async (pid: number): Promise<string[]> =>
+      (await h.sql("SELECT query FROM pg_stat_activity WHERE $1 = ANY(pg_blocking_pids(pid))", [pid])).map((r) => String(r.query)).filter((q) => /FROM workforce\.capacity WHERE account_id = \$1 FOR SHARE/.test(q));
+    const id = await give("Mai", "[plan:r5] Two parts, a pass in progress.");
+    let m = await eventually(() => mission(id), (x) => root(x)?.state === "WAITING_FOR_SUBORDINATES" && part(x, "a")?.state === "RUNNING" && part(x, "b")?.state === "RUNNING", 30_000);
+    const a = part(m, "a");
+    const handedIn = async (): Promise<number> => Number((await h.sql("SELECT count(*) AS n FROM workforce.handoffs WHERE account_id = $1 AND assignment_id = $2", [accountId, a.id]))[0]?.n);
+
+    // a hands in while a pass runs: the hand-in waits at the barrier, and nothing of it is committed until the pass ends.
+    let pass = await passRunning();
+    try {
+      gates.release("r5:a");
+      await eventually(() => atTheBarrier(pass.pid), (q) => q.length === 1, 10_000);
+      assert.equal(await handedIn(), 0, "no hand-in committed while the pass runs");
+      assert.equal(part(await mission(id), "a").state, "RUNNING");
+    } finally {
+      await pass.end();
+    }
+    m = await eventually(() => mission(id), (x) => part(x, "a")?.state === "AWAITING_ACCEPTANCE", 10_000);
+    assert.equal(await handedIn(), 1, "made whole once the pass ended");
+
+    // The lead's review runs (b still being worked on); its decision, made while another pass runs, waits the same way.
+    await eventually(() => runsOf(root(m).id), (rs) => rs.some((r) => r.purpose === "review" && r.state === "running"), 30_000);
+    pass = await passRunning();
+    try {
+      gates.release("review:r5");
+      await eventually(() => atTheBarrier(pass.pid), (q) => q.length === 1, 10_000);
+      assert.equal(part(await mission(id), "a").state, "AWAITING_ACCEPTANCE", "no decision committed while the pass runs");
+    } finally {
+      await pass.end();
+    }
+    await eventually(() => mission(id), (x) => part(x, "a")?.state === "COMPLETED", 10_000);
+    assert.equal(part(await mission(id), "b").state, "RUNNING");
+    assert.deepEqual(problems, []);
+    gates.release("r5:b");
+    await accept(id);
     await quiet();
   });
 });

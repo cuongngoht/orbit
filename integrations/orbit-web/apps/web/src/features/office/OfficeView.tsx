@@ -4,7 +4,7 @@
 // (`#/office/...`, the workforce's filters included), so a reload or a link comes back to it. Nothing here needs an AI
 // connection to open: hiring and work say where to connect one.
 import { Button, Text, makeStyles, mergeClasses, shorthands, tokens } from "@fluentui/react-components";
-import { ArrowLeft20Regular, Navigation20Regular } from "@fluentui/react-icons";
+import { ArrowLeft20Regular, DataTrending16Regular, Navigation20Regular } from "@fluentui/react-icons";
 import type { AuthAccount } from "@orbit-web/contracts";
 import { useCallback, useState, type ReactElement } from "react";
 import {
@@ -25,6 +25,7 @@ import { EmployeePage } from "./EmployeePage";
 import { InboxPage } from "./InboxPage";
 import { MissionPage } from "./MissionPage";
 import { OverviewPage } from "./OverviewPage";
+import { PerformancePage } from "./PerformancePage";
 import { AutomationPage } from "./AutomationPage";
 import { WorkforcePage } from "./WorkforcePage";
 import { WorkPage } from "./WorkPage";
@@ -38,6 +39,7 @@ const NAV: { page: OfficePage; labelKey: MessageKey; tone: IconTone; icon: (acti
   { page: "workforce", labelKey: "office.nav.workforce", tone: "brand", icon: (active) => <RosterIcon size={16} active={active} /> },
   { page: "work", labelKey: "office.nav.work", tone: "teal", icon: (active) => <WorkMissionIcon size={16} active={active} /> },
   { page: "inbox", labelKey: "office.nav.inbox", tone: "warning", icon: (active) => <InboxActionIcon size={16} active={active} /> },
+  { page: "performance", labelKey: "office.nav.performance", tone: "teal", icon: () => <DataTrending16Regular /> },
   { page: "automation", labelKey: "office.nav.automation", tone: "teal", icon: (active) => <ScheduleIcon size={16} active={active} /> },
 ];
 
@@ -48,6 +50,7 @@ const TITLE_KEYS: Record<OfficePage, MessageKey> = {
   workforce: "office.nav.workforce",
   work: "office.nav.work",
   inbox: "office.nav.inbox",
+  performance: "office.nav.performance",
   automation: "office.nav.automationSchedules",
   employee: "office.nav.employee",
   mission: "office.nav.mission",
@@ -150,6 +153,7 @@ function Page({ page, item, tab, params, opened, go, keep, account }: { page: Of
   if (page === "workforce") return <WorkforcePage key={opened} params={params} go={go} keep={keep} account={account} />;
   if (page === "work") return <WorkPage go={go} />;
   if (page === "inbox") return <InboxPage key={opened} params={params} go={go} keep={keep} />;
+  if (page === "performance") return <PerformancePage go={go} />;
   if (page === "automation") return <AutomationPage item={item} tab={tab} params={params} opened={opened} go={go} keep={keep} account={account} />;
   return <OverviewPage go={go} account={account} />;
 }

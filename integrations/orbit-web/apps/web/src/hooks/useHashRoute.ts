@@ -22,7 +22,7 @@ export type GovernancePage = (typeof GOVERNANCE_PAGES)[number];
 // (`#/office/automation/<page>[/<id>]`, its execution history filtered by `?rule=&event=&state=`; `#/office/schedule` is
 // kept as the address of its schedules) -- and one employee or one mission, each its own screen (`#/office/employee/<id>`,
 // `#/office/mission/<id>`, with an optional tab).
-export const OFFICE_PAGES = ["overview", "workforce", "work", "inbox", "automation", "employee", "mission"] as const;
+export const OFFICE_PAGES = ["overview", "workforce", "work", "inbox", "performance", "automation", "employee", "mission"] as const;
 
 export type OfficePage = (typeof OFFICE_PAGES)[number];
 

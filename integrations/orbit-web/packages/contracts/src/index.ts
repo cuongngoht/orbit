@@ -38,3 +38,4 @@ export * from "./automation.js";
 export * from "./email.js";
 export * from "./delivery.js";
 export * from "./intelligence.js";
+export * from "./performance.js";

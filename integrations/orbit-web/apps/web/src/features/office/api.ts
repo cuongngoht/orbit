@@ -13,11 +13,13 @@ import type {
   CreateScheduleRequest,
   DelegationGrantView,
   Department,
+  DepartmentPerformance,
   DeliveryDetail,
   DeliveryPage,
   DeliveryState,
   DeliveryView,
   EmployeeDetail,
+  EmployeePerformance,
   EmployeeProfile,
   EmployeeTemplate,
   EmploymentRequest,
@@ -44,6 +46,8 @@ import type {
   OfficeArea,
   OfficeChangedData,
   OfficeOperations,
+  OfficePerformance,
+  PerformanceWindow,
   ReplaceAppointmentRequest,
   ResolveDeliveryRequest,
   ResourcePreset,
@@ -172,6 +176,12 @@ export const office = {
     send<ExperienceDetail>("POST", `/api/experiences/${id(e.id)}/retire`, { reason }, ifMatch(e.version)),
   restoreExperience: (e: Pick<ExperienceSummary, "id" | "version">, reason: string) =>
     send<ExperienceDetail>("POST", `/api/experiences/${id(e.id)}/restore`, { reason }, ifMatch(e.version)),
+  // Performance measures (0.8.2, P7): company, department, and employee views governed by performance.read.
+  performance: (window: PerformanceWindow, signal?: AbortSignal) => get<OfficePerformance>(`/api/performance${query({ window })}`, signal),
+  departmentPerformance: (departmentId: string, window: PerformanceWindow, signal?: AbortSignal) =>
+    get<DepartmentPerformance>(`/api/performance/departments/${id(departmentId)}${query({ window })}`, signal),
+  employeePerformance: (employeeId: string, window: PerformanceWindow, signal?: AbortSignal) =>
+    get<EmployeePerformance>(`/api/performance/employees/${id(employeeId)}${query({ window })}`, signal),
   artifactHref: (artifactId: string) => `/api/artifacts/${id(artifactId)}/content`,
 };
 

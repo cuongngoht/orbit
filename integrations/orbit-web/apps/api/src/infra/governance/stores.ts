@@ -139,6 +139,30 @@ export class AuditStore {
     if ((await this.db.one("SELECT head_seq FROM audit_chains WHERE id = $1 FOR UPDATE", [chainOf(accountId)])) === null) throw new Error(`no audit chain ${chainOf(accountId)}`);
   }
 
+  // The account's chain held by the caller's transaction until it ends, opened first when the account has none yet: what
+  // a transaction that would lock rows and then record calls FIRST (AuditService.holdChain; the operator's CLI, which
+  // holds the store alone).
+  async holdChain(accountId: string): Promise<void> {
+    if ((await this.head(accountId)) === null) await this.openChain(accountId);
+    await this.hold(accountId);
+  }
+
+  // Of these accounts' chains, the ones no other transaction holds now, held by the caller's until it ends (each opened
+  // first when its account has none yet); answers the accounts held. Never waits for a chain: one held elsewhere is
+  // skipped, as `SKIP LOCKED` skips a row. In the order of their ids, as every holder of more than one takes them.
+  async holdFreeChains(accountIds: readonly string[]): Promise<string[]> {
+    const ids = [...new Set(accountIds)].sort();
+    if (ids.length === 0) return [];
+    await this.db.query(
+      `INSERT INTO audit_chains (id, account_id, head_seq, head_hash)
+       SELECT 'account:' || a::text, a, 0, NULL FROM unnest($1::uuid[]) AS a WHERE NOT EXISTS (SELECT 1 FROM audit_chains c WHERE c.account_id = a)
+       ON CONFLICT (id) DO NOTHING`,
+      [ids],
+    );
+    const rows = await this.db.query("SELECT account_id FROM audit_chains WHERE id = ANY($1::text[]) ORDER BY id FOR UPDATE SKIP LOCKED", [ids.map((id) => chainOf(id))]);
+    return rows.map((r) => String(r.account_id));
+  }
+
   async head(accountId: string | null): Promise<{ seq: number; hash: string } | null> {
     const row = await this.db.one("SELECT head_seq, head_hash FROM audit_chains WHERE id = $1", [chainOf(accountId)]);
     return row === null || Number(row.head_seq) === 0 ? null : { seq: Number(row.head_seq), hash: str(row.head_hash) };

@@ -5,6 +5,12 @@
 //
 // What is read: every `this.db.tx(...)` and `governance.command(...)` body, in its own text, with comments and the text
 // of strings blanked. A body that calls `.touched(` before anything that takes the chain, and takes it later, is named.
+// So is one that locks an account's budget (`budget(<account>, true)`) before it takes the chain (0.8.2): the admission
+// pass takes the chains of the accounts it admits for before their budgets (admission.service.ts, THE CHAINS FIRST),
+// and a transaction that locked a budget and then waited for the chain met it the other way round.
+//
+// What a scan of one body cannot see -- a lock taken inside a method the body calls -- is held by
+// tests/integration/admission-lock-order.spec.ts for the pass, which records from the methods it calls.
 import assert from "node:assert/strict";
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import { join, relative } from "node:path";
@@ -114,8 +120,16 @@ function argumentsAt(code: string, open: number): string {
 }
 
 // What takes the account's audit chain: holding it, recording on it, or a policy decision (which is recorded).
-const TAKES_CHAIN = /\.holdChain\(|\.authorize\(|\.recorded\(|\.looked\(|\.shared\(|audit\.record\(|policy\.decide\(|\.recordAgain\(/;
+const TAKES_CHAIN = /\.holdChain\(|\.holdFreeChains\(|\.authorize\(|\.recorded\(|\.looked\(|\.shared\(|audit\.record\(|policy\.decide\(|\.recordAgain\(/;
 const TRANSACTIONS = /\bthis\.db\.tx\(|\bdb\.tx\(|\bgovernance\.command\(/g;
+
+// Where a body first locks an account's budget -- `.budget(<account>, true)` -- or -1.
+function budgetLockAt(body: string): number {
+  for (const m of body.matchAll(/\.budget\(/g)) {
+    if (/,\s*true\s*$/.test(argumentsAt(body, (m.index as number) + m[0].length - 1))) return m.index as number;
+  }
+  return -1;
+}
 
 export function lockOrderOffenders(path: string, src: string): string[] {
   const code = codeOf(src);
@@ -123,11 +137,11 @@ export function lockOrderOffenders(path: string, src: string): string[] {
   for (const m of code.matchAll(TRANSACTIONS)) {
     const open = (m.index as number) + m[0].length - 1;
     const body = argumentsAt(code, open);
-    const touched = body.indexOf(".touched(");
-    if (touched < 0) continue;
     const chainAt = body.search(TAKES_CHAIN);
-    if (chainAt < 0 || chainAt < touched) continue;
-    found.push(`${path}:${src.slice(0, open).split("\n").length}`);
+    if (chainAt < 0) continue;
+    // What must come after the chain: moving the office's version, and locking a budget.
+    const before = [body.indexOf(".touched("), budgetLockAt(body)].filter((at) => at >= 0 && at < chainAt);
+    if (before.length > 0) found.push(`${path}:${src.slice(0, open).split("\n").length}`);
   }
   return found;
 }
@@ -151,7 +165,18 @@ test("the scanner reads code, not what comments and strings say", () => {
   assert.equal(codeOf("a(`x${b(`y${c(')')}`)}z`) + d('(')").replace(/\s+/g, ""), "a(`${b(`${c('')}`)}`)+d('')");
 });
 
-test("no transaction moves the office's version before it takes the audit chain it records on", () => {
+test("a budget locked before the chain is named; one locked after it, or only read, is not", () => {
+  const body = (...lines: string[]): string => ["return this.db.tx(async () => {", ...lines.map((l) => `  ${l}`), "});"].join("\n");
+  const record = "await this.audit.record(actor.governance, { type: 'x' });";
+  assert.deepEqual(lockOrderOffenders("budget-first.ts", body("await this.resources.budget(orbitId, true);", record)), ["budget-first.ts:1"]);
+  assert.deepEqual(lockOrderOffenders("nested.ts", body("const b = await this.budget(String(r.account_id), true);", record)), ["nested.ts:1"]);
+  assert.deepEqual(lockOrderOffenders("chain-first.ts", body("await this.audit.holdChain(orbitId);", "await this.resources.budget(orbitId, true);", record)), []);
+  assert.deepEqual(lockOrderOffenders("free-chains.ts", body("const held = await this.audit.holdFreeChains(ids);", "await this.resources.budget(id, true);", record)), []);
+  assert.deepEqual(lockOrderOffenders("read-only.ts", body("await this.resources.budget(orbitId);", "await this.resources.budget(orbitId, false);", record)), []);
+  assert.deepEqual(lockOrderOffenders("no-chain.ts", body("await this.resources.budget(orbitId, true);")), []);
+});
+
+test("no transaction moves the office's version, or locks a budget, before it takes the audit chain it records on", () => {
   const offenders = files(ROOT).flatMap((f) => lockOrderOffenders(relative(process.cwd(), f), readFileSync(f, "utf8")));
   assert.deepEqual(offenders, []);
 });

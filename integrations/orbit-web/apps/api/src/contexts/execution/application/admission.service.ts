@@ -24,6 +24,15 @@
 // account's new work (domain/admission.ts): its run waiting in this pass, or its lead about to be woken for a hand-in
 // (reviewHolds). A transaction that makes a review ready takes the admission fence first (RunRequests.fence), so the pass
 // sees it wholly or not at all.
+//
+// THE CHAINS FIRST (0.8.2): a pass records on the chains of the accounts it admits for (AuditService), and a person's
+// command holds its account's chain from its start (its decision is recorded) before it locks that account's rows -- a
+// run it stops, the office's version it moves. So the pass takes its locks in this order: the capacity row, then the
+// chain of every account with work waiting -- only the chains nobody holds now, never waiting for one -- then those
+// accounts' rows. An account whose chain a command holds is left wholly for the next pass: none of its rows is locked or
+// written. Before, the pass locked an account's waiting runs and only then waited for its chain to record an admission,
+// while a command that held that chain waited for one of those runs: PostgreSQL aborted one of the two for a deadlock.
+// Releasing an attempt's compute takes the account's chain before its budget for the same reason (release).
 import { Inject, Injectable, Logger, Optional } from "@nestjs/common";
 import { SCHEDULING_CLASSES, type ResourceProfile, type SchedulingClass } from "@orbit-web/contracts";
 import { Db, jsonParam, type Row } from "../../../infra/db/db.js";
@@ -131,8 +140,12 @@ export class AdmissionService {
   async pass(owner: string, policy: AdmissionPolicy, leaseMs: number): Promise<PassResult> {
     return this.db.tx(async () => {
       const capacity = await this.resources.capacity(true);
-      const all = await this.pending();
-      const conversations = await this.pendingConversations();
+      // The chains first: of the accounts with work waiting, those whose chain this pass could hold now -- and only
+      // their rows from here on.
+      const chains = await this.audit.holdFreeChains(await this.waitingAccounts());
+      if (chains.length === 0) return { admitted: [], held: [] };
+      const all = await this.pending(chains);
+      const conversations = await this.pendingConversations(chains);
       if (all.length === 0 && conversations.length === 0) return { admitted: [], held: [] };
       const reviews = await this.reviewHolds();
       const waits: ConversationHeld[] = [];
@@ -204,16 +217,29 @@ export class AdmissionService {
     });
   }
 
+  // The accounts with work waiting to start -- an attempt asked for, waiting, or that cannot start as configured; a
+  // conversation run waiting and not asked to stop -- read without a lock: the pass holds their chains before it reads
+  // (and locks) any of their rows.
+  private async waitingAccounts(): Promise<string[]> {
+    const rows = await this.db.query(
+      `SELECT account_id FROM workforce.runs WHERE state IN ('requested', 'waiting_for_resources', 'unschedulable')
+       UNION
+       SELECT account_id FROM workforce.conversation_runs WHERE state IN ('requested', 'waiting') AND stop_requested IS NULL`,
+    );
+    return rows.map((r) => String(r.account_id));
+  }
+
   // The conversation runs waiting to start (one asked to stop is its caller's to end, not a candidate), each said busy
-  // when a run of its employee is live now.
-  private async pendingConversations(): Promise<PendingConversation[]> {
+  // when a run of its employee is live now. Of the accounts whose chains the pass holds only.
+  private async pendingConversations(accounts: readonly string[]): Promise<PendingConversation[]> {
     const rows = await this.db.query(
       `SELECT c.*,
               (EXISTS (SELECT 1 FROM workforce.runs o WHERE o.account_id = c.account_id AND o.employee_id = c.employee_id AND o.state IN ('starting', 'running', 'unknown'))
                OR EXISTS (SELECT 1 FROM workforce.conversation_runs o WHERE o.account_id = c.account_id AND o.employee_id = c.employee_id AND o.id <> c.id AND o.state IN ('starting', 'running'))) AS busy
        FROM workforce.conversation_runs c
-       WHERE c.state IN ('requested', 'waiting') AND c.stop_requested IS NULL
+       WHERE c.state IN ('requested', 'waiting') AND c.stop_requested IS NULL AND c.account_id = ANY($1::uuid[])
        ORDER BY c.waiting_since, c.id LIMIT 500 FOR UPDATE OF c SKIP LOCKED`,
+      [accounts],
     );
     return rows.map((r) => ({ run: conversationRunOf(r), busy: r.busy === true }));
   }
@@ -244,6 +270,8 @@ export class AdmissionService {
   // A conversation run's compute given back once its process is gone. Idempotent; true when this call released it.
   async releaseConversation(orbitId: string, runId: string, reason: string): Promise<boolean> {
     return this.db.tx(async () => {
+      // The account's chain before its budget: the order the pass takes them in (release).
+      await this.audit.holdChain(orbitId);
       await this.resources.budget(orbitId, true);
       const r = await this.db.one("UPDATE workforce.conversation_runs SET released_at = now() WHERE account_id = $1 AND id = $2 AND reserved_at IS NOT NULL AND released_at IS NULL RETURNING cpu_millis, memory_mib", [orbitId, runId]);
       if (r === null) return false;
@@ -255,7 +283,8 @@ export class AdmissionService {
     });
   }
 
-  private async pending(): Promise<PendingRow[]> {
+  // Of the accounts whose chains the pass holds only.
+  private async pending(accounts: readonly string[]): Promise<PendingRow[]> {
     const rows = await this.db.query(
       `SELECT r.*, e.resource_revision AS current_resources, er.profile AS resource_profile, a.mission_id, b.busy, d.desk,
               EXISTS (SELECT 1 FROM workforce.storage_usage su WHERE su.account_id = r.account_id AND su.category = 'scratch' AND su.owner_ref = r.assignment_id::text) AS scratch_committed,
@@ -282,11 +311,11 @@ export class AdmissionService {
                      WHERE l.account_id = r.account_id AND l.employee_id = r.employee_id AND l.state = 'COMPLETED' AND l.id <> r.assignment_id
                      ORDER BY l.finished_at DESC, l.id DESC LIMIT 1) THEN 'publishing'
              END AS desk) d
-       WHERE r.state IN ('requested', 'waiting_for_resources', 'unschedulable')
+       WHERE r.state IN ('requested', 'waiting_for_resources', 'unschedulable') AND r.account_id = ANY($3::uuid[])
        -- Candidates first: attempts held behind their employee's other run, or its desk, never crowd them out of a pass;
        -- then by class (0.8.2), so a review is never left out of a pass behind 500 older runs of new work.
        ORDER BY (b.busy OR d.desk IS NOT NULL), array_position($2::text[], r.scheduling_class), r.waiting_since, r.id LIMIT 500 FOR UPDATE OF r SKIP LOCKED`,
-      [this.provider !== null, [...SCHEDULING_CLASSES]],
+      [this.provider !== null, [...SCHEDULING_CLASSES], accounts],
     );
     return rows.map((r) => ({
       run: r,
@@ -388,6 +417,9 @@ export class AdmissionService {
   // Released once its containers are VERIFIED gone. Idempotent; true when this call released it.
   async release(orbitId: string, runId: string, reason: string): Promise<boolean> {
     return this.db.tx(async () => {
+      // The account's chain before its budget, as the pass takes them (THE CHAINS FIRST): a release that locked the budget
+      // and then waited for the chain to record could meet a pass holding that chain and waiting for the budget.
+      await this.audit.holdChain(orbitId);
       await this.resources.budget(orbitId, true);
       const r = await this.db.one("UPDATE workforce.compute_reservations SET released_at = $3, release_reason = $4 WHERE account_id = $1 AND run_id = $2 AND released_at IS NULL RETURNING cpu_millis, memory_mib", [orbitId, runId, new Date().toISOString(), reason.slice(0, 200)]);
       if (r === null) return false;

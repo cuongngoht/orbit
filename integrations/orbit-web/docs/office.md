@@ -194,6 +194,14 @@ back, in the order admission says it (`execution/domain/admission.ts`):
 - **One run of an employee at a time** (and a lead holds itself while its team works), and the dependencies a lead
   declares.
 
+**The order a pass locks in (0.8.2).** A pass takes the capacity row, then the audit chain of every account with work
+waiting -- only the chains no command holds now, never waiting for one -- and only then those accounts' rows (their
+waiting runs, budgets, the office's version). A person's command holds its account's chain from its start, so a pass
+and a command never each wait for what the other holds: an account whose chain a command holds is left wholly for the
+next pass. Releasing compute takes the chain before the budget too, as does the operator's `governance.js budget set`.
+`src/contexts/lock-order.spec.ts` holds the order in every transaction's own text, and
+`tests/integration/admission-lock-order.spec.ts` holds it for the pass, against a connection that holds the chain.
+
 ## Events
 
 Every durable event is a row of `INTEGRATION_EVENTS` (`packages/contracts/src/workforce.ts`), validated against its

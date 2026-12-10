@@ -346,6 +346,8 @@ async function budgetSet(s: Opened): Promise<number> {
   if (capacity === null) throw new Refusal("the host's capacity was not read yet: open the Office (or Settings → Compute & storage) once, or restart Orbit Web, then run this again", 1);
   for (const a of accounts) {
     const { before, after, next } = await s.db.tx(async () => {
+      // The account's chain before its budget, as Orbit Web's admission pass takes them: this runs beside a live server.
+      await s.audit.holdChain(a.id);
       const current = await s.resources.budget(a.id, true);
       const { source: _source, ...base } = structuredClone(fromCapacity ? authorizationFrom(capacity) : current.authorized);
       for (const g of given) g.apply(base, g.value);

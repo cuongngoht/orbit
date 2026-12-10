@@ -133,8 +133,16 @@ export class AuditService implements OnApplicationBootstrap {
   // after holds the chain FIRST instead: two transactions at once then wait for one another, never each for a lock the
   // other holds (PostgreSQL would abort one of them for a deadlock).
   async holdChain(accountId: string): Promise<void> {
-    if ((await this.store.head(accountId)) === null) await this.store.openChain(accountId);
-    await this.store.hold(accountId);
+    await this.store.holdChain(accountId);
+  }
+
+  // Of these accounts' chains, the ones nobody else holds now, held to the end of the caller's transaction: answers the
+  // accounts held. For a transaction that locks rows of MANY accounts and records on their chains -- the admission pass:
+  // it takes each account's chain before any row of that account, and never waits for one, so it can never hold a row a
+  // command needs while it waits for that command's chain. An account whose chain a command holds now is left for later,
+  // wholly (none of its rows is locked or written), as rows another transaction holds are.
+  holdFreeChains(accountIds: readonly string[]): Promise<string[]> {
+    return this.store.holdFreeChains(accountIds);
   }
 
   // Writes one record onto its account's chain (inside the caller's transaction when there is one) and returns it as

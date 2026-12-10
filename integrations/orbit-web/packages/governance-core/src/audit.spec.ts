@@ -26,6 +26,10 @@ test("an audit record carries only the metadata its type declares, bounded", () 
   // What an employee may use, changed: the record names the employee it was changed for (a connector, an MCP server, a
   // mailbox -- at hire too), never what the grant reaches beyond its summary.
   assert.deepEqual(pickData("settings.privileged.changed", { setting: "employee_access.azure", value: "every repository", employeeId: "emp-1", token: "ghp_x" }), { setting: "employee_access.azure", value: "every repository", employeeId: "emp-1" });
+  // A managed repository's move names the line and the revisions it holds -- never a URL, a credential or a file of it.
+  const moved = { employeeId: "emp-1", repositoryId: "repo-1", branch: "main", transition: "synced", before: "READY", after: "LOCAL_CHANGES", upstream: "a".repeat(40), local: "b".repeat(40), assignmentId: null, cause: null };
+  assert.deepEqual(pickData("office.repository.changed", { ...moved, url: "https://x:ghp_secret@github.com/o/r.git", pack: "PACK...", file: "src/index.ts" }), moved);
+  assert.deepEqual(pickData("office.repositories.read", { employeeId: "emp-1", count: 2, upstream: "a".repeat(40) }), { employeeId: "emp-1", count: 2 });
   for (const type of Object.keys(AUDIT_EVENTS)) assert.ok(AUDIT_EVENTS[type as keyof typeof AUDIT_EVENTS].summary.length > 0, type);
 });
 

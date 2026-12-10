@@ -3,7 +3,7 @@
 // departments it may pass it to (a department's work: that department; an appointed manager's: the department it
 // manages; the CEO's: any department in office) -- at the branch asked (else the repository's default), kept in
 // workforce.mission_repositories, and read back. What is kept names a repository, never a grant: each attempt is held
-// again, at its start, to what ITS employee may read then (repository-bundler.ts), and the access watch stops an attempt
+// again, at its start, to what ITS employee may read then (its managed copies: managed-repositories.service.ts), and the access watch stops an attempt
 // whose repository is no longer its employee's to read.
 import { HttpStatus, Inject, Injectable } from "@nestjs/common";
 import { ACCESS_CONNECTOR_LABELS, branchAllowed, type MissionRepositoryOffer, type MissionRepositoryRequest, type RepositoryCatalogEntry } from "@orbit-web/contracts";

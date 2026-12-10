@@ -119,6 +119,93 @@ export interface ExperienceRemoved {
   frozen: boolean;
 }
 
+// (0.8.2) AN EMPLOYEE'S MANAGED REPOSITORIES (P13): each a bare git repository of its own in the employee's repositories
+// area (repos/<id>/repo.git, one quota for all of them), made by its first sync and kept across missions -- never another
+// employee's, never written by an attempt. Only the control plane holds a credential: it fetches the upstream into a
+// mirror of its own and hands over what the repository lacks as a pack -- the upstream's own commits, never one Orbit
+// made up. A storage worker, as the employee and with no network, takes it in where nothing else is, checks it connects
+// to what the repository holds and moves the upstream branch; the local line follows while it holds no accepted commit
+// of its own. An attempt sees the repository read-only at /repos/<leaf>.git and works in a clone at /work/repos/<leaf>
+// that borrows its objects (nothing copied); only work that was ACCEPTED is promoted into it, and only what was committed.
+export interface RepositoryTransfer {
+  // The upstream branch's tip, the commits of the upstream's shallow boundary the pack holds, and the pack.
+  tip: string;
+  shallow: string[];
+  pack: Buffer;
+}
+
+// Where a managed repository's two lines stand: the upstream branch as last synced, the local line (the upstream and the
+// accepted commits of its own), how many commits each holds the other does not, and what the repository takes on disk.
+export interface RepositoryLines {
+  upstream: string | null;
+  local: string | null;
+  ahead: number;
+  behind: number;
+  bytes: number;
+}
+
+// Why a sync took nothing in -- each a definite answer: the repositories' quota has no room, the pack does not connect to
+// what the repository holds (the control plane sends it whole, once), the employee is archived (frozen), or something not
+// Orbit's stands where the repository goes.
+export type RepositorySyncRefusal = "quota" | "disconnected" | "frozen" | "occupied";
+export type RepositorySynced =
+  | (RepositoryLines & {
+      synced: true;
+      // READY: the local line is the upstream; LOCAL_CHANGES: it holds accepted commits of its own (and the upstream merges
+      // into it); CONFLICTED: it holds accepted commits the upstream does not merge into cleanly -- nothing was overwritten.
+      state: "READY" | "LOCAL_CHANGES" | "CONFLICTED";
+      // Whether objects arrived (false: the upstream had not moved), whether the repository was made by this sync, and how
+      // many commits its shallow boundary holds.
+      transferred: boolean;
+      created: boolean;
+      shallow: number;
+    })
+  | { synced: false; refusal: RepositorySyncRefusal; reason: string };
+
+// One managed repository an attempt is given: cloned into its work tree, mounted read-only.
+export interface RepositoryClone {
+  id: string;
+  leaf: string;
+  branch: string;
+}
+
+export interface RepositoryCloned {
+  leaf: string;
+  // false: a clone was already there (an earlier attempt of the assignment: kept as it is), or none could be made (`reason`).
+  cloned: boolean;
+  head: string | null;
+  upstream: string | null;
+  reason: string | null;
+}
+
+// An accepted work tree's committed work on a repository's branch, into its managed repository: `version` names the
+// version its local line becomes (the line it replaces is kept under it); `waiting` the accepted commits an earlier
+// promotion could not merge, of which the answer says which the local line now holds (`settled`).
+export interface RepositoryPromotion extends RepositoryClone {
+  version: number;
+  waiting: string[];
+}
+
+// Why a promotion took nothing -- each a definite answer: no room, the employee archived (frozen), the work tree's commits
+// could not be taken (a broken or hostile clone), something not Orbit's in the repository's place, no managed repository,
+// or no clone of it in the assignment's work tree.
+export type RepositoryPromotionRefusal = "quota" | "frozen" | "unreadable" | "occupied" | "no_repository" | "no_workspace";
+export type RepositoryPromoted =
+  | (RepositoryLines & {
+      refusal: null;
+      // fast-forward or merge: the local line holds the work now; already: an earlier ask did it; conflicted: it does not
+      // merge into the local line (kept aside, the line untouched); nothing: no commit beyond the local line (`reason`).
+      how: "fast-forward" | "merge" | "already" | "conflicted" | "nothing";
+      // How the local line stands beside the upstream now, as a sync says it (a conflicted promotion leaves it as it was).
+      state: "READY" | "LOCAL_CHANGES" | "CONFLICTED";
+      promoted: boolean;
+      reason: string | null;
+      commit: string | null;
+      previous: string | null;
+      settled: string[];
+    })
+  | { refusal: RepositoryPromotionRefusal; promoted: false; reason: string };
+
 export interface ProvisionResult {
   state: "READY" | "FAILED";
   areas: AreaState[];
@@ -145,6 +232,9 @@ export interface AttemptSpec extends SandboxIds {
   inputs: { name: string; storePath: string }[];
   // The mission's team room, when the assignment belongs to a team.
   teamRoom: { id: string; quotaMiB: number } | null;
+  // (0.8.2) The employee's managed repositories this attempt may read, each mounted read-only at /repos/<leaf>.git (its
+  // clone in the work tree is cloneRepositories'). Not said: none.
+  repositories?: { id: string; leaf: string }[];
   // What the attempt is to be held to while its programs run (ADR 0063). Not said: disabled (the deployment's floor still
   // applies in the allocator).
   runtimeSecurity?: AttemptRuntimeSecurity;
@@ -259,6 +349,17 @@ export interface SandboxProvider {
   putExperience(ids: SandboxIds, experienceId: string, content: Buffer): Promise<ExperiencePut>;
   readExperience(ids: SandboxIds, experienceIds: readonly string[]): Promise<ExperienceFile[]>;
   removeExperience(ids: SandboxIds, experienceIds: readonly string[]): Promise<ExperienceRemoved>;
+
+  // (0.8.2) AN EMPLOYEE'S MANAGED REPOSITORIES (P13), each operation under the employee's lock, as the employee, with no
+  // network. A sync takes in what the control plane handed over (made with the repositories' area, `quotaMiB`, on first
+  // use); asked again with the same tip, it takes in nothing. Clones are made in an assignment's work tree, which must be
+  // prepared (one already there is kept). A promotion reads an accepted work tree's committed work as data -- never runs
+  // git in its clone -- and asked again answers `already`. A removal is refused while a container of the employee's
+  // attempts or a workspace holding a clone of the repository exists, and verified.
+  syncRepository(ids: SandboxIds, repositoryId: string, branch: string, quotaMiB: number, transfer: RepositoryTransfer): Promise<RepositorySynced>;
+  cloneRepositories(ids: SandboxIds, assignmentId: string, repositories: readonly RepositoryClone[], committer: { name: string; email: string }): Promise<RepositoryCloned[]>;
+  promoteRepository(ids: SandboxIds, assignmentId: string, promotion: RepositoryPromotion, committer: { name: string; email: string }): Promise<RepositoryPromoted>;
+  removeRepository(ids: SandboxIds, repositoryId: string): Promise<{ gone: boolean; detail: string }>;
 
   // Both planes of one attempt. Idempotent by `dispatchKey`.
   startAttempt(spec: AttemptSpec): Promise<AttemptHandle>;

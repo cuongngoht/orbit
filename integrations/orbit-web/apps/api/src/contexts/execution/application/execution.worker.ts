@@ -16,7 +16,7 @@
 //   RECOVER   a run whose lease ran out (its worker died) is taken over: what the provider still has of it is stopped and
 //             removed, and Work is told the attempt was interrupted -- never a second spawn to guess. When the provider
 //             cannot say, the run is `unknown`, the assignment RECOVERING, and a person decides.
-import { REPOSITORY_BUNDLES, repositoryRef, type AttemptRepository, type RepositoryBundles, type RepositoryInputs } from "./repository-bundles.port.js";
+import { MANAGED_REPOSITORIES, repositoryRef, type AttemptAt, type AttemptRepository, type ManagedRepositories, type PreparedRepositories } from "./managed-repositories.port.js";
 import { CONVERSATION_DISPATCH, type ConversationDispatch } from "./conversation-dispatch.port.js";
 import { WorkerSignals } from "./worker-signals.js";
 import { ConversationRunRepository } from "../infrastructure/conversation-runs.repository.js";
@@ -181,7 +181,8 @@ export class ExecutionWorker implements OnApplicationBootstrap, OnModuleDestroy 
     @Inject(AttemptInputs) private readonly inputs: AttemptInputs,
     @Inject(AttemptManifest) private readonly manifest: AttemptManifest,
     @Optional() @Inject(SANDBOX_PROVIDER) private readonly provider: SandboxProvider | null = null,
-    @Optional() @Inject(REPOSITORY_BUNDLES) private readonly bundles: RepositoryBundles | null = null,
+    // Each repository an attempt brings in: its employee's own managed copy (Workforce, P13).
+    @Optional() @Inject(MANAGED_REPOSITORIES) private readonly managed: ManagedRepositories | null = null,
     @Optional() @Inject(CONNECTION_SECRETS) private readonly secrets: ConnectionSecrets | null = null,
     // What says whether an OpenAI Codex model is held to Orbit's tools, and gives Orbit's entry for it (observed).
     @Optional() @Inject(ConnectionProbe) private readonly probe: ConnectionProbe | null = null,
@@ -307,21 +308,19 @@ export class ExecutionWorker implements OnApplicationBootstrap, OnModuleDestroy 
   }
 
   // What of the mission's repositories this attempt brings in, and what its employee is told of them (a failure is said
-  // there, never a reason the attempt does not start). A role denied connectors (the CEO) never receives bundles -- only
-  // the list of attached repositories so it can pass `share_repositories: true` when delegating to departments.
-  private async repositoryInputs(run: { orbitId: string; employeeId: string; id: string }, repositories: readonly AttemptRepository[], connectorsDenied: string | null): Promise<RepositoryInputs> {
-    if (repositories.length === 0) return { inputs: [], lines: [] };
-    if (connectorsDenied !== null) {
-      return {
-        inputs: [],
-        lines: repositories.map((r) => `- ${r.fullName} (${r.source}${r.branch ? `, branch ${r.branch}` : ""})`),
-      };
-    }
-    if (this.bundles === null) return { inputs: [], lines: [] };
+  // there, never a reason the attempt does not start): each one its employee may still read is its OWN managed copy,
+  // synced on the assignment's first attempt, mounted read-only and cloned into the work tree (P13). A role denied
+  // connectors (the CEO) is handed none -- only the list of attached repositories, so it can pass
+  // `share_repositories: true` when delegating to departments.
+  private async repositoryInputs(at: AttemptAt, repositories: readonly AttemptRepository[], connectorsDenied: string | null): Promise<PreparedRepositories> {
+    const none: PreparedRepositories = { mounts: [], inputs: [], clones: [], lines: [] };
+    if (repositories.length === 0) return none;
+    if (connectorsDenied !== null) return { ...none, lines: repositories.map((r) => `- ${r.fullName} (${r.source}${r.branch ? `, branch ${r.branch}` : ""})`) };
+    if (this.managed === null) return none;
     try {
-      return await this.bundles.prepare(run.orbitId, run.employeeId, run.id, repositories);
+      return await this.managed.prepare(at, repositories);
     } catch (err) {
-      return { inputs: [], lines: [`- The repositories could not be brought in (${this.messageOf(err)}): read them through your connector tools instead.`] };
+      return { ...none, lines: [`- The repositories could not be brought in (${this.messageOf(err)}): read them through your connector tools instead.`] };
     }
   }
 
@@ -399,21 +398,26 @@ export class ExecutionWorker implements OnApplicationBootstrap, OnModuleDestroy 
       return this.unstarted(run, actor, prep.plan, { state: "failed", detail: `The employee's desk could not be brought up to date with its accepted work: ${this.messageOf(err)}`, stoppedFor: null });
     }
     let handle: AttemptHandle;
-    // The mission's repositories, as git bundles: read by the provider as it starts the attempt, then released.
-    const repositories = await this.repositoryInputs(run, ctx.repositories, ctx.team.connectorsDenied);
+    // The mission's repositories: each its employee's own managed copy -- synced on the assignment's first attempt, then
+    // pinned -- mounted read-only as the attempt starts and cloned into its work tree before it does (never a copy of the
+    // whole repositories area, never writable).
+    const at: AttemptAt = { orbitId: run.orbitId, employeeId: run.employeeId, sandboxId: ids.sandboxId, assignmentId: run.assignmentId, runId: run.id };
+    const repositories = await this.repositoryInputs(at, ctx.repositories, ctx.team.connectorsDenied);
     // What it may read (ADR 0061 §9): staged from its grant alone, written down with why each, recorded -- before it starts.
-    const staged: StagedInput[] = [...this.inputs.stagedOf(run.orbitId, { sources: ctx.sources, handoffs: ctx.data.handoffs, input: ctx.data.input }), ...repositories.inputs.map((i) => ({ name: i.name, storePath: i.storePath, origin: "repository" as const, ref: repositoryRef(i.repositoryId, i.branch), why: "a repository of the mission" }))];
+    // A repository is a row of the manifest the access watch holds the attempt to; its bytes are the mount, never /input.
+    const staged: StagedInput[] = [...this.inputs.stagedOf(run.orbitId, { sources: ctx.sources, handoffs: ctx.data.handoffs, input: ctx.data.input }), ...repositories.inputs.map((i) => ({ name: i.name, storePath: i.storePath, origin: "repository" as const, ref: repositoryRef(i.repositoryId, i.branch), why: "a repository of the mission, the employee's own managed copy (mounted read-only)" }))];
+    const told = [...repositories.lines];
     try {
       const digest = await this.manifest.write(run.orbitId, run.id, staged);
       await this.audit.record(actor.governance, { type: "office.run.inputs", outcome: "staged", runId: run.id, data: { runId: run.id, assignmentId: run.assignmentId, inputs: staged.length, digest } });
       await provider.prepareWorkspace(ids, run.assignmentId, profile.scratchStorageMiB);
-      handle = await provider.startAttempt({ ...spec, inputs: staged.map((i) => ({ name: i.name, storePath: attemptInputPath(run.orbitId, run.id, i.name) })) });
+      if (this.managed !== null && repositories.clones.length > 0) told.push(...(await this.managed.cloneInto(at, ctx.employee.name, repositories)));
+      const files = staged.filter((i) => i.origin !== "repository").map((i) => ({ name: i.name, storePath: attemptInputPath(run.orbitId, run.id, i.name) }));
+      handle = await provider.startAttempt({ ...spec, inputs: files, ...(repositories.mounts.length > 0 ? { repositories: repositories.mounts } : {}) });
       // What it was handed under a grant, recorded as used: each share of its mission's data, each repository.
       await this.recordUses(run, [...staged.filter((i) => i.origin === "share" && i.ref !== null).map((i) => `share:${i.ref as string}`), ...repositories.inputs.map((i) => `repository:${i.repositoryId}`)]);
     } catch (err) {
       return this.failedStart(run, actor, prep.plan, `The sandbox could not be started: ${this.messageOf(err)}`);
-    } finally {
-      await this.bundles?.release(run.id).catch(() => undefined);
     }
     entry.handle = handle;
     await this.runs.set(run.orbitId, run.id, { handle });
@@ -489,7 +493,7 @@ export class ExecutionWorker implements OnApplicationBootstrap, OnModuleDestroy 
     const args = rt.args({ model: resolved.profile.model, effort: resolved.profile.effort, webSearch: resolved.profile.webSearch, bridge, systemPrompt, sessionId, modelFile, contained: handle.provider === "container" });
     const env = rt.env(this.modelPlaneBase(handle), home, apiKey);
     const promptUnits = this.withStagedNames(run.orbitId, ctx.team.units, staged);
-    const watched = await this.watched(entry, run, () => this.watch(entry, handle, rt, args, env, promptOf({ repositories: repositories.lines, goal: ctx.brief.goal, deliverables: ctx.brief.deliverables, criteria: ctx.brief.acceptanceCriteria, revisions: ctx.brief.revisions, answers: ctx.brief.answers, inputs: staged.filter((i) => i.origin !== "repository"), withheld: ctx.data.withheld, team: { ...ctx.team, units: promptUnits, room: room?.domain ?? null, wakeReason: run.wakeReason } }), resolved.profile.webSearch, profile.timeoutMinutes));
+    const watched = await this.watched(entry, run, () => this.watch(entry, handle, rt, args, env, promptOf({ repositories: told, goal: ctx.brief.goal, deliverables: ctx.brief.deliverables, criteria: ctx.brief.acceptanceCriteria, revisions: ctx.brief.revisions, answers: ctx.brief.answers, inputs: staged.filter((i) => i.origin !== "repository"), withheld: ctx.data.withheld, team: { ...ctx.team, units: promptUnits, room: room?.domain ?? null, wakeReason: run.wakeReason } }), resolved.profile.webSearch, profile.timeoutMinutes));
     if (room !== null) await this.roomAfter(handle, run, room.id);
     await this.notesAfter(handle, run);
     await this.settle(entry, run, actor, prep.plan, watched, { ...this.endOf(entry, watched, profile), reviewedUnits: shownUnits });

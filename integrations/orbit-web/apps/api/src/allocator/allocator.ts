@@ -12,11 +12,25 @@ import { join } from "node:path";
 import { constants as osConstants } from "node:os";
 import { checkDeskDir, checkDeskPath, DESK_LIMITS, EXPERIENCE_LIMITS, type EnforcementLevel, type StorageArea, type UsageView } from "@orbit-web/contracts";
 import type { SandboxConfig } from "../config/sandbox-config.js";
-import { EXPERIENCE_FILES_PER_READ, EXPERIENCE_FILES_PER_REMOVAL, type AreaState, type AttemptEvidence, type DeskCleaned, type DeskCleanOrder, type DeskListing, type DeskRead, type ExecRequest, type ExecResult, type ExperienceFile, type ExperiencePut, type ExperienceRemoved, type FileEntry, type HostCapabilities, type ProvisionResult, type SandboxIds } from "../contexts/execution/application/sandbox.port.js";
+import { EXPERIENCE_FILES_PER_READ, EXPERIENCE_FILES_PER_REMOVAL, type AreaState, type AttemptEvidence, type DeskCleaned, type DeskCleanOrder, type DeskListing, type DeskRead, type ExecRequest, type ExecResult, type ExperienceFile, type ExperiencePut, type ExperienceRemoved, type FileEntry, type HostCapabilities, type ProvisionResult, type RepositoryClone, type RepositoryCloned, type RepositoryPromoted, type RepositoryPromotion, type RepositorySynced, type RepositoryTransfer, type SandboxIds } from "../contexts/execution/application/sandbox.port.js";
 import {
   AllocatorError,
   areaWords,
   checkAttemptSpec,
+  checkBranch,
+  checkCommitter,
+  checkPromotion,
+  checkRepositoryClones,
+  checkTransfer,
+  clonedOf,
+  FROZEN_REPOSITORIES,
+  promotedOf,
+  promotionRefused,
+  promotionRefusalOf,
+  syncedOf,
+  syncRefused,
+  syncRefusalOf,
+  type Committer,
   CHANGED_PATHS,
   checkAttestSpec,
   checkDeskOrder,
@@ -58,14 +72,14 @@ import {
   type WireExperienceFile,
   toolFileAreas,
 } from "../contexts/execution/infrastructure/sandbox/allocator-protocol.js";
-import { assignmentDir, attemptLabels, attemptNetworks, cacheArea, checkDispatchKey, checkId, connectionSubpath, deskArea, employeeDir, experienceArea, LABELS, planeNames, runnerToken, sandboxMeta, SCRATCH_DIRS, scratchArea, sessionLabels, sessionMounts, sessionNames, subnetBlocks, teamArea, workspaceMeta, type EmployeeIds } from "../contexts/execution/infrastructure/sandbox/ids.js";
+import { assignmentDir, attemptLabels, attemptNetworks, cacheArea, checkDispatchKey, checkId, cloneTarget, connectionSubpath, deskArea, employeeDir, experienceArea, LABELS, planeNames, repositoriesArea, repositoryDir, REPOSITORY_GIT, repositoryTarget, runnerToken, sandboxMeta, SCRATCH_DIRS, scratchArea, sessionLabels, sessionMounts, sessionNames, subnetBlocks, teamArea, workspaceMeta, type EmployeeIds } from "../contexts/execution/infrastructure/sandbox/ids.js";
 import { MODEL_PLANE, SESSION_PLANE, TOOL_PLANE } from "../contexts/execution/infrastructure/sandbox/layout.js";
 import { storageAdmits, tmpSizeMiB, type AreaLevel } from "../contexts/execution/infrastructure/sandbox/storage-policy.js";
 import { check, hardeningProblems, mountProblems, mountRootProblems, parseMountInfo, type Check } from "./attest-checks.js";
 import { cgroupUsage, limitsMatch, observedLimits, parseReading, type CgroupReading } from "./cgroup.js";
 import { execIn, failure, text, type ExecOutcome } from "./containers.js";
 import { DockerEngine, DockerError, type ContainerInspect, type NetworkInspect as NetworkInfo } from "./docker/engine.js";
-import { attestProbeScript, cgroupScript, deskScript, experienceScript, modelPlaneScript, nodeScript, syncScript, toolFileScript, writeTestScript, type AttestProbeConfig } from "./scripts/node-scripts.js";
+import { attestProbeScript, cgroupScript, deskScript, experienceScript, modelPlaneScript, nodeScript, repositoryScript, syncScript, toolFileScript, writeTestScript, type AttestProbeConfig } from "./scripts/node-scripts.js";
 import { limitsProbeBody, MiB, MODEL_PLANE_PIDS, MODEL_PLANE_TMPFS, modelPlaneBody, modelPlaneMounts, PROBE_LIMITS, sessionPlaneBody, toolPlaneBody, toolPlaneMounts, type VolumeMount } from "./specs.js";
 import { WorkforceStorage, type StorageState } from "./storage.js";
 import type { OpenedAttempt, RuntimePull } from "../contexts/execution/infrastructure/sandbox/runtime-security-wire.js";
@@ -125,6 +139,9 @@ interface WorkspaceRecord {
   // The last refusal its tree was given, and the claim it was given to: given again to that claim and to any older one
   // (an answer lost, a straggling ask) -- never a second publish -- while a newer claim is tried afresh.
   answered?: { claim: number; result: PublishResult };
+  // (0.8.2) The managed repositories cloned into its work tree (recorded before the clone is made): none of them is
+  // removed while this workspace is there, and a promotion reads only a clone this record names, by its leaf.
+  repositories?: RepositoryClone[];
 }
 
 const SIGNALS: Record<number, string> = Object.fromEntries(Object.entries(osConstants.signals).map(([name, n]) => [n, name]));
@@ -354,6 +371,8 @@ export class Allocator implements AllocatorApi {
       if (record.archived) return;
       await this.storage.freeze(deskArea(ids));
       if (record.cacheMiB > 0) await this.storage.freeze(cacheArea(ids));
+      // Its managed repositories too (none made: nothing to freeze).
+      await this.storage.freeze(repositoriesArea(ids));
       await this.storage.put(sandboxMeta(ids), Buffer.from(JSON.stringify({ ...record, archived: true, updatedAt: this.iso() } satisfies SandboxRecord)));
     });
   }
@@ -375,10 +394,11 @@ export class Allocator implements AllocatorApi {
         await this.storage.removeDir(assignmentDir(ids, assignmentId));
       }
       await this.storage.removeArea(cacheArea(ids));
+      await this.storage.removeArea(repositoriesArea(ids));
       await this.storage.removeArea(deskArea(ids));
       await this.storage.removeDir(employeeDir(ids));
       const still = (await this.storage.get(sandboxMeta(ids))) !== null || (await this.storage.usage(deskArea(ids))) !== null;
-      return still ? { gone: false, detail: "the employee's sandbox is still there after its removal" } : { gone: true, detail: "the desk, the cache, every workspace and the sandbox's record are gone (read back)" };
+      return still ? { gone: false, detail: "the employee's sandbox is still there after its removal" } : { gone: true, detail: "the desk, the cache, the managed repositories, every workspace and the sandbox's record are gone (read back)" };
     });
   }
 
@@ -629,6 +649,128 @@ export class Allocator implements AllocatorApi {
     return this.storage.worker(employeeDir(ids), mounts, ["node", "-e", nodeScript(experienceScript), ...args], stdin, 120_000);
   }
 
+  // ---- (0.8.2) an employee's managed repositories (P13) --------------------------------------------------------------------
+  // In the employee's repositories area (repos/<id>/repo.git, one quota for every repository), each operation one storage
+  // worker -- as the employee, no network -- under the employee's lock, mounting only what it works on: a sync, the
+  // repository's own folder; a clone, the work tree and each repository read-only where the attempt sees it
+  // (/repos/<leaf>.git: a clone names the repository it borrows objects from by that path); a promotion, the repository at
+  // that same path and the work tree read-only. No credential is ever handed to any of them.
+
+  async syncRepository(idsIn: SandboxIds, repositoryIdIn: string, branchIn: string, quotaMiBIn: number, transferIn: RepositoryTransfer): Promise<RepositorySynced> {
+    const ids = checkSandboxIds(idsIn);
+    const repositoryId = checkId(repositoryIdIn, "repositoryId");
+    const branch = checkBranch(branchIn);
+    const quotaMiB = intIn(quotaMiBIn, 16, 4 * 1024 * 1024, "quotaMiB");
+    const transfer = checkTransfer(transferIn);
+    return this.locks.run(`employee:${ids.orbitId}/${ids.employeeId}`, async () => {
+      const st = await this.ready();
+      if ((await this.ownSandbox(ids)).archived) return syncRefused("frozen", FROZEN_REPOSITORIES);
+      await this.storage.ensureArea(repositoriesArea(ids), quotaMiB * MiB, "root", "0755");
+      const dir = repositoryDir(ids, repositoryId);
+      await this.storage.ensureDir(dir, "employee", "0700");
+      const created = !(await this.storage.subdirs(dir)).includes(REPOSITORY_GIT);
+      const header = Buffer.from(`${JSON.stringify({ tip: transfer.tip, shallow: transfer.shallow })}\n`);
+      const r = await this.repositoryWorker(ids, [{ volume: st.volume, subpath: dir, target: "/r", readOnly: false }], ["sync", JSON.stringify({ area: "/r", branch, tmp: "/tmp" })], Buffer.concat([header, transfer.pack]));
+      const refused = syncRefusalOf(r.code, text(r.stderr));
+      if (refused !== null) return syncRefused(refused.refusal, refused.reason);
+      if (r.code !== 0 || r.truncated) throw this.repositoryError(r, `syncing the managed repository ${repositoryId}`);
+      return syncedOf(text(r.stdout), created);
+    });
+  }
+
+  async cloneRepositories(idsIn: SandboxIds, assignmentIdIn: string, repositoriesIn: readonly RepositoryClone[], committerIn: Committer): Promise<RepositoryCloned[]> {
+    const ids = checkSandboxIds(idsIn);
+    const assignmentId = checkId(assignmentIdIn, "assignmentId");
+    const repositories = checkRepositoryClones(repositoriesIn);
+    const committer = checkCommitter(committerIn);
+    return this.locks.run(`employee:${ids.orbitId}/${ids.employeeId}`, async () => {
+      const st = await this.ready();
+      await this.readySandbox(ids);
+      const metaPath = workspaceMeta(ids, assignmentId);
+      const raw = await this.storage.get(metaPath);
+      if (raw === null) throw new AllocatorError("conflict", "the assignment's workspace was not prepared");
+      const ws = JSON.parse(raw.toString("utf8")) as WorkspaceRecord;
+      const made: RepositoryClone[] = [];
+      const missing: RepositoryCloned[] = [];
+      for (const r of repositories) {
+        if ((await this.storage.subdirs(repositoryDir(ids, r.id))).includes(REPOSITORY_GIT)) made.push(r);
+        else missing.push({ leaf: r.leaf, cloned: false, head: null, upstream: null, reason: "the managed repository was never synced" });
+      }
+      if (made.length === 0) return missing;
+      // Recorded first: no removal of a repository runs while a workspace that may hold a clone of it is there.
+      const held = [...(ws.repositories ?? []).filter((h) => !made.some((m) => m.id === h.id || m.leaf === h.leaf)), ...made];
+      await this.storage.put(metaPath, Buffer.from(JSON.stringify({ ...ws, repositories: held } satisfies WorkspaceRecord)));
+      const mounts: VolumeMount[] = [{ volume: st.volume, subpath: `${scratchArea(ids, assignmentId)}/work`, target: TOOL_PLANE.work, readOnly: false }, ...made.map((m) => ({ volume: st.volume, subpath: `${repositoryDir(ids, m.id)}/${REPOSITORY_GIT}`, target: repositoryTarget(m.leaf), readOnly: true }))];
+      const order = { work: TOOL_PLANE.work, repos: made.map((m) => ({ repo: repositoryTarget(m.leaf), leaf: m.leaf, branch: m.branch })), name: committer.name, email: committer.email, tmp: "/tmp" };
+      const r = await this.repositoryWorker(ids, mounts, ["clone", JSON.stringify(order)], null);
+      if (r.code === 7) throw new AllocatorError("conflict", "the workspace's scratch quota has no room for the managed repositories' clones");
+      if (r.code !== 0 || r.truncated) throw this.repositoryError(r, "cloning the managed repositories into the work tree");
+      return [...clonedOf(text(r.stdout)), ...missing];
+    });
+  }
+
+  async promoteRepository(idsIn: SandboxIds, assignmentIdIn: string, promotionIn: RepositoryPromotion, committerIn: Committer): Promise<RepositoryPromoted> {
+    const ids = checkSandboxIds(idsIn);
+    const assignmentId = checkId(assignmentIdIn, "assignmentId");
+    const p = checkPromotion(promotionIn);
+    const committer = checkCommitter(committerIn);
+    return this.locks.run(`employee:${ids.orbitId}/${ids.employeeId}`, async () => {
+      const st = await this.ready();
+      if ((await this.ownSandbox(ids)).archived) return promotionRefused("frozen", FROZEN_REPOSITORIES);
+      if (!(await this.storage.subdirs(repositoryDir(ids, p.id))).includes(REPOSITORY_GIT)) return promotionRefused("no_repository", "the managed repository is not there");
+      const raw = await this.storage.get(workspaceMeta(ids, assignmentId));
+      const ws = raw === null ? null : (JSON.parse(raw.toString("utf8")) as WorkspaceRecord);
+      if (ws === null || !(ws.repositories ?? []).some((r) => r.id === p.id && r.leaf === p.leaf)) return promotionRefused("no_workspace", "the assignment's work tree holds no clone of the repository");
+      const mounts: VolumeMount[] = [
+        { volume: st.volume, subpath: `${repositoryDir(ids, p.id)}/${REPOSITORY_GIT}`, target: repositoryTarget(p.leaf), readOnly: false },
+        { volume: st.volume, subpath: `${scratchArea(ids, assignmentId)}/work`, target: TOOL_PLANE.work, readOnly: true },
+      ];
+      const order = { repo: repositoryTarget(p.leaf), clone: cloneTarget(p.leaf), branch: p.branch, assignment: assignmentId, version: p.version, name: committer.name, email: committer.email, tmp: "/tmp", waiting: p.waiting };
+      const r = await this.repositoryWorker(ids, mounts, ["promote", JSON.stringify(order)], null);
+      const refused = promotionRefusalOf(r.code, text(r.stderr));
+      if (refused !== null) return promotionRefused(refused.refusal, refused.reason);
+      if (r.code !== 0 || r.truncated) throw this.repositoryError(r, `promoting the accepted work into the managed repository ${p.id}`);
+      return promotedOf(text(r.stdout));
+    });
+  }
+
+  // A person's removal (or the employee's deletion): never while an attempt's container of the employee exists, nor while
+  // a workspace holds a clone of it (the clone borrows its objects), nor from a frozen sandbox.
+  async removeRepository(idsIn: SandboxIds, repositoryIdIn: string): Promise<{ gone: boolean; detail: string }> {
+    const ids = checkSandboxIds(idsIn);
+    const repositoryId = checkId(repositoryIdIn, "repositoryId");
+    return this.locks.run(`employee:${ids.orbitId}/${ids.employeeId}`, async () => {
+      await this.ready();
+      if ((await this.ownSandbox(ids)).archived) return { gone: false, detail: "the employee is archived and its sandbox frozen: its managed repositories go when the employee is deleted" };
+      const planes = (await this.employeeContainers(ids)).filter((c) => c.Labels[LABELS.role] === "tool-plane" || c.Labels[LABELS.role] === "model-plane");
+      if (planes.length > 0) return { gone: false, detail: `${planes.length} container(s) of this employee's attempts exist: the repository is removed once they are gone` };
+      for (const assignmentId of await this.storage.subdirs(`${employeeDir(ids)}/assignments`)) {
+        const raw = await this.storage.get(workspaceMeta(ids, assignmentId));
+        const ws = raw === null ? null : (JSON.parse(raw.toString("utf8")) as WorkspaceRecord);
+        if ((ws?.repositories ?? []).some((r) => r.id === repositoryId)) return { gone: false, detail: `the workspace of assignment ${assignmentId} holds a clone of it: the repository is removed once that workspace is gone` };
+      }
+      await this.storage.removeDir(repositoryDir(ids, repositoryId));
+      const still = (await this.storage.subdirs(repositoriesArea(ids))).includes(repositoryId);
+      return still ? { gone: false, detail: "the managed repository is still there after its removal" } : { gone: true, detail: "the managed repository is gone (read back)" };
+    });
+  }
+
+  private repositoryWorker(ids: EmployeeIds, mounts: VolumeMount[], args: string[], stdin: Buffer | null): Promise<ExecOutcome> {
+    return this.storage.worker(employeeDir(ids), mounts, ["node", "-e", nodeScript(repositoryScript), ...args], stdin, 600_000);
+  }
+
+  private repositoryError(r: ExecOutcome, what: string): AllocatorError {
+    if (r.code === 0 && r.truncated) return new AllocatorError("internal", `${what}: the answer was larger than a storage worker may give`);
+    if (r.timedOut) return new AllocatorError("unavailable", `${what}: it took longer than a storage worker may run`);
+    if (r.code === 2) return new AllocatorError("bad_request", `${what}: ${text(r.stderr).slice(0, 300)}`);
+    return new AllocatorError("internal", failure(what, r));
+  }
+
+  // Where an attempt sees each managed repository it was given (read-only): the same list for its start and its attestation.
+  private repositoryMounts(s: { orbitId: string; employeeId: string; sandboxId: string; repositories?: { id: string; leaf: string }[] }): { subpath: string; target: string }[] {
+    return (s.repositories ?? []).map((r) => ({ subpath: `${repositoryDir(s, r.id)}/${REPOSITORY_GIT}`, target: repositoryTarget(r.leaf) }));
+  }
+
   // The employee's sandbox, as Orbit Web names it (an archived one too: it is read only, never unreadable).
   private async ownSandbox(ids: SandboxIds): Promise<SandboxRecord> {
     const record = await this.sandboxRecord(ids);
@@ -767,9 +909,10 @@ export class Allocator implements AllocatorApi {
         const scratch = scratchArea(s, s.assignmentId);
         const team = s.teamRoom === null ? null : teamArea(s.orbitId, s.teamRoom.id);
         if (team !== null && s.teamRoom !== null) await this.storage.ensureArea(team, s.teamRoom.quotaMiB * MiB, "employee", "0700");
+        for (const r of s.repositories ?? []) if (!(await this.storage.subdirs(repositoryDir(s, r.id))).includes(REPOSITORY_GIT)) throw new AllocatorError("conflict", `the managed repository ${r.id} was never synced: it cannot be mounted`);
         const inputs = await this.storage.worker(employeeDir(s), [{ volume: st.volume, subpath: `${scratch}/input`, target: "/dst", readOnly: false }], ["node", "-e", nodeScript(syncScript), "inputs", "/dst"], Buffer.from(JSON.stringify(s.inputs)));
         if (inputs.code !== 0) throw new Error(failure("materializing the inputs", inputs));
-        const body = toolPlaneBody({ image: this.config.images.workstation, network: nets.tool, workforceVolume: st.volume, labels: { ...attemptLabels(this.prefix, s, "tool-plane"), ...this.security.labels(s.runtimeSecurity) }, areas: { scratch, cache: record.cacheMiB > 0 ? cacheArea(s) : null, team }, resources: s.resources, egress: s.egress });
+        const body = toolPlaneBody({ image: this.config.images.workstation, network: nets.tool, workforceVolume: st.volume, labels: { ...attemptLabels(this.prefix, s, "tool-plane"), ...this.security.labels(s.runtimeSecurity) }, areas: { scratch, cache: record.cacheMiB > 0 ? cacheArea(s) : null, team, repositories: this.repositoryMounts(s) }, resources: s.resources, egress: s.egress });
         await this.engine.containerCreate(names.tool, body);
         tool = await this.engine.containerInspect(names.tool);
       }
@@ -913,7 +1056,7 @@ export class Allocator implements AllocatorApi {
     add(check("model_plane_hardening", hardeningProblems(model, modelUser, nets.model), "no privilege or capability, read-only root, its own user, only its own network, nothing published"));
     add(check("attempt_networks", await this.networkProblems(dispatchKey, tool.Id, model.Id), `each plane alone on an internal network of its own${this.config.control.container !== null ? ` with Orbit Web's container (${this.config.control.container})` : ""}: no other attempt can reach either`));
     const record = await this.sandboxRecord(s);
-    const toolMounts = toolPlaneMounts(st.volume, { scratch: scratchArea(s, s.assignmentId), cache: record !== null && record.cacheMiB > 0 ? cacheArea(s) : null, team: s.teamRoom === null ? null : teamArea(s.orbitId, s.teamRoom.id) });
+    const toolMounts = toolPlaneMounts(st.volume, { scratch: scratchArea(s, s.assignmentId), cache: record !== null && record.cacheMiB > 0 ? cacheArea(s) : null, team: s.teamRoom === null ? null : teamArea(s.orbitId, s.teamRoom.id), repositories: this.repositoryMounts(s) });
     const modelMounts = modelPlaneMounts({ dataVolume: this.config.names.dataVolume, connectionSubpath: connectionSubpath(s.orbitId, s.modelPlane.connectionHome) });
     const requested = (c: ContainerInspect) => ((c.HostConfig as unknown as { Mounts?: { Target: string; Source: string; VolumeOptions?: { Subpath?: string } }[] }).Mounts ?? []);
     add(check("tool_plane_mounts", mountProblems(tool, toolMounts, [TOOL_PLANE.tmp], requested(tool)), `exactly its own areas (${toolMounts.map((m) => m.target).join(", ")}) and a tmpfs /tmp; no runtime socket`));

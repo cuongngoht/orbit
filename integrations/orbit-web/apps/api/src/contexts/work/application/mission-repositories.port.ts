@@ -3,7 +3,7 @@
 // mission, and read back for its attempts and its page. Bound by the composition (office.module.ts) to the
 // employee-access module; with none bound, a mission brings no repository.
 import type { MissionRepositoryOffer, MissionRepositoryRequest } from "@orbit-web/contracts";
-import type { AttemptRepository } from "../../execution/application/repository-bundles.port.js";
+import type { AttemptRepository } from "../../execution/application/managed-repositories.port.js";
 
 export const MISSION_REPOSITORIES = Symbol("MISSION_REPOSITORIES");
 

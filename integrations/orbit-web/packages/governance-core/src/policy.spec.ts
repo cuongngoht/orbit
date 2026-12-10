@@ -120,6 +120,23 @@ test("an employee's desk is a person's to look into, to clean up and to publish 
   }
 });
 
+test("an employee's managed repositories are a person's to look at, sync and remove, never an agent's: allowed by default, every decision recorded", () => {
+  const owner = { principalType: "human", principalId: "owner:acc-1" } as const;
+  const actions = ["employee.repositories.read", "employee.repositories.sync", "employee.repositories.remove"] as const;
+  for (const deployment of ["single", "governed"] as const) {
+    for (const action of actions) {
+      assert.equal(evaluate(policy(defaultAccountPolicy(ACCOUNT, deployment)), ask({ ...owner, action, resource: "emp-1" })).verdict, "allow", `${deployment} ${action}`);
+      const agent = evaluate(policy(withRules([{ id: "all", action, effect: "allow" }])), ask({ action, resource: "emp-1" }));
+      assert.equal(agent.verdict, "deny", action);
+      assert.ok(agent.reasonCodes.includes("PRINCIPAL_CEILING"), action);
+    }
+  }
+  for (const action of actions) {
+    assert.equal(ACTIONS[action].sensitive, true, action);
+    assert.deepEqual(ACTIONS[action].fingerprint, ["employee"]);
+  }
+});
+
 test("a lead engages a temporary assistant within its quota (a grant it holds or not); hiring a permanent employee is never an agent's", () => {
   const lead = { principalType: "agent", principalId: "employee:lead-1", runKind: "assignment", employeeId: "lead-1" } as const;
   for (const deployment of ["single", "governed"] as const) {

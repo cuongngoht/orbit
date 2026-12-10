@@ -208,6 +208,9 @@ moves by hand (the Azure CLI's hashed lock, Antigravity's manifest, the base ima
 | `ORBIT_WEB_SANDBOX_EGRESS_PORT` / `ORBIT_WEB_MODEL_EGRESS_PORT` | `3128` / `3129` | the employees' egress proxy (a tool plane's only way out) and the model planes' (the AI providers' hosts, port 443 only) |
 | `ORBIT_WEB_MODEL_EGRESS_HOSTS` | unset | more hosts a model plane may reach, comma-separated (a provider's endpoint of your own) |
 | `ORBIT_WEB_EGRESS_MAX_CONNECTIONS_PER_RUN` | `256` | the proxy's own cap on one run's connections at once, always on |
+| `ORBIT_WEB_EMPLOYEE_REPOSITORIES_MIB` | `4096` | [Managed repositories](#the-office-ai-employees): the quota of one employee's repositories area -- every repository it keeps, together (64 MiB-1 TiB); made on first use, never promised at hire, its measured use counted in the account's storage |
+| `ORBIT_WEB_REPOSITORY_DEPTH` | `50` | how many commits of a branch's upstream history a managed repository keeps, from its tip (1-10000): never all of it -- for a copy holding accepted work on a revision the branch has moved further past, fetched deeper as far as it takes to reach it, at most 256 times this |
+| `ORBIT_WEB_REPOSITORY_TRANSFER_MIB` | `64` | the most one sync may carry into an employee's sandbox (1-64: the allocator's request limit); a sync that needs more fails and says so |
 | `ORBIT_WEB_AGING_MINUTES` / `ORBIT_WEB_STARVATION_GUARD_MINUTES` | `30` / `60` | how fast waiting work gains priority -- in the claim queue and in admission alike -- and how long a large attempt may be passed by smaller ones of its class or after before freed capacity is kept for it (reviews go first whatever their age) |
 | `ORBIT_WEB_RUNTIME_SECURITY` | `off` | [Runtime security](#runtime-security): `tetragon` turns the security plane on in the allocator and Orbit Web (`compose.runtime-security.yaml` sets it in both) |
 | `ORBIT_WEB_RUNTIME_SECURITY_FLOOR` | `disabled` (`observe` with the override) | the least every account's employee attempts are held to -- `disabled`, `observe` or `enforce`; an account's policy may only go higher. Read by Orbit Web and again by the allocator |
@@ -744,13 +747,48 @@ asked, by whoever the work is held to: work given to an employee, by that employ
 or its manager; to an appointed manager, by it or the department it manages; to the CEO, by it or any department (403
 `repository_not_granted` otherwise). *Assign work* offers only those, each saying through whom it is read. A lead
 passes them to a part on purpose (`share_repositories` when it delegates), and the part gets those its own access still
-allows; the CEO is given their list to pass on. Every attempt gets a snapshot of each, at the branch the work named
-(else its default branch), as a git bundle in `/input`
-(`repo-<name>.bundle`: one commit holding the branch's files, its message naming the commit it was taken at), and is
-told to `git clone` it. Orbit Web clones it itself, bare and one commit deep, with the connector's sign-in, on its own
-side -- the sign-in never reaches the sandbox -- and removes its copy once the attempt has it. A repository the employee
-may no longer read at that branch when an attempt starts (its access changed since), or whose snapshot is larger than an attempt
-takes (48 MiB for all of them), is not brought in, and the employee is told why.
+allows; the CEO is given their list to pass on. Every attempt works in its employee's **own managed copy** of each, at
+the branch the work named (else its default branch) -- see [Managed repositories](#the-office-ai-employees): kept across
+its missions, mounted read-only at `/repos/<name>.git` and cloned for it into `/work/repos/<name>`. Orbit Web fetches
+the upstream into a mirror of its own, with the connector's sign-in, on its own side -- the sign-in never reaches the
+sandbox -- and hands the copy only the upstream's own commits it lacks. A repository the employee may no longer read at
+that branch when an attempt starts (its access changed since) is not brought in, and the employee is told why.
+
+**Managed repositories.** Each employee keeps its **own copy** of every repository its work brought in, across its missions, in a repositories
+area of its own on the workforce volume (`ORBIT_WEB_EMPLOYEE_REPOSITORIES_MIB`, made on first use: an idle employee runs
+nothing) -- never another employee's, never shared, never written by an attempt:
+
+- **Synced, not downloaded again.** On an assignment's first attempt the control plane fetches the branch into its own
+  mirror (`<data.control>/repo-mirrors/`, hooks off, no submodules, no system or global git configuration, every object
+  checked) and hands the employee's copy a pack of only the upstream commits it lacks -- the upstream's real commits and
+  identities, a bounded depth of them (`ORBIT_WEB_REPOSITORY_DEPTH`). An unchanged upstream moves nothing. When the
+  branch has moved further than that depth past a copy holding accepted work, the mirror fetches deeper -- twice the
+  depth, then four times, at most 256 times it -- until the branch's history reaches the revision that work stands on
+  again, so the copy keeps one history; a base not reached even then (the branch rewritten upstream) is reported
+  CONFLICTED, nothing overwritten. One sync at a time uses a mirror. The revision an assignment's first attempt was given
+  is pinned for the assignment: a later attempt of it is never synced under it.
+- **Mounted, then cloned.** The copy is mounted read-only into the attempt at `/repos/<name>.git` and cloned for it into
+  `/work/repos/<name>` (borrowing the copy's objects; the upstream as `upstream/<branch>`, the employee as committer, no
+  hooks). The employee is told where each stands, and that only committed work is kept.
+- **Only accepted work is kept.** When its work is accepted, the clone's committed work is promoted into the copy's local
+  line (`refs/orbit/accepted/<assignment>`, the line it replaced kept as `refs/orbit/versions/<n>`): fast-forwarded, or
+  merged, or -- when it does not merge cleanly -- kept aside, the line untouched and **CONFLICTED** until later accepted
+  work merges it. Work that was not accepted (a revision asked, cancelled, failed, handed over) is never promoted, and
+  that is recorded. Nothing is ever pushed: a change reaches its source as a pull request a person approves.
+- **Held to access.** Every use is held again to what the employee may read now (its department's access, the company's,
+  its own exception). A repository it may no longer read is **ACCESS_REVOKED**: never synced, mounted or cloned again,
+  a live attempt holding it stopped, its bytes **quarantined** until a person removes them. Nothing claims to erase what
+  an earlier attempt already read. An archived employee's copies are archived with it. A temporary assistant keeps
+  copies of its own (only of what its lead shared with its part) and holds them only while its lead may read them too:
+  when the lead's access narrows, the assistant's copies are quarantined with the lead's, and they go with the
+  assistant's sandbox when it is released.
+
+`GET /api/employees/:id/repositories` shows each line of an employee's copies: its
+state (`NOT_CLONED`, `CLONING`, `READY`, `SYNC_REQUIRED`, `SYNCING`, `LOCAL_CHANGES`, `CONFLICTED`, `ACCESS_REVOKED`,
+`FAILED`, `ARCHIVED`), the upstream and local revisions, how far each is ahead of the other, its storage, the access it
+was synced under, where it came from, its promoted versions and its last error. A person syncs one now
+(`POST …/repositories/:repoId/sync`) or removes a copy (`DELETE …/repositories/:repoId`: refused while work of an
+assignment holds a clone of it).
 
 **Each attempt runs in two containers of its own**, made by the allocator for that attempt and removed -- verified gone
 -- when it ends:

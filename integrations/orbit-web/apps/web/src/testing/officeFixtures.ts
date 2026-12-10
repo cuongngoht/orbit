@@ -323,6 +323,7 @@ export function resourceSummary(over: Partial<ResourceSummary> = {}): ResourceSu
         artifacts: { committedMiB: 0, usedMiB: 256 },
         research: { committedMiB: 0, usedMiB: 200 },
         logs: { committedMiB: 0, usedMiB: 56 },
+        repositories: { committedMiB: 0, usedMiB: 0 },
       },
       measuredAt: AS_OF,
     },

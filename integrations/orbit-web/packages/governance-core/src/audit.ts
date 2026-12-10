@@ -63,6 +63,8 @@ export const AUDIT_EVENTS = {
   "office.refused": row("A command of the virtual office was refused.", "command", "aggregateId", "cause"),
   "office.records.read": row("A person read the company's records: a list, one record, or one of its files (what was read, never what it holds).", "what", "recordId", "fileId", "count", "scope"),
   "office.desk.read": row("A person looked into an employee's desk: a folder's listing or a file (what was looked at, never what it holds).", "employeeId", "path", "kind", "bytes", "deskVersion"),
+  "office.repositories.read": row("A person looked at an employee's managed repositories: where each line stands (never what they hold).", "employeeId", "count"),
+  "office.repository.changed": row("An employee's managed repository line moved: cloned or synced from its upstream, accepted work promoted into it, its access revoked or restored, archived with its employee, or removed by a person (the revisions it holds, never what they hold).", "employeeId", "repositoryId", "branch", "transition", "before", "after", "upstream", "local", "assignmentId", "cause"),
   "office.resources.changed": row("An employee's resources or the account's budget changed (they apply to future attempts).", "scope", "target", "before", "after"),
   "office.run.admitted": row("An employee's attempt was admitted with the resources it reserved.", "runId", "cpuMillis", "memoryMiB", "scratchMiB", "resourceRevision"),
   "office.run.released": row("An attempt's reserved resources were released once its containers were verified gone.", "runId", "reason"),

@@ -337,7 +337,7 @@ export function promptOf(o: { repositories?: string[]; goal: string; deliverable
     o.inputs.length > 0 ? `What you were given to read (read-only, in /input), and why:\n${o.inputs.map((i) => `- ${i.name}${i.why ? ` -- ${i.why}` : ""}`).join("\n")}` : "",
     (o.withheld ?? []).length > 0 ? `Not given to you (yet):\n${(o.withheld ?? []).map((w) => `- ${w}`).join("\n")}` : "",
     (o.repositories ?? []).length > 0
-      ? `${o.team?.connectorsDenied !== null && o.team?.connectorsDenied !== undefined ? "Repositories attached to this mission (set share_repositories: true when delegating to departments or teammates who need them):" : "Repositories you were given (a git bundle of each in /input: clone it, then work in your clone; if delegating, set share_repositories: true to pass them to your team):"}\n${(o.repositories ?? []).join("\n")}`
+      ? `${o.team?.connectorsDenied !== null && o.team?.connectorsDenied !== undefined ? "Repositories attached to this mission (set share_repositories: true when delegating to departments or teammates who need them):" : "Repositories you were given (each your own managed copy, kept across your missions and already cloned for you in /work/repos; if delegating, set share_repositories: true to pass them to your team):"}\n${(o.repositories ?? []).join("\n")}`
       : "",
     o.revisions.length > 0 ? `The reviewer asked for these changes to your previous hand-in (most recent last):\n${o.revisions.map((r, i) => `${i + 1}. ${r.criteria}`).join("\n")}` : "",
     o.answers.length > 0 ? `Answers you were given:\n${o.answers.map((a) => `Q: ${a.question}\nA: ${a.answer}`).join("\n")}` : "",

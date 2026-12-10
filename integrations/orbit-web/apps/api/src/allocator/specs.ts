@@ -54,6 +54,8 @@ export interface ToolAreas {
   scratch: string;
   cache: string | null;
   team: string | null;
+  // (0.8.2) The managed repositories an attempt was given, each read-only where the attempt sees it (/repos/<leaf>.git).
+  repositories?: { subpath: string; target: string }[];
 }
 
 export function toolPlaneMounts(workforce: string, areas: ToolAreas): VolumeMount[] {
@@ -65,6 +67,7 @@ export function toolPlaneMounts(workforce: string, areas: ToolAreas): VolumeMoun
     scratch("home", TOOL_PLANE.home, false),
     ...(areas.cache !== null ? [{ volume: workforce, subpath: areas.cache, target: TOOL_PLANE.cache, readOnly: false }] : []),
     ...(areas.team !== null ? [{ volume: workforce, subpath: areas.team, target: TOOL_PLANE.team, readOnly: false }] : []),
+    ...(areas.repositories ?? []).map((r) => ({ volume: workforce, subpath: r.subpath, target: r.target, readOnly: true })),
   ];
 }
 

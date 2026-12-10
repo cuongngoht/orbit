@@ -6,17 +6,17 @@
 import { spawnSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { closeSync, existsSync, fsyncSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statfsSync, statSync, writeFileSync, writeSync, chmodSync, constants as fsConstants } from "node:fs";
-import { availableParallelism, totalmem } from "node:os";
+import { availableParallelism, tmpdir, totalmem } from "node:os";
 import { basename, dirname, join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
 import { checkDeskDir, checkDeskPath, DESK_LIMITS, EXPERIENCE_LIMITS, type UsageView } from "@orbit-web/contracts";
 import { contained } from "../../../../common/workspace-path.js";
 import type { ProcessPort } from "../../../../infra/process/process.port.js";
-import { EXPERIENCE_FILES_PER_READ, EXPERIENCE_FILES_PER_REMOVAL, type AreaState, type AttemptEvidence, type AttemptHandle, type AttemptSpec, type AttemptStatus, type DeskCleaned, type DeskCleanOrder, type DeskListing, type DeskRead, type ExecRequest, type ExecResult, type ExperienceFile, type ExperiencePut, type ExperienceRemoved, type FileEntry, type HostCapabilities, type ProvisionResult, type SandboxIds } from "../../application/sandbox.port.js";
+import { EXPERIENCE_FILES_PER_READ, EXPERIENCE_FILES_PER_REMOVAL, type AreaState, type AttemptEvidence, type AttemptHandle, type AttemptSpec, type AttemptStatus, type DeskCleaned, type DeskCleanOrder, type DeskListing, type DeskRead, type ExecRequest, type ExecResult, type ExperienceFile, type ExperiencePut, type ExperienceRemoved, type FileEntry, type HostCapabilities, type ProvisionResult, type RepositoryClone, type RepositoryCloned, type RepositoryPromoted, type RepositoryPromotion, type RepositorySynced, type RepositoryTransfer, type SandboxIds } from "../../application/sandbox.port.js";
 import type { SandboxProvider } from "../../application/sandbox.port.js";
-import { AllocatorError, CHANGED_PATHS, checkAttemptSpec, checkDeskOrder, checkExperienceContent, checkExperienceIds, checkInputName, checkQuotas, checkSandboxIds, checkToolPath, cutShort, deniedOf, deskRefusal, experienceFileOf, experienceRefused, failedOf, failedPublish, FILE_ROOTS, frozenDesk, intIn, markerOf, MAX_FILE_BYTES, movedSince, ownPhase, partWayOf, PUBLISH_MARKER, seededAtOf, unreadableTree, type PublishRefusal, type PublishResult, type WireExperienceFile } from "./allocator-protocol.js";
-import { attemptHash, cacheArea, checkDispatchKey, checkId, connectionSubpath, deskArea, employeeDir, experienceArea, sandboxMeta, SCRATCH_DIRS, scratchArea, teamArea, workspaceMeta, assignmentDir, type EmployeeIds } from "./ids.js";
-import { deskScript, experienceScript, nodeScript, syncScript } from "../../../../allocator/scripts/node-scripts.js";
+import { AllocatorError, CHANGED_PATHS, checkAttemptSpec, checkBranch, checkCommitter, checkDeskOrder, checkExperienceContent, checkExperienceIds, checkInputName, checkPromotion, checkQuotas, checkRepositoryClones, checkSandboxIds, checkToolPath, checkTransfer, clonedOf, cutShort, deniedOf, deskRefusal, experienceFileOf, experienceRefused, failedOf, failedPublish, FILE_ROOTS, FROZEN_REPOSITORIES, frozenDesk, intIn, markerOf, MAX_FILE_BYTES, movedSince, ownPhase, partWayOf, promotedOf, promotionRefused, promotionRefusalOf, PUBLISH_MARKER, seededAtOf, syncedOf, syncRefused, syncRefusalOf, unreadableTree, type Committer, type PublishRefusal, type PublishResult, type WireExperienceFile } from "./allocator-protocol.js";
+import { attemptHash, cacheArea, checkDispatchKey, checkId, connectionSubpath, deskArea, employeeDir, experienceArea, repositoryDir, REPOSITORY_GIT, sandboxMeta, SCRATCH_DIRS, scratchArea, teamArea, workspaceMeta, assignmentDir, type EmployeeIds } from "./ids.js";
+import { deskScript, experienceScript, nodeScript, repositoryScript, syncScript } from "../../../../allocator/scripts/node-scripts.js";
 
 const MiB = 1024 * 1024;
 const NOT_ISOLATED = "development provider: the CLI runs as a local process beside Orbit Web, with no container, no limit and no isolation -- no shell is granted, file tools only";
@@ -367,6 +367,87 @@ export class ProcessSandboxProvider implements SandboxProvider {
     return { removed: (JSON.parse(r.out) as { removed: string[] }).removed, frozen: false };
   }
 
+  // ---- (0.8.2) an employee's managed repositories: the storage worker's program, run here -------------------------------
+  // As the allocator does, with real git and no credential: repos/<id>/repo.git in the employee's directory; the clones in
+  // a work tree name their repository by its path here (this provider's attempts see the host's own paths).
+
+  private repositoryRun(op: string, args: Record<string, unknown>, stdin: Buffer | null = null): { code: number | null; out: string; said: string } {
+    const r = spawnSync(process.execPath, ["-e", nodeScript(repositoryScript), op, JSON.stringify({ ...args, tmp: tmpdir() })], { encoding: "utf8", input: stdin ?? "", maxBuffer: 64 * MiB });
+    return { code: r.status, out: r.stdout, said: r.stderr };
+  }
+
+  private workspaceRecord(ids: SandboxIds, assignmentId: string): { repositories?: RepositoryClone[] } & Record<string, unknown> {
+    const meta = this.readJson<{ repositories?: RepositoryClone[] } & Record<string, unknown>>(workspaceMeta(ids, assignmentId));
+    if (meta === null) throw new AllocatorError("conflict", "the assignment's workspace was not prepared");
+    return meta;
+  }
+
+  async syncRepository(idsIn: SandboxIds, repositoryIdIn: string, branchIn: string, quotaMiBIn: number, transferIn: RepositoryTransfer): Promise<RepositorySynced> {
+    const ids = checkSandboxIds(idsIn);
+    const repositoryId = checkId(repositoryIdIn, "repositoryId");
+    const branch = checkBranch(branchIn);
+    intIn(quotaMiBIn, 16, 4 * 1024 * 1024, "quotaMiB");
+    const transfer = checkTransfer(transferIn);
+    if (this.ownSandbox(ids).archived) return syncRefused("frozen", FROZEN_REPOSITORIES);
+    const dir = this.at(repositoryDir(ids, repositoryId));
+    mkdirSync(dir, { recursive: true, mode: 0o700 });
+    const created = !existsSync(join(dir, REPOSITORY_GIT));
+    const r = this.repositoryRun("sync", { area: dir, branch }, Buffer.concat([Buffer.from(`${JSON.stringify({ tip: transfer.tip, shallow: transfer.shallow })}\n`), transfer.pack]));
+    const refused = syncRefusalOf(r.code, r.said);
+    if (refused !== null) return syncRefused(refused.refusal, refused.reason);
+    if (r.code !== 0) throw new AllocatorError(r.code === 2 ? "bad_request" : "internal", `syncing the managed repository ${repositoryId} failed: ${r.said.slice(0, 300)}`);
+    return syncedOf(r.out, created);
+  }
+
+  async cloneRepositories(idsIn: SandboxIds, assignmentIdIn: string, repositoriesIn: readonly RepositoryClone[], committerIn: Committer): Promise<RepositoryCloned[]> {
+    const ids = checkSandboxIds(idsIn);
+    const assignmentId = checkId(assignmentIdIn, "assignmentId");
+    const repositories = checkRepositoryClones(repositoriesIn);
+    const committer = checkCommitter(committerIn);
+    if (this.ownSandbox(ids).archived) throw new AllocatorError("conflict", "the employee's sandbox is not READY");
+    const meta = this.workspaceRecord(ids, assignmentId);
+    const made = repositories.filter((r) => existsSync(join(this.at(repositoryDir(ids, r.id)), REPOSITORY_GIT)));
+    const missing: RepositoryCloned[] = repositories.filter((r) => !made.includes(r)).map((r) => ({ leaf: r.leaf, cloned: false, head: null, upstream: null, reason: "the managed repository was never synced" }));
+    if (made.length === 0) return missing;
+    this.writeJson(workspaceMeta(ids, assignmentId), { ...meta, repositories: [...(meta.repositories ?? []).filter((h) => !made.some((m) => m.id === h.id || m.leaf === h.leaf)), ...made] });
+    const order = { work: this.at(`${scratchArea(ids, assignmentId)}/work`), repos: made.map((m) => ({ repo: join(this.at(repositoryDir(ids, m.id)), REPOSITORY_GIT), leaf: m.leaf, branch: m.branch })), name: committer.name, email: committer.email };
+    const r = this.repositoryRun("clone", order);
+    if (r.code !== 0) throw new AllocatorError(r.code === 2 ? "bad_request" : "internal", `cloning the managed repositories into the work tree failed: ${r.said.slice(0, 300)}`);
+    return [...clonedOf(r.out), ...missing];
+  }
+
+  async promoteRepository(idsIn: SandboxIds, assignmentIdIn: string, promotionIn: RepositoryPromotion, committerIn: Committer): Promise<RepositoryPromoted> {
+    const ids = checkSandboxIds(idsIn);
+    const assignmentId = checkId(assignmentIdIn, "assignmentId");
+    const p = checkPromotion(promotionIn);
+    const committer = checkCommitter(committerIn);
+    if (this.ownSandbox(ids).archived) return promotionRefused("frozen", FROZEN_REPOSITORIES);
+    const repo = join(this.at(repositoryDir(ids, p.id)), REPOSITORY_GIT);
+    if (!existsSync(repo)) return promotionRefused("no_repository", "the managed repository is not there");
+    const meta = this.readJson<{ repositories?: RepositoryClone[] }>(workspaceMeta(ids, assignmentId));
+    if (meta === null || !(meta.repositories ?? []).some((r) => r.id === p.id && r.leaf === p.leaf)) return promotionRefused("no_workspace", "the assignment's work tree holds no clone of the repository");
+    const r = this.repositoryRun("promote", { repo, clone: join(this.at(`${scratchArea(ids, assignmentId)}/work`), "repos", p.leaf), branch: p.branch, assignment: assignmentId, version: p.version, name: committer.name, email: committer.email, waiting: p.waiting });
+    const refused = promotionRefusalOf(r.code, r.said);
+    if (refused !== null) return promotionRefused(refused.refusal, refused.reason);
+    if (r.code !== 0) throw new AllocatorError(r.code === 2 ? "bad_request" : "internal", `promoting the accepted work into the managed repository ${p.id} failed: ${r.said.slice(0, 300)}`);
+    return promotedOf(r.out);
+  }
+
+  // As the allocator does: never while a workspace of the employee holds a clone of it (an attempt here always has one).
+  async removeRepository(idsIn: SandboxIds, repositoryIdIn: string): Promise<{ gone: boolean; detail: string }> {
+    const ids = checkSandboxIds(idsIn);
+    const repositoryId = checkId(repositoryIdIn, "repositoryId");
+    if (this.ownSandbox(ids).archived) return { gone: false, detail: "the employee is archived and its sandbox frozen: its managed repositories go when the employee is deleted" };
+    const assignments = this.at(`${employeeDir(ids)}/assignments`);
+    for (const assignmentId of existsSync(assignments) ? readdirSync(assignments) : []) {
+      const meta = this.readJson<{ repositories?: RepositoryClone[] }>(workspaceMeta(ids, assignmentId));
+      if ((meta?.repositories ?? []).some((r) => r.id === repositoryId)) return { gone: false, detail: `the workspace of assignment ${assignmentId} holds a clone of it: the repository is removed once that workspace is gone` };
+    }
+    const dir = this.at(repositoryDir(ids, repositoryId));
+    rmSync(dir, { recursive: true, force: true });
+    return existsSync(dir) ? { gone: false, detail: "the managed repository is still there after its removal" } : { gone: true, detail: "the managed repository is gone (read back)" };
+  }
+
   private attemptDir(dispatchKey: string): string {
     return this.at(`attempts/${attemptHash(checkDispatchKey(dispatchKey))}`);
   }
@@ -396,6 +477,7 @@ export class ProcessSandboxProvider implements SandboxProvider {
       return this.handleOf(existing);
     }
     if (this.readJson(workspaceMeta(spec, spec.assignmentId)) === null) throw new AllocatorError("conflict", "the assignment's workspace was not prepared");
+    for (const r of spec.repositories ?? []) if (!existsSync(join(this.at(repositoryDir(spec, r.id)), REPOSITORY_GIT))) throw new AllocatorError("conflict", `the managed repository ${r.id} was never synced`);
     const input = this.at(`${scratchArea(spec, spec.assignmentId)}/input`);
     for (const name of readdirSync(input)) rmSync(join(input, name), { recursive: true, force: true });
     for (const i of specIn.inputs) {

@@ -107,11 +107,35 @@ flowchart LR
   are never written to. *Read & write* lets an employee propose writes (each still `connector.write`'s), never push,
   merge or deploy. Every reader asks it (`EffectiveAccessService`): the Access, Company settings and Department settings
   pages, a mission's repositories (`MissionRepositoryGrants`: registered, and readable by its receiver or the
-  departments it may pass the work to), an attempt's clone, the connector and knowledge tools, the mailbox tools, the
-  access watch and an experience's dependencies. A hire holds nothing of its own; registering a repository grants
+  departments it may pass the work to), an employee's managed repositories, the connector and knowledge tools, the
+  mailbox tools, the access watch and an experience's dependencies. A hire holds nothing of its own; registering a repository grants
   nobody anything. A change of a rule (`access.manage`, people only, at the version read: `stale_rule`) or a transfer
   fires `AccessHooks`: live attempts holding what is no longer theirs stop (`ACCESS_REVOKED`), and experience notes
   resting on it are quarantined.
+- **Managed repositories** (`contexts/workforce/application/managed-repositories.service.ts`, migration 19): each
+  employee keeps its OWN copy of each registered repository its work brought in (`workforce.employee_repositories`, one
+  line per branch), on its workforce volume beside its desk (`repos/<catalog id>/repo.git`, its own quota:
+  `ORBIT_WEB_EMPLOYEE_REPOSITORIES_MIB`), across its missions. The control plane fetches the upstream into a mirror of
+  its own (`<data.control>/repo-mirrors/<account>/<catalog id>.git`) through the source's sign-in -- a bounded depth
+  (`ORBIT_WEB_REPOSITORY_DEPTH`; deeper, twice then four times and at most 256 times it, for a copy holding accepted
+  work on a revision the branch moved further past, until its history reaches that revision again), only the branch
+  asked, no tag or submodule, every object checked, one sync at a time per mirror -- and hands the employee's storage
+  worker a pack of the upstream's own commits that its copy lacks (at most `ORBIT_WEB_REPOSITORY_TRANSFER_MIB`): an
+  unchanged upstream sends nothing, and the credential never leaves the control plane. An attempt is handed only the
+  copies its mission brought in and its employee may read now (`AttemptSpec.repositories`): each mounted read-only at
+  `/repos/<name>.git` and cloned into `/work/repos/<name>`, the upstream as `upstream/<branch>`, the employee as
+  committer, hooks off. Only work the reviewer ACCEPTED is promoted into the copy's local line (`WorkspacePublisher`, in
+  the claim that publishes the desk), each promotion a version (`workforce.employee_repository_versions`; the line it
+  replaced kept as `refs/orbit/versions/<n>`); a line that does not merge cleanly is CONFLICTED, nothing overwritten,
+  and the next attempt told. Nothing is pushed: a change reaches its source only as a pull request a person approves.
+  When its employee may no longer read one, the copy is quarantined (`ACCESS_REVOKED`): never synced, mounted or cloned
+  again, its bytes kept until a person removes them (`DELETE /api/employees/:id/repositories/:repoId`, people only);
+  nothing claims to erase what was already read. A temporary assistant keeps copies of its own (of what its lead shared
+  with its part), never its lead's, and holds them only while its lead may read them too: a change to the lead's access
+  re-checks the assistant's copies and live attempts with the lead's, and its copies go with its sandbox when it is
+  released. An employee that leaves archives its copies (`ARCHIVED`); one that is idle runs nothing. A person reads them
+  (`GET /api/employees/:id/repositories`) and syncs one now (`POST …/:repoId/sync`); every move is audited
+  (`office.repository.changed`).
 - **Objectives** (`contexts/objectives`, migration 17): company and department OKRs (`#/objectives`), manual and
   live-performance key results, append-only `objectives.evaluations` (manual or scheduled `objective.evaluate` durable
   jobs), and governed work proposals (`objective.propose` / `objective.manage`) that spawn missions with
@@ -401,6 +425,18 @@ expired assistant, its sandbox not READY, its connection not connected).
 
 `PROVISIONING → READY | FAILED → ARCHIVED`. READY only once its desk, cache and toolbox areas exist with their labels, a
 write test passed in each, and each area's enforcement level is recorded with its evidence; no container runs.
+
+### A managed repository (Workforce)
+
+One line (a branch) of an employee's copy of one registered repository: `NOT_CLONED → CLONING → READY | LOCAL_CHANGES |
+CONFLICTED`; a settled line (and `SYNC_REQUIRED`, `FAILED`) `→ SYNCING →` a settled state again; a sync that could not
+take the upstream in goes back to the state it left (`FAILED` when the copy has never been made). `READY`: the local line
+is the upstream's. `LOCAL_CHANGES`: it holds accepted commits the upstream does not (and may be behind it).
+`CONFLICTED`: the upstream, or an accepted work tree, does not merge into it cleanly -- nothing overwritten, the accepted
+work kept aside. Any state but `ARCHIVED` `→ ACCESS_REVOKED` when its employee may no longer read it, and back (to
+`SYNC_REQUIRED`, or `NOT_CLONED`) when it may again; `→ ARCHIVED` with its employee, after which nothing moves it. A claim
+(a sync, a promotion, a person's removal) holds the line while it is asked; one nobody settled is taken back after 20
+minutes.
 
 ### A delivery (Work)
 

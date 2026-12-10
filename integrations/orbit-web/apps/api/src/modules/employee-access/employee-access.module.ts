@@ -1,6 +1,7 @@
 // What an employee may use of the company's repositories, MCP servers and mailboxes (0.8.2): the company's catalog of
 // repositories, the access rules of the company, its departments and its employees, the ONE resolver every reader asks
-// (EffectiveAccessService), the Access pages, and the brokers that ask GitHub, Azure DevOps and the MCP servers on an
+// (EffectiveAccessService), the Access pages, the control plane's mirrors of the registered repositories (what an
+// employee's managed copies are synced from: RepositoryMirror), and the brokers that ask GitHub, Azure DevOps and the MCP servers on an
 // employee's behalf (together the Office's CONNECTOR_TOOLS). The account's mailboxes are the email context's: it fills
 // the MAILBOX_ACCESS slot this module keeps for the Access pages.
 import { Module } from "@nestjs/common";
@@ -21,7 +22,7 @@ import { EmployeeTools } from "./employee-tools.js";
 import { KnowledgeBroker } from "./knowledge-broker.js";
 import { MAILBOX_ACCESS, MailboxAccessSlot } from "./mailbox-access.port.js";
 import { MissionRepositoryGrants } from "./mission-repositories.js";
-import { RepositoryBundler } from "./repository-bundler.js";
+import { RepositoryMirror } from "./repository-mirror.js";
 
 @Module({
   imports: [GovernanceModule, SourcesModule, McpServersModule, ChangesModule],
@@ -36,11 +37,11 @@ import { RepositoryBundler } from "./repository-bundler.js";
     KnowledgeBroker,
     EmployeeTools,
     MissionRepositoryGrants,
-    RepositoryBundler,
+    RepositoryMirror,
     MailboxAccessSlot,
     { provide: MAILBOX_ACCESS, useExisting: MailboxAccessSlot },
   ],
   controllers: [EmployeeAccessController, AccessSettingsController],
-  exports: [AccessStore, EffectiveAccessService, EmployeeTools, MissionRepositoryGrants, RepositoryBundler, MailboxAccessSlot],
+  exports: [AccessStore, EffectiveAccessService, EmployeeTools, MissionRepositoryGrants, RepositoryMirror, MailboxAccessSlot],
 })
 export class EmployeeAccessModule {}

@@ -1438,7 +1438,7 @@ CREATE TABLE workforce.budgets (
 -- Storage per category and owner: what is committed (a quota) and what is used (measured), with how it is enforced.
 CREATE TABLE workforce.storage_usage (
   account_id uuid NOT NULL REFERENCES app.accounts (id),
-  category text NOT NULL CHECK (category IN ('desk', 'cache', 'team', 'scratch', 'artifacts', 'research', 'logs')),
+  category text NOT NULL CHECK (category IN ('desk', 'cache', 'team', 'scratch', 'artifacts', 'research', 'logs', 'repositories')),
   owner_ref text NOT NULL,
   committed_mib bigint NOT NULL DEFAULT 0 CHECK (committed_mib >= 0),
   used_mib bigint,
@@ -3645,6 +3645,111 @@ END $$;
 CREATE TRIGGER file_fixed BEFORE UPDATE OR DELETE ON records.files FOR EACH ROW EXECUTE FUNCTION records.file_fixed();
 `;
 
+// (0.8.2) AN EMPLOYEE'S MANAGED REPOSITORIES: its own copy of each repository the company registered that its work brought
+// in, kept across its missions on its workforce volume (repos/<catalog id>/repo.git, one per repository, every branch it
+// was asked at in it) -- the upstream's own commits, a bounded depth of them, and the employee's ACCEPTED local work on
+// top. Nothing here holds a credential, a URL or a file: the rows say where each line stands.
+const EMPLOYEE_REPOSITORIES = String.raw`
+-- workforce.employee_repositories: one line (a branch) of one employee's copy of one catalog repository. claim: the one
+-- thing that may change the copy's line now -- a sync (CLONING, SYNCING), a promotion of accepted work or a person's
+-- removal of the copy (the line keeps its state) -- what its answer is settled against, and the state the line goes back
+-- to should a sync not run; one never settled is taken back once it is old.
+CREATE TABLE workforce.employee_repositories (
+  id uuid PRIMARY KEY,
+  account_id uuid NOT NULL REFERENCES app.accounts (id),
+  employee_id uuid NOT NULL,
+  repository_id uuid NOT NULL,
+  branch text NOT NULL CONSTRAINT managed_branch CHECK (char_length(branch) BETWEEN 1 AND 200),
+  state text NOT NULL CONSTRAINT managed_state CHECK (state IN ('NOT_CLONED', 'CLONING', 'READY', 'SYNC_REQUIRED', 'SYNCING', 'LOCAL_CHANGES', 'CONFLICTED', 'ACCESS_REVOKED', 'FAILED', 'ARCHIVED')),
+  upstream_revision text CONSTRAINT managed_upstream CHECK (upstream_revision ~ '^[0-9a-f]{40}([0-9a-f]{24})?$'),
+  local_revision text CONSTRAINT managed_local CHECK (local_revision ~ '^[0-9a-f]{40}([0-9a-f]{24})?$'),
+  ahead integer NOT NULL DEFAULT 0 CONSTRAINT managed_ahead CHECK (ahead >= 0),
+  behind integer NOT NULL DEFAULT 0 CONSTRAINT managed_behind CHECK (behind >= 0),
+  shallow boolean NOT NULL DEFAULT true,
+  storage_bytes bigint NOT NULL DEFAULT 0 CONSTRAINT managed_bytes CHECK (storage_bytes >= 0),
+  authorized_mode text CONSTRAINT managed_authorized CHECK (authorized_mode IN ('READ_ONLY', 'READ_WRITE')),
+  authorized_branches text[] NOT NULL DEFAULT '{}',
+  authorized_at timestamptz,
+  last_synced_at timestamptz,
+  last_error text CONSTRAINT managed_error CHECK (last_error IS NULL OR char_length(last_error) <= 1000),
+  claim uuid,
+  claimed_at timestamptz,
+  claimed_for text CONSTRAINT managed_claimed_for CHECK (claimed_for IN ('sync', 'promotion', 'removal')),
+  claimed_from text CONSTRAINT managed_claimed_from CHECK (claimed_from IN ('NOT_CLONED', 'READY', 'SYNC_REQUIRED', 'LOCAL_CHANGES', 'CONFLICTED', 'FAILED', 'ACCESS_REVOKED', 'ARCHIVED')),
+  created_by text NOT NULL,
+  first_assignment_id uuid,
+  created_at timestamptz NOT NULL,
+  updated_at timestamptz NOT NULL,
+  version integer NOT NULL DEFAULT 1 CONSTRAINT managed_version CHECK (version >= 1),
+  CONSTRAINT managed_account_id UNIQUE (account_id, id),
+  CONSTRAINT managed_one_line UNIQUE (account_id, employee_id, repository_id, branch),
+  CONSTRAINT managed_employee FOREIGN KEY (account_id, employee_id) REFERENCES workforce.employees (account_id, id),
+  CONSTRAINT managed_repository FOREIGN KEY (account_id, repository_id) REFERENCES workforce.repository_catalog (account_id, id),
+  CONSTRAINT managed_first_assignment FOREIGN KEY (account_id, first_assignment_id) REFERENCES workforce.assignments (account_id, id),
+  CONSTRAINT managed_claimed CHECK ((state IN ('CLONING', 'SYNCING')) = COALESCE(claimed_for = 'sync', false)),
+  CONSTRAINT managed_claim_whole CHECK ((claim IS NULL) = (claimed_at IS NULL) AND (claim IS NULL) = (claimed_for IS NULL) AND (claim IS NULL) = (claimed_from IS NULL)),
+  CONSTRAINT managed_failed CHECK (state <> 'FAILED' OR last_error IS NOT NULL)
+);
+CREATE INDEX employee_repositories_by_repository ON workforce.employee_repositories (account_id, repository_id);
+CREATE INDEX employee_repositories_claimed ON workforce.employee_repositories (claimed_at) WHERE claim IS NOT NULL;
+CREATE TRIGGER employee_repositories_account_fixed BEFORE UPDATE ON workforce.employee_repositories FOR EACH ROW EXECUTE FUNCTION app.account_never_moves();
+
+-- workforce.assignment_repositories: the lines an assignment's work tree holds a clone of (/work/repos/<leaf>, borrowing
+-- the copy's objects), and what became of its committed work once the assignment ended: promoted into the line (accepted),
+-- or not (rejected, cancelled, failed, handed over, or the line no longer its employee's).
+CREATE TABLE workforce.assignment_repositories (
+  account_id uuid NOT NULL REFERENCES app.accounts (id),
+  assignment_id uuid NOT NULL,
+  managed_id uuid NOT NULL,
+  employee_id uuid NOT NULL,
+  leaf text NOT NULL CONSTRAINT clone_leaf CHECK (leaf ~ '^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$'),
+  branch text NOT NULL,
+  -- The upstream revision and local line the clone was made from (what the attempt was told it is pinned to).
+  upstream_revision text CONSTRAINT clone_upstream CHECK (upstream_revision ~ '^[0-9a-f]{40}([0-9a-f]{24})?$'),
+  local_revision text CONSTRAINT clone_local CHECK (local_revision ~ '^[0-9a-f]{40}([0-9a-f]{24})?$'),
+  cloned_at timestamptz NOT NULL,
+  outcome text CONSTRAINT clone_outcome CHECK (outcome IN ('promoted', 'conflicted', 'nothing', 'not_promoted')),
+  reason text CONSTRAINT clone_reason CHECK (reason IS NULL OR char_length(reason) <= 1000),
+  decided_at timestamptz,
+  PRIMARY KEY (account_id, assignment_id, managed_id),
+  CONSTRAINT clone_leaf_once UNIQUE (account_id, assignment_id, employee_id, leaf),
+  CONSTRAINT clone_assignment FOREIGN KEY (account_id, assignment_id) REFERENCES workforce.assignments (account_id, id),
+  CONSTRAINT clone_line FOREIGN KEY (account_id, managed_id) REFERENCES workforce.employee_repositories (account_id, id),
+  CONSTRAINT clone_employee FOREIGN KEY (account_id, employee_id) REFERENCES workforce.employees (account_id, id),
+  CONSTRAINT clone_decided CHECK ((outcome IS NULL) = (decided_at IS NULL))
+);
+CREATE INDEX assignment_repositories_by_line ON workforce.assignment_repositories (account_id, managed_id);
+CREATE TRIGGER assignment_repositories_account_fixed BEFORE UPDATE ON workforce.assignment_repositories FOR EACH ROW EXECUTE FUNCTION app.account_never_moves();
+
+-- workforce.employee_repository_versions: each promotion of accepted work into a line, numbered per copy (the line it
+-- replaced is kept in the copy as refs/orbit/versions/<version>, the accepted commit as refs/orbit/accepted/<assignment>).
+CREATE TABLE workforce.employee_repository_versions (
+  account_id uuid NOT NULL REFERENCES app.accounts (id),
+  managed_id uuid NOT NULL,
+  employee_id uuid NOT NULL,
+  repository_id uuid NOT NULL,
+  version integer NOT NULL CONSTRAINT promotion_version CHECK (version >= 1),
+  assignment_id uuid NOT NULL,
+  mission_id uuid NOT NULL,
+  handoff_id uuid,
+  commit_id text NOT NULL CONSTRAINT promotion_commit CHECK (commit_id ~ '^[0-9a-f]{40}([0-9a-f]{24})?$'),
+  previous text CONSTRAINT promotion_previous CHECK (previous ~ '^[0-9a-f]{40}([0-9a-f]{24})?$'),
+  local_after text CONSTRAINT promotion_local CHECK (local_after ~ '^[0-9a-f]{40}([0-9a-f]{24})?$'),
+  upstream text CONSTRAINT promotion_upstream CHECK (upstream ~ '^[0-9a-f]{40}([0-9a-f]{24})?$'),
+  how text NOT NULL CONSTRAINT promotion_how CHECK (how IN ('fast-forward', 'merge', 'already', 'conflicted')),
+  settled boolean NOT NULL DEFAULT true,
+  at timestamptz NOT NULL,
+  PRIMARY KEY (account_id, managed_id, assignment_id),
+  CONSTRAINT promotion_number_once UNIQUE (account_id, employee_id, repository_id, version),
+  CONSTRAINT promotion_line FOREIGN KEY (account_id, managed_id) REFERENCES workforce.employee_repositories (account_id, id),
+  CONSTRAINT promotion_assignment FOREIGN KEY (account_id, assignment_id) REFERENCES workforce.assignments (account_id, id),
+  CONSTRAINT promotion_mission FOREIGN KEY (account_id, mission_id) REFERENCES workforce.missions (account_id, id),
+  CONSTRAINT promotion_handoff FOREIGN KEY (account_id, handoff_id) REFERENCES workforce.handoffs (account_id, id),
+  CONSTRAINT promotion_settled CHECK (how = 'conflicted' OR settled)
+);
+CREATE TRIGGER employee_repository_versions_account_fixed BEFORE UPDATE ON workforce.employee_repository_versions FOR EACH ROW EXECUTE FUNCTION app.account_never_moves();
+`;
+
 // 0.8.0 is Orbit Web's first PostgreSQL release: ONE initial migration (the owner's decision -- no database of an earlier
 // build is upgraded; `cli/db.js reset` empties one). Later releases add migrations after it. 0.8.2 starts from an empty
 // database too (its owner's decision): its initial migration changed, so a database of 0.8.1 or before is refused.
@@ -3740,5 +3845,10 @@ ${EXECUTIVE}`,
     version: 18,
     name: "records",
     sql: RECORDS,
+  },
+  {
+    version: 19,
+    name: "employee_repositories",
+    sql: EMPLOYEE_REPOSITORIES,
   },
 ];

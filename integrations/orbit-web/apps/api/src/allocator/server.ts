@@ -16,6 +16,12 @@ function bytesOf(v: unknown, name: string): Buffer {
   return Buffer.from(v, "base64");
 }
 
+// (0.8.2) A sync's transfer from the wire: its pack from base64 (the allocator checks the rest).
+function transferOf(v: unknown): { tip: string; shallow: string[]; pack: Buffer } {
+  if (!isRecord(v)) throw new AllocatorError("bad_request", "transfer must be an object");
+  return { tip: v.tip as string, shallow: v.shallow as string[], pack: bytesOf(v.base64, "transfer.base64") };
+}
+
 // The arguments of each operation, from the body; the allocator checks their values itself.
 async function dispatch(api: AllocatorApi, op: Operation, a: Record<string, unknown>): Promise<unknown> {
   const s = (k: string) => a[k] as string;
@@ -52,6 +58,14 @@ async function dispatch(api: AllocatorApi, op: Operation, a: Record<string, unkn
       return (await api.readExperience(a.ids as never, a.experienceIds as never)).map(wireExperienceFile);
     case "removeExperience":
       return api.removeExperience(a.ids as never, a.experienceIds as never);
+    case "syncRepository":
+      return api.syncRepository(a.ids as never, s("repositoryId"), s("branch"), n("quotaMiB"), transferOf(a.transfer));
+    case "cloneRepositories":
+      return api.cloneRepositories(a.ids as never, s("assignmentId"), a.repositories as never, a.committer as never);
+    case "promoteRepository":
+      return api.promoteRepository(a.ids as never, s("assignmentId"), a.promotion as never, a.committer as never);
+    case "removeRepository":
+      return api.removeRepository(a.ids as never, s("repositoryId"));
     case "startAttempt":
       return api.startAttempt(a.spec as never);
     case "openAttempt":

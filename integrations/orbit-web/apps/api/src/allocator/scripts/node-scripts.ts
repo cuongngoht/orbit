@@ -317,7 +317,9 @@ export function syncScript(): void {
   // the kernel can say, no tool can set it back -- is compared by its bytes. Unknown: every file is.
   const seededAtSaid = Number.isFinite(Number(seededRaw)) && Number(seededRaw) > 0 ? Number(seededRaw) : 0;
   const STAGE = ".orbit-publish";
-  const SKIP = new Set([".orbit", STAGE, "lost+found"]);
+  // (0.8.2) `repos`: the work tree's clones of its employee's managed repositories (repositoryScript) -- their committed
+  // work is promoted into the managed repository on acceptance, and nothing of them is seeded from or published to a desk.
+  const SKIP = new Set([".orbit", STAGE, "lost+found", "repos"]);
   // The marker an isolation check plants in ANOTHER employee's desk for a moment: never seeded into a work tree, never
   // published over (the check would find it gone), and never taken from a work tree -- so no employee can put a file the
   // desk's review never shows (deskScript) into its desk.
@@ -1004,6 +1006,332 @@ export function experienceScript(): void {
       removed.push(id);
     }
     return out({ removed });
+  }
+  die(2, "unknown operation");
+}
+
+// (0.8.2) AN EMPLOYEE'S MANAGED REPOSITORIES: git run by Orbit, as the employee, on repositories Orbit made -- never inside
+// a work tree's clone, whose .git is the employee's to write (its committed work is read as DATA, and its objects only
+// through a repository of our own). Every git here reads no system or global configuration, runs no hook, no fsmonitor
+// and no credential helper, speaks only to a local repository (protocol.allow=never, file alone), checks every object it
+// takes in (transfer.fsckObjects), never touches a submodule, and starts no background maintenance. <op> <JSON arguments>;
+// what it did on stdout as JSON.
+//   sync    {area, branch}  stdin: one JSON line {tip, shallow} and then a pack the control plane made of what the
+//           repository lacks. In <area>: repo.git (bare, made on first use) and transfer.git (a room of its own, removed
+//           after): the shallow boundary is written first, the pack indexed there (alternates to repo.git's objects) and
+//           fetched into repo.git (--update-shallow) as refs/remotes/upstream/<branch> -- the upstream's own commits, never
+//           a commit of ours. The local branch follows upstream while it holds no accepted commit of its own (one in
+//           neither the old nor the new upstream); otherwise it stays, and the answer says whether upstream merges into it.
+//   clone   {work, repos: [{repo, leaf, branch}], name, email}  each a clone at <work>/repos/<leaf> that BORROWS its
+//           repository's objects (alternates: nothing is copied) with its shallow boundary, the local line checked out and
+//           upstream/<branch> beside it, committing as the employee. A clone already there is left as it is.
+//   promote {repo, clone, branch, assignment, version, name, email, tmp, waiting}  an accepted work tree's committed work on
+//           <branch> (its ref read as data, never through a link), fetched into repo.git through a transfer repository of
+//           our own (alternates to the clone's objects and repo.git's) as refs/orbit/accepted/<assignment>; the local line
+//           fast-forwarded, else merged when it merges cleanly, else left as it is (conflicted) -- the line it replaced kept
+//           at refs/orbit/versions/<version>. Asked again, the same answer. `waiting`: accepted commits an earlier
+//           promotion could not merge; the answer names those the local line holds now (`settled`).
+//   2 bad arguments · 7 out of room · 11 the pack does not connect to what the repository holds · 12 the committed work
+//   could not be taken · 13 something that is not the repository's (a link, a file) stands in its place · 1 anything else
+export function repositoryScript(): void {
+  const fs = process.getBuiltinModule("node:fs");
+  const path = process.getBuiltinModule("node:path");
+  const cp = process.getBuiltinModule("node:child_process");
+  const crypto = process.getBuiltinModule("node:crypto");
+  const [op, raw] = process.argv.slice(1);
+  const die = (code: number, message: string): never => {
+    process.stderr.write(message.slice(-2000));
+    process.exit(code);
+  };
+  const SHA = /^[0-9a-f]{40}(?:[0-9a-f]{24})?$/;
+  const ID = /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/;
+  const LEAF = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
+  const args = ((): Record<string, unknown> => {
+    try {
+      const v = JSON.parse(raw ?? "") as unknown;
+      if (typeof v === "object" && v !== null && !Array.isArray(v)) return v as Record<string, unknown>;
+    } catch {
+      // said below
+    }
+    return die(2, "the arguments are not a JSON object");
+  })();
+  const text = (v: unknown, name: string, max = 200): string => (typeof v === "string" && v.length > 0 && v.length <= max && !/[\0\n\r]/.test(v) ? v : die(2, `${name} is not a value`));
+  const place = (v: unknown, name: string): string => {
+    const p = text(v, name, 1024);
+    return path.isAbsolute(p) && path.normalize(p) === p && !p.endsWith("/") ? p : die(2, `${name} is not a plain absolute path`);
+  };
+  const tmp = typeof args.tmp === "string" ? place(args.tmp, "tmp") : process.env.TMPDIR || "/tmp";
+  const env: Record<string, string> = { PATH: process.env.PATH || "/usr/local/bin:/usr/bin:/bin", HOME: tmp, LANG: "C", LC_ALL: "C", GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: "/dev/null", GIT_TERMINAL_PROMPT: "0", GIT_PROTOCOL_FROM_USER: "0", GIT_NO_REPLACE_OBJECTS: "1", GIT_CEILING_DIRECTORIES: "/" };
+  const HARD = ["core.hooksPath=/dev/null", "core.fsmonitor=false", "protocol.allow=never", "protocol.file.allow=always", "transfer.fsckObjects=true", "credential.helper=", "core.askPass=", "gc.auto=0", "maintenance.auto=false", "fetch.writeCommitGraph=false", "submodule.recurse=false", "fetch.recurseSubmodules=false", "advice.detachedHead=false"].flatMap((c) => ["-c", c]);
+  type Ran = { code: number | null; out: string; err: string };
+  const git = (argv: string[], o: { input?: Buffer; env?: Record<string, string> } = {}): Ran => {
+    const r = cp.spawnSync("git", [...HARD, ...argv], { env: { ...env, ...o.env }, cwd: tmp, input: o.input, maxBuffer: 64 * 1024 * 1024 });
+    return { code: r.status, out: r.stdout?.toString("utf8") ?? "", err: `${r.stderr?.toString("utf8") ?? ""}${r.error ? ` ${String(r.error)}` : ""}` };
+  };
+  const said = (r: Ran): string => r.err.trim().split("\n").slice(-3).join(" ").slice(0, 600);
+  const roomless = (s: string): boolean => /No space left|Disk quota exceeded|EDQUOT|ENOSPC/i.test(s);
+  const disconnected = (s: string): boolean => /did not receive expected object|did not send all necessary objects|missing (?:blob|tree|commit|tag|object)|bad object|unable to read|is missing|not our ref|remote did not send all/i.test(s);
+  // A failed git said with its code: no room (7), the given code when it is that kind, else 1.
+  const fail = (r: Ran, code = 1, test: (s: string) => boolean = () => false): never => die(roomless(r.err) ? 7 : test(r.err) ? code : 1, said(r) || `git exited ${String(r.code)}`);
+  const must = (argv: string[], o: { input?: Buffer; env?: Record<string, string> } = {}): string => {
+    const r = git(argv, o);
+    return r.code === 0 ? r.out.trim() : fail(r);
+  };
+  const kind = (p: string): "none" | "link" | "dir" | "file" | "other" => {
+    try {
+      const st = fs.lstatSync(p);
+      return st.isSymbolicLink() ? "link" : st.isDirectory() ? "dir" : st.isFile() ? "file" : "other";
+    } catch (e) {
+      const code = (e as { code?: string }).code;
+      return code === "ENOENT" || code === "ENOTDIR" ? "none" : die(1, String(code ?? e));
+    }
+  };
+  const branchOf = (v: unknown): string => {
+    const b = text(v, "branch", 250);
+    if (b.startsWith("-") || git(["check-ref-format", `refs/heads/${b}`]).code !== 0) die(2, "branch is not a branch name");
+    return b;
+  };
+  const revOf = (repo: string, ref: string): string | null => {
+    const r = git(["--git-dir", repo, "rev-parse", "--verify", "--quiet", `${ref}^{commit}`]);
+    const v = r.out.trim();
+    return r.code === 0 && SHA.test(v) ? v : null;
+  };
+  const count = (repo: string, revs: string[]): number => Number(must(["--git-dir", repo, "rev-list", "--count", ...revs, "--"])) || 0;
+  const ancestor = (repo: string, a: string, b: string): boolean => git(["--git-dir", repo, "merge-base", "--is-ancestor", a, b]).code === 0;
+  // The bytes of everything under a place, links not followed.
+  const bytesOf = (root: string): number => {
+    let total = 0;
+    const walk = (d: string): void => {
+      for (const n of fs.readdirSync(d)) {
+        const st = fs.lstatSync(path.join(d, n));
+        if (st.isDirectory()) walk(path.join(d, n));
+        else total += st.size;
+      }
+    };
+    if (kind(root) === "dir") walk(root);
+    return total;
+  };
+  const shallowOf = (repo: string): string[] => (kind(path.join(repo, "shallow")) === "file" ? fs.readFileSync(path.join(repo, "shallow"), "utf8").split("\n").filter((l) => SHA.test(l)) : []);
+  const writeShallow = (repo: string, commits: string[]): void => {
+    const all = [...new Set(commits)].sort();
+    if (all.length > 0) fs.writeFileSync(path.join(repo, "shallow"), `${all.join("\n")}\n`, { mode: 0o644 });
+  };
+  // A bare repository of ours, made empty: no template, nothing of anyone's configuration.
+  const initBare = (repo: string, branch: string): void => {
+    must(["init", "--quiet", "--bare", "--template=", `--initial-branch=${branch}`, repo]);
+    for (const [k, v] of [["core.hooksPath", "/dev/null"], ["core.fsmonitor", "false"], ["gc.auto", "0"], ["transfer.fsckObjects", "true"], ["receive.fsckObjects", "true"]]) must(["--git-dir", repo, "config", k as string, v as string]);
+  };
+  const out = (v: unknown): void => {
+    process.stdout.write(JSON.stringify(v));
+  };
+  const sideBySide = (repo: string, upstream: string | null, local: string | null): { ahead: number; behind: number } =>
+    upstream === null || local === null ? { ahead: 0, behind: 0 } : { ahead: count(repo, [local, "--not", upstream]), behind: count(repo, [upstream, "--not", local]) };
+
+  if (op === "sync") {
+    const area = place(args.area, "area");
+    const branch = branchOf(args.branch);
+    if (kind(area) !== "dir") die(13, "the repository's area is not a folder");
+    const input = fs.readFileSync(0);
+    const nl = input.indexOf(10);
+    if (nl < 0 || nl > 4 * 1024 * 1024) die(2, "no header line");
+    const head = ((): { tip: string; shallow: string[] } => {
+      try {
+        const h = JSON.parse(input.subarray(0, nl).toString("utf8")) as { tip?: unknown; shallow?: unknown };
+        if (typeof h.tip === "string" && SHA.test(h.tip) && Array.isArray(h.shallow) && h.shallow.length <= 10_000 && h.shallow.every((s) => typeof s === "string" && SHA.test(s))) return { tip: h.tip, shallow: h.shallow as string[] };
+      } catch {
+        // said below
+      }
+      return die(2, "the header is not {tip, shallow}");
+    })();
+    const pack = input.subarray(nl + 1);
+    const repo = path.join(area, "repo.git");
+    const xfer = path.join(area, "transfer.git");
+    const there = kind(repo);
+    if (there === "none") initBare(repo, branch);
+    else if (there !== "dir") die(13, "something that is not a repository stands in the repository's place");
+    const upRef = `refs/remotes/upstream/${branch}`;
+    const localRef = `refs/heads/${branch}`;
+    const before = revOf(repo, upRef);
+    let transferred = false;
+    if (before !== head.tip) {
+      if (kind(xfer) !== "none") fs.rmSync(xfer, { recursive: true, force: true });
+      initBare(xfer, branch);
+      fs.writeFileSync(path.join(xfer, "objects", "info", "alternates"), `${path.join(repo, "objects")}\n`);
+      writeShallow(xfer, [...shallowOf(repo), ...head.shallow]);
+      if (pack.length > 0) {
+        const r = git(["--git-dir", xfer, "index-pack", "--strict", "--stdin"], { input: pack });
+        if (r.code !== 0) fail(r, 11, disconnected);
+      }
+      const ref = git(["--git-dir", xfer, "update-ref", "refs/heads/transfer", head.tip]);
+      if (ref.code !== 0) fail(ref, 11, () => true);
+      const r = git(["--git-dir", repo, "fetch", "--quiet", "--update-shallow", "--no-tags", "--no-recurse-submodules", "--no-write-fetch-head", "--", `file://${xfer}`, `+refs/heads/transfer:${upRef}`]);
+      if (r.code !== 0) fail(r, 11, disconnected);
+      fs.rmSync(xfer, { recursive: true, force: true });
+      transferred = pack.length > 0;
+    }
+    if (revOf(repo, upRef) !== head.tip) die(11, "the upstream branch did not arrive");
+    const local = revOf(repo, localRef);
+    // The company's accepted commits: on the local line, in neither the old upstream nor the new one.
+    const own = local === null ? 0 : count(repo, [local, "--not", head.tip, ...(before === null ? [] : [before])]);
+    let state: "READY" | "LOCAL_CHANGES" | "CONFLICTED" = "READY";
+    if (local === null || own === 0) must(["--git-dir", repo, "update-ref", localRef, head.tip]);
+    else if (!ancestor(repo, head.tip, local)) state = git(["--git-dir", repo, "merge-tree", "--write-tree", local, head.tip]).code === 0 ? "LOCAL_CHANGES" : "CONFLICTED";
+    else state = "LOCAL_CHANGES";
+    must(["--git-dir", repo, "symbolic-ref", "HEAD", localRef]);
+    const after = revOf(repo, localRef);
+    return out({ upstream: head.tip, local: after, state, own, ...sideBySide(repo, head.tip, after), transferred, bytes: bytesOf(repo), shallow: shallowOf(repo).length });
+  }
+
+  if (op === "clone") {
+    const work = place(args.work, "work");
+    const name = text(args.name, "name");
+    const email = text(args.email, "email");
+    const list = Array.isArray(args.repos) && args.repos.length <= 32 ? (args.repos as Record<string, unknown>[]) : die(2, "repos is not a list");
+    if (kind(work) !== "dir") die(13, "the work tree is not a folder");
+    const root = path.join(work, "repos");
+    const k = kind(root);
+    if (k === "none") fs.mkdirSync(root, { mode: 0o755 });
+    else if (k !== "dir") die(13, `${root} is not a folder: the repositories cannot be cloned there`);
+    const made: { leaf: string; cloned: boolean; head: string | null; upstream: string | null; reason: string | null }[] = [];
+    for (const r of list) {
+      const repo = place(r.repo, "repo");
+      const leaf = typeof r.leaf === "string" && LEAF.test(r.leaf) ? r.leaf : die(2, "leaf is not a plain name");
+      const branch = branchOf(r.branch);
+      const dst = path.join(root, leaf);
+      const at = kind(dst);
+      if (at === "dir" && kind(path.join(dst, ".git")) === "dir") {
+        made.push({ leaf, cloned: false, head: null, upstream: null, reason: "kept: the work tree's clone is already there" });
+        continue;
+      }
+      if (at !== "none") {
+        made.push({ leaf, cloned: false, head: null, upstream: null, reason: `something else stands at ${dst}` });
+        continue;
+      }
+      const local = revOf(repo, `refs/heads/${branch}`);
+      const upstream = revOf(repo, `refs/remotes/upstream/${branch}`);
+      if (local === null) {
+        made.push({ leaf, cloned: false, head: null, upstream, reason: "the managed repository holds no such branch" });
+        continue;
+      }
+      // Made beside its place and put there whole: a clone cut short is never taken for one already there.
+      const stage = path.join(root, `.orbit-clone-${leaf}`);
+      if (kind(stage) !== "none") fs.rmSync(stage, { recursive: true, force: true });
+      must(["init", "--quiet", "--template=", `--initial-branch=${branch}`, stage]);
+      const dotgit = path.join(stage, ".git");
+      fs.mkdirSync(path.join(dotgit, "objects", "info"), { recursive: true });
+      fs.writeFileSync(path.join(dotgit, "objects", "info", "alternates"), `${path.join(repo, "objects")}\n`);
+      writeShallow(dotgit, shallowOf(repo));
+      for (const [key, value] of [["remote.managed.url", repo], ["remote.managed.fetch", "+refs/heads/*:refs/remotes/managed/*"], ["user.name", name], ["user.email", email]]) must(["--git-dir", dotgit, "config", key as string, value as string]);
+      // `git fetch managed` in the clone brings the managed repository's local line and the upstream it last synced.
+      must(["--git-dir", dotgit, "config", "--add", "remote.managed.fetch", "+refs/remotes/upstream/*:refs/remotes/upstream/*"]);
+      must(["--git-dir", dotgit, "fetch", "--quiet", "--no-tags", "--no-recurse-submodules", "--no-write-fetch-head", "--", `file://${repo}`, `+refs/heads/${branch}:refs/remotes/managed/${branch}`, ...(upstream === null ? [] : [`+refs/remotes/upstream/${branch}:refs/remotes/upstream/${branch}`])]);
+      must(["--git-dir", dotgit, "--work-tree", stage, "checkout", "--quiet", "-B", branch, `refs/remotes/managed/${branch}`]);
+      must(["--git-dir", dotgit, "branch", "--quiet", `--set-upstream-to=managed/${branch}`, branch]);
+      fs.renameSync(stage, dst);
+      made.push({ leaf, cloned: true, head: local, upstream, reason: null });
+    }
+    return out({ clones: made });
+  }
+
+  if (op === "promote") {
+    const repo = place(args.repo, "repo");
+    const clone = place(args.clone, "clone");
+    const branch = branchOf(args.branch);
+    const assignment = typeof args.assignment === "string" && ID.test(args.assignment) ? args.assignment : die(2, "assignment is not an id");
+    const version = Number.isSafeInteger(args.version) && (args.version as number) > 0 ? (args.version as number) : die(2, "version is not a number");
+    const name = text(args.name, "name");
+    const email = text(args.email, "email");
+    const waiting = Array.isArray(args.waiting) && args.waiting.length <= 100 && args.waiting.every((w) => typeof w === "string" && SHA.test(w)) ? (args.waiting as string[]) : args.waiting === undefined ? [] : die(2, "waiting is not a list of commit ids");
+    if (kind(repo) !== "dir") die(13, "the managed repository is not there");
+    const localRef = `refs/heads/${branch}`;
+    const acceptedRef = `refs/orbit/accepted/${assignment}`;
+    const upstream = revOf(repo, `refs/remotes/upstream/${branch}`);
+    // Of the accepted commits an earlier promotion could not merge, those the local line holds now.
+    const settled = (local: string | null): string[] => (local === null ? [] : waiting.filter((w) => ancestor(repo, w, local)));
+    // How the local line stands beside the upstream, as a sync says it: the upstream's, ahead of it and merging, or not.
+    const lineState = (local: string | null): "READY" | "LOCAL_CHANGES" | "CONFLICTED" => {
+      if (local === null || upstream === null || local === upstream || ancestor(repo, local, upstream)) return "READY";
+      if (ancestor(repo, upstream, local)) return "LOCAL_CHANGES";
+      return git(["--git-dir", repo, "merge-tree", "--write-tree", local, upstream]).code === 0 ? "LOCAL_CHANGES" : "CONFLICTED";
+    };
+    const nothing = (reason: string): void => {
+      const local = revOf(repo, localRef);
+      out({ promoted: false, how: "nothing", reason, commit: null, previous: local, local, upstream, state: lineState(local), ...sideBySide(repo, upstream, local), bytes: bytesOf(repo), settled: settled(local) });
+    };
+    // The clone's committed work, read as data: its .git and every folder on the way to the ref are real folders.
+    const dotgit = path.join(clone, ".git");
+    for (const p of [clone, dotgit, path.join(dotgit, "objects")]) if (kind(p) !== "dir") return nothing(`the work tree holds no clone of the repository (${p} is not a folder)`);
+    // A file's bytes, opened without following a link (null: no regular file there, or larger than `max`).
+    const readPlain = (p: string, max: number): string | null => {
+      if (kind(p) !== "file") return null;
+      const fd = fs.openSync(p, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW | fs.constants.O_NONBLOCK);
+      try {
+        const st = fs.fstatSync(fd);
+        return st.isFile() && st.size <= max ? fs.readFileSync(fd, "utf8") : null;
+      } finally {
+        fs.closeSync(fd);
+      }
+    };
+    // The branch's ref file (each folder on the way a real folder), else its line of packed-refs.
+    const tipOf = (): string | null => {
+      const parts = branch.split("/");
+      let at = path.join(dotgit, "refs", "heads");
+      let folders = kind(at) === "dir";
+      for (const part of parts.slice(0, -1)) {
+        at = path.join(at, part);
+        folders = folders && kind(at) === "dir";
+      }
+      const loose = folders ? readPlain(path.join(at, parts.at(-1) as string), 1024) : null;
+      if (loose !== null) return SHA.test(loose.trim()) ? loose.trim() : null;
+      const packed = readPlain(path.join(dotgit, "packed-refs"), 32 * 1024 * 1024) ?? "";
+      for (const line of packed.split("\n")) {
+        const sp = line.indexOf(" ");
+        if (sp > 0 && line.slice(sp + 1) === `refs/heads/${branch}` && SHA.test(line.slice(0, sp))) return line.slice(0, sp);
+      }
+      return null;
+    };
+    const commit = tipOf();
+    if (commit === null) return nothing(`the clone holds no commit on ${branch}`);
+    const previous = revOf(repo, localRef);
+    if (revOf(repo, acceptedRef) === commit && previous !== null && ancestor(repo, commit, previous)) {
+      return out({ promoted: true, how: "already", reason: null, commit, previous, local: previous, upstream, state: lineState(previous), ...sideBySide(repo, upstream, previous), bytes: bytesOf(repo), settled: settled(previous) });
+    }
+    if (commit === previous || (previous !== null && ancestor(repo, commit, previous))) return nothing("no commit beyond the managed repository's local line");
+    // A transfer repository of our own: alternates to the clone's objects (and the managed repository's), nothing else.
+    const via = path.join(tmp, `orbit-promote-${crypto.randomBytes(6).toString("hex")}.git`);
+    try {
+      initBare(via, branch);
+      fs.writeFileSync(path.join(via, "objects", "info", "alternates"), `${path.join(dotgit, "objects")}\n${path.join(repo, "objects")}\n`);
+      writeShallow(via, shallowOf(repo));
+      const type = git(["--git-dir", via, "cat-file", "-t", commit]);
+      if (type.code !== 0 || type.out.trim() !== "commit") die(12, `${commit} is not a commit the clone holds`);
+      must(["--git-dir", via, "update-ref", "refs/heads/promote", commit]);
+      const r = git(["--git-dir", repo, "fetch", "--quiet", "--no-tags", "--no-recurse-submodules", "--no-write-fetch-head", "--", `file://${via}`, `+refs/heads/promote:${acceptedRef}`]);
+      if (r.code !== 0) fail(r, 12, () => true);
+    } finally {
+      fs.rmSync(via, { recursive: true, force: true });
+    }
+    let how: "fast-forward" | "merge" | "conflicted" = "fast-forward";
+    let local = commit;
+    if (previous === null) must(["--git-dir", repo, "update-ref", localRef, commit]);
+    else if (ancestor(repo, previous, commit)) {
+      must(["--git-dir", repo, "update-ref", `refs/orbit/versions/${version}`, previous]);
+      must(["--git-dir", repo, "update-ref", localRef, commit, previous]);
+    } else {
+      const t = git(["--git-dir", repo, "merge-tree", "--write-tree", previous, commit]);
+      const tree = t.out.split("\n")[0]?.trim() ?? "";
+      if (t.code === 0 && SHA.test(tree)) {
+        const who = { GIT_AUTHOR_NAME: name, GIT_AUTHOR_EMAIL: email, GIT_COMMITTER_NAME: name, GIT_COMMITTER_EMAIL: email };
+        local = must(["--git-dir", repo, "commit-tree", tree, "-p", previous, "-p", commit, "-m", `Merge the accepted work of assignment ${assignment}`], { env: who });
+        must(["--git-dir", repo, "update-ref", `refs/orbit/versions/${version}`, previous]);
+        must(["--git-dir", repo, "update-ref", localRef, local, previous]);
+        how = "merge";
+      } else {
+        how = "conflicted";
+        local = previous;
+      }
+    }
+    return out({ promoted: how !== "conflicted", how, reason: null, commit, previous, local, upstream, state: lineState(local), ...sideBySide(repo, upstream, local), bytes: bytesOf(repo), settled: settled(local) });
   }
   die(2, "unknown operation");
 }

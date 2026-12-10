@@ -14,7 +14,6 @@ import { allowedPrivate } from "../infra/egress/proxy.js";
 import { AGENT_PROCESS_PORT, type ProcessPort } from "../infra/process/process.port.js";
 import { ConnectionsModule } from "../modules/connections/connections.module.js";
 import { MissionRepositoryGrants } from "../modules/employee-access/mission-repositories.js";
-import { RepositoryBundler } from "../modules/employee-access/repository-bundler.js";
 import { EmployeeTools } from "../modules/employee-access/employee-tools.js";
 import { EmployeeAccessModule } from "../modules/employee-access/employee-access.module.js";
 import { GovernanceModule } from "../modules/governance/governance.module.js";
@@ -22,7 +21,7 @@ import { AccessWatch } from "./execution/application/access-watch.js";
 import { AttemptInputs } from "./execution/application/attempt-inputs.js";
 import { AttemptManifest } from "./execution/infrastructure/attempt-manifest.js";
 import { composeTools, CONNECTOR_TOOLS } from "./execution/application/connector-tools.port.js";
-import { REPOSITORY_BUNDLES } from "./execution/application/repository-bundles.port.js";
+import { MANAGED_REPOSITORIES } from "./execution/application/managed-repositories.port.js";
 import { MISSION_REPOSITORIES } from "./work/application/mission-repositories.port.js";
 import { SECURITY_HOLDS } from "./work/application/security-holds.port.js";
 import { RuntimeSecurityIngestion } from "./runtime-security/application/ingestion.service.js";
@@ -97,6 +96,7 @@ import { AppointmentsService } from "./workforce/application/appointments.servic
 import { AssistantReleases } from "./workforce/application/assistant-releases.js";
 import { EmployeeEligibility } from "./workforce/application/eligibility.js";
 import { DeskService } from "./workforce/application/desk.service.js";
+import { ManagedRepositoriesService } from "./workforce/application/managed-repositories.service.js";
 import { EmployeeQueries } from "./workforce/application/employee.queries.js";
 import { HiringService } from "./workforce/application/hiring.service.js";
 import { OfficeService } from "./workforce/application/office.service.js";
@@ -106,6 +106,7 @@ import { ConnectionsReader } from "./workforce/infrastructure/connections.reader
 import { DepartmentRepository, EmployeeRepository, OfficeRepository, SandboxRepository } from "./workforce/infrastructure/repositories.js";
 import { AppointmentsController } from "./workforce/presentation/appointments.controller.js";
 import { DeskController } from "./workforce/presentation/desk.controller.js";
+import { RepositoriesController } from "./workforce/presentation/repositories.controller.js";
 import { OfficeController } from "./workforce/presentation/office.controller.js";
 import { CONVERSATION_DISPATCH } from "./execution/application/conversation-dispatch.port.js";
 import { WorkerSignals } from "./execution/application/worker-signals.js";
@@ -213,6 +214,7 @@ const PROVIDERS: Provider[] = [
   EmployeeEligibility,
   EmployeeQueries,
   DeskService,
+  ManagedRepositoriesService,
   SandboxProvisioner,
   AssistantReleases,
   // work
@@ -357,9 +359,10 @@ export class OfficeModule {
         ? []
         : [{ provide: CONNECTOR_TOOLS, useFactory: (employee: EmployeeTools, email: EmailBroker, sending: EmailSendTools, kept: ExperienceBroker) => composeTools([employee, email, sending, kept]), inject: [EmployeeTools, EmailBroker, EmailSendTools, ExperienceBroker] }]),
       // A mission's repositories: the company's registered ones its employee (or the departments it passes the work to) may
-      // read, brought into its attempts as git bundles -- each held again to what that attempt's employee may read.
+      // read, brought into its attempts as the employee's OWN managed copies (P13) -- each held again to what that
+      // attempt's employee may read, synced by the control plane, mounted read-only, cloned into the work tree.
       ...(bound.has(MISSION_REPOSITORIES) ? [] : [{ provide: MISSION_REPOSITORIES, useExisting: MissionRepositoryGrants }]),
-      ...(bound.has(REPOSITORY_BUNDLES) ? [] : [{ provide: REPOSITORY_BUNDLES, useExisting: RepositoryBundler }]),
+      ...(bound.has(MANAGED_REPOSITORIES) ? [] : [{ provide: MANAGED_REPOSITORIES, useExisting: ManagedRepositoriesService }]),
       // A runtime security incident that needs a person holds its assignment from a Retry.
       ...(bound.has(SECURITY_HOLDS) ? [] : [{ provide: SECURITY_HOLDS, useExisting: SecurityRepository }]),
       // The mailbox providers this installation registered Orbit Web with (a test binds fakes).
@@ -384,7 +387,7 @@ export class OfficeModule {
       module: OfficeModule,
       imports: [GovernanceModule, ConnectionsModule, EmployeeAccessModule],
       providers: [...PROVIDERS, AttemptInputs, ...defaults, ...bindings],
-      controllers: [OfficeController, AppointmentsController, DeskController, MissionsController, SchedulesController, TemplatesController, EventSourcesController, AutomationGrantsController, TriggerRulesController, TriggerExecutionsController, HooksController, EmailController, DestinationsController, DeliveriesController, ServiceAccountsController, EnterpriseApiController, EnterpriseRequestsController, ToolsController, ExecutiveController, RuntimeSecurityController, DeadLettersController, ExperiencesController, PerformanceController, ObjectivesController, RecordsController],
+      controllers: [OfficeController, AppointmentsController, DeskController, RepositoriesController, MissionsController, SchedulesController, TemplatesController, EventSourcesController, AutomationGrantsController, TriggerRulesController, TriggerExecutionsController, HooksController, EmailController, DestinationsController, DeliveriesController, ServiceAccountsController, EnterpriseApiController, EnterpriseRequestsController, ToolsController, ExecutiveController, RuntimeSecurityController, DeadLettersController, ExperiencesController, PerformanceController, ObjectivesController, RecordsController],
       exports: [Outbox, EventDispatcher, JobQueue, ResourcesService, ExecutionWorker, SandboxProvisioner, MissionsService, SchedulesService, MissionTemplatesService, ArtifactStore, ResearchInputs, AttemptInputs, RuntimeSecurityService, RuntimeSecurityIngestion, ExperienceLifecycle, PerformanceService, ObjectivesService, ObjectiveEvaluator, RecordsService],
     };
   }

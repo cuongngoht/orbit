@@ -37,6 +37,7 @@ import { Outbox } from "../../shared/infrastructure/outbox.js";
 import { DecisionRepository } from "../../work/infrastructure/decisions.js";
 import { PUBLISH_REFUSALS, type PublishResult } from "../infrastructure/sandbox/allocator-protocol.js";
 import { AdmissionService } from "./admission.service.js";
+import { MANAGED_REPOSITORIES, type ManagedRepositories } from "./managed-repositories.port.js";
 import { SANDBOX_PROVIDER, type SandboxIds, type SandboxProvider } from "./sandbox.port.js";
 
 export const DESK_PUBLISH_JOB = "desk.publish";
@@ -53,6 +54,12 @@ const STALE_CLAIM_MINUTES = 10;
 const ENDING_MS = 15_000;
 
 const deskItem = (assignmentId: string): string => `desk:${assignmentId}`;
+// Why the work in an ended workspace's repository clones was never promoted (only accepted work is).
+const NOT_PROMOTED: Readonly<Record<string, string>> = {
+  AssignmentCancelled: "the assignment was cancelled: its work was not accepted",
+  AssignmentFailed: "the assignment failed: its work was not accepted",
+  AssignmentHandedOver: "the assignment was handed over to another employee: this employee's work in it was not accepted",
+};
 const reasonOf = (r: PublishResult): string => (r.reason ?? "it was not published").slice(0, 1000);
 const later = (ms: number): string => new Date(Date.now() + ms).toISOString();
 const messageOf = (err: unknown): string => redactSecrets(err instanceof Error ? err.message : String(err)).slice(0, 1000);
@@ -99,6 +106,9 @@ export class WorkspacePublisher implements OnModuleInit {
     @Inject(DecisionRepository) private readonly decisions: DecisionRepository,
     @Inject(JobQueue) private readonly jobs: JobQueue,
     @Optional() @Inject(SANDBOX_PROVIDER) private readonly provider: SandboxProvider | null = null,
+    // The employee's managed repositories (P13): an accepted assignment's committed work in their clones is promoted into
+    // them before its workspace is published; work that was not accepted never is.
+    @Optional() @Inject(MANAGED_REPOSITORIES) private readonly repositories: ManagedRepositories | null = null,
   ) {}
 
   onModuleInit(): void {
@@ -308,13 +318,16 @@ export class WorkspacePublisher implements OnModuleInit {
   // The provider asked, with no transaction open. A try that got no answer (or one that is not an answer) is recorded on
   // its claim -- what asking it cost -- and thrown: the claim stays, asked again; past TOLD_AFTER_TRIES the owner is told.
   // The desk of an archived employee is frozen first (archiving it records only Orbit's own row): it answers what reached
-  // it before, and takes nothing more.
+  // it before, and takes nothing more. The accepted work committed in the workspace's clones of the employee's managed
+  // repositories is promoted into them first (a promotion the copies could not be asked for is asked again with the
+  // claim; one already settled is never asked again), whatever the desk then answers: the work was accepted.
   private async ask(c: Claim): Promise<PublishResult> {
     const provider = this.provider;
     if (provider === null) throw new Error("no sandbox provider is configured");
     const ids: SandboxIds = { orbitId: c.orbitId, employeeId: c.employeeId, sandboxId: c.sandboxId };
     try {
       if (c.frozen) await provider.archiveEmployee(ids);
+      await this.promote(c);
       const r = await provider.publishWorkspace(ids, c.assignmentId, c.deskVersion, c.claim);
       if (r.published && (typeof r.digest !== "string" || !/^[0-9a-f]{64}$/.test(r.digest))) throw new Error("the desk answered published without naming what it holds (a digest)");
       if (!r.published && !(PUBLISH_REFUSALS as readonly (string | null)[]).includes(r.refusal)) throw new Error(`the desk answered neither published nor a refusal it may give (${String(r.refusal)})`);
@@ -323,6 +336,15 @@ export class WorkspacePublisher implements OnModuleInit {
       const why = messageOf(err);
       await this.unanswered(c, why);
       throw new Error(`the desk gave no answer: ${why}`, { cause: err });
+    }
+  }
+
+  private async promote(c: Claim): Promise<void> {
+    if (this.repositories === null) return;
+    try {
+      await this.repositories.promoteAccepted(c.orbitId, c.employeeId, c.sandboxId, c.assignmentId);
+    } catch (err) {
+      throw new Error(`its accepted work could not be promoted into the employee's managed repositories (${messageOf(err)})`, { cause: err });
     }
   }
 
@@ -416,6 +438,9 @@ export class WorkspacePublisher implements OnModuleInit {
     if (a === null) return;
     // Handed over: the workspace that goes is the one its former holder worked in (the new holder starts from its own desk).
     const holder = e.type === "AssignmentHandedOver" ? String(e.payload.fromEmployeeId ?? "") : String(a.employee_id);
+    // Whatever of its clones of the employee's managed repositories was not promoted never will be (accepted work was
+    // promoted before its tree was published): recorded with why.
+    if (isWorkforceId(holder)) await this.repositories?.notPromoted(e.accountId, holder, assignmentId, NOT_PROMOTED[e.type] ?? "its workspace went before its work was promoted");
     const s = await this.db.one("SELECT id FROM workforce.sandboxes WHERE account_id = $1 AND employee_id = $2", [e.accountId, holder]);
     if (s === null) return;
     const live = await this.db.one("SELECT 1 AS live FROM workforce.runs WHERE account_id = $1 AND assignment_id = $2 AND state IN ('starting', 'running', 'unknown') LIMIT 1", [e.accountId, assignmentId]);

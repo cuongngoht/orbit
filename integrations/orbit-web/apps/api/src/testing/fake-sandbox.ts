@@ -4,10 +4,15 @@
 // attests is what the test sets (a shell by default). It isolates nothing: it is the logic's stand-in, never evidence of
 // isolation (the container provider's own tests are).
 import { EXPERIENCE_LIMITS, type DeskEntry, type EnforcementLevel, type ProtectionEvidence, type UsageView } from "@orbit-web/contracts";
-import { EXPERIENCE_FILES_PER_READ, EXPERIENCE_FILES_PER_REMOVAL, type AreaState, type AttemptEvidence, type AttemptHandle, type AttemptSpec, type AttemptStatus, type DeskCleaned, type DeskCleanOrder, type DeskListing, type DeskRead, type ExecRequest, type ExecResult, type ExperienceFile, type ExperiencePut, type ExperienceRemoved, type FileEntry, type HostCapabilities, type ProvisionResult, type SandboxIds, type SandboxProvider } from "../contexts/execution/application/sandbox.port.js";
+import { EXPERIENCE_FILES_PER_READ, EXPERIENCE_FILES_PER_REMOVAL, type AreaState, type AttemptEvidence, type AttemptHandle, type AttemptSpec, type AttemptStatus, type DeskCleaned, type DeskCleanOrder, type DeskListing, type DeskRead, type ExecRequest, type ExecResult, type ExperienceFile, type ExperiencePut, type ExperienceRemoved, type FileEntry, type HostCapabilities, type ProvisionResult, type RepositoryClone, type RepositoryCloned, type RepositoryPromoted, type RepositoryPromotion, type RepositorySynced, type RepositoryTransfer, type SandboxIds, type SandboxProvider } from "../contexts/execution/application/sandbox.port.js";
+import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { AllocatorError, CHANGED_PATHS, checkExperienceContent, checkExperienceIds, checkToolPath, experienceRefused, FILE_ROOTS, toolPath, cutShort, failedPublish, frozenDesk, movedSince, unreadableTree, type PublishRefusal, type PublishResult } from "../contexts/execution/infrastructure/sandbox/allocator-protocol.js";
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import { AllocatorError, CHANGED_PATHS, checkBranch, checkCommitter, checkExperienceContent, checkExperienceIds, checkPromotion, checkRepositoryClones, checkToolPath, checkTransfer, clonedOf, experienceRefused, FILE_ROOTS, FROZEN_REPOSITORIES, promotedOf, promotionRefused, promotionRefusalOf, syncedOf, syncRefused, syncRefusalOf, toolPath, cutShort, failedPublish, frozenDesk, movedSince, unreadableTree, type PublishRefusal, type PublishResult } from "../contexts/execution/infrastructure/sandbox/allocator-protocol.js";
 import { checkId } from "../contexts/execution/infrastructure/sandbox/ids.js";
+import { nodeScript, repositoryScript } from "../allocator/scripts/node-scripts.js";
 import type { RuntimePull } from "../contexts/execution/infrastructure/sandbox/runtime-security-wire.js";
 import { FakeProcessPort, type Call, type FakeChild, type SpawnScript } from "./fake-process.js";
 
@@ -45,6 +50,13 @@ const digestOf = (files: Map<string, Buffer>): string =>
         .join("\n"),
     )
     .digest("hex");
+
+// git as the fake's employee runs it in a clone: no system or global configuration, no hook (its clone has none).
+const gitIn = (cwd: string, args: string[]): string => {
+  const r = spawnSync("git", args, { cwd, encoding: "utf8", env: { PATH: process.env.PATH ?? "/usr/bin:/bin", HOME: tmpdir(), GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: "/dev/null", LANG: "C" } });
+  if (r.status !== 0) throw new Error(`git ${args.join(" ")} failed in ${cwd}: ${r.stderr}`);
+  return r.stdout.trim();
+};
 
 const usage = (): UsageView => ({ cpuSeconds: 1.5, memoryCurrentMiB: 120, memoryPeakMiB: 180, oomKilled: false, pidsPeak: 12, diskUsedMiB: 3, networkBytesIn: 0, networkBytesOut: 0, sampledAt: new Date().toISOString() });
 
@@ -158,6 +170,7 @@ export class FakeSandboxProvider implements SandboxProvider {
   async deleteEmployee(ids: SandboxIds): Promise<{ gone: boolean; detail: string }> {
     this.deleted.push({ ...ids });
     if (this.deleteGone) this.kept.delete(ids.sandboxId);
+    if (this.deleteGone && this.repoRoot !== null) rmSync(join(this.repoRoot, "repos", ids.sandboxId), { recursive: true, force: true });
     return this.deleteGone ? { gone: true, detail: "the fake sandbox is gone" } : { gone: false, detail: "1 container(s) of this employee's attempts still exist: they are removed first" };
   }
 
@@ -280,7 +293,120 @@ export class FakeSandboxProvider implements SandboxProvider {
     this.workspaces.delete(assignmentId);
     this.workspaceOf.delete(assignmentId);
     this.seeds.delete(assignmentId);
+    this.cloned.delete(assignmentId);
+    if (this.repoRoot !== null) rmSync(this.workTree(assignmentId), { recursive: true, force: true });
     return { gone: true, detail: "removed" };
+  }
+
+  // ---- (0.8.2) an employee's managed repositories ------------------------------------------------------------------------
+  // Made by the real repository program (node-scripts.ts repositoryScript) with real git, in a folder of this fake's own: a
+  // test sees real commit ids, packs and promotions. Each repository is repos/<sandbox>/<id>/repo.git, each workspace's
+  // clones work/<assignment>/repos/<leaf>. What a test controls: syncs that give no answer (an outage), and the clones'
+  // commits (commitInClone, as an employee's shell would make them). Every call is recorded, a sync with its pack's size.
+  private repoRoot: string | null = null;
+  repositorySyncOutages = 0;
+  // A sync's pack: its size, and how many objects it carries (its header says; 0 for an empty one).
+  readonly repositoryCalls: { op: "sync" | "clone" | "promote" | "remove"; sandboxId: string; id: string | null; assignmentId: string | null; packBytes: number | null; packObjects: number | null }[] = [];
+  // By assignment id: the clones its work tree was given (production's workspace record).
+  readonly cloned = new Map<string, RepositoryClone[]>();
+
+  get repositoryRoot(): string {
+    this.repoRoot ??= mkdtempSync(join(tmpdir(), "orbit-fake-repos-"));
+    return this.repoRoot;
+  }
+
+  managedRepository(sandboxId: string, repositoryId: string): string {
+    return join(this.repositoryRoot, "repos", checkId(sandboxId, "sandboxId"), checkId(repositoryId, "repositoryId"), "repo.git");
+  }
+
+  workTree(assignmentId: string): string {
+    return join(this.repositoryRoot, "work", checkId(assignmentId, "assignmentId"));
+  }
+
+  clonePath(assignmentId: string, leaf: string): string {
+    return join(this.workTree(assignmentId), "repos", leaf);
+  }
+
+  // Files written into a clone and committed there, as the employee would in its shell (the clone's own identity).
+  commitInClone(assignmentId: string, leaf: string, files: Record<string, string>, message: string): string {
+    const dir = this.clonePath(assignmentId, leaf);
+    for (const [path, content] of Object.entries(files)) {
+      mkdirSync(dirname(join(dir, path)), { recursive: true });
+      writeFileSync(join(dir, path), content);
+    }
+    gitIn(dir, ["add", "-A"]);
+    gitIn(dir, ["commit", "-q", "-m", message]);
+    return gitIn(dir, ["rev-parse", "HEAD"]);
+  }
+
+  // The folder this fake keeps its repositories in, removed (a test's end).
+  disposeRepositories(): void {
+    if (this.repoRoot !== null) rmSync(this.repoRoot, { recursive: true, force: true });
+    this.repoRoot = null;
+  }
+
+  private repositoryRun(op: string, args: Record<string, unknown>, stdin: Buffer | null = null): { code: number | null; out: string; said: string } {
+    const r = spawnSync(process.execPath, ["-e", nodeScript(repositoryScript), op, JSON.stringify({ ...args, tmp: tmpdir() })], { encoding: "utf8", input: stdin ?? "", maxBuffer: 256 * MiB });
+    return { code: r.status, out: r.stdout, said: r.stderr };
+  }
+
+  async syncRepository(ids: SandboxIds, repositoryId: string, branch: string, _quotaMiB: number, transferIn: RepositoryTransfer): Promise<RepositorySynced> {
+    checkBranch(branch);
+    const transfer = checkTransfer(transferIn);
+    this.repositoryCalls.push({ op: "sync", sandboxId: ids.sandboxId, id: repositoryId, assignmentId: null, packBytes: transfer.pack.length, packObjects: transfer.pack.length >= 12 ? transfer.pack.readUInt32BE(8) : 0 });
+    if (this.repositorySyncOutages > 0) {
+      this.repositorySyncOutages -= 1;
+      throw new AllocatorError("unavailable", "the fake allocator does not answer");
+    }
+    if (this.archived.has(ids.sandboxId)) return syncRefused("frozen", FROZEN_REPOSITORIES);
+    const area = dirname(this.managedRepository(ids.sandboxId, repositoryId));
+    mkdirSync(area, { recursive: true });
+    const created = !existsSync(join(area, "repo.git"));
+    const r = this.repositoryRun("sync", { area, branch }, Buffer.concat([Buffer.from(`${JSON.stringify({ tip: transfer.tip, shallow: transfer.shallow })}\n`), transfer.pack]));
+    const refused = syncRefusalOf(r.code, r.said);
+    if (refused !== null) return syncRefused(refused.refusal, refused.reason);
+    if (r.code !== 0) throw new Error(`the fake's sync failed (${r.code}): ${r.said}`);
+    return syncedOf(r.out, created);
+  }
+
+  async cloneRepositories(ids: SandboxIds, assignmentId: string, repositoriesIn: readonly RepositoryClone[], committer: { name: string; email: string }): Promise<RepositoryCloned[]> {
+    const repositories = checkRepositoryClones(repositoriesIn);
+    checkCommitter(committer);
+    this.repositoryCalls.push({ op: "clone", sandboxId: ids.sandboxId, id: null, assignmentId, packBytes: null, packObjects: null });
+    if (!this.workspaces.has(assignmentId)) throw new AllocatorError("conflict", "the assignment's workspace was not prepared");
+    const made = repositories.filter((r) => existsSync(this.managedRepository(ids.sandboxId, r.id)));
+    const missing: RepositoryCloned[] = repositories.filter((r) => !made.includes(r)).map((r) => ({ leaf: r.leaf, cloned: false, head: null, upstream: null, reason: "the managed repository was never synced" }));
+    if (made.length === 0) return missing;
+    this.cloned.set(assignmentId, [...(this.cloned.get(assignmentId) ?? []).filter((h) => !made.some((m) => m.id === h.id || m.leaf === h.leaf)), ...made]);
+    mkdirSync(this.workTree(assignmentId), { recursive: true });
+    const r = this.repositoryRun("clone", { work: this.workTree(assignmentId), repos: made.map((m) => ({ repo: this.managedRepository(ids.sandboxId, m.id), leaf: m.leaf, branch: m.branch })), name: committer.name, email: committer.email });
+    if (r.code !== 0) throw new Error(`the fake's clone failed (${r.code}): ${r.said}`);
+    return [...clonedOf(r.out), ...missing];
+  }
+
+  async promoteRepository(ids: SandboxIds, assignmentId: string, promotionIn: RepositoryPromotion, committer: { name: string; email: string }): Promise<RepositoryPromoted> {
+    const p = checkPromotion(promotionIn);
+    checkCommitter(committer);
+    this.repositoryCalls.push({ op: "promote", sandboxId: ids.sandboxId, id: p.id, assignmentId, packBytes: null, packObjects: null });
+    if (this.archived.has(ids.sandboxId)) return promotionRefused("frozen", FROZEN_REPOSITORIES);
+    const repo = this.managedRepository(ids.sandboxId, p.id);
+    if (!existsSync(repo)) return promotionRefused("no_repository", "the managed repository is not there");
+    if (!(this.cloned.get(assignmentId) ?? []).some((r) => r.id === p.id && r.leaf === p.leaf)) return promotionRefused("no_workspace", "the assignment's work tree holds no clone of the repository");
+    const r = this.repositoryRun("promote", { repo, clone: this.clonePath(assignmentId, p.leaf), branch: p.branch, assignment: assignmentId, version: p.version, name: committer.name, email: committer.email, waiting: p.waiting });
+    const refused = promotionRefusalOf(r.code, r.said);
+    if (refused !== null) return promotionRefused(refused.refusal, refused.reason);
+    if (r.code !== 0) throw new Error(`the fake's promotion failed (${r.code}): ${r.said}`);
+    return promotedOf(r.out);
+  }
+
+  async removeRepository(ids: SandboxIds, repositoryId: string): Promise<{ gone: boolean; detail: string }> {
+    this.repositoryCalls.push({ op: "remove", sandboxId: ids.sandboxId, id: repositoryId, assignmentId: null, packBytes: null, packObjects: null });
+    if (this.archived.has(ids.sandboxId)) return { gone: false, detail: "the employee is archived and its sandbox frozen: its managed repositories go when the employee is deleted" };
+    const running = [...this.attempts.values()].filter((a) => a.running && !a.removed && a.spec.sandboxId === ids.sandboxId);
+    if (running.length > 0) return { gone: false, detail: `${running.length} container(s) of this employee's attempts exist: the repository is removed once they are gone` };
+    for (const [assignmentId, clones] of this.cloned) if (this.workspaceOf.get(assignmentId) === ids.sandboxId && clones.some((c) => c.id === repositoryId)) return { gone: false, detail: `the workspace of assignment ${assignmentId} holds a clone of it: the repository is removed once that workspace is gone` };
+    rmSync(dirname(this.managedRepository(ids.sandboxId, repositoryId)), { recursive: true, force: true });
+    return { gone: true, detail: "the managed repository is gone (read back)" };
   }
 
   // ---- a person looking into the desk, and cleaning it up -----------------------------------------------------------
@@ -402,6 +528,7 @@ export class FakeSandboxProvider implements SandboxProvider {
   async startAttempt(spec: AttemptSpec): Promise<AttemptHandle> {
     const prior = this.attempts.get(spec.dispatchKey);
     if (prior !== undefined && !prior.removed) return prior.handle;
+    for (const r of spec.repositories ?? []) if (!existsSync(this.managedRepository(spec.sandboxId, r.id))) throw new AllocatorError("conflict", `the managed repository ${r.id} was never synced: it cannot be mounted`);
     const handle: AttemptHandle = {
       runId: spec.runId,
       dispatchKey: spec.dispatchKey,

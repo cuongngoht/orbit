@@ -19,7 +19,7 @@ import { AttemptManifest } from "../infrastructure/attempt-manifest.js";
 import { RunRepository, type RunRecord } from "../infrastructure/runs.repository.js";
 import { AttemptInputs } from "./attempt-inputs.js";
 import { ACCESS_REVOKED } from "./execution.worker.js";
-import { repositoryOfRef } from "./repository-bundles.port.js";
+import { repositoryOfRef } from "./managed-repositories.port.js";
 
 const HEARTBEAT_MS = 60_000;
 

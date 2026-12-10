@@ -16,7 +16,7 @@
 import assert from "node:assert/strict";
 import { after, before, describe, test } from "node:test";
 import { setTimeout as sleep } from "node:timers/promises";
-import { branchAllowed, DEFAULT_PRESETS, type CompanyAccess, type Department, type DepartmentAccess, type EffectiveAccessView, type EmployeeAccess, type EmployeeDetail, type MissionAccepted, type MissionDetail, type RepositoryCatalogEntry, type RuntimeConnection } from "@orbit-web/contracts";
+import { branchAllowed, DEFAULT_PRESETS, type CompanyAccess, type Department, type DepartmentAccess, type EffectiveAccessView, type EmployeeAccess, type EmployeeDetail, type EmployeeRepositories, type MissionAccepted, type MissionDetail, type RepositoryCatalogEntry, type RuntimeConnection } from "@orbit-web/contracts";
 import { AttemptInputs } from "../../src/contexts/execution/application/attempt-inputs.js";
 import { SANDBOX_PROVIDER } from "../../src/contexts/execution/application/sandbox.port.js";
 import { AccessHooks, type AccessChange } from "../../src/modules/governance/access-hooks.js";
@@ -110,7 +110,7 @@ describe("the company → department → employee access hierarchy", () => {
         const p = t.prompt;
         // An attempt holding a repository: it reads slowly until it is stopped.
         if (p.includes("[hold-repo]")) {
-          note("hold:inputs", (sandbox.attemptOfRun(t.bridge.token)?.spec.inputs ?? []).map((i) => i.name).join(","));
+          note("hold:repos", (sandbox.attemptOfRun(t.bridge.token)?.spec.repositories ?? []).map((r) => r.leaf).join(","));
           for (let i = 0; i < 600 && t.child.signals.length === 0; i += 1) {
             await t.call("list_files", { path: "/work" });
             await sleep(25);
@@ -144,7 +144,10 @@ describe("the company → department → employee access hierarchy", () => {
     ok(registered, 201);
     repository = registered.body as RepositoryCatalogEntry;
   });
-  after(() => h?.close());
+  after(async () => {
+    await h?.close();
+    sandbox.disposeRepositories();
+  });
 
   test("a new employee inherits its department's configuration -- read live, nothing written for it", async () => {
     assert.deepEqual(await held("Nam"), ["NO_ACCESS", "company_default"], "registering grants nobody anything");
@@ -220,14 +223,18 @@ describe("the company → department → employee access hierarchy", () => {
     ok(given, 201);
     const id = (given.body as MissionAccepted).missionId;
     await until(id, (m) => root(m)?.state === "RUNNING");
-    await eventually(async () => said["hold:inputs"] ?? [], (x) => x.length > 0);
-    assert.match(said["hold:inputs"]?.[0] ?? "", new RegExp(`repo-${AZURE.name}\\.bundle`));
+    // It works in Nam's own managed copy of it, mounted (P13).
+    await eventually(async () => said["hold:repos"] ?? [], (x) => x.length > 0);
+    assert.equal(said["hold:repos"]?.[0], AZURE.name);
     // Engineering no longer reads it: the attempt that holds it is stopped, and its work blocked saying why.
     ok(await setDepartment("Engineering", "NO_ACCESS"));
     const m = await until(id, (x) => root(x)?.state === "BLOCKED");
     assert.match(root(m).reason ?? "", /no longer its to read/);
     const audit = await h.sql("SELECT data->>'cause' AS cause FROM governance.audit_events WHERE account_id = $1 AND event_type = 'office.access.revoked'", [accountId]);
     assert.ok(audit.some((a) => String(a.cause).includes(`the repository ${FULL_NAME} is no longer its employee's to read at main (Engineering's access changed)`)), JSON.stringify(audit));
+    // Nam's copy of it is quarantined: kept, never mounted or synced again while it may not read it.
+    const copies = await eventually(async () => ((await b.get(`/api/employees/${ids.Nam}/repositories`)).body as EmployeeRepositories).repositories, (x) => x[0]?.state === "ACCESS_REVOKED");
+    assert.deepEqual(copies.map((c) => [c.repositoryId, c.state]), [[repository.id, "ACCESS_REVOKED"]]);
     ok(await b.send("POST", `/api/assignments/${root(m).id}/cancel`, { reason: "done with it" }, ifMatch(root(m).version)));
     await until(id, (x) => root(x)?.state === "CANCELLED");
     ok(await setDepartment("Engineering", "READ_WRITE"));

@@ -3,7 +3,7 @@
 // for the assignment. Work registers its implementation, so Execution imports nothing of Work.
 import type { ClarificationKind, EmployeeProfile, HireAssistantRequest, RunState } from "@orbit-web/contracts";
 import type { Actor } from "../../shared/application/commands.js";
-import type { AttemptRepository } from "./repository-bundles.port.js";
+import type { AttemptRepository } from "./managed-repositories.port.js";
 
 export interface StagedArtifact {
   name: string;

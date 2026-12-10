@@ -4,26 +4,27 @@
 // a store's: the bytes are served only when that name is in the run's manifest (written before it started), the run is
 // live, and what the manifest names is STILL what the attempt may read now -- the same grant that staged it, worked out
 // again. Anything else is refused and recorded as a boundary violation of the account it named. What is read behind it:
-// a repository's bundle (repository-bundles.port.ts), a mission's input, a research revision, a hand-in's artifact or a
-// hand-in's summary (ResearchInputs) -- of that account only.
-import { Inject, Injectable, Optional } from "@nestjs/common";
+// a mission's input, a research revision, a hand-in's artifact or a hand-in's summary (ResearchInputs) -- of that account
+// only. A repository an attempt was handed is in its manifest too (what the access watch holds it to), but it is a MOUNT
+// of its employee's managed copy (managed-repositories.port.ts): never bytes served here.
+import { Inject, Injectable } from "@nestjs/common";
 import { contextOf } from "../../../modules/auth/principal.js";
 import { AuditService } from "../../../modules/governance/audit.service.js";
 import { AttemptManifest } from "../infrastructure/attempt-manifest.js";
 import { RunRepository } from "../infrastructure/runs.repository.js";
-import { REPO_BUNDLE_PREFIX, REPOSITORY_BUNDLES, type RepositoryBundles } from "./repository-bundles.port.js";
+import { REPO_MOUNT_PREFIX } from "./managed-repositories.port.js";
 import { ResearchInputs } from "./research-inputs.js";
 import { ATTEMPT_DATA, type AttemptData, type AttemptDataPort } from "./run-outcomes.port.js";
 
 // One file of an attempt's /input, why it is there, and what gave it.
 export interface StagedInput {
   name: string;
-  // What is read behind it (a store's path: mission-input:, research-text:, research-object:, artifact:, handoff-summary:,
-  // repo-bundle:).
+  // What is read behind it (a store's path: mission-input:, research-text:, research-object:, artifact:, handoff-summary:;
+  // repo-mount: names a mounted repository, never read here).
   storePath: string;
   origin: "mission" | "share" | "supervision" | "repository";
-  // The share that gave it; a repository's snapshot: the company's repository and its branch (repositoryRef); null: the
-  // mission's own, supervision.
+  // The share that gave it; a repository: the company's repository and its branch (repositoryRef); null: the mission's own,
+  // supervision.
   ref: string | null;
   // What the employee is told of it.
   why: string;
@@ -46,11 +47,10 @@ export class AttemptInputs {
     @Inject(RunRepository) private readonly runs: RunRepository,
     @Inject(ATTEMPT_DATA) private readonly data: AttemptDataPort,
     @Inject(AuditService) private readonly audit: AuditService,
-    @Optional() @Inject(REPOSITORY_BUNDLES) private readonly bundles: RepositoryBundles | null = null,
   ) {}
 
-  // What one attempt may read now, as the files of its /input (its repositories' bundles aside: `repositories` says
-  // whether they still come with it).
+  // What one attempt may read now, as the files of its /input (its repositories aside: `repositories` says whether they
+  // still come with it).
   stagedOf(orbitId: string, data: Pick<AttemptData, "sources" | "handoffs" | "input">): StagedInput[] {
     return this.research.stagedOf(orbitId, data);
   }
@@ -63,7 +63,7 @@ export class AttemptInputs {
     const run = await this.runs.get(orbitId, runId);
     if (row === null || run === null || !LIVE.includes(run.state)) return this.refuse(orbitId, runId, storePath, "not in a live attempt's manifest");
     if ((await this.withdrawn(orbitId, run.assignmentId, [row])) !== null) return this.refuse(orbitId, runId, storePath, "no longer the attempt's to read");
-    return this.behind(row.storePath);
+    return this.behind(orbitId, runId, row.storePath);
   }
 
   // The first input of a manifest the attempt may no longer read (null: every one still may be).
@@ -89,10 +89,10 @@ export class AttemptInputs {
     return null;
   }
 
-  private behind(storePath: string): Promise<Buffer> {
-    if (!storePath.startsWith(REPO_BUNDLE_PREFIX)) return this.research.read(storePath);
-    if (this.bundles === null) return Promise.reject(new Error("this installation brings no repository into an attempt"));
-    return this.bundles.read(storePath);
+  // A repository is mounted, never served as a file of /input: asked for, it is refused like anything not an input.
+  private behind(orbitId: string, runId: string, storePath: string): Promise<Buffer> {
+    if (storePath.startsWith(REPO_MOUNT_PREFIX)) return this.refuse(orbitId, runId, storePath, "a repository is mounted, never read as an input");
+    return this.research.read(storePath);
   }
 
   private async refuse(orbitId: string | null, runId: string | null, storePath: string, why: string): Promise<never> {

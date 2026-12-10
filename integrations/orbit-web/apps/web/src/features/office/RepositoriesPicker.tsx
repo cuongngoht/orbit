@@ -1,8 +1,8 @@
 // REPOSITORIES FOR A MISSION (0.8.2): the company's registered repositories the work may bring, as the API offers them for
 // its target (GET /api/missions/target) -- its receiver may read them, or a department the work may be passed to -- which
-// is exactly what giving the work is then held to. Each one checked is brought into every attempt as a snapshot of its
-// branch (a git bundle in /input the employee clones); Orbit Web clones it with the connector's sign-in, which never
-// reaches the employee. A repository the company did not register, or one nobody the work could go to may read, is not
+// is exactly what giving the work is then held to. Each one checked is brought into every attempt as its employee's own
+// managed copy, kept across its missions and cloned into its work tree; Orbit Web fetches the upstream with the
+// connector's sign-in, which never reaches the employee. A repository the company did not register, or one nobody the work could go to may read, is not
 // offered: Company settings registers it, and a department's access (or an employee's own) lets it be read.
 import { Checkbox, Input, Link, Spinner, Text } from "@fluentui/react-components";
 import { ACCESS_CONNECTOR_LABELS, MAX_MISSION_REPOSITORIES, type MissionRepositoryOffer, type MissionRepositoryRequest, type RepositoryCatalogEntry, type SourcesStatus } from "@orbit-web/contracts";

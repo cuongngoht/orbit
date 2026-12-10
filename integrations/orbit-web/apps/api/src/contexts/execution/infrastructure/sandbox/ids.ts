@@ -184,9 +184,11 @@ export function sessionMounts(s: SessionPlaces): SessionMount[] {
 //   accounts/<orbitId>/employees/<employeeId>/cache                   the dependency cache (/cache)
 //   accounts/<orbitId>/employees/<employeeId>/assignments/<id>/scratch/{work,output,input,home}
 //   accounts/<orbitId>/employees/<employeeId>/assignments/<id>/workspace.json
+//   accounts/<orbitId>/employees/<employeeId>/repos/<repositoryId>/repo.git   (0.8.2) a managed repository
 //   accounts/<orbitId>/teams/<teamRoomId>/room                        a mission team's room (/team)
 //
-// Each of desk, cache, scratch and room is one AREA with its own quota.
+// Each of desk, cache, scratch, repos and room is one AREA with its own quota (repos: every managed repository of the
+// employee together).
 
 export const employeeDir = (ids: EmployeeIds): string => `accounts/${checkId(ids.orbitId, "orbitId")}/employees/${checkId(ids.employeeId, "employeeId")}`;
 export const deskArea = (ids: EmployeeIds): string => `${employeeDir(ids)}/desk`;
@@ -199,6 +201,23 @@ export const assignmentDir = (ids: EmployeeIds, assignmentId: string): string =>
 export const scratchArea = (ids: EmployeeIds, assignmentId: string): string => `${assignmentDir(ids, assignmentId)}/scratch`;
 export const workspaceMeta = (ids: EmployeeIds, assignmentId: string): string => `${assignmentDir(ids, assignmentId)}/workspace.json`;
 export const teamArea = (orbitId: string, teamRoomId: string): string => `accounts/${checkId(orbitId, "orbitId")}/teams/${checkId(teamRoomId, "teamRoom.id")}/room`;
+// (0.8.2) An employee's managed repositories: one area, a folder per repository (named by its id) holding repo.git.
+export const repositoriesArea = (ids: EmployeeIds): string => `${employeeDir(ids)}/repos`;
+export const repositoryDir = (ids: EmployeeIds, repositoryId: string): string => `${repositoriesArea(ids)}/${checkId(repositoryId, "repositoryId")}`;
+export const REPOSITORY_GIT = "repo.git";
+
+// (0.8.2) The name a managed repository goes by inside one attempt: its clone is /work/repos/<leaf>, the repository itself
+// /repos/<leaf>.git (read-only) -- the same place for the attempt and for every worker that makes or reads its clone,
+// since a clone names the repository it borrows objects from by that path. Letters, digits, '.', '_' and '-', not
+// starting with a dot.
+const LEAF = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
+export const isLeaf = (v: unknown): v is string => typeof v === "string" && LEAF.test(v);
+export function checkLeaf(v: unknown, name: string): string {
+  if (!isLeaf(v)) throw new SandboxInputError(`${name} must be a plain name (letters, digits, '.', '_' and '-', at most 64, not starting with '.')`);
+  return v;
+}
+export const repositoryTarget = (leaf: string): string => `/repos/${checkLeaf(leaf, "leaf")}.git`;
+export const cloneTarget = (leaf: string): string => `/work/repos/${checkLeaf(leaf, "leaf")}`;
 
 // The subdirectories of a scratch area, and where the tool plane sees them.
 export const SCRATCH_DIRS = ["work", "output", "input", "home"] as const;

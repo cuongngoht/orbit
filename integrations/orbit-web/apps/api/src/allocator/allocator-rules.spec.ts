@@ -13,6 +13,7 @@ import { after, before, describe, test } from "node:test";
 import { DEFAULT_PRESETS, type ResourceProfile } from "@orbit-web/contracts";
 import { AllocatorClient } from "../contexts/execution/infrastructure/sandbox/allocator-client.js";
 import { AllocatorError, cutShort, deniedOf, frozenDesk, partWayOf, seededAtOf, unreadableTree, type AllocatorApi } from "../contexts/execution/infrastructure/sandbox/allocator-protocol.js";
+import { cloneTarget, REPOSITORY_GIT, repositoryDir, repositoryTarget } from "../contexts/execution/infrastructure/sandbox/ids.js";
 import { MODEL_PLANE } from "../contexts/execution/infrastructure/sandbox/layout.js";
 import { check, hardeningProblems, mountProblems, mountRootProblems, parseMountInfo } from "./attest-checks.js";
 import { cgroupUsage, limitsMatch, observedLimits } from "./cgroup.js";
@@ -121,6 +122,31 @@ describe("the containers an attempt is made of", () => {
     const wrong = info.map((l) => (l.mountPoint === "/work" ? { ...l, root: "/accounts/other/employees/x/desk/files" } : l));
     assert.match(mountRootProblems(wrong, expected).join(), /\/work holds \/accounts\/other/);
     assert.deepEqual(check("x", [], "held"), { name: "x", ok: true, detail: "held" });
+  });
+
+  test("an attempt's managed repositories: each one's own repository, read-only where the attempt sees it -- never the area, never writable -- and attested as such", () => {
+    const ids = { orbitId: "o", employeeId: "e", sandboxId: "s" };
+    const repositories = [{ subpath: `${repositoryDir(ids, "r1")}/${REPOSITORY_GIT}`, target: repositoryTarget("Web") }];
+    const areas = { scratch: "accounts/o/employees/e/assignments/a/scratch", cache: null, team: null, repositories };
+    const body = toolPlaneBody({ image: "ws:1", network: "orbit-web-sandbox", workforceVolume: "orbit-web-workforce", labels: { a: "b" }, areas, resources: profile, egress });
+    const shown = body.HostConfig.Mounts.map((m) => `${m.Target}<-${m.VolumeOptions.Subpath}${m.ReadOnly ? ":ro" : ""}`);
+    assert.deepEqual(shown.slice(-1), ["/repos/Web.git<-accounts/o/employees/e/repos/r1/repo.git:ro"]);
+    assert.ok(!shown.some((m) => /<-accounts\/o\/employees\/e\/repos(:ro)?$/.test(m)), "never the whole repositories area");
+    // The attestation holds the same list: there, read-only as Docker says and as the container sees it, and nothing else.
+    const expected = toolPlaneMounts("v", areas);
+    const requested = expected.map((e) => ({ Target: e.target, Source: e.volume, VolumeOptions: { Subpath: e.subpath as string } }));
+    const mounted = (repositoryRw: boolean): ContainerInspect =>
+      ({ Config: { User: "20001:20001" }, HostConfig: { Tmpfs: { "/tmp": "x" } }, Mounts: expected.map((m) => ({ Type: "volume", Name: "v", Source: "/var/lib/docker/volumes/v/_data", Destination: m.target, RW: m.target.startsWith("/repos/") ? repositoryRw : !m.readOnly })) }) as unknown as ContainerInspect;
+    assert.deepEqual(mountProblems(mounted(false), expected, ["/tmp"], requested), []);
+    assert.match(mountProblems(mounted(true), expected, ["/tmp"], requested).join(), /\/repos\/Web\.git is volume v rw, not volume v ro/);
+    // A repository the attempt was not given is a stray mount.
+    assert.match(mountProblems(mounted(false), toolPlaneMounts("v", { ...areas, repositories: [] }), ["/tmp"], requested).join(), /an unexpected mount at \/repos\/Web\.git/);
+    const inside = (repositoryOptions: string) => parseMountInfo(["1 0 0:1 / / ro - overlay overlay ro", ...expected.map((e, i) => `${i + 2} 1 0:44 /${e.subpath} ${e.target} ${e.target.startsWith("/repos/") ? repositoryOptions : e.readOnly ? "ro" : "rw"},relatime - btrfs /dev/loop0 rw`)].join("\n"));
+    assert.deepEqual(mountRootProblems(inside("ro"), expected), []);
+    assert.match(mountRootProblems(inside("rw"), expected).join(), /\/repos\/Web\.git is writable inside, not read-only/);
+    // A repository's name is a plain name: nothing climbs out of /repos or /work/repos.
+    for (const leaf of ["..", ".git", "a/b", "", "x".repeat(65)]) assert.throws(() => repositoryTarget(leaf), /plain name/);
+    assert.deepEqual([repositoryTarget("Web"), cloneTarget("Web")], ["/repos/Web.git", "/work/repos/Web"]);
   });
 });
 

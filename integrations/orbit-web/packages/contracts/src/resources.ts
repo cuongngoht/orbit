@@ -24,7 +24,8 @@ const NOT_OBJECT: Checked<never> = { ok: false, errors: ["the body must be a JSO
 export const ENFORCEMENT_LEVELS = ["HARD_ENFORCED", "SOFT_MONITORED", "UNSUPPORTED"] as const;
 export type EnforcementLevel = (typeof ENFORCEMENT_LEVELS)[number];
 
-export const STORAGE_AREAS = ["desk", "cache", "scratch", "team", "tmp"] as const;
+// (0.8.2) repositories: an employee's managed repositories, kept across its missions (its own quota).
+export const STORAGE_AREAS = ["desk", "cache", "scratch", "team", "tmp", "repositories"] as const;
 export type StorageArea = (typeof STORAGE_AREAS)[number];
 
 export const STORAGE_MECHANISMS = ["xfs-project", "xfs-loop-pool", "btrfs-qgroup", "loop-per-volume", "measured", "none"] as const;
@@ -136,7 +137,7 @@ export interface AccountResourceBudget {
   updatedAt: string;
 }
 
-export const STORAGE_CATEGORIES = ["desk", "cache", "team", "scratch", "artifacts", "research", "logs"] as const;
+export const STORAGE_CATEGORIES = ["desk", "cache", "team", "scratch", "artifacts", "research", "logs", "repositories"] as const;
 export type StorageCategory = (typeof STORAGE_CATEGORIES)[number];
 
 export interface StorageAccount {

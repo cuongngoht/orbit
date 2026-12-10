@@ -459,7 +459,7 @@
   "repos.accessLink": "its Access page",
   "repos.groupAria": "Repositories",
   "repos.title": "Repositories",
-  "repos.hint": "Optional, at most {max}. The repositories the company registered that {name} may read. Each one checked comes into the work as a snapshot of its default branch, a git bundle the employee clones; Orbit Web brings it in with the connector's sign-in, which never reaches the employee.",
+  "repos.hint": "Optional, at most {max}. The repositories the company registered that {name} may read. Each one checked comes into the work as the employee's own managed copy, kept across its missions and cloned into its work tree; Orbit Web fetches it with the connector's sign-in, which never reaches the employee.",
   "repos.delegatingHint": "Optional, at most {max}. The repositories the company registered that {name}, or a department the work may be passed to, may read. Each one is attached to the mission and may be shared down when delegating; each teammate receives only the ones it may read itself.",
   "repos.readingAllowed": "Reading what the employee may use…",
   "repos.thisEmployee": "This employee",

@@ -724,8 +724,9 @@ export interface CreateMissionRequest {
   // A research workspace whose sources the work may use, and the revisions it is pinned to.
   workspaceId?: string | null;
   sourceRevisionIds?: string[];
-  // Repositories the work brings in (each one the employee may use on its Access tab): a snapshot of each, at its branch
-  // or the default one, given to every attempt as a git bundle in /input.
+  // Repositories the work brings in (each one the employee may use on its Access tab), at its branch or the default one:
+  // every attempt gets its employee's own managed copy of each (0.8.2, P13), mounted read-only and cloned into its work
+  // tree.
   repositories?: MissionRepositoryRequest[];
   deliverables: Deliverable[];
   acceptanceCriteria: string[];
@@ -1023,7 +1024,7 @@ export interface MissionDetail extends MissionSummary {
   deliverables: Deliverable[];
   workspaceId: string | null;
   sourceRevisionIds: string[];
-  // The repositories it brings in (a git bundle of each in every attempt's /input).
+  // The repositories it brings in (every attempt gets its employee's own managed copy of each, cloned into /work/repos).
   repositories: MissionRepositoryView[];
   planRevision: number;
   assignments: AssignmentView[];

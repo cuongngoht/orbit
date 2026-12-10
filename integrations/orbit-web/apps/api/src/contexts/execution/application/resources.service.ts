@@ -34,6 +34,7 @@ import {
   type ResourceSummary,
   RUNTIME_KINDS,
   type RuntimeKind,
+  STORAGE_CATEGORIES,
   type StorageCategory,
   type UpdateBudgetRequest,
 } from "@orbit-web/contracts";
@@ -434,11 +435,13 @@ export class ResourcesService implements OnApplicationBootstrap, OnModuleDestroy
     return { fit, why: fit > 0 ? null : `the account's storage budget is ${b.storageMiB} MiB, ${committed} MiB of it committed; one hire needs ${each} MiB` };
   }
 
-  // Quotas promised (desks, caches, team rooms) + scratch held by admitted attempts + measured use of what has no quota.
+  // Quotas promised (desks, caches, team rooms) + scratch held by admitted attempts + measured use of what commits no
+  // quota: artifacts, research, logs, and the employees' managed repositories (their area's quota is a ceiling the
+  // storage worker checks, made on first use -- never promised at hire).
   async committedStorage(orbitId: string): Promise<number> {
     const row = await this.db.one(
       `SELECT COALESCE((SELECT SUM(committed_mib) FROM workforce.storage_usage WHERE account_id = $1), 0)
-            + COALESCE((SELECT SUM(used_mib) FROM workforce.storage_usage WHERE account_id = $1 AND category IN ('artifacts', 'research', 'logs')), 0) AS n`,
+            + COALESCE((SELECT SUM(used_mib) FROM workforce.storage_usage WHERE account_id = $1 AND category IN ('artifacts', 'research', 'logs', 'repositories')), 0) AS n`,
       [orbitId],
     );
     return Number(row?.n ?? 0);
@@ -482,7 +485,7 @@ export class ResourcesService implements OnApplicationBootstrap, OnModuleDestroy
     const rows = await this.db.query("SELECT category, SUM(committed_mib) AS c, SUM(COALESCE(used_mib, 0)) AS u, MAX(measured_at) AS m FROM workforce.storage_usage WHERE account_id = $1 GROUP BY category", [orbitId]);
     const artifacts = Number((await this.db.one("SELECT COALESCE(SUM(size), 0) AS n FROM workforce.blobs WHERE account_id = $1", [orbitId]))?.n ?? 0);
     const research = Number((await this.db.one("SELECT COALESCE(SUM(byte_size), 0) AS n FROM research.research_source_revisions WHERE account_id = $1", [orbitId]))?.n ?? 0);
-    const byCategory = Object.fromEntries((["desk", "cache", "team", "scratch", "artifacts", "research", "logs"] as const).map((c) => [c, { committedMiB: 0, usedMiB: 0 }])) as ResourceSummary["storage"]["byCategory"];
+    const byCategory = Object.fromEntries(STORAGE_CATEGORIES.map((c) => [c, { committedMiB: 0, usedMiB: 0 }])) as ResourceSummary["storage"]["byCategory"];
     let measuredAt: string | null = null;
     for (const r of rows) {
       const c = String(r.category) as StorageCategory;

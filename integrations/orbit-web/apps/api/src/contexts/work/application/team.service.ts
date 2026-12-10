@@ -20,7 +20,7 @@
 //     assistant for this mission, within its quota. The hires and the plan are decided together, as the lead: a plan
 //     with any problem -- a hire refused included -- gives nothing and engages nobody, and its decisions stay on record.
 import { Inject, Injectable, type OnModuleInit } from "@nestjs/common";
-import { isWorkforceId, WORKFORCE_LIMITS, type AssignmentState, type DataShareView, type Deliverable, type HireAssistantRequest, type TeamRoomChange } from "@orbit-web/contracts";
+import { isWorkforceId, WORKFORCE_LIMITS, type AssignmentState, type DataShareView, type Deliverable, type HireAssistantRequest, type RunPurpose, type TeamRoomChange } from "@orbit-web/contracts";
 import { randomUUID } from "node:crypto";
 import { Db } from "../../../infra/db/db.js";
 import { RunRequests } from "../../execution/application/run-requests.js";
@@ -459,7 +459,8 @@ export class TeamService implements OnModuleInit {
     const what = leadNext(units, open);
     if (what === "wait") return [];
     const fence = what === "review" ? lead.reviewing(at) : lead.answering(at);
-    return [await this.requestRun(lead, fence, what === "review" ? (allEnded(units) ? "its team finished: integrate and hand in" : "its team handed in: review") : "its team asked: answer")];
+    if (what === "answer") return [await this.requestRun(lead, fence, "answer", "its team asked: answer")];
+    return [await this.requestRun(lead, fence, allEnded(units) ? "integration" : "review", allEnded(units) ? "its team finished: integrate and hand in" : "its team handed in: review")];
   }
 
   // The manager's decision on one part it reviews: accept it (it completes, its employee is free, the parts waiting for it
@@ -492,7 +493,7 @@ export class TeamService implements OnModuleInit {
       if (criteria.trim().length === 0) throw invalid("criteria_required", "Say what has to change.");
       const fence = part.requestRevision(criteria, actor.command.actor, at);
       await this.handoffs.review(orbitId, part.id, h.revision, "revision_requested", { by: actor.command.actor, at, note: criteria });
-      events.push(await this.requestRun(part, fence, "its lead asked for a revision"));
+      events.push(await this.requestRun(part, fence, "revision", "its lead asked for a revision"));
       text = `Asked "${unitKey}" for a revision: its employee works on it again.`;
     }
     await this.assignments.save(part);
@@ -512,8 +513,10 @@ export class TeamService implements OnModuleInit {
     const done = new Set(units.filter((u) => u.state === "COMPLETED").map((u) => u.key));
     const events: RaisedEvent[] = [];
     for (const u of units.filter((x) => x.state === "QUEUED" && x.dependsOn.length > 0 && x.dependsOn.every((d) => done.has(d)))) {
-      await this.db.query("UPDATE workforce.assignments SET eligible_at = $3, updated_at = $3, version = version + 1 WHERE account_id = $1 AND id = $2 AND state = 'QUEUED'", [orbitId, u.assignmentId, at]);
-      events.push({ type: "AssignmentQueued", aggregateType: "assignment", aggregateId: u.assignmentId, aggregateVersion: 1, payload: { employeeId: u.employeeId, priority: 0, released: true } });
+      const r = await this.db.one("UPDATE workforce.assignments SET eligible_at = $3, updated_at = $3, version = version + 1 WHERE account_id = $1 AND id = $2 AND state = 'QUEUED' RETURNING priority, version", [orbitId, u.assignmentId, at]);
+      if (r === null) continue;
+      // The part's own priority (0.8.2: was always 0), as its first queueing said.
+      events.push({ type: "AssignmentQueued", aggregateType: "assignment", aggregateId: u.assignmentId, aggregateVersion: Number(r.version), payload: { employeeId: u.employeeId, priority: Number(r.priority), released: true } });
     }
     return events;
   }
@@ -546,13 +549,13 @@ export class TeamService implements OnModuleInit {
 
   // The lead woken again at once (a result arrived while it reviewed).
   async wakeAgain(manager: Assignment, at: string): Promise<RaisedEvent> {
-    return this.requestRun(manager, manager.reviewing(at), "a result arrived while it reviewed");
+    return this.requestRun(manager, manager.reviewing(at), "review", "a result arrived while it reviewed");
   }
 
-  private requestRun(a: Assignment, fence: number, wake: string): Promise<RaisedEvent> {
+  private requestRun(a: Assignment, fence: number, purpose: RunPurpose, wake: string): Promise<RaisedEvent> {
     const execution = a.data.pinned?.execution;
     if (execution === undefined) throw conflictWith("invalid_transition", "This assignment was never claimed.");
-    return this.runs.request({ orbitId: a.orbitId, assignmentId: a.id, missionId: a.data.missionId, employeeId: a.data.employeeId, fence, priority: a.data.priority, execution, wake });
+    return this.runs.request({ orbitId: a.orbitId, assignmentId: a.id, missionId: a.data.missionId, employeeId: a.data.employeeId, fence, priority: a.data.priority, execution, purpose, wake });
   }
 
   // ---- the team room's history ------------------------------------------------------------------------------------------

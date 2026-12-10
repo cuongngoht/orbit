@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { agedPriority, decideAdmissions, fitted, neverAdmitted, roomFor, type AccountState, type Candidate, type HostState, type Verdict } from "./admission.js";
+import type { SchedulingClass } from "@orbit-web/contracts";
+import { agedPriority, decideAdmissions, fitted, heldForReviews, neverAdmitted, roomFor, type AccountState, type Candidate, type HostState, type ReviewHold, type Verdict } from "./admission.js";
 
 const NOW = Date.parse("2026-11-21T12:00:00Z");
 const ago = (minutes: number): string => new Date(NOW - minutes * 60_000).toISOString();
@@ -10,7 +11,10 @@ const account = (o: Partial<AccountState> = {}): AccountState => ({ cpuMillis: 4
 const host = (o: Partial<HostState> = {}): HostState => ({ usableCpu: 8000, usableMemory: 16_384, reservedCpu: 0, reservedMemory: 0, ...o });
 const codeOf = (v: Verdict | undefined): string | null => (v === undefined || v.kind === "admit" ? null : v.code);
 const reasonOf = (v: Verdict | undefined): string => (v === undefined || v.kind === "admit" ? "" : v.reason);
-const want = (runId: string, orbitId: string, cpuMillis: number, memoryMiB: number, waitedMinutes = 1, priority = 5): Candidate => ({ runId, orbitId, priority, waitingSince: ago(waitedMinutes), demand: { cpuMillis, memoryMiB, scratchMiB: 0 } });
+const want = (runId: string, orbitId: string, cpuMillis: number, memoryMiB: number, waitedMinutes = 1, priority = 5, schedulingClass: SchedulingClass = "NEW_WORK"): Candidate => ({ runId, orbitId, priority, waitingSince: ago(waitedMinutes), demand: { cpuMillis, memoryMiB, scratchMiB: 0 }, schedulingClass });
+const review = (runId: string, orbitId: string, cpuMillis: number, memoryMiB: number, waitedMinutes = 0): Candidate => want(runId, orbitId, cpuMillis, memoryMiB, waitedMinutes, 5, "REVIEW");
+const hold = (orbitId: string, runId: string | null, cpuMillis: number, memoryMiB: number, name = "Mai"): ReviewHold => ({ orbitId, leadAssignmentId: `lead-${runId ?? name}`, runId, name, demand: { cpuMillis, memoryMiB, scratchMiB: 0 } });
+const order = (vs: Verdict[]): string[] => vs.map((v) => `${v.runId}:${v.kind}${v.kind === "admit" ? "" : `:${v.code}`}`);
 
 test("an attempt above the account's budget can never start as configured, and says so with the numbers", () => {
   const [v] = decideAdmissions([want("r1", "A", 1000, 8192)], new Map([["A", account({ memoryMiB: 6144 })]]), host(), policy);
@@ -108,4 +112,89 @@ test("one run of an employee at a time: an attempt and its answer in CEO Chat ne
   const verdicts = decideAdmissions([attempt, answer, other], new Map([["A", account()]]), host(), policy);
   assert.deepEqual(verdicts.map((v) => [v.runId, v.kind]).sort(), [["answer", "wait"], ["attempt", "admit"], ["other", "admit"]]);
   assert.equal(codeOf(verdicts.find((v) => v.runId === "answer")), "employee_running");
+});
+
+// ---- REVIEW FIRST (0.8.2) ------------------------------------------------------------------------------------------
+
+test("within an account a review goes before new work -- however long the new work waited, whatever its priority", () => {
+  const old = want("old-new-work", "A", 1000, 512, 240, 9);
+  const fresh = want("fresh-new-work", "A", 1000, 512, 0, 9);
+  const r = review("review", "A", 1000, 512, 0);
+  const verdicts = decideAdmissions([old, fresh, r], new Map([["A", account({ maxConcurrent: 1 })]]), host(), policy);
+  assert.deepEqual(order(verdicts), ["review:admit", "old-new-work:wait:concurrency", "fresh-new-work:wait:held_for_older"]);
+});
+
+test("the classes in order: recovery, review, what unblocks work, integration, work under way, new work, background", () => {
+  const classes: SchedulingClass[] = ["BACKGROUND", "NEW_WORK", "EXISTING_WORK_CONTINUATION", "FINALIZATION_PUBLICATION", "REVISION_UNBLOCK", "REVIEW", "SECURITY_RECOVERY"];
+  const cs = classes.map((c, i) => ({ ...want(`r-${c}`, "A", 100, 64, 100 - i, 5, c), employeeId: `e${i}` }));
+  const verdicts = decideAdmissions(cs, new Map([["A", account({ maxConcurrent: 7 })]]), host(), policy);
+  assert.deepEqual(verdicts.map((v) => v.runId), [...classes].reverse().map((c) => `r-${c}`));
+});
+
+test("a review that does not fit yet holds its capacity: smaller new work may not backfill past it", () => {
+  // 4 vCPU budget, 2.5 held by running work: the review needs 2, new work needs 1 -- it would fit, and is held.
+  const a = account({ reservedCpu: 2500, running: 1 });
+  const r = review("review", "A", 2000, 1024);
+  const small = want("small", "A", 1000, 512, 30, 9);
+  const verdicts = decideAdmissions([small, r], new Map([["A", a]]), host(), policy, [hold("A", "review", 2000, 1024, "Mai")]);
+  assert.deepEqual(order(verdicts), ["review:wait:budget_cpu", "small:wait:reserved_for_reviews"]);
+  assert.match(reasonOf(verdicts[1]), /held for 1 review of handed-in work that can start \(Mai\)/);
+});
+
+test("a review its lead is about to be woken for -- no run asked for yet -- holds its capacity too", () => {
+  const verdicts = decideAdmissions([want("new", "A", 1000, 512)], new Map([["A", account({ maxConcurrent: 2, running: 1 })]]), host(), policy, [hold("A", null, 1000, 512, "Hoa")]);
+  assert.deepEqual(order(verdicts), ["new:wait:reserved_for_reviews"]);
+  // With a slot for each, both fit: the review's and the new work's.
+  const both = decideAdmissions([want("new", "A", 1000, 512)], new Map([["A", account({ maxConcurrent: 3, running: 1 })]]), host(), policy, [hold("A", null, 1000, 512, "Hoa")]);
+  assert.deepEqual(order(both), ["new:admit"]);
+});
+
+test("a review admitted in the pass holds nothing more: new work takes what is left", () => {
+  const verdicts = decideAdmissions([want("new", "A", 1000, 512), review("review", "A", 1000, 512)], new Map([["A", account({ maxConcurrent: 2 })]]), host(), policy, [hold("A", "review", 1000, 512)]);
+  assert.deepEqual(order(verdicts), ["review:admit", "new:admit"]);
+});
+
+test("only new work and background wait for reviews: a revision, an answer, work under way and recovery never do", () => {
+  for (const c of ["SECURITY_RECOVERY", "REVISION_UNBLOCK", "FINALIZATION_PUBLICATION", "EXISTING_WORK_CONTINUATION"] as const) {
+    const [v] = decideAdmissions([want("x", "A", 1000, 512, 1, 5, c)], new Map([["A", account({ maxConcurrent: 2, running: 1 })]]), host(), policy, [hold("A", null, 1000, 512)]);
+    assert.equal(v?.kind, "admit", c);
+  }
+  const [bg] = decideAdmissions([want("bg", "A", 1000, 512, 1, 5, "BACKGROUND")], new Map([["A", account({ maxConcurrent: 2, running: 1 })]]), host(), policy, [hold("A", null, 1000, 512)]);
+  assert.equal(codeOf(bg), "reserved_for_reviews");
+  assert.equal(heldForReviews(want("x", "A", 1, 1), account(), host(), []), null, "no review, nothing held");
+});
+
+test("an account's reviews hold back its own new work, never another account's (across accounts, fairness decides)", () => {
+  const accounts = new Map([
+    ["A", account({ maxConcurrent: 2, running: 1, reservedCpu: 1000 })],
+    ["B", account({ maxConcurrent: 2 })],
+  ]);
+  const verdicts = decideAdmissions([want("a-new", "A", 1000, 512), want("b-new", "B", 1000, 512)], accounts, host({ reservedCpu: 1000 }), policy, [hold("A", null, 1000, 512)]);
+  assert.deepEqual(order(verdicts).sort(), ["a-new:wait:reserved_for_reviews", "b-new:admit"]);
+  // The host room an account's reviews need is held from that account's own new work.
+  const tight = decideAdmissions([want("a-new", "A", 1000, 512)], new Map([["A", account({ cpuMillis: 8000 })]]), host({ usableCpu: 2500 }), policy, [hold("A", null, 2000, 512)]);
+  assert.equal(codeOf(tight[0]), "reserved_for_reviews");
+});
+
+test("the starvation guard holds the host for older new work only against work of its class and after -- never against a review", () => {
+  // B's big new work waited past the guard and the host is what is short: the host is held for it, from new work.
+  const accounts = new Map([
+    // A already runs something: B, the less served, goes first.
+    ["A", account({ cpuMillis: 8000, reservedCpu: 1000, running: 1 })],
+    ["B", account({ cpuMillis: 8000 })],
+  ]);
+  const big = want("b-big", "B", 6000, 1024, 120, 5);
+  const aNew = want("a-new", "A", 500, 256, 0, 5);
+  const aReview = { ...review("a-review", "A", 500, 256), employeeId: "lead" };
+  const verdicts = decideAdmissions([big, aNew, aReview], accounts, host({ usableCpu: 8000, reservedCpu: 4000 }), policy);
+  const of = new Map(verdicts.map((v) => [v.runId, v]));
+  assert.equal(codeOf(of.get("b-big")), "host_cpu");
+  assert.equal(of.get("a-review")?.kind, "admit", "a review passes a guard held for new work");
+  assert.equal(codeOf(of.get("a-new")), "held_for_older", "new work does not");
+});
+
+test("CEO Chat's answer is work under way: it goes before new work, and no review holds it back", () => {
+  const answer = { ...want("answer", "A", 500, 512, 0, 5, "EXISTING_WORK_CONTINUATION"), employeeId: "ceo" };
+  const verdicts = decideAdmissions([want("new", "A", 500, 512, 60), answer], new Map([["A", account({ maxConcurrent: 2, running: 1 })]]), host(), policy, [hold("A", null, 500, 512)]);
+  assert.deepEqual(order(verdicts), ["answer:admit", "new:wait:concurrency"]);
 });

@@ -1333,6 +1333,10 @@ CREATE TABLE workforce.runs (
   -- Why this attempt was started: claimed, a revision, an answer, a question of its team to answer, its team to review,
   -- a resume, a retry.
   wake_reason text,
+  -- The same, typed when it is asked for, and the class admission orders it by (contracts/scheduling.ts): written once,
+  -- never changed.
+  purpose text NOT NULL CHECK (purpose IN ('work', 'review', 'integration', 'answer', 'revision', 'information', 'resume', 'retry', 'recovery')),
+  scheduling_class text NOT NULL CHECK (scheduling_class IN ('SECURITY_RECOVERY', 'REVIEW', 'REVISION_UNBLOCK', 'FINALIZATION_PUBLICATION', 'EXISTING_WORK_CONTINUATION', 'NEW_WORK', 'BACKGROUND')),
   started_at timestamptz,
   ended_at timestamptz,
   detail text,

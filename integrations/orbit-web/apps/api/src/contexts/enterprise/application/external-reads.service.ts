@@ -20,6 +20,9 @@ import {
   type ExternalTemplateView,
 } from "@orbit-web/contracts";
 import { ApiError } from "../../../common/errors.js";
+import type { AppConfig } from "../../../config/config.js";
+import { agingMinutesOf } from "../../../config/scheduling-config.js";
+import { APP_CONFIG } from "../../../core/tokens.js";
 import { Db, type Row } from "../../../infra/db/db.js";
 import type { PresentedKey } from "../../../infra/enterprise/api-keys.js";
 import { PolicyService } from "../../../modules/governance/policy.service.js";
@@ -32,7 +35,6 @@ import { ServiceAccountRepository } from "../infrastructure/service-accounts.rep
 
 const s = (v: unknown): string => String(v);
 const iso = (v: unknown): string => new Date(s(v)).toISOString();
-const AGING_MINUTES = 30;
 const EVENTS_PAGE = 100;
 const EVENTS_PAGE_MAX = 500;
 const OWNER_PAGE = 50;
@@ -103,6 +105,7 @@ export class EnterpriseReadsService {
     @Inject(MissionTemplatesService) private readonly templates: MissionTemplatesService,
     @Inject(ArtifactStore) private readonly store: ArtifactStore,
     @Inject(PolicyService) private readonly policy: PolicyService,
+    @Inject(APP_CONFIG) private readonly config: AppConfig,
   ) {}
 
   // ---- requests ----------------------------------------------------------------------------------------------------
@@ -269,7 +272,7 @@ export class EnterpriseReadsService {
                             AND (q.eligible_at, q.id) < (a.eligible_at, a.id)))
               ) END AS ahead
          FROM workforce.assignments a WHERE a.account_id = $1 AND a.mission_id = $2 AND a.parent_id IS NULL`,
-      [orbitId, missionId, AGING_MINUTES],
+      [orbitId, missionId, agingMinutesOf(this.config.sourceEnv)],
     );
     if (r === null) return null;
     const status = STATUS_OF[s(r.state)];

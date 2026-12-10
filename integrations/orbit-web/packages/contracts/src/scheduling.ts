@@ -1,0 +1,58 @@
+// SCHEDULING (0.8.2): why a run exists -- its PURPOSE, typed by whoever asks for it -- and the CLASS admission orders it
+// by. A run's purpose is written once, when it is asked for, and never changes; its class follows from it (and from
+// whether its assignment ran before), so admission and every view read one word, never a sentence.
+//
+//   SECURITY_RECOVERY           work brought back after a run whose end was not known, or after a security stop a
+//                               person reviewed and let retry
+//   REVIEW                      a lead deciding on what its team handed in
+//   REVISION_UNBLOCK            work that waits on it: a revision asked for, an answer a part waits for, an answer given
+//   FINALIZATION_PUBLICATION    a lead integrating its team's ended parts into the result it hands in
+//   EXISTING_WORK_CONTINUATION  work already under way: resumed, retried, handed over, an answer in CEO Chat
+//   NEW_WORK                    the first attempt of work given (by a person, a schedule, the Enterprise API, an
+//                               automation, email, an objective, a lead's plan)
+//   BACKGROUND                  what Orbit runs for itself (none yet): always last
+//
+// Admission orders an account's waiting runs by class first, so a review never queues behind new work whatever path
+// that work came by; and holds back, for every review that can start, the capacity it needs (domain/admission.ts).
+export const RUN_PURPOSES = ["work", "review", "integration", "answer", "revision", "information", "resume", "retry", "recovery"] as const;
+export type RunPurpose = (typeof RUN_PURPOSES)[number];
+
+export const SCHEDULING_CLASSES = ["SECURITY_RECOVERY", "REVIEW", "REVISION_UNBLOCK", "FINALIZATION_PUBLICATION", "EXISTING_WORK_CONTINUATION", "NEW_WORK", "BACKGROUND"] as const;
+export type SchedulingClass = (typeof SCHEDULING_CLASSES)[number];
+
+export const isRunPurpose = (v: unknown): v is RunPurpose => typeof v === "string" && (RUN_PURPOSES as readonly string[]).includes(v);
+export const isSchedulingClass = (v: unknown): v is SchedulingClass => typeof v === "string" && (SCHEDULING_CLASSES as readonly string[]).includes(v);
+
+// Its place in the order: 0 first.
+export const schedulingRank = (c: SchedulingClass): number => SCHEDULING_CLASSES.indexOf(c);
+
+// The class of a run of this purpose. `attemptNo`: which attempt of its assignment it is (1: the first) -- work asked for
+// again after an earlier attempt (handed over, say) continues existing work.
+export function schedulingClassOf(o: { purpose: RunPurpose; attemptNo: number }): SchedulingClass {
+  const byPurpose: Record<RunPurpose, SchedulingClass> = {
+    recovery: "SECURITY_RECOVERY",
+    review: "REVIEW",
+    revision: "REVISION_UNBLOCK",
+    answer: "REVISION_UNBLOCK",
+    information: "REVISION_UNBLOCK",
+    integration: "FINALIZATION_PUBLICATION",
+    resume: "EXISTING_WORK_CONTINUATION",
+    retry: "EXISTING_WORK_CONTINUATION",
+    work: o.attemptNo > 1 ? "EXISTING_WORK_CONTINUATION" : "NEW_WORK",
+  };
+  return byPurpose[o.purpose];
+}
+
+// The words a person reads for a class.
+export const SCHEDULING_CLASS_TEXT: Record<SchedulingClass, string> = {
+  SECURITY_RECOVERY: "Recovery",
+  REVIEW: "Review",
+  REVISION_UNBLOCK: "Revision or answer",
+  FINALIZATION_PUBLICATION: "Integration",
+  EXISTING_WORK_CONTINUATION: "Continuing work",
+  NEW_WORK: "New work",
+  BACKGROUND: "Background",
+};
+
+// Classes that wait while reviews that could start hold the capacity they need: what is new, never what is under way.
+export const HELD_FOR_REVIEWS: readonly SchedulingClass[] = ["NEW_WORK", "BACKGROUND"];

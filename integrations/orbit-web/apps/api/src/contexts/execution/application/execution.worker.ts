@@ -25,6 +25,7 @@ import { EXPERIENCE_DIR, EXPERIENCE_LIMITS, experienceNameOf, noteQuoted, RUNTIM
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { hostname } from "node:os";
 import type { AppConfig } from "../../../config/config.js";
+import { agingMinutesOf } from "../../../config/scheduling-config.js";
 import { APP_CONFIG } from "../../../core/tokens.js";
 import { Db } from "../../../infra/db/db.js";
 import { runtimeDirIn } from "../../../infra/connections/homes.js";
@@ -90,7 +91,7 @@ export function workerTimings(env: AppConfig["sourceEnv"]): WorkerTimings {
     heartbeatMs: intEnv(env, "ORBIT_WEB_RUN_HEARTBEAT_MS", DEFAULT_TIMINGS.heartbeatMs),
     sweepMs: intEnv(env, "ORBIT_WEB_RECOVERY_SWEEP_MS", DEFAULT_TIMINGS.sweepMs),
     graceMs: intEnv(env, "ORBIT_WEB_STOP_GRACE_MS", DEFAULT_TIMINGS.graceMs),
-    agingMinutes: intEnv(env, "ORBIT_WEB_AGING_MINUTES", DEFAULT_TIMINGS.agingMinutes),
+    agingMinutes: agingMinutesOf(env),
     guardMinutes: intEnv(env, "ORBIT_WEB_STARVATION_GUARD_MINUTES", DEFAULT_TIMINGS.guardMinutes),
   };
 }

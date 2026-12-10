@@ -17,13 +17,20 @@
 // THE DESK FIRST (0.8.2): an attempt of an employee whose accepted work has not reached its desk waits -- for the
 // publication Orbit Web finishes, or for the owner to publish or let go a tree the desk could not take -- because once
 // admitted it never waits again, and its work tree would be made from a desk without what was accepted.
+//
+// REVIEW FIRST (0.8.2): every waiting run carries its scheduling class (contracts/scheduling.ts), and the pass reads its
+// candidates class first -- a review is never left out of a pass by 500 older runs of new work -- and orders each
+// account's queue by it. Every review that could start and is not running holds back the capacity it needs from that
+// account's new work (domain/admission.ts): its run waiting in this pass, or its lead about to be woken for a hand-in
+// (reviewHolds). A transaction that makes a review ready takes the admission fence first (RunRequests.fence), so the pass
+// sees it wholly or not at all.
 import { Inject, Injectable, Logger, Optional } from "@nestjs/common";
-import type { ResourceProfile } from "@orbit-web/contracts";
+import { SCHEDULING_CLASSES, type ResourceProfile, type SchedulingClass } from "@orbit-web/contracts";
 import { Db, jsonParam, type Row } from "../../../infra/db/db.js";
 import { AuditService } from "../../../modules/governance/audit.service.js";
 import { systemActor } from "../../shared/application/commands.js";
 import { Outbox } from "../../shared/infrastructure/outbox.js";
-import { decideAdmissions, type AccountState, type Candidate, type HostState, type Verdict } from "../domain/admission.js";
+import { decideAdmissions, type AccountState, type Candidate, type HostState, type ReviewHold, type Verdict } from "../domain/admission.js";
 import { ConversationRunRepository, conversationRunOf, type ConversationRunRecord } from "../infrastructure/conversation-runs.repository.js";
 import { ResourcesService, SYSTEM_ACCOUNT } from "./resources.service.js";
 import { SANDBOX_PROVIDER, type SandboxProvider } from "./sandbox.port.js";
@@ -88,7 +95,12 @@ interface PendingRow {
   // Accepted work of its employee that has not reached the desk (0.8.2): a tree kept for the owner, or a publication still
   // to happen. Null: none (or no sandbox provider here, which publishes nothing).
   desk: "kept" | "publishing" | null;
+  // Its class (contracts/scheduling.ts), written when it was asked for.
+  schedulingClass: SchedulingClass;
 }
+
+// A review's class: what holds capacity while it waits (its lead deciding on hand-ins, or integrating them).
+const REVIEW_CLASSES: readonly SchedulingClass[] = ["REVIEW", "FINALIZATION_PUBLICATION"];
 
 type Held = Exclude<Verdict, { kind: "admit" }>;
 
@@ -122,6 +134,7 @@ export class AdmissionService {
       const all = await this.pending();
       const conversations = await this.pendingConversations();
       if (all.length === 0 && conversations.length === 0) return { admitted: [], held: [] };
+      const reviews = await this.reviewHolds();
       const waits: ConversationHeld[] = [];
       for (const c of conversations.filter((x) => x.busy)) {
         const h = await this.holdConversation(c.run, { kind: "wait", code: "employee_running", reason: EMPLOYEE_RUNNING });
@@ -157,15 +170,17 @@ export class AdmissionService {
             waitingSince: String(p.run.waiting_since ?? p.run.created_at),
             demand: { cpuMillis: p.profile.cpuMillis + mp.cpuMillis, memoryMiB: p.profile.memoryMiB + mp.memoryMiB, scratchMiB: p.scratchCommitted ? 0 : p.profile.scratchStorageMiB },
             employeeId: String(p.run.employee_id),
+            schedulingClass: p.schedulingClass,
           };
         }),
-        // A conversation run needs its runtime's model plane alone: it has no tool plane and no scratch.
-        ...free.map((c) => {
+        // A conversation run needs its runtime's model plane alone: it has no tool plane and no scratch. A person waits
+        // in CEO Chat for it: work under way, never held for reviews.
+        ...free.map((c): Candidate => {
           const mp = this.resources.modelPlane(c.run.requested.runtime);
-          return { runId: c.run.id, orbitId: c.run.orbitId, priority: c.run.priority, waitingSince: c.run.waitingSince, demand: { cpuMillis: mp.cpuMillis, memoryMiB: mp.memoryMiB, scratchMiB: 0 }, employeeId: c.run.employeeId };
+          return { runId: c.run.id, orbitId: c.run.orbitId, priority: c.run.priority, waitingSince: c.run.waitingSince, demand: { cpuMillis: mp.cpuMillis, memoryMiB: mp.memoryMiB, scratchMiB: 0 }, employeeId: c.run.employeeId, schedulingClass: "EXISTING_WORK_CONTINUATION" };
         }),
       ];
-      const verdicts = decideAdmissions(candidates, accounts, host, { now: Date.now(), ...policy });
+      const verdicts = decideAdmissions(candidates, accounts, host, { now: Date.now(), ...policy }, reviews);
       const admitted: Admitted[] = [];
       for (const v of verdicts) {
         const conversation = byConversation.get(v.runId);
@@ -268,9 +283,10 @@ export class AdmissionService {
                      ORDER BY l.finished_at DESC, l.id DESC LIMIT 1) THEN 'publishing'
              END AS desk) d
        WHERE r.state IN ('requested', 'waiting_for_resources', 'unschedulable')
-       -- Candidates first: attempts held behind their employee's other run, or its desk, never crowd them out of a pass.
-       ORDER BY (b.busy OR d.desk IS NOT NULL), r.waiting_since, r.id LIMIT 500 FOR UPDATE OF r SKIP LOCKED`,
-      [this.provider !== null],
+       -- Candidates first: attempts held behind their employee's other run, or its desk, never crowd them out of a pass;
+       -- then by class (0.8.2), so a review is never left out of a pass behind 500 older runs of new work.
+       ORDER BY (b.busy OR d.desk IS NOT NULL), array_position($2::text[], r.scheduling_class), r.waiting_since, r.id LIMIT 500 FOR UPDATE OF r SKIP LOCKED`,
+      [this.provider !== null, [...SCHEDULING_CLASSES]],
     );
     return rows.map((r) => ({
       run: r,
@@ -282,7 +298,50 @@ export class AdmissionService {
       busy: r.busy === true,
       previous: r.previous === null || r.previous === undefined ? null : String(r.previous),
       desk: r.desk === "kept" || r.desk === "publishing" ? r.desk : null,
+      schedulingClass: String(r.scheduling_class) as SchedulingClass,
     }));
+  }
+
+  // THE REVIEWS THAT HOLD CAPACITY (0.8.2): a lead with something to review -- a part's hand-in waiting for its decision,
+  // or every part ended -- whose review could start and is not running: its run waits (never one that can never start,
+  // nor one asked to stop), or it waits for its team with no run asked for yet (the wake that asks for it is on its way,
+  // or was lost and the sweep makes it again). Left out, because nothing held for them could help or because they take
+  // over capacity they already hold: a lead whose employee cannot work, whose employee runs something else now (its
+  // review starts in what that run frees, first in its account's queue), whose own previous attempt is still stopping, or
+  // whose desk waits for a person.
+  private async reviewHolds(): Promise<ReviewHold[]> {
+    const rows = await this.db.query(
+      `SELECT l.account_id, l.id AS lead_id, e.name, er.profile, pr.id AS run_id, pr.scheduling_class,
+              COALESCE(pr.requested->>'runtime', l.pinned->'execution'->>'runtime', 'claude') AS runtime,
+              EXISTS (SELECT 1 FROM workforce.storage_usage su WHERE su.account_id = l.account_id AND su.category = 'scratch' AND su.owner_ref = l.id::text) AS scratch_committed
+       FROM workforce.assignments l
+       JOIN workforce.employees e ON e.account_id = l.account_id AND e.id = l.employee_id
+       JOIN workforce.employee_resources er ON er.account_id = e.account_id AND er.employee_id = e.id AND er.revision = e.resource_revision
+       LEFT JOIN workforce.runs pr ON pr.account_id = l.account_id AND pr.assignment_id = l.id AND pr.state IN ('requested', 'waiting_for_resources', 'unschedulable')
+       WHERE l.state IN ('WAITING_FOR_SUBORDINATES', 'REVIEWING')
+         AND e.employment IN ('probation', 'active') AND (e.expires_at IS NULL OR e.expires_at > now())
+         AND (EXISTS (SELECT 1 FROM workforce.assignments p WHERE p.account_id = l.account_id AND p.parent_id = l.id AND p.state = 'AWAITING_ACCEPTANCE')
+              OR (EXISTS (SELECT 1 FROM workforce.assignments p WHERE p.account_id = l.account_id AND p.parent_id = l.id)
+                  AND NOT EXISTS (SELECT 1 FROM workforce.assignments p WHERE p.account_id = l.account_id AND p.parent_id = l.id AND p.state NOT IN ('COMPLETED', 'CANCELLED', 'FAILED_FINAL'))))
+         AND CASE WHEN l.state = 'WAITING_FOR_SUBORDINATES' THEN pr.id IS NULL
+                  ELSE pr.id IS NOT NULL AND pr.state <> 'unschedulable' AND pr.stop_requested IS NULL AND pr.scheduling_class = ANY($2::text[]) END
+         AND NOT EXISTS (SELECT 1 FROM workforce.runs o WHERE o.account_id = l.account_id AND (o.employee_id = l.employee_id OR o.assignment_id = l.id) AND o.state IN ('starting', 'running', 'unknown'))
+         AND NOT EXISTS (SELECT 1 FROM workforce.conversation_runs c WHERE c.account_id = l.account_id AND c.employee_id = l.employee_id AND c.state IN ('starting', 'running'))
+         AND NOT ($1::boolean AND EXISTS (SELECT 1 FROM workforce.desk_publications k WHERE k.account_id = l.account_id AND k.employee_id = l.employee_id AND k.state = 'kept'))
+       ORDER BY l.account_id, l.id LIMIT 500`,
+      [this.provider !== null, [...REVIEW_CLASSES]],
+    );
+    return rows.map((r) => {
+      const profile = r.profile as ResourceProfile;
+      const mp = this.resources.modelPlane(String(r.runtime));
+      return {
+        orbitId: String(r.account_id),
+        leadAssignmentId: String(r.lead_id),
+        runId: r.run_id === null ? null : String(r.run_id),
+        name: String(r.name),
+        demand: { cpuMillis: profile.cpuMillis + mp.cpuMillis, memoryMiB: profile.memoryMiB + mp.memoryMiB, scratchMiB: r.scratch_committed === true ? 0 : profile.scratchStorageMiB },
+      };
+    });
   }
 
   private async admit(p: PendingRow, c: Candidate, owner: string, leaseMs: number): Promise<void> {

@@ -145,10 +145,24 @@ of their `delegate` plan may `hire` (a name, a title, duties, skills, languages)
 ## Work in parallel, and what bounds it
 
 Independent work runs at once: one admission pass admits every candidate that fits, the worker drives each attempt it
-was handed without waiting for another, and a lead's parts with no wait are claimable together. A part that waits for
-another starts as soon as its lead accepts that one: the lead is woken for a result a queued part waits on at once
-(`work/domain/team.ts` `readyToReview`), beside parts still running. What holds work back, in the order admission says
-it (`execution/domain/admission.ts`):
+was handed without waiting for another, and a lead's parts with no wait are claimable together.
+
+**Reviews first (0.8.2).** A lead is woken for a part's hand-in as soon as it arrives, whatever its other parts are
+doing (`work/domain/team.ts` `readyToReview`): it decides on what was handed in, ends its attempt while the others still
+run, and is woken again for the next. A part that waits for another starts as soon as its lead accepts that one. Every
+run says why it exists (`workforce.runs.purpose`: work, review, integration, answer, revision, information, resume,
+retry, recovery) and admission orders each account's queue by the class that follows from it
+(`packages/contracts/src/scheduling.ts`): SECURITY_RECOVERY, REVIEW, REVISION_UNBLOCK, FINALIZATION_PUBLICATION,
+EXISTING_WORK_CONTINUATION, NEW_WORK, BACKGROUND -- then aged priority, then how long it waited. A first attempt is
+NEW_WORK whatever path gave it (a person, a schedule, an objective, CEO Chat, the Enterprise API, a trigger, a lead's
+plan). A review that could start and is not running -- its run waiting, or its lead about to be woken -- **holds the
+capacity it needs** from its account's new and background work: such work that would fit beside it waits,
+`reserved_for_reviews`, naming the reviews (the run's `waitingCode` and `waitingReason`), and starts once they have. A
+review a person must do (a mission's root), one whose employee cannot work or runs something else, and one that can
+never start hold nothing. A transaction that makes a review ready takes the admission fence first (the capacity row FOR
+SHARE), so a pass sees it wholly or not at all; a lead whose wake was lost is woken by the sweep, once at start and
+every 30 seconds. One aging setting (`ORBIT_WEB_AGING_MINUTES`) ages both the claim queue and admission. What holds work
+back, in the order admission says it (`execution/domain/admission.ts`):
 
 - **The account's concurrency** (`maxConcurrent`: by default one per usable vCPU) -- "The account already runs n of its
   n concurrent attempts."

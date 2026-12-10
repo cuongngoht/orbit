@@ -317,6 +317,13 @@ export class ResourcesService implements OnApplicationBootstrap, OnModuleDestroy
     await this.audit.record(systemContext("runtime-security", null), { type: "runtime_security.capability.probed", outcome: (w["prevent.exec"] ?? "unknown").toLowerCase(), accountId: null, data: { backend: now.backend, version: now.backendVersion, observation: w["observe.process"] ?? null, prevention: w["prevent.exec"] ?? null, scope: w["scope.workload"] ?? null, hostKind: now.hostKind } });
   }
 
+  // The admission fence (0.8.2): the capacity row FOR SHARE, which the admission pass holds FOR UPDATE for its whole
+  // transaction. Taken first by a transaction that makes a review ready (RunRequests.fence), so a pass and that change
+  // never interleave: the pass sees it wholly, or not at all.
+  async admissionFence(): Promise<void> {
+    await this.db.query("SELECT 1 FROM workforce.capacity WHERE account_id = $1 FOR SHARE", [SYSTEM_ACCOUNT]);
+  }
+
   async capacity(lock = false): Promise<InfrastructureCapacity> {
     const row = await this.db.one(`SELECT * FROM workforce.capacity WHERE account_id = $1${lock ? " FOR UPDATE" : ""}`, [SYSTEM_ACCOUNT]);
     if (row === null) {

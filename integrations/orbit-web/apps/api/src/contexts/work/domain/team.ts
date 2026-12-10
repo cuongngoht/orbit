@@ -3,8 +3,6 @@
 import type { AssignmentState } from "@orbit-web/contracts";
 
 export const KEY = /^[a-z0-9][a-z0-9-]{0,39}$/;
-// A part blocked on a question is not settled: its lead answers, and it goes on.
-export const SETTLED: readonly AssignmentState[] = ["AWAITING_ACCEPTANCE", "COMPLETED", "CANCELLED", "FAILED_FINAL"];
 export const DONE: readonly AssignmentState[] = ["COMPLETED", "CANCELLED", "FAILED_FINAL"];
 
 export interface PlanPart {
@@ -15,17 +13,13 @@ export interface PlanPart {
   receives?: { from: string }[];
 }
 
-// Whether a lead waiting for its team has something to review now: a part's result waits for its decision, or every part
-// ended -- and no part is still being worked on. A part that waits for others it has not accepted yet is not "being
-// worked on": its lead's decisions are what it waits for. One exception, so the team works in parallel: a result that a
-// queued part waits for is reviewed at once, whatever else is being worked on -- that part can start only on this
-// decision, beside the parts still running.
+// Whether a lead waiting for its team has something to review now: a part's result waits for its decision -- whatever
+// its other parts are doing -- or every part ended (it integrates). REVIEW FIRST (0.8.2): a hand-in is reviewed as soon as
+// it arrives, never only once unrelated parts still being worked on have ended -- a decision is what its part, and every
+// part that waits for it, waits on. A lead that reviewed while others still run ends its attempt and is woken again when
+// the next one hands in (TeamService.review, reviewEnded).
 export function readyToReview(units: readonly { key: string; state: AssignmentState; dependsOn: string[] }[]): boolean {
   if (units.length === 0) return false;
-  if (units.some((u) => u.state === "AWAITING_ACCEPTANCE" && units.some((w) => w.state === "QUEUED" && w.dependsOn.includes(u.key)))) return true;
-  const done = new Set(units.filter((u) => u.state === "COMPLETED").map((u) => u.key));
-  const working = units.some((u) => (u.state === "QUEUED" ? u.dependsOn.every((d) => done.has(d)) : !SETTLED.includes(u.state) && u.state !== "BLOCKED"));
-  if (working) return false;
   return units.some((u) => u.state === "AWAITING_ACCEPTANCE") || units.every((u) => DONE.includes(u.state));
 }
 

@@ -3,7 +3,7 @@
 // every write a worker makes names the run's FENCE (the assignment's at the attempt) and the run's state it expects, so
 // a worker that lost its lease -- or a run replaced by a newer attempt -- changes nothing.
 import { Inject, Injectable } from "@nestjs/common";
-import type { ExecutionProfile, ResourceEvidence, RunState, SandboxAttestation, UsageView } from "@orbit-web/contracts";
+import type { ExecutionProfile, ResourceEvidence, RunPurpose, RunState, SandboxAttestation, SchedulingClass, UsageView } from "@orbit-web/contracts";
 import { Db, jsonParam, type Row } from "../../../infra/db/db.js";
 import type { AttemptHandle } from "../application/sandbox.port.js";
 
@@ -28,11 +28,16 @@ export interface RunRecord {
   sandbox: SandboxAttestation | null;
   handle: AttemptHandle | null;
   waitingReason: string | null;
+  // Its code (concurrency, reserved_for_reviews ...): what admission said it waits on.
+  waitingCode: string | null;
   waitingSince: string | null;
   priority: number;
   stopRequested: string | null;
   // Why this attempt was started (claimed, an answer, its team to review ...).
   wakeReason: string | null;
+  // The same, typed, and the class admission orders it by (contracts/scheduling.ts).
+  purpose: RunPurpose;
+  schedulingClass: SchedulingClass;
   startedAt: string | null;
   endedAt: string | null;
   detail: string | null;
@@ -65,10 +70,13 @@ export const runOf = (r: Row): RunRecord => ({
   sandbox: (r.sandbox as SandboxAttestation | null) ?? null,
   handle: (r.sandbox_handle as AttemptHandle | null) ?? null,
   waitingReason: sn(r.waiting_reason),
+  waitingCode: sn(r.waiting_code),
   waitingSince: sn(r.waiting_since),
   priority: Number(r.priority),
   stopRequested: sn(r.stop_requested),
   wakeReason: sn(r.wake_reason),
+  purpose: s(r.purpose) as RunPurpose,
+  schedulingClass: s(r.scheduling_class) as SchedulingClass,
   startedAt: sn(r.started_at),
   endedAt: sn(r.ended_at),
   detail: sn(r.detail),
@@ -130,11 +138,11 @@ export class RunRepository {
     return Number((await this.db.one("SELECT COALESCE(MAX(attempt_no), 0) AS n FROM workforce.runs WHERE account_id = $1 AND assignment_id = $2", [orbitId, assignmentId]))?.n ?? 0);
   }
 
-  async insert(r: { id: string; orbitId: string; assignmentId: string; employeeId: string; attemptNo: number; fence: number; requested: RunRecord["requested"]; priority: number; at: string; wake?: string | null }): Promise<void> {
+  async insert(r: { id: string; orbitId: string; assignmentId: string; employeeId: string; attemptNo: number; fence: number; requested: RunRecord["requested"]; priority: number; at: string; wake?: string | null; purpose: RunPurpose; schedulingClass: SchedulingClass }): Promise<void> {
     await this.db.query(
-      `INSERT INTO workforce.runs (id, account_id, assignment_id, employee_id, attempt_no, state, dispatch_key, fence, requested, priority, waiting_since, created_at, updated_at, wake_reason)
-       VALUES ($1, $2, $3, $4, $5, 'requested', $6, $7, $8::jsonb, $9, $10, $10, $10, $11)`,
-      [r.id, r.orbitId, r.assignmentId, r.employeeId, r.attemptNo, `${r.assignmentId}:${r.attemptNo}`, r.fence, jsonParam(r.requested), r.priority, r.at, r.wake?.slice(0, 200) ?? null],
+      `INSERT INTO workforce.runs (id, account_id, assignment_id, employee_id, attempt_no, state, dispatch_key, fence, requested, priority, waiting_since, created_at, updated_at, wake_reason, purpose, scheduling_class)
+       VALUES ($1, $2, $3, $4, $5, 'requested', $6, $7, $8::jsonb, $9, $10, $10, $10, $11, $12, $13)`,
+      [r.id, r.orbitId, r.assignmentId, r.employeeId, r.attemptNo, `${r.assignmentId}:${r.attemptNo}`, r.fence, jsonParam(r.requested), r.priority, r.at, r.wake?.slice(0, 200) ?? null, r.purpose, r.schedulingClass],
     );
   }
 

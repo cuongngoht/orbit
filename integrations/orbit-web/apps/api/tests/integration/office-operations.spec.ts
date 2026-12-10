@@ -2,10 +2,12 @@
 //   1. A CEO answering in CEO Chat is EXECUTING (the answer is a run of its own), and the resources count that run; work
 //      given to the CEO meanwhile waits behind it with a code and words (before, it was left out of admission's pass and
 //      showed no wait at all), and starts once the answer ends.
-//   2. Who waits for whom: a part handed in waits for its LEAD's review (never the owner), a root for the owner's
-//      acceptance (its decision named), a lead with parts still open for exactly those teammates; a lead reviewing its
-//      team executes only while its review runs. Every count is in its own unit and scope -- the company's whatever the
-//      filter, each department's, the unassigned -- and agrees with the cards.
+//   2. Who waits for whom: a part handed in waits for its LEAD's review (never the owner), and the lead reviews it AT
+//      ONCE whatever its teammates still do (review first, 0.8.2: before, it waited for every sibling to end); a root
+//      waits for the owner's acceptance (its decision named), a lead that has reviewed what was handed in for exactly the
+//      teammates still working; a lead reviewing its team executes only while its review runs. Every count is in its own
+//      unit and scope -- the company's whatever the filter, each department's, the unassigned -- and agrees with the
+//      cards, while the lead reviews and again while it waits for its team.
 //   3. A report delivered to the owner's Needs me is a NOTICE: listed apart, never counted as a decision, acknowledged by
 //      a person of the account (and by nobody else), once.
 //   4. Beyond one page (106 employees): the keyset cursor stays valid when the employee it stopped at leaves the filter
@@ -211,17 +213,19 @@ describe("the operational office: what each employee does now, for whom it waits
     await eventually(async () => (await cards()).get("An")?.operational.state, (s) => s === "available", 15_000);
   });
 
-  test("a part handed in waits for its lead, a root for the owner, a lead for the teammates still working; counts by unit and scope", async () => {
+  test("a part handed in waits for its lead, who reviews it at once while a teammate still works; a root waits for the owner, a lead for the teammates still working; counts by unit and scope", async () => {
     const research = await give("Market summary", "[ops-team] Summarize the three markets we could enter next.", { kind: "department", departmentId: dept.Research });
     const solo = await give("Vendor list", "[ops-solo] List our vendors.", { kind: "employee", employeeId: ids.Chi });
     await eventually(async () => [await mission(research), await mission(solo)] as const, ([r, s]) => unit(r, "draft")?.state === "AWAITING_ACCEPTANCE" && unit(r, "check")?.state === "RUNNING" && root(s).state === "AWAITING_ACCEPTANCE", 30_000);
-    const c = await eventually(cards, (x) => x.get("Lan")?.operational.state === "executing", 15_000);
+    // Review first: the lead is woken to review the part handed in while its teammate still works, and its review
+    // executes (held open by the test) beside that teammate's work.
+    const c = await eventually(cards, (x) => x.get("Lan")?.operational.state === "executing" && x.get("Minh")?.operational.state === "executing", 30_000);
     const acceptance = (await inbox("?category=reviews")).items.find((i) => i.missionId === solo) as InboxItem;
     assert.ok(acceptance !== undefined, "the root's hand-in is the owner's to accept");
 
     assert.deepEqual([c.get("Oanh")?.operational.state, c.get("Oanh")?.operational.waiting?.reason, c.get("Oanh")?.operational.waiting?.responsible, c.get("Oanh")?.operational.part], ["waiting", "manager_review", { kind: "employee", employeeId: ids.Minh, name: "Minh" }, true], "a part handed in waits for its lead, never the owner");
     assert.equal(c.get("Oanh")?.workLabel, "waiting_review");
-    assert.deepEqual([c.get("Minh")?.operational.waiting?.reason, c.get("Minh")?.operational.waiting?.responsible], ["subordinates", { kind: "team", employees: [{ employeeId: ids.Lan, name: "Lan" }] }], "the lead waits for the teammate still working, not for the one who handed in");
+    assert.deepEqual([c.get("Minh")?.operational.activity?.kind, c.get("Minh")?.operational.waiting, c.get("Minh")?.workLabel], ["review", null, "working"], "the lead reviews what was handed in now, never after the teammate still working; reviewing, it is executing");
     assert.deepEqual([c.get("Lan")?.operational.activity?.kind, c.get("Lan")?.operational.part, c.get("Lan")?.workLabel], ["work", true, "working"]);
     assert.deepEqual([c.get("Chi")?.operational.waiting?.reason, c.get("Chi")?.operational.waiting?.responsible], ["owner_acceptance", { kind: "owner", decisionId: acceptance.id }]);
     for (const name of ["An", "Hoa", "Binh"]) assert.equal(c.get(name)?.operational.state, "available", name);
@@ -232,35 +236,47 @@ describe("the operational office: what each employee does now, for whom it waits
     const zero = { owner: 0, employee: 0, team: 0, capacity: 0, orbit: 0 };
     assert.deepEqual(
       { ...ops.counts, unassigned: undefined },
-      { employees: 7, executing: 1, waiting: 3, available: 3, notReady: 0, waitingFor: { ...zero, owner: 1, employee: 1, team: 1 }, attention: 1, heldAssignments: 4, queuedAssignments: 0, openMissions: 2, decisions: 1, reviews: 1, clarifications: 0, otherDecisions: 0, notices: 0, unassigned: undefined },
+      { employees: 7, executing: 2, waiting: 2, available: 3, notReady: 0, waitingFor: { ...zero, owner: 1, employee: 1 }, attention: 1, heldAssignments: 4, queuedAssignments: 0, openMissions: 2, decisions: 1, reviews: 1, clarifications: 0, otherDecisions: 0, notices: 0, unassigned: undefined },
     );
     const byName = new Map(ops.departments.map((d) => [d.name, d.counts]));
-    assert.deepEqual(byName.get("Research"), { employees: 3, executing: 1, waiting: 2, available: 0, notReady: 0, waitingFor: { ...zero, employee: 1, team: 1 }, attention: 0, heldAssignments: 3, queuedAssignments: 0, openMissions: 1 });
+    assert.deepEqual(byName.get("Research"), { employees: 3, executing: 2, waiting: 1, available: 0, notReady: 0, waitingFor: { ...zero, employee: 1 }, attention: 0, heldAssignments: 3, queuedAssignments: 0, openMissions: 1 });
     assert.deepEqual(byName.get("Finance"), { employees: 2, executing: 0, waiting: 0, available: 2, notReady: 0, waitingFor: zero, attention: 0, heldAssignments: 0, queuedAssignments: 0, openMissions: 0 });
     assert.deepEqual(ops.counts.unassigned, { employees: 2, executing: 0, waiting: 1, available: 1, notReady: 0, waitingFor: { ...zero, owner: 1 }, attention: 1, heldAssignments: 1, queuedAssignments: 0, openMissions: 1 });
     assert.equal(ops.employees.length, 7);
     assert.equal(ops.nextCursor, null);
     // The roster says the same, in the same units, whatever its filter; its filter says how many it matches.
     const filtered = await roster(`?department=${dept.Research}&status=waiting`);
-    assert.deepEqual(filtered.employees.map((x) => x.name).sort(), ["Minh", "Oanh"]);
-    assert.equal(filtered.filteredTotal, 2);
-    assert.deepEqual([filtered.counts.employees, filtered.counts.working, filtered.counts.waiting, filtered.counts.ready, filtered.counts.busy, filtered.counts.inbox, filtered.counts.reviews], [7, 1, 3, 3, 4, 1, 1], "a filter never changes the company's counts");
-    assert.deepEqual((await roster("?status=executing")).employees.map((x) => x.name), ["Lan"]);
-    assert.deepEqual((await roster("?status=working")).employees.map((x) => x.name), ["Lan"], "0.8.1's word means executing");
+    assert.deepEqual(filtered.employees.map((x) => x.name), ["Oanh"]);
+    assert.equal(filtered.filteredTotal, 1);
+    assert.deepEqual([filtered.counts.employees, filtered.counts.working, filtered.counts.waiting, filtered.counts.ready, filtered.counts.busy, filtered.counts.inbox, filtered.counts.reviews], [7, 2, 2, 3, 4, 1, 1], "a filter never changes the company's counts");
+    assert.deepEqual((await roster("?status=executing")).employees.map((x) => x.name).sort(), ["Lan", "Minh"]);
+    assert.deepEqual((await roster("?status=working")).employees.map((x) => x.name).sort(), ["Lan", "Minh"], "0.8.1's word means executing");
     // Each count of who a wait is for links to exactly the employees it counts.
     assert.deepEqual((await roster("?waitingFor=owner")).employees.map((x) => x.name), ["Chi"]);
     assert.deepEqual((await roster("?waitingFor=employee")).employees.map((x) => x.name), ["Oanh"]);
-    assert.deepEqual((await roster("?waitingFor=team")).employees.map((x) => x.name), ["Minh"]);
+    assert.deepEqual((await roster("?waitingFor=team")).filteredTotal, 0, "a lead reviewing waits for nobody");
     assert.deepEqual((await roster("?waitingFor=capacity")).filteredTotal, 0);
 
-    // The lead's review executes only while its attempt runs.
-    lan.open();
-    const reviewing = await eventually(cards, (x) => x.get("Minh")?.operational.state === "executing", 30_000);
-    assert.deepEqual([reviewing.get("Minh")?.operational.activity?.kind, reviewing.get("Minh")?.workLabel], ["review", "working"], "a lead reviewing its team is executing, never 'waiting for review'");
+    // The lead accepts what was handed in and ends its attempt: it then waits for exactly the teammate still working.
     review.open();
+    const team = await eventually(cards, (x) => x.get("Minh")?.operational.waiting?.reason === "subordinates", 30_000);
+    assert.deepEqual(team.get("Minh")?.operational.waiting?.responsible, { kind: "team", employees: [{ employeeId: ids.Lan, name: "Lan" }] }, "the lead waits for the teammate still working, not for the one whose part it accepted");
+    assert.deepEqual([team.get("Oanh")?.operational.state, team.get("Lan")?.operational.state], ["available", "executing"], "an accepted part frees its employee at once");
+    const waitingOps = await operations();
+    assert.deepEqual(
+      { ...waitingOps.counts, unassigned: undefined },
+      { employees: 7, executing: 1, waiting: 2, available: 4, notReady: 0, waitingFor: { ...zero, owner: 1, team: 1 }, attention: 1, heldAssignments: 3, queuedAssignments: 0, openMissions: 2, decisions: 1, reviews: 1, clarifications: 0, otherDecisions: 0, notices: 0, unassigned: undefined },
+    );
+    assert.deepEqual(new Map(waitingOps.departments.map((d) => [d.name, d.counts])).get("Research"), { employees: 3, executing: 1, waiting: 1, available: 1, notReady: 0, waitingFor: { ...zero, team: 1 }, attention: 0, heldAssignments: 2, queuedAssignments: 0, openMissions: 1 });
+    assert.deepEqual((await roster("?waitingFor=team")).employees.map((x) => x.name), ["Minh"]);
+
+    // The teammate hands in: the lead is woken again, reviews that part, integrates and hands in to the owner.
+    lan.open();
     const done = await eventually(cards, (x) => x.get("Minh")?.operational.waiting?.reason === "owner_acceptance", 30_000);
     assert.deepEqual([done.get("Oanh")?.operational.state, done.get("Lan")?.operational.state], ["available", "available"], "accepted parts free their employees");
     assert.equal(done.get("Minh")?.operational.waiting?.responsible.kind, "owner");
+    const reviews = await h.sql("SELECT r.purpose, r.scheduling_class FROM workforce.runs r JOIN workforce.assignments a ON a.account_id = r.account_id AND a.id = r.assignment_id WHERE r.account_id = $1 AND a.mission_id = $2 AND r.employee_id = $3 ORDER BY r.created_at, r.id", [accountId, research, ids.Minh as string]);
+    assert.deepEqual(reviews.map((r) => [r.purpose, r.scheduling_class]), [["work", "NEW_WORK"], ["review", "REVIEW"], ["review", "REVIEW"]], "the lead's runs: its own work, then one review per hand-in");
     await accept(research);
     await accept(solo);
   });

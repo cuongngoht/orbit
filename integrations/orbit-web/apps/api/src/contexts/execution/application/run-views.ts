@@ -41,6 +41,9 @@ export function runView(r: RunRecord): RunView {
     endedAt: r.endedAt,
     detail: r.detail,
     wakeReason: r.wakeReason,
+    purpose: r.purpose,
+    schedulingClass: r.schedulingClass,
+    waitingCode: r.waitingCode,
   };
 }
 

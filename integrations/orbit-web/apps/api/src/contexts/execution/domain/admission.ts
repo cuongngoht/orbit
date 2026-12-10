@@ -10,14 +10,24 @@
 // FAIRNESS, in one pass:
 //   - across accounts: dominant-resource fairness -- the account whose largest share of its budget (CPU or memory) is the
 //     smallest goes next, so a busy account never starves a quiet one;
-//   - within an account: aged priority (priority + waited / agingMinutes), then the time it started waiting, then its id;
+//   - within an account: its SCHEDULING CLASS first (contracts/scheduling.ts: recovery, reviews, what unblocks work,
+//     integration, work under way, new work, background), then aged priority (priority + waited / agingMinutes), then the
+//     time it started waiting, then its id -- so a review never queues behind new work, whatever path that work came by;
 //   - backfill with a guard: a smaller attempt may pass a larger one that does not fit, but once the larger has waited
-//     `guardMinutes`, what is freed in its account (and on the host, when it is the host that is short) is held for it.
+//     `guardMinutes`, what is freed in its account (and on the host, when it is the host that is short) is held for it --
+//     from attempts of its class and after, never from a more urgent one (a review is never held for older new work).
+//
+// REVIEWS HOLD THEIR CAPACITY (0.8.2): every review of an account that could start and is not running -- its run waiting,
+// or not asked for yet because its lead is about to be woken -- holds back what it needs. NEW work and BACKGROUND work
+// may use only what is left of the account's budget, its concurrency and (for that account's own new work) the host:
+// else it waits, `reserved_for_reviews`, naming them. A review that cannot start (no capacity would ever fit it, a person
+// must act first, its employee is busy with another run whose capacity it takes over) holds nothing, so nothing is held
+// for what cannot come; and nothing a review waits for is ever held for it, so a reservation can never wait on itself.
 //
 // UNSCHEDULABLE IS ONE RULE (neverAdmitted), asked of a hire and of a change of resources or runtime too, so nothing is
 // accepted that admission would then hold forever; and what Orbit chooses itself (a preset it offers, an assistant's
 // resources) is FITTED to the room that rule leaves, never what a person typed. Admission never resizes an attempt.
-import { RESOURCE_BOUNDS, type Amounts, type ResourceProfile } from "@orbit-web/contracts";
+import { HELD_FOR_REVIEWS, RESOURCE_BOUNDS, schedulingRank, type Amounts, type ResourceProfile, type SchedulingClass } from "@orbit-web/contracts";
 
 export interface Demand {
   cpuMillis: number;
@@ -34,6 +44,19 @@ export interface Candidate {
   demand: Demand;
   // Whose run it is: one pass admits at most one run of an employee (an attempt and a conversation run take turns).
   employeeId?: string;
+  // Why it runs, as a class (contracts/scheduling.ts): its account's queue is ordered by it first.
+  schedulingClass: SchedulingClass;
+}
+
+// A review of a lead's team that could start and is not running: the capacity it needs is held back from what is new in
+// its account. `runId`: its run in this pass, if asked for (null: its lead is about to be woken for it).
+export interface ReviewHold {
+  orbitId: string;
+  leadAssignmentId: string;
+  runId: string | null;
+  // Whose review it is (the lead's employee), as a person reads it.
+  name: string;
+  demand: Demand;
 }
 
 export interface AccountState {
@@ -110,15 +133,56 @@ export function agedPriority(c: Candidate, p: Policy): number {
   return c.priority + Math.floor(waited / Math.max(1, p.agingMinutes));
 }
 
-// The verdicts, in the order the pass made them. `accounts` and `host` are updated as attempts are admitted.
-export function decideAdmissions(candidates: readonly Candidate[], accounts: Map<string, AccountState>, host: HostState, p: Policy): Verdict[] {
+// The order of an account's queue: class, then aged priority, then the time it started waiting, then its id.
+export function queueOrder(p: Policy): (x: Candidate, y: Candidate) => number {
+  return (x, y) =>
+    schedulingRank(x.schedulingClass) - schedulingRank(y.schedulingClass) ||
+    agedPriority(y, p) - agedPriority(x, p) ||
+    Date.parse(x.waitingSince) - Date.parse(y.waitingSince) ||
+    x.runId.localeCompare(y.runId);
+}
+
+const sum = (holds: readonly ReviewHold[]): Demand =>
+  holds.reduce((t, r) => ({ cpuMillis: t.cpuMillis + r.demand.cpuMillis, memoryMiB: t.memoryMiB + r.demand.memoryMiB, scratchMiB: t.scratchMiB + r.demand.scratchMiB }), { cpuMillis: 0, memoryMiB: 0, scratchMiB: 0 });
+
+const namesOf = (holds: readonly ReviewHold[]): string => {
+  const names = [...new Set(holds.map((r) => r.name))];
+  return names.length <= 3 ? names.join(", ") : `${names.slice(0, 3).join(", ")} and ${names.length - 3} more`;
+};
+
+// Whether this candidate -- new work or background -- would leave too little for the reviews of its account that could
+// start: what they need is counted as held (budget, concurrency, storage, and the host for this account's own work).
+// Null: it fits beside them, or it is not of a class reviews go before.
+export function heldForReviews(c: Candidate, a: AccountState, h: HostState, holds: readonly ReviewHold[]): { code: string; reason: string; host: boolean } | null {
+  if (!HELD_FOR_REVIEWS.includes(c.schedulingClass) || holds.length === 0) return null;
+  const d = sum(holds);
+  const after: AccountState = { ...a, reservedCpu: a.reservedCpu + d.cpuMillis, reservedMemory: a.reservedMemory + d.memoryMiB, running: a.running + holds.length, committedStorage: a.committedStorage + d.scratchMiB };
+  const missing = short(c, after, { ...h, reservedCpu: h.reservedCpu + d.cpuMillis, reservedMemory: h.reservedMemory + d.memoryMiB });
+  if (missing === null) return null;
+  const n = holds.length;
+  return { code: "reserved_for_reviews", host: missing.host, reason: `Capacity is held for ${n} review${n === 1 ? "" : "s"} of handed-in work that can start (${namesOf(holds)}): new work starts once ${n === 1 ? "it has" : "they have"}.` };
+}
+
+// The verdicts, in the order the pass made them. `accounts` and `host` are updated as attempts are admitted. `reviews`:
+// the reviews that could start and are not running (the caller leaves out those that cannot) -- what each needs is held
+// back from new work of its account until its run is admitted.
+export function decideAdmissions(candidates: readonly Candidate[], accounts: Map<string, AccountState>, host: HostState, p: Policy, reviews: readonly ReviewHold[] = []): Verdict[] {
   const queues = new Map<string, Candidate[]>();
   for (const c of candidates) queues.set(c.orbitId, [...(queues.get(c.orbitId) ?? []), c]);
-  for (const q of queues.values()) q.sort((x, y) => agedPriority(y, p) - agedPriority(x, p) || Date.parse(x.waitingSince) - Date.parse(y.waitingSince) || x.runId.localeCompare(y.runId));
+  for (const q of queues.values()) q.sort(queueOrder(p));
   const verdicts: Verdict[] = [];
-  const heldAccounts = new Set<string>();
+  // The guard, by the class of what it holds for: an attempt of that class or after waits; a more urgent one does not.
+  const heldAccounts = new Map<string, number>();
   const admittedEmployees = new Set<string>();
-  let hostHeld = false;
+  const admittedRuns = new Set<string>();
+  let hostHeldRank = Number.POSITIVE_INFINITY;
+  const outstanding = (orbitId: string): ReviewHold[] => reviews.filter((r) => r.orbitId === orbitId && (r.runId === null || !admittedRuns.has(r.runId)));
+  const guard = (c: Candidate, hostShort: boolean): void => {
+    if ((p.now - Date.parse(c.waitingSince)) / 60_000 < p.guardMinutes) return;
+    const held = schedulingRank(c.schedulingClass);
+    heldAccounts.set(c.orbitId, Math.min(heldAccounts.get(c.orbitId) ?? Number.POSITIVE_INFINITY, held));
+    if (hostShort) hostHeldRank = Math.min(hostHeldRank, held);
+  };
   for (;;) {
     const ready = [...queues.entries()].filter(([, q]) => q.length > 0);
     if (ready.length === 0) return verdicts;
@@ -126,6 +190,7 @@ export function decideAdmissions(candidates: readonly Candidate[], accounts: Map
     const [orbitId, q] = ready[0] as [string, Candidate[]];
     const c = q.shift() as Candidate;
     const a = accounts.get(orbitId) as AccountState;
+    const rank = schedulingRank(c.schedulingClass);
     const impossible = neverAdmitted(c.demand, a, host);
     if (impossible !== null) {
       verdicts.push({ runId: c.runId, orbitId, kind: "unschedulable", ...impossible });
@@ -135,11 +200,11 @@ export function decideAdmissions(candidates: readonly Candidate[], accounts: Map
       verdicts.push({ runId: c.runId, orbitId, kind: "wait", code: "employee_running", reason: "Another run of this employee starts first: one run of an employee at a time." });
       continue;
     }
-    if (heldAccounts.has(orbitId) || hostHeld) {
+    if ((heldAccounts.get(orbitId) ?? Number.POSITIVE_INFINITY) <= rank || hostHeldRank <= rank) {
       verdicts.push({ runId: c.runId, orbitId, kind: "wait", code: "held_for_older", reason: "Capacity freed now is held for an attempt that has waited longer." });
       continue;
     }
-    const missingNow = short(c, a, host);
+    const missingNow = short(c, a, host) ?? heldForReviews(c, a, host, outstanding(orbitId));
     if (missingNow === null) {
       a.reservedCpu += c.demand.cpuMillis;
       a.reservedMemory += c.demand.memoryMiB;
@@ -148,14 +213,11 @@ export function decideAdmissions(candidates: readonly Candidate[], accounts: Map
       host.reservedCpu += c.demand.cpuMillis;
       host.reservedMemory += c.demand.memoryMiB;
       if (c.employeeId !== undefined) admittedEmployees.add(c.employeeId);
+      admittedRuns.add(c.runId);
       verdicts.push({ runId: c.runId, orbitId, kind: "admit" });
       continue;
     }
     verdicts.push({ runId: c.runId, orbitId, kind: "wait", code: missingNow.code, reason: missingNow.reason });
-    const waited = (p.now - Date.parse(c.waitingSince)) / 60_000;
-    if (waited >= p.guardMinutes) {
-      heldAccounts.add(orbitId);
-      if (missingNow.host) hostHeld = true;
-    }
+    guard(c, missingNow.host);
   }
 }

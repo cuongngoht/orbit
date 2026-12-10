@@ -114,14 +114,22 @@ export class ClarificationRepository {
     return (await this.db.query("SELECT * FROM workforce.clarifications WHERE state = 'open' AND due_at IS NOT NULL AND due_at < $1 ORDER BY due_at LIMIT 100", [now])).map(recordOf);
   }
 
-  // Leads in WAITING_FOR_SUBORDINATES with a question open to them (a wake that was lost is made again by the sweep).
+  // Leads in WAITING_FOR_SUBORDINATES with something to do -- a question open to them, a part's hand-in waiting for their
+  // decision, or every part ended -- and no attempt asked for: a wake that was lost (a restart between a hand-in and the
+  // wake it causes, say) is made again by the sweep. Reviews first, then the oldest.
   async waitingLeads(): Promise<{ orbitId: string; leadId: string }[]> {
     const rows = await this.db.query(
-      `SELECT DISTINCT c.account_id, c.addressee_assignment_id FROM workforce.clarifications c
-       JOIN workforce.assignments l ON l.account_id = c.account_id AND l.id = c.addressee_assignment_id
-       WHERE c.state = 'open' AND c.addressee = 'lead' AND l.state = 'WAITING_FOR_SUBORDINATES' LIMIT 100`,
+      `SELECT l.account_id, l.id, EXISTS (SELECT 1 FROM workforce.assignments p WHERE p.account_id = l.account_id AND p.parent_id = l.id AND p.state = 'AWAITING_ACCEPTANCE') AS review
+       FROM workforce.assignments l
+       WHERE l.state = 'WAITING_FOR_SUBORDINATES'
+         AND NOT EXISTS (SELECT 1 FROM workforce.runs r WHERE r.account_id = l.account_id AND r.assignment_id = l.id AND r.state IN ('requested', 'waiting_for_resources', 'unschedulable', 'starting', 'running', 'unknown'))
+         AND (EXISTS (SELECT 1 FROM workforce.clarifications c WHERE c.account_id = l.account_id AND c.addressee_assignment_id = l.id AND c.state = 'open' AND c.addressee = 'lead')
+              OR EXISTS (SELECT 1 FROM workforce.assignments p WHERE p.account_id = l.account_id AND p.parent_id = l.id AND p.state = 'AWAITING_ACCEPTANCE')
+              OR (EXISTS (SELECT 1 FROM workforce.assignments p WHERE p.account_id = l.account_id AND p.parent_id = l.id)
+                  AND NOT EXISTS (SELECT 1 FROM workforce.assignments p WHERE p.account_id = l.account_id AND p.parent_id = l.id AND p.state NOT IN ('COMPLETED', 'CANCELLED', 'FAILED_FINAL'))))
+       ORDER BY review DESC, l.updated_at, l.id LIMIT 100`,
     );
-    return rows.map((r) => ({ orbitId: String(r.account_id), leadId: String(r.addressee_assignment_id) }));
+    return rows.map((r) => ({ orbitId: String(r.account_id), leadId: String(r.id) }));
   }
 
   async ofMission(orbitId: string, missionId: string): Promise<ClarificationView[]> {

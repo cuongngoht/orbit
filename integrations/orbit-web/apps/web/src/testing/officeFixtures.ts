@@ -361,6 +361,9 @@ export function runView(over: Partial<RunView> = {}): RunView {
     endedAt: null,
     detail: null,
     wakeReason: "given the work",
+    purpose: "work",
+    schedulingClass: "NEW_WORK",
+    waitingCode: null,
     ...over,
   };
 }

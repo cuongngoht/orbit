@@ -10,6 +10,7 @@
 // THREE AXES, NEVER ONE WORD. An employee's EMPLOYMENT (candidate ... archived) is the organisation's; their
 // AVAILABILITY (available, busy, ineligible) is derived from the reservation and the conditions to run; the health of
 // their CONNECTION and the state of a RUN are separate again. The office shows a WORK LABEL worked out from them.
+import type { RunPurpose, SchedulingClass } from "./scheduling.js";
 import type { DeliveryState, DeliveryView } from "./delivery.js";
 import type { ProtectionEvidence } from "./runtime-security.js";
 import type { Checked } from "./validate.js";
@@ -801,6 +802,12 @@ export interface RunView {
   detail: string | null;
   // Why this attempt was started (claimed, a revision, an answer, a question to answer, its team to review, a resume).
   wakeReason: string | null;
+  // The same, typed, and the class admission orders it by (scheduling.ts): a review never waits behind new work.
+  purpose: RunPurpose;
+  schedulingClass: SchedulingClass;
+  // What it waits on, as a code (reserved_for_reviews, concurrency, budget_cpu, employee_running ...): null while it
+  // waits on nothing.
+  waitingCode: string | null;
 }
 
 // A run (an attempt) of an assignment. `waiting_for_resources`: it could be admitted as configured, but CPU, memory,

@@ -173,6 +173,24 @@ export class JobQueue implements OnApplicationBootstrap, OnApplicationShutdown {
     return n > 0;
   }
 
+  // Deferred jobs whose wait condition cleared (e.g., an employee's desk became READY): run now instead of waiting out
+  // their defer. Only touches retry_wait rows scheduled in the future; a leased or finished job is untouched.
+  async wake(accountId: string, kind: string, dedupKeys: readonly string[]): Promise<number> {
+    if (dedupKeys.length === 0) return 0;
+    const n = await this.db.run("UPDATE workforce.jobs SET run_at = now(), updated_at = now() WHERE account_id = $1 AND kind = $2 AND dedup_key = ANY($3::text[]) AND state = 'retry_wait' AND run_at > now()", [accountId, kind, [...dedupKeys]]);
+    if (n > 0) this.db.afterCommit(() => this.kick());
+    return n;
+  }
+
+  // Same as wake, matching jobs by a top-level string field in payload (e.g. experienceId).
+  async wakePayload(accountId: string, kind: string, field: string, values: readonly string[]): Promise<number> {
+    if (!/^[a-zA-Z][a-zA-Z0-9_]{0,39}$/.test(field)) throw new Error(`invalid payload field: ${field}`);
+    if (values.length === 0) return 0;
+    const n = await this.db.run("UPDATE workforce.jobs SET run_at = now(), updated_at = now() WHERE account_id = $1 AND kind = $2 AND payload->>$3 = ANY($4::text[]) AND state = 'retry_wait' AND run_at > now()", [accountId, kind, field, [...values]]);
+    if (n > 0) this.db.afterCommit(() => this.kick());
+    return n;
+  }
+
   async get(accountId: string, id: string): Promise<JobRecord | null> {
     const row = await this.db.one("SELECT * FROM workforce.jobs WHERE account_id = $1 AND id = $2", [accountId, id]);
     return row === null ? null : jobOf(row);

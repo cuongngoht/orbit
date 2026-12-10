@@ -172,8 +172,11 @@ import { EXPERIENCE_INTAKE } from "./execution/application/experience-intake.por
 import { GRANT_USES } from "./execution/application/grant-uses.port.js";
 import { ExperienceIntakeService } from "./intelligence/application/experience-intake.js";
 import { ExperienceBroker } from "./intelligence/application/experience-broker.js";
+import { ExperienceLifecycle } from "./intelligence/application/experience-lifecycle.js";
 import { ExperiencePublisher } from "./intelligence/application/experience-publisher.js";
+import { ExperiencesService } from "./intelligence/application/experiences.service.js";
 import { ExperienceRepository } from "./intelligence/infrastructure/experiences.repository.js";
+import { ExperiencesController } from "./intelligence/presentation/experiences.controller.js";
 
 const PROVIDERS: Provider[] = [
   // runtime security (ADR 0063)
@@ -306,11 +309,14 @@ const PROVIDERS: Provider[] = [
   ExecutiveNotices,
   { provide: CONVERSATION_DISPATCH, useExisting: TurnRunner },
   // employee intelligence (0.8.2): the notes a hand-in takes, what its mission's end makes of them, the grants an
-  // attempt used, the notes a person accepted kept in their employee's desk, and what an employee recalls of them.
+  // attempt used, the notes a person accepted kept in their employee's desk, what an employee recalls of them, their
+  // lifecycle sweep, and what the owner inspects and moderates.
   ExperienceRepository,
   ExperiencePublisher,
   ExperienceIntakeService,
   ExperienceBroker,
+  ExperienceLifecycle,
+  ExperiencesService,
 ];
 
 @Module({})
@@ -357,8 +363,8 @@ export class OfficeModule {
       module: OfficeModule,
       imports: [GovernanceModule, ConnectionsModule, EmployeeAccessModule],
       providers: [...PROVIDERS, AttemptInputs, ...defaults, ...bindings],
-      controllers: [OfficeController, AppointmentsController, DeskController, MissionsController, SchedulesController, TemplatesController, EventSourcesController, AutomationGrantsController, TriggerRulesController, TriggerExecutionsController, HooksController, EmailController, DestinationsController, DeliveriesController, ServiceAccountsController, EnterpriseApiController, EnterpriseRequestsController, ToolsController, ExecutiveController, RuntimeSecurityController, DeadLettersController],
-      exports: [Outbox, EventDispatcher, JobQueue, ResourcesService, ExecutionWorker, SandboxProvisioner, MissionsService, SchedulesService, MissionTemplatesService, ArtifactStore, ResearchInputs, AttemptInputs, RuntimeSecurityService, RuntimeSecurityIngestion],
+      controllers: [OfficeController, AppointmentsController, DeskController, MissionsController, SchedulesController, TemplatesController, EventSourcesController, AutomationGrantsController, TriggerRulesController, TriggerExecutionsController, HooksController, EmailController, DestinationsController, DeliveriesController, ServiceAccountsController, EnterpriseApiController, EnterpriseRequestsController, ToolsController, ExecutiveController, RuntimeSecurityController, DeadLettersController, ExperiencesController],
+      exports: [Outbox, EventDispatcher, JobQueue, ResourcesService, ExecutionWorker, SandboxProvisioner, MissionsService, SchedulesService, MissionTemplatesService, ArtifactStore, ResearchInputs, AttemptInputs, RuntimeSecurityService, RuntimeSecurityIngestion, ExperienceLifecycle],
     };
   }
 }

@@ -71,9 +71,25 @@ export class ExperiencePublisher implements OnModuleInit {
     this.jobs.register({ kind: UNPUBLISH_JOB, deadlineMs: DEADLINE_MS, handle: (job) => this.unpublishJob(job) });
   }
 
-  // Inside the transaction that accepts a note: its keeping asked for, once.
-  async accepted(orbitId: string, id: string): Promise<void> {
-    await this.jobs.enqueue(orbitId, PUBLISH_JOB, `publish:${id}`, { experienceId: id });
+  // Inside the transaction that accepts or restores a note: its keeping asked for, once (`version`: set on restore so a
+  // previously published note gets a fresh job key).
+  async accepted(orbitId: string, id: string, version: number | null = null): Promise<void> {
+    const key = version === null ? `publish:${id}` : `publish:${id}:v${version}`;
+    await this.jobs.enqueue(orbitId, PUBLISH_JOB, key, { experienceId: id });
+  }
+
+  // Enqueue removal of a non-kept note's desk file (for lifecycle sweeps and owner moderation).
+  async removeFor(orbitId: string, id: string, version: number): Promise<void> {
+    await this.removeLater(orbitId, id, version);
+  }
+
+  // Wake any deferred publish/unpublish jobs for an employee's notes (called when its desk becomes READY).
+  async wakeEmployee(orbitId: string, employeeId: string): Promise<number> {
+    const ids = await this.experiences.idsOfEmployee(orbitId, employeeId);
+    if (ids.length === 0) return 0;
+    const pub = await this.jobs.wakePayload(orbitId, PUBLISH_JOB, "experienceId", ids);
+    const unpub = await this.jobs.wakePayload(orbitId, UNPUBLISH_JOB, "experienceId", ids);
+    return pub + unpub;
   }
 
   // ---- one note kept: prepared, written, settled ---------------------------------------------------------------------
@@ -193,12 +209,24 @@ export class ExperiencePublisher implements OnModuleInit {
 
   // ---- a kept note no longer recalled -------------------------------------------------------------------------------
 
-  // A kept note quarantined, saying why, and its file removed -- under its name's lock, then its own, in a transaction
-  // of its own. False: it was not kept (any more).
-  async quarantine(orbitId: string, id: string, reason: string): Promise<boolean> {
+  // A kept or accepted note quarantined, saying why, and its file removed -- under its name's lock, then its own, in a
+  // transaction of its own. False: it was not in `states` (any more).
+  async quarantine(orbitId: string, id: string, reason: string, states: readonly string[] = ["published", "active"]): Promise<boolean> {
     return this.db.tx(async () => {
       if ((await this.locked(orbitId, id, false)) === null) return false;
-      const v = await this.experiences.move(orbitId, id, ["published", "active"], "quarantined", reason, INTAKE_ACTOR, null, new Date());
+      const v = await this.experiences.move(orbitId, id, states, "quarantined", reason, INTAKE_ACTOR, null, new Date());
+      if (v === null) return false;
+      await this.removeLater(orbitId, id, v);
+      return true;
+    });
+  }
+
+  // A note retired by a lifecycle event (employee departed, desk deleted/frozen), under its name's lock, removing its
+  // desk file if one may exist.
+  async retireSystem(orbitId: string, id: string, reason: string, states: readonly string[] = ["accepted", "published", "active"]): Promise<boolean> {
+    return this.db.tx(async () => {
+      if ((await this.locked(orbitId, id, false)) === null) return false;
+      const v = await this.experiences.move(orbitId, id, states, "retired", reason, INTAKE_ACTOR, null, new Date());
       if (v === null) return false;
       await this.removeLater(orbitId, id, v);
       return true;

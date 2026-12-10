@@ -22,6 +22,11 @@ import type {
   EmployeeTemplate,
   EmploymentRequest,
   ExecutionDefaults,
+  ExperienceDetail,
+  ExperienceKind,
+  ExperiencePage,
+  ExperienceState,
+  ExperienceSummary,
   GrantDelegationRequest,
   HandOverRequest,
   HireEmployeeRequest,
@@ -157,6 +162,16 @@ export const office = {
   delivery: (deliveryId: string, signal?: AbortSignal) => get<DeliveryDetail>(`/api/deliveries/${id(deliveryId)}`, signal),
   // A person's word on a delivery, against the version of it they read.
   resolveDelivery: (d: DeliveryView, body: ResolveDeliveryRequest) => send<DeliveryView>("POST", `/api/deliveries/${id(d.id)}/resolve`, body, ifMatch(d.version)),
+  // An employee's experience notes (P6-4): list, inspect detail & history, quarantine, restore, retire.
+  experiences: (employeeId: string, q: { state?: ExperienceState | null; kind?: ExperienceKind | null; q?: string; cursor?: string | null }, signal?: AbortSignal) =>
+    get<ExperiencePage>(`/api/employees/${id(employeeId)}/experiences${query({ state: q.state, kind: q.kind, q: q.q?.trim(), cursor: q.cursor })}`, signal),
+  experience: (experienceId: string, signal?: AbortSignal) => get<ExperienceDetail>(`/api/experiences/${id(experienceId)}`, signal),
+  quarantineExperience: (e: Pick<ExperienceSummary, "id" | "version">, reason: string) =>
+    send<ExperienceDetail>("POST", `/api/experiences/${id(e.id)}/quarantine`, { reason }, ifMatch(e.version)),
+  retireExperience: (e: Pick<ExperienceSummary, "id" | "version">, reason: string) =>
+    send<ExperienceDetail>("POST", `/api/experiences/${id(e.id)}/retire`, { reason }, ifMatch(e.version)),
+  restoreExperience: (e: Pick<ExperienceSummary, "id" | "version">, reason: string) =>
+    send<ExperienceDetail>("POST", `/api/experiences/${id(e.id)}/restore`, { reason }, ifMatch(e.version)),
   artifactHref: (artifactId: string) => `/api/artifacts/${id(artifactId)}/content`,
 };
 

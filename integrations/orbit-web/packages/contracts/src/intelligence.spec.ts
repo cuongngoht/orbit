@@ -3,7 +3,7 @@
 // refused, each reason named, when it holds text that reads one way and runs another.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { EXPERIENCE_LIMITS, evidenceRefOf, evidenceText, experienceNameOf, noteBodyOf, noteQuoted, readExperienceNote } from "./intelligence.js";
+import { checkExperienceAction, EXPERIENCE_LIMITS, EXPERIENCE_REASON_MAX, evidenceRefOf, evidenceText, experienceNameOf, noteBodyOf, noteQuoted, readExperienceNote } from "./intelligence.js";
 
 const enc = (s: string): Uint8Array => new TextEncoder().encode(s);
 const header = (h: Record<string, unknown>): string => JSON.stringify({ kind: "lesson", title: "Check the quota first", summary: "A full desk refuses a publish.", ...h });
@@ -189,3 +189,14 @@ test("a kept note's text after its header is what the note was read to say -- wh
   assert.equal(noteBodyOf("  just text\n"), "just text");
   assert.equal(noteBodyOf("---\nafter"), "---\nafter");
 });
+
+test("owner experience moderation requires a bounded single-line printable reason", () => {
+  assert.deepEqual(checkExperienceAction({ reason: "  Outdated procedure  " }), { ok: true, value: { reason: "Outdated procedure" } });
+  assert.equal(checkExperienceAction(null).ok, false);
+  assert.equal(checkExperienceAction({}).ok, false);
+  assert.equal(checkExperienceAction({ reason: "   " }).ok, false);
+  assert.equal(checkExperienceAction({ reason: "a".repeat(EXPERIENCE_REASON_MAX + 1) }).ok, false);
+  assert.equal(checkExperienceAction({ reason: "line1\nline2" }).ok, false);
+  assert.equal(checkExperienceAction({ reason: "bad\u202ebidi" }).ok, false);
+});
+

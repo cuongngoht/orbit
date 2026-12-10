@@ -44,6 +44,7 @@ import {
 } from "@fluentui/react-components";
 import {
   ArrowCounterclockwise16Regular,
+  BookOpen16Regular,
   Box16Regular,
   Briefcase16Regular,
   ChevronDown16Regular,
@@ -76,6 +77,7 @@ import { AppointmentStateBadge } from "./AppointmentDialogs";
 import { AssignDialog } from "./AssignDialog";
 import { AvatarCustomizer } from "./AvatarCustomizer";
 import { AccessTab } from "./EmployeeAccessTab";
+import { EmployeeExperienceTab } from "./EmployeeExperienceTab";
 import { EmployeeRuntimeSecurityTab } from "./EmployeeRuntimeSecurityTab";
 import { useFloorPrefs } from "./floorPrefs";
 import { useConnections } from "../connections/AiConnectionsSection";
@@ -90,15 +92,16 @@ import { RunDetails } from "./RunDetails";
 
 type Go = (page: OfficePage, item?: string | null, tab?: string | null) => void;
 
-export const EMPLOYEE_TABS = ["profile", "work", "access", "resources", "employment", "security"] as const;
+export const EMPLOYEE_TABS = ["profile", "work", "experience", "access", "resources", "employment", "security"] as const;
 type EmployeeTab = (typeof EMPLOYEE_TABS)[number];
-const PRIMARY_EMPLOYEE_TABS: readonly EmployeeTab[] = ["profile", "work", "access"];
+const PRIMARY_EMPLOYEE_TABS: readonly EmployeeTab[] = ["profile", "work", "experience", "access"];
 type AdvancedTab = "resources" | "employment" | "security";
 const ADVANCED_EMPLOYEE_TABS: readonly AdvancedTab[] = ["resources", "employment", "security"];
 const isAdvanced = (tab: EmployeeTab): tab is AdvancedTab => (ADVANCED_EMPLOYEE_TABS as readonly string[]).includes(tab);
 const TAB_KEYS: Record<EmployeeTab, MessageKey> = {
   profile: "office.employee.tab.profile",
   work: "office.employee.tab.work",
+  experience: "office.employee.tab.experience",
   access: "office.employee.tab.access",
   resources: "office.employee.tab.resources",
   employment: "office.employee.tab.employment",
@@ -113,6 +116,7 @@ const ADVANCED_EMP_TAB_DESC: Record<AdvancedTab, MessageKey> = {
 const TAB_ICON: Record<EmployeeTab, ReactElement> = {
   profile: <Person16Regular />,
   work: <TaskListLtr20Regular />,
+  experience: <BookOpen16Regular />,
   access: <Key16Regular />,
   resources: <Box16Regular />,
   employment: <Briefcase16Regular />,
@@ -1703,6 +1707,7 @@ export function EmployeePage({ id, tab, go }: { id: string; tab: string | null; 
 
       {current === "profile" && <ProfileTab key={e.version} e={e} go={go} onSaved={saved} onLoadLatest={reload} />}
       {current === "work" && <WorkTab e={e} go={go} onAssign={() => setAssigning(true)} />}
+      {current === "experience" && <EmployeeExperienceTab employeeId={e.id} go={go} />}
       {current === "access" && <AccessTab e={e} onChanged={() => employee.reload()} />}
       {current === "resources" && <ResourcesTab key={e.version} e={e} onSaved={saved} onLoadLatest={reload} />}
       {current === "employment" && <EmploymentTab key={e.version} e={e} onSaved={saved} onLoadLatest={reload} />}

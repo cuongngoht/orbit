@@ -316,4 +316,26 @@ describe("durable jobs", () => {
     const listed = ((await (h.owner as Browser).get("/api/office/dead-letters")).body as DeadLetters).jobs.find((j) => j.id === id);
     assert.equal(JSON.stringify(listed).includes("hunter2hunter2"), false);
   });
+
+  test("wake and wakePayload move deferred jobs forward immediately", async () => {
+    let calls = 0;
+    jobs.register({
+      kind: "test.wake",
+      deadlineMs: 5000,
+      handle: async () => {
+        calls += 1;
+        if (calls <= 2) return { deferUntil: new Date(Date.now() + 3_600_000).toISOString() };
+        return undefined;
+      },
+    });
+    const a = await jobs.enqueue(accountId, "test.wake", "w-key", { tag: "t1" });
+    const b = await jobs.enqueue(accountId, "test.wake", "w-payload", { tag: "t2" });
+    await eventually(() => row(a.id), (r) => r?.state === "retry_wait");
+    await eventually(() => row(b.id), (r) => r?.state === "retry_wait");
+    assert.equal(await jobs.wake(accountId, "test.wake", ["w-key"]), 1);
+    await eventually(() => row(a.id), (r) => r?.state === "done");
+    assert.equal(await jobs.wakePayload(accountId, "test.wake", "tag", ["t2"]), 1);
+    await eventually(() => row(b.id), (r) => r?.state === "done");
+  });
 });
+

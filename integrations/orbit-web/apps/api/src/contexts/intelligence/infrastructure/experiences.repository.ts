@@ -2,9 +2,60 @@
 // what was taken never changes, only its state moves -- each move one line of its history, numbered by the record's
 // version, so two moves of one record are made one after the other by its row lock.
 import { Inject, Injectable } from "@nestjs/common";
-import { Db, jsonParam } from "../../../infra/db/db.js";
+import { noteBodyOf, type ExperienceCounts, type ExperienceEvidenceEntry, type ExperienceHistoryEntry, type ExperienceKind, type ExperienceState, type ExperienceSummary } from "@orbit-web/contracts";
+import { Db, jsonParam, type Param, type Row } from "../../../infra/db/db.js";
+import type { PageQuery } from "../../shared/application/paging.js";
 import { searchVectorOf } from "../domain/recall.js";
 import type { NoteToSettle, WorkFacts, MissionEnd } from "../domain/settlement.js";
+
+const iso = (v: unknown): string => (v instanceof Date ? v.toISOString() : String(v));
+
+function summaryOf(r: Row): ExperienceSummary {
+  return {
+    id: String(r.id),
+    employeeId: String(r.employee_id),
+    missionId: String(r.mission_id),
+    assignmentId: String(r.assignment_id),
+    runId: String(r.run_id),
+    revision: Number(r.handoff_revision),
+    name: String(r.name),
+    kind: r.kind === null ? null : (String(r.kind) as ExperienceKind),
+    title: r.title === null ? null : String(r.title),
+    summary: r.summary === null ? null : String(r.summary),
+    tags: (r.tags as string[] | null) ?? [],
+    dependencies: (r.dependencies as string[] | null) ?? [],
+    size: Number(r.size),
+    digest: r.content_digest === null ? null : String(r.content_digest),
+    state: String(r.state) as ExperienceState,
+    reason: r.reason === null ? null : String(r.reason),
+    createdAt: iso(r.created_at),
+    updatedAt: iso(r.updated_at),
+    version: Number(r.version),
+  };
+}
+
+export interface ExperienceFilter {
+  state?: ExperienceState | null;
+  kind?: ExperienceKind | null;
+  q?: string | null;
+}
+
+export interface ExperienceWithDeps {
+  id: string;
+  employeeId: string;
+  name: string;
+  state: ExperienceState;
+  dependencies: string[];
+}
+
+export interface OpenExperienceOfLeft {
+  id: string;
+  employeeId: string;
+  name: string;
+  state: ExperienceState;
+  employment: string | null;
+  sandbox: string | null;
+}
 
 export interface TakenNote {
   id: string;
@@ -352,5 +403,170 @@ export class ExperienceRepository {
        ON CONFLICT (account_id, run_id, scope) DO NOTHING`,
       [orbitId, run.id, run.employeeId, run.assignmentId, [...new Set(scopes)], at],
     );
+  }
+
+  // ---- owner inspection and lifecycle sweep (P6-4) -------------------------------------------------------------------
+
+  async employeeExists(orbitId: string, employeeId: string): Promise<boolean> {
+    const r = await this.db.one("SELECT 1 AS ok FROM workforce.employees WHERE account_id = $1 AND id = $2", [orbitId, employeeId]);
+    return r !== null;
+  }
+
+  // All note ids of an employee (used when waking deferred publish/unpublish jobs on SandboxReady).
+  async idsOfEmployee(orbitId: string, employeeId: string): Promise<string[]> {
+    const rows = await this.db.query("SELECT id FROM intelligence.experiences WHERE account_id = $1 AND employee_id = $2", [orbitId, employeeId]);
+    return rows.map((r) => String(r.id));
+  }
+
+  // Paginated list of one employee's experiences, newest updated first, plus total counts by state.
+  async page(orbitId: string, employeeId: string, filter: ExperienceFilter, paging: PageQuery): Promise<{ rows: ExperienceSummary[]; more: boolean; counts: ExperienceCounts }> {
+    const where: string[] = ["account_id = $1", "employee_id = $2"];
+    const params: Param[] = [orbitId, employeeId];
+    if (filter.state) {
+      params.push(filter.state);
+      where.push(`state = $${params.length}`);
+    }
+    if (filter.kind) {
+      params.push(filter.kind);
+      where.push(`kind = $${params.length}`);
+    }
+    if (filter.q) {
+      params.push(`%${filter.q.toLowerCase()}%`);
+      where.push(`(lower(name) LIKE $${params.length} OR lower(COALESCE(title, '')) LIKE $${params.length} OR lower(COALESCE(summary, '')) LIKE $${params.length})`);
+    }
+    if (paging.cursor !== null) {
+      params.push(paging.cursor.at, paging.cursor.id);
+      where.push(`(updated_at, id) < ($${params.length - 1}::timestamptz, $${params.length}::uuid)`);
+    }
+    params.push(paging.limit + 1);
+    const list = await this.db.query(
+      `SELECT id, employee_id, mission_id, assignment_id, run_id, handoff_revision, name, kind, title, summary, tags, dependencies, size, content_digest, state, reason, created_at, updated_at, version
+         FROM intelligence.experiences
+        WHERE ${where.join(" AND ")}
+        ORDER BY updated_at DESC, id DESC
+        LIMIT $${params.length}`,
+      params,
+    );
+    const more = list.length > paging.limit;
+    const rows = list.slice(0, paging.limit).map(summaryOf);
+    const counts = await this.countsOf(orbitId, employeeId);
+    return { rows, more, counts };
+  }
+
+  async countsOf(orbitId: string, employeeId: string): Promise<ExperienceCounts> {
+    const rows = await this.db.query("SELECT state, count(*)::int AS n FROM intelligence.experiences WHERE account_id = $1 AND employee_id = $2 GROUP BY state", [orbitId, employeeId]);
+    const by = new Map(rows.map((r) => [String(r.state), Number(r.n)]));
+    const n = (s: string): number => by.get(s) ?? 0;
+    const active = n("active");
+    const accepted = n("accepted");
+    const quarantined = n("quarantined");
+    const retired = n("retired");
+    const invalid = n("invalid");
+    const discarded = n("discarded");
+    const waiting = n("candidate") + n("validated") + n("published");
+    return { total: active + accepted + quarantined + retired + invalid + discarded + waiting, active, accepted, quarantined, retired, invalid, discarded, waiting };
+  }
+
+  // One note with its full text, resolved evidence and immutable history.
+  async detail(orbitId: string, id: string): Promise<{ summary: ExperienceSummary; content: string | null; body: string | null; evidence: ExperienceEvidenceEntry[]; history: ExperienceHistoryEntry[] } | null> {
+    const r = await this.db.one(
+      `SELECT id, employee_id, mission_id, assignment_id, run_id, handoff_revision, name, kind, title, summary, tags, evidence, dependencies, content, size, content_digest, state, reason, created_at, updated_at, version
+         FROM intelligence.experiences
+        WHERE account_id = $1 AND id = $2`,
+      [orbitId, id],
+    );
+    if (r === null) return null;
+    const histRows = await this.db.query(
+      "SELECT seq, state, reason, actor, decision_id, at FROM intelligence.experience_history WHERE account_id = $1 AND experience_id = $2 ORDER BY seq ASC",
+      [orbitId, id],
+    );
+    const content = r.content === null ? null : String(r.content);
+    const rawEvidence = Array.isArray(r.evidence) ? (r.evidence as ExperienceEvidenceEntry[]) : [];
+    const history: ExperienceHistoryEntry[] = histRows.map((h) => ({
+      seq: Number(h.seq),
+      state: String(h.state) as ExperienceState,
+      reason: String(h.reason),
+      actor: String(h.actor),
+      decisionId: h.decision_id === null ? null : String(h.decision_id),
+      at: iso(h.at),
+    }));
+    return { summary: summaryOf(r), content, body: content === null ? null : noteBodyOf(content), evidence: rawEvidence, history };
+  }
+
+  // Open notes (accepted, published, active) of an employee, for retirement when the employee leaves or its desk is deleted.
+  async openOfEmployee(orbitId: string, employeeId: string): Promise<{ id: string; name: string; state: ExperienceState }[]> {
+    const rows = await this.db.query(
+      "SELECT id, name, state FROM intelligence.experiences WHERE account_id = $1 AND employee_id = $2 AND state IN ('accepted', 'published', 'active') ORDER BY created_at, id",
+      [orbitId, employeeId],
+    );
+    return rows.map((r) => ({ id: String(r.id), name: String(r.name), state: String(r.state) as ExperienceState }));
+  }
+
+  // Open notes that rest on one or more grants (of one employee when named, else the whole account).
+  async withDependencies(orbitId: string, employeeId: string | null): Promise<ExperienceWithDeps[]> {
+    const rows =
+      employeeId === null
+        ? await this.db.query(
+            "SELECT id, employee_id, name, state, dependencies FROM intelligence.experiences WHERE account_id = $1 AND state IN ('accepted', 'published', 'active') AND cardinality(dependencies) > 0 ORDER BY employee_id, created_at, id",
+            [orbitId],
+          )
+        : await this.db.query(
+            "SELECT id, employee_id, name, state, dependencies FROM intelligence.experiences WHERE account_id = $1 AND employee_id = $2 AND state IN ('accepted', 'published', 'active') AND cardinality(dependencies) > 0 ORDER BY created_at, id",
+            [orbitId, employeeId],
+          );
+    return rows.map((r) => ({
+      id: String(r.id),
+      employeeId: String(r.employee_id),
+      name: String(r.name),
+      state: String(r.state) as ExperienceState,
+      dependencies: (r.dependencies as string[] | null) ?? [],
+    }));
+  }
+
+  // Open notes whose employee has left (archived/deleted) or whose desk was deleted/frozen.
+  async ofDepartedOrDeleted(orbitId: string): Promise<OpenExperienceOfLeft[]> {
+    const rows = await this.db.query(
+      `SELECT x.id, x.employee_id, x.name, x.state, e.employment, s.state AS sandbox_state
+         FROM intelligence.experiences x
+         LEFT JOIN workforce.employees e ON e.account_id = x.account_id AND e.id = x.employee_id
+         LEFT JOIN workforce.sandboxes s ON s.account_id = x.account_id AND s.employee_id = x.employee_id
+        WHERE x.account_id = $1 AND x.state IN ('accepted', 'published', 'active')
+          AND (e.employment IS NULL OR e.employment IN ('archived', 'deleted') OR s.state IS NULL OR s.state IN ('ARCHIVED', 'DELETING', 'DELETED'))
+        ORDER BY x.created_at, x.id`,
+      [orbitId],
+    );
+    return rows.map((r) => ({
+      id: String(r.id),
+      employeeId: String(r.employee_id),
+      name: String(r.name),
+      state: String(r.state) as ExperienceState,
+      employment: r.employment === null ? null : String(r.employment),
+      sandbox: r.sandbox_state === null ? null : String(r.sandbox_state),
+    }));
+  }
+
+  // Employees with deferred experience publish/unpublish jobs whose desk is now READY.
+  async readyDeskEmployeeIds(orbitId: string): Promise<string[]> {
+    const rows = await this.db.query(
+      `SELECT DISTINCT x.employee_id
+         FROM workforce.jobs j
+         JOIN intelligence.experiences x ON x.account_id = j.account_id AND x.id = (j.payload->>'experienceId')::uuid
+         JOIN workforce.sandboxes s ON s.account_id = x.account_id AND s.employee_id = x.employee_id
+        WHERE j.account_id = $1 AND j.kind IN ('experience.publish', 'experience.unpublish')
+          AND j.state = 'retry_wait' AND j.run_at > now()
+          AND s.state = 'READY'`,
+      [orbitId],
+    );
+    return rows.map((r) => String(r.employee_id));
+  }
+
+  // Accounts that currently hold any open note or deferred experience job (for deployment-wide sweep).
+  async accountsToSweep(): Promise<string[]> {
+    const rows = await this.db.query(
+      `SELECT DISTINCT account_id FROM intelligence.experiences WHERE state IN ('accepted', 'published', 'active')
+       UNION
+       SELECT DISTINCT account_id FROM workforce.jobs WHERE kind IN ('experience.publish', 'experience.unpublish') AND state = 'retry_wait' AND run_at > now()`,
+    );
+    return rows.map((r) => String(r.account_id));
   }
 }

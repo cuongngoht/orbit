@@ -51,6 +51,7 @@ export interface RetentionResult {
   signIns: number;
   outboundDrafts: number;
   outboundTexts: number;
+  grantUses: number;
 }
 
 const brief = (err: unknown): string => (err instanceof Error ? err.message : String(err)).slice(0, 300);
@@ -176,10 +177,20 @@ export class Maintenance implements OnModuleInit, OnApplicationBootstrap, OnAppl
           AND (account_id, id) IN (SELECT account_id, id FROM email.outbound WHERE body_text IS NOT NULL AND updated_at < $1 AND state = ANY($3::text[]) LIMIT ${BATCH})`,
       [outboundBefore, now.toISOString(), [...EMAIL_OUTBOUND_ENDED]],
     );
-    const result = { inbox, idempotencyKeys, jobs, rateWindows, eventFields, events, signIns, outboundDrafts, outboundTexts };
-    if (inbox + idempotencyKeys + jobs + rateWindows + eventFields + events + signIns + outboundDrafts + outboundTexts > 0) {
+    // Grant-use traces of long-ended missions (never while the mission is still open or its hand-ins could still settle).
+    const grantUses = await this.batched(
+      `DELETE FROM intelligence.grant_uses WHERE (account_id, run_id, scope) IN (
+         SELECT g.account_id, g.run_id, g.scope FROM intelligence.grant_uses g
+         JOIN workforce.assignments a ON a.account_id = g.account_id AND a.id = g.assignment_id
+         JOIN workforce.missions m ON m.account_id = a.account_id AND m.id = a.mission_id
+         WHERE g.first_used_at < $1 AND m.state <> 'open'
+         LIMIT ${BATCH})`,
+      [new Date(now.getTime() - EVENTS_KEPT_DAYS * DAY_MS).toISOString()],
+    );
+    const result = { inbox, idempotencyKeys, jobs, rateWindows, eventFields, events, signIns, outboundDrafts, outboundTexts, grantUses };
+    if (inbox + idempotencyKeys + jobs + rateWindows + eventFields + events + signIns + outboundDrafts + outboundTexts + grantUses > 0) {
       this.logger.log(
-        `retention removed ${inbox} handled-event record(s), ${idempotencyKeys} expired idempotency key(s), ${jobs} finished job(s), ${rateWindows} rate window(s), the fields of ${eventFields} incoming event(s), ${events} incoming event(s), ${signIns} unfinished mailbox sign-in(s), the text of ${outboundTexts} settled mail(s), and ended ${outboundDrafts} draft(s) nobody proposed`,
+        `retention removed ${inbox} handled-event record(s), ${idempotencyKeys} expired idempotency key(s), ${jobs} finished job(s), ${rateWindows} rate window(s), the fields of ${eventFields} incoming event(s), ${events} incoming event(s), ${signIns} unfinished mailbox sign-in(s), the text of ${outboundTexts} settled mail(s), ended ${outboundDrafts} draft(s) nobody proposed, and removed ${grantUses} old grant-use record(s)`,
       );
       await this.audit.record(systemContext("orbit-web", null), { type: "maintenance.retention", outcome: "removed", accountId: null, data: { ...result, inboxBefore, jobsBefore } });
     }

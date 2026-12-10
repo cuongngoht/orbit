@@ -226,3 +226,106 @@ export function readExperienceNote(bytes: Uint8Array): Checked<ExperienceNote> {
   if (errors.length > 0 || kind === undefined) return { ok: false, errors };
   return { ok: true, value: { kind, title, summary, tags, evidence, body, text } };
 }
+
+// ---- what the owner reads and decides about an employee's experience (P6-4) -----------------------------------------
+
+export const EXPERIENCE_KIND_TEXT: Record<ExperienceKind, string> = {
+  lesson: "Lesson",
+  procedure: "Procedure",
+  technique: "Technique",
+  failure_pattern: "Failure pattern",
+  tool_improvement: "Tool improvement",
+};
+
+export const EXPERIENCE_STATE_TEXT: Record<ExperienceState, string> = {
+  candidate: "Taken",
+  validated: "Waiting for mission",
+  invalid: "Invalid",
+  accepted: "Queued to keep",
+  discarded: "Discarded",
+  published: "Publishing",
+  active: "Active",
+  quarantined: "Quarantined",
+  retired: "Retired",
+};
+
+export interface ExperienceEvidenceEntry {
+  ref: string;
+  record: Record<string, unknown>;
+}
+
+export interface ExperienceSummary {
+  id: string;
+  employeeId: string;
+  missionId: string;
+  assignmentId: string;
+  runId: string;
+  revision: number;
+  name: string;
+  kind: ExperienceKind | null;
+  title: string | null;
+  summary: string | null;
+  tags: string[];
+  dependencies: string[];
+  size: number;
+  digest: string | null;
+  state: ExperienceState;
+  reason: string | null;
+  createdAt: string;
+  updatedAt: string;
+  version: number;
+}
+
+export interface ExperienceHistoryEntry {
+  seq: number;
+  state: ExperienceState;
+  reason: string;
+  actor: string;
+  decisionId: string | null;
+  at: string;
+}
+
+export interface ExperienceCounts {
+  total: number;
+  active: number;
+  accepted: number;
+  quarantined: number;
+  retired: number;
+  invalid: number;
+  discarded: number;
+  waiting: number;
+}
+
+export interface ExperiencePage {
+  items: ExperienceSummary[];
+  counts: ExperienceCounts;
+  nextCursor: string | null;
+}
+
+export interface ExperienceDetail {
+  experience: ExperienceSummary;
+  content: string | null;
+  body: string | null;
+  evidence: ExperienceEvidenceEntry[];
+  // What this note rests on that its employee is not let use right now.
+  ungrantedDependencies: string[];
+  history: ExperienceHistoryEntry[];
+}
+
+export const EXPERIENCE_REASON_MAX = 500;
+
+export interface ExperienceActionRequest {
+  reason: string;
+}
+
+export function checkExperienceAction(v: unknown): Checked<ExperienceActionRequest> {
+  if (!isRecord(v)) return { ok: false, errors: ["body must be an object"] };
+  const raw = v.reason;
+  if (typeof raw !== "string") return { ok: false, errors: ["reason must be text"] };
+  const reason = raw.trim();
+  if (reason.length === 0 || reason.length > EXPERIENCE_REASON_MAX) return { ok: false, errors: [`reason must be 1 to ${EXPERIENCE_REASON_MAX} characters`] };
+  if (LINE_UNSAFE.test(reason)) return { ok: false, errors: ["reason must be one line of printable text"] };
+  if (BIDI.test(reason)) return { ok: false, errors: ["reason holds a character that reverses or isolates text direction"] };
+  return { ok: true, value: { reason } };
+}
+

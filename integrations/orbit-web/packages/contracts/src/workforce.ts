@@ -1420,8 +1420,9 @@ export interface UpdateMissionTemplateRequest {
 
 // `automation` (0.8.2): mission templates, and what automation keeps beside them. `enterprise` (0.8.2): the service
 // accounts of the Enterprise API, their keys, and the requests external systems made. `email` (0.8.2): the account's
-// mailbox connections.
-export const OFFICE_AREAS = ["roster", "missions", "inbox", "schedules", "connections", "automation", "enterprise", "email"] as const;
+// mailbox connections. `intelligence` (0.8.2): an employee's kept notes. `objectives` (0.8.2): company objectives, key
+// results, evaluations and work proposals.
+export const OFFICE_AREAS = ["roster", "missions", "inbox", "schedules", "connections", "automation", "enterprise", "email", "intelligence", "objectives"] as const;
 export type OfficeArea = (typeof OFFICE_AREAS)[number];
 
 // An invalidation, never content: the page reads what it may read again. `version` is the account's office version

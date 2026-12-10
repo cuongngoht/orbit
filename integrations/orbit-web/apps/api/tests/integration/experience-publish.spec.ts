@@ -481,8 +481,10 @@ describe("experience: a note the owner accepted is written into its employee's d
     await accept(first.id);
     const [fromRecall] = (await settledAs(first.id, "active")) as [Note];
     await assertKept("Hoa", fromRecall);
-    // The grant revoked: neither is recalled -- each quarantined, naming it, and its file removed.
-    ok<EmployeeAccess>(await b.send("PUT", `/api/employees/${staff.Hoa?.id}/access`, { knowledge: [{ serverId: server.id, enabled: false }] }));
+    // The grant expired before the periodic sweep runs: neither is recalled -- ExperienceBroker catches it at recall
+    // time, quarantining each, naming the expired grant, and removing its file. (Immediate revocation via PUT /access
+    // is covered in experience-lifecycle.spec.ts.)
+    await h.sql("UPDATE workforce.connection_grants SET expires_at = now() - interval '1 minute' WHERE account_id = $1 AND grantee_id = $2 AND operation = $3", [account(), staff.Hoa?.id as string, `mcp:${server.id}.read`]);
     const second = await recall("Hoa", "hoa-2", [{ query: "howto recall" }, { query: "dates" }]);
     assert.equal(fenced(second.answers[0] as Answer), "None of your kept notes that match could be given back.\n\n2 matching notes are no longer recalled (their files in your desk were not what you kept, or they rest on what you are no longer let use): left out.");
     assert.deepEqual(titlesIn(fenced(second.answers[1] as Answer)), ["report-dates"]);

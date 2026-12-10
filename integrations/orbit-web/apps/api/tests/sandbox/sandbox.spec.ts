@@ -3,16 +3,22 @@
 // limits applied (docker inspect) and observed (the container's cgroup files) and behaving (an OOM kill, a fork loop
 // stopped); storage refusing a write past its quota (or said to be SOFT/UNSUPPORTED, with why); the connection's login
 // and another employee's desk invisible from the tool plane; no way out but the proxy; one attempt per dispatch key,
-// found again by a fresh process, stopped and removed -- removal read back. Skipped, saying why, without a runtime.
+// found again by a fresh process, stopped and removed -- removal read back; an employee's managed repository synced,
+// mounted read-only, cloned, promoted and kept against a moving upstream by real git in the workstation image. Skipped,
+// saying why, without a runtime.
 //
 //   npm run test:sandbox -w @orbit-web/api
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
 import { createHash, randomBytes, randomUUID } from "node:crypto";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { after, before, describe, test, type TestContext } from "node:test";
 import { DEFAULT_PRESETS, type ResourceProfile } from "@orbit-web/contracts";
 import { Allocator } from "../../src/allocator/allocator.js";
 import { allocatorServer } from "../../src/allocator/server.js";
-import type { AttemptHandle, AttemptSpec, HostCapabilities } from "../../src/contexts/execution/application/sandbox.port.js";
+import type { AttemptHandle, AttemptSpec, HostCapabilities, RepositoryPromoted, RepositorySynced, RepositoryTransfer } from "../../src/contexts/execution/application/sandbox.port.js";
 import { AllocatorClient } from "../../src/contexts/execution/infrastructure/sandbox/allocator-client.js";
 import { AllocatorError, experienceRefused } from "../../src/contexts/execution/infrastructure/sandbox/allocator-protocol.js";
 import type { ContainerSandboxProvider } from "../../src/contexts/execution/infrastructure/sandbox/container-provider.js";
@@ -463,6 +469,114 @@ print(len(pids), err)
     assert.deepEqual(await provider.putExperience(idsD(), M, note), experienceRefused("frozen"));
     assert.deepEqual(await provider.removeExperience(idsD(), [N]), { removed: [], frozen: true });
     assert.deepEqual((await provider.readExperience(idsD(), [N]))[0]?.data, note, "a frozen desk's notes are still read");
+  });
+
+  test("an employee's managed repository, in real containers: the upstream's own commits taken in by a worker with no network; nothing moved twice; a pack cut short changes nothing; an attempt sees it read-only and clones it; accepted work promoted and kept when the upstream moves against it; removed only once no workspace holds a clone", async (t: TestContext) => {
+    // An employee of its own; the upstream and the control plane's mirror are this host's git, as RepositoryMirror runs it.
+    const idsE = () => ({ orbitId: lab.orbitA, employeeId: "emp-e", sandboxId: "sbx-e" });
+    const REPO = randomUUID();
+    const committer = { name: "Nam", email: "emp-e@employees.orbit-web.invalid" };
+    const home = mkdtempSync(join(tmpdir(), "managed-repository-"));
+    const upstream = join(home, "upstream");
+    const mirror = join(home, "mirror.git");
+    const env = { ...process.env, GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: "/dev/null" };
+    const git = (cwd: string, args: string[], input?: string): string => {
+      const r = spawnSync("git", ["-c", "core.hooksPath=/dev/null", "-c", "user.name=Upstream Dev", "-c", "user.email=dev@upstream.example", ...args], { cwd, input, encoding: "utf8", env });
+      if (r.status !== 0) throw new Error(`git ${args.join(" ")}: ${r.stderr}`);
+      return r.stdout.trim();
+    };
+    const commit = (files: Record<string, string>, message: string): string => {
+      for (const [p, content] of Object.entries(files)) writeFileSync(join(upstream, p), content);
+      git(upstream, ["add", "-A"]);
+      git(upstream, ["commit", "-q", "--no-verify", "-m", message]);
+      return git(upstream, ["rev-parse", "HEAD"]);
+    };
+    // What a copy lacks (`have`: the upstream revision it holds), never thin, with the boundary commits the pack carries.
+    const handOver = (have: string | null): RepositoryTransfer => {
+      git(mirror, ["fetch", "--quiet", "--no-tags", "--depth=2", "--", `file://${upstream}`, "+refs/heads/main:refs/heads/main"]);
+      const tip = git(mirror, ["rev-parse", "refs/heads/main"]);
+      if (have === tip) return { tip, shallow: [], pack: Buffer.alloc(0) };
+      const revs = `${tip}\n${have === null ? "" : `^${have}\n`}`;
+      const pack = spawnSync("git", ["pack-objects", "--revs", "--stdout", "--quiet"], { cwd: mirror, input: revs, env }).stdout;
+      const commits = new Set(git(mirror, ["rev-list", "--stdin"], revs).split("\n").filter(Boolean));
+      const shallow = existsSync(join(mirror, "shallow")) ? readFileSync(join(mirror, "shallow"), "utf8").split("\n").filter((c) => commits.has(c)) : [];
+      return { tip, shallow, pack };
+    };
+    const synced = (r: RepositorySynced): Extract<RepositorySynced, { synced: true }> => {
+      assert.equal(r.synced, true, JSON.stringify(r));
+      return r as Extract<RepositorySynced, { synced: true }>;
+    };
+    try {
+      mkdirSync(upstream);
+      git(upstream, ["init", "-q", "-b", "main"]);
+      const tips = [1, 2, 3].map((n) => commit({ [`${n}.txt`]: `${n}\n`, ...(n === 1 ? { "app.txt": "alpha\nbeta\ngamma\n" } : {}) }, `upstream ${n}`));
+      git(home, ["init", "-q", "--bare", mirror]);
+      assert.equal((await timed("provision E", () => provider.provisionEmployee(idsE(), { deskMiB: 256, cacheMiB: 0 }))).state, "READY");
+
+      // First use: the upstream's own commits, two deep, its boundary kept.
+      const first = handOver(null);
+      const made = synced(await timed("first sync", () => provider.syncRepository(idsE(), REPO, "main", 64, first)));
+      assert.deepEqual([made.created, made.transferred, made.state, made.upstream, made.local, made.ahead, made.behind, made.shallow], [true, true, "READY", tips[2], tips[2], 0, 0, 1]);
+      // The upstream did not move: nothing handed over, nothing taken in.
+      const again = handOver(tips[2] as string);
+      assert.equal(again.pack.length, 0);
+      const kept = synced(await timed("sync, upstream unchanged", () => provider.syncRepository(idsE(), REPO, "main", 64, again)));
+      assert.deepEqual([kept.created, kept.transferred, kept.state, kept.upstream, kept.local], [false, false, "READY", tips[2], tips[2]]);
+      assert.ok(made.bytes > 0, "what the copy takes on disk, as the worker measured it (the control plane accounts it)");
+
+      // An attempt given it: read-only where it is mounted, a clone in the work tree that borrows its objects -- and no
+      // credential anywhere in either.
+      await provider.prepareWorkspace(idsE(), "asg-e", 256);
+      const clones = await timed("clone into the work tree", () => provider.cloneRepositories(idsE(), "asg-e", [{ id: REPO, leaf: "app", branch: "main" }], committer));
+      assert.deepEqual(clones.map((c) => [c.leaf, c.cloned, c.head, c.upstream]), [["app", true, tips[2], tips[2]]]);
+      const he = await timed("start attempt (repository)", () => provider.startAttempt(spec(idsE(), "run-e:1", "asg-e", { repositories: [{ id: REPO, leaf: "app" }] })));
+      await provider.open(he);
+      const looked = await run(lab, provider, he, [
+        "cd /work/repos/app",
+        "git rev-parse HEAD upstream/main",
+        "git log --format=%an -1",
+        "touch /repos/app.git/x 2>/dev/null && echo writable || echo read-only",
+        "git config --get remote.managed.url",
+        "cat .git/objects/info/alternates",
+        "grep -ciE 'url *=|extraheader|credential|token|password' /repos/app.git/config || true",
+      ].join("; "));
+      assert.deepEqual(looked.stdout.trim().split("\n"), [tips[2], tips[2], "Upstream Dev", "read-only", "/repos/app.git", "/repos/app.git/objects", "0"], looked.stderr);
+      const worked = await run(lab, provider, he, "cd /work/repos/app && printf 'alpha\\nbeta, as the employee wrote it\\ngamma\\n' > app.txt && git commit -q -am 'employee work' && git rev-parse HEAD && git log --format='%an <%ae>' -1");
+      const [own, author] = worked.stdout.trim().split("\n");
+      assert.match(String(own), /^[0-9a-f]{40}$/, worked.stderr);
+      assert.equal(author, `${committer.name} <${committer.email}>`);
+      await provider.stop(he, 1000);
+      assert.equal((await provider.remove(he)).gone, true);
+
+      // Accepted: promoted into the local line, the line it replaced kept.
+      const promoted = await timed("promote", () => provider.promoteRepository(idsE(), "asg-e", { id: REPO, leaf: "app", branch: "main", version: 1, waiting: [] }, committer));
+      assert.equal(promoted.refusal, null, JSON.stringify(promoted));
+      const p = promoted as Extract<RepositoryPromoted, { refusal: null }>;
+      assert.deepEqual([p.promoted, p.how, p.state, p.commit, p.previous, p.local, p.ahead, p.behind], [true, "fast-forward", "LOCAL_CHANGES", own, tips[2], own, 1, 0]);
+
+      // The upstream moves against it. A pack cut short in transfer takes nothing in and moves nothing.
+      const tip4 = commit({ "app.txt": "alpha\nbeta, as upstream wrote it\ngamma\n" }, "upstream 4");
+      const moved = handOver(tips[2] as string);
+      t.diagnostic(`bytes handed over: first use ${first.pack.length}, upstream unchanged ${again.pack.length}, one upstream commit ${moved.pack.length}`);
+      assert.ok(moved.pack.length > 0 && moved.pack.length < first.pack.length, "only what the copy lacks");
+      const cut = { ...moved, pack: moved.pack.subarray(0, Math.floor(moved.pack.length / 2)) };
+      const broken = await provider.syncRepository(idsE(), REPO, "main", 64, cut).then((r) => JSON.stringify(r), (e: unknown) => String(e));
+      assert.doesNotMatch(broken, /"synced":true/, broken);
+      const still = synced(await provider.syncRepository(idsE(), REPO, "main", 64, { tip: tips[2] as string, shallow: [], pack: Buffer.alloc(0) }));
+      assert.deepEqual([still.transferred, still.upstream, still.local, still.state], [false, tips[2], own, "LOCAL_CHANGES"], "the cut transfer moved nothing");
+      // Whole, it arrives -- the upstream's real commit id -- and the accepted work is kept: a conflict, said, never resolved.
+      const after = synced(await timed("sync, upstream moved", () => provider.syncRepository(idsE(), REPO, "main", 64, moved)));
+      assert.deepEqual([after.transferred, after.upstream, after.local, after.state, after.ahead, after.behind], [true, tip4, own, "CONFLICTED", 1, 1]);
+
+      // Removed only once no workspace holds a clone of it, read back.
+      const held = await provider.removeRepository(idsE(), REPO);
+      assert.deepEqual([held.gone, /asg-e/.test(held.detail)], [false, true], held.detail);
+      assert.equal((await provider.removeWorkspace(idsE(), "asg-e")).gone, true);
+      const gone = await provider.removeRepository(idsE(), REPO);
+      assert.equal(gone.gone, true, gone.detail);
+    } finally {
+      rmSync(home, { recursive: true, force: true });
+    }
   });
 
   test("an archived employee's sandbox is frozen: no new workspace", async () => {

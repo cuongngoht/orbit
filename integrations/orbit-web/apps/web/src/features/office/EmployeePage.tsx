@@ -46,6 +46,7 @@ import {
   ArrowCounterclockwise16Regular,
   BookOpen16Regular,
   Box16Regular,
+  BranchFork16Regular,
   Briefcase16Regular,
   ChevronDown16Regular,
   ChevronRight16Regular,
@@ -80,6 +81,7 @@ import { AvatarCustomizer } from "./AvatarCustomizer";
 import { AccessTab } from "./EmployeeAccessTab";
 import { EmployeeExperienceTab } from "./EmployeeExperienceTab";
 import { EmployeePerformanceTab } from "./EmployeePerformanceTab";
+import { EmployeeRepositoriesTab } from "./EmployeeRepositoriesTab";
 import { EmployeeRuntimeSecurityTab } from "./EmployeeRuntimeSecurityTab";
 import { useFloorPrefs } from "./floorPrefs";
 import { useConnections } from "../connections/AiConnectionsSection";
@@ -94,15 +96,16 @@ import { RunDetails } from "./RunDetails";
 
 type Go = (page: OfficePage, item?: string | null, tab?: string | null) => void;
 
-export const EMPLOYEE_TABS = ["profile", "work", "experience", "performance", "access", "resources", "employment", "security"] as const;
+export const EMPLOYEE_TABS = ["profile", "work", "repositories", "experience", "performance", "access", "resources", "employment", "security"] as const;
 type EmployeeTab = (typeof EMPLOYEE_TABS)[number];
-const PRIMARY_EMPLOYEE_TABS: readonly EmployeeTab[] = ["profile", "work", "experience", "performance", "access"];
+const PRIMARY_EMPLOYEE_TABS: readonly EmployeeTab[] = ["profile", "work", "repositories", "experience", "performance", "access"];
 type AdvancedTab = "resources" | "employment" | "security";
 const ADVANCED_EMPLOYEE_TABS: readonly AdvancedTab[] = ["resources", "employment", "security"];
 const isAdvanced = (tab: EmployeeTab): tab is AdvancedTab => (ADVANCED_EMPLOYEE_TABS as readonly string[]).includes(tab);
 const TAB_KEYS: Record<EmployeeTab, MessageKey> = {
   profile: "office.employee.tab.profile",
   work: "office.employee.tab.work",
+  repositories: "office.employee.tab.repositories",
   experience: "office.employee.tab.experience",
   performance: "office.employee.tab.performance",
   access: "office.employee.tab.access",
@@ -119,6 +122,7 @@ const ADVANCED_EMP_TAB_DESC: Record<AdvancedTab, MessageKey> = {
 const TAB_ICON: Record<EmployeeTab, ReactElement> = {
   profile: <Person16Regular />,
   work: <TaskListLtr20Regular />,
+  repositories: <BranchFork16Regular />,
   experience: <BookOpen16Regular />,
   performance: <DataTrending16Regular />,
   access: <Key16Regular />,
@@ -1711,6 +1715,7 @@ export function EmployeePage({ id, tab, go }: { id: string; tab: string | null; 
 
       {current === "profile" && <ProfileTab key={e.version} e={e} go={go} onSaved={saved} onLoadLatest={reload} />}
       {current === "work" && <WorkTab e={e} go={go} onAssign={() => setAssigning(true)} />}
+      {current === "repositories" && <EmployeeRepositoriesTab e={e} go={go} />}
       {current === "experience" && <EmployeeExperienceTab employeeId={e.id} go={go} />}
       {current === "performance" && <EmployeePerformanceTab employeeId={e.id} />}
       {current === "access" && <AccessTab e={e} onChanged={() => employee.reload()} />}

@@ -4,8 +4,13 @@
 // once, read live -- never copied into the employees, so a new member holds it and a transferred one loses it), and the
 // mailboxes its members read (unless an employee's own grant says otherwise). The company's ceiling caps all of it and
 // its mandatory restrictions win; an employee's own restriction or a person's exception is set on that employee's page.
+// Then its execution defaults (what it leaves unset said as the company's), the resources it draws on (the company's
+// budget: a department holds none of its own) with what its employees are doing now, and the policy its employees are
+// held to -- the company's, and its own revision if it has one -- kept in Governance. An archived department is read
+// only: the API refuses every change to it (its responsibilities, access, mailboxes and defaults), so none is offered --
+// each section shows what it was left with, and nothing to save.
 import { Badge, Button, Field, Link, MessageBar, MessageBarBody, Spinner, Tab, TabList, Text, Textarea, makeStyles } from "@fluentui/react-components";
-import { ShieldLock16Regular } from "@fluentui/react-icons";
+import { Archive16Regular, ShieldLock16Regular } from "@fluentui/react-icons";
 import { WORKFORCE_LIMITS, type Department, type DepartmentAccess, type Roster } from "@orbit-web/contracts";
 import { useState } from "react";
 import { officeHref, type OfficeGo } from "../../hooks/useHashRoute";
@@ -15,10 +20,18 @@ import { AccessRules, resourcesOf } from "./AccessRules";
 import { office, wholeRoster } from "./api";
 import { MailboxGrants } from "./EmployeeMailboxes";
 import { Callout, ProblemBar, useAction, useOfficeStyles } from "./parts";
+import { DepartmentPolicySection, DepartmentResourcesSection, ExecutionDefaultsSection } from "./SettingsSections";
 
-export const DEPARTMENT_SECTIONS = ["overview", "access", "mailboxes"] as const;
+export const DEPARTMENT_SECTIONS = ["overview", "access", "mailboxes", "execution", "resources", "policy"] as const;
 type DepartmentSection = (typeof DEPARTMENT_SECTIONS)[number];
-const SECTION_KEYS: Record<DepartmentSection, MessageKey> = { overview: "office.department.section.overview", access: "office.department.section.access", mailboxes: "office.department.section.mailboxes" };
+const SECTION_KEYS: Record<DepartmentSection, MessageKey> = {
+  overview: "office.department.section.overview",
+  access: "office.department.section.access",
+  mailboxes: "office.department.section.mailboxes",
+  execution: "office.department.section.execution",
+  resources: "office.department.section.resources",
+  policy: "office.department.section.policy",
+};
 
 const useStyles = makeStyles({
   members: { display: "flex", flexWrap: "wrap", gap: "6px 12px", minWidth: 0 },
@@ -37,13 +50,15 @@ function Responsibilities({ department, onSaved }: { department: Department; onS
   return (
     <section className={o.card} aria-label={t("office.department.responsibilitiesTitle")}>
       <Field label={t("office.department.responsibilitiesTitle")} hint={t("office.department.responsibilitiesHint")}>
-        <Textarea value={text} resize="vertical" maxLength={WORKFORCE_LIMITS.responsibilitiesLength} onChange={(_, d) => setText(d.value)} />
+        <Textarea value={text} resize="vertical" readOnly={department.archived} maxLength={WORKFORCE_LIMITS.responsibilitiesLength} onChange={(_, d) => setText(d.value)} />
       </Field>
-      <div className={o.row}>
-        <Button appearance="primary" size="small" disabled={act.busy || unchanged} onClick={() => void save()}>
-          {t("office.department.save")}
-        </Button>
-      </div>
+      {!department.archived && (
+        <div className={o.row}>
+          <Button appearance="primary" size="small" disabled={act.busy || unchanged} onClick={() => void save()}>
+            {t("office.department.save")}
+          </Button>
+        </div>
+      )}
       <ProblemBar problem={act.problem} />
     </section>
   );
@@ -88,13 +103,20 @@ export function DepartmentSettingsPage({ id, section, go }: { id: string; sectio
           {department.manager !== null ? t("office.department.managedBy", { name: department.manager.name }) : t("office.department.noManager")} · {t(department.members === 1 ? "office.department.memberCountOne" : "office.department.memberCountMany", { count: department.members })}
         </Text>
       </section>
-      <TabList selectedValue={current} onTabSelect={(_, d) => go("department", id, d.value as string)} aria-label={t("office.department.tabsAria")}>
-        {DEPARTMENT_SECTIONS.map((k) => (
-          <Tab key={k} value={k}>
-            {t(SECTION_KEYS[k])}
-          </Tab>
-        ))}
-      </TabList>
+      {department.archived && (
+        <Callout tone="info" icon={<Archive16Regular />}>
+          {t("office.department.archivedReadOnly", { name: department.name })}
+        </Callout>
+      )}
+      <div className={`${o.tabStrip} orbit-hscroll`}>
+        <TabList selectedValue={current} onTabSelect={(_, d) => go("department", id, d.value as string)} aria-label={t("office.department.tabsAria")}>
+          {DEPARTMENT_SECTIONS.map((k) => (
+            <Tab key={k} value={k}>
+              {t(SECTION_KEYS[k])}
+            </Tab>
+          ))}
+        </TabList>
+      </div>
       {current === "overview" && (
         <>
           <Responsibilities key={department.version} department={department} onSaved={() => void roster.reload()} />
@@ -126,10 +148,13 @@ export function DepartmentSettingsPage({ id, section, go }: { id: string; sectio
               {t("office.access.companyLink")}
             </Link>
           </Callout>
-          <AccessRules scope="department" path={`/api/departments/${id}/access`} resources={resourcesOf(access.data.effective)} rules={access.data.rules} effective={access.data.effective} onSaved={access.reload} />
+          <AccessRules scope="department" path={`/api/departments/${id}/access`} resources={resourcesOf(access.data.effective)} rules={access.data.rules} effective={access.data.effective} readOnly={department.archived} onSaved={access.reload} />
         </section>
       )}
-      {current === "mailboxes" && <MailboxGrants key={access.loadedAt ?? ""} holder={{ kind: "department", id, name: department.name }} start={access.data.mailboxes} />}
+      {current === "mailboxes" && <MailboxGrants key={access.loadedAt ?? ""} holder={{ kind: "department", id, name: department.name }} start={access.data.mailboxes} readOnly={department.archived} />}
+      {current === "execution" && <ExecutionDefaultsSection key={department.version} target={{ kind: "department", department, company: roster.data?.office?.defaults ?? {} }} onSaved={() => void roster.reload()} />}
+      {current === "resources" && <DepartmentResourcesSection department={department} members={members} />}
+      {current === "policy" && <DepartmentPolicySection department={department} />}
     </div>
   );
 }

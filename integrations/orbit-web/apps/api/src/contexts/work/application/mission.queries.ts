@@ -5,7 +5,9 @@
 import { Inject, Injectable, Optional } from "@nestjs/common";
 import { MISSION_REPOSITORIES, type MissionRepositories } from "./mission-repositories.port.js";
 import {
+  ADMISSION_WAIT_STATES,
   isWorkforceId,
+  type AdmissionWaitState,
   type AssignmentAction,
   type AssignmentState,
   type AssignmentSummary,
@@ -19,6 +21,7 @@ import {
   type Inbox,
   type InboxCategory,
   type InboxKind,
+  type MissionAdmission,
   type MissionDetail,
   type MissionList,
   type MissionMessages,
@@ -93,8 +96,21 @@ export function redactQueuedBehind(q: QueuedBehind | null, accessible: boolean):
   return { accessible: false, assignmentId: null, missionId: null, title: null, state: null, waitingOn: null, ownerAction: null };
 }
 
+// What an assignment is called: a part by its own title (the first line of its brief), the root by its mission's.
+export function assignmentTitle(parentId: string | null, missionTitle: string, goal: string): string {
+  return parentId === null ? missionTitle : (goal.split("\n")[0] ?? missionTitle).slice(0, 120);
+}
+
+// What an assigned root waits for before it starts: admission's own words when its run waits (0.8.2) -- held so that
+// reviews start first, a budget or the host in use, or never as configured -- else only that resources come first.
+function startsWhen(name: string, w: MissionAdmission | null): string {
+  if (w?.runState === "waiting_for_resources") return `${name} has not started yet. ${w.waitingReason ?? "Its attempt waits for resources."}`;
+  if (w?.runState === "unschedulable") return [`${name} cannot start as configured.`, w.waitingReason, "Needs me says what would let it."].filter((x) => x !== null && x !== "").join(" ");
+  return `${name} starts as soon as resources are free.`;
+}
+
 // The next thing that has to happen for a mission, in words.
-function nextActionOf(a: AssignmentSummary, queuedBehind: QueuedBehind | null = null): string | null {
+function nextActionOf(a: AssignmentSummary, queuedBehind: QueuedBehind | null = null, admission: MissionAdmission | null = null): string | null {
   switch (a.state) {
     case "QUEUED": {
       if (queuedBehind !== null && queuedBehind.accessible && queuedBehind.title !== null) {
@@ -105,7 +121,7 @@ function nextActionOf(a: AssignmentSummary, queuedBehind: QueuedBehind | null = 
       return `Waits for ${a.employeeName} to finish their current work.`;
     }
     case "ASSIGNED":
-      return `${a.employeeName} starts as soon as resources are free.`;
+      return startsWhen(a.employeeName, admission);
     case "RUNNING":
       return `${a.employeeName} is working on it.`;
     case "AWAITING_ACCEPTANCE":
@@ -286,12 +302,13 @@ export class MissionQueries {
     const slice = rows.slice(0, PAGE);
     const queuedEmployeeIds = [...new Set(slice.filter((r) => s(r.state) === "QUEUED").map((r) => s(r.employee_id)))];
     const blockers = await this.queuedBehindOf(orbitId, queuedEmployeeIds);
-    const page = slice.map((r) => this.missionSummaryOf(r, s(r.state) === "QUEUED" ? (blockers.get(s(r.employee_id)) ?? null) : null));
+    const admissions = await this.admissionOf(orbitId, slice.map((r) => s(r.id)));
+    const page = slice.map((r) => this.missionSummaryOf(r, s(r.state) === "QUEUED" ? (blockers.get(s(r.employee_id)) ?? null) : null, admissions.get(s(r.id)) ?? null));
     const last = rows.length > PAGE ? rows[PAGE - 1] : undefined;
     return { missions: page, nextCursor: last === undefined ? null : `${new Date(s(last.m_updated)).toISOString()}|${s(last.m_id)}`, version, asOf: new Date().toISOString() };
   }
 
-  private missionSummaryOf(r: Row, queuedBehind: QueuedBehind | null = null): MissionSummary {
+  private missionSummaryOf(r: Row, queuedBehind: QueuedBehind | null = null, admission: MissionAdmission | null = null): MissionSummary {
     const assignment = summaryOf(r);
     return {
       id: s(r.m_id),
@@ -300,12 +317,28 @@ export class MissionQueries {
       state: s(r.m_state) as MissionSummary["state"],
       assignment,
       deadline: sn(r.m_deadline),
-      nextAction: nextActionOf(assignment, queuedBehind),
+      nextAction: nextActionOf(assignment, queuedBehind, admission),
       ...(queuedBehind !== null ? { queuedBehind } : {}),
+      admission,
       scheduleId: sn(r.schedule_id),
       createdAt: s(r.m_created),
       updatedAt: s(r.m_updated),
     };
+  }
+
+  // What admission said of the run each of these assignments waits with before it starts (0.8.2): an assignment has at
+  // most one run asked for and not started (one_pending_run), so at most one row each.
+  private async admissionOf(orbitId: string, assignmentIds: readonly string[]): Promise<Map<string, MissionAdmission>> {
+    const out = new Map<string, MissionAdmission>();
+    if (assignmentIds.length === 0) return out;
+    const rows = await this.db.query(
+      `SELECT assignment_id, state, waiting_code, waiting_reason, waiting_since
+       FROM workforce.runs
+       WHERE account_id = $1 AND assignment_id = ANY($2::uuid[]) AND state = ANY($3::text[])`,
+      [orbitId, [...assignmentIds], [...ADMISSION_WAIT_STATES]],
+    );
+    for (const r of rows) out.set(s(r.assignment_id), { runState: s(r.state) as AdmissionWaitState, waitingCode: sn(r.waiting_code), waitingReason: sn(r.waiting_reason), waitingSince: r.waiting_since === null ? null : new Date(s(r.waiting_since)).toISOString() });
+    return out;
   }
 
   // For QUEUED assignments, looks up the assignment currently holding each employee's reservation in THIS account
@@ -401,7 +434,7 @@ export class MissionQueries {
       return {
         ...base,
         // A part is named by its own title (the first line of its brief), the root by its mission's.
-        title: parentId === null ? base.title : (brief.goal.split("\n")[0] ?? base.title).slice(0, 120),
+        title: assignmentTitle(parentId, base.title, brief.goal),
         parentId,
         unitKey: sn(r.unit_key),
         target: r.target_kind === null ? null : { kind: s(r.target_kind) as "employee" | "department" | "ceo", departmentId: targetDepartment, departmentName: targetDepartment === null ? null : (departments.get(targetDepartment) ?? null), appointmentId: sn(r.target_appointment_id), appointmentRevision: r.target_appointment_revision === null ? null : Number(r.target_appointment_revision) },
@@ -425,6 +458,7 @@ export class MissionQueries {
     if (root === undefined) throw missing("Mission");
     const handoffs = await this.handoffsOf(orbitId, assignments);
     const queuedBehind = root.state === "QUEUED" ? ((await this.queuedBehindOf(orbitId, [root.employeeId])).get(root.employeeId) ?? null) : null;
+    const admission = (await this.admissionOf(orbitId, [root.id])).get(root.id) ?? null;
     return {
       id: s(m.id),
       title: s(m.title),
@@ -436,8 +470,9 @@ export class MissionQueries {
       dataShares: await this.team.missionShares(orbitId, missionId),
       assignment: root,
       deadline: sn(m.deadline),
-      nextAction: nextActionOf(root, queuedBehind),
+      nextAction: nextActionOf(root, queuedBehind, admission),
       ...(queuedBehind !== null ? { queuedBehind } : {}),
+      admission,
       scheduleId: sn(m.schedule_id),
       createdAt: s(m.created_at),
       updatedAt: s(m.updated_at),

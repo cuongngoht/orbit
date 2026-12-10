@@ -67,6 +67,7 @@ import { DestinationsController } from "./delivery/presentation/destinations.con
 import { DESTINATION_CHECK } from "./work/application/destination-check.port.js";
 import { NoticesService } from "./work/application/notices.service.js";
 import { MissionQueries } from "./work/application/mission.queries.js";
+import { PendingReviewsQueries } from "./work/application/pending-reviews.queries.js";
 import { SchedulesService } from "./work/application/schedules.service.js";
 import { MissionTemplatesService } from "./work/application/mission-templates.service.js";
 import { AttemptDataService } from "./work/application/attempt-data.service.js";
@@ -81,6 +82,7 @@ import { DecisionRepository } from "./work/infrastructure/decisions.js";
 import { AssignmentRepository, HandoffRepository, MissionRepository } from "./work/infrastructure/repositories.js";
 import { SourcesCheck } from "./work/infrastructure/sources.check.js";
 import { MissionsController } from "./work/presentation/missions.controller.js";
+import { ReviewsController } from "./work/presentation/reviews.controller.js";
 import { SchedulesController } from "./work/presentation/schedules.controller.js";
 import { TemplatesController } from "./work/presentation/templates.controller.js";
 import { EnterpriseReadsService } from "./enterprise/application/external-reads.service.js";
@@ -227,6 +229,7 @@ const PROVIDERS: Provider[] = [
   SourcesCheck,
   MissionsService,
   MissionQueries,
+  PendingReviewsQueries,
   SchedulesService,
   MissionTemplatesService,
   MissionTemplateRepository,
@@ -391,7 +394,7 @@ export class OfficeModule {
       module: OfficeModule,
       imports: [GovernanceModule, ConnectionsModule, EmployeeAccessModule],
       providers: [...PROVIDERS, AttemptInputs, ...defaults, ...bindings],
-      controllers: [OfficeController, AppointmentsController, DeskController, RepositoriesController, MissionsController, SchedulesController, TemplatesController, EventSourcesController, AutomationGrantsController, TriggerRulesController, TriggerExecutionsController, HooksController, EmailController, DestinationsController, DeliveriesController, ServiceAccountsController, EnterpriseApiController, EnterpriseRequestsController, ToolsController, ExecutiveController, RuntimeSecurityController, DeadLettersController, ExperiencesController, PerformanceController, ObjectivesController, RecordsController],
+      controllers: [OfficeController, AppointmentsController, DeskController, RepositoriesController, MissionsController, ReviewsController, SchedulesController, TemplatesController, EventSourcesController, AutomationGrantsController, TriggerRulesController, TriggerExecutionsController, HooksController, EmailController, DestinationsController, DeliveriesController, ServiceAccountsController, EnterpriseApiController, EnterpriseRequestsController, ToolsController, ExecutiveController, RuntimeSecurityController, DeadLettersController, ExperiencesController, PerformanceController, ObjectivesController, RecordsController],
       exports: [Outbox, EventDispatcher, JobQueue, ResourcesService, ExecutionWorker, SandboxProvisioner, MissionsService, SchedulesService, MissionTemplatesService, ArtifactStore, ResearchInputs, AttemptInputs, RuntimeSecurityService, RuntimeSecurityIngestion, ExperienceLifecycle, PerformanceService, ObjectivesService, ObjectiveEvaluator, RecordsService],
     };
   }

@@ -11,6 +11,10 @@
 // NOTICES (0.8.2) are apart from the decisions: a report delivered to the owner is read and marked as read, never
 // decided, and never counted among what waits for a decision. A live re-read keeps the pages loaded and the place in the
 // list; another tab or category is another read, never shown under this one.
+//
+// THE TEAM'S REVIEWS (0.8.2): beside the owner's own decisions (all, or the reviews), the hand-ins the team's leads
+// review -- none waits for the owner, but each says why its review has not happened yet, and what the owner must decide
+// first if anything -- and how much new work is held back for them (PendingReviews.tsx).
 import { Badge, Button, Field, Link, MessageBar, MessageBarBody, Spinner, Tab, TabList, Text, Textarea, makeStyles, mergeClasses, shorthands, tokens } from "@fluentui/react-components";
 import { Clock16Regular } from "@fluentui/react-icons";
 import { ShieldClearIcon } from "../../components/SectionIcons";
@@ -22,6 +26,7 @@ import { useI18n } from "../../i18n";
 import { office, useOfficeRead } from "./api";
 import { usePagedList } from "./pagedList";
 import { AsOf, Callout, EmptyState, ProblemBar, humanizeActor, useAction, useOfficeStyles, when } from "./parts";
+import { PendingReviewsPanel } from "./PendingReviews";
 
 type Go = OfficeGo;
 
@@ -355,6 +360,7 @@ export function InboxPage({ go, keep, params = null }: { go: Go; keep?: OfficeKe
       ) : (
         <Items key={`${state}:${category}`} first={inbox.data} state={state} category={category} go={go} onDone={() => void inbox.reload()} />
       )}
+      {state === "open" && (category === "all" || category === "reviews") && <PendingReviewsPanel limit={5} go={go} />}
     </div>
   );
 }

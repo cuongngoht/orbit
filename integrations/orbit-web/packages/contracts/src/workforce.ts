@@ -959,6 +959,21 @@ export interface QueuedBehind {
   ownerAction: BlockingOwnerAction | null;
 }
 
+// (0.8.2) Why a mission's root has not started though its employee holds it: the run it waits with, as admission left it
+// -- `requested` (not considered yet), `waiting_for_resources` (its code and the reason in words: `reserved_for_reviews`
+// when new work is held so that reviews of handed-in work start first) or `unschedulable` (it can never start as
+// configured; Needs me says what would let it). Read from the run, never inferred.
+export const ADMISSION_WAIT_STATES = ["requested", "waiting_for_resources", "unschedulable"] as const;
+export type AdmissionWaitState = (typeof ADMISSION_WAIT_STATES)[number];
+
+export interface MissionAdmission {
+  runState: AdmissionWaitState;
+  waitingCode: string | null;
+  waitingReason: string | null;
+  // Since when it waits (null: not said by the run).
+  waitingSince: string | null;
+}
+
 export interface MissionSummary {
   id: string;
   title: string;
@@ -970,6 +985,8 @@ export interface MissionSummary {
   nextAction: string | null;
   // When the root assignment is QUEUED, describes the assignment currently holding the assignee's slot.
   queuedBehind?: QueuedBehind | null;
+  // When the root's run waits to start (0.8.2): what admission said of it. Null or absent: no run of the root waits.
+  admission?: MissionAdmission | null;
   scheduleId: string | null;
   createdAt: string;
   updatedAt: string;

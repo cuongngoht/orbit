@@ -3,20 +3,32 @@
 // (its ceiling; "No access" closes it to everybody, a mandatory restriction nothing below overrides) and, for a
 // repository, the branches nobody writes to -- and the repositories the company registered. Registering a repository
 // grants nobody anything: a department's access (#/office/department/<id>/access) or an employee's own lets it be read.
-// Every change is a person's, decided by the account's policy and recorded; nothing here is copied into an employee.
+// Then the company's integrations (AI connections, repository connectors, MCP servers, mailboxes: each as it stands, with
+// where it is connected), its execution defaults (the workforce page's own dialog), its resources and budgets (the same
+// section Settings shows) and the policies it is held to (kept in Governance). Every change is a person's, decided by the
+// account's policy and recorded; nothing here is copied into an employee.
 import { Badge, Button, Input, Link, MessageBar, MessageBarBody, Spinner, Tab, TabList, Text, makeStyles } from "@fluentui/react-components";
 import { Add16Regular, Archive16Regular, ShieldLock16Regular } from "@fluentui/react-icons";
-import { ACCESS_CONNECTOR_LABELS, ACCESS_CONNECTORS, type AccessConnector, type CompanyAccess, type RepositoryCatalogEntry, type RepositoryList, type SourcesStatus } from "@orbit-web/contracts";
+import { ACCESS_CONNECTOR_LABELS, ACCESS_CONNECTORS, type AccessConnector, type CompanyAccess, type RepositoryCatalogEntry, type RepositoryList, type Roster, type SourcesStatus } from "@orbit-web/contracts";
 import { useState } from "react";
-import { isCompanySection, settingsHref, type CompanySection, type OfficeGo } from "../../hooks/useHashRoute";
+import { COMPANY_SECTIONS, isCompanySection, settingsHref, type CompanySection, type OfficeGo } from "../../hooks/useHashRoute";
 import { useResource } from "../../hooks/useResource";
 import { useI18n, type MessageKey } from "../../i18n";
 import { get } from "../../services/api";
+import { ComputeStorageSection } from "../resources/ComputeStorageSection";
 import { AccessRules } from "./AccessRules";
 import { office } from "./api";
 import { Callout, ProblemBar, useAction, useOfficeStyles, when } from "./parts";
+import { CompanyIntegrationsSection, CompanyPoliciesSection, ExecutionDefaultsSection } from "./SettingsSections";
 
-const SECTION_KEYS: Record<CompanySection, MessageKey> = { access: "office.company.section.access", repositories: "office.company.section.repositories" };
+const SECTION_KEYS: Record<CompanySection, MessageKey> = {
+  access: "office.company.section.access",
+  repositories: "office.company.section.repositories",
+  integrations: "office.company.section.integrations",
+  execution: "office.company.section.execution",
+  resources: "office.company.section.resources",
+  policies: "office.company.section.policies",
+};
 
 const useStyles = makeStyles({
   list: { display: "flex", flexDirection: "column", gap: "8px", minWidth: 0 },
@@ -176,19 +188,41 @@ export function CompanySettingsPage({ section, go }: { section: string | null; g
   const o = useOfficeStyles();
   const current: CompanySection = isCompanySection(section) ? section : "access";
   const access = useResource<CompanyAccess>((signal) => office.companyAccess(signal), []);
+  // The company's own record (its execution defaults and their version), read only where they are shown.
+  const roster = useResource<Roster>(current === "execution" ? (signal) => office.roster({ department: null, q: "", status: null }, signal) : null, [current]);
   return (
     <div className={o.page}>
       <Callout tone="info" icon={<ShieldLock16Regular />}>
         {t("office.company.intro")}
       </Callout>
-      <TabList selectedValue={current} onTabSelect={(_, d) => go("company", d.value as string)} aria-label={t("office.company.tabsAria")}>
-        {(["access", "repositories"] as const).map((k) => (
-          <Tab key={k} value={k}>
-            {t(SECTION_KEYS[k])}
-          </Tab>
-        ))}
-      </TabList>
-      {access.data === null ? (
+      <div className={`${o.tabStrip} orbit-hscroll`}>
+        <TabList selectedValue={current} onTabSelect={(_, d) => go("company", d.value as string)} aria-label={t("office.company.tabsAria")}>
+          {COMPANY_SECTIONS.map((k) => (
+            <Tab key={k} value={k}>
+              {t(SECTION_KEYS[k])}
+            </Tab>
+          ))}
+        </TabList>
+      </div>
+      {current === "resources" ? (
+        <ComputeStorageSection />
+      ) : current === "policies" ? (
+        <CompanyPoliciesSection />
+      ) : current === "execution" ? (
+        roster.data === null ? (
+          roster.error !== null ? (
+            <MessageBar intent="error">
+              <MessageBarBody>{roster.error}</MessageBarBody>
+            </MessageBar>
+          ) : (
+            <Spinner size="tiny" label={t("office.shared.reading")} />
+          )
+        ) : roster.data.office === null ? (
+          <Text size={200}>{t("office.settings.execution.noOffice")}</Text>
+        ) : (
+          <ExecutionDefaultsSection key={roster.data.office.version} target={{ kind: "company", office: roster.data.office }} onSaved={() => void roster.reload()} />
+        )
+      ) : access.data === null ? (
         access.error !== null ? (
           <MessageBar intent="error">
             <MessageBarBody>{access.error}</MessageBarBody>
@@ -196,6 +230,8 @@ export function CompanySettingsPage({ section, go }: { section: string | null; g
         ) : (
           <Spinner size="tiny" label={t("office.shared.reading")} />
         )
+      ) : current === "integrations" ? (
+        <CompanyIntegrationsSection access={access.data} />
       ) : current === "access" ? (
         <section className={o.card} aria-label={t("office.company.section.access")}>
           <Text size={200} className={o.muted}>

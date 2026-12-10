@@ -101,12 +101,13 @@ function GrantedFolders({ g, form }: { g: MailboxGrantView; form: Form }) {
   );
 }
 
-function FolderChoice({ g, form, setFolders }: { g: MailboxGrantView; form: Form; setFolders: (ids: string[]) => void }) {
+// Read only: the folders the grant names, as they stand -- the mailbox is not asked for its list.
+function FolderChoice({ g, form, readOnly, setFolders }: { g: MailboxGrantView; form: Form; readOnly: boolean; setFolders: (ids: string[]) => void }) {
   const { t } = useI18n();
   const o = useOfficeStyles();
   const s = useStyles();
-  const working = g.connectionState === "connected";
-  const listing = useResource<MailboxFoldersView>(working ? (signal) => email.folders(g.connectionId, signal) : null, [g.connectionId, g.connectionState]);
+  const working = g.connectionState === "connected" && !readOnly;
+  const listing = useResource<MailboxFoldersView>(working ? (signal) => email.folders(g.connectionId, signal) : null, [g.connectionId, g.connectionState, readOnly]);
   const listed = listing.data?.folders ?? [];
   // A folder the grant names that the mailbox no longer lists: shown, so a person may take it off.
   const gone = g.folders.filter((f) => form.folders.includes(f.id) && !listed.some((l) => l.id === f.id));
@@ -118,7 +119,7 @@ function FolderChoice({ g, form, setFolders }: { g: MailboxGrantView; form: Form
       <Text weight="semibold" size={200}>
         {label}
       </Text>
-      {listing.data === null ? (
+      {!working || listing.data === null ? (
         !working || listing.error !== null ? (
           <>
             {listing.error !== null && (
@@ -171,7 +172,7 @@ export interface MailboxHolder {
 
 const accessPathOf = (h: MailboxHolder): string => (h.kind === "employee" ? `/api/employees/${h.id}/access` : `/api/departments/${h.id}/access`);
 
-function MailboxCard({ holder, start }: { holder: MailboxHolder; start: MailboxGrantView }) {
+function MailboxCard({ holder, start, readOnly }: { holder: MailboxHolder; start: MailboxGrantView; readOnly: boolean }) {
   const { t } = useI18n();
   const o = useOfficeStyles();
   const s = useStyles();
@@ -245,7 +246,7 @@ function MailboxCard({ holder, start }: { holder: MailboxHolder; start: MailboxG
           {t("office.mailboxes.notWorkingAfter")}
         </Text>
       )}
-      <Switch checked={form.enabled} disabled={!working && !form.enabled} label={t(holder.kind === "employee" ? "office.mailboxes.letRead" : "office.mailboxes.letDepartmentRead", { name: holder.name, mailbox: saved.mailbox })} onChange={(_, d) => set({ enabled: d.checked })} />
+      <Switch checked={form.enabled} disabled={readOnly || (!working && !form.enabled)} label={t(holder.kind === "employee" ? "office.mailboxes.letRead" : "office.mailboxes.letDepartmentRead", { name: holder.name, mailbox: saved.mailbox })} onChange={(_, d) => set({ enabled: d.checked })} />
       {form.enabled && (
         <div className={s.box}>
           {!working && (
@@ -253,10 +254,10 @@ function MailboxCard({ holder, start }: { holder: MailboxHolder; start: MailboxG
               {t("office.mailboxes.keptAsIs")}
             </Text>
           )}
-          <FolderChoice g={saved} form={form} setFolders={(folders) => set({ folders })} />
-          <Checkbox checked={form.attachments} disabled={!working} onChange={(_, d) => set({ attachments: d.checked === true })} label={t("office.mailboxes.attachments")} />
-          <Checkbox checked={form.reply} disabled={!working || (!saved.canSend && !form.reply)} onChange={(_, d) => set({ reply: d.checked === true })} label={t("office.mailboxes.reply")} />
-          <Checkbox checked={form.send} disabled={!working || (!saved.canSend && !form.send)} onChange={(_, d) => set({ send: d.checked === true })} label={t("office.mailboxes.send")} />
+          <FolderChoice g={saved} form={form} readOnly={readOnly} setFolders={(folders) => set({ folders })} />
+          <Checkbox checked={form.attachments} disabled={readOnly || !working} onChange={(_, d) => set({ attachments: d.checked === true })} label={t("office.mailboxes.attachments")} />
+          <Checkbox checked={form.reply} disabled={readOnly || !working || (!saved.canSend && !form.reply)} onChange={(_, d) => set({ reply: d.checked === true })} label={t("office.mailboxes.reply")} />
+          <Checkbox checked={form.send} disabled={readOnly || !working || (!saved.canSend && !form.send)} onChange={(_, d) => set({ send: d.checked === true })} label={t("office.mailboxes.send")} />
           {!saved.canSend && (
             <Text size={200} className={o.muted}>
               {t("office.mailboxes.cannotSend")}
@@ -270,11 +271,11 @@ function MailboxCard({ holder, start }: { holder: MailboxHolder; start: MailboxG
               validationMessage={wrong.length > 0 ? t("office.mailboxes.recipientsWrong", { entries: wrong.slice(0, 5).join(", ") }) : entries.length > EMAIL_LIMITS.recipients ? t("office.mailboxes.recipientsTooMany", { count: EMAIL_LIMITS.recipients }) : undefined}
               required
             >
-              <Textarea value={form.recipients} resize="vertical" disabled={!working} onChange={(_, d) => set({ recipients: d.value })} />
+              <Textarea value={form.recipients} resize="vertical" disabled={readOnly || !working} onChange={(_, d) => set({ recipients: d.value })} />
             </Field>
           )}
           <Field label={t("office.mailboxes.expiry")} validationState={expiry === "" ? "warning" : "none"} validationMessage={expiry === "" ? t("office.mailboxes.expiryNoEnd") : undefined}>
-            <Select value={expiry} disabled={!working} onChange={(_, d) => set({ expiry: d.value })}>
+            <Select value={expiry} disabled={readOnly || !working} onChange={(_, d) => set({ expiry: d.value })}>
               {expiry === "" && (
                 <option value="" disabled>
                   {t("office.mailboxes.expiryChoose")}
@@ -291,9 +292,11 @@ function MailboxCard({ holder, start }: { holder: MailboxHolder; start: MailboxG
         </div>
       )}
       <div className={o.row}>
-        <Button appearance="primary" size="small" disabled={busy || unchanged || incomplete} onClick={() => void save()}>
-          {t("office.mailboxes.save")}
-        </Button>
+        {!readOnly && (
+          <Button appearance="primary" size="small" disabled={busy || unchanged || incomplete} onClick={() => void save()}>
+            {t("office.mailboxes.save")}
+          </Button>
+        )}
         {said && unchanged && (
           <Text size={200} className={s.saved}>
             <CheckmarkCircle16Regular aria-hidden />
@@ -310,7 +313,8 @@ function MailboxCard({ holder, start }: { holder: MailboxHolder; start: MailboxG
   );
 }
 
-export function MailboxGrants({ holder, start }: { holder: MailboxHolder; start: MailboxGrantView[] }) {
+// `readOnly`: shown, never changed -- a holder the API refuses every grant to (an archived department).
+export function MailboxGrants({ holder, start, readOnly = false }: { holder: MailboxHolder; start: MailboxGrantView[]; readOnly?: boolean }) {
   const { t } = useI18n();
   const o = useOfficeStyles();
   const s = useStyles();
@@ -331,7 +335,7 @@ export function MailboxGrants({ holder, start }: { holder: MailboxHolder; start:
           {t("office.mailboxes.noneAfter")}
         </Text>
       ) : (
-        start.map((g) => <MailboxCard key={g.connectionId} holder={holder} start={g} />)
+        start.map((g) => <MailboxCard key={g.connectionId} holder={holder} start={g} readOnly={readOnly} />)
       )}
     </section>
   );

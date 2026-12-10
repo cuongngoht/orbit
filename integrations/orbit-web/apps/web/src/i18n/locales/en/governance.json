@@ -11,13 +11,11 @@
   "nav.findings": "Security findings",
   "nav.reports": "Daily reports",
   "nav.runtime-security": "Runtime security",
-
   "view.openNav": "Open navigation",
   "view.headerTitle": "Governance · {page}",
   "view.accountTooltip": "The account you govern: {name}{email}",
   "view.accountEmailSuffix": " ({email})",
   "view.navAria": "Governance",
-
   "parts.word.require_approval": "requires approval",
   "parts.word.not_proven": "not proven",
   "parts.byWhom.you": "you",
@@ -33,7 +31,6 @@
   "parts.principal.orbitWeb": "Orbit Web ({id})",
   "parts.principal.external": "External system ({id})",
   "parts.principal.unverified": "nobody verified",
-
   "approval.desc": "{action} · asked {askedAt} by {by}{extra}",
   "approval.waitsUntil": " · waits until {at}",
   "approval.decided": " · decided {at}",
@@ -117,7 +114,6 @@
   "approval.openExecution": "What this match came to",
   "approval.resultOk": "Carried out",
   "approval.resultFailed": "Failed",
-
   "approvals.filter.pending": "Waiting",
   "approvals.filter.granted": "Granted",
   "approvals.filter.consumed": "Carried out",
@@ -136,7 +132,6 @@
   "approvals.loadingMore": "Reading…",
   "approvals.notFound": "No approval of this account has this id.",
   "approvals.allLink": "All approvals",
-
   "audit.cat.account": "Account & Auth",
   "audit.cat.policy": "Policy & Overrides",
   "audit.cat.approvals": "Approvals & Protected",
@@ -176,7 +171,6 @@
   "audit.recordsAria": "Audit records",
   "audit.newest": "Newest",
   "audit.older": "Older",
-
   "decisions.verdict.all": "All verdicts",
   "decisions.verdict.allow": "Allow",
   "decisions.verdict.require_approval": "Requires approval",
@@ -193,7 +187,6 @@
   "decisions.colWhy": "Why",
   "decisions.recordBtn": "Record {id}",
   "decisions.heldByNote": "“Held by” says what stands behind a decision: boundary (the container, the broker or the proxy: the agent cannot change it), control (Orbit Web's API), runtime (the agent runtime's own configuration: defence in depth, not a boundary).",
-
   "desk.ask.removeTitle": "Remove {count} from {name}'s desk?",
   "desk.ask.removeAct": "Remove",
   "desk.ask.emptyTitle": "Empty {name}'s desk, keeping the toolbox?",
@@ -270,7 +263,6 @@
   "desk.kept.notPublishedSaid": "“{title}” did not reach the desk: nothing was left to publish ({reason}).",
   "desk.kept.letGoSaid": "“{title}” was let go: it never reaches the desk.",
   "desk.kept.stale": "It changed since you opened the desk: nothing was done. It is read again below.",
-
   "desks.word.archived": "left the office",
   "desks.word.deleted": "desk being deleted",
   "desks.group.office": "In the office",
@@ -303,7 +295,6 @@
   "desks.progressAria": "Account storage committed",
   "desks.emptyTitle": "No employee has a desk yet.",
   "desks.emptyBody": "An employee's desk is made when it is hired; it is listed here from then on.",
-
   "network.limit.bandwidthMbpsPerRun": "Bandwidth per run (Mbit/s)",
   "network.limit.downloadBytesPerRun": "Download per run (MiB)",
   "network.limit.downloadBytesPerDay": "Download per day, whole account (GiB)",
@@ -328,7 +319,6 @@
   "network.allow": "Allow",
   "network.limits": "Limits",
   "network.footerNote": "In both modes private, loopback, link-local and cloud-metadata addresses are refused, and every connection is logged for the work it belongs to. Switching from Restricted back to Autonomous is a high-risk change: it is reviewed as one before it is published.",
-
   "findings.moreCount": "+{count} more",
   "findings.resolved": "Resolved",
   "findings.acceptRisk": "Accept the risk",
@@ -339,7 +329,6 @@
   "findings.description": "Deterministic checks run directly over your account's audit record, without any model reading your records.",
   "findings.emptyTitle": "No finding: nothing in the record fits a rule.",
   "findings.emptyBody": "If an unusual pattern or denied action appears in the audit record, it will surface here with links to the underlying events.",
-
   "overview.deployment.single": "Single-container deployment: the agent runs in Orbit Web's own container, beside every other account's runs. Your records are your account's alone, but the agent's isolation from Orbit Web is not proven here.",
   "overview.deployment.governed": "Governed deployment: the agent runs in a container of its own, reached through a runner, and reaches the network only through Orbit Web's egress proxy.",
   "overview.source.owner": "Written by you",
@@ -374,7 +363,6 @@
   "overview.checkHeld": "held",
   "overview.checkFailed": "failed",
   "overview.isolationChecked": "Checked {at} — the agent container's own answer: a check of the deployment's wiring, not proof against a runner the agent has taken over.",
-
   "policy.source.owner": "written by you",
   "policy.source.agent": "handed in by an agent",
   "policy.source.default": "the default policy",
@@ -463,7 +451,6 @@
   "policy.colState": "State",
   "policy.colRisk": "Risk",
   "policy.colUpdated": "Updated",
-
   "policyTable.limit.noEnforcement": "Nothing in Orbit Web carries this out: always denied.",
   "policyTable.limit.nobody": "Nobody, whatever is ticked.",
   "policyTable.limit.neverAgent": "Never an agent: what is ticked applies to you.",
@@ -502,7 +489,6 @@
   "policyTable.binding.default": "Default",
   "policyTable.bindingAria": "Binding: {action}",
   "policyTable.bindingNote": "Binding: a mandatory rule binds every department; a default one is your answer for an action you delegate to departments, which a department's own answer replaces.",
-
   "reports.generateTitle": "Generate a report",
   "reports.generateDesc": "Produces a frozen, cited summary of one UTC day from the audit record alone.",
   "reports.utcDay": "UTC day",
@@ -520,7 +506,6 @@
   "reports.generatedMeta": "{at} by {by}",
   "reports.holds": "holds",
   "reports.broken": "broken",
-
   "resources.workspace.title": "Workspaces",
   "resources.workspace.one": "chat",
   "resources.workspace.all": "All workspaces",
@@ -561,24 +546,19 @@
   "resources.recentActivity": "Recent activity",
   "resources.nothingOnRecord": "Nothing on record yet.",
   "resources.recordNumber": "Record #{seq}",
-
   "revisions.problemsAria": "What the API found",
   "revisions.readAgain": "Read it again",
-
   "sim.department": "As an employee of (optional)",
   "sim.employee": "As the employee (optional)",
   "sim.nobody": "Nobody in particular",
   "sim.employeeIn": "{name} · {department}",
   "sim.asEmployee": "Asked as that employee's assignment: an agent's request, decided with its department's policy too.",
   "sim.asAnybody": "Choose a department or an employee to ask as one of your employees' assignments.",
-
   "entries.remove": "Remove {entry}",
   "entries.add": "Add",
-
   "models.inputLabel": "Model (runtime:model)",
   "models.inputHint": "The runtime, then the model: claude:sonnet.",
   "models.inputInvalid": "Not a model: runtime:model, as claude:sonnet.",
-
   "delegation.title": "Delegation to departments",
   "delegation.description": "What each department may decide for its own employees' work, and how far. What you do not delegate, a department may only narrow. A department's policy never reaches a chat, a research question or a person.",
   "delegation.cap.allow": "Up to allowed",
@@ -606,7 +586,6 @@
   "delegation.anyModel": "A department may choose any model your policy allows",
   "delegation.modelsLabel": "Models a department may choose among",
   "delegation.noModels": "None: a department may choose no model.",
-
   "departments.title": "Departments",
   "departments.about": "Each department may have a policy of its own for its employees' work, inside what your policy delegates to it; one without inherits yours. Departments are made in the Office.",
   "departments.reading": "Reading the departments…",
@@ -617,7 +596,6 @@
   "departments.memberMany": "{count} members",
   "departments.managedBy": " · managed by {name}",
   "departments.all": "All departments",
-
   "deptPolicy.fromCompany": "from your policy",
   "deptPolicy.fromDepartment": "set by the department",
   "deptPolicy.byDefault": "the default decision",
@@ -672,7 +650,6 @@
   "deptPolicy.simDescription": "Asks what your policy in effect and {which} would decide for one of {name}'s employees, for its assignment's work: the same evaluate() every decision is made by. Nothing is recorded and nothing is allowed by asking.",
   "deptPolicy.simOpen": "the revision open above",
   "deptPolicy.simInEffect": "the department's policy in effect",
-
   "deptEditor.answer.inherit": "Inherits yours",
   "deptEditor.answer.inheritAs": "Inherits yours: {answer}",
   "deptEditor.answer.allow": "Allowed",
@@ -711,11 +688,11 @@
   "audit.summaryHeading": "Summary",
   "desk.closeFileAria": "Close file preview",
   "reports.generating": "Generating…",
-
   "runtime.reading": "Reading runtime security…",
   "runtime.title": "Runtime security",
   "runtime.description": "What your employees' attempts are held to while their programs run, and what this host has proven it can observe and prevent. The mode is part of your policy (Governance → Policy).",
-  "runtime.notEnabled": "Kernel runtime protection is not enabled on this host: employees run under the sandbox's own controls only. An operator enables it (ORBIT_WEB_RUNTIME_SECURITY=tetragon).",
+  "runtime.optionalOff": "Runtime security is optional, and it is not enabled on this host — Orbit Web's default: employees' attempts run under the sandbox's own controls only, and nothing watches their programs in the kernel. An operator turns it on (ORBIT_WEB_RUNTIME_SECURITY=tetragon, with the runtime security compose override).",
+  "runtime.notEnabled": "Your policy asks for runtime security ({mode}), and it is not enabled on this host: an attempt held to enforce is refused before it starts, and one held to observe runs with nothing observing it. An operator turns it on (ORBIT_WEB_RUNTIME_SECURITY=tetragon, with the runtime security compose override).",
   "runtime.observeIsNotPrevention": "Observation is not prevention: in observe mode the sensor reports what runs and what a control would have refused, and refuses nothing.",
   "runtime.enforceUnproven": "Your policy requires enforced runtime security, and this host has not proven it can prevent (prevent.exec {state}): employees' attempts are refused before they start.",
   "runtime.configured": "Your policy",

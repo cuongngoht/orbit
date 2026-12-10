@@ -247,6 +247,20 @@ back, in the order admission says it (`execution/domain/admission.ts`):
 - **One run of an employee at a time** (and a lead holds itself while its team works), and the dependencies a lead
   declares.
 
+**Seeing what waits for a review (0.8.2).** `GET /api/reviews/pending` (the owner's session;
+`work/application/pending-reviews.queries.ts`) reads, from one snapshot, every hand-in that waits for a decision across
+the office, oldest first: the part or result, its producer, who decides it (the lead, through its own assignment, or the
+person for a mission's result), the hand-in revision and since when it waits, the lead's run it rests on (its state, its
+purpose, admission's own `waitingCode` and `waitingReason`, and whether a stop was asked of it), and what a person must
+decide first (the open Needs me items on the part, its lead or the lead's run). Its standing is the first of an ordered
+set of facts that holds (`work/domain/review-status.ts`, `REVIEW_STATUS_CODES`): the person's own review, a lead that
+cannot work, has ended, is paused or blocked, a run that can never start, a lead reviewing now or running something else
+first, a run admission holds back or has not considered yet, a lead busy elsewhere, no run asked for yet. Beside them,
+the new work admission holds back for these reviews (`reserved_for_reviews`, in its run's own words). The Office shows
+it in Work › Reviews, in Needs me and in the quick review sheet, and a mission's summary says why its first attempt has
+not started (`MissionSummary.admission`: requested, waiting for resources or unschedulable, with the reason the run
+says). Nothing there is worked out by the page.
+
 **The order a pass locks in (0.8.2).** A pass takes the capacity row, then the audit chain of every account with work
 waiting -- only the chains no command holds now, never waiting for one -- and only then those accounts' rows (their
 waiting runs, budgets, the office's version). A person's command holds its account's chain from its start, so a pass

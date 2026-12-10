@@ -23,6 +23,7 @@ import type {
   EmployeeDetail,
   EmployeePerformance,
   EmployeeProfile,
+  EmployeeRepositories,
   EmployeeTemplate,
   EmploymentRequest,
   ExecutionDefaults,
@@ -44,6 +45,7 @@ import type {
   MissionTarget,
   MissionTargetPreview,
   OccurrenceView,
+  PendingReviews,
   Office,
   OfficeArea,
   OfficeChangedData,
@@ -130,6 +132,12 @@ export const office = {
   registerRepository: (body: RegisterRepositoryRequest) => send<RepositoryCatalogEntry>("POST", "/api/company/repositories", body),
   archiveRepository: (entryId: string) => send<RepositoryCatalogEntry>("DELETE", `/api/company/repositories/${id(entryId)}`),
   departmentAccess: (departmentId: string, signal?: AbortSignal) => get<DepartmentAccess>(`/api/departments/${id(departmentId)}/access`, signal),
+  // (0.8.2) An employee's managed repositories: each line of its copies with its state and revisions; one repository
+  // synced with its upstream now, or its copy removed from the employee's volume (a person's only). Both answer the
+  // employee's repositories as they stand after it.
+  employeeRepositories: (employeeId: string, signal?: AbortSignal) => get<EmployeeRepositories>(`/api/employees/${id(employeeId)}/repositories`, signal),
+  syncRepository: (employeeId: string, repositoryId: string) => send<EmployeeRepositories>("POST", `/api/employees/${id(employeeId)}/repositories/${id(repositoryId)}/sync`),
+  removeRepository: (employeeId: string, repositoryId: string) => send<EmployeeRepositories>("DELETE", `/api/employees/${id(employeeId)}/repositories/${id(repositoryId)}`),
   // The company's authority: an empty slot is appointed to; an incumbent is replaced, suspended, reinstated or revoked
   // against the version of the appointment read.
   appoint: (body: AppointRequest) => send<AppointmentView>("POST", "/api/office/appointments", body),
@@ -164,6 +172,9 @@ export const office = {
   repin: (assignmentId: string, version: number) => send<CommandResult>("POST", `/api/assignments/${id(assignmentId)}/repin`, {}, ifMatch(version)),
   // What a lead shared with a part of its team, taken back: every attempt that holds it is stopped.
   revokeShare: (shareId: string) => send<{ id: string; revokedAt: string }>("POST", `/api/data-shares/${id(shareId)}/revoke`, {}),
+  // (0.8.2) Every hand-in that waits for a review, across missions: who reviews it, which revision, since when, and why
+  // its review has not started -- with the new work held back so that reviews start first.
+  pendingReviews: (signal?: AbortSignal) => get<PendingReviews>("/api/reviews/pending", signal),
   inbox: (state: "open" | "history", cursor: string | null = null, category: InboxCategory = "all", signal?: AbortSignal) =>
     get<Inbox>(`/api/inbox${query({ state, cursor, category: state === "open" && category !== "all" ? category : null })}`, signal),
   // A notice (a report delivered to Needs me) read: it leaves the open items; nothing is decided.

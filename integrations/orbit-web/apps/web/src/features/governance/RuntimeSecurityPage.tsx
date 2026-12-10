@@ -172,11 +172,17 @@ export function RuntimeSecurityPage() {
   const prevention = host.capabilities.find((c) => c.capability === "prevent.exec");
   return (
     <div className={s.page}>
-      {host.backend === "disabled" && (
-        <MessageBar intent="warning">
-          <MessageBarBody>{t("governance.runtime.notEnabled")}</MessageBarBody>
-        </MessageBar>
-      )}
+      {/* Off is the default and is said as such; it is a warning only where the policy asks for runtime security. */}
+      {host.backend === "disabled" &&
+        (o.effective.mode === "disabled" ? (
+          <MessageBar intent="info">
+            <MessageBarBody>{t("governance.runtime.optionalOff")}</MessageBarBody>
+          </MessageBar>
+        ) : (
+          <MessageBar intent="warning">
+            <MessageBarBody>{t("governance.runtime.notEnabled", { mode: o.effective.mode })}</MessageBarBody>
+          </MessageBar>
+        ))}
       {o.effective.mode === "observe" && (
         <MessageBar intent="info">
           <MessageBarBody>{t("governance.runtime.observeIsNotPrevention")}</MessageBarBody>
@@ -208,7 +214,7 @@ export function RuntimeSecurityPage() {
           {t(o.sessions === "observed" ? "governance.runtime.sessionsObserved" : "governance.runtime.sessionsNotObserved")}
         </Text>
       </Card>
-      <Card title={t("governance.runtime.hostTitle")} icon={<ShieldClearIcon size={18} />} tone={host.sensor.state === "HEALTHY" ? "success" : "warning"}>
+      <Card title={t("governance.runtime.hostTitle")} icon={<ShieldClearIcon size={18} />} tone={host.sensor.state === "HEALTHY" ? "success" : host.backend === "disabled" ? "neutral" : "warning"}>
         <div className={s.row}>
           <Word value={host.sensor.state.toLowerCase()} />
           <Text>

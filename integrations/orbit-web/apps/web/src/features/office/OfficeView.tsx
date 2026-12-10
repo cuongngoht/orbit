@@ -158,7 +158,7 @@ function Page({ page, item, tab, params, opened, go, keep, account }: { page: Of
   if (page === "department" && item !== null) return <DepartmentSettingsPage key={item} id={item} section={tab} go={go} />;
   if (page === "company") return <CompanySettingsPage section={item} go={go} />;
   if (page === "workforce") return <WorkforcePage key={opened} params={params} go={go} keep={keep} account={account} />;
-  if (page === "work") return <WorkPage go={go} />;
+  if (page === "work") return <WorkPage section={item} go={go} />;
   if (page === "inbox") return <InboxPage key={opened} params={params} go={go} keep={keep} />;
   if (page === "performance") return <PerformancePage go={go} />;
   if (page === "automation") return <AutomationPage item={item} tab={tab} params={params} opened={opened} go={go} keep={keep} account={account} />;

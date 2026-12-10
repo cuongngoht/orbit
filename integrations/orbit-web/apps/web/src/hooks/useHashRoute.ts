@@ -19,7 +19,8 @@ export const GOVERNANCE_PAGES = ["overview", "policy", "departments", "workspace
 export type GovernancePage = (typeof GOVERNANCE_PAGES)[number];
 
 // The pages of the office: the overview (`#/office`), the workforce (its employees on the floor or in a list, filtered
-// by `?department=&status=&waitingFor=&view=`), the work, what needs the owner (`?category=`), automation
+// by `?department=&status=&waitingFor=&view=`), the work (`#/office/work[/<section>]`), what needs the owner
+// (`?category=`), automation
 // (`#/office/automation/<page>[/<id>]`, its execution history filtered by `?rule=&event=&state=`; `#/office/schedule` is
 // kept as the address of its schedules), Company settings (`#/office/company[/<section>]`, 0.8.2) -- and one employee, one
 // department or one mission, each its own screen (`#/office/employee/<id>`, `#/office/department/<id>`,
@@ -66,12 +67,21 @@ export const officeParamsKey = (params: OfficeParams | null | undefined): string
 const OFFICE_DETAIL: readonly OfficePage[] = ["employee", "department", "mission"];
 
 // The sections of Company settings (0.8.2), each its own address (#/office/company/<section>): what every employee may use
-// of the company's resources, and the repositories it registered.
-export const COMPANY_SECTIONS = ["access", "repositories"] as const;
+// of the company's resources, the repositories it registered, its integrations, its execution defaults, its resources and
+// budgets, and the policies it is held to.
+export const COMPANY_SECTIONS = ["access", "repositories", "integrations", "execution", "resources", "policies"] as const;
 
 export type CompanySection = (typeof COMPANY_SECTIONS)[number];
 
 export const isCompanySection = (v: string | null | undefined): v is CompanySection => typeof v === "string" && (COMPANY_SECTIONS as readonly string[]).includes(v);
+
+// The sections of the work, each its own address (#/office/work/<section>; the open work is `#/office/work`): its open
+// missions, its closed ones, and every hand-in that waits for a review with the new work held back for them (0.8.2).
+export const WORK_SECTIONS = ["open", "closed", "reviews"] as const;
+
+export type WorkSection = (typeof WORK_SECTIONS)[number];
+
+export const isWorkSection = (v: string | null | undefined): v is WorkSection => typeof v === "string" && (WORK_SECTIONS as readonly string[]).includes(v);
 
 // The pages of the CEO Desk (0.8.2): the company's and its departments' records (one opens as
 // `#/ceo/desk/records/<id>`), the departments' records counted per department, the missions done, the objectives, and the
@@ -117,6 +127,7 @@ function officeOf(parts: string[], query: URLSearchParams): View {
     return { view: "office", page, item, tab };
   }
   if (page === "company") return { view: "office", page, item: isCompanySection(parts[2]) ? parts[2] : null, tab: null };
+  if (page === "work") return { view: "office", page, item: isWorkSection(parts[2]) && parts[2] !== "open" ? parts[2] : null, tab: null };
   const keys = PAGE_PARAMS[page];
   if (keys !== undefined) return { view: "office", page, item: null, tab: null, params: paramsOf(query, keys) };
   const item = parts[2] ? decodeURIComponent(parts[2]) : null;
@@ -153,6 +164,7 @@ function officePath(v: Extract<View, { view: "office" }>): string {
     return query === "" ? `#/office/automation/${item}` : `#/office/automation/${item}?${query}`;
   }
   if (v.page === "company") return isCompanySection(v.item) ? `#/office/company/${v.item}` : "#/office/company";
+  if (v.page === "work") return isWorkSection(v.item) && v.item !== "open" ? `#/office/work/${v.item}` : "#/office/work";
   const keys = PAGE_PARAMS[v.page];
   if (keys !== undefined) {
     const q = new URLSearchParams();

@@ -42,6 +42,8 @@ describe("the page's place, in the URL hash", () => {
       `#/office/department/${DEPT}`,
       `#/office/department/${DEPT}/access`,
       "#/office/work?settings=ai-connections",
+      "#/office/work/closed",
+      "#/office/work/reviews",
       "#/?settings=compute",
       "#/governance/policy/rev-2",
       "#/objectives",
@@ -99,6 +101,16 @@ describe("the page's place, in the URL hash", () => {
     expect(parseRoute(`#/office/department/${DEPT}/access`).view).toEqual({ view: "office", page: "department", item: DEPT, tab: "access" });
     expect(officeHref("department", DEPT, "access")).toBe(`#/office/department/${DEPT}/access`);
     expect(parseRoute("#/office/department").view).toEqual({ view: "office", page: "overview", item: null, tab: null });
+  });
+
+  test("the work has its sections: the open work is the work's own address, and a section that does not exist is it", () => {
+    expect(parseRoute("#/office/work/reviews").view).toEqual({ view: "office", page: "work", item: "reviews", tab: null });
+    expect(parseRoute("#/office/work/closed").view).toEqual({ view: "office", page: "work", item: "closed", tab: null });
+    expect(parseRoute("#/office/work/open").view).toEqual({ view: "office", page: "work", item: null, tab: null });
+    expect(parseRoute("#/office/work/nowhere").view).toEqual({ view: "office", page: "work", item: null, tab: null });
+    expect(officeHref("work", "reviews")).toBe("#/office/work/reviews");
+    expect(officeHref("work", "open")).toBe("#/office/work");
+    expect(officeHref("work")).toBe("#/office/work");
   });
 
   test("an office detail without its record, or a page that does not exist, is the overview", () => {

@@ -3,7 +3,8 @@
 // branches nobody writes to; a department or an employee: INHERIT or a mode, and the branches it narrows to) and, beside
 // it, what the employee (or the department's members) then hold and which layer decided it, read back from the API.
 // Each row is saved on its own and names the version read: a rule changed meanwhile is refused (409 stale_rule) and the
-// page reads it again. A temporary assistant is offered restrictions only: it holds at most what its lead holds.
+// page reads it again. A temporary assistant is offered restrictions only: it holds at most what its lead holds. A scope
+// the API refuses every change to (an archived department) is shown read only, with nothing to save.
 import { Badge, Button, Field, Input, Select, Text, makeStyles, shorthands, tokens } from "@fluentui/react-components";
 import {
   GRANTED_MODES,
@@ -135,6 +136,7 @@ function RuleRow({
   start,
   holds,
   assistant,
+  readOnly,
   onSaved,
 }: {
   scope: AccessScope;
@@ -143,6 +145,7 @@ function RuleRow({
   start: AccessRule;
   holds: EffectiveAccessView | undefined;
   assistant: boolean;
+  readOnly: boolean;
   onSaved: () => Promise<unknown>;
 }) {
   const { t } = useI18n();
@@ -202,7 +205,7 @@ function RuleRow({
         <div className={s.fields}>
           {!ceilingOnly && modes.length > 0 && (
             <Field className={s.field} label={t(company ? "office.accessRules.defaultLabel" : scope === "department" ? "office.accessRules.departmentLabel" : "office.accessRules.employeeLabel")}>
-              <Select value={form.mode} onChange={(_, d) => setForm((f) => ({ ...f, mode: d.value as AccessMode }))}>
+              <Select value={form.mode} disabled={readOnly} onChange={(_, d) => setForm((f) => ({ ...f, mode: d.value as AccessMode }))}>
                 {modes.map((m) => (
                   <option key={m} value={m}>
                     {t(MODE_KEYS[m])}
@@ -213,7 +216,7 @@ function RuleRow({
           )}
           {company && (
             <Field className={s.field} label={t(ceilingOnly ? "office.accessRules.mailboxCeilingLabel" : "office.accessRules.ceilingLabel")} hint={t("office.accessRules.ceilingHint")}>
-              <Select value={form.ceiling} onChange={(_, d) => setForm((f) => ({ ...f, ceiling: d.value as GrantedMode }))}>
+              <Select value={form.ceiling} disabled={readOnly} onChange={(_, d) => setForm((f) => ({ ...f, ceiling: d.value as GrantedMode }))}>
                 {ceilings.map((m) => (
                   <option key={m} value={m}>
                     {m === "NO_ACCESS" ? t("office.accessRules.closed") : t(MODE_KEYS[m])}
@@ -224,14 +227,16 @@ function RuleRow({
           )}
           {kind === "repository" && (
             <Field className={s.wide} label={t(company ? "office.accessRules.protectedLabel" : "office.accessRules.branchesLabel")} hint={t(company ? "office.accessRules.protectedHint" : "office.accessRules.branchesHint")}>
-              <Input value={form.branches} placeholder="main, release/*" onChange={(_, d) => setForm((f) => ({ ...f, branches: d.value }))} />
+              <Input value={form.branches} placeholder="main, release/*" readOnly={readOnly} onChange={(_, d) => setForm((f) => ({ ...f, branches: d.value }))} />
             </Field>
           )}
         </div>
         <div className={o.row}>
-          <Button appearance="primary" size="small" disabled={busy || unchanged || !checked.ok} onClick={() => void save()} aria-label={t("office.accessRules.saveAria", { name: resource.name })}>
-            {t("office.accessRules.save")}
-          </Button>
+          {!readOnly && (
+            <Button appearance="primary" size="small" disabled={busy || unchanged || !checked.ok} onClick={() => void save()} aria-label={t("office.accessRules.saveAria", { name: resource.name })}>
+              {t("office.accessRules.save")}
+            </Button>
+          )}
           {!checked.ok && !unchanged && (
             <Text size={200} className={o.danger}>
               {checked.errors.join(" ")}
@@ -260,6 +265,7 @@ export function AccessRules({
   rules,
   effective,
   assistant = false,
+  readOnly = false,
   onSaved,
 }: {
   scope: AccessScope;
@@ -270,6 +276,8 @@ export function AccessRules({
   // What the employee -- or the department's members -- hold now (null: the company's own page).
   effective: EffectiveAccessView[] | null;
   assistant?: boolean;
+  // Shown, never changed: a scope the API refuses every change to (an archived department).
+  readOnly?: boolean;
   onSaved: () => Promise<unknown>;
 }) {
   const { t } = useI18n();
@@ -303,6 +311,7 @@ export function AccessRules({
                     start={rule}
                     holds={effective?.find((e) => e.kind === r.kind && e.resourceId === r.id)}
                     assistant={assistant}
+                    readOnly={readOnly}
                     onSaved={onSaved}
                   />
                 );

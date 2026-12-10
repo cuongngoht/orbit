@@ -36,11 +36,19 @@ const routes = (o: RuntimeSecurityOverview, w: WorkloadProtectionView[] = [], e:
     .on("GET", "/api/governance/runtime-security/incidents", () => ({ incidents: i }));
 
 describe("Governance → Runtime security", () => {
-  test("disabled says plainly that kernel runtime protection is off, and claims nothing", async () => {
+  test("off -- the default -- is said as optional and not enabled on this host, and claims nothing", async () => {
     routes(overview());
     renderLive(<RuntimeSecurityPage />);
-    expect(await screen.findByText(/Kernel runtime protection is not enabled/)).toBeTruthy();
+    expect(await screen.findByText(/^Runtime security is optional, and it is not enabled on this host — Orbit Web's default/)).toBeTruthy();
+    expect(screen.queryByText(/Your policy asks for runtime security/)).toBeNull();
     expect(screen.queryByText(/^protected$/)).toBeNull();
+  });
+
+  test("a policy that asks for runtime security on a host where it is off is warned of, never said to be optional", async () => {
+    routes(overview({ effective: { mode: "observe", controls: ["exec.shared-areas"], floor: "disabled", from: "company" } }));
+    renderLive(<RuntimeSecurityPage />);
+    expect(await screen.findByText(/^Your policy asks for runtime security \(observe\), and it is not enabled on this host: an attempt held to enforce is refused before it starts, and one held to observe runs with nothing observing it\./)).toBeTruthy();
+    expect(screen.queryByText(/Runtime security is optional/)).toBeNull();
   });
 
   test("a PROTECTED attempt is green only on fresh proof; on stale proof it is unknown, never protected", async () => {

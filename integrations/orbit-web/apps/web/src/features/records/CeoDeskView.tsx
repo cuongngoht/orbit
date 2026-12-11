@@ -68,6 +68,9 @@ const useStyles = makeStyles({
   },
   topInner: { maxWidth: "1160px", width: "100%", marginLeft: "auto", marginRight: "auto", display: "flex", flexDirection: "column", gap: "8px", minWidth: 0 },
   left: { display: "flex", alignItems: "center", gap: "10px", minWidth: 0, flexGrow: 1 },
+  // The Desk's pages that do not fit a phone scroll sideways inside their own strip, never the page (the padding keeps
+  // a tab's focus ring inside what the strip shows).
+  tabs: { overflowX: "auto", minWidth: 0, maxWidth: "100%", paddingTop: "2px", paddingRight: "2px", paddingBottom: "2px", paddingLeft: "2px" },
   content: {
     flexGrow: 1,
     minHeight: 0,
@@ -83,7 +86,8 @@ const useStyles = makeStyles({
   filters: { display: "flex", alignItems: "flex-end", gap: "10px", flexWrap: "wrap" },
   field: { display: "flex", flexDirection: "column", gap: "4px", minWidth: "140px" },
   search: { display: "flex", alignItems: "center", gap: "8px", flexGrow: 1, minWidth: "220px", maxWidth: "520px" },
-  searchInput: { flexGrow: 1 },
+  // The words box gives up width before the button is pushed past a phone's edge.
+  searchInput: { flexGrow: 1, minWidth: 0 },
   list: { display: "flex", flexDirection: "column", gap: "10px", listStyleType: "none", paddingLeft: 0, marginTop: 0, marginBottom: 0 },
   cardBtn: {
     display: "flex",
@@ -171,7 +175,7 @@ export function CeoDeskView({
             </Text>
           </div>
           {item === null && (
-            <div className="orbit-hscroll">
+            <div className={`${s.tabs} orbit-hscroll`}>
               <TabList selectedValue={page} onTabSelect={(_, d) => go(d.value as DeskPage, null)} aria-label={t("records.pagesAria")}>
                 {DESK_PAGES.map((p) => (
                   <Tab key={p} value={p}>

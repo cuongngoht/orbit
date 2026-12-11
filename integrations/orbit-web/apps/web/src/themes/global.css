@@ -117,7 +117,11 @@ a,
   }
 }
 
+/* A strip that scrolls sideways with its scrollbar hidden: the class makes it scroll, so a strip marked with it never
+   lets what does not fit run past the window (0.8.2: the CEO Desk's page tabs carried only the class, and ran off a
+   phone's edge). */
 .orbit-hscroll {
+  overflow-x: auto;
   scrollbar-width: none;
   -ms-overflow-style: none;
 }

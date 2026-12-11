@@ -68,23 +68,83 @@ async function axeOf(page, source) {
   });
 }
 
-// The page header's own controls -- its buttons outside the navigation, and its title -- that a person cannot use: on
-// screen, but a hit test at the centre lands on something drawn over it ("covered"), or a title with words squeezed to
-// no width ("squeezed"). Either is a defect of the page, never a finding to weigh, so a capture that finds one fails
-// (0.8.2: the Office's navigation pills covered the Back button and squeezed the title at tablet widths).
-function coveredOf(page) {
+// What a person cannot use on the page, by its layout alone. Each is a defect of the page, never a finding to weigh, so
+// a capture that finds one fails.
+//
+// The page header's controls -- its buttons, links and tabs -- and its title:
+//   covered       on screen, but a hit test at the centre of what shows lands on something drawn over it;
+//   out of reach  partly or wholly outside the window, inside no strip that scrolls it into view (a page scrolling
+//                 sideways does not count: a page is never wider than its window);
+//   squeezed      a title with words, given no width.
+// 0.8.2: the Office's navigation pills covered the Back button and squeezed the title at tablet widths, and the CEO
+// Desk's page tabs ran past a phone's edge, where nothing could scroll them into view.
+function headerProblemsOf(page) {
   return page.evaluate(() => {
-    /* global document, window -- this function runs in the page (page.evaluate), where both are defined */
-    const onScreen = (r) => r.width > 0 && r.height > 0 && r.bottom > 0 && r.right > 0 && r.top < window.innerHeight && r.left < window.innerWidth;
-    const reached = (el, r) => {
-      const hit = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
-      return hit !== null && el.contains(hit);
+    /* global document, window -- the layout checks run in the page (page.evaluate), where both are defined */
+    const view ={ left: 0, top: 0, right: window.innerWidth, bottom: window.innerHeight };
+    const cut = (a, b) => ({ left: Math.max(a.left, b.left), top: Math.max(a.top, b.top), right: Math.min(a.right, b.right), bottom: Math.min(a.bottom, b.bottom) });
+    const empty = (r) => r.right - r.left < 1 || r.bottom - r.top < 1;
+    const within = (r, box) => r.left >= box.left - 1 && r.right <= box.right + 1 && r.top >= box.top - 1 && r.bottom <= box.bottom + 1;
+    const scrolls = (value) => value === "auto" || value === "scroll";
+    // The elements around `el` that scroll (the page's own root and body excluded), nearest first.
+    const scrollers = (el) => {
+      const found = [];
+      for (let a = el.parentElement; a !== null && a !== document.body && a !== document.documentElement; a = a.parentElement) {
+        const st = window.getComputedStyle(a);
+        if (scrolls(st.overflowX) || scrolls(st.overflowY)) found.push({ box: a.getBoundingClientRect(), x: scrolls(st.overflowX), y: scrolls(st.overflowY) });
+      }
+      return found;
     };
-    const name = (el) => (el.getAttribute("aria-label") ?? el.textContent ?? "").replace(/\s+/g, " ").trim().slice(0, 40) || el.tagName.toLowerCase();
-    const controls = [...document.querySelectorAll("header button, header h1")].filter((el) => el.closest("nav") === null);
-    const squeezed = (el) => el.tagName === "H1" && (el.textContent ?? "").trim() !== "" && el.getBoundingClientRect().width < 1;
-    const covered = (el) => onScreen(el.getBoundingClientRect()) && !reached(el, el.getBoundingClientRect());
-    return [...controls.filter(covered).map((el) => `${name(el)} (covered)`), ...controls.filter(squeezed).map((el) => `${name(el)} (squeezed)`)];
+    // Every way the control leaves the window has a scrolling strip that is itself inside the window.
+    const reachable = (r, around) => {
+      const sideways = r.left < -1 || r.right > view.right + 1;
+      const upDown = r.top < -1 || r.bottom > view.bottom + 1;
+      const strip = (axis) => around.some((s) => s[axis] && within(s.box, view));
+      return (!sideways || strip("x")) && (!upDown || strip("y"));
+    };
+    // The words a person sees (innerText leaves out text drawn invisibly, as a tab's reserved bold copy).
+    const name = (el) => (el.getAttribute("aria-label") ?? el.innerText ?? el.textContent ?? "").replace(/\s+/g, " ").trim().slice(0, 40) || el.tagName.toLowerCase();
+    const problemOf = (el) => {
+      const r = el.getBoundingClientRect();
+      if (r.width < 1 || r.height < 1) return el.tagName === "H1" && (el.textContent ?? "").trim() !== "" ? "squeezed" : null;
+      const around = scrollers(el);
+      if (!reachable(r, around)) return "out of reach";
+      const shown = around.reduce((v, s) => cut(v, s.box), cut(r, view));
+      if (empty(shown)) return null; // scrolled out of its strip: the person scrolls to it
+      const hit = document.elementFromPoint((shown.left + shown.right) / 2, (shown.top + shown.bottom) / 2);
+      return hit !== null && el.contains(hit) ? null : "covered";
+    };
+    const controls = [...document.querySelectorAll("header button, header a[href], header [role='tab'], header h1")];
+    return controls.flatMap((el) => {
+      const problem = problemOf(el);
+      return problem === null ? [] : [`${name(el)} (${problem})`];
+    });
+  });
+}
+
+// The page, and its regions that scroll up and down, when they are wider than they show: what does not fit is either
+// cut off or needs scrolling in two directions to read (WCAG 1.4.10, Reflow). A region scrolls up and down when it was
+// made to scroll only that way (it hides what is wider), or when it scrolls both ways and holds more than its height. A
+// strip that scrolls only sideways -- tabs, pills -- is what it is meant to be, and is never counted, though CSS gives it
+// a vertical `auto` too.
+function widerOf(page) {
+  return page.evaluate(() => {
+    const scrolls = (value) => value === "auto" || value === "scroll";
+    const upDown = (el) => {
+      const st = window.getComputedStyle(el);
+      if (!scrolls(st.overflowY) || el.clientHeight < 1) return false;
+      return !scrolls(st.overflowX) || el.scrollHeight > el.clientHeight + 1;
+    };
+    const regions = [document.scrollingElement, ...[...document.querySelectorAll("body *")].filter(upDown)].filter((el) => el !== null);
+    const heading = (el) => (el.querySelector("h1, h2, h3")?.textContent ?? "").replace(/\s+/g, " ").trim().slice(0, 40);
+    const name = (el) => {
+      if (el === document.scrollingElement) return "the page";
+      const label = el.getAttribute("aria-label") ?? el.getAttribute("role");
+      if (label !== null) return label;
+      const h = heading(el);
+      return h === "" ? el.tagName.toLowerCase() : `${el.tagName.toLowerCase()} holding "${h}"`;
+    };
+    return regions.filter((el) => el.scrollWidth > el.clientWidth + 1).map((el) => `${name(el)} (${el.clientWidth} px shows ${el.scrollWidth} px)`);
   });
 }
 
@@ -104,24 +164,25 @@ try {
         const name = `${s.id}-${vp}-${theme}`;
         const before = problems.length;
         await visit(page, `${ctx.h.url}/${s.hash(seeded)}`);
-        const covered = await coveredOf(page);
+        const header = await headerProblemsOf(page);
+        const wider = await widerOf(page);
         await page.screenshot({ path: join(out, "screens", `${name}.png`), fullPage: vp === "desktop" });
         const violations = axe === null ? null : await axeOf(page, axe);
         if (violations !== null) writeFileSync(join(out, "axe", `${name}.json`), `${JSON.stringify(violations, null, 2)}\n`);
-        rows.push({ screen: s.id, viewport: vp, theme, errors: problems.slice(before), axe: violations, covered });
-        process.stdout.write(`${name}: ${violations === null ? "no axe" : `${violations.length} axe rule(s)`}, ${problems.length - before} console error(s), ${covered.length} covered header control(s)\n`);
+        rows.push({ screen: s.id, viewport: vp, theme, errors: problems.slice(before), axe: violations, header, wider });
+        process.stdout.write(`${name}: ${violations === null ? "no axe" : `${violations.length} axe rule(s)`}, ${problems.length - before} console error(s), ${header.length} header problem(s), ${wider.length} region(s) wider than shown\n`);
       }
       await context.close();
     }
   }
-  const lines = [`# UI evidence: ${release}`, "", `Taken ${new Date().toISOString()} on the acceptance organization (tests/ui/lib/scenario.mjs).`, "", "| Screen | Viewport | Theme | axe rules violated (nodes) | Console errors | Covered header controls |", "|---|---|---|---|---|---|"];
+  const lines = [`# UI evidence: ${release}`, "", `Taken ${new Date().toISOString()} on the acceptance organization (tests/ui/lib/scenario.mjs).`, "", "| Screen | Viewport | Theme | axe rules violated (nodes) | Console errors | Header controls out of use | Regions wider than shown |", "|---|---|---|---|---|---|---|"];
   const cell = (items) => (items.length === 0 ? "0" : items.map((e) => e.replaceAll("|", "\\|").slice(0, 160)).join("<br>"));
-  for (const r of rows) lines.push(`| ${r.screen} | ${r.viewport} | ${r.theme} | ${r.axe === null ? "not run" : r.axe.length === 0 ? "0" : r.axe.map((v) => `${v.id} (${v.nodes})`).join(", ")} | ${cell(r.errors)} | ${cell(r.covered)} |`);
+  for (const r of rows) lines.push(`| ${r.screen} | ${r.viewport} | ${r.theme} | ${r.axe === null ? "not run" : r.axe.length === 0 ? "0" : r.axe.map((v) => `${v.id} (${v.nodes})`).join(", ")} | ${cell(r.errors)} | ${cell(r.header)} | ${cell(r.wider)} |`);
   writeFileSync(join(out, "REPORT.md"), `${lines.join("\n")}\n`);
   writeFileSync(join(out, "evidence.json"), `${JSON.stringify({ release, rows }, null, 2)}\n`);
-  const coveredShots = rows.filter((r) => r.covered.length > 0);
-  if (coveredShots.length > 0) {
-    process.stderr.write(`header controls covered on ${coveredShots.length} shot(s): ${coveredShots.map((r) => `${r.screen}-${r.viewport}-${r.theme} (${r.covered.join(", ")})`).join("; ")}\n`);
+  const unusable = rows.filter((r) => r.header.length > 0 || r.wider.length > 0);
+  if (unusable.length > 0) {
+    process.stderr.write(`a layout a person cannot use on ${unusable.length} shot(s): ${unusable.map((r) => `${r.screen}-${r.viewport}-${r.theme} (${[...r.header, ...r.wider].join(", ")})`).join("; ")}\n`);
     process.exitCode = 1;
   }
 } finally {

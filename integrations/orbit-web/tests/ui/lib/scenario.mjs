@@ -21,12 +21,12 @@ const gate = () => {
 
 // THE ACCEPTANCE SCENARIO (the release's UX acceptance): one CEO, two departments with their managers, nine employees.
 // Research's manager Minh has handed a part to Oanh, who has handed it in: the part waits for Minh's review. Finance's
-// manager Hoa has handed a part to Binh, who has not started it. Neither Minh's review nor Binh's part can start: the
-// host the account shares is held by another company's long run (Contoso's), so both wait for resources -- the one
-// wait the engine keeps without an owner decision when nothing of the account itself runs. So NOTHING of Northwind
-// executes and no owner decision is open: the Office must say who each occupied employee waits for, and must not call
-// anybody "working". (Minh's and Binh's profiles ask more CPU than the host has left; Hoa's asks less, so she could
-// still run and delegate after Contoso's run started.)
+// manager Hoa has a new mission she has not started. Neither can start: the host the account shares is held by another
+// company's long run (Contoso's), so Minh's review waits for resources, and review-first scheduling (0.8.2) keeps the
+// capacity that review needs for it, so Hoa's new work waits behind it (`reserved_for_reviews`) -- even though her
+// small attempt would fit on the host. Both are waits the engine keeps without an owner decision. So NOTHING of
+// Northwind executes and no owner decision is open: the Office must say who each occupied employee waits for, and must
+// not call anybody "working". (Minh's profile asks more CPU than the host has left; Hoa's asks less.)
 export async function seedAcceptance(ctx) {
   const org = new Org(ctx);
   await org.start("Northwind Trading");
@@ -46,8 +46,8 @@ export async function seedAcceptance(ctx) {
   await org.grant("Hoa", "Binh");
   await org.budget({ maxConcurrent: 1 });
 
-  // The host's employee CPU left for others once Contoso's run holds it: less than Minh's and Binh's attempts need
-  // (their profile + the model plane), more than Hoa's.
+  // The host's employee CPU left for others once Contoso's run holds it: less than Minh's attempt needs (his profile +
+  // the model plane), more than Hoa's -- so what holds Hoa back is the capacity kept for Minh's review, never the host.
   const res = await org.resources();
   const plane = res.modelPlane.find((m) => m.runtime === "claude") ?? { cpuMillis: 500, memoryMiB: 1024 };
   const usable = res.capacity.usable.cpuMillis;
@@ -66,6 +66,7 @@ export async function seedAcceptance(ctx) {
     await oanh.opened;
     await handIn(t, "draft.md", "Market draft");
   });
+  // Hoa delegates once she runs: after `release()` (Contoso's run ends and Minh's review has run), never in the seed.
   org.on((p) => p.includes("[ux-finance]") && !reviewed(p), async (t) => {
     await t.call("delegate", { parts: [{ key: "ledger", employee: "Binh", title: "Ledger check", goal: "[ux-part:ledger] Reconcile the quarter's ledger.", deliverables: ["ledger.md"], criteria: ["Totals reconcile"] }] });
   });
@@ -85,16 +86,17 @@ export async function seedAcceptance(ctx) {
   await contoso.ready();
   const load = await contoso.mission("Load test", "[ux-hog] Run the long load test.", { kind: "employee", name: "Quinn" });
   await ctx.eventually(() => contoso.missionDetail(load), (m) => unit(m, null)?.state === "RUNNING", 30_000);
-  // 3. Finance: Hoa's mission waits for the account's slot. Oanh hands in: Hoa (who waited longer than Minh's review)
-  //    runs -- the host has room for her small attempt -- and gives Binh the ledger. Minh's review and Binh's part need
-  //    more CPU than the host has left: both wait.
+  // 3. Finance: Hoa's mission waits for the account's slot. Oanh hands in, and the review comes first: Minh's review
+  //    needs more CPU than the host has left, so it waits for resources, and Hoa's new work waits behind the capacity
+  //    held for it (her small attempt would fit on the host).
   const finance = await org.mission("Quarter close", "[ux-finance] Close the quarter's books.", { kind: "department", name: "Finance" });
   oanh.open();
   const accountId = ctx.h.owner.accountId;
-  await ctx.eventually(async () => [await org.missionDetail(research), await org.missionDetail(finance)], ([r, f]) => unit(r, null)?.state === "REVIEWING" && unit(r, "draft")?.state === "AWAITING_ACCEPTANCE" && unit(f, null)?.state === "WAITING_FOR_SUBORDINATES" && unit(f, "ledger")?.state === "ASSIGNED", 30_000);
+  await ctx.eventually(async () => [await org.missionDetail(research), await org.missionDetail(finance)], ([r, f]) => unit(r, null)?.state === "REVIEWING" && unit(r, "draft")?.state === "AWAITING_ACCEPTANCE" && unit(f, null)?.state === "ASSIGNED", 30_000);
+  const waiting = () => ctx.h.sql(`SELECT purpose, waiting_code FROM workforce.runs WHERE account_id = $1 AND state = 'waiting_for_resources' ORDER BY purpose`, [accountId]);
+  const held = await ctx.eventually(waiting, (w) => w.length === 2 && w[0].purpose === "review" && w[1].purpose === "work" && w[1].waiting_code === "reserved_for_reviews", 30_000).catch(() => null);
+  if (held === null) throw new Error(`the scenario expected Minh's review waiting for resources and Hoa's work held for it, found ${JSON.stringify(await waiting())}`);
   await ctx.eventually(() => liveRuns(ctx.h, accountId), (n) => n === 0, 30_000);
-  const waiting = await ctx.h.sql(`SELECT count(*)::int AS n FROM workforce.runs WHERE account_id = $1 AND state = 'waiting_for_resources'`, [accountId]);
-  if (waiting[0].n !== 2) throw new Error(`the scenario expected 2 attempts waiting for resources, found ${waiting[0].n}`);
   const open = await ctx.h.sql(`SELECT count(*)::int AS n FROM workforce.decisions WHERE account_id = $1 AND state = 'open'`, [accountId]);
   if (open[0].n !== 0) throw new Error(`the scenario expected no open owner decision, found ${open[0].n}`);
   return { org, missions: { research, finance }, release: () => hog.open() };

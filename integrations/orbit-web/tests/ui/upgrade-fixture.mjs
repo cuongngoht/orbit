@@ -1,9 +1,9 @@
 #!/usr/bin/env node
 // THE UPGRADE FIXTURE: a database as a real Orbit Web of a given release left it, for the next release's upgrade test.
 // Run on THAT release's tree (0.8.2's fixture was made on 0.8.1, commit 5045580): it boots that release on a real
-// PostgreSQL, seeds two companies through its own engine (lib/scenario.mjs: work waiting for review, for a team and for
-// resources; another company's mission handed in and accepted by its owner), stops it, and dumps the database as SQL a
-// client can replay (INSERTs, no ownership), gzipped.
+// PostgreSQL, seeds two companies through its own engine (lib/scenario.mjs as that release has it: on 0.8.2, a review
+// waiting for resources and new work held behind it; another company's mission handed in and accepted by its owner),
+// stops it, and dumps the database as SQL a client can replay (INSERTs, no ownership), gzipped.
 //
 //   node tests/ui/upgrade-fixture.mjs --out=apps/api/tests/fixtures/upgrade-0.8.1/database.sql.gz [--container=orbit-web-test-db]
 //

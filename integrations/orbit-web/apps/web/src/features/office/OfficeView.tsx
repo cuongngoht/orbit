@@ -88,7 +88,9 @@ const useStyles = makeStyles({
     "@media (max-width: 639px)": { paddingLeft: "8px", paddingRight: "8px" },
     flexShrink: 0,
   },
-  topInner: { maxWidth: "1160px", width: "100%", marginLeft: "auto", marginRight: "auto", display: "flex", alignItems: "center", justifyContent: "space-between", gap: "12px", minWidth: 0 },
+  // The title and the navigation share a row while both fit whole; when they do not (a tablet, a narrow window beside the
+  // sidebar), the navigation wraps onto a row of its own -- never over the Back button or the title.
+  topInner: { maxWidth: "1160px", width: "100%", marginLeft: "auto", marginRight: "auto", display: "flex", flexWrap: "wrap", alignItems: "center", justifyContent: "space-between", columnGap: "12px", rowGap: "8px", minWidth: 0 },
   left: { display: "flex", alignItems: "center", gap: "10px", minWidth: 0, flexGrow: 1 },
   title: { minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" },
   subnavBar: {
@@ -111,7 +113,11 @@ const useStyles = makeStyles({
     borderRadius: "9999px",
     backgroundColor: tokens.colorNeutralBackground2,
     ...shorthands.border("1px", "solid", tokens.colorNeutralStroke2),
-    flexShrink: 0,
+    // On a row of its own narrower than its pills, the track scrolls them rather than overflowing the page.
+    flexShrink: 1,
+    minWidth: 0,
+    maxWidth: "100%",
+    overflowX: "auto",
   },
   subnavMobile: { maxWidth: "1160px", width: "100%", marginLeft: "auto", marginRight: "auto", display: "flex", alignItems: "center", gap: "2px", overflowX: "auto", minWidth: 0 },
   tab: {
@@ -169,7 +175,7 @@ function OfficeNav({ page, go, mobile }: { page: OfficePage; go: Go; mobile: boo
   const { t } = useI18n();
   const s = useStyles();
   return (
-    <nav className={mobile ? mergeClasses(s.subnavMobile, "orbit-hscroll") : s.pillTrack} aria-label={t("office.nav.ariaOffice")}>
+    <nav className={mergeClasses(mobile ? s.subnavMobile : s.pillTrack, "orbit-hscroll")} aria-label={t("office.nav.ariaOffice")}>
       {NAV.map((n) => {
         const active = n.page === page;
         return (

@@ -116,7 +116,14 @@ describe("CEO Desk (#/ceo/desk)", () => {
     expect(within(card).getByText("Accepted by Owner · " + new Date("2026-11-20T10:00:00.000Z").toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" }))).toBeInTheDocument();
     expect(within(card).getByText("Produced by Ana")).toBeInTheDocument();
     expect(within(card).getByText("Schedule")).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Publication failed: 1. Show these records" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Publication failed: 1 records. Show these records" })).toBeInTheDocument();
+    // Each tile's name starts with the words it shows, in their order, so a voice user can say what they see (WCAG 2.5.3).
+    for (const label of ["Company records", "Department records", "Publishing", "Publication failed"]) {
+      const tile = screen.getByRole("button", { name: new RegExp(`^${label}: \\d+ records\\. Show these records$`) });
+      const shown = (tile.textContent ?? "").replace(/\s+/g, " ").trim();
+      expect(shown).toMatch(new RegExp(`^${label} \\d+ records$`));
+      expect(tile).toHaveAccessibleName(`${shown.replace(label, `${label}:`)}. Show these records`);
+    }
 
     await userEvent.type(screen.getByRole("searchbox", { name: "Search records" }), "market growth");
     await userEvent.click(screen.getByRole("button", { name: "Search records" }));
@@ -128,7 +135,7 @@ describe("CEO Desk (#/ceo/desk)", () => {
     await waitFor(() => expect(api.calls.some((c) => c.path === `/api/records?scope=department&departmentId=${DEPT_ACCOUNTING}&origin=objective&q=market+growth`)).toBe(true));
 
     // A tile filters to what it counts.
-    await userEvent.click(screen.getByRole("button", { name: "Publication failed: 1. Show these records" }));
+    await userEvent.click(screen.getByRole("button", { name: "Publication failed: 1 records. Show these records" }));
     await waitFor(() => expect(api.calls.at(-1)?.path).toBe("/api/records?publication=failed"));
 
     await userEvent.click(await screen.findByRole("button", { name: /Q3 market report/ }));

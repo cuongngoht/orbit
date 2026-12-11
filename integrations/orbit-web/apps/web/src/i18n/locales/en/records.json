@@ -14,7 +14,7 @@
   "count.department": "Department records",
   "count.pending": "Publishing",
   "count.failed": "Publication failed",
-  "count.aria": "{label}: {count}. Show these records",
+  "count.aria": "{label}: {count} {unit}. Show these records",
   "count.unit": "records",
   "search": "Search records",
   "searchPlaceholder": "Search titles and file text",

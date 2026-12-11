@@ -228,12 +228,15 @@ function RecordsPage({ filters, setFilters, open }: { filters: RecordFilters; se
     setFilters({});
   };
   const counts = list.data?.counts ?? null;
+  // A tile's name says the words it shows, in the order shown ("Company records: 2 records. Show these records"), so a
+  // voice user can say what they see (WCAG 2.5.3), then what pressing it does.
+  const unit = t("records.count.unit");
   const tile = (label: string, value: number, patch: RecordFilters, pressed: boolean) => ({
     label,
     value,
-    unit: t("records.count.unit"),
+    unit,
     pressed,
-    aria: t("records.count.aria", { label, count: value }),
+    aria: t("records.count.aria", { label, count: value, unit }),
     onClick: () => setFilters(pressed ? {} : patch),
   });
 

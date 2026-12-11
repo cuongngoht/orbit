@@ -28,6 +28,14 @@ const SCREENS = [
   { id: "automation", hash: () => "#/office/automation", since: "0.8.2" },
   { id: "schedules", hash: () => "#/office/schedule" },
   { id: "objectives", hash: () => "#/objectives", since: "0.8.2" },
+  // The operational hardening's pages (0.8.2): the reviews waiting, the CEO Desk, the company's and a department's
+  // settings, an employee's repositories and its effective access.
+  { id: "reviews", hash: () => "#/office/work/reviews", since: "0.8.2" },
+  { id: "ceo-desk", hash: () => "#/ceo/desk", since: "0.8.2" },
+  { id: "company-settings", hash: () => "#/office/company", since: "0.8.2" },
+  { id: "department-settings", hash: (s) => `#/office/department/${s.org.dept.Research}`, since: "0.8.2" },
+  { id: "employee-repositories", hash: (s) => `#/office/employee/${s.org.ids.Minh}/repositories`, since: "0.8.2" },
+  { id: "employee-access", hash: (s) => `#/office/employee/${s.org.ids.Oanh}/access`, since: "0.8.2" },
   { id: "governance", hash: () => "#/governance/overview" },
   { id: "settings", hash: () => "?settings=account#/" },
 ];
@@ -60,6 +68,26 @@ async function axeOf(page, source) {
   });
 }
 
+// The page header's own controls -- its buttons outside the navigation, and its title -- that a person cannot use: on
+// screen, but a hit test at the centre lands on something drawn over it ("covered"), or a title with words squeezed to
+// no width ("squeezed"). Either is a defect of the page, never a finding to weigh, so a capture that finds one fails
+// (0.8.2: the Office's navigation pills covered the Back button and squeezed the title at tablet widths).
+function coveredOf(page) {
+  return page.evaluate(() => {
+    /* global document, window -- this function runs in the page (page.evaluate), where both are defined */
+    const onScreen = (r) => r.width > 0 && r.height > 0 && r.bottom > 0 && r.right > 0 && r.top < window.innerHeight && r.left < window.innerWidth;
+    const reached = (el, r) => {
+      const hit = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+      return hit !== null && el.contains(hit);
+    };
+    const name = (el) => (el.getAttribute("aria-label") ?? el.textContent ?? "").replace(/\s+/g, " ").trim().slice(0, 40) || el.tagName.toLowerCase();
+    const controls = [...document.querySelectorAll("header button, header h1")].filter((el) => el.closest("nav") === null);
+    const squeezed = (el) => el.tagName === "H1" && (el.textContent ?? "").trim() !== "" && el.getBoundingClientRect().width < 1;
+    const covered = (el) => onScreen(el.getBoundingClientRect()) && !reached(el, el.getBoundingClientRect());
+    return [...controls.filter(covered).map((el) => `${name(el)} (covered)`), ...controls.filter(squeezed).map((el) => `${name(el)} (squeezed)`)];
+  });
+}
+
 mkdirSync(join(out, "screens"), { recursive: true });
 mkdirSync(join(out, "axe"), { recursive: true });
 const ctx = await boot();
@@ -76,19 +104,26 @@ try {
         const name = `${s.id}-${vp}-${theme}`;
         const before = problems.length;
         await visit(page, `${ctx.h.url}/${s.hash(seeded)}`);
+        const covered = await coveredOf(page);
         await page.screenshot({ path: join(out, "screens", `${name}.png`), fullPage: vp === "desktop" });
         const violations = axe === null ? null : await axeOf(page, axe);
         if (violations !== null) writeFileSync(join(out, "axe", `${name}.json`), `${JSON.stringify(violations, null, 2)}\n`);
-        rows.push({ screen: s.id, viewport: vp, theme, errors: problems.slice(before), axe: violations });
-        process.stdout.write(`${name}: ${violations === null ? "no axe" : `${violations.length} axe rule(s)`}, ${problems.length - before} console error(s)\n`);
+        rows.push({ screen: s.id, viewport: vp, theme, errors: problems.slice(before), axe: violations, covered });
+        process.stdout.write(`${name}: ${violations === null ? "no axe" : `${violations.length} axe rule(s)`}, ${problems.length - before} console error(s), ${covered.length} covered header control(s)\n`);
       }
       await context.close();
     }
   }
-  const lines = [`# UI evidence: ${release}`, "", `Taken ${new Date().toISOString()} on the acceptance organization (tests/ui/lib/scenario.mjs).`, "", "| Screen | Viewport | Theme | axe rules violated (nodes) | Console errors |", "|---|---|---|---|---|"];
-  for (const r of rows) lines.push(`| ${r.screen} | ${r.viewport} | ${r.theme} | ${r.axe === null ? "not run" : r.axe.length === 0 ? "0" : r.axe.map((v) => `${v.id} (${v.nodes})`).join(", ")} | ${r.errors.length === 0 ? "0" : r.errors.map((e) => e.replaceAll("|", "\\|").slice(0, 160)).join("<br>")} |`);
+  const lines = [`# UI evidence: ${release}`, "", `Taken ${new Date().toISOString()} on the acceptance organization (tests/ui/lib/scenario.mjs).`, "", "| Screen | Viewport | Theme | axe rules violated (nodes) | Console errors | Covered header controls |", "|---|---|---|---|---|---|"];
+  const cell = (items) => (items.length === 0 ? "0" : items.map((e) => e.replaceAll("|", "\\|").slice(0, 160)).join("<br>"));
+  for (const r of rows) lines.push(`| ${r.screen} | ${r.viewport} | ${r.theme} | ${r.axe === null ? "not run" : r.axe.length === 0 ? "0" : r.axe.map((v) => `${v.id} (${v.nodes})`).join(", ")} | ${cell(r.errors)} | ${cell(r.covered)} |`);
   writeFileSync(join(out, "REPORT.md"), `${lines.join("\n")}\n`);
   writeFileSync(join(out, "evidence.json"), `${JSON.stringify({ release, rows }, null, 2)}\n`);
+  const coveredShots = rows.filter((r) => r.covered.length > 0);
+  if (coveredShots.length > 0) {
+    process.stderr.write(`header controls covered on ${coveredShots.length} shot(s): ${coveredShots.map((r) => `${r.screen}-${r.viewport}-${r.theme} (${r.covered.join(", ")})`).join("; ")}\n`);
+    process.exitCode = 1;
+  }
 } finally {
   await browser?.close();
   await ctx.h.close(flag("keep"));

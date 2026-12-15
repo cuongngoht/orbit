@@ -4329,6 +4329,34 @@ CREATE TABLE factory.capabilities (
 );
 CREATE TRIGGER factory_capabilities_account_fixed BEFORE UPDATE ON factory.capabilities FOR EACH ROW EXECUTE FUNCTION app.account_never_moves();
 CREATE INDEX factory_capabilities_active ON factory.capabilities (account_id, capability_key, state);
+
+-- Attempt-boundary runtime selection records (ADR 0065 §9):
+-- Persists fixed or owner-authorized automatic selection across Claude Code, Codex and Antigravity at new attempt
+-- boundaries only, never mutating an executing runtime and keeping unknown quota/cost strictly UNKNOWN.
+CREATE TABLE factory.runtime_selections (
+  id uuid PRIMARY KEY,
+  account_id uuid NOT NULL REFERENCES app.accounts (id),
+  order_id uuid NOT NULL,
+  assignment_id uuid NOT NULL,
+  fence integer NOT NULL CHECK (fence >= 1),
+  selection_mode text NOT NULL CHECK (selection_mode IN ('FIXED', 'AUTO_AUTHORIZED')),
+  selected_runtime text NOT NULL CHECK (selected_runtime IN ('claude', 'codex', 'agy')),
+  connection_id uuid NOT NULL,
+  model text NOT NULL,
+  effort text,
+  cost_visibility text NOT NULL CHECK (cost_visibility IN ('MEASURED', 'UNKNOWN')),
+  reasons jsonb NOT NULL DEFAULT '[]'::jsonb,
+  excluded_candidates jsonb NOT NULL DEFAULT '[]'::jsonb,
+  previous_runtime text CHECK (previous_runtime IS NULL OR previous_runtime IN ('claude', 'codex', 'agy')),
+  decided_by text NOT NULL,
+  created_at timestamptz NOT NULL,
+  UNIQUE (account_id, id),
+  FOREIGN KEY (account_id, order_id) REFERENCES factory.orders (account_id, id),
+  FOREIGN KEY (account_id, assignment_id) REFERENCES workforce.assignments (account_id, id),
+  FOREIGN KEY (account_id, connection_id) REFERENCES app.ai_connections (account_id, id)
+);
+CREATE TRIGGER factory_runtime_selections_account_fixed BEFORE UPDATE ON factory.runtime_selections FOR EACH ROW EXECUTE FUNCTION app.account_never_moves();
+CREATE INDEX factory_runtime_selections_by_order ON factory.runtime_selections (account_id, order_id, created_at DESC);
 `;
 
 // 0.8.0 is Orbit Web's first PostgreSQL release: ONE initial migration (the owner's decision -- no database of an earlier

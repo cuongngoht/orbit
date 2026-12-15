@@ -37,6 +37,7 @@ import { FactoryOrchestratorService } from "../application/factory-orchestrator.
 import { FactoryProvisioningService } from "../application/factory-provisioning.service.js";
 import { FactoryRequirementsService } from "../application/factory-requirements.service.js";
 import { FactoryVerifierService } from "../application/factory-verifier.service.js";
+import { RuntimeSelectorService, type RuntimeSelectionView, type SelectNextAttemptRuntimeRequest } from "../application/runtime-selector.service.js";
 
 @Controller("factory")
 export class FactoryController {
@@ -47,6 +48,7 @@ export class FactoryController {
     @Inject(FactoryOrchestratorService) private readonly orchestrator: FactoryOrchestratorService,
     @Inject(FactoryVerifierService) private readonly verifier: FactoryVerifierService,
     @Inject(CapabilityFactoryService) private readonly capabilities: CapabilityFactoryService,
+    @Inject(RuntimeSelectorService) private readonly runtimeSelector: RuntimeSelectorService,
   ) {}
 
   @Get("readiness")
@@ -159,6 +161,17 @@ export class FactoryController {
   @HttpCode(HttpStatus.CREATED)
   recordEvidence(@Param("id") id: string, @Body() body: unknown): Promise<FactoryEvidenceRecordView> {
     return this.orchestrator.recordEvidence(ownerActor(), id, body);
+  }
+
+  @Get("orders/:id/runtime-selections")
+  listRuntimeSelections(@Param("id") id: string): Promise<RuntimeSelectionView[]> {
+    return this.runtimeSelector.listSelections(ownerActor().command.orbitId, id);
+  }
+
+  @Post("orders/:id/select-runtime")
+  @HttpCode(HttpStatus.OK)
+  selectRuntime(@Param("id") id: string, @Body() body: SelectNextAttemptRuntimeRequest): Promise<RuntimeSelectionView> {
+    return this.runtimeSelector.selectForNextAttempt(ownerActor(), id, body ?? {});
   }
 
   // ---- governed Orbit Engine subset status & consent ---------------------------------------------------------------

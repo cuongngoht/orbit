@@ -18,6 +18,7 @@ import { Callout } from "../office/parts";
 import { executive } from "./api";
 import { IntentCard, MissionLinkCard, MissionProposalCard, SystemReportCard } from "./cards";
 import { AssignWorkCard, QuickActions } from "./CeoParts";
+import { FactoryTransferDialog } from "./FactoryTransferDialog";
 import { RecruitFromChat } from "../office/RecruitDialog";
 import { openTurns } from "./executiveReducer";
 import { useConversation } from "./useConversation";
@@ -55,6 +56,7 @@ export function CeoHome({ state, go }: { state: ExecutiveState; go: (conversatio
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
   const [assigning, setAssigning] = useState(false);
+  const [transferOpen, setTransferOpen] = useState(false);
   const [recruiting, setRecruiting] = useState(false);
   const [changed, setChanged] = useState(0);
   useAppEvent("executive.conversation.created", () => setChanged((n) => n + 1));
@@ -91,6 +93,12 @@ export function CeoHome({ state, go }: { state: ExecutiveState; go: (conversatio
           <Composer placeholder={t("executive.home.placeholder")} canSend={c.canSend && !busy} running={false} busy={busy} autoFocus onSend={(text) => run(() => executive.start(text, newIdempotencyKey()))} above={problem !== null ? <MessageBar intent="error"><MessageBarBody>{problem}</MessageBarBody></MessageBar> : undefined} />
         )}
         <QuickActions onReport={(kind: ExecutiveReportKind) => void run(() => executive.startWithReport(kind, newIdempotencyKey()))} onAssign={() => setAssigning(true)} canAssign={state.assign.ok} busy={busy} onRecruit={() => setRecruiting(true)} canRecruit={state.recruit.ok} />
+        <div>
+          <Button size="small" appearance="subtle" disabled={busy} onClick={() => setTransferOpen(true)}>
+            Transfer to Software Factory…
+          </Button>
+        </div>
+        {transferOpen && <FactoryTransferDialog open={transferOpen} onClose={() => setTransferOpen(false)} />}
         {recruiting && (
           <RecruitFromChat
             ceoName={state.ceo?.name ?? null}
@@ -194,6 +202,7 @@ export function CeoConversation({ conversationId, state, onRecords }: { conversa
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
   const [assigning, setAssigning] = useState(false);
+  const [transferOpenConv, setTransferOpenConv] = useState(false);
   const [away, setAway] = useState(false);
   const stickToBottom = useRef(true);
   const bottom = useRef<HTMLDivElement>(null);
@@ -330,7 +339,20 @@ export function CeoConversation({ conversationId, state, onRecords }: { conversa
           />
         )}
         <QuickActions onReport={(kind) => void act(() => executive.report(conversationId, kind))} onAssign={() => setAssigning(true)} canAssign={state.assign.ok} busy={busy} />
+        <div>
+          <Button size="small" appearance="subtle" disabled={busy} onClick={() => setTransferOpenConv(true)}>
+            Transfer to Software Factory…
+          </Button>
+        </div>
       </div>
+      {transferOpenConv && (
+        <FactoryTransferDialog
+          open={transferOpenConv}
+          onClose={() => setTransferOpenConv(false)}
+          conversationId={conversationId}
+          sourceMissionIds={view.links.map((l) => l.missionId)}
+        />
+      )}
     </>
   );
 }

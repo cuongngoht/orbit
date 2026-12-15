@@ -368,7 +368,7 @@ describe("the operational office: what each employee does now, for whom it waits
     // The operations read: every card (under its bound), with the company's and each department's counts.
     const whole = (await large.get("/api/office/operations")).body as OfficeOperations;
     assert.deepEqual([whole.employees.length, whole.nextCursor, whole.counts.employees, whole.counts.available], [106, null, 106, 106]);
-    assert.deepEqual(whole.departments.map((d) => [d.name, d.counts.employees]), [["Ops", 104], ["Spare", 1]]);
+    assert.deepEqual(whole.departments.map((d) => [d.name, d.counts.employees]), [["Ops", 104], ["Spare", 1], ["Software Factory", 0]]);
     assert.equal(whole.counts.unassigned.employees, 1);
     assert.equal(whole.employees.at(-1)?.name, "Zed", "no department: last");
 

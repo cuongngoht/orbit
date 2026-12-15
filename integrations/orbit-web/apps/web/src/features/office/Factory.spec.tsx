@@ -1,0 +1,399 @@
+// F11 REACT UNIT & ACCESSIBILITY TESTS FOR SOFTWARE FACTORY UX (ADR 0065 §19):
+// Verifies FactoryOfficeCard, FactoryOrderTimeline, FactoryTransferDialog, FactoryGovernancePanel & ApprovalCard.
+import { FluentProvider, webLightTheme } from "@fluentui/react-components";
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import type { ApprovalView, FactoryOrderView, FactoryReadinessView, FactoryRequirementView } from "@orbit-web/contracts";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { I18nProvider } from "../../i18n";
+import { FactoryTransferDialog } from "../executive/FactoryTransferDialog";
+import { ApprovalCard } from "../governance/ApprovalCard";
+import { FactoryOfficeCard } from "./FactoryCard";
+import { FactoryGovernancePanel } from "./FactoryGovernancePanel";
+import { deriveStageStates, FactoryOrderTimeline } from "./FactoryOrderTimeline";
+
+function wrap(ui: React.ReactElement) {
+  return render(
+    <I18nProvider>
+      <FluentProvider theme={webLightTheme}>{ui}</FluentProvider>
+    </I18nProvider>,
+  );
+}
+
+function jsonResponse(data: unknown, status = 200): Response {
+  return new Response(JSON.stringify(data), { status, headers: { "content-type": "application/json" } });
+}
+
+const READY_FACTORY: FactoryReadinessView = {
+  status: "READY",
+  departmentId: "dept-sf",
+  departmentName: "Software Factory",
+  departmentVersion: 1,
+  positionId: "pos-1",
+  positions: 1,
+  headcount: 1,
+  employeeId: "emp-sf",
+  employeeName: "Factory Engineer",
+  employeeVersion: 1,
+  employment: "active",
+  appointmentId: "appt-1",
+  appointmentState: "active",
+  slotRevision: 2,
+  sandboxState: "READY",
+  runtime: "claude",
+  connectionId: "conn-1",
+  model: "claude-sonnet-4-6",
+  effort: "medium",
+  resourceStrategy: "MAX_AUTHORIZED",
+  consentGranted: true,
+  suspended: false,
+  suspendedReason: null,
+  activeOrderId: null,
+  queuedOrders: 0,
+  supportedTargets: ["LOCAL_VERIFIED", "PR_VERIFIED", "STAGING_VERIFIED"],
+  blockers: [],
+  asOf: "2026-12-15T16:00:00.000Z",
+};
+
+const SAMPLE_ORDER: FactoryOrderView = {
+  id: "ord-1",
+  requirementId: "req-1",
+  sourceRevisionId: "rev-1",
+  transferDecisionId: "td-1",
+  missionId: "msn-1",
+  rootAssignmentId: "asg-1",
+  employeeId: "emp-sf",
+  departmentId: "dept-sf",
+  deliveryTarget: "LOCAL_VERIFIED",
+  requirementDigest: "a".repeat(64),
+  transferDigest: "b".repeat(64),
+  projectBindingId: null,
+  bindingRevision: null,
+  mandatoryChecks: ["unit"],
+  excludedStages: [
+    { stage: "PR_AND_CI", reason: "Excluded by LOCAL_VERIFIED target" },
+    { stage: "RELEASE", reason: "Excluded by LOCAL_VERIFIED target" },
+    { stage: "POST_RELEASE_VERIFICATION", reason: "Excluded by LOCAL_VERIFIED target" },
+  ],
+  stage: "VERIFICATION",
+  state: "EXECUTING",
+  assignmentState: "IN_PROGRESS",
+  missionState: "active",
+  checkpoints: [
+    {
+      id: "cp-1",
+      orderId: "ord-1",
+      assignmentId: "asg-1",
+      fence: 2,
+      orderDigest: "b".repeat(64),
+      requirementDigest: "a".repeat(64),
+      stage: "VERIFICATION",
+      completedStep: "independent_suite_running",
+      nextPrecondition: null,
+      candidateRef: null,
+      baseCommit: "1".repeat(40),
+      candidateCommit: null,
+      candidateTree: "c".repeat(64),
+      inputPins: {},
+      engineDigest: null,
+      adapterDigests: {},
+      receiptRefs: [],
+      consumedBudgets: {},
+      currentRuntime: "claude",
+      waitingReason: null,
+      pendingDecisionKey: null,
+      externalOpRef: null,
+      repairCount: 1,
+      createdAt: "2026-12-15T16:01:00.000Z",
+    },
+  ],
+  receipts: [],
+  verificationReceipts: [
+    {
+      id: "vr-1",
+      orderId: "ord-1",
+      criterionKey: "AC-1",
+      requirementDigest: "a".repeat(64),
+      transferDigest: "b".repeat(64),
+      sourceCommit: "1".repeat(40),
+      candidateTree: "c".repeat(64),
+      suiteKey: "freight-quotes",
+      suiteVersion: "1.0.0",
+      fixtureRevision: "rev-1",
+      environment: "isolated",
+      runtime: "claude",
+      runnerKey: "verifier-v1",
+      expectedTests: ["t1"],
+      executedTests: ["t1"],
+      passedCount: 1,
+      failedCount: 0,
+      skippedCount: 0,
+      verdict: "PASS",
+      invalidationReason: null,
+      artifactHash: "d".repeat(64),
+      verifierSignature: "e".repeat(64),
+      verifiedAt: "2026-12-15T16:02:00.000Z",
+    },
+  ],
+  evidence: [],
+  actions: [
+    {
+      proposalId: "prop-1",
+      actionKind: "repository.pull_request",
+      operationKind: "pull_request",
+      environment: "development",
+      providerTarget: "github:acme/app",
+      proposalState: "reconciling",
+      intentId: "int-1",
+      intentState: "unknown",
+      errorDetail: "Timeout waiting for GitHub response",
+      resultSummary: null,
+    },
+  ],
+  publicationState: "published",
+  createdBy: "owner",
+  createdAt: "2026-12-15T16:00:00.000Z",
+  updatedAt: "2026-12-15T16:02:00.000Z",
+};
+
+describe("F11 Software Factory UX & Accessibility", () => {
+  afterEach(() => {
+    cleanup();
+    vi.restoreAllMocks();
+  });
+
+  it("renders FactoryOfficeCard with headcount, runtime, MAX_AUTHORIZED, UNKNOWN spend, blockers & Suspend control", async () => {
+    const fetchMock = vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+      const url = String(input);
+      if (url.endsWith("/api/factory/readiness")) return jsonResponse(READY_FACTORY);
+      if (url.endsWith("/api/factory/metrics")) {
+        return jsonResponse({
+          asOf: "2026-12-15T16:00:00.000Z",
+          ordersTotal: 2,
+          ordersActive: 0,
+          ordersDelivered: 2,
+          queueWaitMsAvg: 120,
+          queueWaitSamples: 2,
+          reviewWaitMsAvg: 300,
+          reviewWaitSamples: 2,
+          resourceReleasesCount: 2,
+          unsettledRunsCount: 0,
+          staleApprovalsCount: 0,
+          timeToFirstVerifiedCandidateMsAvg: 1000,
+          verifiedCandidateCount: 2,
+          totalRepairCount: 1,
+          avgRepairsPerOrder: 0.5,
+          activeCapabilitiesCount: 1,
+          adapterReuseCount: 3,
+          overdueUnknownEffectsCount: 0,
+          pendingHumanReconciliationsCount: 0,
+          publicationFailuresCount: 0,
+          subscriptionCost: "UNKNOWN",
+        });
+      }
+      if (url.endsWith("/api/factory/orders")) return jsonResponse([SAMPLE_ORDER]);
+      return jsonResponse({});
+    });
+
+    wrap(<FactoryOfficeCard go={vi.fn()} />);
+
+    await waitFor(() => expect(screen.getByRole("heading", { name: "Software Factory" })).toBeTruthy());
+    expect(screen.getByText("1 / 1")).toBeTruthy();
+    expect(screen.getByText(/MAX_AUTHORIZED/)).toBeTruthy();
+    expect(screen.getByText(/Subscription spend: UNKNOWN/)).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Suspend Factory" })).toBeTruthy();
+    expect(fetchMock).toHaveBeenCalled();
+  });
+
+  it("derives real 11-stage engineering states with zero guessed percentages and renders verification receipts & Reconcile button", async () => {
+    const derived = deriveStageStates(SAMPLE_ORDER);
+    expect(derived).toHaveLength(11);
+    expect(derived.find((s) => s.stage === "INTAKE")?.state).toBe("Completed");
+    expect(derived.find((s) => s.stage === "VERIFICATION")?.state).toBe("Running");
+    expect(derived.find((s) => s.stage === "PR_AND_CI")?.state).toBe("Inapplicable");
+    expect(derived.find((s) => s.stage === "DELIVERY")?.state).toBe("Waiting");
+
+    const fetchMock = vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+      const url = String(input);
+      if (url.endsWith("/api/factory/orders")) return jsonResponse([SAMPLE_ORDER]);
+      if (url.endsWith("/api/factory/intents/int-1/reconcile")) return jsonResponse({ action: "confirmed" });
+      return jsonResponse({});
+    });
+
+    wrap(<FactoryOrderTimeline missionId="msn-1" />);
+
+    await waitFor(() => expect(screen.getByRole("heading", { name: "Software Factory Engineering Timeline" })).toBeTruthy());
+    expect(screen.getByText("freight-quotes@1.0.0")).toBeTruthy();
+    expect(screen.getByText("PASS")).toBeTruthy();
+    expect(screen.queryByText(/%/)).toBeNull();
+
+    const reconcileBtn = screen.getByRole("button", { name: "Reconcile" });
+    fireEvent.click(reconcileBtn);
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledWith(expect.stringContaining("/api/factory/intents/int-1/reconcile"), expect.anything()));
+  });
+
+  it("enforces two-step Accept Requirement -> Transfer Preview with frozen digest and disabled unsupported targets", async () => {
+    const acceptedReq: FactoryRequirementView = {
+      id: "req-99",
+      state: "accepted",
+      version: 2,
+      revisionId: "rev-99",
+      revisionNo: 1,
+      digest: "f".repeat(64),
+      current: {
+        id: "rev-99",
+        requirementId: "req-99",
+        revisionNo: 1,
+        formatRevision: 1,
+        digest: "f".repeat(64),
+        state: "accepted",
+        sourceKind: "direct",
+        conversationId: null,
+        proposalId: null,
+        sourceMissionIds: [],
+        sourceRecordIds: [],
+        handoffHashes: [],
+        fileHashes: [],
+        objective: "Implement half-open quote expiry",
+        functionalRequirements: [],
+        nonFunctionalRequirements: [],
+        acceptanceCriteria: [{ id: "AC-1", description: "Verified" }],
+        constraints: [],
+        exclusions: [],
+        risks: [],
+        deliverables: [{ name: "delivery-report.md", required: true }],
+        projectBindingId: null,
+        acceptedBy: "owner",
+        acceptedAt: "2026-12-15T16:00:00.000Z",
+        createdBy: "owner",
+        createdAt: "2026-12-15T16:00:00.000Z",
+      },
+      createdAt: "2026-12-15T16:00:00.000Z",
+      updatedAt: "2026-12-15T16:00:00.000Z",
+    };
+
+    const fetchMock = vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+      const url = String(input);
+      if (url.endsWith("/api/factory/readiness")) return jsonResponse(READY_FACTORY);
+      if (url.endsWith("/api/factory/bindings")) return jsonResponse([]);
+      if (url.endsWith("/api/factory/requirements") && init?.method === "POST") {
+        return jsonResponse({ ...acceptedReq, state: "draft", version: 1 }, 201);
+      }
+      if (url.endsWith("/api/factory/requirements/req-99/accept")) return jsonResponse(acceptedReq);
+      if (url.endsWith("/api/factory/requirements/req-99/transfer")) {
+        return jsonResponse({ order: SAMPLE_ORDER, missionId: "msn-1", assignmentId: "asg-1", state: "AUTHORIZED", transferDecisionId: "td-1", transferDigest: "b".repeat(64), requirementDigest: "f".repeat(64) }, 201);
+      }
+      return jsonResponse({});
+    });
+
+    const onTransferred = vi.fn();
+    wrap(<FactoryTransferDialog open={true} onClose={vi.fn()} initialObjective="Implement half-open quote expiry" onTransferred={onTransferred} />);
+
+    // Step 1: Accept Requirement (NO transfer yet!)
+    const acceptBtn = await screen.findByRole("button", { name: "Accept Requirement" });
+    fireEvent.click(acceptBtn);
+
+    // Step 2: Transfer Preview displays frozen digest, recipient, and disables PRODUCTION_VERIFIED
+    await waitFor(() => expect(screen.getByText("f".repeat(64))).toBeTruthy());
+    expect(screen.getByText(/Factory Engineer \(slot rev 2\)/)).toBeTruthy();
+    const prodOption = screen.getByRole("option", { name: /PRODUCTION_VERIFIED/ }) as HTMLOptionElement;
+    expect(prodOption.disabled).toBe(true);
+
+    fireEvent.click(screen.getByRole("button", { name: "Confirm Transfer to Software Factory" }));
+    await waitFor(() => expect(onTransferred).toHaveBeenCalledTimes(1));
+    expect(fetchMock).toHaveBeenCalledWith(expect.stringContaining("/api/factory/requirements/req-99/transfer"), expect.anything());
+  });
+
+  it("renders FactoryGovernancePanel capability registry, pipelines & DB attestation and ApprovalCard durable dispatch intent note", async () => {
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+      const url = String(input);
+      if (url.endsWith("/api/factory/capabilities")) {
+        return jsonResponse([
+          {
+            id: "cap-1",
+            capabilityKey: "pg.quotes.reader",
+            version: "1.0.0",
+            kind: "adapter",
+            transport: "postgres-wire",
+            semanticContract: "orbit.state.read",
+            scope: "project",
+            digest: "1".repeat(64),
+            policyVerdict: "requires_consent",
+            state: "validated",
+            revokedReason: null,
+            conformanceWitness: { passed: true },
+            createdAt: "2026-12-15T16:00:00.000Z",
+            updatedAt: "2026-12-15T16:00:00.000Z",
+          },
+        ]);
+      }
+      if (url.endsWith("/api/factory/pipelines")) {
+        return jsonResponse([
+          {
+            id: "pipe-1",
+            name: "GHA Staging",
+            provider: "github_actions",
+            repositoryRef: "github:acme/app",
+            workflowKey: "staging.yml",
+            workflowRevision: "abcdef123456",
+            environment: "staging",
+            targetKey: "staging:app",
+            verifiesPinnedInput: true,
+            lastVerifiedRevision: "112233445566",
+            lastVerifiedArtifactDigest: "2".repeat(64),
+          },
+        ]);
+      }
+      if (url.endsWith("/api/factory/databases")) {
+        return jsonResponse([
+          {
+            id: "db-1",
+            name: "Freight DB",
+            engine: "postgresql",
+            environment: "staging",
+            host: "127.0.0.1",
+            port: 5432,
+            databaseName: "freight",
+            tlsMode: "require",
+            allowProviderExport: false,
+            lastAttestation: { passed: true, effectiveRole: "fq_reader", rejectionReasons: [], attestedAt: "2026-12-15T16:00:00.000Z" },
+          },
+        ]);
+      }
+      return jsonResponse({});
+    });
+
+    wrap(<FactoryGovernancePanel />);
+    await waitFor(() => expect(screen.getByText("pg.quotes.reader@1.0.0")).toBeTruthy());
+    expect(screen.getByRole("button", { name: "Activate" })).toBeTruthy();
+    expect(screen.getByText("GHA Staging")).toBeTruthy();
+    expect(screen.getByText(/Passed \(fq_reader\)/)).toBeTruthy();
+
+    // Verify ApprovalCard explains durable dispatch intent & stale replacement for Factory protected actions
+    const approval: ApprovalView = {
+      id: "apr-1",
+      action: "repository.pull_request",
+      environment: "development",
+      fingerprint: "9".repeat(64),
+      params: { repository: "github:acme/app", headBranch: "feat/fix", baseBranch: "main" },
+      summary: "Software Factory pull_request on github:acme/app",
+      state: "pending",
+      requestedAt: "2026-12-15T16:00:00.000Z",
+      requestedBy: "system:factory",
+      requestedByType: "system",
+      agentId: "emp-sf",
+      workspaceId: null,
+      runId: null,
+      decisionId: null,
+      expiresAt: "2026-12-16T16:00:00.000Z",
+      decidedBy: null,
+      decidedAt: null,
+      consumedAt: null,
+      outcome: null,
+      result: null,
+      change: null,
+    };
+    wrap(<ApprovalCard approval={approval} onChanged={vi.fn()} />);
+    expect(screen.getByText(/durable dispatch intent/i)).toBeTruthy();
+    expect(screen.getByText(/stale proposal/i)).toBeTruthy();
+  });
+});

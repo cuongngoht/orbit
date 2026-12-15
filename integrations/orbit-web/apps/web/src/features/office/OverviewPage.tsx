@@ -14,6 +14,7 @@ import { useResourceSummary } from "../resources/ComputeStorageSection";
 import { ActivateCompany } from "./ActivateCompany";
 import { office, useOfficeRead } from "./api";
 import { AssignToCompany } from "./AssignDialog";
+import { FactoryOfficeCard } from "./FactoryCard";
 import { useFloorPrefs } from "./floorPrefs";
 import { LiveOfficePulseStrip, useOfficePulse } from "./LiveOfficePulse";
 import { AsOf, CountTile, EmptyState, PresenceLine, useOfficeStyles, when } from "./parts";
@@ -470,19 +471,23 @@ export function OverviewPage({ go, account }: { go: OfficeGo; account: AuthAccou
         )}
       </div>
       {c.employees === 0 ? (
-        <EmptyState
-          icon={<RosterIcon size={20} />}
-          title={t("office.overviewOps.emptyTitle")}
-          body={t("office.overviewOps.emptyBody")}
-          action={
-            <Button appearance="primary" className={s.action} onClick={() => go("workforce")}>
-              {t("office.overviewOps.openWorkforce")}
-            </Button>
-          }
-        />
+        <>
+          <FactoryOfficeCard go={go} />
+          <EmptyState
+            icon={<RosterIcon size={20} />}
+            title={t("office.overviewOps.emptyTitle")}
+            body={t("office.overviewOps.emptyBody")}
+            action={
+              <Button appearance="primary" className={s.action} onClick={() => go("workforce")}>
+                {t("office.overviewOps.openWorkforce")}
+              </Button>
+            }
+          />
+        </>
       ) : (
         <>
           <NeedsYou d={d} go={go} />
+          <FactoryOfficeCard go={go} />
           <Now d={d} go={go} />
           <Capacity d={d} go={go} />
           <Departments d={d} go={go} />

@@ -20,7 +20,7 @@ import {
 } from "@orbit-web/contracts";
 import { randomUUID } from "node:crypto";
 import { accepted } from "../../../common/errors.js";
-import { Db } from "../../../infra/db/db.js";
+import { Db, pgCode } from "../../../infra/db/db.js";
 import { ConnectionProbe } from "../../../modules/connections/probe.js";
 import { systemContext } from "../../../modules/auth/principal.js";
 import { AccessHooks } from "../../../modules/governance/access-hooks.js";
@@ -465,14 +465,25 @@ export class FactoryProvisioningService {
     const pos = await this.factory.position(orbitId);
     if (pos === null) throw conflictWith("factory_unprovisioned", "Provision Software Factory first.");
     if (pos.employeeId !== null) {
-      const emp = await this.employees.get(orbitId, pos.employeeId);
-      if (emp !== null && (emp.data.employment === "active" || emp.data.employment === "probation")) {
-        await this.hiring.employment(
-          actor,
-          emp.id,
-          { command: "suspend", reason: req.reason || "Software Factory suspended by owner.", held: req.held === "cancel" ? "cancel" : "keep_paused" },
-          emp.data.version,
-        );
+      const empId = pos.employeeId;
+      for (let attempt = 0; attempt < 4; attempt += 1) {
+        const emp = await this.employees.get(orbitId, empId);
+        if (emp === null || (emp.data.employment !== "active" && emp.data.employment !== "probation")) break;
+        try {
+          await this.hiring.employment(
+            actor,
+            emp.id,
+            { command: "suspend", reason: req.reason || "Software Factory suspended by owner.", held: req.held === "cancel" ? "cancel" : "keep_paused" },
+            emp.data.version,
+          );
+          break;
+        } catch (err) {
+          if (pgCode(err) === "40P01" && attempt < 3) {
+            await new Promise((r) => setTimeout(r, 50 * (attempt + 1)));
+            continue;
+          }
+          throw err;
+        }
       }
     }
     await this.governance.command(actor, "factory.suspend", pos.id, async () => {
@@ -499,14 +510,25 @@ export class FactoryProvisioningService {
     const pos = await this.factory.position(orbitId);
     if (pos === null) throw conflictWith("factory_unprovisioned", "Provision Software Factory first.");
     if (pos.employeeId !== null) {
-      const emp = await this.employees.get(orbitId, pos.employeeId);
-      if (emp !== null && emp.data.employment === "suspended") {
-        await this.hiring.employment(
-          actor,
-          emp.id,
-          { command: "reinstate", reason: req.reason || "Software Factory resumed by owner." },
-          emp.data.version,
-        );
+      const empId = pos.employeeId;
+      for (let attempt = 0; attempt < 4; attempt += 1) {
+        const emp = await this.employees.get(orbitId, empId);
+        if (emp === null || emp.data.employment !== "suspended") break;
+        try {
+          await this.hiring.employment(
+            actor,
+            emp.id,
+            { command: "reinstate", reason: req.reason || "Software Factory resumed by owner." },
+            emp.data.version,
+          );
+          break;
+        } catch (err) {
+          if (pgCode(err) === "40P01" && attempt < 3) {
+            await new Promise((r) => setTimeout(r, 50 * (attempt + 1)));
+            continue;
+          }
+          throw err;
+        }
       }
     }
     await this.governance.command(actor, "factory.resume", pos.id, async () => {

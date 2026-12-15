@@ -79,61 +79,13 @@ RUN mkdir -p /opt/orbit/plugin \
 FROM ${NODE_IMAGE} AS engine-subset
 COPY --from=plugin /opt/orbit/plugin /src/plugin
 COPY --from=plugin /opt/orbit/commit /src/commit
-RUN node -e '
-  const fs = require("node:fs");
-  const path = require("node:path");
-  const crypto = require("node:crypto");
-  const srcRoot = "/src/plugin";
-  const dstRoot = "/opt/orbit/engine";
-  const parts = [".claude-plugin/plugin.json", "package.json", "src", "cli", "catalog", "skills", "schemas", "templates"];
-  const excluded = ["hooks", "hooks.json", "control-server", "evaluator", "integrations", ".mcp.json"];
-  const skip = new Set(["node_modules", ".git", ...excluded]);
-  fs.mkdirSync(dstRoot, { recursive: true });
-  const files = [];
-  function copyTree(rel) {
-    const src = path.join(srcRoot, rel);
-    if (!fs.existsSync(src)) return;
-    const st = fs.lstatSync(src);
-    if (st.isSymbolicLink()) return;
-    const base = path.basename(rel);
-    if (skip.has(base)) return;
-    const dst = path.join(dstRoot, rel);
-    if (st.isDirectory()) {
-      fs.mkdirSync(dst, { recursive: true });
-      for (const name of fs.readdirSync(src).sort()) {
-        if (skip.has(name)) continue;
-        copyTree(path.posix.join(rel, name));
-      }
-      return;
-    }
-    if (st.isFile()) {
-      fs.mkdirSync(path.dirname(dst), { recursive: true });
-      const bytes = fs.readFileSync(src);
-      fs.writeFileSync(dst, bytes);
-      const sha256 = crypto.createHash("sha256").update(bytes).digest("hex");
-      files.push({ path: rel, sha256, bytes: bytes.length });
-    }
-  }
-  for (const part of parts) copyTree(part);
-  files.sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
-  const all = crypto.createHash("sha256");
-  for (const f of files) all.update(`${f.path}\0${f.sha256}\n`);
-  const pkg = JSON.parse(fs.readFileSync(path.join(dstRoot, ".claude-plugin/plugin.json"), "utf8"));
-  const commit = fs.readFileSync("/src/commit", "utf8").trim();
-  const manifest = {
-    schemaVersion: 1,
-    name: "orbit-engine-subset",
-    version: pkg.version ?? null,
-    commit,
-    excluded,
-    fileCount: files.length,
-    digest: all.digest("hex"),
-    files,
-    generatedAt: new Date().toISOString(),
-  };
-  fs.writeFileSync(path.join(dstRoot, "manifest.json"), JSON.stringify(manifest, null, 2) + "\n");
-  console.log("orbit-engine-subset", manifest.version, manifest.fileCount, manifest.digest.slice(0, 12));
-' && test ! -e /opt/orbit/engine/hooks && test ! -e /opt/orbit/engine/hooks.json && test ! -e /opt/orbit/engine/.mcp.json && chmod -R a+rX,go-w /opt/orbit/engine
+COPY integrations/orbit-web/docker/build-engine-subset.mjs /tmp/build-engine-subset.mjs
+RUN node /tmp/build-engine-subset.mjs \
+ && rm -f /tmp/build-engine-subset.mjs \
+ && test ! -e /opt/orbit/engine/hooks \
+ && test ! -e /opt/orbit/engine/hooks.json \
+ && test ! -e /opt/orbit/engine/.mcp.json \
+ && chmod -R a+rX,go-w /opt/orbit/engine
 
 # --- the official CLIs, pinned ---------------------------------------------------------------------------------------
 FROM ${NODE_IMAGE} AS tools

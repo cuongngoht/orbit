@@ -17,6 +17,7 @@ import { useI18n, type MessageKey } from "../../i18n";
 import { get } from "../../services/api";
 import { ComputeStorageSection } from "../resources/ComputeStorageSection";
 import { AccessRules } from "./AccessRules";
+import { FactoryGovernancePanel } from "./FactoryGovernancePanel";
 import { office } from "./api";
 import { Callout, ProblemBar, useAction, useOfficeStyles, when } from "./parts";
 import { CompanyIntegrationsSection, CompanyPoliciesSection, ExecutionDefaultsSection } from "./SettingsSections";
@@ -231,7 +232,10 @@ export function CompanySettingsPage({ section, go }: { section: string | null; g
           <Spinner size="tiny" label={t("office.shared.reading")} />
         )
       ) : current === "integrations" ? (
-        <CompanyIntegrationsSection access={access.data} />
+        <>
+          <CompanyIntegrationsSection access={access.data} />
+          <FactoryGovernancePanel />
+        </>
       ) : current === "access" ? (
         <section className={o.card} aria-label={t("office.company.section.access")}>
           <Text size={200} className={o.muted}>

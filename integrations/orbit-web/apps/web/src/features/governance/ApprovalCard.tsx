@@ -27,6 +27,15 @@ const INTAKE = "enterprise.mission.create";
 const AUTOMATION = "automation.execute";
 const EMAIL_SEND = "email.send";
 const DELIVERY_SEND = "delivery.send";
+const FACTORY_EXTERNAL_ACTIONS = new Set([
+  "repository.pull_request",
+  "repository.merge",
+  "deployment.staging",
+  "deployment.production",
+  "deployment.rollback",
+  "database.external.write",
+  "database.production.migrate",
+]);
 const PARAM_LABELS: Readonly<Record<string, MessageKey>> = {
   requestId: "governance.approval.param.request",
   executionId: "governance.approval.param.execution",
@@ -81,7 +90,10 @@ const nameOf = (key: string, value: string, names: ApprovalNames, employeeNames?
 
 // How carrying it out ended: the word the server keeps (0.8.2); an approval carried out before then has only its words,
 // and the one action carried out then was a push.
-const wentWell = (a: ApprovalView): boolean => (a.result !== null && a.result !== undefined ? a.result === "ok" : (a.outcome ?? "").startsWith("pushed"));
+const wentWell = (a: ApprovalView): boolean =>
+  a.result !== null && a.result !== undefined
+    ? a.result === "ok"
+    : (a.outcome ?? "").startsWith("pushed") || (a.outcome ?? "").startsWith("pending:dispatch_intent:");
 
 // `inline`: the card is already the confirmation (a chat's Push dialog), so approving asks nothing more.
 export function ApprovalCard({
@@ -197,6 +209,11 @@ export function ApprovalCard({
       )}
       {approval.action === EMAIL_SEND && typeof p.outboundId === "string" && <EmailSendDetail outboundId={p.outboundId} />}
       {approval.action === DELIVERY_SEND && typeof p.deliveryId === "string" && <DeliverySendDetail approval={approval} />}
+      {FACTORY_EXTERNAL_ACTIONS.has(approval.action) && (
+        <Text size={200} className={s.muted}>
+          Software Factory protected operation: approving atomically records a durable dispatch intent (separate from remote execution and readback reconciliation). If the candidate, target or policy moved, this stale proposal cannot be approved and requires a fresh replacement.
+        </Text>
+      )}
       {approval.outcome && (
         <MessageBar intent={wentWell(approval) ? "success" : "warning"}>
           <MessageBarBody>

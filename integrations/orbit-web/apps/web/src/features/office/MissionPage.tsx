@@ -92,6 +92,7 @@ import { office, useOfficeRead, wholeRoster, type AssignmentCommand } from "./ap
 import { AsOf, Callout, EmployeeAvatar, ProblemBar, RUN_STATE_KEYS, StateBadge, humanizeActor, humanizeWaitingOn, short, useAction, useOfficeStyles, when, whenSeconds } from "./parts";
 import { useAnswered } from "./AutomationParts";
 import { DeliveryCard } from "./DeliveryCard";
+import { FactoryOrderTimeline } from "./FactoryOrderTimeline";
 import { presenceOf, presenceSentence } from "./presence";
 import { MissionCommunication } from "./MissionThread";
 import { QueuedBehindCallout } from "./QueuedBehindCallout";
@@ -2698,6 +2699,7 @@ export function MissionPage({ id, tab, go }: { id: string; tab: string | null; g
             showAdvanced={showBriefAdvanced}
             onToggleAdvanced={() => setShowBriefAdvanced((v) => !v)}
           />
+          <FactoryOrderTimeline missionId={m.id} />
           <ResponsibleNowCard m={m} go={go} />
           {hasOpenQuestions && <Questions m={m} onDone={reload} onLoadLatest={reload} />}
           <section className={o.card} aria-label={t("office.mission.plan")}>

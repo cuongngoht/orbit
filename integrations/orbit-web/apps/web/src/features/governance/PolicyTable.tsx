@@ -138,6 +138,7 @@ function Row({ row, editable, onChange }: { row: ActionRow; editable: boolean; o
   const limit = limitOf(row.action);
   const boxes = boxesOf(row.effect);
   const locked = !editable || limit.fixed;
+  const allowLocked = locked || (spec.ceiling as Partial<Record<string, string>>).agent === "require_approval";
   const set = (allowed: boolean, approval: boolean) => onChange({ ...row, effect: effectOf(allowed, approval), stated: true });
   return (
     <TableRow>
@@ -154,7 +155,7 @@ function Row({ row, editable, onChange }: { row: ActionRow; editable: boolean; o
         <Word value={spec.enforcement} />
       </TableCell>
       <TableCell className={s.colAllowed}>
-        <Checkbox className={locked ? s.readOnlyCheck : undefined} checked={boxes.allowed} disabled={locked} onChange={(_, d) => set(d.checked === true, false)} aria-label={t("governance.policyTable.allowedAria", { action: row.action })} />
+        <Checkbox className={allowLocked ? s.readOnlyCheck : undefined} checked={boxes.allowed} disabled={allowLocked} onChange={(_, d) => set(d.checked === true, false)} aria-label={t("governance.policyTable.allowedAria", { action: row.action })} />
       </TableCell>
       <TableCell className={s.colApprove}>
         <Checkbox className={locked ? s.readOnlyCheck : undefined} checked={boxes.approval} disabled={locked} onChange={(_, d) => set(true, d.checked === true)} aria-label={t("governance.policyTable.approveFirstAria", { action: row.action })} />
@@ -181,6 +182,7 @@ function MobileRow({ row, editable, onChange }: { row: ActionRow; editable: bool
   const limit = limitOf(row.action);
   const boxes = boxesOf(row.effect);
   const locked = !editable || limit.fixed;
+  const allowLocked = locked || (spec.ceiling as Partial<Record<string, string>>).agent === "require_approval";
   const set = (allowed: boolean, approval: boolean) => onChange({ ...row, effect: effectOf(allowed, approval), stated: true });
   return (
     <div className={s.mobileRow}>
@@ -198,7 +200,7 @@ function MobileRow({ row, editable, onChange }: { row: ActionRow; editable: bool
         </div>
       </div>
       <div className={s.mobileChecks}>
-        <Checkbox className={mergeClasses(s.mobileCheck, locked && s.readOnlyCheck)} label={t("governance.policyTable.allowedLabel")} checked={boxes.allowed} disabled={locked} onChange={(_, d) => set(d.checked === true, false)} aria-label={t("governance.policyTable.allowedAria", { action: row.action })} />
+        <Checkbox className={mergeClasses(s.mobileCheck, allowLocked && s.readOnlyCheck)} label={t("governance.policyTable.allowedLabel")} checked={boxes.allowed} disabled={allowLocked} onChange={(_, d) => set(d.checked === true, false)} aria-label={t("governance.policyTable.allowedAria", { action: row.action })} />
         <Checkbox className={mergeClasses(s.mobileCheck, locked && s.readOnlyCheck)} label={t("governance.policyTable.approveFirstLabel")} checked={boxes.approval} disabled={locked} onChange={(_, d) => set(true, d.checked === true)} aria-label={t("governance.policyTable.approveFirstAria", { action: row.action })} />
       </div>
       {row.stated && (

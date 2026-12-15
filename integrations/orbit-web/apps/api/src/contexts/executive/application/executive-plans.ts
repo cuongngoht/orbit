@@ -39,7 +39,7 @@ export class ExecutivePlans {
     const entries = await Promise.all(asked.map(async (r) => ({ request: r, entry: await this.store.entryOf(orbitId, r.source, r.id) })));
     const registered = entries.filter((x) => x.entry !== null && x.entry.archivedAt === null);
     const rows = await this.db.query(
-      `SELECT d.id, d.name, d.archived_at IS NULL AS live,
+      `SELECT d.id, d.name, d.archived_at IS NULL AS live, d.system_kind,
               (SELECT a.state FROM workforce.appointments a WHERE a.account_id = d.account_id AND a.department_id = d.id AND a.role = 'manager' AND a.state IN ('active', 'suspended') LIMIT 1) AS manager
          FROM workforce.departments d WHERE d.account_id = $1 AND d.id = ANY($2::uuid[])`,
       [orbitId, intent.departments.map((d) => d.id)],
@@ -48,10 +48,11 @@ export class ExecutivePlans {
     for (const planned of intent.departments) {
       const row = rows.find((r) => String(r.id) === planned.id);
       const live = row !== undefined && row.live === true;
-      const map = live ? await this.access.ofDepartment(orbitId, planned.id) : null;
+      const systemKind = row?.system_kind === null || row?.system_kind === undefined ? null : String(row.system_kind);
+      const map = live && systemKind === null ? await this.access.ofDepartment(orbitId, planned.id) : null;
       const reads = map === null ? [] : registered.filter((x) => x.entry !== null && readsAt(map, x.entry.id, x.request.branch ?? x.entry.defaultBranch)).map((x) => repositoryKey(x.request));
       const manager = row?.manager === "active" || row?.manager === "suspended" ? (row.manager as "active" | "suspended") : null;
-      departments.push({ id: planned.id, name: row === undefined ? planned.name : String(row.name), live, manager, reads });
+      departments.push({ id: planned.id, name: row === undefined ? planned.name : String(row.name), live, systemKind, manager, reads });
     }
     const open = await this.db.query("SELECT id, title, goal FROM workforce.missions WHERE account_id = $1 AND state = 'open' ORDER BY updated_at DESC LIMIT $2", [orbitId, OPEN_COMPARED]);
     return {

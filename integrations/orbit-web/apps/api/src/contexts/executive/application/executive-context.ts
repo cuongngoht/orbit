@@ -65,15 +65,18 @@ export class ExecutiveContext {
     // The budget first: its first read writes its row.
     const budget = await this.resources.budget(orbitId);
     const ops = await this.office.everyone(orbitId);
-    const departments = ops.departments.slice(0, CONTEXT_LIMITS.departments);
-    const maps = new Map((await this.access.ofDepartments(orbitId)).map((d) => [d.departmentId, d.map]));
+    // Built-in system departments (e.g. SOFTWARE_FACTORY) are never routable business departments in CEO context:
+    // filter them BEFORE truncation and BEFORE computing repository readers/writers (ADR 0065 §5).
+    const businessDepartments = ops.departments.filter((d) => d.systemKind === null);
+    const departments = businessDepartments.slice(0, CONTEXT_LIMITS.departments);
+    const maps = new Map((await this.access.ofBusinessDepartments(orbitId)).map((d) => [d.departmentId, d.map]));
     const catalog = (await this.store.catalog(orbitId)).slice(0, CONTEXT_LIMITS.repositories);
     const reviews = await this.reviewsOwed(orbitId);
     return {
       records: await this.recordFacts(orbitId, asked),
       missions: await this.missionFacts(orbitId),
       departments: await this.departmentFacts(orbitId, departments, ops.employees, maps, reviews),
-      repositories: catalog.map((entry) => this.repositoryFact(entry, ops.departments, maps)),
+      repositories: catalog.map((entry) => this.repositoryFact(entry, businessDepartments, maps)),
       capacity: await this.capacityFact(orbitId, budget, [...reviews.values()].reduce((n, x) => n + x, 0)),
     };
   }

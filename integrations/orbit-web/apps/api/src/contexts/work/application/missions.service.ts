@@ -47,7 +47,9 @@ import { RunRequests } from "../../execution/application/run-requests.js";
 import type { AttemptContext, DelegatedUnit, ResolvedChildArtifact, RunEnd, RunOutcomes, SubmittedHandoff, TeamRoom } from "../../execution/application/run-outcomes.port.js";
 import { canDelegate } from "../domain/assistants.js";
 import { scopeIsEmpty } from "../domain/authority.js";
+import { guardFactoryCreation, guardFactoryHandover, isFactoryDestination } from "../domain/factory-guard.js";
 import { CEO_NEEDS_DEPARTMENTS, resolveMissionTarget, sameAssignee, type ResolvedMissionTarget } from "../domain/target.js";
+import { currentFactoryTransfer } from "./factory-transfer-context.js";
 import { handInRefusal, rulesOf } from "../domain/roles.js";
 import { allEnded, DONE } from "../domain/team.js";
 import { retryPurpose, runPurposeIn } from "../domain/run-purpose.js";
@@ -174,8 +176,33 @@ export class MissionsService implements OnModuleInit, RunOutcomes {
         const prior = await this.idempotency.begin(scope, asked);
         if (prior !== null) return prior;
         await from?.whenFirst?.();
+        const transferBinding = currentFactoryTransfer();
+        // Guard the requested target before slot resolution so unstaffed SOFTWARE_FACTORY is refused as
+        // factory_transfer_required rather than no_manager.
+        const preFacts = await this.org.factoryDestination(
+          orbitId,
+          req.target.kind === "department" ? req.target.departmentId : null,
+          req.target.kind === "employee" ? req.target.employeeId : null,
+        );
+        if (isFactoryDestination(preFacts) && transferBinding === null) {
+          throw refused("factory_transfer_required", "Software Factory accepts work exclusively through an explicit owner-authorized requirement transfer (/api/factory/requirements/:id/transfer).");
+        }
         const resolved = await this.resolveTarget(orbitId, req.target, req.expectedAssignee ?? null);
         const employeeId = resolved.employeeId;
+        const resolvedFacts = await this.org.factoryDestination(
+          orbitId,
+          req.target.kind === "department" ? req.target.departmentId : null,
+          employeeId,
+        );
+        const verdict = guardFactoryCreation(
+          orbitId,
+          { departmentId: req.target.kind === "department" ? req.target.departmentId : null, employeeId },
+          resolvedFacts,
+          transferBinding,
+        );
+        if (!verdict.allowed) {
+          throw refused(verdict.code ?? "factory_transfer_required", verdict.message ?? "Software Factory transfer required.");
+        }
         await this.governance.authorize(actor, "work.assign", employeeId, { employee: employeeId });
         // Work nobody gave in person goes to nobody a security incident holds for a person's review (0.8.2).
         const hold = isAutomated(origin) ? await this.holds?.employeeHeld(orbitId, employeeId) : null;
@@ -237,9 +264,33 @@ export class MissionsService implements OnModuleInit, RunOutcomes {
 
   // GET /api/missions/target: who would be responsible for a target now (or why nobody is), as a person sees it.
   async preview(orbitId: string, target: MissionTarget): Promise<MissionTargetPreview> {
+    const preFacts = await this.org.factoryDestination(
+      orbitId,
+      target.kind === "department" ? target.departmentId : null,
+      target.kind === "employee" ? target.employeeId : null,
+    );
+    if (isFactoryDestination(preFacts)) {
+      return {
+        target,
+        responsible: null,
+        code: "factory_transfer_required",
+        reason: "Software Factory accepts work exclusively through an explicit owner-authorized requirement transfer.",
+        repositories: [],
+      };
+    }
     const slot = await this.org.slot(orbitId, target, false);
     const r = resolveMissionTarget(target, slot);
     if ("code" in r) return { target, responsible: null, code: r.code, reason: r.message, repositories: [] };
+    const resolvedFacts = await this.org.factoryDestination(orbitId, target.kind === "department" ? target.departmentId : null, r.employeeId);
+    if (isFactoryDestination(resolvedFacts)) {
+      return {
+        target,
+        responsible: null,
+        code: "factory_transfer_required",
+        reason: "Software Factory accepts work exclusively through an explicit owner-authorized requirement transfer.",
+        repositories: [],
+      };
+    }
     const responsible = await this.previewOf(orbitId, target, r);
     // What work given to it may bring: held as giving it holds it (its receiver's access, or the departments it may pass it to).
     const el = this.repositories === null ? null : await this.eligibility.of(orbitId, r.employeeId, false);
@@ -411,6 +462,12 @@ export class MissionsService implements OnModuleInit, RunOutcomes {
       assertPerson(actor, "hands work over");
       await this.governance.authorize(actor, "work.assign", req.employeeId, { employee: req.employeeId, from: a.data.employeeId });
       if (a.data.version !== expectedVersion) throw stale("This assignment changed since you read it: load the latest.", { version: a.data.version });
+      const fromFacts = await this.org.factoryDestination(orbitId, a.data.target?.departmentId ?? null, a.data.employeeId);
+      const toFacts = await this.org.factoryDestination(orbitId, null, req.employeeId);
+      const handoverVerdict = guardFactoryHandover(fromFacts, toFacts);
+      if (!handoverVerdict.allowed) {
+        throw refused(handoverVerdict.code ?? "factory_handover_forbidden", handoverVerdict.message ?? "Software Factory assignments cannot be handed over.");
+      }
       if ((await this.runs.started(orbitId, a.id)) !== null) throw conflictWith("attempt_live", "An attempt of this work is running (or still stopping): pause it first and let it stop, then hand it over.");
       const el = await this.eligibility.of(orbitId, req.employeeId, true);
       if (el === null) throw missing("Employee");

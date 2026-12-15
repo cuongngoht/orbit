@@ -132,7 +132,7 @@ export const INTENT_LIMITS = {
 // What stands in the way of giving a mission plan -- found when the answer is kept, and found again when the owner gives
 // it (what was found then may have changed since). `blocking` ones refuse giving it; a mission like one still open is
 // given only when the owner confirms it is not the same work.
-export const PLAN_PROBLEMS = ["department_gone", "no_manager", "appointment_suspended", "repository_not_registered", "repository_not_readable", "duplicate_mission"] as const;
+export const PLAN_PROBLEMS = ["department_gone", "no_manager", "appointment_suspended", "repository_not_registered", "repository_not_readable", "duplicate_mission", "factory_not_routable"] as const;
 export type PlanProblemCode = (typeof PLAN_PROBLEMS)[number];
 
 export interface PlanProblem {

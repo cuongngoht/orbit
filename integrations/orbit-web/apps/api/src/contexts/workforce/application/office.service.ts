@@ -12,6 +12,9 @@
 import { Inject, Injectable } from "@nestjs/common";
 import {
   checkUpdateOfficeDefaults,
+  FACTORY_DEFAULT_NAME,
+  FACTORY_DEFAULT_RESPONSIBILITIES,
+  FACTORY_SYSTEM_KIND,
   type ExecutionDefaults,
   checkArchiveDepartment,
   checkCreateDepartment,
@@ -186,12 +189,16 @@ export class OfficeService {
         throw conflictWith("governance_not_ready", "The account's policy in effect no longer reads as valid, so nothing can be decided: publish a valid revision in Governance → Policy first.");
       await this.governance.authorize(actor, "office.department.manage", orbitId, { account: orbitId });
       const existing = await this.offices.get(orbitId);
-      if (existing !== null) return existing;
+      if (existing !== null) {
+        await this.ensureBuiltInFactory(actor, new Date().toISOString());
+        return existing;
+      }
       const activation = activationOf((await this.connections.all(orbitId)).map(usesOf));
       if (!activation.ready) throw conflictWith("connection_required", activation.reason ?? "Connect an AI CLI first (Settings → AI Connections).", { where: activation.where, uses: activation.uses });
       await this.resources.budget(orbitId);
       const at = new Date().toISOString();
       const { office, created } = await this.offices.ensure(orbitId, randomUUID(), name, actor.command.actor, at);
+      await this.ensureBuiltInFactory(actor, at);
       if (!created) return office;
       await this.outbox.append(actor.command, [{ type: "OfficeSetUp", aggregateType: "office", aggregateId: office.id, aggregateVersion: 1, payload: { name: office.name } }]);
       await this.outbox.touched(orbitId, ["roster"]);
@@ -199,9 +206,27 @@ export class OfficeService {
         .filter(([, ok]) => ok)
         .map(([use]) => use)
         .join(", ");
-      await this.governance.recorded(actor, "office.setup", "office", office.id, 1, `activated empty; a connection usable for ${usable}`);
+      await this.governance.recorded(actor, "office.setup", "office", office.id, 1, `activated with built-in Software Factory; a connection usable for ${usable}`);
       return office;
     });
+  }
+
+  // Atomically ensures the built-in SOFTWARE_FACTORY department and its single default engineer position exist.
+  async ensureBuiltInFactory(actor: Actor, at: string): Promise<{ department: DepartmentRecord; positionId: string; created: boolean }> {
+    const orbitId = actor.command.orbitId;
+    const { department, created } = await this.departments.ensureSystem(orbitId, randomUUID(), FACTORY_SYSTEM_KIND, FACTORY_DEFAULT_NAME, FACTORY_DEFAULT_RESPONSIBILITIES, at);
+    const posId = randomUUID();
+    await this.db.query(
+      `INSERT INTO factory.positions (id, account_id, department_id, position_kind, resource_strategy, created_by, created_at, updated_at)
+       VALUES ($1, $2, $3, 'SOFTWARE_FACTORY_ENGINEER', 'MAX_AUTHORIZED', $4, $5, $5)
+       ON CONFLICT (account_id, position_kind) DO NOTHING`,
+      [posId, orbitId, department.id, actor.command.actor, at],
+    );
+    const pos = await this.db.one("SELECT id FROM factory.positions WHERE account_id = $1 AND position_kind = 'SOFTWARE_FACTORY_ENGINEER'", [orbitId]);
+    if (created) {
+      await this.outbox.append(actor.command, [{ type: "DepartmentCreated", aggregateType: "department", aggregateId: department.id, aggregateVersion: 1, payload: { name: department.name, systemKind: FACTORY_SYSTEM_KIND } }]);
+    }
+    return { department, positionId: String(pos?.id ?? posId), created };
   }
 
   async createDepartment(actor: Actor, body: unknown): Promise<Department> {
@@ -210,8 +235,8 @@ export class OfficeService {
       await this.requireOffice(actor.command.orbitId);
       await this.governance.authorize(actor, "office.department.manage", actor.command.orbitId, { account: actor.command.orbitId });
       const at = new Date().toISOString();
-      const position = (await this.departments.list(actor.command.orbitId)).length;
-      const d: DepartmentRecord = { id: randomUUID(), orbitId: actor.command.orbitId, name: req.name, position, responsibilities: "", archivedAt: null, version: 1 };
+      const position = (await this.departments.list(actor.command.orbitId)).filter((x) => x.systemKind === null).length;
+      const d: DepartmentRecord = { id: randomUUID(), orbitId: actor.command.orbitId, name: req.name, position, responsibilities: "", systemKind: null, archivedAt: null, version: 1 };
       await this.departments.insert(d, at);
       await this.outbox.append(actor.command, [{ type: "DepartmentCreated", aggregateType: "department", aggregateId: d.id, aggregateVersion: 1, payload: { name: d.name } }]);
       await this.outbox.touched(actor.command.orbitId, ["roster"]);
@@ -244,6 +269,7 @@ export class OfficeService {
     return this.governance.command(actor, "department.archive", id, async () => {
       await this.governance.authorize(actor, "office.department.manage", actor.command.orbitId, { account: actor.command.orbitId });
       const d = await this.department(actor.command.orbitId, id, "update");
+      if (d.systemKind !== null) throw conflictWith("system_department_protected", `The built-in ${d.name} department cannot be archived.`);
       if (d.archivedAt !== null) throw conflictWith("department_archived", "This department is already archived.");
       if (d.version !== expectedVersion) throw stale("This department changed since it was read: read it again.");
       const manager = await this.appointments.incumbent(actor.command.orbitId, { role: "manager", departmentId: id });

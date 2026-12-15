@@ -143,7 +143,12 @@ export class HiringService {
       }
       const departmentId = req.departmentId ?? null;
       const managerId = req.managerId ?? null;
-      if (departmentId !== null) await this.liveDepartment(orbitId, departmentId);
+      if (departmentId !== null) {
+        const dept = await this.liveDepartment(orbitId, departmentId);
+        if (dept.systemKind === "SOFTWARE_FACTORY") {
+          throw conflictWith("factory_managed_department", "Software Factory is staffed exclusively through its single-engineer setup.");
+        }
+      }
       const execution = await this.executionFor(orbitId, req.profile.execution, departmentId);
       if (managerId !== null && (await this.employees.get(orbitId, managerId)) === null) throw missing("Manager");
       await this.resources.checkProfile(orbitId, req.resources, execution.runtime);
@@ -219,6 +224,12 @@ export class HiringService {
       throw refused("assistant_quota", `${engaged} of ${quota.max} assistants engaged: ${full} -- give this part to someone you have. Decision ${d?.decisionId ?? ""} (${(d?.reasonCodes ?? []).join(", ")}).`, { ...quota, engaged });
     }
     await this.liveDepartment(orbitId, ask.departmentId);
+    const targetDept = await this.departments.get(orbitId, ask.departmentId);
+    const leadEmp = await this.employees.get(orbitId, ask.leadId);
+    const leadDept = leadEmp?.data.departmentId ? await this.departments.get(orbitId, leadEmp.data.departmentId) : null;
+    if (targetDept?.systemKind === "SOFTWARE_FACTORY" || leadDept?.systemKind === "SOFTWARE_FACTORY") {
+      throw refused("factory_no_assistants", "Software Factory forbids temporary assistants.");
+    }
     const now = Date.now();
     const deadline = ask.deadline === null ? Number.POSITIVE_INFINITY : Date.parse(ask.deadline);
     const ends = Math.min(now + WORKFORCE_LIMITS.assistantDays * DAY_MS, deadline);
@@ -298,6 +309,12 @@ export class HiringService {
       }
       if (req.profile !== undefined) {
         if (req.basedOn !== undefined && (await this.employees.profile(orbitId, employeeId, req.basedOn)) === null) throw missing("Profile revision");
+        const dept = e.data.departmentId === null ? null : await this.departments.get(orbitId, e.data.departmentId);
+        if (dept?.systemKind === "SOFTWARE_FACTORY") {
+          if (req.profile.maxAssistants !== 0 || req.profile.canDelegate || req.profile.canHirePermanent || req.profile.execution.orbitPlugin) {
+            throw unprocessable("factory_profile_restricted", "Software Factory Engineer must keep maxAssistants=0, canDelegate=false, canHirePermanent=false, and native orbitPlugin=false.");
+          }
+        }
         const execution = await this.executionFor(orbitId, req.profile.execution, e.data.departmentId);
         // Another runtime brings another model plane: its attempts must still be able to start on the resources it has.
         if (execution.runtime !== (await this.runtimeOf(orbitId, employeeId, e.data.profileRevision))) {
@@ -349,8 +366,17 @@ export class HiringService {
     await this.governance.command(actor, "employee.move", employeeId, async () => {
       await this.governance.authorize(actor, "office.roster.manage", employeeId, { employee: employeeId });
       // FOR SHARE: a move into a department waits for an archive of it under way, and then sees it archived.
-      if (req.departmentId !== null) await this.liveDepartment(orbitId, req.departmentId);
+      if (req.departmentId !== null) {
+        const targetDept = await this.liveDepartment(orbitId, req.departmentId);
+        if (targetDept.systemKind === "SOFTWARE_FACTORY") {
+          throw conflictWith("factory_managed_department", "Employees cannot be moved into the Software Factory department.");
+        }
+      }
       const e = await this.employee(orbitId, employeeId, expectedVersion);
+      const currentDept = e.data.departmentId === null ? null : await this.departments.get(orbitId, e.data.departmentId);
+      if (currentDept?.systemKind === "SOFTWARE_FACTORY") {
+        throw conflictWith("factory_managed_department", "The Software Factory Engineer cannot be moved out of the Software Factory department.");
+      }
       const held = await this.appointments.heldBy(orbitId, employeeId);
       if (held !== null && held.data.role === "manager" && held.data.departmentId !== req.departmentId)
         throw conflictWith("appointed_manager", `${e.data.name} manages a department: replace or revoke the appointment before moving them -- a manager is a member of the department it manages.`, { appointmentId: held.id });
@@ -474,9 +500,16 @@ export class HiringService {
     return e;
   }
 
-  private async liveDepartment(orbitId: string, id: string): Promise<void> {
+  // Internal transaction-safe helper used by FactoryProvisioningService inside its own OfficeGovernance.command tx
+  // so hiring, profile/resource revisions, Personal Sandbox provisioning, and storage commit reuse the exact same path.
+  async employInTransaction(actor: Actor, e: Employee, profile: EmployeeProfile, resources: ResourceProfile, note: string, at: string): Promise<void> {
+    await this.employ(actor, e, profile, resources, note, at);
+  }
+
+  private async liveDepartment(orbitId: string, id: string) {
     const d = await this.departments.get(orbitId, id, "share");
     if (d === null) throw missing("Department");
     if (d.archivedAt !== null) throw conflictWith("department_archived", "That department is archived: it takes no new members.");
+    return d;
   }
 }

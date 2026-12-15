@@ -12,9 +12,10 @@ import { checkCreateMissionTemplate, checkTemplateInput, checkUpdateMissionTempl
 import { randomUUID } from "node:crypto";
 import { accepted } from "../../../common/errors.js";
 import { OfficeGovernance, type Actor } from "../../shared/application/commands.js";
-import { conflictWith, missing, stale, unprocessable } from "../../shared/domain.js";
+import { conflictWith, missing, refused, stale, unprocessable } from "../../shared/domain.js";
 import type { StoredAnswer } from "../../shared/infrastructure/idempotency.js";
 import { Outbox } from "../../shared/infrastructure/outbox.js";
+import { isFactoryDestination } from "../domain/factory-guard.js";
 import type { MissionOrigin, TemplatePin } from "../domain/origin.js";
 import { instantiate } from "../domain/template.js";
 import { documentDigest, MissionTemplateRepository } from "../infrastructure/mission-templates.repository.js";
@@ -102,6 +103,14 @@ export class MissionTemplatesService {
   // never refused for it.
   private async assertDocument(orbitId: string, document: MissionTemplateDocument, named: readonly string[] = []): Promise<void> {
     if (!(await this.org.known(orbitId, document.target))) throw missing(document.target.kind === "department" ? "The department" : "The employee");
+    const facts = await this.org.factoryDestination(
+      orbitId,
+      document.target.kind === "department" ? document.target.departmentId : null,
+      document.target.kind === "employee" ? document.target.employeeId : null,
+    );
+    if (isFactoryDestination(facts)) {
+      throw refused("factory_transfer_required", "Mission templates cannot target Software Factory; use an explicit owner-authorized requirement transfer.");
+    }
     await this.destinations.assertDestinations(orbitId, document.destinationIds, named);
   }
 

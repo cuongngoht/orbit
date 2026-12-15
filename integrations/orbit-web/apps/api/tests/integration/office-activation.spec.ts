@@ -91,7 +91,11 @@ describe("activating a company: empty, after a usable AI connection, once", () =
     assert.equal(Number((await h.sql("SELECT count(*) AS n FROM workforce.events WHERE account_id = $1 AND type = 'OfficeSetUp'", [accountId]))[0]?.n), 1);
     const roster = (await b.get("/api/office/roster")).body as Roster;
     assert.equal(roster.office?.id, (one.body as Office).id);
-    assert.deepEqual([roster.departments.length, roster.employees.length], [0, 0], "no department, no employee");
+    assert.deepEqual(
+      [roster.departments.length, roster.departments.filter((d) => d.systemKind === null).length, roster.departments.filter((d) => d.systemKind === "SOFTWARE_FACTORY").length, roster.employees.length],
+      [1, 0, 1, 0],
+      "built-in Software Factory department provisioned atomically; zero business departments and zero employees",
+    );
     assert.equal(Number((await h.sql("SELECT count(*) AS n FROM workforce.missions WHERE account_id = $1", [accountId]))[0]?.n), 0, "no mission");
     assert.equal((await h.sql("SELECT account_id FROM workforce.budgets WHERE account_id = $1", [accountId])).length, 1, "the budget is made with the company");
     const policy = await h.sql("SELECT count(*) AS n FROM governance.policy_revisions WHERE account_id = $1 AND state = 'PUBLISHED'", [accountId]);

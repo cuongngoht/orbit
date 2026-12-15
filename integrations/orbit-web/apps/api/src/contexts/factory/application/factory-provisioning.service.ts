@@ -1,0 +1,482 @@
+// SOFTWARE FACTORY PROVISIONING, SINGLE ENGINEER SETUP & LIFECYCLE (Factory context, ADR 0065 §4):
+// - Idempotent owner-only provisioning for compatible companies;
+// - Explicit single permanent Software Factory Engineer creation (no fake employee, no silent subscription binding,
+//   maxAssistants = 0, canDelegate = false, canHirePermanent = false, manager appointment on SOFTWARE_FACTORY);
+// - Live readiness reporting (SETUP_REQUIRED / PROVISIONING / SUSPENDED / NOT_READY / READY);
+// - Owner suspend, inspect, reconfigure runtime/resources, and explicit resume.
+import { Inject, Injectable, Optional } from "@nestjs/common";
+import {
+  checkFactorySetupEngineer,
+  checkFactorySuspension,
+  checkFactoryUpdateEngineer,
+  DEFAULT_PRESETS,
+  FACTORY_SYSTEM_KIND,
+  type DeliveryTarget,
+  type EmployeeProfile,
+  type FactoryProvisionResult,
+  type FactoryReadinessBlocker,
+  type FactoryReadinessView,
+  type ResourceProfile,
+} from "@orbit-web/contracts";
+import { randomUUID } from "node:crypto";
+import { accepted } from "../../../common/errors.js";
+import { Db } from "../../../infra/db/db.js";
+import { ConnectionProbe } from "../../../modules/connections/probe.js";
+import { AccessHooks } from "../../../modules/governance/access-hooks.js";
+import { ResourcesService } from "../../execution/application/resources.service.js";
+import { assertPerson, OfficeGovernance, type Actor } from "../../shared/application/commands.js";
+import { conflictWith, missing, refused, unprocessable } from "../../shared/domain.js";
+import { Outbox } from "../../shared/infrastructure/outbox.js";
+import { Appointment } from "../../workforce/domain/appointment.js";
+import { Employee } from "../../workforce/domain/employee.js";
+import { EmployeeEligibility } from "../../workforce/application/eligibility.js";
+import { HiringService } from "../../workforce/application/hiring.service.js";
+import { OfficeService } from "../../workforce/application/office.service.js";
+import { AppointmentRepository } from "../../workforce/infrastructure/appointments.repository.js";
+import { ConnectionsReader } from "../../workforce/infrastructure/connections.reader.js";
+import { DepartmentRepository, departmentView, EmployeeRepository, OfficeRepository, SandboxRepository } from "../../workforce/infrastructure/repositories.js";
+import { FactoryRepository } from "../infrastructure/factory.repository.js";
+
+const DEFAULT_FACTORY_RESOURCES = (DEFAULT_PRESETS.find((p) => p.id === "standard") ?? DEFAULT_PRESETS[0]) as { profile: ResourceProfile };
+
+// Delivery targets currently verified and enabled server-side; later milestones extend this list once their
+// independent verification and boundary executors are proven.
+export const SUPPORTED_FACTORY_TARGETS: readonly DeliveryTarget[] = ["LOCAL_VERIFIED"];
+
+@Injectable()
+export class FactoryProvisioningService {
+  constructor(
+    @Inject(Db) private readonly db: Db,
+    @Inject(FactoryRepository) private readonly factory: FactoryRepository,
+    @Inject(OfficeRepository) private readonly offices: OfficeRepository,
+    @Inject(DepartmentRepository) private readonly departments: DepartmentRepository,
+    @Inject(EmployeeRepository) private readonly employees: EmployeeRepository,
+    @Inject(SandboxRepository) private readonly sandboxes: SandboxRepository,
+    @Inject(AppointmentRepository) private readonly appointments: AppointmentRepository,
+    @Inject(OfficeService) private readonly office: OfficeService,
+    @Inject(HiringService) private readonly hiring: HiringService,
+    @Inject(EmployeeEligibility) private readonly eligibility: EmployeeEligibility,
+    @Inject(ResourcesService) private readonly resources: ResourcesService,
+    @Inject(ConnectionsReader) private readonly connections: ConnectionsReader,
+    @Inject(OfficeGovernance) private readonly governance: OfficeGovernance,
+    @Inject(Outbox) private readonly outbox: Outbox,
+    @Inject(AccessHooks) private readonly hooks: AccessHooks,
+    @Optional() @Inject(ConnectionProbe) private readonly probe: ConnectionProbe | null = null,
+  ) {}
+
+  // GET /api/factory/readiness — read-only live assessment, zero state creation, zero secrets.
+  async readiness(orbitId: string): Promise<FactoryReadinessView> {
+    const asOf = new Date().toISOString();
+    const dept = await this.departments.findBySystemKind(orbitId, FACTORY_SYSTEM_KIND);
+    const pos = await this.factory.position(orbitId);
+    if (dept === null || pos === null) {
+      return {
+        status: "UNPROVISIONED",
+        departmentId: dept?.id ?? null,
+        departmentName: dept?.name ?? null,
+        departmentVersion: dept?.version ?? null,
+        positionId: pos?.id ?? null,
+        positions: 1,
+        headcount: 0,
+        employeeId: null,
+        employeeName: null,
+        employeeVersion: null,
+        employment: null,
+        appointmentId: null,
+        appointmentState: null,
+        slotRevision: null,
+        sandboxState: null,
+        runtime: null,
+        connectionId: null,
+        model: null,
+        effort: null,
+        resourceStrategy: pos?.resourceStrategy ?? "MAX_AUTHORIZED",
+        consentGranted: false,
+        suspended: false,
+        suspendedReason: null,
+        activeOrderId: null,
+        queuedOrders: 0,
+        supportedTargets: [...SUPPORTED_FACTORY_TARGETS],
+        blockers: [{ code: "factory_unprovisioned", message: "The built-in Software Factory department has not been provisioned yet.", remedy: "POST /api/factory/provision" }],
+        asOf,
+      };
+    }
+
+    const blockers: FactoryReadinessBlocker[] = [];
+    const emp = pos.employeeId === null ? null : await this.employees.get(orbitId, pos.employeeId);
+    const liveEmp = emp !== null && emp.data.employment !== "archived" && emp.data.employment !== "deleted" ? emp : null;
+
+    if (liveEmp === null) {
+      blockers.push({
+        code: "engineer_not_configured",
+        message: "No Software Factory Engineer is configured yet. Select a verified eligible AI connection and grant consent to set up the single permanent engineer.",
+        remedy: "POST /api/factory/engineer",
+      });
+      return {
+        status: "SETUP_REQUIRED",
+        departmentId: dept.id,
+        departmentName: dept.name,
+        departmentVersion: dept.version,
+        positionId: pos.id,
+        positions: 1,
+        headcount: 0,
+        employeeId: null,
+        employeeName: null,
+        employeeVersion: null,
+        employment: null,
+        appointmentId: null,
+        appointmentState: null,
+        slotRevision: null,
+        sandboxState: null,
+        runtime: null,
+        connectionId: null,
+        model: null,
+        effort: null,
+        resourceStrategy: pos.resourceStrategy,
+        consentGranted: pos.consentGrantedAt !== null,
+        suspended: pos.suspendedAt !== null,
+        suspendedReason: pos.suspendedReason,
+        activeOrderId: null,
+        queuedOrders: 0,
+        supportedTargets: [...SUPPORTED_FACTORY_TARGETS],
+        blockers,
+        asOf,
+      };
+    }
+
+    const appt = await this.appointments.incumbent(orbitId, { role: "manager", departmentId: dept.id });
+    const sandbox = await this.sandboxes.ofEmployee(orbitId, liveEmp.id);
+    const el = await this.eligibility.of(orbitId, liveEmp.id, false);
+    const profile = await this.employees.profile(orbitId, liveEmp.id, liveEmp.data.profileRevision);
+    const suspended = pos.suspendedAt !== null || liveEmp.data.employment === "suspended" || appt?.data.state === "suspended";
+
+    if (pos.consentGrantedAt === null) {
+      blockers.push({ code: "consent_required", message: "Owner consent is required for the Software Factory Engineer.", remedy: "#/office/factory" });
+    }
+    if (appt === null || appt.data.employeeId !== liveEmp.id) {
+      blockers.push({ code: "appointment_missing", message: "The Software Factory Engineer does not hold the active Software Factory manager appointment.", remedy: "#/office/factory" });
+    } else if (appt.data.state !== "active") {
+      blockers.push({ code: "appointment_suspended", message: "The Software Factory manager appointment is suspended.", remedy: "POST /api/factory/resume" });
+    }
+    if (suspended) {
+      blockers.push({ code: "factory_suspended", message: pos.suspendedReason ?? "Software Factory is suspended by the owner.", remedy: "POST /api/factory/resume" });
+    }
+    if (sandbox === null || sandbox.state !== "READY") {
+      blockers.push({
+        code: sandbox?.state === "PROVISIONING" ? "sandbox_provisioning" : "sandbox_not_ready",
+        message: sandbox?.reason ?? `Personal Sandbox is ${sandbox?.state ?? "missing"}.`,
+        remedy: "#/office/factory",
+      });
+    }
+    if (el !== null && !el.eligible && !suspended && sandbox?.state === "READY") {
+      blockers.push({ code: "employee_ineligible", message: el.reason ?? "The Software Factory Engineer is not currently eligible to execute.", remedy: "#/?settings=ai-connections" });
+    }
+
+    const queuedRow = await this.db.one(
+      "SELECT count(*)::int AS n FROM workforce.assignments WHERE account_id = $1 AND employee_id = $2 AND state = 'QUEUED'",
+      [orbitId, liveEmp.id],
+    );
+    const heldRow = await this.db.one(
+      "SELECT mission_id FROM workforce.reservations r JOIN workforce.assignments a ON a.account_id = r.account_id AND a.id = r.assignment_id WHERE r.account_id = $1 AND r.employee_id = $2",
+      [orbitId, liveEmp.id],
+    );
+
+    const status = suspended
+      ? "SUSPENDED"
+      : blockers.length === 0
+        ? "READY"
+        : sandbox?.state === "PROVISIONING" && blockers.every((b) => b.code === "sandbox_provisioning")
+          ? "PROVISIONING"
+          : "NOT_READY";
+
+    return {
+      status,
+      departmentId: dept.id,
+      departmentName: dept.name,
+      departmentVersion: dept.version,
+      positionId: pos.id,
+      positions: 1,
+      headcount: 1,
+      employeeId: liveEmp.id,
+      employeeName: liveEmp.data.name,
+      employeeVersion: liveEmp.data.version,
+      employment: liveEmp.data.employment,
+      appointmentId: appt?.id ?? null,
+      appointmentState: appt?.data.state ?? null,
+      slotRevision: appt?.data.slotRevision ?? null,
+      sandboxState: sandbox?.state ?? null,
+      runtime: profile?.execution.runtime ?? null,
+      connectionId: el?.execution.connectionId ?? profile?.execution.connectionId ?? null,
+      model: el?.execution.model ?? profile?.execution.model ?? null,
+      effort: el?.execution.effort ?? profile?.execution.effort ?? null,
+      resourceStrategy: pos.resourceStrategy,
+      consentGranted: pos.consentGrantedAt !== null,
+      suspended,
+      suspendedReason: pos.suspendedReason,
+      activeOrderId: heldRow === null ? null : String(heldRow.mission_id),
+      queuedOrders: Number(queuedRow?.n ?? 0),
+      supportedTargets: [...SUPPORTED_FACTORY_TARGETS],
+      blockers,
+      asOf,
+    };
+  }
+
+  // POST /api/factory/provision — owner-only idempotent provisioning for compatible active companies.
+  async provision(actor: Actor): Promise<FactoryProvisionResult> {
+    assertPerson(actor, "provisions Software Factory");
+    const orbitId = actor.command.orbitId;
+    const out = await this.governance.command(actor, "factory.provision", orbitId, async () => {
+      if (actor.owner === null) throw refused("owner_required", "Only the account's owner can provision Software Factory.");
+      await this.governance.authorize(actor, "factory.manage", orbitId, { account: orbitId });
+      if ((await this.offices.get(orbitId)) === null) throw conflictWith("office_not_set_up", "Activate the company first.");
+      const at = new Date().toISOString();
+      const ensured = await this.office.ensureBuiltInFactory(actor, at);
+      if (ensured.created) {
+        await this.outbox.touched(orbitId, ["roster"]);
+        await this.governance.recorded(actor, "factory.provision", "department", ensured.department.id, 1, `provisioned ${FACTORY_SYSTEM_KIND}`);
+      }
+      const members = (await this.departments.members(orbitId)).get(ensured.department.id) ?? 0;
+      const manager = (await this.appointments.incumbents(orbitId)).managers.get(ensured.department.id) ?? null;
+      return { department: departmentView(ensured.department, members, manager), positionId: ensured.positionId, created: ensured.created };
+    });
+    return { ...out, readiness: await this.readiness(orbitId) };
+  }
+
+  // POST /api/factory/engineer — explicit owner setup of the single permanent Software Factory Engineer.
+  async setupEngineer(actor: Actor, body: unknown): Promise<FactoryReadinessView> {
+    assertPerson(actor, "configures the Software Factory Engineer");
+    const req = accepted(checkFactorySetupEngineer(body));
+    if (!req.consentGranted) {
+      throw unprocessable("consent_required", "Explicit owner consent (consentGranted: true) is required before configuring the Software Factory Engineer.");
+    }
+    const orbitId = actor.command.orbitId;
+
+    // Pre-probe Codex model outside the DB transaction so no remote/CLI probe happens while holding locks (ADR 0065 §4).
+    if (req.runtime === "codex" && this.probe !== null) {
+      const preConn = await this.connections.get(orbitId, req.connectionId);
+      if (preConn !== null && preConn.runtime === "codex") {
+        const held = await this.probe.codexEmployeeModel(preConn, req.model);
+        if (held.split !== "yes") {
+          throw unprocessable("runtime_cannot_run_employees", `OpenAI Codex cannot run ${req.model} for an employee here: ${held.reason ?? "it was not observed held to Orbit's tools"}.`, { runtime: req.runtime });
+        }
+      }
+    }
+
+    await this.governance.command(actor, "factory.engineer.setup", orbitId, async () => {
+      if (actor.owner === null) throw refused("owner_required", "Only the account's owner can configure the Software Factory Engineer.");
+      await this.governance.authorize(actor, "factory.manage", orbitId, { account: orbitId });
+      await this.governance.authorize(actor, "employee.hire", orbitId, { employee: "software_factory" });
+      await this.governance.authorize(actor, "office.roster.manage", "appointment:manager", { role: "manager", department: FACTORY_SYSTEM_KIND });
+      if ((await this.offices.get(orbitId)) === null) throw conflictWith("office_not_set_up", "Activate the company first.");
+
+      const at = new Date().toISOString();
+      const ensured = await this.office.ensureBuiltInFactory(actor, at);
+      const dept = ensured.department;
+      const pos = await this.factory.position(orbitId, true);
+      if (pos === null) throw missing("Software Factory position");
+      if (pos.employeeId !== null) {
+        const current = await this.employees.get(orbitId, pos.employeeId);
+        if (current !== null && current.data.employment !== "archived" && current.data.employment !== "deleted") {
+          throw conflictWith("factory_already_staffed", "Software Factory already has its single permanent engineer configured.", { employeeId: current.id });
+        }
+      }
+
+      const execution = await this.hiring.executionFor(
+        orbitId,
+        { runtime: req.runtime, connectionId: req.connectionId, model: req.model, effort: req.effort, webSearch: req.webSearch, orbitPlugin: false },
+        dept.id,
+      );
+      const chosenResources = req.resources ?? (await this.resources.fit(orbitId, DEFAULT_FACTORY_RESOURCES.profile, execution.runtime));
+      await this.resources.checkProfile(orbitId, chosenResources, execution.runtime);
+
+      const employeeId = randomUUID();
+      const profile: EmployeeProfile = {
+        title: "Software Factory Engineer",
+        duties: "Investigate authorized systems, prepare technical designs, implement verified changes, repair defects, and deliver governed engineering outcomes.",
+        instructions: "Operate strictly within the frozen requirement, project binding, and governed tool boundaries. Never expand your own permissions or bypass Orbit Governance.",
+        skills: ["software-engineering", "verification", "debugging", "git"],
+        languages: ["English"],
+        knowledge: [],
+        execution: { ...execution, orbitPlugin: false },
+        handoffStandard: "Deliver verified artifacts, independent verification receipts, design summary, and risk report.",
+        reportingRule: "Classify every observation honestly (OBSERVED, VERIFIED, INFERRED, UNKNOWN, BLOCKED) and surface material scope or access changes as structured owner decisions.",
+        canDelegate: false,
+        maxAssistants: 0,
+        canHirePermanent: false,
+      };
+
+      const emp = Employee.hire(
+        {
+          id: employeeId,
+          orbitId,
+          name: req.name,
+          kind: "permanent",
+          departmentId: dept.id,
+          managerId: null,
+          connectionId: execution.connectionId,
+          expiresAt: null,
+          missionScope: null,
+          engagedBy: null,
+          createdBy: actor.command.actor,
+          createdAt: at,
+        },
+        { skip: req.skipProbation, reason: req.skipReason },
+      );
+
+      await this.hiring.employInTransaction(actor, emp, profile, chosenResources, "configured as Software Factory Engineer", at);
+
+      // Lock the department manager slot and appoint the engineer as manager_alone of SOFTWARE_FACTORY.
+      const slot = { role: "manager" as const, departmentId: dept.id };
+      if (!(await this.appointments.lockSlot(orbitId, slot, "update"))) throw missing("Software Factory department");
+      const existingAppt = await this.appointments.incumbent(orbitId, slot);
+      if (existingAppt !== null) {
+        throw conflictWith("appointment_conflict", "Software Factory already has an incumbent manager appointment.", { appointmentId: existingAppt.id });
+      }
+      const appointmentId = randomUUID();
+      const slotRevision = await this.appointments.nextSlotRevision(orbitId, slot);
+      const appt = Appointment.appoint({
+        id: appointmentId,
+        orbitId,
+        role: "manager",
+        departmentId: dept.id,
+        employeeId,
+        slotRevision,
+        replaces: null,
+        reason: "Appointed as the single permanent Software Factory Engineer.",
+        by: actor.command.actor,
+        at,
+      });
+      await this.appointments.insert(appt);
+      await this.factory.attachEngineer(orbitId, pos.id, employeeId, req.resourceStrategy, actor.command.actor, at, pos.version);
+      await this.outbox.append(actor.command, appt.pullEvents());
+      await this.outbox.touched(orbitId, ["roster"]);
+      await this.governance.recorded(
+        actor,
+        "factory.engineer.setup",
+        "employee",
+        employeeId,
+        1,
+        `${req.name} appointed manager of ${dept.name} on ${execution.runtime} ${execution.model} (strategy=${req.resourceStrategy})`,
+      );
+    });
+
+    return this.readiness(orbitId);
+  }
+
+  // PATCH /api/factory/engineer — owner runtime, model, effort, or resource strategy/profile reconfiguration.
+  async updateEngineer(actor: Actor, body: unknown, expectedVersion: number): Promise<FactoryReadinessView> {
+    assertPerson(actor, "updates the Software Factory Engineer");
+    const req = accepted(checkFactoryUpdateEngineer(body));
+    const orbitId = actor.command.orbitId;
+    const pos = await this.factory.position(orbitId);
+    if (pos === null || pos.employeeId === null) throw conflictWith("engineer_not_configured", "Configure the Software Factory Engineer first.");
+    const emp = await this.employees.get(orbitId, pos.employeeId);
+    if (emp === null) throw missing("Software Factory Engineer");
+    const currentProfile = await this.employees.profile(orbitId, emp.id, emp.data.profileRevision);
+    if (currentProfile === null) throw missing("Profile revision");
+
+    let currentVersion = expectedVersion;
+    const profileChanged = req.name !== undefined || req.runtime !== undefined || req.connectionId !== undefined || req.model !== undefined || req.effort !== undefined || req.webSearch !== undefined;
+    if (profileChanged) {
+      const nextExecution = {
+        ...currentProfile.execution,
+        ...(req.runtime !== undefined ? { runtime: req.runtime } : {}),
+        ...(req.connectionId !== undefined ? { connectionId: req.connectionId } : {}),
+        ...(req.model !== undefined ? { model: req.model } : {}),
+        ...(req.effort !== undefined ? { effort: req.effort } : {}),
+        ...(req.webSearch !== undefined ? { webSearch: req.webSearch } : {}),
+        orbitPlugin: false,
+      };
+      await this.hiring.update(
+        actor,
+        emp.id,
+        {
+          ...(req.name !== undefined ? { name: req.name } : {}),
+          profile: { ...currentProfile, execution: nextExecution, canDelegate: false, maxAssistants: 0, canHirePermanent: false },
+          note: req.note ?? "Factory configuration updated by owner.",
+        },
+        currentVersion,
+      );
+      currentVersion += 1;
+    }
+    if (req.resources !== undefined) {
+      await this.hiring.updateResources(actor, emp.id, { resources: req.resources, note: req.note ?? "Factory resources updated by owner." }, currentVersion);
+    }
+    if (req.resourceStrategy !== undefined && req.resourceStrategy !== pos.resourceStrategy) {
+      await this.governance.command(actor, "factory.engineer.strategy", pos.id, async () => {
+        await this.governance.authorize(actor, "factory.manage", orbitId, { account: orbitId });
+        const locked = await this.factory.position(orbitId, true);
+        if (locked === null) throw missing("Software Factory position");
+        const at = new Date().toISOString();
+        const v = await this.factory.setResourceStrategy(orbitId, locked.id, req.resourceStrategy!, at, locked.version);
+        await this.outbox.touched(orbitId, ["roster"]);
+        await this.governance.recorded(actor, "factory.engineer.strategy", "factory_position", locked.id, v, `strategy=${req.resourceStrategy}`);
+      });
+    }
+    return this.readiness(orbitId);
+  }
+
+  // POST /api/factory/suspend — owner suspends Factory: stops new work, settles active attempt cleanly, closes tool door, preserves evidence.
+  async suspend(actor: Actor, body: unknown): Promise<FactoryReadinessView> {
+    assertPerson(actor, "suspends Software Factory");
+    const req = accepted(checkFactorySuspension(body));
+    const orbitId = actor.command.orbitId;
+    const pos = await this.factory.position(orbitId);
+    if (pos === null) throw conflictWith("factory_unprovisioned", "Provision Software Factory first.");
+    if (pos.employeeId !== null) {
+      const emp = await this.employees.get(orbitId, pos.employeeId);
+      if (emp !== null && (emp.data.employment === "active" || emp.data.employment === "probation")) {
+        await this.hiring.employment(
+          actor,
+          emp.id,
+          { command: "suspend", reason: req.reason || "Software Factory suspended by owner.", held: req.held === "cancel" ? "cancel" : "keep_paused" },
+          emp.data.version,
+        );
+      }
+    }
+    await this.governance.command(actor, "factory.suspend", pos.id, async () => {
+      await this.governance.authorize(actor, "factory.manage", orbitId, { account: orbitId });
+      const locked = await this.factory.position(orbitId, true);
+      if (locked === null) throw missing("Software Factory position");
+      const at = new Date().toISOString();
+      const v = await this.factory.setSuspended(orbitId, locked.id, at, req.reason || "Suspended by owner.", at, locked.version);
+      await this.outbox.touched(orbitId, ["roster"]);
+      await this.governance.recorded(actor, "factory.suspend", "factory_position", locked.id, v, req.reason || "suspended");
+      if (locked.employeeId !== null) {
+        const employeeId = locked.employeeId;
+        this.db.afterCommit(() => this.hooks.changed(orbitId, { employeeId, cause: "Software Factory suspended by owner" }));
+      }
+    });
+    return this.readiness(orbitId);
+  }
+
+  // POST /api/factory/resume — explicit owner resumption of Software Factory.
+  async resume(actor: Actor, body: unknown): Promise<FactoryReadinessView> {
+    assertPerson(actor, "resumes Software Factory");
+    const req = accepted(checkFactorySuspension(body));
+    const orbitId = actor.command.orbitId;
+    const pos = await this.factory.position(orbitId);
+    if (pos === null) throw conflictWith("factory_unprovisioned", "Provision Software Factory first.");
+    if (pos.employeeId !== null) {
+      const emp = await this.employees.get(orbitId, pos.employeeId);
+      if (emp !== null && emp.data.employment === "suspended") {
+        await this.hiring.employment(
+          actor,
+          emp.id,
+          { command: "reinstate", reason: req.reason || "Software Factory resumed by owner." },
+          emp.data.version,
+        );
+      }
+    }
+    await this.governance.command(actor, "factory.resume", pos.id, async () => {
+      await this.governance.authorize(actor, "factory.manage", orbitId, { account: orbitId });
+      const locked = await this.factory.position(orbitId, true);
+      if (locked === null) throw missing("Software Factory position");
+      const at = new Date().toISOString();
+      const v = await this.factory.setSuspended(orbitId, locked.id, null, null, at, locked.version);
+      await this.outbox.touched(orbitId, ["roster"]);
+      await this.governance.recorded(actor, "factory.resume", "factory_position", locked.id, v, req.reason || "resumed");
+    });
+    return this.readiness(orbitId);
+  }
+}

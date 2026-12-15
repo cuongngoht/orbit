@@ -183,6 +183,15 @@ export class EffectiveAccessService {
     return ids.map((departmentId) => ({ departmentId, map: departmentMap(departmentId, true, x) }));
   }
 
+  // Ordinary business departments only (excludes built-in system departments such as SOFTWARE_FACTORY):
+  // Factory-only repository access must never contribute to CEO context or ordinary CEO mission offers (ADR 0065 §5).
+  async ofBusinessDepartments(orbitId: string): Promise<{ departmentId: string; map: AccessMap }[]> {
+    const ids = (await this.db.query("SELECT id FROM workforce.departments WHERE account_id = $1 AND archived_at IS NULL AND system_kind IS NULL ORDER BY position, lower(name), id", [orbitId])).map((r) => String(r.id));
+    if (ids.length === 0) return [];
+    const x = await this.inputs(orbitId, ids, []);
+    return ids.map((departmentId) => ({ departmentId, map: departmentMap(departmentId, true, x) }));
+  }
+
   // The mode one employee holds of one mailbox, and the grant it reads through (what the email tools read with).
   async mailboxesOf(orbitId: string, employeeId: string): Promise<MailboxAccessEntry[]> {
     return (await this.ofEmployee(orbitId, employeeId))?.map.mailboxes ?? [];

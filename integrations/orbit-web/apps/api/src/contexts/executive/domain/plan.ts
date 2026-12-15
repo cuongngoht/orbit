@@ -14,7 +14,7 @@ import type { ExecutiveIntent, MissionRepositoryRequest, PlanProblem } from "@or
 
 export interface PlanFacts {
   // Each department the plan names, as it stands now.
-  departments: { id: string; name: string; live: boolean; manager: "active" | "suspended" | null; reads: readonly string[] }[];
+  departments: { id: string; name: string; live: boolean; systemKind?: string | null; manager: "active" | "suspended" | null; reads: readonly string[] }[];
   // Each repository the mission brings: what the company registered under that name (null: nothing).
   repositories: { request: MissionRepositoryRequest; fullName: string | null }[];
   // The missions still open.
@@ -31,6 +31,7 @@ function departmentProblems(f: PlanFacts): PlanProblem[] {
   const out: PlanProblem[] = [];
   for (const d of f.departments) {
     if (!d.live) out.push(problem("department_gone", `${d.name} is no longer one of the company's departments: ask the CEO again.`, true, d.id));
+    else if (d.systemKind !== undefined && d.systemKind !== null) out.push(problem("factory_not_routable", `${d.name} is the built-in Software Factory: transfer an accepted requirement explicitly instead of routing a CEO business mission to it.`, true, d.id));
     else if (d.manager === null) out.push(problem("no_manager", `${d.name} has no manager in office, so nobody there can take the work: appoint one (Office → ${d.name}) first.`, true, d.id));
     else if (d.manager === "suspended") out.push(problem("appointment_suspended", `The appointment of ${d.name}'s manager is suspended, so nobody there can take the work: reinstate it, or appoint another manager, first.`, true, d.id));
   }

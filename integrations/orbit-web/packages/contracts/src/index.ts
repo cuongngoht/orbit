@@ -45,3 +45,4 @@ export * from "./objectives.js";
 export * from "./records.js";
 export * from "./repositories.js";
 export * from "./reviews.js";
+export * from "./factory.js";

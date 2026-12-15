@@ -333,7 +333,7 @@ async function main() {
   if (keyed.status === 201 && usable?.ready === true) {
     const activated = await web(port, "/api/office/setup", { method: "POST", body: JSON.stringify({ name: "Smoke company" }) });
     const roster = await web(port, "/api/office/roster");
-    check("   a Codex API-key connection its CLI reports signed in activates the company -- EMPTY (placeholder key: readiness is the CLI's own status, no provider asked)", activated.status === 200 && roster.body?.office?.name === "Smoke company" && roster.body?.departments?.length === 0 && roster.body?.employees?.length === 0, `HTTP ${activated.status}; uses ${JSON.stringify(usable.uses)}`);
+    check("   a Codex API-key connection its CLI reports signed in activates the company with only the built-in Software Factory department and zero employees (placeholder key: readiness is the CLI's own status, no provider asked)", activated.status === 200 && roster.body?.office?.name === "Smoke company" && roster.body?.departments?.length === 1 && roster.body?.departments?.[0]?.systemKind === "SOFTWARE_FACTORY" && roster.body?.employees?.length === 0, `HTTP ${activated.status}; uses ${JSON.stringify(usable.uses)}`);
   } else {
     blocked("activating the company with a usable AI connection, in the real image", `the Codex connection with a placeholder key is ${keyed.body?.auth ?? `HTTP ${keyed.status}`} (${keyed.body?.reason ?? keyed.body?.error?.message ?? "no reason"}); the success path needs a real AI connection here -- it is covered with scripted CLIs in office-activation.spec.ts`);
   }

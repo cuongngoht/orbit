@@ -145,12 +145,18 @@ export interface Office {
   defaults: ExecutionDefaults;
 }
 
+export const SYSTEM_DEPARTMENT_KINDS = ["SOFTWARE_FACTORY"] as const;
+export type SystemDepartmentKind = (typeof SYSTEM_DEPARTMENT_KINDS)[number];
+export const isSystemDepartmentKind = (v: unknown): v is SystemDepartmentKind => typeof v === "string" && (SYSTEM_DEPARTMENT_KINDS as readonly string[]).includes(v);
+
 export interface Department {
   id: string;
   name: string;
   position: number;
   archived: boolean;
   version: number;
+  // Server-owned stable identity for built-in system departments (null for ordinary business departments).
+  systemKind: SystemDepartmentKind | null;
   // Members not archived (the viewer's scope).
   members: number;
   // Its manager's appointment (null: none -- a department may have no manager yet), and its execution defaults.
@@ -684,7 +690,7 @@ export interface ExpectedAssignee {
 export interface MissionTargetPreview {
   target: MissionTarget;
   responsible: (ExpectedAssignee & { employeeName: string; role: "ceo" | "manager" | null; departmentName: string | null }) | null;
-  code: "no_ceo" | "no_manager" | "appointment_suspended" | "not_working" | "ceo_needs_departments" | null;
+  code: "no_ceo" | "no_manager" | "appointment_suspended" | "not_working" | "ceo_needs_departments" | "factory_transfer_required" | null;
   reason: string | null;
   // The company's registered repositories work given to this target may bring now (0.8.2), as the access resolver lets
   // its receiver -- or a department the work may be passed to -- read them at their default branch: what the mission is

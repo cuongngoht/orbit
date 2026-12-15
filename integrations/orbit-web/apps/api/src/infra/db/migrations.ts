@@ -912,22 +912,43 @@ CREATE TABLE workforce.offices (
 );
 
 -- defaults: its execution defaults (above the company's); manager_revision: the counter its manager appointments are
--- numbered by; responsibilities: what the department is for, in a person's words (what the CEO routes work by).
+-- numbered by; responsibilities: what the department is for, in a person's words (what the CEO routes work by);
+-- system_kind: server-owned stable identity for built-in departments (NULL for ordinary business departments).
 CREATE TABLE workforce.departments (
   id uuid PRIMARY KEY,
   account_id uuid NOT NULL REFERENCES app.accounts (id),
   name text NOT NULL,
   position integer NOT NULL DEFAULT 0,
   responsibilities text NOT NULL DEFAULT '' CHECK (length(responsibilities) <= 2000),
+  system_kind text CHECK (system_kind IN ('SOFTWARE_FACTORY')),
   defaults jsonb NOT NULL DEFAULT '{}' CONSTRAINT department_defaults_object CHECK (jsonb_typeof(defaults) = 'object'),
   manager_revision integer NOT NULL DEFAULT 0,
   archived_at timestamptz,
   created_at timestamptz NOT NULL,
   updated_at timestamptz NOT NULL,
   version integer NOT NULL DEFAULT 1,
-  UNIQUE (account_id, id)
+  UNIQUE (account_id, id),
+  CONSTRAINT system_department_never_archived CHECK (system_kind IS NULL OR archived_at IS NULL)
 );
 CREATE UNIQUE INDEX department_names ON workforce.departments (account_id, lower(name)) WHERE archived_at IS NULL;
+CREATE UNIQUE INDEX one_system_department_per_kind ON workforce.departments (account_id, system_kind) WHERE system_kind IS NOT NULL;
+CREATE FUNCTION workforce.system_department_protected() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+  IF TG_OP = 'DELETE' THEN
+    IF OLD.system_kind IS NOT NULL THEN
+      RAISE EXCEPTION 'built-in department % (%) cannot be deleted', OLD.id, OLD.system_kind USING ERRCODE = 'P0001';
+    END IF;
+    RETURN OLD;
+  END IF;
+  IF NEW.system_kind IS DISTINCT FROM OLD.system_kind THEN
+    RAISE EXCEPTION 'department % system_kind is immutable', OLD.id USING ERRCODE = 'P0001';
+  END IF;
+  IF OLD.system_kind IS NOT NULL AND NEW.archived_at IS NOT NULL THEN
+    RAISE EXCEPTION 'built-in department % (%) cannot be archived', OLD.id, OLD.system_kind USING ERRCODE = 'P0001';
+  END IF;
+  RETURN NEW;
+END $$;
+CREATE TRIGGER system_department_protected BEFORE UPDATE OR DELETE ON workforce.departments FOR EACH ROW EXECUTE FUNCTION workforce.system_department_protected();
 
 CREATE TABLE workforce.employees (
   id uuid PRIMARY KEY,
@@ -3757,6 +3778,112 @@ CREATE TABLE workforce.employee_repository_versions (
 CREATE TRIGGER employee_repository_versions_account_fixed BEFORE UPDATE ON workforce.employee_repository_versions FOR EACH ROW EXECUTE FUNCTION app.account_never_moves();
 `;
 
+const SOFTWARE_FACTORY = `
+CREATE SCHEMA factory;
+
+-- One default Software Factory Engineer position per account, tied to the built-in SOFTWARE_FACTORY department.
+CREATE TABLE factory.positions (
+  id uuid PRIMARY KEY,
+  account_id uuid NOT NULL REFERENCES app.accounts (id),
+  department_id uuid NOT NULL,
+  position_kind text NOT NULL DEFAULT 'SOFTWARE_FACTORY_ENGINEER' CHECK (position_kind IN ('SOFTWARE_FACTORY_ENGINEER')),
+  employee_id uuid,
+  resource_strategy text NOT NULL DEFAULT 'MAX_AUTHORIZED' CHECK (resource_strategy IN ('FIXED', 'MAX_AUTHORIZED')),
+  consent_granted_at timestamptz,
+  consent_by text,
+  suspended_at timestamptz,
+  suspended_reason text CHECK (length(suspended_reason) <= 500),
+  created_by text NOT NULL,
+  created_at timestamptz NOT NULL,
+  updated_at timestamptz NOT NULL,
+  version integer NOT NULL DEFAULT 1,
+  UNIQUE (account_id, id),
+  UNIQUE (account_id, department_id),
+  UNIQUE (account_id, position_kind),
+  FOREIGN KEY (account_id, department_id) REFERENCES workforce.departments (account_id, id),
+  FOREIGN KEY (account_id, employee_id) REFERENCES workforce.employees (account_id, id),
+  CONSTRAINT factory_position_consent CHECK ((consent_granted_at IS NULL) = (consent_by IS NULL))
+);
+CREATE TRIGGER factory_positions_account_fixed BEFORE UPDATE ON factory.positions FOR EACH ROW EXECUTE FUNCTION app.account_never_moves();
+
+-- Database-level guard: SOFTWARE_FACTORY holds at most one active/non-archived permanent engineer and zero assistants.
+CREATE FUNCTION factory.enforce_single_engineer() RETURNS trigger LANGUAGE plpgsql AS $$
+DECLARE
+  dept_kind text;
+  other_count integer;
+BEGIN
+  IF NEW.department_id IS NULL THEN
+    RETURN NEW;
+  END IF;
+  SELECT system_kind INTO dept_kind FROM workforce.departments WHERE account_id = NEW.account_id AND id = NEW.department_id;
+  IF dept_kind = 'SOFTWARE_FACTORY' THEN
+    IF NEW.kind <> 'permanent' THEN
+      RAISE EXCEPTION 'SOFTWARE_FACTORY accepts no temporary assistants' USING ERRCODE = 'P0001';
+    END IF;
+    IF NEW.employment NOT IN ('archived', 'deleted') THEN
+      SELECT count(*) INTO other_count
+        FROM workforce.employees
+       WHERE account_id = NEW.account_id
+         AND department_id = NEW.department_id
+         AND id <> NEW.id
+         AND employment NOT IN ('archived', 'deleted');
+      IF other_count > 0 THEN
+        RAISE EXCEPTION 'SOFTWARE_FACTORY accepts at most one permanent engineer' USING ERRCODE = 'P0001';
+      END IF;
+    END IF;
+  END IF;
+  RETURN NEW;
+END $$;
+CREATE TRIGGER factory_single_engineer BEFORE INSERT OR UPDATE OF department_id, employment, kind ON workforce.employees FOR EACH ROW EXECUTE FUNCTION factory.enforce_single_engineer();
+
+-- Database-level guard: the Software Factory Engineer profile keeps maxAssistants = 0, canDelegate = false, canHirePermanent = false.
+CREATE FUNCTION factory.enforce_engineer_profile() RETURNS trigger LANGUAGE plpgsql AS $$
+DECLARE
+  dept_kind text;
+BEGIN
+  SELECT d.system_kind INTO dept_kind
+    FROM workforce.employees e
+    JOIN workforce.departments d ON d.account_id = e.account_id AND d.id = e.department_id
+   WHERE e.account_id = NEW.account_id AND e.id = NEW.employee_id;
+  IF dept_kind = 'SOFTWARE_FACTORY' THEN
+    IF COALESCE((NEW.profile->>'maxAssistants')::integer, 0) <> 0
+       OR COALESCE((NEW.profile->>'canDelegate')::boolean, false) <> false
+       OR COALESCE((NEW.profile->>'canHirePermanent')::boolean, false) <> false THEN
+      RAISE EXCEPTION 'SOFTWARE_FACTORY engineer profile forbids assistants, delegation and permanent hiring' USING ERRCODE = 'P0001';
+    END IF;
+  END IF;
+  RETURN NEW;
+END $$;
+CREATE TRIGGER factory_engineer_profile BEFORE INSERT ON workforce.employee_profiles FOR EACH ROW EXECUTE FUNCTION factory.enforce_engineer_profile();
+
+-- Database-level guard: SOFTWARE_FACTORY neither grants nor receives delegation grants.
+CREATE FUNCTION factory.enforce_no_delegation_grant() RETURNS trigger LANGUAGE plpgsql AS $$
+DECLARE
+  blocked boolean;
+BEGIN
+  IF NEW.state <> 'active' THEN
+    RETURN NEW;
+  END IF;
+  SELECT EXISTS (
+    SELECT 1 FROM workforce.employees e
+      JOIN workforce.departments d ON d.account_id = e.account_id AND d.id = e.department_id
+     WHERE e.account_id = NEW.account_id AND e.id = NEW.employee_id AND d.system_kind = 'SOFTWARE_FACTORY'
+    UNION ALL
+    SELECT 1 FROM workforce.employees e
+      JOIN workforce.departments d ON d.account_id = e.account_id AND d.id = e.department_id
+     WHERE NEW.target_employee_id IS NOT NULL AND e.account_id = NEW.account_id AND e.id = NEW.target_employee_id AND d.system_kind = 'SOFTWARE_FACTORY'
+    UNION ALL
+    SELECT 1 FROM workforce.departments d
+     WHERE NEW.target_department_id IS NOT NULL AND d.account_id = NEW.account_id AND d.id = NEW.target_department_id AND d.system_kind = 'SOFTWARE_FACTORY'
+  ) INTO blocked;
+  IF blocked THEN
+    RAISE EXCEPTION 'SOFTWARE_FACTORY does not participate in delegation grants' USING ERRCODE = 'P0001';
+  END IF;
+  RETURN NEW;
+END $$;
+CREATE TRIGGER factory_no_delegation_grant BEFORE INSERT OR UPDATE ON workforce.delegation_grants FOR EACH ROW EXECUTE FUNCTION factory.enforce_no_delegation_grant();
+`;
+
 // 0.8.0 is Orbit Web's first PostgreSQL release: ONE initial migration (the owner's decision -- no database of an earlier
 // build is upgraded; `cli/db.js reset` empties one). Later releases add migrations after it. 0.8.2 starts from an empty
 // database too (its owner's decision): its initial migration changed, so a database of 0.8.1 or before is refused.
@@ -3857,5 +3984,10 @@ ${EXECUTIVE}`,
     version: 19,
     name: "employee_repositories",
     sql: EMPLOYEE_REPOSITORIES,
+  },
+  {
+    version: 20,
+    name: "software_factory",
+    sql: SOFTWARE_FACTORY,
   },
 ];

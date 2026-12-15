@@ -60,7 +60,7 @@ export class StaffingRunner implements TurnTask {
   // attempts could never start on its runtime).
   async factsOf(req: Pick<StaffingRecord, "orbitId" | "departmentId" | "maxHires" | "resources" | "execution">): Promise<StaffingFacts> {
     const managers = (await this.appointmentsRepo.incumbents(req.orbitId)).managers;
-    const departments = (await this.departments.list(req.orbitId)).map((d) => ({ id: d.id, name: d.name, manager: managers.get(d.id)?.name ?? null }));
+    const departments = (await this.departments.list(req.orbitId)).filter((d) => d.systemKind === null).map((d) => ({ id: d.id, name: d.name, manager: managers.get(d.id)?.name ?? null }));
     const room = await this.resources.hiresThatFit(req.orbitId, req.resources, req.execution.runtime);
     return { departmentId: req.departmentId, departments, maxHires: Math.min(req.maxHires, room.fit) };
   }

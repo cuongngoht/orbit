@@ -44,7 +44,7 @@ describe("an empty PostgreSQL database becomes Orbit Web's", () => {
   test("every table belongs to an Orbit account: account_id uuid NOT NULL, tied by a foreign key toward app.accounts", async () => {
     // Every schema Orbit Web owns (the migrator's own aside), so a schema a later release adds is held too.
     const schemas = ownedSchemas().filter((x) => x !== MIGRATOR_SCHEMA);
-    assert.ok(["enterprise", "security", "automation", "email", "delivery", "intelligence", "objectives", "records"].every((s) => schemas.includes(s)), schemas.join(", "));
+    assert.ok(["enterprise", "security", "automation", "email", "delivery", "intelligence", "objectives", "records", "factory"].every((s) => schemas.includes(s)), schemas.join(", "));
     const tables = await db.query("SELECT table_schema AS s, table_name AS t FROM information_schema.tables WHERE table_type = 'BASE TABLE' AND table_schema = ANY($1::text[]) ORDER BY 1, 2", [schemas]);
     // The named exceptions: app.accounts (its id IS the OrbitId), orbit.schema_migrations (the migrator's), and
     // security.feed (the deployment's one stream of what its sensors saw, 0.8.1: not an account's).
@@ -95,7 +95,7 @@ describe("an empty PostgreSQL database becomes Orbit Web's", () => {
     const columns = await db.query(
       `SELECT c.table_schema AS s, c.table_name AS t, c.column_name AS col FROM information_schema.columns c
          JOIN information_schema.tables x ON x.table_schema = c.table_schema AND x.table_name = c.table_name AND x.table_type = 'BASE TABLE'
-        WHERE c.table_schema IN ('automation', 'enterprise', 'email', 'delivery', 'intelligence', 'objectives', 'records') AND c.column_name LIKE '%\\_id' AND c.column_name <> 'account_id'
+        WHERE c.table_schema IN ('automation', 'enterprise', 'email', 'delivery', 'intelligence', 'objectives', 'records', 'factory') AND c.column_name LIKE '%\\_id' AND c.column_name <> 'account_id'
         ORDER BY 1, 2, 3`,
     );
     assert.ok(columns.length > 10, String(columns.length));

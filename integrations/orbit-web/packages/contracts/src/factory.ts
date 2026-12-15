@@ -1,0 +1,594 @@
+// GOVERNED AUTONOMOUS SOFTWARE FACTORY (Orbit Web 0.8.2, ADR 0065): built-in Software Factory department, single
+// permanent engineer setup and lifecycle, frozen requirements, owner-authorized transfers, project bindings,
+// delivery targets, checkpoints, evidence, verification receipts, and capability development.
+import { isRuntimeKind, RUNTIME_KINDS, type RuntimeKind } from "./ai-connections.js";
+import { checkResourceProfile, type ResourceProfile, type SandboxState } from "./resources.js";
+import type { Checked } from "./validate.js";
+import { isWorkforceId, type AppointmentState, type Deliverable, type Department, type Employment, type ExpectedAssignee } from "./workforce.js";
+
+const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
+// eslint-disable-next-line no-control-regex -- control characters are refused in names and text
+const CONTROL = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/;
+const SHA256 = /^[0-9a-f]{64}$/;
+
+const unknownFields = (body: Record<string, unknown>, allowed: readonly string[]): string[] =>
+  Object.keys(body).filter((k) => !allowed.includes(k)).map((k) => `${k} is not a field of this request`);
+const checked = <T>(errors: string[], value: () => T): Checked<T> => (errors.length > 0 ? { ok: false, errors } : { ok: true, value: value() });
+const NOT_OBJECT: Checked<never> = { ok: false, errors: ["the body must be a JSON object"] };
+
+const line = (v: unknown, max: number): string | null => {
+  if (typeof v !== "string") return null;
+  const t = v.trim().replace(/\s+/g, " ");
+  return t.length > 0 && t.length <= max && !CONTROL.test(t) ? t : null;
+};
+
+const text = (v: unknown, max: number, allowEmpty = false): string | null => {
+  if (typeof v !== "string") return null;
+  const t = v.replace(/\r\n?/g, "\n").trim();
+  if ((!allowEmpty && t.length === 0) || t.length > max || CONTROL.test(t)) return null;
+  return t;
+};
+
+const lines = (v: unknown, maxItems: number, maxLength: number): string[] | null => {
+  if (!Array.isArray(v) || v.length > maxItems) return null;
+  const out = v.map((x) => line(x, maxLength));
+  return out.every((x) => x !== null) ? (out as string[]) : null;
+};
+
+export const FACTORY_SYSTEM_KIND = "SOFTWARE_FACTORY" as const;
+export const FACTORY_DEFAULT_NAME = "Software Factory";
+export const FACTORY_DEFAULT_RESPONSIBILITIES =
+  "Governed autonomous software engineering department. Accepts work strictly via explicit owner-authorized requirement transfers.";
+export const FACTORY_DEFAULT_ENGINEER_NAME = "Software Factory Engineer";
+export const FACTORY_DIGEST_FORMAT_VERSION = 1 as const;
+
+export const FACTORY_READINESS_STATUSES = [
+  "UNPROVISIONED",
+  "SETUP_REQUIRED",
+  "PROVISIONING",
+  "SUSPENDED",
+  "NOT_READY",
+  "READY",
+] as const;
+export type FactoryReadinessStatus = (typeof FACTORY_READINESS_STATUSES)[number];
+
+export const RESOURCE_STRATEGIES = ["FIXED", "MAX_AUTHORIZED"] as const;
+export type ResourceStrategy = (typeof RESOURCE_STRATEGIES)[number];
+export const isResourceStrategy = (v: unknown): v is ResourceStrategy => typeof v === "string" && (RESOURCE_STRATEGIES as readonly string[]).includes(v);
+
+export const DELIVERY_TARGETS = ["LOCAL_VERIFIED", "PR_VERIFIED", "STAGING_VERIFIED", "PRODUCTION_VERIFIED"] as const;
+export type DeliveryTarget = (typeof DELIVERY_TARGETS)[number];
+export const isDeliveryTarget = (v: unknown): v is DeliveryTarget => typeof v === "string" && (DELIVERY_TARGETS as readonly string[]).includes(v);
+
+export const REQUIREMENT_SOURCE_KINDS = ["direct", "ceo_research"] as const;
+export type RequirementSourceKind = (typeof REQUIREMENT_SOURCE_KINDS)[number];
+export const isRequirementSourceKind = (v: unknown): v is RequirementSourceKind => typeof v === "string" && (REQUIREMENT_SOURCE_KINDS as readonly string[]).includes(v);
+
+export const REQUIREMENT_STATES = ["draft", "accepted", "superseded", "rejected"] as const;
+export type RequirementState = (typeof REQUIREMENT_STATES)[number];
+
+export const EVIDENCE_CLASSIFICATIONS = ["OBSERVED", "VERIFIED", "INFERRED", "UNKNOWN", "BLOCKED"] as const;
+export type EvidenceClassification = (typeof EVIDENCE_CLASSIFICATIONS)[number];
+
+export const FACTORY_STAGES = [
+  "INTAKE",
+  "DISCOVERY",
+  "DESIGN",
+  "IMPLEMENTATION",
+  "VERIFICATION",
+  "BOUNDED_REPAIR",
+  "CANDIDATE",
+  "PR_AND_CI",
+  "RELEASE",
+  "POST_RELEASE_VERIFICATION",
+  "DELIVERY",
+] as const;
+export type FactoryStage = (typeof FACTORY_STAGES)[number];
+
+export interface FactoryReadinessBlocker {
+  code: string;
+  message: string;
+  remedy: string | null;
+}
+
+export interface FactoryReadinessView {
+  status: FactoryReadinessStatus;
+  departmentId: string | null;
+  departmentName: string | null;
+  departmentVersion: number | null;
+  positionId: string | null;
+  positions: number;
+  headcount: number;
+  employeeId: string | null;
+  employeeName: string | null;
+  employeeVersion: number | null;
+  employment: Employment | null;
+  appointmentId: string | null;
+  appointmentState: AppointmentState | null;
+  slotRevision: number | null;
+  sandboxState: SandboxState | null;
+  runtime: RuntimeKind | null;
+  connectionId: string | null;
+  model: string | null;
+  effort: string | null;
+  resourceStrategy: ResourceStrategy;
+  consentGranted: boolean;
+  suspended: boolean;
+  suspendedReason: string | null;
+  activeOrderId: string | null;
+  queuedOrders: number;
+  supportedTargets: DeliveryTarget[];
+  blockers: FactoryReadinessBlocker[];
+  asOf: string;
+}
+
+export interface FactoryProvisionResult {
+  department: Department;
+  positionId: string;
+  created: boolean;
+  readiness: FactoryReadinessView;
+}
+
+export interface FactorySetupEngineerRequest {
+  name: string;
+  connectionId: string;
+  runtime: RuntimeKind;
+  model: string;
+  effort: string | null;
+  webSearch: boolean;
+  resources?: ResourceProfile;
+  resourceStrategy: ResourceStrategy;
+  consentGranted: boolean;
+  skipProbation: boolean;
+  skipReason: string;
+}
+
+export interface FactoryUpdateEngineerRequest {
+  name?: string;
+  connectionId?: string;
+  runtime?: RuntimeKind;
+  model?: string;
+  effort?: string | null;
+  webSearch?: boolean;
+  resources?: ResourceProfile;
+  resourceStrategy?: ResourceStrategy;
+  note?: string;
+}
+
+export interface FactorySuspensionRequest {
+  reason: string;
+  held?: "pause" | "cancel";
+}
+
+export interface AcceptanceCriterionSpec {
+  id: string;
+  description: string;
+}
+
+export interface FactoryRequirementDraftRequest {
+  sourceKind: RequirementSourceKind;
+  conversationId: string | null;
+  proposalId: string | null;
+  sourceMissionIds: string[];
+  sourceRecordIds: string[];
+  handoffHashes: string[];
+  fileHashes: string[];
+  objective: string;
+  functionalRequirements: string[];
+  nonFunctionalRequirements: string[];
+  acceptanceCriteria: AcceptanceCriterionSpec[];
+  constraints: string[];
+  exclusions: string[];
+  risks: string[];
+  deliverables: Deliverable[];
+  projectBindingId: string | null;
+}
+
+export interface FactoryRequirementRevisionView {
+  id: string;
+  requirementId: string;
+  revisionNo: number;
+  formatRevision: number;
+  digest: string;
+  state: RequirementState;
+  sourceKind: RequirementSourceKind;
+  conversationId: string | null;
+  proposalId: string | null;
+  sourceMissionIds: string[];
+  sourceRecordIds: string[];
+  handoffHashes: string[];
+  fileHashes: string[];
+  objective: string;
+  functionalRequirements: string[];
+  nonFunctionalRequirements: string[];
+  acceptanceCriteria: AcceptanceCriterionSpec[];
+  constraints: string[];
+  exclusions: string[];
+  risks: string[];
+  deliverables: Deliverable[];
+  projectBindingId: string | null;
+  acceptedBy: string | null;
+  acceptedAt: string | null;
+  createdBy: string;
+  createdAt: string;
+}
+
+export interface FactoryRequirementView {
+  id: string;
+  state: RequirementState;
+  version: number;
+  revisionId: string;
+  revisionNo: number;
+  digest: string;
+  current: FactoryRequirementRevisionView;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface FactoryAcceptRequirementRequest {
+  revisionId: string;
+  digest: string;
+  note: string;
+}
+
+export interface FactoryTransferRequest {
+  revisionId: string;
+  requirementDigest: string;
+  projectBindingId: string | null;
+  bindingRevision: number | null;
+  bindingDigest: string | null;
+  deliveryTarget: DeliveryTarget;
+  expectedAssignee: ExpectedAssignee;
+  priority: number;
+  deadline: string | null;
+  workOrderCpuCeilingMillis: number | null;
+  workOrderMemoryCeilingMiB: number | null;
+  note: string;
+}
+
+export interface FactoryOrderView {
+  id: string;
+  requirementId: string;
+  sourceRevisionId: string;
+  transferDecisionId: string;
+  missionId: string;
+  rootAssignmentId: string;
+  employeeId: string;
+  departmentId: string;
+  deliveryTarget: DeliveryTarget;
+  requirementDigest: string;
+  transferDigest: string;
+  projectBindingId: string | null;
+  bindingRevision: number | null;
+  stage: FactoryStage;
+  state: string;
+  assignmentState: string;
+  missionState: string;
+  checkpoints: unknown[];
+  receipts: unknown[];
+  actions: unknown[];
+  publicationState: string | null;
+  createdBy: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+// ---- validators ----------------------------------------------------------------------------------------------------
+
+export function checkFactorySetupEngineer(body: unknown): Checked<FactorySetupEngineerRequest> {
+  if (!isRecord(body)) return NOT_OBJECT;
+  const errors = unknownFields(body, ["name", "connectionId", "runtime", "model", "effort", "webSearch", "resources", "resourceStrategy", "consentGranted", "skipProbation", "skipReason"]);
+  const name = body.name === undefined ? FACTORY_DEFAULT_ENGINEER_NAME : line(body.name, 80);
+  if (name === null) errors.push("name must be 1..80 characters");
+  if (!isWorkforceId(body.connectionId)) errors.push("connectionId must be a valid connection id");
+  if (!isRuntimeKind(body.runtime)) errors.push(`runtime must be one of ${RUNTIME_KINDS.join(", ")}`);
+  const model = line(body.model, 120);
+  if (model === null) errors.push("model is required");
+  let effort: string | null = null;
+  if (body.effort !== undefined && body.effort !== null) {
+    effort = line(body.effort, 40);
+    if (effort === null) errors.push("effort must be a short string or null");
+  }
+  const webSearch = body.webSearch === undefined ? false : body.webSearch;
+  if (typeof webSearch !== "boolean") errors.push("webSearch must be a boolean");
+  const resourceStrategy = body.resourceStrategy === undefined ? "MAX_AUTHORIZED" : body.resourceStrategy;
+  if (!isResourceStrategy(resourceStrategy)) errors.push(`resourceStrategy must be one of ${RESOURCE_STRATEGIES.join(", ")}`);
+  let resources: ResourceProfile | undefined;
+  if (body.resources !== undefined) {
+    const r = checkResourceProfile(body.resources);
+    if (!r.ok) errors.push(...r.errors.map((e) => `resources.${e}`));
+    else resources = r.value;
+  }
+  if (typeof body.consentGranted !== "boolean") errors.push("consentGranted must be a boolean");
+  const skipProbation = body.skipProbation === undefined ? true : body.skipProbation;
+  if (typeof skipProbation !== "boolean") errors.push("skipProbation must be a boolean");
+  const skipReason = body.skipReason === undefined ? "Owner configured the Software Factory Engineer." : text(body.skipReason, 500, !skipProbation);
+  if (skipReason === null) errors.push("skipReason must be valid text");
+  return checked(errors, () => ({
+    name: name as string,
+    connectionId: body.connectionId as string,
+    runtime: body.runtime as RuntimeKind,
+    model: model as string,
+    effort,
+    webSearch: webSearch as boolean,
+    ...(resources !== undefined ? { resources } : {}),
+    resourceStrategy: resourceStrategy as ResourceStrategy,
+    consentGranted: body.consentGranted as boolean,
+    skipProbation: skipProbation as boolean,
+    skipReason: skipReason as string,
+  }));
+}
+
+export function checkFactoryUpdateEngineer(body: unknown): Checked<FactoryUpdateEngineerRequest> {
+  if (!isRecord(body)) return NOT_OBJECT;
+  const errors = unknownFields(body, ["name", "connectionId", "runtime", "model", "effort", "webSearch", "resources", "resourceStrategy", "note"]);
+  const out: FactoryUpdateEngineerRequest = {};
+  if (body.name !== undefined) {
+    const n = line(body.name, 80);
+    if (n === null) errors.push("name must be 1..80 characters");
+    else out.name = n;
+  }
+  if (body.connectionId !== undefined) {
+    if (!isWorkforceId(body.connectionId)) errors.push("connectionId must be a valid id");
+    else out.connectionId = body.connectionId;
+  }
+  if (body.runtime !== undefined) {
+    if (!isRuntimeKind(body.runtime)) errors.push(`runtime must be one of ${RUNTIME_KINDS.join(", ")}`);
+    else out.runtime = body.runtime;
+  }
+  if (body.model !== undefined) {
+    const m = line(body.model, 120);
+    if (m === null) errors.push("model must be 1..120 characters");
+    else out.model = m;
+  }
+  if (body.effort !== undefined) {
+    if (body.effort === null) out.effort = null;
+    else {
+      const e = line(body.effort, 40);
+      if (e === null) errors.push("effort must be a short string or null");
+      else out.effort = e;
+    }
+  }
+  if (body.webSearch !== undefined) {
+    if (typeof body.webSearch !== "boolean") errors.push("webSearch must be a boolean");
+    else out.webSearch = body.webSearch;
+  }
+  if (body.resources !== undefined) {
+    const r = checkResourceProfile(body.resources);
+    if (!r.ok) errors.push(...r.errors.map((e) => `resources.${e}`));
+    else out.resources = r.value;
+  }
+  if (body.resourceStrategy !== undefined) {
+    if (!isResourceStrategy(body.resourceStrategy)) errors.push(`resourceStrategy must be one of ${RESOURCE_STRATEGIES.join(", ")}`);
+    else out.resourceStrategy = body.resourceStrategy;
+  }
+  if (body.note !== undefined) {
+    const note = text(body.note, 500, true);
+    if (note === null) errors.push("note must be <= 500 characters");
+    else out.note = note;
+  }
+  return checked(errors, () => out);
+}
+
+export function checkFactorySuspension(body: unknown): Checked<FactorySuspensionRequest> {
+  if (body === undefined || body === null) return { ok: true, value: { reason: "" } };
+  if (!isRecord(body)) return NOT_OBJECT;
+  const errors = unknownFields(body, ["reason", "held"]);
+  const reason = body.reason === undefined ? "" : text(body.reason, 500, true);
+  if (reason === null) errors.push("reason must be <= 500 characters");
+  let held: "pause" | "cancel" | undefined;
+  if (body.held !== undefined) {
+    if (body.held !== "pause" && body.held !== "cancel") errors.push("held must be pause or cancel");
+    else held = body.held;
+  }
+  return checked(errors, () => ({ reason: reason as string, ...(held !== undefined ? { held } : {}) }));
+}
+
+export function checkFactoryRequirementDraft(body: unknown): Checked<FactoryRequirementDraftRequest> {
+  if (!isRecord(body)) return NOT_OBJECT;
+  const errors = unknownFields(body, [
+    "sourceKind",
+    "conversationId",
+    "proposalId",
+    "sourceMissionIds",
+    "sourceRecordIds",
+    "handoffHashes",
+    "fileHashes",
+    "objective",
+    "functionalRequirements",
+    "nonFunctionalRequirements",
+    "acceptanceCriteria",
+    "constraints",
+    "exclusions",
+    "risks",
+    "deliverables",
+    "projectBindingId",
+  ]);
+  if (!isRequirementSourceKind(body.sourceKind)) errors.push(`sourceKind must be one of ${REQUIREMENT_SOURCE_KINDS.join(", ")}`);
+  const conversationId = body.conversationId === undefined || body.conversationId === null ? null : isWorkforceId(body.conversationId) ? body.conversationId : undefined;
+  if (conversationId === undefined) errors.push("conversationId must be a UUID or null");
+  const proposalId = body.proposalId === undefined || body.proposalId === null ? null : isWorkforceId(body.proposalId) ? body.proposalId : undefined;
+  if (proposalId === undefined) errors.push("proposalId must be a UUID or null");
+  const uuidList = (v: unknown, name: string): string[] => {
+    if (v === undefined) return [];
+    if (!Array.isArray(v) || v.length > 40 || !v.every(isWorkforceId)) {
+      errors.push(`${name} must be an array of up to 40 UUIDs`);
+      return [];
+    }
+    return v;
+  };
+  const hashList = (v: unknown, name: string): string[] => {
+    if (v === undefined) return [];
+    if (!Array.isArray(v) || v.length > 64 || !v.every((x) => typeof x === "string" && SHA256.test(x))) {
+      errors.push(`${name} must be an array of sha-256 hex strings`);
+      return [];
+    }
+    return v;
+  };
+  const sourceMissionIds = uuidList(body.sourceMissionIds, "sourceMissionIds");
+  const sourceRecordIds = uuidList(body.sourceRecordIds, "sourceRecordIds");
+  const handoffHashes = hashList(body.handoffHashes, "handoffHashes");
+  const fileHashes = hashList(body.fileHashes, "fileHashes");
+  const objective = text(body.objective, 4000);
+  if (objective === null) errors.push("objective is required (1..4000 characters)");
+  const functionalRequirements = body.functionalRequirements === undefined ? [] : lines(body.functionalRequirements, 50, 500);
+  if (functionalRequirements === null) errors.push("functionalRequirements must be up to 50 non-empty items");
+  const nonFunctionalRequirements = body.nonFunctionalRequirements === undefined ? [] : lines(body.nonFunctionalRequirements, 50, 500);
+  if (nonFunctionalRequirements === null) errors.push("nonFunctionalRequirements must be up to 50 non-empty items");
+  const constraints = body.constraints === undefined ? [] : lines(body.constraints, 50, 500);
+  if (constraints === null) errors.push("constraints must be up to 50 non-empty items");
+  const exclusions = body.exclusions === undefined ? [] : lines(body.exclusions, 50, 500);
+  if (exclusions === null) errors.push("exclusions must be up to 50 non-empty items");
+  const risks = body.risks === undefined ? [] : lines(body.risks, 50, 500);
+  if (risks === null) errors.push("risks must be up to 50 non-empty items");
+
+  const acceptanceCriteria: AcceptanceCriterionSpec[] = [];
+  if (!Array.isArray(body.acceptanceCriteria) || body.acceptanceCriteria.length === 0 || body.acceptanceCriteria.length > 50) {
+    errors.push("acceptanceCriteria must contain 1..50 identified items");
+  } else {
+    const seen = new Set<string>();
+    for (const item of body.acceptanceCriteria) {
+      if (!isRecord(item)) {
+        errors.push("each acceptance criterion must be an object with id and description");
+        continue;
+      }
+      const cid = line(item.id, 64);
+      const desc = line(item.description, 500);
+      if (cid === null || desc === null) errors.push("each acceptance criterion needs non-empty id and description");
+      else if (seen.has(cid)) errors.push(`duplicate acceptance criterion id: ${cid}`);
+      else {
+        seen.add(cid);
+        acceptanceCriteria.push({ id: cid, description: desc });
+      }
+    }
+  }
+
+  const deliverables: Deliverable[] = [];
+  if (!Array.isArray(body.deliverables) || body.deliverables.length === 0 || body.deliverables.length > 12) {
+    errors.push("deliverables must contain 1..12 items");
+  } else {
+    for (const d of body.deliverables) {
+      if (!isRecord(d)) {
+        errors.push("each deliverable must be an object");
+        continue;
+      }
+      const dname = line(d.name, 120);
+      const required = d.required === undefined ? true : d.required;
+      if (dname === null || typeof required !== "boolean") errors.push("deliverable needs valid name and boolean required");
+      else deliverables.push({ name: dname, required, ...(typeof d.description === "string" ? { description: d.description.slice(0, 300) } : {}) });
+    }
+  }
+
+  const projectBindingId = body.projectBindingId === undefined || body.projectBindingId === null ? null : isWorkforceId(body.projectBindingId) ? body.projectBindingId : undefined;
+  if (projectBindingId === undefined) errors.push("projectBindingId must be a UUID or null");
+
+  return checked(errors, () => ({
+    sourceKind: body.sourceKind as RequirementSourceKind,
+    conversationId: conversationId as string | null,
+    proposalId: proposalId as string | null,
+    sourceMissionIds,
+    sourceRecordIds,
+    handoffHashes,
+    fileHashes,
+    objective: objective as string,
+    functionalRequirements: functionalRequirements as string[],
+    nonFunctionalRequirements: nonFunctionalRequirements as string[],
+    acceptanceCriteria,
+    constraints: constraints as string[],
+    exclusions: exclusions as string[],
+    risks: risks as string[],
+    deliverables,
+    projectBindingId: projectBindingId as string | null,
+  }));
+}
+
+export function checkFactoryAcceptRequirement(body: unknown): Checked<FactoryAcceptRequirementRequest> {
+  if (!isRecord(body)) return NOT_OBJECT;
+  const errors = unknownFields(body, ["revisionId", "digest", "note"]);
+  if (!isWorkforceId(body.revisionId)) errors.push("revisionId must be a valid UUID");
+  if (typeof body.digest !== "string" || !SHA256.test(body.digest)) errors.push("digest must be a 64-char sha-256 hex string");
+  const note = body.note === undefined ? "" : text(body.note, 500, true);
+  if (note === null) errors.push("note must be <= 500 characters");
+  return checked(errors, () => ({ revisionId: body.revisionId as string, digest: body.digest as string, note: note as string }));
+}
+
+export function checkFactoryTransfer(body: unknown): Checked<FactoryTransferRequest> {
+  if (!isRecord(body)) return NOT_OBJECT;
+  const errors = unknownFields(body, [
+    "revisionId",
+    "requirementDigest",
+    "projectBindingId",
+    "bindingRevision",
+    "bindingDigest",
+    "deliveryTarget",
+    "expectedAssignee",
+    "priority",
+    "deadline",
+    "workOrderCpuCeilingMillis",
+    "workOrderMemoryCeilingMiB",
+    "note",
+  ]);
+  if (!isWorkforceId(body.revisionId)) errors.push("revisionId must be a valid UUID");
+  if (typeof body.requirementDigest !== "string" || !SHA256.test(body.requirementDigest)) errors.push("requirementDigest must be a sha-256 hex string");
+  const projectBindingId = body.projectBindingId === undefined || body.projectBindingId === null ? null : isWorkforceId(body.projectBindingId) ? body.projectBindingId : undefined;
+  if (projectBindingId === undefined) errors.push("projectBindingId must be a UUID or null");
+  let bindingRevision: number | null = null;
+  if (body.bindingRevision !== undefined && body.bindingRevision !== null) {
+    if (typeof body.bindingRevision !== "number" || !Number.isInteger(body.bindingRevision) || body.bindingRevision < 1) errors.push("bindingRevision must be a positive integer");
+    else bindingRevision = body.bindingRevision;
+  }
+  let bindingDigest: string | null = null;
+  if (body.bindingDigest !== undefined && body.bindingDigest !== null) {
+    if (typeof body.bindingDigest !== "string" || !SHA256.test(body.bindingDigest)) errors.push("bindingDigest must be a sha-256 hex string");
+    else bindingDigest = body.bindingDigest;
+  }
+  if (!isDeliveryTarget(body.deliveryTarget)) errors.push(`deliveryTarget must be one of ${DELIVERY_TARGETS.join(", ")}`);
+
+  let expectedAssignee: ExpectedAssignee | null = null;
+  if (!isRecord(body.expectedAssignee) || !isWorkforceId(body.expectedAssignee.employeeId)) {
+    errors.push("expectedAssignee with employeeId, appointmentId and appointmentRevision is required");
+  } else {
+    const aId = body.expectedAssignee.appointmentId;
+    const aRev = body.expectedAssignee.appointmentRevision;
+    if (!isWorkforceId(aId) || typeof aRev !== "number" || !Number.isInteger(aRev) || aRev < 1) {
+      errors.push("expectedAssignee requires valid appointmentId and positive integer appointmentRevision");
+    } else {
+      expectedAssignee = { employeeId: body.expectedAssignee.employeeId, appointmentId: aId, appointmentRevision: aRev };
+    }
+  }
+
+  const priority = body.priority === undefined ? 5 : body.priority;
+  if (typeof priority !== "number" || !Number.isInteger(priority) || priority < 1 || priority > 10) errors.push("priority must be an integer 1..10");
+  let deadline: string | null = null;
+  if (body.deadline !== undefined && body.deadline !== null) {
+    if (typeof body.deadline !== "string" || Number.isNaN(Date.parse(body.deadline))) errors.push("deadline must be a valid ISO timestamp or null");
+    else deadline = body.deadline;
+  }
+  const intOrNull = (v: unknown, name: string): number | null => {
+    if (v === undefined || v === null) return null;
+    if (typeof v !== "number" || !Number.isInteger(v) || v < 1) {
+      errors.push(`${name} must be a positive integer or null`);
+      return null;
+    }
+    return v;
+  };
+  const workOrderCpuCeilingMillis = intOrNull(body.workOrderCpuCeilingMillis, "workOrderCpuCeilingMillis");
+  const workOrderMemoryCeilingMiB = intOrNull(body.workOrderMemoryCeilingMiB, "workOrderMemoryCeilingMiB");
+  const note = body.note === undefined ? "" : text(body.note, 500, true);
+  if (note === null) errors.push("note must be <= 500 characters");
+
+  return checked(errors, () => ({
+    revisionId: body.revisionId as string,
+    requirementDigest: body.requirementDigest as string,
+    projectBindingId: projectBindingId as string | null,
+    bindingRevision,
+    bindingDigest,
+    deliveryTarget: body.deliveryTarget as DeliveryTarget,
+    expectedAssignee: expectedAssignee as ExpectedAssignee,
+    priority: priority as number,
+    deadline,
+    workOrderCpuCeilingMillis,
+    workOrderMemoryCeilingMiB,
+    note: note as string,
+  }));
+}

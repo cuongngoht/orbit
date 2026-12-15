@@ -139,6 +139,10 @@ export const ACTIONS = {
   // 0.8.2 operational hardening: what the company's employees may use of its repositories, MCP servers and mailboxes --
   // the repository catalog, the company's and each department's access, an employee's restriction or exception.
   "access.manage": { summary: "Set what the company's employees may use: register its repositories, and set the company's, a department's or an employee's access to a repository, an MCP server or a mailbox.", subject: "governance", enforcement: "control", sensitive: true, ceiling: PEOPLE_ONLY, fingerprint: ["account"] },
+  // 0.8.2 Governed Autonomous Software Factory (ADR 0065): people-only provisioning, single-engineer setup, lifecycle,
+  // and owner-authorized handoff of a frozen requirement revision to the Software Factory.
+  "factory.manage": { summary: "Provision, configure, suspend or resume the built-in Software Factory department and its single permanent engineer.", subject: "governance", enforcement: "control", sensitive: true, ceiling: PEOPLE_ONLY, fingerprint: ["account"] },
+  "factory.transfer": { summary: "Authorize an exact handoff of an accepted requirement revision to the Software Factory.", subject: "execution", enforcement: "control", sensitive: true, ceiling: PEOPLE_ONLY, fingerprint: ["requirement", "revision", "transferDigest"] },
 } as const satisfies Record<string, ActionSpec>;
 
 export type ActionKind = keyof typeof ACTIONS;

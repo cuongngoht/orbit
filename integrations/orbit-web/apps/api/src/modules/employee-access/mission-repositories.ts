@@ -77,9 +77,11 @@ export class MissionRepositoryGrants implements MissionRepositories {
   }
 
   // The employee's own map first (null: it holds nothing now), then each department's.
+  // When `via === "all"` (CEO routing), built-in system departments (SOFTWARE_FACTORY) are excluded so Factory-only
+  // repository grants never make an ordinary CEO mission admissible (ADR 0065 §5).
   private async holderMaps(orbitId: string, employeeId: string, via: RepositoryHolders): Promise<(AccessMap | null)[]> {
     const own = (await this.access.ofEmployee(orbitId, employeeId))?.map ?? null;
-    const departments = via === "all" ? (await this.access.ofDepartments(orbitId)).map((d) => d.map) : await Promise.all(via.map((id) => this.access.ofDepartment(orbitId, id)));
+    const departments = via === "all" ? (await this.access.ofBusinessDepartments(orbitId)).map((d) => d.map) : await Promise.all(via.map((id) => this.access.ofDepartment(orbitId, id)));
     return [own, ...departments];
   }
 }

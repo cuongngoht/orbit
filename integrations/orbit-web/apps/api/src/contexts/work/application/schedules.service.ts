@@ -23,7 +23,7 @@ import { randomUUID } from "node:crypto";
 import { accepted } from "../../../common/errors.js";
 import { Db, jsonParam, type Row } from "../../../infra/db/db.js";
 import { OfficeGovernance, systemActor, type Actor } from "../../shared/application/commands.js";
-import { DomainError, missing, stale, unprocessable } from "../../shared/domain.js";
+import { DomainError, missing, refused, stale, unprocessable } from "../../shared/domain.js";
 import { Outbox } from "../../shared/infrastructure/outbox.js";
 import { decideMissed, owedBetween, runsAfter, type MissedDecision } from "../domain/schedule.js";
 import { MissionsService } from "./missions.service.js";
@@ -176,7 +176,16 @@ export class SchedulesService implements OnApplicationBootstrap, OnModuleDestroy
     const id = randomUUID();
     await this.governance.command(actor, "schedule.create", id, async () => {
       await this.governance.authorize(actor, "work.assign", req.employeeId, { employee: req.employeeId, schedule: true });
-      if ((await this.db.one("SELECT 1 AS x FROM workforce.employees WHERE account_id = $1 AND id = $2 AND employment NOT IN ('archived', 'deleted')", [orbitId, req.employeeId])) === null) throw missing("Employee");
+      const empRow = await this.db.one(
+        `SELECT d.system_kind FROM workforce.employees e
+           LEFT JOIN workforce.departments d ON d.account_id = e.account_id AND d.id = e.department_id
+          WHERE e.account_id = $1 AND e.id = $2 AND e.employment NOT IN ('archived', 'deleted')`,
+        [orbitId, req.employeeId],
+      );
+      if (empRow === null) throw missing("Employee");
+      if (empRow.system_kind === "SOFTWARE_FACTORY") {
+        throw refused("factory_transfer_required", "Schedules cannot target the Software Factory Engineer.");
+      }
       const at = new Date().toISOString();
       const template: Template = { goal: req.mission.goal, deliverables: req.mission.deliverables, acceptanceCriteria: req.mission.acceptanceCriteria, workspaceId: req.mission.workspaceId ?? null, sourceRevisionIds: req.mission.sourceRevisionIds ?? [] };
       const next = runsAfter(req.rule, Date.now(), 1)[0]?.dueAt ?? null;
@@ -201,7 +210,18 @@ export class SchedulesService implements OnApplicationBootstrap, OnModuleDestroy
       if (Number(r.version) !== expectedVersion) throw stale("This schedule changed since you read it: load the latest.", { version: Number(r.version) });
       const employeeId = req.employeeId ?? s(r.employee_id);
       await this.governance.authorize(actor, "work.assign", employeeId, { employee: employeeId, schedule: true });
-      if (req.employeeId !== undefined && (await this.db.one("SELECT 1 AS x FROM workforce.employees WHERE account_id = $1 AND id = $2 AND employment NOT IN ('archived', 'deleted')", [orbitId, employeeId])) === null) throw missing("Employee");
+      if (req.employeeId !== undefined) {
+        const empRow = await this.db.one(
+          `SELECT d.system_kind FROM workforce.employees e
+             LEFT JOIN workforce.departments d ON d.account_id = e.account_id AND d.id = e.department_id
+            WHERE e.account_id = $1 AND e.id = $2 AND e.employment NOT IN ('archived', 'deleted')`,
+          [orbitId, employeeId],
+        );
+        if (empRow === null) throw missing("Employee");
+        if (empRow.system_kind === "SOFTWARE_FACTORY") {
+          throw refused("factory_transfer_required", "Schedules cannot target the Software Factory Engineer.");
+        }
+      }
       const rule = req.rule ?? (r.rule as ScheduleRule);
       const state = req.state ?? s(r.state);
       // A rule changed or a schedule resumed: due from now on (what was missed while paused is not made).

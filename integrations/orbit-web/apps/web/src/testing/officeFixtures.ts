@@ -60,7 +60,7 @@ export const PLUGIN_DIGEST = "9".repeat(64);
 export const HANDOFF_DIGEST = "ab".repeat(32);
 export const HANDOFF_DIGEST_1 = "cd".repeat(32);
 
-export const department = (over: Partial<Department> = {}): Department => ({ id: DEPT_ACCOUNTING, name: "Accounting", position: 0, archived: false, version: 1, members: 1, manager: null, defaults: {}, responsibilities: "", ...over });
+export const department = (over: Partial<Department> = {}): Department => ({ id: DEPT_ACCOUNTING, name: "Accounting", position: 0, archived: false, version: 1, systemKind: null, members: 1, manager: null, defaults: {}, responsibilities: "", ...over });
 
 export const execution = (over: Partial<ExecutionProfile> = {}): ExecutionProfile => ({ runtime: "claude", connectionId: CONN_CLAUDE, model: "sonnet", effort: "medium", webSearch: false, orbitPlugin: false, ...over });
 

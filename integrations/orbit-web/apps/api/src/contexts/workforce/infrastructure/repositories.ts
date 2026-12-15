@@ -2,7 +2,7 @@
 // revisions, and their Personal Sandboxes. Every method takes the OrbitId first; a save names the version it read.
 import { Inject, Injectable } from "@nestjs/common";
 import type { AreaState } from "../../execution/application/sandbox.port.js";
-import type { AppointmentSummary, Department, EmployeeProfile, ExecutionDefaults, Office, ResourceProfile, SandboxState } from "@orbit-web/contracts";
+import type { AppointmentSummary, Department, EmployeeProfile, ExecutionDefaults, Office, ResourceProfile, SandboxState, SystemDepartmentKind } from "@orbit-web/contracts";
 import { Db, jsonParam, pgCode, UNIQUE_VIOLATION, type Row } from "../../../infra/db/db.js";
 import { conflictWith, stale } from "../../shared/domain.js";
 import { Employee, type EmployeeData } from "../domain/employee.js";
@@ -40,15 +40,38 @@ export interface DepartmentRecord {
   position: number;
   // What the department is for, in a person's words (0.8.2).
   responsibilities: string;
+  // Server-owned identity for built-in system departments (null for ordinary business departments).
+  systemKind: SystemDepartmentKind | null;
   archivedAt: string | null;
   version: number;
   // Its execution defaults (read; written by a command of their own).
   defaults?: ExecutionDefaults;
 }
 
-const departmentOf = (r: Row): DepartmentRecord => ({ id: str(r.id), orbitId: str(r.account_id), name: str(r.name), position: Number(r.position), responsibilities: typeof r.responsibilities === "string" ? r.responsibilities : "", archivedAt: strOrNull(r.archived_at), version: Number(r.version), defaults: (r.defaults ?? {}) as ExecutionDefaults });
+const departmentOf = (r: Row): DepartmentRecord => ({
+  id: str(r.id),
+  orbitId: str(r.account_id),
+  name: str(r.name),
+  position: Number(r.position),
+  responsibilities: typeof r.responsibilities === "string" ? r.responsibilities : "",
+  systemKind: r.system_kind === null || r.system_kind === undefined ? null : (str(r.system_kind) as SystemDepartmentKind),
+  archivedAt: strOrNull(r.archived_at),
+  version: Number(r.version),
+  defaults: (r.defaults ?? {}) as ExecutionDefaults,
+});
 
-export const departmentView = (d: DepartmentRecord, members: number, manager: AppointmentSummary | null = null): Department => ({ id: d.id, name: d.name, position: d.position, responsibilities: d.responsibilities, archived: d.archivedAt !== null, version: d.version, members, manager, defaults: d.defaults ?? {} });
+export const departmentView = (d: DepartmentRecord, members: number, manager: AppointmentSummary | null = null): Department => ({
+  id: d.id,
+  name: d.name,
+  position: d.position,
+  responsibilities: d.responsibilities,
+  systemKind: d.systemKind,
+  archived: d.archivedAt !== null,
+  version: d.version,
+  members,
+  manager,
+  defaults: d.defaults ?? {},
+});
 
 export interface SandboxRecord {
   id: string;
@@ -126,10 +149,43 @@ export class DepartmentRepository {
     return new Map(rows.map((r) => [str(r.department_id), Number(r.n)]));
   }
 
+  async findBySystemKind(orbitId: string, kind: SystemDepartmentKind, lock: "update" | "share" | null = null): Promise<DepartmentRecord | null> {
+    const row = await this.db.one(`SELECT * FROM workforce.departments WHERE account_id = $1 AND system_kind = $2${lock === "update" ? " FOR UPDATE" : lock === "share" ? " FOR SHARE" : ""}`, [orbitId, kind]);
+    return row === null ? null : departmentOf(row);
+  }
+
+  // Idempotently provisions a built-in system department without hijacking any ordinary department whose display name
+  // collides with `defaultName`.
+  async ensureSystem(orbitId: string, id: string, kind: SystemDepartmentKind, defaultName: string, responsibilities: string, at: string): Promise<{ department: DepartmentRecord; created: boolean }> {
+    const existing = await this.findBySystemKind(orbitId, kind, "share");
+    if (existing !== null) return { department: existing, created: false };
+    const candidates = [defaultName, `${defaultName} (Built-in)`, ...Array.from({ length: 20 }, (_, i) => `${defaultName} (Built-in ${i + 2})`)];
+    for (const candidate of candidates) {
+      try {
+        const inserted = await this.db.tx(async () =>
+          this.db.one(
+            `INSERT INTO workforce.departments (id, account_id, name, position, responsibilities, system_kind, created_at, updated_at)
+             VALUES ($1, $2, $3, 1000, $4, $5, $6, $6)
+             ON CONFLICT (account_id, system_kind) WHERE system_kind IS NOT NULL DO NOTHING
+             RETURNING *`,
+            [id, orbitId, candidate, responsibilities, kind, at],
+          ),
+        );
+        if (inserted !== null) return { department: departmentOf(inserted), created: true };
+        const raced = await this.findBySystemKind(orbitId, kind);
+        if (raced !== null) return { department: raced, created: false };
+      } catch (err) {
+        if (pgCode(err) === UNIQUE_VIOLATION) continue;
+        throw err;
+      }
+    }
+    throw conflictWith("department_name_taken", `Unable to allocate a unique display name for ${kind}.`);
+  }
+
   async insert(d: DepartmentRecord, at: string): Promise<void> {
     try {
       await this.db.tx(async () => {
-        await this.db.query("INSERT INTO workforce.departments (id, account_id, name, position, responsibilities, created_at, updated_at) VALUES ($1, $2, $3, $4, $5, $6, $6)", [d.id, d.orbitId, d.name, d.position, d.responsibilities, at]);
+        await this.db.query("INSERT INTO workforce.departments (id, account_id, name, position, responsibilities, system_kind, created_at, updated_at) VALUES ($1, $2, $3, $4, $5, $6, $7, $7)", [d.id, d.orbitId, d.name, d.position, d.responsibilities, d.systemKind, at]);
       });
     } catch (err) {
       if (pgCode(err) === UNIQUE_VIOLATION) throw conflictWith("department_name_taken", `A department named "${d.name}" already exists.`);

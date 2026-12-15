@@ -1059,12 +1059,43 @@ export class FactoryRepository {
       receipts: await this.listEngineReceipts(orbitId, orderId),
       verificationReceipts: await this.listVerificationReceipts(orbitId, orderId),
       evidence: await this.listEvidence(orbitId, orderId),
-      actions: [],
+      actions: await this.listOrderActions(orbitId, orderId),
       publicationState: strOrNull(row.publication_state),
       createdBy: str(row.created_by),
       createdAt: iso(row.created_at),
       updatedAt: iso(row.updated_at),
     };
+  }
+
+  async listOrderActions(orbitId: string, orderId: string): Promise<Record<string, unknown>[]> {
+    const rows = await this.db.query(
+      `SELECT p.id AS proposal_id, p.action_kind, p.operation_kind, p.environment, p.provider_target,
+              p.operation_digest, p.approval_key, p.fingerprint, p.state AS proposal_state, p.created_at,
+              i.id AS intent_id, i.operation_key, i.state AS intent_state, i.result_summary, i.error_detail, i.updated_at AS intent_updated_at
+         FROM factory.external_proposals p
+         LEFT JOIN factory.dispatch_intents i ON i.account_id = p.account_id AND i.proposal_id = p.id
+        WHERE p.account_id = $1 AND p.order_id = $2
+        ORDER BY p.created_at DESC LIMIT 100`,
+      [orbitId, orderId],
+    );
+    return rows.map((r) => ({
+      proposalId: str(r.proposal_id),
+      actionKind: str(r.action_kind),
+      operationKind: str(r.operation_kind),
+      environment: str(r.environment),
+      providerTarget: str(r.provider_target),
+      operationDigest: str(r.operation_digest),
+      approvalKey: strOrNull(r.approval_key),
+      fingerprint: str(r.fingerprint),
+      proposalState: str(r.proposal_state),
+      intentId: strOrNull(r.intent_id),
+      operationKey: strOrNull(r.operation_key),
+      intentState: strOrNull(r.intent_state),
+      resultSummary: r.result_summary ?? null,
+      errorDetail: strOrNull(r.error_detail),
+      createdAt: iso(r.created_at),
+      updatedAt: isoOrNull(r.intent_updated_at) ?? iso(r.created_at),
+    }));
   }
 
   async listOrders(orbitId: string): Promise<FactoryOrderView[]> {

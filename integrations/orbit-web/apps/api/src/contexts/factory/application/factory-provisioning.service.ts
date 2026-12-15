@@ -42,7 +42,7 @@ const DEFAULT_FACTORY_RESOURCES = (DEFAULT_PRESETS.find((p) => p.id === "standar
 
 // Delivery targets currently verified and enabled server-side; later milestones extend this list once their
 // independent verification and boundary executors are proven.
-export const SUPPORTED_FACTORY_TARGETS: readonly DeliveryTarget[] = ["LOCAL_VERIFIED"];
+export const SUPPORTED_FACTORY_TARGETS: readonly DeliveryTarget[] = ["LOCAL_VERIFIED", "PR_VERIFIED"];
 
 @Injectable()
 export class FactoryProvisioningService {

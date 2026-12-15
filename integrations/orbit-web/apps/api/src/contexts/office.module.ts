@@ -197,6 +197,7 @@ import { RecordsRepository } from "./records/infrastructure/records.repository.j
 import { RecordsController } from "./records/presentation/records.controller.js";
 import { CapabilityFactoryService } from "./factory/application/capability-factory.service.js";
 import { EngineToolsService } from "./factory/application/engine-tools.service.js";
+import { DefaultExternalEffectDriver, EXTERNAL_EFFECT_DRIVER, EXTERNAL_EFFECT_FAULT, ExternalEffectsService } from "./factory/application/external-effects.service.js";
 import { FactoryOrchestratorService } from "./factory/application/factory-orchestrator.service.js";
 import { FactoryProvisioningService } from "./factory/application/factory-provisioning.service.js";
 import { FactoryRequirementsService, FACTORY_TRANSFER_FAULT } from "./factory/application/factory-requirements.service.js";
@@ -368,6 +369,7 @@ const PROVIDERS: Provider[] = [
   FactoryVerifierService,
   CapabilityFactoryService,
   RuntimeSelectorService,
+  ExternalEffectsService,
   FactoryProvisioningService,
   FactoryRequirementsService,
   { provide: FACTORY_TRANSFER_FAULT, useValue: null },
@@ -397,6 +399,8 @@ export class OfficeModule {
       ...(bound.has(SECURITY_HOLDS) ? [] : [{ provide: SECURITY_HOLDS, useExisting: SecurityRepository }]),
       // Independent verification gate enforced on both Factory handoffs and owner acceptances (ADR 0065 §§14, 17).
       ...(bound.has(FACTORY_VERIFICATION_GATE) ? [] : [{ provide: FACTORY_VERIFICATION_GATE, useExisting: FactoryVerifierService }]),
+      ...(bound.has(EXTERNAL_EFFECT_DRIVER) ? [] : [{ provide: EXTERNAL_EFFECT_DRIVER, useFactory: () => new DefaultExternalEffectDriver() }]),
+      ...(bound.has(EXTERNAL_EFFECT_FAULT) ? [] : [{ provide: EXTERNAL_EFFECT_FAULT, useValue: null }]),
       // The mailbox providers this installation registered Orbit Web with (a test binds fakes).
       ...(bound.has(EMAIL_PROVIDERS) ? [] : [{ provide: EMAIL_PROVIDERS, useFactory: (config: AppConfig) => emailProvidersOf(config), inject: [APP_CONFIG] }]),
       // The folder an email source watches, kept and read by the email context.
@@ -420,7 +424,7 @@ export class OfficeModule {
       imports: [GovernanceModule, ConnectionsModule, EmployeeAccessModule],
       providers: [...PROVIDERS, AttemptInputs, ...defaults, ...bindings],
       controllers: [OfficeController, AppointmentsController, DeskController, RepositoriesController, MissionsController, ReviewsController, SchedulesController, TemplatesController, EventSourcesController, AutomationGrantsController, TriggerRulesController, TriggerExecutionsController, HooksController, EmailController, DestinationsController, DeliveriesController, ServiceAccountsController, EnterpriseApiController, EnterpriseRequestsController, ToolsController, ExecutiveController, RuntimeSecurityController, DeadLettersController, ExperiencesController, PerformanceController, ObjectivesController, RecordsController, FactoryController, DbIntelligenceController],
-      exports: [Outbox, EventDispatcher, JobQueue, ResourcesService, ExecutionWorker, SandboxProvisioner, MissionsService, SchedulesService, MissionTemplatesService, ArtifactStore, ResearchInputs, AttemptInputs, RuntimeSecurityService, RuntimeSecurityIngestion, ExperienceLifecycle, PerformanceService, ObjectivesService, ObjectiveEvaluator, RecordsService, FactoryProvisioningService, FactoryRequirementsService, EngineToolsService, FactoryOrchestratorService, FactoryVerifierService, PgBrokerService, CapabilityFactoryService, RuntimeSelectorService],
+      exports: [Outbox, EventDispatcher, JobQueue, ResourcesService, ExecutionWorker, SandboxProvisioner, MissionsService, SchedulesService, MissionTemplatesService, ArtifactStore, ResearchInputs, AttemptInputs, RuntimeSecurityService, RuntimeSecurityIngestion, ExperienceLifecycle, PerformanceService, ObjectivesService, ObjectiveEvaluator, RecordsService, FactoryProvisioningService, FactoryRequirementsService, EngineToolsService, FactoryOrchestratorService, FactoryVerifierService, PgBrokerService, CapabilityFactoryService, RuntimeSelectorService, ExternalEffectsService],
     };
   }
 }

@@ -33,6 +33,7 @@ import { ownerActor } from "../../shared/application/commands.js";
 import { expectedVersion } from "../../shared/presentation/http.js";
 import { CapabilityFactoryService, type CapabilityRecordView, type DraftCapabilityInput } from "../application/capability-factory.service.js";
 import { EngineToolsService } from "../application/engine-tools.service.js";
+import { ExternalEffectsService, type ProposeExternalEffectInput, type RecordCiReceiptInput } from "../application/external-effects.service.js";
 import { FactoryOrchestratorService } from "../application/factory-orchestrator.service.js";
 import { FactoryProvisioningService } from "../application/factory-provisioning.service.js";
 import { FactoryRequirementsService } from "../application/factory-requirements.service.js";
@@ -49,6 +50,7 @@ export class FactoryController {
     @Inject(FactoryVerifierService) private readonly verifier: FactoryVerifierService,
     @Inject(CapabilityFactoryService) private readonly capabilities: CapabilityFactoryService,
     @Inject(RuntimeSelectorService) private readonly runtimeSelector: RuntimeSelectorService,
+    @Inject(ExternalEffectsService) private readonly externalEffects: ExternalEffectsService,
   ) {}
 
   @Get("readiness")
@@ -213,5 +215,47 @@ export class FactoryController {
   @HttpCode(HttpStatus.OK)
   revokeCapability(@Param("id") id: string, @Body() body: { reason?: string; state?: "revoked" | "retired" | "rolled_back" }): Promise<CapabilityRecordView> {
     return this.capabilities.revokeCapability(ownerActor(), id, body?.reason ?? "Revoked by owner", body?.state ?? "revoked");
+  }
+
+  // ---- durable external-effect protocol, governed Git/PR & trusted CI/merge (ADR 0065 §§15, 16.1) -----------------
+
+  @Get("orders/:id/proposals")
+  listOrderProposals(@Param("id") id: string) {
+    return this.externalEffects.listProposalsForOrder(ownerActor().command.orbitId, id);
+  }
+
+  @Post("orders/:id/proposals")
+  @HttpCode(HttpStatus.CREATED)
+  proposeExternalEffect(@Param("id") id: string, @Body() body: ProposeExternalEffectInput) {
+    return this.externalEffects.propose(ownerActor(), id, body);
+  }
+
+  @Post("proposals/:id/cancel")
+  @HttpCode(HttpStatus.OK)
+  cancelProposal(@Param("id") id: string, @Body() body: { reason?: string }) {
+    return this.externalEffects.cancelProposal(ownerActor(), id, body?.reason ?? "Cancelled by owner");
+  }
+
+  @Post("intents/:id/dispatch")
+  @HttpCode(HttpStatus.OK)
+  dispatchIntent(@Param("id") id: string) {
+    return this.externalEffects.dispatchIntent(ownerActor(), id);
+  }
+
+  @Post("intents/:id/reconcile")
+  @HttpCode(HttpStatus.OK)
+  reconcileIntent(@Param("id") id: string) {
+    return this.externalEffects.reconcileUnknown(ownerActor(), id);
+  }
+
+  @Get("orders/:id/ci-receipts")
+  listCiReceipts(@Param("id") id: string) {
+    return this.externalEffects.listCiReceipts(ownerActor().command.orbitId, id);
+  }
+
+  @Post("orders/:id/ci-receipts")
+  @HttpCode(HttpStatus.CREATED)
+  recordCiReceipt(@Param("id") id: string, @Body() body: RecordCiReceiptInput) {
+    return this.externalEffects.recordCiReceipt(ownerActor(), id, body);
   }
 }

@@ -31,6 +31,7 @@ import { SourcesService } from "../sources/sources.module.js";
 import { writeRefusal } from "./connector-access.js";
 import { EffectiveAccessService } from "./effective-access.service.js";
 import { asked } from "./provider-asks.js";
+import { validatePatchFidelity } from "../../contexts/factory/domain/git-ci.js";
 
 const ENVIRONMENT = "development" as const;
 const MAX_TEXT = 8000;
@@ -66,6 +67,9 @@ export interface ConnectorPullRequestWrite {
   commitMessage: string;
   patch: string;
   draft: boolean;
+  // Optional pinned base commit SHA & expected candidate tree SHA (bound during preparePullRequest; checked before push).
+  expectedBaseCommit?: string | null;
+  expectedCandidateTree?: string | null;
 }
 
 // One write, as the employee proposed it and as it is approved, run and recorded.
@@ -78,7 +82,19 @@ const normalizePatch = (patch: string): string => (patch.endsWith("\n") ? patch 
 const digestOf = (w: ConnectorWrite): string => {
   if (w.operation === "pull_request") {
     return createHash("sha256")
-      .update(JSON.stringify({ baseBranch: w.baseBranch, headBranch: w.headBranch, title: w.title, body: w.body, commitMessage: w.commitMessage, draft: w.draft, patch: normalizePatch(w.patch) }))
+      .update(
+        JSON.stringify({
+          baseBranch: w.baseBranch,
+          headBranch: w.headBranch,
+          title: w.title,
+          body: w.body,
+          commitMessage: w.commitMessage,
+          draft: w.draft,
+          patch: normalizePatch(w.patch),
+          ...(w.expectedBaseCommit ? { expectedBaseCommit: w.expectedBaseCommit } : {}),
+          ...(w.expectedCandidateTree ? { expectedCandidateTree: w.expectedCandidateTree } : {}),
+        }),
+      )
       .digest("hex");
   }
   return createHash("sha256").update(w.value).digest("hex");
@@ -112,6 +128,8 @@ const paramsOf = (w: ConnectorWrite, repoId?: string): Params => {
       commitMessage: w.commitMessage,
       draft: w.draft,
       patch: normalizePatch(w.patch),
+      expectedBaseCommit: w.expectedBaseCommit ?? null,
+      expectedCandidateTree: w.expectedCandidateTree ?? null,
     };
   }
   return { connector: w.connector, target: targetOf(w), operation: w.operation, digest: digestOf(w), owner: w.owner, container: w.container, item: w.item, value: w.value };
@@ -133,6 +151,8 @@ const writeOf = (p: ApprovalRecord["params"]): ConnectorWrite => {
       commitMessage: String(p.commitMessage ?? p.title),
       draft: p.draft === true,
       patch: String(p.patch),
+      expectedBaseCommit: typeof p.expectedBaseCommit === "string" && p.expectedBaseCommit !== "" ? p.expectedBaseCommit : null,
+      expectedCandidateTree: typeof p.expectedCandidateTree === "string" && p.expectedCandidateTree !== "" ? p.expectedCandidateTree : null,
     };
   }
   return { connector, operation: p.operation === "state" ? "state" : "comment", owner: String(p.owner), container: String(p.container), item: Number(p.item), value: String(p.value) };
@@ -152,6 +172,8 @@ function summaryOf(w: ConnectorWrite): string {
 interface PreparedPr {
   repoId: string;
   baseBranch: string;
+  baseCommit: string | null;
+  candidateTree: string | null;
   change: { files: number; insertions: number; deletions: number; commits: number; diffstat: string };
 }
 
@@ -236,7 +258,13 @@ export class ConnectorWrites implements Executor, OnModuleInit {
     if (err !== null) return { text: err, isError: true };
     const prepared = await this.preparePullRequest(w);
     if (typeof prepared === "string") return { text: prepared, isError: true };
-    const resolved: ConnectorPullRequestWrite = { ...w, baseBranch: prepared.baseBranch, patch: normalizePatch(w.patch) };
+    const resolved: ConnectorPullRequestWrite = {
+      ...w,
+      baseBranch: prepared.baseBranch,
+      patch: normalizePatch(w.patch),
+      expectedBaseCommit: prepared.baseCommit,
+      expectedCandidateTree: prepared.candidateTree,
+    };
     const params = paramsOf(resolved, prepared.repoId);
     const decision = await this.policy.decide(ctx, {
       action: "connector.write",
@@ -276,6 +304,8 @@ export class ConnectorWrites implements Executor, OnModuleInit {
     if (w.body.length > MAX_PR_BODY) return `body must be at most ${MAX_PR_BODY} characters.`;
     if (w.commitMessage.trim() === "" || w.commitMessage.length > MAX_COMMIT_MESSAGE) return `commitMessage must be 1 to ${MAX_COMMIT_MESSAGE} characters.`;
     if (w.patch.trim() === "" || Buffer.byteLength(w.patch, "utf8") > MAX_PATCH_BYTES) return `patch must be non-empty unified diff text of at most ${Math.round(MAX_PATCH_BYTES / 1024)} KiB.`;
+    const fidelity = validatePatchFidelity(w.patch, [], { allowSensitiveChanges: true, maxBytes: MAX_PATCH_BYTES });
+    if (!fidelity.ok) return fidelity.errors.join(" ");
     return null;
   }
 
@@ -313,8 +343,12 @@ export class ConnectorWrites implements Executor, OnModuleInit {
       writeFileSync(patchFile, normalizePatch(w.patch), "utf8");
       const repoDir = join(room, "repo");
       const env = gitEnv(this.config, controlEnv(this.config));
+      const baseRes = await this.git.controlGit(repoDir, ["rev-parse", "HEAD"], env);
+      const baseCommit = succeeded(baseRes) ? baseRes.stdout.trim() : null;
       const applied = await this.git.controlGit(repoDir, ["apply", "--index", "--whitespace=nowarn", patchFile], env);
       if (!succeeded(applied)) return `The patch does not apply cleanly to ${repo.fullName}@${baseBranch}: ${redactSecrets((applied.stderr || applied.stdout).trim()).slice(0, 400)}`;
+      const treeRes = await this.git.controlGit(repoDir, ["write-tree"], env);
+      const candidateTree = succeeded(treeRes) ? treeRes.stdout.trim() : null;
       const stat = await this.git.controlGit(repoDir, ["diff", "--cached", "--no-ext-diff", "--no-textconv", "--stat=120"], env);
       const short = await this.git.controlGit(repoDir, ["diff", "--cached", "--no-ext-diff", "--no-textconv", "--shortstat"], env);
       const n = (re: RegExp) => Number(re.exec(short.stdout)?.[1] ?? 0);
@@ -322,7 +356,7 @@ export class ConnectorWrites implements Executor, OnModuleInit {
       const insertions = n(/(\d+)\s+insertion/);
       const deletions = n(/(\d+)\s+deletion/);
       if (files === 0) return "The patch produced no file changes.";
-      return { repoId: repo.id, baseBranch, change: { files, insertions, deletions, commits: 1, diffstat: stat.stdout.trim().slice(0, 4000) } };
+      return { repoId: repo.id, baseBranch, baseCommit, candidateTree, change: { files, insertions, deletions, commits: 1, diffstat: stat.stdout.trim().slice(0, 4000) } };
     } finally {
       rmSync(room, { recursive: true, force: true });
     }
@@ -353,8 +387,20 @@ export class ConnectorWrites implements Executor, OnModuleInit {
         if (!succeeded(res)) throw new Error(redactSecrets((res.stderr || res.stdout).trim()).slice(0, 300));
         return res;
       };
+      if (w.expectedBaseCommit) {
+        const liveBase = (await runGit(["rev-parse", "HEAD"])).stdout.trim();
+        if (liveBase !== w.expectedBaseCommit) {
+          return { ok: false, outcome: `Upstream base branch "${baseBranch}" moved from pinned ${w.expectedBaseCommit.slice(0, 12)} to ${liveBase.slice(0, 12)}; re-propose and re-approve against the current base.` };
+        }
+      }
       await runGit(["checkout", "-b", w.headBranch]);
       await runGit(["apply", "--index", "--whitespace=nowarn", patchFile]);
+      if (w.expectedCandidateTree) {
+        const liveTree = (await runGit(["write-tree"])).stdout.trim();
+        if (liveTree !== w.expectedCandidateTree) {
+          return { ok: false, outcome: `Reconstructed tree ${liveTree.slice(0, 12)} does not match approved tree ${w.expectedCandidateTree.slice(0, 12)}.` };
+        }
+      }
       await runGit(["-c", "user.name=Orbit Web", "-c", "user.email=orbit-web@localhost", "-c", "commit.gpgsign=false", "commit", "--no-verify", "-m", w.commitMessage]);
       const remote = await this.sources.pushRemote(w.connector, repo.id);
       await runGit([...remote.helper, "push", "--no-verify", "--", remote.url, `HEAD:refs/heads/${w.headBranch}`], remote.env);

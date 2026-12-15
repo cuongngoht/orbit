@@ -472,6 +472,11 @@ export function defaultAccountPolicy(accountId: string, deployment: PolicyDeploy
       { id: "office-access", action: "access.manage", effect: "allow" },
       { id: "factory-manage", action: "factory.manage", effect: "allow" },
       { id: "factory-transfer", action: "factory.transfer", effect: "allow" },
+      { id: "factory-pull-request", action: "repository.pull_request", effect: "require_approval" },
+      { id: "factory-merge", action: "repository.merge", effect: "require_approval" },
+      { id: "factory-staging-deploy", action: "deployment.staging", effect: "require_approval" },
+      { id: "factory-rollback", action: "deployment.rollback", effect: "require_approval" },
+      { id: "factory-db-external-write", action: "database.external.write", effect: "require_approval" },
     ],
   };
 }

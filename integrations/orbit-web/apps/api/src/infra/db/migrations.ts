@@ -4357,6 +4357,116 @@ CREATE TABLE factory.runtime_selections (
 );
 CREATE TRIGGER factory_runtime_selections_account_fixed BEFORE UPDATE ON factory.runtime_selections FOR EACH ROW EXECUTE FUNCTION app.account_never_moves();
 CREATE INDEX factory_runtime_selections_by_order ON factory.runtime_selections (account_id, order_id, created_at DESC);
+
+-- DURABLE EXTERNAL-EFFECT PROTOCOL (ADR 0065 §§15, 16.1):
+-- Separates immutable proposal -> approval consumption + durable dispatch intent -> leased external attempt ->
+-- UNKNOWN readback reconciliation -> trusted CI receipts. Permanent uniqueness survives job cleanup.
+CREATE TABLE factory.external_proposals (
+  id uuid PRIMARY KEY,
+  account_id uuid NOT NULL REFERENCES app.accounts (id),
+  order_id uuid NOT NULL,
+  action_kind text NOT NULL,
+  operation_kind text NOT NULL CHECK (operation_kind IN ('git_push', 'pull_request', 'git_merge', 'staging_deploy', 'db_external_write', 'production_deploy', 'production_migrate', 'rollback')),
+  environment text NOT NULL,
+  provider_target text NOT NULL,
+  operation_digest text NOT NULL CHECK (operation_digest ~ '^[0-9a-f]{64}$'),
+  payload jsonb NOT NULL,
+  preconditions jsonb NOT NULL DEFAULT '{}'::jsonb,
+  approval_key text,
+  fingerprint text NOT NULL CHECK (fingerprint ~ '^[0-9a-f]{64}$'),
+  state text NOT NULL CHECK (state IN ('proposed', 'approval_requested', 'dispatched', 'reconciling', 'completed', 'failed', 'cancelled', 'superseded')),
+  expires_at timestamptz NOT NULL,
+  requested_by text NOT NULL,
+  employee_id uuid,
+  created_at timestamptz NOT NULL,
+  updated_at timestamptz NOT NULL,
+  UNIQUE (account_id, id),
+  UNIQUE (account_id, order_id, operation_digest),
+  FOREIGN KEY (account_id, order_id) REFERENCES factory.orders (account_id, id),
+  FOREIGN KEY (account_id, employee_id) REFERENCES workforce.employees (account_id, id)
+);
+CREATE TRIGGER factory_external_proposals_account_fixed BEFORE UPDATE ON factory.external_proposals FOR EACH ROW EXECUTE FUNCTION app.account_never_moves();
+CREATE FUNCTION factory.external_proposal_immutable() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+  IF NEW.action_kind <> OLD.action_kind OR NEW.operation_kind <> OLD.operation_kind OR NEW.provider_target <> OLD.provider_target
+     OR NEW.operation_digest <> OLD.operation_digest OR NEW.payload IS DISTINCT FROM OLD.payload
+     OR NEW.preconditions IS DISTINCT FROM OLD.preconditions OR NEW.fingerprint <> OLD.fingerprint THEN
+    RAISE EXCEPTION 'external proposal % is immutable once normalized', OLD.id USING ERRCODE = 'P0001';
+  END IF;
+  RETURN NEW;
+END $$;
+CREATE TRIGGER factory_external_proposal_immutable BEFORE UPDATE ON factory.external_proposals FOR EACH ROW EXECUTE FUNCTION factory.external_proposal_immutable();
+
+CREATE TABLE factory.dispatch_intents (
+  id uuid PRIMARY KEY,
+  account_id uuid NOT NULL REFERENCES app.accounts (id),
+  proposal_id uuid NOT NULL,
+  order_id uuid NOT NULL,
+  approval_key text NOT NULL,
+  operation_key text NOT NULL,
+  state text NOT NULL CHECK (state IN ('pending', 'in_flight', 'unknown', 'completed', 'failed', 'cancelled', 'needs_human_reconciliation')),
+  lease_token text,
+  lease_expires_at timestamptz,
+  valid_until timestamptz NOT NULL,
+  result_summary jsonb,
+  error_detail text,
+  created_at timestamptz NOT NULL,
+  updated_at timestamptz NOT NULL,
+  UNIQUE (account_id, id),
+  UNIQUE (account_id, proposal_id),
+  UNIQUE (account_id, operation_key),
+  FOREIGN KEY (account_id, proposal_id) REFERENCES factory.external_proposals (account_id, id),
+  FOREIGN KEY (account_id, order_id) REFERENCES factory.orders (account_id, id)
+);
+CREATE TRIGGER factory_dispatch_intents_account_fixed BEFORE UPDATE ON factory.dispatch_intents FOR EACH ROW EXECUTE FUNCTION app.account_never_moves();
+
+CREATE TABLE factory.external_attempts (
+  id uuid PRIMARY KEY,
+  account_id uuid NOT NULL REFERENCES app.accounts (id),
+  intent_id uuid NOT NULL,
+  proposal_id uuid NOT NULL,
+  order_id uuid NOT NULL,
+  attempt_no integer NOT NULL CHECK (attempt_no >= 1),
+  lease_token text NOT NULL,
+  idempotency_token text NOT NULL,
+  state text NOT NULL CHECK (state IN ('in_flight', 'unknown', 'confirmed', 'failed', 'ambiguous')),
+  remote_ref text,
+  remote_sha text,
+  remote_tree text,
+  provider_payload jsonb,
+  reconciled_at timestamptz,
+  reconciled_by text,
+  started_at timestamptz NOT NULL,
+  ended_at timestamptz,
+  UNIQUE (account_id, id),
+  UNIQUE (account_id, intent_id, attempt_no),
+  FOREIGN KEY (account_id, intent_id) REFERENCES factory.dispatch_intents (account_id, id),
+  FOREIGN KEY (account_id, proposal_id) REFERENCES factory.external_proposals (account_id, id),
+  FOREIGN KEY (account_id, order_id) REFERENCES factory.orders (account_id, id)
+);
+CREATE TRIGGER factory_external_attempts_account_fixed BEFORE UPDATE ON factory.external_attempts FOR EACH ROW EXECUTE FUNCTION app.account_never_moves();
+
+CREATE TABLE factory.ci_receipts (
+  id uuid PRIMARY KEY,
+  account_id uuid NOT NULL REFERENCES app.accounts (id),
+  order_id uuid NOT NULL,
+  repository_ref text NOT NULL,
+  head_sha text NOT NULL,
+  trusted_provider text NOT NULL,
+  workflow_key text NOT NULL,
+  workflow_revision text NOT NULL,
+  run_key text NOT NULL,
+  attempt_no integer NOT NULL CHECK (attempt_no >= 1),
+  conclusion text NOT NULL CHECK (conclusion IN ('success', 'failure', 'cancelled', 'timed_out', 'pending', 'skipped')),
+  trusted boolean NOT NULL,
+  rejection_reason text,
+  observed_at timestamptz NOT NULL,
+  UNIQUE (account_id, id),
+  UNIQUE (account_id, order_id, head_sha, workflow_key, run_key, attempt_no),
+  FOREIGN KEY (account_id, order_id) REFERENCES factory.orders (account_id, id)
+);
+CREATE TRIGGER factory_ci_receipts_account_fixed BEFORE UPDATE ON factory.ci_receipts FOR EACH ROW EXECUTE FUNCTION app.account_never_moves();
+CREATE INDEX factory_ci_receipts_by_order ON factory.ci_receipts (account_id, order_id, head_sha);
 `;
 
 // 0.8.0 is Orbit Web's first PostgreSQL release: ONE initial migration (the owner's decision -- no database of an earlier

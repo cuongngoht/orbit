@@ -199,6 +199,7 @@ import { RecordsController } from "./records/presentation/records.controller.js"
 import { CapabilityFactoryService } from "./factory/application/capability-factory.service.js";
 import { EngineToolsService } from "./factory/application/engine-tools.service.js";
 import { DefaultExternalEffectDriver, EXTERNAL_EFFECT_DRIVER, EXTERNAL_EFFECT_FAULT, ExternalEffectsService } from "./factory/application/external-effects.service.js";
+import { FactoryMetricsService } from "./factory/application/factory-metrics.service.js";
 import { FactoryOrchestratorService } from "./factory/application/factory-orchestrator.service.js";
 import { FactoryProvisioningService } from "./factory/application/factory-provisioning.service.js";
 import { FactoryRequirementsService, FACTORY_TRANSFER_FAULT } from "./factory/application/factory-requirements.service.js";
@@ -374,6 +375,7 @@ const PROVIDERS: Provider[] = [
   RuntimeSelectorService,
   ExternalEffectsService,
   ReleasePipelineService,
+  FactoryMetricsService,
   FactoryProvisioningService,
   FactoryRequirementsService,
   { provide: FACTORY_TRANSFER_FAULT, useValue: null },
@@ -428,7 +430,7 @@ export class OfficeModule {
       imports: [GovernanceModule, ConnectionsModule, EmployeeAccessModule],
       providers: [...PROVIDERS, AttemptInputs, ...defaults, ...bindings],
       controllers: [OfficeController, AppointmentsController, DeskController, RepositoriesController, MissionsController, ReviewsController, SchedulesController, TemplatesController, EventSourcesController, AutomationGrantsController, TriggerRulesController, TriggerExecutionsController, HooksController, EmailController, DestinationsController, DeliveriesController, ServiceAccountsController, EnterpriseApiController, EnterpriseRequestsController, ToolsController, ExecutiveController, RuntimeSecurityController, DeadLettersController, ExperiencesController, PerformanceController, ObjectivesController, RecordsController, FactoryController, DbIntelligenceController],
-      exports: [Outbox, EventDispatcher, JobQueue, ResourcesService, ExecutionWorker, SandboxProvisioner, MissionsService, SchedulesService, MissionTemplatesService, ArtifactStore, ResearchInputs, AttemptInputs, RuntimeSecurityService, RuntimeSecurityIngestion, ExperienceLifecycle, PerformanceService, ObjectivesService, ObjectiveEvaluator, RecordsService, FactoryProvisioningService, FactoryRequirementsService, EngineToolsService, FactoryOrchestratorService, FactoryVerifierService, PgBrokerService, PgWriteBrokerService, CapabilityFactoryService, RuntimeSelectorService, ExternalEffectsService, ReleasePipelineService],
+      exports: [Outbox, EventDispatcher, JobQueue, ResourcesService, ExecutionWorker, SandboxProvisioner, MissionsService, SchedulesService, MissionTemplatesService, ArtifactStore, ResearchInputs, AttemptInputs, RuntimeSecurityService, RuntimeSecurityIngestion, ExperienceLifecycle, PerformanceService, ObjectivesService, ObjectiveEvaluator, RecordsService, FactoryProvisioningService, FactoryRequirementsService, EngineToolsService, FactoryOrchestratorService, FactoryVerifierService, PgBrokerService, PgWriteBrokerService, CapabilityFactoryService, RuntimeSelectorService, ExternalEffectsService, ReleasePipelineService, FactoryMetricsService],
     };
   }
 }

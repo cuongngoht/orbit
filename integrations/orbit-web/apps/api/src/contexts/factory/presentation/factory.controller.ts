@@ -34,6 +34,7 @@ import { expectedVersion } from "../../shared/presentation/http.js";
 import { CapabilityFactoryService, type CapabilityRecordView, type DraftCapabilityInput } from "../application/capability-factory.service.js";
 import { EngineToolsService } from "../application/engine-tools.service.js";
 import { ExternalEffectsService, type ProposeExternalEffectInput, type RecordCiReceiptInput } from "../application/external-effects.service.js";
+import { FactoryMetricsService, type FactoryOperationalMetricsView } from "../application/factory-metrics.service.js";
 import { FactoryOrchestratorService } from "../application/factory-orchestrator.service.js";
 import { FactoryProvisioningService } from "../application/factory-provisioning.service.js";
 import { FactoryRequirementsService } from "../application/factory-requirements.service.js";
@@ -59,11 +60,17 @@ export class FactoryController {
     @Inject(RuntimeSelectorService) private readonly runtimeSelector: RuntimeSelectorService,
     @Inject(ExternalEffectsService) private readonly externalEffects: ExternalEffectsService,
     @Inject(ReleasePipelineService) private readonly pipelines: ReleasePipelineService,
+    @Inject(FactoryMetricsService) private readonly metrics: FactoryMetricsService,
   ) {}
 
   @Get("readiness")
   readiness(): Promise<FactoryReadinessView> {
     return this.provisioning.readiness(ownerActor().command.orbitId);
+  }
+
+  @Get("metrics")
+  operationalMetrics(): Promise<FactoryOperationalMetricsView> {
+    return this.metrics.snapshot(ownerActor().command.orbitId);
   }
 
   @Post("provision")

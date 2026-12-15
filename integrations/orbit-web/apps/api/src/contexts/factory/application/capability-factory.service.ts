@@ -701,15 +701,19 @@ export class CapabilityFactoryService implements ConnectorTools {
       }
 
       // Execute strictly through the trusted credential-free PgBrokerService (inherits live EffectiveAccessService — zero privilege expansion!).
+      const recordReuse = () =>
+        this.db.query("UPDATE factory.capabilities SET reuse_count = reuse_count + 1 WHERE account_id = $1 AND id = $2", [orbitId, matchedCap!.id]).catch(() => undefined);
       try {
         if (matchedCmd.operation === "discover_schema") {
           const out = await this.pgBroker.discoverSchema(orbitId, employeeId, connectionId, scope.runId);
+          await recordReuse();
           return { text: JSON.stringify({ capabilityKey: matchedCap.capabilityKey, digest: matchedCap.digest, runtime: scope.runtime, ...out }, null, 2), isError: false, uses: [`database:${connectionId}`] };
         }
         const sql = matchedCmd.sqlTemplate ?? (typeof args.sql === "string" ? args.sql : "");
         const params = Array.isArray(args.params) ? args.params : [];
         if (matchedCmd.operation === "safe_explain") {
           const out = await this.pgBroker.safeExplain(orbitId, employeeId, connectionId, sql, params, scope.runId);
+          await recordReuse();
           return { text: JSON.stringify({ capabilityKey: matchedCap.capabilityKey, digest: matchedCap.digest, runtime: scope.runtime, ...out }, null, 2), isError: false, uses: [`database:${connectionId}`] };
         }
         const out = await this.pgBroker.boundedReadQuery(orbitId, employeeId, connectionId, sql, params, {
@@ -717,6 +721,7 @@ export class CapabilityFactoryService implements ConnectorTools {
           forModelProvider: true,
           projectAllowsRawExport: true,
         });
+        await recordReuse();
         return { text: JSON.stringify({ capabilityKey: matchedCap.capabilityKey, digest: matchedCap.digest, runtime: scope.runtime, ...out }, null, 2), isError: false, uses: [`database:${connectionId}`] };
       } catch (err) {
         return { text: redactSecrets(err instanceof Error ? err.message : String(err)), isError: true };

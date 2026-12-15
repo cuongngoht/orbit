@@ -4370,6 +4370,7 @@ CREATE TABLE factory.capabilities (
   state text NOT NULL CHECK (state IN ('draft', 'validated', 'active', 'revoked', 'retired', 'rolled_back')),
   generation_depth integer NOT NULL DEFAULT 1 CHECK (generation_depth BETWEEN 0 AND 1),
   repair_attempts integer NOT NULL DEFAULT 0 CHECK (repair_attempts BETWEEN 0 AND 2),
+  reuse_count integer NOT NULL DEFAULT 0 CHECK (reuse_count >= 0),
   consent_by text,
   consent_at timestamptz,
   activated_at timestamptz,

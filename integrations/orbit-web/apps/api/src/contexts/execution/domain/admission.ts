@@ -46,6 +46,8 @@ export interface Candidate {
   employeeId?: string;
   // Why it runs, as a class (contracts/scheduling.ts): its account's queue is ordered by it first.
   schedulingClass: SchedulingClass;
+  // Optional pre-admission impossibility (e.g. MAX_AUTHORIZED target fell below viable minimum): never clamped upward.
+  impossible?: { code: string; reason: string } | null;
 }
 
 // A review of a lead's team that could start and is not running: the capacity it needs is held back from what is new in
@@ -113,6 +115,92 @@ export function roomFor(plane: Amounts, a: Pick<AccountLimits, "cpuMillis" | "me
 export function fitted(p: ResourceProfile, room: Amounts): ResourceProfile {
   const lowered = (asked: number, most: number, least: number): number => Math.max(least, Math.min(asked, most));
   return { ...p, cpuMillis: lowered(p.cpuMillis, room.cpuMillis, RESOURCE_BOUNDS.cpuMillis.min), memoryMiB: lowered(p.memoryMiB, room.memoryMiB, RESOURCE_BOUNDS.memoryMiB.min) };
+}
+
+// Optional cap on either the tool container alone (`tool`) or the combined attempt (`total`, normalized by subtracting
+// the model plane once before taking component-wise minima).
+export interface CeilingSpec {
+  cpuMillis: number | null;
+  memoryMiB: number | null;
+  scope: "tool" | "total";
+}
+
+export interface MaxAuthorizedInput {
+  modelPlane: Amounts;
+  effectiveAccountBudget: Pick<AccountLimits, "cpuMillis" | "memoryMiB">;
+  usableHost: HostRoom;
+  profileBounds?: Amounts;
+  employeeCeiling: Amounts;
+  departmentCeiling?: CeilingSpec | null;
+  workOrderCeiling?: CeilingSpec | null;
+}
+
+export type MaxAuthorizedResolution =
+  | { ok: true; tool: Amounts; modelPlane: Amounts; total: Amounts }
+  | { ok: false; code: "below_minimum_cpu" | "below_minimum_memory"; reason: string; tool: Amounts };
+
+function normalizeCap(spec: CeilingSpec | null | undefined, plane: Amounts): { cpuMillis: number; memoryMiB: number } {
+  if (spec === null || spec === undefined) return { cpuMillis: Number.POSITIVE_INFINITY, memoryMiB: Number.POSITIVE_INFINITY };
+  const cpu =
+    spec.cpuMillis === null
+      ? Number.POSITIVE_INFINITY
+      : spec.scope === "total"
+        ? Math.max(0, spec.cpuMillis - plane.cpuMillis)
+        : Math.max(0, spec.cpuMillis);
+  const mem =
+    spec.memoryMiB === null
+      ? Number.POSITIVE_INFINITY
+      : spec.scope === "total"
+        ? Math.max(0, spec.memoryMiB - plane.memoryMiB)
+        : Math.max(0, spec.memoryMiB);
+  return { cpuMillis: cpu, memoryMiB: mem };
+}
+
+// MAXIMUM AUTHORIZED RESOURCES (ADR 0065 §8):
+//   toolTarget = min(
+//     roomFor(modelPlane, effectiveAccountBudget, usableHost),
+//     profileBounds,
+//     employeeCeiling,
+//     applicableDepartmentCeiling,
+//     workOrderCeiling
+//   )
+// Component-wise minima; model plane overhead is added ONCE to toolTarget to derive total attempt demand.
+// Never clamps an impossible target upward into an admitted request.
+export function resolveMaxAuthorized(input: MaxAuthorizedInput): MaxAuthorizedResolution {
+  const room = roomFor(input.modelPlane, input.effectiveAccountBudget, input.usableHost);
+  const bounds = input.profileBounds ?? { cpuMillis: RESOURCE_BOUNDS.cpuMillis.max, memoryMiB: RESOURCE_BOUNDS.memoryMiB.max };
+  const dept = normalizeCap(input.departmentCeiling, input.modelPlane);
+  const order = normalizeCap(input.workOrderCeiling, input.modelPlane);
+
+  const toolCpu = Math.floor(Math.min(room.cpuMillis, bounds.cpuMillis, input.employeeCeiling.cpuMillis, dept.cpuMillis, order.cpuMillis));
+  const toolMemory = Math.floor(Math.min(room.memoryMiB, bounds.memoryMiB, input.employeeCeiling.memoryMiB, dept.memoryMiB, order.memoryMiB));
+  const tool: Amounts = { cpuMillis: Math.max(0, toolCpu), memoryMiB: Math.max(0, toolMemory) };
+
+  if (tool.cpuMillis < RESOURCE_BOUNDS.cpuMillis.min) {
+    return {
+      ok: false,
+      code: "below_minimum_cpu",
+      reason: `MAX_AUTHORIZED tool CPU target (${vcpu(tool.cpuMillis)}) is below the viable minimum (${vcpu(RESOURCE_BOUNDS.cpuMillis.min)}) after subtracting model plane overhead (${vcpu(input.modelPlane.cpuMillis)}).`,
+      tool,
+    };
+  }
+  if (tool.memoryMiB < RESOURCE_BOUNDS.memoryMiB.min) {
+    return {
+      ok: false,
+      code: "below_minimum_memory",
+      reason: `MAX_AUTHORIZED tool memory target (${tool.memoryMiB} MiB) is below the viable minimum (${RESOURCE_BOUNDS.memoryMiB.min} MiB) after subtracting model plane overhead (${input.modelPlane.memoryMiB} MiB).`,
+      tool,
+    };
+  }
+  return {
+    ok: true,
+    tool,
+    modelPlane: input.modelPlane,
+    total: {
+      cpuMillis: tool.cpuMillis + input.modelPlane.cpuMillis,
+      memoryMiB: tool.memoryMiB + input.modelPlane.memoryMiB,
+    },
+  };
 }
 
 function short(c: Candidate, a: AccountState, h: HostState): { reason: string; code: string; host: boolean } | null {
@@ -191,7 +279,7 @@ export function decideAdmissions(candidates: readonly Candidate[], accounts: Map
     const c = q.shift() as Candidate;
     const a = accounts.get(orbitId) as AccountState;
     const rank = schedulingRank(c.schedulingClass);
-    const impossible = neverAdmitted(c.demand, a, host);
+    const impossible = c.impossible ?? neverAdmitted(c.demand, a, host);
     if (impossible !== null) {
       verdicts.push({ runId: c.runId, orbitId, kind: "unschedulable", ...impossible });
       continue;

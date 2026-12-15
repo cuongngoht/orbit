@@ -31,8 +31,14 @@ export type StorageArea = (typeof STORAGE_AREAS)[number];
 export const STORAGE_MECHANISMS = ["xfs-project", "xfs-loop-pool", "btrfs-qgroup", "loop-per-volume", "measured", "none"] as const;
 export type StorageMechanism = (typeof STORAGE_MECHANISMS)[number];
 
+export const RESOURCE_ALLOCATION_STRATEGIES = ["FIXED", "MAX_AUTHORIZED"] as const;
+export type ResourceAllocationStrategy = (typeof RESOURCE_ALLOCATION_STRATEGIES)[number];
+
 export interface ResourceProfile {
   presetId: string | null;
+  // Allocation strategy: FIXED (default) uses cpuMillis/memoryMiB directly; MAX_AUTHORIZED computes the maximum
+  // authorized tool-plane target per admission pass without shrinking opportunistically or clamping impossible ceilings.
+  strategy?: ResourceAllocationStrategy;
   // Millicores (1000 = one vCPU).
   cpuMillis: number;
   memoryMiB: number;
@@ -240,14 +246,18 @@ export function concurrencyOf(s: Pick<ResourceSummary, "running" | "waiting" | "
 export function checkResourceProfile(v: unknown): Checked<ResourceProfile> {
   if (!isRecord(v)) return { ok: false, errors: ["resources must be an object"] };
   const keys = Object.keys(RESOURCE_BOUNDS) as (keyof typeof RESOURCE_BOUNDS)[];
-  const errors = unknownFields(v, ["presetId", ...keys]).map((e) => `resources.${e}`);
+  const errors = unknownFields(v, ["presetId", "strategy", ...keys]).map((e) => `resources.${e}`);
   if (v.presetId !== undefined && v.presetId !== null && (typeof v.presetId !== "string" || !/^[a-z0-9-]{1,40}$/.test(v.presetId))) errors.push("resources.presetId must be a preset's id or null");
+  if (v.strategy !== undefined && (typeof v.strategy !== "string" || !(RESOURCE_ALLOCATION_STRATEGIES as readonly string[]).includes(v.strategy))) {
+    errors.push(`resources.strategy must be one of ${RESOURCE_ALLOCATION_STRATEGIES.join(", ")}`);
+  }
   for (const k of keys) {
     const b = RESOURCE_BOUNDS[k];
     if (!int(v[k]) || (v[k] as number) < b.min || (v[k] as number) > b.max) errors.push(`resources.${k} must be a whole number from ${b.min} to ${b.max}`);
   }
   return checked(errors, () => ({
     presetId: (v.presetId as string | null | undefined) ?? null,
+    ...(v.strategy !== undefined ? { strategy: v.strategy as ResourceAllocationStrategy } : {}),
     cpuMillis: v.cpuMillis as number,
     memoryMiB: v.memoryMiB as number,
     deskStorageMiB: v.deskStorageMiB as number,

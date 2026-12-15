@@ -64,7 +64,7 @@ function NumberInput({ label, value, onValue, min, max, step }: { label: string;
 }
 
 interface Spec {
-  key: keyof Omit<ResourceProfile, "presetId">;
+  key: keyof Omit<ResourceProfile, "presetId" | "strategy">;
   labelKey: MessageKey;
   hintKey: MessageKey;
   // The field's unit, and how its value maps to the profile's.

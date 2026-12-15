@@ -34,12 +34,12 @@
 // while a command that held that chain waited for one of those runs: PostgreSQL aborted one of the two for a deadlock.
 // Releasing an attempt's compute takes the account's chain before its budget for the same reason (release).
 import { Inject, Injectable, Logger, Optional } from "@nestjs/common";
-import { SCHEDULING_CLASSES, type ResourceProfile, type SchedulingClass } from "@orbit-web/contracts";
+import { SCHEDULING_CLASSES, type AccountResourceBudget, type ResourceAllocationStrategy, type ResourceProfile, type SchedulingClass } from "@orbit-web/contracts";
 import { Db, jsonParam, type Row } from "../../../infra/db/db.js";
 import { AuditService } from "../../../modules/governance/audit.service.js";
 import { systemActor } from "../../shared/application/commands.js";
 import { Outbox } from "../../shared/infrastructure/outbox.js";
-import { decideAdmissions, type AccountState, type Candidate, type HostState, type ReviewHold, type Verdict } from "../domain/admission.js";
+import { decideAdmissions, resolveMaxAuthorized, type AccountState, type Candidate, type HostState, type ReviewHold, type Verdict } from "../domain/admission.js";
 import { ConversationRunRepository, conversationRunOf, type ConversationRunRecord } from "../infrastructure/conversation-runs.repository.js";
 import { ResourcesService, SYSTEM_ACCOUNT } from "./resources.service.js";
 import { SANDBOX_PROVIDER, type SandboxProvider } from "./sandbox.port.js";
@@ -93,10 +93,15 @@ const DESK_KEPT = "Its employee's desk could not take accepted work: this attemp
 interface PendingRow {
   run: Row;
   profile: ResourceProfile;
+  // Immutable effective profile resolved ONCE per admission pass (agrees across Candidate, reservation, run evidence, allocator & UI).
+  effectiveProfile: ResourceProfile;
   resourceRevision: number;
   runtime: string;
   scratchCommitted: boolean;
   missionId: string;
+  factoryStrategy: ResourceAllocationStrategy | null;
+  workOrderCpuCeilingMillis: number | null;
+  workOrderMemoryCeilingMiB: number | null;
   // A run of its employee (an attempt, or an answer in CEO Chat) is live now.
   busy: boolean;
   // The state of this assignment's own previous attempt that has not ended (null: none) -- still stopping, or not known.
@@ -164,9 +169,11 @@ export class AdmissionService {
       const pending = all.filter((x) => heldBy(x) === null);
       const free = conversations.filter((x) => !x.busy);
       const accounts = new Map<string, AccountState>();
+      const budgets = new Map<string, AccountResourceBudget>();
       for (const id of [...new Set([...pending.map((p) => String(p.run.account_id)), ...free.map((c) => c.run.orbitId)])].sort()) {
         const b = await this.resources.budget(id, true);
         const r = await this.resources.reserved(id);
+        budgets.set(id, b);
         accounts.set(id, { cpuMillis: b.cpuMillis, memoryMiB: b.memoryMiB, storageMiB: b.storageMiB, maxConcurrent: b.maxConcurrent, reservedCpu: r.cpuMillis, reservedMemory: r.memoryMiB, running: r.running, committedStorage: await this.resources.committedStorage(id) });
       }
       const held = await this.db.one("SELECT COALESCE(SUM(reserved_cpu_millis), 0) AS c, COALESCE(SUM(reserved_memory_mib), 0) AS m FROM workforce.budgets");
@@ -174,14 +181,53 @@ export class AdmissionService {
       const byRun = new Map(pending.map((p) => [String(p.run.id), p]));
       const byConversation = new Map(free.map((c) => [c.run.id, c.run]));
       const candidates: Candidate[] = [
-        ...pending.map((p) => {
+        ...pending.map((p): Candidate => {
+          const orbitId = String(p.run.account_id);
           const mp = this.resources.modelPlane(p.runtime);
+          const strategy: ResourceAllocationStrategy = p.factoryStrategy ?? p.profile.strategy ?? "FIXED";
+          if (strategy === "MAX_AUTHORIZED") {
+            const b = budgets.get(orbitId) as AccountResourceBudget;
+            const resolved = resolveMaxAuthorized({
+              modelPlane: mp,
+              effectiveAccountBudget: b,
+              usableHost: host,
+              employeeCeiling: b.perEmployee,
+              workOrderCeiling:
+                p.workOrderCpuCeilingMillis !== null || p.workOrderMemoryCeilingMiB !== null
+                  ? { cpuMillis: p.workOrderCpuCeilingMillis, memoryMiB: p.workOrderMemoryCeilingMiB, scope: "total" }
+                  : null,
+            });
+            if (!resolved.ok) {
+              p.effectiveProfile = { ...p.profile, strategy: "MAX_AUTHORIZED", cpuMillis: resolved.tool.cpuMillis, memoryMiB: resolved.tool.memoryMiB };
+              return {
+                runId: String(p.run.id),
+                orbitId,
+                priority: Number(p.run.priority),
+                waitingSince: String(p.run.waiting_since ?? p.run.created_at),
+                demand: { cpuMillis: resolved.tool.cpuMillis + mp.cpuMillis, memoryMiB: resolved.tool.memoryMiB + mp.memoryMiB, scratchMiB: p.scratchCommitted ? 0 : p.profile.scratchStorageMiB },
+                employeeId: String(p.run.employee_id),
+                schedulingClass: p.schedulingClass,
+                impossible: { code: resolved.code, reason: resolved.reason },
+              };
+            }
+            p.effectiveProfile = { ...p.profile, strategy: "MAX_AUTHORIZED", cpuMillis: resolved.tool.cpuMillis, memoryMiB: resolved.tool.memoryMiB };
+            return {
+              runId: String(p.run.id),
+              orbitId,
+              priority: Number(p.run.priority),
+              waitingSince: String(p.run.waiting_since ?? p.run.created_at),
+              demand: { cpuMillis: resolved.total.cpuMillis, memoryMiB: resolved.total.memoryMiB, scratchMiB: p.scratchCommitted ? 0 : p.effectiveProfile.scratchStorageMiB },
+              employeeId: String(p.run.employee_id),
+              schedulingClass: p.schedulingClass,
+            };
+          }
+          p.effectiveProfile = { ...p.profile, strategy: "FIXED" };
           return {
             runId: String(p.run.id),
-            orbitId: String(p.run.account_id),
+            orbitId,
             priority: Number(p.run.priority),
             waitingSince: String(p.run.waiting_since ?? p.run.created_at),
-            demand: { cpuMillis: p.profile.cpuMillis + mp.cpuMillis, memoryMiB: p.profile.memoryMiB + mp.memoryMiB, scratchMiB: p.scratchCommitted ? 0 : p.profile.scratchStorageMiB },
+            demand: { cpuMillis: p.effectiveProfile.cpuMillis + mp.cpuMillis, memoryMiB: p.effectiveProfile.memoryMiB + mp.memoryMiB, scratchMiB: p.scratchCommitted ? 0 : p.effectiveProfile.scratchStorageMiB },
             employeeId: String(p.run.employee_id),
             schedulingClass: p.schedulingClass,
           };
@@ -287,12 +333,16 @@ export class AdmissionService {
   private async pending(accounts: readonly string[]): Promise<PendingRow[]> {
     const rows = await this.db.query(
       `SELECT r.*, e.resource_revision AS current_resources, er.profile AS resource_profile, a.mission_id, b.busy, d.desk,
+              fp.resource_strategy AS factory_strategy,
+              fo.work_order_cpu_ceiling_millis, fo.work_order_memory_ceiling_mib,
               EXISTS (SELECT 1 FROM workforce.storage_usage su WHERE su.account_id = r.account_id AND su.category = 'scratch' AND su.owner_ref = r.assignment_id::text) AS scratch_committed,
               (SELECT o.state FROM workforce.runs o WHERE o.account_id = r.account_id AND o.assignment_id = r.assignment_id AND o.id <> r.id AND o.state IN ('starting', 'running', 'unknown') LIMIT 1) AS previous
        FROM workforce.runs r
        JOIN workforce.employees e ON e.account_id = r.account_id AND e.id = r.employee_id
        JOIN workforce.employee_resources er ON er.account_id = e.account_id AND er.employee_id = e.id AND er.revision = e.resource_revision
        JOIN workforce.assignments a ON a.account_id = r.account_id AND a.id = r.assignment_id
+       LEFT JOIN factory.positions fp ON fp.account_id = r.account_id AND fp.employee_id = r.employee_id
+       LEFT JOIN factory.orders fo ON fo.account_id = r.account_id AND fo.mission_id = a.mission_id
        -- One live run per employee: a new attempt waits until its employee's previous one -- an attempt, or its answer in
        -- CEO Chat -- has ended; and one started attempt per assignment (one_started_run): a new attempt waits until its
        -- own previous one, still stopping, has ended.
@@ -317,18 +367,25 @@ export class AdmissionService {
        ORDER BY (b.busy OR d.desk IS NOT NULL), array_position($2::text[], r.scheduling_class), r.waiting_since, r.id LIMIT 500 FOR UPDATE OF r SKIP LOCKED`,
       [this.provider !== null, [...SCHEDULING_CLASSES], accounts],
     );
-    return rows.map((r) => ({
-      run: r,
-      profile: r.resource_profile as ResourceProfile,
-      resourceRevision: Number(r.current_resources),
-      runtime: String((r.requested as { runtime?: string }).runtime ?? "claude"),
-      scratchCommitted: r.scratch_committed === true,
-      missionId: String(r.mission_id),
-      busy: r.busy === true,
-      previous: r.previous === null || r.previous === undefined ? null : String(r.previous),
-      desk: r.desk === "kept" || r.desk === "publishing" ? r.desk : null,
-      schedulingClass: String(r.scheduling_class) as SchedulingClass,
-    }));
+    return rows.map((r) => {
+      const profile = r.resource_profile as ResourceProfile;
+      return {
+        run: r,
+        profile,
+        effectiveProfile: profile,
+        resourceRevision: Number(r.current_resources),
+        runtime: String((r.requested as { runtime?: string }).runtime ?? "claude"),
+        scratchCommitted: r.scratch_committed === true,
+        missionId: String(r.mission_id),
+        factoryStrategy: r.factory_strategy === null || r.factory_strategy === undefined ? null : (String(r.factory_strategy) as ResourceAllocationStrategy),
+        workOrderCpuCeilingMillis: r.work_order_cpu_ceiling_millis === null || r.work_order_cpu_ceiling_millis === undefined ? null : Number(r.work_order_cpu_ceiling_millis),
+        workOrderMemoryCeilingMiB: r.work_order_memory_ceiling_mib === null || r.work_order_memory_ceiling_mib === undefined ? null : Number(r.work_order_memory_ceiling_mib),
+        busy: r.busy === true,
+        previous: r.previous === null || r.previous === undefined ? null : String(r.previous),
+        desk: r.desk === "kept" || r.desk === "publishing" ? r.desk : null,
+        schedulingClass: String(r.scheduling_class) as SchedulingClass,
+      };
+    });
   }
 
   // THE REVIEWS THAT HOLD CAPACITY (0.8.2): a lead with something to review -- a part's hand-in waiting for its decision,
@@ -378,18 +435,18 @@ export class AdmissionService {
     const runId = String(p.run.id);
     const mp = this.resources.modelPlane(p.runtime);
     const at = new Date().toISOString();
-    await this.db.query("INSERT INTO workforce.compute_reservations (account_id, run_id, cpu_millis, memory_mib, scratch_mib, model_plane, reserved_at) VALUES ($1, $2, $3, $4, $5, $6::jsonb, $7)", [orbitId, runId, c.demand.cpuMillis, c.demand.memoryMiB, p.profile.scratchStorageMiB, jsonParam(mp), at]);
+    await this.db.query("INSERT INTO workforce.compute_reservations (account_id, run_id, cpu_millis, memory_mib, scratch_mib, model_plane, reserved_at) VALUES ($1, $2, $3, $4, $5, $6::jsonb, $7)", [orbitId, runId, c.demand.cpuMillis, c.demand.memoryMiB, p.effectiveProfile.scratchStorageMiB, jsonParam(mp), at]);
     await this.db.query("UPDATE workforce.budgets SET reserved_cpu_millis = reserved_cpu_millis + $2, reserved_memory_mib = reserved_memory_mib + $3, running = running + 1 WHERE account_id = $1", [orbitId, c.demand.cpuMillis, c.demand.memoryMiB]);
-    if (!p.scratchCommitted) await this.resources.commit(orbitId, "scratch", String(p.run.assignment_id), p.profile.scratchStorageMiB);
-    const evidence = { requested: { ...p.profile, modelPlane: mp }, applied: null, observed: null };
+    if (!p.scratchCommitted) await this.resources.commit(orbitId, "scratch", String(p.run.assignment_id), p.effectiveProfile.scratchStorageMiB);
+    const evidence = { requested: { ...p.effectiveProfile, modelPlane: mp }, applied: null, observed: null };
     await this.db.query(
       `UPDATE workforce.runs SET state = 'starting', resource_revision = $3, resources = $4::jsonb, waiting_reason = NULL, waiting_code = NULL, lease_owner = $5, lease_until = $6, updated_at = $7, version = version + 1 WHERE account_id = $1 AND id = $2`,
       [orbitId, runId, p.resourceRevision, jsonParam(evidence), owner, new Date(Date.now() + leaseMs).toISOString(), at],
     );
     const actor = systemActor(orbitId, "admission", `admission:${runId}`);
-    await this.outbox.append(actor.command, [{ type: "ResourcesReserved", aggregateType: "run", aggregateId: runId, aggregateVersion: Number(p.run.version) + 1, missionId: p.missionId, payload: { cpuMillis: c.demand.cpuMillis, memoryMiB: c.demand.memoryMiB, scratchMiB: p.profile.scratchStorageMiB, resourceRevision: p.resourceRevision } }]);
+    await this.outbox.append(actor.command, [{ type: "ResourcesReserved", aggregateType: "run", aggregateId: runId, aggregateVersion: Number(p.run.version) + 1, missionId: p.missionId, payload: { cpuMillis: c.demand.cpuMillis, memoryMiB: c.demand.memoryMiB, scratchMiB: p.effectiveProfile.scratchStorageMiB, resourceRevision: p.resourceRevision } }]);
     await this.db.query("UPDATE workforce.decisions SET state = 'withdrawn', resolution = 'admitted', resolved_at = $3 WHERE account_id = $1 AND dedup_key = $2 AND state = 'open'", [orbitId, `unschedulable:${String(p.run.assignment_id)}`, at]);
-    await this.audit.record(actor.governance, { type: "office.run.admitted", outcome: "admitted", runId, data: { runId, cpuMillis: c.demand.cpuMillis, memoryMiB: c.demand.memoryMiB, scratchMiB: p.profile.scratchStorageMiB, resourceRevision: p.resourceRevision } });
+    await this.audit.record(actor.governance, { type: "office.run.admitted", outcome: "admitted", runId, data: { runId, cpuMillis: c.demand.cpuMillis, memoryMiB: c.demand.memoryMiB, scratchMiB: p.effectiveProfile.scratchStorageMiB, resourceRevision: p.resourceRevision } });
     await this.outbox.touched(orbitId, ["roster", "missions"], p.missionId);
   }
 

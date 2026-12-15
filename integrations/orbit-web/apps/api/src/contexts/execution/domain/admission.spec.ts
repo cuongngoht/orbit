@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { SchedulingClass } from "@orbit-web/contracts";
-import { agedPriority, decideAdmissions, fitted, heldForReviews, neverAdmitted, roomFor, type AccountState, type Candidate, type HostState, type ReviewHold, type Verdict } from "./admission.js";
+import { agedPriority, decideAdmissions, fitted, heldForReviews, neverAdmitted, resolveMaxAuthorized, roomFor, type AccountState, type Candidate, type HostState, type ReviewHold, type Verdict } from "./admission.js";
 
 const NOW = Date.parse("2026-11-21T12:00:00Z");
 const ago = (minutes: number): string => new Date(NOW - minutes * 60_000).toISOString();
@@ -197,4 +197,98 @@ test("CEO Chat's answer is work under way: it goes before new work, and no revie
   const answer = { ...want("answer", "A", 500, 512, 0, 5, "EXISTING_WORK_CONTINUATION"), employeeId: "ceo" };
   const verdicts = decideAdmissions([want("new", "A", 500, 512, 60), answer], new Map([["A", account({ maxConcurrent: 2, running: 1 })]]), host(), policy, [hold("A", null, 500, 512)]);
   assert.deepEqual(order(verdicts), ["answer:admit", "new:wait:concurrency"]);
+});
+
+// ---- MAX_AUTHORIZED RESOURCE ALLOCATION (ADR 0065 §8, Scenario D) --------------------------------------------------
+
+test("MAX_AUTHORIZED exact required synthetic test: 6000m/12288MiB budget, 8000m/16384MiB host, 500m/1024MiB model plane, 5000m/10240MiB ceiling -> 5500m/11264MiB total", () => {
+  const resolved = resolveMaxAuthorized({
+    modelPlane: { cpuMillis: 500, memoryMiB: 1024 },
+    effectiveAccountBudget: { cpuMillis: 6000, memoryMiB: 12288 },
+    usableHost: { usableCpu: 8000, usableMemory: 16384 },
+    employeeCeiling: { cpuMillis: 5000, memoryMiB: 10240 },
+  });
+  assert.equal(resolved.ok, true);
+  if (!resolved.ok) return;
+  assert.deepEqual(resolved.tool, { cpuMillis: 5000, memoryMiB: 10240 });
+  assert.deepEqual(resolved.total, { cpuMillis: 5500, memoryMiB: 11264 });
+
+  // Pending actionable review needing 1000 mCPU holds the new Factory run (5500 + 1000 > 6000); never shrinks opportunistically.
+  const factoryRun = want("sf-1", "A", resolved.total.cpuMillis, resolved.total.memoryMiB, 1, 5, "NEW_WORK");
+  const held = decideAdmissions(
+    [factoryRun],
+    new Map([["A", account({ cpuMillis: 6000, memoryMiB: 12288, maxConcurrent: 2 })]]),
+    host({ usableCpu: 8000, usableMemory: 16384 }),
+    policy,
+    [hold("A", null, 1000, 1024, "Lead")],
+  );
+  assert.deepEqual(order(held), ["sf-1:wait:reserved_for_reviews"]);
+
+  // Human-only review or expired/cleared hold (zero actionable employee review holds) admits Factory at full 5500m/11264MiB.
+  const admitted = decideAdmissions(
+    [factoryRun],
+    new Map([["A", account({ cpuMillis: 6000, memoryMiB: 12288, maxConcurrent: 2 })]]),
+    host({ usableCpu: 8000, usableMemory: 16384 }),
+    policy,
+    [],
+  );
+  assert.deepEqual(order(admitted), ["sf-1:admit"]);
+});
+
+test("MAX_AUTHORIZED normalizes total vs tool ceilings, never clamps impossible ceilings, and waits on saturation without shrinking", () => {
+  // Work-order total cap of 3500 mCPU with 500 mCPU model plane -> 3000 mCPU tool target -> 3500 mCPU total.
+  const capped = resolveMaxAuthorized({
+    modelPlane: { cpuMillis: 500, memoryMiB: 1024 },
+    effectiveAccountBudget: { cpuMillis: 6000, memoryMiB: 12288 },
+    usableHost: { usableCpu: 8000, usableMemory: 16384 },
+    employeeCeiling: { cpuMillis: 5000, memoryMiB: 10240 },
+    workOrderCeiling: { cpuMillis: 3500, memoryMiB: 6144, scope: "total" },
+  });
+  assert.equal(capped.ok, true);
+  if (capped.ok) {
+    assert.deepEqual(capped.tool, { cpuMillis: 3000, memoryMiB: 5120 });
+    assert.deepEqual(capped.total, { cpuMillis: 3500, memoryMiB: 6144 });
+  }
+
+  // Ceiling below viable minimum (200 mCPU < 250 mCPU min): NEVER clamped upward; rejected as below_minimum_cpu.
+  const impossible = resolveMaxAuthorized({
+    modelPlane: { cpuMillis: 500, memoryMiB: 1024 },
+    effectiveAccountBudget: { cpuMillis: 6000, memoryMiB: 12288 },
+    usableHost: { usableCpu: 8000, usableMemory: 16384 },
+    employeeCeiling: { cpuMillis: 200, memoryMiB: 10240 },
+  });
+  assert.equal(impossible.ok, false);
+  if (!impossible.ok) {
+    assert.equal(impossible.code, "below_minimum_cpu");
+    const [v] = decideAdmissions(
+      [{ ...want("sf-bad", "A", 700, 11264), impossible: { code: impossible.code, reason: impossible.reason } }],
+      new Map([["A", account({ cpuMillis: 6000, memoryMiB: 12288 })]]),
+      host({ usableCpu: 8000, usableMemory: 16384 }),
+      policy,
+    );
+    assert.equal(v?.kind, "unschedulable");
+    assert.equal(codeOf(v), "below_minimum_cpu");
+  }
+
+  // Temporary saturation: 2000 mCPU already in use -> 5500 mCPU Factory run waits with budget_cpu rather than shrinking.
+  const saturated = decideAdmissions(
+    [want("sf-wait", "A", 5500, 11264)],
+    new Map([["A", account({ cpuMillis: 6000, memoryMiB: 12288, reservedCpu: 2000, running: 1 })]]),
+    host({ usableCpu: 8000, usableMemory: 16384, reservedCpu: 2000 }),
+    policy,
+  );
+  assert.deepEqual(order(saturated), ["sf-wait:wait:budget_cpu"]);
+
+  // Two-tenant fairness (DRF): quiet tenant B gets admitted ahead of busy tenant A on shared host.
+  const accounts = new Map([
+    ["A", account({ cpuMillis: 6000, memoryMiB: 12288, reservedCpu: 2000, running: 1 })],
+    ["B", account({ cpuMillis: 6000, memoryMiB: 12288, reservedCpu: 0, running: 0 })],
+  ]);
+  const drf = decideAdmissions(
+    [want("a-sf", "A", 3500, 4096, 10), want("b-sf", "B", 3500, 4096, 1)],
+    accounts,
+    host({ usableCpu: 6000, usableMemory: 16384, reservedCpu: 2000 }),
+    policy,
+  );
+  assert.deepEqual(order(drf), ["b-sf:admit", "a-sf:wait:host_cpu"]);
 });

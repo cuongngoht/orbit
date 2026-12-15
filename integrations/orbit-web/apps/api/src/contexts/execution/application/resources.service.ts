@@ -435,13 +435,20 @@ export class ResourcesService implements OnApplicationBootstrap, OnModuleDestroy
     return { fit, why: fit > 0 ? null : `the account's storage budget is ${b.storageMiB} MiB, ${committed} MiB of it committed; one hire needs ${each} MiB` };
   }
 
-  // Quotas promised (desks, caches, team rooms) + scratch held by admitted attempts + measured use of what commits no
-  // quota: artifacts, research, logs, and the employees' managed repositories (their area's quota is a ceiling the
-  // storage worker checks, made on first use -- never promised at hire).
+  // Joint storage accounting (ADR 0065 §8): committed desk, caches, team rooms, scratch, plus measured repositories,
+  // logs, research, and artifacts (never double counting rows that also appear in storage_usage).
   async committedStorage(orbitId: string): Promise<number> {
     const row = await this.db.one(
       `SELECT COALESCE((SELECT SUM(committed_mib) FROM workforce.storage_usage WHERE account_id = $1), 0)
-            + COALESCE((SELECT SUM(used_mib) FROM workforce.storage_usage WHERE account_id = $1 AND category IN ('artifacts', 'research', 'logs', 'repositories')), 0) AS n`,
+            + COALESCE((SELECT SUM(used_mib) FROM workforce.storage_usage WHERE account_id = $1 AND category IN ('logs', 'repositories')), 0)
+            + GREATEST(
+                COALESCE((SELECT SUM(used_mib) FROM workforce.storage_usage WHERE account_id = $1 AND category = 'artifacts'), 0),
+                CEIL(COALESCE((SELECT SUM(size) FROM workforce.blobs WHERE account_id = $1), 0)::numeric / 1048576.0)
+              )
+            + GREATEST(
+                COALESCE((SELECT SUM(used_mib) FROM workforce.storage_usage WHERE account_id = $1 AND category = 'research'), 0),
+                CEIL(COALESCE((SELECT SUM(byte_size) FROM research.research_source_revisions WHERE account_id = $1), 0)::numeric / 1048576.0)
+              ) AS n`,
       [orbitId],
     );
     return Number(row?.n ?? 0);

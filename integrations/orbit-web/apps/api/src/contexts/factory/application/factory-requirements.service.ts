@@ -40,7 +40,7 @@ import { DepartmentRepository, SandboxRepository } from "../../workforce/infrast
 import { computeBindingDigest, computeRequirementDigest, computeTransferDigest } from "../domain/digests.js";
 import { targetSpecification } from "../domain/targets.js";
 import { FactoryRepository } from "../infrastructure/factory.repository.js";
-import { SUPPORTED_FACTORY_TARGETS } from "./factory-provisioning.service.js";
+import { FactoryProvisioningService, SUPPORTED_FACTORY_TARGETS } from "./factory-provisioning.service.js";
 
 const sha256 = (text: string): string => createHash("sha256").update(text, "utf8").digest("hex");
 
@@ -66,6 +66,7 @@ export class FactoryRequirementsService {
     @Inject(OfficeGovernance) private readonly governance: OfficeGovernance,
     @Inject(Idempotency) private readonly idempotency: Idempotency,
     @Inject(Outbox) private readonly outbox: Outbox,
+    @Optional() @Inject(FactoryProvisioningService) private readonly provisioning: FactoryProvisioningService | null = null,
     @Optional() @Inject(FACTORY_TRANSFER_FAULT) private readonly fault: FactoryTransferFault | null = null,
   ) {}
 
@@ -255,12 +256,13 @@ export class FactoryRequirementsService {
         throw conflictWith("already_transferred", "This accepted requirement revision has already been transferred to Software Factory.", { orderId: existingOrder });
       }
 
-      // 3. Enforce supported delivery target gate (never allow unverified higher targets).
-      if (!SUPPORTED_FACTORY_TARGETS.includes(req.deliveryTarget)) {
+      // 3. Enforce supported delivery target gate (PRODUCTION_VERIFIED stays closed unless authorized in live policy).
+      const supportedTargets = this.provisioning ? await this.provisioning.supportedTargetsFor(orbitId) : [...SUPPORTED_FACTORY_TARGETS];
+      if (!supportedTargets.includes(req.deliveryTarget)) {
         throw conflictWith(
           "delivery_target_not_supported",
-          `Delivery target ${req.deliveryTarget} is not enabled on this server yet (supported: ${SUPPORTED_FACTORY_TARGETS.join(", ")}).`,
-          { deliveryTarget: req.deliveryTarget, supportedTargets: [...SUPPORTED_FACTORY_TARGETS] },
+          `Delivery target ${req.deliveryTarget} is not enabled for this account (supported: ${supportedTargets.join(", ")}).`,
+          { deliveryTarget: req.deliveryTarget, supportedTargets },
         );
       }
 

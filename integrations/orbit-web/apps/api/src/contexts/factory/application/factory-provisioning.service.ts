@@ -22,7 +22,9 @@ import { randomUUID } from "node:crypto";
 import { accepted } from "../../../common/errors.js";
 import { Db } from "../../../infra/db/db.js";
 import { ConnectionProbe } from "../../../modules/connections/probe.js";
+import { systemContext } from "../../../modules/auth/principal.js";
 import { AccessHooks } from "../../../modules/governance/access-hooks.js";
+import { PolicyService } from "../../../modules/governance/policy.service.js";
 import { ResourcesService } from "../../execution/application/resources.service.js";
 import { assertPerson, OfficeGovernance, type Actor } from "../../shared/application/commands.js";
 import { conflictWith, missing, refused, unprocessable } from "../../shared/domain.js";
@@ -42,6 +44,8 @@ const DEFAULT_FACTORY_RESOURCES = (DEFAULT_PRESETS.find((p) => p.id === "standar
 
 // Delivery targets currently verified and enabled server-side; later milestones extend this list once their
 // independent verification and boundary executors are proven.
+// Delivery targets enabled by default; PRODUCTION_VERIFIED opens only when the account's live policy
+// explicitly authorizes `deployment.production` (require_approval), keeping production closed by default (ADR 0065 §16.3).
 export const SUPPORTED_FACTORY_TARGETS: readonly DeliveryTarget[] = ["LOCAL_VERIFIED", "PR_VERIFIED", "STAGING_VERIFIED"];
 
 @Injectable()
@@ -64,11 +68,30 @@ export class FactoryProvisioningService {
     @Inject(AccessHooks) private readonly hooks: AccessHooks,
     @Optional() @Inject(ConnectionProbe) private readonly probe: ConnectionProbe | null = null,
     @Optional() @Inject(EngineToolsService) private readonly engineTools: EngineToolsService | null = null,
+    @Optional() @Inject(PolicyService) private readonly policy: PolicyService | null = null,
   ) {}
+
+  async supportedTargetsFor(orbitId: string): Promise<DeliveryTarget[]> {
+    const base: DeliveryTarget[] = [...SUPPORTED_FACTORY_TARGETS];
+    if (this.policy === null) return base;
+    try {
+      const prod = await this.policy.preview(systemContext("factory-readiness", orbitId), {
+        action: "deployment.production",
+        resource: "production",
+        environment: "production",
+        scope: "ACCOUNT_EMPLOYEE",
+      });
+      if (prod.verdict !== "deny") base.push("PRODUCTION_VERIFIED");
+    } catch {
+      // Keep production closed if policy cannot be evaluated.
+    }
+    return base;
+  }
 
   // GET /api/factory/readiness — read-only live assessment, zero state creation, zero secrets.
   async readiness(orbitId: string): Promise<FactoryReadinessView> {
     const asOf = new Date().toISOString();
+    const supportedTargets = await this.supportedTargetsFor(orbitId);
     const dept = await this.departments.findBySystemKind(orbitId, FACTORY_SYSTEM_KIND);
     const pos = await this.factory.position(orbitId);
     if (dept === null || pos === null) {
@@ -98,7 +121,7 @@ export class FactoryProvisioningService {
         suspendedReason: null,
         activeOrderId: null,
         queuedOrders: 0,
-        supportedTargets: [...SUPPORTED_FACTORY_TARGETS],
+        supportedTargets,
         blockers: [{ code: "factory_unprovisioned", message: "The built-in Software Factory department has not been provisioned yet.", remedy: "POST /api/factory/provision" }],
         asOf,
       };
@@ -140,7 +163,7 @@ export class FactoryProvisioningService {
         suspendedReason: pos.suspendedReason,
         activeOrderId: null,
         queuedOrders: 0,
-        supportedTargets: [...SUPPORTED_FACTORY_TARGETS],
+        supportedTargets,
         blockers,
         asOf,
       };
@@ -217,7 +240,7 @@ export class FactoryProvisioningService {
       suspendedReason: pos.suspendedReason,
       activeOrderId: heldRow === null ? null : String(heldRow.mission_id),
       queuedOrders: Number(queuedRow?.n ?? 0),
-      supportedTargets: [...SUPPORTED_FACTORY_TARGETS],
+      supportedTargets,
       blockers,
       asOf,
     };

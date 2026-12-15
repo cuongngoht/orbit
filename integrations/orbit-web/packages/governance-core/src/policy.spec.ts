@@ -162,10 +162,15 @@ test("a production action is never simply allowed to an agent: the most it gets 
 });
 
 test("an action nothing can carry out is denied, even when a rule allows it", () => {
-  const generous = withRules([{ id: "deploy", action: "deployment.production", effect: "require_approval" }]);
-  const r = evaluate(policy(generous), ask({ action: "deployment.production", resource: "prod", environment: "production" }));
+  const generous = withRules([{ id: "destroy", action: "data.production.destroy", effect: "require_approval" }]);
+  const r = evaluate(policy(generous), ask({ action: "data.production.destroy", resource: "prod", environment: "production" }));
   assert.deepEqual([r.verdict, r.reasonCodes.at(-1)], ["deny", "NO_EXECUTOR"]);
   assert.deepEqual(lintRules(generous.rules).map((w) => w.code), ["NO_EXECUTOR"]);
+  // deployment.production and database.production.migrate now have real boundaries, remain denied by default, and cap agents at require_approval.
+  assert.equal(ACTIONS["deployment.production"].enforcement, "boundary");
+  assert.equal(ACTIONS["database.production.migrate"].enforcement, "boundary");
+  assert.equal(evaluate(policy(base()), ask({ action: "deployment.production", resource: "prod", environment: "production" })).verdict, "deny");
+  assert.equal(evaluate(policy(base()), ask({ action: "database.production.migrate", resource: "prod", environment: "production" })).verdict, "deny");
 });
 
 test("an override only narrows: its deny binds, its allow changes nothing, and it applies only to its own target", () => {

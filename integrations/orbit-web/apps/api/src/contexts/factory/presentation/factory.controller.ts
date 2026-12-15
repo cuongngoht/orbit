@@ -291,6 +291,18 @@ export class FactoryController {
     return this.pipelines.proposeRelease(ownerActor(), id, "staging_deploy", body);
   }
 
+  @Post("orders/:id/releases/production")
+  @HttpCode(HttpStatus.CREATED)
+  proposeProductionDeploy(@Param("id") id: string, @Body() body: ProposeReleaseInput) {
+    return this.pipelines.proposeRelease(ownerActor(), id, "production_deploy", body);
+  }
+
+  @Post("orders/:id/releases/production-migrate")
+  @HttpCode(HttpStatus.CREATED)
+  proposeProductionMigrate(@Param("id") id: string, @Body() body: ProposeReleaseInput) {
+    return this.pipelines.proposeRelease(ownerActor(), id, "production_migrate", body);
+  }
+
   @Post("orders/:id/releases/rollback")
   @HttpCode(HttpStatus.CREATED)
   proposeRollback(@Param("id") id: string, @Body() body: ProposeRollbackInput) {

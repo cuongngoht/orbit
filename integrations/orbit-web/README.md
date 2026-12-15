@@ -1638,3 +1638,16 @@ A version is a release (`x.y.z`) or a prerelease (`x.y.z-beta1`, SemVer's identi
 prerelease is published as a GitHub prerelease and never moves `latest` (`release.mjs verify --latest=true` refuses it;
 `release.mjs kind` tells the workflow which), so the release before it stays the latest.
 Both call scripts that run the same without GitHub.
+
+---
+
+## Governed Autonomous Software Factory (0.8.2, ADR 0065)
+
+Every newly activated company automatically provisions one built-in, routing-isolated **Software Factory** department (`system_kind = 'SOFTWARE_FACTORY'`) with one default **Software Factory Engineer** position (`SETUP_REQUIRED` until an owner explicitly selects a verified AI connection and grants consent).
+
+- **Business isolation**: CEO Chat routes business research exclusively to ordinary business departments. Accepting a business requirement (`POST /api/factory/requirements/:id/accept`) never starts engineering work; an explicit owner transfer (`POST /api/factory/requirements/:id/transfer`) with frozen SHA-256 digests and expected assignee revision is required.
+- **Resources (`MAX_AUTHORIZED`)**: Computes the component-wise maximum within host headroom, account budget, model-plane overhead, and employee/department/order ceilings while preserving `HELD_FOR_REVIEWS`, fairness, and joint storage accounting.
+- **Unified Engine & runtimes**: Packages a read-only, hook-free Orbit Engine subset (`/opt/orbit/engine/manifest.json`) in the `workstation` image and exposes typed catalog commands across Claude Code, OpenAI Codex, and Google Antigravity without credential transfer.
+- **Governed databases & capabilities**: Extends `workforce.access_rules` with `database`, `pipeline`, and `environment`. PostgreSQL read access requires non-privileged role attestation and dialect-aware AST validation; external writes require a separate non-privileged write credential, `READ_WRITE` access, `database.external.write` approval, in-transaction preconditions, and `rowCount <= maxAffectedRows` rollback before `COMMIT`.
+- **Durable external effects & production safety**: All remote PRs, merges, staging deploys, rollbacks, external DB writes, and production releases use the 6-step durable dispatch-intent protocol (`factory.external_proposals` → `ApprovalService` `commitInConsume` → `factory.dispatch_intents` → leased `factory.external_attempts` → `UNKNOWN` readback reconciliation). `deployment.production` and `database.production.migrate` are **denied by default** (`PRODUCTION_VERIFIED` closed unless explicitly enabled as `require_approval` in Account Policy); `data.production.destroy` remains permanently disabled.
+- **Disabling without losing records**: Use `POST /api/factory/suspend`, set specific policy actions to `deny`, revoke capabilities (`POST /api/factory/capabilities/:id/revoke`), or revoke database rules. All audit records, evidence, receipts, and read-only reconciliation (`POST /api/factory/intents/:id/reconcile`) remain intact. See [ADR 0065](../../docs/adr/0065-orbit-web-0-8-2-governed-software-factory.md) and [0.8.2-acceptance.md](docs/0.8.2-acceptance.md).

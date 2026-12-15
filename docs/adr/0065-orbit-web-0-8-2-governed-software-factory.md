@@ -2,7 +2,27 @@
 
 ## Status
 
-Accepted (Orbit Web 0.8.2), 2026-12-15. Extends [ADR 0064](0064-orbit-web-0-8-2-operational-hardening.md) on branch `release-0.8.2` (baseline `cbca955b1f0e084c9e2d18a730b3460c7494a9fb`).
+Implemented (Orbit Web 0.8.2, Milestones F0–F11), 2026-12-15. Extends [ADR 0064](0064-orbit-web-0-8-2-operational-hardening.md) on branch `release-0.8.2` (baseline `cbca955b1f0e084c9e2d18a730b3460c7494a9fb`).
+
+### Distinction of Four Durable States
+
+Orbit Web 0.8.2 strictly separates four durable facts across the Software Factory lifecycle:
+
+| Fact | Authority & Storage | What It Proves (and Never Implies) |
+|---|---|---|
+| **Accepted requirement** | `factory.requirements` + `factory.requirement_revisions` (`state = 'accepted'`) | Owner confirmed an immutable SHA-256 requirement revision. Creates **zero** Factory orders, missions, runs, or compute reservations. |
+| **Granted action** | `governance.approvals` (`state = 'consumed'`) + `factory.dispatch_intents` (`state = 'pending'`) | Owner approved one exact action fingerprint; approval consumption atomically persisted a durable dispatch intent inside PostgreSQL with **zero** external network calls. |
+| **Observed effect** | `factory.external_attempts` + `factory.release_records` + `db_intelligence.write_receipts` | Provider-confirmed or readback-verified remote state (commit SHA, PR number, CI receipt, serving revision, or committed DB row count). Timeout/crash stays `UNKNOWN` until trusted readback or human reconciliation. |
+| **Accepted delivery** | `workforce.assignments` (`ACCEPTED`) + `records.documents` (`publication`) | Owner accepted a verified Factory handoff whose independent verifier gate passed. Company record publication tracks independently (`pending | published | failed`) and never destroys the accepted handoff. |
+
+### Disabling Effect Types Without Losing Records
+
+Every Factory capability and external effect can be disabled independently while preserving all audit trails, orders, evidence, receipts, and read-only reconciliation:
+- **Halt all new Factory work**: `POST /api/factory/suspend` stops new transfers/proposals and closes tool doors; read-only `POST /api/factory/intents/:id/reconcile` stays active so in-flight remote effects are never hidden.
+- **Disable specific external effect classes**: Set the corresponding action (`repository.pull_request`, `repository.merge`, `deployment.staging`, `deployment.production`, `deployment.rollback`, `database.external.write`, `database.production.migrate`) to `effect: "deny"` in Account Policy (`Governance → Policy`). `deployment.production` and `database.production.migrate` ship **denied by default** (`PRODUCTION_VERIFIED` closed by default); `data.production.destroy` remains permanently `enforcement: "none"`.
+- **Disable a database destination or write path**: Revoke `database` access in `Company / Department Access` (evicts pools and cancels in-flight reads via `pg_cancel_backend`) or archive the connection (`DELETE /api/factory/databases/:id`).
+- **Disable a generated capability**: `POST /api/factory/capabilities/:id/revoke` (`revoked`, `retired`, or `rolled_back`) immediately refuses execution at the tool door.
+- **Cancel a pending external proposal**: `POST /api/factory/proposals/:id/cancel` halts un-dispatched intents while keeping read-only readback open for any `in_flight` or `unknown` attempt.
 
 - **Scope**: Orbit Web (`integrations/orbit-web/`) and governed integration with the pinned Orbit Engine subset. The root Orbit Engine stays independently versioned at `0.6.0` (export-ignoring `integrations/` and `evaluator/`).
 - **Version**: Stays `0.8.2` (no `0.8.3` branch or tag).

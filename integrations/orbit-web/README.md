@@ -1161,8 +1161,11 @@ security** tab shows what its attempts are held to and, while one runs, its cont
 **Support.** Verified on Docker Desktop 29.9.3 (kernel 7.0.14-linuxkit, arm64): observation, scoping, prevention,
 the gate, containment on policy drift, sensor restart and sensor down. Prevention needs the BPF LSM in the kernel's
 active list (`cat /sys/kernel/security/lsm` shows `bpf`) and BTF; a host without them can observe and refuses enforce.
-Not run: native Linux, x86_64, a cloud VM, rootless Docker -- the page's probe says what each host proves. The
-governed deployment's shared agent container is not covered, and chats, research and CEO Chat are observed only.
+Observing needs the kernel's kprobes. On a kernel without them (its tracefs offers no `kprobe_events`) the sensor exits
+at start, so nothing can be observed there and enforce is refused. 0.8.2's acceptance host is one: x86_64 Linux in a
+microVM, kernel 6.18.44. Not run: native Linux, a cloud VM with kprobes, rootless Docker -- the page's probe says what
+each host proves. The governed deployment's shared agent container is not covered, and chats, research and CEO Chat
+are observed only.
 
 **Restart.** A change of `ORBIT_WEB_RUNTIME_SECURITY` or of the floor -- adding or removing the override is one --
 holds once both services run with it: `docker compose up -d` recreates both, since their environment changed. Until
@@ -1200,7 +1203,9 @@ loss counters, and how many running attempts each protection state holds -- coun
 
 - *`prevent.exec` UNSUPPORTED*: the kernel's LSM list has no `bpf`, or its config lacks `CONFIG_BPF_LSM`; the detail
   names which. Use observe here, or a host whose kernel has it.
-- *Sensor not healthy*: `docker compose logs orbit-tetragon`; it needs `/sys/kernel` and a privileged container.
+- *Sensor not healthy*: `docker compose logs orbit-tetragon`; it needs `/sys/kernel`, a privileged container and a
+  kernel with kprobes. "open /sys/kernel/tracing/kprobe_events: no such file or directory" in its log means the kernel
+  has none, and this host cannot run it (see *Support*).
 - *Sensor DEGRADED: "2 runtime security sensors run on this host"*: another running container is labelled
   `orbit-web.runtime-security=sensor` (a second deployment, or one started by hand): stop it.
 - *`runtime_security_mismatch`*: Orbit Web and the allocator run with different `ORBIT_WEB_RUNTIME_SECURITY` -- one was

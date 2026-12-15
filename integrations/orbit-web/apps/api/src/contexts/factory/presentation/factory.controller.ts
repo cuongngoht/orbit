@@ -38,6 +38,13 @@ import { FactoryOrchestratorService } from "../application/factory-orchestrator.
 import { FactoryProvisioningService } from "../application/factory-provisioning.service.js";
 import { FactoryRequirementsService } from "../application/factory-requirements.service.js";
 import { FactoryVerifierService } from "../application/factory-verifier.service.js";
+import {
+  ReleasePipelineService,
+  type ProposeReleaseInput,
+  type ProposeRollbackInput,
+  type RegisterPipelineInput,
+  type VerifyReleaseInput,
+} from "../application/release-pipeline.service.js";
 import { RuntimeSelectorService, type RuntimeSelectionView, type SelectNextAttemptRuntimeRequest } from "../application/runtime-selector.service.js";
 
 @Controller("factory")
@@ -51,6 +58,7 @@ export class FactoryController {
     @Inject(CapabilityFactoryService) private readonly capabilities: CapabilityFactoryService,
     @Inject(RuntimeSelectorService) private readonly runtimeSelector: RuntimeSelectorService,
     @Inject(ExternalEffectsService) private readonly externalEffects: ExternalEffectsService,
+    @Inject(ReleasePipelineService) private readonly pipelines: ReleasePipelineService,
   ) {}
 
   @Get("readiness")
@@ -257,5 +265,41 @@ export class FactoryController {
   @HttpCode(HttpStatus.CREATED)
   recordCiReceipt(@Param("id") id: string, @Body() body: RecordCiReceiptInput) {
     return this.externalEffects.recordCiReceipt(ownerActor(), id, body);
+  }
+
+  // ---- registered pipelines, staging/production releases, verification & rollback (ADR 0065 §§16.2–16.4) ---------
+
+  @Get("pipelines")
+  listPipelines() {
+    return this.pipelines.listPipelines(ownerActor().command.orbitId);
+  }
+
+  @Post("pipelines")
+  @HttpCode(HttpStatus.CREATED)
+  registerPipeline(@Body() body: RegisterPipelineInput) {
+    return this.pipelines.registerPipeline(ownerActor(), body);
+  }
+
+  @Get("orders/:id/releases")
+  listOrderReleases(@Param("id") id: string) {
+    return this.pipelines.listOrderReleases(ownerActor().command.orbitId, id);
+  }
+
+  @Post("orders/:id/releases/staging")
+  @HttpCode(HttpStatus.CREATED)
+  proposeStagingDeploy(@Param("id") id: string, @Body() body: ProposeReleaseInput) {
+    return this.pipelines.proposeRelease(ownerActor(), id, "staging_deploy", body);
+  }
+
+  @Post("orders/:id/releases/rollback")
+  @HttpCode(HttpStatus.CREATED)
+  proposeRollback(@Param("id") id: string, @Body() body: ProposeRollbackInput) {
+    return this.pipelines.proposeRollback(ownerActor(), id, body);
+  }
+
+  @Post("releases/:id/verify")
+  @HttpCode(HttpStatus.OK)
+  verifyRelease(@Param("id") id: string, @Body() body: VerifyReleaseInput) {
+    return this.pipelines.verifyRelease(ownerActor(), id, body);
   }
 }

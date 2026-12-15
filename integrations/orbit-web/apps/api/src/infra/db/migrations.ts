@@ -4467,6 +4467,72 @@ CREATE TABLE factory.ci_receipts (
 );
 CREATE TRIGGER factory_ci_receipts_account_fixed BEFORE UPDATE ON factory.ci_receipts FOR EACH ROW EXECUTE FUNCTION app.account_never_moves();
 CREATE INDEX factory_ci_receipts_by_order ON factory.ci_receipts (account_id, order_id, head_sha);
+
+-- REGISTERED DEPLOYMENT PIPELINES & RELEASE RECORDS (ADR 0065 §§16.2–16.4):
+-- Supports GitHub Actions reference & Azure DevOps compatible pipelines with pinned workflow revisions,
+-- artifact provenance, target-level release serialization, post-release verification & controlled rollback.
+CREATE TABLE factory.pipelines (
+  id uuid PRIMARY KEY,
+  account_id uuid NOT NULL REFERENCES app.accounts (id),
+  name text NOT NULL CHECK (length(name) BETWEEN 1 AND 160),
+  provider text NOT NULL CHECK (provider IN ('github_actions', 'azure_devops', 'custom_test')),
+  repository_ref text NOT NULL,
+  workflow_key text NOT NULL,
+  workflow_revision text NOT NULL,
+  environment text NOT NULL CHECK (environment IN ('staging', 'production')),
+  target_key text NOT NULL,
+  verifies_pinned_input boolean NOT NULL DEFAULT true,
+  rollback_policy jsonb NOT NULL DEFAULT '{}'::jsonb,
+  last_verified_revision text,
+  last_verified_artifact_digest text CHECK (last_verified_artifact_digest IS NULL OR last_verified_artifact_digest ~ '^[0-9a-f]{64}$'),
+  last_verified_at timestamptz,
+  archived_at timestamptz,
+  created_by text NOT NULL,
+  created_at timestamptz NOT NULL,
+  updated_at timestamptz NOT NULL,
+  version integer NOT NULL DEFAULT 1 CHECK (version >= 1),
+  UNIQUE (account_id, id),
+  UNIQUE (account_id, name)
+);
+CREATE TRIGGER factory_pipelines_account_fixed BEFORE UPDATE ON factory.pipelines FOR EACH ROW EXECUTE FUNCTION app.account_never_moves();
+
+CREATE TABLE factory.release_records (
+  id uuid PRIMARY KEY,
+  account_id uuid NOT NULL REFERENCES app.accounts (id),
+  order_id uuid NOT NULL,
+  pipeline_id uuid NOT NULL,
+  proposal_id uuid,
+  environment text NOT NULL CHECK (environment IN ('staging', 'production')),
+  target_key text NOT NULL,
+  release_kind text NOT NULL CHECK (release_kind IN ('deploy', 'rollback', 'migrate')),
+  revision text NOT NULL,
+  artifact_digest text NOT NULL CHECK (artifact_digest ~ '^[0-9a-f]{64}$'),
+  input_digest text NOT NULL CHECK (input_digest ~ '^[0-9a-f]{64}$'),
+  dependency_pins jsonb NOT NULL DEFAULT '{}'::jsonb,
+  migration_digest text CHECK (migration_digest IS NULL OR migration_digest ~ '^[0-9a-f]{64}$'),
+  rollback_plan jsonb NOT NULL DEFAULT '{}'::jsonb,
+  rollback_from_release_id uuid,
+  state text NOT NULL CHECK (state IN ('proposed', 'in_progress', 'verifying', 'verified', 'unverified', 'failed', 'rolled_back', 'superseded')),
+  serving_revision text,
+  serving_artifact_digest text,
+  health_ok boolean,
+  smoke_ok boolean,
+  migration_state text,
+  verification_problems jsonb NOT NULL DEFAULT '[]'::jsonb,
+  verified_at timestamptz,
+  created_by text NOT NULL,
+  created_at timestamptz NOT NULL,
+  updated_at timestamptz NOT NULL,
+  UNIQUE (account_id, id),
+  FOREIGN KEY (account_id, order_id) REFERENCES factory.orders (account_id, id),
+  FOREIGN KEY (account_id, pipeline_id) REFERENCES factory.pipelines (account_id, id),
+  FOREIGN KEY (account_id, proposal_id) REFERENCES factory.external_proposals (account_id, id),
+  FOREIGN KEY (account_id, rollback_from_release_id) REFERENCES factory.release_records (account_id, id)
+);
+CREATE TRIGGER factory_release_records_account_fixed BEFORE UPDATE ON factory.release_records FOR EACH ROW EXECUTE FUNCTION app.account_never_moves();
+CREATE INDEX factory_release_records_by_order ON factory.release_records (account_id, order_id, created_at DESC);
+-- Serialize conflicting active releases to the same deployment target!
+CREATE UNIQUE INDEX factory_release_active_target ON factory.release_records (account_id, target_key) WHERE state IN ('in_progress', 'verifying');
 `;
 
 // 0.8.0 is Orbit Web's first PostgreSQL release: ONE initial migration (the owner's decision -- no database of an earlier

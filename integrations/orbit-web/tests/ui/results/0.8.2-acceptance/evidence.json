@@ -1,0 +1,3351 @@
+{
+  "release": "0.8.2",
+  "rows": [
+    {
+      "screen": "office",
+      "viewport": "desktop",
+      "theme": "light",
+      "errors": [],
+      "axe": [
+        {
+          "id": "aria-hidden-focus",
+          "impact": "serious",
+          "help": "ARIA hidden element must not be focusable or contain focusable elements",
+          "nodes": 2,
+          "targets": [
+            "i:nth-child(1)",
+            "i:nth-child(3)"
+          ],
+          "details": [
+            {
+              "target": "i:nth-child(1)",
+              "html": "<i tabindex=\"0\" role=\"none\" data-tabster-dummy=\"\" aria-hidden=\"true\" style=\"position: fixed; height: 1px; width: 1px; opacity: 0.001; z-index: -1; content-visibility: hidden; top: 0px; left: 0px;\"></i>",
+              "summary": "Fix all of the following:\n  Focusable content should have tabindex=\"-1\", be removed from the DOM, or not be hidden with aria-hidden"
+            },
+            {
+              "target": "i:nth-child(3)",
+              "html": "<i tabindex=\"0\" role=\"none\" data-tabster-dummy=\"\" aria-hidden=\"true\" style=\"position: fixed; height: 1px; width: 1px; opacity: 0.001; z-index: -1; content-visibility: hidden; top: 0px; left: 0px;\"></i>",
+              "summary": "Fix all of the following:\n  Focusable content should have tabindex=\"-1\", be removed from the DOM, or not be hidden with aria-hidden"
+            }
+          ]
+        }
+      ],
+      "header": [],
+      "wider": []
+    },
+    {
+      "screen": "workforce",
+      "viewport": "desktop",
+      "theme": "light",
+      "errors": [],
+      "axe": [
+        {
+          "id": "aria-hidden-focus",
+          "impact": "serious",
+          "help": "ARIA hidden element must not be focusable or contain focusable elements",
+          "nodes": 2,
+          "targets": [
+            "i:nth-child(1)",
+            "i:nth-child(3)"
+          ],
+          "details": [
+            {
+              "target": "i:nth-child(1)",
+              "html": "<i tabindex=\"0\" role=\"none\" data-tabster-dummy=\"\" aria-hidden=\"true\" style=\"position: fixed; height: 1px; width: 1px; opacity: 0.001; z-index: -1; content-visibility: hidden; top: 0px; left: 0px;\"></i>",
+              "summary": "Fix all of the following:\n  Focusable content should have tabindex=\"-1\", be removed from the DOM, or not be hidden with aria-hidden"
+            },
+            {
+              "target": "i:nth-child(3)",
+              "html": "<i tabindex=\"0\" role=\"none\" data-tabster-dummy=\"\" aria-hidden=\"true\" style=\"position: fixed; height: 1px; width: 1px; opacity: 0.001; z-index: -1; content-visibility: hidden; top: 0px; left: 0px;\"></i>",
+              "summary": "Fix all of the following:\n  Focusable content should have tabindex=\"-1\", be removed from the DOM, or not be hidden with aria-hidden"
+            }
+          ]
+        }
+      ],
+      "header": [],
+      "wider": []
+    },
+    {
+      "screen": "work",
+      "viewport": "desktop",
+      "theme": "light",
+      "errors": [],
+      "axe": [
+        {
+          "id": "aria-hidden-focus",
+          "impact": "serious",
+          "help": "ARIA hidden element must not be focusable or contain focusable elements",
+          "nodes": 4,
+          "targets": [
+            "body > i:nth-child(1)",
+            ".fui-TabList > i:nth-child(1)",
+            "i:nth-child(5)",
+            "i:nth-child(3)"
+          ],
+          "details": [
+            {
+              "target": "body > i:nth-child(1)",
+              "html": "<i tabindex=\"0\" role=\"none\" data-tabster-dummy=\"\" aria-hidden=\"true\" style=\"position: fixed; height: 1px; width: 1px; opacity: 0.001; z-index: -1; content-visibility: hidden; top: 0px; left: 0px;\"></i>",
+              "summary": "Fix all of the following:\n  Focusable content should have tabindex=\"-1\", be removed from the DOM, or not be hidden with aria-hidden"
+            },
+            {
+              "target": ".fui-TabList > i:nth-child(1)",
+              "html": "<i tabindex=\"0\" role=\"none\" data-tabster-dummy=\"\" aria-hidden=\"true\" style=\"position: fixed; height: 1px; width: 1px; opacity: 0.001; z-index: -1; content-visibility: hidden; top: 0px; left: 0px;\"></i>",
+              "summary": "Fix all of the following:\n  Focusable content should have tabindex=\"-1\", be removed from the DOM, or not be hidden with aria-hidden"
+            },
+            {
+              "target": "i:nth-child(5)",
+              "html": "<i tabindex=\"0\" role=\"none\" data-tabster-dummy=\"\" aria-hidden=\"true\" style=\"position: fixed; height: 1px; width: 1px; opacity: 0.001; z-index: -1; content-visibility: hidden; top: 0px; left: 0px;\"></i>",
+              "summary": "Fix all of the following:\n  Focusable content should have tabindex=\"-1\", be removed from the DOM, or not be hidden with aria-hidden"
+            },
+            {
+              "target": "i:nth-child(3)",
+              "html": "<i tabindex=\"0\" role=\"none\" data-tabster-dummy=\"\" aria-hidden=\"true\" style=\"position: fixed; height: 1px; width: 1px; opacity: 0.001; z-index: -1; content-visibility: hidden; top: 0px; left: 0px;\"></i>",
+              "summary": "Fix all of the following:\n  Focusable content should have tabindex=\"-1\", be removed from the DOM, or not be hidden with aria-hidden"
+            }
+          ]
+        }
+      ],
+      "header": [],
+      "wider": []
+    },
+    {
+      "screen": "needs-me",
+      "viewport": "desktop",
+      "theme": "light",
+      "errors": [],
+      "axe": [
+        {
+          "id": "aria-hidden-focus",
+          "impact": "serious",
+          "help": "ARIA hidden element must not be focusable or contain focusable elements",
+          "nodes": 4,
+          "targets": [
+            "body > i:nth-child(1)",
+            ".fui-TabList > i:nth-child(1)",
+            "i:nth-child(4)",
+            "i:nth-child(3)"
+          ],
+          "details": [
+            {
+              "target": "body > i:nth-child(1)",
+              "html": "<i tabindex=\"0\" role=\"none\" data-tabster-dummy=\"\" aria-hidden=\"true\" style=\"position: fixed; height: 1px; width: 1px; opacity: 0.001; z-index: -1; content-visibility: hidden; top: 0px; left: 0px;\"></i>",
+              "summary": "Fix all of the following:\n  Focusable content should have tabindex=\"-1\", be removed from the DOM, or not be hidden with aria-hidden"
+            },
+            {
+              "target": ".fui-TabList > i:nth-child(1)",
+              "html": "<i tabindex=\"0\" role=\"none\" data-tabster-dummy=\"\" aria-hidden=\"true\" style=\"position: fixed; height: 1px; width: 1px; opacity: 0.001; z-index: -1; content-visibility: hidden; top: 0px; left: 0px;\"></i>",
+              "summary": "Fix all of the following:\n  Focusable content should have tabindex=\"-1\", be removed from the DOM, or not be hidden with aria-hidden"
+            },
+            {
+              "target": "i:nth-child(4)",
+              "html": "<i tabindex=\"0\" role=\"none\" data-tabster-dummy=\"\" aria-hidden=\"true\" style=\"position: fixed; height: 1px; width: 1px; opacity: 0.001; z-index: -1; content-visibility: hidden; top: 0px; left: 0px;\"></i>",
+              "summary": "Fix all of the following:\n  Focusable content should have tabindex=\"-1\", be removed from the DOM, or not be hidden with aria-hidden"
+            },
+            {
+              "target": "i:nth-child(3)",
+              "html": "<i tabindex=\"0\" role=\"none\" data-tabster-dummy=\"\" aria-hidden=\"true\" style=\"position: fixed; height: 1px; width: 1px; opacity: 0.001; z-index: -1; content-visibility: hidden; top: 0px; left: 0px;\"></i>",
+              "summary": "Fix all of the following:\n  Focusable content should have tabindex=\"-1\", be removed from the DOM, or not be hidden with aria-hidden"
+            }
+          ]
+        }
+      ],
+      "header": [],
+      "wider": []
+    },
+    {
+      "screen": "mission",
+      "viewport": "desktop",
+      "theme": "light",
+      "errors": [],
+      "axe": [
+        {
+          "id": "aria-hidden-focus",
+          "impact": "serious",
+          "help": "ARIA hidden element must not be focusable or contain focusable elements",
+          "nodes": 4,
+          "targets": [
+            "body > i:nth-child(1)",
+            ".fui-TabList > i:nth-child(1)",
+            "i:nth-child(5)",
+            "i:nth-child(3)"
+          ],
+          "details": [
+            {
+              "target": "body > i:nth-child(1)",
+              "html": "<i tabindex=\"0\" role=\"none\" data-tabster-dummy=\"\" aria-hidden=\"true\" style=\"position: fixed; height: 1px; width: 1px; opacity: 0.001; z-index: -1; content-visibility: hidden; top: 0px; left: 0px;\"></i>",
+              "summary": "Fix all of the following:\n  Focusable content should have tabindex=\"-1\", be removed from the DOM, or not be hidden with aria-hidden"
+            },
+            {
+              "target": ".fui-TabList > i:nth-child(1)",
+              "html": "<i tabindex=\"0\" role=\"none\" data-tabster-dummy=\"\" aria-hidden=\"true\" style=\"position: fixed; height: 1px; width: 1px; opacity: 0.001; z-index: -1; content-visibility: hidden; top: 0px; left: 0px;\"></i>",
+              "summary": "Fix all of the following:\n  Focusable content should have tabindex=\"-1\", be removed from the DOM, or not be hidden with aria-hidden"
+            },
+            {
+              "target": "i:nth-child(5)",
+              "html": "<i tabindex=\"0\" role=\"none\" data-tabster-dummy=\"\" aria-hidden=\"true\" style=\"position: fixed; height: 1px; width: 1px; opacity: 0.001; z-index: -1; content-visibility: hidden; top: 0px; left: 0px;\"></i>",
+              "summary": "Fix all of the following:\n  Focusable content should have tabindex=\"-1\", be removed from the DOM, or not be hidden with aria-hidden"
+            },
+            {
+              "target": "i:nth-child(3)",
+              "html": "<i tabindex=\"0\" role=\"none\" data-tabster-dummy=\"\" aria-hidden=\"true\" style=\"position: fixed; height: 1px; width: 1px; opacity: 0.001; z-index: -1; content-visibility: hidden; top: 0px; left: 0px;\"></i>",
+              "summary": "Fix all of the following:\n  Focusable content should have tabindex=\"-1\", be removed from the DOM, or not be hidden with aria-hidden"
+            }
+          ]
+        }
+      ],
+      "header": [],
+      "wider": []
+    },
+    {
+      "screen": "employee-manager",
+      "viewport": "desktop",
+      "theme": "light",
+      "errors": [],
+      "axe": [
+        {
+          "id": "aria-hidden-focus",
+          "impact": "serious",
+          "help": "ARIA hidden element must not be focusable or contain focusable elements",
+          "nodes": 4,
+          "targets": [
+            "body > i:nth-child(1)",
+            ".fui-TabList > i:nth-child(1)",
+            "i:nth-child(8)",
+            "i:nth-child(3)"
+          ],
+          "details": [
+            {
+              "target": "body > i:nth-child(1)",
+              "html": "<i tabindex=\"0\" role=\"none\" data-tabster-dummy=\"\" aria-hidden=\"true\" style=\"position: fixed; height: 1px; width: 1px; opacity: 0.001; z-index: -1; content-visibility: hidden; top: 0px; left: 0px;\"></i>",
+              "summary": "Fix all of the following:\n  Focusable content should have tabindex=\"-1\", be removed from the DOM, or not be hidden with aria-hidden"
+            },
+            {
+              "target": ".fui-TabList > i:nth-child(1)",
+              "html": "<i tabindex=\"0\" role=\"none\" data-tabster-dummy=\"\" aria-hidden=\"true\" style=\"position: fixed; height: 1px; width: 1px; opacity: 0.001; z-index: -1; content-visibility: hidden; top: 0px; left: 0px;\"></i>",
+              "summary": "Fix all of the following:\n  Focusable content should have tabindex=\"-1\", be removed from the DOM, or not be hidden with aria-hidden"
+            },
+            {
+              "target": "i:nth-child(8)",
+              "html": "<i tabindex=\"0\" role=\"none\" data-tabster-dummy=\"\" aria-hidden=\"true\" style=\"position: fixed; height: 1px; width: 1px; opacity: 0.001; z-index: -1; content-visibility: hidden; top: 0px; left: 0px;\"></i>",
+              "summary": "Fix all of the following:\n  Focusable content should have tabindex=\"-1\", be removed from the DOM, or not be hidden with aria-hidden"
+            },
+            {
+              "target": "i:nth-child(3)",
+              "html": "<i tabindex=\"0\" role=\"none\" data-tabster-dummy=\"\" aria-hidden=\"true\" style=\"position: fixed; height: 1px; width: 1px; opacity: 0.001; z-index: -1; content-visibility: hidden; top: 0px; left: 0px;\"></i>",
+              "summary": "Fix all of the following:\n  Focusable content should have tabindex=\"-1\", be removed from the DOM, or not be hidden with aria-hidden"
+            }
+          ]
+        }
+      ],
+      "header": [],
+      "wider": []
+    },
+    {
+      "screen": "employee-part",
+      "viewport": "desktop",
+      "theme": "light",
+      "errors": [],
+      "axe": [
+        {
+          "id": "aria-hidden-focus",
+          "impact": "serious",
+          "help": "ARIA hidden element must not be focusable or contain focusable elements",
+          "nodes": 4,
+          "targets": [
+            "body > i:nth-child(1)",
+            ".fui-TabList > i:nth-child(1)",
+            "i:nth-child(8)",
+            "i:nth-child(3)"
+          ],
+          "details": [
+            {
+              "target": "body > i:nth-child(1)",
+              "html": "<i tabindex=\"0\" role=\"none\" data-tabster-dummy=\"\" aria-hidden=\"true\" style=\"position: fixed; height: 1px; width: 1px; opacity: 0.001; z-index: -1; content-visibility: hidden; top: 0px; left: 0px;\"></i>",
+              "summary": "Fix all of the following:\n  Focusable content should have tabindex=\"-1\", be removed from the DOM, or not be hidden with aria-hidden"
+            },
+            {
+              "target": ".fui-TabList > i:nth-child(1)",
+              "html": "<i tabindex=\"0\" role=\"none\" data-tabster-dummy=\"\" aria-hidden=\"true\" style=\"position: fixed; height: 1px; width: 1px; opacity: 0.001; z-index: -1; content-visibility: hidden; top: 0px; left: 0px;\"></i>",
+              "summary": "Fix all of the following:\n  Focusable content should have tabindex=\"-1\", be removed from the DOM, or not be hidden with aria-hidden"
+            },
+            {
+              "target": "i:nth-child(8)",
+              "html": "<i tabindex=\"0\" role=\"none\" data-tabster-dummy=\"\" aria-hidden=\"true\" style=\"position: fixed; height: 1px; width: 1px; opacity: 0.001; z-index: -1; content-visibility: hidden; top: 0px; left: 0px;\"></i>",
+              "summary": "Fix all of the following:\n  Focusable content should have tabindex=\"-1\", be removed from the DOM, or not be hidden with aria-hidden"
+            },
+            {
+              "target": "i:nth-child(3)",
+              "html": "<i tabindex=\"0\" role=\"none\" data-tabster-dummy=\"\" aria-hidden=\"true\" style=\"position: fixed; height: 1px; width: 1px; opacity: 0.001; z-index: -1; content-visibility: hidden; top: 0px; left: 0px;\"></i>",
+              "summary": "Fix all of the following:\n  Focusable content should have tabindex=\"-1\", be removed from the DOM, or not be hidden with aria-hidden"
+            }
+          ]
+        }
+      ],
+      "header": [],
+      "wider": []
+    },
+    {
+      "screen": "automation",
+      "viewport": "desktop",
+      "theme": "light",
+      "errors": [],
+      "axe": [
+        {
+          "id": "aria-hidden-focus",
+          "impact": "serious",
+          "help": "ARIA hidden element must not be focusable or contain focusable elements",
+          "nodes": 2,
+          "targets": [
+            "i:nth-child(1)",
+            "i:nth-child(3)"
+          ],
+          "details": [
+            {
+              "target": "i:nth-child(1)",
+              "html": "<i tabindex=\"0\" role=\"none\" data-tabster-dummy=\"\" aria-hidden=\"true\" style=\"position: fixed; height: 1px; width: 1px; opacity: 0.001; z-index: -1; content-visibility: hidden; top: 0px; left: 0px;\"></i>",
+              "summary": "Fix all of the following:\n  Focusable content should have tabindex=\"-1\", be removed from the DOM, or not be hidden with aria-hidden"
+            },
+            {
+              "target": "i:nth-child(3)",
+              "html": "<i tabindex=\"0\" role=\"none\" data-tabster-dummy=\"\" aria-hidden=\"true\" style=\"position: fixed; height: 1px; width: 1px; opacity: 0.001; z-index: -1; content-visibility: hidden; top: 0px; left: 0px;\"></i>",
+              "summary": "Fix all of the following:\n  Focusable content should have tabindex=\"-1\", be removed from the DOM, or not be hidden with aria-hidden"
+            }
+          ]
+        }
+      ],
+      "header": [],
+      "wider": []
+    },
+    {
+      "screen": "schedules",
+      "viewport": "desktop",
+      "theme": "light",
+      "errors": [],
+      "axe": [
+        {
+          "id": "aria-hidden-focus",
+          "impact": "serious",
+          "help": "ARIA hidden element must not be focusable or contain focusable elements",
+          "nodes": 2,
+          "targets": [
+            "i:nth-child(1)",
+            "i:nth-child(3)"
+          ],
+          "details": [
+            {
+              "target": "i:nth-child(1)",
+              "html": "<i tabindex=\"0\" role=\"none\" data-tabster-dummy=\"\" aria-hidden=\"true\" style=\"position: fixed; height: 1px; width: 1px; opacity: 0.001; z-index: -1; content-visibility: hidden; top: 0px; left: 0px;\"></i>",
+              "summary": "Fix all of the following:\n  Focusable content should have tabindex=\"-1\", be removed from the DOM, or not be hidden with aria-hidden"
+            },
+            {
+              "target": "i:nth-child(3)",
+              "html": "<i tabindex=\"0\" role=\"none\" data-tabster-dummy=\"\" aria-hidden=\"true\" style=\"position: fixed; height: 1px; width: 1px; opacity: 0.001; z-index: -1; content-visibility: hidden; top: 0px; left: 0px;\"></i>",
+              "summary": "Fix all of the following:\n  Focusable content should have tabindex=\"-1\", be removed from the DOM, or not be hidden with aria-hidden"
+            }
+          ]
+        }
+      ],
+      "header": [],
+      "wider": []
+    },
+    {
+      "screen": "objectives",
+      "viewport": "desktop",
+      "theme": "light",
+      "errors": [],
+      "axe": [
+        {
+          "id": "aria-hidden-focus",
+          "impact": "serious",
+          "help": "ARIA hidden element must not be focusable or contain focusable elements",
+          "nodes": 2,
+          "targets": [
+            "i:nth-child(1)",
+            "i:nth-child(3)"
+          ],
+          "details": [
+            {
+              "target": "i:nth-child(1)",
+              "html": "<i tabindex=\"0\" role=\"none\" data-tabster-dummy=\"\" aria-hidden=\"true\" style=\"position: fixed; height: 1px; width: 1px; opacity: 0.001; z-index: -1; content-visibility: hidden; top: 0px; left: 0px;\"></i>",
+              "summary": "Fix all of the following:\n  Focusable content should have tabindex=\"-1\", be removed from the DOM, or not be hidden with aria-hidden"
+            },
+            {
+              "target": "i:nth-child(3)",
+              "html": "<i tabindex=\"0\" role=\"none\" data-tabster-dummy=\"\" aria-hidden=\"true\" style=\"position: fixed; height: 1px; width: 1px; opacity: 0.001; z-index: -1; content-visibility: hidden; top: 0px; left: 0px;\"></i>",
+              "summary": "Fix all of the following:\n  Focusable content should have tabindex=\"-1\", be removed from the DOM, or not be hidden with aria-hidden"
+            }
+          ]
+        }
+      ],
+      "header": [],
+      "wider": []
+    },
+    {
+      "screen": "reviews",
+      "viewport": "desktop",
+      "theme": "light",
+      "errors": [],
+      "axe": [
+        {
+          "id": "aria-hidden-focus",
+          "impact": "serious",
+          "help": "ARIA hidden element must not be focusable or contain focusable elements",
+          "nodes": 4,
+          "targets": [
+            "body > i:nth-child(1)",
+            ".fui-TabList > i:nth-child(1)",
+            "i:nth-child(5)",
+            "i:nth-child(3)"
+          ],
+          "details": [
+            {
+              "target": "body > i:nth-child(1)",
+              "html": "<i tabindex=\"0\" role=\"none\" data-tabster-dummy=\"\" aria-hidden=\"true\" style=\"position: fixed; height: 1px; width: 1px; opacity: 0.001; z-index: -1; content-visibility: hidden; top: 0px; left: 0px;\"></i>",
+              "summary": "Fix all of the following:\n  Focusable content should have tabindex=\"-1\", be removed from the DOM, or not be hidden with aria-hidden"
+            },
+            {
+              "target": ".fui-TabList > i:nth-child(1)",
+              "html": "<i tabindex=\"0\" role=\"none\" data-tabster-dummy=\"\" aria-hidden=\"true\" style=\"position: fixed; height: 1px; width: 1px; opacity: 0.001; z-index: -1; content-visibility: hidden; top: 0px; left: 0px;\"></i>",
+              "summary": "Fix all of the following:\n  Focusable content should have tabindex=\"-1\", be removed from the DOM, or not be hidden with aria-hidden"
+            },
+            {
+              "target": "i:nth-child(5)",
+              "html": "<i tabindex=\"0\" role=\"none\" data-tabster-dummy=\"\" aria-hidden=\"true\" style=\"position: fixed; height: 1px; width: 1px; opacity: 0.001; z-index: -1; content-visibility: hidden; top: 0px; left: 0px;\"></i>",
+              "summary": "Fix all of the following:\n  Focusable content should have tabindex=\"-1\", be removed from the DOM, or not be hidden with aria-hidden"
+            },
+            {
+              "target": "i:nth-child(3)",
+              "html": "<i tabindex=\"0\" role=\"none\" data-tabster-dummy=\"\" aria-hidden=\"true\" style=\"position: fixed; height: 1px; width: 1px; opacity: 0.001; z-index: -1; content-visibility: hidden; top: 0px; left: 0px;\"></i>",
+              "summary": "Fix all of the following:\n  Focusable content should have tabindex=\"-1\", be removed from the DOM, or not be hidden with aria-hidden"
+            }
+          ]
+        }
+      ],
+      "header": [],
+      "wider": []
+    },
+    {
+      "screen": "ceo-desk",
+      "viewport": "desktop",
+      "theme": "light",
+      "errors": [],
+      "axe": [
+        {
+          "id": "aria-hidden-focus",
+          "impact": "serious",
+          "help": "ARIA hidden element must not be focusable or contain focusable elements",
+          "nodes": 4,
+          "targets": [
+            "body > i:nth-child(1)",
+            ".fui-TabList > i:nth-child(1)",
+            "i:nth-child(7)",
+            "i:nth-child(3)"
+          ],
+          "details": [
+            {
+              "target": "body > i:nth-child(1)",
+              "html": "<i tabindex=\"0\" role=\"none\" data-tabster-dummy=\"\" aria-hidden=\"true\" style=\"position: fixed; height: 1px; width: 1px; opacity: 0.001; z-index: -1; content-visibility: hidden; top: 0px; left: 0px;\"></i>",
+              "summary": "Fix all of the following:\n  Focusable content should have tabindex=\"-1\", be removed from the DOM, or not be hidden with aria-hidden"
+            },
+            {
+              "target": ".fui-TabList > i:nth-child(1)",
+              "html": "<i tabindex=\"0\" role=\"none\" data-tabster-dummy=\"\" aria-hidden=\"true\" style=\"position: fixed; height: 1px; width: 1px; opacity: 0.001; z-index: -1; content-visibility: hidden; top: 0px; left: 0px;\"></i>",
+              "summary": "Fix all of the following:\n  Focusable content should have tabindex=\"-1\", be removed from the DOM, or not be hidden with aria-hidden"
+            },
+            {
+              "target": "i:nth-child(7)",
+              "html": "<i tabindex=\"0\" role=\"none\" data-tabster-dummy=\"\" aria-hidden=\"true\" style=\"position: fixed; height: 1px; width: 1px; opacity: 0.001; z-index: -1; content-visibility: hidden; top: 0px; left: 0px;\"></i>",
+              "summary": "Fix all of the following:\n  Focusable content should have tabindex=\"-1\", be removed from the DOM, or not be hidden with aria-hidden"
+            },
+            {
+              "target": "i:nth-child(3)",
+              "html": "<i tabindex=\"0\" role=\"none\" data-tabster-dummy=\"\" aria-hidden=\"true\" style=\"position: fixed; height: 1px; width: 1px; opacity: 0.001; z-index: -1; content-visibility: hidden; top: 0px; left: 0px;\"></i>",
+              "summary": "Fix all of the following:\n  Focusable content should have tabindex=\"-1\", be removed from the DOM, or not be hidden with aria-hidden"
+            }
+          ]
+        }
+      ],
+      "header": [],
+      "wider": []
+    },
+    {
+      "screen": "company-settings",
+      "viewport": "desktop",
+      "theme": "light",
+      "errors": [],
+      "axe": [
+        {
+          "id": "aria-hidden-focus",
+          "impact": "serious",
+          "help": "ARIA hidden element must not be focusable or contain focusable elements",
+          "nodes": 4,
+          "targets": [
+            "body > i:nth-child(1)",
+            ".fui-TabList > i:nth-child(1)",
+            "i:nth-child(8)",
+            "i:nth-child(3)"
+          ],
+          "details": [
+            {
+              "target": "body > i:nth-child(1)",
+              "html": "<i tabindex=\"0\" role=\"none\" data-tabster-dummy=\"\" aria-hidden=\"true\" style=\"position: fixed; height: 1px; width: 1px; opacity: 0.001; z-index: -1; content-visibility: hidden; top: 0px; left: 0px;\"></i>",
+              "summary": "Fix all of the following:\n  Focusable content should have tabindex=\"-1\", be removed from the DOM, or not be hidden with aria-hidden"
+            },
+            {
+              "target": ".fui-TabList > i:nth-child(1)",
+              "html": "<i tabindex=\"0\" role=\"none\" data-tabster-dummy=\"\" aria-hidden=\"true\" style=\"position: fixed; height: 1px; width: 1px; opacity: 0.001; z-index: -1; content-visibility: hidden; top: 0px; left: 0px;\"></i>",
+              "summary": "Fix all of the following:\n  Focusable content should have tabindex=\"-1\", be removed from the DOM, or not be hidden with aria-hidden"
+            },
+            {
+              "target": "i:nth-child(8)",
+              "html": "<i tabindex=\"0\" role=\"none\" data-tabster-dummy=\"\" aria-hidden=\"true\" style=\"position: fixed; height: 1px; width: 1px; opacity: 0.001; z-index: -1; content-visibility: hidden; top: 0px; left: 0px;\"></i>",
+              "summary": "Fix all of the following:\n  Focusable content should have tabindex=\"-1\", be removed from the DOM, or not be hidden with aria-hidden"
+            },
+            {
+              "target": "i:nth-child(3)",
+              "html": "<i tabindex=\"0\" role=\"none\" data-tabster-dummy=\"\" aria-hidden=\"true\" style=\"position: fixed; height: 1px; width: 1px; opacity: 0.001; z-index: -1; content-visibility: hidden; top: 0px; left: 0px;\"></i>",
+              "summary": "Fix all of the following:\n  Focusable content should have tabindex=\"-1\", be removed from the DOM, or not be hidden with aria-hidden"
+            }
+          ]
+        }
+      ],
+      "header": [],
+      "wider": []
+    },
+    {
+      "screen": "department-settings",
+      "viewport": "desktop",
+      "theme": "light",
+      "errors": [],
+      "axe": [
+        {
+          "id": "aria-hidden-focus",
+          "impact": "serious",
+          "help": "ARIA hidden element must not be focusable or contain focusable elements",
+          "nodes": 4,
+          "targets": [
+            "body > i:nth-child(1)",
+            ".fui-TabList > i:nth-child(1)",
+            "i:nth-child(8)",
+            "i:nth-child(3)"
+          ],
+          "details": [
+            {
+              "target": "body > i:nth-child(1)",
+              "html": "<i tabindex=\"0\" role=\"none\" data-tabster-dummy=\"\" aria-hidden=\"true\" style=\"position: fixed; height: 1px; width: 1px; opacity: 0.001; z-index: -1; content-visibility: hidden; top: 0px; left: 0px;\"></i>",
+              "summary": "Fix all of the following:\n  Focusable content should have tabindex=\"-1\", be removed from the DOM, or not be hidden with aria-hidden"
+            },
+            {
+              "target": ".fui-TabList > i:nth-child(1)",
+              "html": "<i tabindex=\"0\" role=\"none\" data-tabster-dummy=\"\" aria-hidden=\"true\" style=\"position: fixed; height: 1px; width: 1px; opacity: 0.001; z-index: -1; content-visibility: hidden; top: 0px; left: 0px;\"></i>",
+              "summary": "Fix all of the following:\n  Focusable content should have tabindex=\"-1\", be removed from the DOM, or not be hidden with aria-hidden"
+            },
+            {
+              "target": "i:nth-child(8)",
+              "html": "<i tabindex=\"0\" role=\"none\" data-tabster-dummy=\"\" aria-hidden=\"true\" style=\"position: fixed; height: 1px; width: 1px; opacity: 0.001; z-index: -1; content-visibility: hidden; top: 0px; left: 0px;\"></i>",
+              "summary": "Fix all of the following:\n  Focusable content should have tabindex=\"-1\", be removed from the DOM, or not be hidden with aria-hidden"
+            },
+            {
+              "target": "i:nth-child(3)",
+              "html": "<i tabindex=\"0\" role=\"none\" data-tabster-dummy=\"\" aria-hidden=\"true\" style=\"position: fixed; height: 1px; width: 1px; opacity: 0.001; z-index: -1; content-visibility: hidden; top: 0px; left: 0px;\"></i>",
+              "summary": "Fix all of the following:\n  Focusable content should have tabindex=\"-1\", be removed from the DOM, or not be hidden with aria-hidden"
+            }
+          ]
+        }
+      ],
+      "header": [],
+      "wider": []
+    },
+    {
+      "screen": "employee-repositories",
+      "viewport": "desktop",
+      "theme": "light",
+      "errors": [],
+      "axe": [
+        {
+          "id": "aria-hidden-focus",
+          "impact": "serious",
+          "help": "ARIA hidden element must not be focusable or contain focusable elements",
+          "nodes": 4,
+          "targets": [
+            "body > i:nth-child(1)",
+            ".fui-TabList > i:nth-child(1)",
+            "i:nth-child(8)",
+            "i:nth-child(3)"
+          ],
+          "details": [
+            {
+              "target": "body > i:nth-child(1)",
+              "html": "<i tabindex=\"0\" role=\"none\" data-tabster-dummy=\"\" aria-hidden=\"true\" style=\"position: fixed; height: 1px; width: 1px; opacity: 0.001; z-index: -1; content-visibility: hidden; top: 0px; left: 0px;\"></i>",
+              "summary": "Fix all of the following:\n  Focusable content should have tabindex=\"-1\", be removed from the DOM, or not be hidden with aria-hidden"
+            },
+            {
+              "target": ".fui-TabList > i:nth-child(1)",
+              "html": "<i tabindex=\"0\" role=\"none\" data-tabster-dummy=\"\" aria-hidden=\"true\" style=\"position: fixed; height: 1px; width: 1px; opacity: 0.001; z-index: -1; content-visibility: hidden; top: 0px; left: 0px;\"></i>",
+              "summary": "Fix all of the following:\n  Focusable content should have tabindex=\"-1\", be removed from the DOM, or not be hidden with aria-hidden"
+            },
+            {
+              "target": "i:nth-child(8)",
+              "html": "<i tabindex=\"0\" role=\"none\" data-tabster-dummy=\"\" aria-hidden=\"true\" style=\"position: fixed; height: 1px; width: 1px; opacity: 0.001; z-index: -1; content-visibility: hidden; top: 0px; left: 0px;\"></i>",
+              "summary": "Fix all of the following:\n  Focusable content should have tabindex=\"-1\", be removed from the DOM, or not be hidden with aria-hidden"
+            },
+            {
+              "target": "i:nth-child(3)",
+              "html": "<i tabindex=\"0\" role=\"none\" data-tabster-dummy=\"\" aria-hidden=\"true\" style=\"position: fixed; height: 1px; width: 1px; opacity: 0.001; z-index: -1; content-visibility: hidden; top: 0px; left: 0px;\"></i>",
+              "summary": "Fix all of the following:\n  Focusable content should have tabindex=\"-1\", be removed from the DOM, or not be hidden with aria-hidden"
+            }
+          ]
+        }
+      ],
+      "header": [],
+      "wider": []
+    },
+    {
+      "screen": "employee-access",
+      "viewport": "desktop",
+      "theme": "light",
+      "errors": [],
+      "axe": [
+        {
+          "id": "aria-hidden-focus",
+          "impact": "serious",
+          "help": "ARIA hidden element must not be focusable or contain focusable elements",
+          "nodes": 4,
+          "targets": [
+            "body > i:nth-child(1)",
+            ".fui-TabList > i:nth-child(1)",
+            "i:nth-child(8)",
+            "i:nth-child(3)"
+          ],
+          "details": [
+            {
+              "target": "body > i:nth-child(1)",
+              "html": "<i tabindex=\"0\" role=\"none\" data-tabster-dummy=\"\" aria-hidden=\"true\" style=\"position: fixed; height: 1px; width: 1px; opacity: 0.001; z-index: -1; content-visibility: hidden; top: 0px; left: 0px;\"></i>",
+              "summary": "Fix all of the following:\n  Focusable content should have tabindex=\"-1\", be removed from the DOM, or not be hidden with aria-hidden"
+            },
+            {
+              "target": ".fui-TabList > i:nth-child(1)",
+              "html": "<i tabindex=\"0\" role=\"none\" data-tabster-dummy=\"\" aria-hidden=\"true\" style=\"position: fixed; height: 1px; width: 1px; opacity: 0.001; z-index: -1; content-visibility: hidden; top: 0px; left: 0px;\"></i>",
+              "summary": "Fix all of the following:\n  Focusable content should have tabindex=\"-1\", be removed from the DOM, or not be hidden with aria-hidden"
+            },
+            {
+              "target": "i:nth-child(8)",
+              "html": "<i tabindex=\"0\" role=\"none\" data-tabster-dummy=\"\" aria-hidden=\"true\" style=\"position: fixed; height: 1px; width: 1px; opacity: 0.001; z-index: -1; content-visibility: hidden; top: 0px; left: 0px;\"></i>",
+              "summary": "Fix all of the following:\n  Focusable content should have tabindex=\"-1\", be removed from the DOM, or not be hidden with aria-hidden"
+            },
+            {
+              "target": "i:nth-child(3)",
+              "html": "<i tabindex=\"0\" role=\"none\" data-tabster-dummy=\"\" aria-hidden=\"true\" style=\"position: fixed; height: 1px; width: 1px; opacity: 0.001; z-index: -1; content-visibility: hidden; top: 0px; left: 0px;\"></i>",
+              "summary": "Fix all of the following:\n  Focusable content should have tabindex=\"-1\", be removed from the DOM, or not be hidden with aria-hidden"
+            }
+          ]
+        }
+      ],
+      "header": [],
+      "wider": []
+    },
+    {
+      "screen": "governance",
+      "viewport": "desktop",
+      "theme": "light",
+      "errors": [],
+      "axe": [
+        {
+          "id": "aria-hidden-focus",
+          "impact": "serious",
+          "help": "ARIA hidden element must not be focusable or contain focusable elements",
+          "nodes": 2,
+          "targets": [
+            "i:nth-child(1)",
+            "i:nth-child(3)"
+          ],
+          "details": [
+            {
+              "target": "i:nth-child(1)",
+              "html": "<i tabindex=\"0\" role=\"none\" data-tabster-dummy=\"\" aria-hidden=\"true\" style=\"position: fixed; height: 1px; width: 1px; opacity: 0.001; z-index: -1; content-visibility: hidden; top: 0px; left: 0px;\"></i>",
+              "summary": "Fix all of the following:\n  Focusable content should have tabindex=\"-1\", be removed from the DOM, or not be hidden with aria-hidden"
+            },
+            {
+              "target": "i:nth-child(3)",
+              "html": "<i tabindex=\"0\" role=\"none\" data-tabster-dummy=\"\" aria-hidden=\"true\" style=\"position: fixed; height: 1px; width: 1px; opacity: 0.001; z-index: -1; content-visibility: hidden; top: 0px; left: 0px;\"></i>",
+              "summary": "Fix all of the following:\n  Focusable content should have tabindex=\"-1\", be removed from the DOM, or not be hidden with aria-hidden"
+            }
+          ]
+        }
+      ],
+      "header": [],
+      "wider": []
+    },
+    {
+      "screen": "settings",
+      "viewport": "desktop",
+      "theme": "light",
+      "errors": [],
+      "axe": [
+        {
+          "id": "aria-hidden-focus",
+          "impact": "serious",
+          "help": "ARIA hidden element must not be focusable or contain focusable elements",
+          "nodes": 2,
+          "targets": [
+            "i:nth-child(1)",
+            "i:nth-child(5)"
+          ],
+          "details": [
+            {
+              "target": "i:nth-child(1)",
+              "html": "<i tabindex=\"0\" role=\"none\" data-tabster-dummy=\"\" aria-hidden=\"true\" style=\"position: fixed; height: 1px; width: 1px; opacity: 0.001; z-index: -1; content-visibility: hidden; top: 0px; left: 0px;\"></i>",
+              "summary": "Fix all of the following:\n  Focusable content should have tabindex=\"-1\", be removed from the DOM, or not be hidden with aria-hidden"
+            },
+            {
+              "target": "i:nth-child(5)",
+              "html": "<i tabindex=\"0\" role=\"none\" data-tabster-dummy=\"\" aria-hidden=\"true\" style=\"position: fixed; height: 1px; width: 1px; opacity: 0.001; z-index: -1; content-visibility: hidden; top: 0px; left: 0px;\"></i>",
+              "summary": "Fix all of the following:\n  Focusable content should have tabindex=\"-1\", be removed from the DOM, or not be hidden with aria-hidden"
+            }
+          ]
+        },
+        {
+          "id": "label-content-name-mismatch",
+          "impact": "serious",
+          "help": "Elements must have their visible text as part of their accessible name",
+          "nodes": 2,
+          "targets": [
+            ".___1a0a8hx",
+            "#menu_r_b_"
+          ],
+          "details": [
+            {
+              "target": ".___1a0a8hx",
+              "html": "<button type=\"button\" class=\"fui-Button r1f29ykk ...\" aria-label=\"Repository: none\" role=\"button\" tabindex=\"0\" data-tabster=\"{\"restorer\":{\"type\":...\" aria-expanded=\"false\">",
+              "summary": "Fix any of the following:\n  Text inside the element is not included in the accessible name"
+            },
+            {
+              "target": "#menu_r_b_",
+              "html": "<button type=\"button\" class=\"fui-Button r1f29ykk ...\" aria-label=\"Model Sonnet 5.5, ef...\" aria-haspopup=\"menu\" id=\"menu_r_b_\">",
+              "summary": "Fix any of the following:\n  Text inside the element is not included in the accessible name"
+            }
+          ]
+        }
+      ],
+      "header": [],
+      "wider": []
+    },
+    {
+      "screen": "office",
+      "viewport": "tablet",
+      "theme": "light",
+      "errors": [],
+      "axe": [
+        {
+          "id": "aria-hidden-focus",
+          "impact": "serious",
+          "help": "ARIA hidden element must not be focusable or contain focusable elements",
+          "nodes": 2,
+          "targets": [
+            "i:nth-child(1)",
+            "i:nth-child(3)"
+          ],
+          "details": [
+            {
+              "target": "i:nth-child(1)",
+              "html": "<i tabindex=\"0\" role=\"none\" data-tabster-dummy=\"\" aria-hidden=\"true\" style=\"position: fixed; height: 1px; width: 1px; opacity: 0.001; z-index: -1; content-visibility: hidden; top: 0px; left: 0px;\"></i>",
+              "summary": "Fix all of the following:\n  Focusable content should have tabindex=\"-1\", be removed from the DOM, or not be hidden with aria-hidden"
+            },
+            {
+              "target": "i:nth-child(3)",
+              "html": "<i tabindex=\"0\" role=\"none\" data-tabster-dummy=\"\" aria-hidden=\"true\" style=\"position: fixed; height: 1px; width: 1px; opacity: 0.001; z-index: -1; content-visibility: hidden; top: 0px; left: 0px;\"></i>",
+              "summary": "Fix all of the following:\n  Focusable content should have tabindex=\"-1\", be removed from the DOM, or not be hidden with aria-hidden"
+            }
+          ]
+        }
+      ],
+      "header": [],
+      "wider": []
+    },
+    {
+      "screen": "workforce",
+      "viewport": "tablet",
+      "theme": "light",
+      "errors": [],
+      "axe": [
+        {
+          "id": "aria-hidden-focus",
+          "impact": "serious",
+          "help": "ARIA hidden element must not be focusable or contain focusable elements",
+          "nodes": 2,
+          "targets": [
+            "i:nth-child(1)",
+            "i:nth-child(3)"
+          ],
+          "details": [
+            {
+              "target": "i:nth-child(1)",
+              "html": "<i tabindex=\"0\" role=\"none\" data-tabster-dummy=\"\" aria-hidden=\"true\" style=\"position: fixed; height: 1px; width: 1px; opacity: 0.001; z-index: -1; content-visibility: hidden; top: 0px; left: 0px;\"></i>",
+              "summary": "Fix all of the following:\n  Focusable content should have tabindex=\"-1\", be removed from the DOM, or not be hidden with aria-hidden"
+            },
+            {
+              "target": "i:nth-child(3)",
+              "html": "<i tabindex=\"0\" role=\"none\" data-tabster-dummy=\"\" aria-hidden=\"true\" style=\"position: fixed; height: 1px; width: 1px; opacity: 0.001; z-index: -1; content-visibility: hidden; top: 0px; left: 0px;\"></i>",
+              "summary": "Fix all of the following:\n  Focusable content should have tabindex=\"-1\", be removed from the DOM, or not be hidden with aria-hidden"
+            }
+          ]
+        }
+      ],
+      "header": [],
+      "wider": []
+    },
+    {
+      "screen": "work",
+      "viewport": "tablet",
+      "theme": "light",
+      "errors": [],
+      "axe": [
+        {
+          "id": "aria-hidden-focus",
+          "impact": "serious",
+          "help": "ARIA hidden element must not be focusable or contain focusable elements",
+          "nodes": 4,
+          "targets": [
+            "body > i:nth-child(1)",
+            ".fui-TabList > i:nth-child(1)",
+            "i:nth-child(5)",
+            "i:nth-child(3)"
+          ],
+          "details": [
+            {
+              "target": "body > i:nth-child(1)",
+              "html": "<i tabindex=\"0\" role=\"none\" data-tabster-dummy=\"\" aria-hidden=\"true\" style=\"position: fixed; height: 1px; width: 1px; opacity: 0.001; z-index: -1; content-visibility: hidden; top: 0px; left: 0px;\"></i>",
+              "summary": "Fix all of the following:\n  Focusable content should have tabindex=\"-1\", be removed from the DOM, or not be hidden with aria-hidden"
+            },
+            {
+              "target": ".fui-TabList > i:nth-child(1)",
+              "html": "<i tabindex=\"0\" role=\"none\" data-tabster-dummy=\"\" aria-hidden=\"true\" style=\"position: fixed; height: 1px; width: 1px; opacity: 0.001; z-index: -1; content-visibility: hidden; top: 0px; left: 0px;\"></i>",
+              "summary": "Fix all of the following:\n  Focusable content should have tabindex=\"-1\", be removed from the DOM, or not be hidden with aria-hidden"
+            },
+            {
+              "target": "i:nth-child(5)",
+              "html": "<i tabindex=\"0\" role=\"none\" data-tabster-dummy=\"\" aria-hidden=\"true\" style=\"position: fixed; height: 1px; width: 1px; opacity: 0.001; z-index: -1; content-visibility: hidden; top: 0px; left: 0px;\"></i>",
+              "summary": "Fix all of the following:\n  Focusable content should have tabindex=\"-1\", be removed from the DOM, or not be hidden with aria-hidden"
+            },
+            {
+              "target": "i:nth-child(3)",
+              "html": "<i tabindex=\"0\" role=\"none\" data-tabster-dummy=\"\" aria-hidden=\"true\" style=\"position: fixed; height: 1px; width: 1px; opacity: 0.001; z-index: -1; content-visibility: hidden; top: 0px; left: 0px;\"></i>",
+              "summary": "Fix all of the following:\n  Focusable content should have tabindex=\"-1\", be removed from the DOM, or not be hidden with aria-hidden"
+            }
+          ]
+        }
+      ],
+      "header": [],
+      "wider": []
+    },
+    {
+      "screen": "needs-me",
+      "viewport": "tablet",
+      "theme": "light",
+      "errors": [],
+      "axe": [
+        {
+          "id": "aria-hidden-focus",
+          "impact": "serious",
+          "help": "ARIA hidden element must not be focusable or contain focusable elements",
+          "nodes": 4,
+          "targets": [
+            "body > i:nth-child(1)",
+            ".fui-TabList > i:nth-child(1)",
+            "i:nth-child(4)",
+            "i:nth-child(3)"
+          ],
+          "details": [
+            {
+              "target": "body > i:nth-child(1)",
+              "html": "<i tabindex=\"0\" role=\"none\" data-tabster-dummy=\"\" aria-hidden=\"true\" style=\"position: fixed; height: 1px; width: 1px; opacity: 0.001; z-index: -1; content-visibility: hidden; top: 0px; left: 0px;\"></i>",
+              "summary": "Fix all of the following:\n  Focusable content should have tabindex=\"-1\", be removed from the DOM, or not be hidden with aria-hidden"
+            },
+            {
+              "target": ".fui-TabList > i:nth-child(1)",
+              "html": "<i tabindex=\"0\" role=\"none\" data-tabster-dummy=\"\" aria-hidden=\"true\" style=\"position: fixed; height: 1px; width: 1px; opacity: 0.001; z-index: -1; content-visibility: hidden; top: 0px; left: 0px;\"></i>",
+              "summary": "Fix all of the following:\n  Focusable content should have tabindex=\"-1\", be removed from the DOM, or not be hidden with aria-hidden"
+            },
+            {
+              "target": "i:nth-child(4)",
+              "html": "<i tabindex=\"0\" role=\"none\" data-tabster-dummy=\"\" aria-hidden=\"true\" style=\"position: fixed; height: 1px; width: 1px; opacity: 0.001; z-index: -1; content-visibility: hidden; top: 0px; left: 0px;\"></i>",
+              "summary": "Fix all of the following:\n  Focusable content should have tabindex=\"-1\", be removed from the DOM, or not be hidden with aria-hidden"
+            },
+            {
+              "target": "i:nth-child(3)",
+              "html": "<i tabindex=\"0\" role=\"none\" data-tabster-dummy=\"\" aria-hidden=\"true\" style=\"position: fixed; height: 1px; width: 1px; opacity: 0.001; z-index: -1; content-visibility: hidden; top: 0px; left: 0px;\"></i>",
+              "summary": "Fix all of the following:\n  Focusable content should have tabindex=\"-1\", be removed from the DOM, or not be hidden with aria-hidden"
+            }
+          ]
+        }
+      ],
+      "header": [],
+      "wider": []
+    },
+    {
+      "screen": "mission",
+      "viewport": "tablet",
+      "theme": "light",
+      "errors": [],
+      "axe": [
+        {
+          "id": "aria-hidden-focus",
+          "impact": "serious",
+          "help": "ARIA hidden element must not be focusable or contain focusable elements",
+          "nodes": 4,
+          "targets": [
+            "body > i:nth-child(1)",
+            ".fui-TabList > i:nth-child(1)",
+            "i:nth-child(5)",
+            "i:nth-child(3)"
+          ],
+          "details": [
+            {
+              "target": "body > i:nth-child(1)",
+              "html": "<i tabindex=\"0\" role=\"none\" data-tabster-dummy=\"\" aria-hidden=\"true\" style=\"position: fixed; height: 1px; width: 1px; opacity: 0.001; z-index: -1; content-visibility: hidden; top: 0px; left: 0px;\"></i>",
+              "summary": "Fix all of the following:\n  Focusable content should have tabindex=\"-1\", be removed from the DOM, or not be hidden with aria-hidden"
+            },
+            {
+              "target": ".fui-TabList > i:nth-child(1)",
+              "html": "<i tabindex=\"0\" role=\"none\" data-tabster-dummy=\"\" aria-hidden=\"true\" style=\"position: fixed; height: 1px; width: 1px; opacity: 0.001; z-index: -1; content-visibility: hidden; top: 0px; left: 0px;\"></i>",
+              "summary": "Fix all of the following:\n  Focusable content should have tabindex=\"-1\", be removed from the DOM, or not be hidden with aria-hidden"
+            },
+            {
+              "target": "i:nth-child(5)",
+              "html": "<i tabindex=\"0\" role=\"none\" data-tabster-dummy=\"\" aria-hidden=\"true\" style=\"position: fixed; height: 1px; width: 1px; opacity: 0.001; z-index: -1; content-visibility: hidden; top: 0px; left: 0px;\"></i>",
+              "summary": "Fix all of the following:\n  Focusable content should have tabindex=\"-1\", be removed from the DOM, or not be hidden with aria-hidden"
+            },
+            {
+              "target": "i:nth-child(3)",
+              "html": "<i tabindex=\"0\" role=\"none\" data-tabster-dummy=\"\" aria-hidden=\"true\" style=\"position: fixed; height: 1px; width: 1px; opacity: 0.001; z-index: -1; content-visibility: hidden; top: 0px; left: 0px;\"></i>",
+              "summary": "Fix all of the following:\n  Focusable content should have tabindex=\"-1\", be removed from the DOM, or not be hidden with aria-hidden"
+            }
+          ]
+        },
+        {
+          "id": "label-content-name-mismatch",
+          "impact": "serious",
+          "help": "Elements must have their visible text as part of their accessible name",
+          "nodes": 1,
+          "targets": [
+            ".___m9vgzs0"
+          ],
+          "details": [
+            {
+              "target": ".___m9vgzs0",
+              "html": "<li role=\"treeitem\" aria-expanded=\"true\" aria-level=\"1\" aria-label=\"Market summary\" class=\"___m9vgzs0 f10pi13n fy77jfu\">",
+              "summary": "Fix any of the following:\n  Text inside the element is not included in the accessible name"
+            }
+          ]
+        }
+      ],
+      "header": [],
+      "wider": []
+    },
+    {
+      "screen": "employee-manager",
+      "viewport": "tablet",
+      "theme": "light",
+      "errors": [],
+      "axe": [
+        {
+          "id": "aria-hidden-focus",
+          "impact": "serious",
+          "help": "ARIA hidden element must not be focusable or contain focusable elements",
+          "nodes": 4,
+          "targets": [
+            "body > i:nth-child(1)",
+            ".fui-TabList > i:nth-child(1)",
+            "i:nth-child(8)",
+            "i:nth-child(3)"
+          ],
+          "details": [
+            {
+              "target": "body > i:nth-child(1)",
+              "html": "<i tabindex=\"0\" role=\"none\" data-tabster-dummy=\"\" aria-hidden=\"true\" style=\"position: fixed; height: 1px; width: 1px; opacity: 0.001; z-index: -1; content-visibility: hidden; top: 0px; left: 0px;\"></i>",
+              "summary": "Fix all of the following:\n  Focusable content should have tabindex=\"-1\", be removed from the DOM, or not be hidden with aria-hidden"
+            },
+            {
+              "target": ".fui-TabList > i:nth-child(1)",
+              "html": "<i tabindex=\"0\" role=\"none\" data-tabster-dummy=\"\" aria-hidden=\"true\" style=\"position: fixed; height: 1px; width: 1px; opacity: 0.001; z-index: -1; content-visibility: hidden; top: 0px; left: 0px;\"></i>",
+              "summary": "Fix all of the following:\n  Focusable content should have tabindex=\"-1\", be removed from the DOM, or not be hidden with aria-hidden"
+            },
+            {
+              "target": "i:nth-child(8)",
+              "html": "<i tabindex=\"0\" role=\"none\" data-tabster-dummy=\"\" aria-hidden=\"true\" style=\"position: fixed; height: 1px; width: 1px; opacity: 0.001; z-index: -1; content-visibility: hidden; top: 0px; left: 0px;\"></i>",
+              "summary": "Fix all of the following:\n  Focusable content should have tabindex=\"-1\", be removed from the DOM, or not be hidden with aria-hidden"
+            },
+            {
+              "target": "i:nth-child(3)",
+              "html": "<i tabindex=\"0\" role=\"none\" data-tabster-dummy=\"\" aria-hidden=\"true\" style=\"position: fixed; height: 1px; width: 1px; opacity: 0.001; z-index: -1; content-visibility: hidden; top: 0px; left: 0px;\"></i>",
+              "summary": "Fix all of the following:\n  Focusable content should have tabindex=\"-1\", be removed from the DOM, or not be hidden with aria-hidden"
+            }
+          ]
+        }
+      ],
+      "header": [],
+      "wider": []
+    },
+    {
+      "screen": "employee-part",
+      "viewport": "tablet",
+      "theme": "light",
+      "errors": [],
+      "axe": [
+        {
+          "id": "aria-hidden-focus",
+          "impact": "serious",
+          "help": "ARIA hidden element must not be focusable or contain focusable elements",
+          "nodes": 4,
+          "targets": [
+            "body > i:nth-child(1)",
+            ".fui-TabList > i:nth-child(1)",
+            "i:nth-child(8)",
+            "i:nth-child(3)"
+          ],
+          "details": [
+            {
+              "target": "body > i:nth-child(1)",
+              "html": "<i tabindex=\"0\" role=\"none\" data-tabster-dummy=\"\" aria-hidden=\"true\" style=\"position: fixed; height: 1px; width: 1px; opacity: 0.001; z-index: -1; content-visibility: hidden; top: 0px; left: 0px;\"></i>",
+              "summary": "Fix all of the following:\n  Focusable content should have tabindex=\"-1\", be removed from the DOM, or not be hidden with aria-hidden"
+            },
+            {
+              "target": ".fui-TabList > i:nth-child(1)",
+              "html": "<i tabindex=\"0\" role=\"none\" data-tabster-dummy=\"\" aria-hidden=\"true\" style=\"position: fixed; height: 1px; width: 1px; opacity: 0.001; z-index: -1; content-visibility: hidden; top: 0px; left: 0px;\"></i>",
+              "summary": "Fix all of the following:\n  Focusable content should have tabindex=\"-1\", be removed from the DOM, or not be hidden with aria-hidden"
+            },
+            {
+              "target": "i:nth-child(8)",
+              "html": "<i tabindex=\"0\" role=\"none\" data-tabster-dummy=\"\" aria-hidden=\"true\" style=\"position: fixed; height: 1px; width: 1px; opacity: 0.001; z-index: -1; content-visibility: hidden; top: 0px; left: 0px;\"></i>",
+              "summary": "Fix all of the following:\n  Focusable content should have tabindex=\"-1\", be removed from the DOM, or not be hidden with aria-hidden"
+            },
+            {
+              "target": "i:nth-child(3)",
+              "html": "<i tabindex=\"0\" role=\"none\" data-tabster-dummy=\"\" aria-hidden=\"true\" style=\"position: fixed; height: 1px; width: 1px; opacity: 0.001; z-index: -1; content-visibility: hidden; top: 0px; left: 0px;\"></i>",
+              "summary": "Fix all of the following:\n  Focusable content should have tabindex=\"-1\", be removed from the DOM, or not be hidden with aria-hidden"
+            }
+          ]
+        }
+      ],
+      "header": [],
+      "wider": []
+    },
+    {
+      "screen": "automation",
+      "viewport": "tablet",
+      "theme": "light",
+      "errors": [],
+      "axe": [
+        {
+          "id": "aria-hidden-focus",
+          "impact": "serious",
+          "help": "ARIA hidden element must not be focusable or contain focusable elements",
+          "nodes": 2,
+          "targets": [
+            "i:nth-child(1)",
+            "i:nth-child(3)"
+          ],
+          "details": [
+            {
+              "target": "i:nth-child(1)",
+              "html": "<i tabindex=\"0\" role=\"none\" data-tabster-dummy=\"\" aria-hidden=\"true\" style=\"position: fixed; height: 1px; width: 1px; opacity: 0.001; z-index: -1; content-visibility: hidden; top: 0px; left: 0px;\"></i>",
+              "summary": "Fix all of the following:\n  Focusable content should have tabindex=\"-1\", be removed from the DOM, or not be hidden with aria-hidden"
+            },
+            {
+              "target": "i:nth-child(3)",
+              "html": "<i tabindex=\"0\" role=\"none\" data-tabster-dummy=\"\" aria-hidden=\"true\" style=\"position: fixed; height: 1px; width: 1px; opacity: 0.001; z-index: -1; content-visibility: hidden; top: 0px; left: 0px;\"></i>",
+              "summary": "Fix all of the following:\n  Focusable content should have tabindex=\"-1\", be removed from the DOM, or not be hidden with aria-hidden"
+            }
+          ]
+        }
+      ],
+      "header": [],
+      "wider": []
+    },
+    {
+      "screen": "schedules",
+      "viewport": "tablet",
+      "theme": "light",
+      "errors": [],
+      "axe": [
+        {
+          "id": "aria-hidden-focus",
+          "impact": "serious",
+          "help": "ARIA hidden element must not be focusable or contain focusable elements",
+          "nodes": 2,
+          "targets": [
+            "i:nth-child(1)",
+            "i:nth-child(3)"
+          ],
+          "details": [
+            {
+              "target": "i:nth-child(1)",
+              "html": "<i tabindex=\"0\" role=\"none\" data-tabster-dummy=\"\" aria-hidden=\"true\" style=\"position: fixed; height: 1px; width: 1px; opacity: 0.001; z-index: -1; content-visibility: hidden; top: 0px; left: 0px;\"></i>",
+              "summary": "Fix all of the following:\n  Focusable content should have tabindex=\"-1\", be removed from the DOM, or not be hidden with aria-hidden"
+            },
+            {
+              "target": "i:nth-child(3)",
+              "html": "<i tabindex=\"0\" role=\"none\" data-tabster-dummy=\"\" aria-hidden=\"true\" style=\"position: fixed; height: 1px; width: 1px; opacity: 0.001; z-index: -1; content-visibility: hidden; top: 0px; left: 0px;\"></i>",
+              "summary": "Fix all of the following:\n  Focusable content should have tabindex=\"-1\", be removed from the DOM, or not be hidden with aria-hidden"
+            }
+          ]
+        }
+      ],
+      "header": [],
+      "wider": []
+    },
+    {
+      "screen": "objectives",
+      "viewport": "tablet",
+      "theme": "light",
+      "errors": [],
+      "axe": [
+        {
+          "id": "aria-hidden-focus",
+          "impact": "serious",
+          "help": "ARIA hidden element must not be focusable or contain focusable elements",
+          "nodes": 2,
+          "targets": [
+            "i:nth-child(1)",
+            "i:nth-child(3)"
+          ],
+          "details": [
+            {
+              "target": "i:nth-child(1)",
+              "html": "<i tabindex=\"0\" role=\"none\" data-tabster-dummy=\"\" aria-hidden=\"true\" style=\"position: fixed; height: 1px; width: 1px; opacity: 0.001; z-index: -1; content-visibility: hidden; top: 0px; left: 0px;\"></i>",
+              "summary": "Fix all of the following:\n  Focusable content should have tabindex=\"-1\", be removed from the DOM, or not be hidden with aria-hidden"
+            },
+            {
+              "target": "i:nth-child(3)",
+              "html": "<i tabindex=\"0\" role=\"none\" data-tabster-dummy=\"\" aria-hidden=\"true\" style=\"position: fixed; height: 1px; width: 1px; opacity: 0.001; z-index: -1; content-visibility: hidden; top: 0px; left: 0px;\"></i>",
+              "summary": "Fix all of the following:\n  Focusable content should have tabindex=\"-1\", be removed from the DOM, or not be hidden with aria-hidden"
+            }
+          ]
+        }
+      ],
+      "header": [],
+      "wider": []
+    },
+    {
+      "screen": "reviews",
+      "viewport": "tablet",
+      "theme": "light",
+      "errors": [],
+      "axe": [
+        {
+          "id": "aria-hidden-focus",
+          "impact": "serious",
+          "help": "ARIA hidden element must not be focusable or contain focusable elements",
+          "nodes": 4,
+          "targets": [
+            "body > i:nth-child(1)",
+            ".fui-TabList > i:nth-child(1)",
+            "i:nth-child(5)",
+            "i:nth-child(3)"
+          ],
+          "details": [
+            {
+              "target": "body > i:nth-child(1)",
+              "html": "<i tabindex=\"0\" role=\"none\" data-tabster-dummy=\"\" aria-hidden=\"true\" style=\"position: fixed; height: 1px; width: 1px; opacity: 0.001; z-index: -1; content-visibility: hidden; top: 0px; left: 0px;\"></i>",
+              "summary": "Fix all of the following:\n  Focusable content should have tabindex=\"-1\", be removed from the DOM, or not be hidden with aria-hidden"
+            },
+            {
+              "target": ".fui-TabList > i:nth-child(1)",
+              "html": "<i tabindex=\"0\" role=\"none\" data-tabster-dummy=\"\" aria-hidden=\"true\" style=\"position: fixed; height: 1px; width: 1px; opacity: 0.001; z-index: -1; content-visibility: hidden; top: 0px; left: 0px;\"></i>",
+              "summary": "Fix all of the following:\n  Focusable content should have tabindex=\"-1\", be removed from the DOM, or not be hidden with aria-hidden"
+            },
+            {
+              "target": "i:nth-child(5)",
+              "html": "<i tabindex=\"0\" role=\"none\" data-tabster-dummy=\"\" aria-hidden=\"true\" style=\"position: fixed; height: 1px; width: 1px; opacity: 0.001; z-index: -1; content-visibility: hidden; top: 0px; left: 0px;\"></i>",
+              "summary": "Fix all of the following:\n  Focusable content should have tabindex=\"-1\", be removed from the DOM, or not be hidden with aria-hidden"
+            },
+            {
+              "target": "i:nth-child(3)",
+              "html": "<i tabindex=\"0\" role=\"none\" data-tabster-dummy=\"\" aria-hidden=\"true\" style=\"position: fixed; height: 1px; width: 1px; opacity: 0.001; z-index: -1; content-visibility: hidden; top: 0px; left: 0px;\"></i>",
+              "summary": "Fix all of the following:\n  Focusable content should have tabindex=\"-1\", be removed from the DOM, or not be hidden with aria-hidden"
+            }
+          ]
+        }
+      ],
+      "header": [],
+      "wider": []
+    },
+    {
+      "screen": "ceo-desk",
+      "viewport": "tablet",
+      "theme": "light",
+      "errors": [],
+      "axe": [
+        {
+          "id": "aria-hidden-focus",
+          "impact": "serious",
+          "help": "ARIA hidden element must not be focusable or contain focusable elements",
+          "nodes": 4,
+          "targets": [
+            "body > i:nth-child(1)",
+            ".fui-TabList > i:nth-child(1)",
+            "i:nth-child(7)",
+            "i:nth-child(3)"
+          ],
+          "details": [
+            {
+              "target": "body > i:nth-child(1)",
+              "html": "<i tabindex=\"0\" role=\"none\" data-tabster-dummy=\"\" aria-hidden=\"true\" style=\"position: fixed; height: 1px; width: 1px; opacity: 0.001; z-index: -1; content-visibility: hidden; top: 0px; left: 0px;\"></i>",
+              "summary": "Fix all of the following:\n  Focusable content should have tabindex=\"-1\", be removed from the DOM, or not be hidden with aria-hidden"
+            },
+            {
+              "target": ".fui-TabList > i:nth-child(1)",
+              "html": "<i tabindex=\"0\" role=\"none\" data-tabster-dummy=\"\" aria-hidden=\"true\" style=\"position: fixed; height: 1px; width: 1px; opacity: 0.001; z-index: -1; content-visibility: hidden; top: 0px; left: 0px;\"></i>",
+              "summary": "Fix all of the following:\n  Focusable content should have tabindex=\"-1\", be removed from the DOM, or not be hidden with aria-hidden"
+            },
+            {
+              "target": "i:nth-child(7)",
+              "html": "<i tabindex=\"0\" role=\"none\" data-tabster-dummy=\"\" aria-hidden=\"true\" style=\"position: fixed; height: 1px; width: 1px; opacity: 0.001; z-index: -1; content-visibility: hidden; top: 0px; left: 0px;\"></i>",
+              "summary": "Fix all of the following:\n  Focusable content should have tabindex=\"-1\", be removed from the DOM, or not be hidden with aria-hidden"
+            },
+            {
+              "target": "i:nth-child(3)",
+              "html": "<i tabindex=\"0\" role=\"none\" data-tabster-dummy=\"\" aria-hidden=\"true\" style=\"position: fixed; height: 1px; width: 1px; opacity: 0.001; z-index: -1; content-visibility: hidden; top: 0px; left: 0px;\"></i>",
+              "summary": "Fix all of the following:\n  Focusable content should have tabindex=\"-1\", be removed from the DOM, or not be hidden with aria-hidden"
+            }
+          ]
+        }
+      ],
+      "header": [],
+      "wider": []
+    },
+    {
+      "screen": "company-settings",
+      "viewport": "tablet",
+      "theme": "light",
+      "errors": [],
+      "axe": [
+        {
+          "id": "aria-hidden-focus",
+          "impact": "serious",
+          "help": "ARIA hidden element must not be focusable or contain focusable elements",
+          "nodes": 4,
+          "targets": [
+            "body > i:nth-child(1)",
+            ".fui-TabList > i:nth-child(1)",
+            "i:nth-child(8)",
+            "i:nth-child(3)"
+          ],
+          "details": [
+            {
+              "target": "body > i:nth-child(1)",
+              "html": "<i tabindex=\"0\" role=\"none\" data-tabster-dummy=\"\" aria-hidden=\"true\" style=\"position: fixed; height: 1px; width: 1px; opacity: 0.001; z-index: -1; content-visibility: hidden; top: 0px; left: 0px;\"></i>",
+              "summary": "Fix all of the following:\n  Focusable content should have tabindex=\"-1\", be removed from the DOM, or not be hidden with aria-hidden"
+            },
+            {
+              "target": ".fui-TabList > i:nth-child(1)",
+              "html": "<i tabindex=\"0\" role=\"none\" data-tabster-dummy=\"\" aria-hidden=\"true\" style=\"position: fixed; height: 1px; width: 1px; opacity: 0.001; z-index: -1; content-visibility: hidden; top: 0px; left: 0px;\"></i>",
+              "summary": "Fix all of the following:\n  Focusable content should have tabindex=\"-1\", be removed from the DOM, or not be hidden with aria-hidden"
+            },
+            {
+              "target": "i:nth-child(8)",
+              "html": "<i tabindex=\"0\" role=\"none\" data-tabster-dummy=\"\" aria-hidden=\"true\" style=\"position: fixed; height: 1px; width: 1px; opacity: 0.001; z-index: -1; content-visibility: hidden; top: 0px; left: 0px;\"></i>",
+              "summary": "Fix all of the following:\n  Focusable content should have tabindex=\"-1\", be removed from the DOM, or not be hidden with aria-hidden"
+            },
+            {
+              "target": "i:nth-child(3)",
+              "html": "<i tabindex=\"0\" role=\"none\" data-tabster-dummy=\"\" aria-hidden=\"true\" style=\"position: fixed; height: 1px; width: 1px; opacity: 0.001; z-index: -1; content-visibility: hidden; top: 0px; left: 0px;\"></i>",
+              "summary": "Fix all of the following:\n  Focusable content should have tabindex=\"-1\", be removed from the DOM, or not be hidden with aria-hidden"
+            }
+          ]
+        }
+      ],
+      "header": [],
+      "wider": []
+    },
+    {
+      "screen": "department-settings",
+      "viewport": "tablet",
+      "theme": "light",
+      "errors": [],
+      "axe": [
+        {
+          "id": "aria-hidden-focus",
+          "impact": "serious",
+          "help": "ARIA hidden element must not be focusable or contain focusable elements",
+          "nodes": 4,
+          "targets": [
+            "body > i:nth-child(1)",
+            ".fui-TabList > i:nth-child(1)",
+            "i:nth-child(8)",
+            "i:nth-child(3)"
+          ],
+          "details": [
+            {
+              "target": "body > i:nth-child(1)",
+              "html": "<i tabindex=\"0\" role=\"none\" data-tabster-dummy=\"\" aria-hidden=\"true\" style=\"position: fixed; height: 1px; width: 1px; opacity: 0.001; z-index: -1; content-visibility: hidden; top: 0px; left: 0px;\"></i>",
+              "summary": "Fix all of the following:\n  Focusable content should have tabindex=\"-1\", be removed from the DOM, or not be hidden with aria-hidden"
+            },
+            {
+              "target": ".fui-TabList > i:nth-child(1)",
+              "html": "<i tabindex=\"0\" role=\"none\" data-tabster-dummy=\"\" aria-hidden=\"true\" style=\"position: fixed; height: 1px; width: 1px; opacity: 0.001; z-index: -1; content-visibility: hidden; top: 0px; left: 0px;\"></i>",
+              "summary": "Fix all of the following:\n  Focusable content should have tabindex=\"-1\", be removed from the DOM, or not be hidden with aria-hidden"
+            },
+            {
+              "target": "i:nth-child(8)",
+              "html": "<i tabindex=\"0\" role=\"none\" data-tabster-dummy=\"\" aria-hidden=\"true\" style=\"position: fixed; height: 1px; width: 1px; opacity: 0.001; z-index: -1; content-visibility: hidden; top: 0px; left: 0px;\"></i>",
+              "summary": "Fix all of the following:\n  Focusable content should have tabindex=\"-1\", be removed from the DOM, or not be hidden with aria-hidden"
+            },
+            {
+              "target": "i:nth-child(3)",
+              "html": "<i tabindex=\"0\" role=\"none\" data-tabster-dummy=\"\" aria-hidden=\"true\" style=\"position: fixed; height: 1px; width: 1px; opacity: 0.001; z-index: -1; content-visibility: hidden; top: 0px; left: 0px;\"></i>",
+              "summary": "Fix all of the following:\n  Focusable content should have tabindex=\"-1\", be removed from the DOM, or not be hidden with aria-hidden"
+            }
+          ]
+        }
+      ],
+      "header": [],
+      "wider": []
+    },
+    {
+      "screen": "employee-repositories",
+      "viewport": "tablet",
+      "theme": "light",
+      "errors": [],
+      "axe": [
+        {
+          "id": "aria-hidden-focus",
+          "impact": "serious",
+          "help": "ARIA hidden element must not be focusable or contain focusable elements",
+          "nodes": 4,
+          "targets": [
+            "body > i:nth-child(1)",
+            ".fui-TabList > i:nth-child(1)",
+            "i:nth-child(8)",
+            "i:nth-child(3)"
+          ],
+          "details": [
+            {
+              "target": "body > i:nth-child(1)",
+              "html": "<i tabindex=\"0\" role=\"none\" data-tabster-dummy=\"\" aria-hidden=\"true\" style=\"position: fixed; height: 1px; width: 1px; opacity: 0.001; z-index: -1; content-visibility: hidden; top: 0px; left: 0px;\"></i>",
+              "summary": "Fix all of the following:\n  Focusable content should have tabindex=\"-1\", be removed from the DOM, or not be hidden with aria-hidden"
+            },
+            {
+              "target": ".fui-TabList > i:nth-child(1)",
+              "html": "<i tabindex=\"0\" role=\"none\" data-tabster-dummy=\"\" aria-hidden=\"true\" style=\"position: fixed; height: 1px; width: 1px; opacity: 0.001; z-index: -1; content-visibility: hidden; top: 0px; left: 0px;\"></i>",
+              "summary": "Fix all of the following:\n  Focusable content should have tabindex=\"-1\", be removed from the DOM, or not be hidden with aria-hidden"
+            },
+            {
+              "target": "i:nth-child(8)",
+              "html": "<i tabindex=\"0\" role=\"none\" data-tabster-dummy=\"\" aria-hidden=\"true\" style=\"position: fixed; height: 1px; width: 1px; opacity: 0.001; z-index: -1; content-visibility: hidden; top: 0px; left: 0px;\"></i>",
+              "summary": "Fix all of the following:\n  Focusable content should have tabindex=\"-1\", be removed from the DOM, or not be hidden with aria-hidden"
+            },
+            {
+              "target": "i:nth-child(3)",
+              "html": "<i tabindex=\"0\" role=\"none\" data-tabster-dummy=\"\" aria-hidden=\"true\" style=\"position: fixed; height: 1px; width: 1px; opacity: 0.001; z-index: -1; content-visibility: hidden; top: 0px; left: 0px;\"></i>",
+              "summary": "Fix all of the following:\n  Focusable content should have tabindex=\"-1\", be removed from the DOM, or not be hidden with aria-hidden"
+            }
+          ]
+        }
+      ],
+      "header": [],
+      "wider": []
+    },
+    {
+      "screen": "employee-access",
+      "viewport": "tablet",
+      "theme": "light",
+      "errors": [],
+      "axe": [
+        {
+          "id": "aria-hidden-focus",
+          "impact": "serious",
+          "help": "ARIA hidden element must not be focusable or contain focusable elements",
+          "nodes": 4,
+          "targets": [
+            "body > i:nth-child(1)",
+            ".fui-TabList > i:nth-child(1)",
+            "i:nth-child(8)",
+            "i:nth-child(3)"
+          ],
+          "details": [
+            {
+              "target": "body > i:nth-child(1)",
+              "html": "<i tabindex=\"0\" role=\"none\" data-tabster-dummy=\"\" aria-hidden=\"true\" style=\"position: fixed; height: 1px; width: 1px; opacity: 0.001; z-index: -1; content-visibility: hidden; top: 0px; left: 0px;\"></i>",
+              "summary": "Fix all of the following:\n  Focusable content should have tabindex=\"-1\", be removed from the DOM, or not be hidden with aria-hidden"
+            },
+            {
+              "target": ".fui-TabList > i:nth-child(1)",
+              "html": "<i tabindex=\"0\" role=\"none\" data-tabster-dummy=\"\" aria-hidden=\"true\" style=\"position: fixed; height: 1px; width: 1px; opacity: 0.001; z-index: -1; content-visibility: hidden; top: 0px; left: 0px;\"></i>",
+              "summary": "Fix all of the following:\n  Focusable content should have tabindex=\"-1\", be removed from the DOM, or not be hidden with aria-hidden"
+            },
+            {
+              "target": "i:nth-child(8)",
+              "html": "<i tabindex=\"0\" role=\"none\" data-tabster-dummy=\"\" aria-hidden=\"true\" style=\"position: fixed; height: 1px; width: 1px; opacity: 0.001; z-index: -1; content-visibility: hidden; top: 0px; left: 0px;\"></i>",
+              "summary": "Fix all of the following:\n  Focusable content should have tabindex=\"-1\", be removed from the DOM, or not be hidden with aria-hidden"
+            },
+            {
+              "target": "i:nth-child(3)",
+              "html": "<i tabindex=\"0\" role=\"none\" data-tabster-dummy=\"\" aria-hidden=\"true\" style=\"position: fixed; height: 1px; width: 1px; opacity: 0.001; z-index: -1; content-visibility: hidden; top: 0px; left: 0px;\"></i>",
+              "summary": "Fix all of the following:\n  Focusable content should have tabindex=\"-1\", be removed from the DOM, or not be hidden with aria-hidden"
+            }
+          ]
+        }
+      ],
+      "header": [],
+      "wider": []
+    },
+    {
+      "screen": "governance",
+      "viewport": "tablet",
+      "theme": "light",
+      "errors": [],
+      "axe": [
+        {
+          "id": "aria-hidden-focus",
+          "impact": "serious",
+          "help": "ARIA hidden element must not be focusable or contain focusable elements",
+          "nodes": 2,
+          "targets": [
+            "i:nth-child(1)",
+            "i:nth-child(3)"
+          ],
+          "details": [
+            {
+              "target": "i:nth-child(1)",
+              "html": "<i tabindex=\"0\" role=\"none\" data-tabster-dummy=\"\" aria-hidden=\"true\" style=\"position: fixed; height: 1px; width: 1px; opacity: 0.001; z-index: -1; content-visibility: hidden; top: 0px; left: 0px;\"></i>",
+              "summary": "Fix all of the following:\n  Focusable content should have tabindex=\"-1\", be removed from the DOM, or not be hidden with aria-hidden"
+            },
+            {
+              "target": "i:nth-child(3)",
+              "html": "<i tabindex=\"0\" role=\"none\" data-tabster-dummy=\"\" aria-hidden=\"true\" style=\"position: fixed; height: 1px; width: 1px; opacity: 0.001; z-index: -1; content-visibility: hidden; top: 0px; left: 0px;\"></i>",
+              "summary": "Fix all of the following:\n  Focusable content should have tabindex=\"-1\", be removed from the DOM, or not be hidden with aria-hidden"
+            }
+          ]
+        }
+      ],
+      "header": [],
+      "wider": []
+    },
+    {
+      "screen": "settings",
+      "viewport": "tablet",
+      "theme": "light",
+      "errors": [],
+      "axe": [
+        {
+          "id": "aria-hidden-focus",
+          "impact": "serious",
+          "help": "ARIA hidden element must not be focusable or contain focusable elements",
+          "nodes": 2,
+          "targets": [
+            "i:nth-child(1)",
+            "i:nth-child(5)"
+          ],
+          "details": [
+            {
+              "target": "i:nth-child(1)",
+              "html": "<i tabindex=\"0\" role=\"none\" data-tabster-dummy=\"\" aria-hidden=\"true\" style=\"position: fixed; height: 1px; width: 1px; opacity: 0.001; z-index: -1; content-visibility: hidden; top: 0px; left: 0px;\"></i>",
+              "summary": "Fix all of the following:\n  Focusable content should have tabindex=\"-1\", be removed from the DOM, or not be hidden with aria-hidden"
+            },
+            {
+              "target": "i:nth-child(5)",
+              "html": "<i tabindex=\"0\" role=\"none\" data-tabster-dummy=\"\" aria-hidden=\"true\" style=\"position: fixed; height: 1px; width: 1px; opacity: 0.001; z-index: -1; content-visibility: hidden; top: 0px; left: 0px;\"></i>",
+              "summary": "Fix all of the following:\n  Focusable content should have tabindex=\"-1\", be removed from the DOM, or not be hidden with aria-hidden"
+            }
+          ]
+        },
+        {
+          "id": "label-content-name-mismatch",
+          "impact": "serious",
+          "help": "Elements must have their visible text as part of their accessible name",
+          "nodes": 3,
+          "targets": [
+            "button[aria-label=\"Account and settings\"]",
+            ".___1a0a8hx",
+            "#menu_r_9_"
+          ],
+          "details": [
+            {
+              "target": "button[aria-label=\"Account and settings\"]",
+              "html": "<button type=\"button\" class=\"fui-Button r1f29ykk ...\" aria-label=\"Account and settings\">",
+              "summary": "Fix any of the following:\n  Text inside the element is not included in the accessible name"
+            },
+            {
+              "target": ".___1a0a8hx",
+              "html": "<button type=\"button\" class=\"fui-Button r1f29ykk ...\" aria-label=\"Repository: none\" role=\"button\" tabindex=\"0\" data-tabster=\"{\"restorer\":{\"type\":...\" aria-expanded=\"false\">",
+              "summary": "Fix any of the following:\n  Text inside the element is not included in the accessible name"
+            },
+            {
+              "target": "#menu_r_9_",
+              "html": "<button type=\"button\" class=\"fui-Button r1f29ykk ...\" aria-label=\"Model Sonnet 5.5, ef...\" aria-haspopup=\"menu\" id=\"menu_r_9_\">",
+              "summary": "Fix any of the following:\n  Text inside the element is not included in the accessible name"
+            }
+          ]
+        }
+      ],
+      "header": [],
+      "wider": []
+    },
+    {
+      "screen": "office",
+      "viewport": "mobile",
+      "theme": "light",
+      "errors": [],
+      "axe": [],
+      "header": [],
+      "wider": []
+    },
+    {
+      "screen": "workforce",
+      "viewport": "mobile",
+      "theme": "light",
+      "errors": [],
+      "axe": [],
+      "header": [],
+      "wider": []
+    },
+    {
+      "screen": "work",
+      "viewport": "mobile",
+      "theme": "light",
+      "errors": [],
+      "axe": [],
+      "header": [],
+      "wider": []
+    },
+    {
+      "screen": "needs-me",
+      "viewport": "mobile",
+      "theme": "light",
+      "errors": [],
+      "axe": [],
+      "header": [],
+      "wider": []
+    },
+    {
+      "screen": "mission",
+      "viewport": "mobile",
+      "theme": "light",
+      "errors": [],
+      "axe": [],
+      "header": [],
+      "wider": []
+    },
+    {
+      "screen": "employee-manager",
+      "viewport": "mobile",
+      "theme": "light",
+      "errors": [],
+      "axe": [],
+      "header": [],
+      "wider": []
+    },
+    {
+      "screen": "employee-part",
+      "viewport": "mobile",
+      "theme": "light",
+      "errors": [],
+      "axe": [],
+      "header": [],
+      "wider": []
+    },
+    {
+      "screen": "automation",
+      "viewport": "mobile",
+      "theme": "light",
+      "errors": [],
+      "axe": [],
+      "header": [],
+      "wider": []
+    },
+    {
+      "screen": "schedules",
+      "viewport": "mobile",
+      "theme": "light",
+      "errors": [],
+      "axe": [],
+      "header": [],
+      "wider": []
+    },
+    {
+      "screen": "objectives",
+      "viewport": "mobile",
+      "theme": "light",
+      "errors": [],
+      "axe": [],
+      "header": [],
+      "wider": []
+    },
+    {
+      "screen": "reviews",
+      "viewport": "mobile",
+      "theme": "light",
+      "errors": [],
+      "axe": [],
+      "header": [],
+      "wider": []
+    },
+    {
+      "screen": "ceo-desk",
+      "viewport": "mobile",
+      "theme": "light",
+      "errors": [],
+      "axe": [],
+      "header": [],
+      "wider": []
+    },
+    {
+      "screen": "company-settings",
+      "viewport": "mobile",
+      "theme": "light",
+      "errors": [],
+      "axe": [],
+      "header": [],
+      "wider": []
+    },
+    {
+      "screen": "department-settings",
+      "viewport": "mobile",
+      "theme": "light",
+      "errors": [],
+      "axe": [],
+      "header": [],
+      "wider": []
+    },
+    {
+      "screen": "employee-repositories",
+      "viewport": "mobile",
+      "theme": "light",
+      "errors": [],
+      "axe": [],
+      "header": [],
+      "wider": []
+    },
+    {
+      "screen": "employee-access",
+      "viewport": "mobile",
+      "theme": "light",
+      "errors": [],
+      "axe": [],
+      "header": [],
+      "wider": []
+    },
+    {
+      "screen": "governance",
+      "viewport": "mobile",
+      "theme": "light",
+      "errors": [],
+      "axe": [],
+      "header": [],
+      "wider": []
+    },
+    {
+      "screen": "settings",
+      "viewport": "mobile",
+      "theme": "light",
+      "errors": [],
+      "axe": [
+        {
+          "id": "label-content-name-mismatch",
+          "impact": "serious",
+          "help": "Elements must have their visible text as part of their accessible name",
+          "nodes": 3,
+          "targets": [
+            "button[aria-label=\"Account and settings\"]",
+            ".___clmgih0",
+            ".___1p9l3d4.f1dmdbja.f18p0k4z:nth-child(2)"
+          ],
+          "details": [
+            {
+              "target": "button[aria-label=\"Account and settings\"]",
+              "html": "<button type=\"button\" class=\"fui-Button r1f29ykk ...\" aria-label=\"Account and settings\">",
+              "summary": "Fix any of the following:\n  Text inside the element is not included in the accessible name"
+            },
+            {
+              "target": ".___clmgih0",
+              "html": "<button type=\"button\" class=\"fui-Button r1f29ykk ...\" aria-label=\"Repository: none\">",
+              "summary": "Fix any of the following:\n  Text inside the element is not included in the accessible name"
+            },
+            {
+              "target": ".___1p9l3d4.f1dmdbja.f18p0k4z:nth-child(2)",
+              "html": "<button type=\"button\" class=\"fui-Button r1f29ykk ...\" aria-label=\"Model Sonnet 5.5, ef...\">",
+              "summary": "Fix any of the following:\n  Text inside the element is not included in the accessible name"
+            }
+          ]
+        }
+      ],
+      "header": [],
+      "wider": []
+    },
+    {
+      "screen": "office",
+      "viewport": "desktop",
+      "theme": "dark",
+      "errors": [],
+      "axe": [
+        {
+          "id": "aria-hidden-focus",
+          "impact": "serious",
+          "help": "ARIA hidden element must not be focusable or contain focusable elements",
+          "nodes": 2,
+          "targets": [
+            "i:nth-child(1)",
+            "i:nth-child(3)"
+          ],
+          "details": [
+            {
+              "target": "i:nth-child(1)",
+              "html": "<i tabindex=\"0\" role=\"none\" data-tabster-dummy=\"\" aria-hidden=\"true\" style=\"position: fixed; height: 1px; width: 1px; opacity: 0.001; z-index: -1; content-visibility: hidden; top: 0px; left: 0px;\"></i>",
+              "summary": "Fix all of the following:\n  Focusable content should have tabindex=\"-1\", be removed from the DOM, or not be hidden with aria-hidden"
+            },
+            {
+              "target": "i:nth-child(3)",
+              "html": "<i tabindex=\"0\" role=\"none\" data-tabster-dummy=\"\" aria-hidden=\"true\" style=\"position: fixed; height: 1px; width: 1px; opacity: 0.001; z-index: -1; content-visibility: hidden; top: 0px; left: 0px;\"></i>",
+              "summary": "Fix all of the following:\n  Focusable content should have tabindex=\"-1\", be removed from the DOM, or not be hidden with aria-hidden"
+            }
+          ]
+        }
+      ],
+      "header": [],
+      "wider": []
+    },
+    {
+      "screen": "workforce",
+      "viewport": "desktop",
+      "theme": "dark",
+      "errors": [],
+      "axe": [
+        {
+          "id": "aria-hidden-focus",
+          "impact": "serious",
+          "help": "ARIA hidden element must not be focusable or contain focusable elements",
+          "nodes": 2,
+          "targets": [
+            "i:nth-child(1)",
+            "i:nth-child(3)"
+          ],
+          "details": [
+            {
+              "target": "i:nth-child(1)",
+              "html": "<i tabindex=\"0\" role=\"none\" data-tabster-dummy=\"\" aria-hidden=\"true\" style=\"position: fixed; height: 1px; width: 1px; opacity: 0.001; z-index: -1; content-visibility: hidden; top: 0px; left: 0px;\"></i>",
+              "summary": "Fix all of the following:\n  Focusable content should have tabindex=\"-1\", be removed from the DOM, or not be hidden with aria-hidden"
+            },
+            {
+              "target": "i:nth-child(3)",
+              "html": "<i tabindex=\"0\" role=\"none\" data-tabster-dummy=\"\" aria-hidden=\"true\" style=\"position: fixed; height: 1px; width: 1px; opacity: 0.001; z-index: -1; content-visibility: hidden; top: 0px; left: 0px;\"></i>",
+              "summary": "Fix all of the following:\n  Focusable content should have tabindex=\"-1\", be removed from the DOM, or not be hidden with aria-hidden"
+            }
+          ]
+        }
+      ],
+      "header": [],
+      "wider": []
+    },
+    {
+      "screen": "work",
+      "viewport": "desktop",
+      "theme": "dark",
+      "errors": [],
+      "axe": [
+        {
+          "id": "aria-hidden-focus",
+          "impact": "serious",
+          "help": "ARIA hidden element must not be focusable or contain focusable elements",
+          "nodes": 4,
+          "targets": [
+            "body > i:nth-child(1)",
+            ".fui-TabList > i:nth-child(1)",
+            "i:nth-child(5)",
+            "i:nth-child(3)"
+          ],
+          "details": [
+            {
+              "target": "body > i:nth-child(1)",
+              "html": "<i tabindex=\"0\" role=\"none\" data-tabster-dummy=\"\" aria-hidden=\"true\" style=\"position: fixed; height: 1px; width: 1px; opacity: 0.001; z-index: -1; content-visibility: hidden; top: 0px; left: 0px;\"></i>",
+              "summary": "Fix all of the following:\n  Focusable content should have tabindex=\"-1\", be removed from the DOM, or not be hidden with aria-hidden"
+            },
+            {
+              "target": ".fui-TabList > i:nth-child(1)",
+              "html": "<i tabindex=\"0\" role=\"none\" data-tabster-dummy=\"\" aria-hidden=\"true\" style=\"position: fixed; height: 1px; width: 1px; opacity: 0.001; z-index: -1; content-visibility: hidden; top: 0px; left: 0px;\"></i>",
+              "summary": "Fix all of the following:\n  Focusable content should have tabindex=\"-1\", be removed from the DOM, or not be hidden with aria-hidden"
+            },
+            {
+              "target": "i:nth-child(5)",
+              "html": "<i tabindex=\"0\" role=\"none\" data-tabster-dummy=\"\" aria-hidden=\"true\" style=\"position: fixed; height: 1px; width: 1px; opacity: 0.001; z-index: -1; content-visibility: hidden; top: 0px; left: 0px;\"></i>",
+              "summary": "Fix all of the following:\n  Focusable content should have tabindex=\"-1\", be removed from the DOM, or not be hidden with aria-hidden"
+            },
+            {
+              "target": "i:nth-child(3)",
+              "html": "<i tabindex=\"0\" role=\"none\" data-tabster-dummy=\"\" aria-hidden=\"true\" style=\"position: fixed; height: 1px; width: 1px; opacity: 0.001; z-index: -1; content-visibility: hidden; top: 0px; left: 0px;\"></i>",
+              "summary": "Fix all of the following:\n  Focusable content should have tabindex=\"-1\", be removed from the DOM, or not be hidden with aria-hidden"
+            }
+          ]
+        }
+      ],
+      "header": [],
+      "wider": []
+    },
+    {
+      "screen": "needs-me",
+      "viewport": "desktop",
+      "theme": "dark",
+      "errors": [],
+      "axe": [
+        {
+          "id": "aria-hidden-focus",
+          "impact": "serious",
+          "help": "ARIA hidden element must not be focusable or contain focusable elements",
+          "nodes": 4,
+          "targets": [
+            "body > i:nth-child(1)",
+            ".fui-TabList > i:nth-child(1)",
+            "i:nth-child(4)",
+            "i:nth-child(3)"
+          ],
+          "details": [
+            {
+              "target": "body > i:nth-child(1)",
+              "html": "<i tabindex=\"0\" role=\"none\" data-tabster-dummy=\"\" aria-hidden=\"true\" style=\"position: fixed; height: 1px; width: 1px; opacity: 0.001; z-index: -1; content-visibility: hidden; top: 0px; left: 0px;\"></i>",
+              "summary": "Fix all of the following:\n  Focusable content should have tabindex=\"-1\", be removed from the DOM, or not be hidden with aria-hidden"
+            },
+            {
+              "target": ".fui-TabList > i:nth-child(1)",
+              "html": "<i tabindex=\"0\" role=\"none\" data-tabster-dummy=\"\" aria-hidden=\"true\" style=\"position: fixed; height: 1px; width: 1px; opacity: 0.001; z-index: -1; content-visibility: hidden; top: 0px; left: 0px;\"></i>",
+              "summary": "Fix all of the following:\n  Focusable content should have tabindex=\"-1\", be removed from the DOM, or not be hidden with aria-hidden"
+            },
+            {
+              "target": "i:nth-child(4)",
+              "html": "<i tabindex=\"0\" role=\"none\" data-tabster-dummy=\"\" aria-hidden=\"true\" style=\"position: fixed; height: 1px; width: 1px; opacity: 0.001; z-index: -1; content-visibility: hidden; top: 0px; left: 0px;\"></i>",
+              "summary": "Fix all of the following:\n  Focusable content should have tabindex=\"-1\", be removed from the DOM, or not be hidden with aria-hidden"
+            },
+            {
+              "target": "i:nth-child(3)",
+              "html": "<i tabindex=\"0\" role=\"none\" data-tabster-dummy=\"\" aria-hidden=\"true\" style=\"position: fixed; height: 1px; width: 1px; opacity: 0.001; z-index: -1; content-visibility: hidden; top: 0px; left: 0px;\"></i>",
+              "summary": "Fix all of the following:\n  Focusable content should have tabindex=\"-1\", be removed from the DOM, or not be hidden with aria-hidden"
+            }
+          ]
+        }
+      ],
+      "header": [],
+      "wider": []
+    },
+    {
+      "screen": "mission",
+      "viewport": "desktop",
+      "theme": "dark",
+      "errors": [],
+      "axe": [
+        {
+          "id": "aria-hidden-focus",
+          "impact": "serious",
+          "help": "ARIA hidden element must not be focusable or contain focusable elements",
+          "nodes": 4,
+          "targets": [
+            "body > i:nth-child(1)",
+            ".fui-TabList > i:nth-child(1)",
+            "i:nth-child(5)",
+            "i:nth-child(3)"
+          ],
+          "details": [
+            {
+              "target": "body > i:nth-child(1)",
+              "html": "<i tabindex=\"0\" role=\"none\" data-tabster-dummy=\"\" aria-hidden=\"true\" style=\"position: fixed; height: 1px; width: 1px; opacity: 0.001; z-index: -1; content-visibility: hidden; top: 0px; left: 0px;\"></i>",
+              "summary": "Fix all of the following:\n  Focusable content should have tabindex=\"-1\", be removed from the DOM, or not be hidden with aria-hidden"
+            },
+            {
+              "target": ".fui-TabList > i:nth-child(1)",
+              "html": "<i tabindex=\"0\" role=\"none\" data-tabster-dummy=\"\" aria-hidden=\"true\" style=\"position: fixed; height: 1px; width: 1px; opacity: 0.001; z-index: -1; content-visibility: hidden; top: 0px; left: 0px;\"></i>",
+              "summary": "Fix all of the following:\n  Focusable content should have tabindex=\"-1\", be removed from the DOM, or not be hidden with aria-hidden"
+            },
+            {
+              "target": "i:nth-child(5)",
+              "html": "<i tabindex=\"0\" role=\"none\" data-tabster-dummy=\"\" aria-hidden=\"true\" style=\"position: fixed; height: 1px; width: 1px; opacity: 0.001; z-index: -1; content-visibility: hidden; top: 0px; left: 0px;\"></i>",
+              "summary": "Fix all of the following:\n  Focusable content should have tabindex=\"-1\", be removed from the DOM, or not be hidden with aria-hidden"
+            },
+            {
+              "target": "i:nth-child(3)",
+              "html": "<i tabindex=\"0\" role=\"none\" data-tabster-dummy=\"\" aria-hidden=\"true\" style=\"position: fixed; height: 1px; width: 1px; opacity: 0.001; z-index: -1; content-visibility: hidden; top: 0px; left: 0px;\"></i>",
+              "summary": "Fix all of the following:\n  Focusable content should have tabindex=\"-1\", be removed from the DOM, or not be hidden with aria-hidden"
+            }
+          ]
+        }
+      ],
+      "header": [],
+      "wider": []
+    },
+    {
+      "screen": "employee-manager",
+      "viewport": "desktop",
+      "theme": "dark",
+      "errors": [],
+      "axe": [
+        {
+          "id": "aria-hidden-focus",
+          "impact": "serious",
+          "help": "ARIA hidden element must not be focusable or contain focusable elements",
+          "nodes": 4,
+          "targets": [
+            "body > i:nth-child(1)",
+            ".fui-TabList > i:nth-child(1)",
+            "i:nth-child(8)",
+            "i:nth-child(3)"
+          ],
+          "details": [
+            {
+              "target": "body > i:nth-child(1)",
+              "html": "<i tabindex=\"0\" role=\"none\" data-tabster-dummy=\"\" aria-hidden=\"true\" style=\"position: fixed; height: 1px; width: 1px; opacity: 0.001; z-index: -1; content-visibility: hidden; top: 0px; left: 0px;\"></i>",
+              "summary": "Fix all of the following:\n  Focusable content should have tabindex=\"-1\", be removed from the DOM, or not be hidden with aria-hidden"
+            },
+            {
+              "target": ".fui-TabList > i:nth-child(1)",
+              "html": "<i tabindex=\"0\" role=\"none\" data-tabster-dummy=\"\" aria-hidden=\"true\" style=\"position: fixed; height: 1px; width: 1px; opacity: 0.001; z-index: -1; content-visibility: hidden; top: 0px; left: 0px;\"></i>",
+              "summary": "Fix all of the following:\n  Focusable content should have tabindex=\"-1\", be removed from the DOM, or not be hidden with aria-hidden"
+            },
+            {
+              "target": "i:nth-child(8)",
+              "html": "<i tabindex=\"0\" role=\"none\" data-tabster-dummy=\"\" aria-hidden=\"true\" style=\"position: fixed; height: 1px; width: 1px; opacity: 0.001; z-index: -1; content-visibility: hidden; top: 0px; left: 0px;\"></i>",
+              "summary": "Fix all of the following:\n  Focusable content should have tabindex=\"-1\", be removed from the DOM, or not be hidden with aria-hidden"
+            },
+            {
+              "target": "i:nth-child(3)",
+              "html": "<i tabindex=\"0\" role=\"none\" data-tabster-dummy=\"\" aria-hidden=\"true\" style=\"position: fixed; height: 1px; width: 1px; opacity: 0.001; z-index: -1; content-visibility: hidden; top: 0px; left: 0px;\"></i>",
+              "summary": "Fix all of the following:\n  Focusable content should have tabindex=\"-1\", be removed from the DOM, or not be hidden with aria-hidden"
+            }
+          ]
+        }
+      ],
+      "header": [],
+      "wider": []
+    },
+    {
+      "screen": "employee-part",
+      "viewport": "desktop",
+      "theme": "dark",
+      "errors": [],
+      "axe": [
+        {
+          "id": "aria-hidden-focus",
+          "impact": "serious",
+          "help": "ARIA hidden element must not be focusable or contain focusable elements",
+          "nodes": 4,
+          "targets": [
+            "body > i:nth-child(1)",
+            ".fui-TabList > i:nth-child(1)",
+            "i:nth-child(8)",
+            "i:nth-child(3)"
+          ],
+          "details": [
+            {
+              "target": "body > i:nth-child(1)",
+              "html": "<i tabindex=\"0\" role=\"none\" data-tabster-dummy=\"\" aria-hidden=\"true\" style=\"position: fixed; height: 1px; width: 1px; opacity: 0.001; z-index: -1; content-visibility: hidden; top: 0px; left: 0px;\"></i>",
+              "summary": "Fix all of the following:\n  Focusable content should have tabindex=\"-1\", be removed from the DOM, or not be hidden with aria-hidden"
+            },
+            {
+              "target": ".fui-TabList > i:nth-child(1)",
+              "html": "<i tabindex=\"0\" role=\"none\" data-tabster-dummy=\"\" aria-hidden=\"true\" style=\"position: fixed; height: 1px; width: 1px; opacity: 0.001; z-index: -1; content-visibility: hidden; top: 0px; left: 0px;\"></i>",
+              "summary": "Fix all of the following:\n  Focusable content should have tabindex=\"-1\", be removed from the DOM, or not be hidden with aria-hidden"
+            },
+            {
+              "target": "i:nth-child(8)",
+              "html": "<i tabindex=\"0\" role=\"none\" data-tabster-dummy=\"\" aria-hidden=\"true\" style=\"position: fixed; height: 1px; width: 1px; opacity: 0.001; z-index: -1; content-visibility: hidden; top: 0px; left: 0px;\"></i>",
+              "summary": "Fix all of the following:\n  Focusable content should have tabindex=\"-1\", be removed from the DOM, or not be hidden with aria-hidden"
+            },
+            {
+              "target": "i:nth-child(3)",
+              "html": "<i tabindex=\"0\" role=\"none\" data-tabster-dummy=\"\" aria-hidden=\"true\" style=\"position: fixed; height: 1px; width: 1px; opacity: 0.001; z-index: -1; content-visibility: hidden; top: 0px; left: 0px;\"></i>",
+              "summary": "Fix all of the following:\n  Focusable content should have tabindex=\"-1\", be removed from the DOM, or not be hidden with aria-hidden"
+            }
+          ]
+        }
+      ],
+      "header": [],
+      "wider": []
+    },
+    {
+      "screen": "automation",
+      "viewport": "desktop",
+      "theme": "dark",
+      "errors": [],
+      "axe": [
+        {
+          "id": "aria-hidden-focus",
+          "impact": "serious",
+          "help": "ARIA hidden element must not be focusable or contain focusable elements",
+          "nodes": 2,
+          "targets": [
+            "i:nth-child(1)",
+            "i:nth-child(3)"
+          ],
+          "details": [
+            {
+              "target": "i:nth-child(1)",
+              "html": "<i tabindex=\"0\" role=\"none\" data-tabster-dummy=\"\" aria-hidden=\"true\" style=\"position: fixed; height: 1px; width: 1px; opacity: 0.001; z-index: -1; content-visibility: hidden; top: 0px; left: 0px;\"></i>",
+              "summary": "Fix all of the following:\n  Focusable content should have tabindex=\"-1\", be removed from the DOM, or not be hidden with aria-hidden"
+            },
+            {
+              "target": "i:nth-child(3)",
+              "html": "<i tabindex=\"0\" role=\"none\" data-tabster-dummy=\"\" aria-hidden=\"true\" style=\"position: fixed; height: 1px; width: 1px; opacity: 0.001; z-index: -1; content-visibility: hidden; top: 0px; left: 0px;\"></i>",
+              "summary": "Fix all of the following:\n  Focusable content should have tabindex=\"-1\", be removed from the DOM, or not be hidden with aria-hidden"
+            }
+          ]
+        }
+      ],
+      "header": [],
+      "wider": []
+    },
+    {
+      "screen": "schedules",
+      "viewport": "desktop",
+      "theme": "dark",
+      "errors": [],
+      "axe": [
+        {
+          "id": "aria-hidden-focus",
+          "impact": "serious",
+          "help": "ARIA hidden element must not be focusable or contain focusable elements",
+          "nodes": 2,
+          "targets": [
+            "i:nth-child(1)",
+            "i:nth-child(3)"
+          ],
+          "details": [
+            {
+              "target": "i:nth-child(1)",
+              "html": "<i tabindex=\"0\" role=\"none\" data-tabster-dummy=\"\" aria-hidden=\"true\" style=\"position: fixed; height: 1px; width: 1px; opacity: 0.001; z-index: -1; content-visibility: hidden; top: 0px; left: 0px;\"></i>",
+              "summary": "Fix all of the following:\n  Focusable content should have tabindex=\"-1\", be removed from the DOM, or not be hidden with aria-hidden"
+            },
+            {
+              "target": "i:nth-child(3)",
+              "html": "<i tabindex=\"0\" role=\"none\" data-tabster-dummy=\"\" aria-hidden=\"true\" style=\"position: fixed; height: 1px; width: 1px; opacity: 0.001; z-index: -1; content-visibility: hidden; top: 0px; left: 0px;\"></i>",
+              "summary": "Fix all of the following:\n  Focusable content should have tabindex=\"-1\", be removed from the DOM, or not be hidden with aria-hidden"
+            }
+          ]
+        }
+      ],
+      "header": [],
+      "wider": []
+    },
+    {
+      "screen": "objectives",
+      "viewport": "desktop",
+      "theme": "dark",
+      "errors": [],
+      "axe": [
+        {
+          "id": "aria-hidden-focus",
+          "impact": "serious",
+          "help": "ARIA hidden element must not be focusable or contain focusable elements",
+          "nodes": 2,
+          "targets": [
+            "i:nth-child(1)",
+            "i:nth-child(3)"
+          ],
+          "details": [
+            {
+              "target": "i:nth-child(1)",
+              "html": "<i tabindex=\"0\" role=\"none\" data-tabster-dummy=\"\" aria-hidden=\"true\" style=\"position: fixed; height: 1px; width: 1px; opacity: 0.001; z-index: -1; content-visibility: hidden; top: 0px; left: 0px;\"></i>",
+              "summary": "Fix all of the following:\n  Focusable content should have tabindex=\"-1\", be removed from the DOM, or not be hidden with aria-hidden"
+            },
+            {
+              "target": "i:nth-child(3)",
+              "html": "<i tabindex=\"0\" role=\"none\" data-tabster-dummy=\"\" aria-hidden=\"true\" style=\"position: fixed; height: 1px; width: 1px; opacity: 0.001; z-index: -1; content-visibility: hidden; top: 0px; left: 0px;\"></i>",
+              "summary": "Fix all of the following:\n  Focusable content should have tabindex=\"-1\", be removed from the DOM, or not be hidden with aria-hidden"
+            }
+          ]
+        }
+      ],
+      "header": [],
+      "wider": []
+    },
+    {
+      "screen": "reviews",
+      "viewport": "desktop",
+      "theme": "dark",
+      "errors": [],
+      "axe": [
+        {
+          "id": "aria-hidden-focus",
+          "impact": "serious",
+          "help": "ARIA hidden element must not be focusable or contain focusable elements",
+          "nodes": 4,
+          "targets": [
+            "body > i:nth-child(1)",
+            ".fui-TabList > i:nth-child(1)",
+            "i:nth-child(5)",
+            "i:nth-child(3)"
+          ],
+          "details": [
+            {
+              "target": "body > i:nth-child(1)",
+              "html": "<i tabindex=\"0\" role=\"none\" data-tabster-dummy=\"\" aria-hidden=\"true\" style=\"position: fixed; height: 1px; width: 1px; opacity: 0.001; z-index: -1; content-visibility: hidden; top: 0px; left: 0px;\"></i>",
+              "summary": "Fix all of the following:\n  Focusable content should have tabindex=\"-1\", be removed from the DOM, or not be hidden with aria-hidden"
+            },
+            {
+              "target": ".fui-TabList > i:nth-child(1)",
+              "html": "<i tabindex=\"0\" role=\"none\" data-tabster-dummy=\"\" aria-hidden=\"true\" style=\"position: fixed; height: 1px; width: 1px; opacity: 0.001; z-index: -1; content-visibility: hidden; top: 0px; left: 0px;\"></i>",
+              "summary": "Fix all of the following:\n  Focusable content should have tabindex=\"-1\", be removed from the DOM, or not be hidden with aria-hidden"
+            },
+            {
+              "target": "i:nth-child(5)",
+              "html": "<i tabindex=\"0\" role=\"none\" data-tabster-dummy=\"\" aria-hidden=\"true\" style=\"position: fixed; height: 1px; width: 1px; opacity: 0.001; z-index: -1; content-visibility: hidden; top: 0px; left: 0px;\"></i>",
+              "summary": "Fix all of the following:\n  Focusable content should have tabindex=\"-1\", be removed from the DOM, or not be hidden with aria-hidden"
+            },
+            {
+              "target": "i:nth-child(3)",
+              "html": "<i tabindex=\"0\" role=\"none\" data-tabster-dummy=\"\" aria-hidden=\"true\" style=\"position: fixed; height: 1px; width: 1px; opacity: 0.001; z-index: -1; content-visibility: hidden; top: 0px; left: 0px;\"></i>",
+              "summary": "Fix all of the following:\n  Focusable content should have tabindex=\"-1\", be removed from the DOM, or not be hidden with aria-hidden"
+            }
+          ]
+        }
+      ],
+      "header": [],
+      "wider": []
+    },
+    {
+      "screen": "ceo-desk",
+      "viewport": "desktop",
+      "theme": "dark",
+      "errors": [],
+      "axe": [
+        {
+          "id": "aria-hidden-focus",
+          "impact": "serious",
+          "help": "ARIA hidden element must not be focusable or contain focusable elements",
+          "nodes": 4,
+          "targets": [
+            "body > i:nth-child(1)",
+            ".fui-TabList > i:nth-child(1)",
+            "i:nth-child(7)",
+            "i:nth-child(3)"
+          ],
+          "details": [
+            {
+              "target": "body > i:nth-child(1)",
+              "html": "<i tabindex=\"0\" role=\"none\" data-tabster-dummy=\"\" aria-hidden=\"true\" style=\"position: fixed; height: 1px; width: 1px; opacity: 0.001; z-index: -1; content-visibility: hidden; top: 0px; left: 0px;\"></i>",
+              "summary": "Fix all of the following:\n  Focusable content should have tabindex=\"-1\", be removed from the DOM, or not be hidden with aria-hidden"
+            },
+            {
+              "target": ".fui-TabList > i:nth-child(1)",
+              "html": "<i tabindex=\"0\" role=\"none\" data-tabster-dummy=\"\" aria-hidden=\"true\" style=\"position: fixed; height: 1px; width: 1px; opacity: 0.001; z-index: -1; content-visibility: hidden; top: 0px; left: 0px;\"></i>",
+              "summary": "Fix all of the following:\n  Focusable content should have tabindex=\"-1\", be removed from the DOM, or not be hidden with aria-hidden"
+            },
+            {
+              "target": "i:nth-child(7)",
+              "html": "<i tabindex=\"0\" role=\"none\" data-tabster-dummy=\"\" aria-hidden=\"true\" style=\"position: fixed; height: 1px; width: 1px; opacity: 0.001; z-index: -1; content-visibility: hidden; top: 0px; left: 0px;\"></i>",
+              "summary": "Fix all of the following:\n  Focusable content should have tabindex=\"-1\", be removed from the DOM, or not be hidden with aria-hidden"
+            },
+            {
+              "target": "i:nth-child(3)",
+              "html": "<i tabindex=\"0\" role=\"none\" data-tabster-dummy=\"\" aria-hidden=\"true\" style=\"position: fixed; height: 1px; width: 1px; opacity: 0.001; z-index: -1; content-visibility: hidden; top: 0px; left: 0px;\"></i>",
+              "summary": "Fix all of the following:\n  Focusable content should have tabindex=\"-1\", be removed from the DOM, or not be hidden with aria-hidden"
+            }
+          ]
+        }
+      ],
+      "header": [],
+      "wider": []
+    },
+    {
+      "screen": "company-settings",
+      "viewport": "desktop",
+      "theme": "dark",
+      "errors": [],
+      "axe": [
+        {
+          "id": "aria-hidden-focus",
+          "impact": "serious",
+          "help": "ARIA hidden element must not be focusable or contain focusable elements",
+          "nodes": 4,
+          "targets": [
+            "body > i:nth-child(1)",
+            ".fui-TabList > i:nth-child(1)",
+            "i:nth-child(8)",
+            "i:nth-child(3)"
+          ],
+          "details": [
+            {
+              "target": "body > i:nth-child(1)",
+              "html": "<i tabindex=\"0\" role=\"none\" data-tabster-dummy=\"\" aria-hidden=\"true\" style=\"position: fixed; height: 1px; width: 1px; opacity: 0.001; z-index: -1; content-visibility: hidden; top: 0px; left: 0px;\"></i>",
+              "summary": "Fix all of the following:\n  Focusable content should have tabindex=\"-1\", be removed from the DOM, or not be hidden with aria-hidden"
+            },
+            {
+              "target": ".fui-TabList > i:nth-child(1)",
+              "html": "<i tabindex=\"0\" role=\"none\" data-tabster-dummy=\"\" aria-hidden=\"true\" style=\"position: fixed; height: 1px; width: 1px; opacity: 0.001; z-index: -1; content-visibility: hidden; top: 0px; left: 0px;\"></i>",
+              "summary": "Fix all of the following:\n  Focusable content should have tabindex=\"-1\", be removed from the DOM, or not be hidden with aria-hidden"
+            },
+            {
+              "target": "i:nth-child(8)",
+              "html": "<i tabindex=\"0\" role=\"none\" data-tabster-dummy=\"\" aria-hidden=\"true\" style=\"position: fixed; height: 1px; width: 1px; opacity: 0.001; z-index: -1; content-visibility: hidden; top: 0px; left: 0px;\"></i>",
+              "summary": "Fix all of the following:\n  Focusable content should have tabindex=\"-1\", be removed from the DOM, or not be hidden with aria-hidden"
+            },
+            {
+              "target": "i:nth-child(3)",
+              "html": "<i tabindex=\"0\" role=\"none\" data-tabster-dummy=\"\" aria-hidden=\"true\" style=\"position: fixed; height: 1px; width: 1px; opacity: 0.001; z-index: -1; content-visibility: hidden; top: 0px; left: 0px;\"></i>",
+              "summary": "Fix all of the following:\n  Focusable content should have tabindex=\"-1\", be removed from the DOM, or not be hidden with aria-hidden"
+            }
+          ]
+        }
+      ],
+      "header": [],
+      "wider": []
+    },
+    {
+      "screen": "department-settings",
+      "viewport": "desktop",
+      "theme": "dark",
+      "errors": [],
+      "axe": [
+        {
+          "id": "aria-hidden-focus",
+          "impact": "serious",
+          "help": "ARIA hidden element must not be focusable or contain focusable elements",
+          "nodes": 4,
+          "targets": [
+            "body > i:nth-child(1)",
+            ".fui-TabList > i:nth-child(1)",
+            "i:nth-child(8)",
+            "i:nth-child(3)"
+          ],
+          "details": [
+            {
+              "target": "body > i:nth-child(1)",
+              "html": "<i tabindex=\"0\" role=\"none\" data-tabster-dummy=\"\" aria-hidden=\"true\" style=\"position: fixed; height: 1px; width: 1px; opacity: 0.001; z-index: -1; content-visibility: hidden; top: 0px; left: 0px;\"></i>",
+              "summary": "Fix all of the following:\n  Focusable content should have tabindex=\"-1\", be removed from the DOM, or not be hidden with aria-hidden"
+            },
+            {
+              "target": ".fui-TabList > i:nth-child(1)",
+              "html": "<i tabindex=\"0\" role=\"none\" data-tabster-dummy=\"\" aria-hidden=\"true\" style=\"position: fixed; height: 1px; width: 1px; opacity: 0.001; z-index: -1; content-visibility: hidden; top: 0px; left: 0px;\"></i>",
+              "summary": "Fix all of the following:\n  Focusable content should have tabindex=\"-1\", be removed from the DOM, or not be hidden with aria-hidden"
+            },
+            {
+              "target": "i:nth-child(8)",
+              "html": "<i tabindex=\"0\" role=\"none\" data-tabster-dummy=\"\" aria-hidden=\"true\" style=\"position: fixed; height: 1px; width: 1px; opacity: 0.001; z-index: -1; content-visibility: hidden; top: 0px; left: 0px;\"></i>",
+              "summary": "Fix all of the following:\n  Focusable content should have tabindex=\"-1\", be removed from the DOM, or not be hidden with aria-hidden"
+            },
+            {
+              "target": "i:nth-child(3)",
+              "html": "<i tabindex=\"0\" role=\"none\" data-tabster-dummy=\"\" aria-hidden=\"true\" style=\"position: fixed; height: 1px; width: 1px; opacity: 0.001; z-index: -1; content-visibility: hidden; top: 0px; left: 0px;\"></i>",
+              "summary": "Fix all of the following:\n  Focusable content should have tabindex=\"-1\", be removed from the DOM, or not be hidden with aria-hidden"
+            }
+          ]
+        }
+      ],
+      "header": [],
+      "wider": []
+    },
+    {
+      "screen": "employee-repositories",
+      "viewport": "desktop",
+      "theme": "dark",
+      "errors": [],
+      "axe": [
+        {
+          "id": "aria-hidden-focus",
+          "impact": "serious",
+          "help": "ARIA hidden element must not be focusable or contain focusable elements",
+          "nodes": 4,
+          "targets": [
+            "body > i:nth-child(1)",
+            ".fui-TabList > i:nth-child(1)",
+            "i:nth-child(8)",
+            "i:nth-child(3)"
+          ],
+          "details": [
+            {
+              "target": "body > i:nth-child(1)",
+              "html": "<i tabindex=\"0\" role=\"none\" data-tabster-dummy=\"\" aria-hidden=\"true\" style=\"position: fixed; height: 1px; width: 1px; opacity: 0.001; z-index: -1; content-visibility: hidden; top: 0px; left: 0px;\"></i>",
+              "summary": "Fix all of the following:\n  Focusable content should have tabindex=\"-1\", be removed from the DOM, or not be hidden with aria-hidden"
+            },
+            {
+              "target": ".fui-TabList > i:nth-child(1)",
+              "html": "<i tabindex=\"0\" role=\"none\" data-tabster-dummy=\"\" aria-hidden=\"true\" style=\"position: fixed; height: 1px; width: 1px; opacity: 0.001; z-index: -1; content-visibility: hidden; top: 0px; left: 0px;\"></i>",
+              "summary": "Fix all of the following:\n  Focusable content should have tabindex=\"-1\", be removed from the DOM, or not be hidden with aria-hidden"
+            },
+            {
+              "target": "i:nth-child(8)",
+              "html": "<i tabindex=\"0\" role=\"none\" data-tabster-dummy=\"\" aria-hidden=\"true\" style=\"position: fixed; height: 1px; width: 1px; opacity: 0.001; z-index: -1; content-visibility: hidden; top: 0px; left: 0px;\"></i>",
+              "summary": "Fix all of the following:\n  Focusable content should have tabindex=\"-1\", be removed from the DOM, or not be hidden with aria-hidden"
+            },
+            {
+              "target": "i:nth-child(3)",
+              "html": "<i tabindex=\"0\" role=\"none\" data-tabster-dummy=\"\" aria-hidden=\"true\" style=\"position: fixed; height: 1px; width: 1px; opacity: 0.001; z-index: -1; content-visibility: hidden; top: 0px; left: 0px;\"></i>",
+              "summary": "Fix all of the following:\n  Focusable content should have tabindex=\"-1\", be removed from the DOM, or not be hidden with aria-hidden"
+            }
+          ]
+        }
+      ],
+      "header": [],
+      "wider": []
+    },
+    {
+      "screen": "employee-access",
+      "viewport": "desktop",
+      "theme": "dark",
+      "errors": [],
+      "axe": [
+        {
+          "id": "aria-hidden-focus",
+          "impact": "serious",
+          "help": "ARIA hidden element must not be focusable or contain focusable elements",
+          "nodes": 4,
+          "targets": [
+            "body > i:nth-child(1)",
+            ".fui-TabList > i:nth-child(1)",
+            "i:nth-child(8)",
+            "i:nth-child(3)"
+          ],
+          "details": [
+            {
+              "target": "body > i:nth-child(1)",
+              "html": "<i tabindex=\"0\" role=\"none\" data-tabster-dummy=\"\" aria-hidden=\"true\" style=\"position: fixed; height: 1px; width: 1px; opacity: 0.001; z-index: -1; content-visibility: hidden; top: 0px; left: 0px;\"></i>",
+              "summary": "Fix all of the following:\n  Focusable content should have tabindex=\"-1\", be removed from the DOM, or not be hidden with aria-hidden"
+            },
+            {
+              "target": ".fui-TabList > i:nth-child(1)",
+              "html": "<i tabindex=\"0\" role=\"none\" data-tabster-dummy=\"\" aria-hidden=\"true\" style=\"position: fixed; height: 1px; width: 1px; opacity: 0.001; z-index: -1; content-visibility: hidden; top: 0px; left: 0px;\"></i>",
+              "summary": "Fix all of the following:\n  Focusable content should have tabindex=\"-1\", be removed from the DOM, or not be hidden with aria-hidden"
+            },
+            {
+              "target": "i:nth-child(8)",
+              "html": "<i tabindex=\"0\" role=\"none\" data-tabster-dummy=\"\" aria-hidden=\"true\" style=\"position: fixed; height: 1px; width: 1px; opacity: 0.001; z-index: -1; content-visibility: hidden; top: 0px; left: 0px;\"></i>",
+              "summary": "Fix all of the following:\n  Focusable content should have tabindex=\"-1\", be removed from the DOM, or not be hidden with aria-hidden"
+            },
+            {
+              "target": "i:nth-child(3)",
+              "html": "<i tabindex=\"0\" role=\"none\" data-tabster-dummy=\"\" aria-hidden=\"true\" style=\"position: fixed; height: 1px; width: 1px; opacity: 0.001; z-index: -1; content-visibility: hidden; top: 0px; left: 0px;\"></i>",
+              "summary": "Fix all of the following:\n  Focusable content should have tabindex=\"-1\", be removed from the DOM, or not be hidden with aria-hidden"
+            }
+          ]
+        }
+      ],
+      "header": [],
+      "wider": []
+    },
+    {
+      "screen": "governance",
+      "viewport": "desktop",
+      "theme": "dark",
+      "errors": [],
+      "axe": [
+        {
+          "id": "aria-hidden-focus",
+          "impact": "serious",
+          "help": "ARIA hidden element must not be focusable or contain focusable elements",
+          "nodes": 2,
+          "targets": [
+            "i:nth-child(1)",
+            "i:nth-child(3)"
+          ],
+          "details": [
+            {
+              "target": "i:nth-child(1)",
+              "html": "<i tabindex=\"0\" role=\"none\" data-tabster-dummy=\"\" aria-hidden=\"true\" style=\"position: fixed; height: 1px; width: 1px; opacity: 0.001; z-index: -1; content-visibility: hidden; top: 0px; left: 0px;\"></i>",
+              "summary": "Fix all of the following:\n  Focusable content should have tabindex=\"-1\", be removed from the DOM, or not be hidden with aria-hidden"
+            },
+            {
+              "target": "i:nth-child(3)",
+              "html": "<i tabindex=\"0\" role=\"none\" data-tabster-dummy=\"\" aria-hidden=\"true\" style=\"position: fixed; height: 1px; width: 1px; opacity: 0.001; z-index: -1; content-visibility: hidden; top: 0px; left: 0px;\"></i>",
+              "summary": "Fix all of the following:\n  Focusable content should have tabindex=\"-1\", be removed from the DOM, or not be hidden with aria-hidden"
+            }
+          ]
+        }
+      ],
+      "header": [],
+      "wider": []
+    },
+    {
+      "screen": "settings",
+      "viewport": "desktop",
+      "theme": "dark",
+      "errors": [],
+      "axe": [
+        {
+          "id": "aria-hidden-focus",
+          "impact": "serious",
+          "help": "ARIA hidden element must not be focusable or contain focusable elements",
+          "nodes": 2,
+          "targets": [
+            "i:nth-child(1)",
+            "i:nth-child(5)"
+          ],
+          "details": [
+            {
+              "target": "i:nth-child(1)",
+              "html": "<i tabindex=\"0\" role=\"none\" data-tabster-dummy=\"\" aria-hidden=\"true\" style=\"position: fixed; height: 1px; width: 1px; opacity: 0.001; z-index: -1; content-visibility: hidden; top: 0px; left: 0px;\"></i>",
+              "summary": "Fix all of the following:\n  Focusable content should have tabindex=\"-1\", be removed from the DOM, or not be hidden with aria-hidden"
+            },
+            {
+              "target": "i:nth-child(5)",
+              "html": "<i tabindex=\"0\" role=\"none\" data-tabster-dummy=\"\" aria-hidden=\"true\" style=\"position: fixed; height: 1px; width: 1px; opacity: 0.001; z-index: -1; content-visibility: hidden; top: 0px; left: 0px;\"></i>",
+              "summary": "Fix all of the following:\n  Focusable content should have tabindex=\"-1\", be removed from the DOM, or not be hidden with aria-hidden"
+            }
+          ]
+        },
+        {
+          "id": "label-content-name-mismatch",
+          "impact": "serious",
+          "help": "Elements must have their visible text as part of their accessible name",
+          "nodes": 2,
+          "targets": [
+            ".___1a0a8hx",
+            "#menu_r_b_"
+          ],
+          "details": [
+            {
+              "target": ".___1a0a8hx",
+              "html": "<button type=\"button\" class=\"fui-Button r1f29ykk ...\" aria-label=\"Repository: none\" role=\"button\" tabindex=\"0\" data-tabster=\"{\"restorer\":{\"type\":...\" aria-expanded=\"false\">",
+              "summary": "Fix any of the following:\n  Text inside the element is not included in the accessible name"
+            },
+            {
+              "target": "#menu_r_b_",
+              "html": "<button type=\"button\" class=\"fui-Button r1f29ykk ...\" aria-label=\"Model Sonnet 5.5, ef...\" aria-haspopup=\"menu\" id=\"menu_r_b_\">",
+              "summary": "Fix any of the following:\n  Text inside the element is not included in the accessible name"
+            }
+          ]
+        }
+      ],
+      "header": [],
+      "wider": []
+    },
+    {
+      "screen": "office",
+      "viewport": "tablet",
+      "theme": "dark",
+      "errors": [],
+      "axe": [
+        {
+          "id": "aria-hidden-focus",
+          "impact": "serious",
+          "help": "ARIA hidden element must not be focusable or contain focusable elements",
+          "nodes": 2,
+          "targets": [
+            "i:nth-child(1)",
+            "i:nth-child(3)"
+          ],
+          "details": [
+            {
+              "target": "i:nth-child(1)",
+              "html": "<i tabindex=\"0\" role=\"none\" data-tabster-dummy=\"\" aria-hidden=\"true\" style=\"position: fixed; height: 1px; width: 1px; opacity: 0.001; z-index: -1; content-visibility: hidden; top: 0px; left: 0px;\"></i>",
+              "summary": "Fix all of the following:\n  Focusable content should have tabindex=\"-1\", be removed from the DOM, or not be hidden with aria-hidden"
+            },
+            {
+              "target": "i:nth-child(3)",
+              "html": "<i tabindex=\"0\" role=\"none\" data-tabster-dummy=\"\" aria-hidden=\"true\" style=\"position: fixed; height: 1px; width: 1px; opacity: 0.001; z-index: -1; content-visibility: hidden; top: 0px; left: 0px;\"></i>",
+              "summary": "Fix all of the following:\n  Focusable content should have tabindex=\"-1\", be removed from the DOM, or not be hidden with aria-hidden"
+            }
+          ]
+        }
+      ],
+      "header": [],
+      "wider": []
+    },
+    {
+      "screen": "workforce",
+      "viewport": "tablet",
+      "theme": "dark",
+      "errors": [],
+      "axe": [
+        {
+          "id": "aria-hidden-focus",
+          "impact": "serious",
+          "help": "ARIA hidden element must not be focusable or contain focusable elements",
+          "nodes": 2,
+          "targets": [
+            "i:nth-child(1)",
+            "i:nth-child(3)"
+          ],
+          "details": [
+            {
+              "target": "i:nth-child(1)",
+              "html": "<i tabindex=\"0\" role=\"none\" data-tabster-dummy=\"\" aria-hidden=\"true\" style=\"position: fixed; height: 1px; width: 1px; opacity: 0.001; z-index: -1; content-visibility: hidden; top: 0px; left: 0px;\"></i>",
+              "summary": "Fix all of the following:\n  Focusable content should have tabindex=\"-1\", be removed from the DOM, or not be hidden with aria-hidden"
+            },
+            {
+              "target": "i:nth-child(3)",
+              "html": "<i tabindex=\"0\" role=\"none\" data-tabster-dummy=\"\" aria-hidden=\"true\" style=\"position: fixed; height: 1px; width: 1px; opacity: 0.001; z-index: -1; content-visibility: hidden; top: 0px; left: 0px;\"></i>",
+              "summary": "Fix all of the following:\n  Focusable content should have tabindex=\"-1\", be removed from the DOM, or not be hidden with aria-hidden"
+            }
+          ]
+        }
+      ],
+      "header": [],
+      "wider": []
+    },
+    {
+      "screen": "work",
+      "viewport": "tablet",
+      "theme": "dark",
+      "errors": [],
+      "axe": [
+        {
+          "id": "aria-hidden-focus",
+          "impact": "serious",
+          "help": "ARIA hidden element must not be focusable or contain focusable elements",
+          "nodes": 4,
+          "targets": [
+            "body > i:nth-child(1)",
+            ".fui-TabList > i:nth-child(1)",
+            "i:nth-child(5)",
+            "i:nth-child(3)"
+          ],
+          "details": [
+            {
+              "target": "body > i:nth-child(1)",
+              "html": "<i tabindex=\"0\" role=\"none\" data-tabster-dummy=\"\" aria-hidden=\"true\" style=\"position: fixed; height: 1px; width: 1px; opacity: 0.001; z-index: -1; content-visibility: hidden; top: 0px; left: 0px;\"></i>",
+              "summary": "Fix all of the following:\n  Focusable content should have tabindex=\"-1\", be removed from the DOM, or not be hidden with aria-hidden"
+            },
+            {
+              "target": ".fui-TabList > i:nth-child(1)",
+              "html": "<i tabindex=\"0\" role=\"none\" data-tabster-dummy=\"\" aria-hidden=\"true\" style=\"position: fixed; height: 1px; width: 1px; opacity: 0.001; z-index: -1; content-visibility: hidden; top: 0px; left: 0px;\"></i>",
+              "summary": "Fix all of the following:\n  Focusable content should have tabindex=\"-1\", be removed from the DOM, or not be hidden with aria-hidden"
+            },
+            {
+              "target": "i:nth-child(5)",
+              "html": "<i tabindex=\"0\" role=\"none\" data-tabster-dummy=\"\" aria-hidden=\"true\" style=\"position: fixed; height: 1px; width: 1px; opacity: 0.001; z-index: -1; content-visibility: hidden; top: 0px; left: 0px;\"></i>",
+              "summary": "Fix all of the following:\n  Focusable content should have tabindex=\"-1\", be removed from the DOM, or not be hidden with aria-hidden"
+            },
+            {
+              "target": "i:nth-child(3)",
+              "html": "<i tabindex=\"0\" role=\"none\" data-tabster-dummy=\"\" aria-hidden=\"true\" style=\"position: fixed; height: 1px; width: 1px; opacity: 0.001; z-index: -1; content-visibility: hidden; top: 0px; left: 0px;\"></i>",
+              "summary": "Fix all of the following:\n  Focusable content should have tabindex=\"-1\", be removed from the DOM, or not be hidden with aria-hidden"
+            }
+          ]
+        }
+      ],
+      "header": [],
+      "wider": []
+    },
+    {
+      "screen": "needs-me",
+      "viewport": "tablet",
+      "theme": "dark",
+      "errors": [],
+      "axe": [
+        {
+          "id": "aria-hidden-focus",
+          "impact": "serious",
+          "help": "ARIA hidden element must not be focusable or contain focusable elements",
+          "nodes": 4,
+          "targets": [
+            "body > i:nth-child(1)",
+            ".fui-TabList > i:nth-child(1)",
+            "i:nth-child(4)",
+            "i:nth-child(3)"
+          ],
+          "details": [
+            {
+              "target": "body > i:nth-child(1)",
+              "html": "<i tabindex=\"0\" role=\"none\" data-tabster-dummy=\"\" aria-hidden=\"true\" style=\"position: fixed; height: 1px; width: 1px; opacity: 0.001; z-index: -1; content-visibility: hidden; top: 0px; left: 0px;\"></i>",
+              "summary": "Fix all of the following:\n  Focusable content should have tabindex=\"-1\", be removed from the DOM, or not be hidden with aria-hidden"
+            },
+            {
+              "target": ".fui-TabList > i:nth-child(1)",
+              "html": "<i tabindex=\"0\" role=\"none\" data-tabster-dummy=\"\" aria-hidden=\"true\" style=\"position: fixed; height: 1px; width: 1px; opacity: 0.001; z-index: -1; content-visibility: hidden; top: 0px; left: 0px;\"></i>",
+              "summary": "Fix all of the following:\n  Focusable content should have tabindex=\"-1\", be removed from the DOM, or not be hidden with aria-hidden"
+            },
+            {
+              "target": "i:nth-child(4)",
+              "html": "<i tabindex=\"0\" role=\"none\" data-tabster-dummy=\"\" aria-hidden=\"true\" style=\"position: fixed; height: 1px; width: 1px; opacity: 0.001; z-index: -1; content-visibility: hidden; top: 0px; left: 0px;\"></i>",
+              "summary": "Fix all of the following:\n  Focusable content should have tabindex=\"-1\", be removed from the DOM, or not be hidden with aria-hidden"
+            },
+            {
+              "target": "i:nth-child(3)",
+              "html": "<i tabindex=\"0\" role=\"none\" data-tabster-dummy=\"\" aria-hidden=\"true\" style=\"position: fixed; height: 1px; width: 1px; opacity: 0.001; z-index: -1; content-visibility: hidden; top: 0px; left: 0px;\"></i>",
+              "summary": "Fix all of the following:\n  Focusable content should have tabindex=\"-1\", be removed from the DOM, or not be hidden with aria-hidden"
+            }
+          ]
+        }
+      ],
+      "header": [],
+      "wider": []
+    },
+    {
+      "screen": "mission",
+      "viewport": "tablet",
+      "theme": "dark",
+      "errors": [],
+      "axe": [
+        {
+          "id": "aria-hidden-focus",
+          "impact": "serious",
+          "help": "ARIA hidden element must not be focusable or contain focusable elements",
+          "nodes": 4,
+          "targets": [
+            "body > i:nth-child(1)",
+            ".fui-TabList > i:nth-child(1)",
+            "i:nth-child(5)",
+            "i:nth-child(3)"
+          ],
+          "details": [
+            {
+              "target": "body > i:nth-child(1)",
+              "html": "<i tabindex=\"0\" role=\"none\" data-tabster-dummy=\"\" aria-hidden=\"true\" style=\"position: fixed; height: 1px; width: 1px; opacity: 0.001; z-index: -1; content-visibility: hidden; top: 0px; left: 0px;\"></i>",
+              "summary": "Fix all of the following:\n  Focusable content should have tabindex=\"-1\", be removed from the DOM, or not be hidden with aria-hidden"
+            },
+            {
+              "target": ".fui-TabList > i:nth-child(1)",
+              "html": "<i tabindex=\"0\" role=\"none\" data-tabster-dummy=\"\" aria-hidden=\"true\" style=\"position: fixed; height: 1px; width: 1px; opacity: 0.001; z-index: -1; content-visibility: hidden; top: 0px; left: 0px;\"></i>",
+              "summary": "Fix all of the following:\n  Focusable content should have tabindex=\"-1\", be removed from the DOM, or not be hidden with aria-hidden"
+            },
+            {
+              "target": "i:nth-child(5)",
+              "html": "<i tabindex=\"0\" role=\"none\" data-tabster-dummy=\"\" aria-hidden=\"true\" style=\"position: fixed; height: 1px; width: 1px; opacity: 0.001; z-index: -1; content-visibility: hidden; top: 0px; left: 0px;\"></i>",
+              "summary": "Fix all of the following:\n  Focusable content should have tabindex=\"-1\", be removed from the DOM, or not be hidden with aria-hidden"
+            },
+            {
+              "target": "i:nth-child(3)",
+              "html": "<i tabindex=\"0\" role=\"none\" data-tabster-dummy=\"\" aria-hidden=\"true\" style=\"position: fixed; height: 1px; width: 1px; opacity: 0.001; z-index: -1; content-visibility: hidden; top: 0px; left: 0px;\"></i>",
+              "summary": "Fix all of the following:\n  Focusable content should have tabindex=\"-1\", be removed from the DOM, or not be hidden with aria-hidden"
+            }
+          ]
+        },
+        {
+          "id": "label-content-name-mismatch",
+          "impact": "serious",
+          "help": "Elements must have their visible text as part of their accessible name",
+          "nodes": 1,
+          "targets": [
+            ".___m9vgzs0"
+          ],
+          "details": [
+            {
+              "target": ".___m9vgzs0",
+              "html": "<li role=\"treeitem\" aria-expanded=\"true\" aria-level=\"1\" aria-label=\"Market summary\" class=\"___m9vgzs0 f10pi13n fy77jfu\">",
+              "summary": "Fix any of the following:\n  Text inside the element is not included in the accessible name"
+            }
+          ]
+        }
+      ],
+      "header": [],
+      "wider": []
+    },
+    {
+      "screen": "employee-manager",
+      "viewport": "tablet",
+      "theme": "dark",
+      "errors": [],
+      "axe": [
+        {
+          "id": "aria-hidden-focus",
+          "impact": "serious",
+          "help": "ARIA hidden element must not be focusable or contain focusable elements",
+          "nodes": 4,
+          "targets": [
+            "body > i:nth-child(1)",
+            ".fui-TabList > i:nth-child(1)",
+            "i:nth-child(8)",
+            "i:nth-child(3)"
+          ],
+          "details": [
+            {
+              "target": "body > i:nth-child(1)",
+              "html": "<i tabindex=\"0\" role=\"none\" data-tabster-dummy=\"\" aria-hidden=\"true\" style=\"position: fixed; height: 1px; width: 1px; opacity: 0.001; z-index: -1; content-visibility: hidden; top: 0px; left: 0px;\"></i>",
+              "summary": "Fix all of the following:\n  Focusable content should have tabindex=\"-1\", be removed from the DOM, or not be hidden with aria-hidden"
+            },
+            {
+              "target": ".fui-TabList > i:nth-child(1)",
+              "html": "<i tabindex=\"0\" role=\"none\" data-tabster-dummy=\"\" aria-hidden=\"true\" style=\"position: fixed; height: 1px; width: 1px; opacity: 0.001; z-index: -1; content-visibility: hidden; top: 0px; left: 0px;\"></i>",
+              "summary": "Fix all of the following:\n  Focusable content should have tabindex=\"-1\", be removed from the DOM, or not be hidden with aria-hidden"
+            },
+            {
+              "target": "i:nth-child(8)",
+              "html": "<i tabindex=\"0\" role=\"none\" data-tabster-dummy=\"\" aria-hidden=\"true\" style=\"position: fixed; height: 1px; width: 1px; opacity: 0.001; z-index: -1; content-visibility: hidden; top: 0px; left: 0px;\"></i>",
+              "summary": "Fix all of the following:\n  Focusable content should have tabindex=\"-1\", be removed from the DOM, or not be hidden with aria-hidden"
+            },
+            {
+              "target": "i:nth-child(3)",
+              "html": "<i tabindex=\"0\" role=\"none\" data-tabster-dummy=\"\" aria-hidden=\"true\" style=\"position: fixed; height: 1px; width: 1px; opacity: 0.001; z-index: -1; content-visibility: hidden; top: 0px; left: 0px;\"></i>",
+              "summary": "Fix all of the following:\n  Focusable content should have tabindex=\"-1\", be removed from the DOM, or not be hidden with aria-hidden"
+            }
+          ]
+        }
+      ],
+      "header": [],
+      "wider": []
+    },
+    {
+      "screen": "employee-part",
+      "viewport": "tablet",
+      "theme": "dark",
+      "errors": [],
+      "axe": [
+        {
+          "id": "aria-hidden-focus",
+          "impact": "serious",
+          "help": "ARIA hidden element must not be focusable or contain focusable elements",
+          "nodes": 4,
+          "targets": [
+            "body > i:nth-child(1)",
+            ".fui-TabList > i:nth-child(1)",
+            "i:nth-child(8)",
+            "i:nth-child(3)"
+          ],
+          "details": [
+            {
+              "target": "body > i:nth-child(1)",
+              "html": "<i tabindex=\"0\" role=\"none\" data-tabster-dummy=\"\" aria-hidden=\"true\" style=\"position: fixed; height: 1px; width: 1px; opacity: 0.001; z-index: -1; content-visibility: hidden; top: 0px; left: 0px;\"></i>",
+              "summary": "Fix all of the following:\n  Focusable content should have tabindex=\"-1\", be removed from the DOM, or not be hidden with aria-hidden"
+            },
+            {
+              "target": ".fui-TabList > i:nth-child(1)",
+              "html": "<i tabindex=\"0\" role=\"none\" data-tabster-dummy=\"\" aria-hidden=\"true\" style=\"position: fixed; height: 1px; width: 1px; opacity: 0.001; z-index: -1; content-visibility: hidden; top: 0px; left: 0px;\"></i>",
+              "summary": "Fix all of the following:\n  Focusable content should have tabindex=\"-1\", be removed from the DOM, or not be hidden with aria-hidden"
+            },
+            {
+              "target": "i:nth-child(8)",
+              "html": "<i tabindex=\"0\" role=\"none\" data-tabster-dummy=\"\" aria-hidden=\"true\" style=\"position: fixed; height: 1px; width: 1px; opacity: 0.001; z-index: -1; content-visibility: hidden; top: 0px; left: 0px;\"></i>",
+              "summary": "Fix all of the following:\n  Focusable content should have tabindex=\"-1\", be removed from the DOM, or not be hidden with aria-hidden"
+            },
+            {
+              "target": "i:nth-child(3)",
+              "html": "<i tabindex=\"0\" role=\"none\" data-tabster-dummy=\"\" aria-hidden=\"true\" style=\"position: fixed; height: 1px; width: 1px; opacity: 0.001; z-index: -1; content-visibility: hidden; top: 0px; left: 0px;\"></i>",
+              "summary": "Fix all of the following:\n  Focusable content should have tabindex=\"-1\", be removed from the DOM, or not be hidden with aria-hidden"
+            }
+          ]
+        }
+      ],
+      "header": [],
+      "wider": []
+    },
+    {
+      "screen": "automation",
+      "viewport": "tablet",
+      "theme": "dark",
+      "errors": [],
+      "axe": [
+        {
+          "id": "aria-hidden-focus",
+          "impact": "serious",
+          "help": "ARIA hidden element must not be focusable or contain focusable elements",
+          "nodes": 2,
+          "targets": [
+            "i:nth-child(1)",
+            "i:nth-child(3)"
+          ],
+          "details": [
+            {
+              "target": "i:nth-child(1)",
+              "html": "<i tabindex=\"0\" role=\"none\" data-tabster-dummy=\"\" aria-hidden=\"true\" style=\"position: fixed; height: 1px; width: 1px; opacity: 0.001; z-index: -1; content-visibility: hidden; top: 0px; left: 0px;\"></i>",
+              "summary": "Fix all of the following:\n  Focusable content should have tabindex=\"-1\", be removed from the DOM, or not be hidden with aria-hidden"
+            },
+            {
+              "target": "i:nth-child(3)",
+              "html": "<i tabindex=\"0\" role=\"none\" data-tabster-dummy=\"\" aria-hidden=\"true\" style=\"position: fixed; height: 1px; width: 1px; opacity: 0.001; z-index: -1; content-visibility: hidden; top: 0px; left: 0px;\"></i>",
+              "summary": "Fix all of the following:\n  Focusable content should have tabindex=\"-1\", be removed from the DOM, or not be hidden with aria-hidden"
+            }
+          ]
+        }
+      ],
+      "header": [],
+      "wider": []
+    },
+    {
+      "screen": "schedules",
+      "viewport": "tablet",
+      "theme": "dark",
+      "errors": [],
+      "axe": [
+        {
+          "id": "aria-hidden-focus",
+          "impact": "serious",
+          "help": "ARIA hidden element must not be focusable or contain focusable elements",
+          "nodes": 2,
+          "targets": [
+            "i:nth-child(1)",
+            "i:nth-child(3)"
+          ],
+          "details": [
+            {
+              "target": "i:nth-child(1)",
+              "html": "<i tabindex=\"0\" role=\"none\" data-tabster-dummy=\"\" aria-hidden=\"true\" style=\"position: fixed; height: 1px; width: 1px; opacity: 0.001; z-index: -1; content-visibility: hidden; top: 0px; left: 0px;\"></i>",
+              "summary": "Fix all of the following:\n  Focusable content should have tabindex=\"-1\", be removed from the DOM, or not be hidden with aria-hidden"
+            },
+            {
+              "target": "i:nth-child(3)",
+              "html": "<i tabindex=\"0\" role=\"none\" data-tabster-dummy=\"\" aria-hidden=\"true\" style=\"position: fixed; height: 1px; width: 1px; opacity: 0.001; z-index: -1; content-visibility: hidden; top: 0px; left: 0px;\"></i>",
+              "summary": "Fix all of the following:\n  Focusable content should have tabindex=\"-1\", be removed from the DOM, or not be hidden with aria-hidden"
+            }
+          ]
+        }
+      ],
+      "header": [],
+      "wider": []
+    },
+    {
+      "screen": "objectives",
+      "viewport": "tablet",
+      "theme": "dark",
+      "errors": [],
+      "axe": [
+        {
+          "id": "aria-hidden-focus",
+          "impact": "serious",
+          "help": "ARIA hidden element must not be focusable or contain focusable elements",
+          "nodes": 2,
+          "targets": [
+            "i:nth-child(1)",
+            "i:nth-child(3)"
+          ],
+          "details": [
+            {
+              "target": "i:nth-child(1)",
+              "html": "<i tabindex=\"0\" role=\"none\" data-tabster-dummy=\"\" aria-hidden=\"true\" style=\"position: fixed; height: 1px; width: 1px; opacity: 0.001; z-index: -1; content-visibility: hidden; top: 0px; left: 0px;\"></i>",
+              "summary": "Fix all of the following:\n  Focusable content should have tabindex=\"-1\", be removed from the DOM, or not be hidden with aria-hidden"
+            },
+            {
+              "target": "i:nth-child(3)",
+              "html": "<i tabindex=\"0\" role=\"none\" data-tabster-dummy=\"\" aria-hidden=\"true\" style=\"position: fixed; height: 1px; width: 1px; opacity: 0.001; z-index: -1; content-visibility: hidden; top: 0px; left: 0px;\"></i>",
+              "summary": "Fix all of the following:\n  Focusable content should have tabindex=\"-1\", be removed from the DOM, or not be hidden with aria-hidden"
+            }
+          ]
+        }
+      ],
+      "header": [],
+      "wider": []
+    },
+    {
+      "screen": "reviews",
+      "viewport": "tablet",
+      "theme": "dark",
+      "errors": [],
+      "axe": [
+        {
+          "id": "aria-hidden-focus",
+          "impact": "serious",
+          "help": "ARIA hidden element must not be focusable or contain focusable elements",
+          "nodes": 4,
+          "targets": [
+            "body > i:nth-child(1)",
+            ".fui-TabList > i:nth-child(1)",
+            "i:nth-child(5)",
+            "i:nth-child(3)"
+          ],
+          "details": [
+            {
+              "target": "body > i:nth-child(1)",
+              "html": "<i tabindex=\"0\" role=\"none\" data-tabster-dummy=\"\" aria-hidden=\"true\" style=\"position: fixed; height: 1px; width: 1px; opacity: 0.001; z-index: -1; content-visibility: hidden; top: 0px; left: 0px;\"></i>",
+              "summary": "Fix all of the following:\n  Focusable content should have tabindex=\"-1\", be removed from the DOM, or not be hidden with aria-hidden"
+            },
+            {
+              "target": ".fui-TabList > i:nth-child(1)",
+              "html": "<i tabindex=\"0\" role=\"none\" data-tabster-dummy=\"\" aria-hidden=\"true\" style=\"position: fixed; height: 1px; width: 1px; opacity: 0.001; z-index: -1; content-visibility: hidden; top: 0px; left: 0px;\"></i>",
+              "summary": "Fix all of the following:\n  Focusable content should have tabindex=\"-1\", be removed from the DOM, or not be hidden with aria-hidden"
+            },
+            {
+              "target": "i:nth-child(5)",
+              "html": "<i tabindex=\"0\" role=\"none\" data-tabster-dummy=\"\" aria-hidden=\"true\" style=\"position: fixed; height: 1px; width: 1px; opacity: 0.001; z-index: -1; content-visibility: hidden; top: 0px; left: 0px;\"></i>",
+              "summary": "Fix all of the following:\n  Focusable content should have tabindex=\"-1\", be removed from the DOM, or not be hidden with aria-hidden"
+            },
+            {
+              "target": "i:nth-child(3)",
+              "html": "<i tabindex=\"0\" role=\"none\" data-tabster-dummy=\"\" aria-hidden=\"true\" style=\"position: fixed; height: 1px; width: 1px; opacity: 0.001; z-index: -1; content-visibility: hidden; top: 0px; left: 0px;\"></i>",
+              "summary": "Fix all of the following:\n  Focusable content should have tabindex=\"-1\", be removed from the DOM, or not be hidden with aria-hidden"
+            }
+          ]
+        }
+      ],
+      "header": [],
+      "wider": []
+    },
+    {
+      "screen": "ceo-desk",
+      "viewport": "tablet",
+      "theme": "dark",
+      "errors": [],
+      "axe": [
+        {
+          "id": "aria-hidden-focus",
+          "impact": "serious",
+          "help": "ARIA hidden element must not be focusable or contain focusable elements",
+          "nodes": 4,
+          "targets": [
+            "body > i:nth-child(1)",
+            ".fui-TabList > i:nth-child(1)",
+            "i:nth-child(7)",
+            "i:nth-child(3)"
+          ],
+          "details": [
+            {
+              "target": "body > i:nth-child(1)",
+              "html": "<i tabindex=\"0\" role=\"none\" data-tabster-dummy=\"\" aria-hidden=\"true\" style=\"position: fixed; height: 1px; width: 1px; opacity: 0.001; z-index: -1; content-visibility: hidden; top: 0px; left: 0px;\"></i>",
+              "summary": "Fix all of the following:\n  Focusable content should have tabindex=\"-1\", be removed from the DOM, or not be hidden with aria-hidden"
+            },
+            {
+              "target": ".fui-TabList > i:nth-child(1)",
+              "html": "<i tabindex=\"0\" role=\"none\" data-tabster-dummy=\"\" aria-hidden=\"true\" style=\"position: fixed; height: 1px; width: 1px; opacity: 0.001; z-index: -1; content-visibility: hidden; top: 0px; left: 0px;\"></i>",
+              "summary": "Fix all of the following:\n  Focusable content should have tabindex=\"-1\", be removed from the DOM, or not be hidden with aria-hidden"
+            },
+            {
+              "target": "i:nth-child(7)",
+              "html": "<i tabindex=\"0\" role=\"none\" data-tabster-dummy=\"\" aria-hidden=\"true\" style=\"position: fixed; height: 1px; width: 1px; opacity: 0.001; z-index: -1; content-visibility: hidden; top: 0px; left: 0px;\"></i>",
+              "summary": "Fix all of the following:\n  Focusable content should have tabindex=\"-1\", be removed from the DOM, or not be hidden with aria-hidden"
+            },
+            {
+              "target": "i:nth-child(3)",
+              "html": "<i tabindex=\"0\" role=\"none\" data-tabster-dummy=\"\" aria-hidden=\"true\" style=\"position: fixed; height: 1px; width: 1px; opacity: 0.001; z-index: -1; content-visibility: hidden; top: 0px; left: 0px;\"></i>",
+              "summary": "Fix all of the following:\n  Focusable content should have tabindex=\"-1\", be removed from the DOM, or not be hidden with aria-hidden"
+            }
+          ]
+        }
+      ],
+      "header": [],
+      "wider": []
+    },
+    {
+      "screen": "company-settings",
+      "viewport": "tablet",
+      "theme": "dark",
+      "errors": [],
+      "axe": [
+        {
+          "id": "aria-hidden-focus",
+          "impact": "serious",
+          "help": "ARIA hidden element must not be focusable or contain focusable elements",
+          "nodes": 4,
+          "targets": [
+            "body > i:nth-child(1)",
+            ".fui-TabList > i:nth-child(1)",
+            "i:nth-child(8)",
+            "i:nth-child(3)"
+          ],
+          "details": [
+            {
+              "target": "body > i:nth-child(1)",
+              "html": "<i tabindex=\"0\" role=\"none\" data-tabster-dummy=\"\" aria-hidden=\"true\" style=\"position: fixed; height: 1px; width: 1px; opacity: 0.001; z-index: -1; content-visibility: hidden; top: 0px; left: 0px;\"></i>",
+              "summary": "Fix all of the following:\n  Focusable content should have tabindex=\"-1\", be removed from the DOM, or not be hidden with aria-hidden"
+            },
+            {
+              "target": ".fui-TabList > i:nth-child(1)",
+              "html": "<i tabindex=\"0\" role=\"none\" data-tabster-dummy=\"\" aria-hidden=\"true\" style=\"position: fixed; height: 1px; width: 1px; opacity: 0.001; z-index: -1; content-visibility: hidden; top: 0px; left: 0px;\"></i>",
+              "summary": "Fix all of the following:\n  Focusable content should have tabindex=\"-1\", be removed from the DOM, or not be hidden with aria-hidden"
+            },
+            {
+              "target": "i:nth-child(8)",
+              "html": "<i tabindex=\"0\" role=\"none\" data-tabster-dummy=\"\" aria-hidden=\"true\" style=\"position: fixed; height: 1px; width: 1px; opacity: 0.001; z-index: -1; content-visibility: hidden; top: 0px; left: 0px;\"></i>",
+              "summary": "Fix all of the following:\n  Focusable content should have tabindex=\"-1\", be removed from the DOM, or not be hidden with aria-hidden"
+            },
+            {
+              "target": "i:nth-child(3)",
+              "html": "<i tabindex=\"0\" role=\"none\" data-tabster-dummy=\"\" aria-hidden=\"true\" style=\"position: fixed; height: 1px; width: 1px; opacity: 0.001; z-index: -1; content-visibility: hidden; top: 0px; left: 0px;\"></i>",
+              "summary": "Fix all of the following:\n  Focusable content should have tabindex=\"-1\", be removed from the DOM, or not be hidden with aria-hidden"
+            }
+          ]
+        }
+      ],
+      "header": [],
+      "wider": []
+    },
+    {
+      "screen": "department-settings",
+      "viewport": "tablet",
+      "theme": "dark",
+      "errors": [],
+      "axe": [
+        {
+          "id": "aria-hidden-focus",
+          "impact": "serious",
+          "help": "ARIA hidden element must not be focusable or contain focusable elements",
+          "nodes": 4,
+          "targets": [
+            "body > i:nth-child(1)",
+            ".fui-TabList > i:nth-child(1)",
+            "i:nth-child(8)",
+            "i:nth-child(3)"
+          ],
+          "details": [
+            {
+              "target": "body > i:nth-child(1)",
+              "html": "<i tabindex=\"0\" role=\"none\" data-tabster-dummy=\"\" aria-hidden=\"true\" style=\"position: fixed; height: 1px; width: 1px; opacity: 0.001; z-index: -1; content-visibility: hidden; top: 0px; left: 0px;\"></i>",
+              "summary": "Fix all of the following:\n  Focusable content should have tabindex=\"-1\", be removed from the DOM, or not be hidden with aria-hidden"
+            },
+            {
+              "target": ".fui-TabList > i:nth-child(1)",
+              "html": "<i tabindex=\"0\" role=\"none\" data-tabster-dummy=\"\" aria-hidden=\"true\" style=\"position: fixed; height: 1px; width: 1px; opacity: 0.001; z-index: -1; content-visibility: hidden; top: 0px; left: 0px;\"></i>",
+              "summary": "Fix all of the following:\n  Focusable content should have tabindex=\"-1\", be removed from the DOM, or not be hidden with aria-hidden"
+            },
+            {
+              "target": "i:nth-child(8)",
+              "html": "<i tabindex=\"0\" role=\"none\" data-tabster-dummy=\"\" aria-hidden=\"true\" style=\"position: fixed; height: 1px; width: 1px; opacity: 0.001; z-index: -1; content-visibility: hidden; top: 0px; left: 0px;\"></i>",
+              "summary": "Fix all of the following:\n  Focusable content should have tabindex=\"-1\", be removed from the DOM, or not be hidden with aria-hidden"
+            },
+            {
+              "target": "i:nth-child(3)",
+              "html": "<i tabindex=\"0\" role=\"none\" data-tabster-dummy=\"\" aria-hidden=\"true\" style=\"position: fixed; height: 1px; width: 1px; opacity: 0.001; z-index: -1; content-visibility: hidden; top: 0px; left: 0px;\"></i>",
+              "summary": "Fix all of the following:\n  Focusable content should have tabindex=\"-1\", be removed from the DOM, or not be hidden with aria-hidden"
+            }
+          ]
+        }
+      ],
+      "header": [],
+      "wider": []
+    },
+    {
+      "screen": "employee-repositories",
+      "viewport": "tablet",
+      "theme": "dark",
+      "errors": [],
+      "axe": [
+        {
+          "id": "aria-hidden-focus",
+          "impact": "serious",
+          "help": "ARIA hidden element must not be focusable or contain focusable elements",
+          "nodes": 4,
+          "targets": [
+            "body > i:nth-child(1)",
+            ".fui-TabList > i:nth-child(1)",
+            "i:nth-child(8)",
+            "i:nth-child(3)"
+          ],
+          "details": [
+            {
+              "target": "body > i:nth-child(1)",
+              "html": "<i tabindex=\"0\" role=\"none\" data-tabster-dummy=\"\" aria-hidden=\"true\" style=\"position: fixed; height: 1px; width: 1px; opacity: 0.001; z-index: -1; content-visibility: hidden; top: 0px; left: 0px;\"></i>",
+              "summary": "Fix all of the following:\n  Focusable content should have tabindex=\"-1\", be removed from the DOM, or not be hidden with aria-hidden"
+            },
+            {
+              "target": ".fui-TabList > i:nth-child(1)",
+              "html": "<i tabindex=\"0\" role=\"none\" data-tabster-dummy=\"\" aria-hidden=\"true\" style=\"position: fixed; height: 1px; width: 1px; opacity: 0.001; z-index: -1; content-visibility: hidden; top: 0px; left: 0px;\"></i>",
+              "summary": "Fix all of the following:\n  Focusable content should have tabindex=\"-1\", be removed from the DOM, or not be hidden with aria-hidden"
+            },
+            {
+              "target": "i:nth-child(8)",
+              "html": "<i tabindex=\"0\" role=\"none\" data-tabster-dummy=\"\" aria-hidden=\"true\" style=\"position: fixed; height: 1px; width: 1px; opacity: 0.001; z-index: -1; content-visibility: hidden; top: 0px; left: 0px;\"></i>",
+              "summary": "Fix all of the following:\n  Focusable content should have tabindex=\"-1\", be removed from the DOM, or not be hidden with aria-hidden"
+            },
+            {
+              "target": "i:nth-child(3)",
+              "html": "<i tabindex=\"0\" role=\"none\" data-tabster-dummy=\"\" aria-hidden=\"true\" style=\"position: fixed; height: 1px; width: 1px; opacity: 0.001; z-index: -1; content-visibility: hidden; top: 0px; left: 0px;\"></i>",
+              "summary": "Fix all of the following:\n  Focusable content should have tabindex=\"-1\", be removed from the DOM, or not be hidden with aria-hidden"
+            }
+          ]
+        }
+      ],
+      "header": [],
+      "wider": []
+    },
+    {
+      "screen": "employee-access",
+      "viewport": "tablet",
+      "theme": "dark",
+      "errors": [],
+      "axe": [
+        {
+          "id": "aria-hidden-focus",
+          "impact": "serious",
+          "help": "ARIA hidden element must not be focusable or contain focusable elements",
+          "nodes": 4,
+          "targets": [
+            "body > i:nth-child(1)",
+            ".fui-TabList > i:nth-child(1)",
+            "i:nth-child(8)",
+            "i:nth-child(3)"
+          ],
+          "details": [
+            {
+              "target": "body > i:nth-child(1)",
+              "html": "<i tabindex=\"0\" role=\"none\" data-tabster-dummy=\"\" aria-hidden=\"true\" style=\"position: fixed; height: 1px; width: 1px; opacity: 0.001; z-index: -1; content-visibility: hidden; top: 0px; left: 0px;\"></i>",
+              "summary": "Fix all of the following:\n  Focusable content should have tabindex=\"-1\", be removed from the DOM, or not be hidden with aria-hidden"
+            },
+            {
+              "target": ".fui-TabList > i:nth-child(1)",
+              "html": "<i tabindex=\"0\" role=\"none\" data-tabster-dummy=\"\" aria-hidden=\"true\" style=\"position: fixed; height: 1px; width: 1px; opacity: 0.001; z-index: -1; content-visibility: hidden; top: 0px; left: 0px;\"></i>",
+              "summary": "Fix all of the following:\n  Focusable content should have tabindex=\"-1\", be removed from the DOM, or not be hidden with aria-hidden"
+            },
+            {
+              "target": "i:nth-child(8)",
+              "html": "<i tabindex=\"0\" role=\"none\" data-tabster-dummy=\"\" aria-hidden=\"true\" style=\"position: fixed; height: 1px; width: 1px; opacity: 0.001; z-index: -1; content-visibility: hidden; top: 0px; left: 0px;\"></i>",
+              "summary": "Fix all of the following:\n  Focusable content should have tabindex=\"-1\", be removed from the DOM, or not be hidden with aria-hidden"
+            },
+            {
+              "target": "i:nth-child(3)",
+              "html": "<i tabindex=\"0\" role=\"none\" data-tabster-dummy=\"\" aria-hidden=\"true\" style=\"position: fixed; height: 1px; width: 1px; opacity: 0.001; z-index: -1; content-visibility: hidden; top: 0px; left: 0px;\"></i>",
+              "summary": "Fix all of the following:\n  Focusable content should have tabindex=\"-1\", be removed from the DOM, or not be hidden with aria-hidden"
+            }
+          ]
+        }
+      ],
+      "header": [],
+      "wider": []
+    },
+    {
+      "screen": "governance",
+      "viewport": "tablet",
+      "theme": "dark",
+      "errors": [],
+      "axe": [
+        {
+          "id": "aria-hidden-focus",
+          "impact": "serious",
+          "help": "ARIA hidden element must not be focusable or contain focusable elements",
+          "nodes": 2,
+          "targets": [
+            "i:nth-child(1)",
+            "i:nth-child(3)"
+          ],
+          "details": [
+            {
+              "target": "i:nth-child(1)",
+              "html": "<i tabindex=\"0\" role=\"none\" data-tabster-dummy=\"\" aria-hidden=\"true\" style=\"position: fixed; height: 1px; width: 1px; opacity: 0.001; z-index: -1; content-visibility: hidden; top: 0px; left: 0px;\"></i>",
+              "summary": "Fix all of the following:\n  Focusable content should have tabindex=\"-1\", be removed from the DOM, or not be hidden with aria-hidden"
+            },
+            {
+              "target": "i:nth-child(3)",
+              "html": "<i tabindex=\"0\" role=\"none\" data-tabster-dummy=\"\" aria-hidden=\"true\" style=\"position: fixed; height: 1px; width: 1px; opacity: 0.001; z-index: -1; content-visibility: hidden; top: 0px; left: 0px;\"></i>",
+              "summary": "Fix all of the following:\n  Focusable content should have tabindex=\"-1\", be removed from the DOM, or not be hidden with aria-hidden"
+            }
+          ]
+        }
+      ],
+      "header": [],
+      "wider": []
+    },
+    {
+      "screen": "settings",
+      "viewport": "tablet",
+      "theme": "dark",
+      "errors": [],
+      "axe": [
+        {
+          "id": "aria-hidden-focus",
+          "impact": "serious",
+          "help": "ARIA hidden element must not be focusable or contain focusable elements",
+          "nodes": 2,
+          "targets": [
+            "i:nth-child(1)",
+            "i:nth-child(5)"
+          ],
+          "details": [
+            {
+              "target": "i:nth-child(1)",
+              "html": "<i tabindex=\"0\" role=\"none\" data-tabster-dummy=\"\" aria-hidden=\"true\" style=\"position: fixed; height: 1px; width: 1px; opacity: 0.001; z-index: -1; content-visibility: hidden; top: 0px; left: 0px;\"></i>",
+              "summary": "Fix all of the following:\n  Focusable content should have tabindex=\"-1\", be removed from the DOM, or not be hidden with aria-hidden"
+            },
+            {
+              "target": "i:nth-child(5)",
+              "html": "<i tabindex=\"0\" role=\"none\" data-tabster-dummy=\"\" aria-hidden=\"true\" style=\"position: fixed; height: 1px; width: 1px; opacity: 0.001; z-index: -1; content-visibility: hidden; top: 0px; left: 0px;\"></i>",
+              "summary": "Fix all of the following:\n  Focusable content should have tabindex=\"-1\", be removed from the DOM, or not be hidden with aria-hidden"
+            }
+          ]
+        },
+        {
+          "id": "label-content-name-mismatch",
+          "impact": "serious",
+          "help": "Elements must have their visible text as part of their accessible name",
+          "nodes": 3,
+          "targets": [
+            "button[aria-label=\"Account and settings\"]",
+            ".___1a0a8hx",
+            "#menu_r_9_"
+          ],
+          "details": [
+            {
+              "target": "button[aria-label=\"Account and settings\"]",
+              "html": "<button type=\"button\" class=\"fui-Button r1f29ykk ...\" aria-label=\"Account and settings\">",
+              "summary": "Fix any of the following:\n  Text inside the element is not included in the accessible name"
+            },
+            {
+              "target": ".___1a0a8hx",
+              "html": "<button type=\"button\" class=\"fui-Button r1f29ykk ...\" aria-label=\"Repository: none\" role=\"button\" tabindex=\"0\" data-tabster=\"{\"restorer\":{\"type\":...\" aria-expanded=\"false\">",
+              "summary": "Fix any of the following:\n  Text inside the element is not included in the accessible name"
+            },
+            {
+              "target": "#menu_r_9_",
+              "html": "<button type=\"button\" class=\"fui-Button r1f29ykk ...\" aria-label=\"Model Sonnet 5.5, ef...\" aria-haspopup=\"menu\" id=\"menu_r_9_\">",
+              "summary": "Fix any of the following:\n  Text inside the element is not included in the accessible name"
+            }
+          ]
+        }
+      ],
+      "header": [],
+      "wider": []
+    },
+    {
+      "screen": "office",
+      "viewport": "mobile",
+      "theme": "dark",
+      "errors": [],
+      "axe": [],
+      "header": [],
+      "wider": []
+    },
+    {
+      "screen": "workforce",
+      "viewport": "mobile",
+      "theme": "dark",
+      "errors": [],
+      "axe": [],
+      "header": [],
+      "wider": []
+    },
+    {
+      "screen": "work",
+      "viewport": "mobile",
+      "theme": "dark",
+      "errors": [],
+      "axe": [],
+      "header": [],
+      "wider": []
+    },
+    {
+      "screen": "needs-me",
+      "viewport": "mobile",
+      "theme": "dark",
+      "errors": [],
+      "axe": [],
+      "header": [],
+      "wider": []
+    },
+    {
+      "screen": "mission",
+      "viewport": "mobile",
+      "theme": "dark",
+      "errors": [],
+      "axe": [],
+      "header": [],
+      "wider": []
+    },
+    {
+      "screen": "employee-manager",
+      "viewport": "mobile",
+      "theme": "dark",
+      "errors": [],
+      "axe": [],
+      "header": [],
+      "wider": []
+    },
+    {
+      "screen": "employee-part",
+      "viewport": "mobile",
+      "theme": "dark",
+      "errors": [],
+      "axe": [],
+      "header": [],
+      "wider": []
+    },
+    {
+      "screen": "automation",
+      "viewport": "mobile",
+      "theme": "dark",
+      "errors": [],
+      "axe": [],
+      "header": [],
+      "wider": []
+    },
+    {
+      "screen": "schedules",
+      "viewport": "mobile",
+      "theme": "dark",
+      "errors": [],
+      "axe": [],
+      "header": [],
+      "wider": []
+    },
+    {
+      "screen": "objectives",
+      "viewport": "mobile",
+      "theme": "dark",
+      "errors": [],
+      "axe": [],
+      "header": [],
+      "wider": []
+    },
+    {
+      "screen": "reviews",
+      "viewport": "mobile",
+      "theme": "dark",
+      "errors": [],
+      "axe": [],
+      "header": [],
+      "wider": []
+    },
+    {
+      "screen": "ceo-desk",
+      "viewport": "mobile",
+      "theme": "dark",
+      "errors": [],
+      "axe": [],
+      "header": [],
+      "wider": []
+    },
+    {
+      "screen": "company-settings",
+      "viewport": "mobile",
+      "theme": "dark",
+      "errors": [],
+      "axe": [],
+      "header": [],
+      "wider": []
+    },
+    {
+      "screen": "department-settings",
+      "viewport": "mobile",
+      "theme": "dark",
+      "errors": [],
+      "axe": [],
+      "header": [],
+      "wider": []
+    },
+    {
+      "screen": "employee-repositories",
+      "viewport": "mobile",
+      "theme": "dark",
+      "errors": [],
+      "axe": [],
+      "header": [],
+      "wider": []
+    },
+    {
+      "screen": "employee-access",
+      "viewport": "mobile",
+      "theme": "dark",
+      "errors": [],
+      "axe": [],
+      "header": [],
+      "wider": []
+    },
+    {
+      "screen": "governance",
+      "viewport": "mobile",
+      "theme": "dark",
+      "errors": [],
+      "axe": [],
+      "header": [],
+      "wider": []
+    },
+    {
+      "screen": "settings",
+      "viewport": "mobile",
+      "theme": "dark",
+      "errors": [],
+      "axe": [
+        {
+          "id": "label-content-name-mismatch",
+          "impact": "serious",
+          "help": "Elements must have their visible text as part of their accessible name",
+          "nodes": 3,
+          "targets": [
+            "button[aria-label=\"Account and settings\"]",
+            ".___clmgih0",
+            ".___1p9l3d4.f1dmdbja.f18p0k4z:nth-child(2)"
+          ],
+          "details": [
+            {
+              "target": "button[aria-label=\"Account and settings\"]",
+              "html": "<button type=\"button\" class=\"fui-Button r1f29ykk ...\" aria-label=\"Account and settings\">",
+              "summary": "Fix any of the following:\n  Text inside the element is not included in the accessible name"
+            },
+            {
+              "target": ".___clmgih0",
+              "html": "<button type=\"button\" class=\"fui-Button r1f29ykk ...\" aria-label=\"Repository: none\">",
+              "summary": "Fix any of the following:\n  Text inside the element is not included in the accessible name"
+            },
+            {
+              "target": ".___1p9l3d4.f1dmdbja.f18p0k4z:nth-child(2)",
+              "html": "<button type=\"button\" class=\"fui-Button r1f29ykk ...\" aria-label=\"Model Sonnet 5.5, ef...\">",
+              "summary": "Fix any of the following:\n  Text inside the element is not included in the accessible name"
+            }
+          ]
+        }
+      ],
+      "header": [],
+      "wider": []
+    }
+  ]
+}

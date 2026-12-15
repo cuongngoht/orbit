@@ -348,6 +348,16 @@ export class FactoryVerifierService implements FactoryVerificationGate {
     const latestCp = await this.factory.latestCheckpoint(orbitId, order.id);
     const candidateTree = opts.candidateTree !== undefined ? opts.candidateTree : (latestCp?.candidateTree ?? receipts[0]?.candidateTree ?? null);
 
+    // If the order is pinned to a project binding that names database connections, require fresh live data evidence
+    // unless caller explicitly overrides.
+    let requireFreshEvidence = opts.requireFreshEvidence;
+    if (requireFreshEvidence === undefined && order.projectBindingId !== null) {
+      const binding = await this.factory.getBinding(orbitId, order.projectBindingId);
+      if (binding !== null && binding.config.databaseConnectionIds.length > 0) {
+        requireFreshEvidence = true;
+      }
+    }
+
     return evaluateVerificationGate({
       requirementDigest: order.requirementDigest,
       transferDigest: order.transferDigest,
@@ -357,7 +367,7 @@ export class FactoryVerifierService implements FactoryVerificationGate {
       verifySignature: (r) => this.verifyReceiptSignature(r),
       evidence,
       nowMs: opts.nowMs,
-      requireFreshEvidence: opts.requireFreshEvidence,
+      requireFreshEvidence,
     });
   }
 

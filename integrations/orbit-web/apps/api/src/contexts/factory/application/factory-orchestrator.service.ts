@@ -19,6 +19,7 @@ import { OfficeGovernance, type Actor } from "../../shared/application/commands.
 import { conflictWith, invalid, missing } from "../../shared/domain.js";
 import { Outbox } from "../../shared/infrastructure/outbox.js";
 import { DEFAULT_MAX_REPAIRS, validateStageTransition } from "../domain/workflow.js";
+import { detectSchemaDrift, type DeclaredColumnSpec, type ObservedColumnSpec, type SchemaDriftFinding } from "../domain/evidence-drift.js";
 import { FactoryRepository } from "../infrastructure/factory.repository.js";
 
 export interface RecordCheckpointInput {
@@ -259,5 +260,61 @@ export class FactoryOrchestratorService {
       });
     });
     return created;
+  }
+
+  // Record application-declared schema hypothesis vs live DB observation: preserves BOTH records explicitly,
+  // linking any drift finding via `conflictWithId` so downstream verification blocks until reconciled (ADR 0065 §10).
+  async recordSchemaDriftCheck(
+    actor: Actor,
+    orderId: string,
+    input: {
+      criterionKey: string | null;
+      environment: string;
+      appRevision: string;
+      dbRevision: string;
+      declared: readonly DeclaredColumnSpec[];
+      observed: readonly ObservedColumnSpec[];
+      freshnessSeconds?: number;
+      observedAt?: string;
+    },
+  ): Promise<{
+    hypothesisId: string;
+    liveEvidenceId: string;
+    drift: SchemaDriftFinding[];
+  }> {
+    const observedAt = input.observedAt ?? new Date().toISOString();
+    const freshnessSeconds = input.freshnessSeconds ?? 3600;
+    const drift = detectSchemaDrift(input.declared, input.observed);
+
+    const hypothesis = await this.recordEvidence(actor, orderId, {
+      criterionKey: input.criterionKey,
+      classification: "INFERRED",
+      sourceKind: "app.declared_schema",
+      environment: input.environment,
+      revision: input.appRevision,
+      observedAt,
+      freshnessSeconds,
+      redactedRef: `repo://schema@${input.appRevision}`,
+      summary: `App-declared schema expects ${input.declared.length} column(s).`,
+      conflictWithId: null,
+    });
+
+    const live = await this.recordEvidence(actor, orderId, {
+      criterionKey: input.criterionKey,
+      classification: "OBSERVED",
+      sourceKind: "postgres.live_schema",
+      environment: input.environment,
+      revision: input.dbRevision,
+      observedAt,
+      freshnessSeconds,
+      redactedRef: `db://schema@${input.dbRevision}`,
+      summary:
+        drift.length === 0
+          ? `Live database schema matches all ${input.declared.length} declared column(s).`
+          : drift.map((d) => d.summary).join(" | "),
+      conflictWithId: drift.length > 0 ? hypothesis.id : null,
+    });
+
+    return { hypothesisId: hypothesis.id, liveEvidenceId: live.id, drift };
   }
 }

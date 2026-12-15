@@ -1,12 +1,28 @@
 // SOFTWARE FACTORY REPOSITORY (Factory context, infrastructure; ADR 0065):
-// Account-scoped reads and writes for factory.positions and Factory operational facts.
+// Account-scoped reads and writes for factory.positions, project_bindings, requirements,
+// requirement_revisions, transfer_decisions, and orders.
 import { Inject, Injectable } from "@nestjs/common";
-import type { ResourceStrategy } from "@orbit-web/contracts";
-import { Db, type Row } from "../../../infra/db/db.js";
-import { stale } from "../../shared/domain.js";
+import type {
+  AcceptanceCriterionSpec,
+  Deliverable,
+  DeliveryTarget,
+  FactoryOrderView,
+  FactoryRequirementRevisionView,
+  FactoryRequirementView,
+  FactoryStage,
+  ProjectBindingConfig,
+  ProjectBindingView,
+  RequirementSourceKind,
+  RequirementState,
+  ResourceStrategy,
+} from "@orbit-web/contracts";
+import { Db, jsonParam, pgCode, UNIQUE_VIOLATION, type Row } from "../../../infra/db/db.js";
+import { conflictWith, stale } from "../../shared/domain.js";
 
 const str = (v: unknown): string => String(v);
 const strOrNull = (v: unknown): string | null => (v === null || v === undefined ? null : String(v));
+const iso = (v: unknown): string => (v instanceof Date ? v.toISOString() : String(v));
+const isoOrNull = (v: unknown): string | null => (v === null || v === undefined ? null : v instanceof Date ? v.toISOString() : String(v));
 
 export interface FactoryPositionRecord {
   id: string;
@@ -32,19 +48,135 @@ const positionOf = (r: Row): FactoryPositionRecord => ({
   positionKind: "SOFTWARE_FACTORY_ENGINEER",
   employeeId: strOrNull(r.employee_id),
   resourceStrategy: str(r.resource_strategy) as ResourceStrategy,
-  consentGrantedAt: strOrNull(r.consent_granted_at),
+  consentGrantedAt: isoOrNull(r.consent_granted_at),
   consentBy: strOrNull(r.consent_by),
-  suspendedAt: strOrNull(r.suspended_at),
+  suspendedAt: isoOrNull(r.suspended_at),
   suspendedReason: strOrNull(r.suspended_reason),
   createdBy: str(r.created_by),
-  createdAt: str(r.created_at),
-  updatedAt: str(r.updated_at),
+  createdAt: iso(r.created_at),
+  updatedAt: iso(r.updated_at),
   version: Number(r.version),
 });
+
+const bindingOf = (r: Row): ProjectBindingView => ({
+  id: str(r.id),
+  name: str(r.name),
+  revision: Number(r.revision),
+  digest: str(r.digest),
+  config: r.config as ProjectBindingConfig,
+  archived: r.archived_at !== null,
+  version: Number(r.version),
+  createdBy: str(r.created_by),
+  createdAt: iso(r.created_at),
+  updatedAt: iso(r.updated_at),
+});
+
+const revisionOf = (r: Row): FactoryRequirementRevisionView => ({
+  id: str(r.id),
+  requirementId: str(r.requirement_id),
+  revisionNo: Number(r.revision_no),
+  formatRevision: Number(r.format_revision),
+  digest: str(r.digest),
+  state: str(r.state) as RequirementState,
+  sourceKind: str(r.source_kind) as RequirementSourceKind,
+  conversationId: strOrNull(r.conversation_id),
+  proposalId: strOrNull(r.proposal_id),
+  sourceMissionIds: (r.source_mission_ids as string[]) ?? [],
+  sourceRecordIds: (r.source_record_ids as string[]) ?? [],
+  handoffHashes: (r.handoff_hashes as string[]) ?? [],
+  fileHashes: (r.file_hashes as string[]) ?? [],
+  objective: str(r.objective),
+  functionalRequirements: (r.functional_requirements as string[]) ?? [],
+  nonFunctionalRequirements: (r.non_functional_requirements as string[]) ?? [],
+  acceptanceCriteria: (r.acceptance_criteria as AcceptanceCriterionSpec[]) ?? [],
+  constraints: (r.constraints as string[]) ?? [],
+  exclusions: (r.exclusions as string[]) ?? [],
+  risks: (r.risks as string[]) ?? [],
+  deliverables: (r.deliverables as Deliverable[]) ?? [],
+  projectBindingId: strOrNull(r.project_binding_id),
+  acceptedBy: strOrNull(r.accepted_by),
+  acceptedAt: isoOrNull(r.accepted_at),
+  createdBy: str(r.created_by),
+  createdAt: iso(r.created_at),
+});
+
+export interface InsertRequirementRevisionParams {
+  id: string;
+  orbitId: string;
+  requirementId: string;
+  revisionNo: number;
+  formatRevision: number;
+  digest: string;
+  sourceKind: RequirementSourceKind;
+  conversationId: string | null;
+  proposalId: string | null;
+  sourceMissionIds: string[];
+  sourceRecordIds: string[];
+  handoffHashes: string[];
+  fileHashes: string[];
+  objective: string;
+  functionalRequirements: string[];
+  nonFunctionalRequirements: string[];
+  acceptanceCriteria: AcceptanceCriterionSpec[];
+  constraints: string[];
+  exclusions: string[];
+  risks: string[];
+  deliverables: Deliverable[];
+  projectBindingId: string | null;
+  createdBy: string;
+  createdAt: string;
+}
+
+export interface InsertTransferDecisionParams {
+  id: string;
+  orbitId: string;
+  requirementId: string;
+  sourceRevisionId: string;
+  requirementDigest: string;
+  transferDigest: string;
+  projectBindingId: string | null;
+  bindingRevision: number | null;
+  bindingDigest: string | null;
+  deliveryTarget: DeliveryTarget;
+  mandatoryChecks: readonly string[];
+  excludedStages: readonly { stage: FactoryStage; reason: string }[];
+  departmentId: string;
+  employeeId: string;
+  appointmentId: string;
+  appointmentRevision: number;
+  ownerActor: string;
+  confirmedAt: string;
+  note: string;
+}
+
+export interface InsertOrderParams {
+  id: string;
+  orbitId: string;
+  requirementId: string;
+  sourceRevisionId: string;
+  transferDecisionId: string;
+  missionId: string;
+  rootAssignmentId: string;
+  departmentId: string;
+  employeeId: string;
+  projectBindingId: string | null;
+  bindingRevision: number | null;
+  deliveryTarget: DeliveryTarget;
+  requirementDigest: string;
+  transferDigest: string;
+  mandatoryChecks: readonly string[];
+  excludedStages: readonly { stage: FactoryStage; reason: string }[];
+  workOrderCpuCeilingMillis: number | null;
+  workOrderMemoryCeilingMiB: number | null;
+  createdBy: string;
+  at: string;
+}
 
 @Injectable()
 export class FactoryRepository {
   constructor(@Inject(Db) private readonly db: Db) {}
+
+  // ---- positions ---------------------------------------------------------------------------------------------------
 
   async position(orbitId: string, lock = false): Promise<FactoryPositionRecord | null> {
     const row = await this.db.one(
@@ -103,5 +235,331 @@ export class FactoryRepository {
     );
     if (row === null) throw stale("The Software Factory position changed since it was read.");
     return Number(row.version);
+  }
+
+  // ---- project bindings --------------------------------------------------------------------------------------------
+
+  async listBindings(orbitId: string): Promise<ProjectBindingView[]> {
+    const rows = await this.db.query("SELECT * FROM factory.project_bindings WHERE account_id = $1 AND archived_at IS NULL ORDER BY lower(name), id", [orbitId]);
+    return rows.map(bindingOf);
+  }
+
+  async getBinding(orbitId: string, id: string, lock = false): Promise<ProjectBindingView | null> {
+    const row = await this.db.one(`SELECT * FROM factory.project_bindings WHERE account_id = $1 AND id = $2${lock ? " FOR UPDATE" : ""}`, [orbitId, id]);
+    return row === null ? null : bindingOf(row);
+  }
+
+  async insertBinding(orbitId: string, id: string, name: string, digest: string, config: ProjectBindingConfig, by: string, at: string): Promise<ProjectBindingView> {
+    try {
+      const row = await this.db.one(
+        `INSERT INTO factory.project_bindings (id, account_id, name, revision, digest, config, created_by, created_at, updated_at)
+         VALUES ($1, $2, $3, 1, $4, $5::jsonb, $6, $7, $7) RETURNING *`,
+        [id, orbitId, name, digest, jsonParam(config), by, at],
+      );
+      return bindingOf(row as Row);
+    } catch (err) {
+      if (pgCode(err) === UNIQUE_VIOLATION) throw conflictWith("project_binding_name_taken", `A project binding named "${name}" already exists.`);
+      throw err;
+    }
+  }
+
+  async updateBinding(orbitId: string, id: string, name: string, digest: string, config: ProjectBindingConfig, at: string, expectedVersion: number): Promise<ProjectBindingView> {
+    try {
+      const row = await this.db.one(
+        `UPDATE factory.project_bindings
+            SET name = $3, revision = revision + 1, digest = $4, config = $5::jsonb, updated_at = $6, version = version + 1
+          WHERE account_id = $1 AND id = $2 AND version = $7 AND archived_at IS NULL
+          RETURNING *`,
+        [orbitId, id, name, digest, jsonParam(config), at, expectedVersion],
+      );
+      if (row === null) throw stale("This project binding changed since it was read.");
+      return bindingOf(row);
+    } catch (err) {
+      if (pgCode(err) === UNIQUE_VIOLATION) throw conflictWith("project_binding_name_taken", `A project binding named "${name}" already exists.`);
+      throw err;
+    }
+  }
+
+  // ---- requirements & immutable revisions --------------------------------------------------------------------------
+
+  async insertRequirement(orbitId: string, id: string, revision: InsertRequirementRevisionParams): Promise<FactoryRequirementView> {
+    await this.db.query(
+      `INSERT INTO factory.requirements (id, account_id, state, current_revision_id, current_revision_no, created_by, created_at, updated_at, version)
+       VALUES ($1, $2, 'draft', $3, $4, $5, $6, $6, 1)`,
+      [id, orbitId, revision.id, revision.revisionNo, revision.createdBy, revision.createdAt],
+    );
+    await this.insertRevision(revision);
+    return (await this.getRequirement(orbitId, id)) as FactoryRequirementView;
+  }
+
+  async insertRevision(r: InsertRequirementRevisionParams): Promise<FactoryRequirementRevisionView> {
+    const row = await this.db.one(
+      `INSERT INTO factory.requirement_revisions (
+         id, account_id, requirement_id, revision_no, format_revision, digest, state, source_kind,
+         conversation_id, proposal_id, source_mission_ids, source_record_ids, handoff_hashes, file_hashes,
+         objective, functional_requirements, non_functional_requirements, acceptance_criteria,
+         constraints, exclusions, risks, deliverables, project_binding_id, created_by, created_at
+       ) VALUES (
+         $1, $2, $3, $4, $5, $6, 'draft', $7,
+         $8, $9, $10::jsonb, $11::jsonb, $12::jsonb, $13::jsonb,
+         $14, $15::jsonb, $16::jsonb, $17::jsonb,
+         $18::jsonb, $19::jsonb, $20::jsonb, $21::jsonb, $22, $23, $24
+       ) RETURNING *`,
+      [
+        r.id,
+        r.orbitId,
+        r.requirementId,
+        r.revisionNo,
+        r.formatRevision,
+        r.digest,
+        r.sourceKind,
+        r.conversationId,
+        r.proposalId,
+        jsonParam(r.sourceMissionIds),
+        jsonParam(r.sourceRecordIds),
+        jsonParam(r.handoffHashes),
+        jsonParam(r.fileHashes),
+        r.objective,
+        jsonParam(r.functionalRequirements),
+        jsonParam(r.nonFunctionalRequirements),
+        jsonParam(r.acceptanceCriteria),
+        jsonParam(r.constraints),
+        jsonParam(r.exclusions),
+        jsonParam(r.risks),
+        jsonParam(r.deliverables),
+        r.projectBindingId,
+        r.createdBy,
+        r.createdAt,
+      ],
+    );
+    return revisionOf(row as Row);
+  }
+
+  async supersedeRevisions(orbitId: string, requirementId: string): Promise<void> {
+    await this.db.query(
+      "UPDATE factory.requirement_revisions SET state = 'superseded' WHERE account_id = $1 AND requirement_id = $2 AND state IN ('draft', 'accepted')",
+      [orbitId, requirementId],
+    );
+  }
+
+  async advanceRequirementRevision(orbitId: string, requirementId: string, revisionId: string, revisionNo: number, at: string, expectedVersion: number): Promise<number> {
+    const row = await this.db.one(
+      `UPDATE factory.requirements
+          SET state = 'draft', current_revision_id = $3, current_revision_no = $4, updated_at = $5, version = version + 1
+        WHERE account_id = $1 AND id = $2 AND version = $6
+        RETURNING version`,
+      [orbitId, requirementId, revisionId, revisionNo, at, expectedVersion],
+    );
+    if (row === null) throw stale("This requirement changed since it was read.");
+    return Number(row.version);
+  }
+
+  async acceptRequirementRevision(orbitId: string, requirementId: string, revisionId: string, by: string, note: string, at: string, expectedVersion: number): Promise<number> {
+    const rev = await this.db.one(
+      `UPDATE factory.requirement_revisions
+          SET state = 'accepted', accepted_by = $4, accepted_at = $5, accepted_note = $6
+        WHERE account_id = $1 AND requirement_id = $2 AND id = $3 AND state = 'draft'
+        RETURNING id`,
+      [orbitId, requirementId, revisionId, by, at, note],
+    );
+    if (rev === null) throw conflictWith("requirement_not_draft", "This requirement revision is not in draft state.");
+    const row = await this.db.one(
+      `UPDATE factory.requirements
+          SET state = 'accepted', updated_at = $3, version = version + 1
+        WHERE account_id = $1 AND id = $2 AND version = $4
+        RETURNING version`,
+      [orbitId, requirementId, at, expectedVersion],
+    );
+    if (row === null) throw stale("This requirement changed since it was read.");
+    return Number(row.version);
+  }
+
+  async getRequirement(orbitId: string, id: string, lock = false): Promise<FactoryRequirementView | null> {
+    const req = await this.db.one(`SELECT * FROM factory.requirements WHERE account_id = $1 AND id = $2${lock ? " FOR UPDATE" : ""}`, [orbitId, id]);
+    if (req === null || req.current_revision_id === null) return null;
+    const rev = await this.db.one("SELECT * FROM factory.requirement_revisions WHERE account_id = $1 AND id = $2", [orbitId, str(req.current_revision_id)]);
+    if (rev === null) return null;
+    const current = revisionOf(rev);
+    return {
+      id: str(req.id),
+      state: str(req.state) as RequirementState,
+      version: Number(req.version),
+      revisionId: current.id,
+      revisionNo: current.revisionNo,
+      digest: current.digest,
+      current,
+      createdAt: iso(req.created_at),
+      updatedAt: iso(req.updated_at),
+    };
+  }
+
+  async lockRevision(orbitId: string, requirementId: string, revisionId: string): Promise<FactoryRequirementRevisionView | null> {
+    const row = await this.db.one(
+      "SELECT * FROM factory.requirement_revisions WHERE account_id = $1 AND requirement_id = $2 AND id = $3 FOR UPDATE",
+      [orbitId, requirementId, revisionId],
+    );
+    return row === null ? null : revisionOf(row);
+  }
+
+  async listRequirements(orbitId: string): Promise<FactoryRequirementView[]> {
+    const rows = await this.db.query("SELECT id FROM factory.requirements WHERE account_id = $1 ORDER BY updated_at DESC, id DESC LIMIT 100", [orbitId]);
+    const out: FactoryRequirementView[] = [];
+    for (const r of rows) {
+      const v = await this.getRequirement(orbitId, str(r.id));
+      if (v !== null) out.push(v);
+    }
+    return out;
+  }
+
+  // ---- transfer decisions & orders ---------------------------------------------------------------------------------
+
+  async orderForRevision(orbitId: string, revisionId: string): Promise<string | null> {
+    const row = await this.db.one("SELECT id FROM factory.orders WHERE account_id = $1 AND source_revision_id = $2", [orbitId, revisionId]);
+    return row === null ? null : str(row.id);
+  }
+
+  async orderForMission(orbitId: string, missionId: string): Promise<string | null> {
+    const row = await this.db.one("SELECT id FROM factory.orders WHERE account_id = $1 AND mission_id = $2", [orbitId, missionId]);
+    return row === null ? null : str(row.id);
+  }
+
+  async insertTransferDecision(d: InsertTransferDecisionParams): Promise<void> {
+    try {
+      await this.db.query(
+        `INSERT INTO factory.transfer_decisions (
+           id, account_id, requirement_id, source_revision_id, requirement_digest, transfer_digest,
+           project_binding_id, binding_revision, binding_digest, delivery_target, mandatory_checks,
+           excluded_stages, department_id, employee_id, appointment_id, appointment_revision,
+           owner_actor, confirmed_at, note
+         ) VALUES (
+           $1, $2, $3, $4, $5, $6,
+           $7, $8, $9, $10, $11::jsonb,
+           $12::jsonb, $13, $14, $15, $16,
+           $17, $18, $19
+         )`,
+        [
+          d.id,
+          d.orbitId,
+          d.requirementId,
+          d.sourceRevisionId,
+          d.requirementDigest,
+          d.transferDigest,
+          d.projectBindingId,
+          d.bindingRevision,
+          d.bindingDigest,
+          d.deliveryTarget,
+          jsonParam(d.mandatoryChecks),
+          jsonParam(d.excludedStages),
+          d.departmentId,
+          d.employeeId,
+          d.appointmentId,
+          d.appointmentRevision,
+          d.ownerActor,
+          d.confirmedAt,
+          d.note,
+        ],
+      );
+    } catch (err) {
+      if (pgCode(err) === UNIQUE_VIOLATION) {
+        throw conflictWith("already_transferred", "This accepted requirement revision has already been transferred to Software Factory.");
+      }
+      throw err;
+    }
+  }
+
+  async insertOrder(o: InsertOrderParams): Promise<void> {
+    try {
+      await this.db.query(
+        `INSERT INTO factory.orders (
+           id, account_id, requirement_id, source_revision_id, transfer_decision_id,
+           mission_id, root_assignment_id, department_id, employee_id, project_binding_id, binding_revision,
+           delivery_target, requirement_digest, transfer_digest, mandatory_checks, excluded_stages,
+           work_order_cpu_ceiling_millis, work_order_memory_ceiling_mib, stage, state, created_by, created_at, updated_at
+         ) VALUES (
+           $1, $2, $3, $4, $5,
+           $6, $7, $8, $9, $10, $11,
+           $12, $13, $14, $15::jsonb, $16::jsonb,
+           $17, $18, 'INTAKE', 'AUTHORIZED', $19, $20, $20
+         )`,
+        [
+          o.id,
+          o.orbitId,
+          o.requirementId,
+          o.sourceRevisionId,
+          o.transferDecisionId,
+          o.missionId,
+          o.rootAssignmentId,
+          o.departmentId,
+          o.employeeId,
+          o.projectBindingId,
+          o.bindingRevision,
+          o.deliveryTarget,
+          o.requirementDigest,
+          o.transferDigest,
+          jsonParam(o.mandatoryChecks),
+          jsonParam(o.excludedStages),
+          o.workOrderCpuCeilingMillis,
+          o.workOrderMemoryCeilingMiB,
+          o.createdBy,
+          o.at,
+        ],
+      );
+    } catch (err) {
+      if (pgCode(err) === UNIQUE_VIOLATION) {
+        throw conflictWith("already_transferred", "This accepted requirement revision or mission already has a Software Factory order.");
+      }
+      throw err;
+    }
+  }
+
+  async getOrder(orbitId: string, orderId: string): Promise<FactoryOrderView | null> {
+    const row = await this.db.one(
+      `SELECT o.*, m.state AS mission_state, a.state AS assignment_state,
+              (SELECT r.publication FROM records.documents r WHERE r.account_id = o.account_id AND r.mission_id = o.mission_id AND r.scope = 'company' ORDER BY r.accepted_at DESC LIMIT 1) AS publication_state
+         FROM factory.orders o
+         JOIN workforce.missions m ON m.account_id = o.account_id AND m.id = o.mission_id
+         JOIN workforce.assignments a ON a.account_id = o.account_id AND a.id = o.root_assignment_id
+        WHERE o.account_id = $1 AND o.id = $2`,
+      [orbitId, orderId],
+    );
+    if (row === null) return null;
+    return {
+      id: str(row.id),
+      requirementId: str(row.requirement_id),
+      sourceRevisionId: str(row.source_revision_id),
+      transferDecisionId: str(row.transfer_decision_id),
+      missionId: str(row.mission_id),
+      rootAssignmentId: str(row.root_assignment_id),
+      employeeId: str(row.employee_id),
+      departmentId: str(row.department_id),
+      deliveryTarget: str(row.delivery_target) as DeliveryTarget,
+      requirementDigest: str(row.requirement_digest),
+      transferDigest: str(row.transfer_digest),
+      projectBindingId: strOrNull(row.project_binding_id),
+      bindingRevision: row.binding_revision === null ? null : Number(row.binding_revision),
+      mandatoryChecks: (row.mandatory_checks as string[]) ?? [],
+      excludedStages: (row.excluded_stages as { stage: FactoryStage; reason: string }[]) ?? [],
+      stage: str(row.stage) as FactoryStage,
+      state: str(row.state),
+      assignmentState: str(row.assignment_state),
+      missionState: str(row.mission_state),
+      checkpoints: [],
+      receipts: [],
+      actions: [],
+      publicationState: strOrNull(row.publication_state),
+      createdBy: str(row.created_by),
+      createdAt: iso(row.created_at),
+      updatedAt: iso(row.updated_at),
+    };
+  }
+
+  async listOrders(orbitId: string): Promise<FactoryOrderView[]> {
+    const rows = await this.db.query("SELECT id FROM factory.orders WHERE account_id = $1 ORDER BY created_at DESC, id DESC LIMIT 100", [orbitId]);
+    const out: FactoryOrderView[] = [];
+    for (const r of rows) {
+      const v = await this.getOrder(orbitId, str(r.id));
+      if (v !== null) out.push(v);
+    }
+    return out;
   }
 }

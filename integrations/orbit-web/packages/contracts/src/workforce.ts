@@ -1568,6 +1568,13 @@ export const INTEGRATION_EVENTS = {
   // (0.8.2) A person's review lifted the last security incident that held an employee from automated work: its queue
   // moves (its aggregate is the employee).
   SecurityHoldLifted: 1,
+  // (0.8.2, ADR 0065) Governed Autonomous Software Factory lifecycle events.
+  FactoryRequirementAccepted: 1,
+  FactoryOrderAuthorized: 1,
+  FactoryCheckpointRecorded: 1,
+  FactoryVerificationSettled: 1,
+  FactoryCapabilityActivated: 1,
+  FactoryExternalEffectSettled: 1,
 } as const;
 
 export type IntegrationEventType = keyof typeof INTEGRATION_EVENTS;
@@ -1579,7 +1586,7 @@ export interface IntegrationEvent {
   type: IntegrationEventType;
   schemaVersion: number;
   accountId: string;
-  aggregateType: "office" | "department" | "employee" | "sandbox" | "mission" | "assignment" | "run" | "schedule" | "delivery" | "connection" | "budget" | "appointment" | "delegation" | "clarification" | "conversation" | "approval";
+  aggregateType: "office" | "department" | "employee" | "sandbox" | "mission" | "assignment" | "run" | "schedule" | "delivery" | "connection" | "budget" | "appointment" | "delegation" | "clarification" | "conversation" | "approval" | "factory_requirement" | "factory_order" | "factory_capability" | "factory_effect";
   aggregateId: string;
   aggregateVersion: number;
   // The order of events one save produced.

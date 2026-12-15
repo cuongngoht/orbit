@@ -326,6 +326,12 @@ export class MissionsService implements OnModuleInit, RunOutcomes {
       if ((await this.assignments.heldBy(orbitId, employeeId)) !== null) return null;
       const next = await this.assignments.nextQueued(orbitId, employeeId, agingMinutesOf(this.config.sourceEnv), hold === null ? [] : AUTOMATED_ORIGIN_KINDS);
       if (next === null) return null;
+      const destFacts = await this.org.factoryDestination(orbitId, next.data.target?.departmentId ?? null, employeeId);
+      if (isFactoryDestination(destFacts)) {
+        const orderRow = await this.db.one("SELECT id FROM factory.orders WHERE account_id = $1 AND mission_id = $2", [orbitId, next.data.missionId]);
+        const posRow = await this.db.one("SELECT suspended_at FROM factory.positions WHERE account_id = $1 AND employee_id = $2", [orbitId, employeeId]);
+        if (orderRow === null || posRow === null || posRow.suspended_at !== null) return null;
+      }
       const actor = systemActor(orbitId, "scheduler", correlationId, causationId);
       const execution = next.data.execution === null ? el.execution : { ...el.execution, ...(next.data.execution.model !== undefined ? { model: next.data.execution.model } : {}), ...(next.data.execution.effort !== undefined ? { effort: next.data.execution.effort } : {}) };
       next.claim(this.pinOf(el, execution, next.data.execution), new Date().toISOString());
@@ -424,6 +430,7 @@ export class MissionsService implements OnModuleInit, RunOutcomes {
   // handed in or asked is woken for it, an asker whose answer came goes on with it.
   async resume(actor: Actor, id: string, expectedVersion: number): Promise<CommandResult> {
     return this.onAssignment(actor, id, expectedVersion, "assignment.resume", async (a) => {
+      await this.assertFactoryAssignmentActive(actor.command.orbitId, a);
       const at = new Date().toISOString();
       const fence = a.resume(at);
       if (fence !== null) return [await this.requestRun(a, fence, runPurposeIn(a.state, "resume"), "resumed by a person")];
@@ -435,6 +442,7 @@ export class MissionsService implements OnModuleInit, RunOutcomes {
   // A blocked assignment tried again (after its reason was dealt with): a new attempt.
   async retry(actor: Actor, id: string, expectedVersion: number): Promise<CommandResult> {
     return this.onAssignment(actor, id, expectedVersion, "assignment.retry", async (a) => {
+      await this.assertFactoryAssignmentActive(actor.command.orbitId, a);
       if (a.state === "BLOCKED" && (await this.clarifications.openQuestionOf(actor.command.orbitId, a.id)) !== null) throw conflictWith("waiting_for_answer", "It waits for the answer to its question: answer it (or have its lead answer it) instead of retrying.");
       // A runtime security incident that requires a person's review holds it until a review authorizes the retry.
       const held = (await this.holds?.heldBy(actor.command.orbitId, a.id)) ?? null;
@@ -492,6 +500,7 @@ export class MissionsService implements OnModuleInit, RunOutcomes {
   // records, so the next attempt -- on the new provider -- starts from them.
   async repin(actor: Actor, id: string, expectedVersion: number): Promise<CommandResult> {
     return this.onAssignment(actor, id, expectedVersion, "assignment.repin", async (a) => {
+      await this.assertFactoryAssignmentActive(actor.command.orbitId, a);
       const el = await this.eligibility.of(actor.command.orbitId, a.data.employeeId, true);
       if (el === null) throw missing("Employee");
       if (!el.eligible) throw conflictWith("employee_ineligible", el.reason ?? "This employee cannot take work now.", { employeeId: a.data.employeeId });
@@ -519,6 +528,19 @@ export class MissionsService implements OnModuleInit, RunOutcomes {
     a.cancel(live, reason, new Date().toISOString());
     if (a.state === "CANCELLED") await this.endedAssignment(actor, a);
     return this.clarifications.withdrawFor(actor.command.orbitId, a.id);
+  }
+
+  private async assertFactoryAssignmentActive(orbitId: string, a: Assignment): Promise<void> {
+    const facts = await this.org.factoryDestination(orbitId, a.data.target?.departmentId ?? null, a.data.employeeId);
+    if (!isFactoryDestination(facts)) return;
+    const orderRow = await this.db.one("SELECT id FROM factory.orders WHERE account_id = $1 AND mission_id = $2", [orbitId, a.data.missionId]);
+    if (orderRow === null) {
+      throw refused("factory_transfer_required", "This assignment targets Software Factory without an authorized Software Work Order.");
+    }
+    const posRow = await this.db.one("SELECT suspended_at FROM factory.positions WHERE account_id = $1 AND employee_id = $2", [orbitId, a.data.employeeId]);
+    if (posRow !== null && posRow.suspended_at !== null) {
+      throw conflictWith("factory_suspended", "Software Factory is suspended: resume Software Factory before resuming or retrying this assignment.");
+    }
   }
 
   private async requestRun(a: Assignment, fence: number, purpose: RunPurpose, wake: string): Promise<RaisedEvent> {

@@ -246,6 +246,63 @@ export interface FactoryTransferRequest {
   note: string;
 }
 
+export interface ProjectBindingExportPolicy {
+  allowedProviders: RuntimeKind[];
+  allowRawDataExport: boolean;
+}
+
+export interface ProjectBindingConfig {
+  allowedRepositoryIds: string[];
+  allowedBranches: string[];
+  environments: string[];
+  permittedApis: string[];
+  mcpServerIds: string[];
+  databaseConnectionIds: string[];
+  observabilityResources: string[];
+  dependencySources: string[];
+  pipelineIds: string[];
+  deploymentTargets: string[];
+  protectedPaths: string[];
+  gateDefinitions: string[];
+  rollbackConstraints: string[];
+  dataExportPolicy: ProjectBindingExportPolicy;
+  maxDurationMinutes: number | null;
+  maxSpendUsd: number | null;
+}
+
+export interface ProjectBindingView {
+  id: string;
+  name: string;
+  revision: number;
+  digest: string;
+  config: ProjectBindingConfig;
+  archived: boolean;
+  version: number;
+  createdBy: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface CreateProjectBindingRequest {
+  name: string;
+  config: ProjectBindingConfig;
+}
+
+export interface UpdateProjectBindingRequest {
+  name?: string;
+  config?: ProjectBindingConfig;
+}
+
+export interface FactoryTransferResult {
+  order: FactoryOrderView;
+  missionId: string;
+  assignmentId: string;
+  state: string;
+  transferDecisionId: string;
+  transferDigest: string;
+  requirementDigest: string;
+}
+
 export interface FactoryOrderView {
   id: string;
   requirementId: string;
@@ -260,6 +317,8 @@ export interface FactoryOrderView {
   transferDigest: string;
   projectBindingId: string | null;
   bindingRevision: number | null;
+  mandatoryChecks: string[];
+  excludedStages: { stage: FactoryStage; reason: string }[];
   stage: FactoryStage;
   state: string;
   assignmentState: string;
@@ -475,7 +534,7 @@ export function checkFactoryRequirementDraft(body: unknown): Checked<FactoryRequ
       const dname = line(d.name, 120);
       const required = d.required === undefined ? true : d.required;
       if (dname === null || typeof required !== "boolean") errors.push("deliverable needs valid name and boolean required");
-      else deliverables.push({ name: dname, required, ...(typeof d.description === "string" ? { description: d.description.slice(0, 300) } : {}) });
+      else deliverables.push({ name: dname, required });
     }
   }
 
@@ -591,4 +650,102 @@ export function checkFactoryTransfer(body: unknown): Checked<FactoryTransferRequ
     workOrderMemoryCeilingMiB,
     note: note as string,
   }));
+}
+
+function checkProjectBindingConfig(v: unknown, errors: string[]): ProjectBindingConfig | null {
+  if (!isRecord(v)) {
+    errors.push("config must be a JSON object");
+    return null;
+  }
+  const strList = (val: unknown, name: string, max = 50): string[] => {
+    if (val === undefined) return [];
+    const parsed = lines(val, max, 200);
+    if (parsed === null) {
+      errors.push(`config.${name} must be an array of up to ${max} strings`);
+      return [];
+    }
+    return parsed;
+  };
+  const uuidList = (val: unknown, name: string, max = 50): string[] => {
+    if (val === undefined) return [];
+    if (!Array.isArray(val) || val.length > max || !val.every(isWorkforceId)) {
+      errors.push(`config.${name} must be an array of up to ${max} UUIDs`);
+      return [];
+    }
+    return val;
+  };
+  let allowedProviders: RuntimeKind[] = [...RUNTIME_KINDS];
+  let allowRawDataExport = false;
+  if (v.dataExportPolicy !== undefined) {
+    if (!isRecord(v.dataExportPolicy)) errors.push("config.dataExportPolicy must be an object");
+    else {
+      if (v.dataExportPolicy.allowedProviders !== undefined) {
+        if (!Array.isArray(v.dataExportPolicy.allowedProviders) || !v.dataExportPolicy.allowedProviders.every(isRuntimeKind)) {
+          errors.push(`config.dataExportPolicy.allowedProviders must be subset of ${RUNTIME_KINDS.join(", ")}`);
+        } else {
+          allowedProviders = [...new Set(v.dataExportPolicy.allowedProviders)];
+        }
+      }
+      if (v.dataExportPolicy.allowRawDataExport !== undefined) {
+        if (typeof v.dataExportPolicy.allowRawDataExport !== "boolean") errors.push("config.dataExportPolicy.allowRawDataExport must be a boolean");
+        else allowRawDataExport = v.dataExportPolicy.allowRawDataExport;
+      }
+    }
+  }
+  let maxDurationMinutes: number | null = null;
+  if (v.maxDurationMinutes !== undefined && v.maxDurationMinutes !== null) {
+    if (typeof v.maxDurationMinutes !== "number" || !Number.isInteger(v.maxDurationMinutes) || v.maxDurationMinutes < 1 || v.maxDurationMinutes > 10080) {
+      errors.push("config.maxDurationMinutes must be an integer 1..10080 or null");
+    } else maxDurationMinutes = v.maxDurationMinutes;
+  }
+  let maxSpendUsd: number | null = null;
+  if (v.maxSpendUsd !== undefined && v.maxSpendUsd !== null) {
+    if (typeof v.maxSpendUsd !== "number" || !Number.isFinite(v.maxSpendUsd) || v.maxSpendUsd < 0) {
+      errors.push("config.maxSpendUsd must be a non-negative number or null");
+    } else maxSpendUsd = v.maxSpendUsd;
+  }
+  return {
+    allowedRepositoryIds: uuidList(v.allowedRepositoryIds, "allowedRepositoryIds"),
+    allowedBranches: strList(v.allowedBranches, "allowedBranches"),
+    environments: strList(v.environments, "environments"),
+    permittedApis: strList(v.permittedApis, "permittedApis"),
+    mcpServerIds: uuidList(v.mcpServerIds, "mcpServerIds"),
+    databaseConnectionIds: uuidList(v.databaseConnectionIds, "databaseConnectionIds"),
+    observabilityResources: strList(v.observabilityResources, "observabilityResources"),
+    dependencySources: strList(v.dependencySources, "dependencySources"),
+    pipelineIds: strList(v.pipelineIds, "pipelineIds"),
+    deploymentTargets: strList(v.deploymentTargets, "deploymentTargets"),
+    protectedPaths: strList(v.protectedPaths, "protectedPaths"),
+    gateDefinitions: strList(v.gateDefinitions, "gateDefinitions"),
+    rollbackConstraints: strList(v.rollbackConstraints, "rollbackConstraints"),
+    dataExportPolicy: { allowedProviders, allowRawDataExport },
+    maxDurationMinutes,
+    maxSpendUsd,
+  };
+}
+
+export function checkCreateProjectBinding(body: unknown): Checked<CreateProjectBindingRequest> {
+  if (!isRecord(body)) return NOT_OBJECT;
+  const errors = unknownFields(body, ["name", "config"]);
+  const name = line(body.name, 120);
+  if (name === null) errors.push("name is required (1..120 characters)");
+  const config = checkProjectBindingConfig(body.config, errors);
+  return checked(errors, () => ({ name: name as string, config: config as ProjectBindingConfig }));
+}
+
+export function checkUpdateProjectBinding(body: unknown): Checked<UpdateProjectBindingRequest> {
+  if (!isRecord(body)) return NOT_OBJECT;
+  const errors = unknownFields(body, ["name", "config"]);
+  const out: UpdateProjectBindingRequest = {};
+  if (body.name !== undefined) {
+    const name = line(body.name, 120);
+    if (name === null) errors.push("name must be 1..120 characters");
+    else out.name = name;
+  }
+  if (body.config !== undefined) {
+    const config = checkProjectBindingConfig(body.config, errors);
+    if (config !== null) out.config = config;
+  }
+  if (out.name === undefined && out.config === undefined) errors.push("name or config is required");
+  return checked(errors, () => out);
 }

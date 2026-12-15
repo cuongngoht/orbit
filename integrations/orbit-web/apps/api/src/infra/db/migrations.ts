@@ -3882,6 +3882,187 @@ BEGIN
   RETURN NEW;
 END $$;
 CREATE TRIGGER factory_no_delegation_grant BEFORE INSERT OR UPDATE ON workforce.delegation_grants FOR EACH ROW EXECUTE FUNCTION factory.enforce_no_delegation_grant();
+
+-- Versioned project bindings narrowing Software Factory authority over registered repositories, branches,
+-- environments, databases, pipelines, export policy, and time/cost bounds.
+CREATE TABLE factory.project_bindings (
+  id uuid PRIMARY KEY,
+  account_id uuid NOT NULL REFERENCES app.accounts (id),
+  name text NOT NULL CHECK (length(name) BETWEEN 1 AND 120),
+  revision integer NOT NULL DEFAULT 1 CHECK (revision >= 1),
+  digest text NOT NULL CHECK (digest ~ '^[0-9a-f]{64}$'),
+  config jsonb NOT NULL CHECK (jsonb_typeof(config) = 'object'),
+  archived_at timestamptz,
+  created_by text NOT NULL,
+  created_at timestamptz NOT NULL,
+  updated_at timestamptz NOT NULL,
+  version integer NOT NULL DEFAULT 1,
+  UNIQUE (account_id, id)
+);
+CREATE UNIQUE INDEX factory_project_bindings_name ON factory.project_bindings (account_id, lower(name)) WHERE archived_at IS NULL;
+CREATE TRIGGER factory_project_bindings_account_fixed BEFORE UPDATE ON factory.project_bindings FOR EACH ROW EXECUTE FUNCTION app.account_never_moves();
+
+-- Versioned requirement containers (direct owner drafts or CEO research-backed accepted outcomes).
+CREATE TABLE factory.requirements (
+  id uuid PRIMARY KEY,
+  account_id uuid NOT NULL REFERENCES app.accounts (id),
+  state text NOT NULL CHECK (state IN ('draft', 'accepted', 'superseded', 'rejected')),
+  current_revision_id uuid,
+  current_revision_no integer NOT NULL DEFAULT 1 CHECK (current_revision_no >= 1),
+  created_by text NOT NULL,
+  created_at timestamptz NOT NULL,
+  updated_at timestamptz NOT NULL,
+  version integer NOT NULL DEFAULT 1,
+  UNIQUE (account_id, id)
+);
+CREATE TRIGGER factory_requirements_account_fixed BEFORE UPDATE ON factory.requirements FOR EACH ROW EXECUTE FUNCTION app.account_never_moves();
+
+-- Immutable requirement revisions with canonical server-side SHA-256 digests and provenance pins.
+CREATE TABLE factory.requirement_revisions (
+  id uuid PRIMARY KEY,
+  account_id uuid NOT NULL REFERENCES app.accounts (id),
+  requirement_id uuid NOT NULL,
+  revision_no integer NOT NULL CHECK (revision_no >= 1),
+  format_revision integer NOT NULL DEFAULT 1 CHECK (format_revision >= 1),
+  digest text NOT NULL CHECK (digest ~ '^[0-9a-f]{64}$'),
+  state text NOT NULL CHECK (state IN ('draft', 'accepted', 'superseded', 'rejected')),
+  source_kind text NOT NULL CHECK (source_kind IN ('direct', 'ceo_research')),
+  conversation_id uuid,
+  proposal_id uuid,
+  source_mission_ids jsonb NOT NULL DEFAULT '[]'::jsonb,
+  source_record_ids jsonb NOT NULL DEFAULT '[]'::jsonb,
+  handoff_hashes jsonb NOT NULL DEFAULT '[]'::jsonb,
+  file_hashes jsonb NOT NULL DEFAULT '[]'::jsonb,
+  objective text NOT NULL CHECK (length(objective) BETWEEN 1 AND 4000),
+  functional_requirements jsonb NOT NULL DEFAULT '[]'::jsonb,
+  non_functional_requirements jsonb NOT NULL DEFAULT '[]'::jsonb,
+  acceptance_criteria jsonb NOT NULL,
+  constraints jsonb NOT NULL DEFAULT '[]'::jsonb,
+  exclusions jsonb NOT NULL DEFAULT '[]'::jsonb,
+  risks jsonb NOT NULL DEFAULT '[]'::jsonb,
+  deliverables jsonb NOT NULL,
+  project_binding_id uuid,
+  accepted_by text,
+  accepted_at timestamptz,
+  accepted_note text,
+  created_by text NOT NULL,
+  created_at timestamptz NOT NULL,
+  UNIQUE (account_id, id),
+  UNIQUE (account_id, requirement_id, revision_no),
+  FOREIGN KEY (account_id, requirement_id) REFERENCES factory.requirements (account_id, id),
+  FOREIGN KEY (account_id, conversation_id) REFERENCES executive.conversations (account_id, id),
+  FOREIGN KEY (account_id, proposal_id) REFERENCES executive.messages (account_id, id),
+  FOREIGN KEY (account_id, project_binding_id) REFERENCES factory.project_bindings (account_id, id)
+);
+ALTER TABLE factory.requirements
+  ADD CONSTRAINT factory_requirements_current_revision
+  FOREIGN KEY (account_id, current_revision_id)
+  REFERENCES factory.requirement_revisions (account_id, id)
+  DEFERRABLE INITIALLY DEFERRED;
+CREATE TRIGGER factory_requirement_revisions_account_fixed BEFORE UPDATE ON factory.requirement_revisions FOR EACH ROW EXECUTE FUNCTION app.account_never_moves();
+
+CREATE FUNCTION factory.requirement_revision_immutable() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+  IF TG_OP = 'DELETE' THEN
+    RAISE EXCEPTION 'requirement revision % is immutable history', OLD.id USING ERRCODE = 'P0001';
+  END IF;
+  IF NEW.digest <> OLD.digest
+     OR NEW.format_revision <> OLD.format_revision
+     OR NEW.source_kind <> OLD.source_kind
+     OR NEW.conversation_id IS DISTINCT FROM OLD.conversation_id
+     OR NEW.proposal_id IS DISTINCT FROM OLD.proposal_id
+     OR NEW.source_mission_ids IS DISTINCT FROM OLD.source_mission_ids
+     OR NEW.source_record_ids IS DISTINCT FROM OLD.source_record_ids
+     OR NEW.handoff_hashes IS DISTINCT FROM OLD.handoff_hashes
+     OR NEW.file_hashes IS DISTINCT FROM OLD.file_hashes
+     OR NEW.objective <> OLD.objective
+     OR NEW.functional_requirements IS DISTINCT FROM OLD.functional_requirements
+     OR NEW.non_functional_requirements IS DISTINCT FROM OLD.non_functional_requirements
+     OR NEW.acceptance_criteria IS DISTINCT FROM OLD.acceptance_criteria
+     OR NEW.constraints IS DISTINCT FROM OLD.constraints
+     OR NEW.exclusions IS DISTINCT FROM OLD.exclusions
+     OR NEW.risks IS DISTINCT FROM OLD.risks
+     OR NEW.deliverables IS DISTINCT FROM OLD.deliverables
+     OR NEW.project_binding_id IS DISTINCT FROM OLD.project_binding_id THEN
+    RAISE EXCEPTION 'requirement revision % content cannot be mutated; create a new revision', OLD.id USING ERRCODE = 'P0001';
+  END IF;
+  RETURN NEW;
+END $$;
+CREATE TRIGGER factory_requirement_revision_immutable BEFORE UPDATE OR DELETE ON factory.requirement_revisions FOR EACH ROW EXECUTE FUNCTION factory.requirement_revision_immutable();
+
+-- Explicit owner-authorized transfer decision, permanently unique per (account_id, source_revision_id).
+CREATE TABLE factory.transfer_decisions (
+  id uuid PRIMARY KEY,
+  account_id uuid NOT NULL REFERENCES app.accounts (id),
+  requirement_id uuid NOT NULL,
+  source_revision_id uuid NOT NULL,
+  requirement_digest text NOT NULL CHECK (requirement_digest ~ '^[0-9a-f]{64}$'),
+  transfer_digest text NOT NULL CHECK (transfer_digest ~ '^[0-9a-f]{64}$'),
+  project_binding_id uuid,
+  binding_revision integer,
+  binding_digest text CHECK (binding_digest IS NULL OR binding_digest ~ '^[0-9a-f]{64}$'),
+  delivery_target text NOT NULL CHECK (delivery_target IN ('LOCAL_VERIFIED', 'PR_VERIFIED', 'STAGING_VERIFIED', 'PRODUCTION_VERIFIED')),
+  mandatory_checks jsonb NOT NULL,
+  excluded_stages jsonb NOT NULL,
+  department_id uuid NOT NULL,
+  employee_id uuid NOT NULL,
+  appointment_id uuid NOT NULL,
+  appointment_revision integer NOT NULL CHECK (appointment_revision >= 1),
+  owner_actor text NOT NULL,
+  confirmed_at timestamptz NOT NULL,
+  note text NOT NULL DEFAULT '',
+  UNIQUE (account_id, id),
+  UNIQUE (account_id, source_revision_id),
+  FOREIGN KEY (account_id, requirement_id) REFERENCES factory.requirements (account_id, id),
+  FOREIGN KEY (account_id, source_revision_id) REFERENCES factory.requirement_revisions (account_id, id),
+  FOREIGN KEY (account_id, project_binding_id) REFERENCES factory.project_bindings (account_id, id),
+  FOREIGN KEY (account_id, department_id) REFERENCES workforce.departments (account_id, id),
+  FOREIGN KEY (account_id, employee_id) REFERENCES workforce.employees (account_id, id),
+  FOREIGN KEY (account_id, appointment_id) REFERENCES workforce.appointments (account_id, id)
+);
+CREATE TRIGGER factory_transfer_decisions_account_fixed BEFORE UPDATE ON factory.transfer_decisions FOR EACH ROW EXECUTE FUNCTION app.account_never_moves();
+
+-- Stable Software Work Order linked 1:1 with exactly one accepted revision, one transfer decision, one mission, and one root assignment.
+CREATE TABLE factory.orders (
+  id uuid PRIMARY KEY,
+  account_id uuid NOT NULL REFERENCES app.accounts (id),
+  requirement_id uuid NOT NULL,
+  source_revision_id uuid NOT NULL,
+  transfer_decision_id uuid NOT NULL,
+  mission_id uuid NOT NULL,
+  root_assignment_id uuid NOT NULL,
+  department_id uuid NOT NULL,
+  employee_id uuid NOT NULL,
+  project_binding_id uuid,
+  binding_revision integer,
+  delivery_target text NOT NULL CHECK (delivery_target IN ('LOCAL_VERIFIED', 'PR_VERIFIED', 'STAGING_VERIFIED', 'PRODUCTION_VERIFIED')),
+  requirement_digest text NOT NULL CHECK (requirement_digest ~ '^[0-9a-f]{64}$'),
+  transfer_digest text NOT NULL CHECK (transfer_digest ~ '^[0-9a-f]{64}$'),
+  mandatory_checks jsonb NOT NULL,
+  excluded_stages jsonb NOT NULL,
+  work_order_cpu_ceiling_millis integer CHECK (work_order_cpu_ceiling_millis IS NULL OR work_order_cpu_ceiling_millis >= 1),
+  work_order_memory_ceiling_mib integer CHECK (work_order_memory_ceiling_mib IS NULL OR work_order_memory_ceiling_mib >= 1),
+  stage text NOT NULL DEFAULT 'INTAKE' CHECK (stage IN ('INTAKE', 'DISCOVERY', 'DESIGN', 'IMPLEMENTATION', 'VERIFICATION', 'BOUNDED_REPAIR', 'CANDIDATE', 'PR_AND_CI', 'RELEASE', 'POST_RELEASE_VERIFICATION', 'DELIVERY')),
+  state text NOT NULL DEFAULT 'AUTHORIZED',
+  created_by text NOT NULL,
+  created_at timestamptz NOT NULL,
+  updated_at timestamptz NOT NULL,
+  version integer NOT NULL DEFAULT 1,
+  UNIQUE (account_id, id),
+  UNIQUE (account_id, source_revision_id),
+  UNIQUE (account_id, transfer_decision_id),
+  UNIQUE (account_id, mission_id),
+  UNIQUE (account_id, root_assignment_id),
+  FOREIGN KEY (account_id, requirement_id) REFERENCES factory.requirements (account_id, id),
+  FOREIGN KEY (account_id, source_revision_id) REFERENCES factory.requirement_revisions (account_id, id),
+  FOREIGN KEY (account_id, transfer_decision_id) REFERENCES factory.transfer_decisions (account_id, id),
+  FOREIGN KEY (account_id, mission_id) REFERENCES workforce.missions (account_id, id),
+  FOREIGN KEY (account_id, root_assignment_id) REFERENCES workforce.assignments (account_id, id),
+  FOREIGN KEY (account_id, department_id) REFERENCES workforce.departments (account_id, id),
+  FOREIGN KEY (account_id, employee_id) REFERENCES workforce.employees (account_id, id),
+  FOREIGN KEY (account_id, project_binding_id) REFERENCES factory.project_bindings (account_id, id)
+);
+CREATE TRIGGER factory_orders_account_fixed BEFORE UPDATE ON factory.orders FOR EACH ROW EXECUTE FUNCTION app.account_never_moves();
 `;
 
 // 0.8.0 is Orbit Web's first PostgreSQL release: ONE initial migration (the owner's decision -- no database of an earlier

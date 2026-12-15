@@ -1,21 +1,43 @@
 // SOFTWARE FACTORY HTTP ROUTES (Factory context, presentation; ADR 0065 §6):
 // All routes are authenticated under /api and owner-only for mutations.
-//   GET   /api/factory/readiness   Live readiness of built-in SOFTWARE_FACTORY & single engineer
-//   POST  /api/factory/provision   Owner-only idempotent provisioning for compatible companies
-//   POST  /api/factory/engineer    Owner explicit setup of the single permanent engineer
-//   PATCH /api/factory/engineer    Owner runtime/model/effort/resource reconfiguration (If-Match)
-//   POST  /api/factory/suspend     Owner suspension (stops new work, settles attempt, closes tool door)
-//   POST  /api/factory/resume      Owner explicit resumption
-import { Body, Controller, Get, HttpCode, HttpStatus, Inject, Patch, Post, Req } from "@nestjs/common";
-import type { FactoryProvisionResult, FactoryReadinessView } from "@orbit-web/contracts";
-import type { Request } from "express";
+//   GET    /api/factory/readiness                      Live readiness of built-in SOFTWARE_FACTORY & single engineer
+//   POST   /api/factory/provision                      Owner-only idempotent provisioning for compatible companies
+//   POST   /api/factory/engineer                       Owner explicit setup of the single permanent engineer
+//   PATCH  /api/factory/engineer                       Owner runtime/model/effort/resource reconfiguration (If-Match)
+//   POST   /api/factory/suspend                        Owner suspension (stops new work, settles attempt, closes tool door)
+//   POST   /api/factory/resume                         Owner explicit resumption
+//   GET    /api/factory/bindings                       List account project bindings
+//   POST   /api/factory/bindings                       Create versioned project binding
+//   PATCH  /api/factory/bindings/:id                   Update project binding (If-Match)
+//   GET    /api/factory/requirements                   List frozen requirements
+//   POST   /api/factory/requirements                   Draft requirement (direct or CEO research-backed)
+//   GET    /api/factory/requirements/:id               Get requirement and current revision
+//   POST   /api/factory/requirements/:id/revisions     Create new immutable revision (If-Match)
+//   POST   /api/factory/requirements/:id/accept        Accept exact revision & digest (If-Match, zero missions created)
+//   POST   /api/factory/requirements/:id/transfer      Owner-authorized exactly-once transfer (Idempotency-Key + If-Match)
+//   GET    /api/factory/orders                         List Software Work Orders
+//   GET    /api/factory/orders/:id                     Account-scoped projection of one order
+import { Body, Controller, Get, HttpCode, HttpStatus, Inject, Param, Patch, Post, Req, Res } from "@nestjs/common";
+import {
+  IDEMPOTENCY_HEADER,
+  type FactoryOrderView,
+  type FactoryProvisionResult,
+  type FactoryReadinessView,
+  type FactoryRequirementView,
+  type ProjectBindingView,
+} from "@orbit-web/contracts";
+import type { Request, Response } from "express";
 import { ownerActor } from "../../shared/application/commands.js";
 import { expectedVersion } from "../../shared/presentation/http.js";
 import { FactoryProvisioningService } from "../application/factory-provisioning.service.js";
+import { FactoryRequirementsService } from "../application/factory-requirements.service.js";
 
 @Controller("factory")
 export class FactoryController {
-  constructor(@Inject(FactoryProvisioningService) private readonly provisioning: FactoryProvisioningService) {}
+  constructor(
+    @Inject(FactoryProvisioningService) private readonly provisioning: FactoryProvisioningService,
+    @Inject(FactoryRequirementsService) private readonly requirements: FactoryRequirementsService,
+  ) {}
 
   @Get("readiness")
   readiness(): Promise<FactoryReadinessView> {
@@ -49,5 +71,72 @@ export class FactoryController {
   @HttpCode(HttpStatus.OK)
   resume(@Body() body: unknown): Promise<FactoryReadinessView> {
     return this.provisioning.resume(ownerActor(), body);
+  }
+
+  // ---- project bindings --------------------------------------------------------------------------------------------
+
+  @Get("bindings")
+  listBindings(): Promise<ProjectBindingView[]> {
+    return this.requirements.listBindings(ownerActor().command.orbitId);
+  }
+
+  @Post("bindings")
+  @HttpCode(HttpStatus.CREATED)
+  createBinding(@Body() body: unknown): Promise<ProjectBindingView> {
+    return this.requirements.createBinding(ownerActor(), body);
+  }
+
+  @Patch("bindings/:id")
+  updateBinding(@Param("id") id: string, @Body() body: unknown, @Req() req: Request): Promise<ProjectBindingView> {
+    return this.requirements.updateBinding(ownerActor(), id, body, expectedVersion(req));
+  }
+
+  // ---- frozen requirements & exactly-once transfer -----------------------------------------------------------------
+
+  @Get("requirements")
+  listRequirements(): Promise<FactoryRequirementView[]> {
+    return this.requirements.listRequirements(ownerActor().command.orbitId);
+  }
+
+  @Post("requirements")
+  @HttpCode(HttpStatus.CREATED)
+  draftRequirement(@Body() body: unknown): Promise<FactoryRequirementView> {
+    return this.requirements.draftRequirement(ownerActor(), body);
+  }
+
+  @Get("requirements/:id")
+  getRequirement(@Param("id") id: string): Promise<FactoryRequirementView> {
+    return this.requirements.getRequirement(ownerActor().command.orbitId, id);
+  }
+
+  @Post("requirements/:id/revisions")
+  @HttpCode(HttpStatus.CREATED)
+  addRevision(@Param("id") id: string, @Body() body: unknown, @Req() req: Request): Promise<FactoryRequirementView> {
+    return this.requirements.addRevision(ownerActor(), id, body, expectedVersion(req));
+  }
+
+  @Post("requirements/:id/accept")
+  @HttpCode(HttpStatus.OK)
+  acceptRequirement(@Param("id") id: string, @Body() body: unknown, @Req() req: Request): Promise<FactoryRequirementView> {
+    return this.requirements.acceptRequirement(ownerActor(), id, body, expectedVersion(req));
+  }
+
+  @Post("requirements/:id/transfer")
+  async transfer(@Param("id") id: string, @Body() body: unknown, @Req() req: Request, @Res({ passthrough: true }) res: Response): Promise<unknown> {
+    const answer = await this.requirements.transfer(ownerActor(), id, body, req.header(IDEMPOTENCY_HEADER), expectedVersion(req));
+    res.status(answer.status);
+    return answer.body;
+  }
+
+  // ---- work orders -------------------------------------------------------------------------------------------------
+
+  @Get("orders")
+  listOrders(): Promise<FactoryOrderView[]> {
+    return this.requirements.listOrders(ownerActor().command.orbitId);
+  }
+
+  @Get("orders/:id")
+  getOrder(@Param("id") id: string): Promise<FactoryOrderView> {
+    return this.requirements.getOrder(ownerActor().command.orbitId, id);
   }
 }

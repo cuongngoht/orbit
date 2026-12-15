@@ -82,6 +82,10 @@ const TOOLS: ToolSpec[] = [
             ["part", "name"],
           ),
         },
+        diagnostic_only: {
+          type: "boolean",
+          description: "Software Factory only: set true to submit an incomplete diagnostic report without claiming verified completion (owner acceptance stays blocked until independent verification passes).",
+        },
       },
       ["summary"],
     ),
@@ -587,9 +591,10 @@ export class ToolsService {
         ? ""
         : [ctx.brief.goal, ...ctx.brief.acceptanceCriteria, ...ctx.brief.answers.map((a) => a.answer)].filter((s) => s.length > 0).join("\n");
     const claims = await this.research.verify(run.orbitId, ctx?.sources ?? [], asked, briefText);
-    const submissionKey = `${run.id}:${createHash("sha256").update(JSON.stringify({ summary, staged, claims: claims.map((c) => c.text) })).digest("hex").slice(0, 32)}`;
+    const diagnosticOnly = args.diagnostic_only === true;
+    const submissionKey = `${run.id}:${createHash("sha256").update(JSON.stringify({ summary, staged, claims: claims.map((c) => c.text), diagnosticOnly })).digest("hex").slice(0, 32)}`;
     try {
-      const r = await this.outcomes.handoff(actor, run.assignmentId, run.fence, { runId: run.id, summary, artifacts: staged, claims, submissionKey });
+      const r = await this.outcomes.handoff(actor, run.assignmentId, run.fence, { runId: run.id, summary, artifacts: staged, claims, submissionKey, diagnosticOnly });
       const missingNote = r.missing.length > 0 ? ` The required ${r.missing.join(", ")} ${r.missing.length === 1 ? "is" : "are"} missing from your hand-in -- the reviewer will see that.` : "";
       return { text: `Handed in as revision ${r.revision} (${staged.length} file(s)).${missingNote} Stop here: the reviewer decides next.`, isError: false };
     } catch (err) {

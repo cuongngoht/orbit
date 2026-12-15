@@ -199,7 +199,11 @@ describe("F4a — shared governed Orbit Engine bridge, consent & collision prote
         });
 
         await t.call("write_file", { path: "/output/discovery.md", content: "# Discovery\nDSL inspected.\n" });
-        const handed = await t.call("submit_handoff", { summary: "Inspected DSL via governed Orbit Engine.", claims: [{ text: "DSL verbs retrieved via pinned Engine command." }] });
+        const handed = await t.call("submit_handoff", {
+          summary: "Inspected DSL via governed Orbit Engine (diagnostic discovery snapshot).",
+          claims: [{ text: "DSL verbs retrieved via pinned Engine command." }],
+          diagnostic_only: true,
+        });
         assert.equal(handed.isError, false, handed.text);
       }),
     });

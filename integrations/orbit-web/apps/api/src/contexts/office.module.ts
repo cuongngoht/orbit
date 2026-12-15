@@ -24,6 +24,7 @@ import { composeTools, CONNECTOR_TOOLS } from "./execution/application/connector
 import { MANAGED_REPOSITORIES } from "./execution/application/managed-repositories.port.js";
 import { MISSION_REPOSITORIES } from "./work/application/mission-repositories.port.js";
 import { SECURITY_HOLDS } from "./work/application/security-holds.port.js";
+import { FACTORY_VERIFICATION_GATE } from "./work/application/factory-verification-gate.port.js";
 import { RuntimeSecurityIngestion } from "./runtime-security/application/ingestion.service.js";
 import { RuntimeSecurityService } from "./runtime-security/application/runtime-security.service.js";
 import { SecurityRepository } from "./runtime-security/infrastructure/security.repository.js";
@@ -387,6 +388,8 @@ export class OfficeModule {
       ...(bound.has(MANAGED_REPOSITORIES) ? [] : [{ provide: MANAGED_REPOSITORIES, useExisting: ManagedRepositoriesService }]),
       // A runtime security incident that needs a person holds its assignment from a Retry.
       ...(bound.has(SECURITY_HOLDS) ? [] : [{ provide: SECURITY_HOLDS, useExisting: SecurityRepository }]),
+      // Independent verification gate enforced on both Factory handoffs and owner acceptances (ADR 0065 §§14, 17).
+      ...(bound.has(FACTORY_VERIFICATION_GATE) ? [] : [{ provide: FACTORY_VERIFICATION_GATE, useExisting: FactoryVerifierService }]),
       // The mailbox providers this installation registered Orbit Web with (a test binds fakes).
       ...(bound.has(EMAIL_PROVIDERS) ? [] : [{ provide: EMAIL_PROVIDERS, useFactory: (config: AppConfig) => emailProvidersOf(config), inject: [APP_CONFIG] }]),
       // The folder an email source watches, kept and read by the email context.

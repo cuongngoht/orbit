@@ -26,6 +26,8 @@ export interface SubmittedHandoff {
   claims: { text: string; sources: { label: string; sourceId: string; revisionId: string; locator: string; excerpt: string }[]; supported: boolean; web?: { url: string; readAt: string } | null }[];
   // Idempotency of a submission: the same key never makes a second handoff.
   submissionKey: string;
+  // Software Factory diagnostic-only report (records incomplete evidence without claiming verified completion).
+  diagnosticOnly?: boolean;
 }
 
 export interface RunEnd {

@@ -16,6 +16,7 @@
 //
 // RUN OUTCOMES (RunOutcomes, reported by Execution): Work decides what a run's end means for the assignment.
 import { SECURITY_HOLDS, type SecurityHolds } from "./security-holds.port.js";
+import { FACTORY_VERIFICATION_GATE, type FactoryVerificationGate } from "./factory-verification-gate.port.js";
 import type { AppConfig } from "../../../config/config.js";
 import { agingMinutesOf } from "../../../config/scheduling-config.js";
 import { APP_CONFIG } from "../../../core/tokens.js";
@@ -126,6 +127,7 @@ export class MissionsService implements OnModuleInit, RunOutcomes {
     @Inject(APP_CONFIG) private readonly config: AppConfig,
     @Optional() @Inject(MISSION_REPOSITORIES) private readonly repositories: MissionRepositories | null = null,
     @Optional() @Inject(SECURITY_HOLDS) private readonly holds: SecurityHolds | null = null,
+    @Optional() @Inject(FACTORY_VERIFICATION_GATE) private readonly factoryGate: FactoryVerificationGate | null = null,
   ) {}
 
   onModuleInit(): void {
@@ -376,12 +378,23 @@ export class MissionsService implements OnModuleInit, RunOutcomes {
       this.reviewedByOwner(a);
       const h = await this.handoffs.latest(actor.command.orbitId, a.id);
       if (h === null || h.digest !== req.handoffDigest || h.status !== "submitted") throw conflictWith("stale_handoff", "The handoff you reviewed is no longer the one waiting for a decision: load the latest.", { current: h?.digest ?? null });
+      const gate = this.factoryGate === null ? null : await this.factoryGate.evaluateForAssignment(actor.command.orbitId, a.id);
+      if (gate !== null && gate.isFactoryOrder && !gate.ok) {
+        throw conflictWith(
+          "factory_verification_incomplete",
+          `Cannot accept Software Factory delivery: independent verification gate has not passed (${gate.problems.join(" ")}).`,
+          { orderId: gate.orderId, problems: gate.problems },
+        );
+      }
       const at = new Date().toISOString();
       // The attempt that handed in may still be ending: it is asked to stop (its workspace is published once it has).
       await this.runs.stop(actor.command.orbitId, a.id, "accepted");
       a.accept(h.revision, actor.command.actor, at);
       await this.handoffs.review(actor.command.orbitId, a.id, h.revision, "accepted", { by: actor.command.actor, at, note: req.note });
       await this.decisions.closeAllFor(actor.command.orbitId, a.id, "accepted");
+      if (gate !== null && gate.isFactoryOrder && gate.orderId !== null) {
+        await this.factoryGate!.markOrderAccepted(actor.command.orbitId, gate.orderId, at);
+      }
       if (a.data.parentId === null) {
         const m = await this.missions.get(actor.command.orbitId, a.data.missionId, true);
         if (m !== null && m.data.state === "open") {
@@ -672,6 +685,17 @@ export class MissionsService implements OnModuleInit, RunOutcomes {
       const revision = a.data.handoffRevision + 1;
       const required = a.data.brief.deliverables.filter((d) => d.required).map((d) => d.name);
       const missingNames = required.filter((n) => !h.artifacts.some((x) => x.name === n));
+      const gate = this.factoryGate === null ? null : await this.factoryGate.evaluateForAssignment(orbitId, assignmentId);
+      if (gate !== null && gate.isFactoryOrder && !gate.ok) {
+        if (h.diagnosticOnly !== true) {
+          throw conflictWith(
+            "factory_verification_incomplete",
+            `Software Factory hand-in refused: independent verification gate has not passed (${gate.problems.join(" ")}). Pass diagnostic_only: true to record an incomplete diagnostic report without claiming verified completion.`,
+            { orderId: gate.orderId, problems: gate.problems },
+          );
+        }
+        if (!missingNames.includes("independent_verification")) missingNames.push("independent_verification");
+      }
       const digest = handoffDigest({ assignmentId, revision, summary: h.summary, artifacts: h.artifacts, claims: h.claims });
       const at = new Date().toISOString();
       const id = randomUUID();

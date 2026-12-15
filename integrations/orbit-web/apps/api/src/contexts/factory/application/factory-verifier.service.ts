@@ -23,6 +23,7 @@ import { conflictWith, invalid, missing, refused } from "../../shared/domain.js"
 import { Outbox } from "../../shared/infrastructure/outbox.js";
 import { evaluateVerificationGate, type VerificationGateResult } from "../domain/workflow.js";
 import { FactoryRepository } from "../infrastructure/factory.repository.js";
+import type { FactoryGateEvaluation, FactoryVerificationGate } from "../../work/application/factory-verification-gate.port.js";
 
 export interface IndependentSuiteRequest {
   readonly candidateDir: string;
@@ -80,7 +81,7 @@ async function hashDirectoryTree(root: string): Promise<string> {
 }
 
 @Injectable()
-export class FactoryVerifierService {
+export class FactoryVerifierService implements FactoryVerificationGate {
   // Server-only HMAC signing key for trusted verification receipts (derived from config secret or ephemeral CSPRNG).
   private readonly signingKey: Buffer;
 
@@ -358,5 +359,16 @@ export class FactoryVerifierService {
       nowMs: opts.nowMs,
       requireFreshEvidence: opts.requireFreshEvidence,
     });
+  }
+
+  async evaluateForAssignment(orbitId: string, assignmentId: string): Promise<FactoryGateEvaluation> {
+    const order = await this.factory.orderForAssignment(orbitId, assignmentId);
+    if (order === null) return { isFactoryOrder: false, orderId: null, ok: true, problems: [] };
+    const gate = await this.checkOrderGate(orbitId, order.id);
+    return { isFactoryOrder: true, orderId: order.id, ok: gate.ok, problems: gate.problems };
+  }
+
+  async markOrderAccepted(orbitId: string, orderId: string, at: string): Promise<void> {
+    await this.factory.updateOrderProgress(orbitId, orderId, "DELIVERY", "ACCEPTED", at);
   }
 }

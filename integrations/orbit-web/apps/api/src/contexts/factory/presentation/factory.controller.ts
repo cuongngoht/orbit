@@ -21,6 +21,7 @@ import { Body, Controller, Get, HttpCode, HttpStatus, Inject, Param, Patch, Post
 import {
   IDEMPOTENCY_HEADER,
   type FactoryEngineStatusView,
+  type FactoryEvidenceRecordView,
   type FactoryOrderView,
   type FactoryProvisionResult,
   type FactoryReadinessView,
@@ -31,8 +32,10 @@ import type { Request, Response } from "express";
 import { ownerActor } from "../../shared/application/commands.js";
 import { expectedVersion } from "../../shared/presentation/http.js";
 import { EngineToolsService } from "../application/engine-tools.service.js";
+import { FactoryOrchestratorService } from "../application/factory-orchestrator.service.js";
 import { FactoryProvisioningService } from "../application/factory-provisioning.service.js";
 import { FactoryRequirementsService } from "../application/factory-requirements.service.js";
+import { FactoryVerifierService } from "../application/factory-verifier.service.js";
 
 @Controller("factory")
 export class FactoryController {
@@ -40,6 +43,8 @@ export class FactoryController {
     @Inject(FactoryProvisioningService) private readonly provisioning: FactoryProvisioningService,
     @Inject(FactoryRequirementsService) private readonly requirements: FactoryRequirementsService,
     @Inject(EngineToolsService) private readonly engineTools: EngineToolsService,
+    @Inject(FactoryOrchestratorService) private readonly orchestrator: FactoryOrchestratorService,
+    @Inject(FactoryVerifierService) private readonly verifier: FactoryVerifierService,
   ) {}
 
   @Get("readiness")
@@ -141,6 +146,17 @@ export class FactoryController {
   @Get("orders/:id")
   getOrder(@Param("id") id: string): Promise<FactoryOrderView> {
     return this.requirements.getOrder(ownerActor().command.orbitId, id);
+  }
+
+  @Get("orders/:id/gate")
+  getOrderGate(@Param("id") id: string) {
+    return this.verifier.checkOrderGate(ownerActor().command.orbitId, id);
+  }
+
+  @Post("orders/:id/evidence")
+  @HttpCode(HttpStatus.CREATED)
+  recordEvidence(@Param("id") id: string, @Body() body: unknown): Promise<FactoryEvidenceRecordView> {
+    return this.orchestrator.recordEvidence(ownerActor(), id, body);
   }
 
   // ---- governed Orbit Engine subset status & consent ---------------------------------------------------------------

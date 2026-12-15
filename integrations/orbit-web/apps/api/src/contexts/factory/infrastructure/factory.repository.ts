@@ -6,16 +6,21 @@ import type {
   AcceptanceCriterionSpec,
   Deliverable,
   DeliveryTarget,
+  EvidenceClassification,
+  FactoryCheckpointView,
   FactoryEngineReceiptView,
+  FactoryEvidenceRecordView,
   FactoryOrderView,
   FactoryRequirementRevisionView,
   FactoryRequirementView,
   FactoryStage,
+  FactoryVerificationReceiptView,
   ProjectBindingConfig,
   ProjectBindingView,
   RequirementSourceKind,
   RequirementState,
   ResourceStrategy,
+  VerificationVerdict,
 } from "@orbit-web/contracts";
 import { Db, jsonParam, pgCode, UNIQUE_VIOLATION, type Row } from "../../../infra/db/db.js";
 import { conflictWith, stale } from "../../shared/domain.js";
@@ -204,6 +209,79 @@ export interface InsertEngineReceiptParams {
   outputBytes: number;
   truncated: boolean;
   at: string;
+}
+
+export interface InsertCheckpointParams {
+  id: string;
+  orbitId: string;
+  orderId: string;
+  assignmentId: string;
+  fence: number;
+  orderDigest: string;
+  requirementDigest: string;
+  stage: FactoryStage;
+  completedStep: string;
+  nextPrecondition: string | null;
+  candidateRef: string | null;
+  baseCommit: string | null;
+  candidateCommit: string | null;
+  candidateTree: string | null;
+  inputPins: Record<string, string>;
+  engineDigest: string | null;
+  adapterDigests: Record<string, string>;
+  receiptRefs: string[];
+  consumedBudgets: Record<string, number>;
+  currentRuntime: string | null;
+  waitingReason: string | null;
+  pendingDecisionKey: string | null;
+  externalOpRef: string | null;
+  repairCount: number;
+  at: string;
+}
+
+export interface InsertEvidenceParams {
+  id: string;
+  orbitId: string;
+  orderId: string;
+  criterionKey: string | null;
+  classification: EvidenceClassification;
+  sourceKind: string;
+  environment: string;
+  revision: string;
+  observedAt: string;
+  freshnessSeconds: number;
+  redactedRef: string;
+  summary: string;
+  conflictWithId: string | null;
+  recordedBy: string;
+  at: string;
+}
+
+export interface InsertVerificationReceiptParams {
+  id: string;
+  orbitId: string;
+  orderId: string;
+  criterionKey: string;
+  requirementDigest: string;
+  transferDigest: string;
+  sourceCommit: string;
+  candidateTree: string;
+  suiteKey: string;
+  suiteVersion: string;
+  fixtureRevision: string;
+  environment: string;
+  runtime: string;
+  runnerKey: string;
+  expectedTests: string[];
+  executedTests: string[];
+  passedCount: number;
+  failedCount: number;
+  skippedCount: number;
+  verdict: VerificationVerdict;
+  invalidationReason: string | null;
+  artifactHash: string;
+  verifierSignature: string;
+  verifiedAt: string;
 }
 
 @Injectable()
@@ -604,6 +682,259 @@ export class FactoryRepository {
     }));
   }
 
+  // ---- checkpoints, evidence & verification receipts (F7a) ---------------------------------------------------------
+
+  async insertCheckpoint(c: InsertCheckpointParams): Promise<FactoryCheckpointView> {
+    const row = await this.db.one(
+      `INSERT INTO factory.checkpoints (
+         id, account_id, order_id, assignment_id, fence, order_digest, requirement_digest, stage,
+         completed_step, next_precondition, candidate_ref, base_commit, candidate_commit, candidate_tree,
+         input_pins, engine_digest, adapter_digests, receipt_refs, consumed_budgets, current_runtime,
+         waiting_reason, pending_decision_key, external_op_ref, repair_count, created_at
+       ) VALUES (
+         $1, $2, $3, $4, $5, $6, $7, $8,
+         $9, $10, $11, $12, $13, $14,
+         $15::jsonb, $16, $17::jsonb, $18::jsonb, $19::jsonb, $20,
+         $21, $22, $23, $24, $25
+       ) RETURNING *`,
+      [
+        c.id,
+        c.orbitId,
+        c.orderId,
+        c.assignmentId,
+        c.fence,
+        c.orderDigest,
+        c.requirementDigest,
+        c.stage,
+        c.completedStep,
+        c.nextPrecondition,
+        c.candidateRef,
+        c.baseCommit,
+        c.candidateCommit,
+        c.candidateTree,
+        jsonParam(c.inputPins),
+        c.engineDigest,
+        jsonParam(c.adapterDigests),
+        jsonParam(c.receiptRefs),
+        jsonParam(c.consumedBudgets),
+        c.currentRuntime,
+        c.waitingReason,
+        c.pendingDecisionKey,
+        c.externalOpRef,
+        c.repairCount,
+        c.at,
+      ],
+    );
+    return this.checkpointOf(row as Row);
+  }
+
+  async listCheckpoints(orbitId: string, orderId: string): Promise<FactoryCheckpointView[]> {
+    const rows = await this.db.query(
+      "SELECT * FROM factory.checkpoints WHERE account_id = $1 AND order_id = $2 ORDER BY created_at DESC, id DESC LIMIT 100",
+      [orbitId, orderId],
+    );
+    return rows.map((r) => this.checkpointOf(r));
+  }
+
+  async latestCheckpoint(orbitId: string, orderId: string): Promise<FactoryCheckpointView | null> {
+    const row = await this.db.one(
+      "SELECT * FROM factory.checkpoints WHERE account_id = $1 AND order_id = $2 ORDER BY created_at DESC, id DESC LIMIT 1",
+      [orbitId, orderId],
+    );
+    return row === null ? null : this.checkpointOf(row);
+  }
+
+  async updateOrderProgress(orbitId: string, orderId: string, stage: FactoryStage, state: string, at: string): Promise<void> {
+    await this.db.query(
+      `UPDATE factory.orders
+          SET stage = $3, state = $4, updated_at = $5, version = version + 1
+        WHERE account_id = $1 AND id = $2`,
+      [orbitId, orderId, stage, state, at],
+    );
+  }
+
+  async insertEvidence(e: InsertEvidenceParams): Promise<FactoryEvidenceRecordView> {
+    const row = await this.db.one(
+      `INSERT INTO factory.evidence_records (
+         id, account_id, order_id, criterion_key, classification, source_kind, environment, revision,
+         observed_at, freshness_seconds, redacted_ref, summary, conflict_with_id, recorded_by, created_at
+       ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15)
+       RETURNING *`,
+      [
+        e.id,
+        e.orbitId,
+        e.orderId,
+        e.criterionKey,
+        e.classification,
+        e.sourceKind,
+        e.environment,
+        e.revision,
+        e.observedAt,
+        e.freshnessSeconds,
+        e.redactedRef,
+        e.summary,
+        e.conflictWithId,
+        e.recordedBy,
+        e.at,
+      ],
+    );
+    return this.evidenceOf(row as Row);
+  }
+
+  async listEvidence(orbitId: string, orderId: string): Promise<FactoryEvidenceRecordView[]> {
+    const rows = await this.db.query(
+      "SELECT * FROM factory.evidence_records WHERE account_id = $1 AND order_id = $2 ORDER BY observed_at DESC, id DESC LIMIT 200",
+      [orbitId, orderId],
+    );
+    return rows.map((r) => this.evidenceOf(r));
+  }
+
+  async insertVerificationReceipt(r: InsertVerificationReceiptParams): Promise<FactoryVerificationReceiptView> {
+    const row = await this.db.one(
+      `INSERT INTO factory.verification_receipts (
+         id, account_id, order_id, criterion_key, requirement_digest, transfer_digest,
+         source_commit, candidate_tree, suite_key, suite_version, fixture_revision, environment,
+         runtime, runner_key, expected_tests, executed_tests, passed_count, failed_count,
+         skipped_count, verdict, invalidation_reason, artifact_hash, verifier_signature, verified_at
+       ) VALUES (
+         $1, $2, $3, $4, $5, $6,
+         $7, $8, $9, $10, $11, $12,
+         $13, $14, $15::jsonb, $16::jsonb, $17, $18,
+         $19, $20, $21, $22, $23, $24
+       ) RETURNING *`,
+      [
+        r.id,
+        r.orbitId,
+        r.orderId,
+        r.criterionKey,
+        r.requirementDigest,
+        r.transferDigest,
+        r.sourceCommit,
+        r.candidateTree,
+        r.suiteKey,
+        r.suiteVersion,
+        r.fixtureRevision,
+        r.environment,
+        r.runtime,
+        r.runnerKey,
+        jsonParam(r.expectedTests),
+        jsonParam(r.executedTests),
+        r.passedCount,
+        r.failedCount,
+        r.skippedCount,
+        r.verdict,
+        r.invalidationReason,
+        r.artifactHash,
+        r.verifierSignature,
+        r.verifiedAt,
+      ],
+    );
+    return this.verificationReceiptOf(row as Row);
+  }
+
+  async listVerificationReceipts(orbitId: string, orderId: string): Promise<FactoryVerificationReceiptView[]> {
+    const rows = await this.db.query(
+      "SELECT * FROM factory.verification_receipts WHERE account_id = $1 AND order_id = $2 ORDER BY verified_at DESC, id DESC LIMIT 200",
+      [orbitId, orderId],
+    );
+    return rows.map((r) => this.verificationReceiptOf(r));
+  }
+
+  async invalidatePassReceiptsForOtherTrees(orbitId: string, orderId: string, currentTree: string, reason: string): Promise<number> {
+    const rows = await this.db.query(
+      `UPDATE factory.verification_receipts
+          SET verdict = 'INVALIDATED', invalidation_reason = $4
+        WHERE account_id = $1 AND order_id = $2 AND verdict = 'PASS' AND candidate_tree <> $3
+        RETURNING id`,
+      [orbitId, orderId, currentTree, reason],
+    );
+    return rows.length;
+  }
+
+  async revisionCriteria(orbitId: string, revisionId: string): Promise<AcceptanceCriterionSpec[]> {
+    const row = await this.db.one(
+      "SELECT acceptance_criteria FROM factory.requirement_revisions WHERE account_id = $1 AND id = $2",
+      [orbitId, revisionId],
+    );
+    return (row?.acceptance_criteria as AcceptanceCriterionSpec[]) ?? [];
+  }
+
+  private checkpointOf(r: Row): FactoryCheckpointView {
+    return {
+      id: str(r.id),
+      orderId: str(r.order_id),
+      assignmentId: str(r.assignment_id),
+      fence: Number(r.fence),
+      orderDigest: str(r.order_digest),
+      requirementDigest: str(r.requirement_digest),
+      stage: str(r.stage) as FactoryStage,
+      completedStep: str(r.completed_step),
+      nextPrecondition: strOrNull(r.next_precondition),
+      candidateRef: strOrNull(r.candidate_ref),
+      baseCommit: strOrNull(r.base_commit),
+      candidateCommit: strOrNull(r.candidate_commit),
+      candidateTree: strOrNull(r.candidate_tree),
+      inputPins: (r.input_pins as Record<string, string>) ?? {},
+      engineDigest: strOrNull(r.engine_digest),
+      adapterDigests: (r.adapter_digests as Record<string, string>) ?? {},
+      receiptRefs: (r.receipt_refs as string[]) ?? [],
+      consumedBudgets: (r.consumed_budgets as Record<string, number>) ?? {},
+      currentRuntime: strOrNull(r.current_runtime),
+      waitingReason: strOrNull(r.waiting_reason),
+      pendingDecisionKey: strOrNull(r.pending_decision_key),
+      externalOpRef: strOrNull(r.external_op_ref),
+      repairCount: Number(r.repair_count),
+      createdAt: iso(r.created_at),
+    };
+  }
+
+  private evidenceOf(r: Row): FactoryEvidenceRecordView {
+    return {
+      id: str(r.id),
+      orderId: str(r.order_id),
+      criterionKey: strOrNull(r.criterion_key),
+      classification: str(r.classification) as EvidenceClassification,
+      sourceKind: str(r.source_kind),
+      environment: str(r.environment),
+      revision: str(r.revision),
+      observedAt: iso(r.observed_at),
+      freshnessSeconds: Number(r.freshness_seconds),
+      redactedRef: str(r.redacted_ref),
+      summary: str(r.summary),
+      conflictWithId: strOrNull(r.conflict_with_id),
+      recordedBy: str(r.recorded_by),
+      createdAt: iso(r.created_at),
+    };
+  }
+
+  private verificationReceiptOf(r: Row): FactoryVerificationReceiptView {
+    return {
+      id: str(r.id),
+      orderId: str(r.order_id),
+      criterionKey: str(r.criterion_key),
+      requirementDigest: str(r.requirement_digest),
+      transferDigest: str(r.transfer_digest),
+      sourceCommit: str(r.source_commit),
+      candidateTree: str(r.candidate_tree),
+      suiteKey: str(r.suite_key),
+      suiteVersion: str(r.suite_version),
+      fixtureRevision: str(r.fixture_revision),
+      environment: str(r.environment),
+      runtime: str(r.runtime),
+      runnerKey: str(r.runner_key),
+      expectedTests: (r.expected_tests as string[]) ?? [],
+      executedTests: (r.executed_tests as string[]) ?? [],
+      passedCount: Number(r.passed_count),
+      failedCount: Number(r.failed_count),
+      skippedCount: Number(r.skipped_count),
+      verdict: str(r.verdict) as VerificationVerdict,
+      invalidationReason: strOrNull(r.invalidation_reason),
+      artifactHash: str(r.artifact_hash),
+      verifierSignature: str(r.verifier_signature),
+      verifiedAt: iso(r.verified_at),
+    };
+  }
+
   async insertTransferDecision(d: InsertTransferDecisionParams): Promise<void> {
     try {
       await this.db.query(
@@ -724,8 +1055,10 @@ export class FactoryRepository {
       state: str(row.state),
       assignmentState: str(row.assignment_state),
       missionState: str(row.mission_state),
-      checkpoints: [],
+      checkpoints: await this.listCheckpoints(orbitId, orderId),
       receipts: await this.listEngineReceipts(orbitId, orderId),
+      verificationReceipts: await this.listVerificationReceipts(orbitId, orderId),
+      evidence: await this.listEvidence(orbitId, orderId),
       actions: [],
       publicationState: strOrNull(row.publication_state),
       createdBy: str(row.created_by),

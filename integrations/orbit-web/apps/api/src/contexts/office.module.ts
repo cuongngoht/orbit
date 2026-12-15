@@ -193,8 +193,10 @@ import { RecordsService } from "./records/application/records.service.js";
 import { RecordsRepository } from "./records/infrastructure/records.repository.js";
 import { RecordsController } from "./records/presentation/records.controller.js";
 import { EngineToolsService } from "./factory/application/engine-tools.service.js";
+import { FactoryOrchestratorService } from "./factory/application/factory-orchestrator.service.js";
 import { FactoryProvisioningService } from "./factory/application/factory-provisioning.service.js";
-import { FACTORY_TRANSFER_FAULT, FactoryRequirementsService } from "./factory/application/factory-requirements.service.js";
+import { FactoryRequirementsService, FACTORY_TRANSFER_FAULT } from "./factory/application/factory-requirements.service.js";
+import { FactoryVerifierService } from "./factory/application/factory-verifier.service.js";
 import { FactoryRepository } from "./factory/infrastructure/factory.repository.js";
 import { FactoryController } from "./factory/presentation/factory.controller.js";
 
@@ -353,9 +355,11 @@ const PROVIDERS: Provider[] = [
   // records (0.8.2 operational hardening, P10): the company's and its departments' records of accepted work.
   RecordsRepository,
   RecordsService,
-  // software factory (0.8.2, ADR 0065): built-in department, single permanent engineer, frozen requirements, transfer & governed Engine tools.
+  // software factory (0.8.2, ADR 0065): built-in department, single permanent engineer, frozen requirements, transfer, governed Engine tools, orchestrator & independent verifier.
   FactoryRepository,
   EngineToolsService,
+  FactoryOrchestratorService,
+  FactoryVerifierService,
   FactoryProvisioningService,
   FactoryRequirementsService,
   { provide: FACTORY_TRANSFER_FAULT, useValue: null },
@@ -406,7 +410,7 @@ export class OfficeModule {
       imports: [GovernanceModule, ConnectionsModule, EmployeeAccessModule],
       providers: [...PROVIDERS, AttemptInputs, ...defaults, ...bindings],
       controllers: [OfficeController, AppointmentsController, DeskController, RepositoriesController, MissionsController, ReviewsController, SchedulesController, TemplatesController, EventSourcesController, AutomationGrantsController, TriggerRulesController, TriggerExecutionsController, HooksController, EmailController, DestinationsController, DeliveriesController, ServiceAccountsController, EnterpriseApiController, EnterpriseRequestsController, ToolsController, ExecutiveController, RuntimeSecurityController, DeadLettersController, ExperiencesController, PerformanceController, ObjectivesController, RecordsController, FactoryController],
-      exports: [Outbox, EventDispatcher, JobQueue, ResourcesService, ExecutionWorker, SandboxProvisioner, MissionsService, SchedulesService, MissionTemplatesService, ArtifactStore, ResearchInputs, AttemptInputs, RuntimeSecurityService, RuntimeSecurityIngestion, ExperienceLifecycle, PerformanceService, ObjectivesService, ObjectiveEvaluator, RecordsService, FactoryProvisioningService, FactoryRequirementsService, EngineToolsService],
+      exports: [Outbox, EventDispatcher, JobQueue, ResourcesService, ExecutionWorker, SandboxProvisioner, MissionsService, SchedulesService, MissionTemplatesService, ArtifactStore, ResearchInputs, AttemptInputs, RuntimeSecurityService, RuntimeSecurityIngestion, ExperienceLifecycle, PerformanceService, ObjectivesService, ObjectiveEvaluator, RecordsService, FactoryProvisioningService, FactoryRequirementsService, EngineToolsService, FactoryOrchestratorService, FactoryVerifierService],
     };
   }
 }

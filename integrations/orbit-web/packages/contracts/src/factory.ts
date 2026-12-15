@@ -323,8 +323,10 @@ export interface FactoryOrderView {
   state: string;
   assignmentState: string;
   missionState: string;
-  checkpoints: unknown[];
-  receipts: unknown[];
+  checkpoints: FactoryCheckpointView[];
+  receipts: FactoryEngineReceiptView[];
+  verificationReceipts?: FactoryVerificationReceiptView[];
+  evidence?: FactoryEvidenceRecordView[];
   actions: unknown[];
   publicationState: string | null;
   createdBy: string;
@@ -389,6 +391,92 @@ export interface FactoryEngineReceiptView {
   outputBytes: number;
   truncated: boolean;
   createdAt: string;
+}
+
+export const VERIFICATION_VERDICTS = ["PASS", "FAIL", "INVALIDATED"] as const;
+export type VerificationVerdict = (typeof VERIFICATION_VERDICTS)[number];
+
+export interface FactoryCheckpointView {
+  id: string;
+  orderId: string;
+  assignmentId: string;
+  fence: number;
+  orderDigest: string;
+  requirementDigest: string;
+  stage: FactoryStage;
+  completedStep: string;
+  nextPrecondition: string | null;
+  candidateRef: string | null;
+  baseCommit: string | null;
+  candidateCommit: string | null;
+  candidateTree: string | null;
+  inputPins: Record<string, string>;
+  engineDigest: string | null;
+  adapterDigests: Record<string, string>;
+  receiptRefs: string[];
+  consumedBudgets: Record<string, number>;
+  currentRuntime: string | null;
+  waitingReason: string | null;
+  pendingDecisionKey: string | null;
+  externalOpRef: string | null;
+  repairCount: number;
+  createdAt: string;
+}
+
+export interface FactoryEvidenceRecordView {
+  id: string;
+  orderId: string;
+  criterionKey: string | null;
+  classification: EvidenceClassification;
+  sourceKind: string;
+  environment: string;
+  revision: string;
+  observedAt: string;
+  freshnessSeconds: number;
+  redactedRef: string;
+  summary: string;
+  conflictWithId: string | null;
+  recordedBy: string;
+  createdAt: string;
+}
+
+export interface FactoryVerificationReceiptView {
+  id: string;
+  orderId: string;
+  criterionKey: string;
+  requirementDigest: string;
+  transferDigest: string;
+  sourceCommit: string;
+  candidateTree: string;
+  suiteKey: string;
+  suiteVersion: string;
+  fixtureRevision: string;
+  environment: string;
+  runtime: string;
+  runnerKey: string;
+  expectedTests: string[];
+  executedTests: string[];
+  passedCount: number;
+  failedCount: number;
+  skippedCount: number;
+  verdict: VerificationVerdict;
+  invalidationReason: string | null;
+  artifactHash: string;
+  verifierSignature: string;
+  verifiedAt: string;
+}
+
+export interface FactoryRecordEvidenceRequest {
+  criterionKey: string | null;
+  classification: EvidenceClassification;
+  sourceKind: string;
+  environment: string;
+  revision: string;
+  observedAt: string;
+  freshnessSeconds: number;
+  redactedRef: string;
+  summary: string;
+  conflictWithId: string | null;
 }
 
 // ---- validators ----------------------------------------------------------------------------------------------------
@@ -817,4 +905,55 @@ export function checkFactoryEngineConsent(body: unknown): Checked<FactoryEngineC
   const reason = body.reason === undefined ? "" : text(body.reason, 500, true);
   if (reason === null) errors.push("reason must be <= 500 characters");
   return checked(errors, () => ({ digest: body.digest as string, approved: body.approved as boolean, reason: reason as string }));
+}
+
+export function checkFactoryRecordEvidence(body: unknown): Checked<FactoryRecordEvidenceRequest> {
+  if (!isRecord(body)) return NOT_OBJECT;
+  const errors = unknownFields(body, [
+    "criterionKey",
+    "classification",
+    "sourceKind",
+    "environment",
+    "revision",
+    "observedAt",
+    "freshnessSeconds",
+    "redactedRef",
+    "summary",
+    "conflictWithId",
+  ]);
+  const criterionKey = body.criterionKey === undefined || body.criterionKey === null ? null : line(body.criterionKey, 64);
+  if (body.criterionKey !== undefined && body.criterionKey !== null && criterionKey === null) errors.push("criterionKey must be 1..64 characters or null");
+  if (typeof body.classification !== "string" || !(EVIDENCE_CLASSIFICATIONS as readonly string[]).includes(body.classification)) {
+    errors.push(`classification must be one of ${EVIDENCE_CLASSIFICATIONS.join(", ")}`);
+  }
+  const sourceKind = line(body.sourceKind, 64);
+  if (sourceKind === null) errors.push("sourceKind is required");
+  const environment = line(body.environment, 64);
+  if (environment === null) errors.push("environment is required");
+  const revision = line(body.revision, 128);
+  if (revision === null) errors.push("revision is required");
+  const observedAt = typeof body.observedAt === "string" && !Number.isNaN(Date.parse(body.observedAt)) ? new Date(body.observedAt).toISOString() : null;
+  if (observedAt === null) errors.push("observedAt must be an ISO timestamp");
+  const freshnessSeconds = body.freshnessSeconds === undefined ? 3600 : body.freshnessSeconds;
+  if (typeof freshnessSeconds !== "number" || !Number.isInteger(freshnessSeconds) || freshnessSeconds < 0 || freshnessSeconds > 86_400 * 30) {
+    errors.push("freshnessSeconds must be an integer 0..2592000");
+  }
+  const redactedRef = line(body.redactedRef, 256);
+  if (redactedRef === null) errors.push("redactedRef is required");
+  const summary = text(body.summary, 2000);
+  if (summary === null) errors.push("summary is required");
+  const conflictWithId = body.conflictWithId === undefined || body.conflictWithId === null ? null : isWorkforceId(body.conflictWithId) ? body.conflictWithId : undefined;
+  if (conflictWithId === undefined) errors.push("conflictWithId must be a UUID or null");
+  return checked(errors, () => ({
+    criterionKey: criterionKey as string | null,
+    classification: body.classification as EvidenceClassification,
+    sourceKind: sourceKind as string,
+    environment: environment as string,
+    revision: revision as string,
+    observedAt: observedAt as string,
+    freshnessSeconds: freshnessSeconds as number,
+    redactedRef: redactedRef as string,
+    summary: summary as string,
+    conflictWithId: conflictWithId as string | null,
+  }));
 }

@@ -4107,6 +4107,99 @@ CREATE TABLE factory.engine_receipts (
 );
 CREATE TRIGGER factory_engine_receipts_account_fixed BEFORE UPDATE ON factory.engine_receipts FOR EACH ROW EXECUTE FUNCTION app.account_never_moves();
 CREATE INDEX factory_engine_receipts_by_order ON factory.engine_receipts (account_id, order_id, created_at DESC);
+
+-- Durable engineering checkpoints per Software Work Order (ADR 0065 §13): holds pins, digests, candidate tree,
+-- waiting state, budgets, runtime and repair counts -- never secrets or native provider transcripts.
+CREATE TABLE factory.checkpoints (
+  id uuid PRIMARY KEY,
+  account_id uuid NOT NULL REFERENCES app.accounts (id),
+  order_id uuid NOT NULL,
+  assignment_id uuid NOT NULL,
+  fence integer NOT NULL CHECK (fence >= 1),
+  order_digest text NOT NULL CHECK (order_digest ~ '^[0-9a-f]{64}$'),
+  requirement_digest text NOT NULL CHECK (requirement_digest ~ '^[0-9a-f]{64}$'),
+  stage text NOT NULL CHECK (stage IN ('INTAKE', 'DISCOVERY', 'DESIGN', 'IMPLEMENTATION', 'VERIFICATION', 'BOUNDED_REPAIR', 'CANDIDATE', 'PR_AND_CI', 'RELEASE', 'POST_RELEASE_VERIFICATION', 'DELIVERY')),
+  completed_step text NOT NULL,
+  next_precondition text,
+  candidate_ref text,
+  base_commit text,
+  candidate_commit text,
+  candidate_tree text,
+  input_pins jsonb NOT NULL DEFAULT '{}'::jsonb,
+  engine_digest text,
+  adapter_digests jsonb NOT NULL DEFAULT '{}'::jsonb,
+  receipt_refs jsonb NOT NULL DEFAULT '[]'::jsonb,
+  consumed_budgets jsonb NOT NULL DEFAULT '{}'::jsonb,
+  current_runtime text,
+  waiting_reason text,
+  pending_decision_key text,
+  external_op_ref text,
+  repair_count integer NOT NULL DEFAULT 0 CHECK (repair_count >= 0),
+  created_at timestamptz NOT NULL,
+  UNIQUE (account_id, id),
+  FOREIGN KEY (account_id, order_id) REFERENCES factory.orders (account_id, id),
+  FOREIGN KEY (account_id, assignment_id) REFERENCES workforce.assignments (account_id, id)
+);
+CREATE TRIGGER factory_checkpoints_account_fixed BEFORE UPDATE ON factory.checkpoints FOR EACH ROW EXECUTE FUNCTION app.account_never_moves();
+CREATE INDEX factory_checkpoints_by_order ON factory.checkpoints (account_id, order_id, created_at DESC);
+
+-- Structured evidence records collected during discovery and engineering (ADR 0065 §10):
+-- classifies every claim honestly (OBSERVED, VERIFIED, INFERRED, UNKNOWN, BLOCKED) with freshness and explicit drift/conflict links.
+CREATE TABLE factory.evidence_records (
+  id uuid PRIMARY KEY,
+  account_id uuid NOT NULL REFERENCES app.accounts (id),
+  order_id uuid NOT NULL,
+  criterion_key text,
+  classification text NOT NULL CHECK (classification IN ('OBSERVED', 'VERIFIED', 'INFERRED', 'UNKNOWN', 'BLOCKED')),
+  source_kind text NOT NULL,
+  environment text NOT NULL,
+  revision text NOT NULL,
+  observed_at timestamptz NOT NULL,
+  freshness_seconds integer NOT NULL CHECK (freshness_seconds >= 0),
+  redacted_ref text NOT NULL,
+  summary text NOT NULL,
+  conflict_with_id uuid,
+  recorded_by text NOT NULL,
+  created_at timestamptz NOT NULL,
+  UNIQUE (account_id, id),
+  FOREIGN KEY (account_id, order_id) REFERENCES factory.orders (account_id, id),
+  FOREIGN KEY (account_id, conflict_with_id) REFERENCES factory.evidence_records (account_id, id)
+);
+CREATE TRIGGER factory_evidence_records_account_fixed BEFORE UPDATE ON factory.evidence_records FOR EACH ROW EXECUTE FUNCTION app.account_never_moves();
+CREATE INDEX factory_evidence_records_by_order ON factory.evidence_records (account_id, order_id, observed_at DESC);
+
+-- Trusted independent verification receipts (ADR 0065 §14): written exclusively by the independent verifier outside
+-- editable employee workspaces, cryptographically bound to requirement, transfer, candidate tree, pinned suite, and runner.
+CREATE TABLE factory.verification_receipts (
+  id uuid PRIMARY KEY,
+  account_id uuid NOT NULL REFERENCES app.accounts (id),
+  order_id uuid NOT NULL,
+  criterion_key text NOT NULL,
+  requirement_digest text NOT NULL CHECK (requirement_digest ~ '^[0-9a-f]{64}$'),
+  transfer_digest text NOT NULL CHECK (transfer_digest ~ '^[0-9a-f]{64}$'),
+  source_commit text NOT NULL,
+  candidate_tree text NOT NULL,
+  suite_key text NOT NULL,
+  suite_version text NOT NULL,
+  fixture_revision text NOT NULL,
+  environment text NOT NULL,
+  runtime text NOT NULL,
+  runner_key text NOT NULL,
+  expected_tests jsonb NOT NULL,
+  executed_tests jsonb NOT NULL,
+  passed_count integer NOT NULL CHECK (passed_count >= 0),
+  failed_count integer NOT NULL CHECK (failed_count >= 0),
+  skipped_count integer NOT NULL CHECK (skipped_count >= 0),
+  verdict text NOT NULL CHECK (verdict IN ('PASS', 'FAIL', 'INVALIDATED')),
+  invalidation_reason text,
+  artifact_hash text NOT NULL CHECK (artifact_hash ~ '^[0-9a-f]{64}$'),
+  verifier_signature text NOT NULL CHECK (verifier_signature ~ '^[0-9a-f]{64}$'),
+  verified_at timestamptz NOT NULL,
+  UNIQUE (account_id, id),
+  FOREIGN KEY (account_id, order_id) REFERENCES factory.orders (account_id, id)
+);
+CREATE TRIGGER factory_verification_receipts_account_fixed BEFORE UPDATE ON factory.verification_receipts FOR EACH ROW EXECUTE FUNCTION app.account_never_moves();
+CREATE INDEX factory_verification_receipts_by_order ON factory.verification_receipts (account_id, order_id, verified_at DESC);
 `;
 
 // 0.8.0 is Orbit Web's first PostgreSQL release: ONE initial migration (the owner's decision -- no database of an earlier

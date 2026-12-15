@@ -14,7 +14,11 @@ test("a path is inside its root only when it resolves there, symlinks included",
   assert.equal(contained(root, join(root, "a")), true);
   assert.equal(contained(root, join(root, "a", "..", "..")), false);
   assert.equal(contained(root, join(root, "escape")), false);
+  assert.equal(contained(root, join(root, "escape", "not-yet")), false);
+  symlinkSync(join(outside, "missing"), join(root, "dangling"));
+  assert.equal(contained(root, join(root, "dangling", "child")), false);
   assert.equal(contained(root, join(root, "not-yet")), true);
+  assert.equal(contained(root, join(root, "not-yet", "deep", "file")), true);
   rmSync(root, { recursive: true, force: true });
   rmSync(outside, { recursive: true, force: true });
 });

@@ -5,9 +5,20 @@
 Orbit Web **0.8.2** turns the virtual office into a **governed autonomous operations** platform: durable background
 execution, an Enterprise API for external systems, event-driven automation, governed Microsoft and Google mailbox
 integration, external result delivery, desk-stored employee intelligence, live employee and department performance
-measures, and company/department Objectives (OKRs). The Orbit plugin it bundles stays 0.6.0, unchanged. **0.8.2 starts
-from an empty PostgreSQL database** (migrations 1 through 17): a database made by 0.8.1 or earlier is refused at start
-with the `db.js reset --confirm=<database name> --with-data` command.
+measures, and company/department Objectives (OKRs).
+
+0.8.2 then hardens all of it for operation (ADR 0064):
+
+- company records and a CEO Desk;
+- review-first scheduling;
+- company → department → employee access;
+- persistent employee repositories;
+- a CEO that answers from records and delegates selectively;
+- runtime security off by default.
+
+The Orbit plugin it bundles stays 0.6.0, unchanged. **0.8.2 starts from an empty PostgreSQL database** (migrations 1
+through 19). A database made by 0.8.1 or earlier, or by an earlier build of 0.8.2, is refused at start with the
+`db.js reset --confirm=<database name> --with-data` command.
 
 ### Operational floor & durable operations (P0–P1)
 
@@ -74,6 +85,137 @@ with the `db.js reset --confirm=<database name> --with-data` command.
 - **Periodic evaluation & work proposals:** active daily/weekly objectives are evaluated on schedule via durable
   `objective.evaluate` jobs or on demand; work proposals (`objective.propose`) accepted by the owner (`objective.manage`)
   create real missions with `origin.kind = "objective"`, linked directly back to the objective.
+
+### Enterprise operational hardening (P10–P17, ADR 0064)
+
+The second half of 0.8.2 hardens the office for operation, with the version unchanged. The schema is edited in place:
+migration 1 changes and migrations 18 (`records`) and 19 (`employee_repositories`) are added. A database made by an
+earlier build of 0.8.2 is therefore refused at start with the reset command (see *Upgrade* below).
+
+- **Corporate & department records, CEO Desk (P10, migration 18):**
+  - **Records.** Accepted work becomes durable, company-owned records (`records.documents`, `records.files`).
+    - The owner's final acceptance of a mission makes a **company** record, whatever the mission's origin, and a
+      **department** record too when its producer belongs to a department.
+    - A department's manager accepting a member's part, or the CEO accepting a manager's integrated result, makes a
+      **department** record.
+    - A part accepted by any other lead is intermediate and makes no record.
+    - Duplicate events make nothing new. Records never read an employee's desk, and a record's blob cannot be deleted
+      from under it (`ON DELETE RESTRICT`).
+  - **Publication.** Acceptance (`acceptedAt`) and publication (`publishedAt`) are separate facts.
+    - Publication is a durable job (`records.publish`): it reads each file back and verifies its SHA-256 and size.
+    - A failure is retried with backoff and becomes a *Needs me* item when it dies, and the accepted record stays.
+  - **Reads.** The owner reads records through `GET /api/records`, `/api/records/:id` and the file content, governed by
+    `records.read` and audited, with full-text search.
+  - **CEO Desk** (`#/ceo/desk`): records with search, filters, preview/download, provenance, versions and publication
+    state; mission history, objectives and business decisions. Replacing the CEO, releasing an assistant or deleting a
+    desk leaves every record as it was.
+- **Review-first scheduling (P11):**
+  - **Readiness.** A lead reviews a part's hand-in as soon as it arrives. An unrelated sibling still being worked on no
+    longer holds the review back (`readyToReview`).
+  - **Scheduling classes.** Every run carries a typed `purpose`, and admission orders runs by scheduling class before
+    priority: `SECURITY_RECOVERY`, `REVIEW`, `REVISION_UNBLOCK`, `FINALIZATION_PUBLICATION`,
+    `EXISTING_WORK_CONTINUATION`, `NEW_WORK`, `BACKGROUND`.
+  - **Reservation.** Each admission pass holds back the CPU, memory, concurrency and host room of every actionable
+    review from new work of the same account; that work waits with `reserved_for_reviews`.
+    - Reviews a person must do hold nothing, and neither do reviews blocked on a paused, busy or unschedulable lead.
+    - No running attempt is preempted.
+  - **Barrier.** Hand-ins and a lead's decisions take the admission fence first, so a pass sees a review whole or not at
+    all.
+  - **Recovery.** A start-up and periodic sweep wakes leads whose wake was lost. The pending window is ordered by class
+    before age, and one aging setting (`ORBIT_WEB_AGING_MINUTES`) serves claiming and admission.
+- **Hierarchical access (P12):**
+  - **One resolver** decides what an employee holds of each registered repository, MCP server and mailbox. It reads, in
+    order: the company's mandatory restrictions, ceiling and default; the department's mode (`INHERIT` by default); and
+    the employee's own restriction or exception (up to the ceiling). It is read live at every use and never copied into
+    employee rows.
+  - **Hires and assistants.** The automatic Azure DevOps read grant at hire is removed: a hire holds nothing until the
+    company or its department says so. A temporary assistant never holds more than its lead.
+  - **Repository catalog.** The company registers repositories in a catalog (`/api/company/repositories`), and
+    registering one grants nobody anything.
+  - **Read & write** lets an employee propose writes only: push, merge and deploy stay with a person's approval.
+  - **Changes stop what they withdraw.** Access changes, department transfers, employment changes and an assistant's end
+    fire the access hooks. A live attempt holding what is no longer its own is stopped, and experience notes resting on
+    it are quarantined.
+  - **Settings pages.** Company settings (`#/office/company`) and Department settings (`#/office/department/<id>`) edit
+    the rules. An employee's *Access* tab shows each layer's provenance. Every change requires `access.manage`, a
+    people-only action.
+- **Admission and audit lock order (D):**
+  - **Defect.** P12's full integration run hit a deadlock once in 822 tests (`engine-liveness`). PostgreSQL's log showed
+    three more in earlier, passing runs. A person's command held the account's audit chain and waited for a run row,
+    while the admission pass held that row and waited for the chain.
+  - **Fix.** The pass now takes the capacity row, then the free audit chains of the accounts with work waiting
+    (`FOR UPDATE SKIP LOCKED`, never waiting on one), and only then those accounts' rows. `release()`,
+    `releaseConversation()` and `governance.js budget set` take the chain before the budget.
+  - **Regression tests.** A static lock-order rule and `admission-lock-order.spec.ts` hold the order.
+- **Persistent employee repositories (P13, migration 19):**
+  - **Copies.** Each employee keeps its own copy of every registered repository its work brings in, across missions.
+    Copies live on its workforce volume (`repos/<id>/repo.git`, quota `ORBIT_WEB_EMPLOYEE_REPOSITORIES_MIB`) and hold the
+    upstream's real commits. They replace the per-attempt synthetic bundle.
+  - **Sync.** The control plane fetches into a mirror of its own (depth `ORBIT_WEB_REPOSITORY_DEPTH`) through the
+    source's sign-in, and hands over only the objects a copy lacks (nothing when the upstream did not move).
+    - A storage worker, with no network and as the employee, indexes them strictly.
+    - The credential never leaves the control plane.
+  - **Attempts.** A copy is mounted read-only at `/repos/<name>.git` and cloned with alternates into
+    `/work/repos/<name>`.
+  - **Promotion.** Only accepted, committed work is promoted. The previous line is kept as a version. A line that does
+    not merge is `CONFLICTED` and nothing is overwritten, and nothing is ever pushed.
+  - **Revocation.** A revoked copy is `ACCESS_REVOKED`: never synced, mounted or cloned again, live attempts holding it
+    are stopped, and its bytes are quarantined until a person removes them.
+  - **API and UI.** `GET /api/employees/:id/repositories`, `POST …/:repoId/sync`, `DELETE …/:repoId` (people only),
+    and the employee's *Repositories* tab.
+- **CEO intelligence & selective delegation (P14):**
+  - **Context.** Before each turn, the CEO is given the accepted records the owner's words find (`R#`), the open and
+    recent missions (`M#`), each department's responsibilities, manager, access, workload, reviews, performance and
+    objectives (`D#`) and the registered repositories (`G#`). Each is bounded and fenced as untrusted data under a
+    per-turn nonce; the turn stays tool-less and the model sees no id.
+  - **Intents.** Each answer says its intent: `DIRECT_ANSWER`, `RETRIEVE_EXISTING_RECORD`,
+    `FOLLOW_UP_EXISTING_MISSION`, `CLARIFICATION_REQUIRED`, `SINGLE_DEPARTMENT_MISSION`, `MULTI_DEPARTMENT_MISSION` or
+    `OPERATIONAL_ACTION_PROPOSAL`. An operational action only links to the page where a person makes the change.
+  - **Plan checks.** Plans are checked against the company as it stands: a missing department, a missing or suspended
+    manager and an unreadable repository block a plan; a duplicate needs confirmation.
+  - **Routing by plan.** A single-department plan goes to that department's manager, with no CEO attempt. A
+    multi-department plan goes to the CEO, whose delegation is held to the confirmed departments.
+  - **Defect fixed.** A proposal already given could be given again under a new Idempotency-Key, making a second
+    mission. It is now refused with `409 proposal_given`.
+- **Runtime security off by default (P15):**
+  - **Off is off.** Without `docker/compose.runtime-security.yaml`, the allocator does no runtime-security work: no
+    sensor, no privileged container, no eBPF policy, no reserve, no loop and no state file.
+  - **Turning it off contains enforced attempts.** It still contains any attempt held to enforce, so turning runtime
+    security off never leaves an enforced attempt running unprotected.
+  - **Defects fixed.**
+    - A floor above `disabled` with the backend `off` was accepted and ran attempts unobserved (a silent downgrade). It
+      is now refused at start.
+    - Orbit Web and the allocator disagreeing on the backend now refuses protected attempts with
+      `runtime_security_mismatch`.
+    - A second sensor on a host makes it `DEGRADED`.
+    - The override raises only the allocator's control-plane limits (`ORBIT_WEB_CONTROL_PLANE_LIMITS_OVERRIDE`).
+  - **Docs.** The README gains a six-step "Turn it off, safely".
+- **Operational office & settings UX (P16):**
+  - **Pending reviews.** A pending-review read model (`GET /api/reviews/pending`) feeds *Needs me*, *Work → Reviews* and
+    the quick review sheet: reviewer, revision, waiting time and why a review or queued work waits.
+  - **Employee workspace.** A *Repositories* tab in the employee workspace.
+  - **Settings pages.** Sectioned Company and Department settings pages; access tables say what `INHERIT` resolves to.
+  - **Runtime Security wording.** The page says plainly that runtime security is optional and not enabled on this host.
+- **Acceptance (P17):**
+  - **Fresh-install acceptance spec.** `fresh-install-operations.spec.ts` covers an empty PostgreSQL and a clean data
+    directory → setup → departments → hires → access → review-first missions → records → repository reuse → restart and
+    recovery.
+  - **Regression tests.** An admission-barrier concurrency test, and CEO tests for selective activation and for a
+    retrieved record that tries to instruct the CEO.
+  - **Real-container repository scenario** for the sandbox tier: the employee sandbox suite passed 22/22 in real
+    containers.
+  - **Browser acceptance.** `tests/ui/capture.mjs` takes the hardening's six new pages: reviews, CEO Desk, company
+    and department settings, an employee's repositories and access. It now fails on a layout a person cannot use: a
+    header control covered or out of reach, a squeezed title, or a region wider than it shows. Its seed expects
+    review-first order. It found three defects, all fixed:
+    - the Office header covered its Back button and squeezed the title at tablet widths;
+    - the CEO Desk's tiles were named without their unit;
+    - on a phone, the CEO Desk's page tabs ran past the screen's edge and its search button was pushed off it.
+  - **Report.** What ran, and what did not, is in `integrations/orbit-web/docs/0.8.2-acceptance.md`.
+
+**Upgrade (experimental series).** Nothing is migrated from an earlier release or an earlier build of 0.8.2. Back up what
+you need, stop Orbit Web, then run `node dist/cli/db.js reset --confirm=<database name> --with-data` (or remove the
+volumes), and start again; the README's *A fresh start* gives every step.
 
 ## Orbit Web 0.8.1
 

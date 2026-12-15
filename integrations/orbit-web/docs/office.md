@@ -98,6 +98,32 @@ flowchart LR
 - **Performance** (`contexts/performance`): single-snapshot read-only measures (`performance.read`) across company,
   departments, and employees over closed windows (`7d`, `30d`, `90d`, `all`), reporting honest `null` rates on zero
   denominators.
+- **Records** (`contexts/records`, migration 18): accepted work kept by the company, apart from any desk
+  (`records.documents`, `records.files`). Records are made from the acceptances the office already announces, in the
+  transaction that handles the event, once: an event delivered again finds its record already made
+  (`one_record_per_handoff`). The rules are in `records/domain/records.ts` (`recordsOfAcceptance`).
+  - **The owner accepts a mission's final result** (`MissionCompleted`): a COMPANY record, whatever the mission's origin
+    and whoever it was given to, and a department record too when its producer belongs to a department.
+  - **A department's manager in office accepts a member's part, or the CEO accepts a manager's integrated result**
+    (`AssignmentAccepted`): a record of that department.
+  - **Any other lead accepts a part**: nothing. That work is intermediate.
+
+  Publication is a durable job (`records.publish`). It reads every file the record names back from the artifact store,
+  verifies its SHA-256 and size, and keeps a bounded excerpt of its text for search. Only then is the record published.
+  A failure is retried with backoff, and a record that cannot be published becomes a *Needs me* item
+  (`record_publication`) and stays accepted. A sweep asks again for every record still pending, so a restart loses
+  nothing.
+
+  A record is never deleted (`document_kept`), its files keep what they were accepted as (`file_fixed`), and the bytes
+  they name cannot be removed from under them (`records.files` → `workforce.blobs` `ON DELETE RESTRICT`). Replacing the
+  CEO, releasing an assistant or deleting a desk changes no record.
+
+  A person reads records only through `records.read` (people only), and every read is audited with what was read, never
+  what it holds: `GET /api/records` (scope, department, mission, origin, dates, publication and a text search),
+  `GET /api/records/:id` (provenance, acceptance, the versions in its series),
+  `GET /api/records/:id/files/:fileId/content` (verified bytes, served as an attachment), `PATCH /api/records/:id`
+  (classification and retention only, at the version read) and `POST /api/records/:id/publish` (ask again). The CEO
+  Desk (`#/ceo/desk`) shows them. CEO Chat stands only on published, *internal* records.
 - **Access** (`contexts/workforce/domain/access.ts`, `modules/employee-access`, migration 1): ONE resolver,
   `resolveAccess`, decides what an employee holds of each repository the company registered
   (`workforce.repository_catalog`), each MCP server and each mailbox, from the rules of `workforce.access_rules`, read

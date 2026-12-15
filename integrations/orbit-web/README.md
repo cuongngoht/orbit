@@ -136,12 +136,24 @@ docker run -d --name orbit-web --hostname orbit-web \
 | delete every record, chat, workspace and every connection's login | `docker compose down -v` (Orbit Web's, the database's and the allocator's volumes) |
 | delete the employees' storage (the allocator made it) | `docker compose run --rm --entrypoint node orbit-allocator /opt/orbit-web/apps/api/dist/allocator/main.js destroy-storage --confirm=orbit-web-workforce` |
 
-**A fresh start.** 0.8.2 starts from an empty PostgreSQL database (migrations 1 through 18): a database created by
-0.8.1, an earlier release candidate or an **earlier build of 0.8.2** (its schema differs from this build's: the
-company/department access rules replaced each employee's connector grants) is refused at start with the command that
-empties it, and nothing is ever emptied by itself. Back up what you need, stop Orbit Web, then run `db.js reset
---confirm=<database name> --with-data` (above), or remove the volumes. Nothing is migrated from an earlier release or
-build.
+**A fresh start (an experimental series: nothing is migrated).** 0.8.2 starts from an empty PostgreSQL database
+(migrations 1 through 19). A database created by 0.8.1, an earlier release candidate or an **earlier build of 0.8.2**
+is refused at start, with the command that empties it. An earlier 0.8.2 build's schema differs from this one's: company
+records, run purposes, company/department access rules, managed repositories and the CEO's plans were added in place.
+Nothing is ever emptied by itself. To start afresh, take each step yourself:
+
+1. Back up what you want to keep: the database and the data volume ([Back up and restore](#back-up-and-restore)), and
+   the employees' storage if you want their desks.
+2. Stop Orbit Web and the allocator: `docker compose stop orbit-web orbit-allocator`.
+3. Empty the database and Orbit Web's rooms in `/data`. The command is refused unless `--confirm` names the database:
+   `docker compose run --rm orbit-web node /opt/orbit-web/apps/api/dist/cli/db.js reset --confirm=orbit --with-data`.
+4. Remove the employees' storage an earlier build's employees left (desks, caches, workspaces, managed repositories).
+   The command is refused unless `--confirm` names the volume:
+   `docker compose run --rm --entrypoint node orbit-allocator /opt/orbit-web/apps/api/dist/allocator/main.js destroy-storage --confirm=orbit-web-workforce`.
+5. Start again: `docker compose up -d`. Orbit Web migrates the empty database at start. Make the first administrator
+   again with `governance.js owner setup-code` (table above).
+
+`docker compose down -v` does step 3 by removing the compose volumes. Step 4 is still needed for the employees' storage.
 
 Build the image yourself: `node scripts/build-image.mjs [--tag=…] [--target=…] [--ref=<commit>] [--ca-file=<pem>]` (from
 this directory; it runs `docker build -f integrations/orbit-web/docker/Dockerfile .` at the repository root; the

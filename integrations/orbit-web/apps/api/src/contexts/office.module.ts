@@ -195,6 +195,7 @@ import { ObjectivesController } from "./objectives/presentation/objectives.contr
 import { RecordsService } from "./records/application/records.service.js";
 import { RecordsRepository } from "./records/infrastructure/records.repository.js";
 import { RecordsController } from "./records/presentation/records.controller.js";
+import { CapabilityFactoryService } from "./factory/application/capability-factory.service.js";
 import { EngineToolsService } from "./factory/application/engine-tools.service.js";
 import { FactoryOrchestratorService } from "./factory/application/factory-orchestrator.service.js";
 import { FactoryProvisioningService } from "./factory/application/factory-provisioning.service.js";
@@ -364,6 +365,7 @@ const PROVIDERS: Provider[] = [
   PgBrokerService,
   FactoryOrchestratorService,
   FactoryVerifierService,
+  CapabilityFactoryService,
   FactoryProvisioningService,
   FactoryRequirementsService,
   { provide: FACTORY_TRANSFER_FAULT, useValue: null },
@@ -383,7 +385,7 @@ export class OfficeModule {
       // the notes it keeps.
       ...(bound.has(CONNECTOR_TOOLS)
         ? []
-        : [{ provide: CONNECTOR_TOOLS, useFactory: (employee: EmployeeTools, email: EmailBroker, sending: EmailSendTools, kept: ExperienceBroker, factoryEngine: EngineToolsService, dbBroker: PgBrokerService) => composeTools([employee, email, sending, kept, factoryEngine, dbBroker]), inject: [EmployeeTools, EmailBroker, EmailSendTools, ExperienceBroker, EngineToolsService, PgBrokerService] }]),
+        : [{ provide: CONNECTOR_TOOLS, useFactory: (employee: EmployeeTools, email: EmailBroker, sending: EmailSendTools, kept: ExperienceBroker, factoryEngine: EngineToolsService, dbBroker: PgBrokerService, capFactory: CapabilityFactoryService) => composeTools([employee, email, sending, kept, factoryEngine, dbBroker, capFactory]), inject: [EmployeeTools, EmailBroker, EmailSendTools, ExperienceBroker, EngineToolsService, PgBrokerService, CapabilityFactoryService] }]),
       // A mission's repositories: the company's registered ones its employee (or the departments it passes the work to) may
       // read, brought into its attempts as the employee's OWN managed copies (P13) -- each held again to what that
       // attempt's employee may read, synced by the control plane, mounted read-only, cloned into the work tree.
@@ -416,7 +418,7 @@ export class OfficeModule {
       imports: [GovernanceModule, ConnectionsModule, EmployeeAccessModule],
       providers: [...PROVIDERS, AttemptInputs, ...defaults, ...bindings],
       controllers: [OfficeController, AppointmentsController, DeskController, RepositoriesController, MissionsController, ReviewsController, SchedulesController, TemplatesController, EventSourcesController, AutomationGrantsController, TriggerRulesController, TriggerExecutionsController, HooksController, EmailController, DestinationsController, DeliveriesController, ServiceAccountsController, EnterpriseApiController, EnterpriseRequestsController, ToolsController, ExecutiveController, RuntimeSecurityController, DeadLettersController, ExperiencesController, PerformanceController, ObjectivesController, RecordsController, FactoryController, DbIntelligenceController],
-      exports: [Outbox, EventDispatcher, JobQueue, ResourcesService, ExecutionWorker, SandboxProvisioner, MissionsService, SchedulesService, MissionTemplatesService, ArtifactStore, ResearchInputs, AttemptInputs, RuntimeSecurityService, RuntimeSecurityIngestion, ExperienceLifecycle, PerformanceService, ObjectivesService, ObjectiveEvaluator, RecordsService, FactoryProvisioningService, FactoryRequirementsService, EngineToolsService, FactoryOrchestratorService, FactoryVerifierService, PgBrokerService],
+      exports: [Outbox, EventDispatcher, JobQueue, ResourcesService, ExecutionWorker, SandboxProvisioner, MissionsService, SchedulesService, MissionTemplatesService, ArtifactStore, ResearchInputs, AttemptInputs, RuntimeSecurityService, RuntimeSecurityIngestion, ExperienceLifecycle, PerformanceService, ObjectivesService, ObjectiveEvaluator, RecordsService, FactoryProvisioningService, FactoryRequirementsService, EngineToolsService, FactoryOrchestratorService, FactoryVerifierService, PgBrokerService, CapabilityFactoryService],
     };
   }
 }

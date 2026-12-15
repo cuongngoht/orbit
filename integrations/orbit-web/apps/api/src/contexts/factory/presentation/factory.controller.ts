@@ -31,6 +31,7 @@ import {
 import type { Request, Response } from "express";
 import { ownerActor } from "../../shared/application/commands.js";
 import { expectedVersion } from "../../shared/presentation/http.js";
+import { CapabilityFactoryService, type CapabilityRecordView, type DraftCapabilityInput } from "../application/capability-factory.service.js";
 import { EngineToolsService } from "../application/engine-tools.service.js";
 import { FactoryOrchestratorService } from "../application/factory-orchestrator.service.js";
 import { FactoryProvisioningService } from "../application/factory-provisioning.service.js";
@@ -45,6 +46,7 @@ export class FactoryController {
     @Inject(EngineToolsService) private readonly engineTools: EngineToolsService,
     @Inject(FactoryOrchestratorService) private readonly orchestrator: FactoryOrchestratorService,
     @Inject(FactoryVerifierService) private readonly verifier: FactoryVerifierService,
+    @Inject(CapabilityFactoryService) private readonly capabilities: CapabilityFactoryService,
   ) {}
 
   @Get("readiness")
@@ -170,5 +172,33 @@ export class FactoryController {
   @HttpCode(HttpStatus.OK)
   setEngineConsent(@Body() body: unknown): Promise<FactoryEngineStatusView> {
     return this.engineTools.setEngineConsent(ownerActor(), body);
+  }
+
+  // ---- governed capability registry (ADR 0065 §12) -----------------------------------------------------------------
+
+  @Get("capabilities")
+  listCapabilities(): Promise<CapabilityRecordView[]> {
+    return this.capabilities.listCapabilities(ownerActor().command.orbitId);
+  }
+
+  @Post("capabilities/draft")
+  @HttpCode(HttpStatus.CREATED)
+  draftCapability(@Body() body: DraftCapabilityInput): Promise<CapabilityRecordView> {
+    return this.capabilities.draftCandidate(ownerActor(), body);
+  }
+
+  @Post("capabilities/:id/activate")
+  @HttpCode(HttpStatus.OK)
+  activateCapability(
+    @Param("id") id: string,
+    @Body() body: { expectedDigest: string; resumeOrderId?: string; reason?: string },
+  ) {
+    return this.capabilities.activateCapability(ownerActor(), id, body);
+  }
+
+  @Post("capabilities/:id/revoke")
+  @HttpCode(HttpStatus.OK)
+  revokeCapability(@Param("id") id: string, @Body() body: { reason?: string; state?: "revoked" | "retired" | "rolled_back" }): Promise<CapabilityRecordView> {
+    return this.capabilities.revokeCapability(ownerActor(), id, body?.reason ?? "Revoked by owner", body?.state ?? "revoked");
   }
 }

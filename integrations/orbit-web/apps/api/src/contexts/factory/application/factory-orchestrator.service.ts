@@ -6,7 +6,7 @@
 // - Records structured discovery/engineering evidence with freshness windows and explicit conflict/drift pointers.
 // - Handles safe waiting-state transitions (checkpoint -> close tool door -> release compute) and typed internal wakeups
 //   without forging a person principal.
-import { Inject, Injectable, Optional } from "@nestjs/common";
+import { Inject, Injectable } from "@nestjs/common";
 import {
   checkFactoryRecordEvidence,
   type FactoryCheckpointView,
@@ -15,7 +15,6 @@ import {
 } from "@orbit-web/contracts";
 import { randomUUID } from "node:crypto";
 import { accepted } from "../../../common/errors.js";
-import { ToolsService } from "../../execution/application/tools.service.js";
 import { OfficeGovernance, type Actor } from "../../shared/application/commands.js";
 import { conflictWith, invalid, missing } from "../../shared/domain.js";
 import { Outbox } from "../../shared/infrastructure/outbox.js";
@@ -46,12 +45,17 @@ export interface RecordCheckpointInput {
 
 @Injectable()
 export class FactoryOrchestratorService {
+  private readonly doorClosers: ((runId: string, reason: string) => void)[] = [];
+
   constructor(
     @Inject(FactoryRepository) private readonly factory: FactoryRepository,
     @Inject(OfficeGovernance) private readonly governance: OfficeGovernance,
     @Inject(Outbox) private readonly outbox: Outbox,
-    @Optional() @Inject(ToolsService) private readonly tools: ToolsService | null = null,
   ) {}
+
+  onDoorClose(listener: (runId: string, reason: string) => void): void {
+    this.doorClosers.push(listener);
+  }
 
   async recordCheckpoint(actor: Actor, orderId: string, input: RecordCheckpointInput): Promise<FactoryCheckpointView> {
     const orbitId = actor.command.orbitId;
@@ -178,8 +182,8 @@ export class FactoryOrchestratorService {
       currentRuntime: input.currentRuntime,
       orderState: "BLOCKED",
     });
-    if (input.runId && this.tools !== null) {
-      this.tools.hold(input.runId, Promise.resolve(`Order parked for waiting: ${input.waitingReason}`));
+    if (input.runId) {
+      for (const close of this.doorClosers) close(input.runId, `Order parked for waiting: ${input.waitingReason}`);
     }
     return cp;
   }

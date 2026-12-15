@@ -4287,6 +4287,48 @@ CREATE TABLE db_intelligence.query_receipts (
 );
 CREATE TRIGGER db_intelligence_query_receipts_account_fixed BEFORE UPDATE ON db_intelligence.query_receipts FOR EACH ROW EXECUTE FUNCTION app.account_never_moves();
 CREATE INDEX db_intelligence_query_receipts_by_conn ON db_intelligence.query_receipts (account_id, connection_id, executed_at DESC);
+
+-- AUTONOMOUS CAPABILITY REGISTRY (ADR 0065 §12):
+-- Versioned, digest-pinned governed capabilities (workflow playbooks, mappings, restricted broker adapters).
+-- Never self-imported into the control plane; revocation/retirement/rollback enforced immediately at the tool door.
+CREATE TABLE factory.capabilities (
+  id uuid PRIMARY KEY,
+  account_id uuid NOT NULL REFERENCES app.accounts (id),
+  capability_key text NOT NULL,
+  version text NOT NULL,
+  kind text NOT NULL CHECK (kind IN ('workflow', 'adapter', 'mapping')),
+  transport text NOT NULL,
+  semantic_contract text NOT NULL,
+  scope text NOT NULL CHECK (scope IN ('employee', 'project', 'company')),
+  project_binding_id uuid,
+  employee_id uuid,
+  dependency_closure jsonb NOT NULL DEFAULT '[]'::jsonb,
+  digest text NOT NULL CHECK (digest ~ '^[0-9a-f]{64}$'),
+  effects jsonb NOT NULL DEFAULT '[]'::jsonb,
+  command_schemas jsonb NOT NULL DEFAULT '[]'::jsonb,
+  source_manifest jsonb NOT NULL,
+  conformance_witness jsonb,
+  policy_verdict text NOT NULL CHECK (policy_verdict IN ('pending', 'allowed', 'requires_consent', 'denied')),
+  state text NOT NULL CHECK (state IN ('draft', 'validated', 'active', 'revoked', 'retired', 'rolled_back')),
+  generation_depth integer NOT NULL DEFAULT 1 CHECK (generation_depth BETWEEN 0 AND 1),
+  repair_attempts integer NOT NULL DEFAULT 0 CHECK (repair_attempts BETWEEN 0 AND 2),
+  consent_by text,
+  consent_at timestamptz,
+  activated_at timestamptz,
+  revoked_at timestamptz,
+  revoked_reason text,
+  previous_revision_id uuid,
+  created_by text NOT NULL,
+  created_at timestamptz NOT NULL,
+  updated_at timestamptz NOT NULL,
+  UNIQUE (account_id, id),
+  UNIQUE (account_id, capability_key, version),
+  FOREIGN KEY (account_id, project_binding_id) REFERENCES factory.project_bindings (account_id, id),
+  FOREIGN KEY (account_id, employee_id) REFERENCES workforce.employees (account_id, id),
+  FOREIGN KEY (account_id, previous_revision_id) REFERENCES factory.capabilities (account_id, id)
+);
+CREATE TRIGGER factory_capabilities_account_fixed BEFORE UPDATE ON factory.capabilities FOR EACH ROW EXECUTE FUNCTION app.account_never_moves();
+CREATE INDEX factory_capabilities_active ON factory.capabilities (account_id, capability_key, state);
 `;
 
 // 0.8.0 is Orbit Web's first PostgreSQL release: ONE initial migration (the owner's decision -- no database of an earlier

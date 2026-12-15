@@ -71,6 +71,70 @@ RUN mkdir -p /opt/orbit/plugin \
  && git -C /repo rev-parse "${ORBIT_REF}^{commit}" > /opt/orbit/commit \
  && node -e 'const p=require("/opt/orbit/plugin/.claude-plugin/plugin.json"); if (p.name !== "orbit") throw new Error("not the Orbit plugin"); console.log("orbit", p.version)'
 
+# --- the read-only Orbit Engine subset for Software Factory workstations (ADR 0065 §9) --------------------------------
+# Contains ONLY verified read-only Engine code, catalogs, skills, schemas and templates, plus manifest.json with
+# per-file SHA-256 hashes, overall subset digest and commit provenance. Explicitly excludes hooks/, hooks.json,
+# control-server/, evaluator/, integrations/ and .mcp.json so generated or native hooks NEVER run in a credential-bearing
+# process and no host control surface reaches an employee workstation.
+FROM ${NODE_IMAGE} AS engine-subset
+COPY --from=plugin /opt/orbit/plugin /src/plugin
+COPY --from=plugin /opt/orbit/commit /src/commit
+RUN node -e '
+  const fs = require("node:fs");
+  const path = require("node:path");
+  const crypto = require("node:crypto");
+  const srcRoot = "/src/plugin";
+  const dstRoot = "/opt/orbit/engine";
+  const parts = [".claude-plugin/plugin.json", "package.json", "src", "cli", "catalog", "skills", "schemas", "templates"];
+  const excluded = ["hooks", "hooks.json", "control-server", "evaluator", "integrations", ".mcp.json"];
+  const skip = new Set(["node_modules", ".git", ...excluded]);
+  fs.mkdirSync(dstRoot, { recursive: true });
+  const files = [];
+  function copyTree(rel) {
+    const src = path.join(srcRoot, rel);
+    if (!fs.existsSync(src)) return;
+    const st = fs.lstatSync(src);
+    if (st.isSymbolicLink()) return;
+    const base = path.basename(rel);
+    if (skip.has(base)) return;
+    const dst = path.join(dstRoot, rel);
+    if (st.isDirectory()) {
+      fs.mkdirSync(dst, { recursive: true });
+      for (const name of fs.readdirSync(src).sort()) {
+        if (skip.has(name)) continue;
+        copyTree(path.posix.join(rel, name));
+      }
+      return;
+    }
+    if (st.isFile()) {
+      fs.mkdirSync(path.dirname(dst), { recursive: true });
+      const bytes = fs.readFileSync(src);
+      fs.writeFileSync(dst, bytes);
+      const sha256 = crypto.createHash("sha256").update(bytes).digest("hex");
+      files.push({ path: rel, sha256, bytes: bytes.length });
+    }
+  }
+  for (const part of parts) copyTree(part);
+  files.sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
+  const all = crypto.createHash("sha256");
+  for (const f of files) all.update(`${f.path}\0${f.sha256}\n`);
+  const pkg = JSON.parse(fs.readFileSync(path.join(dstRoot, ".claude-plugin/plugin.json"), "utf8"));
+  const commit = fs.readFileSync("/src/commit", "utf8").trim();
+  const manifest = {
+    schemaVersion: 1,
+    name: "orbit-engine-subset",
+    version: pkg.version ?? null,
+    commit,
+    excluded,
+    fileCount: files.length,
+    digest: all.digest("hex"),
+    files,
+    generatedAt: new Date().toISOString(),
+  };
+  fs.writeFileSync(path.join(dstRoot, "manifest.json"), JSON.stringify(manifest, null, 2) + "\n");
+  console.log("orbit-engine-subset", manifest.version, manifest.fileCount, manifest.digest.slice(0, 12));
+' && test ! -e /opt/orbit/engine/hooks && test ! -e /opt/orbit/engine/hooks.json && test ! -e /opt/orbit/engine/.mcp.json && chmod -R a+rX,go-w /opt/orbit/engine
+
 # --- the official CLIs, pinned ---------------------------------------------------------------------------------------
 FROM ${NODE_IMAGE} AS tools
 ARG TARGETARCH
@@ -213,6 +277,7 @@ RUN --mount=type=secret,id=ca,required=false \
 FROM ${NODE_IMAGE} AS workstation
 COPY --from=python /opt/python /opt/python
 COPY --from=jq /opt/jq/bin/jq /usr/local/bin/jq
+COPY --from=engine-subset --chown=root:root /opt/orbit/engine /opt/orbit/engine
 RUN set -eu; \
     groupadd --system --gid 20001 employee; \
     useradd --system --uid 20001 --gid employee --home-dir /home/employee --no-create-home --shell /bin/bash employee; \
@@ -221,6 +286,9 @@ RUN set -eu; \
     ln -s /work/toolbox /toolbox; \
     install -D -m 0755 /bin/true /usr/local/libexec/orbit-web/runtime-canary; \
     rm -rf /etc/claude-code; \
+    test -f /opt/orbit/engine/manifest.json; \
+    test ! -e /opt/orbit/engine/hooks; \
+    test ! -e /opt/orbit/engine/hooks.json; \
     if command -v sudo >/dev/null 2>&1; then echo "sudo must not be in the workstation" >&2; exit 1; fi; \
     for t in python3 pip3 node npm git gcc g++ make curl wget unzip jq timeout; do \
       PATH=/opt/python/bin:$PATH command -v "$t" >/dev/null || { echo "the workstation lacks $t" >&2; exit 1; }; \
@@ -229,7 +297,8 @@ RUN set -eu; \
     rm -rf /tmp/venv-check
 ENV PATH=/opt/python/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin \
     HOME=/home/employee \
-    LANG=C.UTF-8
+    LANG=C.UTF-8 \
+    ORBIT_ENGINE_SUBSET_DIR=/opt/orbit/engine
 USER employee
 WORKDIR /work
 CMD ["sleep", "infinity"]
@@ -254,6 +323,7 @@ RUN set -eu; \
     install -D -m 0755 /bin/true /usr/local/libexec/orbit-web/runtime-canary; \
     rm -rf /etc/claude-code; \
     test ! -e /etc/claude-code; \
+    test ! -e /opt/orbit/engine; \
     test -f /opt/orbit-web/apps/api/dist/runner/main.js; \
     /opt/claude/bin/claude --version; \
     /opt/codex/bin/codex --version; \
@@ -318,6 +388,7 @@ COPY --from=tools /opt/agy /opt/agy
 COPY --from=azure /opt/azure-cli /opt/azure-cli
 COPY --from=python /opt/python /opt/python
 COPY --from=plugin /opt/orbit /opt/orbit
+COPY --from=engine-subset --chown=root:root /opt/orbit/engine /opt/orbit/engine
 COPY --from=runtime-deps /opt/orbit-web /opt/orbit-web
 COPY --from=build /src/packages/contracts/dist /opt/orbit-web/packages/contracts/dist
 COPY --from=build /src/packages/governance-core/dist /opt/orbit-web/packages/governance-core/dist
@@ -341,6 +412,7 @@ ENV PATH=/opt/claude/bin:/opt/codex/bin:/opt/agy/bin:/opt/gh/bin:/opt/azure-cli/
     ORBIT_WEB_PORT=3000 \
     ORBIT_WEB_DATA_DIR=/data \
     ORBIT_PLUGIN_DIR=/opt/orbit/plugin \
+    ORBIT_ENGINE_SUBSET_DIR=/opt/orbit/engine \
     ORBIT_WEB_STATIC_DIR=/opt/orbit-web/apps/web/dist \
     ORBIT_WEB_BUILD_INFO=/opt/orbit-web/build-info.json
 

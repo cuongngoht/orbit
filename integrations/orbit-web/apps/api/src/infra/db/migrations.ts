@@ -4063,6 +4063,50 @@ CREATE TABLE factory.orders (
   FOREIGN KEY (account_id, project_binding_id) REFERENCES factory.project_bindings (account_id, id)
 );
 CREATE TRIGGER factory_orders_account_fixed BEFORE UPDATE ON factory.orders FOR EACH ROW EXECUTE FUNCTION app.account_never_moves();
+
+-- Distinct owner consent for the read-only Orbit Engine subset executed in Software Factory workstations (ADR 0065 §9).
+-- Separate from app.plugin_grants (native Claude Code plugin consent): digest changes or revocation refuse execution immediately.
+CREATE TABLE factory.engine_consents (
+  account_id uuid NOT NULL REFERENCES app.accounts (id),
+  artifact_kind text NOT NULL CHECK (artifact_kind IN ('orbit_engine_subset')),
+  approved_digest text NOT NULL CHECK (approved_digest ~ '^[0-9a-f]{64}$'),
+  engine_version text,
+  approved boolean NOT NULL,
+  decided_by text NOT NULL,
+  decided_at timestamptz NOT NULL,
+  revoked_at timestamptz,
+  revoked_by text,
+  reason text NOT NULL DEFAULT '',
+  PRIMARY KEY (account_id, artifact_kind)
+);
+CREATE TRIGGER factory_engine_consents_account_fixed BEFORE UPDATE ON factory.engine_consents FOR EACH ROW EXECUTE FUNCTION app.account_never_moves();
+
+-- Bounded receipts of governed Orbit Engine operations invoked through the Factory tool bridge.
+CREATE TABLE factory.engine_receipts (
+  id uuid PRIMARY KEY,
+  account_id uuid NOT NULL REFERENCES app.accounts (id),
+  order_id uuid NOT NULL,
+  run_id uuid NOT NULL,
+  assignment_id uuid NOT NULL,
+  fence integer NOT NULL CHECK (fence >= 1),
+  command_key text NOT NULL,
+  command_version text NOT NULL,
+  engine_digest text NOT NULL CHECK (engine_digest ~ '^[0-9a-f]{64}$'),
+  runtime text NOT NULL,
+  args_digest text NOT NULL CHECK (args_digest ~ '^[0-9a-f]{64}$'),
+  exit_code integer,
+  outcome text NOT NULL CHECK (outcome IN ('ok', 'error', 'refused')),
+  output_digest text NOT NULL CHECK (output_digest ~ '^[0-9a-f]{64}$'),
+  output_bytes integer NOT NULL CHECK (output_bytes >= 0),
+  truncated boolean NOT NULL DEFAULT false,
+  created_at timestamptz NOT NULL,
+  UNIQUE (account_id, id),
+  FOREIGN KEY (account_id, order_id) REFERENCES factory.orders (account_id, id),
+  FOREIGN KEY (account_id, run_id) REFERENCES workforce.runs (account_id, id),
+  FOREIGN KEY (account_id, assignment_id) REFERENCES workforce.assignments (account_id, id)
+);
+CREATE TRIGGER factory_engine_receipts_account_fixed BEFORE UPDATE ON factory.engine_receipts FOR EACH ROW EXECUTE FUNCTION app.account_never_moves();
+CREATE INDEX factory_engine_receipts_by_order ON factory.engine_receipts (account_id, order_id, created_at DESC);
 `;
 
 // 0.8.0 is Orbit Web's first PostgreSQL release: ONE initial migration (the owner's decision -- no database of an earlier

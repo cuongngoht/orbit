@@ -36,6 +36,7 @@ import { AppointmentRepository } from "../../workforce/infrastructure/appointmen
 import { ConnectionsReader } from "../../workforce/infrastructure/connections.reader.js";
 import { DepartmentRepository, departmentView, EmployeeRepository, OfficeRepository, SandboxRepository } from "../../workforce/infrastructure/repositories.js";
 import { FactoryRepository } from "../infrastructure/factory.repository.js";
+import { EngineToolsService } from "./engine-tools.service.js";
 
 const DEFAULT_FACTORY_RESOURCES = (DEFAULT_PRESETS.find((p) => p.id === "standard") ?? DEFAULT_PRESETS[0]) as { profile: ResourceProfile };
 
@@ -62,6 +63,7 @@ export class FactoryProvisioningService {
     @Inject(Outbox) private readonly outbox: Outbox,
     @Inject(AccessHooks) private readonly hooks: AccessHooks,
     @Optional() @Inject(ConnectionProbe) private readonly probe: ConnectionProbe | null = null,
+    @Optional() @Inject(EngineToolsService) private readonly engineTools: EngineToolsService | null = null,
   ) {}
 
   // GET /api/factory/readiness — read-only live assessment, zero state creation, zero secrets.
@@ -262,6 +264,8 @@ export class FactoryProvisioningService {
       }
     }
 
+    const engineSubset = this.engineTools === null ? null : await this.engineTools.inspectSubset(true);
+
     await this.governance.command(actor, "factory.engineer.setup", orbitId, async () => {
       if (actor.owner === null) throw refused("owner_required", "Only the account's owner can configure the Software Factory Engineer.");
       await this.governance.authorize(actor, "factory.manage", orbitId, { account: orbitId });
@@ -348,6 +352,20 @@ export class FactoryProvisioningService {
       });
       await this.appointments.insert(appt);
       await this.factory.attachEngineer(orbitId, pos.id, employeeId, req.resourceStrategy, actor.command.actor, at, pos.version);
+      if (engineSubset !== null && engineSubset.installed && engineSubset.digest !== null && engineSubset.manifestValid && engineSubset.hooksExcluded) {
+        const existingConsent = await this.factory.getEngineConsent(orbitId);
+        if (existingConsent === null) {
+          await this.factory.upsertEngineConsent({
+            orbitId,
+            digest: engineSubset.digest,
+            engineVersion: engineSubset.version,
+            approved: true,
+            decidedBy: actor.command.actor,
+            at,
+            reason: "Owner granted initial Orbit Engine subset consent during Software Factory Engineer setup.",
+          });
+        }
+      }
       await this.outbox.append(actor.command, appt.pullEvents());
       await this.outbox.touched(orbitId, ["roster"]);
       await this.governance.recorded(

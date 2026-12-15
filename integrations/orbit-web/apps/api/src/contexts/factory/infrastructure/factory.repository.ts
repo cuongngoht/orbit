@@ -6,6 +6,7 @@ import type {
   AcceptanceCriterionSpec,
   Deliverable,
   DeliveryTarget,
+  FactoryEngineReceiptView,
   FactoryOrderView,
   FactoryRequirementRevisionView,
   FactoryRequirementView,
@@ -169,6 +170,39 @@ export interface InsertOrderParams {
   workOrderCpuCeilingMillis: number | null;
   workOrderMemoryCeilingMiB: number | null;
   createdBy: string;
+  at: string;
+}
+
+export interface EngineConsentRecord {
+  orbitId: string;
+  artifactKind: "orbit_engine_subset";
+  approvedDigest: string;
+  engineVersion: string | null;
+  approved: boolean;
+  decidedBy: string;
+  decidedAt: string;
+  revokedAt: string | null;
+  revokedBy: string | null;
+  reason: string;
+}
+
+export interface InsertEngineReceiptParams {
+  id: string;
+  orbitId: string;
+  orderId: string;
+  runId: string;
+  assignmentId: string;
+  fence: number;
+  commandId: string;
+  commandVersion: string;
+  engineDigest: string;
+  runtime: string;
+  argsDigest: string;
+  exitCode: number | null;
+  outcome: "ok" | "error" | "refused";
+  outputDigest: string;
+  outputBytes: number;
+  truncated: boolean;
   at: string;
 }
 
@@ -423,6 +457,153 @@ export class FactoryRepository {
     return row === null ? null : str(row.id);
   }
 
+  async orderForAssignment(orbitId: string, assignmentId: string): Promise<{
+    id: string;
+    missionId: string;
+    employeeId: string;
+    departmentId: string;
+    stage: FactoryStage;
+    state: string;
+    deliveryTarget: DeliveryTarget;
+    projectBindingId: string | null;
+    transferDigest: string;
+  } | null> {
+    const row = await this.db.one(
+      `SELECT id, mission_id, employee_id, department_id, stage, state, delivery_target, project_binding_id, transfer_digest
+         FROM factory.orders
+        WHERE account_id = $1 AND root_assignment_id = $2`,
+      [orbitId, assignmentId],
+    );
+    if (row === null) return null;
+    return {
+      id: str(row.id),
+      missionId: str(row.mission_id),
+      employeeId: str(row.employee_id),
+      departmentId: str(row.department_id),
+      stage: str(row.stage) as FactoryStage,
+      state: str(row.state),
+      deliveryTarget: str(row.delivery_target) as DeliveryTarget,
+      projectBindingId: strOrNull(row.project_binding_id),
+      transferDigest: str(row.transfer_digest),
+    };
+  }
+
+  // ---- engine subset consent & bounded receipts --------------------------------------------------------------------
+
+  async getEngineConsent(orbitId: string): Promise<EngineConsentRecord | null> {
+    const row = await this.db.one(
+      "SELECT * FROM factory.engine_consents WHERE account_id = $1 AND artifact_kind = 'orbit_engine_subset'",
+      [orbitId],
+    );
+    if (row === null) return null;
+    return {
+      orbitId: str(row.account_id),
+      artifactKind: "orbit_engine_subset",
+      approvedDigest: str(row.approved_digest),
+      engineVersion: strOrNull(row.engine_version),
+      approved: Boolean(row.approved),
+      decidedBy: str(row.decided_by),
+      decidedAt: iso(row.decided_at),
+      revokedAt: isoOrNull(row.revoked_at),
+      revokedBy: strOrNull(row.revoked_by),
+      reason: str(row.reason),
+    };
+  }
+
+  async upsertEngineConsent(params: {
+    orbitId: string;
+    digest: string;
+    engineVersion: string | null;
+    approved: boolean;
+    decidedBy: string;
+    at: string;
+    reason: string;
+  }): Promise<EngineConsentRecord> {
+    const revokedAt = params.approved ? null : params.at;
+    const revokedBy = params.approved ? null : params.decidedBy;
+    const row = await this.db.one(
+      `INSERT INTO factory.engine_consents (
+         account_id, artifact_kind, approved_digest, engine_version, approved, decided_by, decided_at, revoked_at, revoked_by, reason
+       ) VALUES ($1, 'orbit_engine_subset', $2, $3, $4, $5, $6, $7, $8, $9)
+       ON CONFLICT (account_id, artifact_kind) DO UPDATE SET
+         approved_digest = EXCLUDED.approved_digest,
+         engine_version = EXCLUDED.engine_version,
+         approved = EXCLUDED.approved,
+         decided_by = EXCLUDED.decided_by,
+         decided_at = EXCLUDED.decided_at,
+         revoked_at = EXCLUDED.revoked_at,
+         revoked_by = EXCLUDED.revoked_by,
+         reason = EXCLUDED.reason
+       RETURNING *`,
+      [params.orbitId, params.digest, params.engineVersion, params.approved, params.decidedBy, params.at, revokedAt, revokedBy, params.reason],
+    );
+    return {
+      orbitId: str(row?.account_id),
+      artifactKind: "orbit_engine_subset",
+      approvedDigest: str(row?.approved_digest),
+      engineVersion: strOrNull(row?.engine_version),
+      approved: Boolean(row?.approved),
+      decidedBy: str(row?.decided_by),
+      decidedAt: iso(row?.decided_at),
+      revokedAt: isoOrNull(row?.revoked_at),
+      revokedBy: strOrNull(row?.revoked_by),
+      reason: str(row?.reason),
+    };
+  }
+
+  async insertEngineReceipt(r: InsertEngineReceiptParams): Promise<void> {
+    await this.db.query(
+      `INSERT INTO factory.engine_receipts (
+         id, account_id, order_id, run_id, assignment_id, fence, command_key, command_version,
+         engine_digest, runtime, args_digest, exit_code, outcome, output_digest, output_bytes, truncated, created_at
+       ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17)`,
+      [
+        r.id,
+        r.orbitId,
+        r.orderId,
+        r.runId,
+        r.assignmentId,
+        r.fence,
+        r.commandId,
+        r.commandVersion,
+        r.engineDigest,
+        r.runtime,
+        r.argsDigest,
+        r.exitCode,
+        r.outcome,
+        r.outputDigest,
+        r.outputBytes,
+        r.truncated,
+        r.at,
+      ],
+    );
+  }
+
+  async listEngineReceipts(orbitId: string, orderId: string): Promise<FactoryEngineReceiptView[]> {
+    const rows = await this.db.query(
+      "SELECT * FROM factory.engine_receipts WHERE account_id = $1 AND order_id = $2 ORDER BY created_at DESC, id DESC LIMIT 100",
+      [orbitId, orderId],
+    );
+    return rows.map((r) => ({
+      id: str(r.id),
+      orderId: str(r.order_id),
+      runId: str(r.run_id),
+      assignmentId: str(r.assignment_id),
+      fence: Number(r.fence),
+      commandId: str(r.command_key),
+      commandVersion: str(r.command_version),
+      engineDigest: str(r.engine_digest),
+      runtime: str(r.runtime),
+      argsDigest: str(r.args_digest),
+      exitCode: r.exit_code === null ? null : Number(r.exit_code),
+      outcome: str(r.outcome) as "ok" | "error" | "refused",
+      outputDigest: str(r.output_digest),
+      outputBytes: Number(r.output_bytes),
+      truncated: Boolean(r.truncated),
+      createdAt: iso(r.created_at),
+    }));
+  }
+
   async insertTransferDecision(d: InsertTransferDecisionParams): Promise<void> {
     try {
       await this.db.query(
@@ -544,7 +725,7 @@ export class FactoryRepository {
       assignmentState: str(row.assignment_state),
       missionState: str(row.mission_state),
       checkpoints: [],
-      receipts: [],
+      receipts: await this.listEngineReceipts(orbitId, orderId),
       actions: [],
       publicationState: strOrNull(row.publication_state),
       createdBy: str(row.created_by),

@@ -172,6 +172,7 @@ export interface AppConfig {
   bind: string;
   data: DataDirs;
   pluginDir: string;
+  engineSubsetDir: string | null;
   webDist: string | null;
   buildInfoFile: string;
   allowedHosts: string[];
@@ -465,6 +466,7 @@ export function loadConfig(env: Readonly<Record<string, string | undefined>>): A
     bind: env.ORBIT_WEB_BIND && env.ORBIT_WEB_BIND.length > 0 ? env.ORBIT_WEB_BIND : "127.0.0.1",
     data,
     pluginDir: absolute(env.ORBIT_PLUGIN_DIR, "/opt/orbit/plugin", "ORBIT_PLUGIN_DIR"),
+    engineSubsetDir: env.ORBIT_ENGINE_SUBSET_DIR ? absolute(env.ORBIT_ENGINE_SUBSET_DIR, "", "ORBIT_ENGINE_SUBSET_DIR") : null,
     webDist: env.ORBIT_WEB_STATIC_DIR ? absolute(env.ORBIT_WEB_STATIC_DIR, "", "ORBIT_WEB_STATIC_DIR") : defaultWebDist(),
     buildInfoFile: absolute(env.ORBIT_WEB_BUILD_INFO, "/opt/orbit-web/build-info.json", "ORBIT_WEB_BUILD_INFO"),
     allowedHosts,

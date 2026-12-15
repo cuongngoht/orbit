@@ -17,9 +17,10 @@
 //   POST   /api/factory/requirements/:id/transfer      Owner-authorized exactly-once transfer (Idempotency-Key + If-Match)
 //   GET    /api/factory/orders                         List Software Work Orders
 //   GET    /api/factory/orders/:id                     Account-scoped projection of one order
-import { Body, Controller, Get, HttpCode, HttpStatus, Inject, Param, Patch, Post, Req, Res } from "@nestjs/common";
+import { Body, Controller, Get, HttpCode, HttpStatus, Inject, Param, Patch, Post, Put, Req, Res } from "@nestjs/common";
 import {
   IDEMPOTENCY_HEADER,
+  type FactoryEngineStatusView,
   type FactoryOrderView,
   type FactoryProvisionResult,
   type FactoryReadinessView,
@@ -29,6 +30,7 @@ import {
 import type { Request, Response } from "express";
 import { ownerActor } from "../../shared/application/commands.js";
 import { expectedVersion } from "../../shared/presentation/http.js";
+import { EngineToolsService } from "../application/engine-tools.service.js";
 import { FactoryProvisioningService } from "../application/factory-provisioning.service.js";
 import { FactoryRequirementsService } from "../application/factory-requirements.service.js";
 
@@ -37,6 +39,7 @@ export class FactoryController {
   constructor(
     @Inject(FactoryProvisioningService) private readonly provisioning: FactoryProvisioningService,
     @Inject(FactoryRequirementsService) private readonly requirements: FactoryRequirementsService,
+    @Inject(EngineToolsService) private readonly engineTools: EngineToolsService,
   ) {}
 
   @Get("readiness")
@@ -138,5 +141,18 @@ export class FactoryController {
   @Get("orders/:id")
   getOrder(@Param("id") id: string): Promise<FactoryOrderView> {
     return this.requirements.getOrder(ownerActor().command.orbitId, id);
+  }
+
+  // ---- governed Orbit Engine subset status & consent ---------------------------------------------------------------
+
+  @Get("engine")
+  engineStatus(): Promise<FactoryEngineStatusView> {
+    return this.engineTools.engineStatus(ownerActor().command.orbitId);
+  }
+
+  @Put("engine/consent")
+  @HttpCode(HttpStatus.OK)
+  setEngineConsent(@Body() body: unknown): Promise<FactoryEngineStatusView> {
+    return this.engineTools.setEngineConsent(ownerActor(), body);
   }
 }

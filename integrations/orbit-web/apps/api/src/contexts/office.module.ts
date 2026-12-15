@@ -192,6 +192,7 @@ import { ObjectivesController } from "./objectives/presentation/objectives.contr
 import { RecordsService } from "./records/application/records.service.js";
 import { RecordsRepository } from "./records/infrastructure/records.repository.js";
 import { RecordsController } from "./records/presentation/records.controller.js";
+import { EngineToolsService } from "./factory/application/engine-tools.service.js";
 import { FactoryProvisioningService } from "./factory/application/factory-provisioning.service.js";
 import { FACTORY_TRANSFER_FAULT, FactoryRequirementsService } from "./factory/application/factory-requirements.service.js";
 import { FactoryRepository } from "./factory/infrastructure/factory.repository.js";
@@ -352,8 +353,9 @@ const PROVIDERS: Provider[] = [
   // records (0.8.2 operational hardening, P10): the company's and its departments' records of accepted work.
   RecordsRepository,
   RecordsService,
-  // software factory (0.8.2, ADR 0065): built-in department, single permanent engineer, frozen requirements & transfer.
+  // software factory (0.8.2, ADR 0065): built-in department, single permanent engineer, frozen requirements, transfer & governed Engine tools.
   FactoryRepository,
+  EngineToolsService,
   FactoryProvisioningService,
   FactoryRequirementsService,
   { provide: FACTORY_TRANSFER_FAULT, useValue: null },
@@ -373,7 +375,7 @@ export class OfficeModule {
       // the notes it keeps.
       ...(bound.has(CONNECTOR_TOOLS)
         ? []
-        : [{ provide: CONNECTOR_TOOLS, useFactory: (employee: EmployeeTools, email: EmailBroker, sending: EmailSendTools, kept: ExperienceBroker) => composeTools([employee, email, sending, kept]), inject: [EmployeeTools, EmailBroker, EmailSendTools, ExperienceBroker] }]),
+        : [{ provide: CONNECTOR_TOOLS, useFactory: (employee: EmployeeTools, email: EmailBroker, sending: EmailSendTools, kept: ExperienceBroker, factoryEngine: EngineToolsService) => composeTools([employee, email, sending, kept, factoryEngine]), inject: [EmployeeTools, EmailBroker, EmailSendTools, ExperienceBroker, EngineToolsService] }]),
       // A mission's repositories: the company's registered ones its employee (or the departments it passes the work to) may
       // read, brought into its attempts as the employee's OWN managed copies (P13) -- each held again to what that
       // attempt's employee may read, synced by the control plane, mounted read-only, cloned into the work tree.
@@ -404,7 +406,7 @@ export class OfficeModule {
       imports: [GovernanceModule, ConnectionsModule, EmployeeAccessModule],
       providers: [...PROVIDERS, AttemptInputs, ...defaults, ...bindings],
       controllers: [OfficeController, AppointmentsController, DeskController, RepositoriesController, MissionsController, ReviewsController, SchedulesController, TemplatesController, EventSourcesController, AutomationGrantsController, TriggerRulesController, TriggerExecutionsController, HooksController, EmailController, DestinationsController, DeliveriesController, ServiceAccountsController, EnterpriseApiController, EnterpriseRequestsController, ToolsController, ExecutiveController, RuntimeSecurityController, DeadLettersController, ExperiencesController, PerformanceController, ObjectivesController, RecordsController, FactoryController],
-      exports: [Outbox, EventDispatcher, JobQueue, ResourcesService, ExecutionWorker, SandboxProvisioner, MissionsService, SchedulesService, MissionTemplatesService, ArtifactStore, ResearchInputs, AttemptInputs, RuntimeSecurityService, RuntimeSecurityIngestion, ExperienceLifecycle, PerformanceService, ObjectivesService, ObjectiveEvaluator, RecordsService, FactoryProvisioningService, FactoryRequirementsService],
+      exports: [Outbox, EventDispatcher, JobQueue, ResourcesService, ExecutionWorker, SandboxProvisioner, MissionsService, SchedulesService, MissionTemplatesService, ArtifactStore, ResearchInputs, AttemptInputs, RuntimeSecurityService, RuntimeSecurityIngestion, ExperienceLifecycle, PerformanceService, ObjectivesService, ObjectiveEvaluator, RecordsService, FactoryProvisioningService, FactoryRequirementsService, EngineToolsService],
     };
   }
 }

@@ -21,7 +21,7 @@ import { ArtifactStore } from "../infrastructure/artifact-store.js";
 import { AllocatorError, areaWords, FILE_AREAS, readOnlyAreaOf, TOOLBOX } from "../infrastructure/sandbox/allocator-protocol.js";
 import { RunRepository, type RunRecord } from "../infrastructure/runs.repository.js";
 import type { GovernanceContext } from "../../../modules/auth/principal.js";
-import { CONNECTOR_TOOLS, type ConnectorTools } from "./connector-tools.port.js";
+import { CONNECTOR_TOOLS, type ConnectorTools, type RunToolScope } from "./connector-tools.port.js";
 import { validateDocx } from "./docx-validate.js";
 import { EXPERIENCE_INTAKE, type AttemptRef, type ExperienceIntake } from "./experience-intake.port.js";
 import { GRANT_USES, type GrantUses } from "./grant-uses.port.js";
@@ -176,6 +176,17 @@ const EXPERIENCE_VALIDATE: ToolSpec = {
   inputSchema: obj({ path: str(`The note, e.g. ${EXPERIENCE_DIR}/check-the-quota-first.md`) }, ["path"]),
 };
 
+const BUILTIN_TOOL_NAMES: ReadonlySet<string> = new Set([
+  ...TOOLS.map((t) => t.name),
+  "ask_question",
+  "delegate",
+  "review_unit",
+  "answer_question",
+  "escalate_question",
+  "propose_policy",
+  "experience_validate",
+]);
+
 const MEDIA: Record<string, string> = { ".md": "text/markdown", ".txt": "text/plain", ".csv": "text/csv", ".json": "application/json", ".html": "text/html", ".pdf": "application/pdf", ".xlsx": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", ".docx": "application/vnd.openxmlformats-officedocument.wordprocessingml.document", ".py": "text/x-python", ".png": "image/png", ".jpg": "image/jpeg" };
 const mediaOf = (name: string): string => MEDIA[name.slice(name.lastIndexOf(".")).toLowerCase()] ?? "application/octet-stream";
 
@@ -251,16 +262,35 @@ export class ToolsService {
     return this.connectors?.ownOnly?.(name) === true;
   }
 
+  private scopeOf(run: RunRecord, ctx: AttemptContext): RunToolScope {
+    return {
+      runId: run.id,
+      assignmentId: run.assignmentId,
+      missionId: ctx.missionId,
+      fence: run.fence,
+      employeeId: run.employeeId,
+      departmentId: ctx.employee.departmentId,
+      runtime: run.requested.runtime ?? null,
+      handle: run.handle,
+      sandboxShell: run.sandbox?.shell === true,
+    };
+  }
+
   // The tools of this run: everyone's, a team's where it applies, and the connectors' the employee was let use.
+  // Rejects any duplicate tool name or connector name colliding with a built-in tool before advertising.
   async list(runId: string): Promise<ToolSpec[]> {
     const run = await this.runs.byId(runId);
     if (run === null) return [...TOOLS, askOf(null)];
     const ctx = await this.outcomes.current(run.orbitId, run.assignmentId, run.fence);
     if (ctx === null) return [...TOOLS, askOf(null)];
     const team = ctx.team;
+    const scope = this.scopeOf(run, ctx);
     // What its role withholds (Work's roles): never offered -- and refused at the door below. A tool that reads only what
     // the employee itself keeps reads no company system: it is offered to every role.
-    const connectors = this.connectors === null ? [] : (await this.connectors.tools(run.orbitId, run.employeeId)).filter((t) => team.connectorsDenied === null || this.ownOnly(t.name));
+    const rawConnectors = this.connectors === null ? [] : (await this.connectors.tools(run.orbitId, run.employeeId, scope)).filter((t) => team.connectorsDenied === null || this.ownOnly(t.name));
+    const counts = new Map<string, number>();
+    for (const t of rawConnectors) counts.set(t.name, (counts.get(t.name) ?? 0) + 1);
+    const connectors = rawConnectors.filter((t) => !BUILTIN_TOOL_NAMES.has(t.name) && (counts.get(t.name) ?? 0) === 1);
     const offered = [...TOOLS, askOf(team.lead), ...(team.canDelegate ? [DELEGATE] : []), ...(team.units.length > 0 ? [REVIEW_UNIT] : []), ...(team.questions.length > 0 ? [ANSWER_QUESTION, ESCALATE_QUESTION] : []), ...(ctx.employee.appointment?.active === true ? [PROPOSE_POLICY] : []), ...(this.experience === null ? [] : [EXPERIENCE_VALIDATE]), ...connectors];
     return offered.filter((t) => !team.denied.some((d) => d.name === t.name));
   }
@@ -274,14 +304,19 @@ export class ToolsService {
     const cur = await this.outcomes.current(run.orbitId, run.assignmentId, run.fence);
     if (cur === null || !cur.current) throw refused("attempt_replaced", "This attempt was replaced or stopped: its tools are closed.");
     const h = run.handle;
-    // A tool its role withholds is refused here too, saying why (it was never offered: a model may still name it).
+    const scope = this.scopeOf(run, cur);
+    // Reject duplicate tool name collisions before dispatch: a connector or generated capability may never shadow a built-in tool.
     const isConnector = this.connectors?.owns(name) === true;
+    if (isConnector && BUILTIN_TOOL_NAMES.has(name)) {
+      return { text: `Tool name collision detected for "${name}": a connector or capability cannot shadow a built-in tool.`, isError: true };
+    }
+    // A tool its role withholds is refused here too, saying why (it was never offered: a model may still name it).
     const withheld = cur.team.denied.find((d) => d.name === name)?.why ?? (isConnector && !this.ownOnly(name) ? cur.team.connectorsDenied : null);
     if (withheld !== null) return { text: withheld, isError: true };
     if (isConnector) {
       if (this.connectors === null) throw refused("no_connectors", "No connector is bound.");
       if (governance === null) throw refused("no_context", "A connector's tool is asked only through the tool door.");
-      const answer = await this.connectors.call(governance, run.orbitId, run.employeeId, name, args);
+      const answer = await this.connectors.call(governance, run.orbitId, run.employeeId, name, args, scope);
       await this.used(run, answer.uses ?? []);
       return { text: answer.text, isError: answer.isError };
     }

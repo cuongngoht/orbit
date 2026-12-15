@@ -332,6 +332,65 @@ export interface FactoryOrderView {
   updatedAt: string;
 }
 
+export const ENGINE_COMMAND_CATEGORIES = ["discovery", "requirements", "engineering", "qa", "skills", "evidence", "capability"] as const;
+export type EngineCommandCategory = (typeof ENGINE_COMMAND_CATEGORIES)[number];
+
+export interface FactoryEngineCommandView {
+  id: string;
+  version: string;
+  category: EngineCommandCategory;
+  description: string;
+  readOnly: boolean;
+  externalEffect: boolean;
+}
+
+export interface FactoryEngineStatusView {
+  installed: boolean;
+  version: string | null;
+  commit: string | null;
+  digest: string | null;
+  fileCount: number;
+  manifestPresent: boolean;
+  manifestValid: boolean;
+  manifestError: string | null;
+  hooksExcluded: boolean;
+  consent: {
+    approved: boolean;
+    approvedDigest: string | null;
+    matchesInstalled: boolean;
+    decidedBy: string | null;
+    decidedAt: string | null;
+    revokedAt: string | null;
+    reason: string;
+  };
+  commands: FactoryEngineCommandView[];
+}
+
+export interface FactoryEngineConsentRequest {
+  digest: string;
+  approved: boolean;
+  reason: string;
+}
+
+export interface FactoryEngineReceiptView {
+  id: string;
+  orderId: string;
+  runId: string;
+  assignmentId: string;
+  fence: number;
+  commandId: string;
+  commandVersion: string;
+  engineDigest: string;
+  runtime: string;
+  argsDigest: string;
+  exitCode: number | null;
+  outcome: "ok" | "error" | "refused";
+  outputDigest: string;
+  outputBytes: number;
+  truncated: boolean;
+  createdAt: string;
+}
+
 // ---- validators ----------------------------------------------------------------------------------------------------
 
 export function checkFactorySetupEngineer(body: unknown): Checked<FactorySetupEngineerRequest> {
@@ -748,4 +807,14 @@ export function checkUpdateProjectBinding(body: unknown): Checked<UpdateProjectB
   }
   if (out.name === undefined && out.config === undefined) errors.push("name or config is required");
   return checked(errors, () => out);
+}
+
+export function checkFactoryEngineConsent(body: unknown): Checked<FactoryEngineConsentRequest> {
+  if (!isRecord(body)) return NOT_OBJECT;
+  const errors = unknownFields(body, ["digest", "approved", "reason"]);
+  if (typeof body.digest !== "string" || !SHA256.test(body.digest)) errors.push("digest must be a 64-char sha-256 hex string");
+  if (typeof body.approved !== "boolean") errors.push("approved must be a boolean");
+  const reason = body.reason === undefined ? "" : text(body.reason, 500, true);
+  if (reason === null) errors.push("reason must be <= 500 characters");
+  return checked(errors, () => ({ digest: body.digest as string, approved: body.approved as boolean, reason: reason as string }));
 }

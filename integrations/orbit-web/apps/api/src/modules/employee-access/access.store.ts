@@ -34,6 +34,15 @@ export interface MailboxResource {
   usable: boolean;
 }
 
+export interface DatabaseResource {
+  id: string;
+  name: string;
+  engine: string;
+  environment: string;
+  databaseName: string;
+  usable: boolean;
+}
+
 // A live grant on a mailbox (not revoked, not past its end), and whose it is.
 export interface MailboxGrantLayerRow {
   id: string;
@@ -214,6 +223,21 @@ export class AccessStore {
   async mailboxes(orbitId: string): Promise<MailboxResource[]> {
     const rows = await this.db.query("SELECT id, mailbox, provider, state FROM email.connections WHERE account_id = $1 ORDER BY mailbox, id", [orbitId]);
     return rows.map((r) => ({ id: s(r.id), mailbox: s(r.mailbox), provider: s(r.provider), state: s(r.state), usable: r.state !== "disconnected" }));
+  }
+
+  async databases(orbitId: string): Promise<DatabaseResource[]> {
+    const rows = await this.db.query(
+      "SELECT id, name, engine, environment, database_name, archived_at FROM db_intelligence.connections WHERE account_id = $1 AND archived_at IS NULL ORDER BY lower(name), id",
+      [orbitId],
+    );
+    return rows.map((r) => ({
+      id: s(r.id),
+      name: s(r.name),
+      engine: s(r.engine),
+      environment: s(r.environment),
+      databaseName: s(r.database_name),
+      usable: r.archived_at === null,
+    }));
   }
 
   // The live grants these departments and employees hold.

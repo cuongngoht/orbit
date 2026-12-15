@@ -47,12 +47,18 @@ const KIND_KEYS: Record<AccessResourceKind, MessageKey> = {
   repository: "office.accessRules.kind.repository",
   mcp_server: "office.accessRules.kind.mcp_server",
   mailbox: "office.accessRules.kind.mailbox",
+  database: "office.accessRules.kind.database",
+  pipeline: "office.accessRules.kind.pipeline",
+  environment: "office.accessRules.kind.environment",
 };
 
 const SECTION_KEYS: Record<AccessResourceKind, MessageKey> = {
   repository: "office.accessRules.section.repository",
   mcp_server: "office.accessRules.section.mcp_server",
   mailbox: "office.accessRules.section.mailbox",
+  database: "office.accessRules.section.database",
+  pipeline: "office.accessRules.section.pipeline",
+  environment: "office.accessRules.section.environment",
 };
 
 const useStyles = makeStyles({

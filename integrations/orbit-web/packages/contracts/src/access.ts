@@ -24,11 +24,25 @@ export const GRANTED_MODES: readonly GrantedMode[] = ["NO_ACCESS", "READ_ONLY", 
 export const MODE_RANK: Record<GrantedMode, number> = { NO_ACCESS: 0, READ_ONLY: 1, READ_WRITE: 2 };
 export const ACCESS_MODE_LABELS: Record<AccessMode, string> = { INHERIT: "Inherit", NO_ACCESS: "No access", READ_ONLY: "Read only", READ_WRITE: "Read & write" };
 
-export const ACCESS_RESOURCE_KINDS = ["repository", "mcp_server", "mailbox"] as const;
+export const ACCESS_RESOURCE_KINDS = ["repository", "mcp_server", "mailbox", "database", "pipeline", "environment"] as const;
 export type AccessResourceKind = (typeof ACCESS_RESOURCE_KINDS)[number];
-export const ACCESS_RESOURCE_LABELS: Record<AccessResourceKind, string> = { repository: "Repository", mcp_server: "MCP server", mailbox: "Mailbox" };
+export const ACCESS_RESOURCE_LABELS: Record<AccessResourceKind, string> = {
+  repository: "Repository",
+  mcp_server: "MCP server",
+  mailbox: "Mailbox",
+  database: "Database",
+  pipeline: "Pipeline",
+  environment: "Environment",
+};
 // The most a kind can be given: an MCP server's allowed tools are used or not.
-export const MAX_MODE: Record<AccessResourceKind, GrantedMode> = { repository: "READ_WRITE", mcp_server: "READ_ONLY", mailbox: "READ_WRITE" };
+export const MAX_MODE: Record<AccessResourceKind, GrantedMode> = {
+  repository: "READ_WRITE",
+  mcp_server: "READ_ONLY",
+  mailbox: "READ_WRITE",
+  database: "READ_WRITE",
+  pipeline: "READ_WRITE",
+  environment: "READ_WRITE",
+};
 
 export const ACCESS_SCOPES = ["company", "department", "employee"] as const;
 export type AccessScope = (typeof ACCESS_SCOPES)[number];
@@ -173,7 +187,14 @@ export function modesAllowed(scope: AccessScope, kind: AccessResourceKind): read
 
 // How a refusal names a scope and a kind, in words.
 const SCOPE_WORDS: Record<AccessScope, string> = { company: "the company", department: "a department", employee: "an employee" };
-const KIND_WORDS: Record<AccessResourceKind, string> = { repository: "a repository", mcp_server: "an MCP server", mailbox: "a mailbox" };
+const KIND_WORDS: Record<AccessResourceKind, string> = {
+  repository: "a repository",
+  mcp_server: "an MCP server",
+  mailbox: "a mailbox",
+  database: "a database",
+  pipeline: "a pipeline",
+  environment: "an environment",
+};
 
 function ruleOf(r: unknown, i: number, scope: AccessScope, seen: Set<string>, errors: string[]): AccessRuleChange {
   const at = `rules[${i}]`;

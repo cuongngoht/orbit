@@ -1716,7 +1716,7 @@ CREATE TABLE workforce.access_rules (
   scope text NOT NULL CHECK (scope IN ('company', 'department', 'employee')),
   department_id uuid,
   employee_id uuid,
-  resource_kind text NOT NULL CHECK (resource_kind IN ('repository', 'mcp_server', 'mailbox')),
+  resource_kind text NOT NULL CHECK (resource_kind IN ('repository', 'mcp_server', 'mailbox', 'database', 'pipeline', 'environment')),
   resource_id uuid NOT NULL,
   mode text NOT NULL CHECK (mode IN ('INHERIT', 'NO_ACCESS', 'READ_ONLY', 'READ_WRITE')),
   ceiling text CHECK (ceiling IN ('NO_ACCESS', 'READ_ONLY', 'READ_WRITE')),
@@ -4200,6 +4200,93 @@ CREATE TABLE factory.verification_receipts (
 );
 CREATE TRIGGER factory_verification_receipts_account_fixed BEFORE UPDATE ON factory.verification_receipts FOR EACH ROW EXECUTE FUNCTION app.account_never_moves();
 CREATE INDEX factory_verification_receipts_by_order ON factory.verification_receipts (account_id, order_id, verified_at DESC);
+
+-- GOVERNED DATABASE INTELLIGENCE (ADR 0065 §11):
+-- Registered tenant-scoped database destinations, live role/TLS security attestations, and bounded query receipts.
+-- Credentials live strictly in the protected CredentialStore referenced by credential_ref -- NEVER in SQL, prompts or tool containers.
+CREATE SCHEMA db_intelligence;
+
+CREATE TABLE db_intelligence.connections (
+  id uuid PRIMARY KEY,
+  account_id uuid NOT NULL REFERENCES app.accounts (id),
+  name text NOT NULL,
+  engine text NOT NULL CHECK (engine IN ('postgresql', 'mssql', 'mysql')),
+  environment text NOT NULL CHECK (environment IN ('local', 'dev', 'staging', 'production')),
+  host text NOT NULL,
+  port integer NOT NULL CHECK (port BETWEEN 1 AND 65535),
+  database_name text NOT NULL,
+  tls_mode text NOT NULL CHECK (tls_mode IN ('require', 'verify-ca', 'verify-full', 'disable-dev-only')),
+  credential_ref text NOT NULL,
+  credential_version integer NOT NULL DEFAULT 1 CHECK (credential_version >= 1),
+  allowed_schemas text[] NOT NULL DEFAULT ARRAY['public'],
+  allowed_tables text[] NOT NULL DEFAULT '{}',
+  allowed_views text[] NOT NULL DEFAULT '{}',
+  allowed_functions text[] NOT NULL DEFAULT '{}',
+  masked_columns jsonb NOT NULL DEFAULT '{}'::jsonb,
+  tenant_filter_column text,
+  tenant_filter_value text,
+  allow_provider_export boolean NOT NULL DEFAULT false,
+  max_rows integer NOT NULL DEFAULT 100 CHECK (max_rows BETWEEN 1 AND 1000),
+  max_bytes integer NOT NULL DEFAULT 65536 CHECK (max_bytes BETWEEN 512 AND 1048576),
+  statement_timeout_ms integer NOT NULL DEFAULT 5000 CHECK (statement_timeout_ms BETWEEN 100 AND 30000),
+  lock_timeout_ms integer NOT NULL DEFAULT 1000 CHECK (lock_timeout_ms BETWEEN 50 AND 10000),
+  max_concurrency integer NOT NULL DEFAULT 2 CHECK (max_concurrency BETWEEN 1 AND 10),
+  archived_at timestamptz,
+  created_by text NOT NULL,
+  created_at timestamptz NOT NULL,
+  updated_at timestamptz NOT NULL,
+  version integer NOT NULL DEFAULT 1 CHECK (version >= 1),
+  UNIQUE (account_id, id)
+);
+CREATE UNIQUE INDEX db_intelligence_connections_name_live ON db_intelligence.connections (account_id, lower(name)) WHERE archived_at IS NULL;
+CREATE TRIGGER db_intelligence_connections_account_fixed BEFORE UPDATE ON db_intelligence.connections FOR EACH ROW EXECUTE FUNCTION app.account_never_moves();
+
+CREATE TABLE db_intelligence.attestations (
+  id uuid PRIMARY KEY,
+  account_id uuid NOT NULL REFERENCES app.accounts (id),
+  connection_id uuid NOT NULL,
+  credential_version integer NOT NULL CHECK (credential_version >= 1),
+  passed boolean NOT NULL,
+  server_version text,
+  effective_database text,
+  effective_role text,
+  is_superuser boolean NOT NULL,
+  is_bypass_rls boolean NOT NULL,
+  is_db_owner boolean NOT NULL,
+  is_schema_owner boolean NOT NULL,
+  memberships jsonb NOT NULL DEFAULT '[]'::jsonb,
+  excessive_privileges jsonb NOT NULL DEFAULT '[]'::jsonb,
+  tls_verified boolean NOT NULL,
+  rejection_reasons jsonb NOT NULL DEFAULT '[]'::jsonb,
+  attested_at timestamptz NOT NULL,
+  UNIQUE (account_id, id),
+  FOREIGN KEY (account_id, connection_id) REFERENCES db_intelligence.connections (account_id, id)
+);
+CREATE TRIGGER db_intelligence_attestations_account_fixed BEFORE UPDATE ON db_intelligence.attestations FOR EACH ROW EXECUTE FUNCTION app.account_never_moves();
+CREATE INDEX db_intelligence_attestations_latest ON db_intelligence.attestations (account_id, connection_id, attested_at DESC);
+
+CREATE TABLE db_intelligence.query_receipts (
+  id uuid PRIMARY KEY,
+  account_id uuid NOT NULL REFERENCES app.accounts (id),
+  connection_id uuid NOT NULL,
+  employee_id uuid,
+  run_id uuid,
+  operation_kind text NOT NULL,
+  statement_digest text NOT NULL CHECK (statement_digest ~ '^[0-9a-f]{64}$'),
+  outcome text NOT NULL CHECK (outcome IN ('ok', 'refused', 'cancelled', 'error')),
+  row_count integer NOT NULL DEFAULT 0 CHECK (row_count >= 0),
+  byte_count integer NOT NULL DEFAULT 0 CHECK (byte_count >= 0),
+  masked_fields jsonb NOT NULL DEFAULT '[]'::jsonb,
+  provider_exported boolean NOT NULL DEFAULT false,
+  refusal_code text,
+  executed_at timestamptz NOT NULL,
+  UNIQUE (account_id, id),
+  FOREIGN KEY (account_id, connection_id) REFERENCES db_intelligence.connections (account_id, id),
+  FOREIGN KEY (account_id, employee_id) REFERENCES workforce.employees (account_id, id),
+  FOREIGN KEY (account_id, run_id) REFERENCES workforce.runs (account_id, id)
+);
+CREATE TRIGGER db_intelligence_query_receipts_account_fixed BEFORE UPDATE ON db_intelligence.query_receipts FOR EACH ROW EXECUTE FUNCTION app.account_never_moves();
+CREATE INDEX db_intelligence_query_receipts_by_conn ON db_intelligence.query_receipts (account_id, connection_id, executed_at DESC);
 `;
 
 // 0.8.0 is Orbit Web's first PostgreSQL release: ONE initial migration (the owner's decision -- no database of an earlier

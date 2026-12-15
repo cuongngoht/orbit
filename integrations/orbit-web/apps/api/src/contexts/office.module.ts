@@ -16,6 +16,8 @@ import { ConnectionsModule } from "../modules/connections/connections.module.js"
 import { MissionRepositoryGrants } from "../modules/employee-access/mission-repositories.js";
 import { EmployeeTools } from "../modules/employee-access/employee-tools.js";
 import { EmployeeAccessModule } from "../modules/employee-access/employee-access.module.js";
+import { DbIntelligenceController } from "../modules/db-intelligence/db-intelligence.controller.js";
+import { PgBrokerService } from "../modules/db-intelligence/pg-broker.service.js";
 import { GovernanceModule } from "../modules/governance/governance.module.js";
 import { AccessWatch } from "./execution/application/access-watch.js";
 import { AttemptInputs } from "./execution/application/attempt-inputs.js";
@@ -356,9 +358,10 @@ const PROVIDERS: Provider[] = [
   // records (0.8.2 operational hardening, P10): the company's and its departments' records of accepted work.
   RecordsRepository,
   RecordsService,
-  // software factory (0.8.2, ADR 0065): built-in department, single permanent engineer, frozen requirements, transfer, governed Engine tools, orchestrator & independent verifier.
+  // software factory (0.8.2, ADR 0065): built-in department, single permanent engineer, frozen requirements, transfer, governed Engine tools, orchestrator, independent verifier & DB broker.
   FactoryRepository,
   EngineToolsService,
+  PgBrokerService,
   FactoryOrchestratorService,
   FactoryVerifierService,
   FactoryProvisioningService,
@@ -380,7 +383,7 @@ export class OfficeModule {
       // the notes it keeps.
       ...(bound.has(CONNECTOR_TOOLS)
         ? []
-        : [{ provide: CONNECTOR_TOOLS, useFactory: (employee: EmployeeTools, email: EmailBroker, sending: EmailSendTools, kept: ExperienceBroker, factoryEngine: EngineToolsService) => composeTools([employee, email, sending, kept, factoryEngine]), inject: [EmployeeTools, EmailBroker, EmailSendTools, ExperienceBroker, EngineToolsService] }]),
+        : [{ provide: CONNECTOR_TOOLS, useFactory: (employee: EmployeeTools, email: EmailBroker, sending: EmailSendTools, kept: ExperienceBroker, factoryEngine: EngineToolsService, dbBroker: PgBrokerService) => composeTools([employee, email, sending, kept, factoryEngine, dbBroker]), inject: [EmployeeTools, EmailBroker, EmailSendTools, ExperienceBroker, EngineToolsService, PgBrokerService] }]),
       // A mission's repositories: the company's registered ones its employee (or the departments it passes the work to) may
       // read, brought into its attempts as the employee's OWN managed copies (P13) -- each held again to what that
       // attempt's employee may read, synced by the control plane, mounted read-only, cloned into the work tree.
@@ -412,8 +415,8 @@ export class OfficeModule {
       module: OfficeModule,
       imports: [GovernanceModule, ConnectionsModule, EmployeeAccessModule],
       providers: [...PROVIDERS, AttemptInputs, ...defaults, ...bindings],
-      controllers: [OfficeController, AppointmentsController, DeskController, RepositoriesController, MissionsController, ReviewsController, SchedulesController, TemplatesController, EventSourcesController, AutomationGrantsController, TriggerRulesController, TriggerExecutionsController, HooksController, EmailController, DestinationsController, DeliveriesController, ServiceAccountsController, EnterpriseApiController, EnterpriseRequestsController, ToolsController, ExecutiveController, RuntimeSecurityController, DeadLettersController, ExperiencesController, PerformanceController, ObjectivesController, RecordsController, FactoryController],
-      exports: [Outbox, EventDispatcher, JobQueue, ResourcesService, ExecutionWorker, SandboxProvisioner, MissionsService, SchedulesService, MissionTemplatesService, ArtifactStore, ResearchInputs, AttemptInputs, RuntimeSecurityService, RuntimeSecurityIngestion, ExperienceLifecycle, PerformanceService, ObjectivesService, ObjectiveEvaluator, RecordsService, FactoryProvisioningService, FactoryRequirementsService, EngineToolsService, FactoryOrchestratorService, FactoryVerifierService],
+      controllers: [OfficeController, AppointmentsController, DeskController, RepositoriesController, MissionsController, ReviewsController, SchedulesController, TemplatesController, EventSourcesController, AutomationGrantsController, TriggerRulesController, TriggerExecutionsController, HooksController, EmailController, DestinationsController, DeliveriesController, ServiceAccountsController, EnterpriseApiController, EnterpriseRequestsController, ToolsController, ExecutiveController, RuntimeSecurityController, DeadLettersController, ExperiencesController, PerformanceController, ObjectivesController, RecordsController, FactoryController, DbIntelligenceController],
+      exports: [Outbox, EventDispatcher, JobQueue, ResourcesService, ExecutionWorker, SandboxProvisioner, MissionsService, SchedulesService, MissionTemplatesService, ArtifactStore, ResearchInputs, AttemptInputs, RuntimeSecurityService, RuntimeSecurityIngestion, ExperienceLifecycle, PerformanceService, ObjectivesService, ObjectiveEvaluator, RecordsService, FactoryProvisioningService, FactoryRequirementsService, EngineToolsService, FactoryOrchestratorService, FactoryVerifierService, PgBrokerService],
     };
   }
 }

@@ -9,7 +9,7 @@ import { MODE_RANK, type AccessResourceKind, type EffectiveAccessView, type Repo
 import { mailboxLayers, resolveAccess, ruleLayers, type CompanyRule, type LayerRule, type Resolved } from "../../contexts/workforce/domain/access.js";
 import { Db } from "../../infra/db/db.js";
 import { McpRegistry, type StoredServer } from "../mcp-servers/mcp-registry.js";
-import { AccessStore, type MailboxGrantLayerRow, type MailboxResource, type StoredRule } from "./access.store.js";
+import { AccessStore, type DatabaseResource, type MailboxGrantLayerRow, type MailboxResource, type StoredRule } from "./access.store.js";
 
 // The employee whose access is resolved: employed now (probation or active, a temporary assistant's engagement not over)
 // or not, its department, and -- an assistant -- the lead that engaged it.
@@ -39,10 +39,16 @@ export interface MailboxAccessEntry {
   grant: MailboxGrantLayerRow | null;
 }
 
+export interface DatabaseAccessEntry {
+  database: DatabaseResource;
+  access: Resolved;
+}
+
 export interface AccessMap {
   repositories: RepositoryAccess[];
   mcpServers: McpServerAccess[];
   mailboxes: MailboxAccessEntry[];
+  databases?: DatabaseAccessEntry[];
 }
 
 export interface EmployeeAccessResolution {
@@ -71,6 +77,7 @@ export function viewsOf(map: AccessMap): EffectiveAccessView[] {
     ...map.repositories.map((r) => viewOf("repository", r.entry.id, r.entry.fullName, r.access)),
     ...map.mcpServers.map((m) => viewOf("mcp_server", m.server.id, m.server.name, m.access)),
     ...map.mailboxes.map((m) => viewOf("mailbox", m.connection.id, m.connection.mailbox, m.access)),
+    ...(map.databases ?? []).map((d) => viewOf("database", d.database.id, d.database.name, d.access)),
   ];
 }
 
@@ -103,6 +110,7 @@ interface Inputs {
   catalog: RepositoryCatalogEntry[];
   servers: StoredServer[];
   mailboxes: MailboxResource[];
+  databases: DatabaseResource[];
   grants: MailboxGrantLayerRow[];
 }
 
@@ -129,6 +137,10 @@ function employeeMap(h: AccessHolder, x: Inputs, lead: AccessMap | null): Access
       const grant = m.grant === null ? null : (x.grants.find((g) => g.id === m.grant?.id) ?? null);
       return { connection, access: resolveAccess(m.layers, h.assistant ? (leadEntry?.access ?? null) : null), grant };
     }),
+    databases: x.databases.map((database) => ({
+      database,
+      access: ofKind("database", database.id, h.active && !unbounded && database.usable, leadOf(lead?.databases, (d) => d.database.id === database.id)),
+    })),
   };
 }
 
@@ -144,6 +156,10 @@ function departmentMap(departmentId: string, usable: boolean, x: Inputs): Access
       const m = mailboxLayers({ usable: usable && connection.usable, company: x.rules.company("mailbox", connection.id), departmentGrant: grant, ownGrant: null, rule: null });
       return { connection, access: resolveAccess(m.layers), grant };
     }),
+    databases: x.databases.map((database) => ({
+      database,
+      access: ofKind("database", database.id, usable && database.usable),
+    })),
   };
 }
 
@@ -197,6 +213,10 @@ export class EffectiveAccessService {
     return (await this.ofEmployee(orbitId, employeeId))?.map.mailboxes ?? [];
   }
 
+  async databasesOf(orbitId: string, employeeId: string): Promise<DatabaseAccessEntry[]> {
+    return (await this.ofEmployee(orbitId, employeeId))?.map.databases ?? [];
+  }
+
   // ---- inside -------------------------------------------------------------------------------------------------------
 
   private async holder(orbitId: string, employeeId: string, configured = false): Promise<AccessHolder | null> {
@@ -214,8 +234,15 @@ export class EffectiveAccessService {
   private async inputs(orbitId: string, departments: readonly (string | null)[], employees: readonly (string | null)[]): Promise<Inputs> {
     const d = [...new Set(departments.filter((x): x is string => x !== null))];
     const e = [...new Set(employees.filter((x): x is string => x !== null))];
-    const [rules, catalog, servers, mailboxes, grants] = await Promise.all([this.store.rulesFor(orbitId, d, e), this.store.catalog(orbitId), this.registry.servers(orbitId), this.store.mailboxes(orbitId), this.store.mailboxGrants(orbitId, d, e)]);
-    return { rules: new RuleIndex(rules), catalog, servers, mailboxes, grants };
+    const [rules, catalog, servers, mailboxes, databases, grants] = await Promise.all([
+      this.store.rulesFor(orbitId, d, e),
+      this.store.catalog(orbitId),
+      this.registry.servers(orbitId),
+      this.store.mailboxes(orbitId),
+      this.store.databases(orbitId),
+      this.store.mailboxGrants(orbitId, d, e),
+    ]);
+    return { rules: new RuleIndex(rules), catalog, servers, mailboxes, databases, grants };
   }
 }
 

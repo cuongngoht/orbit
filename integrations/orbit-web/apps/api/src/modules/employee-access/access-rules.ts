@@ -39,13 +39,19 @@ export class AccessRuleChanges {
     @Inject(AuditService) private readonly audit: AuditService,
   ) {}
 
-  // Every resource a rule may name now: the registered repositories, the MCP servers, the mailboxes.
+  // Every resource a rule may name now: registered repositories, MCP servers, mailboxes, and registered databases.
   async resources(orbitId: string): Promise<AccessResource[]> {
-    const [catalog, servers, mailboxes] = await Promise.all([this.store.catalog(orbitId), this.registry.servers(orbitId), this.store.mailboxes(orbitId)]);
+    const [catalog, servers, mailboxes, databases] = await Promise.all([
+      this.store.catalog(orbitId),
+      this.registry.servers(orbitId),
+      this.store.mailboxes(orbitId),
+      this.store.databases(orbitId),
+    ]);
     return [
       ...catalog.map((e): AccessResource => ({ kind: "repository", id: e.id, name: e.fullName, detail: `${e.source === "github" ? "GitHub" : "Azure DevOps"} · ${e.fullName}`, available: true })),
       ...servers.map((s): AccessResource => ({ kind: "mcp_server", id: s.id, name: s.name, detail: s.url, available: true })),
       ...mailboxes.map((m): AccessResource => ({ kind: "mailbox", id: m.id, name: m.mailbox, detail: `${m.provider} · ${m.state}`, available: m.usable })),
+      ...databases.map((d): AccessResource => ({ kind: "database", id: d.id, name: d.name, detail: `${d.engine} · ${d.environment} · ${d.databaseName}`, available: d.usable })),
     ];
   }
 

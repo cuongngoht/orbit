@@ -207,7 +207,8 @@ earlier build of 0.8.2 is therefore refused at start with the reset command (see
   - **Browser acceptance.** `tests/ui/capture.mjs` takes the hardening's six new pages: reviews, CEO Desk, company
     and department settings, an employee's repositories and access. It now fails on a layout a person cannot use: a
     header control covered or out of reach, a squeezed title, or a region wider than it shows. Its seed expects
-    review-first order. It found three defects, all fixed:
+    review-first order. On the final tree it passes: 108 shots, no console error, no layout problem. On the way it
+    found three defects, all fixed:
     - the Office header covered its Back button and squeezed the title at tablet widths;
     - the CEO Desk's tiles were named without their unit;
     - on a phone, the CEO Desk's page tabs ran past the screen's edge and its search button was pushed off it.

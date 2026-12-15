@@ -4288,6 +4288,64 @@ CREATE TABLE db_intelligence.query_receipts (
 CREATE TRIGGER db_intelligence_query_receipts_account_fixed BEFORE UPDATE ON db_intelligence.query_receipts FOR EACH ROW EXECUTE FUNCTION app.account_never_moves();
 CREATE INDEX db_intelligence_query_receipts_by_conn ON db_intelligence.query_receipts (account_id, connection_id, executed_at DESC);
 
+-- Separate write credentials, redacted write receipts & ADR 0037 isolated fixture write grants (ADR 0065 §11.2):
+CREATE TABLE db_intelligence.write_credentials (
+  id uuid PRIMARY KEY,
+  account_id uuid NOT NULL REFERENCES app.accounts (id),
+  connection_id uuid NOT NULL,
+  credential_ref text NOT NULL,
+  credential_version integer NOT NULL DEFAULT 1 CHECK (credential_version >= 1),
+  allowed_schemas text[] NOT NULL DEFAULT ARRAY['public'],
+  max_affected_rows_cap integer NOT NULL DEFAULT 100 CHECK (max_affected_rows_cap BETWEEN 1 AND 10000),
+  set_by text NOT NULL,
+  created_at timestamptz NOT NULL,
+  updated_at timestamptz NOT NULL,
+  UNIQUE (account_id, id),
+  UNIQUE (account_id, connection_id),
+  FOREIGN KEY (account_id, connection_id) REFERENCES db_intelligence.connections (account_id, id)
+);
+CREATE TRIGGER db_intelligence_write_credentials_account_fixed BEFORE UPDATE ON db_intelligence.write_credentials FOR EACH ROW EXECUTE FUNCTION app.account_never_moves();
+
+CREATE TABLE db_intelligence.write_receipts (
+  id uuid PRIMARY KEY,
+  account_id uuid NOT NULL REFERENCES app.accounts (id),
+  connection_id uuid NOT NULL,
+  proposal_id uuid,
+  witness_key text NOT NULL,
+  statement_digest text NOT NULL CHECK (statement_digest ~ '^[0-9a-f]{64}$'),
+  params_digest text NOT NULL CHECK (params_digest ~ '^[0-9a-f]{64}$'),
+  max_affected_rows integer NOT NULL CHECK (max_affected_rows >= 0),
+  actual_affected_rows integer NOT NULL DEFAULT 0 CHECK (actual_affected_rows >= 0),
+  outcome text NOT NULL CHECK (outcome IN ('committed', 'rolled_back', 'refused', 'unknown')),
+  reason text,
+  executed_by text NOT NULL,
+  executed_at timestamptz NOT NULL,
+  UNIQUE (account_id, id),
+  UNIQUE (account_id, connection_id, witness_key),
+  FOREIGN KEY (account_id, connection_id) REFERENCES db_intelligence.connections (account_id, id)
+);
+CREATE TRIGGER db_intelligence_write_receipts_account_fixed BEFORE UPDATE ON db_intelligence.write_receipts FOR EACH ROW EXECUTE FUNCTION app.account_never_moves();
+
+CREATE TABLE db_intelligence.fixture_grants (
+  id uuid PRIMARY KEY,
+  account_id uuid NOT NULL REFERENCES app.accounts (id),
+  order_id uuid NOT NULL,
+  fixture_ref text NOT NULL,
+  operation_kind text NOT NULL,
+  candidate_tree text NOT NULL,
+  attempt_no integer NOT NULL CHECK (attempt_no >= 1),
+  max_operations integer NOT NULL CHECK (max_operations BETWEEN 1 AND 100),
+  used_operations integer NOT NULL DEFAULT 0 CHECK (used_operations >= 0),
+  independent_oracle_ref text NOT NULL,
+  expires_at timestamptz NOT NULL,
+  revoked_at timestamptz,
+  minted_by text NOT NULL,
+  created_at timestamptz NOT NULL,
+  UNIQUE (account_id, id),
+  FOREIGN KEY (account_id, order_id) REFERENCES factory.orders (account_id, id)
+);
+CREATE TRIGGER db_intelligence_fixture_grants_account_fixed BEFORE UPDATE ON db_intelligence.fixture_grants FOR EACH ROW EXECUTE FUNCTION app.account_never_moves();
+
 -- AUTONOMOUS CAPABILITY REGISTRY (ADR 0065 §12):
 -- Versioned, digest-pinned governed capabilities (workflow playbooks, mappings, restricted broker adapters).
 -- Never self-imported into the control plane; revocation/retirement/rollback enforced immediately at the tool door.
@@ -4396,6 +4454,7 @@ BEGIN
   RETURN NEW;
 END $$;
 CREATE TRIGGER factory_external_proposal_immutable BEFORE UPDATE ON factory.external_proposals FOR EACH ROW EXECUTE FUNCTION factory.external_proposal_immutable();
+ALTER TABLE db_intelligence.write_receipts ADD CONSTRAINT write_receipts_proposal_fk FOREIGN KEY (account_id, proposal_id) REFERENCES factory.external_proposals (account_id, id);
 
 CREATE TABLE factory.dispatch_intents (
   id uuid PRIMARY KEY,

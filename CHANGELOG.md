@@ -18,10 +18,11 @@ measures, and company/department Objectives (OKRs).
 
 0.8.2 further adds the **Governed Autonomous Software Factory** and **unified single-image packaging** (ADR 0065):
 
-- built-in, routing-isolated `SOFTWARE_FACTORY` department and single engineer position (`SETUP_REQUIRED` until explicit owner setup);
-- frozen SHA-256 requirements, project bindings, and transactional exactly-once transfers (separate from business acceptance);
+- built-in, routing-isolated `SOFTWARE_FACTORY` department and single engineer position (`SETUP_REQUIRED` until explicit owner setup) with guided setup, governance hub, and unified multi-runtime (Claude Code, OpenAI Codex, Google Antigravity) connector support;
+- frozen SHA-256 requirements, project bindings with managed repository picker, and transactional exactly-once transfers (separate from business acceptance);
 - `MAX_AUTHORIZED` resource allocation preserving review holds, DRF fairness, and joint storage accounting;
-- governed PostgreSQL read/write intelligence (`db_intelligence.*`), autonomous capability development/conformance, independent HMAC-signed verification, durable 6-step external-effect reconciliation (Git/PR/CI, staging, policy-gated production), unified 3-runtime selection (Claude Code, Codex, Antigravity), and redacted operational metrics;
+- full default **Orbit Plugin** access (`/opt/orbit/plugin`: 61 CLIs, 29 skills, 20 agents) across Claude Code, Codex, and Antigravity for Software Factory work orders (preserving explicit owner revocation, digest checks, dual-plane isolation, and unchanged Chat/ordinary-department defaults);
+- independent control-plane sandbox verification (`factory_verify_candidate`), hard server-side PR tree gate (`reconstructedTree === verifiedCandidateTree`), automatic feature-branch PR creation after Control-Plane `PASS` (while keeping `main`/protected branches, `deny`, `LOCAL_VERIFIED`, merges, and production boundaries protected), governed PostgreSQL read/write intelligence (`db_intelligence.*`), autonomous capability development/conformance, durable 6-step external-effect reconciliation, and redacted operational metrics;
 - **one unified Docker image** (`ghcr.io/cuongngoht/orbit-web:0.8.2`) serving the API/web app, allocator, session sandboxes, employee tool/model planes, and storage helper.
 
 The Orbit plugin it bundles stays 0.6.0, unchanged. **0.8.2 starts from an empty PostgreSQL database** (migrations 1

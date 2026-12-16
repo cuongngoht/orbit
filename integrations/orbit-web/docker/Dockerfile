@@ -60,6 +60,7 @@ COPY .git /repo/.git
 RUN mkdir -p /opt/orbit/plugin \
  && git -C /repo archive --format=tar "${ORBIT_REF}" | tar -x -C /opt/orbit/plugin \
  && git -C /repo rev-parse "${ORBIT_REF}^{commit}" > /opt/orbit/commit \
+ && chmod -R a+rX,go-w /opt/orbit/plugin \
  && node -e 'const p=require("/opt/orbit/plugin/.claude-plugin/plugin.json"); if (p.name !== "orbit") throw new Error("not the Orbit plugin"); console.log("orbit", p.version)'
 
 # --- the read-only Orbit Engine subset for Software Factory workstations (ADR 0065 §9) --------------------------------

@@ -7,6 +7,8 @@
 // 5. Fast workspace-backed patch extraction from `/work/repos/<leaf>` (or Orbit Engine `delivery/` bare repo).
 // 6. Live `PR_AND_CI` checkpoint progression on PR proposal and execution.
 import { Inject, Injectable, Optional, type OnModuleInit } from "@nestjs/common";
+import type { AppConfig } from "../../../config/config.js";
+import { APP_CONFIG } from "../../../core/tokens.js";
 import { redactSecrets } from "../../../infra/security/redact.js";
 import {
   FactoryPrGateSlot,
@@ -35,6 +37,7 @@ export class FactoryPrGateAdapter implements FactoryPrGate, OnModuleInit {
     @Inject(FactoryVerifierService) private readonly verifier: FactoryVerifierService,
     @Inject(FactoryOrchestratorService) private readonly orchestrator: FactoryOrchestratorService,
     @Optional() @Inject(SANDBOX_PROVIDER) private readonly sandbox: SandboxProvider | null = null,
+    @Optional() @Inject(APP_CONFIG) private readonly config: AppConfig | null = null,
   ) {}
 
   onModuleInit(): void {
@@ -118,6 +121,7 @@ export class FactoryPrGateAdapter implements FactoryPrGate, OnModuleInit {
       verifiedCandidateTree,
       verifiedBaseCommit: latestCp?.baseCommit ?? latestPass?.sourceCommit ?? null,
       verificationSummary,
+      autoExecuteVerifiedPr: this.config?.factory?.autoPushVerifiedFeaturePr ?? true,
     };
   }
 

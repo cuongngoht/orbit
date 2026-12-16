@@ -34,6 +34,9 @@ export interface ConnectorTools {
   // role whose connectors are withheld is still offered it. Absent: every tool of the set reads one.
   ownOnly?(name: string): boolean;
   call(ctx: GovernanceContext, orbitId: string, employeeId: string, name: string, args: Record<string, unknown>, scope?: RunToolScope): Promise<ToolAnswer>;
+  // Optional extra environment variables injected into `shell` calls for this run (used strictly by Software Factory
+  // to pre-configure ORBIT_PLUGIN_DIR / ORBIT_STORE_DIR / ORBIT_HOST / ORBIT_SESSION without altering other departments).
+  shellEnv?(orbitId: string, employeeId: string, scope: RunToolScope): Promise<Record<string, string> | null>;
 }
 
 // Several sets of tools as one: every set's tools offered, rejecting any duplicate tool name across providers before
@@ -71,6 +74,15 @@ export function composeTools(parts: readonly ConnectorTools[]): ConnectorTools {
       if (owners.length === 0) return Promise.resolve({ text: `${name} is not a tool of the account's connectors.`, isError: true });
       if (owners.length > 1) return Promise.resolve({ text: `Tool name collision detected for "${name}": dispatch refused before execution.`, isError: true });
       return (owners[0] as ConnectorTools).call(ctx, orbitId, employeeId, name, args, scope);
+    },
+    async shellEnv(orbitId, employeeId, scope) {
+      const merged: Record<string, string> = {};
+      for (const p of parts) {
+        if (p.shellEnv === undefined) continue;
+        const extra = await p.shellEnv(orbitId, employeeId, scope);
+        if (extra !== null) Object.assign(merged, extra);
+      }
+      return Object.keys(merged).length > 0 ? merged : null;
     },
   };
 }

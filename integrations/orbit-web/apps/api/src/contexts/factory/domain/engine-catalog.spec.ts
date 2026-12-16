@@ -1,6 +1,13 @@
 import assert from "node:assert/strict";
 import { describe, test } from "node:test";
-import { ENGINE_COMMAND_CATALOG, listEngineCommandViews, resolveEngineCommandCall, validateEngineSkillRequest } from "./engine-catalog.js";
+import {
+  ENGINE_COMMAND_CATALOG,
+  listEngineCommandViews,
+  resolveEngineCommandCall,
+  validateEngineAgentRequest,
+  validateEngineSkillRequest,
+  validatePluginRunRequest,
+} from "./engine-catalog.js";
 
 describe("factory pinned Orbit Engine catalog", () => {
   test("exposes all seven required categories with zero external effects", () => {
@@ -93,5 +100,22 @@ describe("factory pinned Orbit Engine catalog", () => {
     assert.equal(validateEngineSkillRequest({ skill: "../etc" }).ok, false);
     assert.equal(validateEngineSkillRequest({ skill: "orbit-engineer", file: "../../AGENTS.md" }).ok, false);
     assert.equal(validateEngineSkillRequest({ skill: "orbit-engineer", file: "script.mjs" }).ok, false);
+  });
+
+  test("validates orbit_plugin_run and orbit_engine_agent while blocking traversal and NUL bytes", () => {
+    const run = validatePluginRunRequest({ script: "qa-plan.mjs", args: ["--json"], cwd: "/work/repos/Coffee", timeout_seconds: 60 });
+    assert.deepEqual(run, { ok: true, script: "qa-plan.mjs", args: ["--json"], cwd: "repos/Coffee", timeoutMs: 60_000 });
+
+    const withPrefix = validatePluginRunRequest({ script: "cli/orbit.mjs" });
+    assert.deepEqual(withPrefix, { ok: true, script: "orbit.mjs", args: [], cwd: ".", timeoutMs: 120_000 });
+
+    assert.equal(validatePluginRunRequest({ script: "../evil.mjs" }).ok, false);
+    assert.equal(validatePluginRunRequest({ script: "script.sh" }).ok, false);
+    assert.equal(validatePluginRunRequest({ script: "orbit.mjs", cwd: "/etc" }).ok, false);
+    assert.equal(validatePluginRunRequest({ script: "orbit.mjs", args: ["bad\0arg"] }).ok, false);
+
+    assert.deepEqual(validateEngineAgentRequest({ agent: "orbit-engineering-agent" }), { ok: true, file: "orbit-engineering-agent.md" });
+    assert.deepEqual(validateEngineAgentRequest({ agent: "orbit-qa-agent.md" }), { ok: true, file: "orbit-qa-agent.md" });
+    assert.equal(validateEngineAgentRequest({ agent: "../secret.md" }).ok, false);
   });
 });

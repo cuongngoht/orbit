@@ -294,11 +294,11 @@ export function FactorySetupDialog({ open, readiness, onClose, onSaved }: Factor
                     <div className={s.row}>
                       <ShieldCheckmark16Regular />
                       <Text size={200} weight="semibold">
-                        Governed Orbit Engine subset
+                        Software Factory Orbit Plugin (Default Full Access)
                       </Text>
                       {eng?.installed ? (
-                        <Badge size="small" appearance="tint" color={eng.manifestValid && eng.hooksExcluded ? "success" : "warning"}>
-                          v{eng.version ?? "unknown"} · {eng.hooksExcluded ? "hooks excluded" : "check manifest"}
+                        <Badge size="small" appearance="tint" color={eng.manifestValid ? "success" : "warning"}>
+                          v{eng.version ?? "unknown"} · {eng.defaults?.fullOrbitPluginAccess ? "Full access (auto-approved)" : eng.hooksExcluded ? "hooks excluded" : "check manifest"}
                         </Badge>
                       ) : (
                         <Badge size="small" appearance="tint" color="subtle">
@@ -308,13 +308,18 @@ export function FactorySetupDialog({ open, readiness, onClose, onSaved }: Factor
                     </div>
                     {eng?.digest && (
                       <Text size={100} className={s.mono}>
-                        Pinned digest: {eng.digest.slice(0, 24)}… ({eng.fileCount} files)
+                        Pinned digest: {eng.digest.slice(0, 24)}… ({eng.cliScripts?.length ?? 0} CLIs · {eng.skills?.length ?? 0} skills · {eng.agents?.length ?? 0} agents)
+                      </Text>
+                    )}
+                    {eng?.defaults?.autoPushVerifiedFeaturePr && (
+                      <Text size={100} style={{ color: tokens.colorNeutralForeground2 }}>
+                        Verified feature-branch PRs auto-push &amp; open after Control-Plane PASS (default/protected branches &amp; production stay protected; Chat &amp; other departments unchanged).
                       </Text>
                     )}
                     <Checkbox
                       checked={consentGranted}
                       onChange={(_, d) => setConsentGranted(d.checked === true)}
-                      label="I authorize the Software Factory Engineer to use the pinned credential-free Orbit Engine subset under Orbit Governance."
+                      label="Confirm Software Factory Engineer configuration with pre-approved Orbit Plugin access under Orbit Governance."
                     />
                   </div>
 

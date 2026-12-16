@@ -346,6 +346,14 @@ export interface FactoryEngineCommandView {
   externalEffect: boolean;
 }
 
+export interface FactoryOrbitDefaultsView {
+  scope: "software_factory_only";
+  autoApproveShippedPlugin: boolean;
+  fullOrbitPluginAccess: boolean;
+  autoPushVerifiedFeaturePr: boolean;
+  protectedBoundariesPreserved: true;
+}
+
 export interface FactoryEngineStatusView {
   installed: boolean;
   version: string | null;
@@ -356,8 +364,14 @@ export interface FactoryEngineStatusView {
   manifestValid: boolean;
   manifestError: string | null;
   hooksExcluded: boolean;
+  pluginDir?: string | null;
+  cliScripts?: string[];
+  skills?: string[];
+  agents?: string[];
+  defaults?: FactoryOrbitDefaultsView;
   consent: {
     approved: boolean;
+    autoApproved?: boolean;
     approvedDigest: string | null;
     matchesInstalled: boolean;
     decidedBy: string | null;

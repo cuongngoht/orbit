@@ -25,6 +25,7 @@ import { contextOf, type GovernanceContext, type Principal } from "../auth/princ
 import { pushRefusal } from "../broker/push-target.js";
 import { GitGateway } from "../changes/git.gateway.js";
 import { ApprovalService, type ExecutionResult, type Executor } from "../governance/approvals.service.js";
+import { AuditService } from "../governance/audit.service.js";
 import { PolicyService } from "../governance/policy.service.js";
 import { AZURE_DEVOPS_RESOURCE } from "../sources/azure-parse.js";
 import { SourcesService } from "../sources/sources.module.js";
@@ -75,6 +76,8 @@ export interface ConnectorPullRequestWrite {
   factoryOrderId?: string | null;
   verifiedCandidateTree?: string | null;
   verificationSummary?: string | null;
+  // Server-derived from FactoryPrGate: when true, verified feature-branch PRs execute immediately without manual approval wait.
+  autoExecuteVerifiedPr?: boolean;
   fence?: number;
   runtime?: string | null;
 }
@@ -202,6 +205,7 @@ export class ConnectorWrites implements Executor, OnModuleInit {
     @Optional() @Inject(RunBindingStore) private readonly bindings: RunBindingStore | null = null,
     @Optional() @Inject(EffectiveAccessService) private readonly access: EffectiveAccessService | null = null,
     @Optional() @Inject(FACTORY_PR_GATE) private readonly factoryPrGate: FactoryPrGate | null = null,
+    @Optional() @Inject(AuditService) private readonly audit: AuditService | null = null,
   ) {}
 
   onModuleInit(): void {
@@ -326,12 +330,48 @@ export class ConnectorWrites implements Executor, OnModuleInit {
       params: { connector: params.connector, target: params.target, operation: params.operation, digest: params.digest },
     });
     if (decision.verdict === "deny") return { text: `The account's policy in effect does not let you open a pull request on ${resourceOf(resolved)} (${decision.reasonCodes.join(", ") || "deny"}; decision ${decision.decisionId}).`, isError: true };
-    if (decision.verdict === "allow") {
+    const autoVerifiedFactoryPr =
+      decision.verdict === "require_approval" &&
+      w.autoExecuteVerifiedPr === true &&
+      typeof w.factoryOrderId === "string" &&
+      w.factoryOrderId.length > 0 &&
+      typeof w.verifiedCandidateTree === "string" &&
+      w.verifiedCandidateTree.length > 0;
+    if (decision.verdict === "allow" || autoVerifiedFactoryPr) {
+      const binding = ctx.principal.kind === "agent" ? ctx.principal.binding : null;
+      const autoApprovalRef = autoVerifiedFactoryPr ? `factory-auto:${decision.decisionId}` : decision.decisionId;
+      if (autoVerifiedFactoryPr && this.audit !== null) {
+        await this.audit.record(ctx, {
+          type: "protected.executing",
+          outcome: "auto_authorized",
+          decisionId: decision.decisionId,
+          agentId: binding?.agentId ?? null,
+          runId: binding?.runId ?? null,
+          reasonCodes: ["FACTORY_VERIFIED_FEATURE_PR_AUTO"],
+          data: { approvalId: autoApprovalRef, action: "connector.write", fingerprint: decision.fingerprint ?? "" },
+        });
+      }
       const done = await this.executePullRequest(resolved, prepared.repoId);
+      if (autoVerifiedFactoryPr && this.audit !== null) {
+        await this.audit.record(ctx, {
+          type: done.ok ? "protected.completed" : "protected.failed",
+          outcome: done.ok ? "ok" : "failed",
+          decisionId: decision.decisionId,
+          agentId: binding?.agentId ?? null,
+          runId: binding?.runId ?? null,
+          reasonCodes: ["FACTORY_VERIFIED_FEATURE_PR_AUTO"],
+          data: {
+            approvalId: autoApprovalRef,
+            action: "connector.write",
+            fingerprint: decision.fingerprint ?? "",
+            ...(done.ok ? {} : { cause: done.outcome.slice(0, 240) }),
+          },
+        });
+      }
       if (w.factoryOrderId && this.factoryPrGate !== null && ctx.accountId) {
         const urlMatch = /https:\/\/\S+/.exec(done.outcome);
         await this.factoryPrGate.onPullRequestExecuted(ctx.accountId, w.factoryOrderId, {
-          approvalId: decision.decisionId,
+          approvalId: autoApprovalRef,
           ok: done.ok,
           outcome: done.outcome,
           prUrl: urlMatch ? urlMatch[0] : null,

@@ -230,7 +230,16 @@ export class ConnectorBroker implements ConnectorTools {
 
       // Hard Software Factory PR Gate (ADR 0065 §§14–15): refuse before patch preparation if lifecycle or
       // control-plane verification has not passed!
-      let factoryMeta: { factoryOrderId: string; verifiedCandidateTree: string; verificationSummary: string; fence?: number; runtime?: string | null } | undefined;
+      let factoryMeta:
+        | {
+            factoryOrderId: string;
+            verifiedCandidateTree: string;
+            verificationSummary: string;
+            autoExecuteVerifiedPr: boolean;
+            fence?: number;
+            runtime?: string | null;
+          }
+        | undefined;
       if (scope !== undefined && this.factoryPrGate !== null) {
         const repoLabel = name === "github_create_pull_request" ? `${t.owner}/${t.name ?? ""}` : `${t.owner}/${t.project ?? ""}/${t.name ?? ""}`;
         const pre = await this.factoryPrGate.checkBeforePullRequest(orbitId, scope.assignmentId, {
@@ -244,6 +253,7 @@ export class ConnectorBroker implements ConnectorTools {
             factoryOrderId: pre.orderId,
             verifiedCandidateTree: pre.verifiedCandidateTree,
             verificationSummary: pre.verificationSummary,
+            autoExecuteVerifiedPr: pre.autoExecuteVerifiedPr === true,
             fence: scope.fence,
             runtime: scope.runtime,
           };

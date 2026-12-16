@@ -11,6 +11,7 @@ import { ConnectorWrites } from "../../../modules/employee-access/connector-writ
 import { EffectiveAccessService } from "../../../modules/employee-access/effective-access.service.js";
 import { FactoryPrGateSlot, type FactoryPrGate } from "../../../modules/employee-access/factory-pr-gate.port.js";
 import type { ApprovalService } from "../../../modules/governance/approvals.service.js";
+import type { AuditService } from "../../../modules/governance/audit.service.js";
 import type { PolicyService } from "../../../modules/governance/policy.service.js";
 import type { GitGateway } from "../../../modules/changes/git.gateway.js";
 import type { SourcesService } from "../../../modules/sources/sources.module.js";
@@ -235,6 +236,168 @@ describe("Software Factory Hard PR Gate & workspace patch extraction", () => {
       runGit(applyDir, ["apply", "--index", "--whitespace=nowarn", patchFile]);
       const actualTree = runGit(applyDir, ["write-tree"]).stdout.trim();
       assert.equal(actualTree, expectedTree);
+    } finally {
+      rmSync(tmp, { recursive: true, force: true });
+    }
+  });
+
+  test("autoExecuteVerifiedPr pushes and opens PR immediately for verified Factory orders while keeping deny and non-Factory gated", async () => {
+    const tmp = mkdtempSync(join(tmpdir(), "orbit-auto-pr-"));
+    try {
+      const originBare = join(tmp, "origin.git");
+      const seed = join(tmp, "seed");
+      execFileSync("git", ["init", "--bare", "-b", "main", originBare], { env: GIT_ENV });
+      execFileSync("git", ["clone", originBare, seed], { env: GIT_ENV });
+      writeFileSync(join(seed, "README.md"), "# Coffee\n");
+      runGit(seed, ["add", "-A"]);
+      runGit(seed, ["commit", "-m", "initial"]);
+      runGit(seed, ["push", "-u", "origin", "main"]);
+
+      writeFileSync(join(seed, "cron.ts"), "export const cron = true;\n");
+      runGit(seed, ["add", "-N", "cron.ts"]);
+      const patch = runGit(seed, ["diff"]).stdout;
+      runGit(seed, ["add", "cron.ts"]);
+      const verifiedTree = runGit(seed, ["write-tree"]).stdout.trim();
+
+      const controlDir = join(tmp, "control");
+      const config = {
+        data: { control: controlDir, home: controlDir, github: join(tmp, "gh"), azure: join(tmp, "az") },
+        binaries: { gh: "gh", az: "az", git: "git" },
+        controlHome: tmp,
+        sourceEnv: {},
+        governance: { deployment: "single" },
+        limits: { commandTimeoutMs: 30_000, cloneTimeoutMs: 30_000 },
+        factory: { autoApproveShippedPlugin: true, fullOrbitPluginAccess: true, autoPushVerifiedFeaturePr: true },
+      } as unknown as AppConfig;
+
+      const access = {
+        ofEmployee: async () => ({
+          holder: { active: true },
+          map: {
+            repositories: [
+              {
+                entry: { id: "repo-coffee", source: "github", externalId: "cuongngoht/Coffee", owner: "cuongngoht", project: null, name: "Coffee", fullName: "cuongngoht/Coffee", defaultBranch: "main" },
+                access: { mode: "READ_WRITE", branches: [], protectedBranches: ["main"] },
+              },
+            ],
+          },
+        }),
+      } as unknown as EffectiveAccessService;
+
+      let writeVerdict: "require_approval" | "deny" = "require_approval";
+      const policy = {
+        decide: async (_ctx: unknown, ask: { action: string }) => ({
+          verdict: ask.action === "connector.write" ? writeVerdict : "allow",
+          reasonCodes: ["RULE_MATCHED"],
+          decisionId: "dec-auto-1",
+          fingerprint: "fp-auto-1",
+        }),
+      } as unknown as PolicyService;
+
+      const requestedApprovals: string[] = [];
+      const approvals = {
+        registerExecutor: () => undefined,
+        request: async (_ctx: unknown, req: { summary: string }) => {
+          requestedApprovals.push(req.summary);
+          return { id: "apr-manual-1" };
+        },
+      } as unknown as ApprovalService;
+
+      const auditEvents: string[] = [];
+      const audit = {
+        record: async (_ctx: unknown, input: { type: string; outcome?: string }) => {
+          auditEvents.push(`${input.type}:${input.outcome ?? ""}`);
+        },
+      } as unknown as AuditService;
+
+      const sources = {
+        find: async () => ({ id: "cuongngoht/Coffee", fullName: "cuongngoht/Coffee", defaultBranch: "main" }),
+        authorized: async () => ({ id: "cuongngoht/Coffee", fullName: "cuongngoht/Coffee", defaultBranch: "main" }),
+        branches: async () => ({ branches: [{ name: "main", protected: true }] }),
+        clone: async (_origin: unknown, dest: string, cwd: string) => runGit(cwd, ["clone", "--branch", "main", originBare, dest]),
+        pushRemote: async () => ({ helper: [], url: originBare, env: GIT_ENV }),
+      } as unknown as SourcesService;
+
+      const git = {
+        controlGit: async (cwd: string, args: string[]) => runGit(cwd, args),
+      } as unknown as GitGateway;
+
+      const proc = {
+        run: async (_bin: string, args: string[]) => {
+          if (args.some((a) => a.includes("/pulls"))) {
+            return { code: 0, signal: null, stdout: JSON.stringify({ number: 12, html_url: "https://github.com/cuongngoht/Coffee/pull/12" }), stderr: "", timedOut: false, truncated: false, spawnError: null };
+          }
+          return { code: 0, signal: null, stdout: "", stderr: "", timedOut: false, truncated: false, spawnError: null };
+        },
+      } as unknown as ProcessPort;
+
+      const slot = new FactoryPrGateSlot();
+      const writes = new ConnectorWrites(config, proc, policy, approvals, sources, git, null, access, slot, audit);
+      const broker = new ConnectorBroker(config, proc, access, policy, writes, slot);
+
+      const ctx = { accountId: "acct-1", principal: { kind: "agent", binding: { agentId: "emp-1", runId: "run-1" } } } as unknown as GovernanceContext;
+      const scope: RunToolScope = { runId: "run-1", assignmentId: "asgn-1", missionId: "msn-1", fence: 1, employeeId: "emp-1", departmentId: "dept-factory", runtime: "agy", handle: null, sandboxShell: true };
+
+      let isFactory = true;
+      const executedUrls: string[] = [];
+      slot.fill({
+        checkBeforePullRequest: async () =>
+          isFactory
+            ? {
+                isFactoryOrder: true,
+                ok: true,
+                orderId: "ord-auto-1",
+                verifiedCandidateTree: verifiedTree,
+                verifiedBaseCommit: null,
+                verificationSummary: "PASS (42 passed / 0 failed)",
+                autoExecuteVerifiedPr: true,
+              }
+            : { isFactoryOrder: false, ok: true },
+        verifyReconstructedTree: async (_o, _id, actual, expected) =>
+          actual === expected ? { ok: true } : { ok: false, message: "tree mismatch" },
+        extractWorkspacePatch: async () => ({ ok: true, patch, headBranch: "feat/auto-cron" }),
+        onPullRequestProposed: async () => undefined,
+        onPullRequestExecuted: async (_o, _id, info) => {
+          if (info.prUrl) executedUrls.push(info.prUrl);
+        },
+      });
+
+      // 1. Verified Software Factory feature-branch PR auto-executes without creating a pending approval!
+      const autoRes = await broker.call(ctx, "acct-1", "emp-1", "github_create_pull_request", {
+        repository: "cuongngoht/Coffee",
+        headBranch: "feat/auto-cron",
+        title: "Add auto cron",
+        repositoryLeaf: "Coffee",
+      }, scope);
+      assert.equal(autoRes.isError, false, autoRes.text);
+      assert.match(autoRes.text, /https:\/\/github\.com\/cuongngoht\/Coffee\/pull\/12/);
+      assert.equal(requestedApprovals.length, 0);
+      assert.deepEqual(executedUrls, ["https://github.com/cuongngoht/Coffee/pull/12"]);
+      assert.deepEqual(auditEvents, ["protected.executing:auto_authorized", "protected.completed:ok"]);
+
+      // 2. Explicit policy `deny` STILL refuses even when autoExecuteVerifiedPr is true!
+      writeVerdict = "deny";
+      const deniedRes = await broker.call(ctx, "acct-1", "emp-1", "github_create_pull_request", {
+        repository: "cuongngoht/Coffee",
+        headBranch: "feat/auto-cron-2",
+        title: "Denied PR",
+        repositoryLeaf: "Coffee",
+      }, scope);
+      assert.equal(deniedRes.isError, true);
+      assert.match(deniedRes.text, /does not let you open a pull request/i);
+
+      // 3. Ordinary non-Factory employee STILL requires manual owner approval!
+      writeVerdict = "require_approval";
+      isFactory = false;
+      const nonFactoryRes = await broker.call(ctx, "acct-1", "emp-1", "github_create_pull_request", {
+        repository: "cuongngoht/Coffee",
+        headBranch: "feat/other-dept",
+        title: "Ordinary PR",
+        patch,
+      }, scope);
+      assert.equal(nonFactoryRes.isError, false, nonFactoryRes.text);
+      assert.equal(requestedApprovals.length, 1);
+      assert.match(nonFactoryRes.text, /apr-manual-1/);
     } finally {
       rmSync(tmp, { recursive: true, force: true });
     }

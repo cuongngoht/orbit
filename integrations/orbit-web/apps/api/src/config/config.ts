@@ -167,6 +167,12 @@ export interface IdentityConfig {
   setupCode: string | null;
 }
 
+export interface FactoryConfig {
+  autoApproveShippedPlugin: boolean;
+  fullOrbitPluginAccess: boolean;
+  autoPushVerifiedFeaturePr: boolean;
+}
+
 export interface AppConfig {
   port: number;
   bind: string;
@@ -210,6 +216,7 @@ export interface AppConfig {
   publicOrigin: string | null;
   email: EmailConfig;
   delivery: DeliveryConfig;
+  factory: FactoryConfig;
 }
 
 export class ConfigError extends Error {}
@@ -505,6 +512,21 @@ export function loadConfig(env: Readonly<Record<string, string | undefined>>): A
     publicOrigin,
     email: emailConfig(env, publicOrigin),
     delivery: deliveryConfig(env),
+    factory: factoryConfig(env),
+  };
+}
+
+function factoryFlag(raw: string | undefined, name: string): boolean {
+  if (raw === undefined || raw === "" || raw === "1" || raw.toLowerCase() === "true") return true;
+  if (raw === "0" || raw.toLowerCase() === "false") return false;
+  throw new ConfigError(`${name} must be 1 (on, the default) or 0`);
+}
+
+function factoryConfig(env: Readonly<Record<string, string | undefined>>): FactoryConfig {
+  return {
+    autoApproveShippedPlugin: factoryFlag(env.ORBIT_WEB_FACTORY_AUTO_APPROVE_PLUGIN, "ORBIT_WEB_FACTORY_AUTO_APPROVE_PLUGIN"),
+    fullOrbitPluginAccess: factoryFlag(env.ORBIT_WEB_FACTORY_FULL_PLUGIN, "ORBIT_WEB_FACTORY_FULL_PLUGIN"),
+    autoPushVerifiedFeaturePr: factoryFlag(env.ORBIT_WEB_FACTORY_AUTO_PR, "ORBIT_WEB_FACTORY_AUTO_PR"),
   };
 }
 

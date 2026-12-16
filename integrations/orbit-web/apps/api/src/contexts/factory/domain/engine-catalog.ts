@@ -501,6 +501,8 @@ const TASK_ID = /^tsk-[a-f0-9]{12}$/;
 const LOG_REF = /^(chk|sbx)-\d{1,6}$/;
 const SKILL_NAME = /^[a-z0-9][a-z0-9-]{0,63}$/;
 const SKILL_FILE = /^[A-Za-z0-9._-]+(?:\/[A-Za-z0-9._-]+)*\.md$/;
+const AGENT_FILE = /^[a-z0-9][a-z0-9_-]{0,80}(?:\.md)?$/i;
+const CLI_SCRIPT = /^[a-z0-9][a-z0-9._-]{0,80}\.mjs$/i;
 // eslint-disable-next-line no-control-regex -- reject NUL and ASCII control chars in parameters
 const CONTROL = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/;
 
@@ -523,6 +525,77 @@ export function validateEngineSkillRequest(raw: Record<string, unknown>): { ok: 
     return { ok: false, message: "file must be a relative Markdown path inside the skill directory (e.g. SKILL.md, protocol.md, references/tools.md)." };
   }
   return { ok: true, skill, file };
+}
+
+export function validateEngineAgentRequest(raw: Record<string, unknown>): { ok: true; file: string } | { ok: false; message: string } {
+  const unknown = Object.keys(raw).filter((k) => k !== "agent");
+  if (unknown.length > 0) return { ok: false, message: `Unexpected argument(s) for orbit_engine_agent: ${unknown.join(", ")}.` };
+  const agent = typeof raw.agent === "string" ? raw.agent.trim() : "";
+  if (!AGENT_FILE.test(agent) || agent.includes("..") || agent.includes("/")) {
+    return { ok: false, message: "agent must name a shipped Orbit Plugin agent Markdown file (e.g. orbit-engineering-agent or orbit-qa-agent.md)." };
+  }
+  return { ok: true, file: agent.endsWith(".md") ? agent : `${agent}.md` };
+}
+
+export interface PluginRunResolutionOk {
+  readonly ok: true;
+  readonly script: string;
+  readonly args: string[];
+  readonly cwd: string;
+  readonly stdin?: string;
+  readonly timeoutMs: number;
+}
+
+export function validatePluginRunRequest(
+  raw: Record<string, unknown>,
+): PluginRunResolutionOk | { ok: false; code: "invalid_arguments"; message: string } {
+  const allowedKeys = new Set(["script", "args", "cwd", "stdin", "timeout_seconds"]);
+  const unknown = Object.keys(raw).filter((k) => !allowedKeys.has(k));
+  if (unknown.length > 0) {
+    return { ok: false, code: "invalid_arguments", message: `Unexpected argument(s) for orbit_plugin_run: ${unknown.join(", ")}.` };
+  }
+  const rawScript = typeof raw.script === "string" ? raw.script.trim().replace(/^cli\//, "") : "";
+  if (!CLI_SCRIPT.test(rawScript) || rawScript.includes("..") || rawScript.includes("/")) {
+    return { ok: false, code: "invalid_arguments", message: "script must name a CLI script inside Orbit Plugin's cli/ directory (e.g. architecture.mjs, qa-plan.mjs, autonomous-engineering.mjs)." };
+  }
+  const args: string[] = [];
+  if (raw.args !== undefined && raw.args !== null) {
+    if (!Array.isArray(raw.args) || raw.args.length > 64) {
+      return { ok: false, code: "invalid_arguments", message: "args must be an array of at most 64 string arguments." };
+    }
+    for (const item of raw.args) {
+      if (typeof item !== "string" || item.includes("\0") || item.length > 4096) {
+        return { ok: false, code: "invalid_arguments", message: "Every argument in args must be a string without NUL bytes (<= 4096 chars)." };
+      }
+      args.push(item);
+    }
+  }
+  let cwd = ".";
+  if (raw.cwd !== undefined && raw.cwd !== null && raw.cwd !== "") {
+    if (typeof raw.cwd !== "string" || raw.cwd.length > 256 || raw.cwd.includes("\0")) {
+      return { ok: false, code: "invalid_arguments", message: "cwd must be a path under /work." };
+    }
+    const normalized = raw.cwd.replace(/\/+$/, "") || "/";
+    if (normalized.split("/").includes("..") || !SAFE_CWD.test(normalized)) {
+      return { ok: false, code: "invalid_arguments", message: `cwd "${raw.cwd}" must stay inside /work with safe path segments.` };
+    }
+    cwd = normalized === "/work" ? "." : normalized.slice("/work/".length);
+  }
+  let stdin: string | undefined;
+  if (raw.stdin !== undefined && raw.stdin !== null) {
+    if (typeof raw.stdin !== "string" || raw.stdin.includes("\0") || raw.stdin.length > 128 * 1024) {
+      return { ok: false, code: "invalid_arguments", message: "stdin must be a string without NUL bytes (<= 128 KiB)." };
+    }
+    stdin = raw.stdin;
+  }
+  let timeoutMs = 120_000;
+  if (raw.timeout_seconds !== undefined && raw.timeout_seconds !== null) {
+    if (typeof raw.timeout_seconds !== "number" || !Number.isInteger(raw.timeout_seconds) || raw.timeout_seconds < 1 || raw.timeout_seconds > 300) {
+      return { ok: false, code: "invalid_arguments", message: "timeout_seconds must be an integer between 1 and 300." };
+    }
+    timeoutMs = raw.timeout_seconds * 1000;
+  }
+  return { ok: true, script: rawScript, args, cwd, ...(stdin !== undefined ? { stdin } : {}), timeoutMs };
 }
 
 function resolveParams(spec: EngineCommandSpec, rawParams: unknown): { ok: true; argvTail: string[]; stdin?: string } | { ok: false; code: "invalid_arguments" | "forbidden_action"; message: string } {

@@ -20,7 +20,7 @@ import {
   tokens,
 } from "@fluentui/react-components";
 import { Add16Regular, CheckmarkCircle16Regular, Database16Regular, Delete16Regular, PlugConnected16Regular, ShieldCheckmark16Regular } from "@fluentui/react-icons";
-import type { CompanyAccess, ProjectBindingView } from "@orbit-web/contracts";
+import type { CompanyAccess, FactoryEngineStatusView, ProjectBindingView } from "@orbit-web/contracts";
 import { useState } from "react";
 import { useResource } from "../../hooks/useResource";
 import { errorText } from "../../services/api";
@@ -132,6 +132,7 @@ export function FactoryGovernancePanel() {
   const capabilities = useResource<FactoryCapabilityView[]>((signal) => factoryApi.listCapabilitiesOptional(signal), []);
   const pipelines = useResource<FactoryPipelineView[]>((signal) => factoryApi.listPipelinesOptional(signal), []);
   const databases = useResource<FactoryDatabaseView[]>((signal) => factoryApi.listDatabasesOptional(signal), []);
+  const engine = useResource<FactoryEngineStatusView | null>((signal) => factoryApi.engineStatusOptional(signal), []);
   const companyAccess = useResource<CompanyAccess | null>(async (signal) => {
     try {
       return await office.companyAccess(signal);
@@ -268,6 +269,75 @@ export function FactoryGovernancePanel() {
             </Text>
           </div>
         </div>
+
+        {engine.data && typeof engine.data === "object" && engine.data.consent && (
+          <div className={s.subBlock} aria-label="Software Factory Default Orbit Profile">
+            <div className={s.head}>
+              <div className={s.actions}>
+                <ShieldCheckmark16Regular />
+                <Text as="h3" size={300} weight="semibold" className={o.headingReset}>
+                  Software Factory Default Orbit Profile
+                </Text>
+                <Badge size="small" appearance="tint" color={engine.data.consent.matchesInstalled ? "success" : "danger"}>
+                  {engine.data.consent.matchesInstalled
+                    ? engine.data.consent.autoApproved
+                      ? "Auto-approved (Full Access)"
+                      : "Approved (Full Access)"
+                    : "Revoked by owner"}
+                </Badge>
+                {engine.data.defaults?.autoPushVerifiedFeaturePr && (
+                  <Badge size="small" appearance="tint" color="informative">
+                    Auto-PR after Control-Plane PASS
+                  </Badge>
+                )}
+              </div>
+              {engine.data.digest && (
+                <div className={s.actions}>
+                  {engine.data.consent.matchesInstalled ? (
+                    <Button
+                      size="small"
+                      appearance="secondary"
+                      disabled={busyId === "engine-consent"}
+                      onClick={() =>
+                        void runAction(
+                          "engine-consent",
+                          async () => {
+                            await factoryApi.setEngineConsent({ digest: engine.data!.digest!, approved: false, reason: "Revoked by owner in Company Settings" });
+                            engine.reload();
+                          },
+                          "Revoked Software Factory Orbit Plugin access.",
+                        )
+                      }
+                    >
+                      Revoke Orbit Plugin
+                    </Button>
+                  ) : (
+                    <Button
+                      size="small"
+                      appearance="primary"
+                      disabled={busyId === "engine-consent"}
+                      onClick={() =>
+                        void runAction(
+                          "engine-consent",
+                          async () => {
+                            await factoryApi.setEngineConsent({ digest: engine.data!.digest!, approved: true, reason: "Re-approved by owner in Company Settings" });
+                            engine.reload();
+                          },
+                          "Re-approved Software Factory Orbit Plugin access.",
+                        )
+                      }
+                    >
+                      Enable Orbit Plugin
+                    </Button>
+                  )}
+                </div>
+              )}
+            </div>
+            <Text size={200} className={o.muted}>
+              Orbit Plugin v{engine.data.version ?? "unknown"} · {engine.data.cliScripts?.length ?? 0} CLIs · {engine.data.skills?.length ?? 0} skills · {engine.data.agents?.length ?? 0} agents · Scope: Software Factory only (Chat &amp; other departments unchanged). Default/protected branches (main) and production deployments remain protected.
+            </Text>
+          </div>
+        )}
 
         <div className={`${s.tabStrip} orbit-hscroll`}>
           <TabList size="small" selectedValue={tab} onTabSelect={(_, d) => setTab(d.value as HubTab)} aria-label="Software Factory governance sections">

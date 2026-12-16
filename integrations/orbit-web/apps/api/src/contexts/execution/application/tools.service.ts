@@ -358,7 +358,7 @@ export class ToolsService {
         return { text: `Edited ${p}.`, isError: false };
       }
       case "shell":
-        return this.shell(run, h, args);
+        return this.shell(run, h, args, scope);
       case "submit_handoff":
         return this.submit(run, h, args, this.actorOf(run, governance));
       case "delegate":
@@ -498,13 +498,20 @@ export class ToolsService {
     return r === null ? null : String(r.id);
   }
 
-  private async shell(run: RunRecord, h: AttemptHandle, args: Record<string, unknown>): Promise<ToolAnswer> {
+  private async shell(run: RunRecord, h: AttemptHandle, args: Record<string, unknown>, scope: RunToolScope): Promise<ToolAnswer> {
     if (run.sandbox?.shell !== true) return { text: `The shell is not available in this attempt: ${run.sandbox?.detail ?? "the sandbox was not attested for it"}. Use the file tools.`, isError: true };
     const command = text(args.command, "command", 64 * 1024);
     const cwd = args.cwd === undefined ? "/work" : pathOf(args.cwd, false);
     if (!(cwd === "/work" || cwd.startsWith("/work/"))) throw invalid("bad_path", "The shell runs in /work or a directory under it.");
     const timeout = typeof args.timeout_seconds === "number" ? Math.min(3600, Math.max(1, Math.floor(args.timeout_seconds))) : 600;
-    const r = await this.provider!.exec(h, { argv: ["bash", "-lc", command], cwd: cwd === "/work" ? "." : cwd.slice("/work/".length), timeoutMs: timeout * 1000, maxOutputBytes: MAX_OUTPUT });
+    const extraEnv = this.connectors?.shellEnv ? await this.connectors.shellEnv(run.orbitId, run.employeeId, scope) : null;
+    const r = await this.provider!.exec(h, {
+      argv: ["bash", "-lc", command],
+      cwd: cwd === "/work" ? "." : cwd.slice("/work/".length),
+      ...(extraEnv !== null ? { env: extraEnv } : {}),
+      timeoutMs: timeout * 1000,
+      maxOutputBytes: MAX_OUTPUT,
+    });
     const status = r.timedOut ? "timed out" : r.signal !== null ? `stopped by ${r.signal}` : `exit code ${r.code}`;
     return { text: `${status}${r.truncated ? " (output cut)" : ""}\n--- stdout ---\n${r.stdout}\n--- stderr ---\n${r.stderr}`, isError: r.code !== 0 };
   }

@@ -145,16 +145,22 @@ describe("F4a — shared governed Orbit Engine bridge, consent & collision prote
     // (substituting /opt/orbit/engine -> engineCopyDir) and also verify redaction on secret-like output.
     const observedArgvs: string[][] = [];
     const observedExecEnvs: Record<string, string | undefined>[] = [];
+    const fullPluginRoot = orbitPluginDir();
     sandbox.exec_ = (req) => {
       observedArgvs.push([...req.argv]);
       observedExecEnvs.push({ ...(req.env ?? {}) });
-      const rewritten = req.argv.map((a) => a.replace(/^\/opt\/orbit\/engine\//, `${engineCopyDir}/`));
+      const rewritten = req.argv.map((a) =>
+        a
+          .replace(/^\/opt\/orbit\/engine\//, `${engineCopyDir}/`)
+          .replace(/^\/opt\/orbit\/plugin\//, `${fullPluginRoot}/`),
+      );
       const r = spawnSync(rewritten[0] as string, rewritten.slice(1), {
         cwd: workDir,
         encoding: "utf8",
         env: {
           PATH: process.env.PATH ?? "/usr/bin:/bin",
           HOME: storeDir,
+          ORBIT_PLUGIN_DIR: fullPluginRoot,
           ORBIT_STORE_DIR: storeDir,
           ORBIT_HOST: req.env?.ORBIT_HOST ?? "claude",
           ORBIT_HOST_PROTOCOL: req.env?.ORBIT_HOST_PROTOCOL ?? "1",
@@ -179,6 +185,8 @@ describe("F4a — shared governed Orbit Engine bridge, consent & collision prote
       listedTools: string[];
       catalogOk: boolean;
       skillOk: boolean;
+      agentOk: boolean;
+      pluginRunExec: { text: string; isError: boolean };
       dslExec: { text: string; isError: boolean };
       runtimeExec: { text: string; isError: boolean };
       contextExec: { text: string; isError: boolean };
@@ -201,6 +209,8 @@ describe("F4a — shared governed Orbit Engine bridge, consent & collision prote
 
         const catalog = await t.call("orbit_engine_catalog", {});
         const skill = await t.call("orbit_engine_skill", { skill: "orbit-develop", file: "SKILL.md" });
+        const agent = await t.call("orbit_engine_agent", { agent: "orbit-engineering-agent" });
+        const pluginRunExec = await t.call("orbit_plugin_run", { script: "query.mjs", args: ["dsl", "--json"] });
         const dslExec = await t.call("orbit_engine_exec", { command_id: "engine.discovery.dsl", version: "1.0.0" });
         const runtimeExec = await t.call("orbit_engine_exec", { command_id: "engine.runtime.discover", version: "1.0.0" });
         const contextExec = await t.call("orbit_engine_exec", { command_id: "engine.context.for_task", version: "1.0.0", params: { task: "Inspect DSL" } });
@@ -210,8 +220,10 @@ describe("F4a — shared governed Orbit Engine bridge, consent & collision prote
 
         bridgeObservations.push({
           listedTools,
-          catalogOk: !catalog.isError && catalog.text.includes("engine.discovery.dsl"),
+          catalogOk: !catalog.isError && catalog.text.includes("engine.discovery.dsl") && catalog.text.includes("autoApproveShippedPlugin"),
           skillOk: !skill.isError && skill.text.includes("orbit-develop"),
+          agentOk: !agent.isError && agent.text.includes("orbit-engineering-agent"),
+          pluginRunExec,
           dslExec,
           runtimeExec,
           contextExec,
@@ -289,12 +301,16 @@ describe("F4a — shared governed Orbit Engine bridge, consent & collision prote
     assert.ok(!obs.cliArgs.includes("--plugin-dir"), `model plane must not load native plugin: ${obs.cliArgs.join(" ")}`);
     assert.ok(obs.listedTools.includes("orbit_engine_catalog"));
     assert.ok(obs.listedTools.includes("orbit_engine_skill"));
+    assert.ok(obs.listedTools.includes("orbit_engine_agent"));
     assert.ok(obs.listedTools.includes("orbit_engine_exec"));
+    assert.ok(obs.listedTools.includes("orbit_plugin_run"));
     assert.ok(obs.listedTools.includes("factory_verify_candidate"));
     assert.equal(obs.catalogOk, true);
     assert.equal(obs.skillOk, true);
+    assert.equal(obs.agentOk, true);
 
-    // Real Engine commands (including runtime.discover and context.for_task without control-server/) executed cleanly!
+    // Real Engine commands (including full orbit_plugin_run, runtime.discover and context.for_task) executed cleanly!
+    assert.equal(obs.pluginRunExec.isError, false, obs.pluginRunExec.text);
     assert.equal(obs.dslExec.isError, false, obs.dslExec.text);
     assert.equal(obs.runtimeExec.isError, false, obs.runtimeExec.text);
     assert.equal(obs.contextExec.isError, false, obs.contextExec.text);
@@ -312,21 +328,22 @@ describe("F4a — shared governed Orbit Engine bridge, consent & collision prote
     assert.match(obs.badVersionExec.text, /version_mismatch/);
     assert.equal(obs.traversalExec.isError, true);
     assert.match(obs.traversalExec.text, /invalid_arguments/);
-    // Only the three valid Engine commands invoked sandbox.exec!
-    assert.equal(observedArgvs.length, 3);
+    // Exactly 4 valid Engine/Plugin commands invoked sandbox.exec (1 orbit_plugin_run + 3 orbit_engine_exec)!
+    assert.equal(observedArgvs.length, 4);
     assert.equal(observedArgvs[0]?.[0], "node");
     assert.match(observedArgvs[0]?.[1] ?? "", /cli\/query\.mjs$/);
+    assert.equal(observedExecEnvs[0]?.ORBIT_PLUGIN_DIR, "/opt/orbit/plugin");
     assert.equal(observedExecEnvs[0]?.ORBIT_STORE_DIR, "/work/.orbit");
     assert.equal(observedExecEnvs[0]?.ORBIT_HOST, "claude");
     assert.equal(observedExecEnvs[0]?.ORBIT_HOST_PROTOCOL, "1");
     assert.match(observedExecEnvs[0]?.ORBIT_SESSION ?? "", /^claude:[0-9a-f]{16}$/);
-    assert.match(observedExecEnvs[0]?.NODE_OPTIONS ?? "", /control-server\/src\/runtime\.mjs/);
+    assert.match(observedExecEnvs[1]?.NODE_OPTIONS ?? "", /control-server\/src\/runtime\.mjs/);
 
     // Receipts are persisted in factory.engine_receipts and visible on GET /api/factory/orders/:id!
     const orderRes = await b.get(`/api/factory/orders/${transferred.order.id}`);
     assert.equal(orderRes.status, 200);
     const order = orderRes.body as FactoryOrderView;
-    assert.equal(order.receipts.length, 6); // 3 ok + 3 refused receipts
+    assert.equal(order.receipts.length, 7); // 4 ok + 3 refused receipts
 
     // Verify resolved run execution profile recorded orbitPlugin: false.
     const runs = await h.sql("SELECT resolved FROM workforce.runs WHERE account_id = $1 AND assignment_id = $2", [h.accountId as string, transferred.assignmentId]);
@@ -391,6 +408,8 @@ describe("F4a — shared governed Orbit Engine bridge, consent & collision prote
     await eventually(async () => (await b.get(`/api/missions/${mId}`)).body as MissionDetail, (d) => d.assignments.some((a) => a.state === "AWAITING_ACCEPTANCE"), 15_000);
 
     assert.ok(!nonFactoryListed.includes("orbit_engine_exec"));
+    assert.ok(!nonFactoryListed.includes("orbit_plugin_run"));
+    assert.ok(!nonFactoryListed.includes("orbit_engine_agent"));
     assert.ok(!nonFactoryListed.includes("orbit_engine_catalog"));
     assert.equal(nonFactoryCalls.length, 1);
     assert.equal(nonFactoryCalls[0]?.isError, true);

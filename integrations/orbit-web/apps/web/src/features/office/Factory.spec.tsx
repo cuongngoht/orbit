@@ -559,4 +559,56 @@ describe("F11 Software Factory UX & Accessibility", () => {
     // Ensure raw patch is NOT dumped as a params table row
     expect(screen.queryByRole("cell", { name: "patch" })).toBeNull();
   });
+
+  it("renders Software Factory Default Orbit Profile with auto-approved full access and auto-PR badges in FactoryGovernancePanel", async () => {
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+      const url = String(input);
+      if (url.endsWith("/api/factory/bindings")) return jsonResponse([]);
+      if (url.endsWith("/api/factory/capabilities")) return jsonResponse([]);
+      if (url.endsWith("/api/factory/pipelines")) return jsonResponse([]);
+      if (url.endsWith("/api/factory/databases")) return jsonResponse([]);
+      if (url.endsWith("/api/company/access")) return jsonResponse({ repositories: [] });
+      if (url.endsWith("/api/factory/engine")) {
+        return jsonResponse({
+          installed: true,
+          version: "0.6.0",
+          commit: "a971a120",
+          digest: "b".repeat(64),
+          fileCount: 1350,
+          manifestPresent: true,
+          manifestValid: true,
+          manifestError: null,
+          hooksExcluded: true,
+          cliScripts: ["architecture.mjs", "qa-plan.mjs", "orbit.mjs"],
+          skills: ["orbit-develop", "orbit-engineer"],
+          agents: ["orbit-engineering-agent.md"],
+          defaults: {
+            scope: "software_factory_only",
+            autoApproveShippedPlugin: true,
+            fullOrbitPluginAccess: true,
+            autoPushVerifiedFeaturePr: true,
+            protectedBoundariesPreserved: true,
+          },
+          consent: {
+            approved: true,
+            autoApproved: true,
+            approvedDigest: "b".repeat(64),
+            matchesInstalled: true,
+            decidedBy: "system:factory-defaults",
+            decidedAt: null,
+            revokedAt: null,
+            reason: "Auto-approved by Software Factory default Orbit Plugin configuration.",
+          },
+          commands: [],
+        });
+      }
+      return jsonResponse({}, 404);
+    });
+
+    wrap(<FactoryGovernancePanel />);
+    expect(await screen.findByText(/Software Factory Default Orbit Profile/i)).toBeTruthy();
+    expect(screen.getByText(/Auto-approved \(Full Access\)/i)).toBeTruthy();
+    expect(screen.getByText(/Auto-PR after Control-Plane PASS/i)).toBeTruthy();
+    expect(screen.getByText(/3 CLIs · 2 skills · 1 agents/i)).toBeTruthy();
+  });
 });

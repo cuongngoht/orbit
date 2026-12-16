@@ -13,6 +13,7 @@ export type FactoryPrPrecheckResult =
       readonly verifiedCandidateTree: string;
       readonly verifiedBaseCommit: string | null;
       readonly verificationSummary: string;
+      readonly autoExecuteVerifiedPr?: boolean;
     }
   | {
       readonly isFactoryOrder: true;

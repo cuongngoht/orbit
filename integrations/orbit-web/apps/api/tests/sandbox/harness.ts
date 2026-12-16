@@ -4,12 +4,12 @@
 // credential, one stand-in origin behind it), and a database stand-in on a network no attempt joins. Every name carries
 // the run's prefix, so nothing a person runs is touched.
 //
-// Images: the `workstation` and `storage-helper` targets of docker/Dockerfile are built (cached by the runtime), and
-// the model plane is a light image with the runner as this tree compiled it -- unless ORBIT_WEB_SANDBOX_TEST_MODEL_PLANE
-// names a model-plane image built from the Dockerfile's own target. ORBIT_WEB_SANDBOX_TEST_BUILD=0 uses what is there.
+// Image: ONE unified Orbit Web image (`docker/Dockerfile`) serves workstation, model-plane, storage-helper and
+// session sandboxes. Set ORBIT_WEB_SANDBOX_TEST_IMAGE to test an already-built image, or ORBIT_WEB_SANDBOX_TEST_BUILD=0
+// to reuse the cached `orbit-web:sandbox-test` tag.
 import { spawnSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
-import { cpSync, existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -23,14 +23,14 @@ import type { AllocatorApi } from "../../src/contexts/execution/infrastructure/s
 export const SOCKET = process.env.ORBIT_WEB_DOCKER_SOCKET ?? "/var/run/docker.sock";
 const WEB = fileURLToPath(new URL("../../../../../", import.meta.url));
 const REPO = join(WEB, "..", "..");
-const COMPILED = fileURLToPath(new URL("../../src/", import.meta.url));
+
+const UNIFIED = process.env.ORBIT_WEB_SANDBOX_TEST_IMAGE ?? "orbit-web:sandbox-test";
 
 export const IMAGES = {
-  workstation: "orbit-web-workstation:sandbox-test",
-  storageHelper: "orbit-web-storage-helper:sandbox-test",
-  modelPlane: process.env.ORBIT_WEB_SANDBOX_TEST_MODEL_PLANE ?? "orbit-web-model-plane:sandbox-test",
-  // A chat's or research run's own sandbox: the Orbit Web image (its runner) -- one built here, or the one named.
-  session: process.env.ORBIT_WEB_SANDBOX_TEST_SESSION ?? "ghcr.io/cuongngoht/orbit-web:0.8.2",
+  workstation: UNIFIED,
+  storageHelper: UNIFIED,
+  modelPlane: process.env.ORBIT_WEB_SANDBOX_TEST_MODEL_PLANE ?? UNIFIED,
+  session: process.env.ORBIT_WEB_SANDBOX_TEST_SESSION ?? process.env.ORBIT_WEB_SANDBOX_TEST_IMAGE ?? "ghcr.io/cuongngoht/orbit-web:0.8.2",
 };
 
 // Null when a runtime answers here; else why the suite is skipped.
@@ -53,27 +53,14 @@ function buildArgs(): string[] {
 
 export async function ensureImages(): Promise<void> {
   const engine = new DockerEngine(SOCKET);
-  const build = process.env.ORBIT_WEB_SANDBOX_TEST_BUILD !== "0";
-  for (const [target, tag] of [["workstation", IMAGES.workstation], ["storage-helper", IMAGES.storageHelper]] as const) {
-    if (build || (await engine.imageInspect(tag)) === null) docker(["build", "-q", "-f", "integrations/orbit-web/docker/Dockerfile", "--target", target, "-t", tag, ...buildArgs(), "."]);
+  if (process.env.ORBIT_WEB_SANDBOX_TEST_IMAGE) {
+    if ((await engine.imageInspect(UNIFIED)) === null) throw new Error(`no image ${UNIFIED}`);
+  } else {
+    const build = process.env.ORBIT_WEB_SANDBOX_TEST_BUILD !== "0";
+    if (build || (await engine.imageInspect(UNIFIED)) === null) docker(["build", "-q", "-f", "integrations/orbit-web/docker/Dockerfile", "-t", UNIFIED, ...buildArgs(), "."]);
   }
-  if (process.env.ORBIT_WEB_SANDBOX_TEST_MODEL_PLANE) {
-    if ((await engine.imageInspect(IMAGES.modelPlane)) === null) throw new Error(`no image ${IMAGES.modelPlane}`);
-    return;
-  }
-  // The light model plane: the runner exactly as this tree compiled it, on the workstation's base, no managed settings.
-  const ctx = mkdtempSync(join(tmpdir(), "model-plane-ctx-"));
-  try {
-    cpSync(join(COMPILED, "runner"), join(ctx, "dist/runner"), { recursive: true });
-    cpSync(join(COMPILED, "infra/process"), join(ctx, "dist/infra/process"), { recursive: true });
-    writeFileSync(join(ctx, "package.json"), '{"type":"module"}\n');
-    writeFileSync(
-      join(ctx, "Dockerfile"),
-      [`FROM ${IMAGES.workstation}`, "USER root", "COPY dist/ /opt/orbit-web/apps/api/dist/", "COPY package.json /opt/orbit-web/apps/api/package.json", "RUN chmod -R a+rX /opt/orbit-web && mkdir -p /connection /workdir /home/orbit && test ! -e /etc/claude-code", "USER 10001:10001", "WORKDIR /workdir", 'CMD ["node", "/opt/orbit-web/apps/api/dist/runner/main.js"]', ""].join("\n"),
-    );
-    docker(["build", "-q", "-t", IMAGES.modelPlane, "."], ctx);
-  } finally {
-    rmSync(ctx, { recursive: true, force: true });
+  if (process.env.ORBIT_WEB_SANDBOX_TEST_MODEL_PLANE && (await engine.imageInspect(IMAGES.modelPlane)) === null) {
+    throw new Error(`no image ${IMAGES.modelPlane}`);
   }
 }
 
@@ -166,11 +153,11 @@ export async function createLab(env: Record<string, string> = {}): Promise<Lab> 
     await engine.networkCreate({ Name: net("db"), Internal: true, Labels: labels });
     await engine.volumeCreate({ Name: net("data"), Labels: labels });
     // Two accounts' connection homes, Orbit Web's (10001), each with its login file.
-    const seed = await runOnce(engine, prefix, { Image: IMAGES.workstation, User: "0:0", Cmd: ["sleep", "120"], Labels: labels, HostConfig: { NetworkMode: "none", Mounts: [{ Type: "volume", Source: net("data"), Target: "/data" }] } }, ["sh", "-c", 'for o in "$1" "$2"; do mkdir -p "/data/connections/$o/conn-1/claude"; printf %s "$3" > "/data/connections/$o/conn-1/claude/.credentials.json"; done; chown -R 10001:10001 /data/connections; chmod -R go-rwx /data/connections; mkdir -p /data/workspaces/chat-a/repository /data/workspaces/chat-b/repository /data/sessions/chat-a /data/orbit/accounts/$1 /data/control/credentials; echo mine > /data/workspaces/chat-a/repository/mine.txt; echo theirs > /data/workspaces/chat-b/repository/theirs.txt; echo secret > /data/control/credentials/key; chown -R 10001:10001 /data/workspaces /data/sessions /data/orbit /data/control', "seed", orbitA, orbitB, credential], { timeoutMs: 60_000, maxOutputBytes: 65536 });
+    const seed = await runOnce(engine, prefix, { Image: IMAGES.workstation, User: "0:0", Entrypoint: [""], Healthcheck: { Test: ["NONE"] }, Cmd: ["sleep", "120"], Labels: labels, HostConfig: { NetworkMode: "none", Mounts: [{ Type: "volume", Source: net("data"), Target: "/data" }] } }, ["sh", "-c", 'for o in "$1" "$2"; do mkdir -p "/data/connections/$o/conn-1/claude"; printf %s "$3" > "/data/connections/$o/conn-1/claude/.credentials.json"; done; chown -R 10001:10001 /data/connections; chmod -R go-rwx /data/connections; mkdir -p /data/workspaces/chat-a/repository /data/workspaces/chat-b/repository /data/sessions/chat-a /data/orbit/accounts/$1 /data/control/credentials; echo mine > /data/workspaces/chat-a/repository/mine.txt; echo theirs > /data/workspaces/chat-b/repository/theirs.txt; echo secret > /data/control/credentials/key; chown -R 10001:10001 /data/workspaces /data/sessions /data/orbit /data/control', "seed", orbitA, orbitB, credential], { timeoutMs: 60_000, maxOutputBytes: 65536 });
     if (seed.code !== 0) throw new Error(`seeding the connections room failed: ${text(seed.stderr)}`);
     // The egress proxy (joined to each attempt's networks by the allocator, as `egress`); the database stand-in alone.
-    const proxy = await engine.containerCreate(net("proxy"), { Image: IMAGES.workstation, User: "20001:20001", Cmd: ["node", "-e", PROXY], Env: [`TOKEN=${runToken}`], Labels: labels, HostConfig: { NetworkMode: net("lab"), Init: true } });
-    const db = await engine.containerCreate(net("db"), { Image: IMAGES.workstation, User: "20001:20001", Cmd: ["node", "-e", "require('net').createServer(s=>s.end('db')).listen(5432)"], Labels: labels, HostConfig: { NetworkMode: net("db"), Init: true } });
+    const proxy = await engine.containerCreate(net("proxy"), { Image: IMAGES.workstation, User: "20001:20001", Entrypoint: [""], Healthcheck: { Test: ["NONE"] }, Cmd: ["node", "-e", PROXY], Env: [`TOKEN=${runToken}`], Labels: labels, HostConfig: { NetworkMode: net("lab"), Init: true } });
+    const db = await engine.containerCreate(net("db"), { Image: IMAGES.workstation, User: "20001:20001", Entrypoint: [""], Healthcheck: { Test: ["NONE"] }, Cmd: ["node", "-e", "require('net').createServer(s=>s.end('db')).listen(5432)"], Labels: labels, HostConfig: { NetworkMode: net("db"), Init: true } });
     if (proxy === null || db === null) throw new Error("the lab's proxy or database container already exists");
     await engine.containerStart(proxy.id);
     await engine.containerStart(db.id);

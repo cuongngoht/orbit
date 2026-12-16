@@ -2,7 +2,7 @@
 // the model plane, and a refusal -- naming the variable -- for anything else.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { controlPlaneOf, loadSandboxConfig, MODEL_PLANE_DEFAULTS, parseControlPlane, parseCpuMillis, parseMiB, SandboxConfigError } from "./sandbox-config.js";
+import { controlPlaneOf, DEFAULT_IMAGE, loadSandboxConfig, MODEL_PLANE_DEFAULTS, parseControlPlane, parseCpuMillis, parseMiB, SandboxConfigError } from "./sandbox-config.js";
 
 test("sizes and CPUs as an operator writes them", () => {
   assert.deepEqual([parseMiB("512", "x"), parseMiB("512m", "x"), parseMiB("20g", "x"), parseMiB("1.5G", "x"), parseMiB("1t", "x"), parseMiB("2GiB", "x")], [512, 512, 20480, 1536, 1048576, 2048]);
@@ -42,6 +42,9 @@ test("defaults: the process provider without an allocator, the container provide
   assert.deepEqual(dev.modelPlane, MODEL_PLANE_DEFAULTS);
   assert.deepEqual([dev.pool.sizeMiB, dev.pool.preallocate, dev.acceptSoftStorage], [20480, true, false]);
   assert.deepEqual(dev.headroom.reserve.cpu, { kind: "share", percent: 10 });
+  assert.deepEqual(dev.images, { workstation: DEFAULT_IMAGE, modelPlane: DEFAULT_IMAGE, storageHelper: DEFAULT_IMAGE, session: DEFAULT_IMAGE });
+  const unified = loadSandboxConfig({ ORBIT_WEB_SANDBOX_IMAGE: "orbit-web:local", ORBIT_WEB_SANDBOX_IMAGE_MODEL_PLANE: "orbit-web:custom-mp" });
+  assert.deepEqual(unified.images, { workstation: "orbit-web:local", modelPlane: "orbit-web:custom-mp", storageHelper: "orbit-web:local", session: "orbit-web:local" });
   const deployed = loadSandboxConfig({ ORBIT_WEB_ALLOCATOR_URL: "http://orbit-allocator:7171", ORBIT_WEB_ACCEPT_SOFT_STORAGE: "1", ORBIT_WEB_MODEL_PLANE_CLAUDE_MEMORY: "2g", ORBIT_WEB_WORKFORCE_POOL_SIZE: "64g", ORBIT_WEB_CAPACITY_RESERVE_MEMORY: "2g" });
   assert.equal(deployed.provider, "container");
   assert.deepEqual(deployed.allocator, { url: "http://orbit-allocator:7171", secretFile: "/run/secrets/orbit-allocator" });
@@ -60,6 +63,7 @@ test("anything else is refused, naming the variable", () => {
   assert.throws(() => loadSandboxConfig({ ORBIT_WEB_SANDBOX: "vm" }), /container or process/);
   assert.throws(() => loadSandboxConfig({ ORBIT_WEB_ALLOCATOR_URL: "https://allocator" }), /http:\/\//);
   assert.throws(() => loadSandboxConfig({ ORBIT_WEB_ALLOCATOR_URL: "http://user:pw@allocator:7171" }), /http:\/\/ origin/);
+  assert.throws(() => loadSandboxConfig({ ORBIT_WEB_SANDBOX_IMAGE: "bad image --privileged" }), /ORBIT_WEB_SANDBOX_IMAGE/);
   assert.throws(() => loadSandboxConfig({ ORBIT_WEB_SANDBOX_IMAGE_WORKSTATION: "bad image --privileged" }), /ORBIT_WEB_SANDBOX_IMAGE_WORKSTATION/);
   assert.throws(() => loadSandboxConfig({ ORBIT_WEB_CONTROL_CONTAINER: "../host" }), /ORBIT_WEB_CONTROL_CONTAINER/);
   assert.throws(() => loadSandboxConfig({ ORBIT_WEB_SANDBOX_HOST: "-bad-" }), /ORBIT_WEB_SANDBOX_HOST/);

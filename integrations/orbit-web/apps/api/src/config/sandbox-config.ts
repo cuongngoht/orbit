@@ -10,10 +10,12 @@
 //   ORBIT_WEB_ALLOCATOR_BIND / _PORT      where the allocator listens (0.0.0.0, 7171): a private network, never published
 //   ORBIT_WEB_DOCKER_SOCKET               the container runtime's socket (the allocator's alone)
 //   ORBIT_WEB_ALLOCATOR_STATE_DIR         the allocator's own records (its last probe)
-//   ORBIT_WEB_SANDBOX_IMAGE_WORKSTATION   the tool plane's image (Dockerfile target `workstation`)
-//   ORBIT_WEB_SANDBOX_IMAGE_MODEL_PLANE   the model plane's image (target `model-plane`)
-//   ORBIT_WEB_SANDBOX_IMAGE_STORAGE_HELPER the storage helper's image (target `storage-helper`)
-//   ORBIT_WEB_SANDBOX_IMAGE_SESSION       a chat's or research run's own sandbox (the Orbit Web image itself)
+//   ORBIT_WEB_SANDBOX_IMAGE               the unified Orbit Web image used for every sandbox role (default
+//                                         ghcr.io/cuongngoht/orbit-web:0.8.2); optional per-role overrides below:
+//   ORBIT_WEB_SANDBOX_IMAGE_WORKSTATION   optional override for the tool plane
+//   ORBIT_WEB_SANDBOX_IMAGE_MODEL_PLANE   optional override for the model plane
+//   ORBIT_WEB_SANDBOX_IMAGE_STORAGE_HELPER optional override for the storage helper
+//   ORBIT_WEB_SANDBOX_IMAGE_SESSION       optional override for chat/research session sandboxes
 //   ORBIT_WEB_SESSION_SANDBOX_CPU / _MEMORY / _PIDS  one such sandbox's limits (default 1 vCPU, 2g, 1024)
 //   ORBIT_WEB_SESSION_SANDBOX_MAX         how many run at once (default 4): a run beyond waits for one to end
 //   ORBIT_WEB_SANDBOX_PREFIX              the prefix of every container and volume the allocator names
@@ -121,11 +123,13 @@ export const MODEL_PLANE_DEFAULTS: Record<RuntimeKind, Amount> = {
 // The default reserve for the OS and the container runtime: a share of the host, never a sample machine's numbers.
 export const DEFAULT_RESERVE_PERCENT = 10;
 
+export const DEFAULT_IMAGE = "ghcr.io/cuongngoht/orbit-web:0.8.2";
+
 export const DEFAULT_IMAGES = {
-  workstation: "ghcr.io/cuongngoht/orbit-web-workstation:0.8.2",
-  modelPlane: "ghcr.io/cuongngoht/orbit-web-model-plane:0.8.2",
-  storageHelper: "ghcr.io/cuongngoht/orbit-web-storage-helper:0.8.2",
-  session: "ghcr.io/cuongngoht/orbit-web:0.8.2",
+  workstation: DEFAULT_IMAGE,
+  modelPlane: DEFAULT_IMAGE,
+  storageHelper: DEFAULT_IMAGE,
+  session: DEFAULT_IMAGE,
 } as const;
 
 export const SESSION_DEFAULTS = { cpuMillis: 1000, memoryMiB: 2048, pids: 1024, max: 4 } as const;
@@ -280,6 +284,7 @@ export function loadSandboxConfig(env: Env): SandboxConfig {
   const cpu = env.ORBIT_WEB_CAPACITY_CPU;
   const memory = env.ORBIT_WEB_CAPACITY_MEMORY;
   const storage = env.ORBIT_WEB_CAPACITY_STORAGE;
+  const unified = image(env.ORBIT_WEB_SANDBOX_IMAGE, DEFAULT_IMAGE, "ORBIT_WEB_SANDBOX_IMAGE");
   return {
     provider,
     allocator: provider === "container" && given(env.ORBIT_WEB_ALLOCATOR_URL) ? { url: allocatorUrl(env.ORBIT_WEB_ALLOCATOR_URL), secretFile } : null,
@@ -291,10 +296,10 @@ export function loadSandboxConfig(env: Env): SandboxConfig {
       stateDir: absolute(env.ORBIT_WEB_ALLOCATOR_STATE_DIR, "/var/lib/orbit-allocator", "ORBIT_WEB_ALLOCATOR_STATE_DIR"),
     },
     images: {
-      workstation: image(env.ORBIT_WEB_SANDBOX_IMAGE_WORKSTATION, DEFAULT_IMAGES.workstation, "ORBIT_WEB_SANDBOX_IMAGE_WORKSTATION"),
-      modelPlane: image(env.ORBIT_WEB_SANDBOX_IMAGE_MODEL_PLANE, DEFAULT_IMAGES.modelPlane, "ORBIT_WEB_SANDBOX_IMAGE_MODEL_PLANE"),
-      storageHelper: image(env.ORBIT_WEB_SANDBOX_IMAGE_STORAGE_HELPER, DEFAULT_IMAGES.storageHelper, "ORBIT_WEB_SANDBOX_IMAGE_STORAGE_HELPER"),
-      session: image(env.ORBIT_WEB_SANDBOX_IMAGE_SESSION, DEFAULT_IMAGES.session, "ORBIT_WEB_SANDBOX_IMAGE_SESSION"),
+      workstation: image(env.ORBIT_WEB_SANDBOX_IMAGE_WORKSTATION, unified, "ORBIT_WEB_SANDBOX_IMAGE_WORKSTATION"),
+      modelPlane: image(env.ORBIT_WEB_SANDBOX_IMAGE_MODEL_PLANE, unified, "ORBIT_WEB_SANDBOX_IMAGE_MODEL_PLANE"),
+      storageHelper: image(env.ORBIT_WEB_SANDBOX_IMAGE_STORAGE_HELPER, unified, "ORBIT_WEB_SANDBOX_IMAGE_STORAGE_HELPER"),
+      session: image(env.ORBIT_WEB_SANDBOX_IMAGE_SESSION, unified, "ORBIT_WEB_SANDBOX_IMAGE_SESSION"),
     },
     names: {
       prefix,

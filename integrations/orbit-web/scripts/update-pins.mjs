@@ -67,7 +67,7 @@ async function ghNewest(fetchText) {
 const BY_HAND = [
   "Azure CLI (AZURE_CLI_VERSION): pin its hashed lock again with the Orbit repository's skills/orbit-release/pin-python-lock.mjs, then move AZURE_CLI_VERSION.",
   "Antigravity CLI (AGY_VERSION, AGY_BUILD, AGY_SHA512_*): from the manifest its install script reads (https://antigravity.google/cli/install.sh).",
-  "Node.js and the base system (NODE_IMAGE, UBUNTU_IMAGE): `docker pull` the tag, then pin the digest it names.",
+  "Node.js and the base system (NODE_IMAGE): `docker pull` the tag, then pin the digest it names.",
   "Python (PYTHON_*, AGENT_PYTHON_*): a python-build-standalone release and its SHA-256 for each architecture.",
 ];
 
@@ -116,7 +116,7 @@ async function main() {
     return;
   }
   if (moved.length > 0) writeFileSync(file, withPins(dockerfile, changes));
-  process.stdout.write(`\n${moved.length} pin(s) written. Build the images again and restart: node scripts/build-image.mjs (and the workstation, model-plane and storage-helper targets), then docker compose up -d.\n`);
+  process.stdout.write(`\n${moved.length} pin(s) written. Build the image again and restart: node scripts/build-image.mjs, then docker compose up -d.\n`);
 }
 
 if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) await main();

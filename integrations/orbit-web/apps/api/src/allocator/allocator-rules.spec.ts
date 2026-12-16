@@ -23,7 +23,7 @@ import type { ContainerInspect, DockerEngine } from "./docker/engine.js";
 import { demuxAll, StdStreamDemuxer } from "./docker/stdstream.js";
 import { deskScript, experienceScript, nodeScript, syncScript, toolFileScript } from "./scripts/node-scripts.js";
 import { allocatorServer } from "./server.js";
-import { MiB, modelPlaneBody, sessionPlaneBody, toolPlaneBody, toolPlaneMounts } from "./specs.js";
+import { limitsProbeBody, MiB, modelPlaneBody, NO_HEALTHCHECK, sessionPlaneBody, storageHelperBody, storageWorkerBody, toolPlaneBody, toolPlaneMounts } from "./specs.js";
 import { quotaHeld, WorkforceStorage } from "./storage.js";
 
 const profile = (DEFAULT_PRESETS[2] as { profile: ResourceProfile }).profile;
@@ -67,6 +67,9 @@ describe("the containers an attempt is made of", () => {
     assert.deepEqual([h.NetworkMode, h.Dns], ["orbit-web-sandbox", ["127.0.0.1"]]);
     assert.deepEqual(h.Mounts.map((m) => `${m.Target}<-${m.VolumeOptions.Subpath}${m.ReadOnly ? ":ro" : ""}`), ["/work<-accounts/o/employees/e/assignments/a/scratch/work", "/output<-accounts/o/employees/e/assignments/a/scratch/output", "/input<-accounts/o/employees/e/assignments/a/scratch/input:ro", "/home/employee<-accounts/o/employees/e/assignments/a/scratch/home", "/cache<-accounts/o/employees/e/cache"]);
     assert.ok(!JSON.stringify(tool).includes("docker.sock"));
+    assert.deepEqual([tool.Entrypoint, tool.Healthcheck], [[""], NO_HEALTHCHECK]);
+    assert.ok(tool.Env.includes("ORBIT_ENGINE_SUBSET_DIR=/opt/orbit/engine"));
+    assert.ok(tool.Env.includes("ORBIT_PLUGIN_DIR="));
     assert.ok(tool.Env.includes("HTTPS_PROXY=http://run:tok_123456789@orbit-web:3128"));
     assert.ok(!JSON.stringify(tool).includes("sk-x"), "the tool plane holds no credential");
   });
@@ -74,12 +77,24 @@ describe("the containers an attempt is made of", () => {
   test("the model plane: only the connection's home and small tmpfs, its own limits, the runner's token, no managed settings", () => {
     const h = model.HostConfig;
     assert.deepEqual([h.Privileged, h.ReadonlyRootfs, h.CapDrop, model.User, h.NetworkMode], [false, true, ["ALL"], "10001:10001", "orbit-web-model"]);
+    assert.deepEqual([model.Entrypoint, model.Healthcheck], [[""], NO_HEALTHCHECK]);
+    assert.ok(model.Env.includes("ORBIT_PLUGIN_DIR="));
+    assert.ok(model.Env.includes("ORBIT_ENGINE_SUBSET_DIR="));
+    assert.ok(!model.Env.some((e) => e.startsWith("PATH=") && (e.includes("/opt/gh/") || e.includes("/opt/azure-cli/") || e.includes("/opt/python/"))), "model plane PATH excludes non-CLI toolchains");
     assert.deepEqual(h.Mounts.map((m) => [m.Source, m.Target, m.VolumeOptions.Subpath]), [["orbit-web_orbit-web-data", MODEL_PLANE.home, "connections/o/c"]]);
     assert.deepEqual(Object.keys(h.Tmpfs).sort(), ["/home/orbit", "/tmp", "/workdir"]);
     assert.ok(!JSON.stringify(model).includes("/etc/claude-code"));
     assert.ok(model.Env.includes(`ORBIT_WEB_RUNNER_TOKEN=${"r".repeat(64)}`));
     assert.ok(model.Env.includes("ORBIT_WEB_RUNNER_PASS_ENV=PATH,ANTHROPIC_API_KEY"));
     assert.deepEqual([h.NanoCpus, h.Memory, h.MemorySwap], [500e6, 1024 * MiB, 1024 * MiB]);
+  });
+
+  test("storage helper, storage worker and limits probe reset the unified image entrypoint and healthcheck", () => {
+    const helper = storageHelperBody({ image: "orbit-web:0.8.2", prefix: "p", mounts: [] });
+    const worker = storageWorkerBody({ image: "orbit-web:0.8.2", prefix: "p", mounts: [] });
+    const probe = limitsProbeBody({ image: "orbit-web:0.8.2", prefix: "p" });
+    for (const b of [helper, worker, probe]) assert.deepEqual([b.Entrypoint, b.Healthcheck], [[""], NO_HEALTHCHECK]);
+    assert.deepEqual([helper.HostConfig.Privileged, helper.HostConfig.NetworkMode, worker.HostConfig.Privileged, probe.HostConfig.Privileged], [true, "none", false, false]);
   });
 
   test("a chat's or research run's sandbox: the Orbit Web image's runner, hardened, only the mounts it was given, its own limits and network", () => {

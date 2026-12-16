@@ -25,10 +25,10 @@
 # an account is given the strict default policy of this deployment when it first signs in.
 #
 #   orbit-allocator  AI employees' attempts, as in compose.yaml: the only holder of the Docker socket; two containers
-#                    per attempt (model plane, tool plane) from fixed images, a fixed mount list and the employee's
-#                    limits; the employees' storage with its quotas. On the private `control` network, answering Orbit
-#                    Web alone (signed requests); no published port. Needs `allocator.secret` beside this file and the
-#                    three employee images (see compose.yaml).
+#                    per attempt (model plane, tool plane) from this same unified image, a fixed mount list and the
+#                    employee's limits; the employees' storage with its quotas. On the private `control` network,
+#                    answering Orbit Web alone (signed requests); no published port. Needs `allocator.secret` beside
+#                    this file.
 #
 # A subscription connection is signed in from the operator's own terminal, with the unmodified official CLI:
 #   docker compose -f compose.governed.yaml exec orbit-web node /opt/orbit-web/apps/api/dist/cli/connect.js <connectionId>
@@ -189,9 +189,7 @@ services:
       <<: *employees
       ORBIT_WEB_DOCKER_SOCKET: /var/run/docker.sock
       ORBIT_WEB_ALLOCATOR_STATE_DIR: /var/lib/orbit-allocator
-      ORBIT_WEB_SANDBOX_IMAGE_WORKSTATION: ${ORBIT_WEB_WORKSTATION_IMAGE:-ghcr.io/cuongngoht/orbit-web-workstation:0.8.2}
-      ORBIT_WEB_SANDBOX_IMAGE_MODEL_PLANE: ${ORBIT_WEB_MODEL_PLANE_IMAGE:-ghcr.io/cuongngoht/orbit-web-model-plane:0.8.2}
-      ORBIT_WEB_SANDBOX_IMAGE_STORAGE_HELPER: ${ORBIT_WEB_STORAGE_HELPER_IMAGE:-ghcr.io/cuongngoht/orbit-web-storage-helper:0.8.2}
+      ORBIT_WEB_SANDBOX_IMAGE: ${ORBIT_WEB_IMAGE:-ghcr.io/cuongngoht/orbit-web:0.8.2}
       ORBIT_WEB_DATA_VOLUME: ${COMPOSE_PROJECT_NAME}_orbit-web-data
       # This project's Orbit Web container: connected to every attempt's two internal networks, their only other member.
       ORBIT_WEB_CONTROL_CONTAINER: ${COMPOSE_PROJECT_NAME}-orbit-web-1

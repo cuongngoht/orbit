@@ -166,10 +166,11 @@ export class WorkforceStorage {
 
   private async probeAndSetUp(): Promise<StorageState> {
     await this.removeLeftoverWorkers();
+    const needed = this.config.images.storageHelper === this.config.images.workstation ? ([["Orbit Web", this.config.images.workstation]] as const) : ([["storage helper", this.config.images.storageHelper], ["workstation", this.config.images.workstation]] as const);
     const missing = [];
-    for (const [what, ref] of [["storage helper", this.config.images.storageHelper], ["workstation", this.config.images.workstation]] as const) if ((await this.engine.imageInspect(ref)) === null) missing.push(`${what} image ${ref}`);
+    for (const [what, ref] of needed) if ((await this.engine.imageInspect(ref)) === null) missing.push(`${what} image ${ref}`);
     if (missing.length > 0) {
-      this.state = this.none(`the container runtime has no ${missing.join(" and no ")}: build the images (docker/Dockerfile targets storage-helper and workstation)`);
+      this.state = this.none(`the container runtime has no ${missing.join(" and no ")}: build or pull the Orbit Web image (docker/Dockerfile)`);
       return this.state;
     }
     const existing = await this.engine.volumeInspect(this.names.workforceVolume);

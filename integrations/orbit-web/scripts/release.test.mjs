@@ -1,16 +1,16 @@
 // THE RELEASE'S OWN QUESTIONS (scripts/release.mjs): which image tags a file names that are not the version released
-// (a compose file left on a release candidate would pull it), which of the four images has no digest, and the notes
-// that name all four by digest and say how to run them. Fixtures only: the tree itself is asked by `verify`, when a
-// release runs.
+// (a compose file left on a release candidate would pull it), whether the unified image has its digest, and the notes
+// that name it by digest and say how to run it. Fixtures only: the tree itself is asked by `verify`, when a release
+// runs.
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { IMAGES, bridgeVersion, changelogSection, digestsOf, internalPins, lockProblems, otherTags, releaseNotes, versionKind, versionProblems, webVersionArg } from "./release.mjs";
 
 const COMPOSE = `
-#   ORBIT_WEB_TAG=0.8.0-rc02                 the images' tag
+#   ORBIT_WEB_TAG=0.8.0-rc02                 the image tag
     image: ghcr.io/acme/orbit-web:\${ORBIT_WEB_TAG:-0.8.0-rc02}
-      ORBIT_WEB_SANDBOX_IMAGE_WORKSTATION: \${ORBIT_WEB_WORKSTATION_IMAGE:-ghcr.io/acme/orbit-web-workstation:\${ORBIT_WEB_TAG:-0.8.0-rc02}}
-#   docker build --target model-plane -t ghcr.io/acme/orbit-web-model-plane:0.8.0-rc01 .
+      ORBIT_WEB_SANDBOX_IMAGE: \${ORBIT_WEB_IMAGE:-ghcr.io/acme/orbit-web:\${ORBIT_WEB_TAG:-0.8.0-rc02}}
+#   docker build -t ghcr.io/acme/orbit-web:0.8.0-rc01 .
       ORBIT_WEB_CONTROL_PLANE_LIMITS: "orbit-web:1.0:2g,postgres:0.5:768m"
 `;
 const digest = (c) => `sha256:${c.repeat(64)}`;
@@ -27,15 +27,16 @@ test("the version itself, `latest`, a placeholder and a limit that only looks li
   assert.deepEqual(otherTags('ORBIT_WEB_CONTROL_PLANE_LIMITS: "orbit-web:1.0:2g"', "0.8.0"), []);
 });
 
-test("the notes need a digest for each of the four images, and say which is missing", () => {
+test("the notes need a digest for the unified image, and say when it is missing", () => {
   const all = IMAGES.map((name, i) => `${name}=${digest("abcd"[i])}`).join(",");
+  assert.deepEqual(IMAGES, ["orbit-web"]);
   assert.deepEqual(Object.keys(digestsOf(all).digests ?? {}).sort(), [...IMAGES].sort());
-  assert.deepEqual(digestsOf(IMAGES.slice(0, 3).map((name) => `${name}=${digest("a")}`).join(",")).missing, ["orbit-web-storage-helper"]);
-  assert.deepEqual(digestsOf(`orbit-web=sha256:short,${IMAGES.slice(1).map((name) => `${name}=${digest("b")}`).join(",")}`).missing, ["orbit-web"], "a digest that is not one");
+  assert.deepEqual(digestsOf("orbit-web=sha256:short").missing, ["orbit-web"], "a digest that is not one");
+  assert.deepEqual(digestsOf("").missing, ["orbit-web"]);
   assert.deepEqual(digestsOf(null).missing, IMAGES);
 });
 
-test("the notes: the changelog section first, the four images by tag and digest, and the one file that runs them, at the commit", () => {
+test("the notes: the changelog section first, the unified image by tag and digest, and the one file that runs it, at the commit", () => {
   const digests = Object.fromEntries(IMAGES.map((name, i) => [name, digest("abcd"[i])]));
   const notes = releaseNotes({ section: "Orbit Web becomes an office.", version: "0.8.0", registry: "ghcr.io/acme", repository: "acme/orbit", commit: "c0ffee", digests, latest: false, plugin: "0.6.0" });
   assert.ok(notes.startsWith("Orbit Web becomes an office.\n"), notes);

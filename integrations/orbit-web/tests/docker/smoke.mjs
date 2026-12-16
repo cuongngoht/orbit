@@ -278,6 +278,8 @@ async function main() {
   const shipped = exec("sh", "-c", "test -f /opt/orbit/plugin/.claude-plugin/plugin.json && test ! -e /opt/orbit/plugin/evaluator && test ! -e /opt/orbit/plugin/integrations && echo ok");
   check("   ...as git archive made it (no evaluator/, no integrations/)", shipped.stdout.trim() === "ok");
   check("   ...and the API reads it", health.body.orbitPlugin?.ok === true, JSON.stringify(health.body.orbitPlugin));
+  const unifiedRoles = exec("sh", "-c", "id -u employee | grep -qx 20001 && test -L /toolbox && test -x /usr/local/libexec/orbit-web/runtime-canary && test -f /opt/orbit/engine/manifest.json && test ! -e /opt/orbit/engine/hooks && test ! -e /opt/orbit/engine/hooks.json && test ! -e /opt/orbit/engine/.mcp.json && test ! -e /etc/claude-code && test ! -e /connection && ! command -v sudo >/dev/null 2>&1 && command -v jq >/dev/null && command -v mkfs.xfs >/dev/null && command -v xfs_quota >/dev/null && command -v btrfs >/dev/null && command -v losetup >/dev/null && echo ok");
+  check("   unified image carries workstation, model-plane and storage-helper invariants (employee 20001, canary, Engine subset, jq, xfs/btrfs tools, no /connection, no /etc/claude-code, no sudo)", unifiedRoles.stdout.trim() === "ok", (unifiedRoles.stdout + unifiedRoles.stderr).trim().slice(0, 200));
 
   const id = exec("id", "-u");
   check("   the container runs as a non-root user", id.status === 0 && id.stdout.trim() !== "0", `uid ${id.stdout.trim()}`);

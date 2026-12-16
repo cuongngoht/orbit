@@ -49,13 +49,16 @@ files run the pinned `pgvector/pgvector:0.8.1-pg17` image beside it). The image 
 
 `GET /api/setup/status` (and Settings → System) reports every one of these versions, the Orbit commit included.
 
-An AI employee's attempts are made of three more images, built from the same Dockerfile (its targets) and never pulled
-or built by Orbit Web itself: **workstation**, the tool plane -- the same pinned Debian base with git, a C toolchain, the
-pinned CPython with pip and venv, Node and npm, and jq, as one non-root user with no sudo --, **model-plane** -- the CLI
-that holds a connection's login (Claude Code as pinned above) with Orbit Web's runner and tool bridge, and no
-`/etc/claude-code` -- and **storage-helper**, the filesystem tools the allocator uses for the employees' storage quotas.
-With [runtime security](#runtime-security) on, one more container runs beside them, pulled and never built: the pinned
-Tetragon sensor (`quay.io/cilium/tetragon:v1.8.0`, by digest; [THIRD_PARTY.md](THIRD_PARTY.md)).
+One unified image (`ghcr.io/cuongngoht/orbit-web:0.8.2`) serves every role -- the Orbit Web API/UI, the allocator,
+session sandboxes, an AI employee's **tool plane** (non-root `employee`, uid 20001, no sudo, Python, Node, git, C
+toolchain, jq, read-only Orbit Engine subset), an AI employee's **model plane** (non-root `orbit`, uid 10001, AI CLIs,
+runner and tool bridge, no `/etc/claude-code`, `PATH` restricted to CLIs), and the allocator's **storage helper**
+(`xfsprogs`, `btrfs-progs`, `util-linux`, `e2fsprogs` -- run privileged with no network by the allocator alone, never
+by an employee). Plane separation is enforced by the allocator at container creation time (separate containers, UIDs,
+read-only rootfs, `CapDrop: ALL`, `no-new-privileges`, strict mount lists, isolated internal networks, and absent
+`/connection` in the image so tool-plane attestation still verifies `ENOENT`). With [runtime security](#runtime-security)
+on, one more container runs beside it, pulled and never built: the pinned Tetragon sensor
+(`quay.io/cilium/tetragon:v1.8.0`, by digest; [THIRD_PARTY.md](THIRD_PARTY.md)).
 
 ## Run it
 
@@ -63,9 +66,7 @@ Tetragon sensor (`quay.io/cilium/tetragon:v1.8.0`, by digest; [THIRD_PARTY.md](T
 cd integrations/orbit-web/docker
 printf 'ORBIT_WEB_DB_PASSWORD=%s\nORBIT_WEB_POSTGRES_PASSWORD=%s\n' "$(openssl rand -hex 16)" "$(openssl rand -hex 16)" > .env
 (umask 027 && openssl rand -hex 32 > allocator.secret) && sudo chown 0:10001 allocator.secret
-(cd ../../.. && for t in workstation model-plane storage-helper; do
-  docker build -f integrations/orbit-web/docker/Dockerfile --target "$t" -t "ghcr.io/cuongngoht/orbit-web-$t:0.8.2" . ; done)
-docker compose up -d --build        # builds from the repository root; the plugin is `git archive HEAD`
+docker compose up -d --build        # builds the single unified image from the repository root (`git archive HEAD`)
 docker compose exec orbit-web node /opt/orbit-web/apps/api/dist/cli/governance.js owner setup-code
 open http://localhost:3000          # "Set up Orbit Web", with the code printed above
 ```
@@ -155,12 +156,13 @@ Nothing is ever emptied by itself. To start afresh, take each step yourself:
 
 `docker compose down -v` does step 3 by removing the compose volumes. Step 4 is still needed for the employees' storage.
 
-Build the image yourself: `node scripts/build-image.mjs [--tag=…] [--target=…] [--ref=<commit>] [--ca-file=<pem>]` (from
-this directory; it runs `docker build -f integrations/orbit-web/docker/Dockerfile .` at the repository root; the
-employees' images are the same Dockerfile's targets, `--target=workstation`, `model-plane` and `storage-helper`). `--ref` picks
+Build the unified image yourself: `node scripts/build-image.mjs [--tag=…] [--ref=<commit>] [--ca-file=<pem>]` (from
+this directory; it runs `docker build -f integrations/orbit-web/docker/Dockerfile .` at the repository root and builds
+the one image used for every Orbit Web role). `--ref` picks
 the Orbit commit to bundle; `--ca-file` hands a TLS-inspecting proxy's CA to the download steps as a BuildKit secret
-(never kept in a layer). The image is about 3.5 GB unpacked, a third of it the Azure CLI; build it without the Azure
-CLI with `docker build --build-arg AZURE_CLI=0 …` (Azure DevOps then says it is not installed, and the rest works).
+(never kept in a layer). The image is about 4.9 GB unpacked (replacing four separate images totaling ~8.9 GB); build it
+without the Azure CLI with `docker build --build-arg AZURE_CLI=0 …` (Azure DevOps then says it is not installed, and
+the rest works).
 
 **Keeping what the image holds up to date.** Every program the image holds is pinned (`docker/Dockerfile`), and a newer
 release of one does not have to wait for a new Orbit Web. *Settings → System → Updates* says, for each, what is here and
@@ -170,8 +172,8 @@ most once a minute) and, unless `ORBIT_WEB_UPDATE_CHECK=off`, a minute after sta
 feeds, nothing of this installation sent. A publisher that cannot be asked is *Couldn't check*, never *Up to date*. To
 take them: `node scripts/update-pins.mjs` shows what would move (Claude Code and OpenAI Codex to npm's newest, GitHub
 CLI to its newest release with both Linux archives' SHA-256 from that release's checksums file) and says what a person
-moves by hand (the Azure CLI's hashed lock, Antigravity's manifest, the base images' digests, Python's builds);
-`--apply` writes the pins. Then build the images again (above) and `docker compose up -d`.
+moves by hand (the Azure CLI's hashed lock, Antigravity's manifest, the base image's digest, Python's builds);
+`--apply` writes the pins. Then build the image again (above) and `docker compose up -d`.
 
 ### Settings (environment variables)
 
@@ -1630,9 +1632,9 @@ Two workflows, scoped to Orbit Web (ADR 0060): `.github/workflows/orbit-web-ci.y
 plugin's suite and lint, and the Docker smoke test for pull requests that touch this directory;
 `.github/workflows/orbit-web-release.yml` is started by hand on `main`, waits for a reviewer of the `orbit-web-release`
 environment, checks that the version asked is the one in the tree and the one every compose file and this README tag
-the images with (`scripts/release.mjs verify`), builds and smoke-tests Orbit Web and builds the employees' three images
-(`scripts/build-image.mjs --target=…`) for linux/amd64 and, unless switched off, linux/arm64, pushes
-`ghcr.io/<owner>/orbit-web*:<version>` as one manifest per image (and `latest` only when asked), records each digest
+the image with (`scripts/release.mjs verify`), builds and smoke-tests the unified `orbit-web` image
+(`scripts/build-image.mjs`) for linux/amd64 and, unless switched off, linux/arm64, pushes
+`ghcr.io/<owner>/orbit-web:<version>` as one multi-arch manifest (and `latest` only when asked), records its digest
 and writes the release notes from `CHANGELOG.md` (`## Orbit Web <version>`), with how to run `docker/compose.published.yaml`.
 A version is a release (`x.y.z`) or a prerelease (`x.y.z-beta1`, SemVer's identifiers, no `+` build metadata): a
 prerelease is published as a GitHub prerelease and never moves `latest` (`release.mjs verify --latest=true` refuses it;
@@ -1647,7 +1649,7 @@ Every newly activated company automatically provisions one built-in, routing-iso
 
 - **Business isolation**: CEO Chat routes business research exclusively to ordinary business departments. Accepting a business requirement (`POST /api/factory/requirements/:id/accept`) never starts engineering work; an explicit owner transfer (`POST /api/factory/requirements/:id/transfer`) with frozen SHA-256 digests and expected assignee revision is required.
 - **Resources (`MAX_AUTHORIZED`)**: Computes the component-wise maximum within host headroom, account budget, model-plane overhead, and employee/department/order ceilings while preserving `HELD_FOR_REVIEWS`, fairness, and joint storage accounting.
-- **Unified Engine & runtimes**: Packages a read-only, hook-free Orbit Engine subset (`/opt/orbit/engine/manifest.json`) in the `workstation` image and exposes typed catalog commands across Claude Code, OpenAI Codex, and Google Antigravity without credential transfer.
+- **Unified Engine, image & runtimes**: Packages the read-only, hook-free Orbit Engine subset (`/opt/orbit/engine/manifest.json`) in the single unified `orbit-web` image (serving control plane, session sandboxes, tool planes, model planes and storage helper with plane-scoped runtime isolation) and exposes typed catalog commands across Claude Code, OpenAI Codex, and Google Antigravity without credential transfer.
 - **Governed databases & capabilities**: Extends `workforce.access_rules` with `database`, `pipeline`, and `environment`. PostgreSQL read access requires non-privileged role attestation and dialect-aware AST validation; external writes require a separate non-privileged write credential, `READ_WRITE` access, `database.external.write` approval, in-transaction preconditions, and `rowCount <= maxAffectedRows` rollback before `COMMIT`.
 - **Durable external effects & production safety**: All remote PRs, merges, staging deploys, rollbacks, external DB writes, and production releases use the 6-step durable dispatch-intent protocol (`factory.external_proposals` → `ApprovalService` `commitInConsume` → `factory.dispatch_intents` → leased `factory.external_attempts` → `UNKNOWN` readback reconciliation). `deployment.production` and `database.production.migrate` are **denied by default** (`PRODUCTION_VERIFIED` closed unless explicitly enabled as `require_approval` in Account Policy); `data.production.destroy` remains permanently disabled.
 - **Disabling without losing records**: Use `POST /api/factory/suspend`, set specific policy actions to `deny`, revoke capabilities (`POST /api/factory/capabilities/:id/revoke`), or revoke database rules. All audit records, evidence, receipts, and read-only reconciliation (`POST /api/factory/intents/:id/reconcile`) remain intact. See [ADR 0065](../../docs/adr/0065-orbit-web-0-8-2-governed-software-factory.md) and [0.8.2-acceptance.md](docs/0.8.2-acceptance.md).

@@ -7,10 +7,9 @@
 //     file's), the image's WEB_VERSION, CHANGELOG.md has a "## Orbit Web <version>" section, and
 //     every published image the compose files, the README and the code's own defaults name is tagged with that version
 //     (a compose file that still names a release candidate would pull it); exits 1 naming what does not hold.
-//   node scripts/release.mjs notes --version=0.8.1 --registry=ghcr.io/<owner> --repository=<owner>/<repo> --commit=<sha>
-//       --digests=orbit-web=sha256:…,orbit-web-workstation=sha256:…,orbit-web-model-plane=sha256:…,orbit-web-storage-helper=sha256:…
-//       [--latest=true]
-//     the release notes: that changelog section, the four images by digest, how to run them, and the plugin it bundles.
+//   node scripts/release.mjs notes --version=0.8.2 --registry=ghcr.io/<owner> --repository=<owner>/<repo> --commit=<sha>
+//       --digests=orbit-web=sha256:… [--latest=true]
+//     the release notes: that changelog section, the unified image by digest, how to run it, and the plugin it bundles.
 //   node scripts/release.mjs kind --version=0.8.1
 //     prints `release` or `prerelease` (the workflow marks a prerelease as one on GitHub); exits 1 for neither.
 import { readFileSync, realpathSync } from "node:fs";
@@ -24,9 +23,9 @@ const json = (path) => JSON.parse(readFileSync(path, "utf8"));
 
 const MANIFESTS = ["package.json", "packages/contracts/package.json", "packages/governance-core/package.json", "apps/api/package.json", "apps/web/package.json"];
 
-// The four images a release publishes, under one tag: Orbit Web itself (the Dockerfile's last stage) and the three an
-// AI employee's attempt is started from (its workstation, model-plane and storage-helper targets).
-export const IMAGES = ["orbit-web", "orbit-web-workstation", "orbit-web-model-plane", "orbit-web-storage-helper"];
+// The single unified image a release publishes: serves Orbit Web itself, the allocator, session sandboxes, and the
+// AI employees' planes and storage helper.
+export const IMAGES = ["orbit-web"];
 
 // The files that tell a person which images to run, by tag -- and the ones that run them by default: the allocator's
 // configuration and the real-container test tier.
@@ -120,7 +119,7 @@ function verify(version, latest) {
   process.stdout.write(`release: Orbit Web ${version} is the version in the tree and of every image it names, and the changelog has it\n`);
 }
 
-// `orbit-web=sha256:…,orbit-web-workstation=sha256:…` -> { name: digest }, or the images whose digest is missing.
+// `orbit-web=sha256:…` -> { name: digest }, or the images whose digest is missing.
 export function digestsOf(list) {
   const given = Object.fromEntries((list ?? "").split(",").filter(Boolean).map((pair) => [pair.slice(0, pair.indexOf("=")), pair.slice(pair.indexOf("=") + 1)]));
   const missing = IMAGES.filter((name) => !/^sha256:[0-9a-f]{64}$/.test(given[name] ?? ""));
@@ -139,9 +138,9 @@ export function releaseNotes({ section, version, registry, repository, commit, d
     section,
     "",
     ...(versionKind(version) === "prerelease" ? PRERELEASE_NOTE : []),
-    "## Images",
+    "## Image",
     "",
-    "Four images under one tag: Orbit Web itself, and the three its allocator starts an AI employee's attempt from.",
+    "One unified image for every role: Orbit Web itself, the allocator, session sandboxes, and the AI employees' planes and storage helper.",
     "",
     ...IMAGES.map((name) => `- \`${registry}/${name}:${version}\`${latest ? " (also `latest`)" : ""}: \`${registry}/${name}@${digests[name]}\``),
     "",
@@ -149,7 +148,7 @@ export function releaseNotes({ section, version, registry, repository, commit, d
     "",
     "## Run it",
     "",
-    "One file and no repository: this release's `docker/compose.published.yaml` runs the four images beside PostgreSQL with",
+    "One file and no repository: this release's `docker/compose.published.yaml` runs the unified image beside PostgreSQL with",
     "pgvector (its header lists every setting a `.env` beside it may give).",
     "",
     "```bash",

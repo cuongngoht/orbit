@@ -21,7 +21,7 @@ import { LABELS } from "../../contexts/execution/infrastructure/sandbox/ids.js";
 import { TOOL_PLANE } from "../../contexts/execution/infrastructure/sandbox/layout.js";
 import { execIn, text } from "../containers.js";
 import type { ContainerInspect, DockerEngine } from "../docker/engine.js";
-import { LOGS } from "../specs.js";
+import { LOGS, NO_HEALTHCHECK } from "../specs.js";
 import { DisabledBackend, type RuntimeSecurityBackend, type SensorStatus } from "./backend.js";
 import { CANARY_PATH, CANARY_POLICY, compileCanaryPolicy } from "./policy.js";
 import { RuntimeSecurityService, type PersistedRecord, type PlaneRuntime, type ProtectRequest } from "./service.js";
@@ -123,7 +123,10 @@ export class HostSecurity {
         Image: this.o.config.images.workstation,
         Hostname: `runtime-canary-${side}`,
         User: `${TOOL_PLANE.uid}:${TOOL_PLANE.gid}`,
+        Entrypoint: [""],
         Cmd: ["sleep", "infinity"],
+        Healthcheck: NO_HEALTHCHECK,
+        Env: ["PATH=/opt/python/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin", "HOME=/tmp"],
         Labels: { [LABELS.managed]: "1", [LABELS.prefix]: this.o.config.names.prefix, [LABELS.role]: "probe", [LABELS.kind]: `runtime-canary-${side}` },
         HostConfig: { Init: true, ReadonlyRootfs: true, CapDrop: ["ALL"], SecurityOpt: ["no-new-privileges:true"], NetworkMode: "none", IpcMode: "private", RestartPolicy: { Name: "unless-stopped" }, LogConfig: LOGS, NanoCpus: 100_000_000, Memory: 64 * 1024 * 1024, PidsLimit: 32, Tmpfs: { "/tmp": "rw,nosuid,nodev,size=8m" } },
       });

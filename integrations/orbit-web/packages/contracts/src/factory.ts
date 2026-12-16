@@ -112,6 +112,7 @@ export interface FactoryReadinessView {
   model: string | null;
   effort: string | null;
   resourceStrategy: ResourceStrategy;
+  resources?: ResourceProfile | null;
   consentGranted: boolean;
   suspended: boolean;
   suspendedReason: string | null;

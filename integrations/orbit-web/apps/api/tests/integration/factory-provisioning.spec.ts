@@ -311,4 +311,88 @@ describe("Scenarios A & O: built-in Software Factory department, single engineer
     assert.equal(ceoRepoRefused.status, 403, JSON.stringify(ceoRepoRefused.body));
     assert.equal(codeOf(ceoRepoRefused), "repository_not_granted");
   });
+
+  test("A5: constrained 20 GiB storage auto-fits default engineer setup without 422, while explicit oversized resources are still refused", async () => {
+    const h2 = await startHarness({ account: { connect: false } });
+    try {
+      const b2 = h2.owner as Browser;
+      const acct2 = (h2.user as { accountId: string }).accountId;
+      await h2.connect(b2);
+      const setup = await b2.send("POST", "/api/office/setup", { name: "Compact Co" });
+      assert.equal(setup.status, 200, JSON.stringify(setup.body));
+
+      // Simulate Azure 20 GiB XFS pool usable budget (18,374 MiB; perEmployee 9187 / 9187 / 4593).
+      await h2.sql(
+        `UPDATE workforce.budgets
+            SET storage_mib = 18374,
+                per_employee = jsonb_set(
+                  jsonb_set(
+                    jsonb_set(per_employee, '{deskStorageMiB}', '9187'::jsonb),
+                    '{scratchStorageMiB}', '9187'::jsonb
+                  ),
+                  '{cacheStorageMiB}', '4593'::jsonb
+                )
+          WHERE account_id = $1`,
+        [acct2],
+      );
+
+      const conn = ((await b2.get("/api/connections")).body as AiConnectionsView).connections[0]!;
+      const model = conn.catalog.models[0]!;
+      const dev = DEFAULT_PRESETS.find((p) => p.id === "developer")!.profile;
+
+      // Explicit oversized Developer profile MUST still be refused (never silently clamped).
+      const oversized = await b2.send("POST", "/api/factory/engineer", {
+        name: "Oversized Attempt",
+        runtime: conn.runtime,
+        connectionId: conn.id,
+        model: model.id,
+        effort: model.efforts[0] ?? null,
+        webSearch: false,
+        resources: dev,
+        resourceStrategy: "MAX_AUTHORIZED",
+        consentGranted: true,
+        skipProbation: true,
+        skipReason: "test",
+      });
+      assert.equal(oversized.status, 422, JSON.stringify(oversized.body));
+      assert.equal(codeOf(oversized), "resource_limit_exceeded");
+
+      // Default setup (omitting resources) MUST auto-fit storage cleanly within 9187/9187/4593!
+      const autoFitted = await b2.send("POST", "/api/factory/engineer", {
+        name: "Compact Factory Engineer",
+        runtime: conn.runtime,
+        connectionId: conn.id,
+        model: model.id,
+        effort: model.efforts[0] ?? null,
+        webSearch: false,
+        resourceStrategy: "MAX_AUTHORIZED",
+        consentGranted: true,
+        skipProbation: true,
+        skipReason: "test",
+      });
+      assert.equal(autoFitted.status, 201, JSON.stringify(autoFitted.body));
+      const ready2 = autoFitted.body as FactoryReadinessView;
+      assert.ok(ready2.resources !== null && ready2.resources !== undefined, "readiness includes current resources");
+      assert.equal(ready2.resources.deskStorageMiB, 4096);
+      assert.equal(ready2.resources.scratchStorageMiB, 6144);
+      assert.equal(ready2.resources.cacheStorageMiB, 2048);
+
+      // Reconfiguring explicitly to Lightweight succeeds and updates readiness.resources cleanly.
+      const light = DEFAULT_PRESETS.find((p) => p.id === "lightweight")!.profile;
+      const toLight = await b2.send(
+        "PATCH",
+        "/api/factory/engineer",
+        { resources: light, resourceStrategy: "FIXED", note: "Switch to Lightweight" },
+        { "if-match": `"${ready2.employeeVersion}"` },
+      );
+      assert.equal(toLight.status, 200, JSON.stringify(toLight.body));
+      const updated2 = toLight.body as FactoryReadinessView;
+      assert.equal(updated2.resourceStrategy, "FIXED");
+      assert.equal(updated2.resources?.deskStorageMiB, 400);
+      assert.equal(updated2.resources?.scratchStorageMiB, 500);
+      assert.equal(updated2.resources?.cacheStorageMiB, 100);
+    } finally {
+      await h2.close();
+    }
+  });
 });

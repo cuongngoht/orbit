@@ -25,6 +25,7 @@ import {
   type UsageView,
   ceilingProblems,
   DEFAULT_PRESETS,
+  fitFactoryResourceProfile,
   type AccountResourceBudget,
   type BudgetAuthorization,
   type InfrastructureCapacity,
@@ -160,6 +161,22 @@ export class ResourcesService implements OnApplicationBootstrap, OnModuleDestroy
   // Resources Orbit chooses itself (an assistant's), fitted to what one attempt can be given here on that runtime.
   async fit(orbitId: string, profile: ResourceProfile, runtime: string): Promise<ResourceProfile> {
     return fitted(profile, await this.roomOf(orbitId, this.modelPlane(runtime)));
+  }
+
+  // Capacity-aware default profile for the built-in Software Factory Engineer when the caller omits explicit
+  // `resources`: fits BOTH compute (minus model plane) and storage (per-employee ceilings + joint remaining storage)
+  // so default setup never fails with a 422 on smaller workforce pools (e.g. 20 GiB XFS pool).
+  async fitFactoryDefault(orbitId: string, runtime: string): Promise<ResourceProfile> {
+    const b = await this.budget(orbitId, false);
+    const committed = await this.committedStorage(orbitId);
+    const room = await this.roomOf(orbitId, this.modelPlane(runtime));
+    return fitFactoryResourceProfile({
+      perEmployee: b.perEmployee,
+      storageBudgetMiB: b.storageMiB,
+      committedStorageMiB: committed,
+      cpuRoomMillis: room.cpuMillis,
+      memoryRoomMiB: room.memoryMiB,
+    }).profile;
   }
 
   // What an employee's own limits may ask for its attempts ever to start here: admission's room (the least of the

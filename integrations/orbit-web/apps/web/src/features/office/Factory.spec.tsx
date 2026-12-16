@@ -2,7 +2,7 @@
 // Verifies FactoryOfficeCard, FactoryOrderTimeline, FactoryTransferDialog, FactoryGovernancePanel & ApprovalCard.
 import { FluentProvider, webLightTheme } from "@fluentui/react-components";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
-import type { ApprovalView, FactoryOrderView, FactoryReadinessView, FactoryRequirementView } from "@orbit-web/contracts";
+import type { ApprovalView, FactoryOrderView, FactoryReadinessView, FactoryRequirementView, ResourceSummary } from "@orbit-web/contracts";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { I18nProvider } from "../../i18n";
 import { FactoryTransferDialog } from "../executive/FactoryTransferDialog";
@@ -10,6 +10,7 @@ import { ApprovalCard } from "../governance/ApprovalCard";
 import { FactoryOfficeCard } from "./FactoryCard";
 import { FactoryGovernancePanel } from "./FactoryGovernancePanel";
 import { deriveStageStates, FactoryOrderTimeline } from "./FactoryOrderTimeline";
+import { FactorySetupDialog } from "./FactorySetupDialog";
 
 function wrap(ui: React.ReactElement) {
   return render(
@@ -610,5 +611,161 @@ describe("F11 Software Factory UX & Accessibility", () => {
     expect(screen.getByText(/Auto-approved \(Full Access\)/i)).toBeTruthy();
     expect(screen.getByText(/Auto-PR after Control-Plane PASS/i)).toBeTruthy();
     expect(screen.getByText(/3 CLIs · 2 skills · 1 agents/i)).toBeTruthy();
+  });
+
+  it("auto-fits storage on a 20 GiB host, lets the owner pick Lightweight, and disables oversized presets inline", async () => {
+    const constrainedSummary: ResourceSummary = {
+      capacity: {
+        source: "detected",
+        total: { cpuMillis: 8000, memoryMiB: 32018, storageMiB: 20416 },
+        headroom: { cpuMillis: 3300, memoryMiB: 7544, storageMiB: 2042 },
+        usable: { cpuMillis: 4700, memoryMiB: 24474, storageMiB: 18374 },
+        storage: { mechanism: "xfs-loop-pool", perArea: "HARD_ENFORCED", hostProtection: "HARD_ENFORCED", evidence: "xfs", probedAt: "2026-12-16T00:00:00Z" },
+        checkedAt: "2026-12-16T00:00:00Z",
+      },
+      budget: {
+        cpuMillis: 4700,
+        memoryMiB: 24474,
+        storageMiB: 18374,
+        maxConcurrent: 4,
+        perEmployee: { cpuMillis: 4700, memoryMiB: 24474, deskStorageMiB: 9187, scratchStorageMiB: 9187, cacheStorageMiB: 4593 },
+        authorized: {
+          cpuMillis: 4700,
+          memoryMiB: 24474,
+          storageMiB: 18374,
+          maxConcurrent: 4,
+          perEmployee: { cpuMillis: 4700, memoryMiB: 24474, deskStorageMiB: 9187, scratchStorageMiB: 9187, cacheStorageMiB: 4593 },
+          source: "capacity",
+        },
+        version: 1,
+        updatedAt: "2026-12-16T00:00:00Z",
+      },
+      reserved: { cpuMillis: 0, memoryMiB: 0, scratchMiB: 0 },
+      available: { cpuMillis: 4700, memoryMiB: 24474 },
+      running: 0,
+      waiting: 0,
+      unschedulable: 0,
+      storage: {
+        budgetMiB: 18374,
+        committedMiB: 0,
+        usedMiB: 0,
+        byCategory: {
+          desk: { committedMiB: 0, usedMiB: 0 },
+          cache: { committedMiB: 0, usedMiB: 0 },
+          team: { committedMiB: 0, usedMiB: 0 },
+          scratch: { committedMiB: 0, usedMiB: 0 },
+          artifacts: { committedMiB: 0, usedMiB: 0 },
+          research: { committedMiB: 0, usedMiB: 0 },
+          logs: { committedMiB: 0, usedMiB: 0 },
+          repositories: { committedMiB: 0, usedMiB: 0 },
+        },
+        measuredAt: "2026-12-16T00:00:00Z",
+      },
+      modelPlane: [{ runtime: "agy", cpuMillis: 500, memoryMiB: 1024 }],
+      observed: { runs: 0, memoryCurrentMiB: null, memoryPeakMiB: null, cpuSeconds: null, sampledAt: null },
+      asOf: "2026-12-16T00:00:00Z",
+    };
+
+    const setupReadiness: FactoryReadinessView = {
+      ...READY_FACTORY,
+      status: "SETUP_REQUIRED",
+      headcount: 0,
+      employeeId: null,
+      employeeName: null,
+      employeeVersion: null,
+      employment: null,
+      appointmentId: null,
+      appointmentState: null,
+      slotRevision: null,
+      sandboxState: null,
+      runtime: null,
+      connectionId: null,
+      model: null,
+      effort: null,
+      resources: null,
+      consentGranted: false,
+      blockers: [],
+    };
+
+    let postedBody: Record<string, unknown> | null = null;
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+      const url = String(input);
+      if (url.endsWith("/api/office/resources")) return jsonResponse(constrainedSummary);
+      if (url.endsWith("/api/factory/engine")) return jsonResponse(null, 404);
+      if (url.endsWith("/api/connections")) {
+        return jsonResponse({
+          installations: [],
+          methods: [],
+          canHire: true,
+          activation: { ready: true, reason: null, uses: { chat: true, research: true, employee: true }, where: "" },
+          asOf: "2026-12-16T05:00:00.000Z",
+          connections: [
+            {
+              id: "conn-agy-1",
+              runtime: "agy",
+              label: "Google Antigravity subscription",
+              isDefault: true,
+              method: "subscription",
+              auth: "connected",
+              reason: null,
+              reasonCode: null,
+              identity: "owner@example.com",
+              checkedAt: "2026-12-16T05:00:00.000Z",
+              catalog: {
+                source: "account",
+                models: [{ id: "gemini-4-neon", label: "Gemini 4 Neon", description: null, efforts: [], autoMode: true }],
+                recommended: "gemini-4-neon",
+                checkedAt: "2026-12-16T05:00:00.000Z",
+              },
+              capabilities: { start: "yes", stream: "yes", cancel: "yes", resume: "yes", usage: "unknown", webSearch: "yes", toolPlaneSplit: "yes", pluginObservation: "unknown" },
+              terminalCommand: null,
+              signInHere: true,
+              plugins: null,
+              employees: 0,
+              uses: {
+                chat: { ready: true, reason: null, reasonCode: null },
+                research: { ready: true, reason: null, reasonCode: null },
+                employee: { ready: true, reason: null, reasonCode: null },
+              },
+              employeeReady: { ready: true, reason: null, reasonCode: null },
+              version: 1,
+              createdAt: "2026-12-16T05:00:00.000Z",
+            },
+          ],
+        });
+      }
+      if (url.endsWith("/api/factory/engineer") && init?.method === "POST") {
+        postedBody = JSON.parse(String(init.body ?? "{}")) as Record<string, unknown>;
+        return jsonResponse(READY_FACTORY, 201);
+      }
+      return jsonResponse({});
+    });
+
+    const onSaved = vi.fn();
+    wrap(<FactorySetupDialog open={true} readiness={setupReadiness} onClose={vi.fn()} onSaved={onSaved} />);
+
+    // Auto-fit card is present and selected by default; Developer & Build/Test are disabled with host limit explanation.
+    const autoFitRadio = await screen.findByRole("radio", { name: /Auto-fit for host/i });
+    expect(autoFitRadio.getAttribute("aria-checked")).toBe("true");
+    const devRadio = screen.getByRole("radio", { name: /Developer/i }) as HTMLButtonElement;
+    expect(devRadio.disabled).toBe(true);
+    expect(screen.getAllByText(/Exceeds host limit/i).length).toBeGreaterThanOrEqual(2);
+
+    // Owner switches to Lightweight and submits -> sends exact Lightweight storage (400 / 500 / 100 MiB).
+    const lightRadio = screen.getByRole("radio", { name: /Lightweight/i }) as HTMLButtonElement;
+    expect(lightRadio.disabled).toBe(false);
+    fireEvent.click(lightRadio);
+    expect(lightRadio.getAttribute("aria-checked")).toBe("true");
+
+    fireEvent.click(screen.getByRole("button", { name: "Set up Engineer" }));
+    await waitFor(() => expect(onSaved).toHaveBeenCalledTimes(1));
+    expect(postedBody).toBeTruthy();
+    const sentResources = (postedBody as unknown as { resources?: Record<string, unknown> }).resources;
+    expect(sentResources).toMatchObject({
+      presetId: "lightweight",
+      deskStorageMiB: 400,
+      scratchStorageMiB: 500,
+      cacheStorageMiB: 100,
+    });
   });
 });

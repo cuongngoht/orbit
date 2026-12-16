@@ -9,14 +9,12 @@ import {
   checkFactorySetupEngineer,
   checkFactorySuspension,
   checkFactoryUpdateEngineer,
-  DEFAULT_PRESETS,
   FACTORY_SYSTEM_KIND,
   type DeliveryTarget,
   type EmployeeProfile,
   type FactoryProvisionResult,
   type FactoryReadinessBlocker,
   type FactoryReadinessView,
-  type ResourceProfile,
 } from "@orbit-web/contracts";
 import { randomUUID } from "node:crypto";
 import { accepted } from "../../../common/errors.js";
@@ -39,8 +37,6 @@ import { ConnectionsReader } from "../../workforce/infrastructure/connections.re
 import { DepartmentRepository, departmentView, EmployeeRepository, OfficeRepository, SandboxRepository } from "../../workforce/infrastructure/repositories.js";
 import { FactoryRepository } from "../infrastructure/factory.repository.js";
 import { EngineToolsService } from "./engine-tools.service.js";
-
-const DEFAULT_FACTORY_RESOURCES = (DEFAULT_PRESETS.find((p) => p.id === "developer") ?? DEFAULT_PRESETS[0]) as { profile: ResourceProfile };
 
 // Delivery targets currently verified and enabled server-side; later milestones extend this list once their
 // independent verification and boundary executors are proven.
@@ -116,6 +112,7 @@ export class FactoryProvisioningService {
         model: null,
         effort: null,
         resourceStrategy: pos?.resourceStrategy ?? "MAX_AUTHORIZED",
+        resources: null,
         consentGranted: false,
         suspended: false,
         suspendedReason: null,
@@ -158,6 +155,7 @@ export class FactoryProvisioningService {
         model: null,
         effort: null,
         resourceStrategy: pos.resourceStrategy,
+        resources: null,
         consentGranted: pos.consentGrantedAt !== null,
         suspended: pos.suspendedAt !== null,
         suspendedReason: pos.suspendedReason,
@@ -173,6 +171,7 @@ export class FactoryProvisioningService {
     const sandbox = await this.sandboxes.ofEmployee(orbitId, liveEmp.id);
     const el = await this.eligibility.of(orbitId, liveEmp.id, false);
     const profile = await this.employees.profile(orbitId, liveEmp.id, liveEmp.data.profileRevision);
+    const currentResources = await this.employees.resources(orbitId, liveEmp.id, liveEmp.data.resourceRevision);
     const suspended = pos.suspendedAt !== null || liveEmp.data.employment === "suspended" || appt?.data.state === "suspended";
 
     if (pos.consentGrantedAt === null) {
@@ -235,6 +234,7 @@ export class FactoryProvisioningService {
       model: el?.execution.model ?? profile?.execution.model ?? null,
       effort: el?.execution.effort ?? profile?.execution.effort ?? null,
       resourceStrategy: pos.resourceStrategy,
+      resources: currentResources,
       consentGranted: pos.consentGrantedAt !== null,
       suspended,
       suspendedReason: pos.suspendedReason,
@@ -313,7 +313,7 @@ export class FactoryProvisioningService {
         { runtime: req.runtime, connectionId: req.connectionId, model: req.model, effort: req.effort, webSearch: req.webSearch, orbitPlugin: false },
         dept.id,
       );
-      const chosenResources = req.resources ?? (await this.resources.fit(orbitId, DEFAULT_FACTORY_RESOURCES.profile, execution.runtime));
+      const chosenResources = req.resources ?? (await this.resources.fitFactoryDefault(orbitId, execution.runtime));
       await this.resources.checkProfile(orbitId, chosenResources, execution.runtime);
 
       const employeeId = randomUUID();

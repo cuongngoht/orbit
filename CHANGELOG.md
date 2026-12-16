@@ -16,8 +16,16 @@ measures, and company/department Objectives (OKRs).
 - a CEO that answers from records and delegates selectively;
 - runtime security off by default.
 
+0.8.2 further adds the **Governed Autonomous Software Factory** and **unified single-image packaging** (ADR 0065):
+
+- built-in, routing-isolated `SOFTWARE_FACTORY` department and single engineer position (`SETUP_REQUIRED` until explicit owner setup);
+- frozen SHA-256 requirements, project bindings, and transactional exactly-once transfers (separate from business acceptance);
+- `MAX_AUTHORIZED` resource allocation preserving review holds, DRF fairness, and joint storage accounting;
+- governed PostgreSQL read/write intelligence (`db_intelligence.*`), autonomous capability development/conformance, independent HMAC-signed verification, durable 6-step external-effect reconciliation (Git/PR/CI, staging, policy-gated production), unified 3-runtime selection (Claude Code, Codex, Antigravity), and redacted operational metrics;
+- **one unified Docker image** (`ghcr.io/cuongngoht/orbit-web:0.8.2`) serving the API/web app, allocator, session sandboxes, employee tool/model planes, and storage helper.
+
 The Orbit plugin it bundles stays 0.6.0, unchanged. **0.8.2 starts from an empty PostgreSQL database** (migrations 1
-through 19). A database made by 0.8.1 or earlier, or by an earlier build of 0.8.2, is refused at start with the
+through 20). A database made by 0.8.1 or earlier, or by an earlier build of 0.8.2, is refused at start with the
 `db.js reset --confirm=<database name> --with-data` command.
 
 ### Operational floor & durable operations (P0–P1)

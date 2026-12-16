@@ -254,7 +254,7 @@ describe("Settings → Connectors: GitHub and Azure DevOps, as Claude's connecto
     const { api } = show("connectors", { connector: "github", status: setupStatus({}, { state: "connected", account: { login: "octo", name: "Octo Cat" } }), api: fakeApi().on("POST", "/api/github/logout", () => ({})) });
     const detail = await screen.findByRole("region", { name: "GitHub connection" });
     expect(detail.textContent).toContain("Connected as @octo (Octo Cat)");
-    const toggle = within(detail).getByRole("switch", { name: "Let Claude Code push and open pull requests with this GitHub sign-in" });
+    const toggle = within(detail).getByRole("switch", { name: "Let AI chat sessions (Claude Code, OpenAI Codex, Google Antigravity) push and open pull requests with this GitHub sign-in" });
     expect(toggle).not.toBeChecked();
     await userEvent.click(toggle);
     await waitFor(() => expect(patches(api)).toEqual([{ githubForClaude: true }]));
@@ -279,7 +279,7 @@ describe("Settings → Connectors: GitHub and Azure DevOps, as Claude's connecto
     const { api } = show("connectors", { connector: "azure", status: setupStatus({}, {}, azure), api: fakeApi().on("POST", "/api/azure/logout", () => ({})) });
     const detail = await screen.findByRole("region", { name: "Azure DevOps connection" });
     expect(detail.textContent).toContain("Signed in as dev@contoso.com · Contoso Dev");
-    const toggle = within(detail).getByRole("switch", { name: "Let Claude Code use this Azure sign-in" });
+    const toggle = within(detail).getByRole("switch", { name: "Let AI chat sessions (Claude Code, OpenAI Codex, Google Antigravity) use this Azure sign-in" });
     expect(toggle).not.toBeChecked();
     await userEvent.click(toggle);
     await waitFor(() => expect(patches(api)).toEqual([{ azureForClaude: true }]));

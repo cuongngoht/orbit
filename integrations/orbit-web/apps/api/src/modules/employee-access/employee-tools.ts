@@ -2,7 +2,7 @@
 // servers -- each tool answered by the one that owns its name. The office composes it with the mailboxes' tools
 // (CONNECTOR_TOOLS).
 import { Inject, Injectable } from "@nestjs/common";
-import { composeTools, type ConnectorTools } from "../../contexts/execution/application/connector-tools.port.js";
+import { composeTools, type ConnectorTools, type RunToolScope } from "../../contexts/execution/application/connector-tools.port.js";
 import type { ToolAnswer, ToolSpec } from "../../contexts/execution/application/tools.service.js";
 import type { GovernanceContext } from "../auth/principal.js";
 import { ConnectorBroker } from "./connector-broker.js";
@@ -16,15 +16,15 @@ export class EmployeeTools implements ConnectorTools {
     this.parts = composeTools([connectors, knowledge]);
   }
 
-  tools(orbitId: string, employeeId: string): Promise<ToolSpec[]> {
-    return this.parts.tools(orbitId, employeeId);
+  tools(orbitId: string, employeeId: string, scope?: RunToolScope): Promise<ToolSpec[]> {
+    return this.parts.tools(orbitId, employeeId, scope);
   }
 
   owns(name: string): boolean {
     return this.parts.owns(name);
   }
 
-  call(ctx: GovernanceContext, orbitId: string, employeeId: string, name: string, args: Record<string, unknown>): Promise<ToolAnswer> {
-    return this.parts.call(ctx, orbitId, employeeId, name, args);
+  call(ctx: GovernanceContext, orbitId: string, employeeId: string, name: string, args: Record<string, unknown>, scope?: RunToolScope): Promise<ToolAnswer> {
+    return this.parts.call(ctx, orbitId, employeeId, name, args, scope);
   }
 }

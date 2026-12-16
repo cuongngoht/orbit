@@ -40,7 +40,7 @@ import { DepartmentRepository, departmentView, EmployeeRepository, OfficeReposit
 import { FactoryRepository } from "../infrastructure/factory.repository.js";
 import { EngineToolsService } from "./engine-tools.service.js";
 
-const DEFAULT_FACTORY_RESOURCES = (DEFAULT_PRESETS.find((p) => p.id === "standard") ?? DEFAULT_PRESETS[0]) as { profile: ResourceProfile };
+const DEFAULT_FACTORY_RESOURCES = (DEFAULT_PRESETS.find((p) => p.id === "developer") ?? DEFAULT_PRESETS[0]) as { profile: ResourceProfile };
 
 // Delivery targets currently verified and enabled server-side; later milestones extend this list once their
 // independent verification and boundary executors are proven.
@@ -319,14 +319,20 @@ export class FactoryProvisioningService {
       const employeeId = randomUUID();
       const profile: EmployeeProfile = {
         title: "Software Factory Engineer",
-        duties: "Investigate authorized systems, prepare technical designs, implement verified changes, repair defects, and deliver governed engineering outcomes.",
-        instructions: "Operate strictly within the frozen requirement, project binding, and governed tool boundaries. Never expand your own permissions or bypass Orbit Governance.",
-        skills: ["software-engineering", "verification", "debugging", "git"],
+        duties:
+          "Use the governed Orbit Plugin (/opt/orbit/engine via orbit_engine_* tools) to discover repository architecture, stack, and conventions; design native codebase integrations; implement on isolated feature branches; prove every change through control-plane verification; and deliver governed outcomes.",
+        instructions: [
+          "Operate strictly within the frozen requirement, project binding, and governed tool boundaries across Claude Code, Codex, and Antigravity. Never expand your own permissions or bypass Orbit Governance.",
+          "1. ORBIT PLUGIN DISCOVERY FIRST: Call orbit_engine_catalog / orbit_engine_skill (e.g. orbit-engineer, orbit-develop) and run orbit_engine_exec (engine.architecture.ensure, engine.intelligence.ensure, engine.runtime.discover, engine.context.for_task) inside /work/repos/<name>, plus inspect repository standards (AGENTS.md, CODING_STANDARDS.md, manifests, existing apps/modules/tests). Record OBSERVED findings via factory_record_evidence.",
+          "2. CODEBASE-FIRST INTEGRATION: Always integrate features natively into the repository's existing applications, frameworks, modules, routes, and test suites. Never create disconnected standalone root HTML/JS files inside an existing web/API monorepo unless explicitly instructed.",
+          "3. MANDATORY LIFECYCLE & VERIFICATION BEFORE PR: Advance DISCOVERY -> DESIGN -> IMPLEMENTATION via factory_advance_stage, commit cleanly on a dedicated feature branch (never the default/protected branch), and run factory_verify_candidate with the repository's real build/typecheck and automated tests until PASS receipts are minted on the exact candidate tree. Only after CANDIDATE passes may you call github_create_pull_request (prefer repositoryLeaf so Orbit extracts the exact verified diff) and submit_handoff.",
+        ].join("\n"),
+        skills: ["software-engineering", "orbit-engine", "verification", "debugging", "git"],
         languages: ["English"],
         knowledge: [],
         execution: { ...execution, orbitPlugin: false },
-        handoffStandard: "Deliver verified artifacts, independent verification receipts, design summary, and risk report.",
-        reportingRule: "Classify every observation honestly (OBSERVED, VERIFIED, INFERRED, UNKNOWN, BLOCKED) and surface material scope or access changes as structured owner decisions.",
+        handoffStandard: "Deliver verified artifacts, Orbit Engine discovery receipts, control-plane PASS verification receipts bound to the exact candidate tree, design summary, PR approval reference (when PR_VERIFIED+), and risk report.",
+        reportingRule: "Classify every observation honestly (OBSERVED, INFERRED, UNKNOWN, BLOCKED — VERIFIED belongs exclusively to the control-plane verifier) and surface material scope or access changes as structured owner decisions.",
         canDelegate: false,
         maxAssistants: 0,
         canHirePermanent: false,

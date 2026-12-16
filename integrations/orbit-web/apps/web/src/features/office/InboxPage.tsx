@@ -18,11 +18,13 @@
 import { Badge, Button, Field, Link, MessageBar, MessageBarBody, Spinner, Tab, TabList, Text, Textarea, makeStyles, mergeClasses, shorthands, tokens } from "@fluentui/react-components";
 import { Clock16Regular } from "@fluentui/react-icons";
 import { ShieldClearIcon } from "../../components/SectionIcons";
-import { INBOX_CATEGORIES, INBOX_KIND_TEXT, NOTICE_KINDS, type Inbox, type InboxCategory, type InboxCounts, type InboxItem, type MissionDetail } from "@orbit-web/contracts";
+import { INBOX_CATEGORIES, INBOX_KIND_TEXT, NOTICE_KINDS, type ApprovalList, type ApprovalView, type Inbox, type InboxCategory, type InboxCounts, type InboxItem, type MissionDetail } from "@orbit-web/contracts";
 import { useEffect, useState } from "react";
 import { hrefOf, type OfficeGo, type OfficeKeep, type OfficeParams } from "../../hooks/useHashRoute";
 import { useResource } from "../../hooks/useResource";
 import { useI18n } from "../../i18n";
+import { get } from "../../services/api";
+import { ApprovalCard } from "../governance/ApprovalCard";
 import { office, useOfficeRead } from "./api";
 import { usePagedList } from "./pagedList";
 import { AsOf, Callout, EmptyState, ProblemBar, humanizeActor, useAction, useOfficeStyles, when } from "./parts";
@@ -292,6 +294,46 @@ function Items({ first, state, category, go, onDone }: { first: Inbox; state: "o
   );
 }
 
+function PendingApprovalsPanel({ onDecided }: { onDecided: () => void }) {
+  const o = useOfficeStyles();
+  const pending = useResource<ApprovalView[]>(
+    (signal) =>
+      get<ApprovalList>("/api/governance/approvals?state=pending", signal)
+        .then((res) => (Array.isArray(res?.approvals) ? res.approvals : []))
+        .catch(() => []),
+    [],
+  );
+  const items = pending.data ?? [];
+  if (items.length === 0) return null;
+  return (
+    <section aria-labelledby="inbox-pending-approvals-heading" style={{ display: "flex", flexDirection: "column", gap: 10 }}>
+      <div className={o.between}>
+        <div className={o.row}>
+          <Text as="h2" id="inbox-pending-approvals-heading" size={400} weight="semibold" className={o.headingReset}>
+            Pending protected action approvals
+          </Text>
+          <Badge appearance="tint" color="warning">
+            {items.length}
+          </Badge>
+        </div>
+        <Link href={hrefOf({ view: { view: "governance", page: "approvals", item: null }, settings: null })}>
+          Open Governance → Approvals
+        </Link>
+      </div>
+      {items.map((a) => (
+        <ApprovalCard
+          key={a.id}
+          approval={a}
+          onChanged={() => {
+            void pending.reload();
+            onDecided();
+          }}
+        />
+      ))}
+    </section>
+  );
+}
+
 export function InboxPage({ go, keep, params = null }: { go: Go; keep?: OfficeKeep; params?: OfficeParams | null }) {
   const { t } = useI18n();
   const o = useOfficeStyles();
@@ -349,6 +391,7 @@ export function InboxPage({ go, keep, params = null }: { go: Go; keep?: OfficeKe
           )}
         </div>
       )}
+      {state === "open" && (category === "all" || category === "other") && <PendingApprovalsPanel onDecided={() => void inbox.reload()} />}
       {inbox.data === null || !inbox.current ? (
         inbox.error ? (
           <MessageBar intent="error">

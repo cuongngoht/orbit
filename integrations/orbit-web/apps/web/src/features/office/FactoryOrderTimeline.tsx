@@ -2,7 +2,7 @@
 // Derives every stage state strictly from authoritative Factory checkpoints, excluded stages, signed independent
 // verification receipts, and external dispatch intents. Never displays guessed percentages.
 // Responsive mobile-safe tables + Next Decision banner + attempt-boundary runtime switcher.
-import { Badge, Button, MessageBar, MessageBarBody, Select, Text, makeStyles, shorthands, tokens } from "@fluentui/react-components";
+import { Badge, Button, Link, MessageBar, MessageBarBody, Select, Text, makeStyles, shorthands, tokens } from "@fluentui/react-components";
 import { ArrowSwap16Regular } from "@fluentui/react-icons";
 import { FACTORY_STAGES, RUNTIME_KINDS, RUNTIME_LABELS, type FactoryOrderView, type FactoryStage, type RuntimeKind } from "@orbit-web/contracts";
 import { useState } from "react";
@@ -124,8 +124,11 @@ export function FactoryOrderTimeline({ missionId }: { missionId: string }) {
 
   const stages = deriveStageStates(order);
   const receipts = order.verificationReceipts ?? [];
+  const evidence = order.evidence ?? [];
   const actions = (order.actions ?? []) as OrderActionRow[];
   const latestCp = order.checkpoints[0] ?? null;
+  const externalPrUrl =
+    typeof latestCp?.externalOpRef === "string" && latestCp.externalOpRef.startsWith("https://") ? latestCp.externalOpRef : null;
   const pendingReconcileCount = actions.filter(
     (a) => a.intentId !== null && (a.intentState === "unknown" || a.intentState === "needs_human_reconciliation" || a.intentState === "in_flight"),
   ).length;
@@ -190,6 +193,21 @@ export function FactoryOrderTimeline({ missionId }: { missionId: string }) {
         Requirement digest: <span className={s.mono}>{order.requirementDigest.slice(0, 16)}</span> · Transfer digest:{" "}
         <span className={s.mono}>{order.transferDigest.slice(0, 16)}</span>
         {latestCp?.currentRuntime ? ` · Current runtime: ${RUNTIME_LABELS[latestCp.currentRuntime as RuntimeKind] ?? latestCp.currentRuntime}` : ""}
+        {latestCp?.candidateTree ? (
+          <>
+            {" "}
+            · Verified tree: <span className={s.mono}>{latestCp.candidateTree.slice(0, 12)}</span>
+          </>
+        ) : null}
+        {externalPrUrl !== null && (
+          <>
+            {" "}
+            ·{" "}
+            <Link href={externalPrUrl} target="_blank" rel="noreferrer">
+              Open Pull Request
+            </Link>
+          </>
+        )}
       </Text>
 
       {(order.state === "BLOCKED" || order.state === "FAILED" || pendingReconcileCount > 0) && (
@@ -254,6 +272,55 @@ export function FactoryOrderTimeline({ missionId }: { missionId: string }) {
           </div>
         ))}
       </div>
+
+      {evidence.length > 0 && (
+        <div>
+          <Text as="h3" size={300} weight="semibold">
+            Discovery &amp; Engineering Evidence ({evidence.length})
+          </Text>
+          <div className={s.tableWrap}>
+            <table className={s.table} aria-label="Discovery and engineering evidence">
+              <thead>
+                <tr>
+                  <th className={s.cell}>Class</th>
+                  <th className={s.cell}>Source</th>
+                  <th className={s.cell}>Revision</th>
+                  <th className={s.cell}>Summary</th>
+                </tr>
+              </thead>
+              <tbody>
+                {evidence.slice(0, 12).map((ev) => (
+                  <tr key={ev.id}>
+                    <td className={s.cell}>
+                      <Badge
+                        size="small"
+                        color={
+                          ev.classification === "VERIFIED"
+                            ? "success"
+                            : ev.classification === "OBSERVED"
+                              ? "brand"
+                              : ev.classification === "BLOCKED"
+                                ? "danger"
+                                : "informative"
+                        }
+                      >
+                        {ev.classification}
+                      </Badge>
+                    </td>
+                    <td className={s.cell}>
+                      <span className={s.mono}>{ev.sourceKind}</span>
+                    </td>
+                    <td className={s.cell}>
+                      <span className={s.mono}>{ev.revision.slice(0, 12)}</span>
+                    </td>
+                    <td className={s.cell}>{ev.summary}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      )}
 
       {receipts.length > 0 && (
         <div>

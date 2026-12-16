@@ -519,4 +519,44 @@ describe("F11 Software Factory UX & Accessibility", () => {
     expect(screen.getByText(/durable dispatch intent/i)).toBeTruthy();
     expect(screen.getByText(/stale proposal/i)).toBeTruthy();
   });
+
+  it("collapses large patch on ApprovalCard, shows verified candidate proof, and renders Discovery Evidence on FactoryOrderTimeline", async () => {
+    const prApproval: ApprovalView = {
+      id: "apr-pr-1",
+      action: "connector.write",
+      environment: "development",
+      fingerprint: "a".repeat(64),
+      params: {
+        connector: "github",
+        operation: "pull_request",
+        target: "github:cuongngoht/Coffee:feat/pricing->main",
+        verifiedCandidateTree: "d729977594745027e8649e3c7cda37aa64adb793",
+        verificationSummary: "PASS (20 passed / 0 failed / 0 skipped)",
+        patch: "diff --git a/a.ts b/a.ts\n+++ b/a.ts\n+export const x = 1;\n".repeat(40),
+      },
+      summary: "Open pull request on GitHub cuongngoht/Coffee",
+      state: "pending",
+      requestedAt: "2026-12-16T10:00:00.000Z",
+      requestedBy: "agent:employee:emp-sf",
+      requestedByType: "agent",
+      agentId: "emp-sf",
+      workspaceId: null,
+      runId: null,
+      decisionId: null,
+      expiresAt: "2026-12-17T10:00:00.000Z",
+      decidedBy: null,
+      decidedAt: null,
+      consumedAt: null,
+      outcome: null,
+      result: null,
+      change: { files: 1, insertions: 1, deletions: 0, commits: 1, diffstat: "a.ts | 1 +" },
+    };
+
+    wrap(<ApprovalCard approval={prApproval} onChanged={vi.fn()} />);
+    expect(screen.getByText(/Control-plane verified candidate/i)).toBeTruthy();
+    expect(screen.getByText(/d72997759474/i)).toBeTruthy();
+    expect(screen.getByText(/View unified diff patch/i)).toBeTruthy();
+    // Ensure raw patch is NOT dumped as a params table row
+    expect(screen.queryByRole("cell", { name: "patch" })).toBeNull();
+  });
 });

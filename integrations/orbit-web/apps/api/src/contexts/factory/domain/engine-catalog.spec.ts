@@ -1,9 +1,9 @@
 import assert from "node:assert/strict";
 import { describe, test } from "node:test";
-import { ENGINE_COMMAND_CATALOG, listEngineCommandViews, resolveEngineCommandCall } from "./engine-catalog.js";
+import { ENGINE_COMMAND_CATALOG, listEngineCommandViews, resolveEngineCommandCall, validateEngineSkillRequest } from "./engine-catalog.js";
 
 describe("factory pinned Orbit Engine catalog", () => {
-  test("exposes all seven required categories as read-only commands with zero external effect", () => {
+  test("exposes all seven required categories with zero external effects", () => {
     const views = listEngineCommandViews();
     assert.equal(views.length, ENGINE_COMMAND_CATALOG.length);
     const categories = new Set(views.map((c) => c.category));
@@ -11,22 +11,48 @@ describe("factory pinned Orbit Engine catalog", () => {
       assert.ok(categories.has(required as never), `missing category ${required}`);
     }
     for (const c of views) {
-      assert.equal(c.readOnly, true);
       assert.equal(c.externalEffect, false);
     }
+    // Verify real subcommands for architecture, intelligence, context, runtime, engineering & autonomous-engineering.
+    assert.ok(views.some((c) => c.id === "engine.context.for_task" && c.readOnly === true));
+    assert.ok(views.some((c) => c.id === "engine.architecture.ensure" && c.readOnly === true));
+    assert.ok(views.some((c) => c.id === "engine.intelligence.ensure" && c.readOnly === true));
+    assert.ok(views.some((c) => c.id === "engine.runtime.discover" && c.readOnly === true));
+    assert.ok(views.some((c) => c.id === "engine.engineer.start" && c.readOnly === false));
+    assert.ok(views.some((c) => c.id === "engine.engineer.step" && c.readOnly === false));
   });
 
-  test("resolves pinned command with exact version and safe cwd under /work", () => {
-    const ok = resolveEngineCommandCall({ command_id: "engine.discovery.dsl", version: "1.0.0", cwd: "/work/repo" });
-    assert.equal(ok.ok, true);
-    if (ok.ok) {
-      assert.equal(ok.spec.script, "cli/query.mjs");
-      assert.deepEqual([...ok.spec.fixedArgs], ["dsl", "--json"]);
-      assert.equal(ok.cwd, "repo");
+  test("resolves pinned commands with exact version, typed params, and safe cwd under /work", () => {
+    const dsl = resolveEngineCommandCall({ command_id: "engine.discovery.dsl", version: "1.0.0", cwd: "/work/repo" });
+    assert.equal(dsl.ok, true);
+    if (dsl.ok) {
+      assert.equal(dsl.spec.script, "cli/query.mjs");
+      assert.deepEqual(dsl.argvTail, ["dsl", "--json"]);
+      assert.equal(dsl.cwd, "repo");
+    }
+
+    const ctx = resolveEngineCommandCall({ command_id: "engine.context.for_task", version: "1.0.0", cwd: "/work/repos/Coffee", params: { task: "Add freight pricing cronjob" } });
+    assert.equal(ctx.ok, true);
+    if (ctx.ok) {
+      assert.equal(ctx.spec.script, "cli/context.mjs");
+      assert.deepEqual(ctx.argvTail, ["--for=Add freight pricing cronjob", "--json"]);
+      assert.equal(ctx.cwd, "repos/Coffee");
+    }
+
+    const step = resolveEngineCommandCall({
+      command_id: "engine.engineer.step",
+      version: "1.0.0",
+      cwd: "/work/repos/Coffee",
+      params: { taskId: "tsk-a1b2c3d4e5f6", decision: { action: "gather-context", expectedRevision: 1 } },
+    });
+    assert.equal(step.ok, true);
+    if (step.ok) {
+      assert.deepEqual(step.argvTail, ["step", "tsk-a1b2c3d4e5f6", "--json"]);
+      assert.equal(step.stdin, JSON.stringify({ action: "gather-context", expectedRevision: 1 }));
     }
   });
 
-  test("denies unknown commands, version mismatches, extra flags and path traversal", () => {
+  test("denies unknown commands, version mismatches, extra flags, path traversal, and direct engine push", () => {
     const unknown = resolveEngineCommandCall({ command_id: "engine.arbitrary.shell", version: "1.0.0" });
     assert.equal(unknown.ok, false);
     if (!unknown.ok) assert.equal(unknown.code, "unknown_command");
@@ -46,5 +72,26 @@ describe("factory pinned Orbit Engine catalog", () => {
     const outside = resolveEngineCommandCall({ command_id: "engine.discovery.dsl", version: "1.0.0", cwd: "/etc" });
     assert.equal(outside.ok, false);
     if (!outside.ok) assert.equal(outside.code, "invalid_arguments");
+
+    const pushStep = resolveEngineCommandCall({
+      command_id: "engine.engineer.step",
+      version: "1.0.0",
+      cwd: "/work/repos/Coffee",
+      params: { taskId: "tsk-a1b2c3d4e5f6", decision: { action: "push", expectedRevision: 5 } },
+    });
+    assert.equal(pushStep.ok, false);
+    if (!pushStep.ok) assert.equal(pushStep.code, "forbidden_action");
+  });
+
+  test("validates orbit_engine_skill requests and blocks path traversal", () => {
+    const ok = validateEngineSkillRequest({ skill: "orbit-engineer" });
+    assert.deepEqual(ok, { ok: true, skill: "orbit-engineer", file: "SKILL.md" });
+
+    const sub = validateEngineSkillRequest({ skill: "orbit-engineer", file: "protocol.md" });
+    assert.deepEqual(sub, { ok: true, skill: "orbit-engineer", file: "protocol.md" });
+
+    assert.equal(validateEngineSkillRequest({ skill: "../etc" }).ok, false);
+    assert.equal(validateEngineSkillRequest({ skill: "orbit-engineer", file: "../../AGENTS.md" }).ok, false);
+    assert.equal(validateEngineSkillRequest({ skill: "orbit-engineer", file: "script.mjs" }).ok, false);
   });
 });

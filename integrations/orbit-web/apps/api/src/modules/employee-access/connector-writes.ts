@@ -30,6 +30,7 @@ import { AZURE_DEVOPS_RESOURCE } from "../sources/azure-parse.js";
 import { SourcesService } from "../sources/sources.module.js";
 import { writeRefusal } from "./connector-access.js";
 import { EffectiveAccessService } from "./effective-access.service.js";
+import { FACTORY_PR_GATE, type FactoryPrGate } from "./factory-pr-gate.port.js";
 import { asked } from "./provider-asks.js";
 import { validatePatchFidelity } from "../../contexts/factory/domain/git-ci.js";
 
@@ -70,6 +71,12 @@ export interface ConnectorPullRequestWrite {
   // Optional pinned base commit SHA & expected candidate tree SHA (bound during preparePullRequest; checked before push).
   expectedBaseCommit?: string | null;
   expectedCandidateTree?: string | null;
+  // Optional Software Factory control-plane verification proof bound into PR gate & timeline sync.
+  factoryOrderId?: string | null;
+  verifiedCandidateTree?: string | null;
+  verificationSummary?: string | null;
+  fence?: number;
+  runtime?: string | null;
 }
 
 // One write, as the employee proposed it and as it is approved, run and recorded.
@@ -130,6 +137,9 @@ const paramsOf = (w: ConnectorWrite, repoId?: string): Params => {
       patch: normalizePatch(w.patch),
       expectedBaseCommit: w.expectedBaseCommit ?? null,
       expectedCandidateTree: w.expectedCandidateTree ?? null,
+      ...(w.factoryOrderId ? { factoryOrderId: w.factoryOrderId } : {}),
+      ...(w.verifiedCandidateTree ? { verifiedCandidateTree: w.verifiedCandidateTree } : {}),
+      ...(w.verificationSummary ? { verificationSummary: w.verificationSummary } : {}),
     };
   }
   return { connector: w.connector, target: targetOf(w), operation: w.operation, digest: digestOf(w), owner: w.owner, container: w.container, item: w.item, value: w.value };
@@ -153,6 +163,9 @@ const writeOf = (p: ApprovalRecord["params"]): ConnectorWrite => {
       patch: String(p.patch),
       expectedBaseCommit: typeof p.expectedBaseCommit === "string" && p.expectedBaseCommit !== "" ? p.expectedBaseCommit : null,
       expectedCandidateTree: typeof p.expectedCandidateTree === "string" && p.expectedCandidateTree !== "" ? p.expectedCandidateTree : null,
+      factoryOrderId: typeof p.factoryOrderId === "string" && p.factoryOrderId !== "" ? p.factoryOrderId : null,
+      verifiedCandidateTree: typeof p.verifiedCandidateTree === "string" && p.verifiedCandidateTree !== "" ? p.verifiedCandidateTree : null,
+      verificationSummary: typeof p.verificationSummary === "string" && p.verificationSummary !== "" ? p.verificationSummary : null,
     };
   }
   return { connector, operation: p.operation === "state" ? "state" : "comment", owner: String(p.owner), container: String(p.container), item: Number(p.item), value: String(p.value) };
@@ -188,6 +201,7 @@ export class ConnectorWrites implements Executor, OnModuleInit {
     @Optional() @Inject(GitGateway) private readonly git: GitGateway | null = null,
     @Optional() @Inject(RunBindingStore) private readonly bindings: RunBindingStore | null = null,
     @Optional() @Inject(EffectiveAccessService) private readonly access: EffectiveAccessService | null = null,
+    @Optional() @Inject(FACTORY_PR_GATE) private readonly factoryPrGate: FactoryPrGate | null = null,
   ) {}
 
   onModuleInit(): void {
@@ -246,7 +260,17 @@ export class ConnectorWrites implements Executor, OnModuleInit {
     const w = writeOf(approval.params);
     if (w.operation === "pull_request") {
       const repoId = typeof approval.params.repoId === "string" && approval.params.repoId !== "" ? approval.params.repoId : `${w.owner}/${w.container}`;
-      return this.executePullRequest(w, repoId);
+      const result = await this.executePullRequest(w, repoId);
+      if (w.factoryOrderId && this.factoryPrGate !== null) {
+        const urlMatch = /https:\/\/\S+/.exec(result.outcome);
+        await this.factoryPrGate.onPullRequestExecuted(approval.accountId, w.factoryOrderId, {
+          approvalId: approval.id,
+          ok: result.ok,
+          outcome: result.outcome,
+          prUrl: urlMatch ? urlMatch[0] : null,
+        });
+      }
+      return result;
     }
     return this.writeItem(w);
   }
@@ -258,9 +282,37 @@ export class ConnectorWrites implements Executor, OnModuleInit {
     if (err !== null) return { text: err, isError: true };
     const prepared = await this.preparePullRequest(w);
     if (typeof prepared === "string") return { text: prepared, isError: true };
+
+    // Hard Software Factory Candidate Tree Check: reconstructed PR tree MUST match the verified candidateTree!
+    if (w.factoryOrderId && w.verifiedCandidateTree && this.factoryPrGate !== null) {
+      const treeOk = await this.factoryPrGate.verifyReconstructedTree(
+        ctx.accountId ?? "",
+        w.factoryOrderId,
+        prepared.candidateTree,
+        w.verifiedCandidateTree,
+      );
+      if (!treeOk.ok) return { text: treeOk.message, isError: true };
+    }
+
+    const proofBlock =
+      w.factoryOrderId && w.verifiedCandidateTree
+        ? [
+            "",
+            "---",
+            "### Orbit Software Factory Control-Plane Verification",
+            `- **Work Order**: \`${w.factoryOrderId}\``,
+            `- **Verified Candidate Tree**: \`${w.verifiedCandidateTree}\``,
+            `- **Verification Proof**: ${w.verificationSummary ?? "PASS (control-plane verified)"}`,
+          ].join("\n")
+        : "";
+    const enrichedBody = proofBlock && !w.body.includes("Orbit Software Factory Control-Plane Verification")
+      ? `${w.body.trimEnd()}${proofBlock}`.slice(0, MAX_PR_BODY)
+      : w.body;
+
     const resolved: ConnectorPullRequestWrite = {
       ...w,
       baseBranch: prepared.baseBranch,
+      body: enrichedBody,
       patch: normalizePatch(w.patch),
       expectedBaseCommit: prepared.baseCommit,
       expectedCandidateTree: prepared.candidateTree,
@@ -276,6 +328,15 @@ export class ConnectorWrites implements Executor, OnModuleInit {
     if (decision.verdict === "deny") return { text: `The account's policy in effect does not let you open a pull request on ${resourceOf(resolved)} (${decision.reasonCodes.join(", ") || "deny"}; decision ${decision.decisionId}).`, isError: true };
     if (decision.verdict === "allow") {
       const done = await this.executePullRequest(resolved, prepared.repoId);
+      if (w.factoryOrderId && this.factoryPrGate !== null && ctx.accountId) {
+        const urlMatch = /https:\/\/\S+/.exec(done.outcome);
+        await this.factoryPrGate.onPullRequestExecuted(ctx.accountId, w.factoryOrderId, {
+          approvalId: decision.decisionId,
+          ok: done.ok,
+          outcome: done.outcome,
+          prUrl: urlMatch ? urlMatch[0] : null,
+        });
+      }
       return { text: done.ok ? `Done: ${done.outcome}` : `The pull request was not created: ${done.outcome}`, isError: !done.ok };
     }
     const binding = ctx.principal.kind === "agent" ? ctx.principal.binding : null;
@@ -291,8 +352,19 @@ export class ConnectorWrites implements Executor, OnModuleInit {
       runId: binding?.runId ?? null,
       change: prepared.change,
     });
+    if (w.factoryOrderId && this.factoryPrGate !== null && ctx.accountId) {
+      await this.factoryPrGate.onPullRequestProposed(ctx.accountId, w.factoryOrderId, {
+        approvalId: approval.id,
+        target: `${w.owner}/${w.container}`,
+        headBranch: resolved.headBranch,
+        baseBranch: prepared.baseBranch,
+        candidateTree: prepared.candidateTree,
+        fence: w.fence,
+        runtime: w.runtime,
+      });
+    }
     return {
-      text: `Validated patch cleanly (${prepared.change.files} file(s), +${prepared.change.insertions} -${prepared.change.deletions}) and asked the account's owner to approve it (approval ${approval.id}): ${summaryOf(resolved)}. Nothing was pushed yet -- Orbit Web creates the branch and pull request once the owner approves and runs it in Governance → Approvals. Mention approval ${approval.id} in your hand-in.`,
+      text: `Validated patch cleanly (${prepared.change.files} file(s), +${prepared.change.insertions} -${prepared.change.deletions}${w.verifiedCandidateTree ? `, verified tree ${w.verifiedCandidateTree.slice(0, 12)}` : ""}) and asked the account's owner to approve it (approval ${approval.id}): ${summaryOf(resolved)}. Nothing was pushed yet -- Orbit Web creates the branch and pull request once the owner approves it in Needs me or Governance → Approvals. Mention approval ${approval.id} in your hand-in.`,
       isError: false,
     };
   }

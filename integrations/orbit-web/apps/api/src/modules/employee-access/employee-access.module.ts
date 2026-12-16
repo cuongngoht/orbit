@@ -20,6 +20,7 @@ import { EmployeeAccessController } from "./employee-access.controller.js";
 import { EmployeeAccessService } from "./employee-access.service.js";
 import { EmployeeTools } from "./employee-tools.js";
 import { KnowledgeBroker } from "./knowledge-broker.js";
+import { FACTORY_PR_GATE, FactoryPrGateSlot } from "./factory-pr-gate.port.js";
 import { MAILBOX_ACCESS, MailboxAccessSlot } from "./mailbox-access.port.js";
 import { MissionRepositoryGrants } from "./mission-repositories.js";
 import { RepositoryMirror } from "./repository-mirror.js";
@@ -40,8 +41,10 @@ import { RepositoryMirror } from "./repository-mirror.js";
     RepositoryMirror,
     MailboxAccessSlot,
     { provide: MAILBOX_ACCESS, useExisting: MailboxAccessSlot },
+    FactoryPrGateSlot,
+    { provide: FACTORY_PR_GATE, useExisting: FactoryPrGateSlot },
   ],
   controllers: [EmployeeAccessController, AccessSettingsController],
-  exports: [AccessStore, EffectiveAccessService, EmployeeTools, MissionRepositoryGrants, RepositoryMirror, MailboxAccessSlot],
+  exports: [AccessStore, EffectiveAccessService, EmployeeTools, MissionRepositoryGrants, RepositoryMirror, MailboxAccessSlot, FactoryPrGateSlot],
 })
 export class EmployeeAccessModule {}

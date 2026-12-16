@@ -128,7 +128,20 @@ export function ApprovalCard({
       });
   };
   const p = approval.params;
-  const params = Object.entries(p).filter(([k]) => !["sourceRef", "sessionId"].includes(k));
+  const rawPatch = typeof p.patch === "string" && p.patch.length > 0 ? p.patch : null;
+  const rawLongBody = typeof p.body === "string" && p.body.length > 400 ? p.body : null;
+  const verifiedTree = typeof p.verifiedCandidateTree === "string" && p.verifiedCandidateTree.length > 0 ? p.verifiedCandidateTree : null;
+  const verificationSummary = typeof p.verificationSummary === "string" && p.verificationSummary.length > 0 ? p.verificationSummary : null;
+  const params = Object.entries(p).filter(
+    ([k]) =>
+      ![
+        "sourceRef",
+        "sessionId",
+        "patch",
+        ...(rawLongBody !== null ? ["body"] : []),
+        ...(verifiedTree !== null ? ["verifiedCandidateTree", "verificationSummary"] : []),
+      ].includes(k),
+  );
   const timingExtra =
     approval.state === "pending"
       ? t("governance.approval.waitsUntil", { at: when(approval.expiresAt) })
@@ -184,6 +197,15 @@ export function ApprovalCard({
           </tbody>
         </table>
       </div>
+      {verifiedTree !== null && (
+        <MessageBar intent="success">
+          <MessageBarBody>
+            <MessageBarTitle>Control-plane verified candidate</MessageBarTitle>
+            Verified tree <span className={s.codeChip}>{verifiedTree.slice(0, 12)}</span>
+            {verificationSummary ? ` · ${verificationSummary}` : ""}
+          </MessageBarBody>
+        </MessageBar>
+      )}
       {approval.change && (
         <>
           <Text size={200}>
@@ -193,6 +215,26 @@ export function ApprovalCard({
           </Text>
           {approval.change.diffstat && <pre className={s.pre}>{approval.change.diffstat}</pre>}
         </>
+      )}
+      {rawLongBody !== null && (
+        <details>
+          <summary style={{ cursor: "pointer", fontSize: tokens.fontSizeBase200, color: tokens.colorNeutralForeground2 }}>
+            View pull request description ({rawLongBody.split("\n").length} lines)
+          </summary>
+          <pre className={s.pre} style={{ maxHeight: 280, overflowY: "auto", whiteSpace: "pre-wrap" }}>
+            {rawLongBody}
+          </pre>
+        </details>
+      )}
+      {rawPatch !== null && (
+        <details>
+          <summary style={{ cursor: "pointer", fontSize: tokens.fontSizeBase200, color: tokens.colorNeutralForeground2 }}>
+            View unified diff patch ({Math.max(1, Math.round(rawPatch.length / 1024))} KiB · {rawPatch.split("\n").length} lines)
+          </summary>
+          <pre className={s.pre} style={{ maxHeight: 360, overflowY: "auto" }}>
+            {rawPatch}
+          </pre>
+        </details>
       )}
       {approval.action === INTAKE && (
         <Text size={200} className={s.muted}>
@@ -252,7 +294,7 @@ export function ApprovalCard({
             <DialogTitle>{t("governance.approval.confirmTitle")}</DialogTitle>
             <DialogContent>
               <Text block>{approval.summary}.</Text>
-              <Text block size={200}>
+              <Text block size={200} style={{ marginTop: 8 }}>
                 {t("governance.approval.confirmBodyBefore")}
                 <span className={s.mono}>{approval.fingerprint}</span>
                 {approval.action === "repository.push"

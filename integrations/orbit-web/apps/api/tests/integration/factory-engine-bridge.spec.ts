@@ -59,7 +59,7 @@ describe("F4a — shared governed Orbit Engine bridge, consent & collision prote
     // without ever touching the repository checkout.
     engineCopyDir = await mkdtemp(join(tmpdir(), "orbit-f4a-engine-"));
     const srcRoot = orbitPluginDir();
-    for (const part of [".claude-plugin", "package.json", "src", "cli", "catalog", "schemas"]) {
+    for (const part of [".claude-plugin", "package.json", "src", "cli", "catalog", "skills", "schemas"]) {
       await cp(join(srcRoot, part), join(engineCopyDir, part), { recursive: true });
     }
     workDir = await mkdtemp(join(tmpdir(), "orbit-f4a-work-"));
@@ -141,8 +141,10 @@ describe("F4a — shared governed Orbit Engine bridge, consent & collision prote
     // Wire FakeSandboxProvider.exec_ to run the REAL Orbit Engine script cleanly inside an isolated credential-free env
     // (substituting /opt/orbit/engine -> engineCopyDir) and also verify redaction on secret-like output.
     const observedArgvs: string[][] = [];
+    const observedExecEnvs: Record<string, string | undefined>[] = [];
     sandbox.exec_ = (req) => {
       observedArgvs.push([...req.argv]);
+      observedExecEnvs.push({ ...(req.env ?? {}) });
       const rewritten = req.argv.map((a) => a.replace(/^\/opt\/orbit\/engine\//, `${engineCopyDir}/`));
       const r = spawnSync(rewritten[0] as string, rewritten.slice(1), {
         cwd: workDir,
@@ -164,6 +166,7 @@ describe("F4a — shared governed Orbit Engine bridge, consent & collision prote
     const bridgeObservations: {
       listedTools: string[];
       catalogOk: boolean;
+      skillOk: boolean;
       dslExec: { text: string; isError: boolean };
       unknownExec: { text: string; isError: boolean };
       badVersionExec: { text: string; isError: boolean };
@@ -183,6 +186,7 @@ describe("F4a — shared governed Orbit Engine bridge, consent & collision prote
         const listedTools = listed.tools.map((x) => x.name);
 
         const catalog = await t.call("orbit_engine_catalog", {});
+        const skill = await t.call("orbit_engine_skill", { skill: "orbit-develop", file: "SKILL.md" });
         const dslExec = await t.call("orbit_engine_exec", { command_id: "engine.discovery.dsl", version: "1.0.0" });
         const unknownExec = await t.call("orbit_engine_exec", { command_id: "engine.shell.pwn", version: "1.0.0" });
         const badVersionExec = await t.call("orbit_engine_exec", { command_id: "engine.discovery.dsl", version: "2.0.0" });
@@ -191,6 +195,7 @@ describe("F4a — shared governed Orbit Engine bridge, consent & collision prote
         bridgeObservations.push({
           listedTools,
           catalogOk: !catalog.isError && catalog.text.includes("engine.discovery.dsl"),
+          skillOk: !skill.isError && skill.text.includes("orbit-develop"),
           dslExec,
           unknownExec,
           badVersionExec,
@@ -265,8 +270,11 @@ describe("F4a — shared governed Orbit Engine bridge, consent & collision prote
     // Model plane has NO native plugin flag (`--plugin-dir` must never be passed) and `orbitPlugin` stays false.
     assert.ok(!obs.cliArgs.includes("--plugin-dir"), `model plane must not load native plugin: ${obs.cliArgs.join(" ")}`);
     assert.ok(obs.listedTools.includes("orbit_engine_catalog"));
+    assert.ok(obs.listedTools.includes("orbit_engine_skill"));
     assert.ok(obs.listedTools.includes("orbit_engine_exec"));
+    assert.ok(obs.listedTools.includes("factory_verify_candidate"));
     assert.equal(obs.catalogOk, true);
+    assert.equal(obs.skillOk, true);
 
     // Real Engine command executed inside workstation sandbox and returned parsed receipt with scrubbed stderr.
     assert.equal(obs.dslExec.isError, false, obs.dslExec.text);
@@ -288,6 +296,9 @@ describe("F4a — shared governed Orbit Engine bridge, consent & collision prote
     assert.equal(observedArgvs.length, 1);
     assert.equal(observedArgvs[0]?.[0], "node");
     assert.match(observedArgvs[0]?.[1] ?? "", /cli\/query\.mjs$/);
+    assert.equal(observedExecEnvs[0]?.ORBIT_STORE_DIR, "/work/.orbit");
+    assert.equal(observedExecEnvs[0]?.ORBIT_HOST, "claude");
+    assert.equal(observedExecEnvs[0]?.ORBIT_PROTOCOL, "2");
 
     // Receipts are persisted in factory.engine_receipts and visible on GET /api/factory/orders/:id!
     const orderRes = await b.get(`/api/factory/orders/${transferred.order.id}`);

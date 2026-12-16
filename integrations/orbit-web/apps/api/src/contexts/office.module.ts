@@ -201,9 +201,11 @@ import { EngineToolsService } from "./factory/application/engine-tools.service.j
 import { DefaultExternalEffectDriver, EXTERNAL_EFFECT_DRIVER, EXTERNAL_EFFECT_FAULT, ExternalEffectsService } from "./factory/application/external-effects.service.js";
 import { FactoryMetricsService } from "./factory/application/factory-metrics.service.js";
 import { FactoryOrchestratorService } from "./factory/application/factory-orchestrator.service.js";
+import { FactoryPrGateAdapter } from "./factory/application/factory-pr-gate.adapter.js";
 import { FactoryProvisioningService } from "./factory/application/factory-provisioning.service.js";
 import { FactoryRequirementsService, FACTORY_TRANSFER_FAULT } from "./factory/application/factory-requirements.service.js";
 import { FactoryVerifierService } from "./factory/application/factory-verifier.service.js";
+import { FactoryWorkflowToolsService } from "./factory/application/factory-workflow-tools.service.js";
 import { ReleasePipelineService } from "./factory/application/release-pipeline.service.js";
 import { RuntimeSelectorService } from "./factory/application/runtime-selector.service.js";
 import { FactoryRepository } from "./factory/infrastructure/factory.repository.js";
@@ -371,6 +373,8 @@ const PROVIDERS: Provider[] = [
   PgWriteBrokerService,
   FactoryOrchestratorService,
   FactoryVerifierService,
+  FactoryWorkflowToolsService,
+  FactoryPrGateAdapter,
   CapabilityFactoryService,
   RuntimeSelectorService,
   ExternalEffectsService,
@@ -395,7 +399,7 @@ export class OfficeModule {
       // the notes it keeps.
       ...(bound.has(CONNECTOR_TOOLS)
         ? []
-        : [{ provide: CONNECTOR_TOOLS, useFactory: (employee: EmployeeTools, email: EmailBroker, sending: EmailSendTools, kept: ExperienceBroker, factoryEngine: EngineToolsService, dbBroker: PgBrokerService, capFactory: CapabilityFactoryService) => composeTools([employee, email, sending, kept, factoryEngine, dbBroker, capFactory]), inject: [EmployeeTools, EmailBroker, EmailSendTools, ExperienceBroker, EngineToolsService, PgBrokerService, CapabilityFactoryService] }]),
+        : [{ provide: CONNECTOR_TOOLS, useFactory: (employee: EmployeeTools, email: EmailBroker, sending: EmailSendTools, kept: ExperienceBroker, factoryEngine: EngineToolsService, factoryWorkflow: FactoryWorkflowToolsService, dbBroker: PgBrokerService, capFactory: CapabilityFactoryService) => composeTools([employee, email, sending, kept, factoryEngine, factoryWorkflow, dbBroker, capFactory]), inject: [EmployeeTools, EmailBroker, EmailSendTools, ExperienceBroker, EngineToolsService, FactoryWorkflowToolsService, PgBrokerService, CapabilityFactoryService] }]),
       // A mission's repositories: the company's registered ones its employee (or the departments it passes the work to) may
       // read, brought into its attempts as the employee's OWN managed copies (P13) -- each held again to what that
       // attempt's employee may read, synced by the control plane, mounted read-only, cloned into the work tree.

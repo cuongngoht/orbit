@@ -360,16 +360,23 @@ export class FactoryRequirementsService {
           : { kind: "person" };
 
       const missionTitle = `Factory: ${revision.objective.slice(0, 100)}`;
-      const prGuidance =
-        req.deliveryTarget === "PR_VERIFIED" || req.deliveryTarget === "STAGING_VERIFIED" || req.deliveryTarget === "PRODUCTION_VERIFIED"
+      const prTarget = req.deliveryTarget === "PR_VERIFIED" || req.deliveryTarget === "STAGING_VERIFIED" || req.deliveryTarget === "PRODUCTION_VERIFIED";
+      const lifecycleGuidance = [
+        "",
+        "Mandatory Governed Software Factory Lifecycle (enforced server-side across Claude Code, Codex, and Antigravity):",
+        "1. DISCOVERY (Orbit Plugin first): Inspect the cloned repository under /work/repos/<name>. Call `orbit_engine_exec` (`engine.architecture.ensure`, `engine.intelligence.ensure`, `engine.runtime.discover`, `engine.context.for_task`, version `1.0.0`, `cwd: /work/repos/<name>`) and read shipped Orbit playbooks via `orbit_engine_skill` (e.g. `orbit-develop`, `orbit-engineer`) as needed. Read the repository's own docs (`AGENTS.md`, `CODING_STANDARDS.md`, `package.json`, existing apps/modules/tests) and record `OBSERVED` codebase facts via `factory_record_evidence`, then call `factory_advance_stage(stage='DISCOVERY')`.",
+        "2. DESIGN (Codebase-First Integration): Integrate directly into the repository's existing applications, framework, modules, routes, and test suites — NEVER create loose standalone root HTML/JS files inside an existing web/API monorepo unless explicitly requested. Record a concise `repo.design` evidence entry mapping each Acceptance Criterion to real files/modules in the repo, then call `factory_advance_stage(stage='DESIGN')`.",
+        "3. IMPLEMENTATION: Call `factory_advance_stage(stage='IMPLEMENTATION')`. Create and work on a dedicated feature branch inside `/work/repos/<name>` (never commit to the default/protected branch). Install dependencies cleanly if needed, implement the full design + automated tests matching the repo's real test runner, and commit cleanly so `git status` is clean.",
+        "4. VERIFICATION & BOUNDED REPAIR (Mandatory before PR/Handoff): Call `factory_verify_candidate` naming `repositoryLeaf`, `baseBranch`, `headBranch`, and real `checks` covering the repository's build/typecheck AND automated tests. Orbit Web executes every check on a clean `git archive` checkout and signs server-HMAC `PASS` receipts. If any check fails, repair the defect, commit cleanly, and re-run `factory_verify_candidate` until `verdict === 'PASS'` and stage advances to `CANDIDATE`.",
+        ...(prTarget
           ? [
-              "",
-              "Governed Pull Request Workflow:",
-              "- Work inside the cloned managed repository under /work/repos/<name> on a dedicated feature branch (never commit or push directly to the default branch).",
-              "- Run build, typecheck, and automated tests in your shell to verify your changes locally first.",
-              "- When verified, generate a clean text-only unified git diff patch against the base branch (e.g. `git add -N . && git diff HEAD` before committing, or `git diff <baseBranch>..HEAD` after committing; no binary files) and call `github_create_pull_request` (or `azure_devops_create_pull_request`) with the feature branch name (e.g. `feat/<topic>`), title, description, commit message, and patch so the owner can review and approve the PR in Needs me.",
+              "5. GOVERNED PULL REQUEST (Hard PR Gate): ONLY AFTER `factory_verify_candidate` returns `PASS` on your final commit tree, call `github_create_pull_request` (or `azure_devops_create_pull_request`) using `repositoryLeaf` (preferred — Orbit Web extracts the exact clean unified diff from your verified workspace without streaming large JSON patches), `headBranch`, `baseBranch`, `title`, `body`, and `commitMessage`. Orbit Web verifies the reconstructed tree SHA matches your verified `candidateTree` and surfaces the approval in Needs me and Governance → Approvals.",
+              "6. VERIFIED DELIVERY: Write the required deliverables into `/output` and call `submit_handoff` (referencing the verified candidate tree, test receipts, and PR approval id; no `diagnostic_only` needed once `factory_verify_candidate` passes).",
             ]
-          : [];
+          : [
+              "5. VERIFIED LOCAL DELIVERY: Do NOT push or propose remote PRs (`LOCAL_VERIFIED`). Write the required deliverables into `/output` and call `submit_handoff` once `factory_verify_candidate` returns `PASS`.",
+            ]),
+      ];
       const missionGoal = [
         `Software Work Order ${orderId}`,
         `Requirement Digest: ${revision.digest}`,
@@ -380,7 +387,7 @@ export class FactoryRequirementsService {
         ...(revision.functionalRequirements.length > 0 ? ["", "Functional Requirements:", ...revision.functionalRequirements.map((x) => `- ${x}`)] : []),
         ...(revision.constraints.length > 0 ? ["", "Constraints:", ...revision.constraints.map((x) => `- ${x}`)] : []),
         ...(revision.exclusions.length > 0 ? ["", "Exclusions:", ...revision.exclusions.map((x) => `- ${x}`)] : []),
-        ...prGuidance,
+        ...lifecycleGuidance,
       ].join("\n");
 
       const internalKey = `factory-order:${orderId}`;

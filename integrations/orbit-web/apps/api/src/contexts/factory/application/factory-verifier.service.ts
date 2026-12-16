@@ -8,7 +8,7 @@
 // - Invalidates any prior PASS receipts bound to older candidate trees whenever the tree changes.
 // - Signs every trusted receipt with a server-only HMAC-SHA256 secret never exposed to the employee or model plane.
 // - Refuses employee-authored PASS verdicts and rejects fabricated/stale receipts during gate evaluation.
-import { Inject, Injectable } from "@nestjs/common";
+import { Inject, Injectable, Optional } from "@nestjs/common";
 import { type FactoryVerificationReceiptView } from "@orbit-web/contracts";
 import { canonicalJson } from "@orbit-web/governance-core";
 import { spawnSync } from "node:child_process";
@@ -18,12 +18,78 @@ import { tmpdir } from "node:os";
 import { join, relative, resolve } from "node:path";
 import type { AppConfig } from "../../../config/config.js";
 import { APP_CONFIG } from "../../../core/tokens.js";
-import { OfficeGovernance, type Actor } from "../../shared/application/commands.js";
+import { redactSecrets } from "../../../infra/security/redact.js";
+import { OfficeGovernance, systemActor, type Actor } from "../../shared/application/commands.js";
 import { conflictWith, invalid, missing, refused } from "../../shared/domain.js";
 import { Outbox } from "../../shared/infrastructure/outbox.js";
+import type { RunToolScope } from "../../execution/application/connector-tools.port.js";
+import { SANDBOX_PROVIDER, type SandboxProvider } from "../../execution/application/sandbox.port.js";
 import { evaluateVerificationGate, type VerificationGateResult } from "../domain/workflow.js";
+import {
+  detectDisabledTestsInDiff,
+  parseTestRunnerCounts,
+  STATIC_CHECK_KINDS,
+  validateVerificationChecks,
+  type VerificationCheckInput,
+  type VerificationCheckKind,
+} from "../domain/sandbox-verifier.js";
 import { FactoryRepository } from "../infrastructure/factory.repository.js";
+import { FactoryOrchestratorService } from "./factory-orchestrator.service.js";
 import type { FactoryGateEvaluation, FactoryVerificationGate } from "../../work/application/factory-verification-gate.port.js";
+import { FACTORY_ORBIT_STORE_DIR } from "./engine-tools.service.js";
+
+export interface SandboxCandidateVerifyRequest {
+  readonly repositoryLeaf: string;
+  readonly baseBranch?: string | null;
+  readonly headBranch?: string | null;
+  readonly orbitTaskId?: string | null;
+  readonly checks: unknown;
+  readonly requireBuildAndTest?: boolean;
+}
+
+export interface SandboxCheckOutcome {
+  readonly name: string;
+  readonly kind: VerificationCheckKind;
+  readonly cwd: string;
+  readonly command: string;
+  readonly ok: boolean;
+  readonly exitCode: number | null;
+  readonly timedOut: boolean;
+  readonly durationMs: number;
+  readonly runner: string;
+  readonly passed: number;
+  readonly failed: number;
+  readonly skipped: number;
+  readonly outputDigest: string;
+  readonly excerpt: string;
+  readonly refusalReason: string | null;
+}
+
+export interface SandboxCandidateVerifyOutcome {
+  readonly orderId: string;
+  readonly repositoryLeaf: string;
+  readonly candidateRef: string;
+  readonly sourceCommit: string;
+  readonly candidateCommit: string;
+  readonly candidateTree: string;
+  readonly changedFiles: string[];
+  readonly verdict: "PASS" | "FAIL";
+  readonly stage: string;
+  readonly invalidatedPriorPassCount: number;
+  readonly totalPassed: number;
+  readonly totalFailed: number;
+  readonly totalSkipped: number;
+  readonly checks: SandboxCheckOutcome[];
+  readonly receipts: FactoryVerificationReceiptView[];
+  readonly nextAction: string;
+}
+
+const LEAF_NAME = /^[A-Za-z0-9._-]{1,120}$/;
+const ORBIT_TASK_ID = /^tsk-[a-f0-9]{12}$/;
+const GIT_SHA = /^[0-9a-f]{40,64}$/;
+const SAFE_BRANCH = /^(?![-/])(?!.*(?:\.\.|\/\/|@\{))[A-Za-z0-9._/+-]{1,200}(?<!\/|\.lock)$/;
+const PROTECTED_BRANCH_NAMES = new Set(["main", "master", "production"]);
+const MAX_VERIFY_OUTPUT = 64 * 1024;
 
 export interface IndependentSuiteRequest {
   readonly candidateDir: string;
@@ -90,6 +156,8 @@ export class FactoryVerifierService implements FactoryVerificationGate {
     @Inject(FactoryRepository) private readonly factory: FactoryRepository,
     @Inject(OfficeGovernance) private readonly governance: OfficeGovernance,
     @Inject(Outbox) private readonly outbox: Outbox,
+    @Optional() @Inject(SANDBOX_PROVIDER) private readonly sandbox: SandboxProvider | null = null,
+    @Optional() @Inject(FactoryOrchestratorService) private readonly orchestrator: FactoryOrchestratorService | null = null,
   ) {
     const seed = config.sourceEnv.ORBIT_WEB_VERIFIER_SECRET ?? config.accessToken ?? randomBytes(32).toString("hex");
     this.signingKey = createHash("sha256").update(`orbit-factory-verifier-v1:${seed}`).digest();
@@ -332,6 +400,424 @@ export class FactoryVerifierService implements FactoryVerificationGate {
     } finally {
       await rm(cleanRoot, { recursive: true, force: true });
     }
+  }
+
+  // Control-plane independent verification of a live Software Factory candidate inside the credential-free sandbox.
+  // Extracts a clean `git archive` checkout of the committed candidate tree (either from a feature branch in
+  // `/work/repos/<leaf>` or an Orbit Engine `delivery/` bare store for `orbitTaskId`), enforces command hygiene and
+  // zero newly skipped tests, executes every check on the clean archive, signs server-HMAC verification receipts,
+  // and transitions the order to CANDIDATE (on PASS) or BOUNDED_REPAIR (on FAIL).
+  async verifySandboxCandidate(
+    actor: Actor,
+    orderId: string,
+    scope: RunToolScope,
+    req: SandboxCandidateVerifyRequest,
+  ): Promise<SandboxCandidateVerifyOutcome> {
+    if (actor.governance.principal.kind === "agent") this.rejectEmployeeAuthoredVerdict();
+    const orbitId = actor.command.orbitId;
+    const order = await this.factory.getOrder(orbitId, orderId);
+    if (order === null) throw missing("Software Work Order");
+    if (this.sandbox === null || scope.handle === null) {
+      throw conflictWith("sandbox_unavailable", "No active credential-free workstation sandbox is attached to this attempt.");
+    }
+    if (!scope.sandboxShell) {
+      throw refused("sandbox_not_attested", "The workstation sandbox is not attested for command execution.");
+    }
+
+    const leaf = req.repositoryLeaf.trim();
+    if (!LEAF_NAME.test(leaf)) {
+      throw invalid("invalid_repository_leaf", "repositoryLeaf must name the cloned repository directory under /work/repos/.");
+    }
+    const orbitTaskId = req.orbitTaskId?.trim() || null;
+    if (orbitTaskId !== null && !ORBIT_TASK_ID.test(orbitTaskId)) {
+      throw invalid("invalid_orbit_task_id", "orbitTaskId must be a valid Orbit Engine task id (tsk-<12 hex>).");
+    }
+    const baseBranch = req.baseBranch?.trim() || "main";
+    if (!SAFE_BRANCH.test(baseBranch)) {
+      throw invalid("invalid_base_branch", "baseBranch must be a valid git branch name.");
+    }
+    const headBranchArg = req.headBranch?.trim() || null;
+    if (headBranchArg !== null && !SAFE_BRANCH.test(headBranchArg)) {
+      throw invalid("invalid_head_branch", "headBranch must be a valid git branch name.");
+    }
+
+    const validatedChecks = validateVerificationChecks(req.checks, { requireBuildAndTest: req.requireBuildAndTest });
+    if (!validatedChecks.ok) {
+      throw invalid("invalid_verification_checks", validatedChecks.errors.join(" "));
+    }
+    const checks: VerificationCheckInput[] = validatedChecks.checks;
+
+    // Enforce lifecycle discipline: DISCOVERY evidence and DESIGN checkpoint must exist before VERIFICATION.
+    const [existingEvidence, existingCheckpoints] = await Promise.all([
+      this.factory.listEvidence(orbitId, order.id),
+      this.factory.listCheckpoints(orbitId, order.id),
+    ]);
+    if (!existingEvidence.some((e) => e.classification === "OBSERVED")) {
+      throw conflictWith("discovery_required", "Complete DISCOVERY first: inspect the repository (via orbit_engine_exec or factory_record_evidence with OBSERVED) before verifying a candidate.");
+    }
+    if (!existingCheckpoints.some((c) => c.stage === "DESIGN") && !existingEvidence.some((e) => e.sourceKind.toLowerCase().includes("design"))) {
+      throw conflictWith("design_required", "Complete DESIGN first: record your codebase integration design and advance to DESIGN before verifying a candidate.");
+    }
+
+    const handle = scope.handle;
+    const repoDir = `/work/repos/${leaf}`;
+    const runBash = (script: string, cwd = ".", timeoutMs = 60_000, maxOutputBytes = MAX_VERIFY_OUTPUT) =>
+      this.sandbox!.exec(handle, {
+        argv: ["bash", "-euo", "pipefail", "-c", script],
+        cwd,
+        timeoutMs,
+        maxOutputBytes,
+      });
+
+    // 1. Inspect authoritative git state directly inside the credential-free workstation sandbox.
+    const inspectScript =
+      orbitTaskId !== null
+        ? [
+            `OWNER=$(find ${FACTORY_ORBIT_STORE_DIR} -type f -path "*/workspaces/${orbitTaskId}/owner.json" 2>/dev/null | head -n 1)`,
+            `if [ -z "$OWNER" ]; then echo "ERR:orbit_task_not_found" >&2; exit 2; fi`,
+            `TASK_DIR=$(dirname "$OWNER")`,
+            `DELIVERY="$TASK_DIR/delivery"`,
+            `if [ ! -d "$DELIVERY" ]; then echo "ERR:orbit_task_not_committed" >&2; exit 2; fi`,
+            `BASE=$(node -e 'console.log(JSON.parse(require("fs").readFileSync(process.argv[1],"utf8")).baseRevision||"")' "$OWNER")`,
+            `REF="orbit/${orbitTaskId}"`,
+            `CAND=$(git --git-dir="$DELIVERY" rev-parse --verify "refs/heads/$REF^{commit}" 2>/dev/null || true)`,
+            `if [ -z "$CAND" ]; then echo "ERR:orbit_task_branch_missing" >&2; exit 2; fi`,
+            `TREE=$(git --git-dir="$DELIVERY" rev-parse "$CAND^{tree}")`,
+            `echo "GIT_DIR=$DELIVERY"`,
+            `echo "REF=$REF"`,
+            `echo "BASE=$BASE"`,
+            `echo "CAND=$CAND"`,
+            `echo "TREE=$TREE"`,
+            `echo "---FILES---"`,
+            `git --git-dir="$DELIVERY" diff --name-only "$BASE..$CAND"`,
+          ].join("\n")
+        : [
+            `if [ ! -d "${repoDir}/.git" ]; then echo "ERR:repo_not_found" >&2; exit 2; fi`,
+            `DIRTY=$(git -C "${repoDir}" status --porcelain)`,
+            `if [ -n "$DIRTY" ]; then echo "ERR:dirty_working_tree" >&2; echo "$DIRTY" | head -n 20 >&2; exit 3; fi`,
+            `BRANCH=$(git -C "${repoDir}" rev-parse --abbrev-ref HEAD)`,
+            `if [ "$BRANCH" = "HEAD" ]; then echo "ERR:detached_head" >&2; exit 4; fi`,
+            `BASE_REF=""`,
+            `for cand in "refs/remotes/upstream/${baseBranch}" "refs/remotes/managed/${baseBranch}" "refs/heads/${baseBranch}" "refs/remotes/origin/${baseBranch}"; do`,
+            `  if git -C "${repoDir}" rev-parse --verify --quiet "$cand^{commit}" >/dev/null 2>&1; then BASE_REF="$cand"; break; fi`,
+            `done`,
+            `if [ -z "$BASE_REF" ]; then echo "ERR:base_branch_not_found" >&2; exit 5; fi`,
+            `BASE=$(git -C "${repoDir}" merge-base "$BASE_REF" HEAD)`,
+            `CAND=$(git -C "${repoDir}" rev-parse HEAD)`,
+            `TREE=$(git -C "${repoDir}" rev-parse "HEAD^{tree}")`,
+            `echo "GIT_DIR=${repoDir}/.git"`,
+            `echo "REF=$BRANCH"`,
+            `echo "BASE=$BASE"`,
+            `echo "CAND=$CAND"`,
+            `echo "TREE=$TREE"`,
+            `echo "---FILES---"`,
+            `git -C "${repoDir}" diff --name-only "$BASE..$CAND"`,
+          ].join("\n");
+
+    const inspected = await runBash(inspectScript, ".", 30_000, 64 * 1024);
+    if (inspected.code !== 0) {
+      const errMsg = redactSecrets((inspected.stderr || inspected.stdout).trim()).slice(0, 600);
+      if (errMsg.includes("ERR:dirty_working_tree")) {
+        throw conflictWith("dirty_working_tree", `Repository /work/repos/${leaf} has uncommitted changes. Commit all changes cleanly on your feature branch before running factory_verify_candidate.\n${errMsg}`);
+      }
+      if (errMsg.includes("ERR:orbit_task_not_committed") || errMsg.includes("ERR:orbit_task_branch_missing")) {
+        throw conflictWith("orbit_task_not_committed", `Orbit Engine task ${orbitTaskId} has no committed delivery branch yet. Complete the Orbit Engine commit step before verifying.`);
+      }
+      throw conflictWith("candidate_inspect_failed", `Could not inspect candidate repository /work/repos/${leaf}: ${errMsg}`);
+    }
+
+    const lines = inspected.stdout.split("\n");
+    const filesIdx = lines.indexOf("---FILES---");
+    const headerLines = filesIdx === -1 ? lines : lines.slice(0, filesIdx);
+    const kv = new Map<string, string>();
+    for (const l of headerLines) {
+      const eq = l.indexOf("=");
+      if (eq > 0) kv.set(l.slice(0, eq), l.slice(eq + 1).trim());
+    }
+    const gitDir = kv.get("GIT_DIR") ?? "";
+    const candidateRef = kv.get("REF") ?? "";
+    const sourceCommit = kv.get("BASE") ?? "";
+    const candidateCommit = kv.get("CAND") ?? "";
+    const candidateTree = kv.get("TREE") ?? "";
+    const changedFiles = (filesIdx === -1 ? [] : lines.slice(filesIdx + 1)).map((x) => x.trim()).filter(Boolean);
+
+    if (!GIT_SHA.test(sourceCommit) || !GIT_SHA.test(candidateCommit) || !GIT_SHA.test(candidateTree)) {
+      throw conflictWith("invalid_git_revisions", "Could not read valid base commit, candidate commit, and candidate tree SHAs from git.");
+    }
+    if (orbitTaskId === null) {
+      if (headBranchArg !== null && candidateRef !== headBranchArg) {
+        throw conflictWith("branch_mismatch", `Repository /work/repos/${leaf} is currently on branch "${candidateRef}", not "${headBranchArg}".`);
+      }
+      if (candidateRef === baseBranch || PROTECTED_BRANCH_NAMES.has(candidateRef.toLowerCase())) {
+        throw refused("protected_branch_candidate", `Candidate branch "${candidateRef}" cannot be the base or a protected default branch; create a dedicated feature branch first.`);
+      }
+    }
+    if (changedFiles.length === 0) {
+      throw conflictWith("empty_candidate", `Candidate ${candidateRef} (${candidateCommit.slice(0, 12)}) has zero changed files relative to base ${sourceCommit.slice(0, 12)}.`);
+    }
+
+    // 2. Scan diff for newly introduced disabled/skipped tests before running checks.
+    const diffRes = await runBash(`git --git-dir="${gitDir}" diff --no-ext-diff --binary=no "${sourceCommit}..${candidateCommit}"`, ".", 30_000, 512 * 1024);
+    if (diffRes.code === 0) {
+      const skippedFindings = detectDisabledTestsInDiff(diffRes.stdout);
+      if (skippedFindings.length > 0) {
+        throw refused("disabled_tests_detected", `Verification refused: candidate introduces skipped/disabled tests (${skippedFindings.slice(0, 5).join("; ")}).`);
+      }
+    }
+
+    // 3. Extract a clean isolated `git archive` checkout outside the working repository so zero untracked files leak.
+    const verifyId = randomUUID().slice(0, 12);
+    const verifyRel = `.orbit-verify/${verifyId}`;
+    const verifyAbs = `/work/${verifyRel}`;
+    const prepareScript = [
+      `mkdir -p "${verifyAbs}"`,
+      `git --git-dir="${gitDir}" archive --format=tar "${candidateCommit}" | tar -xf - -C "${verifyAbs}"`,
+      // Reuse already-installed node_modules ONLY when package.json & package-lock.json match byte-for-byte.
+      `link_nm() {`,
+      `  local src="$1"; local dst="$2"`,
+      `  if [ -d "$src/node_modules" ] && [ -f "$src/package.json" ] && [ -f "$dst/package.json" ] && cmp -s "$src/package.json" "$dst/package.json"; then`,
+      `    if [ ! -f "$dst/package-lock.json" ] || { [ -f "$src/package-lock.json" ] && cmp -s "$src/package-lock.json" "$dst/package-lock.json"; }; then`,
+      `      ln -s "$src/node_modules" "$dst/node_modules"`,
+      `    fi`,
+      `  fi`,
+      `}`,
+      `link_nm "${repoDir}" "${verifyAbs}"`,
+      `for sub in "${verifyAbs}"/*; do`,
+      `  if [ -d "$sub" ]; then`,
+      `    name=$(basename "$sub")`,
+      `    link_nm "${repoDir}/$name" "$sub"`,
+      `  fi`,
+      `done`,
+    ].join("\n");
+
+    const checkOutcomes: SandboxCheckOutcome[] = [];
+    try {
+      const prep = await runBash(prepareScript, ".", 60_000, 32 * 1024);
+      if (prep.code !== 0) {
+        throw conflictWith("clean_archive_failed", `Failed to materialize clean verification archive: ${redactSecrets((prep.stderr || prep.stdout).trim()).slice(0, 400)}`);
+      }
+
+      // 4. Execute every verification check sequentially inside the clean archive checkout.
+      for (const chk of checks) {
+        const checkCwd = chk.cwd === "." ? verifyRel : `${verifyRel}/${chk.cwd}`;
+        const began = Date.now();
+        const r = await this.sandbox.exec(handle, {
+          argv: ["bash", "-eo", "pipefail", "-c", chk.command],
+          cwd: checkCwd,
+          env: { CI: "true", NO_COLOR: "1" },
+          timeoutMs: chk.timeoutSeconds * 1000,
+          maxOutputBytes: MAX_VERIFY_OUTPUT,
+        });
+        const durationMs = Date.now() - began;
+        const cleanOut = redactSecrets(r.stdout ?? "");
+        const cleanErr = redactSecrets(r.stderr ?? "");
+        const combined = cleanErr.length > 0 ? `${cleanOut}\n--- stderr ---\n${cleanErr}` : cleanOut;
+        const outputDigest = sha256Buf(combined);
+        const counts = parseTestRunnerCounts(chk.kind, cleanOut, cleanErr, r.code);
+
+        let refusalReason: string | null = null;
+        if (r.timedOut) refusalReason = `Check timed out after ${chk.timeoutSeconds}s.`;
+        else if (r.code !== 0) refusalReason = `Check exited with code ${String(r.code)}.`;
+        else if (counts.failed > 0) refusalReason = `Check reported ${counts.failed} failing test(s).`;
+        else if (counts.skipped > 0) refusalReason = `Check reported ${counts.skipped} skipped test(s); skips are forbidden.`;
+        else if (!STATIC_CHECK_KINDS.has(chk.kind) && (!counts.detected || counts.passed === 0)) {
+          refusalReason = `Test check exited 0 but emitted no passing test count (runner=${counts.runner}, passed=${counts.passed}); fail closed.`;
+        }
+
+        const excerpt = combined.trim().slice(-1500);
+        checkOutcomes.push({
+          name: chk.name,
+          kind: chk.kind,
+          cwd: chk.cwd,
+          command: chk.command,
+          ok: refusalReason === null,
+          exitCode: r.code,
+          timedOut: r.timedOut,
+          durationMs,
+          runner: counts.runner,
+          passed: counts.passed,
+          failed: counts.failed,
+          skipped: counts.skipped,
+          outputDigest,
+          excerpt,
+          refusalReason,
+        });
+      }
+
+      // 5. Re-verify candidate tree SHA unchanged after checks finished.
+      const postTree = await runBash(`git --git-dir="${gitDir}" rev-parse "${candidateCommit}^{tree}"`, ".", 15_000, 4096);
+      if (postTree.code !== 0 || postTree.stdout.trim() !== candidateTree) {
+        throw conflictWith("candidate_mutated_during_verification", "Candidate git tree changed during verification; verdict rejected.");
+      }
+    } finally {
+      await runBash(`rm -rf "${verifyAbs}"`, ".", 30_000, 4096).catch(() => undefined);
+    }
+
+    const totalPassed = checkOutcomes.reduce((s, c) => s + c.passed, 0);
+    const totalFailed = checkOutcomes.reduce((s, c) => s + (c.ok ? c.failed : Math.max(1, c.failed)), 0);
+    const totalSkipped = checkOutcomes.reduce((s, c) => s + c.skipped, 0);
+    const allPassed = checkOutcomes.length > 0 && checkOutcomes.every((c) => c.ok) && totalFailed === 0 && totalSkipped === 0;
+    const verdict: "PASS" | "FAIL" = allPassed ? "PASS" : "FAIL";
+
+    const criteria = await this.factory.revisionCriteria(orbitId, order.sourceRevisionId);
+    const targetCriteria = criteria.length > 0 ? criteria : [{ id: "AC-DEFAULT", description: "Work order verification" }];
+    const expectedTests = checkOutcomes.map((c) => c.name);
+    const executedTests = checkOutcomes.map((c) => c.name);
+    const artifactHash = sha256Buf(canonicalJson({ candidateTree, candidateCommit, sourceCommit, checks: checkOutcomes.map((c) => ({ name: c.name, kind: c.kind, ok: c.ok, passed: c.passed, failed: c.failed, skipped: c.skipped, outputDigest: c.outputDigest })) }));
+    const verifiedAt = new Date().toISOString();
+
+    // 6. Persist VERIFICATION checkpoint (invalidates stale receipts from other trees), signed HMAC receipts,
+    //    VERIFIED/OBSERVED evidence, and transition to CANDIDATE (on PASS) or BOUNDED_REPAIR (on FAIL).
+    const sysActor = systemActor(orbitId, "factory-verifier", `order:${order.id}:tree:${candidateTree.slice(0, 12)}`);
+    if (this.orchestrator !== null) {
+      await this.orchestrator.recordCheckpoint(sysActor, order.id, {
+        stage: "VERIFICATION",
+        completedStep: `Control-plane verified ${checkOutcomes.filter((c) => c.ok).length}/${checkOutcomes.length} checks (${totalPassed} pass, ${totalFailed} fail, ${totalSkipped} skip) on ${candidateRef}@${candidateCommit.slice(0, 12)}`,
+        fence: scope.fence,
+        candidateRef,
+        baseCommit: sourceCommit,
+        candidateCommit,
+        candidateTree,
+        currentRuntime: scope.runtime,
+      });
+    }
+
+    const receipts: FactoryVerificationReceiptView[] = [];
+    let invalidatedPriorPassCount = 0;
+
+    await this.governance.command(sysActor, "factory.verification.settle", order.id, async () => {
+      await this.governance.holdChain(sysActor);
+      invalidatedPriorPassCount = await this.factory.invalidatePassReceiptsForOtherTrees(
+        orbitId,
+        order.id,
+        candidateTree,
+        `Candidate tree changed to ${candidateTree.slice(0, 12)}; prior PASS invalidated.`,
+      );
+      for (const criterion of targetCriteria) {
+        const id = randomUUID();
+        const base = {
+          id,
+          orderId: order.id,
+          criterionKey: criterion.id,
+          requirementDigest: order.requirementDigest,
+          transferDigest: order.transferDigest,
+          sourceCommit,
+          candidateTree,
+          suiteKey: "control-plane-sandbox-verifier",
+          suiteVersion: "1.0.0",
+          fixtureRevision: sourceCommit.slice(0, 12),
+          environment: "sandbox-clean-archive",
+          runtime: scope.runtime ?? "unknown",
+          runnerKey: `sandbox-verifier-${process.version}`,
+          expectedTests,
+          executedTests,
+          passedCount: totalPassed,
+          failedCount: totalFailed,
+          skippedCount: totalSkipped,
+          verdict,
+          artifactHash,
+          verifiedAt,
+        };
+        const verifierSignature = this.signReceiptPayload(base);
+        const inserted = await this.factory.insertVerificationReceipt({
+          ...base,
+          orbitId,
+          invalidationReason: null,
+          verifierSignature,
+        });
+        receipts.push(inserted);
+      }
+      await this.outbox.append(sysActor.command, [
+        {
+          type: "FactoryVerificationSettled",
+          aggregateType: "factory_order",
+          aggregateId: order.id,
+          aggregateVersion: 1,
+          missionId: order.missionId,
+          payload: {
+            orderId: order.id,
+            candidateTree,
+            verdict,
+            suiteKey: "control-plane-sandbox-verifier",
+            invalidatedPriorPassCount,
+            receiptCount: receipts.length,
+          },
+        },
+      ]);
+    });
+
+    const summaryLines = checkOutcomes.map((c) => `${c.name} (${c.kind}): ${c.ok ? "PASS" : "FAIL"} [pass=${c.passed}, fail=${c.failed}, skip=${c.skipped}, digest=${c.outputDigest.slice(0, 12)}]`);
+    if (this.orchestrator !== null) {
+      await this.orchestrator.recordEvidence(sysActor, order.id, {
+        criterionKey: null,
+        classification: allPassed ? "VERIFIED" : "OBSERVED",
+        sourceKind: "control_plane.sandbox_verification",
+        environment: "sandbox-clean-archive",
+        revision: candidateCommit,
+        observedAt: verifiedAt,
+        freshnessSeconds: 86_400,
+        redactedRef: `verify-artifact://${artifactHash.slice(0, 16)}`,
+        summary: `${verdict} on ${candidateRef} (tree ${candidateTree.slice(0, 12)}): ${summaryLines.join(" | ")}`.slice(0, 3900),
+        conflictWithId: null,
+      });
+    }
+
+    let finalStage: string = "VERIFICATION";
+    if (this.orchestrator !== null) {
+      if (allPassed) {
+        const cp = await this.orchestrator.recordCheckpoint(sysActor, order.id, {
+          stage: "CANDIDATE",
+          completedStep: `Verified candidate pinned (${candidateRef}, commit ${candidateCommit.slice(0, 12)}, tree ${candidateTree.slice(0, 12)}; ${totalPassed} pass / 0 fail)`,
+          fence: scope.fence,
+          candidateRef,
+          baseCommit: sourceCommit,
+          candidateCommit,
+          candidateTree,
+          receiptRefs: receipts.map((r) => r.id),
+          currentRuntime: scope.runtime,
+        });
+        finalStage = cp.stage;
+      } else {
+        try {
+          const cp = await this.orchestrator.recordCheckpoint(sysActor, order.id, {
+            stage: "BOUNDED_REPAIR",
+            completedStep: `Verification failed (${checkOutcomes.filter((c) => !c.ok).map((c) => c.name).join(", ")}); entering bounded repair`,
+            fence: scope.fence,
+            candidateRef,
+            baseCommit: sourceCommit,
+            candidateCommit,
+            candidateTree,
+            currentRuntime: scope.runtime,
+          });
+          finalStage = cp.stage;
+        } catch {
+          finalStage = "VERIFICATION";
+        }
+      }
+    }
+
+    return {
+      orderId: order.id,
+      repositoryLeaf: leaf,
+      candidateRef,
+      sourceCommit,
+      candidateCommit,
+      candidateTree,
+      changedFiles,
+      verdict,
+      stage: finalStage,
+      invalidatedPriorPassCount,
+      totalPassed,
+      totalFailed,
+      totalSkipped,
+      checks: checkOutcomes,
+      receipts,
+      nextAction: allPassed
+        ? order.deliveryTarget === "LOCAL_VERIFIED"
+          ? "Verification PASSED and CANDIDATE is pinned. Submit your verified handoff via submit_handoff (do not call github_create_pull_request on LOCAL_VERIFIED)."
+          : "Verification PASSED and CANDIDATE is pinned. You may now call github_create_pull_request with repositoryLeaf (and orbitTaskId if used) so Orbit Web's PR Gate validates the exact candidate tree and surfaces the PR for owner approval."
+        : "Verification FAILED. Inspect the failed check excerpts above, repair the code, commit cleanly on your feature branch, and re-run factory_verify_candidate.",
+    };
   }
 
   // Evaluate whether the order currently satisfies independent verification for its pinned candidate tree.

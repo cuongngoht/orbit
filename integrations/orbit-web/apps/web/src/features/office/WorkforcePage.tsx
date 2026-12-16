@@ -81,7 +81,7 @@ const useStyles = makeStyles({
     display: "flex",
     alignItems: "center",
     justifyContent: "space-between",
-    gap: "8px",
+    gap: "6px",
     flexWrap: "wrap",
     minWidth: 0,
     paddingTop: "7px",
@@ -93,11 +93,11 @@ const useStyles = makeStyles({
     ...shorthands.border("1px", "solid", tokens.colorNeutralStroke2),
     boxShadow: "0 1px 2px rgba(28, 25, 23, 0.03)",
   },
-  search: { flexGrow: 1, flexBasis: "200px", minWidth: "min(100%, 200px)" },
+  search: { flexGrow: 1, flexBasis: "140px", minWidth: "min(100%, 132px)" },
   // On a phone: search takes the full first row, floor/list toggle and Filters share the second row.
   toolbarMobile: { display: "grid", gridTemplateColumns: "auto minmax(0, 1fr)", alignItems: "center", gap: "8px" },
   searchMobile: { gridColumn: "1 / -1", width: "100%", minWidth: 0, maxWidth: "100%", flexBasis: "auto" },
-  select: { minWidth: "min(100%, 158px)" },
+  select: { flexShrink: 1, minWidth: "min(100%, 104px)" },
   viewToggle: {
     display: "inline-flex",
     alignItems: "center",
@@ -110,6 +110,7 @@ const useStyles = makeStyles({
     backgroundColor: tokens.colorNeutralBackground2,
     ...shorthands.border("1px", "solid", tokens.colorNeutralStroke2),
     flexShrink: 0,
+    marginLeft: "auto",
   },
   viewBtn: { borderRadius: "8px", minHeight: "28px" },
   viewBtnOn: {

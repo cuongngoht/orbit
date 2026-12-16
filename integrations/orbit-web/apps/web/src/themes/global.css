@@ -86,6 +86,11 @@ a,
   text-overflow: ellipsis;
   -webkit-appearance: none !important;
   appearance: none !important;
+  align-content: center;
+  padding-top: 5px !important;
+  padding-bottom: 5px !important;
+  height: auto !important;
+  min-height: 32px;
 }
 
 .fui-Select__select::picker-icon {

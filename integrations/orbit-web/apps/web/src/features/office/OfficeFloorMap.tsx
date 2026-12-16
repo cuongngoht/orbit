@@ -2012,7 +2012,7 @@ export function OfficeFloorMap({
                       ))}
                   </div>
                   <div className={s.deptControls}>
-                    {g.department && canHire && onHireInDepartment && (
+                    {g.department && g.department.systemKind !== "SOFTWARE_FACTORY" && canHire && onHireInDepartment && (
                       <Button
                         size="small"
                         appearance="subtle"
@@ -2064,7 +2064,7 @@ export function OfficeFloorMap({
                           {t("office.floor.noEmployeeHere", { suffix: !filtered && filter === "all" ? t("office.floor.noEmployeeYet") : t("office.floor.noEmployeeMatches") })}
                         </Text>
                       </div>
-                      {!filtered && filter === "all" && canHire && g.department && onHireInDepartment && (
+                      {!filtered && filter === "all" && canHire && g.department && g.department.systemKind !== "SOFTWARE_FACTORY" && onHireInDepartment && (
                         <Button size="small" appearance="outline" icon={<Add16Regular />} onClick={() => g.department && onHireInDepartment(g.department.id)}>
                           {t("office.floor.hireInDept", { name: g.department.name })}
                         </Button>

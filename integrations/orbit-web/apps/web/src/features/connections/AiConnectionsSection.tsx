@@ -167,6 +167,20 @@ function Installation({ install }: { install: RuntimeInstallation | undefined })
   );
 }
 
+function formatNote(note: string) {
+  const normalized = note.replace(/ -- /g, " — ");
+  const parts = normalized.split(/(`[^`]+`)/g);
+  return parts.map((part, idx) =>
+    part.startsWith("`") && part.endsWith("`") ? (
+      <code key={idx} style={{ fontFamily: tokens.fontFamilyMonospace, fontSize: "0.92em" }}>
+        {part.slice(1, -1)}
+      </code>
+    ) : (
+      part
+    ),
+  );
+}
+
 function MethodRow({ m }: { m: MethodSupport }) {
   const { t } = useI18n();
   const s = useStyles();
@@ -183,7 +197,7 @@ function MethodRow({ m }: { m: MethodSupport }) {
         </Badge>
       </div>
       <Text size={200} className={s.muted}>
-        {m.note}
+        {formatNote(m.note)}
         {m.source && (
           <>
             {" "}
@@ -901,13 +915,6 @@ function RuntimeCard({ runtime, view, onChanged }: { runtime: RuntimeKind; view:
         </Button>
       </div>
       <Installation install={install} />
-      {methods.length > 0 && (
-        <ul className={s.list} aria-label={t("settings.connections.methods.aria", { label: RUNTIME_LABELS[runtime] })}>
-          {methods.map((m) => (
-            <MethodRow key={m.method} m={m} />
-          ))}
-        </ul>
-      )}
       {adding && (
         <AddConnection
           runtime={runtime}
@@ -931,6 +938,13 @@ function RuntimeCard({ runtime, view, onChanged }: { runtime: RuntimeKind; view:
           ))}
         </ul>
       )}
+      {methods.length > 0 && (
+        <ul className={s.list} aria-label={t("settings.connections.methods.aria", { label: RUNTIME_LABELS[runtime] })}>
+          {methods.map((m) => (
+            <MethodRow key={m.method} m={m} />
+          ))}
+        </ul>
+      )}
     </section>
   );
 }
@@ -951,9 +965,15 @@ export function AiConnectionsSection() {
   const s = useStyles();
   const view = useConnections();
   const reload = () => void view.reload();
+  const orderedRuntimes = view.data
+    ? [...RUNTIME_KINDS].sort((a, b) => {
+        const aConn = view.data!.connections.some((c) => c.runtime === a && c.auth === "connected") ? 0 : 1;
+        const bConn = view.data!.connections.some((c) => c.runtime === b && c.auth === "connected") ? 0 : 1;
+        return aConn - bConn;
+      })
+    : [...RUNTIME_KINDS];
   return (
     <div className={`${s.root} orbit-touch`}>
-      <Helper />
       {view.data === null ? (
         view.error ? (
           <MessageBar intent="error">
@@ -970,9 +990,10 @@ export function AiConnectionsSection() {
               when: when(view.data.asOf),
             })}
           </Text>
-          {RUNTIME_KINDS.map((r) => (
+          {orderedRuntimes.map((r) => (
             <RuntimeCard key={r} runtime={r} view={view.data as AiConnectionsView} onChanged={reload} />
           ))}
+          <Helper />
         </>
       )}
     </div>

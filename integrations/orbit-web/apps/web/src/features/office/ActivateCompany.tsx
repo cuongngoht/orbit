@@ -43,7 +43,7 @@ export function ActivateCompany({ account, onDone }: { account: AuthAccount | nu
   const o = useOfficeStyles();
   const connections = useConnections();
   useAppEvent("connections.changed", () => void connections.reload());
-  const [name, setName] = useState(account?.companyName ?? "");
+  const [name, setName] = useState(account?.companyName || account?.displayName || "");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const view = connections.data;

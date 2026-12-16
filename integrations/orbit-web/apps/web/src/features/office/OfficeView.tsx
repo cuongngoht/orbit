@@ -6,7 +6,7 @@
 import { Button, Text, makeStyles, mergeClasses, shorthands, tokens } from "@fluentui/react-components";
 import { ArrowLeft20Regular, DataTrending16Regular, Navigation20Regular, ShieldLock16Regular } from "@fluentui/react-icons";
 import type { AuthAccount } from "@orbit-web/contracts";
-import { useCallback, useState, type ReactElement } from "react";
+import { useCallback, useEffect, useRef, useState, type ReactElement } from "react";
 import {
   IconBadge,
   InboxActionIcon,
@@ -174,6 +174,10 @@ function Page({ page, item, tab, params, opened, go, keep, account }: { page: Of
 function OfficeNav({ page, go, mobile }: { page: OfficePage; go: Go; mobile: boolean }) {
   const { t } = useI18n();
   const s = useStyles();
+  const activeRef = useRef<HTMLButtonElement | null>(null);
+  useEffect(() => {
+    activeRef.current?.scrollIntoView?.({ inline: "center", block: "nearest" });
+  }, [page, mobile]);
   return (
     <nav className={mergeClasses(mobile ? s.subnavMobile : s.pillTrack, "orbit-hscroll")} aria-label={t("office.nav.ariaOffice")}>
       {NAV.map((n) => {
@@ -181,6 +185,7 @@ function OfficeNav({ page, go, mobile }: { page: OfficePage; go: Go; mobile: boo
         return (
           <Button
             key={n.page}
+            ref={active ? activeRef : undefined}
             size="small"
             appearance="subtle"
             icon={<span style={{ display: "inline-flex", color: active ? toneColor(n.tone) : undefined }}>{n.icon(active)}</span>}

@@ -1,41 +1,70 @@
 // BUILT-IN SOFTWARE FACTORY OFFICE CARD (ADR 0065 §19.1):
-// Displays actual headcount (0/1 or 1/1), setup blockers & remedies, runtime, MAX_AUTHORIZED/effective strategy,
-// active order, queue depth, idle/waiting/suspended status, operational measurements (with UNKNOWN subscription spend),
-// and owner-only Suspend / Resume controls. Gracefully hidden when /api/factory/readiness is absent.
-import { Badge, Button, Link, MessageBar, MessageBarBody, Text, makeStyles, shorthands, tokens } from "@fluentui/react-components";
-import type { FactoryOrderView, FactoryReadinessView } from "@orbit-web/contracts";
+// Displays actual headcount (0/1 or 1/1), human-readable status & actionable setup remedies, runtime,
+// MAX_AUTHORIZED/effective capacity, active order, queue depth, supported delivery targets, operational
+// measurements (with honest UNKNOWN subscription spend), and owner controls (Setup / Configure / New Work Order / Suspend / Resume).
+import { Badge, Button, Link, MessageBar, MessageBarActions, MessageBarBody, Text, makeStyles, shorthands, tokens } from "@fluentui/react-components";
+import { Add16Regular, ArrowRight16Regular, Pause16Regular, Play16Regular, Settings16Regular, ShieldCheckmark16Regular, Wrench16Regular } from "@fluentui/react-icons";
+import { RUNTIME_LABELS, type FactoryOrderView, type FactoryReadinessBlocker, type FactoryReadinessView } from "@orbit-web/contracts";
 import { useState } from "react";
-import type { OfficeGo } from "../../hooks/useHashRoute";
+import { settingsHref, type OfficeGo } from "../../hooks/useHashRoute";
 import { useResource } from "../../hooks/useResource";
 import { errorText } from "../../services/api";
-import { factoryApi, type FactoryMetricsView } from "./factoryApi";
+import { FactoryTransferDialog } from "../executive/FactoryTransferDialog";
+import { useResourceSummary } from "../resources/ComputeStorageSection";
+import { cpuText, sizeText } from "../resources/format";
+import {
+  BLOCKER_TITLES,
+  DELIVERY_TARGET_SHORT,
+  STAGE_LABELS,
+  STATUS_LABELS,
+  factoryApi,
+  type FactoryMetricsView,
+} from "./factoryApi";
+import { FactorySetupDialog } from "./FactorySetupDialog";
 import { useOfficeStyles } from "./parts";
 
 const useStyles = makeStyles({
-  head: { display: "flex", alignItems: "center", justifyContent: "space-between", gap: "8px", flexWrap: "wrap", minWidth: 0 },
+  head: { display: "flex", alignItems: "center", justifyContent: "space-between", gap: "10px", flexWrap: "wrap", minWidth: 0 },
   titleRow: { display: "flex", alignItems: "center", gap: "8px", flexWrap: "wrap", minWidth: 0 },
   actions: { display: "flex", alignItems: "center", gap: "8px", flexWrap: "wrap" },
   touch: { "@media (pointer: coarse)": { minHeight: "44px" } },
   grid: {
     display: "grid",
-    gridTemplateColumns: "repeat(auto-fit, minmax(min(100%, 170px), 1fr))",
+    gridTemplateColumns: "repeat(auto-fit, minmax(min(100%, 200px), 1fr))",
     gap: "10px",
     minWidth: 0,
   },
   stat: {
     display: "flex",
     flexDirection: "column",
-    gap: "2px",
-    paddingTop: "8px",
-    paddingRight: "10px",
-    paddingBottom: "8px",
-    paddingLeft: "10px",
-    borderRadius: "8px",
+    gap: "4px",
+    paddingTop: "10px",
+    paddingRight: "12px",
+    paddingBottom: "10px",
+    paddingLeft: "12px",
+    borderRadius: "10px",
     backgroundColor: tokens.colorNeutralBackground2,
-    ...shorthands.border("1px", "solid", tokens.colorNeutralStroke3),
+    ...shorthands.border("1px", "solid", tokens.colorNeutralStroke2),
+    minWidth: 0,
   },
   num: { fontVariantNumeric: "tabular-nums" },
-  list: { listStyleType: "none", marginTop: 0, marginBottom: 0, paddingLeft: 0, display: "flex", flexDirection: "column", gap: "6px" },
+  pills: { display: "flex", flexWrap: "wrap", gap: "4px", marginTop: "2px" },
+  blockerList: { display: "flex", flexDirection: "column", gap: "8px", minWidth: 0 },
+  orderBanner: {
+    display: "flex",
+    alignItems: "center",
+    justifyContent: "space-between",
+    gap: "8px",
+    flexWrap: "wrap",
+    paddingTop: "8px",
+    paddingRight: "12px",
+    paddingBottom: "8px",
+    paddingLeft: "12px",
+    borderRadius: "10px",
+    backgroundColor: tokens.colorNeutralBackground2,
+    ...shorthands.border("1px", "solid", tokens.colorNeutralStroke2),
+  },
+  subText: { color: tokens.colorNeutralForeground2 },
 });
 
 function statusTone(status: FactoryReadinessView["status"]): "success" | "warning" | "danger" | "informative" {
@@ -50,16 +79,20 @@ export function FactoryOfficeCard({ go }: { go: OfficeGo }) {
   const s = useStyles();
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
+  const [setupOpen, setSetupOpen] = useState(false);
+  const [transferOpen, setTransferOpen] = useState(false);
 
   const readiness = useResource<FactoryReadinessView | null>((signal) => factoryApi.readinessOptional(signal), []);
   const metrics = useResource<FactoryMetricsView | null>((signal) => factoryApi.metricsOptional(signal), []);
   const orders = useResource<FactoryOrderView[]>((signal) => factoryApi.listOrdersOptional(signal), []);
+  const resources = useResourceSummary();
 
   const r = readiness.data;
   if (r === null) return null;
 
   const m = metrics.data;
   const latestOrder = (orders.data ?? [])[0] ?? null;
+  const budget = resources.data?.budget ?? null;
 
   const toggleSuspend = async () => {
     setBusy(true);
@@ -78,6 +111,49 @@ export function FactoryOfficeCard({ go }: { go: OfficeGo }) {
     }
   };
 
+  const handleProvision = async () => {
+    setBusy(true);
+    setProblem(null);
+    try {
+      await factoryApi.provision();
+      await readiness.reload();
+    } catch (err) {
+      setProblem(errorText(err));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const renderBlockerAction = (b: FactoryReadinessBlocker) => {
+    if (b.code === "factory_unprovisioned") {
+      return (
+        <Button size="small" appearance="primary" className={s.touch} disabled={busy} onClick={() => void handleProvision()}>
+          Provision Factory
+        </Button>
+      );
+    }
+    if (b.code === "engineer_not_configured" || b.code === "consent_required") {
+      return (
+        <Button size="small" appearance="primary" className={s.touch} onClick={() => setSetupOpen(true)}>
+          {r.employeeId === null ? "Set up Engineer" : "Configure Engineer"}
+        </Button>
+      );
+    }
+    if (b.code === "factory_suspended" || b.code === "appointment_suspended") {
+      return (
+        <Button size="small" appearance="primary" className={s.touch} disabled={busy} onClick={() => void toggleSuspend()}>
+          Resume Factory
+        </Button>
+      );
+    }
+    if (b.code === "employee_ineligible") {
+      return (
+        <Link href={settingsHref("ai-connections")}>Open Settings → AI Connections</Link>
+      );
+    }
+    return null;
+  };
+
   return (
     <section className={o.card} aria-labelledby="office-software-factory-heading">
       <div className={s.head}>
@@ -86,25 +162,52 @@ export function FactoryOfficeCard({ go }: { go: OfficeGo }) {
             Software Factory
           </Text>
           <Badge appearance="tint" color={statusTone(r.status)}>
-            {r.status}
+            {STATUS_LABELS[r.status] ?? r.status}
           </Badge>
-          {r.suspended && (
-            <Badge appearance="filled" color="danger">
-              SUSPENDED
+          {r.consentGranted && (
+            <Badge appearance="outline" color="success" icon={<ShieldCheckmark16Regular />}>
+              Governed Engine approved
             </Badge>
           )}
         </div>
         <div className={s.actions}>
+          {r.status === "UNPROVISIONED" && (
+            <Button size="small" appearance="primary" className={s.touch} disabled={busy} onClick={() => void handleProvision()}>
+              Provision Factory
+            </Button>
+          )}
+          {r.status === "SETUP_REQUIRED" && (
+            <Button size="small" appearance="primary" icon={<Wrench16Regular />} className={s.touch} onClick={() => setSetupOpen(true)}>
+              Set up Engineer
+            </Button>
+          )}
+          {r.status === "READY" && !r.suspended && (
+            <Button size="small" appearance="primary" icon={<Add16Regular />} className={s.touch} onClick={() => setTransferOpen(true)}>
+              New Work Order
+            </Button>
+          )}
+          {r.employeeId !== null && (
+            <Button size="small" appearance="secondary" icon={<Settings16Regular />} className={s.touch} onClick={() => setSetupOpen(true)}>
+              Configure
+            </Button>
+          )}
           {r.departmentId !== null && (
-            <Button size="small" appearance="subtle" className={s.touch} onClick={() => go("department", r.departmentId)}>
+            <Button size="small" appearance="outline" className={s.touch} onClick={() => go("department", r.departmentId)}>
               Department settings
             </Button>
           )}
-          <Button size="small" appearance="subtle" className={s.touch} onClick={() => go("company", "integrations")}>
+          <Button size="small" appearance="outline" className={s.touch} onClick={() => go("company", "integrations")}>
             Capabilities &amp; bindings
           </Button>
           {r.employeeId !== null && (
-            <Button size="small" appearance={r.suspended ? "primary" : "secondary"} className={s.touch} disabled={busy} onClick={() => void toggleSuspend()}>
+            <Button
+              size="small"
+              appearance={r.suspended ? "primary" : "outline"}
+              icon={r.suspended ? <Play16Regular /> : <Pause16Regular />}
+              className={s.touch}
+              disabled={busy}
+              onClick={() => void toggleSuspend()}
+            >
               {r.suspended ? "Resume Factory" : "Suspend Factory"}
             </Button>
           )}
@@ -120,65 +223,79 @@ export function FactoryOfficeCard({ go }: { go: OfficeGo }) {
       <div className={s.grid}>
         <div className={s.stat}>
           <Text size={200} className={o.muted}>
-            Headcount
+            Engineer headcount
           </Text>
           <Text size={400} weight="semibold" className={s.num}>
             {r.headcount} / {r.positions}
           </Text>
-          <Text size={100} className={o.muted}>
-            {r.employeeName ?? "Setup required"}
+          <Text size={200} className={s.subText}>
+            {r.employeeName ? `${r.employeeName}${r.sandboxState ? ` · Sandbox: ${r.sandboxState.toLowerCase()}` : ""}` : "Single permanent engineer not set up"}
           </Text>
         </div>
+
         <div className={s.stat}>
           <Text size={200} className={o.muted}>
-            Runtime &amp; strategy
+            Runtime &amp; capacity
           </Text>
           <Text size={300} weight="semibold">
-            {r.runtime ?? "Not configured"}
+            {r.runtime ? RUNTIME_LABELS[r.runtime] : "Not configured"}
           </Text>
-          <Text size={100} className={o.muted}>
-            {r.resourceStrategy} · {r.model ?? "No model"}
+          <Text size={200} className={s.subText}>
+            {r.model ?? "Select a verified model"} · {r.resourceStrategy}
           </Text>
+          {budget && (
+            <Text size={100} className={o.muted}>
+              Account cap: {cpuText(budget.cpuMillis)} · {sizeText(budget.memoryMiB)} RAM · {sizeText(budget.storageMiB)} storage
+            </Text>
+          )}
         </div>
+
         <div className={s.stat}>
           <Text size={200} className={o.muted}>
-            Work queue
+            Work queue &amp; targets
           </Text>
           <Text size={300} weight="semibold" className={s.num}>
             {r.activeOrderId ? "1 active" : "Idle"} · {r.queuedOrders} queued
           </Text>
-          <Text size={100} className={o.muted}>
-            Targets: {r.supportedTargets.join(", ")}
-          </Text>
+          <div className={s.pills} aria-label="Supported delivery targets">
+            {r.supportedTargets.map((target) => (
+              <Badge key={target} size="small" appearance="outline">
+                {DELIVERY_TARGET_SHORT[target] ?? target}
+              </Badge>
+            ))}
+          </div>
         </div>
+
         <div className={s.stat}>
           <Text size={200} className={o.muted}>
             Verified deliveries
           </Text>
           <Text size={300} weight="semibold" className={s.num}>
-            {m ? `${m.verifiedCandidateCount} verified · ${m.totalRepairCount} repairs` : "—"}
+            {m ? `${m.verifiedCandidateCount} verified · ${m.totalRepairCount} repairs` : "0 verified · 0 repairs"}
           </Text>
-          <Text size={100} className={o.muted}>
+          <Text size={200} className={s.subText}>
             Subscription spend: {m?.subscriptionCost ?? "UNKNOWN"}
           </Text>
         </div>
       </div>
 
       {r.blockers.length > 0 && (
-        <MessageBar intent="warning" aria-label="Software Factory setup blockers">
-          <MessageBarBody>
-            <ul className={s.list}>
-              {r.blockers.map((b) => (
-                <li key={b.code}>
+        <div className={s.blockerList} aria-label="Software Factory setup blockers">
+          {r.blockers.map((b) => {
+            const action = renderBlockerAction(b);
+            return (
+              <MessageBar key={b.code} intent={b.code === "sandbox_provisioning" ? "info" : "warning"}>
+                <MessageBarBody>
                   <Text size={200} weight="semibold">
-                    {b.code}:
+                    {BLOCKER_TITLES[b.code] ?? b.code}:
                   </Text>{" "}
                   <Text size={200}>{b.message}</Text>
-                </li>
-              ))}
-            </ul>
-          </MessageBarBody>
-        </MessageBar>
+                </MessageBarBody>
+                {action !== null && <MessageBarActions>{action}</MessageBarActions>}
+              </MessageBar>
+            );
+          })}
+        </div>
       )}
 
       {m !== null && (m.overdueUnknownEffectsCount > 0 || m.pendingHumanReconciliationsCount > 0 || m.publicationFailuresCount > 0) && (
@@ -190,12 +307,48 @@ export function FactoryOfficeCard({ go }: { go: OfficeGo }) {
       )}
 
       {latestOrder !== null && (
-        <Text size={200} className={o.muted}>
-          Latest work order:{" "}
-          <Link onClick={() => go("mission", latestOrder.missionId)}>
-            {latestOrder.stage} ({latestOrder.deliveryTarget}) — {latestOrder.state}
-          </Link>
-        </Text>
+        <div className={s.orderBanner}>
+          <div className={s.titleRow}>
+            <Text size={200} weight="semibold">
+              Latest work order
+            </Text>
+            <Badge size="small" appearance="tint" color="brand">
+              {STAGE_LABELS[latestOrder.stage] ?? latestOrder.stage}
+            </Badge>
+            <Badge size="small" appearance="outline">
+              {DELIVERY_TARGET_SHORT[latestOrder.deliveryTarget] ?? latestOrder.deliveryTarget}
+            </Badge>
+            <Text size={200} className={o.muted}>
+              {latestOrder.state}
+            </Text>
+          </div>
+          <Button size="small" appearance="subtle" icon={<ArrowRight16Regular />} iconPosition="after" className={s.touch} onClick={() => go("mission", latestOrder.missionId)}>
+            Inspect timeline
+          </Button>
+        </div>
+      )}
+
+      {setupOpen && (
+        <FactorySetupDialog
+          open={setupOpen}
+          readiness={r}
+          onClose={() => setSetupOpen(false)}
+          onSaved={() => {
+            void readiness.reload();
+          }}
+        />
+      )}
+
+      {transferOpen && (
+        <FactoryTransferDialog
+          open={transferOpen}
+          onClose={() => setTransferOpen(false)}
+          onTransferred={(result) => {
+            void readiness.reload();
+            void orders.reload();
+            go("mission", result.missionId);
+          }}
+        />
       )}
     </section>
   );

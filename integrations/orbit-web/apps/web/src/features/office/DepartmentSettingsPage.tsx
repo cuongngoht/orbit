@@ -2,16 +2,11 @@
 // person's words: what the CEO routes work by), who is in it (its manager and members), what its employees may use of the
 // company's repositories and MCP servers (INHERIT: the company's default; a mode of its own: every member holds it at
 // once, read live -- never copied into the employees, so a new member holds it and a transferred one loses it), and the
-// mailboxes its members read (unless an employee's own grant says otherwise). The company's ceiling caps all of it and
-// its mandatory restrictions win; an employee's own restriction or a person's exception is set on that employee's page.
-// Then its execution defaults (what it leaves unset said as the company's), the resources it draws on (the company's
-// budget: a department holds none of its own) with what its employees are doing now, and the policy its employees are
-// held to -- the company's, and its own revision if it has one -- kept in Governance. An archived department is read
-// only: the API refuses every change to it (its responsibilities, access, mailboxes and defaults), so none is offered --
-// each section shows what it was left with, and nothing to save.
+// mailboxes its members read (unless an employee's own grant says otherwise). For the built-in SOFTWARE_FACTORY system
+// department, surfaces routing-isolation guarantees and direct owner setup/configure/bindings controls.
 import { Badge, Button, Field, Link, MessageBar, MessageBarBody, Spinner, Tab, TabList, Text, Textarea, makeStyles } from "@fluentui/react-components";
-import { Archive16Regular, ShieldLock16Regular } from "@fluentui/react-icons";
-import { WORKFORCE_LIMITS, type Department, type DepartmentAccess, type Roster } from "@orbit-web/contracts";
+import { Archive16Regular, Settings16Regular, ShieldLock16Regular, Wrench16Regular } from "@fluentui/react-icons";
+import { FACTORY_SYSTEM_KIND, WORKFORCE_LIMITS, type Department, type DepartmentAccess, type FactoryReadinessView, type Roster } from "@orbit-web/contracts";
 import { useState } from "react";
 import { officeHref, type OfficeGo } from "../../hooks/useHashRoute";
 import { useResource } from "../../hooks/useResource";
@@ -19,6 +14,8 @@ import { useI18n, type MessageKey } from "../../i18n";
 import { AccessRules, resourcesOf } from "./AccessRules";
 import { office, wholeRoster } from "./api";
 import { MailboxGrants } from "./EmployeeMailboxes";
+import { STATUS_LABELS, factoryApi } from "./factoryApi";
+import { FactorySetupDialog } from "./FactorySetupDialog";
 import { Callout, ProblemBar, useAction, useOfficeStyles } from "./parts";
 import { DepartmentPolicySection, DepartmentResourcesSection, ExecutionDefaultsSection } from "./SettingsSections";
 
@@ -35,9 +32,11 @@ const SECTION_KEYS: Record<DepartmentSection, MessageKey> = {
 
 const useStyles = makeStyles({
   members: { display: "flex", flexWrap: "wrap", gap: "6px 12px", minWidth: 0 },
+  actions: { display: "flex", flexWrap: "wrap", gap: "8px", alignItems: "center", marginTop: "6px" },
+  touch: { "@media (pointer: coarse)": { minHeight: "44px" } },
 });
 
-function Responsibilities({ department, onSaved }: { department: Department; onSaved: (d: Department) => void }) {
+function Responsibilities({ department, isFactory, onSaved }: { department: Department; isFactory: boolean; onSaved: (d: Department) => void }) {
   const { t } = useI18n();
   const o = useOfficeStyles();
   const act = useAction();
@@ -49,7 +48,14 @@ function Responsibilities({ department, onSaved }: { department: Department; onS
     });
   return (
     <section className={o.card} aria-label={t("office.department.responsibilitiesTitle")}>
-      <Field label={t("office.department.responsibilitiesTitle")} hint={t("office.department.responsibilitiesHint")}>
+      <Field
+        label={t("office.department.responsibilitiesTitle")}
+        hint={
+          isFactory
+            ? "Built-in system department: the CEO never routes ordinary business research here. Work enters only via an explicit owner-authorized requirement transfer."
+            : t("office.department.responsibilitiesHint")
+        }
+      >
         <Textarea value={text} resize="vertical" readOnly={department.archived} maxLength={WORKFORCE_LIMITS.responsibilitiesLength} onChange={(_, d) => setText(d.value)} />
       </Field>
       {!department.archived && (
@@ -68,10 +74,13 @@ export function DepartmentSettingsPage({ id, section, go }: { id: string; sectio
   const { t } = useI18n();
   const o = useOfficeStyles();
   const s = useStyles();
+  const [setupOpen, setSetupOpen] = useState(false);
   const current: DepartmentSection = (DEPARTMENT_SECTIONS as readonly string[]).includes(section ?? "") ? (section as DepartmentSection) : "overview";
   const roster = useResource<Roster>(() => wholeRoster(id), [id]);
   const access = useResource<DepartmentAccess>((signal) => office.departmentAccess(id, signal), [id]);
   const department = roster.data?.departments.find((d) => d.id === id) ?? null;
+  const isFactory = department?.systemKind === FACTORY_SYSTEM_KIND;
+  const factoryReadiness = useResource<FactoryReadinessView | null>(isFactory ? (signal) => factoryApi.readinessOptional(signal) : null, [isFactory, id]);
   const members = (roster.data?.employees ?? []).filter((e) => e.departmentId === id);
   const error = roster.error ?? access.error;
   if (department === null || access.data === null)
@@ -86,6 +95,7 @@ export function DepartmentSettingsPage({ id, section, go }: { id: string; sectio
     ) : (
       <Spinner size="tiny" label={t("office.shared.reading")} />
     );
+  const fr = factoryReadiness.data;
   return (
     <div className={o.page}>
       <section className={o.heroCard} aria-label={department.name}>
@@ -93,6 +103,16 @@ export function DepartmentSettingsPage({ id, section, go }: { id: string; sectio
           <Text weight="semibold" size={500}>
             {department.name}
           </Text>
+          {isFactory && (
+            <Badge appearance="tint" color="brand" style={{ borderRadius: "9999px" }}>
+              Built-in system department
+            </Badge>
+          )}
+          {isFactory && fr !== null && (
+            <Badge appearance="outline" color={fr.status === "READY" ? "success" : fr.status === "SUSPENDED" ? "danger" : "warning"}>
+              {STATUS_LABELS[fr.status] ?? fr.status}
+            </Badge>
+          )}
           {department.archived && (
             <Badge appearance="tint" color="subtle" style={{ borderRadius: "9999px" }}>
               {t("office.company.archived")}
@@ -101,8 +121,30 @@ export function DepartmentSettingsPage({ id, section, go }: { id: string; sectio
         </div>
         <Text size={200} className={o.muted}>
           {department.manager !== null ? t("office.department.managedBy", { name: department.manager.name }) : t("office.department.noManager")} · {t(department.members === 1 ? "office.department.memberCountOne" : "office.department.memberCountMany", { count: department.members })}
+          {isFactory ? " · Single permanent engineer (0 assistants)" : ""}
         </Text>
+        {isFactory && fr !== null && (
+          <div className={s.actions}>
+            <Button
+              size="small"
+              appearance={fr.employeeId === null ? "primary" : "secondary"}
+              icon={fr.employeeId === null ? <Wrench16Regular /> : <Settings16Regular />}
+              className={s.touch}
+              onClick={() => setSetupOpen(true)}
+            >
+              {fr.employeeId === null ? "Set up Software Factory Engineer" : "Configure Engineer"}
+            </Button>
+            <Button size="small" appearance="outline" className={s.touch} onClick={() => go("company", "integrations")}>
+              Bindings, Databases &amp; Capabilities
+            </Button>
+          </div>
+        )}
       </section>
+      {isFactory && (
+        <Callout tone="info" icon={<ShieldLock16Regular />}>
+          This built-in department is strictly isolated from ordinary CEO business routing. It accepts work only through explicit owner-authorized requirement transfers, enforces a single permanent engineer with 0 temporary assistants, and routes all external writes through Orbit Governance.
+        </Callout>
+      )}
       {department.archived && (
         <Callout tone="info" icon={<Archive16Regular />}>
           {t("office.department.archivedReadOnly", { name: department.name })}
@@ -119,15 +161,26 @@ export function DepartmentSettingsPage({ id, section, go }: { id: string; sectio
       </div>
       {current === "overview" && (
         <>
-          <Responsibilities key={department.version} department={department} onSaved={() => void roster.reload()} />
+          <Responsibilities key={department.version} department={department} isFactory={isFactory} onSaved={() => void roster.reload()} />
           <section className={o.card} aria-label={t("office.department.membersTitle")}>
             <Text weight="semibold" size={400}>
               {t("office.department.membersTitle")}
             </Text>
             {members.length === 0 ? (
-              <Text size={200} className={o.muted}>
-                {t("office.department.noMembers")}
-              </Text>
+              <div className={o.stack}>
+                <Text size={200} className={o.muted}>
+                  {isFactory
+                    ? "No Software Factory Engineer is configured yet. Set up the single permanent engineer above to enable authorized work orders."
+                    : t("office.department.noMembers")}
+                </Text>
+                {isFactory && fr !== null && (
+                  <div className={o.row}>
+                    <Button size="small" appearance="primary" icon={<Wrench16Regular />} className={s.touch} onClick={() => setSetupOpen(true)}>
+                      Set up Engineer
+                    </Button>
+                  </div>
+                )}
+              </div>
             ) : (
               <div className={s.members}>
                 {members.map((m) => (
@@ -155,6 +208,17 @@ export function DepartmentSettingsPage({ id, section, go }: { id: string; sectio
       {current === "execution" && <ExecutionDefaultsSection key={department.version} target={{ kind: "department", department, company: roster.data?.office?.defaults ?? {} }} onSaved={() => void roster.reload()} />}
       {current === "resources" && <DepartmentResourcesSection department={department} members={members} />}
       {current === "policy" && <DepartmentPolicySection department={department} />}
+      {isFactory && setupOpen && fr !== null && (
+        <FactorySetupDialog
+          open={setupOpen}
+          readiness={fr}
+          onClose={() => setSetupOpen(false)}
+          onSaved={() => {
+            void factoryReadiness.reload();
+            void roster.reload();
+          }}
+        />
+      )}
     </div>
   );
 }

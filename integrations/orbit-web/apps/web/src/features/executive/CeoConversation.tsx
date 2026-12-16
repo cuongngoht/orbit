@@ -8,6 +8,7 @@ import { ArrowClockwise16Regular, ArrowDown16Regular } from "@fluentui/react-ico
 import type { ExecutiveConversationList, ExecutiveMessage, ExecutiveReportKind, ExecutiveState, ExecutiveTurn } from "@orbit-web/contracts";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Markdown } from "../../components/Markdown";
+import { officeHref } from "../../hooks/useHashRoute";
 import { useResource } from "../../hooks/useResource";
 import { useViewport } from "../../hooks/useViewport";
 import { useI18n } from "../../i18n";
@@ -94,11 +95,19 @@ export function CeoHome({ state, go }: { state: ExecutiveState; go: (conversatio
         )}
         <QuickActions onReport={(kind: ExecutiveReportKind) => void run(() => executive.startWithReport(kind, newIdempotencyKey()))} onAssign={() => setAssigning(true)} canAssign={state.assign.ok} busy={busy} onRecruit={() => setRecruiting(true)} canRecruit={state.recruit.ok} />
         <div>
-          <Button size="small" appearance="subtle" disabled={busy} onClick={() => setTransferOpen(true)}>
+          <Button size="small" appearance="outline" disabled={busy} onClick={() => setTransferOpen(true)}>
             Transfer to Software Factory…
           </Button>
         </div>
-        {transferOpen && <FactoryTransferDialog open={transferOpen} onClose={() => setTransferOpen(false)} />}
+        {transferOpen && (
+          <FactoryTransferDialog
+            open={transferOpen}
+            onClose={() => setTransferOpen(false)}
+            onTransferred={(res) => {
+              window.location.hash = officeHref("mission", res.missionId);
+            }}
+          />
+        )}
         {recruiting && (
           <RecruitFromChat
             ceoName={state.ceo?.name ?? null}
@@ -340,7 +349,7 @@ export function CeoConversation({ conversationId, state, onRecords }: { conversa
         )}
         <QuickActions onReport={(kind) => void act(() => executive.report(conversationId, kind))} onAssign={() => setAssigning(true)} canAssign={state.assign.ok} busy={busy} />
         <div>
-          <Button size="small" appearance="subtle" disabled={busy} onClick={() => setTransferOpenConv(true)}>
+          <Button size="small" appearance="outline" disabled={busy} onClick={() => setTransferOpenConv(true)}>
             Transfer to Software Factory…
           </Button>
         </div>
@@ -351,6 +360,9 @@ export function CeoConversation({ conversationId, state, onRecords }: { conversa
           onClose={() => setTransferOpenConv(false)}
           conversationId={conversationId}
           sourceMissionIds={view.links.map((l) => l.missionId)}
+          onTransferred={(res) => {
+            window.location.hash = officeHref("mission", res.missionId);
+          }}
         />
       )}
     </>

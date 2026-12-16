@@ -2,7 +2,7 @@
 // Enforces the strict separation between:
 //   Step 1: Drafting & explicitly accepting an immutable requirement revision (ZERO Factory missions created!)
 //   Step 2: Previewing & explicitly authorizing transfer to the Software Factory Engineer with exact revision,
-//           SHA-256 digest, project binding, data export policy, server-supported delivery target, exclusions,
+//           SHA-256 digest, project binding, data export policy, server-supported delivery target cards, exclusions,
 //           required checks, resource ceilings, risks, and expected assignee slot revision.
 import {
   Badge,
@@ -15,15 +15,18 @@ import {
   DialogTitle,
   Field,
   Input,
+  Link,
   MessageBar,
   MessageBarBody,
   Select,
   Text,
   Textarea,
   makeStyles,
+  mergeClasses,
   shorthands,
   tokens,
 } from "@fluentui/react-components";
+import { CheckmarkCircle16Filled, LockClosed16Regular } from "@fluentui/react-icons";
 import type {
   DeliveryTarget,
   FactoryReadinessView,
@@ -32,12 +35,73 @@ import type {
   ProjectBindingView,
 } from "@orbit-web/contracts";
 import { useState } from "react";
+import { officeHref } from "../../hooks/useHashRoute";
 import { useResource } from "../../hooks/useResource";
 import { errorText, newIdempotencyKey } from "../../services/api";
-import { ALL_DELIVERY_TARGETS, factoryApi } from "../office/factoryApi";
+import {
+  ALL_DELIVERY_TARGETS,
+  DELIVERY_TARGET_DESCRIPTIONS,
+  DELIVERY_TARGET_SHORT,
+  STATUS_LABELS,
+  factoryApi,
+} from "../office/factoryApi";
 
 const useStyles = makeStyles({
-  stack: { display: "flex", flexDirection: "column", gap: "10px", minWidth: 0 },
+  surface: { width: "min(680px, 95vw)", maxWidth: "min(680px, 95vw)" },
+  stack: { display: "flex", flexDirection: "column", gap: "12px", minWidth: 0 },
+  stepper: {
+    display: "grid",
+    gridTemplateColumns: "repeat(2, minmax(0, 1fr))",
+    gap: "8px",
+    "@media (max-width: 480px)": { gridTemplateColumns: "1fr" },
+  },
+  stepPill: {
+    display: "flex",
+    alignItems: "center",
+    gap: "8px",
+    padding: "8px 10px",
+    borderRadius: "8px",
+    backgroundColor: tokens.colorNeutralBackground2,
+    ...shorthands.border("1px", "solid", tokens.colorNeutralStroke2),
+  },
+  stepActive: {
+    backgroundColor: tokens.colorBrandBackground2,
+    ...shorthands.borderColor(tokens.colorBrandStroke1),
+  },
+  stepDone: {
+    backgroundColor: tokens.colorPaletteGreenBackground1,
+    ...shorthands.borderColor(tokens.colorPaletteGreenBorder1),
+  },
+  targetGrid: {
+    display: "grid",
+    gridTemplateColumns: "repeat(2, minmax(0, 1fr))",
+    gap: "8px",
+    "@media (max-width: 560px)": { gridTemplateColumns: "1fr" },
+  },
+  targetCard: {
+    display: "flex",
+    flexDirection: "column",
+    alignItems: "flex-start",
+    gap: "4px",
+    textAlign: "left",
+    padding: "10px 12px",
+    borderRadius: "10px",
+    backgroundColor: tokens.colorNeutralBackground2,
+    ...shorthands.border("1px", "solid", tokens.colorNeutralStroke2),
+    cursor: "pointer",
+    color: tokens.colorNeutralForeground1,
+    minHeight: "44px",
+    ":focus-visible": { outline: `2px solid ${tokens.colorStrokeFocus2}`, outlineOffset: "2px" },
+  },
+  targetSelected: {
+    backgroundColor: tokens.colorSubtleBackgroundSelected,
+    ...shorthands.borderColor(tokens.colorBrandStroke1),
+  },
+  targetDisabled: {
+    opacity: 0.6,
+    cursor: "not-allowed",
+  },
+  targetHead: { display: "flex", alignItems: "center", justifyContent: "space-between", width: "100%", gap: "6px" },
   previewBox: {
     display: "grid",
     gridTemplateColumns: "minmax(130px, max-content) 1fr",
@@ -47,18 +111,12 @@ const useStyles = makeStyles({
     borderRadius: "8px",
     backgroundColor: tokens.colorNeutralBackground2,
     ...shorthands.border("1px", "solid", tokens.colorNeutralStroke3),
+    "@media (max-width: 480px)": { gridTemplateColumns: "1fr" },
   },
   mono: { fontFamily: tokens.fontFamilyMonospace, fontSize: tokens.fontSizeBase100, overflowWrap: "anywhere" },
   muted: { color: tokens.colorNeutralForeground3 },
-  touch: { "@media (pointer: coarse)": { minHeight: "44px" } },
+  touch: { whiteSpace: "nowrap", "@media (pointer: coarse)": { minHeight: "44px" } },
 });
-
-const TARGET_LABELS: Record<DeliveryTarget, string> = {
-  LOCAL_VERIFIED: "LOCAL_VERIFIED — isolated local patch & independent verification (no remote writes)",
-  PR_VERIFIED: "PR_VERIFIED — local gates + governed remote PR & trusted CI (no merge)",
-  STAGING_VERIFIED: "STAGING_VERIFIED — PR + trusted merge + pinned staging deploy & health checks",
-  PRODUCTION_VERIFIED: "PRODUCTION_VERIFIED — policy-authorized production deploy & migration with per-action approval",
-};
 
 const TARGET_REQUIRED_CHECKS: Record<DeliveryTarget, string> = {
   LOCAL_VERIFIED: "Build, lint, unit/integration suite, independent verifier receipt",
@@ -194,13 +252,40 @@ export function FactoryTransferDialog({
 
   return (
     <Dialog open={open} onOpenChange={(_, d) => !d.open && !busy && onClose()}>
-      <DialogSurface className="orbit-touch">
+      <DialogSurface className={`${s.surface} orbit-touch`}>
         <DialogBody>
           <DialogTitle>
-            {acceptedReq === null ? "Accept Requirement (Step 1 of 2)" : "Transfer Preview to Software Factory (Step 2 of 2)"}
+            {acceptedReq === null ? "Freeze & Accept Requirement" : "Preview & Authorize Transfer"}
           </DialogTitle>
           <DialogContent>
             <div className={s.stack}>
+              <div className={s.stepper} aria-label="Two-step authorization progress">
+                <div className={mergeClasses(s.stepPill, acceptedReq === null ? s.stepActive : s.stepDone)}>
+                  {acceptedReq !== null ? <CheckmarkCircle16Filled /> : <Badge size="small" appearance="filled" color="brand">1</Badge>}
+                  <div>
+                    <Text size={200} weight="semibold" block>
+                      Step 1: Accept requirement
+                    </Text>
+                    <Text size={100} className={s.muted}>
+                      Freezes SHA-256 spec (Factory stays idle)
+                    </Text>
+                  </div>
+                </div>
+                <div className={mergeClasses(s.stepPill, acceptedReq !== null && s.stepActive)}>
+                  <Badge size="small" appearance={acceptedReq !== null ? "filled" : "outline"} color={acceptedReq !== null ? "brand" : "subtle"}>
+                    2
+                  </Badge>
+                  <div>
+                    <Text size={200} weight="semibold" block>
+                      Step 2: Authorize transfer
+                    </Text>
+                    <Text size={100} className={s.muted}>
+                      Creates exactly one Software Work Order
+                    </Text>
+                  </div>
+                </div>
+              </div>
+
               {error !== null && (
                 <MessageBar intent="error">
                   <MessageBarBody>{error}</MessageBarBody>
@@ -210,8 +295,11 @@ export function FactoryTransferDialog({
               {r !== null && r.status !== "READY" && (
                 <MessageBar intent="warning">
                   <MessageBarBody>
-                    Software Factory is currently <strong>{r.status}</strong>.{" "}
-                    {r.blockers.map((b) => b.message).join(" ") || "Resolve readiness blockers in Office before confirming transfer."}
+                    Software Factory is currently <strong>{STATUS_LABELS[r.status] ?? r.status}</strong>.{" "}
+                    {r.blockers.map((b) => b.message).join(" ") || "Resolve readiness blockers in Office before confirming transfer."}{" "}
+                    <Link href={officeHref("overview")} onClick={onClose}>
+                      Open Office Overview
+                    </Link>
                   </MessageBarBody>
                 </MessageBar>
               )}
@@ -219,7 +307,7 @@ export function FactoryTransferDialog({
               {acceptedReq === null ? (
                 <>
                   <Text size={200} className={s.muted}>
-                    Accepting freezes an immutable SHA-256 requirement revision without starting any engineering work. Transfer is a separate explicit decision.
+                    Accepting creates an immutable SHA-256 requirement revision without starting any engineering work or compute reservation. You decide separately whether to transfer it.
                   </Text>
                   <Field label="Requirement objective" required>
                     <Textarea value={objective} onChange={(_, d) => setObjective(d.value)} rows={3} placeholder="Describe the approved software requirement..." />
@@ -233,9 +321,9 @@ export function FactoryTransferDialog({
                   <Field label="Risks">
                     <Input value={risksText} onChange={(_, d) => setRisksText(d.value)} />
                   </Field>
-                  <Field label="Project binding (optional)">
+                  <Field label="Project binding (optional)" hint="Narrows allowed branches, environments, and data-export rules.">
                     <Select value={bindingId} onChange={(_, d) => setBindingId(d.value)}>
-                      <option value="">No project binding</option>
+                      <option value="">No project binding (default restricted scope)</option>
                       {(bindings.data ?? []).map((b) => (
                         <option key={b.id} value={b.id}>
                           {b.name} (rev {b.revision})
@@ -248,23 +336,60 @@ export function FactoryTransferDialog({
                 <>
                   <MessageBar intent="info">
                     <MessageBarBody>
-                      Requirement accepted (rev {acceptedReq.revisionNo}). Confirming below authorizes exactly one Software Work Order on this frozen digest.
-                      {r?.activeOrderId ? " Engineer is currently busy; this order will queue safely." : ""}
+                      Requirement accepted (rev {acceptedReq.revisionNo}). Confirming below creates exactly one Software Work Order on this frozen digest — or close now to keep the Factory idle.
+                      {r?.activeOrderId ? " The engineer is currently busy; this order will queue safely." : ""}
                     </MessageBarBody>
                   </MessageBar>
 
-                  <Field label="Delivery target">
-                    <Select value={deliveryTarget} onChange={(_, d) => setDeliveryTarget(d.value as DeliveryTarget)}>
+                  <Field label="Delivery target" hint={!supported.includes("PRODUCTION_VERIFIED") ? "Production Verified stays closed until authorized under Company Settings → Policies." : undefined}>
+                    <div className={s.targetGrid} role="radiogroup" aria-label="Delivery target">
                       {ALL_DELIVERY_TARGETS.map((t) => {
                         const enabled = supported.includes(t);
+                        const selected = deliveryTarget === t;
                         return (
-                          <option key={t} value={t} disabled={!enabled}>
-                            {TARGET_LABELS[t]}
-                            {!enabled ? " (disabled by account policy)" : ""}
-                          </option>
+                          <button
+                            key={t}
+                            type="button"
+                            role="radio"
+                            aria-checked={selected}
+                            aria-label={`${DELIVERY_TARGET_SHORT[t]} (${t})${!enabled ? " — disabled by account policy" : ""}`}
+                            disabled={!enabled}
+                            onClick={() => enabled && setDeliveryTarget(t)}
+                            className={mergeClasses(
+                              s.targetCard,
+                              selected && s.targetSelected,
+                              !enabled && s.targetDisabled,
+                            )}
+                          >
+                            <div className={s.targetHead}>
+                              <Text size={200} weight="semibold">
+                                {DELIVERY_TARGET_SHORT[t]}
+                              </Text>
+                              {!enabled ? (
+                                <Badge size="small" appearance="tint" color="subtle" icon={<LockClosed16Regular />}>
+                                  Policy closed
+                                </Badge>
+                              ) : selected ? (
+                                <Badge size="small" appearance="tint" color="brand">
+                                  Selected
+                                </Badge>
+                              ) : null}
+                            </div>
+                            <Text size={100} className={s.muted}>
+                              {DELIVERY_TARGET_DESCRIPTIONS[t]}
+                            </Text>
+                          </button>
                         );
                       })}
-                    </Select>
+                    </div>
+                    {!supported.includes("PRODUCTION_VERIFIED") && (
+                      <Text size={100} className={s.muted}>
+                        Need Production Verified?{" "}
+                        <Link href={officeHref("company", "policies")} onClick={onClose}>
+                          Review Company Governance Policies
+                        </Link>
+                      </Text>
+                    )}
                   </Field>
 
                   <div className={s.previewBox} aria-label="Transfer preview details">
@@ -299,7 +424,7 @@ export function FactoryTransferDialog({
                     <Text size={200} className={s.muted}>Status</Text>
                     <div>
                       <Badge appearance="tint" color={canTransfer ? "success" : "warning"}>
-                        {canTransfer ? "Ready to transfer" : r?.status ?? "Unavailable"}
+                        {canTransfer ? "Ready to transfer" : STATUS_LABELS[r?.status ?? "NOT_READY"] ?? "Unavailable"}
                       </Badge>
                     </div>
                   </div>
@@ -311,9 +436,9 @@ export function FactoryTransferDialog({
               )}
             </div>
           </DialogContent>
-          <DialogActions>
+          <DialogActions fluid>
             <Button appearance="secondary" className={s.touch} disabled={busy} onClick={onClose}>
-              Cancel
+              {acceptedReq === null ? "Cancel" : "Done (Keep Factory Idle)"}
             </Button>
             {acceptedReq === null ? (
               <Button appearance="primary" className={s.touch} disabled={busy || objective.trim().length < 3} onClick={() => void handleAcceptRequirement()}>

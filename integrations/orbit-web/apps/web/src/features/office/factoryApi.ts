@@ -1,14 +1,24 @@
-// TYPED SOFTWARE FACTORY WEB API CLIENT (ADR 0065 §19):
+// TYPED SOFTWARE FACTORY WEB API CLIENT & DISPLAY HELPERS (ADR 0065 §19):
 // Connects React screens to the authenticated /api/factory/* endpoints using Orbit Web's existing CSRF,
 // If-Match and Idempotency-Key helpers. Safe read helpers return null/[] when an endpoint is absent.
 import type {
+  CreateProjectBindingRequest,
   DeliveryTarget,
+  FactoryEngineConsentRequest,
+  FactoryEngineStatusView,
   FactoryOrderView,
+  FactoryProvisionResult,
+  FactoryReadinessStatus,
   FactoryReadinessView,
   FactoryRequirementView,
+  FactorySetupEngineerRequest,
+  FactoryStage,
   FactoryTransferRequest,
   FactoryTransferResult,
+  FactoryUpdateEngineerRequest,
   ProjectBindingView,
+  ResourceStrategy,
+  RuntimeKind,
 } from "@orbit-web/contracts";
 import { get, idempotent, ifMatch, send } from "../../services/api";
 
@@ -67,6 +77,17 @@ export interface FactoryPipelineView {
   lastVerifiedArtifactDigest: string | null;
 }
 
+export interface RegisterPipelineInput {
+  name: string;
+  provider: "github_actions" | "azure_devops" | "custom_test";
+  repositoryRef: string;
+  workflowKey: string;
+  workflowRevision: string;
+  environment: "staging" | "production";
+  targetKey: string;
+  verifiesPinnedInput?: boolean;
+}
+
 export interface FactoryDatabaseView {
   id: string;
   name: string;
@@ -83,6 +104,33 @@ export interface FactoryDatabaseView {
     rejectionReasons: string[];
     attestedAt: string;
   } | null;
+}
+
+export interface RegisterDatabaseInput {
+  name: string;
+  engine: "postgresql" | "mssql" | "mysql";
+  environment: "local" | "dev" | "staging" | "production";
+  host: string;
+  port: number;
+  databaseName: string;
+  tlsMode: "require" | "verify-ca" | "verify-full" | "disable-dev-only";
+  user: string;
+  password: string;
+  allowedSchemas?: string[];
+  allowProviderExport?: boolean;
+}
+
+export interface RuntimeSelectionView {
+  id: string;
+  orderId: string;
+  attemptNo: number;
+  runtime: RuntimeKind;
+  connectionId: string;
+  model: string;
+  automatic: boolean;
+  reasons: string[];
+  selectedBy: string;
+  selectedAt: string;
 }
 
 export interface DraftFactoryRequirementInput {
@@ -109,6 +157,60 @@ export const ALL_DELIVERY_TARGETS: readonly DeliveryTarget[] = [
   "PRODUCTION_VERIFIED",
 ];
 
+export const STATUS_LABELS: Record<FactoryReadinessStatus, string> = {
+  UNPROVISIONED: "Not provisioned",
+  SETUP_REQUIRED: "Setup required",
+  PROVISIONING: "Provisioning sandbox",
+  SUSPENDED: "Suspended",
+  NOT_READY: "Action needed",
+  READY: "Ready",
+};
+
+export const STRATEGY_LABELS: Record<ResourceStrategy, string> = {
+  MAX_AUTHORIZED: "Max authorized (MAX_AUTHORIZED)",
+  FIXED: "Fixed profile (FIXED)",
+};
+
+export const DELIVERY_TARGET_SHORT: Record<DeliveryTarget, string> = {
+  LOCAL_VERIFIED: "Local Verified",
+  PR_VERIFIED: "PR & CI Verified",
+  STAGING_VERIFIED: "Staging Verified",
+  PRODUCTION_VERIFIED: "Production Verified",
+};
+
+export const DELIVERY_TARGET_DESCRIPTIONS: Record<DeliveryTarget, string> = {
+  LOCAL_VERIFIED: "Isolated local candidate patch and independent test verification — zero remote writes.",
+  PR_VERIFIED: "All local gates plus a governed remote branch, pull request, and required CI checks (no merge).",
+  STAGING_VERIFIED: "PR & CI gates plus protected merge, pinned staging deployment, and health checks.",
+  PRODUCTION_VERIFIED: "Policy-authorized production release and migration with per-action owner approval.",
+};
+
+export const STAGE_LABELS: Record<FactoryStage, string> = {
+  INTAKE: "1. Intake",
+  DISCOVERY: "2. Discovery",
+  DESIGN: "3. Design",
+  IMPLEMENTATION: "4. Implementation",
+  VERIFICATION: "5. Verification",
+  BOUNDED_REPAIR: "6. Bounded repair",
+  CANDIDATE: "7. Candidate",
+  PR_AND_CI: "8. PR & CI",
+  RELEASE: "9. Release",
+  POST_RELEASE_VERIFICATION: "10. Post-release check",
+  DELIVERY: "11. Delivery",
+};
+
+export const BLOCKER_TITLES: Record<string, string> = {
+  factory_unprovisioned: "Department not provisioned",
+  engineer_not_configured: "Engineer not configured",
+  consent_required: "Engine consent required",
+  appointment_missing: "Manager appointment missing",
+  appointment_suspended: "Appointment suspended",
+  factory_suspended: "Factory suspended",
+  sandbox_provisioning: "Sandbox provisioning",
+  sandbox_not_ready: "Sandbox not ready",
+  employee_ineligible: "AI connection unavailable",
+};
+
 export const factoryApi = {
   readiness: (signal?: AbortSignal) => get<FactoryReadinessView>("/api/factory/readiness", signal),
   readinessOptional: async (signal?: AbortSignal): Promise<FactoryReadinessView | null> => {
@@ -118,6 +220,18 @@ export const factoryApi = {
       return null;
     }
   },
+  provision: () => send<FactoryProvisionResult>("POST", "/api/factory/provision", {}),
+  setupEngineer: (body: FactorySetupEngineerRequest) => send<FactoryReadinessView>("POST", "/api/factory/engineer", body),
+  updateEngineer: (version: number, body: FactoryUpdateEngineerRequest) =>
+    send<FactoryReadinessView>("PATCH", "/api/factory/engineer", body, ifMatch(version)),
+  engineStatusOptional: async (signal?: AbortSignal): Promise<FactoryEngineStatusView | null> => {
+    try {
+      return await get<FactoryEngineStatusView>("/api/factory/engine", signal);
+    } catch {
+      return null;
+    }
+  },
+  setEngineConsent: (body: FactoryEngineConsentRequest) => send<FactoryEngineStatusView>("PUT", "/api/factory/engine/consent", body),
   metricsOptional: async (signal?: AbortSignal): Promise<FactoryMetricsView | null> => {
     try {
       return await get<FactoryMetricsView>("/api/factory/metrics", signal);
@@ -129,19 +243,39 @@ export const factoryApi = {
   resume: (reason: string) => send<FactoryReadinessView>("POST", "/api/factory/resume", { reason }),
   listBindingsOptional: async (signal?: AbortSignal): Promise<ProjectBindingView[]> => {
     try {
-      return await get<ProjectBindingView[]>("/api/factory/bindings", signal);
+      const out = await get<ProjectBindingView[]>("/api/factory/bindings", signal);
+      return Array.isArray(out) ? out : [];
+    } catch {
+      return [];
+    }
+  },
+  createBinding: (body: CreateProjectBindingRequest) => send<ProjectBindingView>("POST", "/api/factory/bindings", body),
+  listRequirementsOptional: async (signal?: AbortSignal): Promise<FactoryRequirementView[]> => {
+    try {
+      const out = await get<FactoryRequirementView[]>("/api/factory/requirements", signal);
+      return Array.isArray(out) ? out : [];
     } catch {
       return [];
     }
   },
   listOrdersOptional: async (signal?: AbortSignal): Promise<FactoryOrderView[]> => {
     try {
-      return await get<FactoryOrderView[]>("/api/factory/orders", signal);
+      const out = await get<FactoryOrderView[]>("/api/factory/orders", signal);
+      return Array.isArray(out) ? out : [];
     } catch {
       return [];
     }
   },
   getOrder: (id: string, signal?: AbortSignal) => get<FactoryOrderView>(`/api/factory/orders/${encodeURIComponent(id)}`, signal),
+  listRuntimeSelectionsOptional: async (orderId: string, signal?: AbortSignal): Promise<RuntimeSelectionView[]> => {
+    try {
+      return await get<RuntimeSelectionView[]>(`/api/factory/orders/${encodeURIComponent(orderId)}/runtime-selections`, signal);
+    } catch {
+      return [];
+    }
+  },
+  selectRuntime: (orderId: string, body: { preferredRuntime?: RuntimeKind | null; automatic?: boolean; reason?: string }) =>
+    send<RuntimeSelectionView>("POST", `/api/factory/orders/${encodeURIComponent(orderId)}/select-runtime`, body),
   draftRequirement: (body: DraftFactoryRequirementInput) => send<FactoryRequirementView>("POST", "/api/factory/requirements", body),
   acceptRequirement: (id: string, version: number, body: { revisionId: string; digest: string; note: string }) =>
     send<FactoryRequirementView>("POST", `/api/factory/requirements/${encodeURIComponent(id)}/accept`, body, ifMatch(version)),
@@ -154,7 +288,8 @@ export const factoryApi = {
     send<{ action: string }>("POST", `/api/factory/intents/${encodeURIComponent(intentId)}/reconcile`, {}),
   listCapabilitiesOptional: async (signal?: AbortSignal): Promise<FactoryCapabilityView[]> => {
     try {
-      return await get<FactoryCapabilityView[]>("/api/factory/capabilities", signal);
+      const out = await get<FactoryCapabilityView[]>("/api/factory/capabilities", signal);
+      return Array.isArray(out) ? out : [];
     } catch {
       return [];
     }
@@ -165,17 +300,22 @@ export const factoryApi = {
     send<FactoryCapabilityView>("POST", `/api/factory/capabilities/${encodeURIComponent(id)}/revoke`, { state, reason }),
   listPipelinesOptional: async (signal?: AbortSignal): Promise<FactoryPipelineView[]> => {
     try {
-      return await get<FactoryPipelineView[]>("/api/factory/pipelines", signal);
+      const out = await get<FactoryPipelineView[]>("/api/factory/pipelines", signal);
+      return Array.isArray(out) ? out : [];
     } catch {
       return [];
     }
   },
+  registerPipeline: (body: RegisterPipelineInput) => send<FactoryPipelineView>("POST", "/api/factory/pipelines", body),
   listDatabasesOptional: async (signal?: AbortSignal): Promise<FactoryDatabaseView[]> => {
     try {
-      return await get<FactoryDatabaseView[]>("/api/factory/databases", signal);
+      const out = await get<FactoryDatabaseView[]>("/api/factory/databases", signal);
+      return Array.isArray(out) ? out : [];
     } catch {
       return [];
     }
   },
+  registerDatabase: (body: RegisterDatabaseInput) => send<FactoryDatabaseView>("POST", "/api/factory/databases", body),
+  archiveDatabase: (id: string) => send<void>("DELETE", `/api/factory/databases/${encodeURIComponent(id)}`),
   attestDatabase: (id: string) => send<unknown>("POST", `/api/factory/databases/${encodeURIComponent(id)}/attest`, {}),
 };

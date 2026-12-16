@@ -295,12 +295,135 @@ describe("F11 Software Factory UX & Accessibility", () => {
     // Step 2: Transfer Preview displays frozen digest, recipient, and disables PRODUCTION_VERIFIED
     await waitFor(() => expect(screen.getByText("f".repeat(64))).toBeTruthy());
     expect(screen.getByText(/Factory Engineer \(slot rev 2\)/)).toBeTruthy();
-    const prodOption = screen.getByRole("option", { name: /PRODUCTION_VERIFIED/ }) as HTMLOptionElement;
-    expect(prodOption.disabled).toBe(true);
+    expect(screen.getByRole("button", { name: "Done (Keep Factory Idle)" })).toBeTruthy();
+    const prodRadio = screen.getByRole("radio", { name: /PRODUCTION_VERIFIED/ }) as HTMLButtonElement;
+    expect(prodRadio.disabled).toBe(true);
 
     fireEvent.click(screen.getByRole("button", { name: "Confirm Transfer to Software Factory" }));
     await waitFor(() => expect(onTransferred).toHaveBeenCalledTimes(1));
     expect(fetchMock).toHaveBeenCalledWith(expect.stringContaining("/api/factory/requirements/req-99/transfer"), expect.anything());
+  });
+
+  it("renders Set up Engineer wizard from SETUP_REQUIRED FactoryOfficeCard and submits POST /api/factory/engineer", async () => {
+    const setupRequired: FactoryReadinessView = {
+      ...READY_FACTORY,
+      status: "SETUP_REQUIRED",
+      headcount: 0,
+      employeeId: null,
+      employeeName: null,
+      employeeVersion: null,
+      employment: null,
+      appointmentId: null,
+      appointmentState: null,
+      slotRevision: null,
+      sandboxState: null,
+      runtime: null,
+      connectionId: null,
+      model: null,
+      effort: null,
+      consentGranted: false,
+      blockers: [{ code: "engineer_not_configured", message: "No Software Factory Engineer is configured yet.", remedy: "POST /api/factory/engineer" }],
+    };
+
+    const fetchMock = vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+      const url = String(input);
+      if (url.endsWith("/api/factory/readiness")) return jsonResponse(setupRequired);
+      if (url.endsWith("/api/factory/metrics")) return jsonResponse(null, 404);
+      if (url.endsWith("/api/factory/orders")) return jsonResponse([]);
+      if (url.endsWith("/api/factory/engine")) {
+        return jsonResponse({
+          installed: true,
+          version: "0.6.0",
+          commit: "29947b93",
+          digest: "9".repeat(64),
+          fileCount: 42,
+          manifestPresent: true,
+          manifestValid: true,
+          manifestError: null,
+          hooksExcluded: true,
+          consent: { approved: false, approvedDigest: null, matchesInstalled: false, decidedBy: null, decidedAt: null, revokedAt: null, reason: "" },
+          commands: [],
+        });
+      }
+      if (url.endsWith("/api/connections")) {
+        return jsonResponse({
+          installations: [],
+          methods: [],
+          canHire: true,
+          activation: { ready: true, reason: null, uses: { chat: true, research: true, employee: true }, where: "" },
+          asOf: "2026-12-16T05:00:00.000Z",
+          connections: [
+            {
+              id: "conn-agy-1",
+              runtime: "agy",
+              label: "Google Antigravity subscription",
+              isDefault: true,
+              method: "subscription",
+              auth: "connected",
+              reason: null,
+              reasonCode: null,
+              identity: "owner@example.com",
+              checkedAt: "2026-12-16T05:00:00.000Z",
+              catalog: {
+                source: "account",
+                models: [{ id: "gemini-4-neon", label: "Gemini 4 Neon", description: null, efforts: ["medium", "high"], autoMode: true }],
+                recommended: "gemini-4-neon",
+                checkedAt: "2026-12-16T05:00:00.000Z",
+              },
+              capabilities: { start: "yes", stream: "yes", cancel: "yes", resume: "yes", usage: "unknown", webSearch: "yes", toolPlaneSplit: "yes", pluginObservation: "unknown" },
+              terminalCommand: null,
+              signInHere: true,
+              plugins: null,
+              employees: 0,
+              uses: {
+                chat: { ready: true, reason: null, reasonCode: null },
+                research: { ready: true, reason: null, reasonCode: null },
+                employee: { ready: true, reason: null, reasonCode: null },
+              },
+              employeeReady: { ready: true, reason: null, reasonCode: null },
+              version: 1,
+              createdAt: "2026-12-16T05:00:00.000Z",
+            },
+          ],
+        });
+      }
+      if (url.endsWith("/api/factory/engineer") && init?.method === "POST") {
+        return jsonResponse(READY_FACTORY, 201);
+      }
+      return jsonResponse({});
+    });
+
+    wrap(<FactoryOfficeCard go={vi.fn()} />);
+
+    const setupBtns = await screen.findAllByRole("button", { name: "Set up Engineer" });
+    fireEvent.click(setupBtns[0]!);
+
+    await waitFor(() => expect(screen.getByRole("heading", { name: "Set up Software Factory Engineer" })).toBeTruthy());
+    await waitFor(() => expect(screen.getByDisplayValue("Software Factory Engineer")).toBeTruthy());
+
+    const submitBtns = screen.getAllByRole("button", { name: "Set up Engineer" });
+    const modalSubmit = submitBtns[submitBtns.length - 1]!;
+    await waitFor(() => expect((modalSubmit as HTMLButtonElement).disabled).toBe(false));
+    fireEvent.click(modalSubmit);
+
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledWith(expect.stringContaining("/api/factory/engineer"), expect.objectContaining({ method: "POST" })));
+  });
+
+  it("renders FactoryGovernancePanel cleanly even when empty with binding, database & pipeline creation triggers", async () => {
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+      const url = String(input);
+      if (url.endsWith("/api/factory/bindings")) return jsonResponse([]);
+      if (url.endsWith("/api/factory/capabilities")) return jsonResponse([]);
+      if (url.endsWith("/api/factory/pipelines")) return jsonResponse([]);
+      if (url.endsWith("/api/factory/databases")) return jsonResponse([]);
+      return jsonResponse({});
+    });
+
+    wrap(<FactoryGovernancePanel />);
+    await waitFor(() => expect(screen.getByRole("heading", { name: /Software Factory Bindings, Databases, Pipelines/ })).toBeTruthy());
+    expect(screen.getByRole("button", { name: "New binding" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Register database" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Register pipeline" })).toBeTruthy();
   });
 
   it("renders FactoryGovernancePanel capability registry, pipelines & DB attestation and ApprovalCard durable dispatch intent note", async () => {

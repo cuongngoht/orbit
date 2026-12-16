@@ -384,11 +384,17 @@ export class FactoryRequirementsService {
         `Delivery Target: ${req.deliveryTarget}`,
         "",
         `Objective: ${revision.objective}`,
+        ...(revision.acceptanceCriteria.length > 0 ? ["", "Acceptance Criteria:", ...revision.acceptanceCriteria.map((c) => `- ${c.id}: ${c.description}`)] : []),
         ...(revision.functionalRequirements.length > 0 ? ["", "Functional Requirements:", ...revision.functionalRequirements.map((x) => `- ${x}`)] : []),
         ...(revision.constraints.length > 0 ? ["", "Constraints:", ...revision.constraints.map((x) => `- ${x}`)] : []),
         ...(revision.exclusions.length > 0 ? ["", "Exclusions:", ...revision.exclusions.map((x) => `- ${x}`)] : []),
         ...lifecycleGuidance,
       ].join("\n");
+
+      const missionAcceptanceCriteria = revision.acceptanceCriteria.slice(0, 20).map((c) => {
+        const line = `${c.id}: ${c.description}`;
+        return line.length <= 190 ? line : `${line.slice(0, 187)}...`;
+      });
 
       const internalKey = `factory-order:${orderId}`;
       const missionAnswer = await runWithFactoryTransfer(
@@ -414,7 +420,7 @@ export class FactoryRequirementsService {
               priority: req.priority,
               deadline: req.deadline,
               deliverables: revision.deliverables,
-              acceptanceCriteria: revision.acceptanceCriteria.map((c) => `${c.id}: ${c.description}`),
+              acceptanceCriteria: missionAcceptanceCriteria,
               ...(missionRepos.length > 0 ? { repositories: missionRepos } : {}),
             },
             internalKey,

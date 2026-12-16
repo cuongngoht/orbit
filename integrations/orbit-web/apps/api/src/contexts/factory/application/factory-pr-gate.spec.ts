@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { execFileSync, spawnSync } from "node:child_process";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, test } from "node:test";
@@ -16,6 +16,11 @@ import type { GitGateway } from "../../../modules/changes/git.gateway.js";
 import type { SourcesService } from "../../../modules/sources/sources.module.js";
 import type { ProcessPort } from "../../../infra/process/process.port.js";
 import type { RunToolScope } from "../../execution/application/connector-tools.port.js";
+import type { SandboxProvider } from "../../execution/application/sandbox.port.js";
+import { FactoryPrGateAdapter } from "./factory-pr-gate.adapter.js";
+import type { FactoryRepository } from "../infrastructure/factory.repository.js";
+import type { FactoryOrchestratorService } from "./factory-orchestrator.service.js";
+import type { FactoryVerifierService } from "./factory-verifier.service.js";
 
 const GIT_ENV = { ...process.env, GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: "/dev/null" };
 
@@ -167,6 +172,69 @@ describe("Software Factory Hard PR Gate & workspace patch extraction", () => {
       assert.equal(requestedApprovals[0]?.params.verifiedCandidateTree, verifiedTree);
       assert.match(String(requestedApprovals[0]?.params.body ?? ""), /Orbit Software Factory Control-Plane Verification/);
       assert.deepEqual(proposedEvents, ["apr-factory-1:feat/coffee-pricing"]);
+    } finally {
+      rmSync(tmp, { recursive: true, force: true });
+    }
+  });
+
+  test("extractWorkspacePatch runs real git diff cleanly and reproduces the exact candidate tree on git apply", async () => {
+    const tmp = mkdtempSync(join(tmpdir(), "orbit-extract-patch-"));
+    try {
+      const workRoot = join(tmp, "work");
+      const repoDir = join(workRoot, "repos", "Coffee");
+      const applyDir = join(tmp, "apply");
+      mkdirSync(join(workRoot, "repos"), { recursive: true });
+      execFileSync("git", ["init", "-b", "main", repoDir], { env: GIT_ENV });
+      writeFileSync(join(repoDir, "README.md"), "# Coffee\n");
+      runGit(repoDir, ["add", "-A"]);
+      runGit(repoDir, ["commit", "-m", "initial"]);
+
+      // Clone clean base before feature edits so we can verify git apply reproduces the exact tree SHA.
+      execFileSync("git", ["clone", repoDir, applyDir], { env: GIT_ENV });
+
+      runGit(repoDir, ["checkout", "-b", "feat/coffee-pricing"]);
+      writeFileSync(join(repoDir, "pricing.ts"), "export const rate = 123;\n");
+      runGit(repoDir, ["add", "-A"]);
+      runGit(repoDir, ["commit", "-m", "add pricing"]);
+      const expectedTree = runGit(repoDir, ["rev-parse", "HEAD^{tree}"]).stdout.trim();
+
+      const fakeSandbox = {
+        exec: async (_handle: unknown, req: { argv: string[] }) => {
+          const rewritten = req.argv.map((a) => a.replaceAll("/work/repos/Coffee", repoDir));
+          const r = spawnSync(rewritten[0] as string, rewritten.slice(1), { cwd: workRoot, encoding: "utf8", env: GIT_ENV });
+          return { code: r.status ?? 1, signal: null, stdout: r.stdout ?? "", stderr: r.stderr ?? "", timedOut: false, truncated: false };
+        },
+      } as unknown as SandboxProvider;
+
+      const adapter = new FactoryPrGateAdapter(
+        new FactoryPrGateSlot(),
+        {} as FactoryRepository,
+        {} as FactoryVerifierService,
+        {} as FactoryOrchestratorService,
+        fakeSandbox,
+      );
+      const scope: RunToolScope = {
+        runId: "run-1",
+        assignmentId: "asgn-1",
+        missionId: "msn-1",
+        fence: 1,
+        employeeId: "emp-1",
+        departmentId: "dept-factory",
+        runtime: "agy",
+        handle: { id: "h-1", provider: "docker" } as unknown as RunToolScope["handle"],
+        sandboxShell: true,
+      };
+
+      const extracted = await adapter.extractWorkspacePatch(scope, { repositoryLeaf: "Coffee", baseBranch: "main", headBranch: "feat/coffee-pricing" });
+      assert.equal(extracted.ok, true, extracted.ok ? "" : extracted.message);
+      if (!extracted.ok) return;
+      assert.match(extracted.patch, /diff --git a\/pricing\.ts b\/pricing\.ts/);
+
+      const patchFile = join(tmp, "out.diff");
+      writeFileSync(patchFile, extracted.patch, "utf8");
+      runGit(applyDir, ["apply", "--index", "--whitespace=nowarn", patchFile]);
+      const actualTree = runGit(applyDir, ["write-tree"]).stdout.trim();
+      assert.equal(actualTree, expectedTree);
     } finally {
       rmSync(tmp, { recursive: true, force: true });
     }

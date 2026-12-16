@@ -334,6 +334,16 @@ export class EngineToolsService implements ConnectorTools {
     // Run inside the credential-free workstation sandbox (never in the credential-bearing model plane or host API).
     // ORBIT_STORE_DIR=/work/.orbit lives outside every git working tree, is excluded from /desk publish, and persists
     // across retries & Claude/Codex/AGY runtime switches on the same assignment.
+    // ORBIT_HOST / ORBIT_HOST_PROTOCOL / ORBIT_SESSION follow Orbit Engine's skills/orbit-learn/hosts/settings.mjs
+    // contract (claude:1, codex:2, antigravity:2) and hashed session format (`<host>:<16-hex>`).
+    // NODE_OPTIONS installs a tiny read-only ESM resolve hook for the excluded `control-server/src/runtime.mjs` Node
+    // version helper imported by `skills/orbit-control/world.mjs`, keeping `control-server/` 100% absent from
+    // `/opt/orbit/engine` while allowing `cli/context.mjs`, `cli/knowledge.mjs`, `cli/work.mjs`, etc. to run cleanly.
+    const orbitHost = scope.runtime === "agy" ? "antigravity" : scope.runtime === "codex" ? "codex" : "claude";
+    const orbitProtocol = orbitHost === "claude" ? "1" : "2";
+    const orbitSession = `${orbitHost}:${sha256(scope.runId).slice(0, 16)}`;
+    const runtimeStubLoader =
+      'data:text/javascript,import%20module%20from%20%22node:module%22;module.registerHooks({resolve(s,c,n){if(s.endsWith(%22control-server/src/runtime.mjs%22))return{url:%22data:text/javascript,export%20const%20required=()=>%5C%22%3E=20.0%5C%22;export%20const%20supported=()=>true;%22,shortCircuit:true};return%20n(s,c);}});';
     const engineRoot = scope.handle.provider === "process" ? this.engineDir() : WORKSTATION_ENGINE_ROOT;
     const scriptPath = `${engineRoot}/${resolved.spec.script}`;
     const argv = ["node", scriptPath, ...resolved.argvTail];
@@ -342,9 +352,10 @@ export class EngineToolsService implements ConnectorTools {
       cwd: resolved.cwd,
       env: {
         ORBIT_STORE_DIR: FACTORY_ORBIT_STORE_DIR,
-        ORBIT_HOST: scope.runtime ?? "claude",
-        ORBIT_PROTOCOL: "2",
-        ORBIT_SESSION: scope.runId,
+        ORBIT_HOST: orbitHost,
+        ORBIT_HOST_PROTOCOL: orbitProtocol,
+        ORBIT_SESSION: orbitSession,
+        NODE_OPTIONS: `--import=${runtimeStubLoader}`,
       },
       ...(resolved.stdin !== undefined ? { stdin: resolved.stdin } : {}),
       timeoutMs: resolved.spec.timeoutMs,

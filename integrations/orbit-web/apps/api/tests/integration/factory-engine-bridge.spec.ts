@@ -65,6 +65,9 @@ describe("F4a — shared governed Orbit Engine bridge, consent & collision prote
     workDir = await mkdtemp(join(tmpdir(), "orbit-f4a-work-"));
     storeDir = await mkdtemp(join(tmpdir(), "orbit-f4a-store-"));
     spawnSync("git", ["init", "-q"], { cwd: workDir, encoding: "utf8" });
+    await writeFile(join(workDir, "package.json"), JSON.stringify({ name: "f4a-fixture", version: "1.0.0" }));
+    spawnSync("git", ["add", "package.json"], { cwd: workDir, encoding: "utf8" });
+    spawnSync("git", ["-c", "user.name=Test", "-c", "user.email=test@example.com", "commit", "-qm", "init"], { cwd: workDir, encoding: "utf8" });
 
     sandbox = new FakeSandboxProvider();
     h = await startHarness({
@@ -149,7 +152,16 @@ describe("F4a — shared governed Orbit Engine bridge, consent & collision prote
       const r = spawnSync(rewritten[0] as string, rewritten.slice(1), {
         cwd: workDir,
         encoding: "utf8",
-        env: { PATH: process.env.PATH ?? "/usr/bin:/bin", HOME: storeDir, ORBIT_STORE_DIR: storeDir, NO_COLOR: "1" },
+        env: {
+          PATH: process.env.PATH ?? "/usr/bin:/bin",
+          HOME: storeDir,
+          ORBIT_STORE_DIR: storeDir,
+          ORBIT_HOST: req.env?.ORBIT_HOST ?? "claude",
+          ORBIT_HOST_PROTOCOL: req.env?.ORBIT_HOST_PROTOCOL ?? "1",
+          ORBIT_SESSION: req.env?.ORBIT_SESSION ?? "",
+          ...(req.env?.NODE_OPTIONS ? { NODE_OPTIONS: req.env.NODE_OPTIONS } : {}),
+          NO_COLOR: "1",
+        },
         timeout: 15_000,
       });
       // Inject a synthetic Anthropic-shaped secret token into stderr to prove Tools/EngineTools scrubs it!
@@ -168,6 +180,8 @@ describe("F4a — shared governed Orbit Engine bridge, consent & collision prote
       catalogOk: boolean;
       skillOk: boolean;
       dslExec: { text: string; isError: boolean };
+      runtimeExec: { text: string; isError: boolean };
+      contextExec: { text: string; isError: boolean };
       unknownExec: { text: string; isError: boolean };
       badVersionExec: { text: string; isError: boolean };
       traversalExec: { text: string; isError: boolean };
@@ -188,6 +202,8 @@ describe("F4a — shared governed Orbit Engine bridge, consent & collision prote
         const catalog = await t.call("orbit_engine_catalog", {});
         const skill = await t.call("orbit_engine_skill", { skill: "orbit-develop", file: "SKILL.md" });
         const dslExec = await t.call("orbit_engine_exec", { command_id: "engine.discovery.dsl", version: "1.0.0" });
+        const runtimeExec = await t.call("orbit_engine_exec", { command_id: "engine.runtime.discover", version: "1.0.0" });
+        const contextExec = await t.call("orbit_engine_exec", { command_id: "engine.context.for_task", version: "1.0.0", params: { task: "Inspect DSL" } });
         const unknownExec = await t.call("orbit_engine_exec", { command_id: "engine.shell.pwn", version: "1.0.0" });
         const badVersionExec = await t.call("orbit_engine_exec", { command_id: "engine.discovery.dsl", version: "2.0.0" });
         const traversalExec = await t.call("orbit_engine_exec", { command_id: "engine.discovery.dsl", version: "1.0.0", cwd: "/work/../../etc" });
@@ -197,6 +213,8 @@ describe("F4a — shared governed Orbit Engine bridge, consent & collision prote
           catalogOk: !catalog.isError && catalog.text.includes("engine.discovery.dsl"),
           skillOk: !skill.isError && skill.text.includes("orbit-develop"),
           dslExec,
+          runtimeExec,
+          contextExec,
           unknownExec,
           badVersionExec,
           traversalExec,
@@ -276,8 +294,10 @@ describe("F4a — shared governed Orbit Engine bridge, consent & collision prote
     assert.equal(obs.catalogOk, true);
     assert.equal(obs.skillOk, true);
 
-    // Real Engine command executed inside workstation sandbox and returned parsed receipt with scrubbed stderr.
+    // Real Engine commands (including runtime.discover and context.for_task without control-server/) executed cleanly!
     assert.equal(obs.dslExec.isError, false, obs.dslExec.text);
+    assert.equal(obs.runtimeExec.isError, false, obs.runtimeExec.text);
+    assert.equal(obs.contextExec.isError, false, obs.contextExec.text);
     const parsedExec = JSON.parse(obs.dslExec.text) as { commandId: string; externalWriteAuthority: boolean; engineDigest: string; output: string };
     assert.equal(parsedExec.commandId, "engine.discovery.dsl");
     assert.equal(parsedExec.externalWriteAuthority, false);
@@ -292,19 +312,21 @@ describe("F4a — shared governed Orbit Engine bridge, consent & collision prote
     assert.match(obs.badVersionExec.text, /version_mismatch/);
     assert.equal(obs.traversalExec.isError, true);
     assert.match(obs.traversalExec.text, /invalid_arguments/);
-    // Only the single valid DSL command invoked sandbox.exec!
-    assert.equal(observedArgvs.length, 1);
+    // Only the three valid Engine commands invoked sandbox.exec!
+    assert.equal(observedArgvs.length, 3);
     assert.equal(observedArgvs[0]?.[0], "node");
     assert.match(observedArgvs[0]?.[1] ?? "", /cli\/query\.mjs$/);
     assert.equal(observedExecEnvs[0]?.ORBIT_STORE_DIR, "/work/.orbit");
     assert.equal(observedExecEnvs[0]?.ORBIT_HOST, "claude");
-    assert.equal(observedExecEnvs[0]?.ORBIT_PROTOCOL, "2");
+    assert.equal(observedExecEnvs[0]?.ORBIT_HOST_PROTOCOL, "1");
+    assert.match(observedExecEnvs[0]?.ORBIT_SESSION ?? "", /^claude:[0-9a-f]{16}$/);
+    assert.match(observedExecEnvs[0]?.NODE_OPTIONS ?? "", /control-server\/src\/runtime\.mjs/);
 
     // Receipts are persisted in factory.engine_receipts and visible on GET /api/factory/orders/:id!
     const orderRes = await b.get(`/api/factory/orders/${transferred.order.id}`);
     assert.equal(orderRes.status, 200);
     const order = orderRes.body as FactoryOrderView;
-    assert.equal(order.receipts.length, 4); // 1 ok + 3 refused receipts
+    assert.equal(order.receipts.length, 6); // 3 ok + 3 refused receipts
 
     // Verify resolved run execution profile recorded orbitPlugin: false.
     const runs = await h.sql("SELECT resolved FROM workforce.runs WHERE account_id = $1 AND assignment_id = $2", [h.accountId as string, transferred.assignmentId]);

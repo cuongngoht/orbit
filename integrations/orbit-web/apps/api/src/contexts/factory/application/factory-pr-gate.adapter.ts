@@ -165,7 +165,7 @@ export class FactoryPrGateAdapter implements FactoryPrGate, OnModuleInit {
             `DELIVERY="$(dirname "$OWNER")/delivery"`,
             `BASE=$(node -e 'console.log(JSON.parse(require("fs").readFileSync(process.argv[1],"utf8")).baseRevision||"")' "$OWNER")`,
             `CAND=$(git --git-dir="$DELIVERY" rev-parse --verify "refs/heads/orbit/${orbitTaskId}^{commit}")`,
-            `git --git-dir="$DELIVERY" diff --no-ext-diff --binary=no "$BASE..$CAND"`,
+            `git --git-dir="$DELIVERY" diff --no-ext-diff --no-renames "$BASE..$CAND"`,
           ].join("\n")
         : [
             `if [ ! -d "${repoDir}/.git" ]; then echo "Repository /work/repos/${leaf} not found." >&2; exit 2; fi`,
@@ -177,7 +177,7 @@ export class FactoryPrGateAdapter implements FactoryPrGate, OnModuleInit {
             `done`,
             `if [ -z "$BASE_REF" ]; then echo "Base branch ${baseBranch} not found in /work/repos/${leaf}." >&2; exit 4; fi`,
             `BASE=$(git -C "${repoDir}" merge-base "$BASE_REF" HEAD)`,
-            `git -C "${repoDir}" diff --no-ext-diff --binary=no "$BASE..HEAD"`,
+            `git -C "${repoDir}" diff --no-ext-diff --no-renames "$BASE..HEAD"`,
           ].join("\n");
 
     const res = await this.sandbox.exec(scope.handle, {

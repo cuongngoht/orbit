@@ -195,7 +195,10 @@ describe("an employee's managed repositories", () => {
   test("first use: its copy is made from the upstream's own commits and cloned into the attempt's work tree -- nothing of the source's sign-in in the sandbox", async () => {
     assert.deepEqual((await copies()).repositories, [], "a hire holds no copy until work brings one in");
     const m = await give("[commit:NOTES] Write the notes");
-    await handedIn(m);
+    const detail = await handedIn(m);
+    const run = detail.assignments[0]?.lastRun;
+    assert.equal(run?.sandbox?.state, "attested", "managed repository mounts must be passed to attest so tool_plane_mounts succeeds");
+    assert.equal(run?.sandbox?.shell, true, "shell must remain granted when managed repositories are mounted");
     const s = seen.at(-1) as Seen;
     assert.deepEqual([s.mounts, s.head, s.upstream], [[LEAF], upstream0, upstream0], "the upstream's own commit, never one Orbit made");
     assert.ok(s.files.includes("README.md") && s.files.includes("sum.mjs"), JSON.stringify(s.files));

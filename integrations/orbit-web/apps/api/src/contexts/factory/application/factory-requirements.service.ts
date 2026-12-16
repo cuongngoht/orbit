@@ -325,7 +325,7 @@ export class FactoryRequirementsService {
           missionRepos.push({
             source: entry.entry.source,
             id: entry.entry.externalId,
-            branch: binding.config.allowedBranches[0] ?? entry.entry.defaultBranch,
+            branch: binding.config.allowedBranches.find((b) => !b.includes("*")) ?? entry.entry.defaultBranch,
           });
         }
       }
@@ -360,6 +360,16 @@ export class FactoryRequirementsService {
           : { kind: "person" };
 
       const missionTitle = `Factory: ${revision.objective.slice(0, 100)}`;
+      const prGuidance =
+        req.deliveryTarget === "PR_VERIFIED" || req.deliveryTarget === "STAGING_VERIFIED" || req.deliveryTarget === "PRODUCTION_VERIFIED"
+          ? [
+              "",
+              "Governed Pull Request Workflow:",
+              "- Work inside the cloned managed repository under /work/repos/<name> on a dedicated feature branch (never commit or push directly to the default branch).",
+              "- Run build, typecheck, and automated tests in your shell to verify your changes locally first.",
+              "- When verified, generate a clean text-only unified git diff patch against the base branch (e.g. `git add -N . && git diff HEAD` before committing, or `git diff <baseBranch>..HEAD` after committing; no binary files) and call `github_create_pull_request` (or `azure_devops_create_pull_request`) with the feature branch name (e.g. `feat/<topic>`), title, description, commit message, and patch so the owner can review and approve the PR in Needs me.",
+            ]
+          : [];
       const missionGoal = [
         `Software Work Order ${orderId}`,
         `Requirement Digest: ${revision.digest}`,
@@ -370,6 +380,7 @@ export class FactoryRequirementsService {
         ...(revision.functionalRequirements.length > 0 ? ["", "Functional Requirements:", ...revision.functionalRequirements.map((x) => `- ${x}`)] : []),
         ...(revision.constraints.length > 0 ? ["", "Constraints:", ...revision.constraints.map((x) => `- ${x}`)] : []),
         ...(revision.exclusions.length > 0 ? ["", "Exclusions:", ...revision.exclusions.map((x) => `- ${x}`)] : []),
+        ...prGuidance,
       ].join("\n");
 
       const internalKey = `factory-order:${orderId}`;

@@ -5,6 +5,7 @@
 import {
   Badge,
   Button,
+  Checkbox,
   Field,
   Input,
   MessageBar,
@@ -19,10 +20,11 @@ import {
   tokens,
 } from "@fluentui/react-components";
 import { Add16Regular, CheckmarkCircle16Regular, Database16Regular, Delete16Regular, PlugConnected16Regular, ShieldCheckmark16Regular } from "@fluentui/react-icons";
-import type { ProjectBindingView } from "@orbit-web/contracts";
+import type { CompanyAccess, ProjectBindingView } from "@orbit-web/contracts";
 import { useState } from "react";
 import { useResource } from "../../hooks/useResource";
 import { errorText } from "../../services/api";
+import { office } from "./api";
 import {
   factoryApi,
   type FactoryCapabilityView,
@@ -100,8 +102,9 @@ export function FactoryGovernancePanel() {
   // Inline creation form toggles
   const [addingBinding, setAddingBinding] = useState(false);
   const [bindingName, setBindingName] = useState("");
-  const [bindingBranches, setBindingBranches] = useState("main, release-*");
-  const [bindingEnv, setBindingEnv] = useState("local, staging");
+  const [bindingRepoIds, setBindingRepoIds] = useState<string[]>([]);
+  const [bindingBranches, setBindingBranches] = useState("main, feat/*");
+  const [bindingEnv, setBindingEnv] = useState("local, development, staging");
   const [bindingExport, setBindingExport] = useState(false);
 
   const [addingDb, setAddingDb] = useState(false);
@@ -129,6 +132,15 @@ export function FactoryGovernancePanel() {
   const capabilities = useResource<FactoryCapabilityView[]>((signal) => factoryApi.listCapabilitiesOptional(signal), []);
   const pipelines = useResource<FactoryPipelineView[]>((signal) => factoryApi.listPipelinesOptional(signal), []);
   const databases = useResource<FactoryDatabaseView[]>((signal) => factoryApi.listDatabasesOptional(signal), []);
+  const companyAccess = useResource<CompanyAccess | null>(async (signal) => {
+    try {
+      return await office.companyAccess(signal);
+    } catch {
+      return null;
+    }
+  }, []);
+  const activeRepos = (companyAccess.data?.repositories ?? []).filter((r) => r.archivedAt === null);
+  const repoNameById = new Map(activeRepos.map((r) => [r.id, r.fullName]));
 
   const binds = bindings.data ?? [];
   const caps = capabilities.data ?? [];
@@ -158,8 +170,8 @@ export function FactoryGovernancePanel() {
         await factoryApi.createBinding({
           name: bindingName.trim(),
           config: {
-            allowedRepositoryIds: [],
-            allowedBranches: branches.length > 0 ? branches : ["main"],
+            allowedRepositoryIds: bindingRepoIds,
+            allowedBranches: branches,
             environments: envs.length > 0 ? envs : ["local"],
             permittedApis: [],
             mcpServerIds: [],
@@ -180,6 +192,7 @@ export function FactoryGovernancePanel() {
           },
         });
         setBindingName("");
+        setBindingRepoIds([]);
         setAddingBinding(false);
         await bindings.reload();
       },
@@ -304,6 +317,27 @@ export function FactoryGovernancePanel() {
                     <Input value={bindingEnv} onChange={(_, d) => setBindingEnv(d.value)} />
                   </Field>
                 </div>
+                {activeRepos.length > 0 && (
+                  <Field label="Bound registered repositories" hint="Select which registered company repositories Software Work Orders using this binding will clone and target.">
+                    <div className={s.actions}>
+                      {activeRepos.map((repo) => {
+                        const checked = bindingRepoIds.includes(repo.id);
+                        return (
+                          <Checkbox
+                            key={repo.id}
+                            checked={checked}
+                            label={`${repo.fullName}${repo.defaultBranch ? ` (${repo.defaultBranch})` : ""}`}
+                            onChange={(_, d) =>
+                              setBindingRepoIds((prev) =>
+                                d.checked === true ? [...new Set([...prev, repo.id])] : prev.filter((id) => id !== repo.id),
+                              )
+                            }
+                          />
+                        );
+                      })}
+                    </div>
+                  </Field>
+                )}
                 <Switch checked={bindingExport} onChange={(_, d) => setBindingExport(d.checked)} label="Allow raw data export to model provider (off by default)" />
                 <div className={s.actions}>
                   <Button
@@ -332,6 +366,7 @@ export function FactoryGovernancePanel() {
                   <thead>
                     <tr>
                       <th className={s.cell}>Name</th>
+                      <th className={s.cell}>Repositories</th>
                       <th className={s.cell}>Branches &amp; Envs</th>
                       <th className={s.cell}>Data Export</th>
                       <th className={s.cell}>Revision / Digest</th>
@@ -342,7 +377,12 @@ export function FactoryGovernancePanel() {
                       <tr key={b.id}>
                         <td className={s.cell}>{b.name}</td>
                         <td className={s.cell}>
-                          {(b.config.allowedBranches ?? []).join(", ") || "—"} · {(b.config.environments ?? []).join(", ") || "—"}
+                          {(b.config.allowedRepositoryIds ?? []).length > 0
+                            ? b.config.allowedRepositoryIds.map((id) => repoNameById.get(id) ?? id.slice(0, 8)).join(", ")
+                            : "None"}
+                        </td>
+                        <td className={s.cell}>
+                          {(b.config.allowedBranches ?? []).join(", ") || "default"} · {(b.config.environments ?? []).join(", ") || "—"}
                         </td>
                         <td className={s.cell}>
                           <Badge size="small" appearance="tint" color={b.config.dataExportPolicy.allowRawDataExport ? "warning" : "success"}>

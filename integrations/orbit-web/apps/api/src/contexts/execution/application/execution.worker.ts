@@ -429,13 +429,15 @@ export class ExecutionWorker implements OnApplicationBootstrap, OnModuleDestroy 
     // A repository is a row of the manifest the access watch holds the attempt to; its bytes are the mount, never /input.
     const staged: StagedInput[] = [...this.inputs.stagedOf(run.orbitId, { sources: ctx.sources, handoffs: ctx.data.handoffs, input: ctx.data.input }), ...repositories.inputs.map((i) => ({ name: i.name, storePath: i.storePath, origin: "repository" as const, ref: repositoryRef(i.repositoryId, i.branch), why: "a repository of the mission, the employee's own managed copy (mounted read-only)" }))];
     const told = [...repositories.lines];
+    let attemptSpec: AttemptSpec;
     try {
       const digest = await this.manifest.write(run.orbitId, run.id, staged);
       await this.audit.record(actor.governance, { type: "office.run.inputs", outcome: "staged", runId: run.id, data: { runId: run.id, assignmentId: run.assignmentId, inputs: staged.length, digest } });
       await provider.prepareWorkspace(ids, run.assignmentId, profile.scratchStorageMiB);
       if (this.managed !== null && repositories.clones.length > 0) told.push(...(await this.managed.cloneInto(at, ctx.employee.name, repositories)));
       const files = staged.filter((i) => i.origin !== "repository").map((i) => ({ name: i.name, storePath: attemptInputPath(run.orbitId, run.id, i.name) }));
-      handle = await provider.startAttempt({ ...spec, inputs: files, ...(repositories.mounts.length > 0 ? { repositories: repositories.mounts } : {}) });
+      attemptSpec = { ...spec, inputs: files, ...(repositories.mounts.length > 0 ? { repositories: repositories.mounts } : {}) };
+      handle = await provider.startAttempt(attemptSpec);
       // What it was handed under a grant, recorded as used: each share of its mission's data, each repository.
       await this.recordUses(run, [...staged.filter((i) => i.origin === "share" && i.ref !== null).map((i) => `share:${i.ref as string}`), ...repositories.inputs.map((i) => `repository:${i.repositoryId}`)]);
     } catch (err) {
@@ -448,7 +450,7 @@ export class ExecutionWorker implements OnApplicationBootstrap, OnModuleDestroy 
     let attestation: SandboxAttestation;
     let evidence: ResourceEvidence;
     try {
-      const e = await provider.attest(handle, spec);
+      const e = await provider.attest(handle, attemptSpec);
       attestation = e.attestation;
       evidence = { requested, applied: e.applied, observed: e.observed };
     } catch (err) {

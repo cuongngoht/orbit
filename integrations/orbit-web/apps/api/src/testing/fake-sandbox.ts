@@ -560,9 +560,37 @@ export class FakeSandboxProvider implements SandboxProvider {
     return { handle: a.handle, toolPlaneRunning: a.running, modelPlaneRunning: a.running, oomKilled: a.oom };
   }
 
-  async attest(handle: AttemptHandle): Promise<AttemptEvidence> {
+  async attest(handle: AttemptHandle, given?: AttemptSpec): Promise<AttemptEvidence> {
     const at = new Date().toISOString();
     const spec = this.attempt(handle).spec;
+    // Mirror the real allocator's tool_plane_mounts check: every managed repository mounted at startAttempt must also
+    // appear in the spec passed to attest, otherwise attestation fails closed and refuses the shell.
+    const startedRepos = (spec.repositories ?? []).map((r) => `${r.id}:${r.leaf}`).sort();
+    const attestedRepos = given === undefined ? startedRepos : (given.repositories ?? []).map((r) => `${r.id}:${r.leaf}`).sort();
+    const missingFromAttest = (spec.repositories ?? []).filter((r) => !attestedRepos.includes(`${r.id}:${r.leaf}`));
+    const extraInAttest = (given?.repositories ?? []).filter((r) => !startedRepos.includes(`${r.id}:${r.leaf}`));
+    const mountProblems = [
+      ...missingFromAttest.map((r) => `an unexpected mount at /repos/${r.leaf}.git`),
+      ...extraInAttest.map((r) => `/repos/${r.leaf}.git is not mounted`),
+    ];
+    if (mountProblems.length > 0) {
+      const detail = `tool_plane_mounts: ${mountProblems.join("; ")}`;
+      return {
+        attestation: {
+          provider: "container",
+          state: "failed",
+          shell: false,
+          detail: `the shell is refused -- ${detail}`,
+          checks: [
+            { name: "fake", ok: true, detail: null },
+            { name: "tool_plane_mounts", ok: false, detail },
+          ],
+          checkedAt: at,
+        },
+        applied: { cpuMillis: spec.resources.cpuMillis, memoryMiB: spec.resources.memoryMiB, pidsLimit: spec.resources.pidsLimit, readBackAt: at },
+        observed: { cpuQuota: `${spec.resources.cpuMillis * 100} 100000`, memoryLimit: String(spec.resources.memoryMiB * 1024 * 1024), pidsMax: String(spec.resources.pidsLimit), storage: [{ area: "scratch", level: HARD, evidence: "fake" }], at },
+      };
+    }
     return {
       attestation: { provider: "container", state: "attested", shell: this.shell, detail: this.shell ? "Isolated from Orbit Web and every other attempt (fake)." : "No shell in this attempt (fake).", checks: [{ name: "fake", ok: true, detail: null }], checkedAt: at },
       applied: { cpuMillis: spec.resources.cpuMillis, memoryMiB: spec.resources.memoryMiB, pidsLimit: spec.resources.pidsLimit, readBackAt: at },

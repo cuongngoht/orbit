@@ -71,6 +71,7 @@ export const assignmentDataOf = (r: Row): AssignmentData => ({
   pausedReason: strOrNull(r.paused_reason),
   pausedWaitingOn: strOrNull(r.paused_waiting_on),
   blockedFrom: (strOrNull(r.blocked_from) as AssignmentState | null) ?? null,
+  recoveredFrom: (strOrNull(r.recovered_from) as AssignmentState | null) ?? null,
   target:
     r.target_kind === null || r.target_kind === undefined
       ? null
@@ -184,9 +185,9 @@ export class AssignmentRepository {
     const row = await this.db.one(
       `UPDATE workforce.assignments SET state = $3, reason = $4, waiting_on = $5, brief = $6::jsonb, handoff_revision = $7, rework_count = $8, pinned = $9::jsonb, fence = $10,
          claimed_at = $11, finished_at = $12, updated_at = $13, version = version + 1, plan_count = $15, question_count = $16, paused_from = $17, blocked_from = $18,
-         paused_reason = $19, paused_waiting_on = $20
+         paused_reason = $19, paused_waiting_on = $20, recovered_from = $21
        WHERE account_id = $1 AND id = $2 AND version = $14 RETURNING version`,
-      [d.orbitId, d.id, d.state, d.reason, d.waitingOn, jsonParam(d.brief), d.handoffRevision, d.reworkCount, d.pinned === null ? null : jsonParam(d.pinned), d.fence, d.claimedAt, d.finishedAt, d.updatedAt, expected, d.planCount, d.questionCount, d.pausedFrom, d.blockedFrom, d.pausedReason, d.pausedWaitingOn],
+      [d.orbitId, d.id, d.state, d.reason, d.waitingOn, jsonParam(d.brief), d.handoffRevision, d.reworkCount, d.pinned === null ? null : jsonParam(d.pinned), d.fence, d.claimedAt, d.finishedAt, d.updatedAt, expected, d.planCount, d.questionCount, d.pausedFrom, d.blockedFrom, d.pausedReason, d.pausedWaitingOn, d.recoveredFrom],
     );
     if (row === null) throw stale("This assignment changed since it was read: read it again.", { assignmentId: d.id });
     return Number(row.version);

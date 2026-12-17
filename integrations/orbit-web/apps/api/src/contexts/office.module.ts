@@ -81,6 +81,7 @@ import { OrgReader } from "./work/infrastructure/org.reader.js";
 import { MissionInputRepository } from "./work/infrastructure/mission-inputs.js";
 import { MissionTemplateRepository } from "./work/infrastructure/mission-templates.repository.js";
 import { TeamService } from "./work/application/team.service.js";
+import { WorkLivenessService } from "./work/application/work-liveness.service.js";
 import { MissionsService } from "./work/application/missions.service.js";
 import { DecisionRepository } from "./work/infrastructure/decisions.js";
 import { AssignmentRepository, HandoffRepository, MissionRepository } from "./work/infrastructure/repositories.js";
@@ -260,6 +261,7 @@ const PROVIDERS: Provider[] = [
   MissionInputRepository,
   NoticesService,
   TeamService,
+  WorkLivenessService,
   AttemptDataService,
   OrgReader,
   ClarificationRepository,

@@ -181,6 +181,9 @@ export interface RunOutcomes {
   question(actor: Actor, assignmentId: string, fence: number, question: string): Promise<void>;
   ended(actor: Actor, assignmentId: string, fence: number, end: RunEnd): Promise<void>;
   recovering(actor: Actor, assignmentId: string, fence: number, reason: string): Promise<void>;
+  // Level-triggered safety net: called when an acting assignment has no run for its current fence or a CANCELLING
+  // assignment has no live/pending run left; Work re-verifies under lock and settles or re-requests idempotently.
+  settleOrphaned(actor: Actor, assignmentId: string, fence: number): Promise<void>;
   // A manager's plan: parts of its assignment given to colleagues -- and the assistants it engaged for them, by name
   // (refused whole, with why).
   delegate(actor: Actor, assignmentId: string, fence: number, units: DelegatedUnit[]): Promise<{ parts: number; engaged: string[] }>;

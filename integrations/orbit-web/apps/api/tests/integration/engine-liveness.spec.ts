@@ -10,6 +10,7 @@ import { DEFAULT_PRESETS, type AssignmentView, type EmployeeCard, type EmployeeD
 import { AttemptInputs } from "../../src/contexts/execution/application/attempt-inputs.js";
 import { SANDBOX_PROVIDER } from "../../src/contexts/execution/application/sandbox.port.js";
 import { SchedulesService } from "../../src/contexts/work/application/schedules.service.js";
+import { WorkLivenessService } from "../../src/contexts/work/application/work-liveness.service.js";
 import { PAUSES_BEFORE_082 } from "../../src/infra/db/migrations.js";
 import { program, type FakeChild } from "../../src/testing/fake-process.js";
 import { FakeSandboxProvider, scriptedEmployee, type ToolCaller } from "../../src/testing/fake-sandbox.js";
@@ -473,10 +474,11 @@ describe("the engine keeps going: schedules, teams and attempts", () => {
     } finally {
       sandbox.findFails = false;
     }
-    // Orbit Web establishes the attempt is gone: a retry now runs a new attempt.
+    // Orbit Web establishes the attempt is gone: reconciliation exits RECOVERING cleanly into BLOCKED (retryable).
     await interrupted(runId);
-    const gone = root(await mission(id));
-    assert.equal(gone.state, "RECOVERING");
+    const settled = await until(id, (x) => root(x).state === "BLOCKED");
+    const gone = root(settled);
+    assert.equal(gone.state, "BLOCKED");
     const r = await b.send("POST", `/api/assignments/${gone.id}/retry`, undefined, ifMatch(gone.version));
     assert.equal(r.status, 200, JSON.stringify(r.body));
     await until(id, (x) => root(x).state === "RUNNING");
@@ -498,5 +500,60 @@ describe("the engine keeps going: schedules, teams and attempts", () => {
     await interrupted(runId);
     await until(id, (x) => root(x).state === "RUNNING");
     await cancel(id);
+  });
+
+  // ---- work liveness self-healing (REVIEWING recovery, orphaned CANCELLING, idle QUEUED sweep) -------------------------
+
+  test("a lead stuck in REVIEWING after a pre-start interrupted review attempt self-heals automatically and completes the review", async () => {
+    const id = await give("Lan", "[pausewake] Recover REVIEWING lead after pre-start interruption.");
+    let m = await until(id, (x) => root(x).state === "WAITING_FOR_SUBORDINATES" && part(x, "pw")?.state === "RUNNING");
+    // Hold Lan in REVIEWING manually after Minh hands in: simulate an already-interrupted pre-start review attempt
+    // (the exact crash window when Orbit Web restarts while REVIEWING is starting and the allocator is unreachable).
+    await act(root(m), "pause");
+    await until(id, (x) => root(x).state === "PAUSED");
+    gate("pw").open();
+    m = await until(id, (x) => part(x, "pw").state === "AWAITING_ACCEPTANCE");
+    await handled("work.team", "HandoffSubmitted", part(m, "pw").id);
+    const leadId = root(m).id;
+    const leadRow = (await h.sql("SELECT fence FROM workforce.assignments WHERE account_id = $1 AND id = $2", [accountId, leadId]))[0];
+    const leadFence = Number(leadRow?.fence ?? 0) + 1;
+    await h.sql(
+      "UPDATE workforce.assignments SET state = 'REVIEWING', paused_from = NULL, paused_reason = NULL, paused_waiting_on = NULL, reason = NULL, waiting_on = NULL, fence = $2, version = version + 1 WHERE account_id = $1 AND id = $3",
+      [accountId, leadFence, leadId],
+    );
+    await h.sql(
+      `INSERT INTO workforce.runs (id, account_id, assignment_id, employee_id, attempt_no, state, dispatch_key, fence, requested, priority, started_at, ended_at, detail, created_at, updated_at, purpose, scheduling_class)
+       VALUES (gen_random_uuid(), $1, $2, $3, 99, 'interrupted', $4, $5, '{}'::jsonb, 0, NULL, now(), 'Orbit Web stopped while this attempt ran.', now(), now(), 'review', 'REVIEW')`,
+      [accountId, leadId, ids.Lan, `${leadId}:99`, leadFence],
+    );
+    // ExecutionWorker.recover() finds the unsettled interrupted REVIEWING attempt and self-heals it into a fresh review run.
+    m = await until(id, (x) => root(x).state === "AWAITING_ACCEPTANCE", 20_000);
+    assert.equal(part(m, "pw").state, "COMPLETED", "the self-healed review run accepted the part and integrated");
+    await cancel(id);
+  });
+
+  test("WorkLivenessService settles orphaned CANCELLING assignments and unblocks QUEUED work behind them", async () => {
+    const id = await give("Tuan", "[part:hold] Orphaned cancelling work.");
+    const running = await until(id, (x) => root(x).state === "RUNNING");
+    const assignmentId = root(running).id;
+    // Queue a second mission behind Tuan while he holds the first.
+    const q = await b.send("POST", "/api/missions", { title: "Queued behind orphan", goal: "Finish quickly.", targetEmployeeId: ids.Tuan, whenBusy: "queue", deliverables: [{ name: "report.md", required: true }], acceptanceCriteria: ["Correct"] }, key());
+    assert.equal(q.status, 202, JSON.stringify(q.body));
+    const queuedMissionId = (q.body as MissionAccepted).missionId;
+    // Pause and let the live attempt stop cleanly, then plant an orphaned CANCELLING state (still holding reservation)
+    // with no active/pending run remaining — simulating a crash after run termination before Work settled CANCELLING.
+    await act(root(running), "pause");
+    await until(id, (x) => root(x).state === "PAUSED" && root(x).lastRun?.state === "cancelled");
+    await h.sql(
+      "UPDATE workforce.assignments SET state = 'CANCELLING', paused_from = NULL, paused_reason = NULL, paused_waiting_on = NULL, waiting_on = 'run_stop', fence = fence + 1, version = version + 1 WHERE account_id = $1 AND id = $2",
+      [accountId, assignmentId],
+    );
+    const liveness = h.app.get(WorkLivenessService);
+    const swept = await liveness.sweep();
+    assert.ok(swept.settledCancelling >= 1, "orphaned CANCELLING was settled");
+    await until(id, (x) => root(x).state === "CANCELLED", 15_000);
+    // Once CANCELLING settles and releases the reservation, the queued mission behind Tuan starts and finishes.
+    await until(queuedMissionId, (x) => root(x).state === "AWAITING_ACCEPTANCE", 20_000);
+    await cancel(queuedMissionId);
   });
 });

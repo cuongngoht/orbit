@@ -4725,4 +4725,14 @@ BEGIN
 END $$;
 `,
   },
+  {
+    version: 22,
+    name: "assignment_recovered_from",
+    sql: `
+-- Preserve the pre-recovery acting state (REVIEWING, ANSWERING, ASSIGNED, RUNNING) when an assignment enters RECOVERING
+-- so reconciliation and owner retries restore REVIEWING/ANSWERING instead of collapsing leads into ASSIGNED.
+ALTER TABLE workforce.assignments
+  ADD COLUMN IF NOT EXISTS recovered_from text;
+`,
+  },
 ];

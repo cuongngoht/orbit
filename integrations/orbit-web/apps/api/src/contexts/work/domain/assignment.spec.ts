@@ -195,3 +195,61 @@ test("rework is bounded: the sixth revision of one hand-in is refused", () => {
   a.handoffSubmitted(6, "d6", a.data.fence, AT);
   assert.throws(() => a.requestRevision("again", "owner", AT), refusedWith("rework_limit"));
 });
+
+test("recovery preserves REVIEWING and ANSWERING across RECOVERING, BLOCKED, PAUSED, runStarted and reattempt", () => {
+  // REVIEWING -> RECOVERING -> recovered -> REVIEWING
+  const rev = fresh();
+  rev.claim(pinned, AT);
+  rev.runStarted(1, AT);
+  rev.delegated(1, 1, AT);
+  const f1 = rev.reviewing(AT);
+  assert.equal(rev.state, "REVIEWING");
+  rev.recovering("allocator unreachable", AT);
+  assert.deepEqual([rev.state, rev.data.recoveredFrom, rev.data.waitingOn], ["RECOVERING", "REVIEWING", "reconciliation"]);
+  const f2 = rev.recovered(AT);
+  assert.deepEqual([rev.state, rev.data.recoveredFrom, f2], ["REVIEWING", null, f1 + 1]);
+
+  // REVIEWING -> RECOVERING -> BLOCKED -> unblock -> REVIEWING (never collapsed to ASSIGNED)
+  rev.recovering("allocator unreachable again", AT);
+  rev.block("interrupted after 3 tries", "owner", AT);
+  assert.deepEqual([rev.state, rev.data.blockedFrom, rev.data.recoveredFrom], ["BLOCKED", "REVIEWING", null]);
+  rev.unblock(AT, null);
+  assert.equal(rev.state, "REVIEWING");
+
+  // ANSWERING -> RECOVERING -> pause -> resume -> ANSWERING
+  const ans = fresh();
+  ans.claim(pinned, AT);
+  ans.runStarted(1, AT);
+  ans.delegated(1, 1, AT);
+  ans.answering(AT);
+  ans.recovering("worker gone", AT);
+  assert.deepEqual([ans.state, ans.data.recoveredFrom], ["RECOVERING", "ANSWERING"]);
+  ans.pause("owner pause", AT);
+  assert.deepEqual([ans.state, ans.data.pausedFrom, ans.data.recoveredFrom], ["PAUSED", "ANSWERING", null]);
+  ans.resume(AT);
+  assert.equal(ans.state, "ANSWERING");
+
+  // ANSWERING -> RECOVERING -> waitForTeam -> WAITING_FOR_SUBORDINATES
+  ans.recovering("worker gone", AT);
+  ans.waitForTeam(AT);
+  assert.deepEqual([ans.state, ans.data.recoveredFrom], ["WAITING_FOR_SUBORDINATES", null]);
+
+  // REVIEWING -> RECOVERING -> runStarted -> stays REVIEWING (never overwritten to RUNNING)
+  const lateStart = fresh();
+  lateStart.claim(pinned, AT);
+  lateStart.runStarted(1, AT);
+  lateStart.delegated(1, 1, AT);
+  const rf = lateStart.reviewing(AT);
+  lateStart.recovering("transient", AT);
+  lateStart.runStarted(rf, AT);
+  assert.deepEqual([lateStart.state, lateStart.data.recoveredFrom], ["REVIEWING", null]);
+
+  // reattempt works from RUNNING (→ ASSIGNED), REVIEWING (→ REVIEWING), ANSWERING (→ ANSWERING), RECOVERING
+  const work = fresh();
+  work.claim(pinned, AT);
+  work.runStarted(1, AT);
+  const wf = work.reattempt(AT);
+  assert.deepEqual([work.state, wf], ["ASSIGNED", 2]);
+  const lf = lateStart.reattempt(AT);
+  assert.deepEqual([lateStart.state, lf], ["REVIEWING", rf + 1]);
+});

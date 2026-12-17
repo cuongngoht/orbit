@@ -89,6 +89,8 @@ export const runOf = (r: Row): RunRecord => ({
 // stopping, and waits for it.
 export const STARTED_RUN_STATES: readonly RunState[] = ["starting", "running", "unknown"];
 export const PENDING_RUN_STATES: readonly RunState[] = ["requested", "waiting_for_resources", "unschedulable"];
+export const ACTIVE_OR_PENDING_RUN_STATES: readonly RunState[] = [...PENDING_RUN_STATES, ...STARTED_RUN_STATES];
+export const TERMINAL_RUN_STATES: readonly RunState[] = ["succeeded", "failed", "interrupted", "cancelled"];
 
 @Injectable()
 export class RunRepository {
@@ -210,16 +212,17 @@ export class RunRepository {
     return (await this.db.query("SELECT * FROM workforce.runs WHERE state IN ('starting', 'running', 'unknown') AND (lease_until IS NULL OR lease_until < now()) ORDER BY updated_at LIMIT $1", [limit])).map(runOf);
   }
 
-  // Assignments left in RECOVERING after their fenced attempt was already verified interrupted and its compute
-  // reservation released (e.g. a crash between marking the run interrupted and notifying Work, or an earlier release
-  // that left RECOVERING open): the reconciler settles them cleanly through Work.
-  async reconciledOrphans(limit = 20): Promise<RunRecord[]> {
+  // Assignments still in an acting state (ASSIGNED, RUNNING, REVIEWING, ANSWERING, RECOVERING) whose current-fence run
+  // already ended with its lease released and compute reservation cleared, yet Work never received or committed the end
+  // (e.g. crash between run transition and Work outcome, or REVIEWING/ANSWERING missed by an earlier release): replay
+  // the terminal outcome into Work so it either auto-retries cleanly or moves to BLOCKED with a Needs-me item.
+  async unsettledEndedRuns(limit = 20): Promise<RunRecord[]> {
     const rows = await this.db.query(
       `SELECT r.*
        FROM workforce.assignments a
        JOIN workforce.runs r ON r.account_id = a.account_id AND r.assignment_id = a.id AND r.fence = a.fence
-       WHERE a.state = 'RECOVERING'
-         AND r.state = 'interrupted'
+       WHERE a.state IN ('ASSIGNED', 'RUNNING', 'REVIEWING', 'ANSWERING', 'RECOVERING')
+         AND r.state = ANY($1::text[])
          AND (r.lease_until IS NULL OR r.lease_until < now())
          AND NOT EXISTS (
            SELECT 1 FROM workforce.compute_reservations c
@@ -228,12 +231,49 @@ export class RunRepository {
          AND NOT EXISTS (
            SELECT 1 FROM workforce.runs r2
            WHERE r2.account_id = a.account_id AND r2.assignment_id = a.id
-             AND r2.state IN ('pending', 'waiting_for_resources', 'unschedulable', 'starting', 'running', 'unknown')
+             AND r2.state = ANY($2::text[])
          )
-       ORDER BY a.updated_at LIMIT $1`,
-      [limit],
+       ORDER BY a.updated_at LIMIT $3`,
+      [[...TERMINAL_RUN_STATES], [...ACTIVE_OR_PENDING_RUN_STATES], limit],
     );
     return rows.map(runOf);
+  }
+
+  // Acting assignments with NO run at all for their current fence and no active/pending run (e.g. lost run intent):
+  // Work re-verifies under lock and either requests the missing attempt or moves cleanly to BLOCKED.
+  async missingRunOrphans(graceSeconds = 15, limit = 20): Promise<{ orbitId: string; assignmentId: string; fence: number }[]> {
+    const rows = await this.db.query(
+      `SELECT a.account_id, a.id, a.fence
+       FROM workforce.assignments a
+       WHERE a.state IN ('ASSIGNED', 'RUNNING', 'REVIEWING', 'ANSWERING')
+         AND a.updated_at < now() - make_interval(secs => $1)
+         AND NOT EXISTS (
+           SELECT 1 FROM workforce.runs r
+           WHERE r.account_id = a.account_id AND r.assignment_id = a.id
+             AND (r.fence = a.fence OR r.state = ANY($2::text[]))
+         )
+       ORDER BY a.updated_at LIMIT $3`,
+      [graceSeconds, [...ACTIVE_OR_PENDING_RUN_STATES], limit],
+    );
+    return rows.map((r) => ({ orbitId: String(r.account_id), assignmentId: String(r.id), fence: Number(r.fence) }));
+  }
+
+  // CANCELLING assignments whose runs have all ended (no live or pending run remains): Work settles them to CANCELLED
+  // so their employee reservation is freed and queued work behind them can start.
+  async orphanedCancelling(limit = 20): Promise<{ orbitId: string; assignmentId: string; fence: number }[]> {
+    const rows = await this.db.query(
+      `SELECT a.account_id, a.id, a.fence
+       FROM workforce.assignments a
+       WHERE a.state = 'CANCELLING'
+         AND NOT EXISTS (
+           SELECT 1 FROM workforce.runs r
+           WHERE r.account_id = a.account_id AND r.assignment_id = a.id
+             AND r.state = ANY($1::text[])
+         )
+       ORDER BY a.updated_at LIMIT $2`,
+      [[...ACTIVE_OR_PENDING_RUN_STATES], limit],
+    );
+    return rows.map((r) => ({ orbitId: String(r.account_id), assignmentId: String(r.id), fence: Number(r.fence) }));
   }
 
   async pending(limit = 200): Promise<RunRecord[]> {

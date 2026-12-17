@@ -940,7 +940,8 @@ export class ExecutionWorker implements OnApplicationBootstrap, OnModuleDestroy 
 
   private async report(actor: Actor, run: RunRecord, end: RunEnd): Promise<void> {
     const startedAt = end.startedAt !== undefined ? end.startedAt : ((await this.runs.get(run.orbitId, run.id))?.startedAt ?? null);
-    await this.outcomes.ended(actor, run.assignmentId, run.fence, { ...end, startedAt }).catch((e: unknown) => this.ignoreStale(e));
+    const stoppedFor = end.state === "interrupted" && end.stoppedFor === null && startedAt === null ? "reconciled" : end.stoppedFor;
+    await this.outcomes.ended(actor, run.assignmentId, run.fence, { ...end, startedAt, stoppedFor }).catch((e: unknown) => this.ignoreStale(e));
   }
 
   // ---- heartbeat, stop requests, recovery ----------------------------------------------------------------------------
@@ -982,9 +983,17 @@ export class ExecutionWorker implements OnApplicationBootstrap, OnModuleDestroy 
       if (this.active.has(run.id) || !(await this.runs.lease(run.orbitId, run.id, this.owner, this.timings.leaseMs))) continue;
       await this.removeLeftover(run).catch((err: unknown) => this.logger.warn(`Clean-up of ${run.id} failed: ${this.messageOf(err)}`));
     }
-    for (const run of await this.runs.reconciledOrphans()) {
+    for (const run of await this.runs.unsettledEndedRuns()) {
       if (this.active.has(run.id) || !(await this.runs.lease(run.orbitId, run.id, this.owner, this.timings.leaseMs))) continue;
-      await this.settleReconciled(run).catch((err: unknown) => this.logger.warn(`Settlement of recovered assignment ${run.assignmentId} failed: ${this.messageOf(err)}`));
+      await this.settleUnsettled(run).catch((err: unknown) => this.logger.warn(`Settlement of unsettled assignment ${run.assignmentId} failed: ${this.messageOf(err)}`));
+    }
+    for (const orphan of await this.runs.missingRunOrphans()) {
+      const actor = systemActor(orphan.orbitId, "execution-worker", `orphan-missing-run:${orphan.assignmentId}:${orphan.fence}`);
+      await this.outcomes.settleOrphaned(actor, orphan.assignmentId, orphan.fence).catch((e: unknown) => this.ignoreStale(e));
+    }
+    for (const orphan of await this.runs.orphanedCancelling()) {
+      const actor = systemActor(orphan.orbitId, "execution-worker", `orphan-cancelling:${orphan.assignmentId}`);
+      await this.outcomes.settleOrphaned(actor, orphan.assignmentId, orphan.fence).catch((e: unknown) => this.ignoreStale(e));
     }
   }
 
@@ -1016,7 +1025,7 @@ export class ExecutionWorker implements OnApplicationBootstrap, OnModuleDestroy 
       await this.releaseUncreatedScratch(run, sb === null ? null : { orbitId: run.orbitId, employeeId: run.employeeId, sandboxId: String(sb.id) });
     }
     await this.governance.abandoned(run.orbitId, run.id, "interrupted");
-    await this.outcomes.ended(actor, run.assignmentId, run.fence, { state: "interrupted", detail, stoppedFor: wasUnknown ? "reconciled" : null, startedAt: run.startedAt }).catch((e: unknown) => this.ignoreStale(e));
+    await this.outcomes.ended(actor, run.assignmentId, run.fence, { state: "interrupted", detail, stoppedFor: wasUnknown || run.startedAt === null ? "reconciled" : null, startedAt: run.startedAt }).catch((e: unknown) => this.ignoreStale(e));
     await this.runs.releaseLease(run.orbitId, run.id, this.owner);
   }
 
@@ -1029,13 +1038,22 @@ export class ExecutionWorker implements OnApplicationBootstrap, OnModuleDestroy 
     await this.runs.releaseLease(run.orbitId, run.id, this.owner);
   }
 
-  // An assignment still in RECOVERING whose fenced attempt already ended interrupted with its reservation released:
-  // replay the reconciled outcome into Work so it either auto-retries or moves cleanly to BLOCKED.
-  private async settleReconciled(run: RunRecord): Promise<void> {
-    const actor = systemActor(run.orbitId, "execution-worker", `reconcile-orphan:${run.id}`);
-    const detail = run.detail ?? "Orbit Web stopped while this attempt ran; what it had started was stopped and removed. Retry it to run it again.";
-    await this.outcomes.ended(actor, run.assignmentId, run.fence, { state: "interrupted", detail, stoppedFor: "reconciled", startedAt: run.startedAt }).catch((e: unknown) => this.ignoreStale(e));
+  // An assignment still in an acting state whose fenced attempt already ended with its lease and compute reservation
+  // released: replay the terminal outcome into Work so it either auto-retries cleanly or moves to BLOCKED.
+  private async settleUnsettled(run: RunRecord): Promise<void> {
+    const actor = systemActor(run.orbitId, "execution-worker", `settle-unsettled:${run.id}`);
+    const end = this.unsettledEndOf(run);
+    await this.outcomes.ended(actor, run.assignmentId, run.fence, end).catch((e: unknown) => this.ignoreStale(e));
     await this.runs.releaseLease(run.orbitId, run.id, this.owner);
+  }
+
+  private unsettledEndOf(run: RunRecord): RunEnd {
+    if (run.state === "interrupted") {
+      return { state: "interrupted", detail: run.detail ?? "Orbit Web stopped while this attempt ran; what it had started was stopped and removed. Retry it to run it again.", stoppedFor: "reconciled", startedAt: run.startedAt };
+    }
+    if (run.state === "failed") return { state: "failed", detail: run.detail ?? "The attempt failed.", stoppedFor: null, startedAt: run.startedAt };
+    if (run.state === "cancelled") return { state: "cancelled", detail: run.detail ?? "The attempt was stopped before completing.", stoppedFor: null, startedAt: run.startedAt };
+    return { state: "succeeded", detail: run.detail, stoppedFor: null, startedAt: run.startedAt };
   }
 
   // ---- small things ---------------------------------------------------------------------------------------------------

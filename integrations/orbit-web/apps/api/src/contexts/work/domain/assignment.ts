@@ -79,6 +79,7 @@ export interface AssignmentData {
   pausedReason: string | null;
   pausedWaitingOn: string | null;
   blockedFrom: AssignmentState | null;
+  recoveredFrom: AssignmentState | null;
   target: AssignmentTargetData | null;
   pinned: Pinned | null;
   priority: number;
@@ -116,8 +117,8 @@ export class Assignment extends AccountOwned {
   }
 
   // A new assignment, waiting in the employee's queue. It is claimed at once by the caller when a slot is free.
-  static queued(o: Omit<AssignmentData, "state" | "reason" | "waitingOn" | "handoffRevision" | "reworkCount" | "planCount" | "questionCount" | "pausedFrom" | "pausedReason" | "pausedWaitingOn" | "blockedFrom" | "target" | "pinned" | "fence" | "claimedAt" | "finishedAt" | "updatedAt" | "version"> & { target?: AssignmentTargetData | null }): Assignment {
-    const a = new Assignment({ ...o, target: o.target ?? null, state: "QUEUED", reason: null, waitingOn: null, handoffRevision: 0, reworkCount: 0, planCount: 0, questionCount: 0, pausedFrom: null, pausedReason: null, pausedWaitingOn: null, blockedFrom: null, pinned: null, fence: 0, claimedAt: null, finishedAt: null, updatedAt: o.createdAt, version: 0 });
+  static queued(o: Omit<AssignmentData, "state" | "reason" | "waitingOn" | "handoffRevision" | "reworkCount" | "planCount" | "questionCount" | "pausedFrom" | "pausedReason" | "pausedWaitingOn" | "blockedFrom" | "recoveredFrom" | "target" | "pinned" | "fence" | "claimedAt" | "finishedAt" | "updatedAt" | "version"> & { target?: AssignmentTargetData | null }): Assignment {
+    const a = new Assignment({ ...o, target: o.target ?? null, state: "QUEUED", reason: null, waitingOn: null, handoffRevision: 0, reworkCount: 0, planCount: 0, questionCount: 0, pausedFrom: null, pausedReason: null, pausedWaitingOn: null, blockedFrom: null, recoveredFrom: null, pinned: null, fence: 0, claimedAt: null, finishedAt: null, updatedAt: o.createdAt, version: 0 });
     a.raise("AssignmentQueued", { employeeId: o.employeeId, priority: o.priority });
     return a;
   }
@@ -161,11 +162,12 @@ export class Assignment extends AccountOwned {
     this.raise("AssignmentClaimed", { employeeId: this.d.employeeId, fence: this.d.fence, profileRevision: pinned.profileRevision, departmentId: pinned.departmentId, departmentName: pinned.departmentName });
   }
 
-  // ASSIGNED → RUNNING: the run the worker started under the current fence.
+  // ASSIGNED (or RECOVERING) → RUNNING (or preserved REVIEWING/ANSWERING): the run the worker started under the current fence.
   runStarted(fence: number, at: string): void {
     if (this.d.state !== "ASSIGNED" && this.d.state !== "RECOVERING") transition(this.d.state, "start running");
     if (fence !== this.d.fence) throw conflictWith("stale_fence", "A run of an earlier attempt cannot start this assignment.");
-    this.d = { ...this.d, state: "RUNNING", reason: null, waitingOn: null, updatedAt: at };
+    const next: AssignmentState = this.d.state === "RECOVERING" && (this.d.recoveredFrom === "REVIEWING" || this.d.recoveredFrom === "ANSWERING") ? this.d.recoveredFrom : "RUNNING";
+    this.d = { ...this.d, state: next, recoveredFrom: null, reason: null, waitingOn: null, updatedAt: at };
     this.raise("RunStarted", { fence });
   }
 
@@ -205,9 +207,11 @@ export class Assignment extends AccountOwned {
   }
 
   // → BLOCKED: the employee needs something (an answer, a person's action) or the run ended without a result.
+  // Blocking out of RECOVERING preserves the original acting state (REVIEWING / ANSWERING / ASSIGNED) so a retry returns there.
   block(reason: string, waitingOn: string, at: string): void {
     if (!["ASSIGNED", "RUNNING", "RECOVERING", "REVIEWING", "ANSWERING"].includes(this.d.state)) transition(this.d.state, "be blocked");
-    this.d = { ...this.d, state: "BLOCKED", blockedFrom: this.d.state, reason: reason.slice(0, 500), waitingOn, updatedAt: at };
+    const from: AssignmentState = this.d.state === "RECOVERING" ? (this.d.recoveredFrom ?? "ASSIGNED") : this.d.state;
+    this.d = { ...this.d, state: "BLOCKED", blockedFrom: from, recoveredFrom: null, reason: reason.slice(0, 500), waitingOn, updatedAt: at };
     this.raise("AssignmentBlocked", { reason: this.d.reason, waitingOn });
   }
 
@@ -235,7 +239,8 @@ export class Assignment extends AccountOwned {
   // left, and what that state said: why it was there and whom it waited for.
   pause(reason: string, at: string): void {
     if (!this.holding || this.d.state === "CANCELLING" || this.d.state === "PAUSED") transition(this.d.state, "pause");
-    this.d = { ...this.d, state: "PAUSED", pausedFrom: this.d.state, pausedReason: this.d.reason, pausedWaitingOn: this.d.waitingOn, reason: reason || "Paused by a person.", waitingOn: "owner", fence: this.d.fence + 1, updatedAt: at };
+    const from: AssignmentState = this.d.state === "RECOVERING" ? (this.d.recoveredFrom ?? "ASSIGNED") : this.d.state;
+    this.d = { ...this.d, state: "PAUSED", pausedFrom: from, pausedReason: this.d.reason, pausedWaitingOn: this.d.waitingOn, recoveredFrom: null, reason: reason || "Paused by a person.", waitingOn: "owner", fence: this.d.fence + 1, updatedAt: at };
     this.raise("AssignmentPaused", { reason: this.d.reason });
   }
 
@@ -253,18 +258,31 @@ export class Assignment extends AccountOwned {
     return waits ? null : this.d.fence;
   }
 
-  // RUNNING → RECOVERING: a run's end is not known (a worker or the allocator could not be read); nothing new starts
-  // until it is reconciled.
+  // ASSIGNED / RUNNING / REVIEWING / ANSWERING → RECOVERING: a run's end is not known (a worker or the allocator could
+  // not be read); nothing new starts until it is reconciled. Remembers the acting state so recovery returns to it.
   recovering(reason: string, at: string): void {
-    if (this.d.state !== "RUNNING" && this.d.state !== "ASSIGNED" && this.d.state !== "REVIEWING") transition(this.d.state, "be reconciled");
-    this.d = { ...this.d, state: "RECOVERING", reason: reason.slice(0, 500), waitingOn: "reconciliation", updatedAt: at };
+    if (!["ASSIGNED", "RUNNING", "REVIEWING", "ANSWERING"].includes(this.d.state)) transition(this.d.state, "be reconciled");
+    this.d = { ...this.d, state: "RECOVERING", recoveredFrom: this.d.state, reason: reason.slice(0, 500), waitingOn: "reconciliation", updatedAt: at };
     this.raise("AssignmentBlocked", { reason: this.d.reason, waitingOn: "reconciliation" });
   }
 
-  // RECOVERING → ASSIGNED: the old run is proven stopped; a new attempt runs under a new fence.
+  // RECOVERING → the state it was recovering from (REVIEWING, ANSWERING, or ASSIGNED): the old run is proven stopped;
+  // a new attempt runs under a new fence.
   recovered(at: string): number {
     if (this.d.state !== "RECOVERING") transition(this.d.state, "leave reconciliation");
-    this.d = { ...this.d, state: "ASSIGNED", reason: null, waitingOn: null, fence: this.d.fence + 1, updatedAt: at };
+    const back: AssignmentState = this.d.recoveredFrom === "REVIEWING" || this.d.recoveredFrom === "ANSWERING" ? this.d.recoveredFrom : "ASSIGNED";
+    this.d = { ...this.d, state: back, recoveredFrom: null, reason: null, waitingOn: null, fence: this.d.fence + 1, updatedAt: at };
+    this.raise("AssignmentResumed", { fence: this.d.fence });
+    return this.d.fence;
+  }
+
+  // Any acting state → fresh attempt under a new fence: restores REVIEWING/ANSWERING from RECOVERING (or preserves it),
+  // resets RUNNING/RECOVERING-work to ASSIGNED, clears transient wait fields, and moves the fence.
+  reattempt(at: string): number {
+    if (!ACTING_STATES.includes(this.d.state)) transition(this.d.state, "start a replacement attempt");
+    const origin = this.d.state === "RECOVERING" ? (this.d.recoveredFrom ?? "ASSIGNED") : this.d.state;
+    const back: AssignmentState = origin === "REVIEWING" || origin === "ANSWERING" ? origin : "ASSIGNED";
+    this.d = { ...this.d, state: back, recoveredFrom: null, reason: null, waitingOn: null, fence: this.d.fence + 1, updatedAt: at };
     this.raise("AssignmentResumed", { fence: this.d.fence });
     return this.d.fence;
   }
@@ -296,10 +314,11 @@ export class Assignment extends AccountOwned {
     return this.d.fence;
   }
 
-  // REVIEWING or ANSWERING → WAITING_FOR_SUBORDINATES: nothing left to decide now; the lead waits for its team again.
+  // REVIEWING or ANSWERING (or RECOVERING from either) → WAITING_FOR_SUBORDINATES: nothing left to decide now; the lead waits for its team again.
   waitForTeam(at: string): void {
-    if (this.d.state !== "REVIEWING" && this.d.state !== "ANSWERING") transition(this.d.state, "wait for its team");
-    this.d = { ...this.d, state: "WAITING_FOR_SUBORDINATES", reason: "Waiting for its team", waitingOn: "team", updatedAt: at };
+    const canWait = this.d.state === "REVIEWING" || this.d.state === "ANSWERING" || (this.d.state === "RECOVERING" && (this.d.recoveredFrom === "REVIEWING" || this.d.recoveredFrom === "ANSWERING"));
+    if (!canWait) transition(this.d.state, "wait for its team");
+    this.d = { ...this.d, state: "WAITING_FOR_SUBORDINATES", recoveredFrom: null, reason: "Waiting for its team", waitingOn: "team", updatedAt: at };
   }
 
   // (0.8.2) Queued work SET ASIDE while it may not be taken: automated work (an external system's, an automation's) waits
@@ -361,7 +380,7 @@ export class Assignment extends AccountOwned {
 
   private finish(state: "CANCELLED" | "FAILED_FINAL", reason: string, at: string): void {
     const held = this.holding;
-    this.d = { ...this.d, state, reason: reason.slice(0, 500), waitingOn: null, finishedAt: at, updatedAt: at };
+    this.d = { ...this.d, state, recoveredFrom: null, reason: reason.slice(0, 500), waitingOn: null, finishedAt: at, updatedAt: at };
     this.raise(state === "CANCELLED" ? "AssignmentCancelled" : "AssignmentFailed", { reason: this.d.reason });
     if (held) this.raise("ReservationReleased", { employeeId: this.d.employeeId, outcome: state === "CANCELLED" ? "cancelled" : "failed" });
   }

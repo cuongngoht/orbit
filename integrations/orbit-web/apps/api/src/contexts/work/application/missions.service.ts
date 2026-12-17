@@ -806,15 +806,14 @@ export class MissionsService implements OnModuleInit, RunOutcomes {
       }
       // Its work ended by design (it delegated, asked, answered): the assignment moved on already.
       if (e.stoppedFor === "handed_over") return [];
-      // Reconciliation verified an interrupted attempt is gone: exit RECOVERING cleanly (auto-retry bounded transient
-      // pre-start interruptions, otherwise move to BLOCKED with a retryable Needs-me item).
+      // Reconciliation verified an interrupted attempt is gone: exit RECOVERING or any acting state cleanly
+      // (auto-retry bounded consecutive pre-start interruptions while preserving REVIEWING/ANSWERING and their
+      // review/answer/integration purpose; otherwise move cleanly to BLOCKED with a retryable Needs-me item).
       if (e.stoppedFor === "reconciled") {
-        if (a.state !== "RECOVERING") return [];
+        if (!["RECOVERING", "ASSIGNED", "RUNNING", "REVIEWING", "ANSWERING"].includes(a.state)) return [];
         await this.decisions.close(actor.command.orbitId, `reconciliation:${a.id}`, "resolved", "reconciled", actor.command.actor);
-        const row = await this.db.one("SELECT count(*)::int AS n FROM workforce.runs WHERE account_id = $1 AND assignment_id = $2 AND state = 'interrupted'", [actor.command.orbitId, a.id]);
-        if (e.startedAt === null && Number(row?.n ?? 0) <= 2) {
-          const fence = a.recovered(at);
-          return [await this.requestRun(a, fence, "recovery", "reconciled after temporary sandbox interruption")];
+        if (e.startedAt === null && (await this.consecutivePreStartInterruptions(actor.command.orbitId, a.id)) <= 2) {
+          return this.resumeReconciled(a, at, "reconciled after temporary sandbox interruption");
         }
         const why = e.detail ?? "The previous attempt was interrupted and verified stopped. Retry it to continue.";
         a.block(why, "owner", at);
@@ -835,9 +834,13 @@ export class MissionsService implements OnModuleInit, RunOutcomes {
         await this.openBlocked(actor.command.orbitId, a, why);
         return [];
       }
+      if (a.state === "RECOVERING") {
+        await this.decisions.close(actor.command.orbitId, `reconciliation:${a.id}`, "resolved", "reconciled", actor.command.actor);
+      }
+      const effectiveState = a.state === "RECOVERING" ? (a.data.recoveredFrom ?? "ASSIGNED") : a.state;
       // A lead's answering attempt that left its team's questions unanswered: counted, moved up after the last wake.
-      if (a.state === "ANSWERING") return this.clarifications.answeringEnded(a, at);
-      if (a.state === "REVIEWING") {
+      if (effectiveState === "ANSWERING") return this.clarifications.answeringEnded(a, at);
+      if (effectiveState === "REVIEWING") {
         const next = await this.team.reviewEnded(a, at, { startedAt: e.startedAt ?? null, reviewedUnits: e.reviewedUnits });
         if (next.kind === "waiting") return this.team.next(a, at);
         if (next.kind === "again") return [await this.team.wakeAgain(a, at)];
@@ -915,9 +918,134 @@ export class MissionsService implements OnModuleInit, RunOutcomes {
 
   async recovering(actor: Actor, assignmentId: string, fence: number, reason: string): Promise<void> {
     await this.onRun(actor, assignmentId, fence, async (a) => {
-      if (a.state !== "RUNNING" && a.state !== "ASSIGNED") return;
+      if (!["ASSIGNED", "RUNNING", "REVIEWING", "ANSWERING"].includes(a.state)) return;
       a.recovering(reason, new Date().toISOString());
       await this.decisions.open({ orbitId: actor.command.orbitId, kind: "reconciliation", missionId: a.data.missionId, assignmentId, title: "A run needs reconciling", reason, waiting: null, deadline: null, pin: { assignmentVersion: a.nextVersion, handoffDigest: null, deliveryId: null }, dedupKey: `reconciliation:${assignmentId}` });
+    });
+  }
+
+  // Level-triggered recovery for assignments whose run intent was never created or whose CANCELLING run already ended:
+  // re-verifies every invariant under the assignment's row lock so nothing is ever duplicated or dropped.
+  async settleOrphaned(actor: Actor, assignmentId: string, fence: number): Promise<void> {
+    const orbitId = actor.command.orbitId;
+    await this.db.tx(async () => {
+      const a = await this.assignments.get(orbitId, assignmentId, true);
+      if (a === null) return;
+      const at = new Date().toISOString();
+      if (a.state === "CANCELLING") {
+        if ((await this.runs.started(orbitId, a.id)) !== null) return;
+        const pending = await this.db.one(
+          "SELECT 1 AS one FROM workforce.runs WHERE account_id = $1 AND assignment_id = $2 AND state IN ('requested', 'waiting_for_resources', 'unschedulable') LIMIT 1",
+          [orbitId, a.id],
+        );
+        if (pending !== null) return;
+        a.cancelled(at);
+        await this.endedAssignment(actor, a);
+        await this.assignments.save(a);
+        await this.outbox.append(actor.command, a.pullEvents());
+        await this.outbox.touched(orbitId, ["roster", "missions", "inbox"], a.data.missionId);
+        return;
+      }
+      if (!["ASSIGNED", "RUNNING", "REVIEWING", "ANSWERING"].includes(a.state) || a.data.fence !== fence) return;
+      const existing = await this.db.one(
+        "SELECT 1 AS one FROM workforce.runs WHERE account_id = $1 AND assignment_id = $2 AND (fence = $3 OR state IN ('requested', 'waiting_for_resources', 'unschedulable', 'starting', 'running', 'unknown')) LIMIT 1",
+        [orbitId, a.id, fence],
+      );
+      if (existing !== null) return;
+      if (a.data.pinned === null) {
+        const why = "The assignment lost its pinned execution profile before an attempt started.";
+        a.block(why, "owner", at);
+        await this.openBlocked(orbitId, a, why);
+        await this.assignments.save(a);
+        await this.outbox.append(actor.command, a.pullEvents());
+        await this.outbox.touched(orbitId, ["roster", "missions", "inbox"], a.data.missionId);
+        return;
+      }
+      const events = await this.resumeReconciled(a, at, "recovered missing attempt request");
+      await this.assignments.save(a);
+      await this.outbox.append(actor.command, [...events, ...a.pullEvents()]);
+      await this.outbox.touched(orbitId, ["roster", "missions", "inbox"], a.data.missionId);
+    });
+  }
+
+  // Consecutive pre-start interruptions since the last attempt that either ran or ended non-interrupted: stops crash
+  // loops after 2 retries without penalizing long-lived leads that succeed across many review turns.
+  private async consecutivePreStartInterruptions(orbitId: string, assignmentId: string): Promise<number> {
+    const row = await this.db.one(
+      `SELECT count(*)::int AS n
+       FROM workforce.runs
+       WHERE account_id = $1 AND assignment_id = $2 AND state = 'interrupted' AND started_at IS NULL
+         AND attempt_no > COALESCE((
+           SELECT max(attempt_no) FROM workforce.runs
+           WHERE account_id = $1 AND assignment_id = $2 AND NOT (state = 'interrupted' AND started_at IS NULL)
+         ), 0)`,
+      [orbitId, assignmentId],
+    );
+    return Number(row?.n ?? 0);
+  }
+
+  // Re-arms an acting/recovering assignment under a new fence with the purpose matching what it is doing right now:
+  // REVIEWING stays REVIEWING (review or integration, or WAITING_FOR_SUBORDINATES if nothing awaits review anymore),
+  // ANSWERING stays ANSWERING (answer, or WAITING_FOR_SUBORDINATES if answered meanwhile), and work becomes ASSIGNED.
+  private async resumeReconciled(a: Assignment, at: string, wake: string): Promise<RaisedEvent[]> {
+    const target = a.state === "RECOVERING" ? (a.data.recoveredFrom ?? "ASSIGNED") : a.state;
+    if (target === "REVIEWING") {
+      const units = await this.team.units(a.orbitId, a.id);
+      const hasAwaiting = units.some((u) => u.state === "AWAITING_ACCEPTANCE");
+      const finished = units.length > 0 && allEnded(units);
+      if (!hasAwaiting && !finished) {
+        a.waitForTeam(at);
+        return this.team.next(a, at);
+      }
+      const fence = a.reattempt(at);
+      return [await this.requestRun(a, fence, finished && !hasAwaiting ? "integration" : "review", wake)];
+    }
+    if (target === "ANSWERING") {
+      const open = await this.team.openQuestions(a.orbitId, a.id);
+      if (open.length === 0) {
+        a.waitForTeam(at);
+        return this.team.next(a, at);
+      }
+      const fence = a.reattempt(at);
+      return [await this.requestRun(a, fence, "answer", wake)];
+    }
+    const fence = a.reattempt(at);
+    return [await this.requestRun(a, fence, "recovery", wake)];
+  }
+
+  // Releases any QUEUED part whose dependencies are all COMPLETED (or cancels one whose dependency ended cancelled/failed):
+  // level-triggered safety net for TeamService.release and cascade.endWaiting.
+  async reconcileQueuedPart(orbitId: string, assignmentId: string, correlationId: string): Promise<"released" | "cancelled" | "noop"> {
+    return this.db.tx(async () => {
+      const part = await this.assignments.get(orbitId, assignmentId, true);
+      if (part === null || part.state !== "QUEUED" || part.data.parentId === null) return "noop";
+      const deps = part.data.brief.dependsOn ?? [];
+      if (deps.length === 0) return "noop";
+      const siblings = await this.team.units(orbitId, part.data.parentId);
+      const byKey = new Map(siblings.map((u) => [u.key, u.state]));
+      const failedDep = deps.find((d) => byKey.get(d) === "CANCELLED" || byKey.get(d) === "FAILED_FINAL");
+      const at = new Date().toISOString();
+      const actor = systemActor(orbitId, "liveness", correlationId);
+      if (failedDep !== undefined) {
+        const st = byKey.get(failedDep);
+        const why = `It waited for the part "${failedDep}", which ${st === "CANCELLED" ? "was cancelled" : "failed"}: it could not start.`;
+        const events = await this.cancelIn(actor, part, why);
+        await this.assignments.save(part);
+        await this.outbox.append(actor.command, [...events, ...part.pullEvents()]);
+        await this.outbox.touched(orbitId, ["roster", "missions"], part.data.missionId);
+        return "cancelled";
+      }
+      if (!deps.every((d) => byKey.get(d) === "COMPLETED")) return "noop";
+      const updated = await this.db.one(
+        "UPDATE workforce.assignments SET eligible_at = $3, updated_at = $3, version = version + 1 WHERE account_id = $1 AND id = $2 AND state = 'QUEUED' AND eligible_at > $3 RETURNING priority, version",
+        [orbitId, part.id, at],
+      );
+      if (updated === null) return "noop";
+      await this.outbox.append(actor.command, [
+        { type: "AssignmentQueued", aggregateType: "assignment", aggregateId: part.id, aggregateVersion: Number(updated.version), missionId: part.data.missionId, payload: { employeeId: part.data.employeeId, priority: Number(updated.priority), released: true } },
+      ]);
+      await this.outbox.touched(orbitId, ["roster", "missions"], part.data.missionId);
+      return "released";
     });
   }
 

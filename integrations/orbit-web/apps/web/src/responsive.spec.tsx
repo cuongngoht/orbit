@@ -406,9 +406,12 @@ describe("responsive mobile-first layout", () => {
     await userEvent.click(await screen.findByRole("button", { name: "Back" }));
     // Opened straight (no origin), Back is the Workforce with no filters.
     expect(go).toHaveBeenCalledWith("workforce", null, null, null);
-    // On a phone a detail screen gives the office's tabs' room to the record.
+    // On a phone a detail screen gives the office's tabs' room to the record and uses a compact section picker.
     expect(screen.queryByRole("navigation", { name: "Office" })).toBeNull();
-    expect(screen.getByRole("tablist", { name: "Employee" })).toBeInTheDocument();
+    const empSections = screen.getByRole("combobox", { name: "Employee" }) as HTMLSelectElement;
+    expect(empSections.value).toBe("profile");
+    await userEvent.selectOptions(empSections, "resources");
+    expect(go).toHaveBeenCalledWith("employee", EMP_ANA, "resources");
     // The rules a phone needs and jsdom cannot lay out: 44 px targets on a coarse pointer, fields that shrink to the screen.
     const css = readFileSync([resolve(process.cwd(), "src/themes/global.css"), resolve(process.cwd(), "apps/web/src/themes/global.css"), resolve(process.cwd(), "integrations/orbit-web/apps/web/src/themes/global.css")].find((p) => existsSync(p)) as string, "utf8");
     expect(css).toMatch(/@media \(pointer: coarse\) \{\s*\.orbit-touch \.fui-Button,/);

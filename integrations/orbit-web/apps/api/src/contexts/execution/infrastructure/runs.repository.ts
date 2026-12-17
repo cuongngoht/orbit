@@ -210,6 +210,32 @@ export class RunRepository {
     return (await this.db.query("SELECT * FROM workforce.runs WHERE state IN ('starting', 'running', 'unknown') AND (lease_until IS NULL OR lease_until < now()) ORDER BY updated_at LIMIT $1", [limit])).map(runOf);
   }
 
+  // Assignments left in RECOVERING after their fenced attempt was already verified interrupted and its compute
+  // reservation released (e.g. a crash between marking the run interrupted and notifying Work, or an earlier release
+  // that left RECOVERING open): the reconciler settles them cleanly through Work.
+  async reconciledOrphans(limit = 20): Promise<RunRecord[]> {
+    const rows = await this.db.query(
+      `SELECT r.*
+       FROM workforce.assignments a
+       JOIN workforce.runs r ON r.account_id = a.account_id AND r.assignment_id = a.id AND r.fence = a.fence
+       WHERE a.state = 'RECOVERING'
+         AND r.state = 'interrupted'
+         AND (r.lease_until IS NULL OR r.lease_until < now())
+         AND NOT EXISTS (
+           SELECT 1 FROM workforce.compute_reservations c
+           WHERE c.account_id = r.account_id AND c.run_id = r.id AND c.released_at IS NULL
+         )
+         AND NOT EXISTS (
+           SELECT 1 FROM workforce.runs r2
+           WHERE r2.account_id = a.account_id AND r2.assignment_id = a.id
+             AND r2.state IN ('pending', 'waiting_for_resources', 'unschedulable', 'starting', 'running', 'unknown')
+         )
+       ORDER BY a.updated_at LIMIT $1`,
+      [limit],
+    );
+    return rows.map(runOf);
+  }
+
   async pending(limit = 200): Promise<RunRecord[]> {
     return (await this.db.query("SELECT * FROM workforce.runs WHERE state = ANY($1) ORDER BY waiting_since, id LIMIT $2", [[...PENDING_RUN_STATES], limit])).map(runOf);
   }

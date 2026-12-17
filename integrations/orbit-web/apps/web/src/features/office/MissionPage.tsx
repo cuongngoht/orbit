@@ -63,6 +63,7 @@ import {
 } from "@fluentui/react-icons";
 import { IconBadge, type IconTone } from "../../components/SectionIcons";
 import { Markdown } from "../../components/Markdown";
+import { MobileSectionSelect } from "../../components/MobileSectionSelect";
 import {
   ASSIGNMENT_STATE_TEXT,
   type AssignmentAction,
@@ -86,6 +87,7 @@ import {
 import { useState, type ReactNode } from "react";
 import type { OfficePage } from "../../hooks/useHashRoute";
 import { useResource } from "../../hooks/useResource";
+import { useViewport } from "../../hooks/useViewport";
 import { useI18n, type I18nContextValue, type MessageKey } from "../../i18n";
 import { bytesText } from "../resources/format";
 import { office, useOfficeRead, wholeRoster, type AssignmentCommand } from "./api";
@@ -2512,6 +2514,7 @@ export function MissionPage({ id, tab, go }: { id: string; tab: string | null; g
   const { t } = useI18n();
   const s = useStyles();
   const o = useOfficeStyles();
+  const { isMobile } = useViewport();
   const mission = useOfficeRead<MissionDetail>(() => office.mission(id), [id], ["missions", "inbox"], id);
   const [runAssignmentId, setRunAssignmentId] = useState<string | null>(null);
   const [collapsedIds, setCollapsedIds] = useState<Set<string>>(() => new Set());
@@ -2655,49 +2658,61 @@ export function MissionPage({ id, tab, go }: { id: string; tab: string | null; g
           </Callout>
         )}
       </section>
-      <div className={o.tabStrip}>
-        <div className={s.tabBarRow}>
-          <div className={`${s.tabBarMain} orbit-hscroll`}>
-            <TabList selectedValue={onAdvancedTab ? "" : current} onTabSelect={(_, d) => go("mission", id, d.value as string)} aria-label={t("office.mission.tabsAria")}>
-              {PRIMARY_MISSION_TABS.map((tabKey) => (
-                <Tab key={tabKey} value={tabKey}>
-                  {t(TAB_KEYS[tabKey])}
-                  {tabKey === "handoffs" && m.handoffs.length > 0 ? ` (${m.handoffs.length})` : ""}
-                </Tab>
-              ))}
-            </TabList>
+      {isMobile ? (
+        <MobileSectionSelect
+          value={current}
+          ariaLabel={t("office.mission.tabsAria")}
+          options={[...PRIMARY_MISSION_TABS, ...advancedTabs].map((tabKey) => ({
+            value: tabKey,
+            label: `${t(TAB_KEYS[tabKey])}${tabKey === "handoffs" && m.handoffs.length > 0 ? ` (${m.handoffs.length})` : ""}`,
+          }))}
+          onChange={(next) => go("mission", id, next)}
+        />
+      ) : (
+        <div className={o.tabStrip}>
+          <div className={s.tabBarRow}>
+            <div className={`${s.tabBarMain} orbit-hscroll`}>
+              <TabList selectedValue={onAdvancedTab ? "" : current} onTabSelect={(_, d) => go("mission", id, d.value as string)} aria-label={t("office.mission.tabsAria")}>
+                {PRIMARY_MISSION_TABS.map((tabKey) => (
+                  <Tab key={tabKey} value={tabKey}>
+                    {t(TAB_KEYS[tabKey])}
+                    {tabKey === "handoffs" && m.handoffs.length > 0 ? ` (${m.handoffs.length})` : ""}
+                  </Tab>
+                ))}
+              </TabList>
+            </div>
+            <Menu>
+              <MenuTrigger disableButtonEnhancement>
+                <Button
+                  size="small"
+                  appearance="subtle"
+                  icon={<Settings16Regular />}
+                  className={mergeClasses(s.advancedTabBtn, onAdvancedTab && s.advancedTabBtnActive)}
+                  aria-label={t("office.mission.tab.advancedAria")}
+                >
+                  {onAdvancedTab ? t("office.mission.tab.advancedActive", { tab: t(TAB_KEYS[current]) }) : t("office.mission.tab.advanced")}{" "}
+                  <ChevronDown16Regular aria-hidden style={{ verticalAlign: "middle", marginLeft: "2px" }} />
+                </Button>
+              </MenuTrigger>
+              <MenuPopover>
+                <MenuList>
+                  <MenuGroup>
+                    <MenuGroupHeader>{t("office.mission.advancedMenuHeader")}</MenuGroupHeader>
+                    {advancedTabs.map((tabKey) => (
+                      <MenuItem key={tabKey} onClick={() => go("mission", id, tabKey)}>
+                        <div className={s.menuItemBody}>
+                          <Text weight={current === tabKey ? "semibold" : "regular"}>{t(TAB_KEYS[tabKey])}</Text>
+                          <span className={s.menuItemSub}>{t(ADVANCED_TAB_DESC[tabKey])}</span>
+                        </div>
+                      </MenuItem>
+                    ))}
+                  </MenuGroup>
+                </MenuList>
+              </MenuPopover>
+            </Menu>
           </div>
-          <Menu>
-            <MenuTrigger disableButtonEnhancement>
-              <Button
-                size="small"
-                appearance="subtle"
-                icon={<Settings16Regular />}
-                className={mergeClasses(s.advancedTabBtn, onAdvancedTab && s.advancedTabBtnActive)}
-                aria-label={t("office.mission.tab.advancedAria")}
-              >
-                {onAdvancedTab ? t("office.mission.tab.advancedActive", { tab: t(TAB_KEYS[current]) }) : t("office.mission.tab.advanced")}{" "}
-                <ChevronDown16Regular aria-hidden style={{ verticalAlign: "middle", marginLeft: "2px" }} />
-              </Button>
-            </MenuTrigger>
-            <MenuPopover>
-              <MenuList>
-                <MenuGroup>
-                  <MenuGroupHeader>{t("office.mission.advancedMenuHeader")}</MenuGroupHeader>
-                  {advancedTabs.map((tabKey) => (
-                    <MenuItem key={tabKey} onClick={() => go("mission", id, tabKey)}>
-                      <div className={s.menuItemBody}>
-                        <Text weight={current === tabKey ? "semibold" : "regular"}>{t(TAB_KEYS[tabKey])}</Text>
-                        <span className={s.menuItemSub}>{t(ADVANCED_TAB_DESC[tabKey])}</span>
-                      </div>
-                    </MenuItem>
-                  ))}
-                </MenuGroup>
-              </MenuList>
-            </MenuPopover>
-          </Menu>
         </div>
-      </div>
+      )}
 
       {current === "overview" && (
         <div className={s.overviewStack}>

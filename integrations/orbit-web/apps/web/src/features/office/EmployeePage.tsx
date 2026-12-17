@@ -68,10 +68,12 @@ import {
 import { ASSIGNMENT_STATE_TEXT, DEFAULT_PRESETS, RUNTIME_LABELS, effortFor, effortLabel, type AiConnectionsView, type AppointmentView, type AssignmentSummary, type EmployeeDetail, type Employment, type EmploymentCommand, type ExecutionProfile, type ResourcePreset, type ResourceProfile, type Roster, type SandboxState } from "@orbit-web/contracts";
 import { useState, type ReactElement } from "react";
 import { FriendlyErrorText } from "../../components/FriendlyError";
+import { MobileSectionSelect } from "../../components/MobileSectionSelect";
 import { IconBadge } from "../../components/SectionIcons";
 import { humanSystemError } from "../governance/humanize";
 import type { OfficePage } from "../../hooks/useHashRoute";
 import { useResource } from "../../hooks/useResource";
+import { useViewport } from "../../hooks/useViewport";
 import { useI18n, type I18nContextValue, type MessageKey } from "../../i18n";
 import { get } from "../../services/api";
 import { useResourceSummary } from "../resources/ComputeStorageSection";
@@ -1531,6 +1533,7 @@ export function EmployeePage({ id, tab, go }: { id: string; tab: string | null; 
   const { t } = useI18n();
   const o = useOfficeStyles();
   const s = useStyles();
+  const { isMobile } = useViewport();
   const employee = useOfficeRead<EmployeeDetail>(() => office.employee(id), [id], ["roster", "missions", "connections"]);
   const floorPrefs = useFloorPrefs();
   const [assigning, setAssigning] = useState(false);
@@ -1699,57 +1702,69 @@ export function EmployeePage({ id, tab, go }: { id: string; tab: string | null; 
         )}
       </section>
 
-      <div className={o.tabStrip}>
-        <div className={s.tabBarRow}>
-          <div className={`${s.tabBarScroll} orbit-hscroll`}>
-            <TabList selectedValue={isAdvanced(current) ? "" : current} onTabSelect={(_, d) => go("employee", id, d.value as string)} aria-label={t("office.employee.tabsAria")}>
-              {PRIMARY_EMPLOYEE_TABS.map((tabKey) => (
-                <Tab key={tabKey} value={tabKey} icon={TAB_ICON[tabKey]}>
-                  <span className={s.tabLabel}>
-                    <span>{t(TAB_KEYS[tabKey])}</span>
-                    {tabKey === "work" && workCount > 0 && (
-                      <Badge appearance="tint" color="brand" size="small" style={{ borderRadius: "9999px" }}>
-                        {workCount}
-                      </Badge>
-                    )}
-                  </span>
-                </Tab>
-              ))}
-            </TabList>
+      {isMobile ? (
+        <MobileSectionSelect
+          value={current}
+          ariaLabel={t("office.employee.tabsAria")}
+          options={EMPLOYEE_TABS.map((tabKey) => ({
+            value: tabKey,
+            label: `${t(TAB_KEYS[tabKey])}${tabKey === "work" && workCount > 0 ? ` (${workCount})` : ""}`,
+          }))}
+          onChange={(next) => go("employee", id, next)}
+        />
+      ) : (
+        <div className={o.tabStrip}>
+          <div className={s.tabBarRow}>
+            <div className={`${s.tabBarScroll} orbit-hscroll`}>
+              <TabList selectedValue={isAdvanced(current) ? "" : current} onTabSelect={(_, d) => go("employee", id, d.value as string)} aria-label={t("office.employee.tabsAria")}>
+                {PRIMARY_EMPLOYEE_TABS.map((tabKey) => (
+                  <Tab key={tabKey} value={tabKey} icon={TAB_ICON[tabKey]}>
+                    <span className={s.tabLabel}>
+                      <span>{t(TAB_KEYS[tabKey])}</span>
+                      {tabKey === "work" && workCount > 0 && (
+                        <Badge appearance="tint" color="brand" size="small" style={{ borderRadius: "9999px" }}>
+                          {workCount}
+                        </Badge>
+                      )}
+                    </span>
+                  </Tab>
+                ))}
+              </TabList>
+            </div>
+            <Menu>
+              <MenuTrigger disableButtonEnhancement>
+                <Button
+                  size="small"
+                  appearance="subtle"
+                  icon={<Settings16Regular />}
+                  className={mergeClasses(s.advancedTabBtn, isAdvanced(current) && s.advancedTabBtnActive)}
+                  aria-label={t("office.employee.tab.advancedAria")}
+                >
+                  {isAdvanced(current)
+                    ? t("office.employee.tab.advancedActive", { tab: t(TAB_KEYS[current]) })
+                    : t("office.employee.tab.advanced")}{" "}
+                  <ChevronDown16Regular aria-hidden style={{ verticalAlign: "middle", marginLeft: "2px" }} />
+                </Button>
+              </MenuTrigger>
+              <MenuPopover>
+                <MenuList>
+                  <MenuGroup>
+                    <MenuGroupHeader>{t("office.mission.advancedMenuHeader")}</MenuGroupHeader>
+                    {ADVANCED_EMPLOYEE_TABS.map((tabKey) => (
+                      <MenuItem key={tabKey} icon={TAB_ICON[tabKey]} onClick={() => go("employee", id, tabKey)}>
+                        <div className={s.menuItemBody}>
+                          <Text weight={current === tabKey ? "semibold" : "regular"}>{t(TAB_KEYS[tabKey])}</Text>
+                          <span className={s.menuItemSub}>{t(ADVANCED_EMP_TAB_DESC[tabKey])}</span>
+                        </div>
+                      </MenuItem>
+                    ))}
+                  </MenuGroup>
+                </MenuList>
+              </MenuPopover>
+            </Menu>
           </div>
-          <Menu>
-            <MenuTrigger disableButtonEnhancement>
-              <Button
-                size="small"
-                appearance="subtle"
-                icon={<Settings16Regular />}
-                className={mergeClasses(s.advancedTabBtn, isAdvanced(current) && s.advancedTabBtnActive)}
-                aria-label={t("office.employee.tab.advancedAria")}
-              >
-                {isAdvanced(current)
-                  ? t("office.employee.tab.advancedActive", { tab: t(TAB_KEYS[current]) })
-                  : t("office.employee.tab.advanced")}{" "}
-                <ChevronDown16Regular aria-hidden style={{ verticalAlign: "middle", marginLeft: "2px" }} />
-              </Button>
-            </MenuTrigger>
-            <MenuPopover>
-              <MenuList>
-                <MenuGroup>
-                  <MenuGroupHeader>{t("office.mission.advancedMenuHeader")}</MenuGroupHeader>
-                  {ADVANCED_EMPLOYEE_TABS.map((tabKey) => (
-                    <MenuItem key={tabKey} icon={TAB_ICON[tabKey]} onClick={() => go("employee", id, tabKey)}>
-                      <div className={s.menuItemBody}>
-                        <Text weight={current === tabKey ? "semibold" : "regular"}>{t(TAB_KEYS[tabKey])}</Text>
-                        <span className={s.menuItemSub}>{t(ADVANCED_EMP_TAB_DESC[tabKey])}</span>
-                      </div>
-                    </MenuItem>
-                  ))}
-                </MenuGroup>
-              </MenuList>
-            </MenuPopover>
-          </Menu>
         </div>
-      </div>
+      )}
 
       {current === "profile" && <ProfileTab key={e.version} e={e} go={go} onSaved={saved} onLoadLatest={reload} />}
       {current === "work" && <WorkTab e={e} go={go} onAssign={() => setAssigning(true)} />}

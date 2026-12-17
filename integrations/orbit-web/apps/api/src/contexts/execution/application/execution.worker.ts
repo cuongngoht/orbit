@@ -982,6 +982,10 @@ export class ExecutionWorker implements OnApplicationBootstrap, OnModuleDestroy 
       if (this.active.has(run.id) || !(await this.runs.lease(run.orbitId, run.id, this.owner, this.timings.leaseMs))) continue;
       await this.removeLeftover(run).catch((err: unknown) => this.logger.warn(`Clean-up of ${run.id} failed: ${this.messageOf(err)}`));
     }
+    for (const run of await this.runs.reconciledOrphans()) {
+      if (this.active.has(run.id) || !(await this.runs.lease(run.orbitId, run.id, this.owner, this.timings.leaseMs))) continue;
+      await this.settleReconciled(run).catch((err: unknown) => this.logger.warn(`Settlement of recovered assignment ${run.assignmentId} failed: ${this.messageOf(err)}`));
+    }
   }
 
   // A run whose worker is gone: whatever the provider still has of it is stopped and removed -- verified -- before its
@@ -1022,6 +1026,15 @@ export class ExecutionWorker implements OnApplicationBootstrap, OnModuleDestroy 
     const found = await provider.find(run.dispatchKey);
     const gone = found === null ? true : (await provider.stop(found.handle, this.timings.graceMs).then(() => provider.remove(found.handle))).gone;
     if (gone) await this.admission.release(run.orbitId, run.id, "sandbox removed after its run ended");
+    await this.runs.releaseLease(run.orbitId, run.id, this.owner);
+  }
+
+  // An assignment still in RECOVERING whose fenced attempt already ended interrupted with its reservation released:
+  // replay the reconciled outcome into Work so it either auto-retries or moves cleanly to BLOCKED.
+  private async settleReconciled(run: RunRecord): Promise<void> {
+    const actor = systemActor(run.orbitId, "execution-worker", `reconcile-orphan:${run.id}`);
+    const detail = run.detail ?? "Orbit Web stopped while this attempt ran; what it had started was stopped and removed. Retry it to run it again.";
+    await this.outcomes.ended(actor, run.assignmentId, run.fence, { state: "interrupted", detail, stoppedFor: "reconciled", startedAt: run.startedAt }).catch((e: unknown) => this.ignoreStale(e));
     await this.runs.releaseLease(run.orbitId, run.id, this.owner);
   }
 

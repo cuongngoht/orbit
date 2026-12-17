@@ -18,7 +18,7 @@ export interface ExecOptions {
   user?: string;
   env?: string[];
   workingDir?: string;
-  stdin?: Buffer | null;
+  stdin?: Buffer | readonly Buffer[] | null;
   timeoutMs: number;
   maxOutputBytes: number;
 }

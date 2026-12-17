@@ -21,6 +21,7 @@ import type { SandboxConfig } from "../config/sandbox-config.js";
 import { runOnce, StillRunning } from "./containers.js";
 import type { ContainerInspect, DockerEngine } from "./docker/engine.js";
 import { demuxAll, StdStreamDemuxer } from "./docker/stdstream.js";
+import { HELPER_SH } from "./scripts/helper-sh.js";
 import { deskScript, experienceScript, nodeScript, syncScript, toolFileScript } from "./scripts/node-scripts.js";
 import { allocatorServer } from "./server.js";
 import { limitsProbeBody, MiB, modelPlaneBody, NO_HEALTHCHECK, sessionPlaneBody, storageHelperBody, storageWorkerBody, toolPlaneBody, toolPlaneMounts } from "./specs.js";
@@ -1010,4 +1011,39 @@ describe("the allocator's HTTP door", () => {
     assert.equal(await post(h, body), 401, "the same request twice");
     assert.equal(calls.length, before + 1);
   });
+
+  test("an oversized request gets a clean 413 JSON response instead of a socket hangup", async () => {
+    const small = allocatorServer(fake, secret, () => undefined, 64);
+    await new Promise<void>((r) => small.listen(0, "127.0.0.1", () => r()));
+    try {
+      const port = (small.address() as AddressInfo).port;
+      const res = await new Promise<{ status: number; body: string }>((resolve, reject) => {
+        const req = request({ host: "127.0.0.1", port, path: "/v1/findAttempt", method: "POST", headers: { "content-type": "application/json" } }, (r) => {
+          const chunks: Buffer[] = [];
+          r.on("data", (c: Buffer) => chunks.push(c));
+          r.on("end", () => resolve({ status: r.statusCode ?? 0, body: Buffer.concat(chunks).toString("utf8") }));
+        });
+        req.on("error", reject);
+        req.end("x".repeat(256));
+      });
+      assert.equal(res.status, 413);
+      assert.match(res.body, /too large/i);
+    } finally {
+      await new Promise<void>((r) => small.close(() => r()));
+    }
+  });
+});
+
+test("XFS project quota usage formatting preserves exact integer bytes at and above 2 GiB", () => {
+  const m = /xfs_quota -x -c "report -p -b -N -L \$id -U \$id" \/pool \| (awk '[^']+')/.exec(HELPER_SH);
+  const cmd = m?.[1];
+  if (typeof cmd !== "string") assert.fail("helper-sh must format xfs_quota report output with awk");
+  assert.match(cmd, /printf "%.0f %.0f\\n"/);
+  const sample = ["#42        128       0  2097152  00 [--------]", "#43       4096       0 10485760  00 [--------]"];
+  const expected = [`${128 * 1024} ${2048 * MiB}`, `${4096 * 1024} ${10240 * MiB}`];
+  for (let i = 0; i < sample.length; i += 1) {
+    const out: ReturnType<typeof spawnSync> = spawnSync("sh", ["-c", cmd], { input: `${sample[i]}\n`, encoding: "utf8" });
+    assert.equal(out.status, 0, String(out.stderr));
+    assert.equal(String(out.stdout).trim(), expected[i]);
+  }
 });

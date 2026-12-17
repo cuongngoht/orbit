@@ -233,6 +233,43 @@ describe("a mission plan, given where it goes", () => {
     renderLive(<MissionProposalCard conversationId={CONV} message={ceoSaid({ id: "m4", proposal: sizing, proposalState: "given", intent: single })} canAssign />);
     expect(screen.getByText("Given to Research")).toBeTruthy();
   });
+
+  test("owner can uncheck unneeded departments on a multi-department proposal, routing directly to the remaining department manager", async () => {
+    const api = fakeApi()
+      .on("GET", "/api/missions/target", (_body, url) =>
+        url.searchParams.get("departmentId") === RESEARCH
+          ? manager
+          : { target: { kind: "ceo" }, responsible: { employeeId: AN, appointmentId: APPT, appointmentRevision: 1, employeeName: "An", role: "ceo", departmentName: null }, code: null, reason: null, repositories: [] },
+      )
+      .on("POST", `/api/executive/conversations/${CONV}/missions`, () => ({
+        missionId: "x3",
+        assignmentId: "y3",
+        state: "ASSIGNED",
+        employeeId: MIA,
+        resourceVersion: 1,
+        href: "#/office/mission/x3",
+        correlationId: "c",
+      }));
+    const multi = intentOf({
+      kind: "MULTI_DEPARTMENT_MISSION",
+      departments: [single.departments[0]!, { label: "D2", id: LEGAL, name: "Legal", contribution: "Check the terms of the data used.", deliverable: "terms.md" }],
+      problems: [{ code: "repository_not_readable", message: "Legal cannot read acme/data.", blocking: true, departmentId: LEGAL, missionId: null }],
+      route: { kind: "ceo" },
+    });
+    const given = vi.fn();
+    renderLive(<MissionProposalCard conversationId={CONV} message={ceoSaid({ id: "m5", proposal: sizing, proposalState: "open", intent: multi })} canAssign onGiven={given} />);
+    await screen.findByRole("button", { name: "Give it to the CEO" });
+    expect(screen.getByText("Legal cannot read acme/data.")).toBeTruthy();
+    // Uncheck Legal: Legal's blocker disappears and the mission re-targets directly to Research.
+    fireEvent.click(screen.getByRole("checkbox", { name: /Legal:/ }));
+    expect(screen.queryByText("Legal cannot read acme/data.")).toBeNull();
+    await screen.findByText(/Goes to Mia/);
+    const giveBtn = screen.getByRole("button", { name: "Give it to Research" });
+    fireEvent.click(giveBtn);
+    await waitFor(() => expect(given).toHaveBeenCalledWith("x3"));
+    const post = api.calls.find((c) => c.method === "POST");
+    expect((post?.body as { selectedDepartmentIds?: string[] })?.selectedDepartmentIds).toEqual([RESEARCH]);
+  });
 });
 
 describe("what an answer is", () => {

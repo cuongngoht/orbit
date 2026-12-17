@@ -232,7 +232,7 @@ describe("responsive mobile-first layout", () => {
     expect(await screen.findByRole("complementary", { name: "Changes and Orbit" })).toBeInTheDocument();
   });
 
-  test("governance overview KPI cards jump straight to the right page and use pill navigation on mobile", async () => {
+  test("governance overview KPI cards jump straight to the right page and use a compact section switcher on mobile", async () => {
     mobileViewport();
     const overview = governanceOverview({ counts: { workspaces: 2, researchWorkspaces: 1, runningRuns: 1, pendingApprovals: 3, openFindings: 0, draftRevisions: 1, overrides: 0 } });
     fakeApi().on("GET", "/api/governance/overview", () => overview);
@@ -246,7 +246,10 @@ describe("responsive mobile-first layout", () => {
     expect(go).toHaveBeenCalledWith("approvals");
 
     const nav = screen.getByRole("navigation", { name: "Governance" });
-    expect(within(nav).getByRole("button", { name: "Overview" })).toHaveAttribute("aria-current", "page");
+    const picker = within(nav).getByRole("combobox", { name: "Governance" }) as HTMLSelectElement;
+    expect(picker.value).toBe("overview");
+    await userEvent.selectOptions(picker, "audit");
+    expect(go).toHaveBeenCalledWith("audit");
     // On a phone the account governed is said under the title.
     expect(screen.getByText("octo@example.com")).toBeInTheDocument();
   });

@@ -227,9 +227,9 @@ export class MissionsService implements OnModuleInit, RunOutcomes {
         await this.missions.insert(mission);
         if (from !== null) await this.inputs.keep(orbitId, mission.id, from.input, at);
         if (repositories.length > 0) await this.repositories?.keep(orbitId, mission.id, repositories, actor.command.actor);
-        // A mission given to someone who may give parts of it gets its room at once (its first attempt can prepare it).
-        if (!scopeIsEmpty(await this.team.scope(orbitId, a))) await this.team.ensureRoom(orbitId, mission.id, el.employeeId);
         const claimNow = held === null && el.eligible;
+        // Open the mission's room only once the root assignment is actually claimed (never pre-commit for QUEUED missions).
+        if (claimNow && !scopeIsEmpty(await this.team.scope(orbitId, a))) await this.team.ensureRoom(orbitId, mission.id, el.employeeId);
         if (claimNow) a.claim(this.pinOf(el, execution, req.execution ?? null), at);
         await this.assignments.save(a);
         const events: RaisedEvent[] = [...mission.pullEvents(), ...a.pullEvents()];
@@ -336,6 +336,7 @@ export class MissionsService implements OnModuleInit, RunOutcomes {
       }
       const actor = systemActor(orbitId, "scheduler", correlationId, causationId);
       const execution = next.data.execution === null ? el.execution : { ...el.execution, ...(next.data.execution.model !== undefined ? { model: next.data.execution.model } : {}), ...(next.data.execution.effort !== undefined ? { effort: next.data.execution.effort } : {}) };
+      if (next.data.parentId === null && !scopeIsEmpty(await this.team.scope(orbitId, next))) await this.team.ensureRoom(orbitId, next.data.missionId, employeeId);
       next.claim(this.pinOf(el, execution, next.data.execution), new Date().toISOString());
       await this.assignments.save(next);
       const events = [...next.pullEvents(), await this.runs.request({ orbitId, assignmentId: next.id, missionId: next.data.missionId, employeeId, fence: next.data.fence, priority: next.data.priority, execution, purpose: "work", wake: next.data.parentId === null ? "its queued work came up" : "a part its lead gave it came up" })];
@@ -805,6 +806,21 @@ export class MissionsService implements OnModuleInit, RunOutcomes {
       }
       // Its work ended by design (it delegated, asked, answered): the assignment moved on already.
       if (e.stoppedFor === "handed_over") return [];
+      // Reconciliation verified an interrupted attempt is gone: exit RECOVERING cleanly (auto-retry bounded transient
+      // pre-start interruptions, otherwise move to BLOCKED with a retryable Needs-me item).
+      if (e.stoppedFor === "reconciled") {
+        if (a.state !== "RECOVERING") return [];
+        await this.decisions.close(actor.command.orbitId, `reconciliation:${a.id}`, "resolved", "reconciled", actor.command.actor);
+        const row = await this.db.one("SELECT count(*)::int AS n FROM workforce.runs WHERE account_id = $1 AND assignment_id = $2 AND state = 'interrupted'", [actor.command.orbitId, a.id]);
+        if (e.startedAt === null && Number(row?.n ?? 0) <= 2) {
+          const fence = a.recovered(at);
+          return [await this.requestRun(a, fence, "recovery", "reconciled after temporary sandbox interruption")];
+        }
+        const why = e.detail ?? "The previous attempt was interrupted and verified stopped. Retry it to continue.";
+        a.block(why, "owner", at);
+        await this.openBlocked(actor.command.orbitId, a, why);
+        return [];
+      }
       const interrupted = e.stoppedFor === "recover" || e.stoppedFor === "pause" || e.stoppedFor === "cancel";
       if (interrupted) return [];
       if (!["ASSIGNED", "RUNNING", "RECOVERING", "REVIEWING", "ANSWERING"].includes(a.state)) return [];

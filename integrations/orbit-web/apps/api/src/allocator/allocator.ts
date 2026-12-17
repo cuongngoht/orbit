@@ -662,20 +662,23 @@ export class Allocator implements AllocatorApi {
     const branch = checkBranch(branchIn);
     const quotaMiB = intIn(quotaMiBIn, 16, 4 * 1024 * 1024, "quotaMiB");
     const transfer = checkTransfer(transferIn);
-    return this.locks.run(`employee:${ids.orbitId}/${ids.employeeId}`, async () => {
-      const st = await this.ready();
-      if ((await this.ownSandbox(ids)).archived) return syncRefused("frozen", FROZEN_REPOSITORIES);
-      await this.storage.ensureArea(repositoriesArea(ids), quotaMiB * MiB, "root", "0755");
-      const dir = repositoryDir(ids, repositoryId);
-      await this.storage.ensureDir(dir, "employee", "0700");
-      const created = !(await this.storage.subdirs(dir)).includes(REPOSITORY_GIT);
-      const header = Buffer.from(`${JSON.stringify({ tip: transfer.tip, shallow: transfer.shallow })}\n`);
-      const r = await this.repositoryWorker(ids, [{ volume: st.volume, subpath: dir, target: "/r", readOnly: false }], ["sync", JSON.stringify({ area: "/r", branch, tmp: "/tmp" })], Buffer.concat([header, transfer.pack]));
-      const refused = syncRefusalOf(r.code, text(r.stderr));
-      if (refused !== null) return syncRefused(refused.refusal, refused.reason);
-      if (r.code !== 0 || r.truncated) throw this.repositoryError(r, `syncing the managed repository ${repositoryId}`);
-      return syncedOf(text(r.stdout), created);
-    });
+    // Serialize repository pack transfers globally across employees so concurrent large syncs never spike allocator RAM.
+    return this.locks.run("global:sync-repository", () =>
+      this.locks.run(`employee:${ids.orbitId}/${ids.employeeId}`, async () => {
+        const st = await this.ready();
+        if ((await this.ownSandbox(ids)).archived) return syncRefused("frozen", FROZEN_REPOSITORIES);
+        await this.storage.ensureArea(repositoriesArea(ids), quotaMiB * MiB, "root", "0755");
+        const dir = repositoryDir(ids, repositoryId);
+        await this.storage.ensureDir(dir, "employee", "0700");
+        const created = !(await this.storage.subdirs(dir)).includes(REPOSITORY_GIT);
+        const header = Buffer.from(`${JSON.stringify({ tip: transfer.tip, shallow: transfer.shallow })}\n`);
+        const r = await this.repositoryWorker(ids, [{ volume: st.volume, subpath: dir, target: "/r", readOnly: false }], ["sync", JSON.stringify({ area: "/r", branch, tmp: "/tmp" })], [header, transfer.pack]);
+        const refused = syncRefusalOf(r.code, text(r.stderr));
+        if (refused !== null) return syncRefused(refused.refusal, refused.reason);
+        if (r.code !== 0 || r.truncated) throw this.repositoryError(r, `syncing the managed repository ${repositoryId}`);
+        return syncedOf(text(r.stdout), created);
+      }),
+    );
   }
 
   async cloneRepositories(idsIn: SandboxIds, assignmentIdIn: string, repositoriesIn: readonly RepositoryClone[], committerIn: Committer): Promise<RepositoryCloned[]> {
@@ -755,7 +758,7 @@ export class Allocator implements AllocatorApi {
     });
   }
 
-  private repositoryWorker(ids: EmployeeIds, mounts: VolumeMount[], args: string[], stdin: Buffer | null): Promise<ExecOutcome> {
+  private repositoryWorker(ids: EmployeeIds, mounts: VolumeMount[], args: string[], stdin: Buffer | readonly Buffer[] | null): Promise<ExecOutcome> {
     return this.storage.worker(employeeDir(ids), mounts, ["node", "-e", nodeScript(repositoryScript), ...args], stdin, 600_000);
   }
 

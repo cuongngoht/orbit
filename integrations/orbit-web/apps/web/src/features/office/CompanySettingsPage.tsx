@@ -11,8 +11,10 @@ import { Badge, Button, Input, Link, MessageBar, MessageBarBody, Spinner, Tab, T
 import { Add16Regular, Archive16Regular, ShieldLock16Regular } from "@fluentui/react-icons";
 import { ACCESS_CONNECTOR_LABELS, ACCESS_CONNECTORS, type AccessConnector, type CompanyAccess, type RepositoryCatalogEntry, type RepositoryList, type Roster, type SourcesStatus } from "@orbit-web/contracts";
 import { useState } from "react";
+import { MobileSectionSelect } from "../../components/MobileSectionSelect";
 import { COMPANY_SECTIONS, isCompanySection, settingsHref, type CompanySection, type OfficeGo } from "../../hooks/useHashRoute";
 import { useResource } from "../../hooks/useResource";
+import { useViewport } from "../../hooks/useViewport";
 import { useI18n, type MessageKey } from "../../i18n";
 import { get } from "../../services/api";
 import { ComputeStorageSection } from "../resources/ComputeStorageSection";
@@ -187,6 +189,7 @@ function Catalog({ catalog, onChanged }: { catalog: RepositoryCatalogEntry[]; on
 export function CompanySettingsPage({ section, go }: { section: string | null; go: OfficeGo }) {
   const { t } = useI18n();
   const o = useOfficeStyles();
+  const { isMobile } = useViewport();
   const current: CompanySection = isCompanySection(section) ? section : "access";
   const access = useResource<CompanyAccess>((signal) => office.companyAccess(signal), []);
   // The company's own record (its execution defaults and their version), read only where they are shown.
@@ -196,15 +199,24 @@ export function CompanySettingsPage({ section, go }: { section: string | null; g
       <Callout tone="info" icon={<ShieldLock16Regular />}>
         {t("office.company.intro")}
       </Callout>
-      <div className={`${o.tabStrip} orbit-hscroll`}>
-        <TabList selectedValue={current} onTabSelect={(_, d) => go("company", d.value as string)} aria-label={t("office.company.tabsAria")}>
-          {COMPANY_SECTIONS.map((k) => (
-            <Tab key={k} value={k}>
-              {t(SECTION_KEYS[k])}
-            </Tab>
-          ))}
-        </TabList>
-      </div>
+      {isMobile ? (
+        <MobileSectionSelect
+          value={current}
+          ariaLabel={t("office.company.tabsAria")}
+          options={COMPANY_SECTIONS.map((k) => ({ value: k, label: t(SECTION_KEYS[k]) }))}
+          onChange={(k) => go("company", k)}
+        />
+      ) : (
+        <div className={`${o.tabStrip} orbit-hscroll`}>
+          <TabList selectedValue={current} onTabSelect={(_, d) => go("company", d.value as string)} aria-label={t("office.company.tabsAria")}>
+            {COMPANY_SECTIONS.map((k) => (
+              <Tab key={k} value={k}>
+                {t(SECTION_KEYS[k])}
+              </Tab>
+            ))}
+          </TabList>
+        </div>
+      )}
       {current === "resources" ? (
         <ComputeStorageSection />
       ) : current === "policies" ? (

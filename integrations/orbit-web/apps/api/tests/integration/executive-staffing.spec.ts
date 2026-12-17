@@ -98,7 +98,9 @@ describe("a hiring request: the CEO plans it, Orbit hires at once on the owner's
     assert.deepEqual(rows.slice(-4).map((r) => [r.name, r.employment, r.department]), [["Lan", "probation", "Phòng Nhân sự"], ["Hoa", "probation", "Phòng Nhân sự"], ["Binh", "probation", "Phòng FX"], ["Tú", "probation", "Phòng FX"]]);
     // Each runs on the owner's choice, with the preset, and the CEO's words for what it does.
     const lan = (await b.get(`/api/employees/${done.outcome?.hired[0]?.employeeId}`)).body as EmployeeDetail;
-    assert.deepEqual([lan.profile.execution.model, lan.profile.execution.effort, lan.profile.title, lan.profile.canDelegate, lan.profile.maxAssistants], [execution().model, execution().effort, "Trưởng phòng", true, 2]);
+    assert.deepEqual([lan.profile.execution.model, lan.profile.execution.effort, lan.profile.title, lan.profile.canDelegate, lan.profile.maxAssistants], [execution().model, execution().effort, "Trưởng phòng", true, 1]);
+    const hoa = (await b.get(`/api/employees/${done.outcome?.hired[1]?.employeeId}`)).body as EmployeeDetail;
+    assert.equal(hoa.profile.maxAssistants, 0);
     assert.deepEqual(lan.resourceRevisions.at(-1)?.profile, DEFAULT_PRESETS[0]?.profile);
     // The CEO was asked with the company's departments, their managers and the bounds; nothing else chose a model.
     const prompt = ceoPrompts().at(-1) ?? "";

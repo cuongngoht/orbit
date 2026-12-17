@@ -166,7 +166,7 @@ usage)
       btrfs qgroup show -re --raw /pool | awk -v q="0/$id" '$1 == q { l = $4; if (l == "none") l = 0; print $2, l; f = 1 } END { if (!f) exit 4 }' ;;
     xfs-loop-pool|xfs-project)
       id=$(project_of "$p")
-      xfs_quota -x -c "report -p -b -N -L $id -U $id" /pool | awk '{ print $2 * 1024, $4 * 1024; exit }' ;;
+      xfs_quota -x -c "report -p -b -N -L $id -U $id" /pool | awk '{ printf "%.0f %.0f\\n", $2 * 1024, $4 * 1024; exit }' ;;
     measured)
       printf '%s 0\\n' "$(du -s -B1 -x "$p" | cut -f1)" ;;
     *) die "unknown mechanism: $m" ;;

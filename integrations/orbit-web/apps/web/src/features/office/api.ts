@@ -153,6 +153,7 @@ export const office = {
   profileRevision: (employeeId: string, revision: number) => get<ProfileRevisionContent>(`/api/employees/${id(employeeId)}/revisions/${revision}`),
   updateEmployee: (e: EmployeeDetail, body: UpdateEmployeeRequest) => send<EmployeeDetail>("PATCH", `/api/employees/${id(e.id)}`, body, ifMatch(e.version)),
   updateResources: (e: EmployeeDetail, body: UpdateResourcesRequest) => send<EmployeeDetail>("PATCH", `/api/employees/${id(e.id)}/resources`, body, ifMatch(e.version)),
+  retrySandbox: (e: EmployeeDetail) => send<EmployeeDetail>("POST", `/api/employees/${id(e.id)}/sandbox/retry`, {}, ifMatch(e.version)),
   moveEmployee: (e: EmployeeDetail, departmentId: string | null) => send<EmployeeDetail>("POST", `/api/employees/${id(e.id)}/department`, { departmentId }, ifMatch(e.version)),
   employment: (e: EmployeeDetail, body: EmploymentRequest) => send<EmployeeDetail>("POST", `/api/employees/${id(e.id)}/employment`, body, ifMatch(e.version)),
   // Who a target would go to now -- an employee, a department's manager in office, the CEO -- or why nobody would: what a

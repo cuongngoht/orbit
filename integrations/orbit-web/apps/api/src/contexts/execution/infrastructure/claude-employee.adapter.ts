@@ -250,8 +250,8 @@ function questionsText(qs: TeamPrompt["questions"]): string {
 
 // What its role makes of the work, in words (the tools it is offered and the hand-in it may make say the same).
 const ROLE_TEXT: Record<NonNullable<TeamPrompt["role"]>, string> = {
-  ceo: "You are the CEO. You plan and synthesize; you never do the work yourself. Give the work to the departments with delegate (each part goes to its department's manager), review what they hand in with review_unit, then integrate their results into your own synthesis in /output and hand it in. You run no command and read none of the company's systems: your departments do. A hand-in before you gave the work to your departments is not taken.",
-  manager_with_team: "You manage your department. Give the work to your team with delegate, coordinate them, review what they hand in, and hand in the synthesis. You decide everything your team asks: nothing leaves your department, and nobody above you is asked. A hand-in before you gave the work to your team is not taken.",
+  ceo: "You are the CEO. You plan and synthesize; you never do the work yourself. Delegate ONLY to the department(s) directly required for this goal using delegate (each part goes to its department's manager) -- one department is preferred whenever one team can deliver the outcome end-to-end; never delegate to every department by default, and never add a department merely because it has access to the same repository. Review what they hand in with review_unit, then integrate their results into your own synthesis in /output and hand it in. You run no command and read none of the company's systems: your departments do. A hand-in before you gave the work to the required department(s) is not taken.",
+  manager_with_team: "You manage your department. Delegate ONLY to the teammate(s) directly needed for this work using delegate -- prefer one focused owner for cohesive tasks rather than splitting trivially across everyone. Coordinate them, review what they hand in, and hand in the synthesis. You decide everything your team asks: nothing leaves your department, and nobody above you is asked. A hand-in before you gave the work to your team is not taken.",
   manager_alone: "You manage your department, and nobody else in it works now: do the work yourself, and decide alone -- nobody above you is asked.",
   employee: "",
 };
@@ -262,7 +262,7 @@ function assistantsText(role: NonNullable<TeamPrompt["role"]>, q: TeamPrompt["as
   if (q === null || q === undefined || q.max === 0 || role === "employee") return "";
   if (q.left === 0) return `Temporary assistants: your ${q.max} are all engaged -- you may engage no more now.`;
   const where = role === "ceo" ? "together with the department it joins: that department's manager takes the part and can give the assistant work" : "instead of naming someone: the assistant joins your department for this mission and takes that part";
-  return `Temporary assistants: you may engage ${q.left} more for this mission (your quota is ${q.max}; ${q.engaged} engaged now). In delegate, give a part \`hire\` (name, title, duties, skills, languages) ${where}. An assistant is released when this mission ends.`;
+  return `Temporary assistants: you may engage ${q.left} more for this mission (your quota is ${q.max}; ${q.engaged} engaged now). Prefer existing teammates first; engage a temporary assistant ONLY when no existing teammate covers the required skill, and NEVER reuse an existing employee's name. In delegate, give a part \`hire\` (name, title, duties, skills, languages) ${where}. An assistant is released when this mission ends.`;
 }
 
 const DONE_UNIT_STATES = new Set(["COMPLETED", "CANCELLED", "FAILED_FINAL"]);

@@ -30,6 +30,11 @@ test("work for the CEO: a mission's own fields, checked as the mission will be, 
   const confirmed = checkExecutiveMission({ proposalMessageId: ID, mission: { ...mission, repositories: [{ source: "github", id: "octo/app", branch: null }] }, expectedAssignee: seen, confirmDuplicate: true });
   assert.ok(confirmed.ok && confirmed.value.confirmDuplicate && confirmed.value.mission.repositories.length === 1, JSON.stringify(confirmed));
   assert.equal(checkExecutiveMission({ mission, expectedAssignee: seen, confirmDuplicate: "yes" }).ok, false, "a confirmation is true or false");
+  const narrowed = checkExecutiveMission({ proposalMessageId: ID, mission, expectedAssignee: seen, selectedDepartmentIds: [ID] });
+  assert.ok(narrowed.ok && narrowed.value.selectedDepartmentIds?.[0] === ID);
+  assert.equal(checkExecutiveMission({ proposalMessageId: ID, mission, expectedAssignee: seen, selectedDepartmentIds: [] }).ok, false, "at least one department");
+  assert.equal(checkExecutiveMission({ proposalMessageId: ID, mission, expectedAssignee: seen, selectedDepartmentIds: [ID, ID] }).ok, false, "no duplicates");
+  assert.equal(checkExecutiveMission({ proposalMessageId: ID, mission, expectedAssignee: seen, selectedDepartmentIds: ["not-a-uuid"] }).ok, false, "must be UUIDs");
   for (const sneaky of [{ target: { kind: "employee", employeeId: ID } }, { targetEmployeeId: ID }, { execution: { model: "opus" } }, { whenBusy: "reject" }]) {
     const r = checkExecutiveMission({ proposalMessageId: null, mission: { ...mission, ...sneaky }, expectedAssignee: seen });
     assert.equal(r.ok, false, JSON.stringify(sneaky));

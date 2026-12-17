@@ -35,8 +35,9 @@ export interface RunEnd {
   // Why, in words (masked).
   detail: string | null;
   // The run ended because Orbit stopped it for this reason (a pause, a cancel, a lost lease, a dispatch refusal).
+  // `reconciled`: an unknown run was verified gone by reconciliation (Work exits RECOVERING and retries or blocks).
   // `handed_over`: its work ended by design (it delegated, asked, answered): a success, the assignment already moved on.
-  stoppedFor: "pause" | "cancel" | "recover" | "timeout" | "refused" | "handed_over" | null;
+  stoppedFor: "pause" | "cancel" | "recover" | "reconciled" | "timeout" | "refused" | "handed_over" | null;
   // When the attempt started running (null: it never did): what it could have been shown.
   startedAt?: string | null;
   // The parts in AWAITING_ACCEPTANCE (key + handoff digest) that were actually shown in this attempt's prompt/inputs.

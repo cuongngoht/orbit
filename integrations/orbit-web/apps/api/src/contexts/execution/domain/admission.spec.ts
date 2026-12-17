@@ -292,3 +292,24 @@ test("MAX_AUTHORIZED normalizes total vs tool ceilings, never clamps impossible 
   );
   assert.deepEqual(order(drf), ["b-sf:admit", "a-sf:wait:host_cpu"]);
 });
+
+test("storage guard holds back only attempts needing new scratch, never zero-scratch attempts that can finish and free storage", () => {
+  // Older attempt waited past guardMinutes and is short of storage (needs 1024 MiB scratch, only 512 MiB left).
+  const blockedOnStorage = { ...want("old-scratch", "A", 1000, 512, 120, 5, "NEW_WORK"), demand: { cpuMillis: 1000, memoryMiB: 512, scratchMiB: 1024 } };
+  // Newer attempt of the same class needing 0 new scratch (e.g. re-run whose workspace is already committed) passes the storage guard.
+  const zeroScratch = { ...want("zero-scratch", "A", 1000, 512, 0, 5, "NEW_WORK"), demand: { cpuMillis: 1000, memoryMiB: 512, scratchMiB: 0 } };
+  // Newer attempt of the same class needing 256 MiB new scratch IS held back by the storage guard.
+  const smallScratch = { ...want("small-scratch", "A", 1000, 512, 0, 5, "NEW_WORK"), demand: { cpuMillis: 1000, memoryMiB: 512, scratchMiB: 256 } };
+  const verdicts = decideAdmissions(
+    [blockedOnStorage, zeroScratch, smallScratch],
+    new Map([["A", account({ storageMiB: 2048, committedStorage: 1536, maxConcurrent: 3 })]]),
+    host(),
+    policy,
+  );
+  const byId = new Map(verdicts.map((v) => [v.runId, v]));
+  assert.equal(codeOf(byId.get("old-scratch")), "budget_storage");
+  assert.equal(byId.get("zero-scratch")?.kind, "admit", "zero-scratch attempt is not blocked by a storage guard");
+  const small = byId.get("small-scratch");
+  assert.equal(codeOf(small), "held_for_older", "new-scratch attempt waits for older storage-blocked attempt");
+  if (small?.kind === "wait") assert.match(small.reason, /Storage freed now/);
+});

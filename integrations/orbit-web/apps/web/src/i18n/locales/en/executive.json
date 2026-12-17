@@ -78,6 +78,7 @@
   "proposal.repositories": "Repositories: {names}",
   "proposal.planSingle": "The department chosen",
   "proposal.planMulti": "The departments chosen, each for its own part",
+  "proposal.planSelectHint": "Uncheck any department you do not need for this mission. Choosing one department sends the work directly to its manager.",
   "proposal.planDepartment": "{name}: {contribution} — delivers {deliverable}",
   "proposal.rationale": "Why: {text}",
   "proposal.giveAnyway": "It is not the same work: give it anyway",

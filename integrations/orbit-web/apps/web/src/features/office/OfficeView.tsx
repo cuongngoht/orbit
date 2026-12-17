@@ -174,12 +174,36 @@ function Page({ page, item, tab, params, opened, go, keep, account }: { page: Of
 function OfficeNav({ page, go, mobile }: { page: OfficePage; go: Go; mobile: boolean }) {
   const { t } = useI18n();
   const s = useStyles();
+  const navEl = useRef<HTMLElement | null>(null);
   const activeRef = useRef<HTMLButtonElement | null>(null);
+  const [fade, setFade] = useState<"none" | "left" | "right" | "both">("right");
+  const measureFade = useCallback(() => {
+    const el = navEl.current;
+    if (!el || !mobile) return setFade("none");
+    const left = el.scrollLeft > 4;
+    const right = el.scrollLeft + el.clientWidth < el.scrollWidth - 4;
+    setFade(left && right ? "both" : left ? "left" : right ? "right" : "none");
+  }, [mobile]);
   useEffect(() => {
     activeRef.current?.scrollIntoView?.({ inline: "center", block: "nearest" });
-  }, [page, mobile]);
+    const id = window.requestAnimationFrame(measureFade);
+    return () => window.cancelAnimationFrame(id);
+  }, [page, mobile, measureFade]);
+  useEffect(() => {
+    window.addEventListener("resize", measureFade);
+    return () => window.removeEventListener("resize", measureFade);
+  }, [measureFade]);
+  const fadeClass = !mobile
+    ? undefined
+    : fade === "both"
+      ? "orbit-hscroll-fade-both"
+      : fade === "left"
+        ? "orbit-hscroll-fade-left"
+        : fade === "right"
+          ? "orbit-hscroll-fade"
+          : undefined;
   return (
-    <nav className={mergeClasses(mobile ? s.subnavMobile : s.pillTrack, "orbit-hscroll")} aria-label={t("office.nav.ariaOffice")}>
+    <nav ref={navEl} onScroll={measureFade} className={mergeClasses(mobile ? s.subnavMobile : s.pillTrack, "orbit-hscroll", fadeClass)} aria-label={t("office.nav.ariaOffice")}>
       {NAV.map((n) => {
         const active = n.page === page;
         return (

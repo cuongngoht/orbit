@@ -86,7 +86,13 @@ export interface UnitView {
 const NOT_YET = "9999-12-31T00:00:00.000Z";
 // A team room's data domain: one department's, or the company's (the employees of no department).
 const roomKeyOf = (departmentId: string | null): string => (departmentId === null ? "company" : `department:${departmentId}`);
-const TEAM_ROOM_MIB = 1024;
+const DEFAULT_TEAM_ROOM_MIB = 256;
+function teamRoomMiB(): number {
+  const raw = process.env.ORBIT_WEB_TEAM_ROOM_MIB;
+  if (raw === undefined || raw.trim() === "") return DEFAULT_TEAM_ROOM_MIB;
+  const n = Number(raw);
+  return Number.isInteger(n) && n >= 64 && n <= 4096 ? n : DEFAULT_TEAM_ROOM_MIB;
+}
 
 // The plan's rules and what a lead does next are pure (domain/team.ts); kept importable from here.
 export { orderOf, planProblems, readyToReview } from "../domain/team.js";
@@ -318,11 +324,12 @@ export class TeamService implements OnModuleInit {
 
   // One room per mission and data domain; its storage is committed by the room (owner_ref = the room's id).
   private async openRoom(orbitId: string, missionId: string, departmentId: string | null, at: string): Promise<void> {
+    const quotaMiB = teamRoomMiB();
     const made = await this.db.one(
       "INSERT INTO workforce.team_rooms (id, account_id, mission_id, room_key, department_id, quota_mib, state, created_at) VALUES ($1, $2, $3, $4, $5, $6, 'open', $7) ON CONFLICT (account_id, mission_id, room_key) DO NOTHING RETURNING id",
-      [randomUUID(), orbitId, missionId, roomKeyOf(departmentId), departmentId, TEAM_ROOM_MIB, at],
+      [randomUUID(), orbitId, missionId, roomKeyOf(departmentId), departmentId, quotaMiB, at],
     );
-    if (made !== null) await this.resources.commit(orbitId, "team", String(made.id), TEAM_ROOM_MIB);
+    if (made !== null) await this.resources.commit(orbitId, "team", String(made.id), quotaMiB);
   }
 
   // When a mission ends (completed, cancelled or failed): freeze its open team rooms and release unused quota back into

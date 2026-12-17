@@ -143,7 +143,7 @@ test("the override raises only the allocator's entry in the control plane, over 
     const laid = controlPlaneOf({ ORBIT_WEB_CONTROL_PLANE_LIMITS: defaults(listed), ORBIT_WEB_CONTROL_PLANE_LIMITS_OVERRIDE: defaults(raised) });
     assert.deepEqual(laid.map((c) => c.name), base.map((c) => c.name), `${file}: every service it lists, and only those`);
     assert.deepEqual(laid.filter((c) => c.name !== "allocator"), base.filter((c) => c.name !== "allocator"), `${file}: every other entry its own`);
-    assert.deepEqual(laid.find((c) => c.name === "allocator"), { name: "allocator", cpuMillis: 500, memoryMiB: 512 }, file);
+    assert.deepEqual(laid.find((c) => c.name === "allocator"), { name: "allocator", cpuMillis: 500, memoryMiB: 768 }, file);
   }
   assert.ok(override.includes("    cpus: ${ORBIT_WEB_RUNTIME_SECURITY_CPUS:-1.0}\n    mem_limit: ${ORBIT_WEB_RUNTIME_SECURITY_MEMORY:-1g}"));
   assert.ok(override.includes("ORBIT_WEB_RUNTIME_SECURITY_RESERVE_CPU: ${ORBIT_WEB_RUNTIME_SECURITY_CPUS:-1.0}") && override.includes("ORBIT_WEB_RUNTIME_SECURITY_RESERVE_MEMORY: ${ORBIT_WEB_RUNTIME_SECURITY_MEMORY:-1g}"));

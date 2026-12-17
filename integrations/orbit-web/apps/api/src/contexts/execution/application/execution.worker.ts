@@ -51,7 +51,7 @@ import { AdmissionService } from "./admission.service.js";
 import { CONNECTION_SECRETS, type ConnectionSecrets } from "./connection-secrets.port.js";
 import { AttemptManifest } from "../infrastructure/attempt-manifest.js";
 import { AttemptInputs, attemptInputPath, type StagedInput } from "./attempt-inputs.js";
-import { RUN_OUTCOMES, type AttemptContext, type RunEnd, type RunOutcomes } from "./run-outcomes.port.js";
+import { RUN_OUTCOMES, type AttemptContext, type RunEnd, type RunOutcomes, type TeamRoom } from "./run-outcomes.port.js";
 import { SANDBOX_PROVIDER, type AttemptHandle, type AttemptSpec, type SandboxIds, type SandboxProvider } from "./sandbox.port.js";
 import { AllocatorError } from "../infrastructure/sandbox/allocator-protocol.js";
 import { EXPERIENCE_INTAKE, type AttemptRef, type ExperienceIntake, type NoteFile } from "./experience-intake.port.js";
@@ -383,8 +383,6 @@ export class ExecutionWorker implements OnApplicationBootstrap, OnModuleDestroy 
     if (resolved.connection.method === "api_key" && apiKey === null) return this.unstarted(run, actor, prep.plan, { state: "failed", detail: `The API key of the connection "${resolved.connection.label}" is missing: enter it again in Settings → AI Connections.`, stoppedFor: "refused" });
     const ids: SandboxIds = { orbitId: run.orbitId, employeeId: run.employeeId, sandboxId: ctx.employee.sandboxId };
     const { modelPlane, ...profile } = requested;
-    // The room of its data domain (its department now, else the company's), when the mission has a team.
-    const room = await this.outcomes.roomFor(run.orbitId, run.assignmentId, ctx.employee.departmentId);
     const spec: AttemptSpec = {
       ...ids,
       runId: run.id,
@@ -397,7 +395,7 @@ export class ExecutionWorker implements OnApplicationBootstrap, OnModuleDestroy 
       bridge: { url: this.toolUrl(), runToken: prep.token },
       // Every file of /input is named by the ATTEMPT (its manifest, below): the reader serves only what it may read.
       inputs: [],
-      teamRoom: room === null ? null : { id: room.id, quotaMiB: room.quotaMiB },
+      teamRoom: null,
       runtimeSecurity: { mode: prep.runtimeSecurity.mode, controls: prep.runtimeSecurity.controls },
     };
     // Runtime security (ADR 0063): an attempt the policy holds to ENFORCE is never started on a host that has not proven it
@@ -430,18 +428,21 @@ export class ExecutionWorker implements OnApplicationBootstrap, OnModuleDestroy 
     const staged: StagedInput[] = [...this.inputs.stagedOf(run.orbitId, { sources: ctx.sources, handoffs: ctx.data.handoffs, input: ctx.data.input }), ...repositories.inputs.map((i) => ({ name: i.name, storePath: i.storePath, origin: "repository" as const, ref: repositoryRef(i.repositoryId, i.branch), why: "a repository of the mission, the employee's own managed copy (mounted read-only)" }))];
     const told = [...repositories.lines];
     let attemptSpec: AttemptSpec;
+    let room: TeamRoom | null = null;
     try {
       const digest = await this.manifest.write(run.orbitId, run.id, staged);
       await this.audit.record(actor.governance, { type: "office.run.inputs", outcome: "staged", runId: run.id, data: { runId: run.id, assignmentId: run.assignmentId, inputs: staged.length, digest } });
       await provider.prepareWorkspace(ids, run.assignmentId, profile.scratchStorageMiB);
       if (this.managed !== null && repositories.clones.length > 0) told.push(...(await this.managed.cloneInto(at, ctx.employee.name, repositories)));
+      // Open the department's team room only after workspace preparation succeeded so failed starts never leak room quota.
+      room = await this.outcomes.roomFor(run.orbitId, run.assignmentId, ctx.employee.departmentId);
       const files = staged.filter((i) => i.origin !== "repository").map((i) => ({ name: i.name, storePath: attemptInputPath(run.orbitId, run.id, i.name) }));
-      attemptSpec = { ...spec, inputs: files, ...(repositories.mounts.length > 0 ? { repositories: repositories.mounts } : {}) };
+      attemptSpec = { ...spec, teamRoom: room === null ? null : { id: room.id, quotaMiB: room.quotaMiB }, inputs: files, ...(repositories.mounts.length > 0 ? { repositories: repositories.mounts } : {}) };
       handle = await provider.startAttempt(attemptSpec);
       // What it was handed under a grant, recorded as used: each share of its mission's data, each repository.
       await this.recordUses(run, [...staged.filter((i) => i.origin === "share" && i.ref !== null).map((i) => `share:${i.ref as string}`), ...repositories.inputs.map((i) => `repository:${i.repositoryId}`)]);
     } catch (err) {
-      return this.failedStart(run, actor, prep.plan, `The sandbox could not be started: ${this.messageOf(err)}`);
+      return this.failedStart(run, actor, prep.plan, `The sandbox could not be started: ${this.messageOf(err)}`, ids);
     }
     entry.handle = handle;
     await this.runs.set(run.orbitId, run.id, { handle });
@@ -838,13 +839,14 @@ export class ExecutionWorker implements OnApplicationBootstrap, OnModuleDestroy 
     const moved = await this.runs.transition(run.orbitId, run.id, ["starting"], end.state, { endedAt: new Date().toISOString(), detail: end.detail }, run.fence, this.owner);
     if (!moved) return;
     await this.admission.release(run.orbitId, run.id, `not started: ${end.state}`);
+    await this.releaseUncreatedScratch(run, null);
     if (plan !== null) await this.governance.finished(plan, run.id, end.state, null);
     await this.report(actor, run, end);
     await this.runs.releaseLease(run.orbitId, run.id, this.owner);
   }
 
   // The planes may exist (a start that failed half-way): found by the dispatch key, stopped and removed, then settled.
-  private async failedStart(run: RunRecord, actor: Actor, plan: RunPlan, detail: string): Promise<void> {
+  private async failedStart(run: RunRecord, actor: Actor, plan: RunPlan, detail: string, ids: SandboxIds): Promise<void> {
     const provider = this.provider as SandboxProvider;
     const found = await provider.find(run.dispatchKey).catch(() => undefined);
     if (found === undefined) {
@@ -856,6 +858,20 @@ export class ExecutionWorker implements OnApplicationBootstrap, OnModuleDestroy 
     }
     const entry: Active = { orbitId: run.orbitId, runId: run.id, handle: found?.handle ?? null, child: null, stopFor: null, byDesign: null, stopTimer: null, done: Promise.resolve() };
     await this.settle(entry, run, actor, plan, null, { state: "failed", detail, stoppedFor: null });
+    if (found === null) await this.releaseUncreatedScratch(run, ids);
+  }
+
+  // Release scratch committed at admission when an attempt failed before ever running and no earlier run created a
+  // workspace on disk (verified removed when `removeWorkspaceIds` is provided so disk and DB never disagree).
+  private async releaseUncreatedScratch(run: RunRecord, removeWorkspaceIds: SandboxIds | null): Promise<void> {
+    if (run.startedAt !== null) return;
+    const prior = await this.db.one("SELECT 1 AS one FROM workforce.runs WHERE account_id = $1 AND assignment_id = $2 AND started_at IS NOT NULL LIMIT 1", [run.orbitId, run.assignmentId]);
+    if (prior !== null) return;
+    if (removeWorkspaceIds !== null && this.provider !== null) {
+      const removed = await this.provider.removeWorkspace(removeWorkspaceIds, run.assignmentId).catch(() => ({ gone: false }));
+      if (!removed.gone) return;
+    }
+    await this.admission.releaseScratch(run.orbitId, run.assignmentId);
   }
 
   private async settle(entry: Active, run: RunRecord, actor: Actor, plan: RunPlan, watched: { exit: ExitInfo; facts: StreamFacts } | null, end: RunEnd): Promise<void> {
@@ -991,8 +1007,12 @@ export class ExecutionWorker implements OnApplicationBootstrap, OnModuleDestroy 
     const detail = "Orbit Web stopped while this attempt ran; what it had started was stopped and removed. Retry it to run it again.";
     await this.runs.transition(run.orbitId, run.id, ["starting", "running", "unknown"], "interrupted", { endedAt: new Date().toISOString(), detail }, run.fence, this.owner);
     await this.admission.release(run.orbitId, run.id, "attempt interrupted");
+    if (run.startedAt === null) {
+      const sb = await this.db.one("SELECT id FROM workforce.sandboxes WHERE account_id = $1 AND employee_id = $2", [run.orbitId, run.employeeId]);
+      await this.releaseUncreatedScratch(run, sb === null ? null : { orbitId: run.orbitId, employeeId: run.employeeId, sandboxId: String(sb.id) });
+    }
     await this.governance.abandoned(run.orbitId, run.id, "interrupted");
-    await this.outcomes.ended(actor, run.assignmentId, run.fence, { state: "interrupted", detail, stoppedFor: wasUnknown ? "recover" : null }).catch((e: unknown) => this.ignoreStale(e));
+    await this.outcomes.ended(actor, run.assignmentId, run.fence, { state: "interrupted", detail, stoppedFor: wasUnknown ? "reconciled" : null, startedAt: run.startedAt }).catch((e: unknown) => this.ignoreStale(e));
     await this.runs.releaseLease(run.orbitId, run.id, this.owner);
   }
 

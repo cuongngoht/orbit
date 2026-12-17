@@ -230,6 +230,16 @@ export class HiringService {
     if (targetDept?.systemKind === "SOFTWARE_FACTORY" || leadDept?.systemKind === "SOFTWARE_FACTORY") {
       throw refused("factory_no_assistants", "Software Factory forbids temporary assistants.");
     }
+    const clash = await this.db.one(
+      "SELECT name FROM workforce.employees WHERE account_id = $1 AND employment NOT IN ('archived', 'deleted') AND lower(trim(name)) = lower(trim($2)) LIMIT 1",
+      [orbitId, ask.hire.name],
+    );
+    if (clash !== null) {
+      throw conflictWith(
+        "assistant_name_collision",
+        `An employee named "${String(clash.name)}" already works here: choose a distinct name for the temporary assistant, or assign the work to an existing teammate instead.`,
+      );
+    }
     const now = Date.now();
     const deadline = ask.deadline === null ? Number.POSITIVE_INFINITY : Date.parse(ask.deadline);
     const ends = Math.min(now + WORKFORCE_LIMITS.assistantDays * DAY_MS, deadline);
@@ -350,13 +360,33 @@ export class HiringService {
       if (before.deskStorageMiB !== req.resources.deskStorageMiB || before.cacheStorageMiB !== req.resources.cacheStorageMiB) {
         const s = await this.sandboxes.ofEmployee(orbitId, employeeId, true);
         if (s !== null && s.state !== "ARCHIVED") {
-          const sv = await this.sandboxes.save({ ...s, state: "PROVISIONING", reason: "Applying new storage quotas." }, at);
+          const sv = await this.sandboxes.save({ ...s, state: "PROVISIONING", reason: "Applying new storage quotas.", provisionAttempts: 0 }, at);
           events.push({ type: "SandboxProvisionRequested", aggregateType: "sandbox", aggregateId: s.id, aggregateVersion: sv, payload: { employeeId, deskMiB: req.resources.deskStorageMiB, cacheMiB: req.resources.cacheStorageMiB } });
         }
       }
       await this.outbox.append(actor.command, events);
       await this.outbox.touched(orbitId, ["roster"]);
       await this.governance.recorded(actor, "employee.resources", "employee", employeeId, v, `resource revision ${revision}`);
+    });
+  }
+
+  // Re-queues a FAILED personal sandbox so the provisioner retries setting up its areas from scratch.
+  async retrySandbox(actor: Actor, employeeId: string, expectedVersion: number): Promise<void> {
+    const orbitId = actor.command.orbitId;
+    await this.governance.command(actor, "employee.sandbox.retry", employeeId, async () => {
+      await this.governance.authorize(actor, "employee.resources.change", employeeId, { employee: employeeId });
+      const e = await this.employee(orbitId, employeeId, expectedVersion);
+      const s = await this.sandboxes.ofEmployee(orbitId, employeeId, true);
+      if (s === null) throw missing("Sandbox");
+      if (s.state !== "FAILED") throw conflictWith("sandbox_not_failed", "Only a failed sandbox can be retried.");
+      const resources = (await this.employees.resources(orbitId, employeeId, e.data.resourceRevision)) as ResourceProfile;
+      const at = new Date().toISOString();
+      const sv = await this.sandboxes.save({ ...s, state: "PROVISIONING", reason: "Retrying sandbox setup.", provisionAttempts: 0 }, at);
+      await this.outbox.append(actor.command, [
+        { type: "SandboxProvisionRequested", aggregateType: "sandbox", aggregateId: s.id, aggregateVersion: sv, payload: { employeeId, deskMiB: resources.deskStorageMiB, cacheMiB: resources.cacheStorageMiB } },
+      ]);
+      await this.outbox.touched(orbitId, ["roster"]);
+      await this.governance.recorded(actor, "employee.sandbox.retry", "sandbox", s.id, sv, `retried sandbox for employee ${employeeId}`);
     });
   }
 

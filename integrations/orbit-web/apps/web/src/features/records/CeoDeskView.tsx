@@ -39,6 +39,7 @@ import {
 } from "@orbit-web/contracts";
 import { useState, type FormEvent } from "react";
 import { IconBadge } from "../../components/SectionIcons";
+import { MobileSectionSelect } from "../../components/MobileSectionSelect";
 import type { DeskPage } from "../../hooks/useHashRoute";
 import { DESK_PAGES } from "../../hooks/useHashRoute";
 import { useViewport } from "../../hooks/useViewport";
@@ -64,6 +65,7 @@ const useStyles = makeStyles({
     paddingBottom: "10px",
     paddingLeft: "20px",
     paddingRight: "20px",
+    "@media (max-width: 639px)": { paddingLeft: "12px", paddingRight: "12px" },
     flexShrink: 0,
   },
   topInner: { maxWidth: "1160px", width: "100%", marginLeft: "auto", marginRight: "auto", display: "flex", flexDirection: "column", gap: "8px", minWidth: 0 },
@@ -80,12 +82,18 @@ const useStyles = makeStyles({
     paddingBottom: "max(32px, env(safe-area-inset-bottom))",
     paddingLeft: "20px",
     paddingRight: "20px",
+    "@media (max-width: 639px)": { paddingTop: "12px", paddingLeft: "12px", paddingRight: "12px" },
   },
   inner: { maxWidth: "1160px", width: "100%", marginLeft: "auto", marginRight: "auto", display: "flex", flexDirection: "column", gap: "16px", minWidth: 0 },
-  tiles: { display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(170px, 1fr))", gap: "10px" },
+  tiles: {
+    display: "grid",
+    gridTemplateColumns: "repeat(auto-fill, minmax(170px, 1fr))",
+    gap: "10px",
+    "@media (max-width: 639px)": { gridTemplateColumns: "repeat(2, minmax(0, 1fr))", gap: "8px" },
+  },
   filters: { display: "flex", alignItems: "flex-end", gap: "10px", flexWrap: "wrap" },
-  field: { display: "flex", flexDirection: "column", gap: "4px", minWidth: "140px" },
-  search: { display: "flex", alignItems: "center", gap: "8px", flexGrow: 1, minWidth: "220px", maxWidth: "520px" },
+  field: { display: "flex", flexDirection: "column", gap: "4px", minWidth: "140px", "@media (max-width: 639px)": { flexGrow: 1, flexBasis: "140px" } },
+  search: { display: "flex", alignItems: "center", gap: "8px", flexGrow: 1, minWidth: 0, maxWidth: "520px", width: "100%" },
   // The words box gives up width before the button is pushed past a phone's edge.
   searchInput: { flexGrow: 1, minWidth: 0 },
   list: { display: "flex", flexDirection: "column", gap: "10px", listStyleType: "none", paddingLeft: 0, marginTop: 0, marginBottom: 0 },
@@ -174,17 +182,25 @@ export function CeoDeskView({
               {t("records.title")}
             </Text>
           </div>
-          {item === null && (
-            <div className={`${s.tabs} orbit-hscroll`}>
-              <TabList selectedValue={page} onTabSelect={(_, d) => go(d.value as DeskPage, null)} aria-label={t("records.pagesAria")}>
-                {DESK_PAGES.map((p) => (
-                  <Tab key={p} value={p}>
-                    {t(PAGE_KEYS[p])}
-                  </Tab>
-                ))}
-              </TabList>
-            </div>
-          )}
+          {item === null &&
+            (isMobile ? (
+              <MobileSectionSelect
+                value={page}
+                ariaLabel={t("records.pagesAria")}
+                options={DESK_PAGES.map((p) => ({ value: p, label: t(PAGE_KEYS[p]) }))}
+                onChange={(p) => go(p, null)}
+              />
+            ) : (
+              <div className={`${s.tabs} orbit-hscroll`}>
+                <TabList selectedValue={page} onTabSelect={(_, d) => go(d.value as DeskPage, null)} aria-label={t("records.pagesAria")}>
+                  {DESK_PAGES.map((p) => (
+                    <Tab key={p} value={p}>
+                      {t(PAGE_KEYS[p])}
+                    </Tab>
+                  ))}
+                </TabList>
+              </div>
+            ))}
         </div>
       </header>
       <div className={s.content}>
@@ -214,9 +230,11 @@ function RecordsPage({ filters, setFilters, open }: { filters: RecordFilters; se
   const { t } = useI18n();
   const s = useStyles();
   const o = useOfficeStyles();
+  const { isMobile } = useViewport();
   const [words, setWords] = useState(filters.q ?? "");
   const [fromDay, setFromDay] = useState("");
   const [toDay, setToDay] = useState("");
+  const [filtersOpen, setFiltersOpen] = useState(false);
   const key = JSON.stringify(filters);
   const list = useRecordsRead<RecordList>((sig) => records.list(filters, null, sig), [key]);
   const set = (patch: RecordFilters): void => setFilters({ ...filters, ...patch });
@@ -280,8 +298,14 @@ function RecordsPage({ filters, setFilters, open }: { filters: RecordFilters; se
           onChange={(_, d) => setWords(d.value)}
         />
         <Button type="submit">{t("records.search")}</Button>
+        {isMobile && (
+          <Button type="button" appearance={filtersOpen || filtered ? "secondary" : "subtle"} aria-expanded={filtersOpen} onClick={() => setFiltersOpen((v) => !v)}>
+            {filtersOpen ? "Hide filters" : filtered ? "Filters •" : "Filters"}
+          </Button>
+        )}
       </form>
-      <div className={s.filters}>
+      {(!isMobile || filtersOpen) && (
+        <div className={s.filters}>
         <label className={s.field}>
           <Text size={200}>{t("records.filter.scope")}</Text>
           <Select value={filters.scope ?? ""} onChange={(_, d) => set({ scope: d.value === "" ? null : (d.value as RecordScope), ...(d.value === "company" ? { departmentId: null } : {}) })}>
@@ -348,12 +372,13 @@ function RecordsPage({ filters, setFilters, open }: { filters: RecordFilters; se
             }}
           />
         </label>
-        {filtered && (
-          <Button appearance="subtle" onClick={clear}>
-            {t("records.clearFilters")}
-          </Button>
-        )}
-      </div>
+          {filtered && (
+            <Button appearance="subtle" onClick={clear}>
+              {t("records.clearFilters")}
+            </Button>
+          )}
+        </div>
+      )}
       {list.data !== null && <AsOf at={list.loadedAt} refreshError={list.refreshError} />}
       {list.loading && list.data === null ? (
         <Spinner label={t("records.loading")} />

@@ -214,6 +214,17 @@ function short(c: Candidate, a: AccountState, h: HostState): { reason: string; c
   return null;
 }
 
+// What the guard holds in an account for an attempt that waited past it: only what that attempt is short of. Every
+// attempt takes a slot, CPU and memory, so a hold on compute holds every attempt of its class and after; storage is
+// taken only by an attempt that commits new scratch, so a hold on storage holds only those (never a review or re-run
+// whose workspace is already committed and can free storage).
+type Held = "compute" | "storage";
+const heldOf = (code: string): Held => (code === "budget_storage" ? "storage" : "compute");
+const HELD_REASON: Record<Held, string> = {
+  compute: "Capacity freed now is held for an attempt that has waited longer.",
+  storage: "Storage freed now is held for an attempt that has waited longer.",
+};
+
 const share = (a: AccountState): number => Math.max(a.cpuMillis === 0 ? 1 : a.reservedCpu / a.cpuMillis, a.memoryMiB === 0 ? 1 : a.reservedMemory / a.memoryMiB);
 
 export function agedPriority(c: Candidate, p: Policy): number {
@@ -259,17 +270,20 @@ export function decideAdmissions(candidates: readonly Candidate[], accounts: Map
   for (const c of candidates) queues.set(c.orbitId, [...(queues.get(c.orbitId) ?? []), c]);
   for (const q of queues.values()) q.sort(queueOrder(p));
   const verdicts: Verdict[] = [];
-  // The guard, by the class of what it holds for: an attempt of that class or after waits; a more urgent one does not.
-  const heldAccounts = new Map<string, number>();
+  // The guard, by what is short (`compute` vs `storage`) and the class of what it holds for: an attempt of that class
+  // or after waits only when it needs that same scarce resource; a more urgent class never waits for older lower work.
+  const heldCompute = new Map<string, number>();
+  const heldStorage = new Map<string, number>();
   const admittedEmployees = new Set<string>();
   const admittedRuns = new Set<string>();
   let hostHeldRank = Number.POSITIVE_INFINITY;
   const outstanding = (orbitId: string): ReviewHold[] => reviews.filter((r) => r.orbitId === orbitId && (r.runId === null || !admittedRuns.has(r.runId)));
-  const guard = (c: Candidate, hostShort: boolean): void => {
+  const guard = (c: Candidate, missing: { code: string; host: boolean }): void => {
     if ((p.now - Date.parse(c.waitingSince)) / 60_000 < p.guardMinutes) return;
     const held = schedulingRank(c.schedulingClass);
-    heldAccounts.set(c.orbitId, Math.min(heldAccounts.get(c.orbitId) ?? Number.POSITIVE_INFINITY, held));
-    if (hostShort) hostHeldRank = Math.min(hostHeldRank, held);
+    const map = heldOf(missing.code) === "storage" ? heldStorage : heldCompute;
+    map.set(c.orbitId, Math.min(map.get(c.orbitId) ?? Number.POSITIVE_INFINITY, held));
+    if (missing.host) hostHeldRank = Math.min(hostHeldRank, held);
   };
   for (;;) {
     const ready = [...queues.entries()].filter(([, q]) => q.length > 0);
@@ -288,8 +302,10 @@ export function decideAdmissions(candidates: readonly Candidate[], accounts: Map
       verdicts.push({ runId: c.runId, orbitId, kind: "wait", code: "employee_running", reason: "Another run of this employee starts first: one run of an employee at a time." });
       continue;
     }
-    if ((heldAccounts.get(orbitId) ?? Number.POSITIVE_INFINITY) <= rank || hostHeldRank <= rank) {
-      verdicts.push({ runId: c.runId, orbitId, kind: "wait", code: "held_for_older", reason: "Capacity freed now is held for an attempt that has waited longer." });
+    const computeBlocked = (heldCompute.get(orbitId) ?? Number.POSITIVE_INFINITY) <= rank || hostHeldRank <= rank;
+    const storageBlocked = c.demand.scratchMiB > 0 && (heldStorage.get(orbitId) ?? Number.POSITIVE_INFINITY) <= rank;
+    if (computeBlocked || storageBlocked) {
+      verdicts.push({ runId: c.runId, orbitId, kind: "wait", code: "held_for_older", reason: HELD_REASON[computeBlocked ? "compute" : "storage"] });
       continue;
     }
     const missingNow = short(c, a, host) ?? heldForReviews(c, a, host, outstanding(orbitId));
@@ -306,6 +322,6 @@ export function decideAdmissions(candidates: readonly Candidate[], accounts: Map
       continue;
     }
     verdicts.push({ runId: c.runId, orbitId, kind: "wait", code: missingNow.code, reason: missingNow.reason });
-    guard(c, missingNow.host);
+    guard(c, missingNow);
   }
 }

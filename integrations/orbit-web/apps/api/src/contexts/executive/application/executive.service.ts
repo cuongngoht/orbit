@@ -425,7 +425,7 @@ export class ExecutiveService {
       if (prior !== null) return prior;
       await this.requireOffice(orbitId);
       const c = await this.conversationOf(orbitId, conversationId, true);
-      const answer = await this.giveIn(actor, owner, c, req.proposalMessageId, req.mission, req.expectedAssignee, key, req.confirmDuplicate);
+      const answer = await this.giveIn(actor, owner, c, req.proposalMessageId, req.mission, req.expectedAssignee, key, req.confirmDuplicate, req.selectedDepartmentIds);
       if (answer.status === 201 || answer.status === 202) await this.idempotency.complete(scope, req, answer);
       return answer;
     });
@@ -433,13 +433,13 @@ export class ExecutiveService {
 
   // Inside the command's transaction: the proposal checked (or the owner's own words kept), the mission made where it
   // goes, linked.
-  private async giveIn(actor: Actor, owner: Owner, c: ConversationRecord, proposalMessageId: string | null, fields: ExecutiveMissionFields, expectedAssignee: ExpectedAssignee, key: string, confirmDuplicate = false): Promise<StoredAnswer> {
+  private async giveIn(actor: Actor, owner: Owner, c: ConversationRecord, proposalMessageId: string | null, fields: ExecutiveMissionFields, expectedAssignee: ExpectedAssignee, key: string, confirmDuplicate = false, selectedDepartmentIds?: string[]): Promise<StoredAnswer> {
     const orbitId = c.orbitId;
     const proposal = proposalMessageId === null ? null : await this.repo.message(orbitId, proposalMessageId, true);
     if (proposalMessageId !== null && (proposal === null || String(proposal.conversation_id) !== c.id || proposal.proposal === null)) throw missing("The proposal");
     if (proposal !== null && proposal.proposal_state === "dismissed") throw conflictWith("proposal_dismissed", "That proposal was set aside: ask the CEO again, or give the work in your own words.");
     if (proposal !== null && proposal.proposal_state === "given") throw conflictWith("proposal_given", "That proposal was given already: follow its mission, or ask the CEO for new work.", { missionId: proposal.mission_id === null ? null : String(proposal.mission_id) });
-    const routed = await this.routed(orbitId, proposal === null ? null : ((proposal.intent as ExecutiveIntent | null) ?? null), fields, confirmDuplicate, actor.command.actor);
+    const routed = await this.routed(orbitId, proposal === null ? null : ((proposal.intent as ExecutiveIntent | null) ?? null), fields, confirmDuplicate, actor.command.actor, selectedDepartmentIds);
     const answer = await this.missions.create(actor, { ...fields, target: routed.target, expectedAssignee, whenBusy: "enqueue" }, key, { kind: "ceo_chat", conversationId: c.id }, null, routed.delegation);
     if (answer.status !== 201 && answer.status !== 202) return answer;
     const missionId = (answer.body as MissionAccepted).missionId;
@@ -458,16 +458,27 @@ export class ExecutiveService {
   // Where a proposal's mission goes -- by the plan the owner confirms by giving it, checked again as the company stands now:
   // a plan that cannot be given now is refused (with what stands in the way), and the same work still open only when the
   // owner says it is not the same. Without a plan (the owner's own words): to the CEO.
-  private async routed(orbitId: string, intent: ExecutiveIntent | null, fields: ExecutiveMissionFields, confirmDuplicate: boolean, by: string): Promise<{ target: MissionTarget; delegation: MissionDelegation | null; department: string | null }> {
+  private async routed(orbitId: string, intent: ExecutiveIntent | null, fields: ExecutiveMissionFields, confirmDuplicate: boolean, by: string, selectedDepartmentIds?: string[]): Promise<{ target: MissionTarget; delegation: MissionDelegation | null; department: string | null }> {
     if (intent === null || !isMissionIntent(intent.kind)) return { target: { kind: "ceo" }, delegation: null, department: null };
-    const problems = await this.plans.problems(orbitId, intent, fields);
+    let effective = intent;
+    if (selectedDepartmentIds !== undefined) {
+      const wanted = new Set(selectedDepartmentIds);
+      const known = new Set(intent.departments.map((d) => d.id));
+      if (selectedDepartmentIds.some((id) => !known.has(id))) throw invalid("invalid_departments", "Every selected department must belong to the proposed plan.");
+      const picked = intent.departments.filter((d) => wanted.has(d.id));
+      if (picked.length === 0) throw invalid("invalid_departments", "Choose at least one department from the proposed plan.");
+      const kind = picked.length === 1 ? "SINGLE_DEPARTMENT_MISSION" : "MULTI_DEPARTMENT_MISSION";
+      const route: MissionTarget = picked.length === 1 ? { kind: "department", departmentId: picked[0]!.id } : { kind: "ceo" };
+      effective = { ...intent, kind, departments: picked, route };
+    }
+    const problems = await this.plans.problems(orbitId, effective, fields);
     const blocking = problems.filter((p) => p.blocking);
     if (blocking.length > 0) throw conflictWith("plan_not_givable", blocking.map((p) => p.message).join(" "), { problems });
     const same = problems.filter((p) => p.code === "duplicate_mission");
     if (same.length > 0 && !confirmDuplicate) throw conflictWith("duplicate_mission", `${same.map((p) => p.message).join(" ")} Give it again, saying it is not the same work, to give it anyway.`, { problems: same });
-    const delegation: MissionDelegation | null = intent.kind === "MULTI_DEPARTMENT_MISSION" ? { departments: intent.departments.map((d) => ({ departmentId: d.id, name: d.name, contribution: d.contribution, deliverable: d.deliverable })), confirmedBy: by, confirmedAt: new Date().toISOString() } : null;
-    const target = routeOf(intent) ?? { kind: "ceo" };
-    return { target, delegation, department: target.kind === "department" ? (intent.departments[0]?.name ?? null) : null };
+    const delegation: MissionDelegation | null = effective.kind === "MULTI_DEPARTMENT_MISSION" ? { departments: effective.departments.map((d) => ({ departmentId: d.id, name: d.name, contribution: d.contribution, deliverable: d.deliverable })), confirmedBy: by, confirmedAt: new Date().toISOString() } : null;
+    const target = routeOf(effective) ?? { kind: "ceo" };
+    return { target, delegation, department: target.kind === "department" ? (effective.departments[0]?.name ?? null) : null };
   }
 
   // The owner's own words, kept as the message the mission came from.

@@ -17,6 +17,7 @@
 // first if anything -- and how much new work is held back for them (PendingReviews.tsx).
 import { Badge, Button, Field, Link, MessageBar, MessageBarBody, Spinner, Tab, TabList, Text, Textarea, makeStyles, mergeClasses, shorthands, tokens } from "@fluentui/react-components";
 import { Clock16Regular } from "@fluentui/react-icons";
+import { FriendlyErrorText } from "../../components/FriendlyError";
 import { ShieldClearIcon } from "../../components/SectionIcons";
 import { INBOX_CATEGORIES, INBOX_KIND_TEXT, NOTICE_KINDS, type ApprovalList, type ApprovalView, type Inbox, type InboxCategory, type InboxCounts, type InboxItem, type MissionDetail } from "@orbit-web/contracts";
 import { useEffect, useState } from "react";
@@ -138,9 +139,7 @@ function Item({ item, go, onDone }: { item: InboxItem; go: Go; onDone: () => voi
           {question.movedUpBy !== null ? ` · ${question.movedUpBy === "" ? t("office.inbox.movedUpByItsLead") : t("office.inbox.movedUpBy", { lead: question.movedUpBy })}` : ""}
         </Text>
       )}
-      <Text size={300} className={o.wrap} style={{ whiteSpace: "pre-wrap" }}>
-        {item.reason}
-      </Text>
+      <FriendlyErrorText raw={item.reason} />
       {waiting && (
         <Callout tone="info" icon={<Clock16Regular />}>
           {t("office.inbox.waiting", { what: waiting })}

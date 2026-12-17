@@ -172,6 +172,14 @@ export class OfficeController {
     return this.employees.detail(actor.command.orbitId, id);
   }
 
+  @Post("employees/:id/sandbox/retry")
+  @HttpCode(HttpStatus.OK)
+  async retrySandbox(@Param("id") id: string, @Req() req: Request): Promise<EmployeeDetail> {
+    const actor = ownerActor();
+    await this.hiring.retrySandbox(actor, id, expectedVersion(req));
+    return this.employees.detail(actor.command.orbitId, id);
+  }
+
   @Post("employees/:id/department")
   @HttpCode(HttpStatus.OK)
   async move(@Param("id") id: string, @Body() body: unknown, @Req() req: Request): Promise<EmployeeDetail> {

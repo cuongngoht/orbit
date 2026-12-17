@@ -1,7 +1,7 @@
 // POLICY DECISIONS: every decision your account's policy made, newest first -- who asked (you, one of your agents,
 // nobody verified), for what, under which revision and override, what it answered and why, and where it is held
 // (boundary, control, runtime). Each is an audit record: its id opens it in the audit timeline.
-import { Button, MessageBar, MessageBarBody, SearchBox, Spinner, Table, TableBody, TableCell, TableHeader, TableHeaderCell, TableRow, Text, makeStyles, tokens } from "@fluentui/react-components";
+import { Button, MessageBar, MessageBarBody, SearchBox, Spinner, Table, TableBody, TableCell, TableHeader, TableHeaderCell, TableRow, Text, makeStyles, mergeClasses, tokens } from "@fluentui/react-components";
 import { DecisionsIcon } from "../../components/SectionIcons";
 import type { DecisionList } from "@orbit-web/contracts";
 import { useState } from "react";
@@ -11,6 +11,7 @@ import { useViewport } from "../../hooks/useViewport";
 import { useI18n, type MessageKey } from "../../i18n";
 import { get } from "../../services/api";
 import { useAppEvent } from "../../services/events/AppEvents";
+import { humanActionDescription, humanActionLabel, humanEnforcement, humanReasonSummary } from "./humanize";
 import { Card, EmptyState, Word, hasEmployeeRef, principalOf, resourceOf, short, useGovernanceNames, useParts, when } from "./parts";
 
 const VERDICTS: ReadonlyArray<{ value: string; labelKey: MessageKey }> = [
@@ -23,11 +24,19 @@ const VERDICTS: ReadonlyArray<{ value: string; labelKey: MessageKey }> = [
 const useStyles = makeStyles({
   table: { minWidth: "960px" },
   nowrap: { whiteSpace: "nowrap" },
-  actionName: { whiteSpace: "nowrap", fontFamily: tokens.fontFamilyMonospace, fontSize: tokens.fontSizeBase200 },
+  actionTitle: { fontWeight: tokens.fontWeightSemibold, overflowWrap: "anywhere" },
+  techCode: { fontFamily: tokens.fontFamilyMonospace, fontSize: tokens.fontSizeBase100, color: tokens.colorNeutralForeground3, overflowWrap: "anywhere" },
   resourceText: { maxWidth: "260px", overflowWrap: "anywhere", fontFamily: tokens.fontFamilyMonospace, fontSize: tokens.fontSizeBase200 },
   whyCell: { display: "flex", flexDirection: "column", alignItems: "flex-start", gap: "4px", minWidth: "240px" },
-  whyText: { whiteSpace: "normal", overflowWrap: "break-word", fontFamily: tokens.fontFamilyMonospace, fontSize: tokens.fontSizeBase200 },
+  whyText: { whiteSpace: "normal", overflowWrap: "break-word" },
   recordBtn: { minHeight: "24px", paddingTop: "1px", paddingBottom: "1px" },
+  verdictBar: {
+    "@media (max-width: 639px)": {
+      display: "grid",
+      gridTemplateColumns: "repeat(2, minmax(0, 1fr))",
+      width: "100%",
+    },
+  },
 });
 
 export function DecisionsPage({ go }: { go: (page: GovernancePage, item?: string | null) => void }) {
@@ -46,11 +55,15 @@ export function DecisionsPage({ go }: { go: (page: GovernancePage, item?: string
     if (q === "") return true;
     const who = principalOf(d.principalType, d.principalId, d.agentId, employeeNames).toLowerCase();
     const resLabel = resourceOf(d.resource, employeeNames, departmentNames).label.toLowerCase();
+    const actionLabel = humanActionLabel(d.action).toLowerCase();
+    const reasonLabel = humanReasonSummary(d.reasonCodes, d.matchedRules).toLowerCase();
     return (
       d.action.toLowerCase().includes(q) ||
+      actionLabel.includes(q) ||
       d.resource.toLowerCase().includes(q) ||
       resLabel.includes(q) ||
       who.includes(q) ||
+      reasonLabel.includes(q) ||
       d.reasonCodes.some((r) => r.toLowerCase().includes(q)) ||
       d.matchedRules.some((r) => r.toLowerCase().includes(q))
     );
@@ -59,10 +72,11 @@ export function DecisionsPage({ go }: { go: (page: GovernancePage, item?: string
     <div className={s.page}>
       <Card
         title={t("governance.decisions.title")}
+        description={t("governance.decisions.subtitle")}
         icon={<DecisionsIcon size={18} />}
         tone="brand"
         actions={
-          <div className={s.row}>
+          <div className={s.row} style={{ width: isMobile ? "100%" : undefined }}>
             <SearchBox
               size="small"
               style={{ width: isMobile ? "100%" : "220px", minWidth: 0 }}
@@ -71,7 +85,7 @@ export function DecisionsPage({ go }: { go: (page: GovernancePage, item?: string
               value={query}
               onChange={(_, d) => setQuery(d.value)}
             />
-            <div className={s.pillBar} role="group" aria-label={t("governance.decisions.verdictAria")}>
+            <div className={mergeClasses(s.pillBar, st.verdictBar)} role="group" aria-label={t("governance.decisions.verdictAria")}>
               {VERDICTS.map((v) => (
                 <Button
                   key={v.value || "all"}
@@ -105,29 +119,33 @@ export function DecisionsPage({ go }: { go: (page: GovernancePage, item?: string
           <div className={s.list}>
             {shown.map((d) => {
               const res = resourceOf(d.resource, employeeNames, departmentNames);
+              const actionTitle = humanActionLabel(d.action);
+              const actionDesc = humanActionDescription(d.action);
               return (
                 <div key={d.eventId} className={s.inset}>
                   <div className={s.between}>
-                    <Text className={st.actionName}>{d.action}</Text>
+                    <Text size={300} className={st.actionTitle} title={actionDesc ?? d.action}>
+                      {actionTitle}
+                    </Text>
                     <Word value={d.verdict} />
                   </div>
                   <Text size={200} className={res.raw !== null ? undefined : st.resourceText} title={res.raw ?? undefined}>
                     {res.label}
                   </Text>
-                <div className={s.row}>
-                  <Text size={200} className={s.muted}>
-                    {when(d.at)} · {principalOf(d.principalType, d.principalId, d.agentId, employeeNames)}
+                  <div className={s.row}>
+                    <Text size={200} className={s.muted}>
+                      {when(d.at)} · {principalOf(d.principalType, d.principalId, d.agentId, employeeNames)}
+                    </Text>
+                    <Word value={d.enforcement} label={humanEnforcement(d.enforcement)} />
+                  </div>
+                  <Text size={200} className={st.whyText}>
+                    {humanReasonSummary(d.reasonCodes, d.matchedRules)}
                   </Text>
-                  <Word value={d.enforcement} />
-                </div>
-                <Text size={200} className={st.whyText}>
-                  {d.reasonCodes.join(", ")}
-                  {d.matchedRules.length > 0 ? ` · ${d.matchedRules.join(", ")}` : ""}
-                </Text>
-                <div>
-                  <Button size="small" shape="circular" appearance="outline" className={st.recordBtn} onClick={() => go("audit", d.eventId)}>
-                    {t("governance.decisions.recordBtn", { id: short(d.eventId.replace(/^evt-/, ""), 8) })}
-                  </Button>
+                  <Text className={st.techCode}>{d.action}</Text>
+                  <div>
+                    <Button size="small" shape="circular" appearance="outline" className={st.recordBtn} onClick={() => go("audit", d.eventId)}>
+                      {t("governance.decisions.recordBtn", { id: short(d.eventId.replace(/^evt-/, ""), 8) })}
+                    </Button>
                   </div>
                 </div>
               );
@@ -149,6 +167,8 @@ export function DecisionsPage({ go }: { go: (page: GovernancePage, item?: string
               <TableBody>
                 {shown.map((d) => {
                   const res = resourceOf(d.resource, employeeNames, departmentNames);
+                  const actionTitle = humanActionLabel(d.action);
+                  const actionDesc = humanActionDescription(d.action);
                   return (
                     <TableRow key={d.eventId}>
                       <TableCell className={st.nowrap}>{when(d.at)}</TableCell>
@@ -156,31 +176,33 @@ export function DecisionsPage({ go }: { go: (page: GovernancePage, item?: string
                         <Text size={200}>{principalOf(d.principalType, d.principalId, d.agentId, employeeNames)}</Text>
                       </TableCell>
                       <TableCell>
-                        <Text className={st.actionName} block>
-                          {d.action}
+                        <Text size={200} className={st.actionTitle} block title={actionDesc ?? d.action}>
+                          {actionTitle}
                         </Text>
                         <Text size={200} className={res.raw !== null ? undefined : st.resourceText} block title={res.raw ?? undefined}>
                           {res.label}
                         </Text>
-                      </TableCell>
-                    <TableCell className={st.nowrap}>
-                      <Word value={d.verdict} />
-                    </TableCell>
-                    <TableCell className={st.nowrap}>
-                      <Word value={d.enforcement} />
-                    </TableCell>
-                    <TableCell>
-                      <div className={st.whyCell}>
-                        <Text size={200} className={st.whyText}>
-                          {d.reasonCodes.join(", ")}
-                          {d.matchedRules.length > 0 ? ` · ${d.matchedRules.join(", ")}` : ""}
+                        <Text className={st.techCode} block>
+                          {d.action}
                         </Text>
-                        <Button size="small" shape="circular" appearance="outline" className={st.recordBtn} onClick={() => go("audit", d.eventId)}>
-                          {t("governance.decisions.recordBtn", { id: short(d.eventId.replace(/^evt-/, ""), 8) })}
-                        </Button>
-                      </div>
-                    </TableCell>
-                  </TableRow>
+                      </TableCell>
+                      <TableCell className={st.nowrap}>
+                        <Word value={d.verdict} />
+                      </TableCell>
+                      <TableCell className={st.nowrap}>
+                        <Word value={d.enforcement} label={humanEnforcement(d.enforcement)} />
+                      </TableCell>
+                      <TableCell>
+                        <div className={st.whyCell}>
+                          <Text size={200} className={st.whyText} title={[...d.reasonCodes, ...d.matchedRules].join(" · ")}>
+                            {humanReasonSummary(d.reasonCodes, d.matchedRules)}
+                          </Text>
+                          <Button size="small" shape="circular" appearance="outline" className={st.recordBtn} onClick={() => go("audit", d.eventId)}>
+                            {t("governance.decisions.recordBtn", { id: short(d.eventId.replace(/^evt-/, ""), 8) })}
+                          </Button>
+                        </div>
+                      </TableCell>
+                    </TableRow>
                   );
                 })}
               </TableBody>

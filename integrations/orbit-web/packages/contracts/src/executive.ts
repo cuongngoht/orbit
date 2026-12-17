@@ -289,6 +289,8 @@ export interface ExecutiveMissionRequest {
   mission: ExecutiveMissionFields;
   expectedAssignee: ExpectedAssignee;
   confirmDuplicate?: boolean;
+  // Optional owner override of the proposed plan's departments (subset of the proposal's department ids, >= 1).
+  selectedDepartmentIds?: string[];
 }
 
 const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
@@ -324,9 +326,19 @@ export function checkMissionFields(v: unknown): Checked<ExecutiveMissionFields> 
 
 export function checkExecutiveMission(body: unknown): Checked<ExecutiveMissionRequest> {
   if (!isRecord(body)) return NOT_OBJECT;
-  const errors = Object.keys(body).filter((k) => !["proposalMessageId", "mission", "expectedAssignee", "confirmDuplicate"].includes(k)).map((k) => `${k} is not a field of this request`);
+  const errors = Object.keys(body).filter((k) => !["proposalMessageId", "mission", "expectedAssignee", "confirmDuplicate", "selectedDepartmentIds"].includes(k)).map((k) => `${k} is not a field of this request`);
   if (!(body.proposalMessageId === null || body.proposalMessageId === undefined || isWorkforceId(body.proposalMessageId))) errors.push("proposalMessageId must be a message id or null");
   if (!(body.confirmDuplicate === undefined || typeof body.confirmDuplicate === "boolean")) errors.push("confirmDuplicate must be true or false");
+  let selectedDepartmentIds: string[] | undefined;
+  if (body.selectedDepartmentIds !== undefined) {
+    if (!Array.isArray(body.selectedDepartmentIds) || body.selectedDepartmentIds.length === 0 || body.selectedDepartmentIds.length > INTENT_LIMITS.departments || !body.selectedDepartmentIds.every((id) => isWorkforceId(id))) {
+      errors.push(`selectedDepartmentIds must be 1-${INTENT_LIMITS.departments} department ids`);
+    } else {
+      const unique = [...new Set(body.selectedDepartmentIds as string[])];
+      if (unique.length !== body.selectedDepartmentIds.length) errors.push("selectedDepartmentIds must not contain duplicates");
+      else selectedDepartmentIds = unique;
+    }
+  }
   const mission = checkMissionFields(body.mission);
   if (!mission.ok) errors.push(...mission.errors);
   const e = body.expectedAssignee;
@@ -334,7 +346,16 @@ export function checkExecutiveMission(body: unknown): Checked<ExecutiveMissionRe
   if (!expected) errors.push("expectedAssignee must be { employeeId, appointmentId, appointmentRevision }: who the owner saw responsible");
   if (errors.length > 0 || !mission.ok) return { ok: false, errors };
   const x = e as { employeeId: string; appointmentId: string | null; appointmentRevision: number | null };
-  return { ok: true, value: { proposalMessageId: (body.proposalMessageId as string | null | undefined) ?? null, mission: mission.value, expectedAssignee: { employeeId: x.employeeId, appointmentId: x.appointmentId, appointmentRevision: x.appointmentRevision }, confirmDuplicate: body.confirmDuplicate === true } };
+  return {
+    ok: true,
+    value: {
+      proposalMessageId: (body.proposalMessageId as string | null | undefined) ?? null,
+      mission: mission.value,
+      expectedAssignee: { employeeId: x.employeeId, appointmentId: x.appointmentId, appointmentRevision: x.appointmentRevision },
+      confirmDuplicate: body.confirmDuplicate === true,
+      ...(selectedDepartmentIds !== undefined ? { selectedDepartmentIds } : {}),
+    },
+  };
 }
 
 // ---- staffing: a hiring request, the CEO's plan, what was carried out -------------------------------------------------

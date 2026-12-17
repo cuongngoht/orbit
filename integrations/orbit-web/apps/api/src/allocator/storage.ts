@@ -107,7 +107,7 @@ export class WorkforceStorage {
   // An employee's own data, as the employee: nothing else mounted, no network, no capability. `employee` names whose
   // areas it mounts (its directory), held while a worker of theirs may still be running; null for one that writes
   // only a file of its own (a probe).
-  async worker(employee: string | null, mounts: VolumeMount[], cmd: string[], stdin: Buffer | null = null, timeoutMs = 600_000): Promise<ExecOutcome> {
+  async worker(employee: string | null, mounts: VolumeMount[], cmd: string[], stdin: Buffer | readonly Buffer[] | null = null, timeoutMs = 600_000): Promise<ExecOutcome> {
     if (employee !== null) await this.goneBefore(employee);
     try {
       return await runOnce(this.engine, this.names.prefix, storageWorkerBody({ image: this.config.images.workstation, prefix: this.names.prefix, mounts }), cmd, { stdin, timeoutMs, maxOutputBytes: 16 * 1024 * 1024, user: `${TOOL_PLANE.uid}:${TOOL_PLANE.gid}` });

@@ -3,7 +3,7 @@
 // the departments the CEO chose and what stands in the way, 0.8.2), what an answer is (the records it stands on, the
 // missions it follows up, a change only a person makes), and a mission given from the conversation, followed live from
 // its own record.
-import { Badge, Button, Field, Input, Link, MessageBar, MessageBarBody, Spinner, Text, Textarea, makeStyles, tokens } from "@fluentui/react-components";
+import { Badge, Button, Checkbox, Field, Input, Link, MessageBar, MessageBarBody, Spinner, Text, Textarea, makeStyles, tokens } from "@fluentui/react-components";
 import { Briefcase20Regular, Checkmark16Regular, DataBarVertical20Regular, Lightbulb20Regular } from "@fluentui/react-icons";
 import { checkMissionFields, type ExecutiveIntent, type ExecutiveMessage, type ExecutiveReport, type ExpectedAssignee, type MissionDetail, type MissionTarget, type MissionTargetPreview } from "@orbit-web/contracts";
 import { useEffect, useRef, useState } from "react";
@@ -20,6 +20,7 @@ const useStyles = makeStyles({
   muted: { color: tokens.colorNeutralForeground3 },
   facts: { display: "grid", gridTemplateColumns: "minmax(120px, max-content) 1fr", columnGap: "12px", rowGap: "4px" },
   items: { display: "flex", flexDirection: "column", gap: "6px", margin: 0, paddingLeft: "18px" },
+  checkItems: { display: "flex", flexDirection: "column", gap: "4px", margin: 0, padding: 0, listStyleType: "none" },
   row: { display: "flex", gap: "8px", flexWrap: "wrap", alignItems: "center" },
   grid: { display: "grid", gap: "8px" },
 });
@@ -79,9 +80,26 @@ export function MissionProposalCard({ conversationId, message, canAssign, onGive
   const s = useStyles();
   const p = message.proposal;
   const intent = message.intent;
-  const route: MissionTarget = intent?.route ?? { kind: "ceo" };
+  const proposedDepts = intent?.departments ?? [];
+  const [selectedDeptIds, setSelectedDeptIds] = useState<string[]>(() => proposedDepts.map((d) => d.id));
+  const activeDeptIds = proposedDepts.length > 0 ? selectedDeptIds.filter((id) => proposedDepts.some((d) => d.id === id)) : [];
+  const selectedDepts = proposedDepts.filter((d) => activeDeptIds.includes(d.id));
+  const narrowed = proposedDepts.length > 1 && selectedDepts.length > 0 && selectedDepts.length < proposedDepts.length;
+  const route: MissionTarget =
+    proposedDepts.length > 0 && selectedDepts.length > 0
+      ? selectedDepts.length === 1
+        ? { kind: "department", departmentId: selectedDepts[0]!.id }
+        : { kind: "ceo" }
+      : (intent?.route ?? { kind: "ceo" });
   const routeKey = route.kind === "department" ? `department:${route.departmentId}` : route.kind;
-  const department = route.kind === "department" ? (intent?.departments.find((d) => d.id === route.departmentId) ?? null) : null;
+  const department = route.kind === "department" ? (selectedDepts.find((d) => d.id === route.departmentId) ?? proposedDepts.find((d) => d.id === route.departmentId) ?? null) : null;
+  const toggleDepartment = (deptId: string, checked: boolean) => {
+    setSelectedDeptIds((prev) => {
+      if (checked) return prev.includes(deptId) ? prev : [...prev, deptId];
+      if (prev.length <= 1) return prev;
+      return prev.filter((id) => id !== deptId);
+    });
+  };
   const [duplicate, setDuplicate] = useState<string | null>(null);
   const [title, setTitle] = useState(p?.title ?? "");
   const [goal, setGoal] = useState(p?.goal ?? "");
@@ -136,7 +154,13 @@ export function MissionProposalCard({ conversationId, message, canAssign, onGive
       setProblem(checked.errors.join("; "));
       return;
     }
-    const body = { proposalMessageId: message.id, mission: checked.value, expectedAssignee: expected, ...(notSame ? { confirmDuplicate: true } : {}) };
+    const body = {
+      proposalMessageId: message.id,
+      mission: checked.value,
+      expectedAssignee: expected,
+      ...(notSame ? { confirmDuplicate: true } : {}),
+      ...(narrowed ? { selectedDepartmentIds: selectedDepts.map((d) => d.id) } : {}),
+    };
     const text = JSON.stringify(body);
     const key = sent.current?.body === text ? sent.current.key : newIdempotencyKey();
     sent.current = { body: text, key };
@@ -199,12 +223,16 @@ export function MissionProposalCard({ conversationId, message, canAssign, onGive
           {t("executive.proposal.repositories", { names: p.repositories.map((r) => (r.branch === null ? r.id : `${r.id} (${r.branch})`)).join(", ") })}
         </Text>
       )}
-      {intent !== null && intent.departments.length > 0 && <PlanDepartments intent={intent} />}
-      {intent?.problems.map((x) => (
-        <MessageBar key={`${x.code}-${x.departmentId ?? ""}-${x.missionId ?? ""}`} intent={x.blocking ? "warning" : "info"} layout="multiline">
-          <MessageBarBody>{x.message}</MessageBarBody>
-        </MessageBar>
-      ))}
+      {intent !== null && intent.departments.length > 0 && (
+        <PlanDepartments intent={intent} selectedIds={activeDeptIds} onToggle={toggleDepartment} />
+      )}
+      {intent?.problems
+        .filter((x) => x.departmentId === null || activeDeptIds.includes(x.departmentId))
+        .map((x) => (
+          <MessageBar key={`${x.code}-${x.departmentId ?? ""}-${x.missionId ?? ""}`} intent={x.blocking ? "warning" : "info"} layout="multiline">
+            <MessageBarBody>{x.message}</MessageBarBody>
+          </MessageBar>
+        ))}
       {preview === null && open && <Spinner size="tiny" label={t("executive.proposal.checking")} />}
       {preview !== null && responsible !== null && (
         <Text size={200} className={s.muted}>
@@ -240,21 +268,46 @@ export function MissionProposalCard({ conversationId, message, canAssign, onGive
 }
 
 // The departments a plan chose, each with its own contribution and deliverable, and why the CEO chose them.
-function PlanDepartments({ intent }: { intent: ExecutiveIntent }) {
+// When multiple departments are proposed, the owner can uncheck any unneeded ones before giving the mission.
+function PlanDepartments({ intent, selectedIds, onToggle }: { intent: ExecutiveIntent; selectedIds: readonly string[]; onToggle: (id: string, checked: boolean) => void }) {
   const { t } = useI18n();
   const s = useStyles();
+  const selectable = intent.departments.length > 1;
   return (
     <div className={s.grid}>
       <Text size={200} weight="semibold">
-        {intent.kind === "MULTI_DEPARTMENT_MISSION" ? t("executive.proposal.planMulti") : t("executive.proposal.planSingle")}
+        {selectedIds.length > 1 ? t("executive.proposal.planMulti") : t("executive.proposal.planSingle")}
       </Text>
-      <ul className={s.items}>
-        {intent.departments.map((d) => (
-          <li key={d.id}>
-            <Text size={200}>{t("executive.proposal.planDepartment", { name: d.name, contribution: d.contribution, deliverable: d.deliverable })}</Text>
-          </li>
-        ))}
-      </ul>
+      {selectable && (
+        <Text size={200} className={s.muted}>
+          {t("executive.proposal.planSelectHint")}
+        </Text>
+      )}
+      {selectable ? (
+        <ul className={s.checkItems}>
+          {intent.departments.map((d) => {
+            const checked = selectedIds.includes(d.id);
+            return (
+              <li key={d.id}>
+                <Checkbox
+                  checked={checked}
+                  disabled={checked && selectedIds.length <= 1}
+                  onChange={(_, data) => onToggle(d.id, data.checked === true)}
+                  label={t("executive.proposal.planDepartment", { name: d.name, contribution: d.contribution, deliverable: d.deliverable })}
+                />
+              </li>
+            );
+          })}
+        </ul>
+      ) : (
+        <ul className={s.items}>
+          {intent.departments.map((d) => (
+            <li key={d.id}>
+              <Text size={200}>{t("executive.proposal.planDepartment", { name: d.name, contribution: d.contribution, deliverable: d.deliverable })}</Text>
+            </li>
+          ))}
+        </ul>
+      )}
       {intent.rationale !== null && (
         <Text size={200} className={s.muted}>
           {t("executive.proposal.rationale", { text: intent.rationale })}

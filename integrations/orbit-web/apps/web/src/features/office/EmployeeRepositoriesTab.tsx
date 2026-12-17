@@ -15,6 +15,7 @@ import type { OfficePage } from "../../hooks/useHashRoute";
 import { useResource } from "../../hooks/useResource";
 import { useI18n, type MessageKey } from "../../i18n";
 import { bytesText, sizeText } from "../resources/format";
+import { FriendlyErrorText } from "../../components/FriendlyError";
 import { office } from "./api";
 import { AsOf, Callout, EmptyState, ProblemBar, short, useAction, useOfficeStyles, when } from "./parts";
 
@@ -224,7 +225,11 @@ function LineView({ l, go }: { l: ManagedRepository; go: Go }) {
             : t("office.managedRepos.broughtInFor", { at: when(l.provenance.createdAt), assignment: short(l.provenance.firstAssignmentId, 8) })}
         </Fact>
       </dl>
-      {l.lastError !== null && <Callout tone="danger">{t("office.managedRepos.lastError", { error: l.lastError })}</Callout>}
+      {l.lastError !== null && (
+        <Callout tone="danger">
+          <FriendlyErrorText raw={l.lastError} prefix="Last error: " />
+        </Callout>
+      )}
       {l.versions.length === 0 ? (
         <Text size={200} className={o.muted}>
           {t("office.managedRepos.noVersions")}
@@ -278,9 +283,16 @@ function CopyCard({ e, c, go, onChanged, onRemove }: { e: EmployeeDetail; c: Cop
         </div>
       </div>
       {syncWhy !== null && (
-        <Text size={200} className={o.muted} role="note">
-          {syncWhy}
-        </Text>
+        <div className={o.row} role="note">
+          <Text size={200} className={o.muted}>
+            {syncWhy}
+          </Text>
+          {e.sandbox.state === "FAILED" && (
+            <Link inline onClick={() => go("employee", e.id, "resources")}>
+              {t("office.employee.retrySandbox")}
+            </Link>
+          )}
+        </div>
       )}
       <ProblemBar problem={act.problem} />
       {c.lines.map((l) => (

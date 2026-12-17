@@ -29,8 +29,8 @@ import type { TurnTask } from "./turn-tasks.js";
 
 // A department a new department's hires are checked against before it exists.
 const NOT_YET = "00000000-0000-4000-8000-000000000000";
-// What a lead may engage while it works (ADR 0061: assistants), as every new profile.
-const ASSISTANTS = 2;
+// Only managers get a temporary assistant slot by default (1); regular members get 0.
+const MANAGER_ASSISTANTS = 1;
 
 const outcomeOf = (problems: string[]): StaffingOutcome => ({ hired: [], departmentsCreated: [], appointed: [], problems });
 const firstLine = (s: string, max = 200): string => {
@@ -119,7 +119,7 @@ export class StaffingRunner implements TurnTask {
     return {
       name: h.name,
       departmentId,
-      profile: { title: h.title, duties: h.duties, instructions: h.instructions, skills: h.skills, languages: h.languages, knowledge: [], execution: req.execution, handoffStandard: "", reportingRule: "", canDelegate: h.role === "manager", maxAssistants: ASSISTANTS, canHirePermanent: false },
+      profile: { title: h.title, duties: h.duties, instructions: h.instructions, skills: h.skills, languages: h.languages, knowledge: [], execution: req.execution, handoffStandard: "", reportingRule: "", canDelegate: h.role === "manager", maxAssistants: h.role === "manager" ? MANAGER_ASSISTANTS : 0, canHirePermanent: false },
       resources: req.resources,
     };
   }

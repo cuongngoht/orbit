@@ -280,7 +280,7 @@
   "resources.storage.colCategory": "Category",
   "resources.storage.colCommitted": "Committed",
   "resources.storage.colUsed": "Used",
-  "resources.storage.hint": "Committed is what quotas promise (desks, caches, team rooms) and what admitted work holds for scratch; used is what was measured.",
+  "resources.storage.hint": "Committed is the maximum quota reserved for employee desks, caches, active workspaces, and team rooms so they cannot overrun the host disk. Actual used is the real disk space written so far.",
   "resources.asOf": "Data as of {when}.",
 
   "accessLink.title": "Access link",

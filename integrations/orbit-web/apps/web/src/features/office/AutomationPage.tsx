@@ -5,7 +5,9 @@
 // address (#/office/automation/<page>).
 import { Button, makeStyles, mergeClasses, shorthands, tokens } from "@fluentui/react-components";
 import type { AuthAccount } from "@orbit-web/contracts";
+import { MobileSectionSelect } from "../../components/MobileSectionSelect";
 import { AUTOMATION_PAGES, isAutomationPage, type AutomationPage as Place, type OfficeGo, type OfficeKeep, type OfficeParams } from "../../hooks/useHashRoute";
+import { useViewport } from "../../hooks/useViewport";
 import { useI18n, type MessageKey } from "../../i18n";
 import { DestinationsPage } from "./DestinationsPage";
 import { GrantsPage } from "./GrantsPage";
@@ -77,16 +79,28 @@ export function AutomationPage({
   const { t } = useI18n();
   const o = useOfficeStyles();
   const s = useStyles();
+  const { isMobile } = useViewport();
   const place: Place = isAutomationPage(item ?? undefined) ? (item as Place) : "schedules";
   return (
     <div className={o.page}>
-      <nav className={s.track} aria-label={t("office.automation.navAria")}>
-        {AUTOMATION_PAGES.map((p) => (
-          <Button key={p} size="small" appearance="subtle" className={mergeClasses(s.tab, p === place && s.tabOn)} aria-current={p === place ? "page" : undefined} onClick={() => go("automation", p)}>
-            {t(AUTOMATION_LABELS[p])}
-          </Button>
-        ))}
-      </nav>
+      {isMobile ? (
+        <nav aria-label={t("office.automation.navAria")}>
+          <MobileSectionSelect
+            value={place}
+            ariaLabel={t("office.automation.navAria")}
+            options={AUTOMATION_PAGES.map((p) => ({ value: p, label: t(AUTOMATION_LABELS[p]) }))}
+            onChange={(p) => go("automation", p)}
+          />
+        </nav>
+      ) : (
+        <nav className={s.track} aria-label={t("office.automation.navAria")}>
+          {AUTOMATION_PAGES.map((p) => (
+            <Button key={p} size="small" appearance="subtle" className={mergeClasses(s.tab, p === place && s.tabOn)} aria-current={p === place ? "page" : undefined} onClick={() => go("automation", p)}>
+              {t(AUTOMATION_LABELS[p])}
+            </Button>
+          ))}
+        </nav>
+      )}
       <AutomationPlace place={place} tab={tab} params={params} opened={opened} go={go} keep={keep} account={account} />
     </div>
   );

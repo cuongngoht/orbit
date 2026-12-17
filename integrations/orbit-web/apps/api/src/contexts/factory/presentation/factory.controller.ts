@@ -6,6 +6,7 @@
 //   PATCH  /api/factory/engineer                       Owner runtime/model/effort/resource reconfiguration (If-Match)
 //   POST   /api/factory/suspend                        Owner suspension (stops new work, settles attempt, closes tool door)
 //   POST   /api/factory/resume                         Owner explicit resumption
+//   POST   /api/factory/disable                        Owner disables optional Software Factory (reversible via provision)
 //   GET    /api/factory/bindings                       List account project bindings
 //   POST   /api/factory/bindings                       Create versioned project binding
 //   PATCH  /api/factory/bindings/:id                   Update project binding (If-Match)
@@ -100,6 +101,12 @@ export class FactoryController {
   @HttpCode(HttpStatus.OK)
   resume(@Body() body: unknown): Promise<FactoryReadinessView> {
     return this.provisioning.resume(ownerActor(), body);
+  }
+
+  @Post("disable")
+  @HttpCode(HttpStatus.OK)
+  disable(@Body() body: unknown): Promise<FactoryReadinessView> {
+    return this.provisioning.disable(ownerActor(), body);
   }
 
   // ---- project bindings --------------------------------------------------------------------------------------------

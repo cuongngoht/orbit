@@ -189,16 +189,12 @@ export class OfficeService {
         throw conflictWith("governance_not_ready", "The account's policy in effect no longer reads as valid, so nothing can be decided: publish a valid revision in Governance → Policy first.");
       await this.governance.authorize(actor, "office.department.manage", orbitId, { account: orbitId });
       const existing = await this.offices.get(orbitId);
-      if (existing !== null) {
-        await this.ensureBuiltInFactory(actor, new Date().toISOString());
-        return existing;
-      }
+      if (existing !== null) return existing;
       const activation = activationOf((await this.connections.all(orbitId)).map(usesOf));
       if (!activation.ready) throw conflictWith("connection_required", activation.reason ?? "Connect an AI CLI first (Settings → AI Connections).", { where: activation.where, uses: activation.uses });
       await this.resources.budget(orbitId);
       const at = new Date().toISOString();
       const { office, created } = await this.offices.ensure(orbitId, randomUUID(), name, actor.command.actor, at);
-      await this.ensureBuiltInFactory(actor, at);
       if (!created) return office;
       await this.outbox.append(actor.command, [{ type: "OfficeSetUp", aggregateType: "office", aggregateId: office.id, aggregateVersion: 1, payload: { name: office.name } }]);
       await this.outbox.touched(orbitId, ["roster"]);
@@ -206,7 +202,7 @@ export class OfficeService {
         .filter(([, ok]) => ok)
         .map(([use]) => use)
         .join(", ");
-      await this.governance.recorded(actor, "office.setup", "office", office.id, 1, `activated with built-in Software Factory; a connection usable for ${usable}`);
+      await this.governance.recorded(actor, "office.setup", "office", office.id, 1, `activated; a connection usable for ${usable}`);
       return office;
     });
   }
@@ -224,7 +220,7 @@ export class OfficeService {
     );
     const pos = await this.db.one("SELECT id FROM factory.positions WHERE account_id = $1 AND position_kind = 'SOFTWARE_FACTORY_ENGINEER'", [orbitId]);
     if (created) {
-      await this.outbox.append(actor.command, [{ type: "DepartmentCreated", aggregateType: "department", aggregateId: department.id, aggregateVersion: 1, payload: { name: department.name, systemKind: FACTORY_SYSTEM_KIND } }]);
+      await this.outbox.append(actor.command, [{ type: "DepartmentCreated", aggregateType: "department", aggregateId: department.id, aggregateVersion: department.version, payload: { name: department.name, systemKind: FACTORY_SYSTEM_KIND } }]);
     }
     return { department, positionId: String(pos?.id ?? posId), created };
   }
@@ -269,12 +265,14 @@ export class OfficeService {
     return this.governance.command(actor, "department.archive", id, async () => {
       await this.governance.authorize(actor, "office.department.manage", actor.command.orbitId, { account: actor.command.orbitId });
       const d = await this.department(actor.command.orbitId, id, "update");
-      if (d.systemKind !== null) throw conflictWith("system_department_protected", `The built-in ${d.name} department cannot be archived.`);
       if (d.archivedAt !== null) throw conflictWith("department_archived", "This department is already archived.");
       if (d.version !== expectedVersion) throw stale("This department changed since it was read: read it again.");
       const manager = await this.appointments.incumbent(actor.command.orbitId, { role: "manager", departmentId: id });
-      if (manager !== null) throw conflictWith("department_has_manager", "This department has a manager: revoke (or end) the appointment before archiving it -- a manager is never moved out by an archive.", { appointmentId: manager.id });
       const members = await this.employees.inDepartment(actor.command.orbitId, id);
+      if (d.systemKind === FACTORY_SYSTEM_KIND && (manager !== null || members.length > 0)) {
+        throw conflictWith("factory_use_disable", "Software Factory currently has an engineer configured: disable Software Factory from Factory settings instead of moving members out.");
+      }
+      if (manager !== null) throw conflictWith("department_has_manager", "This department has a manager: revoke (or end) the appointment before archiving it -- a manager is never moved out by an archive.", { appointmentId: manager.id });
       if (members.length > 0 && req.moveTo === undefined) throw conflictWith("department_not_empty", `This department still has ${members.length} employee(s): choose where they go first (another department, or Unassigned).`, { members: members.length });
       const at = new Date().toISOString();
       if (req.moveTo !== undefined && req.moveTo !== null) {

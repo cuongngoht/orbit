@@ -410,9 +410,84 @@ describe("F11 Software Factory UX & Accessibility", () => {
     await waitFor(() => expect(fetchMock).toHaveBeenCalledWith(expect.stringContaining("/api/factory/engineer"), expect.objectContaining({ method: "POST" })));
   });
 
+  it("hides FactoryOfficeCard cleanly when Software Factory is UNPROVISIONED (optional module turned off)", async () => {
+    const fetchMock = vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+      const url = String(input);
+      if (url.endsWith("/api/factory/readiness")) {
+        return jsonResponse({ ...READY_FACTORY, status: "UNPROVISIONED", departmentId: null, employeeId: null, headcount: 0 });
+      }
+      return jsonResponse({});
+    });
+
+    const { container } = wrap(<FactoryOfficeCard go={vi.fn()} />);
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledWith(expect.stringContaining("/api/factory/readiness"), expect.anything()));
+    expect(screen.queryByRole("heading", { name: "Software Factory" })).toBeNull();
+    expect(container.textContent).toBe("");
+    // Must not fetch metrics or orders when turned off.
+    expect(fetchMock).not.toHaveBeenCalledWith(expect.stringContaining("/api/factory/metrics"), expect.anything());
+    expect(fetchMock).not.toHaveBeenCalledWith(expect.stringContaining("/api/factory/orders"), expect.anything());
+  });
+
+  it("allows disabling Software Factory from FactoryOfficeCard with confirmation", async () => {
+    let disabled = false;
+    const fetchMock = vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+      const url = String(input);
+      if (url.endsWith("/api/factory/readiness")) {
+        return jsonResponse(disabled ? { ...READY_FACTORY, status: "UNPROVISIONED", departmentId: null, employeeId: null, headcount: 0 } : READY_FACTORY);
+      }
+      if (url.endsWith("/api/factory/disable") && init?.method === "POST") {
+        disabled = true;
+        return jsonResponse({ ...READY_FACTORY, status: "UNPROVISIONED", departmentId: null, employeeId: null, headcount: 0 });
+      }
+      if (url.endsWith("/api/factory/metrics")) return jsonResponse(null, 404);
+      if (url.endsWith("/api/factory/orders")) return jsonResponse([]);
+      return jsonResponse({});
+    });
+
+    wrap(<FactoryOfficeCard go={vi.fn()} />);
+    await waitFor(() => expect(screen.getByRole("button", { name: "Disable Factory" })).toBeTruthy());
+    fireEvent.click(screen.getByRole("button", { name: "Disable Factory" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Confirm disable" }));
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledWith(expect.stringContaining("/api/factory/disable"), expect.objectContaining({ method: "POST" })));
+    await waitFor(() => expect(screen.queryByRole("heading", { name: "Software Factory" })).toBeNull());
+  });
+
+  it("renders FactoryGovernancePanel as a compact opt-in card when UNPROVISIONED and enables via POST /api/factory/provision", async () => {
+    let enabled = false;
+    const fetchMock = vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+      const url = String(input);
+      if (url.endsWith("/api/factory/readiness")) {
+        return jsonResponse(
+          enabled
+            ? { ...READY_FACTORY, status: "SETUP_REQUIRED", employeeId: null, headcount: 0 }
+            : { ...READY_FACTORY, status: "UNPROVISIONED", departmentId: null, employeeId: null, headcount: 0 },
+        );
+      }
+      if (url.endsWith("/api/factory/provision") && init?.method === "POST") {
+        enabled = true;
+        return jsonResponse({ created: true, positionId: "pos-1" });
+      }
+      if (url.endsWith("/api/factory/bindings")) return jsonResponse([]);
+      if (url.endsWith("/api/factory/capabilities")) return jsonResponse([]);
+      if (url.endsWith("/api/factory/pipelines")) return jsonResponse([]);
+      if (url.endsWith("/api/factory/databases")) return jsonResponse([]);
+      return jsonResponse({});
+    });
+
+    wrap(<FactoryGovernancePanel />);
+    await waitFor(() => expect(screen.getByRole("heading", { name: "Software Factory (Optional)" })).toBeTruthy());
+    expect(screen.getByText("Off")).toBeTruthy();
+    expect(fetchMock).not.toHaveBeenCalledWith(expect.stringContaining("/api/factory/bindings"), expect.anything());
+
+    fireEvent.click(screen.getByRole("button", { name: "Enable Software Factory" }));
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledWith(expect.stringContaining("/api/factory/provision"), expect.objectContaining({ method: "POST" })));
+    await waitFor(() => expect(screen.getByRole("heading", { name: /Software Factory Bindings, Databases, Pipelines/ })).toBeTruthy());
+  });
+
   it("renders FactoryGovernancePanel cleanly even when empty with binding, database & pipeline creation triggers", async () => {
     vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
       const url = String(input);
+      if (url.endsWith("/api/factory/readiness")) return jsonResponse(READY_FACTORY);
       if (url.endsWith("/api/factory/bindings")) return jsonResponse([]);
       if (url.endsWith("/api/factory/capabilities")) return jsonResponse([]);
       if (url.endsWith("/api/factory/pipelines")) return jsonResponse([]);
@@ -430,6 +505,7 @@ describe("F11 Software Factory UX & Accessibility", () => {
   it("renders FactoryGovernancePanel capability registry, pipelines & DB attestation and ApprovalCard durable dispatch intent note", async () => {
     vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
       const url = String(input);
+      if (url.endsWith("/api/factory/readiness")) return jsonResponse(READY_FACTORY);
       if (url.endsWith("/api/factory/capabilities")) {
         return jsonResponse([
           {
@@ -564,6 +640,7 @@ describe("F11 Software Factory UX & Accessibility", () => {
   it("renders Software Factory Default Orbit Profile with auto-approved full access and auto-PR badges in FactoryGovernancePanel", async () => {
     vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
       const url = String(input);
+      if (url.endsWith("/api/factory/readiness")) return jsonResponse(READY_FACTORY);
       if (url.endsWith("/api/factory/bindings")) return jsonResponse([]);
       if (url.endsWith("/api/factory/capabilities")) return jsonResponse([]);
       if (url.endsWith("/api/factory/pipelines")) return jsonResponse([]);

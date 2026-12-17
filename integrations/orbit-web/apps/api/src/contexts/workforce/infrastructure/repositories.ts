@@ -154,11 +154,33 @@ export class DepartmentRepository {
     return row === null ? null : departmentOf(row);
   }
 
-  // Idempotently provisions a built-in system department without hijacking any ordinary department whose display name
-  // collides with `defaultName`.
+  // Idempotently provisions (or re-enables an archived) built-in system department without hijacking any ordinary
+  // department whose display name collides with `defaultName`.
   async ensureSystem(orbitId: string, id: string, kind: SystemDepartmentKind, defaultName: string, responsibilities: string, at: string): Promise<{ department: DepartmentRecord; created: boolean }> {
-    const existing = await this.findBySystemKind(orbitId, kind, "share");
-    if (existing !== null) return { department: existing, created: false };
+    const existing = await this.findBySystemKind(orbitId, kind, "update");
+    if (existing !== null && existing.archivedAt === null) return { department: existing, created: false };
+    if (existing !== null && existing.archivedAt !== null) {
+      const candidates = [existing.name, defaultName, `${defaultName} (Built-in)`, ...Array.from({ length: 20 }, (_, i) => `${defaultName} (Built-in ${i + 2})`)];
+      const uniqueCandidates = [...new Set(candidates)];
+      for (const candidate of uniqueCandidates) {
+        try {
+          const restored = await this.db.tx(async () =>
+            this.db.one(
+              `UPDATE workforce.departments
+                  SET name = $3, archived_at = NULL, updated_at = $4, version = version + 1
+                WHERE account_id = $1 AND id = $2
+                RETURNING *`,
+              [orbitId, existing.id, candidate, at],
+            ),
+          );
+          if (restored !== null) return { department: departmentOf(restored), created: true };
+        } catch (err) {
+          if (pgCode(err) === UNIQUE_VIOLATION) continue;
+          throw err;
+        }
+      }
+      throw conflictWith("department_name_taken", `Unable to allocate a unique display name to restore ${kind}.`);
+    }
     const candidates = [defaultName, `${defaultName} (Built-in)`, ...Array.from({ length: 20 }, (_, i) => `${defaultName} (Built-in ${i + 2})`)];
     for (const candidate of candidates) {
       try {
@@ -173,7 +195,7 @@ export class DepartmentRepository {
         );
         if (inserted !== null) return { department: departmentOf(inserted), created: true };
         const raced = await this.findBySystemKind(orbitId, kind);
-        if (raced !== null) return { department: raced, created: false };
+        if (raced !== null && raced.archivedAt === null) return { department: raced, created: false };
       } catch (err) {
         if (pgCode(err) === UNIQUE_VIOLATION) continue;
         throw err;

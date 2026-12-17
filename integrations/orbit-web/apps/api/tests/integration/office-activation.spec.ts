@@ -93,8 +93,8 @@ describe("activating a company: empty, after a usable AI connection, once", () =
     assert.equal(roster.office?.id, (one.body as Office).id);
     assert.deepEqual(
       [roster.departments.length, roster.departments.filter((d) => d.systemKind === null).length, roster.departments.filter((d) => d.systemKind === "SOFTWARE_FACTORY").length, roster.employees.length],
-      [1, 0, 1, 0],
-      "built-in Software Factory department provisioned atomically; zero business departments and zero employees",
+      [0, 0, 0, 0],
+      "company starts genuinely empty: zero business departments, optional Software Factory not auto-provisioned, zero employees",
     );
     assert.equal(Number((await h.sql("SELECT count(*) AS n FROM workforce.missions WHERE account_id = $1", [accountId]))[0]?.n), 0, "no mission");
     assert.equal((await h.sql("SELECT account_id FROM workforce.budgets WHERE account_id = $1", [accountId])).length, 1, "the budget is made with the company");

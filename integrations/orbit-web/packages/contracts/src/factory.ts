@@ -161,6 +161,10 @@ export interface FactorySuspensionRequest {
   held?: "pause" | "cancel";
 }
 
+export interface FactoryDisableRequest {
+  reason: string;
+}
+
 export interface AcceptanceCriterionSpec {
   id: string;
   description: string;
@@ -603,6 +607,15 @@ export function checkFactorySuspension(body: unknown): Checked<FactorySuspension
     else held = body.held;
   }
   return checked(errors, () => ({ reason: reason as string, ...(held !== undefined ? { held } : {}) }));
+}
+
+export function checkFactoryDisable(body: unknown): Checked<FactoryDisableRequest> {
+  if (body === undefined || body === null) return { ok: true, value: { reason: "" } };
+  if (!isRecord(body)) return NOT_OBJECT;
+  const errors = unknownFields(body, ["reason"]);
+  const reason = body.reason === undefined ? "" : text(body.reason, 500, true);
+  if (reason === null) errors.push("reason must be <= 500 characters");
+  return checked(errors, () => ({ reason: reason as string }));
 }
 
 export function checkFactoryRequirementDraft(body: unknown): Checked<FactoryRequirementDraftRequest> {

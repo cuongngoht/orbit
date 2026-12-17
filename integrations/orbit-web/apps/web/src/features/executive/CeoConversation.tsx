@@ -5,7 +5,7 @@
 // answered) with Stop and Ask again, and the missions given from it, followed live.
 import { Avatar, Button, MessageBar, MessageBarBody, Spinner, Text, makeStyles, mergeClasses, tokens } from "@fluentui/react-components";
 import { ArrowClockwise16Regular, ArrowDown16Regular } from "@fluentui/react-icons";
-import type { ExecutiveConversationList, ExecutiveMessage, ExecutiveReportKind, ExecutiveState, ExecutiveTurn } from "@orbit-web/contracts";
+import type { ExecutiveConversationList, ExecutiveMessage, ExecutiveReportKind, ExecutiveState, ExecutiveTurn, FactoryReadinessView } from "@orbit-web/contracts";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Markdown } from "../../components/Markdown";
 import { officeHref } from "../../hooks/useHashRoute";
@@ -20,6 +20,7 @@ import { executive } from "./api";
 import { IntentCard, MissionLinkCard, MissionProposalCard, SystemReportCard } from "./cards";
 import { AssignWorkCard, QuickActions } from "./CeoParts";
 import { FactoryTransferDialog } from "./FactoryTransferDialog";
+import { factoryApi } from "../office/factoryApi";
 import { RecruitFromChat } from "../office/RecruitDialog";
 import { openTurns } from "./executiveReducer";
 import { useConversation } from "./useConversation";
@@ -62,6 +63,8 @@ export function CeoHome({ state, go }: { state: ExecutiveState; go: (conversatio
   const [changed, setChanged] = useState(0);
   useAppEvent("executive.conversation.created", () => setChanged((n) => n + 1));
   const list = useResource<ExecutiveConversationList>(() => executive.conversations(), [], { refreshKey: changed });
+  const factoryReadiness = useResource<FactoryReadinessView | null>((signal) => factoryApi.readinessOptional(signal), []);
+  const factoryEnabled = typeof factoryReadiness.data?.status === "string" && factoryReadiness.data.status !== "UNPROVISIONED";
   const c = composerState(t, state);
   const run = async (work: () => Promise<{ conversationId: string }>): Promise<boolean> => {
     setBusy(true);
@@ -94,12 +97,14 @@ export function CeoHome({ state, go }: { state: ExecutiveState; go: (conversatio
           <Composer placeholder={t("executive.home.placeholder")} canSend={c.canSend && !busy} running={false} busy={busy} autoFocus onSend={(text) => run(() => executive.start(text, newIdempotencyKey()))} above={problem !== null ? <MessageBar intent="error"><MessageBarBody>{problem}</MessageBarBody></MessageBar> : undefined} />
         )}
         <QuickActions onReport={(kind: ExecutiveReportKind) => void run(() => executive.startWithReport(kind, newIdempotencyKey()))} onAssign={() => setAssigning(true)} canAssign={state.assign.ok} busy={busy} onRecruit={() => setRecruiting(true)} canRecruit={state.recruit.ok} />
-        <div>
-          <Button size="small" appearance="outline" disabled={busy} onClick={() => setTransferOpen(true)}>
-            Transfer to Software Factory…
-          </Button>
-        </div>
-        {transferOpen && (
+        {factoryEnabled && (
+          <div>
+            <Button size="small" appearance="outline" disabled={busy} onClick={() => setTransferOpen(true)}>
+              Transfer to Software Factory…
+            </Button>
+          </div>
+        )}
+        {factoryEnabled && transferOpen && (
           <FactoryTransferDialog
             open={transferOpen}
             onClose={() => setTransferOpen(false)}
@@ -212,6 +217,8 @@ export function CeoConversation({ conversationId, state, onRecords }: { conversa
   const [problem, setProblem] = useState<string | null>(null);
   const [assigning, setAssigning] = useState(false);
   const [transferOpenConv, setTransferOpenConv] = useState(false);
+  const factoryReadiness = useResource<FactoryReadinessView | null>((signal) => factoryApi.readinessOptional(signal), []);
+  const factoryEnabled = typeof factoryReadiness.data?.status === "string" && factoryReadiness.data.status !== "UNPROVISIONED";
   const [away, setAway] = useState(false);
   const stickToBottom = useRef(true);
   const bottom = useRef<HTMLDivElement>(null);
@@ -348,13 +355,15 @@ export function CeoConversation({ conversationId, state, onRecords }: { conversa
           />
         )}
         <QuickActions onReport={(kind) => void act(() => executive.report(conversationId, kind))} onAssign={() => setAssigning(true)} canAssign={state.assign.ok} busy={busy} />
-        <div>
-          <Button size="small" appearance="outline" disabled={busy} onClick={() => setTransferOpenConv(true)}>
-            Transfer to Software Factory…
-          </Button>
-        </div>
+        {factoryEnabled && (
+          <div>
+            <Button size="small" appearance="outline" disabled={busy} onClick={() => setTransferOpenConv(true)}>
+              Transfer to Software Factory…
+            </Button>
+          </div>
+        )}
       </div>
-      {transferOpenConv && (
+      {factoryEnabled && transferOpenConv && (
         <FactoryTransferDialog
           open={transferOpenConv}
           onClose={() => setTransferOpenConv(false)}

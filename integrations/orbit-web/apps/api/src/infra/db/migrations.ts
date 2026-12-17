@@ -4701,4 +4701,28 @@ ${EXECUTIVE}`,
     name: "software_factory",
     sql: SOFTWARE_FACTORY,
   },
+  {
+    version: 21,
+    name: "software_factory_optional",
+    sql: `
+-- Software Factory is optional: keep DELETE blocked and system_kind immutable, but allow archiving/restoring
+-- the SOFTWARE_FACTORY department row so companies can turn Software Factory off and re-enable it later.
+ALTER TABLE workforce.departments
+  DROP CONSTRAINT IF EXISTS system_department_never_archived;
+
+CREATE OR REPLACE FUNCTION workforce.system_department_protected() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+  IF TG_OP = 'DELETE' THEN
+    IF OLD.system_kind IS NOT NULL THEN
+      RAISE EXCEPTION 'built-in department % (%) cannot be deleted', OLD.id, OLD.system_kind USING ERRCODE = 'P0001';
+    END IF;
+    RETURN OLD;
+  END IF;
+  IF NEW.system_kind IS DISTINCT FROM OLD.system_kind THEN
+    RAISE EXCEPTION 'department % system_kind is immutable', OLD.id USING ERRCODE = 'P0001';
+  END IF;
+  RETURN NEW;
+END $$;
+`,
+  },
 ];

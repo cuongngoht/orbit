@@ -272,7 +272,9 @@ export class FactoryRequirementsService {
       // 5. Revalidate live Software Factory readiness, consent, sandbox, and manager slot/appointment.
       const dept = await this.departments.findBySystemKind(orbitId, FACTORY_SYSTEM_KIND, "share");
       const pos = await this.repo.position(orbitId, true);
-      if (dept === null || pos === null) throw conflictWith("factory_unprovisioned", "Software Factory is not provisioned.");
+      if (dept === null || dept.archivedAt !== null || pos === null) {
+        throw conflictWith("factory_unprovisioned", "Software Factory is turned off: enable Software Factory before transferring a requirement.");
+      }
       if (pos.suspendedAt !== null) throw conflictWith("factory_suspended", pos.suspendedReason ?? "Software Factory is suspended by the owner.");
       if (pos.employeeId === null) throw conflictWith("engineer_not_configured", "Configure the Software Factory Engineer before transferring work.");
       if (pos.consentGrantedAt === null) throw conflictWith("consent_required", "Owner consent is required for the Software Factory Engineer.");

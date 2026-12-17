@@ -6,6 +6,7 @@
 // - Owner suspend, inspect, reconfigure runtime/resources, and explicit resume.
 import { Inject, Injectable, Optional } from "@nestjs/common";
 import {
+  checkFactoryDisable,
   checkFactorySetupEngineer,
   checkFactorySuspension,
   checkFactoryUpdateEngineer,
@@ -90,13 +91,13 @@ export class FactoryProvisioningService {
     const supportedTargets = await this.supportedTargetsFor(orbitId);
     const dept = await this.departments.findBySystemKind(orbitId, FACTORY_SYSTEM_KIND);
     const pos = await this.factory.position(orbitId);
-    if (dept === null || pos === null) {
+    if (dept === null || dept.archivedAt !== null || pos === null) {
       return {
         status: "UNPROVISIONED",
-        departmentId: dept?.id ?? null,
-        departmentName: dept?.name ?? null,
-        departmentVersion: dept?.version ?? null,
-        positionId: pos?.id ?? null,
+        departmentId: null,
+        departmentName: null,
+        departmentVersion: null,
+        positionId: null,
         positions: 1,
         headcount: 0,
         employeeId: null,
@@ -119,7 +120,7 @@ export class FactoryProvisioningService {
         activeOrderId: null,
         queuedOrders: 0,
         supportedTargets,
-        blockers: [{ code: "factory_unprovisioned", message: "The built-in Software Factory department has not been provisioned yet.", remedy: "POST /api/factory/provision" }],
+        blockers: [{ code: "factory_unprovisioned", message: "Software Factory is optional and currently turned off for this company.", remedy: "POST /api/factory/provision" }],
         asOf,
       };
     }
@@ -468,8 +469,9 @@ export class FactoryProvisioningService {
     assertPerson(actor, "suspends Software Factory");
     const req = accepted(checkFactorySuspension(body));
     const orbitId = actor.command.orbitId;
+    const dept = await this.departments.findBySystemKind(orbitId, FACTORY_SYSTEM_KIND);
     const pos = await this.factory.position(orbitId);
-    if (pos === null) throw conflictWith("factory_unprovisioned", "Provision Software Factory first.");
+    if (dept === null || dept.archivedAt !== null || pos === null) throw conflictWith("factory_unprovisioned", "Software Factory is turned off: enable Software Factory first.");
     if (pos.employeeId !== null) {
       const empId = pos.employeeId;
       for (let attempt = 0; attempt < 4; attempt += 1) {
@@ -513,8 +515,9 @@ export class FactoryProvisioningService {
     assertPerson(actor, "resumes Software Factory");
     const req = accepted(checkFactorySuspension(body));
     const orbitId = actor.command.orbitId;
+    const dept = await this.departments.findBySystemKind(orbitId, FACTORY_SYSTEM_KIND);
     const pos = await this.factory.position(orbitId);
-    if (pos === null) throw conflictWith("factory_unprovisioned", "Provision Software Factory first.");
+    if (dept === null || dept.archivedAt !== null || pos === null) throw conflictWith("factory_unprovisioned", "Software Factory is turned off: enable Software Factory first.");
     if (pos.employeeId !== null) {
       const empId = pos.employeeId;
       for (let attempt = 0; attempt < 4; attempt += 1) {
@@ -547,5 +550,100 @@ export class FactoryProvisioningService {
       await this.governance.recorded(actor, "factory.resume", "factory_position", locked.id, v, req.reason || "resumed");
     });
     return this.readiness(orbitId);
+  }
+
+  // POST /api/factory/disable — owner turns off the optional Software Factory module cleanly and reversibly:
+  // refuses if active/queued work orders exist; otherwise revokes the engineer's manager appointment, archives the
+  // engineer (keeping desk/evidence read-only and releasing cache), detaches the position, and archives the department.
+  async disable(actor: Actor, body: unknown): Promise<FactoryReadinessView> {
+    assertPerson(actor, "disables Software Factory");
+    const req = accepted(checkFactoryDisable(body));
+    const orbitId = actor.command.orbitId;
+    if (actor.owner === null) throw refused("owner_required", "Only the account's owner can disable Software Factory.");
+
+    const existingDept = await this.departments.findBySystemKind(orbitId, FACTORY_SYSTEM_KIND);
+    if (existingDept === null || existingDept.archivedAt !== null) {
+      return this.readiness(orbitId);
+    }
+
+    const existingPos = await this.factory.position(orbitId);
+    await this.assertNoActiveFactoryWork(orbitId, existingPos?.employeeId ?? null);
+
+    // If an engineer is live, revoke its manager appointment and archive it first (releases cache & preserves desk).
+    const empId = existingPos?.employeeId ?? null;
+    if (empId !== null) {
+      const emp = await this.employees.get(orbitId, empId);
+      if (emp !== null && emp.data.employment !== "archived" && emp.data.employment !== "deleted") {
+        await this.governance.command(actor, "factory.disable.revoke", existingDept.id, async () => {
+          await this.governance.authorize(actor, "factory.manage", orbitId, { account: orbitId });
+          await this.assertNoActiveFactoryWork(orbitId, empId);
+          const appt = await this.appointments.incumbent(orbitId, { role: "manager", departmentId: existingDept.id });
+          if (appt !== null) {
+            const at = new Date().toISOString();
+            const before = appt.data.version;
+            appt.move("revoke", actor.command.actor, req.reason || "Software Factory disabled by owner.", at);
+            const v = await this.appointments.save(appt, before);
+            await this.outbox.append(actor.command, appt.pullEvents().map((e) => ({ ...e, aggregateVersion: v })));
+          }
+        });
+
+        for (let attempt = 0; attempt < 4; attempt += 1) {
+          const current = await this.employees.get(orbitId, empId);
+          if (current === null || current.data.employment === "archived" || current.data.employment === "deleted") break;
+          try {
+            await this.hiring.employment(
+              actor,
+              current.id,
+              { command: "archive", reason: req.reason || "Software Factory disabled by owner." },
+              current.data.version,
+            );
+            break;
+          } catch (err) {
+            if (pgCode(err) === "40P01" && attempt < 3) {
+              await new Promise((r) => setTimeout(r, 50 * (attempt + 1)));
+              continue;
+            }
+            throw err;
+          }
+        }
+      }
+    }
+
+    await this.governance.command(actor, "factory.disable", existingDept.id, async () => {
+      await this.governance.authorize(actor, "factory.manage", orbitId, { account: orbitId });
+      const lockedDept = await this.departments.findBySystemKind(orbitId, FACTORY_SYSTEM_KIND, "update");
+      if (lockedDept === null || lockedDept.archivedAt !== null) return;
+      const lockedPos = await this.factory.position(orbitId, true);
+      await this.assertNoActiveFactoryWork(orbitId, lockedPos?.employeeId ?? null);
+      const at = new Date().toISOString();
+      if (lockedPos !== null && (lockedPos.employeeId !== null || lockedPos.consentGrantedAt !== null || lockedPos.suspendedAt !== null)) {
+        await this.factory.detachEngineer(orbitId, lockedPos.id, at, lockedPos.version);
+      }
+      const v = await this.departments.save({ ...lockedDept, archivedAt: at }, lockedDept.version, at);
+      await this.outbox.append(actor.command, [{ type: "DepartmentArchived", aggregateType: "department", aggregateId: lockedDept.id, aggregateVersion: v, payload: { movedTo: null, members: 0, systemKind: FACTORY_SYSTEM_KIND } }]);
+      await this.outbox.touched(orbitId, ["roster"]);
+      await this.governance.recorded(actor, "factory.disable", "department", lockedDept.id, v, req.reason || "disabled");
+      if (empId !== null) {
+        this.db.afterCommit(() => this.hooks.changed(orbitId, { employeeId: empId, cause: "Software Factory disabled by owner" }));
+      }
+    });
+
+    return this.readiness(orbitId);
+  }
+
+  private async assertNoActiveFactoryWork(orbitId: string, employeeId: string | null): Promise<void> {
+    const openOrders = await this.factory.countOpenOrders(orbitId);
+    if (openOrders > 0) {
+      throw conflictWith("factory_has_active_orders", `Software Factory has ${openOrders} open work order(s): finish or cancel them before disabling Software Factory.`, { openOrders });
+    }
+    if (employeeId !== null) {
+      const held = await this.db.one(
+        "SELECT id FROM workforce.assignments WHERE account_id = $1 AND employee_id = $2 AND state NOT IN ('COMPLETED', 'CANCELLED', 'FAILED_FINAL') LIMIT 1",
+        [orbitId, employeeId],
+      );
+      if (held !== null) {
+        throw conflictWith("factory_has_active_orders", "The Software Factory Engineer still has open work: finish or cancel it before disabling Software Factory.");
+      }
+    }
   }
 }

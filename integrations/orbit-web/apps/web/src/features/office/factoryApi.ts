@@ -158,7 +158,7 @@ export const ALL_DELIVERY_TARGETS: readonly DeliveryTarget[] = [
 ];
 
 export const STATUS_LABELS: Record<FactoryReadinessStatus, string> = {
-  UNPROVISIONED: "Not provisioned",
+  UNPROVISIONED: "Off",
   SETUP_REQUIRED: "Setup required",
   PROVISIONING: "Provisioning sandbox",
   SUSPENDED: "Suspended",
@@ -200,7 +200,7 @@ export const STAGE_LABELS: Record<FactoryStage, string> = {
 };
 
 export const BLOCKER_TITLES: Record<string, string> = {
-  factory_unprovisioned: "Department not provisioned",
+  factory_unprovisioned: "Software Factory is off",
   engineer_not_configured: "Engineer not configured",
   consent_required: "Engine consent required",
   appointment_missing: "Manager appointment missing",
@@ -241,6 +241,7 @@ export const factoryApi = {
   },
   suspend: (reason: string) => send<FactoryReadinessView>("POST", "/api/factory/suspend", { reason }),
   resume: (reason: string) => send<FactoryReadinessView>("POST", "/api/factory/resume", { reason }),
+  disable: (reason = "") => send<FactoryReadinessView>("POST", "/api/factory/disable", reason ? { reason } : {}),
   listBindingsOptional: async (signal?: AbortSignal): Promise<ProjectBindingView[]> => {
     try {
       const out = await get<ProjectBindingView[]>("/api/factory/bindings", signal);

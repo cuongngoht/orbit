@@ -349,6 +349,32 @@ export class FactoryRepository {
     return Number(row.version);
   }
 
+  async detachEngineer(orbitId: string, positionId: string, at: string, expectedVersion: number): Promise<number> {
+    const row = await this.db.one(
+      `UPDATE factory.positions
+          SET employee_id = NULL,
+              consent_granted_at = NULL,
+              consent_by = NULL,
+              suspended_at = NULL,
+              suspended_reason = NULL,
+              updated_at = $3,
+              version = version + 1
+        WHERE account_id = $1 AND id = $2 AND version = $4
+        RETURNING version`,
+      [orbitId, positionId, at, expectedVersion],
+    );
+    if (row === null) throw stale("The Software Factory position changed since it was read.");
+    return Number(row.version);
+  }
+
+  async countOpenOrders(orbitId: string): Promise<number> {
+    const row = await this.db.one(
+      "SELECT count(*)::int AS n FROM factory.orders WHERE account_id = $1 AND state NOT IN ('ACCEPTED', 'DELIVERED', 'CANCELLED')",
+      [orbitId],
+    );
+    return Number(row?.n ?? 0);
+  }
+
   // ---- project bindings --------------------------------------------------------------------------------------------
 
   async listBindings(orbitId: string): Promise<ProjectBindingView[]> {

@@ -9,6 +9,7 @@ import {
   Field,
   Input,
   MessageBar,
+  MessageBarActions,
   MessageBarBody,
   Select,
   Switch,
@@ -19,8 +20,8 @@ import {
   shorthands,
   tokens,
 } from "@fluentui/react-components";
-import { Add16Regular, CheckmarkCircle16Regular, Database16Regular, Delete16Regular, PlugConnected16Regular, ShieldCheckmark16Regular } from "@fluentui/react-icons";
-import type { CompanyAccess, FactoryEngineStatusView, ProjectBindingView } from "@orbit-web/contracts";
+import { Add16Regular, CheckmarkCircle16Regular, Database16Regular, Delete16Regular, DismissCircle16Regular, PlugConnected16Regular, ShieldCheckmark16Regular } from "@fluentui/react-icons";
+import type { CompanyAccess, FactoryEngineStatusView, FactoryReadinessView, ProjectBindingView } from "@orbit-web/contracts";
 import { useState } from "react";
 import { useResource } from "../../hooks/useResource";
 import { errorText } from "../../services/api";
@@ -98,6 +99,7 @@ export function FactoryGovernancePanel() {
   const [busyId, setBusyId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+  const [confirmDisable, setConfirmDisable] = useState(false);
 
   // Inline creation form toggles
   const [addingBinding, setAddingBinding] = useState(false);
@@ -128,18 +130,27 @@ export function FactoryGovernancePanel() {
   const [pipeEnv, setPipeEnv] = useState<"staging" | "production">("staging");
   const [pipeTarget, setPipeTarget] = useState("staging:app");
 
-  const bindings = useResource<ProjectBindingView[]>((signal) => factoryApi.listBindingsOptional(signal), []);
-  const capabilities = useResource<FactoryCapabilityView[]>((signal) => factoryApi.listCapabilitiesOptional(signal), []);
-  const pipelines = useResource<FactoryPipelineView[]>((signal) => factoryApi.listPipelinesOptional(signal), []);
-  const databases = useResource<FactoryDatabaseView[]>((signal) => factoryApi.listDatabasesOptional(signal), []);
-  const engine = useResource<FactoryEngineStatusView | null>((signal) => factoryApi.engineStatusOptional(signal), []);
-  const companyAccess = useResource<CompanyAccess | null>(async (signal) => {
-    try {
-      return await office.companyAccess(signal);
-    } catch {
-      return null;
-    }
-  }, []);
+  const readiness = useResource<FactoryReadinessView | null>((signal) => factoryApi.readinessOptional(signal), []);
+  const isOff = readiness.data?.status === "UNPROVISIONED";
+  const loadDetails = readiness.data !== null && !isOff;
+
+  const bindings = useResource<ProjectBindingView[]>(loadDetails ? (signal) => factoryApi.listBindingsOptional(signal) : null, [loadDetails]);
+  const capabilities = useResource<FactoryCapabilityView[]>(loadDetails ? (signal) => factoryApi.listCapabilitiesOptional(signal) : null, [loadDetails]);
+  const pipelines = useResource<FactoryPipelineView[]>(loadDetails ? (signal) => factoryApi.listPipelinesOptional(signal) : null, [loadDetails]);
+  const databases = useResource<FactoryDatabaseView[]>(loadDetails ? (signal) => factoryApi.listDatabasesOptional(signal) : null, [loadDetails]);
+  const engine = useResource<FactoryEngineStatusView | null>(loadDetails ? (signal) => factoryApi.engineStatusOptional(signal) : null, [loadDetails]);
+  const companyAccess = useResource<CompanyAccess | null>(
+    loadDetails
+      ? async (signal) => {
+          try {
+            return await office.companyAccess(signal);
+          } catch {
+            return null;
+          }
+        }
+      : null,
+    [loadDetails],
+  );
   const activeRepos = (companyAccess.data?.repositories ?? []).filter((r) => r.archivedAt === null);
   const repoNameById = new Map(activeRepos.map((r) => [r.id, r.fullName]));
 
@@ -256,6 +267,58 @@ export function FactoryGovernancePanel() {
   const showPipes = tab === "all" || tab === "pipelines";
   const showCaps = tab === "all" || tab === "capabilities";
 
+  if (isOff) {
+    return (
+      <section className={o.card} aria-labelledby="factory-optional-heading">
+        <div className={s.section}>
+          <div className={s.head}>
+            <div className={s.headTitle}>
+              <div className={s.actions}>
+                <Text as="h2" id="factory-optional-heading" size={400} weight="semibold" className={o.headingReset}>
+                  Software Factory (Optional)
+                </Text>
+                <Badge size="small" appearance="tint" color="subtle">
+                  Off
+                </Badge>
+              </div>
+              <Text size={200} block className={o.muted}>
+                Optional autonomous software engineering module with an isolated permanent engineer, verified pull requests, and controlled staging/production releases. Leave this off if your company only uses ordinary departments and CEO delegation.
+              </Text>
+            </div>
+            <Button
+              size="small"
+              appearance="primary"
+              className={s.touch}
+              disabled={busyId !== null}
+              onClick={() =>
+                void runAction(
+                  "enable-factory",
+                  async () => {
+                    await factoryApi.provision();
+                    await readiness.reload();
+                  },
+                  "Software Factory enabled. You can now configure its engineer and bindings.",
+                )
+              }
+            >
+              Enable Software Factory
+            </Button>
+          </div>
+          {error !== null && (
+            <MessageBar intent="error">
+              <MessageBarBody>{error}</MessageBarBody>
+            </MessageBar>
+          )}
+          {notice !== null && (
+            <MessageBar intent="success">
+              <MessageBarBody>{notice}</MessageBarBody>
+            </MessageBar>
+          )}
+        </div>
+      </section>
+    );
+  }
+
   return (
     <section className={o.card} aria-labelledby="factory-settings-registry-heading">
       <div className={s.section}>
@@ -268,7 +331,48 @@ export function FactoryGovernancePanel() {
               Narrow scope for Software Work Orders, register governed PostgreSQL destinations with live role attestation, pin deployment workflows, and approve reusable capabilities.
             </Text>
           </div>
+          <Button
+            size="small"
+            appearance="subtle"
+            icon={<DismissCircle16Regular />}
+            className={s.touch}
+            disabled={busyId !== null}
+            onClick={() => setConfirmDisable((prev) => !prev)}
+          >
+            Disable Software Factory
+          </Button>
         </div>
+
+        {confirmDisable && (
+          <MessageBar intent="warning">
+            <MessageBarBody>
+              Disable Software Factory? This archives the optional Software Factory department{readiness.data?.employeeId ? " and its engineer (keeping desk evidence read-only)" : ""}. You can re-enable it here anytime.
+            </MessageBarBody>
+            <MessageBarActions>
+              <Button
+                size="small"
+                appearance="primary"
+                disabled={busyId !== null}
+                onClick={() =>
+                  void runAction(
+                    "disable-factory",
+                    async () => {
+                      await factoryApi.disable("Disabled by owner in Company Settings");
+                      setConfirmDisable(false);
+                      await readiness.reload();
+                    },
+                    "Software Factory disabled.",
+                  )
+                }
+              >
+                Confirm disable
+              </Button>
+              <Button size="small" appearance="subtle" disabled={busyId !== null} onClick={() => setConfirmDisable(false)}>
+                Cancel
+              </Button>
+            </MessageBarActions>
+          </MessageBar>
+        )}
 
         {engine.data && typeof engine.data === "object" && engine.data.consent && (
           <div className={s.subBlock} aria-label="Software Factory Default Orbit Profile">

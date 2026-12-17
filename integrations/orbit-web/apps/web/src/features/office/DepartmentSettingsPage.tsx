@@ -4,8 +4,8 @@
 // once, read live -- never copied into the employees, so a new member holds it and a transferred one loses it), and the
 // mailboxes its members read (unless an employee's own grant says otherwise). For the built-in SOFTWARE_FACTORY system
 // department, surfaces routing-isolation guarantees and direct owner setup/configure/bindings controls.
-import { Badge, Button, Field, Link, MessageBar, MessageBarBody, Spinner, Tab, TabList, Text, Textarea, makeStyles } from "@fluentui/react-components";
-import { Archive16Regular, Settings16Regular, ShieldLock16Regular, Wrench16Regular } from "@fluentui/react-icons";
+import { Badge, Button, Field, Link, MessageBar, MessageBarActions, MessageBarBody, Spinner, Tab, TabList, Text, Textarea, makeStyles } from "@fluentui/react-components";
+import { Archive16Regular, DismissCircle16Regular, Settings16Regular, ShieldLock16Regular, Wrench16Regular } from "@fluentui/react-icons";
 import { FACTORY_SYSTEM_KIND, WORKFORCE_LIMITS, type Department, type DepartmentAccess, type FactoryReadinessView, type Roster } from "@orbit-web/contracts";
 import { useState } from "react";
 import { officeHref, type OfficeGo } from "../../hooks/useHashRoute";
@@ -52,7 +52,7 @@ function Responsibilities({ department, isFactory, onSaved }: { department: Depa
         label={t("office.department.responsibilitiesTitle")}
         hint={
           isFactory
-            ? "Built-in system department: the CEO never routes ordinary business research here. Work enters only via an explicit owner-authorized requirement transfer."
+            ? "Optional Software Factory module: the CEO never routes ordinary business research here. Work enters only via an explicit owner-authorized requirement transfer."
             : t("office.department.responsibilitiesHint")
         }
       >
@@ -75,6 +75,8 @@ export function DepartmentSettingsPage({ id, section, go }: { id: string; sectio
   const o = useOfficeStyles();
   const s = useStyles();
   const [setupOpen, setSetupOpen] = useState(false);
+  const [confirmDisable, setConfirmDisable] = useState(false);
+  const disableAct = useAction();
   const current: DepartmentSection = (DEPARTMENT_SECTIONS as readonly string[]).includes(section ?? "") ? (section as DepartmentSection) : "overview";
   const roster = useResource<Roster>(() => wholeRoster(id), [id]);
   const access = useResource<DepartmentAccess>((signal) => office.departmentAccess(id, signal), [id]);
@@ -105,7 +107,7 @@ export function DepartmentSettingsPage({ id, section, go }: { id: string; sectio
           </Text>
           {isFactory && (
             <Badge appearance="tint" color="brand" style={{ borderRadius: "9999px" }}>
-              Built-in system department
+              Optional system module
             </Badge>
           )}
           {isFactory && fr !== null && (
@@ -123,7 +125,7 @@ export function DepartmentSettingsPage({ id, section, go }: { id: string; sectio
           {department.manager !== null ? t("office.department.managedBy", { name: department.manager.name }) : t("office.department.noManager")} · {t(department.members === 1 ? "office.department.memberCountOne" : "office.department.memberCountMany", { count: department.members })}
           {isFactory ? " · Single permanent engineer (0 assistants)" : ""}
         </Text>
-        {isFactory && fr !== null && (
+        {isFactory && !department.archived && fr !== null && fr.status !== "UNPROVISIONED" && (
           <div className={s.actions}>
             <Button
               size="small"
@@ -137,12 +139,49 @@ export function DepartmentSettingsPage({ id, section, go }: { id: string; sectio
             <Button size="small" appearance="outline" className={s.touch} onClick={() => go("company", "integrations")}>
               Bindings, Databases &amp; Capabilities
             </Button>
+            <Button
+              size="small"
+              appearance="subtle"
+              icon={<DismissCircle16Regular />}
+              className={s.touch}
+              disabled={disableAct.busy}
+              onClick={() => setConfirmDisable((prev) => !prev)}
+            >
+              Disable Software Factory
+            </Button>
           </div>
         )}
+        {confirmDisable && (
+          <MessageBar intent="warning">
+            <MessageBarBody>
+              Disable Software Factory? This archives the Software Factory department{fr?.employeeId ? " and its engineer (keeping evidence read-only)" : ""}. You can re-enable it anytime in Company Settings → Integrations.
+            </MessageBarBody>
+            <MessageBarActions>
+              <Button
+                size="small"
+                appearance="primary"
+                disabled={disableAct.busy}
+                onClick={() =>
+                  void disableAct.run(async () => {
+                    await factoryApi.disable("Disabled by owner from Department settings");
+                    setConfirmDisable(false);
+                    go("workforce");
+                  })
+                }
+              >
+                Confirm disable
+              </Button>
+              <Button size="small" appearance="subtle" disabled={disableAct.busy} onClick={() => setConfirmDisable(false)}>
+                Cancel
+              </Button>
+            </MessageBarActions>
+          </MessageBar>
+        )}
+        <ProblemBar problem={disableAct.problem} />
       </section>
       {isFactory && (
         <Callout tone="info" icon={<ShieldLock16Regular />}>
-          This built-in department is strictly isolated from ordinary CEO business routing. It accepts work only through explicit owner-authorized requirement transfers, enforces a single permanent engineer with 0 temporary assistants, and routes all external writes through Orbit Governance.
+          This optional module is strictly isolated from ordinary CEO business routing. It accepts work only through explicit owner-authorized requirement transfers, enforces a single permanent engineer with 0 temporary assistants, and routes all external writes through Orbit Governance.
         </Callout>
       )}
       {department.archived && (

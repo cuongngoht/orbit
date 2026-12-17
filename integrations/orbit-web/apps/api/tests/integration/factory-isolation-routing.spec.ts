@@ -20,6 +20,7 @@ describe("Scenarios B & P: business research isolation and alternate Factory ent
     b = h.owner as Browser;
     accountId = (h.user as { accountId: string }).accountId;
     await b.send("POST", "/api/office/setup", { name: "Isolation Co" });
+    await b.send("POST", "/api/factory/provision", {});
   });
 
   after(async () => {

@@ -31,7 +31,7 @@ describe("Scenarios A & O: built-in Software Factory department, single engineer
     await h?.close();
   });
 
-  test("A1: concurrent activation & provisioning create exactly one SOFTWARE_FACTORY department, zero fake employees, and SETUP_REQUIRED", async () => {
+  test("A1: company starts without Software Factory (UNPROVISIONED); concurrent explicit provisioning creates exactly one SOFTWARE_FACTORY department, zero fake employees, and SETUP_REQUIRED", async () => {
     await h.connect(b);
     const [one, two] = await Promise.all([
       b.send("POST", "/api/office/setup", { name: "Factory Co" }),
@@ -41,10 +41,24 @@ describe("Scenarios A & O: built-in Software Factory department, single engineer
     assert.equal(two.status, 200, JSON.stringify(two.body));
     assert.equal((one.body as Office).id, (two.body as Office).id);
 
+    // Optional by default: activation creates zero departments and zero employees.
+    const emptyRoster = (await b.get("/api/office/roster")).body as Roster;
+    assert.equal(emptyRoster.departments.length, 0, "optional Software Factory is not created on activation");
+    assert.equal(emptyRoster.employees.length, 0, "no fake employee created on activation");
+
+    const beforeProv = await b.get("/api/factory/readiness");
+    assert.equal(beforeProv.status, 200, JSON.stringify(beforeProv.body));
+    assert.equal((beforeProv.body as FactoryReadinessView).status, "UNPROVISIONED");
+
+    // Concurrent explicit provisioning is idempotent and creates exactly one SOFTWARE_FACTORY department.
+    const [p1, p2] = await Promise.all([b.send("POST", "/api/factory/provision", {}), b.send("POST", "/api/factory/provision", {})]);
+    assert.equal(p1.status, 200, JSON.stringify(p1.body));
+    assert.equal(p2.status, 200, JSON.stringify(p2.body));
+
     const roster = (await b.get("/api/office/roster")).body as Roster;
     const factories = roster.departments.filter((d) => d.systemKind === "SOFTWARE_FACTORY");
-    assert.equal(factories.length, 1, "exactly one built-in SOFTWARE_FACTORY department");
-    assert.equal(roster.employees.length, 0, "no fake employee created on activation");
+    assert.equal(factories.length, 1, "exactly one optional SOFTWARE_FACTORY department after provision");
+    assert.equal(roster.employees.length, 0, "no fake employee created on provision");
 
     const readiness = await b.get("/api/factory/readiness");
     assert.equal(readiness.status, 200, JSON.stringify(readiness.body));
@@ -55,33 +69,40 @@ describe("Scenarios A & O: built-in Software Factory department, single engineer
     assert.equal(body.headcount, 0);
     assert.equal(body.employeeId, null);
 
-    // Concurrent explicit provisioning is idempotent and creates no duplicate department.
-    const [p1, p2] = await Promise.all([b.send("POST", "/api/factory/provision", {}), b.send("POST", "/api/factory/provision", {})]);
-    assert.equal(p1.status, 200, JSON.stringify(p1.body));
-    assert.equal(p2.status, 200, JSON.stringify(p2.body));
     const count = await h.sql("SELECT count(*)::int AS n FROM workforce.departments WHERE account_id = $1 AND system_kind = 'SOFTWARE_FACTORY'", [accountId]);
     assert.equal(count[0]?.n, 1);
     const runs = await h.sql("SELECT count(*)::int AS n FROM workforce.runs WHERE account_id = $1", [accountId]);
     assert.equal(runs[0]?.n, 0, "no compute reservation before engineer setup");
   });
 
-  test("A2: built-in department resists archive and ordinary name collision without losing identity", async () => {
+  test("A2: optional Software Factory supports disable/archive and reversible re-enable without losing identity across name collisions", async () => {
     const roster = (await b.get("/api/office/roster")).body as Roster;
     const sf = roster.departments.find((d) => d.systemKind === "SOFTWARE_FACTORY");
     assert.ok(sf !== undefined);
 
+    // Empty Software Factory can be archived cleanly, turning Factory back to UNPROVISIONED.
     const archived = await b.send("POST", `/api/office/departments/${sf.id}/archive`, {}, { "if-match": `"${sf.version}"` });
-    assert.equal(archived.status, 409, JSON.stringify(archived.body));
-    assert.equal(codeOf(archived), "system_department_protected");
+    assert.equal(archived.status, 200, JSON.stringify(archived.body));
+    const offState = (await b.get("/api/factory/readiness")).body as FactoryReadinessView;
+    assert.equal(offState.status, "UNPROVISIONED");
 
-    // Renaming display name preserves systemKind identity; an ordinary department taking the old name never becomes SOFTWARE_FACTORY.
-    const renamed = await b.send("PATCH", `/api/office/departments/${sf.id}`, { name: "Platform Factory" }, { "if-match": `"${sf.version}"` });
-    assert.equal(renamed.status, 200, JSON.stringify(renamed.body));
-    assert.equal((renamed.body as Department).systemKind, "SOFTWARE_FACTORY");
-
+    // An ordinary department taking the old name never becomes SOFTWARE_FACTORY.
     const ordinary = await b.send("POST", "/api/office/departments", { name: "Software Factory" });
     assert.equal(ordinary.status, 201, JSON.stringify(ordinary.body));
     assert.equal((ordinary.body as Department).systemKind, null);
+
+    // Re-enabling Software Factory restores the same system_kind row cleanly with a non-colliding display name.
+    const reprovisioned = await b.send("POST", "/api/factory/provision", {});
+    assert.equal(reprovisioned.status, 200, JSON.stringify(reprovisioned.body));
+    const restoredRoster = (await b.get("/api/office/roster")).body as Roster;
+    const restoredSf = restoredRoster.departments.find((d) => d.systemKind === "SOFTWARE_FACTORY");
+    assert.ok(restoredSf !== undefined);
+    assert.equal(restoredSf.id, sf.id, "restores the same SOFTWARE_FACTORY department row");
+
+    // Renaming display name preserves systemKind identity.
+    const renamed = await b.send("PATCH", `/api/office/departments/${restoredSf.id}`, { name: "Platform Factory" }, { "if-match": `"${restoredSf.version}"` });
+    assert.equal(renamed.status, 200, JSON.stringify(renamed.body));
+    assert.equal((renamed.body as Department).systemKind, "SOFTWARE_FACTORY");
 
     // Archive the ordinary decoy department again so Scenario O starts with zero ordinary departments.
     const decoy = ordinary.body as Department;
@@ -391,6 +412,13 @@ describe("Scenarios A & O: built-in Software Factory department, single engineer
       assert.equal(updated2.resources?.deskStorageMiB, 400);
       assert.equal(updated2.resources?.scratchStorageMiB, 500);
       assert.equal(updated2.resources?.cacheStorageMiB, 100);
+
+      // Disabling a staffed Software Factory revokes appointment, archives engineer, and hides department cleanly.
+      const disabled = await b2.send("POST", "/api/factory/disable", { reason: "Not needed" });
+      assert.equal(disabled.status, 200, JSON.stringify(disabled.body));
+      assert.equal((disabled.body as FactoryReadinessView).status, "UNPROVISIONED");
+      const rosterAfter = (await b2.get("/api/office/roster")).body as Roster;
+      assert.equal(rosterAfter.departments.filter((d) => !d.archived).length, 0);
     } finally {
       await h2.close();
     }

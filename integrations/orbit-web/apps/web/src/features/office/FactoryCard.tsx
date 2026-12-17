@@ -3,7 +3,7 @@
 // MAX_AUTHORIZED/effective capacity, active order, queue depth, supported delivery targets, operational
 // measurements (with honest UNKNOWN subscription spend), and owner controls (Setup / Configure / New Work Order / Suspend / Resume).
 import { Badge, Button, Link, MessageBar, MessageBarActions, MessageBarBody, Text, makeStyles, shorthands, tokens } from "@fluentui/react-components";
-import { Add16Regular, ArrowRight16Regular, Pause16Regular, Play16Regular, Settings16Regular, ShieldCheckmark16Regular, Wrench16Regular } from "@fluentui/react-icons";
+import { Add16Regular, ArrowRight16Regular, DismissCircle16Regular, Pause16Regular, Play16Regular, Settings16Regular, ShieldCheckmark16Regular, Wrench16Regular } from "@fluentui/react-icons";
 import { RUNTIME_LABELS, type FactoryOrderView, type FactoryReadinessBlocker, type FactoryReadinessView } from "@orbit-web/contracts";
 import { useState } from "react";
 import { settingsHref, type OfficeGo } from "../../hooks/useHashRoute";
@@ -81,14 +81,16 @@ export function FactoryOfficeCard({ go }: { go: OfficeGo }) {
   const [problem, setProblem] = useState<string | null>(null);
   const [setupOpen, setSetupOpen] = useState(false);
   const [transferOpen, setTransferOpen] = useState(false);
+  const [confirmDisable, setConfirmDisable] = useState(false);
 
   const readiness = useResource<FactoryReadinessView | null>((signal) => factoryApi.readinessOptional(signal), []);
-  const metrics = useResource<FactoryMetricsView | null>((signal) => factoryApi.metricsOptional(signal), []);
-  const orders = useResource<FactoryOrderView[]>((signal) => factoryApi.listOrdersOptional(signal), []);
+  const enabled = readiness.data !== null && readiness.data.status !== "UNPROVISIONED";
+  const metrics = useResource<FactoryMetricsView | null>(enabled ? (signal) => factoryApi.metricsOptional(signal) : null, [enabled]);
+  const orders = useResource<FactoryOrderView[]>(enabled ? (signal) => factoryApi.listOrdersOptional(signal) : null, [enabled]);
   const resources = useResourceSummary();
 
   const r = readiness.data;
-  if (r === null) return null;
+  if (r === null || r.status === "UNPROVISIONED") return null;
 
   const m = metrics.data;
   const latestOrder = (orders.data ?? [])[0] ?? null;
@@ -111,11 +113,12 @@ export function FactoryOfficeCard({ go }: { go: OfficeGo }) {
     }
   };
 
-  const handleProvision = async () => {
+  const handleDisable = async () => {
     setBusy(true);
     setProblem(null);
     try {
-      await factoryApi.provision();
+      await factoryApi.disable("Disabled by owner from Office overview");
+      setConfirmDisable(false);
       await readiness.reload();
     } catch (err) {
       setProblem(errorText(err));
@@ -125,13 +128,6 @@ export function FactoryOfficeCard({ go }: { go: OfficeGo }) {
   };
 
   const renderBlockerAction = (b: FactoryReadinessBlocker) => {
-    if (b.code === "factory_unprovisioned") {
-      return (
-        <Button size="small" appearance="primary" className={s.touch} disabled={busy} onClick={() => void handleProvision()}>
-          Provision Factory
-        </Button>
-      );
-    }
     if (b.code === "engineer_not_configured" || b.code === "consent_required") {
       return (
         <Button size="small" appearance="primary" className={s.touch} onClick={() => setSetupOpen(true)}>
@@ -171,11 +167,6 @@ export function FactoryOfficeCard({ go }: { go: OfficeGo }) {
           )}
         </div>
         <div className={s.actions}>
-          {r.status === "UNPROVISIONED" && (
-            <Button size="small" appearance="primary" className={s.touch} disabled={busy} onClick={() => void handleProvision()}>
-              Provision Factory
-            </Button>
-          )}
           {r.status === "SETUP_REQUIRED" && (
             <Button size="small" appearance="primary" icon={<Wrench16Regular />} className={s.touch} onClick={() => setSetupOpen(true)}>
               Set up Engineer
@@ -211,8 +202,34 @@ export function FactoryOfficeCard({ go }: { go: OfficeGo }) {
               {r.suspended ? "Resume Factory" : "Suspend Factory"}
             </Button>
           )}
+          <Button
+            size="small"
+            appearance="subtle"
+            icon={<DismissCircle16Regular />}
+            className={s.touch}
+            disabled={busy}
+            onClick={() => setConfirmDisable((prev) => !prev)}
+          >
+            Disable Factory
+          </Button>
         </div>
       </div>
+
+      {confirmDisable && (
+        <MessageBar intent="warning">
+          <MessageBarBody>
+            Disable Software Factory? This archives the optional Software Factory department{r.employeeId !== null ? " and its engineer (preserving evidence read-only)" : ""}. You can re-enable it anytime in Company Settings → Integrations.
+          </MessageBarBody>
+          <MessageBarActions>
+            <Button size="small" appearance="primary" disabled={busy} onClick={() => void handleDisable()}>
+              Confirm disable
+            </Button>
+            <Button size="small" appearance="subtle" disabled={busy} onClick={() => setConfirmDisable(false)}>
+              Cancel
+            </Button>
+          </MessageBarActions>
+        </MessageBar>
+      )}
 
       {problem !== null && (
         <MessageBar intent="error">

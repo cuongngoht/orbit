@@ -472,7 +472,7 @@ export function OverviewPage({ go, account }: { go: OfficeGo; account: AuthAccou
       </div>
       {c.employees === 0 ? (
         <>
-          <FactoryOfficeCard go={go} />
+          <FactoryOfficeCard go={go} onChanged={() => void ops.reload()} />
           <EmptyState
             icon={<RosterIcon size={20} />}
             title={t("office.overviewOps.emptyTitle")}
@@ -487,7 +487,7 @@ export function OverviewPage({ go, account }: { go: OfficeGo; account: AuthAccou
       ) : (
         <>
           <NeedsYou d={d} go={go} />
-          <FactoryOfficeCard go={go} />
+          <FactoryOfficeCard go={go} onChanged={() => void ops.reload()} />
           <Now d={d} go={go} />
           <Capacity d={d} go={go} />
           <Departments d={d} go={go} />

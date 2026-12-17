@@ -74,7 +74,7 @@ function statusTone(status: FactoryReadinessView["status"]): "success" | "warnin
   return "informative";
 }
 
-export function FactoryOfficeCard({ go }: { go: OfficeGo }) {
+export function FactoryOfficeCard({ go, onChanged }: { go: OfficeGo; onChanged?: () => void }) {
   const o = useOfficeStyles();
   const s = useStyles();
   const [busy, setBusy] = useState(false);
@@ -120,6 +120,7 @@ export function FactoryOfficeCard({ go }: { go: OfficeGo }) {
       await factoryApi.disable("Disabled by owner from Office overview");
       setConfirmDisable(false);
       await readiness.reload();
+      onChanged?.();
     } catch (err) {
       setProblem(errorText(err));
     } finally {

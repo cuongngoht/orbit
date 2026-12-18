@@ -98,8 +98,9 @@ export class FactoryPrGateAdapter implements FactoryPrGate, OnModuleInit {
     }
 
     const latestCp = checkpoints[0] ?? null;
+    const latestCandidateCp = checkpoints.find((c) => c.stage === "CANDIDATE" && c.candidateTree !== null) ?? latestCp;
     const validPass = receipts.filter((r) => r.verdict === "PASS" && this.verifier.verifyReceiptSignature(r));
-    const verifiedCandidateTree = latestCp?.candidateTree ?? validPass[0]?.candidateTree ?? null;
+    const verifiedCandidateTree = latestCandidateCp?.candidateTree ?? latestCp?.candidateTree ?? validPass[0]?.candidateTree ?? null;
     if (verifiedCandidateTree === null) {
       return {
         isFactoryOrder: true,
@@ -119,7 +120,7 @@ export class FactoryPrGateAdapter implements FactoryPrGate, OnModuleInit {
       ok: true,
       orderId: order.id,
       verifiedCandidateTree,
-      verifiedBaseCommit: latestCp?.baseCommit ?? latestPass?.sourceCommit ?? null,
+      verifiedBaseCommit: latestCandidateCp?.baseCommit ?? latestCp?.baseCommit ?? null,
       verificationSummary,
       autoExecuteVerifiedPr: this.config?.factory?.autoPushVerifiedFeaturePr ?? true,
     };

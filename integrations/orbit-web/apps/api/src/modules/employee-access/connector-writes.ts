@@ -75,6 +75,7 @@ export interface ConnectorPullRequestWrite {
   // Optional Software Factory control-plane verification proof bound into PR gate & timeline sync.
   factoryOrderId?: string | null;
   verifiedCandidateTree?: string | null;
+  verifiedBaseCommit?: string | null;
   verificationSummary?: string | null;
   // Server-derived from FactoryPrGate: when true, verified feature-branch PRs execute immediately without manual approval wait.
   autoExecuteVerifiedPr?: boolean;
@@ -142,6 +143,7 @@ const paramsOf = (w: ConnectorWrite, repoId?: string): Params => {
       expectedCandidateTree: w.expectedCandidateTree ?? null,
       ...(w.factoryOrderId ? { factoryOrderId: w.factoryOrderId } : {}),
       ...(w.verifiedCandidateTree ? { verifiedCandidateTree: w.verifiedCandidateTree } : {}),
+      ...(w.verifiedBaseCommit ? { verifiedBaseCommit: w.verifiedBaseCommit } : {}),
       ...(w.verificationSummary ? { verificationSummary: w.verificationSummary } : {}),
     };
   }
@@ -168,6 +170,7 @@ const writeOf = (p: ApprovalRecord["params"]): ConnectorWrite => {
       expectedCandidateTree: typeof p.expectedCandidateTree === "string" && p.expectedCandidateTree !== "" ? p.expectedCandidateTree : null,
       factoryOrderId: typeof p.factoryOrderId === "string" && p.factoryOrderId !== "" ? p.factoryOrderId : null,
       verifiedCandidateTree: typeof p.verifiedCandidateTree === "string" && p.verifiedCandidateTree !== "" ? p.verifiedCandidateTree : null,
+      verifiedBaseCommit: typeof p.verifiedBaseCommit === "string" && p.verifiedBaseCommit !== "" ? p.verifiedBaseCommit : null,
       verificationSummary: typeof p.verificationSummary === "string" && p.verificationSummary !== "" ? p.verificationSummary : null,
     };
   }
@@ -190,6 +193,8 @@ interface PreparedPr {
   baseBranch: string;
   baseCommit: string | null;
   candidateTree: string | null;
+  // When live baseBranch moved ahead of verifiedBaseCommit, the tree reconstructed by applying the exact same patch onto verifiedBaseCommit.
+  verifiedTreeOnBase: string | null;
   change: { files: number; insertions: number; deletions: number; commits: number; diffstat: string };
 }
 
@@ -293,16 +298,25 @@ export class ConnectorWrites implements Executor, OnModuleInit {
     if (typeof prepared === "string") return { text: prepared, isError: true };
 
     // Hard Software Factory Candidate Tree Check: reconstructed PR tree MUST match the verified candidateTree!
+    // If live baseBranch advanced after verification, `prepared.verifiedTreeOnBase` proves byte-for-byte tamper-freedom
+    // against `w.verifiedBaseCommit` while `prepared.candidateTree` confirms a conflict-free apply onto live `baseBranch`.
     if (w.factoryOrderId && w.verifiedCandidateTree && this.factoryPrGate !== null) {
       const treeOk = await this.factoryPrGate.verifyReconstructedTree(
         ctx.accountId ?? "",
         w.factoryOrderId,
-        prepared.candidateTree,
+        prepared.verifiedTreeOnBase ?? prepared.candidateTree,
         w.verifiedCandidateTree,
       );
       if (!treeOk.ok) return { text: treeOk.message, isError: true };
     }
 
+    const rebasedNote =
+      prepared.verifiedTreeOnBase &&
+      prepared.candidateTree &&
+      prepared.candidateTree !== prepared.verifiedTreeOnBase &&
+      w.verifiedBaseCommit
+        ? `- **Applied Cleanly to Current Base**: \`${prepared.baseBranch}@${(prepared.baseCommit ?? "").slice(0, 12)}\` → tree \`${prepared.candidateTree.slice(0, 12)}\` (verified on \`${w.verifiedBaseCommit.slice(0, 12)}\`, 0 conflicts)`
+        : null;
     const proofBlock =
       w.factoryOrderId && w.verifiedCandidateTree
         ? [
@@ -311,6 +325,7 @@ export class ConnectorWrites implements Executor, OnModuleInit {
             "### Orbit Software Factory Control-Plane Verification",
             `- **Work Order**: \`${w.factoryOrderId}\``,
             `- **Verified Candidate Tree**: \`${w.verifiedCandidateTree}\``,
+            ...(rebasedNote ? [rebasedNote] : []),
             `- **Verification Proof**: ${w.verificationSummary ?? "PASS (control-plane verified)"}`,
           ].join("\n")
         : "";
@@ -478,9 +493,64 @@ export class ConnectorWrites implements Executor, OnModuleInit {
       const insertions = n(/(\d+)\s+insertion/);
       const deletions = n(/(\d+)\s+deletion/);
       if (files === 0) return "The patch produced no file changes.";
-      return { repoId: repo.id, baseBranch, baseCommit, candidateTree, change: { files, insertions, deletions, commits: 1, diffstat: stat.stdout.trim().slice(0, 4000) } };
+      let verifiedTreeOnBase: string | null = null;
+      if (
+        w.verifiedCandidateTree &&
+        candidateTree !== w.verifiedCandidateTree &&
+        w.verifiedBaseCommit &&
+        /^[0-9a-f]{40}$/i.test(w.verifiedBaseCommit) &&
+        w.verifiedBaseCommit !== baseCommit
+      ) {
+        verifiedTreeOnBase = await this.reconstructTreeOnVerifiedBase(
+          repoDir,
+          repo.id,
+          w.connector,
+          baseBranch,
+          w.verifiedBaseCommit,
+          patchFile,
+          env,
+        );
+      }
+      return { repoId: repo.id, baseBranch, baseCommit, candidateTree, verifiedTreeOnBase, change: { files, insertions, deletions, commits: 1, diffstat: stat.stdout.trim().slice(0, 4000) } };
     } finally {
       rmSync(room, { recursive: true, force: true });
+    }
+  }
+
+  // Proves byte-for-byte tamper-freedom when live `baseBranch` moved ahead of `verifiedBaseCommit` while the assignment
+  // kept its pinned repository base: fetches `verifiedBaseCommit` into the throwaway staging clone, applies the exact
+  // same patch, and returns the resulting tree SHA (which must equal `verifiedCandidateTree`).
+  private async reconstructTreeOnVerifiedBase(
+    repoDir: string,
+    repoId: string,
+    connector: AccessConnector,
+    baseBranch: string,
+    verifiedBaseCommit: string,
+    patchFile: string,
+    env: Record<string, string>,
+  ): Promise<string | null> {
+    if (this.sources === null || this.git === null) return null;
+    try {
+      const hasCommit = async () => succeeded(await this.git!.controlGit(repoDir, ["cat-file", "-e", `${verifiedBaseCommit}^{commit}`], env));
+      if (!(await hasCommit())) {
+        const remote = await this.sources.pushRemote(connector, repoId);
+        await this.git.controlGit(repoDir, [...remote.helper, "fetch", "--no-tags", "--deepen=50", "--", remote.url, `refs/heads/${baseBranch}`], remote.env);
+        if (!(await hasCommit())) {
+          await this.git.controlGit(repoDir, [...remote.helper, "fetch", "--no-tags", "--depth=1", "--", remote.url, verifiedBaseCommit], remote.env);
+        }
+        if (!(await hasCommit())) return null;
+      }
+      const reset = await this.git.controlGit(repoDir, ["reset", "--hard", "HEAD"], env);
+      if (!succeeded(reset)) return null;
+      await this.git.controlGit(repoDir, ["clean", "-fdx"], env);
+      const checkedOut = await this.git.controlGit(repoDir, ["checkout", "--detach", "--force", verifiedBaseCommit], env);
+      if (!succeeded(checkedOut)) return null;
+      const applied = await this.git.controlGit(repoDir, ["apply", "--index", "--whitespace=nowarn", patchFile], env);
+      if (!succeeded(applied)) return null;
+      const treeRes = await this.git.controlGit(repoDir, ["write-tree"], env);
+      return succeeded(treeRes) ? treeRes.stdout.trim() : null;
+    } catch {
+      return null;
     }
   }
 
@@ -529,7 +599,7 @@ export class ConnectorWrites implements Executor, OnModuleInit {
       return w.connector === "github" ? await this.createGitHubPr(w, baseBranch) : await this.createAzurePr(w, baseBranch);
     } catch (err) {
       const raw = redactSecrets(err instanceof Error ? err.message : String(err));
-      if (/without ['"]?workflow['"]? scope/i.test(raw)) {
+      if (/without ['"`]?workflow['"`]? scope/i.test(raw)) {
         return {
           ok: false,
           outcome: `GitHub rejected pushing .github/workflows/* because the connected GitHub OAuth token lacks the 'workflow' scope. Reconnect GitHub in Settings → Connectors (requests 'workflow' scope), or remove .github/workflows/* from the branch, re-run factory_verify_candidate, and retry PR creation with the workflow diff attached. (${raw.slice(0, 160)})`,

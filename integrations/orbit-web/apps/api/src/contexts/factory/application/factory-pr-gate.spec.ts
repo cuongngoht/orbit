@@ -410,7 +410,7 @@ describe("Software Factory Hard PR Gate & workspace patch extraction", () => {
               code: 1,
               signal: null,
               stdout: "",
-              stderr: "To https://github.com/cuongngoht/Coffee.git\n ! [remote rejected] HEAD -> feat/with-ci (refusing to allow an OAuth App to create or update workflow '.github/workflows/ci.yml' without 'workflow' scope)\nerror: failed to push some refs to 'https://github.com/cuongngoht/Coffee.git'",
+              stderr: "To https://github.com/cuongngoht/Coffee.git\n ! [remote rejected] HEAD -> feat/with-ci (refusing to allow an OAuth App to create or update workflow `.github/workflows/ci.yml` without `workflow` scope)\nerror: failed to push some refs to 'https://github.com/cuongngoht/Coffee.git'",
               timedOut: false,
               truncated: false,
               spawnError: null,
@@ -451,6 +451,69 @@ describe("Software Factory Hard PR Gate & workspace patch extraction", () => {
       assert.equal(executedResults.length, 1);
       assert.equal(executedResults[0]?.ok, false);
       assert.equal(executedResults[0]?.prUrl, null, "failed push must never treat remote .git URL as prUrl");
+
+      // 5. Base branch advanced with an unrelated commit after verification:
+      //    verifiedBaseCommit proves byte-for-byte tamper-freedom of the patch on the original base while applying
+      //    cleanly onto live main; tampered patches are STILL refused!
+      const verifiedBaseCommit = runGit(originBare, ["rev-parse", "refs/heads/main"]).stdout.trim();
+      const mover = join(tmp, "mover");
+      execFileSync("git", ["clone", "--branch", "main", originBare, mover], { env: GIT_ENV });
+      writeFileSync(join(mover, "unrelated.md"), "live main moved ahead\n");
+      runGit(mover, ["add", "-A"]);
+      runGit(mover, ["commit", "-m", "chore: unrelated live main update"]);
+      runGit(mover, ["push", "origin", "main"]);
+
+      const capturedPrBodies: string[] = [];
+      const driftProc = {
+        run: async (_bin: string, args: string[]) => {
+          if (args.some((a) => a.includes("/pulls"))) {
+            const bodyArg = args.find((a) => a.startsWith("body=")) ?? "";
+            capturedPrBodies.push(bodyArg);
+            return { code: 0, signal: null, stdout: JSON.stringify({ number: 15, html_url: "https://github.com/cuongngoht/Coffee/pull/15" }), stderr: "", timedOut: false, truncated: false, spawnError: null };
+          }
+          return { code: 0, signal: null, stdout: "", stderr: "", timedOut: false, truncated: false, spawnError: null };
+        },
+      } as unknown as ProcessPort;
+      const driftSlot = new FactoryPrGateSlot();
+      const driftWrites = new ConnectorWrites(config, driftProc, policy, approvals, sources, git, null, access, driftSlot, audit);
+      const driftBroker = new ConnectorBroker(config, driftProc, access, policy, driftWrites, driftSlot);
+      driftSlot.fill({
+        checkBeforePullRequest: async () => ({
+          isFactoryOrder: true,
+          ok: true,
+          orderId: "ord-drift-1",
+          verifiedCandidateTree: verifiedTree,
+          verifiedBaseCommit,
+          verificationSummary: "PASS (195 passed / 0 failed)",
+          autoExecuteVerifiedPr: true,
+        }),
+        verifyReconstructedTree: async (_o, _id, actual, expected) =>
+          actual === expected ? { ok: true } : { ok: false, message: `tree mismatch: ${actual} !== ${expected}` },
+        extractWorkspacePatch: async () => ({ ok: true, patch, headBranch: "feat/drift-clean" }),
+        onPullRequestProposed: async () => undefined,
+        onPullRequestExecuted: async () => undefined,
+      });
+
+      const driftOk = await driftBroker.call(ctx, "acct-1", "emp-1", "github_create_pull_request", {
+        repository: "cuongngoht/Coffee",
+        headBranch: "feat/drift-clean",
+        title: "Clean apply after main moved",
+        repositoryLeaf: "Coffee",
+      }, scope);
+      assert.equal(driftOk.isError, false, driftOk.text);
+      assert.match(driftOk.text, /https:\/\/github\.com\/cuongngoht\/Coffee\/pull\/15/);
+      assert.match(capturedPrBodies[0] ?? "", /Applied Cleanly to Current Base/);
+
+      // Tampered patch MUST still be refused even when live main moved!
+      const tamperedPatch = patch.replace("export const cron = true;", "export const cron = false;");
+      const driftTampered = await driftBroker.call(ctx, "acct-1", "emp-1", "github_create_pull_request", {
+        repository: "cuongngoht/Coffee",
+        headBranch: "feat/drift-tampered",
+        title: "Tampered PR",
+        patch: tamperedPatch,
+      }, scope);
+      assert.equal(driftTampered.isError, true);
+      assert.match(driftTampered.text, /tree mismatch/i);
     } finally {
       rmSync(tmp, { recursive: true, force: true });
     }

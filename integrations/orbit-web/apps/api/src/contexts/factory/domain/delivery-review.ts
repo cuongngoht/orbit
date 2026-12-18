@@ -195,38 +195,45 @@ function buildPullRequestReview(input: DeliveryReviewInput): FactoryPullRequestR
     .filter((a) => a.operationKind === "pull_request");
   const prCheckpoints = input.checkpoints.filter((c) => c.stage === "PR_AND_CI");
   const latestPrCp = prCheckpoints[0] ?? null;
+  const latestCandidateCp = input.checkpoints.find((c) => c.stage === "CANDIDATE" && c.candidateTree !== null) ?? null;
+  const isSupersededPrCp = (cp: FactoryCheckpointView): boolean =>
+    latestCandidateCp !== null &&
+    Date.parse(latestCandidateCp.createdAt) > Date.parse(cp.createdAt) &&
+    (cp.candidateTree === null || cp.candidateTree !== latestCandidateCp.candidateTree);
+  const activePrCp = latestPrCp !== null && !isSupersededPrCp(latestPrCp) ? latestPrCp : null;
   const prEvidence = input.evidence.find((e) => e.sourceKind === "factory.pull_request" && isValidPullRequestUrl(e.redactedRef));
   const candidateBranch = input.checkpoints.find((c) => c.candidateRef !== null)?.candidateRef ?? null;
 
   // If the newest PR_AND_CI checkpoint explicitly represents a newer pending approval or failed attempt
-  // (after any older revision's opened PR), surface that live pending/failed state instead of a stale PR link.
-  if (latestPrCp && !isValidPullRequestUrl(latestPrCp.externalOpRef)) {
-    const newerThanPrEvidence = !prEvidence || Date.parse(latestPrCp.createdAt) > Date.parse(prEvidence.observedAt);
-    if (newerThanPrEvidence && latestPrCp.pendingDecisionKey !== null) {
-      const branches = parseBranchesFromText(latestPrCp.completedStep);
+  // (after any older revision's opened PR and not superseded by a newer verified candidate tree), surface that
+  // live pending/failed state instead of a stale PR link or obsolete error from an earlier candidate.
+  if (activePrCp && !isValidPullRequestUrl(activePrCp.externalOpRef)) {
+    const newerThanPrEvidence = !prEvidence || Date.parse(activePrCp.createdAt) > Date.parse(prEvidence.observedAt);
+    if (newerThanPrEvidence && activePrCp.pendingDecisionKey !== null) {
+      const branches = parseBranchesFromText(activePrCp.completedStep);
       return {
         status: "pending_approval",
         url: null,
         number: null,
         title: null,
-        target: parseTargetFromText(latestPrCp.waitingReason ?? latestPrCp.completedStep),
-        headBranch: branches.headBranch ?? latestPrCp.candidateRef ?? candidateBranch,
+        target: parseTargetFromText(activePrCp.waitingReason ?? activePrCp.completedStep),
+        headBranch: branches.headBranch ?? activePrCp.candidateRef ?? candidateBranch,
         baseBranch: branches.baseBranch,
-        approvalId: latestPrCp.pendingDecisionKey,
+        approvalId: activePrCp.pendingDecisionKey,
         error: null,
       };
     }
-    if (newerThanPrEvidence && (/failed/i.test(latestPrCp.completedStep) || /failed/i.test(latestPrCp.waitingReason ?? ""))) {
+    if (newerThanPrEvidence && (/failed/i.test(activePrCp.completedStep) || /failed/i.test(activePrCp.waitingReason ?? ""))) {
       return {
         status: "failed",
         url: null,
         number: null,
         title: null,
-        target: parseTargetFromText(latestPrCp.waitingReason ?? latestPrCp.completedStep),
-        headBranch: latestPrCp.candidateRef ?? candidateBranch,
+        target: parseTargetFromText(activePrCp.waitingReason ?? activePrCp.completedStep),
+        headBranch: activePrCp.candidateRef ?? candidateBranch,
         baseBranch: null,
         approvalId: null,
-        error: latestPrCp.waitingReason ?? latestPrCp.completedStep,
+        error: activePrCp.waitingReason ?? activePrCp.completedStep,
       };
     }
   }
@@ -286,7 +293,7 @@ function buildPullRequestReview(input: DeliveryReviewInput): FactoryPullRequestR
   }
 
   // 2. Pending owner approval
-  const pendingCp = prCheckpoints.find((c) => c.pendingDecisionKey !== null);
+  const pendingCp = prCheckpoints.find((c) => c.pendingDecisionKey !== null && !isSupersededPrCp(c));
   if (pendingCp) {
     const branches = parseBranchesFromText(pendingCp.completedStep);
     return {
@@ -317,18 +324,18 @@ function buildPullRequestReview(input: DeliveryReviewInput): FactoryPullRequestR
     };
   }
 
-  // 3. Failed PR creation
-  if (latestPrCp && (/failed/i.test(latestPrCp.completedStep) || /failed/i.test(latestPrCp.waitingReason ?? ""))) {
+  // 3. Failed PR creation (only if not superseded by a newer verified candidate)
+  if (activePrCp && (/failed/i.test(activePrCp.completedStep) || /failed/i.test(activePrCp.waitingReason ?? ""))) {
     return {
       status: "failed",
       url: null,
       number: null,
       title: null,
-      target: parseTargetFromText(latestPrCp.waitingReason ?? latestPrCp.completedStep),
-      headBranch: latestPrCp.candidateRef ?? candidateBranch,
+      target: parseTargetFromText(activePrCp.waitingReason ?? activePrCp.completedStep),
+      headBranch: activePrCp.candidateRef ?? candidateBranch,
       baseBranch: null,
       approvalId: null,
-      error: latestPrCp.waitingReason ?? latestPrCp.completedStep,
+      error: activePrCp.waitingReason ?? activePrCp.completedStep,
     };
   }
 

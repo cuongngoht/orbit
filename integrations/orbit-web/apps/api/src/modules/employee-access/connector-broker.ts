@@ -234,6 +234,7 @@ export class ConnectorBroker implements ConnectorTools {
         | {
             factoryOrderId: string;
             verifiedCandidateTree: string;
+            verifiedBaseCommit: string | null;
             verificationSummary: string;
             autoExecuteVerifiedPr: boolean;
             fence?: number;
@@ -252,6 +253,7 @@ export class ConnectorBroker implements ConnectorTools {
           factoryMeta = {
             factoryOrderId: pre.orderId,
             verifiedCandidateTree: pre.verifiedCandidateTree,
+            verifiedBaseCommit: pre.verifiedBaseCommit,
             verificationSummary: pre.verificationSummary,
             autoExecuteVerifiedPr: pre.autoExecuteVerifiedPr === true,
             fence: scope.fence,

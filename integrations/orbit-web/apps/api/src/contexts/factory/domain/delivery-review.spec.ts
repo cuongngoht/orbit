@@ -319,5 +319,36 @@ describe("Software Factory delivery review projection & handoff enrichment", () 
     assert.equal(retried.pullRequest.status, "failed");
     assert.equal(retried.pullRequest.url, null);
     assert.match(retried.pullRequest.error ?? "", /branch conflict/);
+
+    // An older failed PR_AND_CI checkpoint (different candidate tree, earlier timestamp) is superseded once a newer
+    // verified CANDIDATE checkpoint exists — never misleadingly re-surfaced as the current PR failure.
+    const superseded = buildFactoryDeliveryReview({
+      id: "ord-7",
+      deliveryTarget: "PR_VERIFIED",
+      stage: "CANDIDATE",
+      state: "EXECUTING",
+      checkpoints: [
+        checkpoint({
+          id: "cp-new-cand",
+          stage: "CANDIDATE",
+          candidateTree: "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+          createdAt: "2026-12-18T13:08:36.000Z",
+        }),
+        checkpoint({
+          id: "cp-old-pr-fail",
+          stage: "PR_AND_CI",
+          candidateTree: "56c3e343eee457ee5f7270abae7dde2d2624a06e",
+          completedStep: "Pull request execution failed: without `workflow` scope",
+          waitingReason: "PR execution failed: without `workflow` scope",
+          externalOpRef: null,
+          createdAt: "2026-12-18T05:59:04.000Z",
+        }),
+      ],
+      verificationReceipts: [receipt({ candidateTree: "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee" })],
+      evidence: [],
+      actions: [],
+    });
+    assert.equal(superseded.pullRequest.status, "not_opened");
+    assert.equal(superseded.pullRequest.error, null);
   });
 });

@@ -477,6 +477,7 @@ describe("Software Factory Hard PR Gate & workspace patch extraction", () => {
       const driftSlot = new FactoryPrGateSlot();
       const driftWrites = new ConnectorWrites(config, driftProc, policy, approvals, sources, git, null, access, driftSlot, audit);
       const driftBroker = new ConnectorBroker(config, driftProc, access, policy, driftWrites, driftSlot);
+      const driftExecutedTrees: (string | null | undefined)[] = [];
       driftSlot.fill({
         checkBeforePullRequest: async () => ({
           isFactoryOrder: true,
@@ -491,7 +492,9 @@ describe("Software Factory Hard PR Gate & workspace patch extraction", () => {
           actual === expected ? { ok: true } : { ok: false, message: `tree mismatch: ${actual} !== ${expected}` },
         extractWorkspacePatch: async () => ({ ok: true, patch, headBranch: "feat/drift-clean" }),
         onPullRequestProposed: async () => undefined,
-        onPullRequestExecuted: async () => undefined,
+        onPullRequestExecuted: async (_o, _id, info) => {
+          driftExecutedTrees.push(info.candidateTree);
+        },
       });
 
       const driftOk = await driftBroker.call(ctx, "acct-1", "emp-1", "github_create_pull_request", {
@@ -503,6 +506,11 @@ describe("Software Factory Hard PR Gate & workspace patch extraction", () => {
       assert.equal(driftOk.isError, false, driftOk.text);
       assert.match(driftOk.text, /https:\/\/github\.com\/cuongngoht\/Coffee\/pull\/15/);
       assert.match(capturedPrBodies[0] ?? "", /Applied Cleanly to Current Base/);
+      assert.deepEqual(
+        driftExecutedTrees,
+        [verifiedTree],
+        "PR_AND_CI checkpoint must keep verifiedCandidateTree so signed PASS receipts are not invalidated after opening the PR",
+      );
 
       // Tampered patch MUST still be refused even when live main moved!
       const tamperedPatch = patch.replace("export const cron = true;", "export const cron = false;");

@@ -281,7 +281,7 @@ export class ConnectorWrites implements Executor, OnModuleInit {
           headBranch: w.headBranch,
           baseBranch: w.baseBranch ?? "",
           title: w.title,
-          candidateTree: w.expectedCandidateTree ?? w.verifiedCandidateTree ?? null,
+          candidateTree: w.verifiedCandidateTree ?? w.expectedCandidateTree ?? null,
         });
       }
       return result;
@@ -399,7 +399,7 @@ export class ConnectorWrites implements Executor, OnModuleInit {
           headBranch: resolved.headBranch,
           baseBranch: prepared.baseBranch,
           title: resolved.title,
-          candidateTree: prepared.candidateTree,
+          candidateTree: w.verifiedCandidateTree ?? prepared.candidateTree,
         });
       }
       return { text: done.ok ? `Done: ${done.outcome}` : `The pull request was not created: ${done.outcome}`, isError: !done.ok };
@@ -423,7 +423,7 @@ export class ConnectorWrites implements Executor, OnModuleInit {
         target: `${w.owner}/${w.container}`,
         headBranch: resolved.headBranch,
         baseBranch: prepared.baseBranch,
-        candidateTree: prepared.candidateTree,
+        candidateTree: w.verifiedCandidateTree ?? prepared.candidateTree,
         fence: w.fence,
         runtime: w.runtime,
       });

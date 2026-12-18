@@ -19,6 +19,7 @@ import { join, relative, resolve } from "node:path";
 import type { AppConfig } from "../../../config/config.js";
 import { APP_CONFIG } from "../../../core/tokens.js";
 import { redactSecrets } from "../../../infra/security/redact.js";
+import { generatedKey } from "../../../infra/security/secret-box.js";
 import { OfficeGovernance, systemActor, type Actor } from "../../shared/application/commands.js";
 import { conflictWith, invalid, missing, refused } from "../../shared/domain.js";
 import { Outbox } from "../../shared/infrastructure/outbox.js";
@@ -164,8 +165,15 @@ export class FactoryVerifierService implements FactoryVerificationGate {
     @Optional() @Inject(SANDBOX_PROVIDER) private readonly sandbox: SandboxProvider | null = null,
     @Optional() @Inject(FactoryOrchestratorService) private readonly orchestrator: FactoryOrchestratorService | null = null,
   ) {
-    const seed = config.sourceEnv.ORBIT_WEB_VERIFIER_SECRET ?? config.accessToken ?? randomBytes(32).toString("hex");
-    this.signingKey = createHash("sha256").update(`orbit-factory-verifier-v1:${seed}`).digest();
+    const explicitSeed = config.sourceEnv?.ORBIT_WEB_VERIFIER_SECRET ?? config.accessToken ?? null;
+    if (explicitSeed !== null && explicitSeed !== "") {
+      this.signingKey = createHash("sha256").update(`orbit-factory-verifier-v1:${explicitSeed}`).digest();
+    } else if (typeof config.data?.control === "string" && config.data.control.length > 0) {
+      const persisted = generatedKey(join(config.data.control, "factory-verifier.key")).key;
+      this.signingKey = createHash("sha256").update("orbit-factory-verifier-v1:").update(persisted).digest();
+    } else {
+      this.signingKey = createHash("sha256").update(`orbit-factory-verifier-v1:${randomBytes(32).toString("hex")}`).digest();
+    }
   }
 
   signReceiptPayload(payload: Omit<FactoryVerificationReceiptView, "verifierSignature" | "invalidationReason">): string {
@@ -344,6 +352,14 @@ export class FactoryVerifierService implements FactoryVerificationGate {
           candidateTree,
           `Candidate tree changed to ${candidateTree.slice(0, 12)}; prior PASS invalidated.`,
         );
+        if (verdict === "PASS" && typeof this.factory.invalidateSupersededPassReceipts === "function") {
+          invalidatedPriorPassCount += await this.factory.invalidateSupersededPassReceipts(
+            orbitId,
+            order.id,
+            targetCriteria.map((c) => c.id),
+            `Superseded by fresh independent verification on tree ${candidateTree.slice(0, 12)}.`,
+          );
+        }
         for (const criterion of targetCriteria) {
           const id = randomUUID();
           const base = {
@@ -698,6 +714,14 @@ export class FactoryVerifierService implements FactoryVerificationGate {
         candidateTree,
         `Candidate tree changed to ${candidateTree.slice(0, 12)}; prior PASS invalidated.`,
       );
+      if (verdict === "PASS" && typeof this.factory.invalidateSupersededPassReceipts === "function") {
+        invalidatedPriorPassCount += await this.factory.invalidateSupersededPassReceipts(
+          orbitId,
+          order.id,
+          targetCriteria.map((c) => c.id),
+          `Superseded by fresh control-plane sandbox verification on tree ${candidateTree.slice(0, 12)}.`,
+        );
+      }
       for (const criterion of targetCriteria) {
         const id = randomUUID();
         const base = {

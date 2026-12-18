@@ -1,4 +1,7 @@
 import assert from "node:assert/strict";
+import { mkdtempSync, rmSync, statSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { describe, test } from "node:test";
 import type { FactoryOrderView } from "@orbit-web/contracts";
 import type { AppConfig } from "../../../config/config.js";
@@ -242,5 +245,51 @@ describe("FactoryVerifierService.prepareHandoff", () => {
     assert.equal(localRes?.prProblem, null);
     assert.ok(localRes?.summary.includes("LOCAL_VERIFIED"));
     assert.ok(localRes?.summary.includes("`npm run build`"));
+  });
+
+  test("persists HMAC receipt signing key under data.control so signed receipts survive restarts and upgrades", () => {
+    const dir = mkdtempSync(join(tmpdir(), "orbit-verifier-key-"));
+    try {
+      const config = {
+        sourceEnv: {},
+        accessToken: null,
+        data: { control: dir },
+      } as unknown as AppConfig;
+      const v1 = new FactoryVerifierService(config, {} as FactoryRepository, {} as OfficeGovernance, {} as Outbox, null, null);
+      const baseReceipt = sampleOrder().verificationReceipts![0]!;
+      const sig = v1.signReceiptPayload({
+        id: baseReceipt.id,
+        orderId: baseReceipt.orderId,
+        criterionKey: baseReceipt.criterionKey,
+        requirementDigest: baseReceipt.requirementDigest,
+        transferDigest: baseReceipt.transferDigest,
+        sourceCommit: baseReceipt.sourceCommit,
+        candidateTree: baseReceipt.candidateTree,
+        suiteKey: baseReceipt.suiteKey,
+        suiteVersion: baseReceipt.suiteVersion,
+        fixtureRevision: baseReceipt.fixtureRevision,
+        environment: baseReceipt.environment,
+        runtime: baseReceipt.runtime,
+        runnerKey: baseReceipt.runnerKey,
+        expectedTests: baseReceipt.expectedTests,
+        executedTests: baseReceipt.executedTests,
+        passedCount: baseReceipt.passedCount,
+        failedCount: baseReceipt.failedCount,
+        skippedCount: baseReceipt.skippedCount,
+        verdict: baseReceipt.verdict,
+        artifactHash: baseReceipt.artifactHash,
+        verifiedAt: baseReceipt.verifiedAt,
+      });
+      const signed = { ...baseReceipt, verifierSignature: sig };
+      assert.equal(v1.verifyReceiptSignature(signed), true);
+      assert.equal(statSync(join(dir, "factory-verifier.key")).mode & 0o777, 0o600);
+
+      // Simulate container restart/upgrade: brand-new FactoryVerifierService instance reads the persisted key.
+      const v2 = new FactoryVerifierService(config, {} as FactoryRepository, {} as OfficeGovernance, {} as Outbox, null, null);
+      assert.equal(v2.verifyReceiptSignature(signed), true, "receipt signed before restart must verify after restart");
+      assert.equal(v2.verifyReceiptSignature({ ...signed, candidateTree: "0".repeat(40) }), false, "tampered receipt must still fail");
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 });

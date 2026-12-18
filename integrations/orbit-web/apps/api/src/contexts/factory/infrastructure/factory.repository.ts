@@ -878,6 +878,23 @@ export class FactoryRepository {
     return rows.length;
   }
 
+  async invalidateSupersededPassReceipts(
+    orbitId: string,
+    orderId: string,
+    criterionKeys: readonly string[],
+    reason: string,
+  ): Promise<number> {
+    if (criterionKeys.length === 0) return 0;
+    const rows = await this.db.query(
+      `UPDATE factory.verification_receipts
+          SET verdict = 'INVALIDATED', invalidation_reason = $4
+        WHERE account_id = $1 AND order_id = $2 AND verdict = 'PASS' AND criterion_key = ANY($3::text[])
+        RETURNING id`,
+      [orbitId, orderId, [...criterionKeys], reason],
+    );
+    return rows.length;
+  }
+
   async revisionCriteria(orbitId: string, revisionId: string): Promise<AcceptanceCriterionSpec[]> {
     const row = await this.db.one(
       "SELECT acceptance_criteria FROM factory.requirement_revisions WHERE account_id = $1 AND id = $2",

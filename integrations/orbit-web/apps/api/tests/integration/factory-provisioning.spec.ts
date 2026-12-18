@@ -265,10 +265,14 @@ describe("Scenarios A & O: built-in Software Factory department, single engineer
     assert.equal(grantDept.status, 409, JSON.stringify(grantDept.body));
     assert.equal(codeOf(grantDept), "factory_delegation_forbidden");
 
-    // Register a repository and grant READ_ONLY ONLY to SOFTWARE_FACTORY.
+    // Register a repository, narrow company default to NO_ACCESS, and grant READ_ONLY ONLY to SOFTWARE_FACTORY.
     const repoRes = await b.send("POST", "/api/company/repositories", { source: "github", id: REPOSITORY });
     assert.equal(repoRes.status, 201, JSON.stringify(repoRes.body));
     const repo = repoRes.body as RepositoryCatalogEntry;
+    const closeCompany = await b.send("PUT", "/api/company/access", {
+      rules: [{ kind: "repository", resourceId: repo.id, mode: "NO_ACCESS" }],
+    });
+    assert.equal(closeCompany.status, 200, JSON.stringify(closeCompany.body));
     const setAccess = await b.send("PUT", `/api/departments/${ready.departmentId}/access`, {
       rules: [{ kind: "repository", resourceId: repo.id, mode: "READ_ONLY" }],
     });

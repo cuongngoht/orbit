@@ -197,12 +197,35 @@ describe("F9b + Scenario J (Production) + Scenario U (Delivery Target Matrix)", 
     await h.close();
   });
 
-  test("Scenario U (default closed production + target boundaries): PRODUCTION_VERIFIED closed by default; LOCAL/PR/STAGING forbid higher effects", async () => {
-    // 1. Default policy keeps PRODUCTION_VERIFIED closed!
-    const readyBefore = (await owner.get("/api/factory/readiness")).body as FactoryReadinessView;
-    assert.equal(readyBefore.supportedTargets.includes("PRODUCTION_VERIFIED"), false);
+  test("Scenario U (production policy gate + target boundaries): PRODUCTION_VERIFIED open by default (require_approval), closed when governance denies it; LOCAL/PR/STAGING forbid higher effects", async () => {
+    // 1. Default policy has deployment.production = require_approval, so PRODUCTION_VERIFIED is open (requiring per-action owner approval).
+    const readyDefault = (await owner.get("/api/factory/readiness")).body as FactoryReadinessView;
+    assert.equal(readyDefault.supportedTargets.includes("PRODUCTION_VERIFIED"), true);
 
-    const closedProd = await draftAcceptTransfer("PRODUCTION_VERIFIED", "Closed prod by default");
+    // Owner narrowing deployment.production to deny closes PRODUCTION_VERIFIED dynamically!
+    const overview = (await owner.get("/api/governance/policy")).body as PolicyOverview;
+    const baseRev = overview.effective as RevisionView;
+    const denyDraft = (await post("/api/governance/revisions", {})).body as RevisionView;
+    const denyDoc: Constitution = {
+      ...(denyDraft.document as Constitution),
+      metadata: { ...(denyDraft.document as Constitution).metadata, name: "production-closed" },
+      rules: (denyDraft.document as Constitution).rules.map((r) =>
+        r.action === "deployment.production" || r.action === "database.production.migrate" ? { ...r, effect: "deny" as const } : r,
+      ),
+    };
+    const savedDeny = (await put(`/api/governance/revisions/${denyDraft.id}`, { document: denyDoc, expectedDigest: denyDraft.digest })).body as RevisionView;
+    const valDeny = (await post(`/api/governance/revisions/${denyDraft.id}/validate`, {})).body as RevisionView;
+    const pubDeny = await post(`/api/governance/revisions/${denyDraft.id}/publish`, {
+      digest: valDeny.digest,
+      base: baseRev.id,
+      acknowledgedRisk: savedDeny.impact?.risk ?? "low",
+    });
+    assert.equal(pubDeny.status, 200, textOf(pubDeny.body));
+
+    const readyClosed = (await owner.get("/api/factory/readiness")).body as FactoryReadinessView;
+    assert.equal(readyClosed.supportedTargets.includes("PRODUCTION_VERIFIED"), false);
+
+    const closedProd = await draftAcceptTransfer("PRODUCTION_VERIFIED", "Closed prod by governance");
     assert.equal(closedProd.status, 409);
     assert.match(textOf(closedProd.body), /delivery_target_not_supported/);
 

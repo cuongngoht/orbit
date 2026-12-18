@@ -15,7 +15,7 @@
 //
 // An agent may hand in a draft (the agent gateway), and that is all: it never edits, validates or publishes anything --
 // those routes refuse it at the gate, and every method here refuses a principal that is not the owner too.
-import { HttpStatus, Inject, Injectable } from "@nestjs/common";
+import { HttpStatus, Inject, Injectable, type OnApplicationBootstrap } from "@nestjs/common";
 import { canonicalJson, checkConstitution, confirmationRefusal, defaultAccountPolicy, evaluate, impactOf, lintDelegation, lintRules, move, upgradeMissing, upgradeOf, type Constitution, type GovernanceRequest, type Impact, type LifecycleOp } from "@orbit-web/governance-core";
 import {
   checkCreateRevision,
@@ -114,7 +114,7 @@ const nameOf = (document: unknown): string => {
 };
 
 @Injectable()
-export class RevisionsService {
+export class RevisionsService implements OnApplicationBootstrap {
   constructor(
     @Inject(APP_CONFIG) private readonly config: AppConfig,
     @Inject(Db) private readonly db: Db,
@@ -125,6 +125,14 @@ export class RevisionsService {
     @Inject(EventBus) private readonly bus: EventBus,
     @Inject(AccessHooks) private readonly hooks: AccessHooks,
   ) {}
+
+  // At startup, bring every account still on an untouched system-provisioned default onto the release's current default;
+  // accounts where an owner ever published their own Governance policy are never modified.
+  async onApplicationBootstrap(): Promise<void> {
+    for (const accountId of await this.revisions.untouchedDefaultAccounts(PROVISIONING)) {
+      await this.syncDefaultIfUntouched(accountId);
+    }
+  }
 
   async overview(accountId: string): Promise<PolicyOverview> {
     const effective = await this.revisions.effective(accountId);
@@ -214,13 +222,70 @@ export class RevisionsService {
     });
   }
 
+  // Refreshes an account whose published policy is STILL the system-provisioned default (source === "default" and
+  // publishedBy === "system:provisioning") when the release's default policy has changed. Any account whose owner ever
+  // published a policy of their own is left untouched.
+  async syncDefaultIfUntouched(accountId: string): Promise<RevisionRecord | null> {
+    const current = await this.revisions.effective(accountId);
+    if (current === null) return this.provision(accountId);
+    if (current.source !== "default" || current.publishedBy !== PROVISIONING) return null;
+    const deployment = this.config.governance.deployment;
+    const document = defaultAccountPolicy(accountId, deployment);
+    const text = canonicalJson(document);
+    const digest = sha256(text);
+    if (current.digest === digest) return null;
+    const updated = await this.db.tx(async () => {
+      await this.audit.holdChain(accountId);
+      await this.revisions.lockHead(accountId);
+      const live = await this.revisions.effective(accountId);
+      if (live === null || live.source !== "default" || live.publishedBy !== PROVISIONING || live.digest === digest) return null;
+      const at = new Date().toISOString();
+      await this.save({ ...live, state: "SUPERSEDED", supersededAt: at, updatedAt: at }, live);
+      const record: RevisionRecord = {
+        id: `rev-${randomUUID()}`,
+        accountId,
+        revision: await this.revisions.nextNumber(accountId),
+        state: "PUBLISHED",
+        document: text,
+        digest,
+        name: document.metadata.name,
+        risk: null,
+        source: "default",
+        basedOn: live.id,
+        authors: [PROVISIONING],
+        createdAt: at,
+        createdBy: PROVISIONING,
+        updatedAt: at,
+        confirmedDigest: null,
+        confirmedBase: null,
+        confirmedRisk: null,
+        confirmedBy: null,
+        confirmedAt: null,
+        publishedAt: at,
+        publishedBy: PROVISIONING,
+        supersededAt: null,
+      };
+      await this.revisions.insert(record);
+      await this.audit.record(systemContext("provisioning", accountId), { type: "policy.provisioned", outcome: "published", policyRevision: record.id, data: { revisionId: record.id, revision: record.revision, digest: record.digest, deployment } });
+      return record;
+    });
+    if (updated !== null) {
+      this.changed(accountId, updated.id);
+      this.hooks.changed(accountId, { cause: "default company policy updated" });
+    }
+    return updated;
+  }
+
   // Whether the account's governance can decide its office's commands: a policy in effect that still reads as valid.
   // Missing (an account made before its default was provisioned), it is provisioned now -- once, under the head's lock;
-  // one that no longer reads as valid is reported and never overwritten (its owner publishes a valid one).
+  // an untouched system-provisioned default is refreshed to the current default; one that no longer reads as valid is
+  // reported and never overwritten (its owner publishes a valid one).
   async ensureReady(accountId: string): Promise<"ready" | "provisioned" | "invalid"> {
     const record = await this.revisions.effective(accountId);
     if (record === null) return (await this.provision(accountId)) === null ? "ready" : "provisioned";
-    return checkConstitution(parsed(record.document)).ok ? "ready" : "invalid";
+    if (!checkConstitution(parsed(record.document)).ok) return "invalid";
+    await this.syncDefaultIfUntouched(accountId);
+    return "ready";
   }
 
   // ---- writing a draft ----------------------------------------------------------------------------------------------

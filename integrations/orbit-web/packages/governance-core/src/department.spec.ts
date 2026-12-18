@@ -17,8 +17,9 @@ const FINANCE = "dept-finance";
 function company(over: Partial<Constitution> = {}): Constitution {
   const p = defaultAccountPolicy(ACCOUNT, "single");
   const rules: Rule[] = [
-    ...p.rules.filter((r) => r.action !== "tool.web"),
+    ...p.rules.filter((r) => r.action !== "tool.web" && r.action !== "connector.write"),
     { id: "web-tools", action: "tool.web", effect: "deny", binding: "default" },
+    { id: "connector-write", action: "connector.write", effect: "require_approval" },
     { id: "no-paste", action: "network.egress", resource: "pastebin.com:443", effect: "deny" },
   ];
   return { ...p, employeeNetwork: { mode: "RESTRICTED", allow: ["api.anthropic.com"] }, delegation: { departments: { actions: { "tool.web": "allow" }, employeeNetwork: { mode: "AUTONOMOUS" } } }, rules, ...over };

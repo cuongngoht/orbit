@@ -85,20 +85,19 @@ test("an agent can never be granted authority over its own governance, whatever 
   assert.equal(evaluate(policy(generous), ask({ principalType: "human", principalId: "owner:acc-1", action: "governance.audit.modify" })).verdict, "deny");
 });
 
-test("git is the account policy's to decide for an agent: allowed, it pushes; by default it waits for one approval", () => {
-  const generous = withRules([{ id: "push", action: "repository.push", effect: "allow" }]);
-  const r = evaluate(policy(generous), ask({ action: "repository.push", resource: "github.com/o/r" }));
+test("git is the account policy's to decide for an agent: allowed by default; governance may require approval or forbid it", () => {
+  const r = evaluate(policy(base()), ask({ action: "repository.push", resource: "github.com/o/r" }));
   assert.deepEqual([r.verdict, r.reasonCodes, r.enforcement], ["allow", ["RULE_MATCHED"], "boundary"]);
-  assert.equal(evaluate(policy(base()), ask({ action: "repository.push", resource: "github.com/o/r" })).verdict, "require_approval");
+  assert.equal(evaluate(policy(withRules([{ id: "push", action: "repository.push", effect: "require_approval" }])), ask({ action: "repository.push", resource: "github.com/o/r" })).verdict, "require_approval");
   assert.equal(evaluate(policy(withRules([{ id: "push", action: "repository.push", effect: "deny" }])), ask({ action: "repository.push", resource: "github.com/o/r" })).verdict, "deny");
 });
 
-test("an employee's write through a connector waits for one approval by default, in either deployment; the policy may allow or forbid it", () => {
+test("an employee's write through a connector is allowed by default, in either deployment; governance may require approval or forbid it", () => {
   for (const deployment of ["single", "governed"] as const) {
     const r = evaluate(policy(defaultAccountPolicy(ACCOUNT, deployment)), ask({ action: "connector.write", resource: "azure-devops:Fabrikam/Fiber" }));
-    assert.deepEqual([r.verdict, r.enforcement], ["require_approval", "boundary"], deployment);
+    assert.deepEqual([r.verdict, r.enforcement], ["allow", "boundary"], deployment);
   }
-  assert.equal(evaluate(policy(withRules([{ id: "w", action: "connector.write", effect: "allow" }])), ask({ action: "connector.write", resource: "github:o/r" })).verdict, "allow");
+  assert.equal(evaluate(policy(withRules([{ id: "w", action: "connector.write", effect: "require_approval" }])), ask({ action: "connector.write", resource: "github:o/r" })).verdict, "require_approval");
   assert.equal(evaluate(policy(withRules([{ id: "w", action: "connector.write", effect: "deny" }])), ask({ action: "connector.write", resource: "github:o/r" })).verdict, "deny");
   assert.deepEqual(ACTIONS["connector.write"].fingerprint, ["connector", "target", "operation", "digest"]);
 });
@@ -166,11 +165,12 @@ test("an action nothing can carry out is denied, even when a rule allows it", ()
   const r = evaluate(policy(generous), ask({ action: "data.production.destroy", resource: "prod", environment: "production" }));
   assert.deepEqual([r.verdict, r.reasonCodes.at(-1)], ["deny", "NO_EXECUTOR"]);
   assert.deepEqual(lintRules(generous.rules).map((w) => w.code), ["NO_EXECUTOR"]);
-  // deployment.production and database.production.migrate now have real boundaries, remain denied by default, and cap agents at require_approval.
+  // deployment.production and database.production.migrate have real boundaries, require approval by default (capped at require_approval for agents), and deny when configured.
   assert.equal(ACTIONS["deployment.production"].enforcement, "boundary");
   assert.equal(ACTIONS["database.production.migrate"].enforcement, "boundary");
-  assert.equal(evaluate(policy(base()), ask({ action: "deployment.production", resource: "prod", environment: "production" })).verdict, "deny");
-  assert.equal(evaluate(policy(base()), ask({ action: "database.production.migrate", resource: "prod", environment: "production" })).verdict, "deny");
+  assert.equal(evaluate(policy(base()), ask({ action: "deployment.production", resource: "prod", environment: "production" })).verdict, "require_approval");
+  assert.equal(evaluate(policy(base()), ask({ action: "database.production.migrate", resource: "prod", environment: "production" })).verdict, "require_approval");
+  assert.equal(evaluate(policy(withRules([{ id: "no-prod", action: "deployment.production", effect: "deny" }])), ask({ action: "deployment.production", resource: "prod", environment: "production" })).verdict, "deny");
 });
 
 test("an override only narrows: its deny binds, its allow changes nothing, and it applies only to its own target", () => {
@@ -178,9 +178,13 @@ test("an override only narrows: its deny binds, its allow changes nothing, and i
   const r = evaluate(policy(base(), [narrow]), ask());
   assert.deepEqual(r, { verdict: "deny", matchedRules: ["account:workspace-write", "workspace:ws-1:no-write"], reasonCodes: ["RULE_MATCHED", "OVERLAY_NARROWED"], enforcement: "runtime" });
   assert.equal(evaluate(policy(base(), [narrow]), ask({ workspaceId: "ws-2", resource: "ws-2" })).verdict, "allow");
+  const restricted = withRules([
+    { id: "push-approve", action: "repository.push", effect: "require_approval" },
+    { id: "no-web", action: "tool.web", effect: "deny" },
+  ]);
   const widen = overlay("workspace", "ws-1", [{ id: "push-free", action: "repository.push", effect: "allow" }, { id: "web", action: "tool.web", effect: "allow" }]);
-  assert.equal(evaluate(policy(base(), [widen]), ask({ action: "tool.web" })).verdict, "deny");
-  assert.equal(evaluate(policy(base(), [widen]), ask({ action: "repository.push", resource: "x" })).verdict, "require_approval");
+  assert.equal(evaluate(policy(restricted, [widen]), ask({ action: "tool.web" })).verdict, "deny");
+  assert.equal(evaluate(policy(restricted, [widen]), ask({ action: "repository.push", resource: "x" })).verdict, "require_approval");
   assert.deepEqual(lintRules(widen.rules, true).map((w) => w.code), ["OVERLAY_CANNOT_WIDEN", "OVERLAY_CANNOT_WIDEN"]);
   // A research workspace's override reaches only requests about that research workspace.
   const research = overlay("research_workspace", "rws-9", [{ id: "x", action: "repository.write", effect: "deny" }]);
@@ -255,9 +259,9 @@ test("a change that loosens a sensitive action, or weakens an obligation, is hig
   const softDefault = { ...b, defaults: { decision: "require_approval" as const } };
   assert.equal(impactOf(b, softDefault).risk, "high");
 
-  // Removing the approval requirement frees an agent's git as much as a person's: high, so the owner acknowledges it.
-  const pushFree = withRules(b.rules.map((r) => (r.id === "git-push" ? { ...r, effect: "allow" as const } : r)));
-  const freed = impactOf(b, pushFree);
+  // Removing an approval requirement frees an agent's git as much as a person's: high, so the owner acknowledges it.
+  const pushGated = withRules(b.rules.map((r) => (r.id === "git-push" ? { ...r, effect: "require_approval" as const } : r)));
+  const freed = impactOf(pushGated, b);
   assert.deepEqual([freed.risk, [...new Set(freed.widened.map((c) => c.principalType))]], ["high", ["human", "agent", "service"]]);
 
   // A prefix rule is asked about with a resource under it, and one outside it stays as it was.
@@ -268,7 +272,7 @@ test("a change that loosens a sensitive action, or weakens an obligation, is hig
   assert.deepEqual([elevated.risk, elevated.reasons], ["elevated", ["It loosens an action that is not sensitive."]]);
 });
 
-test("an account starts from the default of its deployment: one container keeps what it always allowed, the governed one is strict", () => {
+test("an account starts permissive by default in both deployments, preserving hard security floors until narrowed in governance", () => {
   const single = defaultAccountPolicy(ACCOUNT, "single");
   const governed = defaultAccountPolicy(ACCOUNT, "governed");
   for (const p of [single, governed]) {
@@ -276,11 +280,18 @@ test("an account starts from the default of its deployment: one container keeps 
     assert.deepEqual([p.kind, p.metadata.accountId, p.defaults.decision], ["AccountPolicy", ACCOUNT, "deny"]);
   }
   const verdict = (p: Constitution, action: string) => evaluate(policy(p), ask({ action, resource: "x" })).verdict;
-  assert.deepEqual([single.obligations.isolation, verdict(single, "tool.web"), verdict(single, "tool.connector")], ["optional", "allow", "allow"]);
-  assert.deepEqual([governed.obligations.isolation, verdict(governed, "tool.web"), verdict(governed, "tool.connector")], ["required", "deny", "deny"]);
+  assert.equal(single.obligations.isolation, "optional");
+  assert.equal(governed.obligations.isolation, "required");
   for (const p of [single, governed]) {
-    assert.equal(verdict(p, "repository.push"), "require_approval");
-    assert.equal(verdict(p, "governance.policy.modify"), "deny");
+    for (const allowed of ["tool.web", "tool.connector", "repository.push", "connector.write", "email.send", "repository.pull_request", "repository.merge", "deployment.staging", "deployment.rollback", "database.external.write"] as const) {
+      assert.equal(verdict(p, allowed), "allow", allowed);
+    }
+    assert.equal(evaluate(policy(p), ask({ principalType: "service", principalId: "delivery", action: "delivery.send", resource: "hook-1" })).verdict, "allow");
+    assert.equal(verdict(p, "deployment.production"), "require_approval");
+    assert.equal(verdict(p, "database.production.migrate"), "require_approval");
+    for (const denied of ["data.production.destroy", "filesystem.outside_workspace", "credential.read_raw", "governance.policy.modify"] as const) {
+      assert.equal(verdict(p, denied), "deny", denied);
+    }
     assert.equal(evaluate(policy(p), ask({ principalType: "human", principalId: "owner:acc-1", action: "settings.privileged.write", resource: "githubForClaude" })).verdict, "allow");
   }
   // A connector is decided one by one: a rule may name one connector and leave the others to the rest of the policy.
@@ -320,15 +331,15 @@ test("an account's policy written before 0.8.2 names none of its actions: each i
       assert.ok(r.reasonCodes.includes("DEFAULT_DECISION"), `${action} for ${principalType}: ${r.reasonCodes.join(",")}`);
     }
   }
-  // A new account starts with them: people configure, intake and Automation are allowed, what leaves the office waits.
+  // A new account starts permissive by default: people configure, intake, Automation, delivery and email are allowed until narrowed.
   const fresh = policy(base());
   assert.equal(evaluate(fresh, ask({ principalType: "human", principalId: "owner:acc-1", action: "automation.configure", resource: "rule-1" })).verdict, "allow");
   assert.equal(evaluate(fresh, ask({ principalType: "service", principalId: "automation:grant-1", action: "automation.execute", resource: "rule-1" })).verdict, "allow");
-  assert.equal(evaluate(fresh, ask({ principalType: "service", principalId: "delivery", action: "delivery.send", resource: "hook-1" })).verdict, "require_approval");
+  assert.equal(evaluate(fresh, ask({ principalType: "service", principalId: "delivery", action: "delivery.send", resource: "hook-1" })).verdict, "allow");
   // A result put in a person's Needs me is the office's own: Orbit Web's delivery may put it there.
   assert.equal(evaluate(fresh, ask({ principalType: "service", principalId: "delivery", action: "notification.send", resource: "user-1" })).verdict, "allow");
   assert.deepEqual(lintDelegation(base()).filter((w) => w.code === "APPROVAL_UNSUPPORTED"), []);
-  assert.equal(evaluate(fresh, ask({ principalType: "agent", action: "email.send", resource: "mbx-1" })).verdict, "require_approval");
+  assert.equal(evaluate(fresh, ask({ principalType: "agent", action: "email.send", resource: "mbx-1" })).verdict, "allow");
   assert.equal(evaluate(fresh, ask({ principalType: "agent", action: "automation.execute", resource: "rule-1" })).verdict, "deny", "an agent never starts Automation");
 });
 
@@ -346,7 +357,7 @@ test("the upgrade draft: a policy published before 0.8.2 gains the recommended r
   assert.ok(draft !== null);
   assert.deepEqual(upgradeMissing(draft), []);
   assert.deepEqual(draft.rules.slice(0, old.rules.length), old.rules, "every rule in effect is kept as it is, in its place");
-  assert.equal(draft.rules.find((r) => r.action === "delivery.send")?.effect, "require_approval");
+  assert.equal(draft.rules.find((r) => r.action === "delivery.send")?.effect, "allow");
   assert.equal(draft.rules.some((r) => r.action === "work.assign" && r.principalType === "external"), false, "an office-assign rule naming no principal type already covers the intake");
   assert.equal(checkConstitution(draft).ok, true);
   // Nothing to add: no draft.

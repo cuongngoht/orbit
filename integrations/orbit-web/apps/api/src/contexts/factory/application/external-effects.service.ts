@@ -572,22 +572,21 @@ export class ExternalEffectsService implements OnModuleInit {
       payload: normalizedPayload,
     });
 
-    // Enforce live account policy at proposal time for production boundaries: under the default policy (`effect: "deny"`),
-    // actual production execution stays closed until the owner explicitly authorizes `require_approval` in policy!
-    if (actionKind === "deployment.production" || actionKind === "database.production.migrate") {
-      const policyCheck = await this.policy.decide(systemContext("factory-external-effects", orbitId), {
-        action: actionKind,
-        resource: input.providerTarget,
-        environment: asEnvironment(input.environment),
-        scope: "ACCOUNT_EMPLOYEE",
-        params: boundParams,
-      });
-      if (policyCheck.verdict === "deny") {
-        throw refused(
-          "production_policy_denied",
-          `Account policy currently denies ${actionKind} (${policyCheck.reasonCodes.join(", ") || "deny"}); explicit policy authorization and per-action approval are required.`,
-        );
-      }
+    // Enforce live account policy at proposal time: if the owner explicitly denied this action in Governance,
+    // refuse immediately before creating an approval or proposal row.
+    const policyCheck = await this.policy.decide(systemContext("factory-external-effects", orbitId), {
+      action: actionKind,
+      resource: input.providerTarget,
+      environment: asEnvironment(input.environment),
+      scope: "ACCOUNT_EMPLOYEE",
+      params: boundParams,
+    });
+    if (policyCheck.verdict === "deny") {
+      const isProd = actionKind === "deployment.production" || actionKind === "database.production.migrate";
+      throw refused(
+        isProd ? "production_policy_denied" : "policy_denied",
+        `Account policy currently denies ${actionKind} (${policyCheck.reasonCodes.join(", ") || "deny"}); update Governance policy to authorize it.`,
+      );
     }
 
     const fingerprint = fingerprintOf(actionKind, asEnvironment(input.environment), boundParams, sha256);

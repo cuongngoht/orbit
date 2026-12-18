@@ -2,7 +2,8 @@
 // lets everybody use (its defaults, its ceilings, its mandatory restrictions, the branches it protects), and what each
 // department's employees hold through it (its rules, its mailbox grants). Each change is a person's of the account, the
 // policy's to allow (`access.manage`, people only), recorded, and -- once committed -- told to whoever keeps live attempts
-// honest (the access hooks). Registering a repository grants nobody anything; archiving one takes it from everybody.
+// honest (the access hooks). Registering a repository opens company read-write access by default (with its default
+// branch protected) until narrowed in Access; archiving one takes it from everybody.
 import { Inject, Injectable } from "@nestjs/common";
 import { ACCESS_LIMITS, checkAccessRules, checkRegisterRepository, checkUpdateDepartmentAccess, type AccessRule, type CompanyAccess, type DepartmentAccess, type RepositoryCatalogEntry } from "@orbit-web/contracts";
 import { accepted } from "../../common/errors.js";
@@ -62,21 +63,25 @@ export class AccessSettingsService {
   }
 
   // A repository registered as its connector lists it now (one it does not list is refused, as a chat on it is).
+  // Opens company READ_WRITE by default (protecting its default branch) until restricted in Access.
   async register(actor: Actor, body: unknown): Promise<RepositoryCatalogEntry> {
     const asked = accepted(checkRegisterRepository(body));
     const orbitId = actor.command.orbitId;
     await this.decide(actor, "company:repositories", "register the company's repositories");
     const repo = await this.sources.authorized(asked.source, asked.id);
-    return this.db.tx(async () => {
+    const entry = await this.db.tx(async () => {
       await this.audit.holdChain(orbitId);
       await this.db.query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))", [`repository-catalog:${orbitId}`]);
       const had = await this.store.entryOf(orbitId, repo.source, repo.id, true);
       if (had !== null && had.archivedAt === null) throw conflictWith("already_registered", `${had.fullName} is registered already.`, { id: had.id });
       if ((await this.store.countLive(orbitId)) >= ACCESS_LIMITS.catalogSize) throw conflictWith("catalog_full", `The company has ${ACCESS_LIMITS.catalogSize} repositories registered: archive one first.`);
-      const entry = await this.store.register(orbitId, { source: repo.source, externalId: repo.id, fullName: repo.fullName, owner: repo.owner, project: repo.project, name: repo.name, defaultBranch: repo.defaultBranch }, actor.command.actor);
-      await this.audit.record(actor.governance, { type: "office.access.changed", outcome: "done", data: { scope: "company", departmentId: null, employeeId: null, kind: "repository", resourceId: entry.id, before: had === null ? "not registered" : "archived", after: `registered: ${entry.fullName}` } });
-      return entry;
+      const registered = await this.store.register(orbitId, { source: repo.source, externalId: repo.id, fullName: repo.fullName, owner: repo.owner, project: repo.project, name: repo.name, defaultBranch: repo.defaultBranch }, actor.command.actor);
+      await this.audit.record(actor.governance, { type: "office.access.changed", outcome: "done", data: { scope: "company", departmentId: null, employeeId: null, kind: "repository", resourceId: registered.id, before: had === null ? "not registered" : "archived", after: `registered: ${registered.fullName}` } });
+      await this.rules.apply(actor, { scope: "company" }, [{ kind: "repository", resourceId: registered.id, mode: "READ_WRITE", branches: registered.defaultBranch ? [registered.defaultBranch] : [] }]);
+      return registered;
     });
+    this.hooks.changed(orbitId, { cause: `${entry.fullName} was registered` });
+    return entry;
   }
 
   // Archived: nobody holds it, and its rules at every scope go (each recorded). Live attempts holding it are stopped.

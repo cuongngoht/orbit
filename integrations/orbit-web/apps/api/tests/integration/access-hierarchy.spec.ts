@@ -150,7 +150,11 @@ describe("the company → department → employee access hierarchy", () => {
   });
 
   test("a new employee inherits its department's configuration -- read live, nothing written for it", async () => {
-    assert.deepEqual(await held("Nam"), ["NO_ACCESS", "company_default"], "registering grants nobody anything");
+    assert.deepEqual(await held("Nam"), ["READ_WRITE", "company_default"], "registering opens company read-write by default");
+    assert.deepEqual((await heldView("Nam"))?.protectedBranches, ["main"], "default branch is protected by default");
+    // Narrow company default to NO_ACCESS so department inheritance can be verified from a closed baseline.
+    ok(await setCompany("NO_ACCESS"));
+    assert.deepEqual(await held("Nam"), ["NO_ACCESS", "company_default"]);
     const set = await setDepartment("Engineering", "READ_ONLY");
     ok(set);
     assert.deepEqual((set.body as DepartmentAccess).effective.map((e) => [e.resourceId, e.mode, e.decidedBy]), [[repository.id, "READ_ONLY", "department"]]);
@@ -330,10 +334,11 @@ describe("the company → department → employee access hierarchy", () => {
     const records = await h.sql("SELECT data FROM governance.audit_events WHERE account_id = $1 AND event_type = 'office.access.changed' ORDER BY seq", [accountId]);
     const dropped = records.slice(before).map((r) => r.data as { scope: string; after: string });
     assert.deepEqual(dropped.map((d) => [d.scope, d.after]).sort(), [["company", "archived"], ...set.map((scope) => [scope, "not set"])].sort(), JSON.stringify(dropped));
-    // Registered again: the same entry, and it grants nobody anything -- its old rules are gone.
+    // Registered again: the same entry, with default company READ_WRITE (protecting main) and its old dept/employee rules gone.
     const again = await b.send("POST", "/api/company/repositories", { source: "azure", id: AZURE_REPOSITORY });
     ok(again, 201);
     assert.equal((again.body as RepositoryCatalogEntry).id, repository.id);
-    assert.deepEqual(await held("Nam"), ["NO_ACCESS", "company_default"]);
+    assert.deepEqual(await held("Nam"), ["READ_WRITE", "company_default"]);
+    assert.deepEqual((await heldView("Nam"))?.protectedBranches, ["main"]);
   });
 });

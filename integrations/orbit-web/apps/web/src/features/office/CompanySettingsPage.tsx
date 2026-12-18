@@ -2,7 +2,7 @@
 // inherited -- the company's default for each repository, MCP server and mailbox, the most anybody below may be given
 // (its ceiling; "No access" closes it to everybody, a mandatory restriction nothing below overrides) and, for a
 // repository, the branches nobody writes to -- and the repositories the company registered. Registering a repository
-// grants nobody anything: a department's access (#/office/department/<id>/access) or an employee's own lets it be read.
+// opens company read-write access by default (with its default branch protected) until restricted in Access.
 // Then the company's integrations (AI connections, repository connectors, MCP servers, mailboxes: each as it stands, with
 // where it is connected), its execution defaults (the workforce page's own dialog), its resources and budgets (the same
 // section Settings shows) and the policies it is held to (kept in Governance). Every change is a person's, decided by the

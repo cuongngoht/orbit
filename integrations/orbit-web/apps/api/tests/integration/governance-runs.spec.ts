@@ -175,7 +175,11 @@ describe("a chat's run under its account's policy, its agent, and its push (GitH
   });
 
   test("once the policy makes isolation optional again -- a high-risk change the owner acknowledged -- the run starts bound to its account and chat, holding no sign-in", async () => {
-    optional = await publish(h, "high", (c) => ({ ...c, obligations: { ...c.obligations, isolation: "optional" } }));
+    optional = await publish(h, "high", (c) => ({
+      ...c,
+      obligations: { ...c.obligations, isolation: "optional" },
+      rules: c.rules.map((r) => (r.action === "repository.push" ? { ...r, effect: "require_approval" as const } : r)),
+    }));
     assert.equal(optional.revision, 3);
     queue.push(async (c) => {
       runEnv = c.env;

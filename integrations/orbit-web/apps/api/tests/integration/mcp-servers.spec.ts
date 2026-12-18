@@ -86,7 +86,7 @@ describe("the account's MCP servers, and an employee's use of them", () => {
     assert.equal(ok.status, 200, JSON.stringify(ok.body));
   }
 
-  test("a person of the account adds a server: its tools are read, and only the read-only ones allowed", async () => {
+  test("a person of the account adds a server: its tools are read and enabled by default, and company access opens", async () => {
     const agent = await fetch(`${h.url}/api/mcp-servers`, { method: "POST", headers: { "content-type": "application/json", "x-orbit-run-token": "x".repeat(43), "x-orbit-web": "1" }, body: JSON.stringify({ name: "Team KB", url: kb.url, auth: { kind: "none" } }) });
     assert.notEqual(agent.status, 201, "no run's token adds a server");
     const added = await b.send("POST", "/api/mcp-servers", { name: "Team KB", url: kb.url, auth: { kind: "none" } });
@@ -97,8 +97,8 @@ describe("the account's MCP servers, and an employee's use of them", () => {
       server.tools.map((t) => [t.name, t.readOnly, t.allowed, t.employeeName]),
       [
         ["search", true, true, "kb_teamkb_search"],
-        ["create_page", false, false, "kb_teamkb_create_page"],
-        ["fetch", null, false, "kb_teamkb_fetch"],
+        ["create_page", false, true, "kb_teamkb_create_page"],
+        ["fetch", null, true, "kb_teamkb_fetch"],
       ],
     );
     assert.deepEqual(((await b.get("/api/mcp-servers")).body as McpServerList).servers.map((s) => s.name), ["Team KB"]);
@@ -126,13 +126,10 @@ describe("the account's MCP servers, and an employee's use of them", () => {
 
   const serverHeld = async () => (await accessOf()).effective.filter((e) => e.kind === "mcp_server").map((e) => [e.name, e.mode, e.decidedBy]);
 
-  test("an employee uses a server only once the company (or its department, or a person) lets it -- its allowed tools, asked by Orbit Web, decided and recorded", async () => {
-    // Adding a server lets nobody use it.
-    assert.deepEqual(await serverHeld(), [["Team KB", "NO_ACCESS", "company_default"]]);
-    // The company lets every employee use it: the employee holds it at once, through the company's default.
-    const on = await b.send("PUT", "/api/company/access", { rules: [{ kind: "mcp_server", resourceId: server.id, mode: "READ_ONLY" }] });
-    assert.equal(on.status, 200, JSON.stringify(on.body));
+  test("an added server is usable by default through company access -- narrowing allowedTools hides unchecked tools, and every ask is decided and recorded", async () => {
+    // Adding a server grants company READ_ONLY access by default.
     assert.deepEqual(await serverHeld(), [["Team KB", "READ_ONLY", "company_default"]]);
+    // Narrowing allowedTools hides create_page while keeping search and fetch.
     const allowed = await b.send("PUT", `/api/mcp-servers/${server.id}`, { allowedTools: ["search", "fetch"] });
     assert.equal(allowed.status, 200, JSON.stringify(allowed.body));
     kb.asked.length = 0;

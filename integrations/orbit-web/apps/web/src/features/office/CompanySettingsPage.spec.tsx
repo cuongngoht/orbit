@@ -51,7 +51,7 @@ describe("the company's access", () => {
       .on("GET", "/api/company/access", () => company)
       .on("PUT", "/api/company/access", () => company);
     open(null);
-    expect(screen.getByText(/Registering a repository grants nobody anything/)).toBeInTheDocument();
+    expect(screen.getByText(/Registered repositories and MCP servers are open by default until you restrict them here/)).toBeInTheDocument();
     const card = await screen.findByRole("region", { name: "Access" });
     const repo = within(within(card).getByRole("region", { name: "Repositories" })).getByRole("group", { name: "octo/app" });
     const def = within(repo).getByRole("combobox", { name: "Everybody holds (default)" });

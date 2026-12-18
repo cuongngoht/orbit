@@ -1,7 +1,7 @@
 // THE SETTINGS SECTIONS COMPANY AND DEPARTMENT SHARE (0.8.2), each from what the API says now and changed only where it is
 // changed today -- nothing here keeps a copy:
 //   - INTEGRATIONS (the company's): the AI connections employees run on, the repository connectors, the MCP servers and
-//     the mailboxes -- each as it stands, with where it is connected. Connecting something grants nobody anything.
+//     the mailboxes -- each as it stands, with where it is connected. Registered repositories and MCP servers are open by default.
 //   - EXECUTION DEFAULTS (the company's or a department's): per runtime, the connection, model and effort an employee runs
 //     on where its profile leaves them to the layer -- what a department leaves unset said as the company's -- edited in
 //     the same dialog the workforce page opens, against the version read.

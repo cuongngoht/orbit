@@ -327,11 +327,13 @@ describe("a fresh installation, operated end to end: set up, staffed, given acce
     assert.deepEqual([read("Finance").responsibilities, read("Finance").manager, read("Finance").members], [said.Finance, null, 1]);
   });
 
-  test("access is configured once: a hire holds nothing by itself, Engineering's members inherit what Engineering is given, Finance's hold nothing -- and work naming the repository is refused for them", async () => {
+  test("access is configured once: registering opens company access by default; narrowing company default lets Engineering keep READ_ONLY while Finance holds nothing", async () => {
     const registered = await b.send("POST", "/api/company/repositories", { source: "github", id: REPOSITORY });
     assert.equal(registered.status, 201, JSON.stringify(registered.body));
     repository = registered.body as RepositoryCatalogEntry;
-    for (const name of ["Mai", "Lan", "Hoa", "Binh"]) assert.equal(await held(name), "NO_ACCESS:company_default", `${name}: registering grants nobody`);
+    for (const name of ["Mai", "Lan", "Hoa", "Binh"]) assert.equal(await held(name), "READ_WRITE:company_default", `${name}: registering opens company default`);
+    assert.equal((await b.send("PUT", "/api/company/access", { rules: [{ kind: "repository", resourceId: repository.id, mode: "NO_ACCESS" }] })).status, 200);
+    for (const name of ["Mai", "Lan", "Hoa", "Binh"]) assert.equal(await held(name), "NO_ACCESS:company_default", `${name}: company narrowed default`);
     const set = await b.send("PUT", `/api/departments/${dept.Engineering?.id}/access`, { rules: [{ kind: "repository", resourceId: repository.id, mode: "READ_ONLY" }] });
     assert.equal(set.status, 200, JSON.stringify(set.body));
     for (const name of ["Mai", "Lan", "Hoa"]) assert.equal(await held(name), "READ_ONLY:department", `${name} inherits Engineering's`);

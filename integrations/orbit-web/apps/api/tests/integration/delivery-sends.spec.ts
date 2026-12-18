@@ -142,8 +142,8 @@ describe("a completed mission's result, delivered: decided, sent once, settled b
   let ana: EmployeeDetail;
   let jobs: JobQueue;
   let approvals: ApprovalService;
-  // The delivery.send rule's effect in the policy in effect (a new account's: ask the owner).
-  let effect: "allow" | "deny" | "require_approval" = "require_approval";
+  // The delivery.send rule's effect in the policy in effect (a new account's default: allow).
+  let effect: "allow" | "deny" | "require_approval" = "allow";
   let made = 0;
 
   const ok = <T>(r: Reply, status = 200): T => {
@@ -263,6 +263,7 @@ describe("a completed mission's result, delivered: decided, sent once, settled b
   after(async () => h?.close());
 
   test("a webhook the policy asks the owner about waits for an approval that binds exactly what goes -- its address shown by its origin alone -- and once granted is posted once, signed, settled by the receiver's 2xx; the completion handled again delivers nothing more", async () => {
+    await publish("require_approval");
     const { destination: dest, secret } = await webhook("Ticketing", "https://hooks.example.com/in/orbit?token=abc123secret");
     assert.ok(secret !== null);
     const missionId = await completed(await template("Monthly report", [dest.id]));

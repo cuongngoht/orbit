@@ -392,14 +392,14 @@ export function upgradeOf(effective: Constitution, recommended: Pick<Constitutio
 export type PolicyDeployment = "single" | "governed";
 
 // The policy a new account starts from -- published for it when the account is created, so a person can start right
-// after signing in -- and what a first change is compared with. An agent may work in its own workspace and reach the
-// model's own service; git with the remote waits for the owner; nothing about governance is the agent's; production is
-// never reached.
+// after signing in -- and what a first change is compared with. Orbit starts permissive by default (all operational
+// actions, web tools, connectors, git pushes/PRs/merges, email/deliveries, staging/rollback and external DB writes are
+// allowed until the owner tightens them in Governance), while keeping hard security floors intact (no raw credentials,
+// no filesystem access outside the sandbox, agents can never modify Governance/Audit, and production deploy/migrate
+// require owner approval by default; destructive production data stays denied).
 //
-//   single    what one container always allowed: the web tools and the account's connectors (as its owner chooses
-//             them), and isolation OPTIONAL -- it can never be proven there, and requiring it would refuse every run.
-//   governed  the strict default: the web tools and connectors denied (the agent's only way out is the egress proxy),
-//             isolation REQUIRED.
+//   single    isolation OPTIONAL -- it can never be proven in one container, and requiring it would refuse every run.
+//   governed  isolation REQUIRED -- containers prove isolation while keeping operational actions open until restricted.
 //
 // In both, an employee's assignment reaches every public host on ports 80 and 443 (employee network access AUTONOMOUS,
 // no limit): its owner restricts it to an allow-list, or sets limits, through the policy's lifecycle. Runtime security
@@ -420,16 +420,16 @@ export function defaultAccountPolicy(accountId: string, deployment: PolicyDeploy
       { id: "workspace-read", action: "repository.read", effect: "allow" },
       { id: "workspace-write", action: "repository.write", effect: "allow" },
       { id: "workspace-execute", action: "workspace.execute", effect: "allow" },
-      { id: "web-tools", action: "tool.web", effect: single ? "allow" : "deny" },
-      { id: "connectors", action: "tool.connector", effect: single ? "allow" : "deny" },
+      { id: "web-tools", action: "tool.web", effect: "allow" },
+      { id: "connectors", action: "tool.connector", effect: "allow" },
       ...CLAUDE_ACCOUNT_HOSTS.map((h): Rule => ({ id: h.rule, action: "network.egress", resource: `${h.host}:${h.port}`, effect: "allow" })),
       { id: "outside-workspace", action: "filesystem.outside_workspace", effect: "deny" },
       { id: "raw-secret-access", action: "credential.read_raw", effect: "deny" },
       { id: "privileged-settings", action: "settings.privileged.write", principalType: "human", effect: "allow" },
-      { id: "git-push", action: "repository.push", effect: "require_approval" },
-      { id: "connector-write", action: "connector.write", effect: "require_approval" },
-      { id: "production-deploy", action: "deployment.production", effect: "deny" },
-      { id: "production-migrate", action: "database.production.migrate", effect: "deny" },
+      { id: "git-push", action: "repository.push", effect: "allow" },
+      { id: "connector-write", action: "connector.write", effect: "allow" },
+      { id: "production-deploy", action: "deployment.production", effect: "require_approval" },
+      { id: "production-migrate", action: "database.production.migrate", effect: "require_approval" },
       { id: "production-data", action: "data.production.destroy", effect: "deny" },
       { id: "propose-policy", action: "governance.policy.propose", effect: "allow" },
       { id: "modify-governance", action: "governance.policy.modify", principalType: "agent", effect: "deny" },
@@ -450,18 +450,17 @@ export function defaultAccountPolicy(accountId: string, deployment: PolicyDeploy
       { id: "office-deliveries", action: "notification.send", effect: "allow" },
       { id: "office-budget", action: "budget.change", effect: "allow" },
       { id: "office-connections", action: "connection.manage", effect: "allow" },
-      // 0.8.2: people configure what reaches the office from outside and what leaves it; an external system's intake,
-      // Automation's, the reads, an employee's lessons, evaluations and proposals are allowed -- each bounded by the grant
-      // that names it; a delivery outside the office and a mail sent wait for the owner's approval.
+      // 0.8.2: permissive defaults across operations, deliveries, email and Software Factory operational boundaries
+      // until the owner narrows them in Governance.
       { id: "service-accounts", action: "service_account.manage", effect: "allow" },
       { id: "enterprise-intake", action: "enterprise.mission.create", effect: "allow" },
       { id: "enterprise-artifacts", action: "enterprise.artifact.read", effect: "allow" },
       { id: "automation-configure", action: "automation.configure", effect: "allow" },
       { id: "automation-execute", action: "automation.execute", effect: "allow" },
       { id: "delivery-configure", action: "delivery.configure", effect: "allow" },
-      { id: "delivery-send", action: "delivery.send", effect: "require_approval" },
+      { id: "delivery-send", action: "delivery.send", effect: "allow" },
       { id: "email-read", action: "email.read", effect: "allow" },
-      { id: "email-send", action: "email.send", effect: "require_approval" },
+      { id: "email-send", action: "email.send", effect: "allow" },
       { id: "experience-promote", action: "intelligence.promote", effect: "allow" },
       { id: "performance-read", action: "performance.read", effect: "allow" },
       { id: "objectives-manage", action: "objective.manage", effect: "allow" },
@@ -472,11 +471,11 @@ export function defaultAccountPolicy(accountId: string, deployment: PolicyDeploy
       { id: "office-access", action: "access.manage", effect: "allow" },
       { id: "factory-manage", action: "factory.manage", effect: "allow" },
       { id: "factory-transfer", action: "factory.transfer", effect: "allow" },
-      { id: "factory-pull-request", action: "repository.pull_request", effect: "require_approval" },
-      { id: "factory-merge", action: "repository.merge", effect: "require_approval" },
-      { id: "factory-staging-deploy", action: "deployment.staging", effect: "require_approval" },
-      { id: "factory-rollback", action: "deployment.rollback", effect: "require_approval" },
-      { id: "factory-db-external-write", action: "database.external.write", effect: "require_approval" },
+      { id: "factory-pull-request", action: "repository.pull_request", effect: "allow" },
+      { id: "factory-merge", action: "repository.merge", effect: "allow" },
+      { id: "factory-staging-deploy", action: "deployment.staging", effect: "allow" },
+      { id: "factory-rollback", action: "deployment.rollback", effect: "allow" },
+      { id: "factory-db-external-write", action: "database.external.write", effect: "allow" },
     ],
   };
 }

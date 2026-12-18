@@ -261,7 +261,7 @@ describe("responsive mobile-first layout", () => {
 
     expect(screen.queryByRole("table", { name: "What may happen" })).toBeNull();
     const webAllowed = screen.getByRole("checkbox", { name: "Allowed: tool.web" }) as HTMLInputElement;
-    expect(webAllowed.checked).toBe(false);
+    expect(webAllowed.checked).toBe(true);
     expect(screen.getByRole("checkbox", { name: "You approve first: repository.push" })).toBeInTheDocument();
 
     await userEvent.click(webAllowed);

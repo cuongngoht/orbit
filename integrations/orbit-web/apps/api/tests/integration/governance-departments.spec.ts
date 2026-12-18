@@ -51,7 +51,7 @@ describe("a department's policy: delegated by the company, published by its owne
       ...c,
       employeeNetwork: { mode: "RESTRICTED", allow: ["api.anthropic.com"] },
       delegation: { departments: { actions: { "tool.web": "allow" }, employeeNetwork: { mode: "AUTONOMOUS" } } },
-      rules: [...c.rules.filter((r) => r.action !== "tool.web"), { id: "web-tools", action: "tool.web", effect: "deny", binding: "default" }, { id: "no-paste", action: "network.egress", resource: "pastebin.com:443", effect: "deny" }],
+      rules: [...c.rules.filter((r) => r.action !== "tool.web" && r.action !== "repository.push"), { id: "web-tools", action: "tool.web", effect: "deny", binding: "default" }, { id: "git-push", action: "repository.push", effect: "require_approval" }, { id: "no-paste", action: "network.egress", resource: "pastebin.com:443", effect: "deny" }],
     }));
   });
 

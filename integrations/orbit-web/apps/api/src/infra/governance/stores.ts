@@ -372,6 +372,11 @@ export class RevisionStore {
     return row === null ? null : revisionOf(row);
   }
 
+  // Accounts whose published policy in effect is still a system-provisioned default (never customized by an owner).
+  async untouchedDefaultAccounts(publishedBy: string): Promise<string[]> {
+    return (await this.db.query("SELECT account_id FROM policy_revisions WHERE state = 'PUBLISHED' AND source = 'default' AND published_by = $1 ORDER BY account_id", [publishedBy])).map((r) => str(r.account_id));
+  }
+
   // The account's policy head, locked until the transaction ends: publications of one account take turns.
   async lockHead(accountId: string): Promise<number> {
     await this.db.query("INSERT INTO policy_heads (account_id, last_revision) VALUES ($1, 0) ON CONFLICT (account_id) DO NOTHING", [accountId]);

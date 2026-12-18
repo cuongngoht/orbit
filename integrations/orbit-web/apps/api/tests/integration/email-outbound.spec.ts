@@ -105,8 +105,8 @@ describe("an employee proposes mail, and Orbit Web sends it as the account's pol
   // Every answer an employee was given in this suite, and everything Orbit Web logged.
   const said: string[] = [];
   const logged: string[] = [];
-  // The email.send rule's effect in the policy in effect (the default for a new account: ask the owner).
-  let effect: "allow" | "deny" | "require_approval" = "require_approval";
+  // The email.send rule's effect in the policy in effect (a new account's default: allow).
+  let effect: "allow" | "deny" | "require_approval" = "allow";
 
   const ok = <T>(r: Reply, status = 200): T => {
     assert.equal(r.status, status, JSON.stringify(r.body));

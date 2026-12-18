@@ -6,7 +6,8 @@
 // else; restricted, the next ask is refused. Every ask is still the account policy's decision.
 import assert from "node:assert/strict";
 import { after, before, describe, test } from "node:test";
-import { DEFAULT_PRESETS, type CompanyAccess, type Department, type DepartmentAccess, type EffectiveAccessView, type EmployeeAccess, type EmployeeDetail, type MissionAccepted, type MissionDetail, type RepositoryCatalogEntry, type RuntimeConnection } from "@orbit-web/contracts";
+import { DEFAULT_PRESETS, type CompanyAccess, type Department, type DepartmentAccess, type EffectiveAccessView, type EmployeeAccess, type EmployeeDetail, type MissionAccepted, type MissionDetail, type RepositoryCatalogEntry, type RevisionView, type RuntimeConnection } from "@orbit-web/contracts";
+import type { Constitution } from "@orbit-web/governance-core";
 import { SANDBOX_PROVIDER } from "../../src/contexts/execution/application/sandbox.port.js";
 import { AccessHooks, type AccessChange } from "../../src/modules/governance/access-hooks.js";
 import { AuditService } from "../../src/modules/governance/audit.service.js";
@@ -94,7 +95,7 @@ describe("an employee uses the company's registered repositories as its departme
     return eventually(async () => (await b.get(`/api/missions/${(given.body as MissionAccepted).missionId}`)).body as MissionDetail, (m) => m.handoffs.length === 1, 15_000);
   }
 
-  test("a hire holds nothing by itself, and registering a repository grants nobody anything", async () => {
+  test("a hire holds nothing by itself, and registering a repository opens default company READ_WRITE until restricted", async () => {
     // No automatic grant at hire: before the company registers anything, the employee holds nothing at all.
     assert.deepEqual((await accessOf()).effective, []);
     assert.deepEqual((await accessOf()).rules, []);
@@ -110,10 +111,12 @@ describe("an employee uses the company's registered repositories as its departme
     const again = await b.send("POST", "/api/company/repositories", { source: "azure", id: AZURE_REPOSITORY });
     assert.equal(again.status, 409, JSON.stringify(again.body));
     assert.equal((again.body as { error?: { code?: string } }).error?.code, "already_registered");
-    // Registered: the company lists it, and the employee holds NOTHING of it -- the company's default is no access.
+    // Registered: the company opens READ_WRITE (protecting main) by default, and the owner can narrow it to NO_ACCESS.
     const company = (await b.get("/api/company/access")).body as CompanyAccess;
     assert.deepEqual(company.resources.map((r) => [r.kind, r.id, r.available]), [["repository", repository.id, true]]);
-    assert.deepEqual(company.rules, []);
+    assert.deepEqual(company.rules.map((r) => [r.kind, r.resourceId, r.mode, r.branches]), [["repository", repository.id, "READ_WRITE", ["main"]]]);
+    assert.deepEqual(await heldOf(), { kind: "repository", resourceId: repository.id, name: repository.fullName, mode: "READ_WRITE", decidedBy: "company_default", branches: [], protectedBranches: ["main"] });
+    assert.equal((await b.send("PUT", "/api/company/access", { rules: [{ kind: "repository", resourceId: repository.id, mode: "NO_ACCESS" }] })).status, 200);
     assert.deepEqual(await heldOf(), { kind: "repository", resourceId: repository.id, name: repository.fullName, mode: "NO_ACCESS", decidedBy: "company_default", branches: [], protectedBranches: [] });
     // A run's token does not change an employee's access either.
     const changed = await fetch(`${h.url}/api/employees/${employee.id}/access`, { method: "PUT", headers: { "content-type": "application/json", "x-orbit-run-token": "x".repeat(43), "x-orbit-web": "1" }, body: JSON.stringify({ rules: [{ kind: "repository", resourceId: repository.id, mode: "READ_WRITE" }] }) });
@@ -190,8 +193,15 @@ describe("an employee uses the company's registered repositories as its departme
 
   let second = "";
 
-  test("an exception up to the company's ceiling lets it write -- a comment waits for the owner's approval, nothing is written until it is approved, then once", async () => {
+  test("an exception up to the company's ceiling lets it write -- when governance requires approval, a comment waits until approved, then runs once", async () => {
     await accept(second);
+    // Narrow connector.write to require_approval in Governance to verify the approval workflow.
+    const draft = (await b.send("POST", "/api/governance/revisions", {})).body as RevisionView;
+    const doc = draft.document as Constitution;
+    const edited: Constitution = { ...doc, rules: doc.rules.map((r) => (r.action === "connector.write" ? { ...r, effect: "require_approval" as const } : r)) };
+    assert.equal((await b.send("PUT", `/api/governance/revisions/${draft.id}`, { document: edited, expectedDigest: draft.digest })).status, 200);
+    const validated = (await b.send("POST", `/api/governance/revisions/${draft.id}/validate`, {})).body as RevisionView;
+    assert.equal((await b.send("POST", `/api/governance/revisions/${draft.id}/publish`, { digest: validated.digest, base: validated.base, acknowledgedRisk: validated.impact?.risk ?? null })).status, 200);
     assert.equal((await setOwn("READ_WRITE")).status, 200);
     assert.deepEqual([(await heldOf())?.mode, (await heldOf())?.decidedBy], ["READ_WRITE", "employee"]);
     const posted = () => h.fake.calls.filter((c) => c.args.includes("rest") && c.args.includes("post") && c.args.some((a) => a.includes("/_apis/wit/workItems/42/comments")));

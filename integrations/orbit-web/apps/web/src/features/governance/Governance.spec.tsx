@@ -152,7 +152,7 @@ describe("the account's governance", () => {
       .on("PUT", "/api/governance/revisions/rev-2", () => draft);
     renderLive(<GovernanceView page="policy" item="rev-2" go={vi.fn()} account={ACCOUNT} />);
     const webTools = await screen.findByRole("checkbox", { name: "Allowed: tool.web" });
-    expect(webTools).not.toBeChecked();
+    expect(webTools).toBeChecked();
     // What nobody may ever be granted cannot be ticked.
     expect(screen.getByRole("checkbox", { name: "Allowed: credential.read_raw" })).toBeDisabled();
     expect(screen.getByRole("checkbox", { name: "Allowed: deployment.production" })).toBeDisabled();
@@ -172,7 +172,7 @@ describe("the account's governance", () => {
     const sent = api.calls.find((c) => c.method === "PUT")?.body as { document: AccountPolicy; expectedDigest: string };
     expect(sent.expectedDigest).toBe(DRAFT_DIGEST);
     const rules = sent.document.rules;
-    expect(rules.find((r) => r.id === "web-tools")).toEqual({ id: "web-tools", action: "tool.web", effect: "allow" });
+    expect(rules.find((r) => r.id === "web-tools")).toEqual({ id: "web-tools", action: "tool.web", effect: "deny" });
     expect(rules.find((r) => r.id === "connectors")).toEqual({ id: "connectors", action: "tool.connector", effect: "require_approval" });
     expect(rules.find((r) => r.resource === "registry.npmjs.org:443")).toEqual({ id: "egress-registry-npmjs-org-443", action: "network.egress", resource: "registry.npmjs.org:443", effect: "allow" });
     // The rest is kept as it was: the rules the table does not show, and Claude Code's own hosts.

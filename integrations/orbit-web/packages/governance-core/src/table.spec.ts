@@ -25,14 +25,16 @@ test("the default policy read into the table and written back is the same docume
   // What the table cannot show is kept as written: the rules that name a principal type.
   assert.deepEqual(t.kept.map((r) => r.id), ["privileged-settings", "modify-governance"]);
   const row = (a: ActionKind) => t.rows.find((r) => r.action === a);
-  assert.deepEqual(row("tool.web"), { action: "tool.web", effect: "deny", stated: true });
+  assert.deepEqual(row("tool.web"), { action: "tool.web", effect: "allow", stated: true });
+  assert.deepEqual(row("deployment.production"), { action: "deployment.production", effect: "require_approval", stated: true });
+  assert.deepEqual(row("data.production.destroy"), { action: "data.production.destroy", effect: "deny", stated: true });
   assert.deepEqual(row("governance.approval.decide"), { action: "governance.approval.decide", effect: "deny", stated: false }, "no rule: the default decision");
 });
 
 test("ticking a row changes its own rule in its place, or adds one; nothing else moves", () => {
   const before = base();
-  const after = withTable(before, tick(tick(tableOf(before), "tool.web", "allow"), "governance.approval.decide", "require_approval"));
-  assert.deepEqual(ruleOf(after, "tool.web"), [{ id: "web-tools", action: "tool.web", effect: "allow" }]);
+  const after = withTable(before, tick(tick(tableOf(before), "tool.web", "deny"), "governance.approval.decide", "require_approval"));
+  assert.deepEqual(ruleOf(after, "tool.web"), [{ id: "web-tools", action: "tool.web", effect: "deny" }]);
   assert.equal(after.rules.findIndex((r) => r.id === "web-tools"), before.rules.findIndex((r) => r.id === "web-tools"));
   assert.deepEqual(after.rules.at(-1), { id: "governance-approval-decide", action: "governance.approval.decide", effect: "require_approval" });
   assert.deepEqual(after.rules.slice(0, before.rules.length).filter((r) => r.id !== "web-tools"), before.rules.filter((r) => r.id !== "web-tools"));
@@ -45,7 +47,7 @@ test("a row nobody ticked follows the default decision; one a rule states does n
   assert.equal(after.defaults.decision, "require_approval");
   const read = tableOf(after);
   assert.equal(read.rows.find((r) => r.action === "governance.approval.decide")?.effect, "require_approval");
-  assert.equal(read.rows.find((r) => r.action === "tool.web")?.effect, "deny");
+  assert.equal(read.rows.find((r) => r.action === "tool.web")?.effect, "allow");
 });
 
 test("the hosts the agent may reach are a list: added as allow rules, removed with their rule, never twice", () => {
@@ -59,7 +61,7 @@ test("the hosts the agent may reach are a list: added as allow rules, removed wi
 });
 
 test("several rules for one action read as the strictest, and are written back as one", () => {
-  const c: Constitution = { ...base(), rules: [...base().rules, { id: "web-tools-again", action: "tool.web", effect: "allow" }] };
+  const c: Constitution = { ...base(), rules: [...base().rules, { id: "web-tools-deny", action: "tool.web", effect: "deny" }] };
   const t = tableOf(c);
   assert.equal(t.rows.find((r) => r.action === "tool.web")?.effect, "deny");
   assert.deepEqual(ruleOf(withTable(c, tick(t, "tool.web", "allow")), "tool.web"), [{ id: "web-tools", action: "tool.web", effect: "allow" }]);

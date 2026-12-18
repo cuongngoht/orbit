@@ -47,7 +47,7 @@ describe("the company's settings: integrations, execution defaults, resources an
       .on("GET", "/api/connections", () => connectionsView({ connections: [connection(), chatgpt] }))
       .on("GET", "/api/sources", () => sources("connected", "expired"));
     openCompany("integrations");
-    expect(await screen.findByText(/Connecting something grants nobody anything/)).toBeInTheDocument();
+    expect(await screen.findByText(/Registered repositories and MCP servers are open by default:/)).toBeInTheDocument();
     expect(screen.getByRole("link", { name: "who may use it is set under Access." })).toHaveAttribute("href", "#/office/company/access");
 
     const ai = screen.getByRole("region", { name: "AI connections" });

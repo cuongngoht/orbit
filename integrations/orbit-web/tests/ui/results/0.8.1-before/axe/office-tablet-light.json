@@ -1,0 +1,38 @@
+[
+  {
+    "id": "aria-hidden-focus",
+    "impact": "serious",
+    "help": "ARIA hidden element must not be focusable or contain focusable elements",
+    "nodes": 2,
+    "targets": [
+      "i:nth-child(1)",
+      "i:nth-child(3)"
+    ]
+  },
+  {
+    "id": "color-contrast",
+    "impact": "serious",
+    "help": "Elements must meet minimum color contrast ratio thresholds",
+    "nodes": 6,
+    "targets": [
+      ".___7je4vj0.f1063pyq.fblm3xh:nth-child(1) > .___urfiph0.fbotcpb.f19jf40t > .___bvjwd40.f1cmbuwj.f11d4kpn",
+      ".___7je4vj0.f1063pyq.fblm3xh:nth-child(2) > .___urfiph0.fbotcpb.f19jf40t > .___bvjwd40.f1cmbuwj.f11d4kpn",
+      ".___7je4vj0.f1063pyq.fblm3xh:nth-child(3) > .___urfiph0.fbotcpb.f19jf40t > .___bvjwd40.f1cmbuwj.f11d4kpn",
+      ".___7je4vj0.f1063pyq.fblm3xh:nth-child(5) > .___urfiph0.fbotcpb.f19jf40t > .___bvjwd40.f1cmbuwj.f11d4kpn",
+      ".___7je4vj0.f1063pyq.fblm3xh:nth-child(6) > .___urfiph0.fbotcpb.f19jf40t > .___bvjwd40.f1cmbuwj.f11d4kpn"
+    ]
+  },
+  {
+    "id": "label-content-name-mismatch",
+    "impact": "serious",
+    "help": "Elements must have their visible text as part of their accessible name",
+    "nodes": 7,
+    "targets": [
+      "button[aria-label=\"Open Needs me (0)\"]",
+      "a",
+      "button[aria-label=\"Change AI model for An\"]",
+      ".___14y0g4w[aria-label=\"Quick preview Minh\"][title=\"Quick preview Minh\"]",
+      ".___14y0g4w[aria-label=\"Quick preview Oanh\"][title=\"Quick preview Oanh\"]"
+    ]
+  }
+]

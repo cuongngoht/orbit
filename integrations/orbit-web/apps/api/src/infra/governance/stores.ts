@@ -109,6 +109,15 @@ function eventOf(row: Row): AuditEvent {
   };
 }
 
+export interface AuditCheckpoint {
+  seq: number;
+  hash: string | null;
+  verifiedAt: string;
+  fullVerifiedAt: string | null;
+  // The record where the last check found the chain broken (null: it held).
+  brokenAt: number | null;
+}
+
 export interface AuditPageQuery {
   before?: number;
   limit: number;
@@ -123,6 +132,35 @@ export class AuditStore {
   // An account's chain is opened with the account (and the deployment's with the schema).
   async openChain(accountId: string): Promise<void> {
     await this.db.query("INSERT INTO audit_chains (id, account_id, head_seq, head_hash) VALUES ($1, $2, 0, NULL) ON CONFLICT (id) DO NOTHING", [chainOf(accountId), accountId]);
+  }
+
+  // The account's chain, held by the caller's transaction until it ends (see AuditService.holdChain).
+  async hold(accountId: string | null): Promise<void> {
+    if ((await this.db.one("SELECT head_seq FROM audit_chains WHERE id = $1 FOR UPDATE", [chainOf(accountId)])) === null) throw new Error(`no audit chain ${chainOf(accountId)}`);
+  }
+
+  // The account's chain held by the caller's transaction until it ends, opened first when the account has none yet: what
+  // a transaction that would lock rows and then record calls FIRST (AuditService.holdChain; the operator's CLI, which
+  // holds the store alone).
+  async holdChain(accountId: string): Promise<void> {
+    if ((await this.head(accountId)) === null) await this.openChain(accountId);
+    await this.hold(accountId);
+  }
+
+  // Of these accounts' chains, the ones no other transaction holds now, held by the caller's until it ends (each opened
+  // first when its account has none yet); answers the accounts held. Never waits for a chain: one held elsewhere is
+  // skipped, as `SKIP LOCKED` skips a row. In the order of their ids, as every holder of more than one takes them.
+  async holdFreeChains(accountIds: readonly string[]): Promise<string[]> {
+    const ids = [...new Set(accountIds)].sort();
+    if (ids.length === 0) return [];
+    await this.db.query(
+      `INSERT INTO audit_chains (id, account_id, head_seq, head_hash)
+       SELECT 'account:' || a::text, a, 0, NULL FROM unnest($1::uuid[]) AS a WHERE NOT EXISTS (SELECT 1 FROM audit_chains c WHERE c.account_id = a)
+       ON CONFLICT (id) DO NOTHING`,
+      [ids],
+    );
+    const rows = await this.db.query("SELECT account_id FROM audit_chains WHERE id = ANY($1::text[]) ORDER BY id FOR UPDATE SKIP LOCKED", [ids.map((id) => chainOf(id))]);
+    return rows.map((r) => String(r.account_id));
   }
 
   async head(accountId: string | null): Promise<{ seq: number; hash: string } | null> {
@@ -204,6 +242,45 @@ export class AuditStore {
   // Every record of a chain, in the order it was recorded: what a check of the chain reads.
   async all(accountId: string | null): Promise<AuditEvent[]> {
     return (await this.db.query(`SELECT ${AUDIT_COLUMNS} FROM audit_events WHERE chain_id = $1 ORDER BY seq`, [chainOf(accountId)])).map(eventOf);
+  }
+
+  // The records of a chain after `seq`, in order: what a check from a checkpoint reads.
+  async since(accountId: string | null, seq: number): Promise<AuditEvent[]> {
+    return (await this.db.query(`SELECT ${AUDIT_COLUMNS} FROM audit_events WHERE chain_id = $1 AND seq > $2 ORDER BY seq`, [chainOf(accountId), seq])).map(eventOf);
+  }
+
+  // The record a chain holds at `seq` (null: none).
+  async at(accountId: string | null, seq: number): Promise<AuditEvent | null> {
+    const row = await this.db.one(`SELECT ${AUDIT_COLUMNS} FROM audit_events WHERE chain_id = $1 AND seq = $2`, [chainOf(accountId), seq]);
+    return row === null ? null : eventOf(row);
+  }
+
+  // (0.8.2) How far a chain was last verified to hold: its record at `seq` hashed `hash` (null: never verified).
+  async checkpoint(accountId: string | null): Promise<AuditCheckpoint | null> {
+    const row = await this.db.one("SELECT seq, hash, verified_at, full_verified_at, broken_at FROM governance.audit_checkpoints WHERE account_id = $1", [accountOrSystem(accountId)]);
+    return row === null ? null : { seq: Number(row.seq), hash: strOrNull(row.hash), verifiedAt: str(row.verified_at), fullVerifiedAt: strOrNull(row.full_verified_at), brokenAt: row.broken_at === null ? null : Number(row.broken_at) };
+  }
+
+  // A chain verified to hold up to `seq`: its checkpoint moves there, never back. `full`: verified from its first record,
+  // which also clears a break an earlier check found (a check from the checkpoint never does: it trusts what is before).
+  async moveCheckpoint(accountId: string | null, seq: number, hash: string | null, full: boolean): Promise<void> {
+    await this.db.query(
+      `INSERT INTO governance.audit_checkpoints (account_id, seq, hash, verified_at, full_verified_at) VALUES ($1, $2, $3, now(), CASE WHEN $4 THEN now() END)
+       ON CONFLICT (account_id) DO UPDATE SET seq = EXCLUDED.seq, hash = EXCLUDED.hash, verified_at = now(), full_verified_at = COALESCE(EXCLUDED.full_verified_at, governance.audit_checkpoints.full_verified_at),
+         broken_at = CASE WHEN $4 THEN NULL ELSE governance.audit_checkpoints.broken_at END
+       WHERE governance.audit_checkpoints.seq <= EXCLUDED.seq`,
+      [accountOrSystem(accountId), seq, hash, full],
+    );
+  }
+
+  // A chain a check found broken at `at`: its checkpoint stays where it was and keeps the place, so every check after it
+  // reads the chain whole until a whole check holds again.
+  async markBroken(accountId: string | null, at: number): Promise<void> {
+    await this.db.query(
+      `INSERT INTO governance.audit_checkpoints (account_id, seq, hash, verified_at, broken_at) VALUES ($1, 0, NULL, now(), $2)
+       ON CONFLICT (account_id) DO UPDATE SET broken_at = EXCLUDED.broken_at, verified_at = now()`,
+      [accountOrSystem(accountId), at],
+    );
   }
 
   // The records of a chain that occurred in [from, to), in order.
@@ -293,6 +370,11 @@ export class RevisionStore {
   async effective(accountId: string): Promise<RevisionRecord | null> {
     const row = await this.db.one("SELECT * FROM policy_revisions WHERE account_id = $1 AND state = 'PUBLISHED'", [accountId]);
     return row === null ? null : revisionOf(row);
+  }
+
+  // Accounts whose published policy in effect is still a system-provisioned default (never customized by an owner).
+  async untouchedDefaultAccounts(publishedBy: string): Promise<string[]> {
+    return (await this.db.query("SELECT account_id FROM policy_revisions WHERE state = 'PUBLISHED' AND source = 'default' AND published_by = $1 ORDER BY account_id", [publishedBy])).map((r) => str(r.account_id));
   }
 
   // The account's policy head, locked until the transaction ends: publications of one account take turns.
@@ -538,8 +620,21 @@ export interface ApprovalRecord {
   decidedAt: string | null;
   consumedAt: string | null;
   outcome: string | null;
+  result: "ok" | "failed" | null;
   change: { files: number; insertions: number; deletions: number; commits: number; diffstat: string } | null;
 }
+
+// What the owner's list of approvals reads by: one state, as it stands at `now` (an open one past its time is
+// expired, whatever is stored), or every one -- newest first, after a cursor (the last of the page before).
+export interface ApprovalQuery {
+  now: string;
+  state: ApprovalRecord["state"] | null;
+  before: { at: string; id: string } | null;
+  limit: number;
+}
+
+// An approval's state at $2 (a timestamp), in SQL: what stateAt says, so a filter and a page agree.
+const STATE_AT = "CASE WHEN state IN ('pending', 'granted') AND expires_at <= $2::timestamptz THEN 'expired' ELSE state END";
 
 const approvalOf = (r: Row): ApprovalRecord => ({
   id: str(r.id),
@@ -562,6 +657,7 @@ const approvalOf = (r: Row): ApprovalRecord => ({
   decidedAt: strOrNull(r.decided_at),
   consumedAt: strOrNull(r.consumed_at),
   outcome: strOrNull(r.outcome),
+  result: r.result === "ok" || r.result === "failed" ? r.result : null,
   change: (r.change ?? null) as ApprovalRecord["change"],
 });
 
@@ -612,12 +708,39 @@ export class ApprovalStore {
     return n > 0;
   }
 
-  async setOutcome(accountId: string, id: string, outcome: string): Promise<void> {
-    await this.db.query("UPDATE approvals SET outcome = $3 WHERE account_id = $1 AND id = $2", [accountId, id, outcome]);
+  async setOutcome(accountId: string, id: string, outcome: string, result: "ok" | "failed"): Promise<void> {
+    await this.db.query("UPDATE approvals SET outcome = $3, result = $4 WHERE account_id = $1 AND id = $2", [accountId, id, outcome, result]);
+  }
+
+  // A page of an account's approvals, newest first (one more than `limit`, so the caller knows whether a page follows),
+  // each with its cursor: its time to the microsecond and its id, so a page never skips one that shares a millisecond.
+  async page(accountId: string, q: ApprovalQuery): Promise<{ record: ApprovalRecord; cursor: string }[]> {
+    const rows = await this.db.query(
+      `SELECT *, to_char(requested_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS cursor_at FROM approvals
+        WHERE account_id = $1 AND ($3::text IS NULL OR ${STATE_AT} = $3::text)
+          AND ($4::timestamptz IS NULL OR (requested_at, id) < ($4::timestamptz, $5::text))
+        ORDER BY requested_at DESC, id DESC
+        LIMIT $6`,
+      [accountId, q.now, q.state, q.before?.at ?? null, q.before?.id ?? null, q.limit + 1],
+    );
+    return rows.map((r) => ({ record: approvalOf(r), cursor: `${str(r.cursor_at)}|${str(r.id)}` }));
+  }
+
+  // How many of an account's approvals stand in each state at `now`.
+  async counts(accountId: string, now: string): Promise<Record<ApprovalRecord["state"], number>> {
+    const out: Record<ApprovalRecord["state"], number> = { pending: 0, granted: 0, consumed: 0, rejected: 0, expired: 0 };
+    for (const r of await this.db.query(`SELECT ${STATE_AT} AS state, count(*)::int AS n FROM approvals WHERE account_id = $1 GROUP BY 1`, [accountId, now])) out[str(r.state) as ApprovalRecord["state"]] = Number(r.n);
+    return out;
   }
 
   async pendingCount(accountId: string, now: string): Promise<number> {
     return Number((await this.db.one("SELECT count(*) AS n FROM approvals WHERE account_id = $1 AND state = 'pending' AND expires_at > $2", [accountId, now]))?.n ?? 0);
+  }
+
+  // (0.8.2) Approvals still open past their time, across accounts, the longest overdue first: what the expiry sweep
+  // settles, so that whatever waits on one hears it ended without anybody reading it.
+  async due(now: string, limit: number): Promise<ApprovalRecord[]> {
+    return (await this.db.query("SELECT * FROM approvals WHERE state IN ('pending', 'granted') AND expires_at <= $1 ORDER BY expires_at, id LIMIT $2", [now, limit])).map(approvalOf);
   }
 }
 

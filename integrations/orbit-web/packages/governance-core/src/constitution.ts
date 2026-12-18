@@ -138,13 +138,13 @@ function ruleErrors(rule: unknown, at: string, bindings = false): string[] {
   if (!isActionKind(rule.action)) errors.push(`${at}.action is not an action Orbit Web knows`);
   if (!isEffect(rule.effect)) errors.push(`${at}.effect must be allow, require_approval or deny`);
   if (rule.resource !== undefined && (!isText(rule.resource, LIMITS.resourceLength) || !RESOURCE.test(rule.resource))) errors.push(`${at}.resource must be a name, or a prefix ending in *`);
-  if (rule.principalType !== undefined && !isPrincipalType(rule.principalType)) errors.push(`${at}.principalType must be human, agent or service`);
+  if (rule.principalType !== undefined && !isPrincipalType(rule.principalType)) errors.push(`${at}.principalType must be human, agent, service or external`);
   if (rule.environment !== undefined && !isEnvironment(rule.environment)) errors.push(`${at}.environment is not an environment Orbit Web knows`);
   if (rule.note !== undefined && (typeof rule.note !== "string" || rule.note.length > LIMITS.noteLength)) errors.push(`${at}.note must be text of at most ${LIMITS.noteLength} characters`);
   return errors.length > 0 ? errors : ceilingErrors(rule as unknown as Rule, at);
 }
 
-const WHOM: Record<PrincipalType, string> = { human: "a person", agent: "an agent", service: "a service" };
+const WHOM: Record<PrincipalType, string> = { human: "a person", agent: "an agent", service: "a service", external: "an external system" };
 
 // A rule that names a kind of principal may not promise it more than that kind can ever have.
 function ceilingErrors(rule: Rule, at: string): string[] {
@@ -286,9 +286,34 @@ export interface PolicyWarning {
   message: string;
 }
 
-// The office's own actions an approval would only block: nothing in the office asks a person to approve them, so a
-// rule saying "a person approves first" stops the work there.
-const NO_APPROVAL_FLOW: readonly ActionKind[] = ["work.delegate", "work.assign", "artifact.publish"];
+// The actions an approval would only block: nothing asks a person to approve them, so a rule saying "a person approves
+// first" stops the work there (and an action that is decided so answers approval_unsupported, never waits).
+const NO_APPROVAL_FLOW: readonly ActionKind[] = [
+  // A result put in a person's Needs me: a verdict that asks for an approval leaves it for a person to deliver (0.8.2).
+  "notification.send",
+  "work.delegate",
+  "work.assign",
+  "artifact.publish",
+  "service_account.manage",
+  "enterprise.artifact.read",
+  "automation.configure",
+  "delivery.configure",
+  "email.read",
+  "employee.desk.publish",
+  "intelligence.promote",
+  "performance.read",
+  "objective.manage",
+  "objective.evaluate",
+  "objective.propose",
+  "records.read",
+  "records.manage",
+  "access.manage",
+  "factory.manage",
+  "factory.transfer",
+];
+
+// Whether a require_approval verdict on this action can be carried to a person and back.
+export const approvalSupported = (action: ActionKind): boolean => !NO_APPROVAL_FLOW.includes(action);
 
 // What a company's delegation cannot do as written: a rule marked DEFAULT for an action nothing delegates binds every
 // department anyway; an approval the office never asks for blocks the work.
@@ -312,19 +337,69 @@ export function lintRules(rules: readonly Rule[], overlay = false): PolicyWarnin
   });
 }
 
+// THE ACTIONS A RELEASE ADDED (0.8.2): a policy published before them names none, so each is decided by its default
+// decision (deny, or require_approval) -- never allowed behind the owner's back. The upgrade draft offers the rules the
+// default policy now gives them.
+export const UPGRADE_ACTIONS: readonly ActionKind[] = [
+  "service_account.manage",
+  "enterprise.mission.create",
+  "enterprise.artifact.read",
+  "automation.configure",
+  "automation.execute",
+  "delivery.configure",
+  "delivery.send",
+  "email.read",
+  "email.send",
+  "employee.desk.publish",
+  "intelligence.promote",
+  "performance.read",
+  "objective.manage",
+  "objective.evaluate",
+  "objective.propose",
+  "records.read",
+  "records.manage",
+  "access.manage",
+  "factory.manage",
+  "factory.transfer",
+];
+
+// What an account's policy in effect does not say about the actions a release added: those no rule of it names.
+export const upgradeMissing = (policy: Pick<Constitution, "rules">): ActionKind[] => UPGRADE_ACTIONS.filter((a) => !policy.rules.some((r) => r.action === a));
+
+// THE UPGRADE DRAFT: the policy in effect, unchanged, plus the recommended rules (the default policy's) for the actions a
+// release added that it does not name -- and, when its own rules for giving work name the principal types they allow
+// and none is an external system's, one that lets an external system's intake give the work the intake decided (an
+// external system reaches work.assign only through the intake, which its own action decides). Null: nothing to add. A
+// rule id the policy already uses is never reused.
+export function upgradeOf(effective: Constitution, recommended: Pick<Constitution, "rules">): Constitution | null {
+  const missing = new Set<ActionKind>(upgradeMissing(effective));
+  const taken = new Set(effective.rules.map((r) => r.id));
+  const fresh = (id: string): string => {
+    let candidate = id;
+    for (let n = 2; taken.has(candidate); n += 1) candidate = `${id}-${n}`;
+    taken.add(candidate);
+    return candidate;
+  };
+  const added: Rule[] = recommended.rules.filter((r) => missing.has(r.action)).map((r) => ({ ...r, id: fresh(r.id) }));
+  const assign = effective.rules.filter((r) => r.action === "work.assign");
+  const narrowed = assign.length > 0 && assign.every((r) => r.principalType !== undefined) && !assign.some((r) => r.principalType === "external");
+  if (narrowed && missing.has("enterprise.mission.create")) added.push({ id: fresh("enterprise-intake-assign"), action: "work.assign", effect: "allow", principalType: "external", note: "An external system gives the work its intake decided (enterprise.mission.create); nothing else." });
+  return added.length === 0 ? null : { ...effective, rules: [...effective.rules, ...added] };
+}
+
 // THE DEPLOYMENTS a default policy is made for: one container (`single`, where the agent shares the control plane's user
 // and isolation can never be proven) or the governed deployment (the agent in a container of its own).
 export type PolicyDeployment = "single" | "governed";
 
 // The policy a new account starts from -- published for it when the account is created, so a person can start right
-// after signing in -- and what a first change is compared with. An agent may work in its own workspace and reach the
-// model's own service; git with the remote waits for the owner; nothing about governance is the agent's; production is
-// never reached.
+// after signing in -- and what a first change is compared with. Orbit starts permissive by default (all operational
+// actions, web tools, connectors, git pushes/PRs/merges, email/deliveries, staging/rollback and external DB writes are
+// allowed until the owner tightens them in Governance), while keeping hard security floors intact (no raw credentials,
+// no filesystem access outside the sandbox, agents can never modify Governance/Audit, and production deploy/migrate
+// require owner approval by default; destructive production data stays denied).
 //
-//   single    what one container always allowed: the web tools and the account's connectors (as its owner chooses
-//             them), and isolation OPTIONAL -- it can never be proven there, and requiring it would refuse every run.
-//   governed  the strict default: the web tools and connectors denied (the agent's only way out is the egress proxy),
-//             isolation REQUIRED.
+//   single    isolation OPTIONAL -- it can never be proven in one container, and requiring it would refuse every run.
+//   governed  isolation REQUIRED -- containers prove isolation while keeping operational actions open until restricted.
 //
 // In both, an employee's assignment reaches every public host on ports 80 and 443 (employee network access AUTONOMOUS,
 // no limit): its owner restricts it to an allow-list, or sets limits, through the policy's lifecycle. Runtime security
@@ -345,16 +420,16 @@ export function defaultAccountPolicy(accountId: string, deployment: PolicyDeploy
       { id: "workspace-read", action: "repository.read", effect: "allow" },
       { id: "workspace-write", action: "repository.write", effect: "allow" },
       { id: "workspace-execute", action: "workspace.execute", effect: "allow" },
-      { id: "web-tools", action: "tool.web", effect: single ? "allow" : "deny" },
-      { id: "connectors", action: "tool.connector", effect: single ? "allow" : "deny" },
+      { id: "web-tools", action: "tool.web", effect: "allow" },
+      { id: "connectors", action: "tool.connector", effect: "allow" },
       ...CLAUDE_ACCOUNT_HOSTS.map((h): Rule => ({ id: h.rule, action: "network.egress", resource: `${h.host}:${h.port}`, effect: "allow" })),
       { id: "outside-workspace", action: "filesystem.outside_workspace", effect: "deny" },
       { id: "raw-secret-access", action: "credential.read_raw", effect: "deny" },
       { id: "privileged-settings", action: "settings.privileged.write", principalType: "human", effect: "allow" },
-      { id: "git-push", action: "repository.push", effect: "require_approval" },
-      { id: "connector-write", action: "connector.write", effect: "require_approval" },
-      { id: "production-deploy", action: "deployment.production", effect: "deny" },
-      { id: "production-migrate", action: "database.production.migrate", effect: "deny" },
+      { id: "git-push", action: "repository.push", effect: "allow" },
+      { id: "connector-write", action: "connector.write", effect: "allow" },
+      { id: "production-deploy", action: "deployment.production", effect: "require_approval" },
+      { id: "production-migrate", action: "database.production.migrate", effect: "require_approval" },
       { id: "production-data", action: "data.production.destroy", effect: "deny" },
       { id: "propose-policy", action: "governance.policy.propose", effect: "allow" },
       { id: "modify-governance", action: "governance.policy.modify", principalType: "agent", effect: "deny" },
@@ -365,12 +440,42 @@ export function defaultAccountPolicy(accountId: string, deployment: PolicyDeploy
       { id: "office-resources", action: "employee.resources.change", effect: "allow" },
       { id: "office-desk-read", action: "employee.desk.read", effect: "allow" },
       { id: "office-desk-clean", action: "employee.desk.clean", effect: "allow" },
+      { id: "office-desk-publish", action: "employee.desk.publish", effect: "allow" },
+      { id: "office-repositories-read", action: "employee.repositories.read", effect: "allow" },
+      { id: "office-repositories-sync", action: "employee.repositories.sync", effect: "allow" },
+      { id: "office-repositories-remove", action: "employee.repositories.remove", effect: "allow" },
       { id: "office-assign", action: "work.assign", effect: "allow" },
       { id: "office-delegate", action: "work.delegate", effect: "allow" },
       { id: "office-artifacts", action: "artifact.publish", effect: "allow" },
       { id: "office-deliveries", action: "notification.send", effect: "allow" },
       { id: "office-budget", action: "budget.change", effect: "allow" },
       { id: "office-connections", action: "connection.manage", effect: "allow" },
+      // 0.8.2: permissive defaults across operations, deliveries, email and Software Factory operational boundaries
+      // until the owner narrows them in Governance.
+      { id: "service-accounts", action: "service_account.manage", effect: "allow" },
+      { id: "enterprise-intake", action: "enterprise.mission.create", effect: "allow" },
+      { id: "enterprise-artifacts", action: "enterprise.artifact.read", effect: "allow" },
+      { id: "automation-configure", action: "automation.configure", effect: "allow" },
+      { id: "automation-execute", action: "automation.execute", effect: "allow" },
+      { id: "delivery-configure", action: "delivery.configure", effect: "allow" },
+      { id: "delivery-send", action: "delivery.send", effect: "allow" },
+      { id: "email-read", action: "email.read", effect: "allow" },
+      { id: "email-send", action: "email.send", effect: "allow" },
+      { id: "experience-promote", action: "intelligence.promote", effect: "allow" },
+      { id: "performance-read", action: "performance.read", effect: "allow" },
+      { id: "objectives-manage", action: "objective.manage", effect: "allow" },
+      { id: "objectives-evaluate", action: "objective.evaluate", effect: "allow" },
+      { id: "objectives-propose", action: "objective.propose", effect: "allow" },
+      { id: "records-read", action: "records.read", effect: "allow" },
+      { id: "records-manage", action: "records.manage", effect: "allow" },
+      { id: "office-access", action: "access.manage", effect: "allow" },
+      { id: "factory-manage", action: "factory.manage", effect: "allow" },
+      { id: "factory-transfer", action: "factory.transfer", effect: "allow" },
+      { id: "factory-pull-request", action: "repository.pull_request", effect: "allow" },
+      { id: "factory-merge", action: "repository.merge", effect: "allow" },
+      { id: "factory-staging-deploy", action: "deployment.staging", effect: "allow" },
+      { id: "factory-rollback", action: "deployment.rollback", effect: "allow" },
+      { id: "factory-db-external-write", action: "database.external.write", effect: "allow" },
     ],
   };
 }

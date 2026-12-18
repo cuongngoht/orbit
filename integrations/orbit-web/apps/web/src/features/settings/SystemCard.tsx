@@ -2,11 +2,12 @@
 // built with -- and, under Updates, whether each one's publisher has a newer release (asked when a person checks, and
 // daily) and how it reaches this installation without waiting for a new Orbit Web. The database is said as PostgreSQL answers about itself -- reachable, the schema applied, pgvector enabled --
 // and never by its address, its user or a connection string.
-import { Badge, Button, Spinner, Table, TableBody, TableCell, TableHeader, TableHeaderCell, TableRow, Text, makeStyles, tokens } from "@fluentui/react-components";
+import { Badge, Button, Spinner, Table, TableBody, TableCell, TableHeader, TableHeaderCell, TableRow, Text, makeStyles, shorthands, tokens } from "@fluentui/react-components";
 import { ArrowSync16Regular, Checkmark16Regular, CheckmarkCircle16Filled, Copy16Regular, DismissCircle16Filled } from "@fluentui/react-icons";
 import { UPDATE_LABELS, type ComponentCheck, type ComponentUpdate, type DatabaseCheck, type SetupStatus, type SystemUpdates } from "@orbit-web/contracts";
 import { useState } from "react";
 import { useResource } from "../../hooks/useResource";
+import { useViewport } from "../../hooks/useViewport";
 import { useI18n, type MessageKey, type MessageVars } from "../../i18n";
 import { errorText, get, send } from "../../services/api";
 
@@ -20,6 +21,22 @@ const useStyles = makeStyles({
   updates: { display: "flex", flexDirection: "column", gap: "10px", minWidth: 0 },
   head: { display: "flex", alignItems: "center", justifyContent: "space-between", gap: "8px", flexWrap: "wrap" },
   updatesTable: { width: "100%", overflowX: "auto" },
+  updateCards: { display: "flex", flexDirection: "column", gap: "8px", minWidth: 0 },
+  updateCard: {
+    display: "flex",
+    flexDirection: "column",
+    gap: "6px",
+    paddingTop: "10px",
+    paddingRight: "12px",
+    paddingBottom: "10px",
+    paddingLeft: "12px",
+    borderRadius: "10px",
+    ...shorthands.border("1px", "solid", tokens.colorNeutralStroke2),
+    backgroundColor: tokens.colorNeutralBackground2,
+    minWidth: 0,
+  },
+  updateCardHead: { display: "flex", alignItems: "center", justifyContent: "space-between", gap: "8px", flexWrap: "wrap" },
+  updateVersions: { display: "grid", gridTemplateColumns: "repeat(2, minmax(0, 1fr))", gap: "8px" },
   how: { display: "flex", flexDirection: "column", gap: "6px", paddingTop: "8px", paddingRight: "12px", paddingBottom: "8px", paddingLeft: "12px", borderRadius: "10px", backgroundColor: tokens.colorNeutralBackground2 },
   howHead: { display: "flex", alignItems: "flex-start", justifyContent: "space-between", gap: "8px", flexWrap: "wrap" },
 });
@@ -95,6 +112,7 @@ function summary(u: SystemUpdates, t: (k: MessageKey, v?: MessageVars) => string
 function Updates() {
   const { t } = useI18n();
   const s = useStyles();
+  const { isMobile } = useViewport();
   const read = useResource<SystemUpdates>(() => get("/api/system/updates"), []);
   const [checked, setChecked] = useState<SystemUpdates | null>(null);
   const [busy, setBusy] = useState(false);
@@ -126,30 +144,61 @@ function Updates() {
       ) : (
         <>
           <Text className={s.muted}>{summary(u, t)}</Text>
-          <div className={s.updatesTable}>
-            <Table size="small" aria-label={t("settings.system.updates.tableAria")}>
-              <TableHeader>
-                <TableRow>
-                  <TableHeaderCell>{t("settings.system.updates.colComponent")}</TableHeaderCell>
-                  <TableHeaderCell>{t("settings.system.updates.colHere")}</TableHeaderCell>
-                  <TableHeaderCell>{t("settings.system.updates.colNewest")}</TableHeaderCell>
-                  <TableHeaderCell>{t("settings.system.updates.colState")}</TableHeaderCell>
-                </TableRow>
-              </TableHeader>
-              <TableBody>
-                {u.components.map((c) => (
-                  <TableRow key={c.component}>
-                    <TableCell>{UPDATE_LABELS[c.component]}</TableCell>
-                    <TableCell className={s.mono}>{c.installed ?? "—"}</TableCell>
-                    <TableCell className={s.mono}>{c.latest ?? "—"}</TableCell>
-                    <TableCell>
-                      <UpdateState u={c} />
-                    </TableCell>
+          {isMobile ? (
+            <div className={s.updateCards}>
+              {u.components.map((c) => (
+                <div key={c.component} className={s.updateCard}>
+                  <div className={s.updateCardHead}>
+                    <Text weight="semibold">{UPDATE_LABELS[c.component]}</Text>
+                    <UpdateState u={c} />
+                  </div>
+                  <div className={s.updateVersions}>
+                    <div>
+                      <Text block size={100} className={s.muted}>
+                        {t("settings.system.updates.colHere")}
+                      </Text>
+                      <Text size={200} className={s.mono}>
+                        {c.installed ?? "—"}
+                      </Text>
+                    </div>
+                    <div>
+                      <Text block size={100} className={s.muted}>
+                        {t("settings.system.updates.colNewest")}
+                      </Text>
+                      <Text size={200} className={s.mono}>
+                        {c.latest ?? "—"}
+                      </Text>
+                    </div>
+                  </div>
+                </div>
+              ))}
+            </div>
+          ) : (
+            <div className={s.updatesTable}>
+              <Table size="small" aria-label={t("settings.system.updates.tableAria")}>
+                <TableHeader>
+                  <TableRow>
+                    <TableHeaderCell>{t("settings.system.updates.colComponent")}</TableHeaderCell>
+                    <TableHeaderCell>{t("settings.system.updates.colHere")}</TableHeaderCell>
+                    <TableHeaderCell>{t("settings.system.updates.colNewest")}</TableHeaderCell>
+                    <TableHeaderCell>{t("settings.system.updates.colState")}</TableHeaderCell>
                   </TableRow>
-                ))}
-              </TableBody>
-            </Table>
-          </div>
+                </TableHeader>
+                <TableBody>
+                  {u.components.map((c) => (
+                    <TableRow key={c.component}>
+                      <TableCell>{UPDATE_LABELS[c.component]}</TableCell>
+                      <TableCell className={s.mono}>{c.installed ?? "—"}</TableCell>
+                      <TableCell className={s.mono}>{c.latest ?? "—"}</TableCell>
+                      <TableCell>
+                        <UpdateState u={c} />
+                      </TableCell>
+                    </TableRow>
+                  ))}
+                </TableBody>
+              </Table>
+            </div>
+          )}
           <div className={s.how}>
             <div className={s.howHead}>
               <Text size={200} className={s.muted} style={{ flexGrow: 1, minWidth: 0 }}>

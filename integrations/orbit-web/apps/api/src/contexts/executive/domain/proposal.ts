@@ -11,7 +11,13 @@
 //
 // A staffing plan (staffing.ts) and a profile draft (profile-draft.ts) are taken out of the text shown too, whatever the
 // turn: only the turn that asked for one reads it (as written), and any other turn that holds one says it was ignored.
-import { checkMissionFields, type MissionProposal } from "@orbit-web/contracts";
+//
+// (0.8.2) The answer's INTENT (intent.ts) decides whether a mission is kept at all: only with a plan of departments that
+// reads as written (SINGLE_DEPARTMENT_MISSION or MULTI_DEPARTMENT_MISSION) -- a question, a record already accepted or a
+// mission already given makes no new mission. The repositories a mission brings are named by the G# labels the turn gave.
+import { checkMissionFields, isMissionIntent, type ExecutiveIntent, type MissionProposal, type MissionRepositoryRequest } from "@orbit-web/contracts";
+import { labelOf, NO_LABELS, type ContextLabels } from "./context.js";
+import { intentBlocks, planShapeProblem, readIntent, routeOf } from "./intent.js";
 import { profileBlocks } from "./profile-draft.js";
 import { staffingBlocks } from "./staffing.js";
 
@@ -22,6 +28,8 @@ export interface ReadAnswer {
   proposal: MissionProposal | null;
   // Why a proposal the CEO wrote was not kept.
   note: string | null;
+  // What the answer is (its plan's route set when its mission was kept; its problems are found where the company is).
+  intent: ExecutiveIntent;
   // The last staffing plan and profile draft the answer held, as written (null: none).
   staffing: string | null;
   profile: string | null;
@@ -29,8 +37,20 @@ export interface ReadAnswer {
 
 const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
 
+// The repositories a mission names by the turn's G# labels (an unknown one is a note, and is left out).
+function repositoriesOf(v: unknown, labels: ContextLabels, notes: string[]): MissionRepositoryRequest[] {
+  const out: MissionRepositoryRequest[] = [];
+  for (const x of Array.isArray(v) ? v.slice(0, 10) : []) {
+    const label = labelOf(x, "G");
+    const r = label === null ? undefined : labels.repositories[label];
+    if (r === undefined) notes.push(`${typeof x === "string" ? x.slice(0, 20) : "A repository"} is not a repository the CEO was given: it was left out of the mission.`);
+    else if (!out.some((o) => o.source === r.request.source && o.id === r.request.id)) out.push(r.request);
+  }
+  return out;
+}
+
 // The fields a mission has, out of what the model wrote: nothing else is read.
-function fieldsOf(v: Record<string, unknown>): Record<string, unknown> {
+function fieldsOf(v: Record<string, unknown>, repositories: MissionRepositoryRequest[]): Record<string, unknown> {
   const context = typeof v.context === "string" && v.context.trim().length > 0 ? `\n\nContext: ${v.context.trim()}` : "";
   const deliverables = Array.isArray(v.deliverables) ? v.deliverables.map((d) => (typeof d === "string" ? { name: d, required: true } : d)) : undefined;
   return {
@@ -40,28 +60,42 @@ function fieldsOf(v: Record<string, unknown>): Record<string, unknown> {
     ...(v.acceptanceCriteria !== undefined ? { acceptanceCriteria: v.acceptanceCriteria } : {}),
     ...(v.deadline !== undefined ? { deadline: v.deadline } : {}),
     ...(v.priority !== undefined ? { priority: v.priority } : {}),
+    repositories,
   };
 }
 
-export function readAnswer(written: string): ReadAnswer {
+export function readAnswer(written: string, labels: ContextLabels = NO_LABELS): ReadAnswer {
   const staffed = staffingBlocks(written);
   const drafted = profileBlocks(staffed.text);
-  return { ...readMission(drafted.text), staffing: staffed.last, profile: drafted.last };
+  const decided = intentBlocks(drafted.text);
+  const intent = readIntent(decided.last, labels);
+  const mission = readMission(decided.text, labels, intent.notes);
+  return { ...kept(intent, mission), staffing: staffed.last, profile: drafted.last };
 }
 
-function readMission(answer: string): Omit<ReadAnswer, "staffing" | "profile"> {
+// A mission is kept only with a plan of departments that reads as written; the plan's route is said with it.
+function kept(intent: ExecutiveIntent, m: { text: string; proposal: MissionProposal | null; note: string | null; written: boolean }): Omit<ReadAnswer, "staffing" | "profile"> {
+  const planned = isMissionIntent(intent.kind);
+  if (!planned) return { text: m.text, proposal: null, note: m.written ? "The CEO wrote a mission without deciding which departments it needs, so it was not kept: ask it again." : null, intent };
+  if (!m.written) return { text: m.text, proposal: null, note: "The CEO planned work for departments but wrote no mission: ask it again.", intent };
+  const shape = planShapeProblem(intent);
+  if (shape !== null || m.proposal === null) return { text: m.text, proposal: null, note: shape ?? m.note, intent };
+  return { text: m.text, proposal: m.proposal, note: null, intent: { ...intent, route: routeOf(intent) } };
+}
+
+function readMission(answer: string, labels: ContextLabels, notes: string[]): { text: string; proposal: MissionProposal | null; note: string | null; written: boolean } {
   const blocks = [...answer.matchAll(FENCE)];
   const text = answer.replace(FENCE, "").replace(/\n{3,}/g, "\n\n").trim();
-  if (blocks.length === 0) return { text: answer.trim(), proposal: null, note: null };
+  if (blocks.length === 0) return { text: answer.trim(), proposal: null, note: null, written: false };
   const last = (blocks.at(-1) as RegExpMatchArray)[1] ?? "";
   let parsed: unknown;
   try {
     parsed = JSON.parse(last);
   } catch {
-    return { text, proposal: null, note: "The CEO proposed work, but it did not read as a mission: ask it again, or give the work yourself." };
+    return { text, proposal: null, note: "The CEO proposed work, but it did not read as a mission: ask it again, or give the work yourself.", written: true };
   }
-  if (!isRecord(parsed)) return { text, proposal: null, note: "The CEO proposed work, but it did not read as a mission: ask it again, or give the work yourself." };
-  const checked = checkMissionFields(fieldsOf(parsed));
-  if (!checked.ok) return { text, proposal: null, note: `The CEO proposed work Orbit could not take as a mission (${checked.errors.slice(0, 3).join("; ")}): ask it again, or give the work yourself.` };
-  return { text, proposal: checked.value, note: null };
+  if (!isRecord(parsed)) return { text, proposal: null, note: "The CEO proposed work, but it did not read as a mission: ask it again, or give the work yourself.", written: true };
+  const checked = checkMissionFields(fieldsOf(parsed, repositoriesOf(parsed.repositories, labels, notes)));
+  if (!checked.ok) return { text, proposal: null, note: `The CEO proposed work Orbit could not take as a mission (${checked.errors.slice(0, 3).join("; ")}): ask it again, or give the work yourself.`, written: true };
+  return { text, proposal: checked.value, note: null, written: true };
 }

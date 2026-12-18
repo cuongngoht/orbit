@@ -1,12 +1,12 @@
-import { act, fireEvent, screen, waitFor } from "@testing-library/react";
-import type { ExecutiveConversationDetail, ExecutiveMessage, ExecutiveState, ExecutiveTurn } from "@orbit-web/contracts";
+import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
+import type { ExecutiveConversationDetail, ExecutiveIntent, ExecutiveMessage, ExecutiveState, ExecutiveTurn } from "@orbit-web/contracts";
 import { describe, expect, test, vi } from "vitest";
 import type { Resource } from "../../hooks/useResource";
-import { fakeApi } from "../../testing/fakeApi";
+import { fakeApi, withStatus } from "../../testing/fakeApi";
 import { FakeEventSource } from "../../testing/fakeEventSource";
 import { pushApp } from "../../testing/events";
 import { renderLive } from "../../testing/render";
-import { MissionProposalCard } from "./cards";
+import { IntentCard, MissionProposalCard } from "./cards";
 import { CeoChatView } from "./CeoChatView";
 import { EMPTY, executiveReducer } from "./executiveReducer";
 
@@ -14,7 +14,7 @@ const CONV = "c1000000-0000-4000-8000-000000000001";
 const AN = "e1000000-0000-4000-8000-000000000001";
 const APPT = "a1000000-0000-4000-8000-000000000001";
 
-const resource = (data: ExecutiveState): Resource<ExecutiveState> => ({ data, error: null, errorCode: null, loading: false, loadedAt: null, reload: async () => undefined, set: () => undefined });
+const resource = (data: ExecutiveState): Resource<ExecutiveState> => ({ data, error: null, errorCode: null, refreshError: null, loading: false, current: true, loadedAt: null, reload: async () => undefined, set: () => undefined });
 
 const ceo = (over: Partial<NonNullable<ExecutiveState["ceo"]>> = {}): NonNullable<ExecutiveState["ceo"]> => ({
   employeeId: AN,
@@ -41,6 +41,7 @@ const message = (over: Partial<ExecutiveMessage>): ExecutiveMessage => ({
   proposal: null,
   proposalState: null,
   proposalNote: null,
+  intent: null,
   missionId: null,
   turnId: null,
   createdAt: "2026-11-20T00:00:00.000Z",
@@ -103,7 +104,7 @@ describe("CEO Chat", () => {
     };
     const api = fakeApi()
       .on("GET", `/api/executive/conversations/${CONV}`, () => detail)
-      .on("GET", "/api/missions/target", () => ({ target: { kind: "ceo" }, responsible: { employeeId: AN, appointmentId: APPT, appointmentRevision: 1, employeeName: "An", role: "ceo", departmentName: null }, code: null, reason: null }))
+      .on("GET", "/api/missions/target", () => ({ target: { kind: "ceo" }, responsible: { employeeId: AN, appointmentId: APPT, appointmentRevision: 1, employeeName: "An", role: "ceo", departmentName: null }, code: null, reason: null, repositories: [] }))
       .on("POST", `/api/executive/conversations/${CONV}/missions`, () => ({ missionId: "x1", assignmentId: "y1", state: "QUEUED", employeeId: AN, resourceVersion: 1, href: "#/office/mission/x1", correlationId: "c" }));
     show(available, CONV);
     expect(await screen.findByText("fine")).toBeTruthy();
@@ -114,7 +115,7 @@ describe("CEO Chat", () => {
     push("executive.response.started", { turn: t2, messageId: "m4", authorName: "An", model: "claude-sonnet-5-5" });
     push("executive.response.delta", { messageId: "m4", offset: 0, text: "I propose we " }, false);
     expect(await screen.findByText("I propose we")).toBeTruthy();
-    const proposal = { title: "AI agent market", goal: "Size the market.", deliverables: [{ name: "market.md", required: true }], acceptanceCriteria: ["Three segments"], deadline: null, priority: 6 };
+    const proposal = { title: "AI agent market", goal: "Size the market.", deliverables: [{ name: "market.md", required: true }], acceptanceCriteria: ["Three segments"], deadline: null, priority: 6, repositories: [] };
     push("executive.response.completed", { turn: { ...t2, state: "completed", responseMessageId: "m4" }, message: ceoSaid({ id: "m4", position: 4, text: "I propose we size it first.", turnId: "t2", proposal, proposalState: "open" }) });
     expect(await screen.findByText("I propose we size it first.")).toBeTruthy();
     expect(screen.getByText("Proposed mission")).toBeTruthy();
@@ -145,9 +146,9 @@ describe("CEO Chat", () => {
 
 describe("a proposal the CEO cannot be given yet", () => {
   test("it says why and where to fix it, and is checked again when the office changes: a manager appointed lets it be given", async () => {
-    const proposal = { title: "FX hiring", goal: "Assess FX hiring needs.", deliverables: [{ name: "report.md", required: true }], acceptanceCriteria: [], deadline: null, priority: 5 };
-    const refused = { target: { kind: "ceo" }, responsible: null, code: "ceo_needs_departments", reason: "The CEO gives work only to departments, and none has a manager yet: create a department and appoint its manager, or give the work to an employee." };
-    const given = { target: { kind: "ceo" }, responsible: { employeeId: AN, appointmentId: APPT, appointmentRevision: 1, employeeName: "An", role: "ceo", departmentName: null }, code: null, reason: null };
+    const proposal = { title: "FX hiring", goal: "Assess FX hiring needs.", deliverables: [{ name: "report.md", required: true }], acceptanceCriteria: [], deadline: null, priority: 5, repositories: [] };
+    const refused = { target: { kind: "ceo" }, responsible: null, code: "ceo_needs_departments", reason: "The CEO gives work only to departments, and none has a manager yet: create a department and appoint its manager, or give the work to an employee.", repositories: [] };
+    const given = { target: { kind: "ceo" }, responsible: { employeeId: AN, appointmentId: APPT, appointmentRevision: 1, employeeName: "An", role: "ceo", departmentName: null }, code: null, reason: null, repositories: [] };
     let preview: unknown = refused;
     fakeApi().on("GET", "/api/missions/target", () => preview);
     renderLive(<MissionProposalCard conversationId={CONV} message={ceoSaid({ id: "m4", proposal, proposalState: "open" })} canAssign />);
@@ -158,6 +159,207 @@ describe("a proposal the CEO cannot be given yet", () => {
     pushApp("office.changed", { areas: ["roster"], missionId: null, version: 2 });
     await screen.findByText(/Goes to An, who gives it to the departments\./);
     expect((screen.getByRole("button", { name: "Give it to the CEO" }) as HTMLButtonElement).disabled).toBe(false);
+  });
+});
+
+// (0.8.2) What an answer is, and where its plan sends the work.
+const RESEARCH = "d1000000-0000-4000-8000-000000000001";
+const LEGAL = "d1000000-0000-4000-8000-000000000002";
+const MIA = "e1000000-0000-4000-8000-000000000009";
+const intentOf = (over: Partial<ExecutiveIntent>): ExecutiveIntent => ({ kind: "DIRECT_ANSWER", records: [], missions: [], departments: [], question: null, action: null, rationale: null, notes: [], problems: [], route: null, ...over });
+const single = intentOf({
+  kind: "SINGLE_DEPARTMENT_MISSION",
+  departments: [{ label: "D1", id: RESEARCH, name: "Research", contribution: "Size the market from the accepted studies.", deliverable: "market.md" }],
+  rationale: "Research owns market studies and reads the data repository.",
+  route: { kind: "department", departmentId: RESEARCH },
+});
+const manager = { target: { kind: "department", departmentId: RESEARCH }, responsible: { employeeId: MIA, appointmentId: APPT, appointmentRevision: 2, employeeName: "Mia", role: "manager", departmentName: "Research" }, code: null, reason: null, repositories: [] };
+const sizing = { title: "AI agent market", goal: "Size the market.", deliverables: [{ name: "market.md", required: true }], acceptanceCriteria: [], deadline: null, priority: 5, repositories: [{ source: "github" as const, id: "acme/data", branch: null }] };
+
+describe("a mission plan, given where it goes", () => {
+  test("one department: the card names it and its manager, asks that department's manager, and is given to it", async () => {
+    const api = fakeApi()
+      .on("GET", "/api/missions/target", () => manager)
+      .on("POST", `/api/executive/conversations/${CONV}/missions`, () => ({ missionId: "x1", assignmentId: "y1", state: "QUEUED", employeeId: MIA, resourceVersion: 1, href: "#/office/mission/x1", correlationId: "c" }));
+    const given = vi.fn();
+    renderLive(<MissionProposalCard conversationId={CONV} message={ceoSaid({ id: "m4", proposal: sizing, proposalState: "open", intent: single })} canAssign onGiven={given} />);
+    await screen.findByText(/Goes to Mia, who manages Research\./);
+    expect(api.calls.find((c) => c.path.startsWith("/api/missions/target"))?.path).toBe(`/api/missions/target?kind=department&departmentId=${RESEARCH}`);
+    expect(screen.getByText("Research: Size the market from the accepted studies. — delivers market.md")).toBeTruthy();
+    expect(screen.getByText("Why: Research owns market studies and reads the data repository.")).toBeTruthy();
+    expect(screen.getByText("Repositories: acme/data")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Give it to Research" }));
+    await waitFor(() => expect(given).toHaveBeenCalledWith("x1"));
+    const body = api.calls.find((c) => c.method === "POST")?.body;
+    expect(body).toEqual({ proposalMessageId: "m4", mission: sizing, expectedAssignee: { employeeId: MIA, appointmentId: APPT, appointmentRevision: 2 } });
+  });
+
+  test("a mission like one still open: said so, and given again only when the owner says it is not the same work", async () => {
+    const duplicate = "A mission like it is still open: AI agent market. Follow it, or give this again, saying it is not the same work, to give it anyway.";
+    let reply: unknown = withStatus(409, { error: { code: "duplicate_mission", message: duplicate, details: { problems: [] } } });
+    const api = fakeApi()
+      .on("GET", "/api/missions/target", () => manager)
+      .on("POST", `/api/executive/conversations/${CONV}/missions`, () => reply);
+    const given = vi.fn();
+    renderLive(<MissionProposalCard conversationId={CONV} message={ceoSaid({ id: "m4", proposal: sizing, proposalState: "open", intent: single })} canAssign onGiven={given} />);
+    await screen.findByText(/Goes to Mia/);
+    fireEvent.click(screen.getByRole("button", { name: "Give it to Research" }));
+    expect(await screen.findByText(duplicate)).toBeTruthy();
+    expect(given).not.toHaveBeenCalled();
+    reply = { missionId: "x2", assignmentId: "y2", state: "QUEUED", employeeId: MIA, resourceVersion: 1, href: "#/office/mission/x2", correlationId: "c" };
+    fireEvent.click(screen.getByRole("button", { name: "It is not the same work: give it anyway" }));
+    await waitFor(() => expect(given).toHaveBeenCalledWith("x2"));
+    const posts = api.calls.filter((c) => c.method === "POST");
+    expect(posts.map((c) => (c.body as { confirmDuplicate?: boolean }).confirmDuplicate ?? false)).toEqual([false, true]);
+    // A different body is a different request: its own Idempotency-Key.
+    const keys = posts.map((c) => Object.entries(c.headers).find(([k]) => k.toLowerCase() === "idempotency-key")?.[1]);
+    expect(new Set(keys).size).toBe(2);
+  });
+
+  test("several departments: each with its own part, given to the CEO; what stands in the way is shown; a given one says where it went", () => {
+    fakeApi().on("GET", "/api/missions/target", () => ({ target: { kind: "ceo" }, responsible: { employeeId: AN, appointmentId: APPT, appointmentRevision: 1, employeeName: "An", role: "ceo", departmentName: null }, code: null, reason: null, repositories: [] }));
+    const multi = intentOf({
+      kind: "MULTI_DEPARTMENT_MISSION",
+      departments: [single.departments[0]!, { label: "D2", id: LEGAL, name: "Legal", contribution: "Check the terms of the data used.", deliverable: "terms.md" }],
+      problems: [{ code: "repository_not_readable", message: "Legal cannot read acme/data: give it access, or leave the repository out.", blocking: true, departmentId: LEGAL, missionId: null }],
+      route: { kind: "ceo" },
+    });
+    const { unmount } = renderLive(<MissionProposalCard conversationId={CONV} message={ceoSaid({ id: "m4", proposal: sizing, proposalState: "open", intent: multi })} canAssign />);
+    expect(screen.getByText("The departments chosen, each for its own part")).toBeTruthy();
+    expect(screen.getByText("Legal: Check the terms of the data used. — delivers terms.md")).toBeTruthy();
+    expect(screen.getByText("Legal cannot read acme/data: give it access, or leave the repository out.")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Give it to the CEO" })).toBeTruthy();
+    unmount();
+    renderLive(<MissionProposalCard conversationId={CONV} message={ceoSaid({ id: "m4", proposal: sizing, proposalState: "given", intent: single })} canAssign />);
+    expect(screen.getByText("Given to Research")).toBeTruthy();
+  });
+
+  test("owner can uncheck unneeded departments on a multi-department proposal, routing directly to the remaining department manager", async () => {
+    const api = fakeApi()
+      .on("GET", "/api/missions/target", (_body, url) =>
+        url.searchParams.get("departmentId") === RESEARCH
+          ? manager
+          : { target: { kind: "ceo" }, responsible: { employeeId: AN, appointmentId: APPT, appointmentRevision: 1, employeeName: "An", role: "ceo", departmentName: null }, code: null, reason: null, repositories: [] },
+      )
+      .on("POST", `/api/executive/conversations/${CONV}/missions`, () => ({
+        missionId: "x3",
+        assignmentId: "y3",
+        state: "ASSIGNED",
+        employeeId: MIA,
+        resourceVersion: 1,
+        href: "#/office/mission/x3",
+        correlationId: "c",
+      }));
+    const multi = intentOf({
+      kind: "MULTI_DEPARTMENT_MISSION",
+      departments: [single.departments[0]!, { label: "D2", id: LEGAL, name: "Legal", contribution: "Check the terms of the data used.", deliverable: "terms.md" }],
+      problems: [{ code: "repository_not_readable", message: "Legal cannot read acme/data.", blocking: true, departmentId: LEGAL, missionId: null }],
+      route: { kind: "ceo" },
+    });
+    const given = vi.fn();
+    renderLive(<MissionProposalCard conversationId={CONV} message={ceoSaid({ id: "m5", proposal: sizing, proposalState: "open", intent: multi })} canAssign onGiven={given} />);
+    await screen.findByRole("button", { name: "Give it to the CEO" });
+    expect(screen.getByText("Legal cannot read acme/data.")).toBeTruthy();
+    // Uncheck Legal: Legal's blocker disappears and the mission re-targets directly to Research.
+    fireEvent.click(screen.getByRole("checkbox", { name: /Legal:/ }));
+    expect(screen.queryByText("Legal cannot read acme/data.")).toBeNull();
+    await screen.findByText(/Goes to Mia/);
+    const giveBtn = screen.getByRole("button", { name: "Give it to Research" });
+    fireEvent.click(giveBtn);
+    await waitFor(() => expect(given).toHaveBeenCalledWith("x3"));
+    const post = api.calls.find((c) => c.method === "POST");
+    expect((post?.body as { selectedDepartmentIds?: string[] })?.selectedDepartmentIds).toEqual([RESEARCH]);
+  });
+});
+
+describe("what an answer is", () => {
+  test("the records it stands on (as accepted, with when), the missions it follows up, a question, a change only a person makes", () => {
+    const intent = intentOf({
+      kind: "RETRIEVE_EXISTING_RECORD",
+      records: [{ label: "R1", id: "rec-1", title: "Market study", acceptedAt: "2026-10-01T00:00:00.000Z", href: "#/ceo/desk/records/rec-1" }],
+      missions: [{ label: "M1", id: "x1", title: "AI agent market", state: "open · executing", href: "#/office/mission/x1" }],
+      question: "Which region first?",
+      action: { kind: "budget", summary: "Raise the research budget.", page: "Settings → Compute & storage", href: "#/settings/compute" },
+      notes: ["The CEO named D9, which it was not given: left out."],
+    });
+    renderLive(<IntentCard intent={intent} />);
+    expect(screen.getByText("From the records")).toBeTruthy();
+    expect(screen.getByRole("link", { name: "[R1] Market study" }).getAttribute("href")).toBe("#/ceo/desk/records/rec-1");
+    expect(screen.getByRole("link", { name: "AI agent market" }).getAttribute("href")).toBe("#/office/mission/x1");
+    expect(screen.getByText("The CEO asks: Which region first?")).toBeTruthy();
+    expect(screen.getByRole("link", { name: "Settings → Compute & storage" }).getAttribute("href")).toBe("#/settings/compute");
+    expect(screen.getByText(/Proposed: Raise the research budget\. The CEO changes nothing itself/)).toBeTruthy();
+    expect(screen.getByText("The CEO named D9, which it was not given: left out.")).toBeTruthy();
+  });
+
+  test("a plain answer shows nothing more", () => {
+    const { container } = renderLive(<IntentCard intent={intentOf({})} />);
+    expect(container.textContent).toBe("");
+  });
+
+  test("Transfer to Software Factory from a conversation forwards cited records and missions from intents", async () => {
+    const REC_1 = "11111111-1111-4111-8111-111111111111";
+    const MIS_1 = "22222222-2222-4222-8222-222222222222";
+    const detail: ExecutiveConversationDetail = {
+      conversation: { id: CONV, title: "Factory handoff", messages: 2, createdAt: "2026-12-18T00:00:00.000Z", lastMessageAt: null },
+      messages: [
+        message({}),
+        ceoSaid({
+          intent: intentOf({
+            kind: "RETRIEVE_EXISTING_RECORD",
+            records: [{ label: "R1", id: REC_1, title: "cuong.docx", acceptedAt: "2026-12-18T00:00:00.000Z", href: `#/ceo/desk/records/${REC_1}` }],
+            missions: [{ label: "M1", id: MIS_1, title: "Scheduled audit", state: "completed", href: `#/office/mission/${MIS_1}` }],
+          }),
+        }),
+      ],
+      hasOlder: false,
+      turns: [turn({})],
+      links: [],
+      lastSeq: 2,
+    };
+    fakeApi()
+      .on("GET", `/api/executive/conversations/${CONV}`, () => detail)
+      .on("GET", "/api/factory/readiness", () => ({
+        status: "READY",
+        departmentId: "d-sf",
+        departmentName: "Software Factory",
+        departmentVersion: 1,
+        positionId: "p-1",
+        positions: 1,
+        headcount: 1,
+        employeeId: "e-sf",
+        employeeName: "Software Factory Engineer",
+        employeeVersion: 1,
+        employment: "active",
+        appointmentId: "a-sf",
+        appointmentState: "active",
+        slotRevision: 1,
+        sandboxState: "READY",
+        runtime: "agy",
+        connectionId: "k1",
+        model: "gemini-4-neon",
+        effort: null,
+        resourceStrategy: "MAX_AUTHORIZED",
+        consentGranted: true,
+        suspended: false,
+        suspendedReason: null,
+        activeOrderId: null,
+        queuedOrders: 0,
+        supportedTargets: ["LOCAL_VERIFIED", "PR_VERIFIED"],
+        blockers: [],
+        asOf: "2026-12-18T00:00:00.000Z",
+      }))
+      .on("GET", "/api/factory/bindings", () => []);
+    show(available, CONV);
+    const btn = await screen.findByRole("button", { name: "Transfer to Software Factory…" });
+    fireEvent.click(btn);
+    const dialog = await screen.findByRole("dialog");
+    const linkCheckbox = (await within(dialog).findByRole("checkbox", {
+      name: /Link 1 cited accepted record\(s\) from this conversation \(staged read-only in \/input\/\): cuong\.docx/i,
+    })) as HTMLInputElement;
+    expect(linkCheckbox.checked).toBe(true);
+    const objectiveBox = within(dialog).getByPlaceholderText(/Describe the approved software requirement/i) as HTMLTextAreaElement;
+    expect(objectiveBox.value).toContain("cuong.docx");
   });
 });
 

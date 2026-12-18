@@ -2,33 +2,105 @@
 // as one thread, oldest first, each from someone to someone: the work given (its brief as written), questions and
 // answers, every hand-in with its files (opened in the browser when it can show them), every review with its note, and
 // Orbit's notices. Read from GET /api/missions/:id/messages again whenever the mission changes; nothing here is written.
-import { Badge, Button, Link, MessageBar, MessageBarBody, Spinner, Text, makeStyles, mergeClasses, tokens } from "@fluentui/react-components";
-import { ArrowRight16Regular, Attach16Regular } from "@fluentui/react-icons";
+import { Badge, Button, Link, MessageBar, MessageBarBody, Spinner, Text, makeStyles, mergeClasses, shorthands, tokens } from "@fluentui/react-components";
+import { ArrowDown16Regular, ArrowRight16Regular, Attach16Regular } from "@fluentui/react-icons";
 import { ASSIGNMENT_STATE_TEXT, type AssignmentState, type AssignmentView, type MissionDetail, type MissionMessage, type MissionMessages, type MissionParty } from "@orbit-web/contracts";
 import { useState } from "react";
 import { Markdown } from "../../components/Markdown";
+import { useViewport } from "../../hooks/useViewport";
 import { useI18n, type MessageKey } from "../../i18n";
 import { bytesText } from "../resources/format";
 import { office, useOfficeRead } from "./api";
 import { EmployeeAvatar, useOfficeStyles, when } from "./parts";
 
 const useStyles = makeStyles({
-  pipeline: { display: "flex", flexWrap: "wrap", alignItems: "flex-start", gap: "10px" },
-  partsGroup: { display: "flex", flexWrap: "wrap", alignItems: "stretch", gap: "8px", flexGrow: 1, minWidth: 0 },
+  pipeline: {
+    display: "flex",
+    flexWrap: "wrap",
+    alignItems: "flex-start",
+    gap: "10px",
+    minWidth: 0,
+    "@media (max-width: 639px)": {
+      flexDirection: "column",
+      alignItems: "stretch",
+    },
+  },
+  partsGroup: {
+    display: "flex",
+    flexWrap: "wrap",
+    alignItems: "stretch",
+    gap: "8px",
+    flexGrow: 1,
+    minWidth: 0,
+    "@media (max-width: 639px)": {
+      display: "grid",
+      gridTemplateColumns: "minmax(0, 1fr)",
+      width: "100%",
+    },
+  },
   stage: {
     display: "flex",
     flexDirection: "column",
-    gap: "4px",
-    minWidth: "168px",
-    maxWidth: "240px",
-    padding: "10px 12px",
+    gap: "6px",
+    minWidth: "184px",
+    maxWidth: "260px",
+    paddingTop: "10px",
+    paddingRight: "12px",
+    paddingBottom: "10px",
+    paddingLeft: "12px",
     borderRadius: "10px",
-    border: `1px solid ${tokens.colorNeutralStroke2}`,
+    ...shorthands.border("1px", "solid", tokens.colorNeutralStroke2),
     backgroundColor: tokens.colorNeutralBackground1,
     textAlign: "left",
     cursor: "pointer",
+    boxSizing: "border-box",
+    "@media (max-width: 639px)": {
+      minWidth: 0,
+      maxWidth: "none",
+      width: "100%",
+    },
   },
-  chosen: { border: `1px solid ${tokens.colorBrandStroke1}`, backgroundColor: tokens.colorBrandBackground2 },
+  stageHead: {
+    display: "flex",
+    alignItems: "center",
+    justifyContent: "space-between",
+    gap: "6px",
+    flexWrap: "wrap",
+    width: "100%",
+    minWidth: 0,
+  },
+  stageWho: {
+    display: "inline-flex",
+    alignItems: "center",
+    gap: "6px",
+    minWidth: 0,
+    maxWidth: "100%",
+  },
+  stageName: {
+    overflowWrap: "anywhere",
+  },
+  // Auto-height single-line truncated pill so long unit slugs (e.g. d2-du-lieu-thi-truong) never slice through fixed-height badge borders.
+  unitPill: {
+    display: "inline-flex",
+    alignItems: "center",
+    maxWidth: "100%",
+    minHeight: "20px",
+    paddingTop: "2px",
+    paddingBottom: "2px",
+    paddingLeft: "8px",
+    paddingRight: "8px",
+    borderRadius: "9999px",
+    ...shorthands.border("1px", "solid", tokens.colorBrandStroke2),
+    color: tokens.colorBrandForeground1,
+    fontSize: "11px",
+    lineHeight: "1.25",
+    fontWeight: tokens.fontWeightSemibold,
+    whiteSpace: "nowrap",
+    overflow: "hidden",
+    textOverflow: "ellipsis",
+    boxSizing: "border-box",
+  },
+  chosen: { ...shorthands.border("1px", "solid", tokens.colorBrandStroke1), backgroundColor: tokens.colorBrandBackground2 },
   arrow: { alignSelf: "center", color: tokens.colorNeutralForeground3, flexShrink: 0 },
   thread: { display: "flex", flexDirection: "column", gap: "10px", margin: 0, padding: 0, listStyleType: "none" },
   mail: { display: "flex", flexDirection: "column", gap: "6px", padding: "10px 12px", borderRadius: "10px", border: `1px solid ${tokens.colorNeutralStroke2}`, backgroundColor: tokens.colorNeutralBackground1 },
@@ -87,22 +159,27 @@ export function MissionPipeline({ m, chosen, choose }: { m: MissionDetail; chose
   const { t } = useI18n();
   const s = useStyles();
   const o = useOfficeStyles();
+  const { isMobile } = useViewport();
   const root = m.assignments.find((a) => a.parentId === null) ?? null;
   const parts = sortPartsForPipeline(m.assignments.filter((a) => a.parentId !== null));
   const card = (a: AssignmentView) => (
     <button key={a.id} type="button" className={mergeClasses(s.stage, chosen === a.id && s.chosen)} aria-pressed={chosen === a.id} onClick={() => choose(chosen === a.id ? null : a.id)}>
-      <span style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: "6px", width: "100%" }}>
-        <span style={{ display: "flex", alignItems: "center", gap: "6px", minWidth: 0 }}>
+      <span className={s.stageHead}>
+        <span className={s.stageWho}>
           <EmployeeAvatar name={a.employeeName} size="sm" />
-          <Text weight="semibold">{a.employeeName}</Text>
+          <Text weight="semibold" className={s.stageName}>
+            {a.employeeName}
+          </Text>
         </span>
         {a.unitKey && (
-          <Badge appearance="outline" size="small">
+          <span className={s.unitPill} title={a.unitKey}>
             {a.unitKey}
-          </Badge>
+          </span>
         )}
       </span>
-      <Text size={200}>{a.parentId === null ? t("office.thread.holder") : a.title}</Text>
+      <Text size={200} className={o.wrap}>
+        {a.parentId === null ? t("office.thread.holder") : a.title}
+      </Text>
       {a.pinned.departmentName !== null && (
         <Text size={100} className={o.muted}>
           {a.pinned.departmentName}
@@ -125,7 +202,7 @@ export function MissionPipeline({ m, chosen, choose }: { m: MissionDetail; chose
     <div className={o.stack} style={{ gap: "6px" }}>
       <div className={s.pipeline} role="group" aria-label={t("office.thread.pipelineAria")}>
         {card(root)}
-        {parts.length > 0 && <ArrowRight16Regular className={s.arrow} aria-hidden />}
+        {parts.length > 0 && (isMobile ? <ArrowDown16Regular className={s.arrow} aria-hidden /> : <ArrowRight16Regular className={s.arrow} aria-hidden />)}
         {parts.length > 0 && <div className={s.partsGroup}>{parts.map(card)}</div>}
       </div>
       <Text size={100} className={o.muted}>

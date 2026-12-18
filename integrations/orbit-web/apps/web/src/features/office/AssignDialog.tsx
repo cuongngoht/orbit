@@ -13,7 +13,6 @@ import {
   ACCESS_CONNECTOR_LABELS,
   ASSIGNMENT_STATE_TEXT,
   MAX_MISSION_REPOSITORIES,
-  WORK_LABEL_TEXT,
   checkCreateMission,
   type CreateMissionRequest,
   type Deliverable,
@@ -25,25 +24,27 @@ import {
   type MissionRepositoryRequest,
   type MissionTarget,
   type MissionTargetPreview,
+  type OfficeOperations,
   type Roster,
   type WhenBusy,
 } from "@orbit-web/contracts";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { ConnectionRequired, isConnectionRequired } from "../../components/ApiErrorBar";
 import { DesksIcon, IconBadge, PolicyIcon, QueuedIcon, WorkMissionIcon } from "../../components/SectionIcons";
-import { settingsHref } from "../../hooks/useHashRoute";
+import { officeHref, settingsHref } from "../../hooks/useHashRoute";
 import { useResource } from "../../hooks/useResource";
 import { useViewport } from "../../hooks/useViewport";
 import { useI18n, type I18nContextValue } from "../../i18n";
 import { ApiError, errorText, newIdempotencyKey } from "../../services/api";
-import { office } from "./api";
+import { office, wholeOperations } from "./api";
 import { readFloorPrefs } from "./floorPrefs";
-import { Disclosure, WorkLabelBadge, useOfficeStyles, when } from "./parts";
+import { Disclosure, PresenceBadge, useOfficeStyles, when } from "./parts";
+import { deskPoseOf, presenceColor, presenceOf, presenceSentence } from "./presence";
 import { RepositoriesPicker, useMissionRepositories } from "./RepositoriesPicker";
 import { diagnoseUnattachedRepositories, extractMentionedRepositories, type MentionedRepositoryDiagnosis, type OfferedRepository } from "./repositoryMentions";
 import { NO_SOURCES, SourcesPicker, type PinnedSources } from "./SourcesPicker";
 import { PixelChibiSvg } from "./PixelOfficeArt";
-import { deskMoodText, personaFor, presenceStatusColor } from "./VirtualDesk";
+import { personaFor } from "./VirtualDesk";
 
 const useStyles = makeStyles({
   surface: {
@@ -275,8 +276,9 @@ function responsibleText(t: I18nContextValue["t"], r: Pick<Responsible, "employe
 }
 
 // Pre-assignment warning when the brief names a GitHub or Azure DevOps repository URL that is not attached to the
-// mission: explains which prerequisite is missing (connector, employee Access grant, mission attachment, or delegated
-// employee access) and offers explicit review/attach actions without ever attaching or granting access automatically.
+// mission: explains which prerequisite is missing (the company's registration, read access for whoever the work could go
+// to, the connector, or the mission's attachment) and offers explicit review/attach actions without ever attaching or
+// granting access automatically.
 function UnattachedRepositoriesWarning({
   items,
   employeeId,
@@ -300,14 +302,12 @@ function UnattachedRepositoriesWarning({
     if (d.kind === "ready_to_attach") {
       return t(d.delegating ? "office.repos.unattachedReadyDelegating" : "office.repos.unattachedReadyDirect", { repo, connector, name: employeeName });
     }
-    if (d.kind === "missing_access_grant") {
-      return t("office.repos.unattachedMissingGrant", { repo, connector, name: employeeName });
+    if (d.kind === "not_registered") return t("office.repos.unattachedNotRegistered", { repo, connector });
+    if (d.kind === "not_readable") {
+      return t(d.delegating ? "office.repos.unattachedNotReadableDelegating" : "office.repos.unattachedNotReadableDirect", { repo, connector, name: employeeName });
     }
     if (d.kind === "connector_disconnected") {
       return t(d.delegating ? "office.repos.unattachedDisconnectedDelegating" : "office.repos.unattachedDisconnectedDirect", { repo, connector, name: employeeName });
-    }
-    if (d.kind === "not_listed") {
-      return t(d.delegating ? "office.repos.unattachedNotListedDelegating" : "office.repos.unattachedNotListedDirect", { repo, connector });
     }
     return t("office.repos.unattachedUnknown", { repo, connector });
   };
@@ -329,12 +329,22 @@ function UnattachedRepositoriesWarning({
                       {t("office.repos.attachRepoAction", { repo: d.repo.fullName })}
                     </Button>
                   )}
-                  {(d.kind === "missing_access_grant" || (d.kind === "connector_disconnected" && !d.delegating)) && employeeId !== "" && (
-                    <Link href={`#/office/employee/${employeeId}/access`} inline>
+                  {d.kind === "not_registered" && (
+                    <Link href={officeHref("company", "repositories")} inline>
+                      {t("office.repos.openCompanyRepositories")}
+                    </Link>
+                  )}
+                  {d.kind === "not_readable" && !d.delegating && employeeId !== "" && (
+                    <Link href={officeHref("employee", employeeId, "access")} inline>
                       {t("office.repos.openEmployeeAccess", { name: employeeName })}
                     </Link>
                   )}
-                  {(d.kind === "connector_disconnected" || d.kind === "not_listed") && (
+                  {d.kind === "not_readable" && d.delegating && (
+                    <Link href={officeHref("company", "access")} inline>
+                      {t("office.repos.openCompanyAccess")}
+                    </Link>
+                  )}
+                  {d.kind === "connector_disconnected" && (
                     <Link href={settingsHref("connectors")} inline>
                       {t("office.repos.openConnectorsSettings")}
                     </Link>
@@ -380,7 +390,42 @@ function TargetResponsible({ preview, loading, error }: { preview: MissionTarget
   );
 }
 
-export function AssignDialog({ employees, employeeId = null, onClose, onOpenMission }: { employees: EmployeeCard[]; employeeId?: string | null; onClose: () => void; onOpenMission: (missionId: string) => void }) {
+interface AssignProps {
+  employeeId?: string | null;
+  onClose: () => void;
+  onOpenMission: (missionId: string) => void;
+}
+
+// Assign work from a page that holds no whole list of the company (a filtered workforce, the floor): the company's
+// employees are read from the office snapshot when the dialog opens, never taken from the page of a list shown.
+export function AssignToCompany(props: AssignProps) {
+  const { t } = useI18n();
+  const company = useResource<OfficeOperations>((signal) => wholeOperations(signal), []);
+  if (company.data !== null) return <AssignDialog {...props} employees={company.data.employees} />;
+  return (
+    <Dialog open onOpenChange={(_, d) => !d.open && props.onClose()}>
+      <DialogSurface>
+        <DialogBody>
+          <DialogTitle>{t("office.assign.title")}</DialogTitle>
+          <DialogContent>
+            {company.error !== null ? (
+              <MessageBar intent="error">
+                <MessageBarBody>{company.error}</MessageBarBody>
+              </MessageBar>
+            ) : (
+              <Spinner size="tiny" label={t("office.shared.reading")} />
+            )}
+          </DialogContent>
+          <DialogActions>
+            <Button onClick={props.onClose}>{t("office.assign.close")}</Button>
+          </DialogActions>
+        </DialogBody>
+      </DialogSurface>
+    </Dialog>
+  );
+}
+
+export function AssignDialog({ employees, employeeId = null, onClose, onOpenMission }: AssignProps & { employees: EmployeeCard[] }) {
   const { t } = useI18n();
   const s = useStyles();
   const o = useOfficeStyles();
@@ -416,7 +461,8 @@ export function AssignDialog({ employees, employeeId = null, onClose, onOpenMiss
   const missionTarget: MissionTarget | null = kind === "ceo" ? { kind: "ceo" } : kind === "department" ? (departmentId === "" ? null : { kind: "department", departmentId }) : target === "" ? null : { kind: "employee", employeeId: target };
 
   // Who a department or the CEO would give it to now (an employee is named by the person: nothing to ask).
-  const previewKey = missionTarget === null || missionTarget.kind === "employee" ? null : JSON.stringify(missionTarget);
+  // (0.8.2) An employee is previewed too: the preview offers the registered repositories the work may bring.
+  const previewKey = missionTarget === null ? null : JSON.stringify(missionTarget);
   const [preview, setPreview] = useState<{ key: string; value: MissionTargetPreview | null; error: unknown } | null>(null);
   const [previewRound, setPreviewRound] = useState(0);
   useEffect(() => {
@@ -446,7 +492,7 @@ export function AssignDialog({ employees, employeeId = null, onClose, onOpenMiss
     [repositories.for, repositories.list, recipientId],
   );
   const briefMentions = useMemo(() => extractMentionedRepositories(goal), [goal]);
-  const repoState = useMissionRepositories(recipientId, delegating, briefMentions.length > 0);
+  const repoState = useMissionRepositories(shown?.value?.repositories ?? null, missionTarget !== null && shown === null, shown !== null && shown.value === null, briefMentions.length > 0);
   const unattachedMentions = useMemo(
     () =>
       recipientId === ""
@@ -456,12 +502,11 @@ export function AssignDialog({ employees, employeeId = null, onClose, onOpenMiss
             chosen: chosenRepositories,
             offered: repoState.offered,
             delegating,
-            access: repoState.access,
+            catalog: repoState.catalog,
             sources: repoState.sources,
-            listed: repoState.listed,
             loading: repoState.loadingBase || repoState.reading,
           }),
-    [recipientId, briefMentions, chosenRepositories, repoState.offered, delegating, repoState.access, repoState.sources, repoState.listed, repoState.loadingBase, repoState.reading],
+    [recipientId, briefMentions, chosenRepositories, repoState.offered, delegating, repoState.catalog, repoState.sources, repoState.loadingBase, repoState.reading],
   );
   const attachRepository = (repo: OfferedRepository) => {
     if (recipientId === "") return;
@@ -518,7 +563,7 @@ export function AssignDialog({ employees, employeeId = null, onClose, onOpenMiss
       setOutcome({ kind: "failed", error: err });
       return;
     }
-    setPreview({ key: JSON.stringify(to), value: { target: to, responsible: current, code: null, reason: null }, error: null });
+    setPreview({ key: JSON.stringify(to), value: { target: to, responsible: current, code: null, reason: null, repositories: shown?.value?.repositories ?? [] }, error: null });
     setOutcome({ kind: "changed", responsible: current });
   };
 
@@ -581,7 +626,7 @@ export function AssignDialog({ employees, employeeId = null, onClose, onOpenMiss
             <DialogContent className={s.dialogContent}>
               <div className={s.colleagueCard}>
                 <div className={s.portraitFrame}>
-                  <PixelChibiSvg name={who} workLabel={recipient?.workLabel ?? "working"} seed={r.employeeId} avatarStyle={readFloorPrefs().avatarStyles[r.employeeId]} executive={recipient?.role === "ceo"} size={50} />
+                  <PixelChibiSvg name={who} pose={recipient ? deskPoseOf(presenceOf(recipient)) : "working"} seed={r.employeeId} avatarStyle={readFloorPrefs().avatarStyles[r.employeeId]} executive={recipient?.role === "ceo"} size={50} />
                 </div>
                 <div className={s.colleagueMeta}>
                   <Text weight="semibold" size={400}>
@@ -646,7 +691,7 @@ export function AssignDialog({ employees, employeeId = null, onClose, onOpenMiss
                   <div className={s.colleagueCard}>
                     {employee && (
                       <div className={s.portraitFrame}>
-                        <PixelChibiSvg name={employee.name} workLabel={employee.workLabel} seed={employee.id} avatarStyle={readFloorPrefs().avatarStyles[employee.id]} executive={employee.role === "ceo"} size={38} />
+                        <PixelChibiSvg name={employee.name} pose={deskPoseOf(presenceOf(employee))} seed={employee.id} avatarStyle={readFloorPrefs().avatarStyles[employee.id]} executive={employee.role === "ceo"} size={38} />
                       </div>
                     )}
                     <div className={s.colleagueMeta}>
@@ -655,12 +700,12 @@ export function AssignDialog({ employees, employeeId = null, onClose, onOpenMiss
                           <Select ref={select} value={target} onChange={(_, d) => chooseTarget(d.value)}>
                             {choices.map((e) => (
                               <option key={e.id} value={e.id}>
-                                {e.name} — {e.title} ({WORK_LABEL_TEXT[e.workLabel]})
+                                {e.name} — {e.title} ({presenceSentence(presenceOf(e))})
                               </option>
                             ))}
                           </Select>
                         </Field>
-                        {employee && <WorkLabelBadge label={employee.workLabel} />}
+                        {employee && <PresenceBadge presence={presenceOf(employee)} />}
                       </div>
                       {employee &&
                         (employee.holding && outcome?.kind !== "busy" ? (
@@ -673,7 +718,7 @@ export function AssignDialog({ employees, employeeId = null, onClose, onOpenMiss
                           </Text>
                         ) : (
                           <Text size={200} className={o.muted}>
-                            {employee.workLabel === "ready" ? t("office.assign.readyAtDesk") : deskMoodText(employee.workLabel)}
+                            {presenceOf(employee).kind === "available" ? t("office.assign.readyAtDesk") : presenceSentence(presenceOf(employee))}
                           </Text>
                         ))}
                     </div>
@@ -699,7 +744,7 @@ export function AssignDialog({ employees, employeeId = null, onClose, onOpenMiss
                           <Text size={200} weight={selected ? "semibold" : "regular"}>
                             {c.name}
                           </Text>
-                          <span className={s.chipDot} style={{ backgroundColor: presenceStatusColor(c.workLabel) }} aria-hidden />
+                          <span className={s.chipDot} style={{ backgroundColor: presenceColor(presenceOf(c)) }} aria-hidden />
                         </button>
                       );
                     })}
@@ -729,7 +774,7 @@ export function AssignDialog({ employees, employeeId = null, onClose, onOpenMiss
                       </Select>
                     </Field>
                   ))}
-                {previewKey !== null && <TargetResponsible preview={shown?.value ?? null} loading={shown === null} error={shown?.error ?? null} />}
+                {previewKey !== null && kind !== "employee" && <TargetResponsible preview={shown?.value ?? null} loading={shown === null} error={shown?.error ?? null} />}
               </div>
 
               <div className={s.sectionCard}>

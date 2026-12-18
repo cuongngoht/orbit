@@ -98,7 +98,7 @@ function Listing({ source, selected, onPick, mobile }: { source: RepositorySourc
   const s = useStyles();
   const [query, setQuery] = useState("");
   const [refresh, setRefresh] = useState(0);
-  const list = useResource<RepositoryList>(() => get(`/api/repositories?source=${source}${refresh > 0 ? "&refresh=1" : ""}`), [source, refresh]);
+  const list = useResource<RepositoryList>(() => get(`/api/repositories?source=${source}${refresh > 0 ? "&refresh=1" : ""}`), [source], { refreshKey: refresh });
   const { matched, shown } = useMemo(() => {
     const q = query.trim().toLowerCase();
     const m = (list.data?.repositories ?? []).filter((r) => q === "" || r.fullName.toLowerCase().includes(q));

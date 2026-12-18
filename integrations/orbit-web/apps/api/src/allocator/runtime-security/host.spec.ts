@@ -3,15 +3,18 @@
 // and the sensor, behaving as the proof of concept saw the real ones behave (a policy refuses only in the namespaces it
 // names; a restarted container has a new namespace; a sensor may not be ready yet).
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { loadSandboxConfig } from "../../config/sandbox-config.js";
 import type { DockerEngine } from "../docker/engine.js";
-import type { InstalledPolicy, RuntimeSecurityBackend, SensorStatus } from "./backend.js";
+import type { ProtectionState } from "@orbit-web/contracts";
+import type { RuntimeMode } from "@orbit-web/governance-core";
+import { DisabledBackend, type InstalledPolicy, type RuntimeSecurityBackend, type SensorStatus } from "./backend.js";
 import { HostSecurity, SECURITY_LABELS } from "./host.js";
 import { CANARY_PATH, CANARY_POLICY, type CompiledPolicy } from "./policy.js";
+import type { PersistedRecord } from "./service.js";
 
 interface Box {
   id: string;
@@ -239,6 +242,96 @@ test("a proof not taken again lately is not said to hold: the host is UNKNOWN un
     await security.proveCanary(true);
     assert.equal(prevent(security.current(first).capabilities), "SUPPORTED", "proven again");
   } finally {
+    rmSync(stateDir, { recursive: true, force: true });
+  }
+});
+
+// (0.8.2) Runtime security turned off, and the allocator started again: no loop, no sensor, no canary, no policy. What the
+// previous process recorded is still read back -- a shell opens only on an attempt's record -- and nothing here can prove
+// an attempt again, so one held to enforce is contained (by its record, or by its labels when it has none) and one held to
+// observe goes on, said DEGRADED. Turning runtime security off never leaves an enforced attempt running unprotected.
+test("off after a restart: no loop or sensor; the records read back; only what was held to enforce is contained", async () => {
+  const stateDir = mkdtempSync(join(process.env.TMPDIR ?? tmpdir(), "rs-host-off-"));
+  const host = new FakeHost();
+  const logged: string[] = [];
+  let off: HostSecurity | null = null;
+  try {
+    // What the previous process (runtime security on) left, as it writes it: an attempt held to enforce, proven and
+    // opened; one held to nothing, opened; and a stray one labelled enforce whose record never landed.
+    const attempt = (key: string, mode: RuntimeMode, state: ProtectionState) => {
+      const labels = (role: string) => ({ "orbit-web.sandbox": "1", "orbit-web.role": role, "orbit-web.dispatch-key": key, "orbit-web.account": "acc-a", "orbit-web.run": `run-${key}`, [SECURITY_LABELS.mode]: mode });
+      const tool = host.add(`${key}-tool`, labels("tool-plane"));
+      const model = host.add(`${key}-model`, labels("model-plane"));
+      const record: PersistedRecord = {
+        req: { dispatchKey: key, runKind: "assignment", runId: `run-${key}`, accountId: "acc-a", employeeId: "emp-a", assignmentId: `asg-${key}`, sessionId: null, fence: 1, requested: { mode, controls: [] }, planes: [{ plane: "tool-plane", containerId: tool.id, startedAt: tool.startedAt, user: "20001:20001" }, { plane: "model-plane", containerId: model.id, startedAt: model.startedAt, user: "10001:10001" }] },
+        mode,
+        controls: [],
+        state,
+        detail: "as the previous process left it",
+        policy: null,
+        installedMode: null,
+        planes: [{ plane: "tool-plane", containerId: tool.id, startedAt: tool.startedAt, mntNs: tool.mnt, sensorMntNs: tool.mnt }, { plane: "model-plane", containerId: model.id, startedAt: model.startedAt, mntNs: model.mnt, sensorMntNs: model.mnt }],
+        checks: [],
+        verifiedAt: clock,
+        sensorGeneration: "g1",
+        backendVersion: "v1.8.0",
+        opened: true,
+      };
+      return { tool, model, record };
+    };
+    const enforced = attempt("asg-1:1", "enforce", "PROTECTED");
+    const plain = attempt("asg-3:1", "disabled", "UNREGISTERED");
+    const stray = host.add("asg-9:1-tool", { "orbit-web.sandbox": "1", "orbit-web.role": "tool-plane", "orbit-web.dispatch-key": "asg-9:1", [SECURITY_LABELS.mode]: "enforce" });
+    mkdirSync(join(stateDir, "runtime-security"), { recursive: true });
+    writeFileSync(join(stateDir, "runtime-security", "records.json"), JSON.stringify([enforced.record, plain.record]));
+    const boxes = host.boxes.size;
+
+    // Runtime security off: the same host, the same state, no backend.
+    const base = loadSandboxConfig({});
+    off = new HostSecurity({ engine: host as unknown as DockerEngine, config: { ...base, allocatorServer: { ...base.allocatorServer, stateDir } }, now: () => new Date(clock), backend: new DisabledBackend(), log: (line: string) => logged.push(line) });
+    assert.equal(off.enabled, false);
+    assert.equal(await off.begin(), 2, "both records read back");
+    assert.equal(off.running, false, "no ingest, watchdog or canary loop");
+    assert.deepEqual([enforced.tool.running, enforced.model.running, stray.running], [false, false, false], "everything held to enforce is contained");
+    assert.equal(off.service.evidence("asg-1:1")?.state, "CONTAINED");
+    assert.deepEqual([plain.tool.running, plain.model.running], [true, true], "held to nothing, it goes on");
+    assert.equal(off.service.opened("asg-3:1"), true, "its shell still opens on its record");
+    assert.deepEqual(off.service.gate("asg-3:1"), { open: true, reason: "" });
+    assert.equal(host.boxes.size, boxes, "no canary or sensor container made");
+    assert.equal(host.installed.size, 0, "no policy applied");
+    assert.equal(prevent(await off.proveCanary(true)), "UNSUPPORTED", "nothing is proven: there is nothing to prove it with");
+    assert.ok(logged.some((l) => /asg-1:1, held to enforce before runtime security went off on this host: contained/.test(l)), logged.join("\n"));
+    const kept = JSON.parse(readFileSync(join(stateDir, "runtime-security", "records.json"), "utf8")) as PersistedRecord[];
+    assert.deepEqual(kept.map((r) => [r.req.dispatchKey, r.state, r.opened]), [["asg-1:1", "CONTAINED", true], ["asg-3:1", "UNREGISTERED", true]], "what it came to is kept for the next start");
+  } finally {
+    off?.stop();
+    rmSync(stateDir, { recursive: true, force: true });
+  }
+});
+
+test("off after a restart: an attempt held to observe goes on, said DEGRADED -- observation is never containment", async () => {
+  const stateDir = mkdtempSync(join(process.env.TMPDIR ?? tmpdir(), "rs-host-off-"));
+  const host = new FakeHost();
+  const base = loadSandboxConfig({});
+  const config = { ...base, allocatorServer: { ...base.allocatorServer, stateDir } };
+  const make = () => new HostSecurity({ engine: host as unknown as DockerEngine, config, now: () => new Date(clock), backend: new DisabledBackend() });
+  const first = make();
+  let second: HostSecurity | null = null;
+  try {
+    const tool = host.add("asg-2:1-tool", { "orbit-web.sandbox": "1", "orbit-web.dispatch-key": "asg-2:1", [SECURITY_LABELS.mode]: "observe" });
+    const model = host.add("asg-2:1-model", { "orbit-web.sandbox": "1", "orbit-web.dispatch-key": "asg-2:1", [SECURITY_LABELS.mode]: "observe" });
+    // Off already: an observed attempt cannot be observed, and says so; it runs.
+    const e = await first.protect({ dispatchKey: "asg-2:1", runKind: "assignment", runId: "run-2", accountId: "acc-a", employeeId: "emp-a", assignmentId: "asg-2", sessionId: null, fence: 1, requested: { mode: "observe", controls: ["exec.shared-areas"] }, planes: [{ plane: "tool-plane", containerId: tool.id, startedAt: tool.startedAt, user: "20001:20001" }, { plane: "model-plane", containerId: model.id, startedAt: model.startedAt, user: "10001:10001" }] });
+    assert.equal(e.state, "DEGRADED");
+    first.service.open("asg-2:1");
+    first.persist();
+    second = make();
+    assert.equal(await second.begin(), 1);
+    assert.deepEqual([tool.running, model.running], [true, true]);
+    assert.equal(second.service.evidence("asg-2:1")?.state, "DEGRADED");
+    assert.equal(second.service.opened("asg-2:1"), true);
+  } finally {
+    second?.stop();
     rmSync(stateDir, { recursive: true, force: true });
   }
 });

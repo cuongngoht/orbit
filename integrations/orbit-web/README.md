@@ -1,4 +1,4 @@
-# Orbit Web 0.8.1
+# Orbit Web 0.8.2
 
 Orbit's **Governed Agentic Workplace** ([what it is](../../README.md)), self-hosted in Docker: a **virtual office of AI
 employees**, each working in containers of its own under the account's policy, approvals and audit record -- and,
@@ -21,9 +21,14 @@ Codex, Google Antigravity -- each with a login or an API key of its own: never t
 - **[The Office](#the-office-ai-employees)**: hire AI employees -- a CLI, a model and an effort each, and a personal
   sandbox with limits of its own -- give them work, and review what they hand in. Every attempt runs in two containers of
   its own; you request a revision or accept, and the employee takes its next work. Work may pin research sources, be
-  split across a team, or recur on a schedule.
-- **[CEO Chat](#ceo-chat)**: once your company exists, talk to its AI CEO -- ask about the company, discuss ideas, and
-  give it work, which it hands to the departments.
+  split across a team, recur on a schedule, arrive through the **Enterprise API** or **event-driven automation** (signed
+  webhooks, internal completions, and watched Microsoft/Google mailboxes), deliver accepted results to **external
+  destinations**, capture and recall **employee intelligence** notes on each desk, and track live **employee and
+  department performance**.
+- **Objectives (`#/objectives`)**: company and department OKRs with manual or live-performance key results, scheduled
+  and on-demand evaluations, and governed work proposals that create missions on acceptance.
+- **[CEO Chat](#ceo-chat)**: once your company exists, talk to its AI CEO -- ask about the company and its accepted
+  records, discuss ideas, and give it work, which goes only to the departments it needs.
 - **[Governance](#governance)**: each account's policy, approvals and hash-chained audit record.
 
 ![Orbit Web workspace for Chat / Coding and Research](docs/images/workspace-chat.png)
@@ -39,18 +44,21 @@ files run the pinned `pgvector/pgvector:0.8.1-pg17` image beside it). The image 
 | git | 2.39 (Debian 12) | the base image's digest |
 | Node.js | 24 | the base image's digest (`node:24-bookworm`) |
 | Orbit plugin | the commit the image is built from (0.6.0 today) | `git archive` of that commit |
-| Orbit Web (NestJS API + React/Fluent UI v9 app) | 0.8.1 | `package-lock.json`, exact versions |
+| Orbit Web (NestJS API + React/Fluent UI v9 app) | 0.8.2 | `package-lock.json`, exact versions |
 | tini | 0.19.0 | release binary, SHA-256 per architecture |
 
 `GET /api/setup/status` (and Settings → System) reports every one of these versions, the Orbit commit included.
 
-An AI employee's attempts are made of three more images, built from the same Dockerfile (its targets) and never pulled
-or built by Orbit Web itself: **workstation**, the tool plane -- the same pinned Debian base with git, a C toolchain, the
-pinned CPython with pip and venv, Node and npm, and jq, as one non-root user with no sudo --, **model-plane** -- the CLI
-that holds a connection's login (Claude Code as pinned above) with Orbit Web's runner and tool bridge, and no
-`/etc/claude-code` -- and **storage-helper**, the filesystem tools the allocator uses for the employees' storage quotas.
-With [runtime security](#runtime-security) on, one more container runs beside them, pulled and never built: the pinned
-Tetragon sensor (`quay.io/cilium/tetragon:v1.8.0`, by digest; [THIRD_PARTY.md](THIRD_PARTY.md)).
+One unified image (`ghcr.io/cuongngoht/orbit-web:0.8.2`) serves every role -- the Orbit Web API/UI, the allocator,
+session sandboxes, an AI employee's **tool plane** (non-root `employee`, uid 20001, no sudo, Python, Node, git, C
+toolchain, jq, read-only Orbit Engine subset), an AI employee's **model plane** (non-root `orbit`, uid 10001, AI CLIs,
+runner and tool bridge, no `/etc/claude-code`, `PATH` restricted to CLIs), and the allocator's **storage helper**
+(`xfsprogs`, `btrfs-progs`, `util-linux`, `e2fsprogs` -- run privileged with no network by the allocator alone, never
+by an employee). Plane separation is enforced by the allocator at container creation time (separate containers, UIDs,
+read-only rootfs, `CapDrop: ALL`, `no-new-privileges`, strict mount lists, isolated internal networks, and absent
+`/connection` in the image so tool-plane attestation still verifies `ENOENT`). With [runtime security](#runtime-security)
+on, one more container runs beside it, pulled and never built: the pinned Tetragon sensor
+(`quay.io/cilium/tetragon:v1.8.0`, by digest; [THIRD_PARTY.md](THIRD_PARTY.md)).
 
 ## Run it
 
@@ -58,9 +66,7 @@ Tetragon sensor (`quay.io/cilium/tetragon:v1.8.0`, by digest; [THIRD_PARTY.md](T
 cd integrations/orbit-web/docker
 printf 'ORBIT_WEB_DB_PASSWORD=%s\nORBIT_WEB_POSTGRES_PASSWORD=%s\n' "$(openssl rand -hex 16)" "$(openssl rand -hex 16)" > .env
 (umask 027 && openssl rand -hex 32 > allocator.secret) && sudo chown 0:10001 allocator.secret
-(cd ../../.. && for t in workstation model-plane storage-helper; do
-  docker build -f integrations/orbit-web/docker/Dockerfile --target "$t" -t "ghcr.io/cuongngoht/orbit-web-$t:0.8.1" . ; done)
-docker compose up -d --build        # builds from the repository root; the plugin is `git archive HEAD`
+docker compose up -d --build        # builds the single unified image from the repository root (`git archive HEAD`)
 docker compose exec orbit-web node /opt/orbit-web/apps/api/dist/cli/governance.js owner setup-code
 open http://localhost:3000          # "Set up Orbit Web", with the code printed above
 ```
@@ -94,7 +100,7 @@ public origin, no Secure cookie setting -- and names the condition that failed. 
 person can reach.
 
 **The published images, without this repository.** [`docker/compose.published.yaml`](docker/compose.published.yaml) is
-one file that runs `ghcr.io/cuongngoht/orbit-web*:0.8.1` (linux/amd64 and linux/arm64: macOS, Windows with WSL2,
+one file that runs `ghcr.io/cuongngoht/orbit-web*:0.8.2` (linux/amd64 and linux/arm64: macOS, Windows with WSL2,
 Linux) with nothing built: the database's first-start script is written into it, and a one-shot `secret-init` service
 makes the allocator's secret in a volume. Copy it alone into an empty directory as `compose.yaml`, then
 `docker compose pull && docker compose up -d` and the setup code above; its header lists the settings a `.env` may give
@@ -110,7 +116,7 @@ docker run -d --name orbit-web --hostname orbit-web \
   -p 127.0.0.1:3000:3000 -v orbit-web-data:/data \
   -e ORBIT_WEB_DATABASE_URL=postgres://orbit:<password>@<host>:5432/orbit \
   --cap-drop ALL --security-opt no-new-privileges:true \
-  ghcr.io/cuongngoht/orbit-web:0.8.1
+  ghcr.io/cuongngoht/orbit-web:0.8.2
 ```
 
 | what | command |
@@ -131,21 +137,32 @@ docker run -d --name orbit-web --hostname orbit-web \
 | delete every record, chat, workspace and every connection's login | `docker compose down -v` (Orbit Web's, the database's and the allocator's volumes) |
 | delete the employees' storage (the allocator made it) | `docker compose run --rm --entrypoint node orbit-allocator /opt/orbit-web/apps/api/dist/allocator/main.js destroy-storage --confirm=orbit-web-workforce` |
 
-**A fresh start.** 0.8.0 is Orbit Web's initial schema, and it starts from an empty database: nothing of an earlier Orbit
-Web is imported -- not the SQLite files of an older one (`/data/app/orbit-web.db`, `/data/governance/governance.db` stay
-in the data volume until you remove them), and not the Claude CLI's sign-in in `/data/claude` (each account connects its
-own CLIs). A database a development build or release candidate of 0.8.0 migrated under another initial schema --
-0.8.0-rc01's included: the schema changed in place before the release (appointments, department policies, data shares,
-questions) -- is refused at start, with the command that empties it (`db.js reset --confirm=<database name>
---with-data`, above), or remove the volumes. Nothing is migrated from a release candidate. 0.8.1 adds migrations 2
-(artifact provenance) and 3 (runtime security), additive and applied at start: a 0.8.0 database is migrated in place.
+**A fresh start (an experimental series: nothing is migrated).** 0.8.2 starts from an empty PostgreSQL database
+(migrations 1 through 19). A database created by 0.8.1, an earlier release candidate or an **earlier build of 0.8.2**
+is refused at start, with the command that empties it. An earlier 0.8.2 build's schema differs from this one's: company
+records, run purposes, company/department access rules, managed repositories and the CEO's plans were added in place.
+Nothing is ever emptied by itself. To start afresh, take each step yourself:
 
-Build the image yourself: `node scripts/build-image.mjs [--tag=…] [--target=…] [--ref=<commit>] [--ca-file=<pem>]` (from
-this directory; it runs `docker build -f integrations/orbit-web/docker/Dockerfile .` at the repository root; the
-employees' images are the same Dockerfile's targets, `--target=workstation`, `model-plane` and `storage-helper`). `--ref` picks
+1. Back up what you want to keep: the database and the data volume ([Back up and restore](#back-up-and-restore)), and
+   the employees' storage if you want their desks.
+2. Stop Orbit Web and the allocator: `docker compose stop orbit-web orbit-allocator`.
+3. Empty the database and Orbit Web's rooms in `/data`. The command is refused unless `--confirm` names the database:
+   `docker compose run --rm orbit-web node /opt/orbit-web/apps/api/dist/cli/db.js reset --confirm=orbit --with-data`.
+4. Remove the employees' storage an earlier build's employees left (desks, caches, workspaces, managed repositories).
+   The command is refused unless `--confirm` names the volume:
+   `docker compose run --rm --entrypoint node orbit-allocator /opt/orbit-web/apps/api/dist/allocator/main.js destroy-storage --confirm=orbit-web-workforce`.
+5. Start again: `docker compose up -d`. Orbit Web migrates the empty database at start. Make the first administrator
+   again with `governance.js owner setup-code` (table above).
+
+`docker compose down -v` does step 3 by removing the compose volumes. Step 4 is still needed for the employees' storage.
+
+Build the unified image yourself: `node scripts/build-image.mjs [--tag=…] [--ref=<commit>] [--ca-file=<pem>]` (from
+this directory; it runs `docker build -f integrations/orbit-web/docker/Dockerfile .` at the repository root and builds
+the one image used for every Orbit Web role). `--ref` picks
 the Orbit commit to bundle; `--ca-file` hands a TLS-inspecting proxy's CA to the download steps as a BuildKit secret
-(never kept in a layer). The image is about 3.5 GB unpacked, a third of it the Azure CLI; build it without the Azure
-CLI with `docker build --build-arg AZURE_CLI=0 …` (Azure DevOps then says it is not installed, and the rest works).
+(never kept in a layer). The image is about 4.9 GB unpacked (replacing four separate images totaling ~8.9 GB); build it
+without the Azure CLI with `docker build --build-arg AZURE_CLI=0 …` (Azure DevOps then says it is not installed, and
+the rest works).
 
 **Keeping what the image holds up to date.** Every program the image holds is pinned (`docker/Dockerfile`), and a newer
 release of one does not have to wait for a new Orbit Web. *Settings → System → Updates* says, for each, what is here and
@@ -155,8 +172,8 @@ most once a minute) and, unless `ORBIT_WEB_UPDATE_CHECK=off`, a minute after sta
 feeds, nothing of this installation sent. A publisher that cannot be asked is *Couldn't check*, never *Up to date*. To
 take them: `node scripts/update-pins.mjs` shows what would move (Claude Code and OpenAI Codex to npm's newest, GitHub
 CLI to its newest release with both Linux archives' SHA-256 from that release's checksums file) and says what a person
-moves by hand (the Azure CLI's hashed lock, Antigravity's manifest, the base images' digests, Python's builds);
-`--apply` writes the pins. Then build the images again (above) and `docker compose up -d`.
+moves by hand (the Azure CLI's hashed lock, Antigravity's manifest, the base image's digest, Python's builds);
+`--apply` writes the pins. Then build the image again (above) and `docker compose up -d`.
 
 ### Settings (environment variables)
 
@@ -186,6 +203,7 @@ moves by hand (the Azure CLI's hashed lock, Antigravity's manifest, the base ima
 | `ORBIT_WEB_AGENT_CONTROL_HOST` | -- | governed: this container's name on the agent network (the gateway's and the proxy's host) |
 | `ORBIT_WEB_EGRESS_PROXY_PORT` | `3128` | governed: the egress proxy's port |
 | `ORBIT_WEB_EGRESS_PRIVATE_ALLOW` | unset | governed: internal IPv4 ranges (CIDR) the proxy may reach; none unless named -- the run's account policy still decides each connection |
+| `ORBIT_WEB_DELIVERY_PRIVATE_ALLOW` | unset | internal IPv4 ranges (CIDR, comma-separated) a webhook destination a person marked internal may reach; none unless named; never this host, loopback (or 0.0.0.0/8) or a cloud metadata service, whatever range is named |
 | `ORBIT_WEB_RESEARCH_MAX_UPLOAD_MB` | `25` | [Research](#research): the largest file a source may be uploaded as (1-200) |
 | `ORBIT_WEB_RESEARCH_MAX_URL_MB` | `10` | Research: the most a URL's page may answer (1-100) |
 | `ORBIT_WEB_RESEARCH_URL_IMPORT` | `on` | Research: `off` refuses importing sources from URLs at all (the server never fetches a page) |
@@ -197,6 +215,7 @@ moves by hand (the Azure CLI's hashed lock, Antigravity's manifest, the base ima
 | `ORBIT_WEB_CAPACITY_CPU` / `_MEMORY` / `_STORAGE` | detected | what employees' containers may use in all, instead of what the allocator detects |
 | `ORBIT_WEB_CAPACITY_RESERVE_CPU` / `_MEMORY` / `_STORAGE` | `10%` | the OS's and the container runtime's reserve: an amount (`1`, `2g`) or a share |
 | `ORBIT_WEB_CONTROL_PLANE_LIMITS` | the compose files' | the control plane's own fixed limits (`name:cpus:memory,…`), taken from what employees may use |
+| `ORBIT_WEB_CONTROL_PLANE_LIMITS_OVERRIDE` | unset (`allocator:0.5:512m` with the [runtime security](#runtime-security) override) | entries that replace the same-named ones of that list: what an override file that raises one service's limits says, whichever compose file it is laid over; a name the list does not hold is refused at start |
 | `ORBIT_WEB_MODEL_PLANE_<CLAUDE\|CODEX\|AGY>_CPU` / `_MEMORY` | per runtime | what one attempt's model plane reserves beside the employee's own limits |
 | `ORBIT_WEB_ACCEPT_SOFT_STORAGE` | `0` | `1`: a shell may run where storage areas are only measured, and only while the host's disk is protected |
 | `ORBIT_WEB_WORKFORCE_POOL_SIZE` / `_PREALLOCATE` | `20g` / `1` | the loop-backed pool the employees' storage lives in, where this host's kernel enforces its quotas |
@@ -204,13 +223,16 @@ moves by hand (the Azure CLI's hashed lock, Antigravity's manifest, the base ima
 | `ORBIT_WEB_SANDBOX_EGRESS_PORT` / `ORBIT_WEB_MODEL_EGRESS_PORT` | `3128` / `3129` | the employees' egress proxy (a tool plane's only way out) and the model planes' (the AI providers' hosts, port 443 only) |
 | `ORBIT_WEB_MODEL_EGRESS_HOSTS` | unset | more hosts a model plane may reach, comma-separated (a provider's endpoint of your own) |
 | `ORBIT_WEB_EGRESS_MAX_CONNECTIONS_PER_RUN` | `256` | the proxy's own cap on one run's connections at once, always on |
-| `ORBIT_WEB_AGING_MINUTES` / `ORBIT_WEB_STARVATION_GUARD_MINUTES` | `30` / `60` | admission: how fast waiting work gains priority, and how long a large attempt may be passed by smaller ones before freed capacity is kept for it |
-| `ORBIT_WEB_RUNTIME_SECURITY` | `off` | [Runtime security](#runtime-security): `tetragon` turns the security plane on in the allocator and Orbit Web (`compose.runtime-security.yaml` sets it in both) |
-| `ORBIT_WEB_RUNTIME_SECURITY_FLOOR` | `disabled` (`observe` with the override) | the least every account's employee attempts are held to -- `disabled`, `observe` or `enforce`; an account's policy may only go higher. Read by Orbit Web and again by the allocator |
+| `ORBIT_WEB_EMPLOYEE_REPOSITORIES_MIB` | `4096` | [Managed repositories](#the-office-ai-employees): the quota of one employee's repositories area -- every repository it keeps, together (64 MiB-1 TiB); made on first use, never promised at hire, its measured use counted in the account's storage |
+| `ORBIT_WEB_REPOSITORY_DEPTH` | `50` | how many commits of a branch's upstream history a managed repository keeps, from its tip (1-10000): never all of it -- for a copy holding accepted work on a revision the branch has moved further past, fetched deeper as far as it takes to reach it, at most 256 times this |
+| `ORBIT_WEB_REPOSITORY_TRANSFER_MIB` | `64` | the most one sync may carry into an employee's sandbox (1-64: the allocator's request limit); a sync that needs more fails and says so |
+| `ORBIT_WEB_AGING_MINUTES` / `ORBIT_WEB_STARVATION_GUARD_MINUTES` | `30` / `60` | how fast waiting work gains priority -- in the claim queue and in admission alike -- and how long a large attempt may be passed by smaller ones of its class or after before freed capacity is kept for it (reviews go first whatever their age) |
+| `ORBIT_WEB_RUNTIME_SECURITY` | `off` | [Runtime security](#runtime-security): `tetragon` turns the security plane on in the allocator and Orbit Web (`compose.runtime-security.yaml` sets it in both). The two must say the same: while they do not, every attempt held to observe or enforce is refused (`runtime_security_mismatch`) |
+| `ORBIT_WEB_RUNTIME_SECURITY_FLOOR` | `disabled` (`observe` with the override) | the least every account's employee attempts are held to -- `disabled`, `observe` or `enforce`; an account's policy may only go higher. Read by Orbit Web and again by the allocator; every compose file passes the value in `.env` to both. A floor above `disabled` needs the backend: with `ORBIT_WEB_RUNTIME_SECURITY=off` it is refused at start -- the allocator does not start, Orbit Web runs no employee's work and its *Runtime security* page says why -- never held lower in silence |
 | `ORBIT_WEB_RUNTIME_SECURITY_SENSOR` / `_EVENTS_DIR` | `orbit-tetragon` / `/run/orbit-runtime-security/events` | the allocator's: the sensor's container, and where the sensor's export is mounted (read-only) |
 | `ORBIT_WEB_RUNTIME_SECURITY_CONTAIN_AFTER_MS` / `_FRESH_MS` | `15000` / `60000` | the allocator's: how long an enforced attempt whose protection is lost has to be proven again before both its containers are stopped (1 s-10 min), and how long a proof stays fresh |
 | `ORBIT_WEB_RUNTIME_SECURITY_RETENTION_DAYS` / `_MAX_EVENTS_PER_RUN` | `14` / `20000` | how long runtime events are kept, and how many of one attempt (information and notable events each; the rest is counted, not kept) |
-| `ORBIT_WEB_RUNTIME_SECURITY_RESERVE_CPU` / `_MEMORY` | `1000m` / `1g` | what the sensor takes of the host, taken from what employees may use (keep equal to its limits, `ORBIT_WEB_RUNTIME_SECURITY_CPUS` / `_MEMORY` in the override) |
+| `ORBIT_WEB_RUNTIME_SECURITY_RESERVE_CPU` / `_MEMORY` | `1000m` / `1g` | what the sensor takes of the host, taken from what employees may use (keep equal to its limits, `ORBIT_WEB_RUNTIME_SECURITY_CPUS` / `_MEMORY` in the override) -- only while a backend is on: off, nothing is reserved for it |
 
 **Telemetry.** With a collector named, every Claude Code process Orbit Web starts exports as a person's own Claude
 Code would with the same settings, and only Claude Code gets the variables (never git, gh, az or Orbit's own commands):
@@ -734,15 +756,59 @@ department** (its manager in office takes it) or **the CEO**: the dialog shows w
 if that changes before it arrives the work is refused, saying who is responsible now (`target_changed`), rather than
 given to someone you did not see.
 
-Work may also bring **repositories** (at most five): work given to an employee only ones it may use on its *Access*
-tab -- any other is refused when the work is given (403 `repository_not_granted`) -- and work given to the CEO, a
-department or an appointed lead any the connector reaches. A lead passes them to a part on purpose (`share_repositories`
-when it delegates), and the part gets those its own *Access* grants still allow; the CEO is given their list to pass on. Every attempt gets a snapshot of each, at its default branch, as a git bundle in `/input`
-(`repo-<name>.bundle`: one commit holding the branch's files, its message naming the commit it was taken at), and is
-told to `git clone` it. Orbit Web clones it itself, bare and one commit deep, with the connector's sign-in, on its own
-side -- the sign-in never reaches the sandbox -- and removes its copy once the attempt has it. A repository the employee
-may no longer use when an attempt starts (its access turned off since), or whose snapshot is larger than an attempt
-takes (48 MiB for all of them), is not brought in, and the employee is told why.
+Work may also bring **repositories** (at most five), each one the company **registered** (*Company settings →
+Repositories*; any other is refused when the work is given, 403 `repository_not_registered`) and readable, at the branch
+asked, by whoever the work is held to: work given to an employee, by that employee; to a department, by that department
+or its manager; to an appointed manager, by it or the department it manages; to the CEO, by it or any department (403
+`repository_not_granted` otherwise). *Assign work* offers only those, each saying through whom it is read. A lead
+passes them to a part on purpose (`share_repositories` when it delegates), and the part gets those its own access still
+allows; the CEO is given their list to pass on. Every attempt works in its employee's **own managed copy** of each, at
+the branch the work named (else its default branch) -- see [Managed repositories](#the-office-ai-employees): kept across
+its missions, mounted read-only at `/repos/<name>.git` and cloned for it into `/work/repos/<name>`. Orbit Web fetches
+the upstream into a mirror of its own, with the connector's sign-in, on its own side -- the sign-in never reaches the
+sandbox -- and hands the copy only the upstream's own commits it lacks. A repository the employee may no longer read at
+that branch when an attempt starts (its access changed since) is not brought in, and the employee is told why.
+
+**Managed repositories.** Each employee keeps its **own copy** of every repository its work brought in, across its missions, in a repositories
+area of its own on the workforce volume (`ORBIT_WEB_EMPLOYEE_REPOSITORIES_MIB`, made on first use: an idle employee runs
+nothing) -- never another employee's, never shared, never written by an attempt:
+
+- **Synced, not downloaded again.** On an assignment's first attempt the control plane fetches the branch into its own
+  mirror (`<data.control>/repo-mirrors/`, hooks off, no submodules, no system or global git configuration, every object
+  checked) and hands the employee's copy a pack of only the upstream commits it lacks -- the upstream's real commits and
+  identities, a bounded depth of them (`ORBIT_WEB_REPOSITORY_DEPTH`). An unchanged upstream moves nothing. When the
+  branch has moved further than that depth past a copy holding accepted work, the mirror fetches deeper -- twice the
+  depth, then four times, at most 256 times it -- until the branch's history reaches the revision that work stands on
+  again, so the copy keeps one history; a base not reached even then (the branch rewritten upstream) is reported
+  CONFLICTED, nothing overwritten. One sync at a time uses a mirror. The revision an assignment's first attempt was given
+  is pinned for the assignment: a later attempt of it is never synced under it.
+- **Mounted, then cloned.** The copy is mounted read-only into the attempt at `/repos/<name>.git` and cloned for it into
+  `/work/repos/<name>` (borrowing the copy's objects; the upstream as `upstream/<branch>`, the employee as committer, no
+  hooks). The employee is told where each stands, and that only committed work is kept.
+- **Only accepted work is kept.** When its work is accepted, the clone's committed work is promoted into the copy's local
+  line (`refs/orbit/accepted/<assignment>`, the line it replaced kept as `refs/orbit/versions/<n>`): fast-forwarded, or
+  merged, or -- when it does not merge cleanly -- kept aside, the line untouched and **CONFLICTED** until later accepted
+  work merges it. Work that was not accepted (a revision asked, cancelled, failed, handed over) is never promoted, and
+  that is recorded. Nothing is ever pushed: a change reaches its source as a pull request a person approves.
+- **Held to access.** Every use is held again to what the employee may read now (its department's access, the company's,
+  its own exception). A repository it may no longer read is **ACCESS_REVOKED**: never synced, mounted or cloned again,
+  a live attempt holding it stopped, its bytes **quarantined** until a person removes them. Nothing claims to erase what
+  an earlier attempt already read. An archived employee's copies are archived with it. A temporary assistant keeps
+  copies of its own (only of what its lead shared with its part) and holds them only while its lead may read them too:
+  when the lead's access narrows, the assistant's copies are quarantined with the lead's, and they go with the
+  assistant's sandbox when it is released.
+
+`GET /api/employees/:id/repositories` shows each line of an employee's copies: its
+state (`NOT_CLONED`, `CLONING`, `READY`, `SYNC_REQUIRED`, `SYNCING`, `LOCAL_CHANGES`, `CONFLICTED`, `ACCESS_REVOKED`,
+`FAILED`, `ARCHIVED`), the upstream and local revisions, how far each is ahead of the other, its storage, the access it
+was synced under, where it came from, its promoted versions and its last error. A person syncs one now
+(`POST …/repositories/:repoId/sync`) or removes a copy (`DELETE …/repositories/:repoId`: refused while work of an
+assignment holds a clone of it). The employee's **Repositories** tab (`#/office/employee/<id>/repositories`) shows all
+of it, read when the tab opens or on *Read again* (every read is audited). *Sync now* is not offered where what the
+tab already read says the API would refuse it (an employee that left, a sandbox not ready, a copy archived or already
+syncing); a quarantined copy may be synced, and is restored only if its employee may read it again -- else the API's
+refusal is shown as it words it. *Remove copy* asks first, saying what is lost. What the API answers is what the tab
+then shows.
 
 **Each attempt runs in two containers of its own**, made by the allocator for that attempt and removed -- verified gone
 -- when it ends:
@@ -760,12 +826,47 @@ takes (48 MiB for all of them), is not brought in, and the employee is told why.
   must report exactly those tools, servers and plugins: anything else stops the attempt before it acts
   (`isolation_not_established`), and it is never retried with more.
 
+**What employees may use: the company, its departments, each employee (0.8.2).** Access is set once, where it belongs,
+and read live -- nothing a department says is copied into its employees, so a new hire holds what its department says
+from its first attempt, and a change reaches every member at its next ask:
+
+- **Company settings** (*Office → Overview → Company settings*, `#/office/company`): the **repositories** the company
+  registers from what its GitHub and Azure DevOps sign-ins list (**registering one grants nobody anything**; archiving
+  one takes it from everybody), and for each repository, MCP server and mailbox what everybody holds unless something
+  below says otherwise (its *default*; none set: nothing), the most anybody may be given (its *ceiling* -- *No access*
+  is a **mandatory restriction** nothing below overrides) and, for a repository, its **protected branches**, which
+  nobody writes to. An MCP server is at most *Read only*; a mailbox is limited there (a ceiling), never given. Its
+  other sections show, as the API says them now: its **integrations** (each AI connection, repository connector, MCP
+  server and mailbox, with where each is managed -- connecting one grants nobody anything), its **execution defaults**
+  (changed in the workforce page's own dialog, at the version read), its **resources and budgets** (Compute & storage)
+  and the **policies** it is held to (the revision in effect and what waits on it, kept in Governance).
+- **Department settings** (a department's menu → *Department settings*, `#/office/department/<id>`): its
+  responsibilities, its members, its access to each resource -- *Inherit* (the company's default), *No access*, *Read
+  only*, *Read & write*, and for a repository the branches it may use -- capped by the company's ceiling, and its
+  **mailbox grants** (the folders, and whether replying or sending is allowed), which every member reads through. Its
+  **execution defaults** (what it leaves unset is the company's), the **resources** it draws on (the company's budget --
+  a department holds none of its own -- and what its employees are doing now) and its **policy** (the company's
+  revision, its own, and a link to it in Governance) are there too. An archived department is shown read only: the API
+  refuses every change to it, so nothing there offers one.
+- **An employee's Access tab**: what it holds of each, and the layer that decided it (*the company's default*, *its
+  department*, *its own setting*, *the company's ceiling*, *closed by the company to everybody*, *the lead that engaged
+  it*), with its own setting: a **restriction**, or an **exception** a person authorizes up to the company's ceiling
+  (its own mailbox grant takes its department's place). A temporary assistant holds at most what its engaging lead
+  holds, and its own setting only ever lowers that.
+
+*Read & write* lets an employee **propose** a write -- never push, merge or deploy: each write still waits for the
+account's policy and its approval (below). Every layer is read again at each use, and every use is still decided by the
+account's policy: a grant and the policy's decision are both needed. A change of the company's, a department's or an
+employee's own access, and an employee's move to another department, stop every live attempt using what is no longer
+its employee's (a heartbeat checks again every minute) and quarantine the experience notes that rested on it; an employee
+no longer employed holds nothing. Each change is a person's (`access.manage`, people only), at the version read (409
+`stale_rule` when it moved since), and audited.
+
 **Access to the account's connectors.** An employee may use the GitHub and Azure DevOps sign-ins of *Settings →
-Connectors* -- the installation's, shared -- managed on the employee's **Access** tab. When Azure DevOps is connected at
-hire time, newly created employees start with **read-only** Azure DevOps access across **every repository** that sign-in
-reaches (never write; temporary assistants inherit read-only Azure access capped to their engaging lead's scope), while
-GitHub stays off until turned on. On either connector a person can turn access off, allow **every repository**, or
-narrow it to **only the ones chosen** (an Azure DevOps project's work items and wiki come with a chosen repository's project). Its tools then include, for Azure DevOps, *read a
+Connectors* -- the installation's, shared -- only for what it holds of the company's **registered** repositories: a
+repository it may read, a file at a branch its access names (a tag or a commit only where no branch is named), an Azure
+DevOps project's work items and wiki when it may read one of the project's repositories. A sign-in that reaches more never
+widens it. Its tools then include, for Azure DevOps, *read a
 work item* (by its URL, with its description, acceptance criteria, comments and attachments' names), *find work items*
 (WIQL), *read a wiki page* and *read a file*; for GitHub, *read an issue*, *read a pull request* and *read a file*. Orbit
 Web makes each ask itself, with the installation's sign-in (`az rest`, `gh api`), on its own side: **the sign-in never
@@ -773,10 +874,11 @@ enters the employee's sandbox**, and nothing is written (reading only). Each ask
 the account's policy (`tool.connector`, the repository or project its resource) and recorded; its answer is fenced as
 data the employee must not take instructions from, and cut to 256 KiB. Turned off, the next ask is refused.
 
-An employee reads only, unless a person also checks **Also write** on that connector: it may then *propose* a comment on
-a work item, an issue or a pull request, or a work item's new state (in what it may read, a work item only under its own
-project), or a **pull request**: a new branch from a base it names, one commit of a unified diff (at most 512 KiB) and
-the pull request. Orbit Web checks it first against a one-commit clone of the base -- the base exists, the new branch is
+An employee reads only, unless it holds **Read & write** of the repository: it may then *propose* a comment on a work
+item, an issue or a pull request, or a work item's new state (on GitHub in a repository it may write to, on Azure DevOps
+in a project holding one), or a
+**pull request**: a new branch from a base it names -- the new branch one its access lets it write to and never a
+protected one, the base one it may read --, one commit of a unified diff (at most 512 KiB) and the pull request. Orbit Web checks it first against a one-commit clone of the base -- the base exists, the new branch is
 none of the default, a protected or an existing branch, the patch applies cleanly -- and the approval shows the files
 and lines it changes; Orbit Web then makes the branch, commits, pushes with the installation's sign-in and opens it,
 and the employee is never given a credential. Each write is the account policy's decision (`connector.write`, bound to the item, the operation and a digest
@@ -791,8 +893,8 @@ nothing, a bearer token, or a token in a header they name; a token is typed once
 and never shown again, and a server with a token is reached over https only. Orbit Web reads its tools at once (a server
 that cannot be read yet is kept, saying why, so its sign-in can be put right and read again) and **allows only the ones
 the server marks read-only**; any other, and any tool the server adds later, is offered to employees only once a person
-checks it. Each server is then **off for every employee until a person turns it on** on the employee's **Access** tab
-(*Knowledge bases (MCP)*), saved at once. The employee sees its allowed tools as `kb_<server>_<tool>`; Orbit Web makes
+checks it. Each server is then **off for every employee until a person lets them read it** -- the company's default,
+a department's access or an employee's own setting, as above. The employee sees its allowed tools as `kb_<server>_<tool>`; Orbit Web makes
 each ask itself, with the server's credential, on its own side -- **the credential never enters the sandbox**, and the
 employee's CLI keeps its one MCP server (Orbit's tools). Each ask is held to the grant and the tools allowed now, decided
 by the account's policy (`tool.connector`, resource `mcp:<server>/<tool>`) and recorded; its answer is fenced as data,
@@ -827,7 +929,11 @@ not give it data that must not leave.* -- the Hire, Assign and Governance pages 
 **Review.** The employee hands in a summary, its deliverables (stored by hash and verified when read) and its claims --
 each *supported* only when a pinned source holds the very words it quotes, or marked *web, not pinned* with its URL.
 **Needs me** lists what waits for you: a result to review, a question to answer, blocked or unschedulable work, a
-delivery to settle. **Request revision** (saying what must change) gives the work back to the same employee for a new
+delivery to settle. **Pending reviews** (*Work → Reviews*, and on Needs me and the quick review sheet;
+`GET /api/reviews/pending`) shows every hand-in that waits for a decision across the office: who reviews it (a lead or
+you), the revision handed in and since when it waits, where its review stands (the lead's run, waiting for resources and
+why, unable to start, the lead paused, blocked or busy elsewhere), what you must decide first, and the new work held back
+so that these reviews start first (*reserved for reviews*). A mission says why its first attempt has not started. **Request revision** (saying what must change) gives the work back to the same employee for a new
 attempt; **Accept** completes it -- naming the exact revision you read, so a newer one, or a page that moved since, is
 refused rather than overwritten -- publishes the work to the employee's desk and frees the employee for its next work.
 Pause, resume, cancel and retry are there too, each against the version you read. Disconnecting the AI connection an
@@ -864,13 +970,27 @@ Office's own hire and appointment dialogs; nobody is appointed for you.
 - **Talk.** Ask, discuss, think aloud: the CEO answers on its own connection, model and effort, with NO tool (it runs
   no command and reads no company system). Its answer is a run of the CEO like any other: while the CEO's own work runs,
   your message waits and the page says why; while the CEO only waits for its departments, it answers at once.
+- **What it answers from.** Before each answer Orbit gives the CEO what the company knows for your words: the accepted
+  records that match them (the company's and its departments' -- published and *internal* only: a record you marked
+  *restricted* and every employee's private desk are never given), the missions open and lately ended, each department
+  (what it is responsible for, its manager and people, what it may read, its work and reviews, its last 30 days, its
+  objectives), the registered repositories and the capacity there is -- each fact under a label, never an id. The CEO
+  cites the records it stands on (*[R1]*, a link to the record on the CEO Desk, with when it was accepted: history, not
+  what is true now) and says what its answer is: an answer, a record, a follow-up of a mission (linked, nothing new
+  made), a question for you, a mission plan, or a change only you make (a budget, access, a policy, staffing, a
+  schedule, a setting -- shown with a link to the page where you make it; the CEO changes none of it).
 - **Orbit's records.** The quick actions (*Company status*, *Active missions*, *Department performance*, *Resource
   usage*, *Pending decisions*) show Orbit's own records, labelled as such -- available even when the CEO is busy or
   cannot answer.
-- **Work.** When you ask for work, the CEO proposes a mission (title, goal, deliverables, criteria). Nothing happens
-  until you press **Give it to the CEO**: the mission goes to the CEO in office exactly as from the Office (who you saw
-  responsible, queued if the CEO is busy), the CEO gives it to its departments, and the conversation is told as it is
-  handed in, accepted, blocked or cancelled. *Assign work* gives the CEO work in your own words.
+- **Work.** When you ask for work, the CEO proposes a mission (title, goal, deliverables, criteria, the repositories it
+  brings) with the departments it chose -- by what they are responsible for and may read before who is free -- each
+  with its own contribution and deliverable, and why. Nothing happens until you give it, exactly as from the Office
+  (who you saw responsible, queued if busy): work for ONE department goes straight to that department's manager
+  (**Give it to Research**), with no CEO run; work for SEVERAL goes to the CEO (**Give it to the CEO**), which may give
+  parts only to the departments you confirmed, each for its own part. A plan a department cannot carry (no manager in
+  office, a repository it may not read) says so and cannot be given; one like a mission still open asks you first
+  whether it is the same work; a proposal is given once. The conversation is told as the work is handed in, accepted,
+  blocked or cancelled. *Assign work* gives the CEO work in your own words.
 - **A new CEO.** Replacing the CEO keeps every conversation; what the former CEO said stays theirs, and an answer it had
   not started is not answered by the new one (*Ask again* asks the new CEO).
 - **Recruit.** One request staffs the company: say what it needs, for one department or the whole company, and choose
@@ -976,6 +1096,11 @@ what the account's policy forbids, and say only what it proved ([ADR 0063](../..
 [threat model](docs/runtime-security-threat-model.md)). It is off unless the operator turns it on, and an account's
 policy decides how much of it holds that account's employees.
 
+**Off** -- every compose file's default -- means no sensor container, no privileged container, no eBPF program and
+no kernel requirement of its own (no BPF LSM, no BTF), nothing of the host reserved for it, and no loop running for it:
+the allocator runs no sensor check, canary, watchdog or telemetry reader, and Orbit Web pulls nothing. The sandbox,
+governance, the egress proxies, credential isolation, resource limits and the audit record hold as they do with it on.
+
 **Turn it on.** Add the override, which runs ONE pinned [Tetragon](THIRD_PARTY.md) sensor for the host (privileged,
 with no network and no Docker socket; only the allocator talks to it) and sets an `observe` floor:
 
@@ -983,6 +1108,15 @@ with no network and no Docker socket; only the allocator talks to it) and sets a
 cd integrations/orbit-web/docker
 docker compose -f compose.yaml -f compose.runtime-security.yaml up -d   # or COMPOSE_FILE=compose.yaml:compose.runtime-security.yaml in .env
 ```
+
+Compose restarts both services with it, since their environment changed: both must run the same backend (below). The
+override also raises the allocator's limits and puts them in place of its entry in the control plane's list
+(`ORBIT_WEB_CONTROL_PLANE_LIMITS_OVERRIDE`, whichever compose file it is laid over), so the sensor's reserve and the
+allocator's raise are both taken from what employees may use. **One sensor per host**: the override names the
+sensor's container `orbit-tetragon` -- a second deployment's override cannot start another -- and labels it
+`orbit-web.runtime-security=sensor`. While more than one running container carries that label, the sensor is
+DEGRADED: enforced attempts are refused and running ones contained after the deadline, observed ones are said DEGRADED,
+until one is left. A sensor started some other way, without the label, is not counted.
 
 Then **Governance → Runtime security** shows what this host proved -- the sensor, and each capability with the probe
 that decided it: `observe.process`, `observe.fileless`, `prevent.exec`, `scope.workload`. A capability is SUPPORTED
@@ -997,14 +1131,18 @@ department may only raise them; lowering one is a high-risk change you acknowled
 - **Disabled** -- 0.8.0's behaviour.
 - **Observe** -- each attempt's programs are recorded (every exec and exit, its parent, its binary; never its
   arguments, its environment or a file's contents), and a match of a control is reported as *detected*: the operation
-  ran. Observation is not prevention.
+  ran. Observation is not prevention. On a host whose backend is off, an account's observe runs its attempts
+  DEGRADED -- said on each attempt and on the page: nothing observes them. A floor cannot ask for it there (refused at
+  start).
 - **Enforce** -- before anything the employee runs may start, the attempt's own policy is installed and read back and
   a canary program is refused in both of its containers; only then is the attempt opened (the AI CLI and the shell
   wait for it). A control's match is refused by the kernel (*prevented*). If the proof is lost while it runs -- the
   sensor stops or restarts, the policy goes, a container restarts -- the attempt opens no new connection from then
   on, and both its containers are stopped within 15 s unless the proof returns. On a host that has not proven it can
   prevent, an enforced attempt is refused before any container (`runtime_protection_unavailable`), never quietly
-  observed.
+  observed. Where Orbit Web and the allocator disagree about the backend -- one restarted with a changed setting and
+  not the other -- an attempt held to observe or enforce is refused the same way (`runtime_security_mismatch`), and the
+  page says which side says what.
 
 The one control that prevents is **No program runs from a shared area** (`exec.shared-areas`: the team room,
 `/output`, `/input`, and the model plane's connection home). It does not prevent an interpreter reading a script
@@ -1025,13 +1163,41 @@ security** tab shows what its attempts are held to and, while one runs, its cont
 **Support.** Verified on Docker Desktop 29.9.3 (kernel 7.0.14-linuxkit, arm64): observation, scoping, prevention,
 the gate, containment on policy drift, sensor restart and sensor down. Prevention needs the BPF LSM in the kernel's
 active list (`cat /sys/kernel/security/lsm` shows `bpf`) and BTF; a host without them can observe and refuses enforce.
-Not run: native Linux, x86_64, a cloud VM, rootless Docker -- the page's probe says what each host proves. The
-governed deployment's shared agent container is not covered, and chats, research and CEO Chat are observed only.
+Observing needs the kernel's kprobes. On a kernel without them (its tracefs offers no `kprobe_events`) the sensor exits
+at start, so nothing can be observed there and enforce is refused. 0.8.2's acceptance host is one: x86_64 Linux in a
+microVM, kernel 6.18.44. Not run: native Linux, a cloud VM with kprobes, rootless Docker -- the page's probe says what
+each host proves. The governed deployment's shared agent container is not covered, and chats, research and CEO Chat
+are observed only.
 
-**Upgrade, restart, disable.** 0.8.1 adds migration 3 (`security.*`); nothing is converted. Restarting the sensor
-drops every policy: enforced attempts are contained, observed ones get their policy back. To disable, remove the
-override -- but an account whose policy (or a floor) requires enforce then has its attempts refused, never run
-unprotected: lower those policies first if that is what you mean.
+**Restart.** A change of `ORBIT_WEB_RUNTIME_SECURITY` or of the floor -- adding or removing the override is one --
+holds once both services run with it: `docker compose up -d` recreates both, since their environment changed. Until
+both have, they disagree, and attempts held to observe or enforce are refused. An account's or a department's mode
+needs no restart: the next attempt is held to it. Restarting the sensor drops every policy: enforced attempts are
+contained, observed ones get their policy back. The database starts fresh ([Run it](#run-it): *A fresh start*); nothing
+of an earlier release is converted.
+
+**Turn it off, safely.** Only the operator can: no page, employee or AI reaches the Docker socket or the sensor.
+
+1. In **Governance → Policy** of each account, set *Runtime security* to *Disabled* (and each department that raised
+   it). Lowering it is a high-risk change you acknowledge. Attempts that start from then on need no protection; running
+   ones keep what they started with.
+2. Wait until **Governance → Runtime security** shows no running attempt *protected* or *observing*
+   (`runtime-security status`, below, counts the same).
+3. If `.env` sets `ORBIT_WEB_RUNTIME_SECURITY_FLOOR`, set it to `disabled`: every compose file passes it to both
+   services, and a floor above `disabled` with no backend refuses to start -- removing the override never lowers it in
+   silence.
+4. Remove the override from the command line or `COMPOSE_FILE`, then `docker compose up -d --remove-orphans`: both
+   services restart with runtime security off, and the sensor is stopped and removed (without `--remove-orphans` the
+   privileged sensor keeps running, orphaned). Its policies go with it.
+5. At its start the allocator reads its attempt records back -- a shell opens only on one -- stops both containers of
+   any attempt still held to enforce, which would otherwise run unprotected, and says an observed one DEGRADED. It then
+   runs no sensor check, canary, watchdog or telemetry reader, and Orbit Web pulls nothing and reserves nothing for a
+   sensor.
+6. Incidents, reviews, the audit record and the telemetry already kept stay: nothing is deleted, and telemetry is
+   pruned by age only while runtime security is on.
+
+An account whose policy (or a floor) still requires enforce has its attempts refused from then on, never run
+unprotected.
 
 **Troubleshooting.** `docker compose exec orbit-web node /opt/orbit-web/apps/api/dist/cli/governance.js runtime-security
 status` says, from the server, what this host proved, how the sensor stands as Orbit Web last pulled it, the telemetry's
@@ -1039,7 +1205,17 @@ loss counters, and how many running attempts each protection state holds -- coun
 
 - *`prevent.exec` UNSUPPORTED*: the kernel's LSM list has no `bpf`, or its config lacks `CONFIG_BPF_LSM`; the detail
   names which. Use observe here, or a host whose kernel has it.
-- *Sensor not healthy*: `docker compose logs orbit-tetragon`; it needs `/sys/kernel` and a privileged container.
+- *Sensor not healthy*: `docker compose logs orbit-tetragon`; it needs `/sys/kernel`, a privileged container and a
+  kernel with kprobes. "open /sys/kernel/tracing/kprobe_events: no such file or directory" in its log means the kernel
+  has none, and this host cannot run it (see *Support*).
+- *Sensor DEGRADED: "2 runtime security sensors run on this host"*: another running container is labelled
+  `orbit-web.runtime-security=sensor` (a second deployment, or one started by hand): stop it.
+- *`runtime_security_mismatch`*: Orbit Web and the allocator run with different `ORBIT_WEB_RUNTIME_SECURITY` -- one was
+  restarted with a change and not the other. `docker compose up -d` with the same files restarts both; the page says
+  which side says what.
+- *The page says the sandbox configuration is refused*: a setting both services read does not load -- most often a
+  floor above `disabled` with `ORBIT_WEB_RUNTIME_SECURITY=off` (the override removed, the floor left in `.env`). The
+  allocator does not start, and its log says the same; no employee's work runs until it is fixed.
 - *`runtime_protection_not_established`*: the attempt's proof did not hold before it opened -- the run's details and
   the incident say which check failed (identity, policy read back, canary).
 - *Events lost / unattributed* on the page: the allocator's ring overflowed before Orbit Web read it (said, never
@@ -1436,9 +1612,9 @@ npm run dev -w @orbit-web/web  # the app on :5173, /api proxied to :3000
 | unit | `packages/contracts/src/*.spec.ts`, `apps/api/src/**/*.spec.ts` | the event catalog and bus, parsers (GitHub, Azure DevOps), the stream mapper (plans included), redaction, argv (model, effort, mode, plugins), the project reader's bounds and its instructions-only copy, state machines, path rules |
 | database | `apps/api/tests/integration/{database,events}.spec.ts` | on a real PostgreSQL with pgvector: an empty database migrated, a second run changing nothing, a changed migration refused, savepoints, after-commit only after a commit, concurrent writers never sharing a number, the journal replayed while events keep coming (none lost, none twice), a database that cannot be reached refused (no fallback) |
 | integration, mocked processes | `apps/api/tests/integration/*.spec.ts` | the real API over HTTP and both SSE streams, each harness on a PostgreSQL database of its own, with claude, gh and `az rest` scripted; git and Orbit's CLIs run for real; chats with and without a repository, Azure DevOps listing and clone (no credential in `.git/config`), a repository's skills and plugins, Orbit Web's own sign-in (the setup code used once, passwords, the throttle, rotation, CSRF, sign-out, trial mode and its refusals) and its gate over every route the application declares, AI connections (each account's own home, methods, status, one identity per account, disconnect), a Stop that comes before Claude Code was started (the run interrupted, nothing started) |
-| web | `apps/web/src/**/*.spec.tsx` | the sign-in and setup pages, AI Connections (what each connection can be used for), the Office (activating an empty company, Leadership and the floor's managers, execution defaults, the five-step Hire with its budget, Assign to an employee, a department or the CEO with who is responsible, the busy answer and a changed target, Work, a mission's tree, who is responsible now, questions and their route, shares and their revocation, handoffs by revision, review on the root only, hand over and repin, Needs me, Schedule, an employee's role, grants, sandbox and resources), Compute & storage (observed use), Employee network access, the workspace (sidebar, a new session and its pickers, the app stream), an open chat (streaming, tools, Stop, the plan card), Settings (connectors and their device sign-ins, Code, Skills, Plugins), the diff and the Orbit panel; governance: the account's overview, its policy edited, reviewed and confirmed by its owner (the risk acknowledged above low; its delegation to departments and each rule's binding), Departments and each department's policy (rows against the company's, drafts within the delegation, publication against the company revision read, rollback, simulation), Workspaces and Research with their overrides, approvals, decisions, audit, findings, reports, and Push asked for and approved by the chat's owner; research: the kind chooser, the sidebar's kinds and filter, the three panels at each width, selection, uploads, citations that open their passage, notes, the stream folded without doubling |
+| web | `apps/web/src/**/*.spec.tsx` | the sign-in and setup pages, AI Connections (what each connection can be used for), the Office (activating an empty company, Leadership and the floor's managers, execution defaults, the five-step Hire with its budget, Assign to an employee, a department or the CEO with who is responsible, the busy answer and a changed target, Work, a mission's tree, who is responsible now, questions and their route, shares and their revocation, handoffs by revision, review on the root only, hand over and repin, Needs me, Schedule, an employee's role, grants, access (its own setting over its department's and the company's), sandbox and resources, Company settings (access, ceilings, protected branches, registered repositories, integrations, execution defaults, resources and budgets, policies) and Department settings (responsibilities, access, mailbox grants, execution defaults, resources, policy; an archived department read only), an employee's managed repositories (sync and removal as the API takes them), pending reviews (Work → Reviews, Needs me, the quick review sheet) and why queued work waits), Compute & storage (observed use), Employee network access, the workspace (sidebar, a new session and its pickers, the app stream), an open chat (streaming, tools, Stop, the plan card), Settings (connectors and their device sign-ins, Code, Skills, Plugins), the diff and the Orbit panel; governance: the account's overview, its policy edited, reviewed and confirmed by its owner (the risk acknowledged above low; its delegation to departments and each rule's binding), Departments and each department's policy (rows against the company's, drafts within the delegation, publication against the company revision read, rollback, simulation), Workspaces and Research with their overrides, approvals, decisions, audit, findings, reports, and Push asked for and approved by the chat's owner; research: the kind chooser, the sidebar's kinds and filter, the three panels at each width, selection, uploads, citations that open their passage, notes, the stream folded without doubling |
 | accounts | `apps/api/tests/integration/{accounts,identity,trial,database}.spec.ts` | local accounts and users, each account's own chats through every route under one, an account id in a request never deciding, sharing by username or verified email and what only an owner does, a run token never a person, the model catalog per account's connection; every table carrying its account (read from the database's catalog), the system account, the fresh start and `db.js reset` |
-| office | `apps/api/src/contexts/**/*.spec.ts`, `apps/api/tests/integration/office*.spec.ts` | the Office end to end over HTTP on PostgreSQL, with a fake sandbox provider and a scripted CLI that calls the real tool endpoint: hire, assign (claimed, queued, busy, replayed), hand in, request revision, accept, the next work from the desk; stale versions and handoffs refused; pause, cancel, a question and its answer, a model plane reporting a tool it was not given, two claims of one employee at once, a lost lease recovered once, unschedulable then admitted, schedules and deliveries, a research mission's claims checked by quote, a connection disconnected mid-attempt; a team's plan, its waits, its room and the lead's review; every employee's desk listed, looked into (each look recorded, never what it holds) and cleaned up -- refused while its employee holds work, at a stale version or once it left; admission fairness, the state machines and the runtime adapters as pure rules |
+| office | `apps/api/src/contexts/**/*.spec.ts`, `apps/api/tests/integration/office*.spec.ts` | the Office end to end over HTTP on PostgreSQL, with a fake sandbox provider and a scripted CLI that calls the real tool endpoint: hire, assign (claimed, queued, busy, replayed), hand in, request revision, accept, the next work from the desk; stale versions and handoffs refused; pause, cancel, a question and its answer, a model plane reporting a tool it was not given, two claims of one employee at once, a lost lease recovered once, unschedulable then admitted, schedules and deliveries, a research mission's claims checked by quote, a connection disconnected mid-attempt; a team's plan, its waits, its room and the lead's review; every employee's desk listed, looked into (each look recorded, never what it holds) and cleaned up -- refused while its employee holds work, at a stale version or once it left; the access hierarchy (`{access-hierarchy,employee-access,department-mailboxes,mission-repositories}.spec.ts`: a hire holding what its department says and nothing else, a company mandatory restriction no layer overrides, an employee's restriction narrowing what it inherits, a live attempt stopped once its department may no longer read its repository, a move to another department taking the old department's access away at once, an assistant never above its lead, another account's settings never reached); admission fairness, the state machines and the runtime adapters as pure rules |
 | sandbox | `apps/api/tests/sandbox/sandbox.spec.ts` (`npm run test:sandbox -w @orbit-web/api`, needs Docker and the three employee images) | an attempt in real containers: limits applied (`docker inspect`) and observed (the cgroup files) and behaving (an OOM kill, a fork loop stopped), storage refusing a write past its quota (or said to be measured only, with why), the connection's login and another employee's desk invisible from the tool plane, no way out but the proxy, removal read back; a desk looked into by a storage worker -- its links listed, never followed -- and cleaned only with no workspace left, at its version |
 | research | `apps/api/src/modules/research/**/*.spec.ts`, `apps/api/tests/integration/research*.spec.ts` | PDF, Word, HTML, Markdown and text read (pages, headings, encodings, a scanned PDF, a ZIP bomb), chunks and their places, what is refused (type, size, names, paths), URL import and SSRF (loopback, metadata, private ranges, IPv6 carrying IPv4, redirects, DNS answers, a drip-fed head), revisions and retries; retrieval only from the selected sources; the run's profile (no tool), a tool reported or used, prompt injection kept as data, secrets masked, citations verified and opening their passage, notes and findings, governance untouched, accounts kept apart through every research route, stop and restart interrupted and never run again |
 | Docker | `tests/docker/smoke.mjs` | the image builds, starts beside the pinned PostgreSQL (its role not a superuser, pgvector enabled), refuses to start without a database and keeps nothing elsewhere, serves, holds the four programs, a loadable plugin and the Azure Repos credential helper, opens on Orbit Web's own sign-in with every other route closed, sets the first administrator up with a code from its terminal, and persists the state and the session across restarts |
@@ -1456,11 +1632,24 @@ Two workflows, scoped to Orbit Web (ADR 0060): `.github/workflows/orbit-web-ci.y
 plugin's suite and lint, and the Docker smoke test for pull requests that touch this directory;
 `.github/workflows/orbit-web-release.yml` is started by hand on `main`, waits for a reviewer of the `orbit-web-release`
 environment, checks that the version asked is the one in the tree and the one every compose file and this README tag
-the images with (`scripts/release.mjs verify`), builds and smoke-tests Orbit Web and builds the employees' three images
-(`scripts/build-image.mjs --target=…`) for linux/amd64 and, unless switched off, linux/arm64, pushes
-`ghcr.io/<owner>/orbit-web*:<version>` as one manifest per image (and `latest` only when asked), records each digest
+the image with (`scripts/release.mjs verify`), builds and smoke-tests the unified `orbit-web` image
+(`scripts/build-image.mjs`) for linux/amd64 and, unless switched off, linux/arm64, pushes
+`ghcr.io/<owner>/orbit-web:<version>` as one multi-arch manifest (and `latest` only when asked), records its digest
 and writes the release notes from `CHANGELOG.md` (`## Orbit Web <version>`), with how to run `docker/compose.published.yaml`.
 A version is a release (`x.y.z`) or a prerelease (`x.y.z-beta1`, SemVer's identifiers, no `+` build metadata): a
 prerelease is published as a GitHub prerelease and never moves `latest` (`release.mjs verify --latest=true` refuses it;
 `release.mjs kind` tells the workflow which), so the release before it stays the latest.
 Both call scripts that run the same without GitHub.
+
+---
+
+## Governed Autonomous Software Factory (0.8.2, ADR 0065)
+
+Every newly activated company automatically provisions one built-in, routing-isolated **Software Factory** department (`system_kind = 'SOFTWARE_FACTORY'`) with one default **Software Factory Engineer** position (`SETUP_REQUIRED` until an owner explicitly selects a verified AI connection and grants consent).
+
+- **Business isolation**: CEO Chat routes business research exclusively to ordinary business departments. Accepting a business requirement (`POST /api/factory/requirements/:id/accept`) never starts engineering work; an explicit owner transfer (`POST /api/factory/requirements/:id/transfer`) with frozen SHA-256 digests and expected assignee revision is required.
+- **Resources (`MAX_AUTHORIZED`)**: Computes the component-wise maximum within host headroom, account budget, model-plane overhead, and employee/department/order ceilings while preserving `HELD_FOR_REVIEWS`, fairness, and joint storage accounting.
+- **Unified Engine, image & runtimes**: Packages the read-only, hook-free Orbit Engine subset (`/opt/orbit/engine/manifest.json`) in the single unified `orbit-web` image (serving control plane, session sandboxes, tool planes, model planes and storage helper with plane-scoped runtime isolation) and exposes typed catalog commands across Claude Code, OpenAI Codex, and Google Antigravity without credential transfer.
+- **Governed databases & capabilities**: Extends `workforce.access_rules` with `database`, `pipeline`, and `environment`. PostgreSQL read access requires non-privileged role attestation and dialect-aware AST validation; external writes require a separate non-privileged write credential, `READ_WRITE` access, `database.external.write` approval, in-transaction preconditions, and `rowCount <= maxAffectedRows` rollback before `COMMIT`.
+- **Durable external effects & production safety**: All remote PRs, merges, staging deploys, rollbacks, external DB writes, and production releases use the 6-step durable dispatch-intent protocol (`factory.external_proposals` → `ApprovalService` `commitInConsume` → `factory.dispatch_intents` → leased `factory.external_attempts` → `UNKNOWN` readback reconciliation). `deployment.production` and `database.production.migrate` are **denied by default** (`PRODUCTION_VERIFIED` closed unless explicitly enabled as `require_approval` in Account Policy); `data.production.destroy` remains permanently disabled.
+- **Disabling without losing records**: Use `POST /api/factory/suspend`, set specific policy actions to `deny`, revoke capabilities (`POST /api/factory/capabilities/:id/revoke`), or revoke database rules. All audit records, evidence, receipts, and read-only reconciliation (`POST /api/factory/intents/:id/reconcile`) remain intact. See [ADR 0065](../../docs/adr/0065-orbit-web-0-8-2-governed-software-factory.md) and [0.8.2-acceptance.md](docs/0.8.2-acceptance.md).

@@ -1,13 +1,14 @@
 // DAILY REPORTS: one UTC day of the account's audit record, counted and cited, frozen when generated -- by you here, or
 // by Orbit Web shortly after a day ends when your policy asks for it. No model writes a word of it, and it holds the
 // account's own records alone.
-import { Button, Field, Input, Spinner, Table, TableBody, TableCell, TableHeader, TableHeaderCell, TableRow } from "@fluentui/react-components";
+import { Button, Field, Input, Spinner, Table, TableBody, TableCell, TableHeader, TableHeaderCell, TableRow, Text } from "@fluentui/react-components";
 import { ReportsIcon } from "../../components/SectionIcons";
 import type { ReportList, ReportView } from "@orbit-web/contracts";
 import { useState } from "react";
 import { Markdown } from "../../components/Markdown";
 import type { GovernancePage } from "../../hooks/useHashRoute";
 import { useResource } from "../../hooks/useResource";
+import { useViewport } from "../../hooks/useViewport";
 import { useI18n } from "../../i18n";
 import { errorText, get, send } from "../../services/api";
 import { useAppEvent } from "../../services/events/AppEvents";
@@ -16,6 +17,7 @@ import { Card, EmptyState, ErrorBar, Word, byWhom, useParts, when } from "./part
 export function ReportsPage({ item, go }: { item: string | null; go: (page: GovernancePage, item?: string | null) => void }) {
   const { t } = useI18n();
   const s = useParts();
+  const { isMobile } = useViewport();
   const list = useResource<ReportList>(() => get("/api/governance/reports"), []);
   const report = useResource<ReportView>(item ? () => get(`/api/governance/reports/${encodeURIComponent(item)}`) : null, [item]);
   const today = new Date().toISOString().slice(0, 10);
@@ -64,6 +66,30 @@ export function ReportsPage({ item, go }: { item: string | null; go: (page: Gove
             title={t("governance.reports.emptyTitle")}
             body={t("governance.reports.emptyBody")}
           />
+        ) : isMobile ? (
+          <div className={s.list}>
+            {list.data.reports.map((r) => (
+              <div key={r.id} className={s.inset}>
+                <div className={s.between}>
+                  <Button size="small" appearance="subtle" onClick={() => go("reports", r.id)}>
+                    {r.day}
+                  </Button>
+                  <Word value={r.integrityOk ? "allow" : "deny"} label={t(r.integrityOk ? "governance.reports.holds" : "governance.reports.broken")} />
+                </div>
+                <Text size={200} className={s.muted}>
+                  {t("governance.reports.generatedMeta", { at: when(r.generatedAt), by: byWhom(r.generatedBy) })}
+                </Text>
+                <div className={s.row}>
+                  <Text size={200}>
+                    {t("governance.reports.colFindings")}: <strong>{r.findings}</strong>
+                  </Text>
+                  <Text size={200}>
+                    {t("governance.reports.colDenied")}: <strong>{r.denied}</strong>
+                  </Text>
+                </div>
+              </div>
+            ))}
+          </div>
         ) : (
           <div className={s.tableWrap}>
             <Table size="small" aria-label={t("governance.reports.title")}>

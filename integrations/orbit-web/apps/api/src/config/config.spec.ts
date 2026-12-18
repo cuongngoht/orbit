@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { randomBytes } from "node:crypto";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -67,6 +68,38 @@ test("the database is required, a postgres:// URL naming a database -- or a file
   }
 });
 
+test("the secret box's key is 32 bytes in base64 -- set, or in a file -- the keys it replaced are listed one per line, and no message repeats what an operator typed", () => {
+  assert.deepEqual(loadConfig({}).secrets, { key: null, previous: [] }, "none set: Orbit Web generates one");
+  const key = randomBytes(32);
+  assert.deepEqual(loadConfig({ ORBIT_WEB_SECRETS_KEY: key.toString("base64") }).secrets.key, key);
+  assert.deepEqual(loadConfig({ ORBIT_WEB_SECRETS_KEY: key.toString("base64url") }).secrets.key, key);
+  for (const typo of [`${key.toString("base64").slice(0, 40)}`, randomBytes(16).toString("base64"), randomBytes(33).toString("base64")]) {
+    assert.throws(() => loadConfig({ ORBIT_WEB_SECRETS_KEY: typo }), (err: unknown) => err instanceof ConfigError && /ORBIT_WEB_SECRETS_KEY must hold 32 random bytes in base64/.test(err.message) && !err.message.includes(typo), typo);
+  }
+  const dir = mkdtempSync(join(tmpdir(), "orbit-web-secrets-"));
+  try {
+    const file = join(dir, "secrets-key");
+    writeFileSync(file, `${key.toString("base64")}\n`);
+    assert.deepEqual(loadConfig({ ORBIT_WEB_SECRETS_KEY_FILE: file }).secrets.key, key);
+    assert.throws(() => loadConfig({ ORBIT_WEB_SECRETS_KEY_FILE: file, ORBIT_WEB_SECRETS_KEY: key.toString("base64") }), /Set ORBIT_WEB_SECRETS_KEY or ORBIT_WEB_SECRETS_KEY_FILE, not both/);
+    assert.throws(() => loadConfig({ ORBIT_WEB_SECRETS_KEY_FILE: join(dir, "missing") }), /ORBIT_WEB_SECRETS_KEY_FILE names a file that cannot be read/);
+    assert.throws(() => loadConfig({ ORBIT_WEB_SECRETS_KEY_FILE: "relative/key" }), /absolute path/);
+    const halfKey = key.toString("base64").slice(0, 30);
+    writeFileSync(file, halfKey);
+    assert.throws(() => loadConfig({ ORBIT_WEB_SECRETS_KEY_FILE: file }), (err: unknown) => err instanceof ConfigError && /The file ORBIT_WEB_SECRETS_KEY_FILE names must hold/.test(err.message) && !err.message.includes(halfKey));
+
+    const [older, oldest] = [randomBytes(32), randomBytes(32)];
+    const previous = join(dir, "previous-keys");
+    writeFileSync(previous, `# replaced 2026-12-03\n\n${older.toString("base64")}\r\n  ${oldest.toString("base64url")}  \n`);
+    assert.deepEqual(loadConfig({ ORBIT_WEB_SECRETS_PREVIOUS_KEYS_FILE: previous }).secrets, { key: null, previous: [older, oldest] });
+    const typo = `${older.toString("base64").slice(0, 20)}!`;
+    writeFileSync(previous, `# replaced\n\n${typo}\n`);
+    assert.throws(() => loadConfig({ ORBIT_WEB_SECRETS_PREVIOUS_KEYS_FILE: previous }), (err: unknown) => err instanceof ConfigError && /ORBIT_WEB_SECRETS_PREVIOUS_KEYS_FILE: line 3 is not a key/.test(err.message) && !err.message.includes(typo));
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test("a browser session lasts a week and ends after a day idle unless a person sets otherwise, within bounds", () => {
   const c = loadConfig({});
   assert.deepEqual([c.session.lifetimeMs, c.session.idleMs], [7 * 24 * 3_600_000, 24 * 3_600_000]);
@@ -112,4 +145,76 @@ test("a standing setup code is the operator's: off unless set, held to a printed
   assert.equal(loadConfig({ ORBIT_WEB_SETUP_CODE: "  ORBIT-TEST-SETUP-2026 " }).identity.setupCode, "ORBIT-TEST-SETUP-2026");
   assert.throws(() => loadConfig({ ORBIT_WEB_SETUP_CODE: "short" }), ConfigError);
   assert.throws(() => loadConfig({ ORBIT_WEB_SETUP_CODE: "x".repeat(65) }), ConfigError);
+});
+
+test("the Enterprise API is on unless an operator turns it off -- never in a trial -- and its rates are bounded", () => {
+  assert.deepEqual(loadConfig({}).enterpriseApi, { enabled: true, perKeyPerMinute: 120, perAccountPerMinute: 600, failuresPerMinute: 30, hooksPerSourcePerMinute: 300 });
+  assert.equal(loadConfig({ ORBIT_WEB_ENTERPRISE_API: "0" }).enterpriseApi.enabled, false);
+  assert.equal(loadConfig({ ORBIT_WEB_ENTERPRISE_API: "1" }).enterpriseApi.enabled, true);
+  assert.equal(loadConfig({ ORBIT_WEB_TRIAL: "1" }).enterpriseApi.enabled, false, "a trial's login is public: no external system calls it");
+  assert.equal(loadConfig({ ORBIT_WEB_TRIAL: "1", ORBIT_WEB_ENTERPRISE_API: "1" }).enterpriseApi.enabled, false);
+  assert.throws(() => loadConfig({ ORBIT_WEB_ENTERPRISE_API: "yes" }), /ORBIT_WEB_ENTERPRISE_API must be 1/);
+  const set = loadConfig({ ORBIT_WEB_API_RATE_PER_KEY: "30", ORBIT_WEB_API_RATE_PER_ACCOUNT: "90", ORBIT_WEB_API_FAILURES_PER_MINUTE: "5", ORBIT_WEB_HOOK_RATE_PER_SOURCE: "12" }).enterpriseApi;
+  assert.deepEqual([set.perKeyPerMinute, set.perAccountPerMinute, set.failuresPerMinute, set.hooksPerSourcePerMinute], [30, 90, 5, 12]);
+  for (const name of ["ORBIT_WEB_API_RATE_PER_KEY", "ORBIT_WEB_API_RATE_PER_ACCOUNT", "ORBIT_WEB_API_FAILURES_PER_MINUTE", "ORBIT_WEB_HOOK_RATE_PER_SOURCE"]) {
+    assert.throws(() => loadConfig({ [name]: "0" }), ConfigError, name);
+    assert.throws(() => loadConfig({ [name]: "many" }), ConfigError, name);
+  }
+});
+
+test("the public origin is an origin alone, https -- http on a loopback name only -- and a host this Orbit Web answers to", () => {
+  assert.equal(loadConfig({}).publicOrigin, null, "none unless set: no mailbox can be connected");
+  const hosts = { ORBIT_WEB_ALLOWED_HOSTS: "orbit.example.com" };
+  assert.equal(loadConfig({ ...hosts, ORBIT_WEB_PUBLIC_ORIGIN: "https://orbit.example.com" }).publicOrigin, "https://orbit.example.com");
+  assert.equal(loadConfig({ ...hosts, ORBIT_WEB_PUBLIC_ORIGIN: "https://Orbit.Example.com:8443/" }).publicOrigin, "https://orbit.example.com:8443");
+  assert.equal(loadConfig({ ORBIT_WEB_PUBLIC_ORIGIN: "http://localhost:3000" }).publicOrigin, "http://localhost:3000");
+  assert.equal(loadConfig({ ORBIT_WEB_PUBLIC_ORIGIN: "http://[::1]:3000" }).publicOrigin, "http://[::1]:3000");
+  for (const [origin, why] of [
+    ["http://orbit.example.com", /must be https/],
+    ["ftp://orbit.example.com", /must be https/],
+    ["https://orbit.example.com/orbit", /an origin alone/],
+    ["https://orbit.example.com/?next=x", /an origin alone/],
+    ["https://orbit.example.com#x", /an origin alone/],
+    ["https://admin@orbit.example.com", /an origin alone/],
+    ["https://other.example.com", /does not answer to: add it to ORBIT_WEB_ALLOWED_HOSTS/],
+    ["orbit.example.com", /must be an origin such as/],
+  ] as const) {
+    assert.throws(() => loadConfig({ ...hosts, ORBIT_WEB_PUBLIC_ORIGIN: origin }), (err: Error) => err instanceof ConfigError && why.test(err.message), origin);
+  }
+});
+
+test("a mailbox provider is registered by both its client id and its secret -- or a file holding it -- and needs the public origin", () => {
+  const origin = { ORBIT_WEB_PUBLIC_ORIGIN: "http://localhost:3000" };
+  assert.deepEqual(loadConfig(origin).email, { microsoft: null, google: null });
+  const ms = { ORBIT_WEB_EMAIL_MICROSOFT_CLIENT_ID: "11111111-2222-3333-4444-555555555555", ORBIT_WEB_EMAIL_MICROSOFT_CLIENT_SECRET: "a~secret.value_1" };
+  assert.deepEqual(loadConfig({ ...origin, ...ms }).email.microsoft, { clientId: ms.ORBIT_WEB_EMAIL_MICROSOFT_CLIENT_ID, clientSecret: "a~secret.value_1", tenant: "common" });
+  assert.equal(loadConfig({ ...origin, ...ms, ORBIT_WEB_EMAIL_MICROSOFT_TENANT: "organizations" }).email.microsoft?.tenant, "organizations");
+  assert.equal(loadConfig({ ...origin, ...ms, ORBIT_WEB_EMAIL_MICROSOFT_TENANT: "contoso.onmicrosoft.com" }).email.microsoft?.tenant, "contoso.onmicrosoft.com");
+  assert.throws(() => loadConfig({ ...origin, ...ms, ORBIT_WEB_EMAIL_MICROSOFT_TENANT: "common/../x" }), /ORBIT_WEB_EMAIL_MICROSOFT_TENANT must be/);
+  const dir = mkdtempSync(join(tmpdir(), "orbit-email-config-"));
+  try {
+    const file = join(dir, "google-secret");
+    writeFileSync(file, "GOCSPX-file-held-secret\n");
+    const google = loadConfig({ ...origin, ORBIT_WEB_EMAIL_GOOGLE_CLIENT_ID: "123-abc.apps.googleusercontent.com", ORBIT_WEB_EMAIL_GOOGLE_CLIENT_SECRET_FILE: file }).email.google;
+    assert.deepEqual(google, { clientId: "123-abc.apps.googleusercontent.com", clientSecret: "GOCSPX-file-held-secret" });
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+  assert.throws(() => loadConfig({ ...origin, ORBIT_WEB_EMAIL_GOOGLE_CLIENT_ID: "123-abc.apps.googleusercontent.com" }), /Set both ORBIT_WEB_EMAIL_GOOGLE_CLIENT_ID and ORBIT_WEB_EMAIL_GOOGLE_CLIENT_SECRET/);
+  assert.throws(() => loadConfig({ ...origin, ORBIT_WEB_EMAIL_GOOGLE_CLIENT_SECRET: "only-a-secret" }), /Set both/);
+  assert.throws(() => loadConfig({ ...origin, ORBIT_WEB_EMAIL_GOOGLE_CLIENT_ID: "bad id", ORBIT_WEB_EMAIL_GOOGLE_CLIENT_SECRET: "s3cret-value" }), /must be the client id/);
+  // No message repeats the secret an operator typed.
+  assert.throws(
+    () => loadConfig({ ...origin, ORBIT_WEB_EMAIL_GOOGLE_CLIENT_ID: "123-abc.apps.googleusercontent.com", ORBIT_WEB_EMAIL_GOOGLE_CLIENT_SECRET: "has a space" }),
+    (err: Error) => /must be the client secret/.test(err.message) && !err.message.includes("has a space"),
+  );
+  assert.throws(() => loadConfig(ms), /set ORBIT_WEB_PUBLIC_ORIGIN/, "a provider sends a person back to the public origin");
+});
+
+test("a delivery reaches inside the installation's network only where an operator listed the range, as IPv4 CIDR", () => {
+  assert.deepEqual(loadConfig({}).delivery, { privateAllow: [] }, "none unless set: no destination may be internal");
+  assert.deepEqual(loadConfig({ ORBIT_WEB_DELIVERY_PRIVATE_ALLOW: " 10.20.0.0/16, 192.168.5.0/24 " }).delivery.privateAllow, ["10.20.0.0/16", "192.168.5.0/24"]);
+  for (const bad of ["10.0.0.0", "10.0.0.0/33", "fd00::/8", "intranet.example.com", "300.1.1.1/8"]) {
+    assert.throws(() => loadConfig({ ORBIT_WEB_DELIVERY_PRIVATE_ALLOW: bad }), (err: Error) => err instanceof ConfigError && /ORBIT_WEB_DELIVERY_PRIVATE_ALLOW must be IPv4 CIDR ranges/.test(err.message), bad);
+  }
 });

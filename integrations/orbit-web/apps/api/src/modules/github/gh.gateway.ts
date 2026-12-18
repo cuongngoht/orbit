@@ -127,7 +127,7 @@ export class GhGateway {
   }
 
   loginArgs(): string[] {
-    return ["auth", "login", "--hostname", GITHUB_HOST, "--git-protocol", "https", "--web", "--skip-ssh-key", "--insecure-storage"];
+    return ["auth", "login", "--hostname", GITHUB_HOST, "--git-protocol", "https", "--scopes", "workflow", "--web", "--skip-ssh-key", "--insecure-storage"];
   }
 
   // Every repository the account can reach: its own, those it collaborates on, and its organisations'.

@@ -16,15 +16,17 @@
 //   RECOVER   a run whose lease ran out (its worker died) is taken over: what the provider still has of it is stopped and
 //             removed, and Work is told the attempt was interrupted -- never a second spawn to guess. When the provider
 //             cannot say, the run is `unknown`, the assignment RECOVERING, and a person decides.
-import { REPOSITORY_BUNDLES, type AttemptRepository, type RepositoryBundles, type RepositoryInputs } from "./repository-bundles.port.js";
+import { MANAGED_REPOSITORIES, repositoryRef, type AttemptAt, type AttemptRepository, type ManagedRepositories, type PreparedRepositories } from "./managed-repositories.port.js";
 import { CONVERSATION_DISPATCH, type ConversationDispatch } from "./conversation-dispatch.port.js";
 import { WorkerSignals } from "./worker-signals.js";
 import { ConversationRunRepository } from "../infrastructure/conversation-runs.repository.js";
 import { Inject, Injectable, Logger, Optional, type OnApplicationBootstrap, type OnModuleDestroy } from "@nestjs/common";
-import { RUNTIME_LABELS, type ExecutionProfile, type ProtectionEvidence, type ResourceEvidence, type ResourceProfile, type RunState, type SandboxAttestation } from "@orbit-web/contracts";
+import { EXPERIENCE_DIR, EXPERIENCE_LIMITS, experienceNameOf, noteQuoted, RUNTIME_LABELS, type ExecutionProfile, type ProtectionEvidence, type ResourceEvidence, type ResourceProfile, type RunState, type SandboxAttestation } from "@orbit-web/contracts";
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { hostname } from "node:os";
 import type { AppConfig } from "../../../config/config.js";
+import { loadSandboxConfig } from "../../../config/sandbox-config.js";
+import { agingMinutesOf } from "../../../config/scheduling-config.js";
 import { APP_CONFIG } from "../../../core/tokens.js";
 import { Db } from "../../../infra/db/db.js";
 import { runtimeDirIn } from "../../../infra/connections/homes.js";
@@ -39,6 +41,7 @@ import { systemActor, type Actor } from "../../shared/application/commands.js";
 import { DomainError } from "../../shared/domain.js";
 import { Outbox } from "../../shared/infrastructure/outbox.js";
 import { ConnectionsReader, usable, type ConnectionFacts } from "../../workforce/infrastructure/connections.reader.js";
+import { classifyCliFailure } from "../domain/run-failure.js";
 import { emptyFacts, promptOf, systemPromptOf, type StreamFacts, type UnnamedStep } from "../infrastructure/claude-employee.adapter.js";
 import { employeeNetworkOf, type EmployeeNetworkConfig } from "../infrastructure/employee-network.js";
 import { agyEmployeeAgent, CODEX_MODEL_FILE, EMPLOYEE_RUNTIMES, type EmployeeRuntime } from "../infrastructure/employee-runtimes.js";
@@ -49,14 +52,18 @@ import { AdmissionService } from "./admission.service.js";
 import { CONNECTION_SECRETS, type ConnectionSecrets } from "./connection-secrets.port.js";
 import { AttemptManifest } from "../infrastructure/attempt-manifest.js";
 import { AttemptInputs, attemptInputPath, type StagedInput } from "./attempt-inputs.js";
-import { RUN_OUTCOMES, type AttemptContext, type RunEnd, type RunOutcomes } from "./run-outcomes.port.js";
+import { RUN_OUTCOMES, type AttemptContext, type RunEnd, type RunOutcomes, type TeamRoom } from "./run-outcomes.port.js";
 import { SANDBOX_PROVIDER, type AttemptHandle, type AttemptSpec, type SandboxIds, type SandboxProvider } from "./sandbox.port.js";
+import { AllocatorError } from "../infrastructure/sandbox/allocator-protocol.js";
+import { EXPERIENCE_INTAKE, type AttemptRef, type ExperienceIntake, type NoteFile } from "./experience-intake.port.js";
+import { GRANT_USES, type GrantUses } from "./grant-uses.port.js";
 import { WorkspacePublisher } from "./workspace-publisher.js";
 import { ConnectionProbe } from "../../../modules/connections/probe.js";
 import { posix } from "node:path";
 
 type Json = Record<string, unknown>;
 const isRecord = (v: unknown): v is Json => typeof v === "object" && v !== null && !Array.isArray(v);
+const attemptRefOf = (run: RunRecord): AttemptRef => ({ id: run.id, employeeId: run.employeeId, assignmentId: run.assignmentId });
 
 // Why Orbit stops an attempt it is running.
 type StopWhy = "pause" | "cancel" | "accepted" | "replaced" | "disconnected" | "access_revoked" | "security" | "handed_over" | "timeout" | "lost_lease" | "shutdown";
@@ -86,7 +93,7 @@ export function workerTimings(env: AppConfig["sourceEnv"]): WorkerTimings {
     heartbeatMs: intEnv(env, "ORBIT_WEB_RUN_HEARTBEAT_MS", DEFAULT_TIMINGS.heartbeatMs),
     sweepMs: intEnv(env, "ORBIT_WEB_RECOVERY_SWEEP_MS", DEFAULT_TIMINGS.sweepMs),
     graceMs: intEnv(env, "ORBIT_WEB_STOP_GRACE_MS", DEFAULT_TIMINGS.graceMs),
-    agingMinutes: intEnv(env, "ORBIT_WEB_AGING_MINUTES", DEFAULT_TIMINGS.agingMinutes),
+    agingMinutes: agingMinutesOf(env),
     guardMinutes: intEnv(env, "ORBIT_WEB_STARVATION_GUARD_MINUTES", DEFAULT_TIMINGS.guardMinutes),
   };
 }
@@ -176,7 +183,8 @@ export class ExecutionWorker implements OnApplicationBootstrap, OnModuleDestroy 
     @Inject(AttemptInputs) private readonly inputs: AttemptInputs,
     @Inject(AttemptManifest) private readonly manifest: AttemptManifest,
     @Optional() @Inject(SANDBOX_PROVIDER) private readonly provider: SandboxProvider | null = null,
-    @Optional() @Inject(REPOSITORY_BUNDLES) private readonly bundles: RepositoryBundles | null = null,
+    // Each repository an attempt brings in: its employee's own managed copy (Workforce, P13).
+    @Optional() @Inject(MANAGED_REPOSITORIES) private readonly managed: ManagedRepositories | null = null,
     @Optional() @Inject(CONNECTION_SECRETS) private readonly secrets: ConnectionSecrets | null = null,
     // What says whether an OpenAI Codex model is held to Orbit's tools, and gives Orbit's entry for it (observed).
     @Optional() @Inject(ConnectionProbe) private readonly probe: ConnectionProbe | null = null,
@@ -186,6 +194,9 @@ export class ExecutionWorker implements OnApplicationBootstrap, OnModuleDestroy 
     @Optional() @Inject(WorkerSignals) private readonly signals: WorkerSignals | null = null,
     // The tools a run is offered (Google Antigravity names each of the bridge's to its model).
     @Optional() @Inject(ToolsService) private readonly tools: ToolsService | null = null,
+    // What an attempt's work taught its employee, and the grants it was given its inputs under (Employee intelligence, 0.8.2).
+    @Optional() @Inject(EXPERIENCE_INTAKE) private readonly experience: ExperienceIntake | null = null,
+    @Optional() @Inject(GRANT_USES) private readonly grantUses: GrantUses | null = null,
   ) {
     this.timings = workerTimings(config.sourceEnv);
     this.owner = signals?.owner ?? `${hostname()}:${process.pid}:${randomBytes(4).toString("hex")}`;
@@ -299,34 +310,51 @@ export class ExecutionWorker implements OnApplicationBootstrap, OnModuleDestroy 
   }
 
   // What of the mission's repositories this attempt brings in, and what its employee is told of them (a failure is said
-  // there, never a reason the attempt does not start). A role denied connectors (the CEO) never receives bundles -- only
-  // the list of attached repositories so it can pass `share_repositories: true` when delegating to departments.
-  private async repositoryInputs(run: { orbitId: string; employeeId: string; id: string }, repositories: readonly AttemptRepository[], connectorsDenied: string | null): Promise<RepositoryInputs> {
-    if (repositories.length === 0) return { inputs: [], lines: [] };
-    if (connectorsDenied !== null) {
-      return {
-        inputs: [],
-        lines: repositories.map((r) => `- ${r.fullName} (${r.source}${r.branch ? `, branch ${r.branch}` : ""})`),
-      };
-    }
-    if (this.bundles === null) return { inputs: [], lines: [] };
+  // there, never a reason the attempt does not start): each one its employee may still read is its OWN managed copy,
+  // synced on the assignment's first attempt, mounted read-only and cloned into the work tree (P13). A role denied
+  // connectors (the CEO) is handed none -- only the list of attached repositories, so it can pass
+  // `share_repositories: true` when delegating to departments.
+  private async repositoryInputs(at: AttemptAt, repositories: readonly AttemptRepository[], connectorsDenied: string | null): Promise<PreparedRepositories> {
+    const none: PreparedRepositories = { mounts: [], inputs: [], clones: [], lines: [] };
+    if (repositories.length === 0) return none;
+    if (connectorsDenied !== null) return { ...none, lines: repositories.map((r) => `- ${r.fullName} (${r.source}${r.branch ? `, branch ${r.branch}` : ""})`) };
+    if (this.managed === null) return none;
     try {
-      return await this.bundles.prepare(run.orbitId, run.employeeId, run.id, repositories);
+      return await this.managed.prepare(at, repositories);
     } catch (err) {
-      return { inputs: [], lines: [`- The repositories could not be brought in (${this.messageOf(err)}): read them through your connector tools instead.`] };
+      return { ...none, lines: [`- The repositories could not be brought in (${this.messageOf(err)}): read them through your connector tools instead.`] };
     }
   }
 
-  // Why this host cannot hold an attempt to ENFORCED runtime security, from the allocator's last probe (null: it proved
-  // it can prevent -- the canary refused where its policy names it, and ran where it does not).
-  private async runtimeSecurityUnavailable(provider: SandboxProvider): Promise<string | null> {
-    if (provider.kind === "process") return "the development provider runs attempts without a container: runtime security cannot hold them";
+  // Orbit Web's own runtime security backend (ORBIT_WEB_RUNTIME_SECURITY), read once; a sandbox configuration that does not
+  // load makes no provider, so nothing is dispatched to ask this.
+  private ownBackend: "off" | "tetragon" | null = null;
+  private runtimeBackend(): "off" | "tetragon" {
+    if (this.ownBackend === null) this.ownBackend = loadSandboxConfig(this.config.sourceEnv).runtimeSecurity.backend;
+    return this.ownBackend;
+  }
+
+  // Why this host cannot hold an attempt to the runtime security its policy requires (observe or enforce), from the
+  // allocator's last probe (null: it can):
+  //   - (0.8.2) Orbit Web and the allocator run the SAME backend -- the deployment says one thing. Orbit Web off and the
+  //     allocator on: what the sensor observes is never read here (no incident, no evidence). Orbit Web on and the
+  //     allocator off: nothing observes. Either way the requirement would be weakened in silence, so the attempt is refused
+  //     -- for observe as for enforce;
+  //   - enforce: the host proved it can prevent -- the canary refused where its policy names it, and ran where it does not.
+  private async runtimeSecurityRefusal(provider: SandboxProvider, mode: "observe" | "enforce"): Promise<{ code: "runtime_protection_unavailable" | "runtime_security_mismatch"; cause: string } | null> {
+    const unavailable = (cause: string) => ({ code: "runtime_protection_unavailable" as const, cause });
+    if (provider.kind === "process") return unavailable("the development provider runs attempts without a container: runtime security cannot hold them");
     const caps = await provider.probe(false).catch(() => null);
     const rs = caps?.runtimeSecurity;
-    if (rs === undefined) return "the allocator reported no runtime security probe";
-    if (rs.backend === "disabled") return "this host runs no runtime security backend (ORBIT_WEB_RUNTIME_SECURITY=off)";
+    if (rs === undefined) return unavailable("the allocator reported no runtime security probe");
+    const own = this.runtimeBackend();
+    if ((own === "off") !== (rs.backend === "disabled")) {
+      return { code: "runtime_security_mismatch", cause: own === "off" ? `the allocator runs a runtime security backend (${rs.backend}) but Orbit Web's configuration says ORBIT_WEB_RUNTIME_SECURITY=off, so nothing it observes would be read: set the same in both services (docker/compose.runtime-security.yaml does) and restart them` : "Orbit Web's configuration says ORBIT_WEB_RUNTIME_SECURITY=tetragon but the allocator runs no runtime security backend, so nothing would observe the attempt: set the same in both services (docker/compose.runtime-security.yaml does) and restart them" };
+    }
+    if (mode === "observe") return null;
+    if (rs.backend === "disabled") return unavailable("this host runs no runtime security backend (ORBIT_WEB_RUNTIME_SECURITY=off)");
     const prevent = rs.capabilities.find((c) => c.capability === "prevent.exec");
-    if (prevent?.state !== "SUPPORTED") return `this host has not proven it can prevent (prevent.exec ${prevent?.state ?? "UNKNOWN"}: ${prevent?.detail ?? "never probed"})`;
+    if (prevent?.state !== "SUPPORTED") return unavailable(`this host has not proven it can prevent (prevent.exec ${prevent?.state ?? "UNKNOWN"}: ${prevent?.detail ?? "never probed"})`);
     return null;
   }
 
@@ -356,8 +384,6 @@ export class ExecutionWorker implements OnApplicationBootstrap, OnModuleDestroy 
     if (resolved.connection.method === "api_key" && apiKey === null) return this.unstarted(run, actor, prep.plan, { state: "failed", detail: `The API key of the connection "${resolved.connection.label}" is missing: enter it again in Settings → AI Connections.`, stoppedFor: "refused" });
     const ids: SandboxIds = { orbitId: run.orbitId, employeeId: run.employeeId, sandboxId: ctx.employee.sandboxId };
     const { modelPlane, ...profile } = requested;
-    // The room of its data domain (its department now, else the company's), when the mission has a team.
-    const room = await this.outcomes.roomFor(run.orbitId, run.assignmentId, ctx.employee.departmentId);
     const spec: AttemptSpec = {
       ...ids,
       runId: run.id,
@@ -370,16 +396,18 @@ export class ExecutionWorker implements OnApplicationBootstrap, OnModuleDestroy 
       bridge: { url: this.toolUrl(), runToken: prep.token },
       // Every file of /input is named by the ATTEMPT (its manifest, below): the reader serves only what it may read.
       inputs: [],
-      teamRoom: room === null ? null : { id: room.id, quotaMiB: room.quotaMiB },
+      teamRoom: null,
       runtimeSecurity: { mode: prep.runtimeSecurity.mode, controls: prep.runtimeSecurity.controls },
     };
     // Runtime security (ADR 0063): an attempt the policy holds to ENFORCE is never started on a host that has not proven it
-    // can prevent -- refused here, before any container, and never quietly observed instead.
-    if (prep.runtimeSecurity.mode === "enforce") {
-      const unavailable = await this.runtimeSecurityUnavailable(provider);
-      if (unavailable !== null) {
-        await this.audit.record(actor.governance, { type: "runtime_security.admission.refused", outcome: "refused", runId: run.id, data: { runId: run.id, mode: "enforce", cause: unavailable } }).catch(() => undefined);
-        return this.unstarted(run, actor, prep.plan, { state: "failed", detail: `runtime_protection_unavailable: the policy requires enforced runtime security (${prep.runtimeSecurity.from.mode}), and ${unavailable}`, stoppedFor: "refused" });
+    // can prevent -- refused here, before any container, and never quietly observed instead. (0.8.2) Nor is one held to
+    // observe or enforce where Orbit Web and the allocator do not run the same backend.
+    if (prep.runtimeSecurity.mode !== "disabled") {
+      const mode = prep.runtimeSecurity.mode;
+      const refused = await this.runtimeSecurityRefusal(provider, mode);
+      if (refused !== null) {
+        await this.audit.record(actor.governance, { type: "runtime_security.admission.refused", outcome: "refused", runId: run.id, data: { runId: run.id, mode, cause: refused.cause } }).catch(() => undefined);
+        return this.unstarted(run, actor, prep.plan, { state: "failed", detail: `${refused.code}: the policy requires ${mode === "enforce" ? "enforced" : "observed"} runtime security (${prep.runtimeSecurity.from.mode}), and ${refused.cause}`, stoppedFor: "refused" });
       }
     }
 
@@ -391,19 +419,31 @@ export class ExecutionWorker implements OnApplicationBootstrap, OnModuleDestroy 
       return this.unstarted(run, actor, prep.plan, { state: "failed", detail: `The employee's desk could not be brought up to date with its accepted work: ${this.messageOf(err)}`, stoppedFor: null });
     }
     let handle: AttemptHandle;
-    // The mission's repositories, as git bundles: read by the provider as it starts the attempt, then released.
-    const repositories = await this.repositoryInputs(run, ctx.repositories, ctx.team.connectorsDenied);
+    // The mission's repositories: each its employee's own managed copy -- synced on the assignment's first attempt, then
+    // pinned -- mounted read-only as the attempt starts and cloned into its work tree before it does (never a copy of the
+    // whole repositories area, never writable).
+    const at: AttemptAt = { orbitId: run.orbitId, employeeId: run.employeeId, sandboxId: ids.sandboxId, assignmentId: run.assignmentId, runId: run.id };
+    const repositories = await this.repositoryInputs(at, ctx.repositories, ctx.team.connectorsDenied);
     // What it may read (ADR 0061 §9): staged from its grant alone, written down with why each, recorded -- before it starts.
-    const staged: StagedInput[] = [...this.inputs.stagedOf(run.orbitId, { sources: ctx.sources, handoffs: ctx.data.handoffs }), ...repositories.inputs.map((i) => ({ ...i, origin: "repository" as const, ref: null, why: "a repository of the mission" }))];
+    // A repository is a row of the manifest the access watch holds the attempt to; its bytes are the mount, never /input.
+    const staged: StagedInput[] = [...this.inputs.stagedOf(run.orbitId, { sources: ctx.sources, handoffs: ctx.data.handoffs, input: ctx.data.input }), ...repositories.inputs.map((i) => ({ name: i.name, storePath: i.storePath, origin: "repository" as const, ref: repositoryRef(i.repositoryId, i.branch), why: "a repository of the mission, the employee's own managed copy (mounted read-only)" }))];
+    const told = [...repositories.lines];
+    let attemptSpec: AttemptSpec;
+    let room: TeamRoom | null = null;
     try {
       const digest = await this.manifest.write(run.orbitId, run.id, staged);
       await this.audit.record(actor.governance, { type: "office.run.inputs", outcome: "staged", runId: run.id, data: { runId: run.id, assignmentId: run.assignmentId, inputs: staged.length, digest } });
       await provider.prepareWorkspace(ids, run.assignmentId, profile.scratchStorageMiB);
-      handle = await provider.startAttempt({ ...spec, inputs: staged.map((i) => ({ name: i.name, storePath: attemptInputPath(run.orbitId, run.id, i.name) })) });
+      if (this.managed !== null && repositories.clones.length > 0) told.push(...(await this.managed.cloneInto(at, ctx.employee.name, repositories)));
+      // Open the department's team room only after workspace preparation succeeded so failed starts never leak room quota.
+      room = await this.outcomes.roomFor(run.orbitId, run.assignmentId, ctx.employee.departmentId);
+      const files = staged.filter((i) => i.origin !== "repository").map((i) => ({ name: i.name, storePath: attemptInputPath(run.orbitId, run.id, i.name) }));
+      attemptSpec = { ...spec, teamRoom: room === null ? null : { id: room.id, quotaMiB: room.quotaMiB }, inputs: files, ...(repositories.mounts.length > 0 ? { repositories: repositories.mounts } : {}) };
+      handle = await provider.startAttempt(attemptSpec);
+      // What it was handed under a grant, recorded as used: each share of its mission's data, each repository.
+      await this.recordUses(run, [...staged.filter((i) => i.origin === "share" && i.ref !== null).map((i) => `share:${i.ref as string}`), ...repositories.inputs.map((i) => `repository:${i.repositoryId}`)]);
     } catch (err) {
-      return this.failedStart(run, actor, prep.plan, `The sandbox could not be started: ${this.messageOf(err)}`);
-    } finally {
-      await this.bundles?.release(run.id).catch(() => undefined);
+      return this.failedStart(run, actor, prep.plan, `The sandbox could not be started: ${this.messageOf(err)}`, ids);
     }
     entry.handle = handle;
     await this.runs.set(run.orbitId, run.id, { handle });
@@ -412,7 +452,7 @@ export class ExecutionWorker implements OnApplicationBootstrap, OnModuleDestroy 
     let attestation: SandboxAttestation;
     let evidence: ResourceEvidence;
     try {
-      const e = await provider.attest(handle, spec);
+      const e = await provider.attest(handle, attemptSpec);
       attestation = e.attestation;
       evidence = { requested, applied: e.applied, observed: e.observed };
     } catch (err) {
@@ -442,6 +482,8 @@ export class ExecutionWorker implements OnApplicationBootstrap, OnModuleDestroy 
     if (!(await this.runs.transition(run.orbitId, run.id, ["starting"], "running", { startedAt, resolved: resolved.profile, sandbox: attestation, resources: evidence }, run.fence, this.owner))) {
       return this.settle(entry, run, actor, prep.plan, null, { state: "cancelled", detail: "The attempt was taken over before it ran.", stoppedFor: "recover" });
     }
+    // The office says who executes from the runs themselves: a run starting or ending is news for it (0.8.2).
+    await this.outbox.touched(run.orbitId, ["roster"], null);
     try {
       await this.outcomes.started(actor, run.assignmentId, run.fence);
     } catch (err) {
@@ -451,7 +493,7 @@ export class ExecutionWorker implements OnApplicationBootstrap, OnModuleDestroy 
 
     // The CLI, in the model plane.
     const p = ctx.employee.profile;
-    const systemPrompt = systemPromptOf({ name: ctx.employee.name, title: p.title, duties: p.duties, instructions: p.instructions, handoffStandard: p.handoffStandard, reportingRule: p.reportingRule, shell: attestation.shell, shellReason: attestation.shell ? null : attestation.detail, network: NETWORK_TEXT(prep.network), cites: ctx.sources.length > 0 });
+    const systemPrompt = systemPromptOf({ name: ctx.employee.name, title: p.title, duties: p.duties, instructions: p.instructions, handoffStandard: p.handoffStandard, reportingRule: p.reportingRule, shell: attestation.shell, shellReason: attestation.shell ? null : attestation.detail, network: NETWORK_TEXT(prep.network), cites: ctx.sources.length > 0, experience: this.experience !== null });
     const rt = EMPLOYEE_RUNTIMES[resolved.profile.runtime];
     const modelFile = resolved.modelFile === null ? null : posix.join(handle.modelPlaneCwd, CODEX_MODEL_FILE);
     if (modelFile !== null && resolved.modelFile !== null) {
@@ -477,8 +519,9 @@ export class ExecutionWorker implements OnApplicationBootstrap, OnModuleDestroy 
     const args = rt.args({ model: resolved.profile.model, effort: resolved.profile.effort, webSearch: resolved.profile.webSearch, bridge, systemPrompt, sessionId, modelFile, contained: handle.provider === "container" });
     const env = rt.env(this.modelPlaneBase(handle), home, apiKey);
     const promptUnits = this.withStagedNames(run.orbitId, ctx.team.units, staged);
-    const watched = await this.watched(entry, run, () => this.watch(entry, handle, rt, args, env, promptOf({ repositories: repositories.lines, goal: ctx.brief.goal, deliverables: ctx.brief.deliverables, criteria: ctx.brief.acceptanceCriteria, revisions: ctx.brief.revisions, answers: ctx.brief.answers, inputs: staged.filter((i) => i.origin !== "repository"), withheld: ctx.data.withheld, team: { ...ctx.team, units: promptUnits, room: room?.domain ?? null, wakeReason: run.wakeReason } }), resolved.profile.webSearch, profile.timeoutMinutes));
+    const watched = await this.watched(entry, run, () => this.watch(entry, handle, rt, args, env, promptOf({ repositories: told, goal: ctx.brief.goal, deliverables: ctx.brief.deliverables, criteria: ctx.brief.acceptanceCriteria, revisions: ctx.brief.revisions, answers: ctx.brief.answers, inputs: staged.filter((i) => i.origin !== "repository"), withheld: ctx.data.withheld, team: { ...ctx.team, units: promptUnits, room: room?.domain ?? null, wakeReason: run.wakeReason } }), resolved.profile.webSearch, profile.timeoutMinutes));
     if (room !== null) await this.roomAfter(handle, run, room.id);
+    await this.notesAfter(handle, run);
     await this.settle(entry, run, actor, prep.plan, watched, { ...this.endOf(entry, watched, profile), reviewedUnits: shownUnits });
   }
 
@@ -525,6 +568,66 @@ export class ExecutionWorker implements OnApplicationBootstrap, OnModuleDestroy 
       }
     }
     return out;
+  }
+
+  // What this attempt's work taught its employee (Employee intelligence, 0.8.2): when it handed its work in, the notes it
+  // wrote in its work tree (EXPERIENCE_DIR), taken with that hand-in -- read before its planes go, at most a hand-in's
+  // worth, each at most a note's size (one larger, or grown past it since it was listed, is taken unread and refused
+  // so). Only a file directly in that folder is a note; anything else there, and a note gone before it was read, is
+  // named as not taken. Nothing of them changes how the attempt ended.
+  private async notesAfter(handle: AttemptHandle, run: RunRecord): Promise<void> {
+    const intake = this.experience;
+    if (intake === null) return;
+    const provider = this.provider as SandboxProvider;
+    try {
+      if (!(await intake.handedIn(run.orbitId, run.id))) return;
+      const entries = await provider.list(handle, EXPERIENCE_DIR, 200).catch((err: unknown) => {
+        if (err instanceof AllocatorError && err.code === "not_found") return [];
+        throw err;
+      });
+      const files: NoteFile[] = [];
+      const left: string[] = [];
+      for (const e of entries) {
+        // Named from its area's root (FileEntry): .orbit/experience/<file>.
+        const fileName = e.path.slice(e.path.lastIndexOf("/") + 1);
+        const name = e.type === "file" && `/work/${e.path}` === `${EXPERIENCE_DIR}/${fileName}` ? experienceNameOf(fileName) : null;
+        if (name === null) {
+          left.push(`${noteQuoted(fileName)}: not a note (a file <name>.md directly in ${EXPERIENCE_DIR}, its name lowercase letters, digits and hyphens)`);
+          continue;
+        }
+        if (files.length >= EXPERIENCE_LIMITS.notesPerHandIn) {
+          left.push(`${noteQuoted(fileName)}: one hand-in takes at most ${EXPERIENCE_LIMITS.notesPerHandIn} notes`);
+          continue;
+        }
+        const read = e.size <= EXPERIENCE_LIMITS.fileBytes ? await this.noteBytes(handle, `${EXPERIENCE_DIR}/${fileName}`) : { bytes: null };
+        // Its size is what was read, when it was read (it may have changed since it was listed); a note taken unread keeps
+        // the size it was listed with, whatever that is.
+        if ("left" in read) left.push(`${noteQuoted(fileName)}: ${read.left}`);
+        else files.push({ name, size: read.bytes === null ? e.size : read.bytes.length, bytes: read.bytes });
+      }
+      await intake.take(run.orbitId, attemptRefOf(run), files, left);
+    } catch (err) {
+      this.logger.warn(`The notes ${run.id} left could not be taken: ${this.messageOf(err)}`);
+    }
+  }
+
+  // A note's bytes, at most a note's size -- null when it grew past that since it was listed (taken unread, refused so)
+  // -- or why it was not read: it went, or is no longer a file its work tree holds.
+  private async noteBytes(handle: AttemptHandle, path: string): Promise<{ bytes: Buffer | null } | { left: string }> {
+    try {
+      const bytes = await (this.provider as SandboxProvider).readFile(handle, path, EXPERIENCE_LIMITS.fileBytes);
+      return bytes === null ? { left: "gone before it was read" } : { bytes };
+    } catch (err) {
+      if (!(err instanceof AllocatorError) || !["file_too_large", "not_found", "bad_request"].includes(err.code)) throw err;
+      // Said in Orbit Web's words: what the allocator said may repeat the file's name.
+      return err.code === "file_too_large" ? { bytes: null } : { left: err.code === "not_found" ? "gone before it was read" : "not a file its work tree holds" };
+    }
+  }
+
+  // What an attempt was handed under a grant (GrantUses): a record that fails is said, never the attempt's problem.
+  private async recordUses(run: RunRecord, scopes: readonly string[]): Promise<void> {
+    if (this.grantUses === null || scopes.length === 0) return;
+    await this.grantUses.used(run.orbitId, attemptRefOf(run), [...new Set(scopes)]).catch((err: unknown) => this.logger.warn(`What ${run.id} was handed under a grant could not be recorded: ${this.messageOf(err)}`));
   }
 
   // The team room as this attempt left it (read before its planes go): what differs from the room's last known state is
@@ -711,7 +814,7 @@ export class ExecutionWorker implements OnApplicationBootstrap, OnModuleDestroy 
     if (why === "replaced") return { state: "cancelled", detail: "Stopped: a newer attempt of the assignment replaced it.", stoppedFor: "cancel" };
     if (why === "disconnected") return { state: "failed", detail: "Stopped: the AI connection it ran on was disconnected. Connect it again in Settings → AI Connections, then retry.", stoppedFor: null };
     if (why === "security") return { state: "failed", detail: "Stopped by runtime security: an incident's response required it (Governance → Runtime security). It is held for a person's review before it may run again.", stoppedFor: null };
-    if (why === "access_revoked") return { state: "failed", detail: "Stopped: something it was given to read is no longer its to read (a share revoked, or its employee moved to another department). Nothing it did after is handed in; retry once access is settled.", stoppedFor: null };
+    if (why === "access_revoked") return { state: "failed", detail: "Stopped: something it was given to read is no longer its to read (a share revoked, a repository its employee may no longer read, or its employee moved to another department). Nothing it did after is handed in; retry once access is settled.", stoppedFor: null };
     if (why === "timeout") return { state: "failed", detail: `It ran past its limit of ${profile.timeoutMinutes} minutes and was stopped.`, stoppedFor: "timeout" };
     if (why === "shutdown") return { state: "interrupted", detail: "Orbit Web was shut down while this attempt ran: it was stopped. Retry it when Orbit Web is back.", stoppedFor: null };
     return { state: "interrupted", detail: "This worker lost the attempt's lease: another worker reconciles it.", stoppedFor: "recover" };
@@ -724,9 +827,15 @@ export class ExecutionWorker implements OnApplicationBootstrap, OnModuleDestroy 
     if (w.exit.spawnError !== null) return { state: "failed", detail: `The AI CLI could not be started in the model plane (${w.exit.spawnError}).`, stoppedFor: null };
     const r = w.facts.result;
     if (w.exit.code === 0 && r !== null && !r.isError) return { state: "succeeded", detail: null, stoppedFor: null };
-    const why = r?.isError ? `the AI CLI reported an error (${r.subtype ?? "error"})${r.text ? `: ${r.text.slice(0, 300)}` : ""}` : w.exit.signal !== null ? `the AI CLI was stopped by ${w.exit.signal}` : `the AI CLI exited with code ${String(w.exit.code)}`;
-    const tail = redactSecrets(w.stderr.trim().split("\n").slice(-2).join(" ")).slice(0, 300);
-    return { state: "failed", detail: `${why}${tail ? ` (${tail})` : ""}.`, stoppedFor: null };
+    const classified = classifyCliFailure({
+      isError: r?.isError === true,
+      subtype: r?.subtype ?? null,
+      text: r?.text ?? null,
+      signal: w.exit.signal,
+      exitCode: w.exit.code,
+      stderrTail: redactSecrets(w.stderr.trim().split("\n").slice(-2).join(" ")),
+    });
+    return { state: "failed", detail: classified.detail, stoppedFor: null };
   }
 
   // ---- settling ---------------------------------------------------------------------------------------------------------
@@ -737,13 +846,14 @@ export class ExecutionWorker implements OnApplicationBootstrap, OnModuleDestroy 
     const moved = await this.runs.transition(run.orbitId, run.id, ["starting"], end.state, { endedAt: new Date().toISOString(), detail: end.detail }, run.fence, this.owner);
     if (!moved) return;
     await this.admission.release(run.orbitId, run.id, `not started: ${end.state}`);
+    await this.releaseUncreatedScratch(run, null);
     if (plan !== null) await this.governance.finished(plan, run.id, end.state, null);
     await this.report(actor, run, end);
     await this.runs.releaseLease(run.orbitId, run.id, this.owner);
   }
 
   // The planes may exist (a start that failed half-way): found by the dispatch key, stopped and removed, then settled.
-  private async failedStart(run: RunRecord, actor: Actor, plan: RunPlan, detail: string): Promise<void> {
+  private async failedStart(run: RunRecord, actor: Actor, plan: RunPlan, detail: string, ids: SandboxIds): Promise<void> {
     const provider = this.provider as SandboxProvider;
     const found = await provider.find(run.dispatchKey).catch(() => undefined);
     if (found === undefined) {
@@ -755,6 +865,20 @@ export class ExecutionWorker implements OnApplicationBootstrap, OnModuleDestroy 
     }
     const entry: Active = { orbitId: run.orbitId, runId: run.id, handle: found?.handle ?? null, child: null, stopFor: null, byDesign: null, stopTimer: null, done: Promise.resolve() };
     await this.settle(entry, run, actor, plan, null, { state: "failed", detail, stoppedFor: null });
+    if (found === null) await this.releaseUncreatedScratch(run, ids);
+  }
+
+  // Release scratch committed at admission when an attempt failed before ever running and no earlier run created a
+  // workspace on disk (verified removed when `removeWorkspaceIds` is provided so disk and DB never disagree).
+  private async releaseUncreatedScratch(run: RunRecord, removeWorkspaceIds: SandboxIds | null): Promise<void> {
+    if (run.startedAt !== null) return;
+    const prior = await this.db.one("SELECT 1 AS one FROM workforce.runs WHERE account_id = $1 AND assignment_id = $2 AND started_at IS NOT NULL LIMIT 1", [run.orbitId, run.assignmentId]);
+    if (prior !== null) return;
+    if (removeWorkspaceIds !== null && this.provider !== null) {
+      const removed = await this.provider.removeWorkspace(removeWorkspaceIds, run.assignmentId).catch(() => ({ gone: false }));
+      if (!removed.gone) return;
+    }
+    await this.admission.releaseScratch(run.orbitId, run.assignmentId);
   }
 
   private async settle(entry: Active, run: RunRecord, actor: Actor, plan: RunPlan, watched: { exit: ExitInfo; facts: StreamFacts } | null, end: RunEnd): Promise<void> {
@@ -791,6 +915,9 @@ export class ExecutionWorker implements OnApplicationBootstrap, OnModuleDestroy 
       run.fence,
       this.owner,
     );
+    // Its work, accepted while this attempt was ending, waited for that end to reach the desk: asked for now.
+    await this.desk.attemptEnded(run.orbitId, run.assignmentId, run.id).catch((err: unknown) => this.logger.warn(`Asking for the desk after ${run.id} ended failed: ${this.messageOf(err)}`));
+    await this.outbox.touched(run.orbitId, ["roster"], null);
     await this.governance.finished(plan, run.id, final.state, watched?.exit.code ?? null);
     await this.report(actor, run, final);
     await this.runs.releaseLease(run.orbitId, run.id, this.owner);
@@ -820,7 +947,8 @@ export class ExecutionWorker implements OnApplicationBootstrap, OnModuleDestroy 
 
   private async report(actor: Actor, run: RunRecord, end: RunEnd): Promise<void> {
     const startedAt = end.startedAt !== undefined ? end.startedAt : ((await this.runs.get(run.orbitId, run.id))?.startedAt ?? null);
-    await this.outcomes.ended(actor, run.assignmentId, run.fence, { ...end, startedAt }).catch((e: unknown) => this.ignoreStale(e));
+    const stoppedFor = end.state === "interrupted" && end.stoppedFor === null && startedAt === null ? "reconciled" : end.stoppedFor;
+    await this.outcomes.ended(actor, run.assignmentId, run.fence, { ...end, startedAt, stoppedFor }).catch((e: unknown) => this.ignoreStale(e));
   }
 
   // ---- heartbeat, stop requests, recovery ----------------------------------------------------------------------------
@@ -852,6 +980,8 @@ export class ExecutionWorker implements OnApplicationBootstrap, OnModuleDestroy 
 
   private async recover(): Promise<void> {
     await this.recoverConversations().catch((err: unknown) => this.logger.warn(`Recovery of conversation runs failed: ${this.messageOf(err)}`));
+    // Accepted work an attempt waits for (admission's `desk_publishing`), or a claim of it nobody settled: a job asks on.
+    await this.desk.wakeWaiting().catch((err: unknown) => this.logger.warn(`Asking on for accepted work that attempts wait for failed: ${this.messageOf(err)}`));
     for (const run of await this.runs.orphaned()) {
       if (this.active.has(run.id) || !(await this.runs.lease(run.orbitId, run.id, this.owner, this.timings.leaseMs))) continue;
       await this.reconcile(run).catch((err: unknown) => this.logger.warn(`Recovery of ${run.id} failed: ${this.messageOf(err)}`));
@@ -859,6 +989,18 @@ export class ExecutionWorker implements OnApplicationBootstrap, OnModuleDestroy 
     for (const run of await this.runs.unreleased()) {
       if (this.active.has(run.id) || !(await this.runs.lease(run.orbitId, run.id, this.owner, this.timings.leaseMs))) continue;
       await this.removeLeftover(run).catch((err: unknown) => this.logger.warn(`Clean-up of ${run.id} failed: ${this.messageOf(err)}`));
+    }
+    for (const run of await this.runs.unsettledEndedRuns()) {
+      if (this.active.has(run.id) || !(await this.runs.lease(run.orbitId, run.id, this.owner, this.timings.leaseMs))) continue;
+      await this.settleUnsettled(run).catch((err: unknown) => this.logger.warn(`Settlement of unsettled assignment ${run.assignmentId} failed: ${this.messageOf(err)}`));
+    }
+    for (const orphan of await this.runs.missingRunOrphans()) {
+      const actor = systemActor(orphan.orbitId, "execution-worker", `orphan-missing-run:${orphan.assignmentId}:${orphan.fence}`);
+      await this.outcomes.settleOrphaned(actor, orphan.assignmentId, orphan.fence).catch((e: unknown) => this.ignoreStale(e));
+    }
+    for (const orphan of await this.runs.orphanedCancelling()) {
+      const actor = systemActor(orphan.orbitId, "execution-worker", `orphan-cancelling:${orphan.assignmentId}`);
+      await this.outcomes.settleOrphaned(actor, orphan.assignmentId, orphan.fence).catch((e: unknown) => this.ignoreStale(e));
     }
   }
 
@@ -885,8 +1027,12 @@ export class ExecutionWorker implements OnApplicationBootstrap, OnModuleDestroy 
     const detail = "Orbit Web stopped while this attempt ran; what it had started was stopped and removed. Retry it to run it again.";
     await this.runs.transition(run.orbitId, run.id, ["starting", "running", "unknown"], "interrupted", { endedAt: new Date().toISOString(), detail }, run.fence, this.owner);
     await this.admission.release(run.orbitId, run.id, "attempt interrupted");
+    if (run.startedAt === null) {
+      const sb = await this.db.one("SELECT id FROM workforce.sandboxes WHERE account_id = $1 AND employee_id = $2", [run.orbitId, run.employeeId]);
+      await this.releaseUncreatedScratch(run, sb === null ? null : { orbitId: run.orbitId, employeeId: run.employeeId, sandboxId: String(sb.id) });
+    }
     await this.governance.abandoned(run.orbitId, run.id, "interrupted");
-    await this.outcomes.ended(actor, run.assignmentId, run.fence, { state: "interrupted", detail, stoppedFor: wasUnknown ? "recover" : null }).catch((e: unknown) => this.ignoreStale(e));
+    await this.outcomes.ended(actor, run.assignmentId, run.fence, { state: "interrupted", detail, stoppedFor: wasUnknown || run.startedAt === null ? "reconciled" : null, startedAt: run.startedAt }).catch((e: unknown) => this.ignoreStale(e));
     await this.runs.releaseLease(run.orbitId, run.id, this.owner);
   }
 
@@ -897,6 +1043,24 @@ export class ExecutionWorker implements OnApplicationBootstrap, OnModuleDestroy 
     const gone = found === null ? true : (await provider.stop(found.handle, this.timings.graceMs).then(() => provider.remove(found.handle))).gone;
     if (gone) await this.admission.release(run.orbitId, run.id, "sandbox removed after its run ended");
     await this.runs.releaseLease(run.orbitId, run.id, this.owner);
+  }
+
+  // An assignment still in an acting state whose fenced attempt already ended with its lease and compute reservation
+  // released: replay the terminal outcome into Work so it either auto-retries cleanly or moves to BLOCKED.
+  private async settleUnsettled(run: RunRecord): Promise<void> {
+    const actor = systemActor(run.orbitId, "execution-worker", `settle-unsettled:${run.id}`);
+    const end = this.unsettledEndOf(run);
+    await this.outcomes.ended(actor, run.assignmentId, run.fence, end).catch((e: unknown) => this.ignoreStale(e));
+    await this.runs.releaseLease(run.orbitId, run.id, this.owner);
+  }
+
+  private unsettledEndOf(run: RunRecord): RunEnd {
+    if (run.state === "interrupted") {
+      return { state: "interrupted", detail: run.detail ?? "Orbit Web stopped while this attempt ran; what it had started was stopped and removed. Retry it to run it again.", stoppedFor: "reconciled", startedAt: run.startedAt };
+    }
+    if (run.state === "failed") return { state: "failed", detail: run.detail ?? "The attempt failed.", stoppedFor: null, startedAt: run.startedAt };
+    if (run.state === "cancelled") return { state: "cancelled", detail: run.detail ?? "The attempt was stopped before completing.", stoppedFor: null, startedAt: run.startedAt };
+    return { state: "succeeded", detail: run.detail, stoppedFor: null, startedAt: run.startedAt };
   }
 
   // ---- small things ---------------------------------------------------------------------------------------------------

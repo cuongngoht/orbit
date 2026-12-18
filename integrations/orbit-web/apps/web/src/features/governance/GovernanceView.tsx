@@ -24,6 +24,7 @@ import {
   toneColor,
   type IconTone,
 } from "../../components/SectionIcons";
+import { MobileSectionSelect } from "../../components/MobileSectionSelect";
 import { GOVERNANCE_PAGES, type GovernancePage } from "../../hooks/useHashRoute";
 import { useViewport } from "../../hooks/useViewport";
 import { useI18n, type MessageKey } from "../../i18n";
@@ -287,28 +288,39 @@ export function GovernanceView({
         </div>
       </header>
       <div className={s.subnavBar}>
-        <nav ref={navEl} onScroll={measureFade} className={mergeClasses(s.subnav, "orbit-hscroll", fadeClass)} aria-label={t("governance.view.navAria")}>
-          {GOVERNANCE_PAGES.map((p) => {
-            const active = p === page;
-            const meta = NAV_META[p];
-            return (
-              <Button
-                key={p}
-                ref={(el) => {
-                  navRefs.current[p] = el;
-                }}
-                size="small"
-                appearance="subtle"
-                icon={<span style={{ display: "inline-flex", color: active ? toneColor(meta.tone) : undefined }}>{meta.icon(active)}</span>}
-                className={mergeClasses(s.tab, active && s.tabSelected)}
-                aria-current={active ? "page" : undefined}
-                onClick={() => go(p)}
-              >
-                {t(TITLE_KEYS[p])}
-              </Button>
-            );
-          })}
-        </nav>
+        {isMobile ? (
+          <nav aria-label={t("governance.view.navAria")}>
+            <MobileSectionSelect
+              value={page}
+              ariaLabel={t("governance.view.navAria")}
+              options={GOVERNANCE_PAGES.map((p) => ({ value: p, label: t(TITLE_KEYS[p]) }))}
+              onChange={(p) => go(p)}
+            />
+          </nav>
+        ) : (
+          <nav ref={navEl} onScroll={measureFade} className={mergeClasses(s.subnav, "orbit-hscroll", fadeClass)} aria-label={t("governance.view.navAria")}>
+            {GOVERNANCE_PAGES.map((p) => {
+              const active = p === page;
+              const meta = NAV_META[p];
+              return (
+                <Button
+                  key={p}
+                  ref={(el) => {
+                    navRefs.current[p] = el;
+                  }}
+                  size="small"
+                  appearance="subtle"
+                  icon={<span style={{ display: "inline-flex", color: active ? toneColor(meta.tone) : undefined }}>{meta.icon(active)}</span>}
+                  className={mergeClasses(s.tab, active && s.tabSelected)}
+                  aria-current={active ? "page" : undefined}
+                  onClick={() => go(p)}
+                >
+                  {t(TITLE_KEYS[p])}
+                </Button>
+              );
+            })}
+          </nav>
+        )}
       </div>
       <div className={s.content}>
         <Page key={page} page={page} item={item} go={go} />

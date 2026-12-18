@@ -5,10 +5,10 @@
 // nobody else is asked, and an agent never confirms anything -- it may hand in a draft, which waits here like any other.
 // A rollback is a copy of an earlier revision, taken through the whole lifecycle again. What the policy delegates to the
 // company's departments is part of it (DelegationEditor); each department's own policy is on the Departments page.
-import { Button, MessageBar, MessageBarBody, Spinner } from "@fluentui/react-components";
+import { Button, MessageBar, MessageBarActions, MessageBarBody, MessageBarTitle, Spinner } from "@fluentui/react-components";
 import { PolicyIcon } from "../../components/SectionIcons";
-import { checkConstitution, type AccountPolicy } from "@orbit-web/governance-core";
-import type { PolicyOverview, RevisionSummary, RevisionView, Roster, SimulateResult } from "@orbit-web/contracts";
+import { ACTIONS, checkConstitution, isActionKind, type AccountPolicy } from "@orbit-web/governance-core";
+import type { PolicyOverview, PolicyUpgrade, RevisionSummary, RevisionView, Roster, SimulateResult } from "@orbit-web/contracts";
 import { useState } from "react";
 import type { GovernancePage } from "../../hooks/useHashRoute";
 import { useResource } from "../../hooks/useResource";
@@ -122,6 +122,39 @@ function RevisionDetail({ revision, revisions, onChanged }: { revision: Revision
   );
 }
 
+// THE UPGRADE (0.8.2): the actions a newer release added that the policy in effect does not name -- each decided by its
+// default decision until a rule names it -- and the one draft that adds the recommended rules, prepared on the owner's
+// ask or opened when it waits.
+function UpgradeBar({ upgrade, onOpen, onError }: { upgrade: PolicyUpgrade; onOpen: (id: string) => void; onError: (text: string | null) => void }) {
+  const { t } = useI18n();
+  const [busy, setBusy] = useState(false);
+  const actions = upgrade.missing.map((a) => (isActionKind(a) ? ACTIONS[a].summary : a)).join("; ");
+  const prepare = () => {
+    onError(null);
+    setBusy(true);
+    void send<{ draft: RevisionView | null }>("POST", "/api/governance/policy/upgrade", {})
+      .then((r) => r.draft !== null && onOpen(r.draft.id))
+      .catch((err: unknown) => onError(errorText(err)))
+      .finally(() => setBusy(false));
+  };
+  return (
+    <MessageBar intent="warning" layout="multiline">
+      <MessageBarBody>
+        <MessageBarTitle>{t("governance.policy.upgrade.title")}</MessageBarTitle> {t("governance.policy.upgrade.body", { actions })}
+      </MessageBarBody>
+      <MessageBarActions>
+        {upgrade.draftId !== null ? (
+          <Button onClick={() => onOpen(upgrade.draftId as string)}>{t("governance.policy.upgrade.open")}</Button>
+        ) : (
+          <Button appearance="primary" disabled={busy} onClick={prepare}>
+            {t("governance.policy.upgrade.prepare")}
+          </Button>
+        )}
+      </MessageBarActions>
+    </MessageBar>
+  );
+}
+
 export function PolicyPage({ item, go }: { item: string | null; go: (page: GovernancePage, item?: string | null) => void }) {
   const { t } = useI18n();
   const s = useParts();
@@ -168,6 +201,7 @@ export function PolicyPage({ item, go }: { item: string | null; go: (page: Gover
             <MessageBarBody>{t("governance.overview.noPolicy")}</MessageBarBody>
           </MessageBar>
         )}
+        {o.upgrade && o.upgrade.missing.length > 0 && <UpgradeBar upgrade={o.upgrade} onOpen={(id) => go("policy", id)} onError={setError} />}
         <ErrorBar text={error} />
         <RevisionList revisions={o.revisions} activeId={activeId} label={t("governance.policy.revisionsTitle")} onOpen={(id) => go("policy", id)} onDraft={draft} />
       </Card>

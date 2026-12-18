@@ -1,16 +1,19 @@
 // ACTIONABLE REVIEW & Q&A LOUNGE DRAWER: lets the owner answer employee questions, jump straight into handoff reviews,
-// or retry/cancel blocked work directly from the Virtual Workplace floor without leaving context.
+// or retry/cancel blocked work directly from the Virtual Workplace floor without leaving context -- and, below the
+// owner's own decisions, the reviews the team's leads decide (0.8.2), each saying why it has not happened yet, with the
+// new work held back for them.
 import { Badge, Button, Field, Link, MessageBar, MessageBarBody, Spinner, Text, Textarea, makeStyles, shorthands, tokens } from "@fluentui/react-components";
 import { INBOX_KIND_TEXT, type Inbox, type InboxItem } from "@orbit-web/contracts";
 import { useState } from "react";
 import { ResponsiveSheet } from "../../components/ResponsiveSheet";
 import { ShieldClearIcon } from "../../components/SectionIcons";
-import type { OfficePage } from "../../hooks/useHashRoute";
+import type { OfficeGo } from "../../hooks/useHashRoute";
 import { useI18n } from "../../i18n";
 import { office, useOfficeRead } from "./api";
 import { EmptyState, ProblemBar, useAction, useOfficeStyles, when } from "./parts";
+import { PendingReviewsPanel } from "./PendingReviews";
 
-type Go = (page: OfficePage, item?: string | null, tab?: string | null) => void;
+type Go = OfficeGo;
 
 const useStyles = makeStyles({
   card: {
@@ -192,9 +195,9 @@ export function QuickReviewSheet({
                 key={item.id}
                 item={item}
                 focused={focusMissionId !== null && item.missionId === focusMissionId}
-                go={(p, id, tab) => {
+                go={(p, id, tab, params) => {
                   onClose();
-                  go(p, id, tab);
+                  go(p, id, tab, params);
                 }}
                 onDone={() => {
                   void inbox.reload();
@@ -204,6 +207,13 @@ export function QuickReviewSheet({
             ))}
           </ul>
         )}
+        <PendingReviewsPanel
+          limit={3}
+          go={(p, id, tab, params) => {
+            onClose();
+            go(p, id, tab, params);
+          }}
+        />
         <div className={o.row} style={{ justifyContent: "flex-end" }}>
           <Button
             size="small"

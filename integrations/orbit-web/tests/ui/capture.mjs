@@ -1,0 +1,191 @@
+#!/usr/bin/env node
+// THE UI EVIDENCE: boots Orbit Web on a real PostgreSQL with the test fakes, seeds the acceptance organization through
+// the real engine (lib/scenario.mjs), signs a real Chromium in through the login page, and takes every listed screen at
+// desktop, tablet and phone sizes in light and dark -- with the browser's console errors and, when axe-core is
+// installed, its automated accessibility findings (an evaluation aid, never a certification).
+//
+//   node tests/ui/capture.mjs --out=tests/ui/results/<label> [--screens=office,work,…] [--viewports=desktop,…] [--themes=light,dark] [--no-axe] [--keep]
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { createRequire } from "node:module";
+import { join, resolve } from "node:path";
+import { boot } from "./lib/boot.mjs";
+import { chromium, signedInPage, THEMES, VIEWPORTS, visit } from "./lib/browser.mjs";
+import { seedAcceptance } from "./lib/scenario.mjs";
+
+const arg = (name, fallback) => process.argv.find((a) => a.startsWith(`--${name}=`))?.slice(name.length + 3) ?? fallback;
+const flag = (name) => process.argv.includes(`--${name}`);
+const list = (name, all) => (arg(name, null) ?? all.join(",")).split(",").filter((x) => all.includes(x));
+
+// Every screen of the release's acceptance, by the hash it opens (`since`: the release that first has it).
+const SCREENS = [
+  { id: "office", hash: () => "#/office" },
+  { id: "workforce", hash: () => "#/office/workforce", since: "0.8.2" },
+  { id: "work", hash: () => "#/office/work" },
+  { id: "needs-me", hash: () => "#/office/inbox" },
+  { id: "mission", hash: (s) => `#/office/mission/${s.missions.research}` },
+  { id: "employee-manager", hash: (s) => `#/office/employee/${s.org.ids.Minh}` },
+  { id: "employee-part", hash: (s) => `#/office/employee/${s.org.ids.Oanh}` },
+  { id: "automation", hash: () => "#/office/automation", since: "0.8.2" },
+  { id: "schedules", hash: () => "#/office/schedule" },
+  { id: "objectives", hash: () => "#/objectives", since: "0.8.2" },
+  // The operational hardening's pages (0.8.2): the reviews waiting, the CEO Desk, the company's and a department's
+  // settings, an employee's repositories and its effective access.
+  { id: "reviews", hash: () => "#/office/work/reviews", since: "0.8.2" },
+  { id: "ceo-desk", hash: () => "#/ceo/desk", since: "0.8.2" },
+  { id: "company-settings", hash: () => "#/office/company", since: "0.8.2" },
+  { id: "department-settings", hash: (s) => `#/office/department/${s.org.dept.Research}`, since: "0.8.2" },
+  { id: "employee-repositories", hash: (s) => `#/office/employee/${s.org.ids.Minh}/repositories`, since: "0.8.2" },
+  { id: "employee-access", hash: (s) => `#/office/employee/${s.org.ids.Oanh}/access`, since: "0.8.2" },
+  { id: "governance", hash: () => "#/governance/overview" },
+  { id: "settings", hash: () => "?settings=account#/" },
+];
+
+const out = resolve(arg("out", "tests/ui/results/latest"));
+const release = arg("release", "0.8.2");
+const older = (since) => since !== undefined && since > release;
+const screens = list("screens", SCREENS.map((s) => s.id)).map((id) => SCREENS.find((s) => s.id === id)).filter((s) => !older(s.since));
+const viewports = list("viewports", Object.keys(VIEWPORTS));
+const themes = list("themes", THEMES);
+
+function axeSource() {
+  if (flag("no-axe")) return null;
+  try {
+    return readFileSync(createRequire(import.meta.url).resolve("axe-core/axe.min.js"), "utf8");
+  } catch {
+    return null;
+  }
+}
+
+async function axeOf(page, source) {
+  await page.evaluate(source);
+  return page.evaluate(async () => {
+    // eslint-disable-next-line no-undef -- axe is what the evaluated source defines on the page
+    const r = await axe.run(document, { runOnly: { type: "tag", values: ["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"] } });
+    // Each rule with every node's target, a bounded piece of its HTML and axe's own summary (for contrast: the colours and
+    // ratio found), so a finding can be traced to the element that caused it.
+    const nodeOf = (n) => ({ target: n.target.join(" "), html: n.html.slice(0, 240), summary: (n.failureSummary ?? "").slice(0, 400) });
+    return r.violations.map((v) => ({ id: v.id, impact: v.impact, help: v.help, nodes: v.nodes.length, targets: v.nodes.slice(0, 5).map((n) => n.target.join(" ")), details: v.nodes.slice(0, 40).map(nodeOf) }));
+  });
+}
+
+// What a person cannot use on the page, by its layout alone. Each is a defect of the page, never a finding to weigh, so
+// a capture that finds one fails.
+//
+// The page header's controls -- its buttons, links and tabs -- and its title:
+//   covered       on screen, but a hit test at the centre of what shows lands on something drawn over it;
+//   out of reach  partly or wholly outside the window, inside no strip that scrolls it into view (a page scrolling
+//                 sideways does not count: a page is never wider than its window);
+//   squeezed      a title with words, given no width.
+// 0.8.2: the Office's navigation pills covered the Back button and squeezed the title at tablet widths, and the CEO
+// Desk's page tabs ran past a phone's edge, where nothing could scroll them into view.
+function headerProblemsOf(page) {
+  return page.evaluate(() => {
+    /* global document, window -- the layout checks run in the page (page.evaluate), where both are defined */
+    const view ={ left: 0, top: 0, right: window.innerWidth, bottom: window.innerHeight };
+    const cut = (a, b) => ({ left: Math.max(a.left, b.left), top: Math.max(a.top, b.top), right: Math.min(a.right, b.right), bottom: Math.min(a.bottom, b.bottom) });
+    const empty = (r) => r.right - r.left < 1 || r.bottom - r.top < 1;
+    const within = (r, box) => r.left >= box.left - 1 && r.right <= box.right + 1 && r.top >= box.top - 1 && r.bottom <= box.bottom + 1;
+    const scrolls = (value) => value === "auto" || value === "scroll";
+    // The elements around `el` that scroll (the page's own root and body excluded), nearest first.
+    const scrollers = (el) => {
+      const found = [];
+      for (let a = el.parentElement; a !== null && a !== document.body && a !== document.documentElement; a = a.parentElement) {
+        const st = window.getComputedStyle(a);
+        if (scrolls(st.overflowX) || scrolls(st.overflowY)) found.push({ box: a.getBoundingClientRect(), x: scrolls(st.overflowX), y: scrolls(st.overflowY) });
+      }
+      return found;
+    };
+    // Every way the control leaves the window has a scrolling strip that is itself inside the window.
+    const reachable = (r, around) => {
+      const sideways = r.left < -1 || r.right > view.right + 1;
+      const upDown = r.top < -1 || r.bottom > view.bottom + 1;
+      const strip = (axis) => around.some((s) => s[axis] && within(s.box, view));
+      return (!sideways || strip("x")) && (!upDown || strip("y"));
+    };
+    // The words a person sees (innerText leaves out text drawn invisibly, as a tab's reserved bold copy).
+    const name = (el) => (el.getAttribute("aria-label") ?? el.innerText ?? el.textContent ?? "").replace(/\s+/g, " ").trim().slice(0, 40) || el.tagName.toLowerCase();
+    const problemOf = (el) => {
+      const r = el.getBoundingClientRect();
+      if (r.width < 1 || r.height < 1) return el.tagName === "H1" && (el.textContent ?? "").trim() !== "" ? "squeezed" : null;
+      const around = scrollers(el);
+      if (!reachable(r, around)) return "out of reach";
+      const shown = around.reduce((v, s) => cut(v, s.box), cut(r, view));
+      if (empty(shown)) return null; // scrolled out of its strip: the person scrolls to it
+      const hit = document.elementFromPoint((shown.left + shown.right) / 2, (shown.top + shown.bottom) / 2);
+      return hit !== null && el.contains(hit) ? null : "covered";
+    };
+    const controls = [...document.querySelectorAll("header button, header a[href], header [role='tab'], header h1")];
+    return controls.flatMap((el) => {
+      const problem = problemOf(el);
+      return problem === null ? [] : [`${name(el)} (${problem})`];
+    });
+  });
+}
+
+// The page, and its regions that scroll up and down, when they are wider than they show: what does not fit is either
+// cut off or needs scrolling in two directions to read (WCAG 1.4.10, Reflow). A region scrolls up and down when it was
+// made to scroll only that way (it hides what is wider), or when it scrolls both ways and holds more than its height. A
+// strip that scrolls only sideways -- tabs, pills -- is what it is meant to be, and is never counted, though CSS gives it
+// a vertical `auto` too.
+function widerOf(page) {
+  return page.evaluate(() => {
+    const scrolls = (value) => value === "auto" || value === "scroll";
+    const upDown = (el) => {
+      const st = window.getComputedStyle(el);
+      if (!scrolls(st.overflowY) || el.clientHeight < 1) return false;
+      return !scrolls(st.overflowX) || el.scrollHeight > el.clientHeight + 1;
+    };
+    const regions = [document.scrollingElement, ...[...document.querySelectorAll("body *")].filter(upDown)].filter((el) => el !== null);
+    const heading = (el) => (el.querySelector("h1, h2, h3")?.textContent ?? "").replace(/\s+/g, " ").trim().slice(0, 40);
+    const name = (el) => {
+      if (el === document.scrollingElement) return "the page";
+      const label = el.getAttribute("aria-label") ?? el.getAttribute("role");
+      if (label !== null) return label;
+      const h = heading(el);
+      return h === "" ? el.tagName.toLowerCase() : `${el.tagName.toLowerCase()} holding "${h}"`;
+    };
+    return regions.filter((el) => el.scrollWidth > el.clientWidth + 1).map((el) => `${name(el)} (${el.clientWidth} px shows ${el.scrollWidth} px)`);
+  });
+}
+
+mkdirSync(join(out, "screens"), { recursive: true });
+mkdirSync(join(out, "axe"), { recursive: true });
+const ctx = await boot();
+const rows = [];
+let browser = null;
+try {
+  const seeded = await seedAcceptance(ctx);
+  browser = await chromium.launch();
+  const axe = axeSource();
+  for (const theme of themes) {
+    for (const vp of viewports) {
+      const { context, page, problems } = await signedInPage(browser, ctx.h, { viewport: VIEWPORTS[vp], theme });
+      for (const s of screens) {
+        const name = `${s.id}-${vp}-${theme}`;
+        const before = problems.length;
+        await visit(page, `${ctx.h.url}/${s.hash(seeded)}`);
+        const header = await headerProblemsOf(page);
+        const wider = await widerOf(page);
+        await page.screenshot({ path: join(out, "screens", `${name}.png`), fullPage: vp === "desktop" });
+        const violations = axe === null ? null : await axeOf(page, axe);
+        if (violations !== null) writeFileSync(join(out, "axe", `${name}.json`), `${JSON.stringify(violations, null, 2)}\n`);
+        rows.push({ screen: s.id, viewport: vp, theme, errors: problems.slice(before), axe: violations, header, wider });
+        process.stdout.write(`${name}: ${violations === null ? "no axe" : `${violations.length} axe rule(s)`}, ${problems.length - before} console error(s), ${header.length} header problem(s), ${wider.length} region(s) wider than shown\n`);
+      }
+      await context.close();
+    }
+  }
+  const lines = [`# UI evidence: ${release}`, "", `Taken ${new Date().toISOString()} on the acceptance organization (tests/ui/lib/scenario.mjs).`, "", "| Screen | Viewport | Theme | axe rules violated (nodes) | Console errors | Header controls out of use | Regions wider than shown |", "|---|---|---|---|---|---|---|"];
+  const cell = (items) => (items.length === 0 ? "0" : items.map((e) => e.replaceAll("|", "\\|").slice(0, 160)).join("<br>"));
+  for (const r of rows) lines.push(`| ${r.screen} | ${r.viewport} | ${r.theme} | ${r.axe === null ? "not run" : r.axe.length === 0 ? "0" : r.axe.map((v) => `${v.id} (${v.nodes})`).join(", ")} | ${cell(r.errors)} | ${cell(r.header)} | ${cell(r.wider)} |`);
+  writeFileSync(join(out, "REPORT.md"), `${lines.join("\n")}\n`);
+  writeFileSync(join(out, "evidence.json"), `${JSON.stringify({ release, rows }, null, 2)}\n`);
+  const unusable = rows.filter((r) => r.header.length > 0 || r.wider.length > 0);
+  if (unusable.length > 0) {
+    process.stderr.write(`a layout a person cannot use on ${unusable.length} shot(s): ${unusable.map((r) => `${r.screen}-${r.viewport}-${r.theme} (${[...r.header, ...r.wider].join(", ")})`).join("; ")}\n`);
+    process.exitCode = 1;
+  }
+} finally {
+  await browser?.close();
+  await ctx.h.close(flag("keep"));
+}

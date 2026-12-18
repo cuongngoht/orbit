@@ -1,7 +1,7 @@
 // THE CEO ANSWERS (Executive, application; ADR 0062): what runs a turn once the admission pass admitted its conversation
 // run (CONVERSATION_DISPATCH). Before anything starts, everything is checked again as it is NOW: the CEO in office is
 // still the one the turn was asked of (else `ceo_changed` -- never another employee's answer), the employee can work, its
-// runtime has a strategy here (executive-runtimes.ts: Claude Code or OpenAI Codex) that PROVES its connection answers
+// runtime has a strategy here (executive-runtimes.ts: Claude Code, OpenAI Codex or Google Antigravity) that PROVES its connection answers
 // with that model holding no tool, its connection is connected and offers its model, and the company's policy lets it
 // run, as the employee, on that model (governance run kind `executive`). Then the CLI runs in a sandbox of its own (its
 // connection's home alone) with NO tool: one that starts with a tool or tries one is stopped. Its answer streams out as
@@ -34,12 +34,15 @@ import { WorkerSignals } from "../../execution/application/worker-signals.js";
 import { ConversationRunRepository, type ConversationRunRecord } from "../../execution/infrastructure/conversation-runs.repository.js";
 import { OrgReader } from "../../work/infrastructure/org.reader.js";
 import { EmployeeEligibility } from "../../workforce/application/eligibility.js";
+import type { ContextLabels } from "../domain/context.js";
 import { TURN_FAILURES, type TurnFailure } from "../domain/conversation.js";
-import { readAnswer } from "../domain/proposal.js";
+import { readAnswer, type ReadAnswer } from "../domain/proposal.js";
 import { executivePrompt, newNonce, type PromptMessage } from "../infrastructure/executive-prompt.js";
 import { executiveRuntimeOf, type ChatStreamMapper, type ExecutiveRuntime, type ExecutiveStart } from "../infrastructure/executive-runtimes.js";
 import { ExecutiveRepository, messageView, turnView, type TurnRecord } from "../infrastructure/executive.repository.js";
 import { ExecutiveStream } from "../infrastructure/executive-stream.js";
+import { ExecutiveContext } from "./executive-context.js";
+import { ExecutivePlans } from "./executive-plans.js";
 import { ExecutiveReports } from "./executive-reports.js";
 import { TurnTasks, type AnswerBlocks } from "./turn-tasks.js";
 import { ExecutiveTurns } from "./turns.js";
@@ -71,6 +74,8 @@ interface Active {
   timers: NodeJS.Timeout[];
   plan: RunPlan;
   lease: SessionLease;
+  // What each label the CEO was given names (its answer is read through it).
+  labels: ContextLabels;
   finalizing: boolean;
   done: Promise<void>;
 }
@@ -84,6 +89,7 @@ interface Ready {
   // The connection's own home (where its sign-in is).
   connectionHome: string;
   prompt: string;
+  labels: ContextLabels;
   env: Record<string, string>;
   effort: string | null;
   modelFile: string | null;
@@ -135,6 +141,8 @@ export class TurnRunner implements ConversationDispatch, BeforeApplicationShutdo
     @Inject(SESSION_SANDBOXES) private readonly sandboxes: SessionSandboxes,
     @Inject(WorkerSignals) private readonly signals: WorkerSignals,
     @Inject(TurnTasks) private readonly tasks: TurnTasks,
+    @Inject(ExecutiveContext) private readonly context: ExecutiveContext,
+    @Inject(ExecutivePlans) private readonly plans: ExecutivePlans,
     @Optional() @Inject(ConnectionProbe) private readonly probe: ConnectionProbe | null = null,
   ) {
     this.timings = workerTimings(config.sourceEnv);
@@ -254,22 +262,28 @@ export class TurnRunner implements ConversationDispatch, BeforeApplicationShutdo
     if (!prepared.ok) throw new NotStarted("governance", prepared.message);
     const prompt = await this.promptFor(turn, el.name, el.profile.title, el.profile.duties, el.profile.instructions);
     const env = { ...rt.env(this.config, rc), ...prepared.plan.env };
-    return { rt, plan: prepared.plan, connectionId: rc.connection.id, connectionHome: rc.configDir, prompt: prompt.text, env, effort, modelFile: modelFileOf(rc, proof.modelEntry) };
+    return { rt, plan: prepared.plan, connectionId: rc.connection.id, connectionHome: rc.configDir, prompt: prompt.text, labels: prompt.labels, env, effort, modelFile: modelFileOf(rc, proof.modelEntry) };
   }
 
-  // The persona, the records, the conversation so far and what the owner asked since the CEO last answered.
-  private async promptFor(turn: TurnRecord, name: string, title: string, duties: string, instructions: string): Promise<{ text: string }> {
+  // The persona, the records, what the CEO decides on (0.8.2: the accepted records the owner's words find, the missions,
+  // the departments, the repositories, the capacity -- executive-context.ts), the conversation so far and what the owner
+  // asked since the CEO last answered. Every line the CEO is given is kept on the turn (what its answer stands on), with
+  // what each label names.
+  private async promptFor(turn: TurnRecord, name: string, title: string, duties: string, instructions: string): Promise<{ text: string; labels: ContextLabels }> {
     const request = await this.repo.message(turn.orbitId, turn.requestMessageId);
     const through = Number(request?.position ?? 0);
     const rows = await this.repo.history(turn.orbitId, turn.conversationId, through, EXECUTIVE_LIMITS.historyMessages + 10);
     const lastCeo = rows.map((r) => String(r.role)).lastIndexOf("ceo");
-    const asked = rows.slice(lastCeo + 1).filter((r) => r.role === "owner").map((r) => String(r.text));
+    const since = rows.slice(lastCeo + 1).filter((r) => r.role === "owner").map((r) => String(r.text));
+    const asked = since.length > 0 ? since : [String(request?.text ?? "")];
     const history: PromptMessage[] = rows.slice(Math.max(0, lastCeo + 1 - EXECUTIVE_LIMITS.historyMessages), lastCeo + 1).map((r) => ({ role: String(r.role) as PromptMessage["role"], author: String(r.author_name), text: String(r.text) }));
     const records = await this.reports.lines(turn.orbitId);
-    await this.repo.updateTurn(turn.orbitId, turn.id, ["waiting"], { records });
+    const context = await this.context.of(turn.orbitId, asked);
+    const s = context.sections;
+    await this.repo.updateTurn(turn.orbitId, turn.id, ["waiting"], { context: { records: [...records, ...s.records, ...s.missions, ...s.departments, ...s.repositories, ...s.capacity], labels: context.labels } });
     const company = (records[0] ?? "Company: the company").replace(/^Company: /, "").replace(/ \(records as of .*\)$/, "");
     const task = await this.tasks.taskOf(turn);
-    return { text: executivePrompt({ persona: { name, title, company, duties, instructions }, records, history, asked: asked.length > 0 ? asked : [String(request?.text ?? "")], nonce: newNonce(), task }) };
+    return { text: executivePrompt({ persona: { name, title, company, duties, instructions }, records, history, asked, nonce: newNonce(), task, context: s }), labels: context.labels };
   }
 
   // Its own sandbox (its connection's home alone), or the agent's place.
@@ -305,6 +319,7 @@ export class TurnRunner implements ConversationDispatch, BeforeApplicationShutdo
       timers: [],
       plan,
       lease,
+      labels: ready.labels,
       finalizing: false,
       done: new Promise<void>((r) => (resolveDone = r)),
     };
@@ -432,9 +447,10 @@ export class TurnRunner implements ConversationDispatch, BeforeApplicationShutdo
     const outcome = this.outcomeOf(a, exit);
     const turn = a.turn;
     try {
+      // Read (and its plan checked) before the end is written: the check reads the company, never inside the end.
+      const said = a.answer.trim().length > 0 ? await this.checked(a, readAnswer(a.answer, a.labels), outcome.state === "completed") : null;
       await this.db.tx(async () => {
         const at = new Date().toISOString();
-        const said = a.answer.trim().length > 0 ? readAnswer(a.answer) : null;
         if (said === null || (said.text.length === 0 && said.staffing === null && said.profile === null)) {
           const detail = outcome.code === null ? "The CEO's AI CLI ended without an answer." : outcome.detail === null ? TURN_FAILURES[outcome.code] : `${TURN_FAILURES[outcome.code]} ${outcome.detail}`;
           const ended = await this.repo.updateTurn(turn.orbitId, turn.id, ["waiting", "running"], { state: outcome.state === "completed" ? "failed" : outcome.state, code: outcome.code ?? "cli_error", detail, endedAt: at });
@@ -446,7 +462,7 @@ export class TurnRunner implements ConversationDispatch, BeforeApplicationShutdo
         // A block only another kind of turn reads (a staffing plan, a profile) is ignored here, and says so.
         const note = [...(completed && said.note !== null ? [said.note] : []), ...this.tasks.ignored(turn, said)].join(" ");
         const text = said.text.length > 0 ? said.text : "(The CEO answered with what it was asked for, below.)";
-        const row = await this.repo.addMessage({ id: a.messageId, orbitId: turn.orbitId, conversationId: turn.conversationId, role: "ceo", authorName: turn.authorName, employeeId: turn.employeeId, appointmentId: turn.appointmentId, appointmentRevision: turn.appointmentRevision, text: bounded(text, EXECUTIVE_LIMITS.textLength * 4).text, partial: !completed, model: a.run.requested.model, effort: a.run.requested.effort, proposal: completed ? said.proposal : null, proposalNote: note.length > 0 ? note : null, turnId: turn.id, at });
+        const row = await this.repo.addMessage({ id: a.messageId, orbitId: turn.orbitId, conversationId: turn.conversationId, role: "ceo", authorName: turn.authorName, employeeId: turn.employeeId, appointmentId: turn.appointmentId, appointmentRevision: turn.appointmentRevision, text: bounded(text, EXECUTIVE_LIMITS.textLength * 4).text, partial: !completed, model: a.run.requested.model, effort: a.run.requested.effort, proposal: completed ? said.proposal : null, proposalNote: note.length > 0 ? note : null, intent: completed ? said.intent : null, turnId: turn.id, at });
         const ended = await this.repo.updateTurn(turn.orbitId, turn.id, ["waiting", "running"], { state: outcome.state, responseMessageId: a.messageId, code: outcome.code, detail: outcome.code === null ? null : outcome.detail === null ? TURN_FAILURES[outcome.code] : `${TURN_FAILURES[outcome.code]} ${outcome.detail}`, endedAt: at });
         if (row !== null && ended !== null) await this.stream.publish(turn.orbitId, turn.conversationId, "executive.response.completed", { turn: turnView(ended), message: messageView(row, turn.appointmentId) }, turn.id);
         await this.settle(turn, said, { completed, detail: outcome.code === null ? null : (outcome.detail ?? TURN_FAILURES[outcome.code]) });
@@ -460,6 +476,19 @@ export class TurnRunner implements ConversationDispatch, BeforeApplicationShutdo
     await this.endRun(a.run.orbitId, a.run.id, outcome.state === "completed" ? "succeeded" : outcome.state, outcome.detail).catch((err: unknown) => this.logger.error(`CEO answer ${a.run.id} was not released: ${message(err)}`));
     await this.governance.finished(a.plan, a.run.id, outcome.state === "completed" ? "completed" : outcome.state, exit.code).catch((err: unknown) => this.logger.error(`The end of CEO answer ${a.run.id} was not recorded: ${message(err)}`));
     await this.turns.next(turn.orbitId, turn.conversationId).catch((err: unknown) => this.logger.warn(`The next answer of conversation ${turn.conversationId} did not start: ${message(err)}`));
+  }
+
+  // (0.8.2) A mission the answer proposes, held to the company as it stands now (domain/plan.ts): what stands in the way of
+  // giving it is said with it -- the owner gives it only once nothing does, and it is checked again then. Not read for an
+  // answer that did not complete (its proposal is not kept). A check that could not be made is said, never fatal.
+  private async checked(a: Active, said: ReadAnswer, completed: boolean): Promise<ReadAnswer> {
+    if (!completed || said.proposal === null) return said;
+    try {
+      return { ...said, intent: { ...said.intent, problems: await this.plans.problems(a.run.orbitId, said.intent, said.proposal) } };
+    } catch (err) {
+      this.logger.warn(`The plan of CEO answer ${a.run.id} was not checked: ${message(err)}`);
+      return { ...said, intent: { ...said.intent, notes: [...said.intent.notes, "Whether this plan can be given now could not be checked: it is checked when you give it."] } };
+    }
   }
 
   // What the turn asked beyond an answer (a hiring request's plan, a draft) is settled, in a savepoint of the turn's end:

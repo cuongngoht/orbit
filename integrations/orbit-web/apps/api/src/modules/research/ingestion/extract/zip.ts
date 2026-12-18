@@ -38,8 +38,8 @@ export function readZipEntry(zip: Buffer, name: string, maxBytes: number): Buffe
     const entryName = zip.subarray(at + 46, at + 46 + nameLength).toString("utf8");
     at += 46 + nameLength + extraLength + commentLength;
     if (entryName !== name) continue;
-    if ((flags & 0x1) !== 0) throw new ExtractionError("The document is encrypted: research cannot read it.");
-    if (uncompressed > maxBytes) throw new ExtractionError(`The document's text part is larger than research reads (${Math.round(maxBytes / 1_048_576)} MB).`);
+    if ((flags & 0x1) !== 0) throw new ExtractionError("The document is encrypted: Orbit Web cannot read it.");
+    if (uncompressed > maxBytes) throw new ExtractionError(`The document's text part is larger than Orbit Web reads (${Math.round(maxBytes / 1_048_576)} MB).`);
     return inflated(zip, local, compressed, method, maxBytes);
   }
   return null;
@@ -51,11 +51,11 @@ function inflated(zip: Buffer, local: number, compressed: number, method: number
   if (start + compressed > zip.length) throw new ExtractionError("The ZIP archive is cut short.");
   const data = zip.subarray(start, start + compressed);
   if (method === 0) return Buffer.from(data);
-  if (method !== 8) throw new ExtractionError(`The ZIP archive uses a compression method research does not read (${method}).`);
+  if (method !== 8) throw new ExtractionError(`The ZIP archive uses a compression method Orbit Web does not read (${method}).`);
   try {
     return inflateRawSync(data, { maxOutputLength: maxBytes });
   } catch (err) {
     const tooLarge = (err as { code?: string }).code === "ERR_BUFFER_TOO_LARGE" || /maxOutputLength|too large/i.test(String((err as Error).message));
-    throw new ExtractionError(tooLarge ? `The document expands to more than research reads (${Math.round(maxBytes / 1_048_576)} MB).` : "The document's compressed data is damaged.");
+    throw new ExtractionError(tooLarge ? `The document expands to more than Orbit Web reads (${Math.round(maxBytes / 1_048_576)} MB).` : "The document's compressed data is damaged.");
   }
 }

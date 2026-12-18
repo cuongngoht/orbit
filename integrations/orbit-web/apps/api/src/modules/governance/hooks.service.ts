@@ -48,6 +48,7 @@ export class GovernanceHooks implements OnModuleInit {
     });
     this.hooks.onSignedIn(async (ctx, sessionId) => {
       await this.audit.record(ctx, { type: "auth.signed_in", outcome: "signed_in", data: { sessionId } });
+      if (ctx.accountId !== null) await this.revisions.syncDefaultIfUntouched(ctx.accountId);
     });
     this.hooks.onEnded(async (e) => {
       const ctx = systemContext("sign-in", e.accountId);

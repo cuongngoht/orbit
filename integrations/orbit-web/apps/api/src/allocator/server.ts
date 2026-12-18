@@ -3,7 +3,7 @@
 // secret (allocator-protocol.ts: method, path, time, a single-use nonce, the body's digest) or it is refused before its
 // body is even parsed. Bytes travel as base64. `GET /healthz` says only that the process answers.
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
-import { AllocatorError, NonceCache, OPERATIONS, toAllocatorError, verifySigned, type AllocatorApi, type Operation } from "../contexts/execution/infrastructure/sandbox/allocator-protocol.js";
+import { AllocatorError, NonceCache, OPERATIONS, toAllocatorError, verifySigned, wireExperienceFile, type AllocatorApi, type Operation } from "../contexts/execution/infrastructure/sandbox/allocator-protocol.js";
 
 // A 64 MiB file as base64, and the JSON around it.
 export const MAX_BODY_BYTES = 96 * 1024 * 1024;
@@ -14,6 +14,12 @@ const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === "obj
 function bytesOf(v: unknown, name: string): Buffer {
   if (typeof v !== "string" || v.length % 4 !== 0 || !BASE64.test(v)) throw new AllocatorError("bad_request", `${name} must be base64`);
   return Buffer.from(v, "base64");
+}
+
+// (0.8.2) A sync's transfer from the wire: its pack from base64 (the allocator checks the rest).
+function transferOf(v: unknown): { tip: string; shallow: string[]; pack: Buffer } {
+  if (!isRecord(v)) throw new AllocatorError("bad_request", "transfer must be an object");
+  return { tip: v.tip as string, shallow: v.shallow as string[], pack: bytesOf(v.base64, "transfer.base64") };
 }
 
 // The arguments of each operation, from the body; the allocator checks their values itself.
@@ -35,7 +41,7 @@ async function dispatch(api: AllocatorApi, op: Operation, a: Record<string, unkn
     case "prepareWorkspace":
       return api.prepareWorkspace(a.ids as never, s("assignmentId"), n("scratchMiB"));
     case "publishWorkspace":
-      return api.publishWorkspace(a.ids as never, s("assignmentId"), n("expectedDeskVersion"));
+      return api.publishWorkspace(a.ids as never, s("assignmentId"), n("expectedDeskVersion"), n("claim"));
     case "removeWorkspace":
       return api.removeWorkspace(a.ids as never, s("assignmentId"));
     case "listDesk":
@@ -46,6 +52,26 @@ async function dispatch(api: AllocatorApi, op: Operation, a: Record<string, unkn
     }
     case "cleanDesk":
       return api.cleanDesk(a.ids as never, a.order as never, n("expectedDeskVersion"));
+    case "putExperience": {
+      const data = bytesOf(a.base64, "base64");
+      delete a.base64;
+      return api.putExperience(a.ids as never, s("experienceId"), data);
+    }
+    case "readExperience":
+      return (await api.readExperience(a.ids as never, a.experienceIds as never)).map(wireExperienceFile);
+    case "removeExperience":
+      return api.removeExperience(a.ids as never, a.experienceIds as never);
+    case "syncRepository": {
+      const transfer = transferOf(a.transfer);
+      if (isRecord(a.transfer)) delete a.transfer.base64;
+      return api.syncRepository(a.ids as never, s("repositoryId"), s("branch"), n("quotaMiB"), transfer);
+    }
+    case "cloneRepositories":
+      return api.cloneRepositories(a.ids as never, s("assignmentId"), a.repositories as never, a.committer as never);
+    case "promoteRepository":
+      return api.promoteRepository(a.ids as never, s("assignmentId"), a.promotion as never, a.committer as never);
+    case "removeRepository":
+      return api.removeRepository(a.ids as never, s("repositoryId"));
     case "startAttempt":
       return api.startAttempt(a.spec as never);
     case "openAttempt":
@@ -60,9 +86,12 @@ async function dispatch(api: AllocatorApi, op: Operation, a: Record<string, unkn
       const bytes = await api.readFile(s("dispatchKey"), s("path"), n("maxBytes"));
       return bytes === null ? null : { base64: bytes.toString("base64") };
     }
-    case "writeFile":
-      await api.writeFile(s("dispatchKey"), s("path"), bytesOf(a.base64, "base64"));
+    case "writeFile": {
+      const data = bytesOf(a.base64, "base64");
+      delete a.base64;
+      await api.writeFile(s("dispatchKey"), s("path"), data);
       return null;
+    }
     case "list":
       return api.list(s("dispatchKey"), s("dir"), n("maxEntries"));
     case "usage":
@@ -83,53 +112,83 @@ async function dispatch(api: AllocatorApi, op: Operation, a: Record<string, unkn
   }
 }
 
-function reply(res: ServerResponse, status: number, body: unknown): void {
+function reply(res: ServerResponse, status: number, body: unknown, close = false): void {
   const text = JSON.stringify(body);
-  res.writeHead(status, { "content-type": "application/json", "content-length": Buffer.byteLength(text), "cache-control": "no-store" });
+  res.writeHead(status, {
+    "content-type": "application/json",
+    "content-length": Buffer.byteLength(text),
+    "cache-control": "no-store",
+    ...(close ? { connection: "close" } : {}),
+  });
   res.end(text);
 }
 
-function readBody(req: IncomingMessage): Promise<Buffer | null> {
+function readBody(req: IncomingMessage, maxBytes: number): Promise<Buffer | null> {
   return new Promise((resolve, reject) => {
     const chunks: Buffer[] = [];
     let size = 0;
+    let oversized = false;
     req.on("data", (c: Buffer) => {
+      if (oversized) return;
       size += c.length;
-      if (size > MAX_BODY_BYTES) {
-        resolve(null);
-        req.destroy();
+      if (size > maxBytes) {
+        oversized = true;
+        chunks.length = 0;
         return;
       }
       chunks.push(c);
     });
-    req.on("end", () => resolve(Buffer.concat(chunks)));
+    req.on("end", () => {
+      if (oversized) {
+        resolve(null);
+        return;
+      }
+      const out = Buffer.concat(chunks);
+      chunks.length = 0;
+      resolve(out);
+    });
     req.on("error", reject);
   });
 }
 
-export function allocatorServer(api: AllocatorApi, secret: string, log: (line: string) => void = () => undefined): Server {
+// Read, verify and parse the JSON body in its own scope so the raw Buffer can be reclaimed before long-running
+// operations (such as syncRepository) execute.
+async function readSignedArgs(
+  req: IncomingMessage,
+  url: string,
+  secret: string,
+  nonces: NonceCache,
+  maxBodyBytes: number,
+  log: (line: string) => void,
+): Promise<{ ok: true; args: Record<string, unknown> } | { ok: false; status: number; code: string; message: string; close?: boolean }> {
+  const body = await readBody(req, maxBodyBytes);
+  if (body === null) return { ok: false, status: 413, code: "bad_request", message: "the request is too large", close: true };
+  const why = verifySigned(secret, "POST", url, req.headers, body, nonces);
+  if (why !== null) {
+    log(`refused ${url}: ${why}`);
+    return { ok: false, status: 401, code: "unauthorized", message: why };
+  }
+  let args: unknown;
+  try {
+    args = JSON.parse(body.toString("utf8"));
+  } catch {
+    return { ok: false, status: 400, code: "bad_request", message: "the body must be JSON" };
+  }
+  if (!isRecord(args)) return { ok: false, status: 400, code: "bad_request", message: "the body must be a JSON object" };
+  return { ok: true, args };
+}
+
+export function allocatorServer(api: AllocatorApi, secret: string, log: (line: string) => void = () => undefined, maxBodyBytes = MAX_BODY_BYTES): Server {
   const nonces = new NonceCache();
   const handle = async (req: IncomingMessage, res: ServerResponse): Promise<void> => {
     const url = req.url ?? "";
     if (req.method === "GET" && url === "/healthz") return reply(res, 200, { ok: true });
     const m = /^\/v1\/([A-Za-z]{1,40})$/.exec(url);
     if (req.method !== "POST" || m === null || !(OPERATIONS as readonly string[]).includes(m[1] as string)) return reply(res, 404, { error: { code: "not_found", message: "no such operation" } });
-    const body = await readBody(req);
-    if (body === null) return reply(res, 413, { error: { code: "bad_request", message: "the request is too large" } });
-    const why = verifySigned(secret, "POST", url, req.headers, body, nonces);
-    if (why !== null) {
-      log(`refused ${url}: ${why}`);
-      return reply(res, 401, { error: { code: "unauthorized", message: why } });
-    }
-    let args: unknown;
+    const parsed = await readSignedArgs(req, url, secret, nonces, maxBodyBytes, log);
+    if (!parsed.ok) return reply(res, parsed.status, { error: { code: parsed.code, message: parsed.message } }, parsed.close === true);
     try {
-      args = JSON.parse(body.toString("utf8"));
-    } catch {
-      return reply(res, 400, { error: { code: "bad_request", message: "the body must be JSON" } });
-    }
-    if (!isRecord(args)) return reply(res, 400, { error: { code: "bad_request", message: "the body must be a JSON object" } });
-    try {
-      reply(res, 200, { result: await dispatch(api, m[1] as Operation, args) });
+      reply(res, 200, { result: await dispatch(api, m[1] as Operation, parsed.args) });
     } catch (err) {
       const e = toAllocatorError(err);
       if (e.code === "internal") log(`${m[1]} failed: ${e.message}`);

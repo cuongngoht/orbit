@@ -4,8 +4,8 @@
 import type { OpenedAttempt, RuntimePull } from "./runtime-security-wire.js";
 import { request } from "node:http";
 import type { UsageView } from "@orbit-web/contracts";
-import type { AreaState, AttemptEvidence, DeskCleaned, DeskCleanOrder, DeskListing, DeskRead, ExecRequest, ExecResult, FileEntry, HostCapabilities, ProvisionResult, SandboxIds } from "../../application/sandbox.port.js";
-import { AllocatorError, ERROR_STATUS, signedHeaders, type AllocatorApi, type AllocatorAttemptSpec, type AllocatorErrorCode, type AttemptRecord, type AttemptStatusRecord, type AttestRequest, type SessionRecord, type SessionSpec, type Operation, type PublishResult } from "./allocator-protocol.js";
+import type { AreaState, AttemptEvidence, DeskCleaned, DeskCleanOrder, DeskListing, DeskRead, ExecRequest, ExecResult, ExperienceFile, ExperiencePut, ExperienceRemoved, FileEntry, HostCapabilities, ProvisionResult, RepositoryClone, RepositoryCloned, RepositoryPromoted, RepositoryPromotion, RepositorySynced, RepositoryTransfer, SandboxIds } from "../../application/sandbox.port.js";
+import { AllocatorError, ERROR_STATUS, experienceFileOf, signedHeaders, type AllocatorApi, type AllocatorAttemptSpec, type AllocatorErrorCode, type AttemptRecord, type AttemptStatusRecord, type AttestRequest, type Committer, type SessionRecord, type SessionSpec, type Operation, type PublishResult, type WireExperienceFile, type WireTransfer } from "./allocator-protocol.js";
 
 const DEFAULT_TIMEOUT_MS = 15 * 60_000;
 const DESK_TIMEOUT_MS = 3 * 60_000;
@@ -77,8 +77,8 @@ export class AllocatorClient implements AllocatorApi {
     return this.call("prepareWorkspace", { ids, assignmentId, scratchMiB });
   }
 
-  publishWorkspace(ids: SandboxIds, assignmentId: string, expectedDeskVersion: number): Promise<PublishResult> {
-    return this.call("publishWorkspace", { ids, assignmentId, expectedDeskVersion });
+  publishWorkspace(ids: SandboxIds, assignmentId: string, expectedDeskVersion: number, claim: number): Promise<PublishResult> {
+    return this.call("publishWorkspace", { ids, assignmentId, expectedDeskVersion, claim });
   }
 
   removeWorkspace(ids: SandboxIds, assignmentId: string): Promise<{ gone: boolean; detail: string }> {
@@ -97,6 +97,37 @@ export class AllocatorClient implements AllocatorApi {
 
   cleanDesk(ids: SandboxIds, order: DeskCleanOrder, expectedDeskVersion: number): Promise<DeskCleaned> {
     return this.call("cleanDesk", { ids, order, expectedDeskVersion }, DESK_TIMEOUT_MS);
+  }
+
+  // (0.8.2) The notes an employee keeps: one storage worker each, like a look into the desk.
+  putExperience(ids: SandboxIds, experienceId: string, content: Buffer): Promise<ExperiencePut> {
+    return this.call("putExperience", { ids, experienceId, base64: content.toString("base64") }, DESK_TIMEOUT_MS);
+  }
+
+  async readExperience(ids: SandboxIds, experienceIds: readonly string[]): Promise<ExperienceFile[]> {
+    return (await this.call<WireExperienceFile[]>("readExperience", { ids, experienceIds }, DESK_TIMEOUT_MS)).map(experienceFileOf);
+  }
+
+  removeExperience(ids: SandboxIds, experienceIds: readonly string[]): Promise<ExperienceRemoved> {
+    return this.call("removeExperience", { ids, experienceIds }, DESK_TIMEOUT_MS);
+  }
+
+  // (0.8.2) An employee's managed repositories: one storage worker each (a sync's pack travels as base64).
+  syncRepository(ids: SandboxIds, repositoryId: string, branch: string, quotaMiB: number, transfer: RepositoryTransfer): Promise<RepositorySynced> {
+    const wire: WireTransfer = { tip: transfer.tip, shallow: transfer.shallow, base64: transfer.pack.toString("base64") };
+    return this.call("syncRepository", { ids, repositoryId, branch, quotaMiB, transfer: wire });
+  }
+
+  cloneRepositories(ids: SandboxIds, assignmentId: string, repositories: readonly RepositoryClone[], committer: Committer): Promise<RepositoryCloned[]> {
+    return this.call("cloneRepositories", { ids, assignmentId, repositories, committer });
+  }
+
+  promoteRepository(ids: SandboxIds, assignmentId: string, promotion: RepositoryPromotion, committer: Committer): Promise<RepositoryPromoted> {
+    return this.call("promoteRepository", { ids, assignmentId, promotion, committer });
+  }
+
+  removeRepository(ids: SandboxIds, repositoryId: string): Promise<{ gone: boolean; detail: string }> {
+    return this.call("removeRepository", { ids, repositoryId }, DESK_TIMEOUT_MS);
   }
 
   startAttempt(spec: AllocatorAttemptSpec): Promise<AttemptRecord> {

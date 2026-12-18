@@ -44,6 +44,15 @@ export const usesOf = (c: ConnectionFacts): ConnectionUses => connectionUses(c);
 // Whether an employee can run on it now -- the same answer the AI Connections page and Hire give (employeeReady).
 export const employeeUse = (c: ConnectionFacts | null): ConnectionUse => (c === null ? { ready: false, reason: "it has no AI connection", reasonCode: "not_connected" } : usesOf(c).employee);
 
+// The connection an employee's resolved execution runs on, picked from the account's connections as `ConnectionsReader.all`
+// lists them (by runtime, default first, oldest first): the one it names (none, when that one was removed), else its
+// runtime's default -- exactly what `get` and `defaultFor` answer one at a time. The office's snapshot and the claim path
+// pick the same one.
+export function connectionOf(all: readonly ConnectionFacts[], runtime: RuntimeKind, connectionId: string | null): ConnectionFacts | null {
+  if (connectionId !== null) return all.find((c) => c.id === connectionId) ?? null;
+  return all.find((c) => c.runtime === runtime) ?? null;
+}
+
 @Injectable()
 export class ConnectionsReader {
   constructor(@Inject(Db) private readonly db: Db) {}

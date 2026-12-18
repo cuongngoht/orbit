@@ -80,7 +80,7 @@ Every account governs its own workspaces, research, office, and policy revisions
 
 ### Runtime security (Tetragon)
 
-With [runtime security](integrations/orbit-web/README.md#runtime-security) enabled ([ADR 0063](docs/adr/0063-orbit-web-0-8-1-runtime-security.md)), Orbit Web probes the host's Tetragon eBPF/LSM sensor to verify what this host can actually observe and prevent (`observe.process`, `prevent.exec`, `scope.workload`, `observe.fileless`), exposes explicit shared-area execution controls, and tracks every running attempt.
+Runtime security is optional and off by default. With [runtime security](integrations/orbit-web/README.md#runtime-security) enabled ([ADR 0063](docs/adr/0063-orbit-web-0-8-1-runtime-security.md)), Orbit Web probes the host's Tetragon eBPF/LSM sensor to verify what this host can actually observe and prevent (`observe.process`, `prevent.exec`, `scope.workload`, `observe.fileless`), exposes explicit shared-area execution controls, and tracks every running attempt.
 
 ![Governance runtime security showing Tetragon host capability probes, controls, and live attempts](integrations/orbit-web/docs/images/runtime-security.png)
 
@@ -168,7 +168,8 @@ browser ── React + Fluent UI v9 ── HTTPS + SSE ──▶ Orbit Web (Nest
 
 The design, decision by decision: [ADR 0061 -- Orbit Web 0.8.0](docs/adr/0061-orbit-web-0-8-0.md), on top of
 [ADR 0060](docs/adr/0060-orbit-web-a-browser-host-around-the-official-clis.md) (Orbit Web as a browser host around the
-official CLIs).
+official CLIs), and [ADR 0064](docs/adr/0064-orbit-web-0-8-2-operational-hardening.md) for 0.8.2's operational hardening
+(company records, review-first scheduling, inherited access, persistent employee repositories).
 
 ## Run it
 
@@ -235,6 +236,7 @@ and [AGENTS.md](AGENTS.md), the rules every change to it is held to.
 | --- | --- |
 | [integrations/orbit-web/README.md](integrations/orbit-web/README.md) | The workplace in full: run it, use it, its security model |
 | [docs/adr/0061-orbit-web-0-8-0.md](docs/adr/0061-orbit-web-0-8-0.md) | The decisions behind Orbit Web 0.8.0 |
+| [docs/adr/0064-orbit-web-0-8-2-operational-hardening.md](docs/adr/0064-orbit-web-0-8-2-operational-hardening.md) | The decisions behind Orbit Web 0.8.2's operational hardening |
 | [docs/plugin.md](docs/plugin.md) | The plugin for AI coding hosts |
 | [docs/architecture.md](docs/architecture.md) | The plugin's architecture: layers, dependency direction, data |
 | [docs/adr/](docs/adr/) | Every architecture decision record |

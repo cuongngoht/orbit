@@ -125,7 +125,7 @@ describe("blocked assignment visibility, active vs waiting counts, and separated
     // 5. Needs me separates reviews and clarification requests.
     const inboxAll = (await b.get("/api/inbox?state=open")).body as Inbox;
     assert.equal(inboxAll.open, 2);
-    assert.deepEqual(inboxAll.counts, { total: 2, reviews: 1, clarifications: 1, other: 0 });
+    assert.deepEqual(inboxAll.counts, { total: 2, reviews: 1, clarifications: 1, other: 0, notices: 0 });
 
     const inboxReviews = (await b.get("/api/inbox?state=open&category=reviews")).body as Inbox;
     assert.equal(inboxReviews.items.length, 1);

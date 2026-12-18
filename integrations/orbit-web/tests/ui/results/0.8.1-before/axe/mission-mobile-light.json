@@ -1,0 +1,11 @@
+[
+  {
+    "id": "color-contrast",
+    "impact": "serious",
+    "help": "Elements must meet minimum color contrast ratio thresholds",
+    "nodes": 1,
+    "targets": [
+      ".___12h6m6c.f19gb1f4.fni485r > .___19amvyr.f1ctqxl6.fui-Badge > .___13f5pee.f165xgdd.ftuwxu6 > span:nth-child(2)"
+    ]
+  }
+]

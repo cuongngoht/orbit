@@ -1,12 +1,18 @@
 // ONE PROTECTED ACTION waiting for -- or decided by -- the account's owner: exactly what it is (the action's bound
 // parameters and their fingerprint), what it would change (read from Orbit Web's own copy of the repository, never the
 // agent's workspace), and the decision, which is the owner's alone (an agent never decides one). Approving binds the
-// fingerprint shown here; for a push, Orbit Web then pushes at once.
-import { Button, Dialog, DialogActions, DialogBody, DialogContent, DialogSurface, DialogTitle, MessageBar, MessageBarBody, Text, tokens } from "@fluentui/react-components";
+// fingerprint shown here; for a push, Orbit Web then pushes at once; for an external system's request or a trigger
+// rule's match (0.8.2), its mission is made at once; for a mail an employee proposed (0.8.2), the card shows the mail
+// itself, and Orbit Web hands it to its mailbox's provider once -- which never says it was delivered; for an accepted
+// result delivered outside the office (0.8.2), the card shows exactly what is sent where, and Orbit Web sends it once.
+import { Button, Dialog, DialogActions, DialogBody, DialogContent, DialogSurface, DialogTitle, Link, MessageBar, MessageBarBody, MessageBarTitle, Text, tokens } from "@fluentui/react-components";
 import type { ApprovalView } from "@orbit-web/contracts";
 import { useState } from "react";
-import { useI18n } from "../../i18n";
+import { officeHref } from "../../hooks/useHashRoute";
+import { useI18n, type MessageKey } from "../../i18n";
 import { errorText, send } from "../../services/api";
+import { DeliverySendDetail } from "./DeliverySendDetail";
+import { EmailSendDetail } from "./EmailSendDetail";
 import { Card, ErrorBar, Word, byWhom, useParts, when } from "./parts";
 
 const EMPLOYEE_PARAM_KEYS: Record<string, string> = {
@@ -15,15 +21,91 @@ const EMPLOYEE_PARAM_KEYS: Record<string, string> = {
   fromEmployeeId: "from employee",
 };
 
+// (0.8.2) The words of the parameters of an external system's request and of a trigger rule's match: what it asks for,
+// by name where the account has one.
+const INTAKE = "enterprise.mission.create";
+const AUTOMATION = "automation.execute";
+const EMAIL_SEND = "email.send";
+const DELIVERY_SEND = "delivery.send";
+const FACTORY_EXTERNAL_ACTIONS = new Set([
+  "repository.pull_request",
+  "repository.merge",
+  "deployment.staging",
+  "deployment.production",
+  "deployment.rollback",
+  "database.external.write",
+  "database.production.migrate",
+]);
+const PARAM_LABELS: Readonly<Record<string, MessageKey>> = {
+  requestId: "governance.approval.param.request",
+  executionId: "governance.approval.param.execution",
+  grant: "governance.approval.param.grant",
+  rule: "governance.approval.param.rule",
+  serviceAccount: "governance.approval.param.serviceAccount",
+  department: "governance.approval.param.department",
+  template: "governance.approval.param.template",
+  templateRevision: "governance.approval.param.templateRevision",
+  inputDigest: "governance.approval.param.inputDigest",
+  outboundId: "governance.approval.param.outboundId",
+  connection: "governance.approval.param.connection",
+  mailbox: "governance.approval.param.mailbox",
+  operation: "governance.approval.param.operation",
+  recipients: "governance.approval.param.recipients",
+  contentDigest: "governance.approval.param.contentDigest",
+  inReplyTo: "governance.approval.param.inReplyTo",
+  deliveryId: "governance.approval.param.delivery",
+  destination: "governance.approval.param.destination",
+  destinationRevision: "governance.approval.param.destinationRevision",
+  recipient: "governance.approval.param.recipient",
+  artifactDigest: "governance.approval.param.artifactDigest",
+  payloadDigest: "governance.approval.param.payloadDigest",
+};
+// What a parameter that holds nothing means, by its key: a mail that answers none (a push's parameter that holds nothing
+// is a branch the remote does not have yet).
+const NONE_WORDS: Readonly<Record<string, MessageKey>> = {
+  inReplyTo: "governance.approval.param.inReplyToNone",
+};
+
+// The names a card shows ids by: the account's employees, departments, service accounts, templates, automation grants,
+// trigger rules and delivery destinations.
+export interface ApprovalNames {
+  employees?: ReadonlyMap<string, string>;
+  departments?: ReadonlyMap<string, string>;
+  serviceAccounts?: ReadonlyMap<string, string>;
+  templates?: ReadonlyMap<string, string>;
+  grants?: ReadonlyMap<string, string>;
+  rules?: ReadonlyMap<string, string>;
+  destinations?: ReadonlyMap<string, string>;
+}
+
+const nameOf = (key: string, value: string, names: ApprovalNames, employeeNames?: ReadonlyMap<string, string>): string | undefined => {
+  if (key === "serviceAccount") return names.serviceAccounts?.get(value);
+  if (key === "department") return names.departments?.get(value);
+  if (key === "template") return names.templates?.get(value);
+  if (key === "grant") return names.grants?.get(value);
+  if (key === "rule") return names.rules?.get(value);
+  if (key === "destination") return names.destinations?.get(value);
+  return (employeeNames ?? names.employees)?.get(value);
+};
+
+// How carrying it out ended: the word the server keeps (0.8.2); an approval carried out before then has only its words,
+// and the one action carried out then was a push.
+const wentWell = (a: ApprovalView): boolean =>
+  a.result !== null && a.result !== undefined
+    ? a.result === "ok"
+    : (a.outcome ?? "").startsWith("pushed") || (a.outcome ?? "").startsWith("pending:dispatch_intent:");
+
 // `inline`: the card is already the confirmation (a chat's Push dialog), so approving asks nothing more.
 export function ApprovalCard({
   approval,
   employeeNames,
+  names = {},
   onChanged,
   inline = false,
 }: {
   approval: ApprovalView;
   employeeNames?: ReadonlyMap<string, string>;
+  names?: ApprovalNames;
   onChanged: (a: ApprovalView) => void;
   inline?: boolean;
 }) {
@@ -46,7 +128,20 @@ export function ApprovalCard({
       });
   };
   const p = approval.params;
-  const params = Object.entries(p).filter(([k]) => !["sourceRef", "sessionId"].includes(k));
+  const rawPatch = typeof p.patch === "string" && p.patch.length > 0 ? p.patch : null;
+  const rawLongBody = typeof p.body === "string" && p.body.length > 400 ? p.body : null;
+  const verifiedTree = typeof p.verifiedCandidateTree === "string" && p.verifiedCandidateTree.length > 0 ? p.verifiedCandidateTree : null;
+  const verificationSummary = typeof p.verificationSummary === "string" && p.verificationSummary.length > 0 ? p.verificationSummary : null;
+  const params = Object.entries(p).filter(
+    ([k]) =>
+      ![
+        "sourceRef",
+        "sessionId",
+        "patch",
+        ...(rawLongBody !== null ? ["body"] : []),
+        ...(verifiedTree !== null ? ["verifiedCandidateTree", "verificationSummary"] : []),
+      ].includes(k),
+  );
   const timingExtra =
     approval.state === "pending"
       ? t("governance.approval.waitsUntil", { at: when(approval.expiresAt) })
@@ -63,7 +158,7 @@ export function ApprovalCard({
       description={t("governance.approval.desc", {
         action: approval.action,
         askedAt: when(approval.requestedAt),
-        by: byWhom(approval.requestedBy, employeeNames),
+        by: byWhom(approval.requestedBy, employeeNames ?? names.employees, names),
         extra: timingExtra,
       })}
     >
@@ -71,8 +166,9 @@ export function ApprovalCard({
         <table aria-label={t("governance.approval.paramsAria")} style={{ width: "100%", borderCollapse: "collapse" }}>
           <tbody>
             {params.map(([k, v]) => {
-              const labelKey = EMPLOYEE_PARAM_KEYS[k] ?? k;
-              const resolvedName = typeof v === "string" ? employeeNames?.get(v) : undefined;
+              const label = PARAM_LABELS[k];
+              const labelKey = label !== undefined ? t(label) : (EMPLOYEE_PARAM_KEYS[k] ?? k);
+              const resolvedName = typeof v === "string" ? nameOf(k, v, names, employeeNames) : undefined;
               return (
                 <tr key={k}>
                   <td style={{ paddingRight: 14, paddingTop: 3, paddingBottom: 3, verticalAlign: "top", width: "120px" }}>
@@ -82,7 +178,7 @@ export function ApprovalCard({
                   </td>
                   <td style={{ paddingTop: 3, paddingBottom: 3 }}>
                     <Text size={200} className={resolvedName ? undefined : s.mono} title={resolvedName && typeof v === "string" ? v : undefined}>
-                      {v === null ? t("governance.approval.noneNewBranch") : (resolvedName ?? String(v))}
+                      {v === null ? t(NONE_WORDS[k] ?? "governance.approval.noneNewBranch") : (resolvedName ?? String(v))}
                     </Text>
                   </td>
                 </tr>
@@ -101,6 +197,15 @@ export function ApprovalCard({
           </tbody>
         </table>
       </div>
+      {verifiedTree !== null && (
+        <MessageBar intent="success">
+          <MessageBarBody>
+            <MessageBarTitle>Control-plane verified candidate</MessageBarTitle>
+            Verified tree <span className={s.codeChip}>{verifiedTree.slice(0, 12)}</span>
+            {verificationSummary ? ` · ${verificationSummary}` : ""}
+          </MessageBarBody>
+        </MessageBar>
+      )}
       {approval.change && (
         <>
           <Text size={200}>
@@ -111,9 +216,52 @@ export function ApprovalCard({
           {approval.change.diffstat && <pre className={s.pre}>{approval.change.diffstat}</pre>}
         </>
       )}
+      {rawLongBody !== null && (
+        <details>
+          <summary style={{ cursor: "pointer", fontSize: tokens.fontSizeBase200, color: tokens.colorNeutralForeground2 }}>
+            View pull request description ({rawLongBody.split("\n").length} lines)
+          </summary>
+          <pre className={s.pre} style={{ maxHeight: 280, overflowY: "auto", whiteSpace: "pre-wrap" }}>
+            {rawLongBody}
+          </pre>
+        </details>
+      )}
+      {rawPatch !== null && (
+        <details>
+          <summary style={{ cursor: "pointer", fontSize: tokens.fontSizeBase200, color: tokens.colorNeutralForeground2 }}>
+            View unified diff patch ({Math.max(1, Math.round(rawPatch.length / 1024))} KiB · {rawPatch.split("\n").length} lines)
+          </summary>
+          <pre className={s.pre} style={{ maxHeight: 360, overflowY: "auto" }}>
+            {rawPatch}
+          </pre>
+        </details>
+      )}
+      {approval.action === INTAKE && (
+        <Text size={200} className={s.muted}>
+          {t("governance.approval.intakeNote")}
+        </Text>
+      )}
+      {approval.action === AUTOMATION && (
+        <Text size={200} className={s.muted}>
+          {t("governance.approval.automationNote")}{" "}
+          {typeof p.executionId === "string" && (
+            <Link href={officeHref("automation", "history", p.executionId)}>{t("governance.approval.openExecution")}</Link>
+          )}
+        </Text>
+      )}
+      {approval.action === EMAIL_SEND && typeof p.outboundId === "string" && <EmailSendDetail outboundId={p.outboundId} />}
+      {approval.action === DELIVERY_SEND && typeof p.deliveryId === "string" && <DeliverySendDetail approval={approval} />}
+      {FACTORY_EXTERNAL_ACTIONS.has(approval.action) && (
+        <Text size={200} className={s.muted}>
+          Software Factory protected operation: approving atomically records a durable dispatch intent (separate from remote execution and readback reconciliation). If the candidate, target or policy moved, this stale proposal cannot be approved and requires a fresh replacement.
+        </Text>
+      )}
       {approval.outcome && (
-        <MessageBar intent={approval.outcome.startsWith("pushed") ? "success" : "warning"}>
-          <MessageBarBody>{approval.outcome}</MessageBarBody>
+        <MessageBar intent={wentWell(approval) ? "success" : "warning"}>
+          <MessageBarBody>
+            <MessageBarTitle>{wentWell(approval) ? t("governance.approval.resultOk") : t("governance.approval.resultFailed")}</MessageBarTitle>
+            {approval.outcome}
+          </MessageBarBody>
         </MessageBar>
       )}
       <ErrorBar text={error} />
@@ -146,10 +294,20 @@ export function ApprovalCard({
             <DialogTitle>{t("governance.approval.confirmTitle")}</DialogTitle>
             <DialogContent>
               <Text block>{approval.summary}.</Text>
-              <Text block size={200}>
+              <Text block size={200} style={{ marginTop: 8 }}>
                 {t("governance.approval.confirmBodyBefore")}
                 <span className={s.mono}>{approval.fingerprint}</span>
-                {t("governance.approval.confirmBodyAfter")}
+                {approval.action === "repository.push"
+                  ? t("governance.approval.confirmBodyAfter")
+                  : approval.action === INTAKE
+                    ? t("governance.approval.confirmIntake")
+                    : approval.action === AUTOMATION
+                      ? t("governance.approval.confirmAutomation")
+                      : approval.action === EMAIL_SEND
+                        ? t("governance.approval.confirmEmail")
+                        : approval.action === DELIVERY_SEND
+                          ? t("governance.approval.confirmDelivery")
+                          : t("governance.approval.confirmGeneric")}
               </Text>
             </DialogContent>
             <DialogActions>

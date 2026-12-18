@@ -3,8 +3,8 @@
 // credential is kept in the credential store, never in a setting, never said back by a route, never logged, and read only
 // by whoever asks that server, at that moment. A change is a signed-in person's of the account, the policy's to allow
 // (`connection.manage`), and recorded. A server whose first read fails is kept, saying why, so its sign-in can be put
-// right; a tool is allowed when it is first read only if the server marks it read-only, and a tool the server adds later
-// only once a person checks it.
+// right; adding a server opens company access by default and enables its discovered tools on first read until a person
+// restricts them in Access or Settings.
 import { createHash, randomUUID } from "node:crypto";
 import { HttpStatus, Inject, Injectable } from "@nestjs/common";
 import { CREDENTIAL_IN_CLEAR, MAX_MCP_SERVERS, checkAddMcpServer, checkUpdateMcpServer, type McpAuthInput, type McpAuthKind, type McpServerList, type McpServerView } from "@orbit-web/contracts";
@@ -12,6 +12,8 @@ import { accepted, ApiError, badRequest } from "../../common/errors.js";
 import type { Actor } from "../../contexts/shared/application/commands.js";
 import { AccountSettingsStore } from "../../infra/accounts/stores.js";
 import { CredentialStore } from "../../infra/connections/credentials.js";
+import { Db } from "../../infra/db/db.js";
+import { AccessHooks } from "../governance/access-hooks.js";
 import { AuditService } from "../governance/audit.service.js";
 import { PolicyService } from "../governance/policy.service.js";
 import { callMcpTool, listMcpTools, MCP_ADDRESS_POLICY, McpError, type McpAddressPolicy, type McpCallResult, type McpTarget, type McpToolInfo } from "./mcp-client.js";
@@ -77,6 +79,8 @@ export class McpRegistry {
     @Inject(MCP_ADDRESS_POLICY) private readonly addresses: McpAddressPolicy,
     @Inject(PolicyService) private readonly policy: PolicyService,
     @Inject(AuditService) private readonly audit: AuditService,
+    @Inject(Db) private readonly db: Db,
+    @Inject(AccessHooks) private readonly hooks: AccessHooks,
   ) {}
 
   async servers(accountId: string): Promise<StoredServer[]> {
@@ -91,16 +95,28 @@ export class McpRegistry {
   async add(actor: Actor, body: unknown): Promise<McpServerView> {
     const asked = accepted(checkAddMcpServer(body));
     const accountId = actor.command.orbitId;
-    return this.changing(accountId, async (servers) => {
+    const view = await this.changing(accountId, async (servers) => {
       if (servers.length >= MAX_MCP_SERVERS) throw badRequest(`An account keeps at most ${MAX_MCP_SERVERS} MCP servers.`);
       const slug = slugOf(asked.name, new Set(servers.map((s) => s.slug)));
       await this.allowed(actor, slug, "add");
       const id = randomUUID();
       const server: StoredServer = { id, name: asked.name, slug, url: asked.url, auth: this.keep(accountId, id, asked.auth, null), tools: [], allowed: [], readAt: null, readError: null, createdAt: new Date().toISOString(), createdBy: actor.command.actor };
       await this.read(server, true);
-      await this.audit.record(actor.governance, { type: "settings.privileged.changed", outcome: "authorized", data: { setting: `mcp_server.${slug}`, value: "added" } });
+      await this.db.tx(async () => {
+        await this.audit.holdChain(accountId);
+        await this.db.run(
+          `INSERT INTO workforce.access_rules (id, account_id, scope, department_id, employee_id, resource_kind, resource_id, mode, ceiling, branches, set_by, set_at)
+           VALUES ($1, $2, 'company', NULL, NULL, 'mcp_server', $3, 'READ_ONLY', NULL, ARRAY[]::text[], $4, now())
+           ON CONFLICT DO NOTHING`,
+          [randomUUID(), accountId, server.id, actor.command.actor],
+        );
+        await this.audit.record(actor.governance, { type: "settings.privileged.changed", outcome: "authorized", data: { setting: `mcp_server.${slug}`, value: "added" } });
+        await this.audit.record(actor.governance, { type: "office.access.changed", outcome: "done", data: { scope: "company", departmentId: null, employeeId: null, kind: "mcp_server", resourceId: server.id, before: "not set", after: "READ_ONLY" } });
+      });
       return { servers: [...servers, server], result: viewOf(server) };
     });
+    this.hooks.changed(accountId, { cause: "an MCP server was added" });
+    return view;
   }
 
   async update(actor: Actor, id: string, body: unknown): Promise<McpServerView> {
@@ -136,16 +152,21 @@ export class McpRegistry {
     });
   }
 
+  // A server removed takes with it what the company, its departments and its employees were let use of it (their access
+  // rules), and what a live attempt or a kept note rested on it is checked again.
   async remove(actor: Actor, id: string): Promise<McpServerList> {
     const accountId = actor.command.orbitId;
-    return this.changing(accountId, async (servers) => {
+    const list = await this.changing(accountId, async (servers) => {
       const server = this.found(servers, id);
       await this.allowed(actor, server.slug, "remove");
       this.credentials.remove(server.auth.ref);
       await this.audit.record(actor.governance, { type: "settings.privileged.changed", outcome: "narrowed", data: { setting: `mcp_server.${server.slug}`, value: "removed" } });
+      await this.db.run("DELETE FROM workforce.access_rules WHERE account_id = $1 AND resource_kind = 'mcp_server' AND resource_id = $2", [accountId, server.id]);
       const left = servers.filter((s) => s.id !== server.id);
       return { servers: left, result: { servers: left.map(viewOf) } };
     });
+    this.hooks.changed(accountId, { cause: "an MCP server was removed" });
+    return list;
   }
 
   // How Orbit Web reaches a server: its URL, and its credential as it is sent, read now.
@@ -155,8 +176,9 @@ export class McpRegistry {
     return { url: server.url, credential: server.auth.kind === "bearer" ? { header: "Authorization", value: `Bearer ${token}` } : { header: server.auth.header ?? "Authorization", value: token } };
   }
 
-  async call(server: StoredServer, tool: string, args: Record<string, unknown>): Promise<McpCallResult> {
-    return callMcpTool(this.targetOf(server), tool, args, { policy: this.addresses, ...CALL });
+  // `asked`: told just before the call is sent (McpOptions.asked).
+  async call(server: StoredServer, tool: string, args: Record<string, unknown>, asked?: () => void): Promise<McpCallResult> {
+    return callMcpTool(this.targetOf(server), tool, args, { policy: this.addresses, ...CALL, ...(asked === undefined ? {} : { asked }) });
   }
 
   private found(servers: StoredServer[], id: string): StoredServer {
@@ -179,12 +201,12 @@ export class McpRegistry {
     return { kind: auth.kind, header: auth.kind === "header" ? (auth.header ?? null) : null, ref };
   }
 
-  // Its tools, as the server says them now. First read: the read-only ones allowed. Later: what was allowed, while it
-  // still is a tool. A failure keeps what was read before, and says why.
+  // Its tools, as the server says them now. First read: all discovered tools allowed until narrowed. Later: what was
+  // allowed, while it still is a tool. A failure keeps what was read before, and says why.
   private async read(server: StoredServer, first: boolean): Promise<void> {
     try {
       const tools = await listMcpTools(this.targetOf(server), { policy: this.addresses, ...READ });
-      server.allowed = first ? tools.filter((t) => t.readOnly === true).map((t) => t.name) : server.allowed.filter((a) => tools.some((t) => t.name === a));
+      server.allowed = first ? tools.map((t) => t.name) : server.allowed.filter((a) => tools.some((t) => t.name === a));
       server.tools = tools;
       server.readAt = new Date().toISOString();
       server.readError = null;

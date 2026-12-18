@@ -75,6 +75,7 @@ export class AppointmentsService {
     const saved = await this.governance.command(actor, "appointment.appoint", id, async () => {
       await this.governance.authorize(actor, "office.roster.manage", `appointment:${req.role}`, { employee: req.employeeId, role: req.role, department: req.departmentId });
       await this.slotOpen(orbitId, slot);
+      await this.forbidFactoryAppointmentMutation(orbitId, slot, req.employeeId);
       const holder = await this.appointments.incumbent(orbitId, slot);
       if (holder !== null) throw conflictWith("appointment_conflict", `This ${ROLE_TEXT[req.role]} slot has an incumbent already: replace it, or end it first.`, { appointmentId: holder.id });
       const e = await this.appointable(orbitId, req.employeeId, slot);
@@ -101,6 +102,7 @@ export class AppointmentsService {
       const slot: Slot = { role: current.data.role, departmentId: current.data.departmentId };
       await this.governance.authorize(actor, "office.roster.manage", `appointment:${slot.role}`, { employee: req.employeeId, role: slot.role, department: slot.departmentId, replaces: id });
       await this.slotOpen(orbitId, slot);
+      await this.forbidFactoryAppointmentMutation(orbitId, slot, req.employeeId);
       const old = await this.locked(orbitId, id, expectedVersion);
       if (old.data.employeeId === req.employeeId) throw conflictWith("same_appointee", "That employee holds this appointment already.");
       const e = await this.appointable(orbitId, req.employeeId, slot);
@@ -154,14 +156,25 @@ export class AppointmentsService {
       if (grantee === null || grantee.data.employment === "archived" || grantee.data.employment === "deleted") throw missing("Employee");
       // A temporary assistant is its lead's for one mission: a standing grant names permanent employees only, either way.
       if (grantee.data.kind === "assistant") throw conflictWith("assistant_no_grant", `${grantee.data.name} is a temporary assistant, engaged for one mission: a delegation grant is a permanent employee's.`);
+      const granteeDept = grantee.data.departmentId === null ? null : await this.departments.get(orbitId, grantee.data.departmentId);
+      if (granteeDept?.systemKind === "SOFTWARE_FACTORY") {
+        throw conflictWith("factory_delegation_forbidden", "The Software Factory Engineer cannot hold delegation grants.");
+      }
       if (req.target.kind === "employee") {
         if (req.target.employeeId === employeeId) throw conflictWith("delegation_to_self", "An employee gives work to others, never to itself.");
         const target = await this.employees.get(orbitId, req.target.employeeId);
         if (target === null || target.data.employment === "archived" || target.data.employment === "deleted") throw missing("Colleague");
         if (target.data.kind === "assistant") throw conflictWith("assistant_no_grant", `${target.data.name} is a temporary assistant, engaged for one mission: only its lead gives it work, never a standing grant.`);
+        const targetDept = target.data.departmentId === null ? null : await this.departments.get(orbitId, target.data.departmentId);
+        if (targetDept?.systemKind === "SOFTWARE_FACTORY") {
+          throw conflictWith("factory_delegation_forbidden", "Delegation grants cannot target the Software Factory Engineer.");
+        }
       } else {
         const d = await this.departments.get(orbitId, req.target.departmentId, "share");
         if (d === null || d.archivedAt !== null) throw missing("Department");
+        if (d.systemKind === "SOFTWARE_FACTORY") {
+          throw conflictWith("factory_delegation_forbidden", "Delegation grants cannot target the Software Factory department.");
+        }
       }
       const at = new Date().toISOString();
       const g: DelegationGrantRecord = { id, orbitId, employeeId, target: req.target, state: "active", note: req.note, grantedBy: actor.command.actor, grantedAt: at, revokedBy: null, revokedAt: null, version: 1 };
@@ -188,6 +201,22 @@ export class AppointmentsService {
   }
 
   // ---- the rules a slot holds --------------------------------------------------------------------------------------
+
+  private async forbidFactoryAppointmentMutation(orbitId: string, slot: Slot, employeeId: string): Promise<void> {
+    if (slot.role === "manager" && slot.departmentId !== null) {
+      const dept = await this.departments.get(orbitId, slot.departmentId);
+      if (dept?.systemKind === "SOFTWARE_FACTORY") {
+        throw conflictWith("factory_managed_department", "Software Factory manager appointments are managed exclusively through Software Factory setup.");
+      }
+    }
+    const emp = await this.employees.get(orbitId, employeeId);
+    if (emp?.data.departmentId) {
+      const empDept = await this.departments.get(orbitId, emp.data.departmentId);
+      if (empDept?.systemKind === "SOFTWARE_FACTORY") {
+        throw conflictWith("factory_managed_department", "The Software Factory Engineer cannot hold another appointment.");
+      }
+    }
+  }
 
   // The slot exists and is locked for this command: an active company for its CEO, a department not archived for its
   // manager.

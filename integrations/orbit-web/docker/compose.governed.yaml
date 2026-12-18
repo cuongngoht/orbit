@@ -25,10 +25,10 @@
 # an account is given the strict default policy of this deployment when it first signs in.
 #
 #   orbit-allocator  AI employees' attempts, as in compose.yaml: the only holder of the Docker socket; two containers
-#                    per attempt (model plane, tool plane) from fixed images, a fixed mount list and the employee's
-#                    limits; the employees' storage with its quotas. On the private `control` network, answering Orbit
-#                    Web alone (signed requests); no published port. Needs `allocator.secret` beside this file and the
-#                    three employee images (see compose.yaml).
+#                    per attempt (model plane, tool plane) from this same unified image, a fixed mount list and the
+#                    employee's limits; the employees' storage with its quotas. On the private `control` network,
+#                    answering Orbit Web alone (signed requests); no published port. Needs `allocator.secret` beside
+#                    this file.
 #
 # A subscription connection is signed in from the operator's own terminal, with the unmodified official CLI:
 #   docker compose -f compose.governed.yaml exec orbit-web node /opt/orbit-web/apps/api/dist/cli/connect.js <connectionId>
@@ -38,7 +38,7 @@
 name: orbit-web-governed
 
 x-hardened: &hardened
-  image: ${ORBIT_WEB_IMAGE:-ghcr.io/cuongngoht/orbit-web:0.8.1}
+  image: ${ORBIT_WEB_IMAGE:-ghcr.io/cuongngoht/orbit-web:0.8.2}
   cap_drop:
     - ALL
   security_opt:
@@ -47,6 +47,10 @@ x-hardened: &hardened
 
 x-employees: &employees
   ORBIT_WEB_SANDBOX_PREFIX: orbit-web-governed
+  # Runtime security is off here (it needs docker/compose.runtime-security.yaml, which runs the sensor). A floor set in
+  # .env is still read by both services, so removing that file never lowers it in silence: a floor above disabled with
+  # no backend stops both from running employees' work, and says why, until the floor is set back to disabled.
+  ORBIT_WEB_RUNTIME_SECURITY_FLOOR: ${ORBIT_WEB_RUNTIME_SECURITY_FLOOR:-disabled}
   ORBIT_WEB_SANDBOX_HOST: orbit-web
   ORBIT_WEB_ALLOCATOR_SECRET_FILE: /run/secrets/orbit-allocator
 
@@ -121,7 +125,7 @@ services:
       ORBIT_WEB_MODEL_PLANE_CODEX_MEMORY: ${ORBIT_WEB_MODEL_PLANE_CODEX_MEMORY:-}
       ORBIT_WEB_MODEL_PLANE_AGY_CPU: ${ORBIT_WEB_MODEL_PLANE_AGY_CPU:-}
       ORBIT_WEB_MODEL_PLANE_AGY_MEMORY: ${ORBIT_WEB_MODEL_PLANE_AGY_MEMORY:-}
-      ORBIT_WEB_CONTROL_PLANE_LIMITS: "orbit-web:${ORBIT_WEB_CPUS:-1.0}:${ORBIT_WEB_MEMORY:-2g},orbit-agent:${ORBIT_WEB_AGENT_CPUS:-1.0}:${ORBIT_WEB_AGENT_MEMORY:-2g},postgres:${ORBIT_WEB_POSTGRES_CPUS:-0.5}:${ORBIT_WEB_POSTGRES_MEMORY:-768m},allocator:${ORBIT_WEB_ALLOCATOR_CPUS:-0.25}:${ORBIT_WEB_ALLOCATOR_MEMORY:-256m}"
+      ORBIT_WEB_CONTROL_PLANE_LIMITS: "orbit-web:${ORBIT_WEB_CPUS:-1.0}:${ORBIT_WEB_MEMORY:-2g},orbit-agent:${ORBIT_WEB_AGENT_CPUS:-1.0}:${ORBIT_WEB_AGENT_MEMORY:-2g},postgres:${ORBIT_WEB_POSTGRES_CPUS:-0.5}:${ORBIT_WEB_POSTGRES_MEMORY:-768m},allocator:${ORBIT_WEB_ALLOCATOR_CPUS:-0.25}:${ORBIT_WEB_ALLOCATOR_MEMORY:-512m}"
     secrets:
       - orbit-allocator
     depends_on:
@@ -185,9 +189,7 @@ services:
       <<: *employees
       ORBIT_WEB_DOCKER_SOCKET: /var/run/docker.sock
       ORBIT_WEB_ALLOCATOR_STATE_DIR: /var/lib/orbit-allocator
-      ORBIT_WEB_SANDBOX_IMAGE_WORKSTATION: ${ORBIT_WEB_WORKSTATION_IMAGE:-ghcr.io/cuongngoht/orbit-web-workstation:0.8.1}
-      ORBIT_WEB_SANDBOX_IMAGE_MODEL_PLANE: ${ORBIT_WEB_MODEL_PLANE_IMAGE:-ghcr.io/cuongngoht/orbit-web-model-plane:0.8.1}
-      ORBIT_WEB_SANDBOX_IMAGE_STORAGE_HELPER: ${ORBIT_WEB_STORAGE_HELPER_IMAGE:-ghcr.io/cuongngoht/orbit-web-storage-helper:0.8.1}
+      ORBIT_WEB_SANDBOX_IMAGE: ${ORBIT_WEB_IMAGE:-ghcr.io/cuongngoht/orbit-web:0.8.2}
       ORBIT_WEB_DATA_VOLUME: ${COMPOSE_PROJECT_NAME}_orbit-web-data
       # This project's Orbit Web container: connected to every attempt's two internal networks, their only other member.
       ORBIT_WEB_CONTROL_CONTAINER: ${COMPOSE_PROJECT_NAME}-orbit-web-1
@@ -212,7 +214,7 @@ services:
       timeout: 5s
       retries: 3
     cpus: ${ORBIT_WEB_ALLOCATOR_CPUS:-0.25}
-    mem_limit: ${ORBIT_WEB_ALLOCATOR_MEMORY:-256m}
+    mem_limit: ${ORBIT_WEB_ALLOCATOR_MEMORY:-512m}
     pids_limit: ${ORBIT_WEB_ALLOCATOR_PIDS:-256}
     stop_grace_period: 20s
 

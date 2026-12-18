@@ -5,19 +5,35 @@
 //
 // A question says who asked it -- read from its mission -- and, when it came from a part of a team, that its lead moved
 // it up: what reaches the person from below is only what is theirs to decide. Its words are the server's, plain text.
+//
+// ACCEPTED WORK ITS DESK COULD NOT TAKE (0.8.2) opens the employee's desk, where it is published or let go.
+//
+// NOTICES (0.8.2) are apart from the decisions: a report delivered to the owner is read and marked as read, never
+// decided, and never counted among what waits for a decision. A live re-read keeps the pages loaded and the place in the
+// list; another tab or category is another read, never shown under this one.
+//
+// THE TEAM'S REVIEWS (0.8.2): beside the owner's own decisions (all, or the reviews), the hand-ins the team's leads
+// review -- none waits for the owner, but each says why its review has not happened yet, and what the owner must decide
+// first if anything -- and how much new work is held back for them (PendingReviews.tsx).
 import { Badge, Button, Field, Link, MessageBar, MessageBarBody, Spinner, Tab, TabList, Text, Textarea, makeStyles, mergeClasses, shorthands, tokens } from "@fluentui/react-components";
 import { Clock16Regular } from "@fluentui/react-icons";
+import { FriendlyErrorText } from "../../components/FriendlyError";
 import { ShieldClearIcon } from "../../components/SectionIcons";
-import { INBOX_KIND_TEXT, type Inbox, type InboxCategory, type InboxCounts, type InboxItem, type MissionDetail } from "@orbit-web/contracts";
-import { useState } from "react";
-import type { OfficePage } from "../../hooks/useHashRoute";
+import { INBOX_CATEGORIES, INBOX_KIND_TEXT, NOTICE_KINDS, type ApprovalList, type ApprovalView, type Inbox, type InboxCategory, type InboxCounts, type InboxItem, type MissionDetail } from "@orbit-web/contracts";
+import { useEffect, useState } from "react";
+import { hrefOf, type OfficeGo, type OfficeKeep, type OfficeParams } from "../../hooks/useHashRoute";
 import { useResource } from "../../hooks/useResource";
 import { useI18n } from "../../i18n";
-import { errorText } from "../../services/api";
+import { get } from "../../services/api";
+import { ApprovalCard } from "../governance/ApprovalCard";
 import { office, useOfficeRead } from "./api";
+import { usePagedList } from "./pagedList";
 import { AsOf, Callout, EmptyState, ProblemBar, humanizeActor, useAction, useOfficeStyles, when } from "./parts";
+import { PendingReviewsPanel } from "./PendingReviews";
 
-type Go = (page: OfficePage, item?: string | null, tab?: string | null) => void;
+type Go = OfficeGo;
+
+const isNotice = (item: InboxItem): boolean => NOTICE_KINDS.includes(item.kind);
 
 const OPERATOR_COMMAND = "node dist/cli/governance.js budget set";
 
@@ -88,14 +104,24 @@ function Item({ item, go, onDone }: { item: InboxItem; go: Go; onDone: () => voi
       const a = m.assignments.find((x) => x.id === item.assignmentId) ?? m.assignments.find((x) => x.id === m.assignment.id);
       if (a) go("employee", a.employeeId, "resources");
     });
+  // Accepted work its desk could not take is published or let go on the employee's desk (Governance › Employee desks);
+  // when the work no longer names its employee, every desk is listed instead, each saying what is kept for it.
+  const openDesk = () =>
+    void act.run(async () => {
+      const m = await office.mission(item.missionId);
+      const a = m.assignments.find((x) => x.id === item.assignmentId);
+      window.location.hash = hrefOf({ view: { view: "governance", page: "desks", item: a?.employeeId ?? null }, settings: null });
+    });
   const open = item.state === "open";
+  const notice = isNotice(item);
   const canCommand = item.assignmentId !== null && version !== null;
-  const accent = !open ? s.accentClosed : item.kind === "unschedulable" || item.kind === "blocked" ? s.accentDanger : item.kind === "acceptance" ? s.accentImportant : s.accentWarning;
+  const accent = !open || notice ? s.accentClosed : item.kind === "unschedulable" || item.kind === "blocked" ? s.accentDanger : item.kind === "acceptance" ? s.accentImportant : s.accentWarning;
+  const acknowledge = () => void act.run(() => office.acknowledge(item.id)).then((ok) => ok && onDone());
   return (
     <li className={mergeClasses(o.card, s.cardAccent, accent)} aria-label={item.title}>
       <div className={o.between}>
         <div className={o.row}>
-          <Badge appearance="tint" color={item.kind === "unschedulable" || item.kind === "blocked" ? "danger" : item.kind === "acceptance" ? "important" : "warning"} style={{ borderRadius: "9999px" }}>
+          <Badge appearance="tint" color={notice ? "informative" : item.kind === "unschedulable" || item.kind === "blocked" ? "danger" : item.kind === "acceptance" ? "important" : "warning"} style={{ borderRadius: "9999px" }}>
             {INBOX_KIND_TEXT[item.kind]}
           </Badge>
           <Text weight="semibold" size={300} className={o.wrap}>
@@ -113,19 +139,22 @@ function Item({ item, go, onDone }: { item: InboxItem; go: Go; onDone: () => voi
           {question.movedUpBy !== null ? ` · ${question.movedUpBy === "" ? t("office.inbox.movedUpByItsLead") : t("office.inbox.movedUpBy", { lead: question.movedUpBy })}` : ""}
         </Text>
       )}
-      <Text size={300} className={o.wrap} style={{ whiteSpace: "pre-wrap" }}>
-        {item.reason}
-      </Text>
+      <FriendlyErrorText raw={item.reason} />
       {waiting && (
         <Callout tone="info" icon={<Clock16Regular />}>
           {t("office.inbox.waiting", { what: waiting })}
         </Callout>
       )}
+      {open && notice && (
+        <Text size={200} className={o.muted}>
+          {t("office.inbox.noticeNote")}
+        </Text>
+      )}
       {!open && (
         <div className={o.inset}>
           <Text size={200} className={o.muted}>
-            {item.state === "resolved" ? t("office.inbox.stateResolved") : item.state === "expired" ? t("office.inbox.stateExpired") : t("office.inbox.stateWithdrawn")} {when(item.resolvedAt)}
-            {item.resolution ? `: ${item.resolution}` : ""}
+            {notice && item.state === "resolved" ? t("office.inbox.stateRead") : item.state === "resolved" ? t("office.inbox.stateResolved") : item.state === "expired" ? t("office.inbox.stateExpired") : t("office.inbox.stateWithdrawn")} {when(item.resolvedAt)}
+            {item.resolution && !notice ? `: ${item.resolution}` : ""}
           </Text>
         </div>
       )}
@@ -170,6 +199,11 @@ function Item({ item, go, onDone }: { item: InboxItem; go: Go; onDone: () => voi
               {t("office.inbox.editResources")}
             </Button>
           )}
+          {open && item.kind === "desk_publication" && (
+            <Button className={o.touch} appearance="primary" disabled={act.busy} onClick={openDesk}>
+              {t("office.inbox.openDesk")}
+            </Button>
+          )}
           {open && item.kind === "blocked" && (
             <Button className={o.touch} appearance="primary" disabled={act.busy || !canCommand} onClick={() => command("retry")}>
               {t("office.mission.action.retry")}
@@ -178,6 +212,11 @@ function Item({ item, go, onDone }: { item: InboxItem; go: Go; onDone: () => voi
           {open && (item.kind === "unschedulable" || item.kind === "blocked") && (
             <Button className={o.touch} disabled={act.busy || !canCommand} onClick={() => command("cancel")}>
               {t("office.inbox.cancelWork")}
+            </Button>
+          )}
+          {open && notice && (
+            <Button className={o.touch} appearance="primary" disabled={act.busy} onClick={acknowledge}>
+              {t("office.inbox.markRead")}
             </Button>
           )}
         </div>
@@ -195,47 +234,41 @@ function countsOf(data: Inbox): InboxCounts {
   const openItems = data.items.filter((i) => i.state === "open");
   const reviews = openItems.filter((i) => i.kind === "acceptance").length;
   const clarifications = openItems.filter((i) => i.kind === "information").length;
+  const notices = openItems.filter((i) => NOTICE_KINDS.includes(i.kind)).length;
   const other = Math.max(0, data.open - reviews - clarifications);
-  return { total: data.open, reviews, clarifications, other };
+  return { total: data.open, reviews, clarifications, other, notices };
 }
 
+// Whether an open item belongs to a category: `all` is every decision, notices apart.
 function matchesCategory(item: InboxItem, category: InboxCategory): boolean {
+  if (category === "notices") return isNotice(item);
+  if (isNotice(item)) return false;
   if (category === "reviews") return item.kind === "acceptance";
   if (category === "clarifications") return item.kind === "information";
   if (category === "other") return item.kind !== "acceptance" && item.kind !== "information";
   return true;
 }
 
+const categoryOf = (v: string | undefined): InboxCategory => ((INBOX_CATEGORIES as readonly string[]).includes(v ?? "") ? (v as InboxCategory) : "all");
+
 function Items({ first, state, category, go, onDone }: { first: Inbox; state: "open" | "history"; category: InboxCategory; go: Go; onDone: () => void }) {
   const { t } = useI18n();
   const o = useOfficeStyles();
-  const [more, setMore] = useState<InboxItem[]>([]);
-  const [cursor, setCursor] = useState(first.nextCursor);
-  const [loading, setLoading] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const merged = [...first.items, ...more.filter((m) => !first.items.some((x) => x.id === m.id))];
-  const items = state === "open" && category !== "all" ? merged.filter((i) => matchesCategory(i, category)) : merged;
-  const loadMore = async () => {
-    setLoading(true);
-    setError(null);
-    try {
-      const next = await office.inbox(state, cursor, category);
-      setMore((x) => [...x, ...next.items]);
-      setCursor(next.nextCursor);
-    } catch (err) {
-      setError(errorText(err));
-    } finally {
-      setLoading(false);
-    }
-  };
+  const paged = usePagedList(first, {
+    itemsOf: (p: Inbox) => p.items,
+    cursorOf: (p: Inbox) => p.nextCursor,
+    fetchPage: (cursor, signal) => office.inbox(state, cursor, state === "open" ? category : "all", signal),
+    idOf: (i: InboxItem) => i.id,
+  });
+  const items = state === "open" ? paged.items.filter((i) => i.state !== "open" || matchesCategory(i, category)) : paged.items;
   return (
     <>
       {items.length === 0 ? (
         <EmptyState
           icon={<ShieldClearIcon size={22} />}
           tone="success"
-          title={state === "open" ? (category === "all" ? t("office.inbox.emptyOpenTitle") : t("office.inbox.emptyCategoryTitle")) : t("office.inbox.emptyHistoryTitle")}
-          body={state === "open" ? (category === "all" ? t("office.inbox.emptyOpenBody") : t("office.inbox.emptyCategoryBody")) : t("office.inbox.emptyHistoryBody")}
+          title={state === "open" ? (category === "all" ? t("office.inbox.emptyOpenTitle") : category === "notices" ? t("office.inbox.emptyNoticesTitle") : t("office.inbox.emptyCategoryTitle")) : t("office.inbox.emptyHistoryTitle")}
+          body={state === "open" ? (category === "all" ? t("office.inbox.emptyOpenBody") : category === "notices" ? t("office.inbox.emptyNoticesBody") : t("office.inbox.emptyCategoryBody")) : t("office.inbox.emptyHistoryBody")}
         />
       ) : (
         <ul className={o.list} aria-label={state === "open" ? t("office.inbox.listOpenAria") : t("office.inbox.listHistoryAria")}>
@@ -244,15 +277,15 @@ function Items({ first, state, category, go, onDone }: { first: Inbox; state: "o
           ))}
         </ul>
       )}
-      {error && (
+      {paged.error && (
         <MessageBar intent="error">
-          <MessageBarBody>{error}</MessageBarBody>
+          <MessageBarBody>{paged.error}</MessageBarBody>
         </MessageBar>
       )}
-      {cursor !== null && (
+      {paged.hasMore && (
         <div>
-          <Button disabled={loading} onClick={() => void loadMore()}>
-            {loading ? t("office.overview.loading") : t("office.overview.loadMore")}
+          <Button disabled={paged.loadingMore} onClick={paged.loadMore}>
+            {paged.loadingMore ? t("office.overview.loading") : t("office.overview.loadMore")}
           </Button>
         </div>
       )}
@@ -260,12 +293,57 @@ function Items({ first, state, category, go, onDone }: { first: Inbox; state: "o
   );
 }
 
-export function InboxPage({ go }: { go: Go }) {
+function PendingApprovalsPanel({ onDecided }: { onDecided: () => void }) {
+  const o = useOfficeStyles();
+  const pending = useResource<ApprovalView[]>(
+    (signal) =>
+      get<ApprovalList>("/api/governance/approvals?state=pending", signal)
+        .then((res) => (Array.isArray(res?.approvals) ? res.approvals : []))
+        .catch(() => []),
+    [],
+  );
+  const items = pending.data ?? [];
+  if (items.length === 0) return null;
+  return (
+    <section aria-labelledby="inbox-pending-approvals-heading" style={{ display: "flex", flexDirection: "column", gap: 10 }}>
+      <div className={o.between}>
+        <div className={o.row}>
+          <Text as="h2" id="inbox-pending-approvals-heading" size={400} weight="semibold" className={o.headingReset}>
+            Pending protected action approvals
+          </Text>
+          <Badge appearance="tint" color="warning">
+            {items.length}
+          </Badge>
+        </div>
+        <Link href={hrefOf({ view: { view: "governance", page: "approvals", item: null }, settings: null })}>
+          Open Governance → Approvals
+        </Link>
+      </div>
+      {items.map((a) => (
+        <ApprovalCard
+          key={a.id}
+          approval={a}
+          onChanged={() => {
+            void pending.reload();
+            onDecided();
+          }}
+        />
+      ))}
+    </section>
+  );
+}
+
+export function InboxPage({ go, keep, params = null }: { go: Go; keep?: OfficeKeep; params?: OfficeParams | null }) {
   const { t } = useI18n();
   const o = useOfficeStyles();
   const [state, setState] = useState<"open" | "history">("open");
-  const [category, setCategory] = useState<InboxCategory>("all");
-  const inbox = useOfficeRead<Inbox>(() => office.inbox(state, null, state === "open" ? category : "all"), [state, category], ["inbox", "missions"]);
+  const [category, setCategory] = useState<InboxCategory>(() => categoryOf(params?.category));
+  // The category shown is in the address, written in place: Back from a mission or a reload come back to it.
+  useEffect(() => {
+    keep?.({ category: category === "all" ? undefined : category });
+  }, [category, keep]);
+  // Another tab or category is another read: what is shown stays (the tabs and categories with it) until it answers.
+  const inbox = useOfficeRead<Inbox>((signal) => office.inbox(state, null, state === "open" ? category : "all", signal), [state, category], ["inbox", "missions"], null, { keepPrevious: true, versionOf: (i) => i.version });
   const counts = inbox.data !== null ? countsOf(inbox.data) : null;
   return (
     <div className={o.page}>
@@ -287,9 +365,9 @@ export function InboxPage({ go }: { go: Go }) {
             <Tab value="history">{t("office.inbox.tabHistory")}</Tab>
           </TabList>
         </div>
-        <AsOf at={inbox.data?.asOf ?? null} />
+        <AsOf at={inbox.data?.asOf ?? null} refreshError={inbox.refreshError} />
       </div>
-      {state === "open" && counts !== null && counts.total > 0 && (
+      {state === "open" && counts !== null && (counts.total > 0 || counts.notices > 0) && (
         <div className={o.row} role="group" aria-label={t("office.inbox.categoryAria")} style={{ gap: "6px", flexWrap: "wrap" }}>
           <Button size="small" appearance={category === "all" ? "primary" : "outline"} aria-pressed={category === "all"} onClick={() => setCategory("all")}>
             {t("office.inbox.catAll", { count: counts.total })}
@@ -305,9 +383,15 @@ export function InboxPage({ go }: { go: Go }) {
               {t("office.inbox.catOther", { count: counts.other })}
             </Button>
           )}
+          {(counts.notices > 0 || category === "notices") && (
+            <Button size="small" appearance={category === "notices" ? "primary" : "outline"} aria-pressed={category === "notices"} onClick={() => setCategory("notices")}>
+              {t("office.inbox.catNotices", { count: counts.notices })}
+            </Button>
+          )}
         </div>
       )}
-      {inbox.data === null ? (
+      {state === "open" && (category === "all" || category === "other") && <PendingApprovalsPanel onDecided={() => void inbox.reload()} />}
+      {inbox.data === null || !inbox.current ? (
         inbox.error ? (
           <MessageBar intent="error">
             <MessageBarBody>{inbox.error}</MessageBarBody>
@@ -316,8 +400,9 @@ export function InboxPage({ go }: { go: Go }) {
           <Spinner label={t("office.inbox.reading")} />
         )
       ) : (
-        <Items key={`${state}:${category}:${inbox.data.asOf}:${inbox.data.version}`} first={inbox.data} state={state} category={category} go={go} onDone={() => void inbox.reload()} />
+        <Items key={`${state}:${category}`} first={inbox.data} state={state} category={category} go={go} onDone={() => void inbox.reload()} />
       )}
+      {state === "open" && (category === "all" || category === "reviews") && <PendingReviewsPanel limit={5} go={go} />}
     </div>
   );
 }

@@ -1,7 +1,10 @@
 // THE SCHEMA, as numbered migrations. Each is applied once, in order, and remembered with the SHA-256 of its text
 // (orbit.schema_migrations, migrate.ts): a migration already applied is never applied again, and one whose
 // text changed after it was applied is refused at start -- a database is never quietly moved onto a schema nobody
-// wrote down. A change of schema is a NEW migration at the end, never an edit of one that shipped.
+// wrote down. A change of schema is a NEW migration at the end, never an edit of one that shipped -- save once: Orbit
+// Web 0.8.2 starts from an empty database (its owner's decision; nothing of an earlier release is migrated), and its
+// initial migration no longer makes the deliveries table, which 0.8.2 makes beside its destinations (v15). A database an
+// earlier release made is refused at start, saying how to start afresh (migrate.ts).
 //
 // Three schemas, one per domain, each reached by its unqualified names (the connection's search path):
 //
@@ -21,7 +24,10 @@
 // pgvector is enabled (the `vector` type, cosine distance) and checked at every start; nothing stores a vector yet.
 //
 //   workforce   the virtual office: departments, employees and their Personal Sandboxes, missions, assignments and
-//               reservations, runs, resources, handoffs and artifacts, decisions, the outbox, schedules, deliveries
+//               reservations, runs, resources, handoffs and artifacts, decisions, the outbox, schedules
+//
+// Later releases add a schema per domain (executive, security, enterprise, automation, email, delivery, records), each in
+// the migration that introduces it.
 
 export interface Migration {
   version: number;
@@ -879,7 +885,7 @@ CREATE TABLE app.plugin_grants (
 -- THE VIRTUAL OFFICE (workforce): offices, departments, employees and their Personal Sandboxes; missions, assignments,
 -- the reservation that makes "one employee, one held assignment" a fact of the database; runs (attempts) with their
 -- lease and fence; handoffs and artifacts; resources (capacity, budgets, compute reservations); the outbox journal and
--- consumers' inbox; idempotency keys; decisions (Needs me); schedules, occurrences and deliveries.
+-- consumers' inbox; idempotency keys; decisions (Needs me); schedules and occurrences (their deliveries: delivery.*).
 -- Every row carries its account, and every child is held to its parent's account by a composite foreign key.
 -- ===================================================================================================================
 
@@ -906,21 +912,43 @@ CREATE TABLE workforce.offices (
 );
 
 -- defaults: its execution defaults (above the company's); manager_revision: the counter its manager appointments are
--- numbered by.
+-- numbered by; responsibilities: what the department is for, in a person's words (what the CEO routes work by);
+-- system_kind: server-owned stable identity for built-in departments (NULL for ordinary business departments).
 CREATE TABLE workforce.departments (
   id uuid PRIMARY KEY,
   account_id uuid NOT NULL REFERENCES app.accounts (id),
   name text NOT NULL,
   position integer NOT NULL DEFAULT 0,
+  responsibilities text NOT NULL DEFAULT '' CHECK (length(responsibilities) <= 2000),
+  system_kind text CHECK (system_kind IN ('SOFTWARE_FACTORY')),
   defaults jsonb NOT NULL DEFAULT '{}' CONSTRAINT department_defaults_object CHECK (jsonb_typeof(defaults) = 'object'),
   manager_revision integer NOT NULL DEFAULT 0,
   archived_at timestamptz,
   created_at timestamptz NOT NULL,
   updated_at timestamptz NOT NULL,
   version integer NOT NULL DEFAULT 1,
-  UNIQUE (account_id, id)
+  UNIQUE (account_id, id),
+  CONSTRAINT system_department_never_archived CHECK (system_kind IS NULL OR archived_at IS NULL)
 );
 CREATE UNIQUE INDEX department_names ON workforce.departments (account_id, lower(name)) WHERE archived_at IS NULL;
+CREATE UNIQUE INDEX one_system_department_per_kind ON workforce.departments (account_id, system_kind) WHERE system_kind IS NOT NULL;
+CREATE FUNCTION workforce.system_department_protected() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+  IF TG_OP = 'DELETE' THEN
+    IF OLD.system_kind IS NOT NULL THEN
+      RAISE EXCEPTION 'built-in department % (%) cannot be deleted', OLD.id, OLD.system_kind USING ERRCODE = 'P0001';
+    END IF;
+    RETURN OLD;
+  END IF;
+  IF NEW.system_kind IS DISTINCT FROM OLD.system_kind THEN
+    RAISE EXCEPTION 'department % system_kind is immutable', OLD.id USING ERRCODE = 'P0001';
+  END IF;
+  IF OLD.system_kind IS NOT NULL AND NEW.archived_at IS NOT NULL THEN
+    RAISE EXCEPTION 'built-in department % (%) cannot be archived', OLD.id, OLD.system_kind USING ERRCODE = 'P0001';
+  END IF;
+  RETURN NEW;
+END $$;
+CREATE TRIGGER system_department_protected BEFORE UPDATE OR DELETE ON workforce.departments FOR EACH ROW EXECUTE FUNCTION workforce.system_department_protected();
 
 CREATE TABLE workforce.employees (
   id uuid PRIMARY KEY,
@@ -1116,6 +1144,9 @@ CREATE TABLE workforce.missions (
   deadline timestamptz,
   priority integer NOT NULL DEFAULT 5,
   plan_revision integer NOT NULL DEFAULT 1,
+  -- (0.8.2) A mission given from a CEO's plan of several departments: the departments the owner confirmed, each with its
+  -- contribution and deliverable -- its root gives parts only to these. NULL: no such plan.
+  delegation jsonb CONSTRAINT mission_delegation CHECK (delegation IS NULL OR jsonb_typeof(delegation -> 'departments') = 'array'),
   schedule_id uuid,
   occurrence_id uuid,
   created_at timestamptz NOT NULL,
@@ -1176,6 +1207,8 @@ CREATE UNIQUE INDEX one_root_per_mission ON workforce.assignments (account_id, m
 CREATE INDEX assignments_queue ON workforce.assignments (account_id, employee_id, priority DESC, eligible_at, id) WHERE state = 'QUEUED';
 CREATE INDEX assignments_by_mission ON workforce.assignments (account_id, mission_id);
 CREATE INDEX assignments_by_employee ON workforce.assignments (account_id, employee_id, updated_at DESC);
+-- An employee's latest accepted assignment: its next attempt waits until that one reached the desk (0.8.2).
+CREATE INDEX assignments_completed ON workforce.assignments (account_id, employee_id, finished_at DESC) WHERE state = 'COMPLETED';
 CREATE TRIGGER assignments_account_fixed BEFORE UPDATE ON workforce.assignments FOR EACH ROW EXECUTE FUNCTION app.account_never_moves();
 
 -- THE RESERVATION: an employee holds at most ONE assignment (the primary key), an assignment is held by at most one
@@ -1247,19 +1280,53 @@ CREATE TRIGGER assignment_holder_moves BEFORE UPDATE OF employee_id ON workforce
 -- An ACCEPTED assignment's workspace, published to its employee's desk once (this row is that "once"). The next attempt
 -- of the employee is prepared only after every accepted workspace of its reached the desk, so its next work starts from
 -- what was accepted (its toolbox included).
+-- publishing: CLAIMED before the provider is asked -- committed first, settled by what the provider answered in a
+-- transaction of its own -- so an answer that is lost (a crash, a timeout) leaves a claim that is asked again (a provider
+-- answers a retry of one publish as it did), never a tree let go after it may have reached the desk. One claim per
+-- employee at a time. tries and last_error: what asking it cost so far.
+-- kept: the provider REFUSED it -- the desk's quota cannot hold it, the desk moved since the tree was made from it, the
+-- tree holds what its own employee cannot read, or its publish failed before it wrote the desk (or the desk is frozen,
+-- its employee archived) -- so the employee's next work waits until the owner publishes it again (for the quota or a
+-- failure) or lets it go (0.8.2). not_published: nothing was left to publish. let_go: a person let it go, or its desk was
+-- deleted. version: the claim -- what an answer of the desk is settled against.
 CREATE TABLE workforce.desk_publications (
   account_id uuid NOT NULL,
   assignment_id uuid NOT NULL,
   employee_id uuid NOT NULL,
-  published boolean NOT NULL,
-  desk_version integer NOT NULL,
+  state text NOT NULL CHECK (state IN ('publishing', 'published', 'kept', 'let_go', 'not_published')),
+  refusal text CHECK (refusal IN ('moved', 'quota', 'unreadable', 'failed', 'no_workspace')),
+  -- What the desk held once it was published: a digest of every file's path and content (sha-256, hex).
+  digest text CHECK (digest ~ '^[0-9a-f]{64}$'),
+  desk_version integer NOT NULL CHECK (desk_version >= 0),
   changed jsonb NOT NULL,
-  reason text,
+  changed_total integer NOT NULL CHECK (changed_total >= 0),
+  reason text CHECK (length(reason) <= 1000),
   at timestamptz NOT NULL,
+  -- The owner who published a kept tree (asked it again) or let it go, and when.
+  decided_by text,
+  decided_at timestamptz,
+  tries integer NOT NULL DEFAULT 0 CHECK (tries >= 0),
+  last_error text CHECK (length(last_error) <= 1000),
+  version integer NOT NULL DEFAULT 1,
   PRIMARY KEY (account_id, assignment_id),
   FOREIGN KEY (account_id, assignment_id) REFERENCES workforce.assignments (account_id, id),
-  FOREIGN KEY (account_id, employee_id) REFERENCES workforce.employees (account_id, id)
+  FOREIGN KEY (account_id, employee_id) REFERENCES workforce.employees (account_id, id),
+  CONSTRAINT desk_publication_digest CHECK ((state = 'published') = (digest IS NOT NULL)),
+  CONSTRAINT desk_publication_reason CHECK ((refusal IS NULL) = (reason IS NULL)),
+  CONSTRAINT desk_publication_decided CHECK ((decided_by IS NULL) = (decided_at IS NULL)),
+  CONSTRAINT desk_publication_tried CHECK (state = 'publishing' OR last_error IS NULL),
+  CONSTRAINT desk_publication_refusal CHECK (
+    (state = 'publishing' AND refusal IS NULL AND decided_by IS NULL)
+    OR (state = 'publishing' AND refusal IN ('quota', 'failed') AND decided_by IS NOT NULL)
+    OR (state = 'kept' AND refusal IN ('moved', 'quota', 'unreadable', 'failed') AND decided_by IS NULL)
+    OR (state = 'let_go' AND decided_by IS NOT NULL)
+    OR (state = 'not_published' AND refusal = 'no_workspace' AND decided_by IS NULL)
+    OR (state = 'published' AND refusal IS NULL AND decided_by IS NULL)
+    OR (state = 'published' AND refusal IN ('quota', 'failed') AND decided_by IS NOT NULL))
 );
+CREATE INDEX desk_publications_held ON workforce.desk_publications (account_id, employee_id) WHERE state IN ('publishing', 'kept');
+CREATE UNIQUE INDEX desk_publications_one_claim ON workforce.desk_publications (account_id, employee_id) WHERE state = 'publishing';
+CREATE TRIGGER desk_publications_account_fixed BEFORE UPDATE ON workforce.desk_publications FOR EACH ROW EXECUTE FUNCTION app.account_never_moves();
 
 -- A RUN: one attempt of an assignment, from the durable intent (requested) to its end. Its lease says which worker
 -- drives it and until when; its fence is the assignment's at the attempt, and a result under an older fence is refused.
@@ -1291,6 +1358,10 @@ CREATE TABLE workforce.runs (
   -- Why this attempt was started: claimed, a revision, an answer, a question of its team to answer, its team to review,
   -- a resume, a retry.
   wake_reason text,
+  -- The same, typed when it is asked for, and the class admission orders it by (contracts/scheduling.ts): written once,
+  -- never changed.
+  purpose text NOT NULL CHECK (purpose IN ('work', 'review', 'integration', 'answer', 'revision', 'information', 'resume', 'retry', 'recovery')),
+  scheduling_class text NOT NULL CHECK (scheduling_class IN ('SECURITY_RECOVERY', 'REVIEW', 'REVISION_UNBLOCK', 'FINALIZATION_PUBLICATION', 'EXISTING_WORK_CONTINUATION', 'NEW_WORK', 'BACKGROUND')),
   started_at timestamptz,
   ended_at timestamptz,
   detail text,
@@ -1391,7 +1462,7 @@ CREATE TABLE workforce.budgets (
 -- Storage per category and owner: what is committed (a quota) and what is used (measured), with how it is enforced.
 CREATE TABLE workforce.storage_usage (
   account_id uuid NOT NULL REFERENCES app.accounts (id),
-  category text NOT NULL CHECK (category IN ('desk', 'cache', 'team', 'scratch', 'artifacts', 'research', 'logs')),
+  category text NOT NULL CHECK (category IN ('desk', 'cache', 'team', 'scratch', 'artifacts', 'research', 'logs', 'repositories')),
   owner_ref text NOT NULL,
   committed_mib bigint NOT NULL DEFAULT 0 CHECK (committed_mib >= 0),
   used_mib bigint,
@@ -1493,7 +1564,7 @@ CREATE TRIGGER artifact_fixed BEFORE UPDATE ON workforce.artifacts FOR EACH ROW 
 CREATE TABLE workforce.decisions (
   id uuid PRIMARY KEY,
   account_id uuid NOT NULL,
-  kind text NOT NULL CHECK (kind IN ('acceptance', 'information', 'external_action', 'reconciliation', 'delivery_channel', 'unschedulable', 'blocked', 'report')),
+  kind text NOT NULL CHECK (kind IN ('acceptance', 'information', 'external_action', 'reconciliation', 'delivery_channel', 'unschedulable', 'blocked', 'report', 'desk_publication', 'record_publication')),
   state text NOT NULL CHECK (state IN ('open', 'resolved', 'expired', 'withdrawn')),
   mission_id uuid NOT NULL,
   assignment_id uuid,
@@ -1607,23 +1678,86 @@ CREATE TABLE workforce.team_room_changes (
 );
 CREATE INDEX team_room_changes_by_room ON workforce.team_room_changes (account_id, room_id, path, seq);
 
--- What an employee (or a mission) may do with an external connection, typed, scoped, revocable.
-CREATE TABLE workforce.connection_grants (
+-- WHAT THE COMPANY'S EMPLOYEES MAY USE (0.8.2). Read live by ONE resolver (contexts/workforce/domain/access.ts), in
+-- one order: the company's mandatory restrictions and ceiling, its default, the employee's department, the employee's
+-- own restriction or exception -- never copied into the employees below, so a new employee holds its department's access
+-- at once and a transferred one loses the old department's.
+--
+-- workforce.repository_catalog: the repositories the company registered, each as its connector listed it then (one
+-- entry per repository; archived, nobody holds it and its rules are gone). Registering grants nobody anything.
+CREATE TABLE workforce.repository_catalog (
   id uuid PRIMARY KEY,
   account_id uuid NOT NULL REFERENCES app.accounts (id),
-  grantee_kind text NOT NULL CHECK (grantee_kind IN ('employee', 'mission')),
-  grantee_id uuid NOT NULL,
-  operation text NOT NULL,
-  scope jsonb NOT NULL,
-  expires_at timestamptz,
-  revoked_at timestamptz,
+  source text NOT NULL CHECK (source IN ('github', 'azure')),
+  external_id text NOT NULL CHECK (length(external_id) BETWEEN 1 AND 300),
+  full_name text NOT NULL CHECK (length(full_name) BETWEEN 1 AND 600),
+  owner text NOT NULL,
+  project text,
+  name text NOT NULL,
+  default_branch text,
+  registered_by text NOT NULL,
+  registered_at timestamptz NOT NULL,
+  archived_by text,
+  archived_at timestamptz,
+  version integer NOT NULL DEFAULT 1 CHECK (version >= 1),
+  UNIQUE (account_id, id),
+  UNIQUE (account_id, source, external_id),
+  CHECK ((archived_by IS NULL) = (archived_at IS NULL))
+);
+CREATE TRIGGER repository_catalog_account_fixed BEFORE UPDATE ON workforce.repository_catalog FOR EACH ROW EXECUTE FUNCTION app.account_never_moves();
+
+-- workforce.access_rules: one rule per scope and resource -- the company's (its default for everybody, its ceiling, the
+-- branches it protects), a department's, an employee's (a restriction, or an exception up to the ceiling). A resource is
+-- a catalog entry, an MCP server the account registered, or a mailbox connection. A rule that says nothing (INHERIT and
+-- no branches) is never kept: the row goes, and the audit keeps what it was.
+CREATE TABLE workforce.access_rules (
+  id uuid PRIMARY KEY,
+  account_id uuid NOT NULL REFERENCES app.accounts (id),
+  scope text NOT NULL CHECK (scope IN ('company', 'department', 'employee')),
+  department_id uuid,
+  employee_id uuid,
+  resource_kind text NOT NULL CHECK (resource_kind IN ('repository', 'mcp_server', 'mailbox', 'database', 'pipeline', 'environment')),
+  resource_id uuid NOT NULL,
+  mode text NOT NULL CHECK (mode IN ('INHERIT', 'NO_ACCESS', 'READ_ONLY', 'READ_WRITE')),
+  ceiling text CHECK (ceiling IN ('NO_ACCESS', 'READ_ONLY', 'READ_WRITE')),
+  branches text[] NOT NULL DEFAULT '{}' CHECK (cardinality(branches) <= 20 AND array_position(branches, NULL) IS NULL),
+  set_by text NOT NULL,
+  set_at timestamptz NOT NULL,
+  version integer NOT NULL DEFAULT 1 CHECK (version >= 1),
+  UNIQUE (account_id, id),
+  FOREIGN KEY (account_id, department_id) REFERENCES workforce.departments (account_id, id),
+  FOREIGN KEY (account_id, employee_id) REFERENCES workforce.employees (account_id, id),
+  CHECK ((scope = 'department') = (department_id IS NOT NULL)),
+  CHECK ((scope = 'employee') = (employee_id IS NOT NULL)),
+  CHECK (scope = 'company' OR ceiling IS NULL),
+  CHECK (scope <> 'company' OR mode <> 'INHERIT'),
+  CHECK (mode <> 'INHERIT' OR cardinality(branches) > 0),
+  CHECK (resource_kind = 'repository' OR cardinality(branches) = 0)
+);
+CREATE UNIQUE INDEX access_rules_one ON workforce.access_rules (account_id, scope, coalesce(department_id, employee_id, '00000000-0000-0000-0000-000000000000'::uuid), resource_kind, resource_id);
+CREATE INDEX access_rules_by_resource ON workforce.access_rules (account_id, resource_kind, resource_id);
+CREATE TRIGGER access_rules_account_fixed BEFORE UPDATE ON workforce.access_rules FOR EACH ROW EXECUTE FUNCTION app.account_never_moves();
+
+-- workforce.mission_repositories: the repositories a mission's work may clone, each a catalog entry at a branch (null:
+-- its default branch), in the order asked -- what its attempts are handed, within what their employee may read when they
+-- start.
+CREATE TABLE workforce.mission_repositories (
+  account_id uuid NOT NULL REFERENCES app.accounts (id),
+  mission_id uuid NOT NULL,
+  position integer NOT NULL CHECK (position >= 0),
+  repository_id uuid NOT NULL,
+  branch text CHECK (length(branch) BETWEEN 1 AND 200),
   created_by text NOT NULL,
   created_at timestamptz NOT NULL,
-  version integer NOT NULL DEFAULT 1,
-  UNIQUE (account_id, id)
+  PRIMARY KEY (account_id, mission_id, position),
+  UNIQUE (account_id, mission_id, repository_id),
+  FOREIGN KEY (account_id, mission_id) REFERENCES workforce.missions (account_id, id),
+  FOREIGN KEY (account_id, repository_id) REFERENCES workforce.repository_catalog (account_id, id)
 );
+CREATE INDEX mission_repositories_by_repository ON workforce.mission_repositories (account_id, repository_id);
+CREATE TRIGGER mission_repositories_account_fixed BEFORE UPDATE ON workforce.mission_repositories FOR EACH ROW EXECUTE FUNCTION app.account_never_moves();
 
--- SCHEDULES: the rule that makes recurring work, its revisions, the periods it made (one per period), and deliveries.
+-- SCHEDULES: the rule that makes recurring work, its revisions, and the periods it made (one per period).
 CREATE TABLE workforce.schedules (
   id uuid PRIMARY KEY,
   account_id uuid NOT NULL,
@@ -1672,28 +1806,6 @@ CREATE TABLE workforce.occurrences (
   UNIQUE (account_id, schedule_id, period_key),
   FOREIGN KEY (account_id, schedule_id) REFERENCES workforce.schedules (account_id, id),
   FOREIGN KEY (account_id, mission_id) REFERENCES workforce.missions (account_id, id)
-);
-
-CREATE TABLE workforce.deliveries (
-  id uuid PRIMARY KEY,
-  account_id uuid NOT NULL,
-  mission_id uuid NOT NULL,
-  handoff_id uuid NOT NULL,
-  digest text NOT NULL,
-  recipient jsonb NOT NULL,
-  state text NOT NULL CHECK (state IN ('PENDING_CHANNEL', 'PENDING', 'SENDING', 'SENT', 'NEEDS_RECONCILIATION', 'FAILED')),
-  attempts integer NOT NULL DEFAULT 0,
-  receipt text,
-  detail text,
-  idempotency_key text NOT NULL,
-  next_attempt_at timestamptz,
-  created_at timestamptz NOT NULL,
-  updated_at timestamptz NOT NULL,
-  version integer NOT NULL DEFAULT 1,
-  UNIQUE (account_id, id),
-  UNIQUE (account_id, idempotency_key),
-  FOREIGN KEY (account_id, mission_id) REFERENCES workforce.missions (account_id, id),
-  FOREIGN KEY (account_id, handoff_id) REFERENCES workforce.handoffs (account_id, id)
 );
 
 -- An INCUMBENT appointment (active or suspended) stays true to its employee and its slot, checked at commit whatever
@@ -1921,6 +2033,9 @@ CREATE TABLE executive.messages (
   proposal jsonb,
   proposal_state text CHECK (proposal_state IN ('open', 'given', 'dismissed')),
   proposal_note text,
+  -- (0.8.2) What a CEO's answer is (domain/intent.ts): its kind, the records, missions and departments it names (their
+  -- labels mapped to what they name), and a mission plan's problems and route as found when it was kept.
+  intent jsonb,
   mission_id uuid,
   turn_id uuid,
   notice_key text,
@@ -1935,7 +2050,8 @@ CREATE TABLE executive.messages (
   CONSTRAINT message_owner CHECK ((role = 'owner') = (user_id IS NOT NULL)),
   CONSTRAINT message_ceo CHECK ((role = 'ceo') = (employee_id IS NOT NULL AND appointment_id IS NOT NULL AND appointment_revision IS NOT NULL)),
   CONSTRAINT message_report CHECK (report IS NULL OR role = 'system'),
-  CONSTRAINT message_proposal CHECK ((proposal IS NULL) = (proposal_state IS NULL) AND (proposal IS NULL OR role = 'ceo'))
+  CONSTRAINT message_proposal CHECK ((proposal IS NULL) = (proposal_state IS NULL) AND (proposal IS NULL OR role = 'ceo')),
+  CONSTRAINT message_intent CHECK (intent IS NULL OR (role = 'ceo' AND jsonb_typeof(intent) = 'object'))
 );
 CREATE UNIQUE INDEX one_notice ON executive.messages (account_id, notice_key) WHERE notice_key IS NOT NULL;
 CREATE TRIGGER messages_account_fixed BEFORE UPDATE ON executive.messages FOR EACH ROW EXECUTE FUNCTION app.account_never_moves();
@@ -2220,8 +2336,2268 @@ ALTER TABLE research.research_sessions
   ADD COLUMN connection_id uuid;
 `;
 
+// WHAT AN EMPLOYEE IS DOING NOW (Orbit Web 0.8.2, the operational office): admission keeps the CODE of the wait it holds
+// a run in (its closed word -- concurrency, budget_cpu, host_memory, employee_running ... -- beside the sentence it
+// already kept), so the office says what each attempt waits for without parsing a sentence; and an employee's open CEO
+// Chat answer is found by its employee. Additive: a run held before it says only its sentence, until admission holds it
+// again (at its next pass).
+const OPERATIONAL_OFFICE = String.raw`
+ALTER TABLE workforce.runs ADD COLUMN waiting_code text;
+CREATE INDEX conversation_runs_open_by_employee ON workforce.conversation_runs (account_id, employee_id) WHERE state IN ('requested', 'waiting', 'starting', 'running');
+`;
+
+// DURABLE WORK (Orbit Web 0.8.2): what Orbit Web does in the background survives a restart, and nothing it keeps only
+// for a while is kept for ever.
+//
+// - workforce.jobs: one row per piece of background work (an incoming event to evaluate, a delivery to send, a daily
+//   maintenance), unique per account, kind and dedup key -- enqueuing the same key again is no new job. A worker claims a
+//   due job under a lease (a token and a time); only the token's holder settles it. After its last attempt a job is DEAD,
+//   kept with its reason until the owner tries it again.
+// - workforce.consumer_inbox keeps a consumer's RETRY state (a failed handling is 'retrying', with when it is tried
+//   next), where 0.8.1 kept it in memory and lost it at every restart.
+// - workforce.events carry the id of the transaction that wrote them, and workforce.consumer_registrations keep each
+//   consumer's start and CURSOR on those ids: a consumer added by a release begins with what happens from then on
+//   (0.8.1's replayed up to 14 days of history), and a pass reads past the cursor instead of a window of days. A
+//   transaction id is what makes the cursor safe: every transaction below the oldest one still open has ended, so no
+//   event can appear below the cursor afterwards (a sequence number gives no such promise -- it is taken at the insert,
+//   not at the commit). The events 0.8.1 wrote carry none: they are a closed set, taken past legacy_seq.
+// - governance.audit_checkpoints: how far each chain was last verified, so a start (and a page of findings) checks what
+//   was recorded since, and a daily job checks each chain whole. The record at a checkpoint must still have the hash it
+//   had; a chain a check found broken keeps the record where (broken_at), and every check then reads it whole until a
+//   whole check holds again -- so a break found once is never hidden by the checks that trust the checkpoint.
+// - governance.approvals gains (account_id, id) as a key (what an intent's row refers to) and an index of what is due to
+//   expire, which a sweep expires (0.8.1 expired an approval only when somebody read it).
+//
+// Additive: new tables, nullable columns, a widened check (a superset, NOT VALID), indexes.
+const DURABLE_WORK = String.raw`
+CREATE TABLE workforce.jobs (
+  id uuid PRIMARY KEY,
+  account_id uuid NOT NULL REFERENCES app.accounts (id),
+  kind text NOT NULL CHECK (kind ~ '^[a-z][a-z0-9_.-]{0,63}$'),
+  dedup_key text NOT NULL CHECK (length(dedup_key) BETWEEN 1 AND 300),
+  state text NOT NULL CHECK (state IN ('ready', 'leased', 'retry_wait', 'done', 'dead', 'cancelled')),
+  -- Ids, never content: what a job needs it reads again from the records it names.
+  payload jsonb NOT NULL CHECK (octet_length(payload::text) <= 16384),
+  run_at timestamptz NOT NULL,
+  attempts integer NOT NULL DEFAULT 0 CHECK (attempts >= 0),
+  max_attempts integer NOT NULL CHECK (max_attempts BETWEEN 1 AND 100),
+  lease_token uuid,
+  lease_until timestamptz,
+  last_error text,
+  -- Nobody knows how its last try ended (it outran its deadline, or its worker stopped): the next try is told so.
+  uncertain boolean NOT NULL DEFAULT false,
+  created_at timestamptz NOT NULL,
+  updated_at timestamptz NOT NULL,
+  finished_at timestamptz,
+  UNIQUE (account_id, kind, dedup_key),
+  UNIQUE (account_id, id),
+  CHECK ((state = 'leased') = (lease_token IS NOT NULL AND lease_until IS NOT NULL))
+);
+CREATE INDEX jobs_due ON workforce.jobs (run_at, id) WHERE state IN ('ready', 'retry_wait');
+CREATE INDEX jobs_leased ON workforce.jobs (lease_until) WHERE state = 'leased';
+CREATE INDEX jobs_dead ON workforce.jobs (account_id, updated_at DESC) WHERE state = 'dead';
+CREATE INDEX jobs_finished ON workforce.jobs (finished_at) WHERE state IN ('done', 'cancelled');
+CREATE TRIGGER jobs_account_fixed BEFORE UPDATE ON workforce.jobs FOR EACH ROW EXECUTE FUNCTION app.account_never_moves();
+
+ALTER TABLE workforce.consumer_inbox DROP CONSTRAINT consumer_inbox_outcome_check;
+ALTER TABLE workforce.consumer_inbox ADD CONSTRAINT consumer_inbox_outcome_check CHECK (outcome IN ('done', 'dead', 'retrying')) NOT VALID;
+ALTER TABLE workforce.consumer_inbox ADD COLUMN next_attempt_at timestamptz;
+ALTER TABLE workforce.consumer_inbox ADD CONSTRAINT consumer_inbox_retry_time CHECK ((outcome = 'retrying') = (next_attempt_at IS NOT NULL)) NOT VALID;
+CREATE INDEX consumer_inbox_retrying ON workforce.consumer_inbox (consumer_id, next_attempt_at) WHERE outcome = 'retrying';
+CREATE INDEX consumer_inbox_dead ON workforce.consumer_inbox (account_id, processed_at DESC) WHERE outcome = 'dead';
+CREATE INDEX consumer_inbox_done_at ON workforce.consumer_inbox (processed_at) WHERE outcome = 'done';
+
+ALTER TABLE workforce.events ADD COLUMN txid xid8;
+ALTER TABLE workforce.events ALTER COLUMN txid SET DEFAULT pg_current_xact_id();
+CREATE INDEX events_by_txid ON workforce.events (txid) WHERE txid IS NOT NULL;
+-- The events 0.8.1 wrote, by sequence: a closed set (every later event carries its transaction's id).
+CREATE INDEX events_legacy ON workforce.events (seq) WHERE txid IS NULL;
+
+CREATE TABLE workforce.consumer_registrations (
+  -- The deployment's: a consumer serves every account.
+  account_id uuid NOT NULL DEFAULT '00000000-0000-4000-8000-000000000001' REFERENCES app.accounts (id) CHECK (account_id = '00000000-0000-4000-8000-000000000001'),
+  consumer_id text PRIMARY KEY,
+  registered_at timestamptz NOT NULL,
+  -- The events 0.8.1 wrote (no transaction id): taken past this sequence number, everything at or below it settled.
+  legacy_seq bigint NOT NULL,
+  -- Its own events are those written by transaction from_xid on; every one written below cursor_xid is settled.
+  from_xid xid8 NOT NULL,
+  cursor_xid xid8 NOT NULL CHECK (cursor_xid >= from_xid)
+);
+-- The consumers 0.8.1 ran keep what they had not handled yet: the events of its window (14 days) they have no row for.
+INSERT INTO workforce.consumer_registrations (consumer_id, registered_at, legacy_seq, from_xid, cursor_xid)
+SELECT c, now(), COALESCE((SELECT min(seq) - 1 FROM workforce.events WHERE occurred_at > now() - interval '14 days'), (SELECT COALESCE(max(seq), 0) FROM workforce.events)), '0'::xid8, '0'::xid8
+FROM unnest(ARRAY['executive.notices', 'workforce.desk-measure', 'workforce.assistants', 'work.team', 'work.delivery', 'work.cascade', 'work.scheduler', 'execution.desk', 'execution.workspace-cleanup', 'execution.access']) AS c;
+
+CREATE TABLE governance.audit_checkpoints (
+  -- The chain's account (the system account's: the deployment's chain).
+  account_id uuid PRIMARY KEY REFERENCES app.accounts (id),
+  seq bigint NOT NULL CHECK (seq >= 0),
+  hash text,
+  verified_at timestamptz NOT NULL,
+  full_verified_at timestamptz,
+  broken_at bigint CHECK (broken_at IS NULL OR broken_at >= 1)
+);
+
+ALTER TABLE governance.approvals ADD CONSTRAINT approvals_account_id_id_key UNIQUE (account_id, id);
+CREATE INDEX approvals_due ON governance.approvals (expires_at) WHERE state IN ('pending', 'granted');
+`;
+
+// WHERE A MISSION CAME FROM, AND WHAT IT WAS MADE FROM (Orbit Web 0.8.2).
+//
+// - workforce.missions keeps its ORIGIN -- a person, a schedule, the owner's CEO conversation, an external system's
+//   request, a trigger rule, an objective -- with the record that made it (origin_ref), the reference an external system
+//   gave it (external_ref: one mission per reference, for its origin), how many automated steps led to it, and the
+//   template revision it was made from. A mission made before this one has no origin_kind: it reads as a schedule's when
+//   a schedule made it, else as a person's (no row is rewritten).
+// - workforce.mission_templates and their revisions: what automation makes missions from, in the owner's words, with
+//   the input each takes. A revision never changes; a mission pins the one it was made from.
+// - workforce.mission_inputs: the input a template's mission was given -- data its attempts read, never its brief.
+const MISSION_ORIGINS = String.raw`
+CREATE TABLE workforce.mission_templates (
+  id uuid PRIMARY KEY,
+  account_id uuid NOT NULL REFERENCES app.accounts (id),
+  name text NOT NULL CHECK (length(name) BETWEEN 1 AND 80),
+  state text NOT NULL CHECK (state IN ('active', 'retired')),
+  revision integer NOT NULL CHECK (revision >= 1),
+  created_by text NOT NULL,
+  created_at timestamptz NOT NULL,
+  updated_at timestamptz NOT NULL,
+  version integer NOT NULL DEFAULT 1,
+  UNIQUE (account_id, id)
+);
+CREATE INDEX mission_templates_by_account ON workforce.mission_templates (account_id, lower(name), id);
+CREATE TRIGGER mission_templates_account_fixed BEFORE UPDATE ON workforce.mission_templates FOR EACH ROW EXECUTE FUNCTION app.account_never_moves();
+
+CREATE TABLE workforce.mission_template_revisions (
+  account_id uuid NOT NULL,
+  template_id uuid NOT NULL,
+  revision integer NOT NULL CHECK (revision >= 1),
+  document jsonb NOT NULL CHECK (octet_length(document::text) <= 262144),
+  digest text NOT NULL CHECK (digest ~ '^[0-9a-f]{64}$'),
+  created_by text NOT NULL,
+  created_at timestamptz NOT NULL,
+  PRIMARY KEY (account_id, template_id, revision),
+  FOREIGN KEY (account_id, template_id) REFERENCES workforce.mission_templates (account_id, id)
+);
+CREATE FUNCTION workforce.template_revision_never_changes() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+  RAISE EXCEPTION 'a mission template''s revision never changes' USING ERRCODE = 'P0001';
+END $$;
+CREATE TRIGGER mission_template_revisions_fixed BEFORE UPDATE OR DELETE ON workforce.mission_template_revisions FOR EACH ROW EXECUTE FUNCTION workforce.template_revision_never_changes();
+
+ALTER TABLE workforce.missions
+  ADD COLUMN origin_kind text CHECK (origin_kind IN ('person', 'schedule', 'ceo_chat', 'enterprise', 'trigger', 'objective')),
+  ADD COLUMN origin_ref text CHECK (length(origin_ref) BETWEEN 1 AND 200),
+  ADD COLUMN external_ref text CHECK (length(external_ref) BETWEEN 1 AND 200),
+  ADD COLUMN template_id uuid,
+  ADD COLUMN template_revision integer,
+  ADD COLUMN causal_depth integer NOT NULL DEFAULT 0 CHECK (causal_depth BETWEEN 0 AND 16),
+  ADD CONSTRAINT missions_template_pinned CHECK ((template_id IS NULL) = (template_revision IS NULL)),
+  ADD CONSTRAINT missions_template_revision FOREIGN KEY (account_id, template_id, template_revision) REFERENCES workforce.mission_template_revisions (account_id, template_id, revision);
+CREATE UNIQUE INDEX missions_external_ref ON workforce.missions (account_id, origin_kind, origin_ref, external_ref) WHERE external_ref IS NOT NULL;
+
+CREATE TABLE workforce.mission_inputs (
+  account_id uuid NOT NULL,
+  mission_id uuid NOT NULL,
+  input jsonb NOT NULL CHECK (jsonb_typeof(input) = 'object' AND octet_length(input::text) <= 65536),
+  digest text NOT NULL CHECK (digest ~ '^[0-9a-f]{64}$'),
+  created_at timestamptz NOT NULL,
+  PRIMARY KEY (account_id, mission_id),
+  FOREIGN KEY (account_id, mission_id) REFERENCES workforce.missions (account_id, id)
+);
+-- What a mission was given is what it was given: never changed nor removed once kept.
+CREATE FUNCTION workforce.mission_input_never_changes() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+  RAISE EXCEPTION 'a mission''s input never changes' USING ERRCODE = 'P0001';
+END $$;
+CREATE TRIGGER mission_inputs_fixed BEFORE UPDATE OR DELETE ON workforce.mission_inputs FOR EACH ROW EXECUTE FUNCTION workforce.mission_input_never_changes();
+`;
+
+// THE ENTERPRISE DEPARTMENT API (Orbit Web 0.8.2).
+//
+// - enterprise.service_accounts: an external system an account's owner lets ask for work, by name, active or disabled.
+// - enterprise.grants: what a service account may do -- one department, its scopes, the templates it may use, its
+//   limits -- kept as revisions that never change (the service account names its current one).
+// - enterprise.credentials: its keys -- the SHA-256 of each secret, never the secret; revoked with a reason, never deleted.
+// - enterprise.requests: every request it made under a key of its own (Idempotency-Key): one per key, for ever.
+// - enterprise.rate_windows: how many requests each key and each account made in the current minute.
+const ENTERPRISE_API = String.raw`
+CREATE SCHEMA enterprise;
+
+CREATE TABLE enterprise.service_accounts (
+  id uuid PRIMARY KEY,
+  account_id uuid NOT NULL REFERENCES app.accounts (id),
+  name text NOT NULL CHECK (length(name) BETWEEN 1 AND 80),
+  description text NOT NULL DEFAULT '' CHECK (length(description) <= 500),
+  state text NOT NULL CHECK (state IN ('active', 'disabled')),
+  grant_revision integer NOT NULL CHECK (grant_revision >= 1),
+  created_by text NOT NULL,
+  created_at timestamptz NOT NULL,
+  updated_at timestamptz NOT NULL,
+  version integer NOT NULL DEFAULT 1,
+  UNIQUE (account_id, id)
+);
+CREATE INDEX service_accounts_by_account ON enterprise.service_accounts (account_id, lower(name), id);
+CREATE TRIGGER service_accounts_account_fixed BEFORE UPDATE ON enterprise.service_accounts FOR EACH ROW EXECUTE FUNCTION app.account_never_moves();
+
+CREATE TABLE enterprise.grants (
+  account_id uuid NOT NULL,
+  service_account_id uuid NOT NULL,
+  revision integer NOT NULL CHECK (revision >= 1),
+  department_id uuid NOT NULL,
+  scopes text[] NOT NULL CHECK (cardinality(scopes) BETWEEN 1 AND 16),
+  template_ids uuid[] NOT NULL CHECK (cardinality(template_ids) <= 100),
+  limits jsonb NOT NULL CHECK (jsonb_typeof(limits) = 'object' AND octet_length(limits::text) <= 1024),
+  created_by text NOT NULL,
+  created_at timestamptz NOT NULL,
+  PRIMARY KEY (account_id, service_account_id, revision),
+  FOREIGN KEY (account_id, service_account_id) REFERENCES enterprise.service_accounts (account_id, id),
+  FOREIGN KEY (account_id, department_id) REFERENCES workforce.departments (account_id, id)
+);
+CREATE FUNCTION enterprise.grant_never_changes() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+  RAISE EXCEPTION 'a service account''s grant revision never changes' USING ERRCODE = 'P0001';
+END $$;
+CREATE TRIGGER grants_fixed BEFORE UPDATE OR DELETE ON enterprise.grants FOR EACH ROW EXECUTE FUNCTION enterprise.grant_never_changes();
+
+CREATE TABLE enterprise.credentials (
+  id uuid PRIMARY KEY,
+  account_id uuid NOT NULL,
+  service_account_id uuid NOT NULL,
+  secret_hash text NOT NULL CHECK (secret_hash ~ '^[0-9a-f]{64}$'),
+  created_by text NOT NULL,
+  created_at timestamptz NOT NULL,
+  expires_at timestamptz,
+  revoked_at timestamptz,
+  revoked_by text,
+  revoke_reason text CHECK (length(revoke_reason) <= 300),
+  last_used_at timestamptz,
+  UNIQUE (account_id, id),
+  CHECK ((revoked_at IS NULL) = (revoked_by IS NULL)),
+  FOREIGN KEY (account_id, service_account_id) REFERENCES enterprise.service_accounts (account_id, id)
+);
+CREATE INDEX credentials_by_service_account ON enterprise.credentials (account_id, service_account_id, created_at);
+CREATE TRIGGER credentials_account_fixed BEFORE UPDATE ON enterprise.credentials FOR EACH ROW EXECUTE FUNCTION app.account_never_moves();
+
+CREATE TABLE enterprise.requests (
+  id uuid PRIMARY KEY,
+  account_id uuid NOT NULL,
+  service_account_id uuid NOT NULL,
+  credential_id uuid NOT NULL,
+  idempotency_key text NOT NULL CHECK (length(idempotency_key) BETWEEN 8 AND 128),
+  request_digest text NOT NULL CHECK (request_digest ~ '^[0-9a-f]{64}$'),
+  department_id uuid NOT NULL,
+  template_id uuid NOT NULL,
+  template_revision integer NOT NULL,
+  input_digest text NOT NULL CHECK (input_digest ~ '^[0-9a-f]{64}$'),
+  -- The input, kept only while the request waits for the owner's approval (its mission keeps its own).
+  input jsonb CHECK (input IS NULL OR (jsonb_typeof(input) = 'object' AND octet_length(input::text) <= 65536)),
+  external_ref text CHECK (length(external_ref) BETWEEN 1 AND 200),
+  state text NOT NULL CHECK (state IN ('accepted', 'awaiting_approval', 'refused', 'rejected', 'expired', 'failed')),
+  mission_id uuid,
+  approval_id text,
+  decision_id text,
+  reason_code text CHECK (length(reason_code) <= 80),
+  reason text CHECK (length(reason) <= 500),
+  created_at timestamptz NOT NULL,
+  updated_at timestamptz NOT NULL,
+  version integer NOT NULL DEFAULT 1,
+  UNIQUE (account_id, id),
+  UNIQUE (account_id, service_account_id, idempotency_key),
+  CHECK ((state = 'accepted') = (mission_id IS NOT NULL)),
+  CHECK (state <> 'awaiting_approval' OR (approval_id IS NOT NULL AND input IS NOT NULL)),
+  FOREIGN KEY (account_id, service_account_id) REFERENCES enterprise.service_accounts (account_id, id),
+  FOREIGN KEY (account_id, credential_id) REFERENCES enterprise.credentials (account_id, id),
+  FOREIGN KEY (account_id, department_id) REFERENCES workforce.departments (account_id, id),
+  FOREIGN KEY (account_id, mission_id) REFERENCES workforce.missions (account_id, id),
+  FOREIGN KEY (account_id, template_id, template_revision) REFERENCES workforce.mission_template_revisions (account_id, template_id, revision),
+  FOREIGN KEY (account_id, approval_id) REFERENCES governance.approvals (account_id, id)
+);
+CREATE INDEX requests_by_service_account ON enterprise.requests (account_id, service_account_id, created_at DESC);
+CREATE INDEX requests_by_approval ON enterprise.requests (account_id, approval_id) WHERE approval_id IS NOT NULL;
+CREATE UNIQUE INDEX requests_by_mission ON enterprise.requests (account_id, mission_id) WHERE mission_id IS NOT NULL;
+CREATE TRIGGER requests_account_fixed BEFORE UPDATE ON enterprise.requests FOR EACH ROW EXECUTE FUNCTION app.account_never_moves();
+
+CREATE TABLE enterprise.rate_windows (
+  account_id uuid NOT NULL REFERENCES app.accounts (id),
+  key text NOT NULL CHECK (length(key) <= 120),
+  window_start timestamptz NOT NULL,
+  count integer NOT NULL,
+  PRIMARY KEY (account_id, key)
+);
+
+CREATE INDEX incidents_holding_employee ON security.incidents (account_id, employee_id) WHERE blocks_retry;
+-- A service account's missions open now (its limit of open missions).
+CREATE INDEX missions_open_by_origin ON workforce.missions (account_id, origin_kind, origin_ref) WHERE state = 'open' AND origin_kind IS NOT NULL;
+
+-- How carrying out an approved action ended, in a word (its outcome stays its words): what a page shows it by, never
+-- read off the words. Null until it was carried out -- and for every approval carried out before 0.8.2.
+ALTER TABLE governance.approvals ADD COLUMN result text CHECK (result IS NULL OR result IN ('ok', 'failed'));
+`;
+
+// What a pause made before 0.8.2 did not keep -- whom its work waited for, and why -- worked out once from what it left:
+// a question its last attempt asked (that attempt's fence, one pause later: nothing moved it in between) is whom it
+// waited for, so an answer that came while it was paused is not lost on resume; any other wait is what 0.8.1 said on
+// resume (the wait its state names, and the pause's own reason). Work paused while it acted keeps nothing to resume into.
+export const PAUSES_BEFORE_082: readonly string[] = [
+  String.raw`UPDATE workforce.assignments a
+   SET paused_waiting_on = CASE c.addressee WHEN 'owner' THEN 'information' ELSE 'lead' END, paused_reason = left(c.question, 500)
+  FROM workforce.clarifications c
+ WHERE a.state = 'PAUSED' AND a.paused_from = 'BLOCKED' AND a.paused_waiting_on IS NULL
+   AND c.account_id = a.account_id AND c.asker_assignment_id = a.id AND c.asker_fence + 1 = a.fence AND c.state IN ('open', 'answered')`,
+  String.raw`UPDATE workforce.assignments a
+   SET paused_waiting_on = CASE a.paused_from WHEN 'WAITING_FOR_SUBORDINATES' THEN 'team' WHEN 'AWAITING_ACCEPTANCE' THEN 'owner_review' ELSE 'owner' END, paused_reason = a.reason
+ WHERE a.state = 'PAUSED' AND a.paused_from IN ('BLOCKED', 'WAITING_FOR_SUBORDINATES', 'AWAITING_ACCEPTANCE') AND a.paused_waiting_on IS NULL`,
+];
+
+// THE ENGINE KEEPS GOING (Orbit Web 0.8.2), before automation feeds it.
+//
+// - A schedule whose run fails is set aside -- how many runs in a row failed, the last error, when it is tried again --
+//   while every other schedule still runs.
+// - A pause keeps what it found -- the reason and whom the work waited for -- so work resumed into a wait says whom it
+//   waits for again (a pause made before this release: worked out once, PAUSES_BEFORE_082).
+// - One STARTED attempt per assignment and one PENDING: a new attempt may be asked for while the previous one is still
+//   stopping, and admission holds it until that one ended. Never two started, never two asked for.
+const ENGINE_LIVENESS = String.raw`
+ALTER TABLE workforce.schedules
+  ADD COLUMN failure_count integer NOT NULL DEFAULT 0 CONSTRAINT schedule_failure_count CHECK (failure_count >= 0),
+  ADD COLUMN last_error text CONSTRAINT schedule_last_error CHECK (last_error IS NULL OR length(last_error) <= 500),
+  ADD COLUMN retry_at timestamptz;
+ALTER TABLE workforce.assignments
+  ADD COLUMN paused_reason text,
+  ADD COLUMN paused_waiting_on text;
+${PAUSES_BEFORE_082.join(";\n")};
+DROP INDEX workforce.one_live_run;
+CREATE UNIQUE INDEX one_started_run ON workforce.runs (account_id, assignment_id) WHERE state IN ('starting', 'running', 'unknown');
+CREATE UNIQUE INDEX one_pending_run ON workforce.runs (account_id, assignment_id) WHERE state IN ('requested', 'waiting_for_resources', 'unschedulable');
+`;
+
+// AUTOMATION'S EVENTS (Orbit Web 0.8.2): where an account's events come from, and every event they sent.
+//
+// - automation.event_sources: a webhook address with the signing secret Orbit Web made for it -- SEALED, never in the
+//   clear, and the one it replaced still verifying until previous_secret_until -- or Orbit Web's own facts (internal).
+//   Paused or retired (for ever), never deleted.
+// - automation.event_source_revisions: what a source takes, kept as revisions that never change.
+// - automation.incoming_events: one event a source sent, once per (source, the event's own id) for as long as its row is
+//   kept. Its body is never kept: a digest, a size and a bounded projection of its fields.
+const AUTOMATION_SOURCES = String.raw`
+CREATE SCHEMA automation;
+
+CREATE TABLE automation.event_sources (
+  id uuid PRIMARY KEY,
+  account_id uuid NOT NULL REFERENCES app.accounts (id),
+  name text NOT NULL CHECK (length(name) BETWEEN 1 AND 80),
+  description text NOT NULL DEFAULT '' CHECK (length(description) <= 500),
+  kind text NOT NULL CHECK (kind IN ('generic_webhook', 'github', 'azure_devops', 'internal', 'email')),
+  state text NOT NULL CHECK (state IN ('active', 'paused', 'retired')),
+  revision integer NOT NULL CHECK (revision >= 1),
+  secret_sealed text CHECK (length(secret_sealed) <= 1000),
+  secret_set_at timestamptz,
+  previous_secret_sealed text CHECK (length(previous_secret_sealed) <= 1000),
+  previous_secret_until timestamptz,
+  created_by text NOT NULL,
+  created_at timestamptz NOT NULL,
+  updated_at timestamptz NOT NULL,
+  version integer NOT NULL DEFAULT 1,
+  UNIQUE (account_id, id),
+  -- A webhook signs what it sends with a secret of its own; Orbit Web's own facts and a mailbox's mail come with none.
+  CHECK ((kind IN ('internal', 'email')) = (secret_sealed IS NULL)),
+  CHECK ((secret_sealed IS NULL) = (secret_set_at IS NULL)),
+  CHECK ((previous_secret_sealed IS NULL) = (previous_secret_until IS NULL))
+);
+CREATE INDEX event_sources_by_account ON automation.event_sources (account_id, lower(name), id);
+CREATE INDEX event_sources_internal ON automation.event_sources (account_id) WHERE kind = 'internal' AND state = 'active';
+CREATE TRIGGER event_sources_account_fixed BEFORE UPDATE ON automation.event_sources FOR EACH ROW EXECUTE FUNCTION app.account_never_moves();
+
+CREATE TABLE automation.event_source_revisions (
+  account_id uuid NOT NULL,
+  source_id uuid NOT NULL,
+  revision integer NOT NULL CHECK (revision >= 1),
+  settings jsonb NOT NULL CHECK (jsonb_typeof(settings) = 'object' AND octet_length(settings::text) <= 4096),
+  created_by text NOT NULL,
+  created_at timestamptz NOT NULL,
+  PRIMARY KEY (account_id, source_id, revision),
+  FOREIGN KEY (account_id, source_id) REFERENCES automation.event_sources (account_id, id)
+);
+CREATE FUNCTION automation.revision_never_changes() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+  RAISE EXCEPTION 'an automation revision never changes' USING ERRCODE = 'P0001';
+END $$;
+CREATE TRIGGER event_source_revisions_fixed BEFORE UPDATE OR DELETE ON automation.event_source_revisions FOR EACH ROW EXECUTE FUNCTION automation.revision_never_changes();
+
+CREATE TABLE automation.incoming_events (
+  id uuid PRIMARY KEY,
+  account_id uuid NOT NULL,
+  source_id uuid NOT NULL,
+  source_revision integer NOT NULL,
+  external_event_id text NOT NULL CHECK (length(external_event_id) BETWEEN 1 AND 200),
+  event_type text NOT NULL CHECK (length(event_type) BETWEEN 1 AND 100),
+  occurred_at timestamptz,
+  received_at timestamptz NOT NULL,
+  payload_digest text NOT NULL CHECK (payload_digest ~ '^[0-9a-f]{64}$'),
+  -- What else names the event: a GitHub event's body digest -- GitHub signs its body alone (its delivery id is not
+  -- signed), so a body already taken is that event again, under whatever id it comes -- or a mail's Message-ID digest
+  -- (a mail its provider names again by another id is that mail again); null for any other kind's.
+  body_key text CHECK (body_key ~ '^[0-9a-f]{64}$'),
+  payload_bytes integer NOT NULL CHECK (payload_bytes >= 0),
+  projection jsonb CHECK (projection IS NULL OR (jsonb_typeof(projection) = 'object' AND octet_length(projection::text) <= 65536)),
+  correlation_id text CHECK (length(correlation_id) <= 200),
+  causal_depth integer NOT NULL DEFAULT 0 CHECK (causal_depth BETWEEN 0 AND 100),
+  state text NOT NULL CHECK (state IN ('received', 'evaluated', 'ignored')),
+  ignored_reason text CHECK (ignored_reason IN ('too_large', 'source_paused', 'unparseable', 'too_deep', 'own_mail', 'auto_reply')),
+  matched integer NOT NULL DEFAULT 0 CHECK (matched >= 0),
+  evaluated_at timestamptz,
+  projection_cleared_at timestamptz,
+  UNIQUE (account_id, id),
+  UNIQUE (account_id, source_id, external_event_id),
+  CHECK ((state = 'ignored') = (ignored_reason IS NOT NULL)),
+  FOREIGN KEY (account_id, source_id) REFERENCES automation.event_sources (account_id, id),
+  FOREIGN KEY (account_id, source_id, source_revision) REFERENCES automation.event_source_revisions (account_id, source_id, revision)
+);
+CREATE UNIQUE INDEX incoming_events_by_body ON automation.incoming_events (account_id, source_id, body_key) WHERE body_key IS NOT NULL;
+CREATE INDEX incoming_events_by_source ON automation.incoming_events (account_id, source_id, received_at DESC, id);
+CREATE INDEX incoming_events_by_account ON automation.incoming_events (account_id, received_at DESC, id);
+-- What retention reads: the events of every account past an age.
+CREATE INDEX incoming_events_by_age ON automation.incoming_events (received_at);
+CREATE TRIGGER incoming_events_account_fixed BEFORE UPDATE ON automation.incoming_events FOR EACH ROW EXECUTE FUNCTION app.account_never_moves();
+`;
+
+// AUTOMATION'S RULES (Orbit Web 0.8.2): what makes work of the events, and what it may make.
+//
+// - automation.grants: what automation may start at all -- from which sources, from which templates, for which
+//   departments, how many an hour, a day and at once, until when -- the owner's. Revoked for ever, never deleted; its
+//   scope is kept as revisions that never change (automation.grant_revisions).
+// - automation.trigger_rules: which events of a source make a mission from which template revision, under which grant;
+//   enabled, disabled or retired (for ever), never deleted. Its document is kept as revisions that never change
+//   (automation.trigger_rule_revisions).
+// - automation.trigger_executions: one rule matching one event, once for ever, and what came of it.
+const AUTOMATION_RULES = String.raw`
+-- What automation may start at all (the owner's): from which sources, from which templates, for which departments, how
+-- many, until when. Revoked for ever, never deleted; every change to its scope is a new revision that never changes.
+CREATE TABLE automation.grants (
+  id uuid PRIMARY KEY,
+  account_id uuid NOT NULL REFERENCES app.accounts (id),
+  name text NOT NULL CHECK (length(name) BETWEEN 1 AND 80),
+  description text NOT NULL DEFAULT '' CHECK (length(description) <= 500),
+  state text NOT NULL CHECK (state IN ('active', 'revoked')),
+  revision integer NOT NULL CHECK (revision >= 1),
+  expires_at timestamptz,
+  revoked_at timestamptz,
+  revoked_by text,
+  revoke_reason text CHECK (length(revoke_reason) <= 300),
+  created_by text NOT NULL,
+  created_at timestamptz NOT NULL,
+  updated_at timestamptz NOT NULL,
+  version integer NOT NULL DEFAULT 1,
+  UNIQUE (account_id, id),
+  CHECK ((state = 'revoked') = (revoked_at IS NOT NULL)),
+  CHECK ((revoked_at IS NULL) = (revoked_by IS NULL)),
+  CHECK ((revoked_at IS NULL) = (revoke_reason IS NULL))
+);
+CREATE INDEX grants_by_account ON automation.grants (account_id, lower(name), id);
+CREATE TRIGGER grants_account_fixed BEFORE UPDATE ON automation.grants FOR EACH ROW EXECUTE FUNCTION app.account_never_moves();
+
+CREATE TABLE automation.grant_revisions (
+  account_id uuid NOT NULL,
+  grant_id uuid NOT NULL,
+  revision integer NOT NULL CHECK (revision >= 1),
+  source_ids uuid[] NOT NULL CHECK (cardinality(source_ids) BETWEEN 1 AND 100),
+  template_ids uuid[] NOT NULL CHECK (cardinality(template_ids) BETWEEN 1 AND 100),
+  department_ids uuid[] NOT NULL CHECK (cardinality(department_ids) BETWEEN 1 AND 50),
+  limits jsonb NOT NULL CHECK (jsonb_typeof(limits) = 'object' AND octet_length(limits::text) <= 1024),
+  created_by text NOT NULL,
+  created_at timestamptz NOT NULL,
+  PRIMARY KEY (account_id, grant_id, revision),
+  FOREIGN KEY (account_id, grant_id) REFERENCES automation.grants (account_id, id)
+);
+CREATE TRIGGER grant_revisions_fixed BEFORE UPDATE OR DELETE ON automation.grant_revisions FOR EACH ROW EXECUTE FUNCTION automation.revision_never_changes();
+
+-- Which events of a source make a mission from which template revision, under which grant (the owner's): revisioned,
+-- retired for ever, never deleted.
+CREATE TABLE automation.trigger_rules (
+  id uuid PRIMARY KEY,
+  account_id uuid NOT NULL REFERENCES app.accounts (id),
+  name text NOT NULL CHECK (length(name) BETWEEN 1 AND 80),
+  description text NOT NULL DEFAULT '' CHECK (length(description) <= 500),
+  state text NOT NULL CHECK (state IN ('enabled', 'disabled', 'retired')),
+  revision integer NOT NULL CHECK (revision >= 1),
+  created_by text NOT NULL,
+  created_at timestamptz NOT NULL,
+  updated_at timestamptz NOT NULL,
+  version integer NOT NULL DEFAULT 1,
+  UNIQUE (account_id, id)
+);
+CREATE INDEX trigger_rules_by_account ON automation.trigger_rules (account_id, lower(name), id);
+CREATE TRIGGER trigger_rules_account_fixed BEFORE UPDATE ON automation.trigger_rules FOR EACH ROW EXECUTE FUNCTION app.account_never_moves();
+
+CREATE TABLE automation.trigger_rule_revisions (
+  account_id uuid NOT NULL,
+  rule_id uuid NOT NULL,
+  revision integer NOT NULL CHECK (revision >= 1),
+  source_id uuid NOT NULL,
+  event_types text[] NOT NULL CHECK (cardinality(event_types) BETWEEN 1 AND 20),
+  conditions jsonb NOT NULL CHECK (jsonb_typeof(conditions) = 'object' AND octet_length(conditions::text) <= 32768),
+  input_mapping jsonb NOT NULL CHECK (jsonb_typeof(input_mapping) = 'object' AND octet_length(input_mapping::text) <= 131072),
+  template_id uuid NOT NULL,
+  template_revision integer NOT NULL,
+  grant_id uuid NOT NULL,
+  cooldown_seconds integer NOT NULL CHECK (cooldown_seconds BETWEEN 0 AND 604800),
+  created_by text NOT NULL,
+  created_at timestamptz NOT NULL,
+  PRIMARY KEY (account_id, rule_id, revision),
+  FOREIGN KEY (account_id, rule_id) REFERENCES automation.trigger_rules (account_id, id),
+  FOREIGN KEY (account_id, source_id) REFERENCES automation.event_sources (account_id, id),
+  FOREIGN KEY (account_id, template_id, template_revision) REFERENCES workforce.mission_template_revisions (account_id, template_id, revision),
+  FOREIGN KEY (account_id, grant_id) REFERENCES automation.grants (account_id, id)
+);
+-- The rules whose revisions take a source's events.
+CREATE INDEX trigger_rule_revisions_by_source ON automation.trigger_rule_revisions (account_id, source_id);
+CREATE TRIGGER trigger_rule_revisions_fixed BEFORE UPDATE OR DELETE ON automation.trigger_rule_revisions FOR EACH ROW EXECUTE FUNCTION automation.revision_never_changes();
+
+-- One rule matching one event, once for ever (by the rule, never its revision: a new revision does not fire again on an
+-- event its rule already took). Its input is kept only while it waits for the owner's approval (its mission keeps its
+-- own). It goes with its event when retention removes that.
+CREATE TABLE automation.trigger_executions (
+  id uuid PRIMARY KEY,
+  account_id uuid NOT NULL,
+  rule_id uuid NOT NULL,
+  rule_revision integer NOT NULL,
+  incoming_event_id uuid NOT NULL,
+  grant_id uuid NOT NULL,
+  template_id uuid NOT NULL,
+  template_revision integer NOT NULL,
+  department_id uuid,
+  causal_depth integer NOT NULL CHECK (causal_depth BETWEEN 0 AND 100),
+  input jsonb CHECK (input IS NULL OR (jsonb_typeof(input) = 'object' AND octet_length(input::text) <= 65536)),
+  state text NOT NULL CHECK (state IN ('pending', 'started', 'awaiting_approval', 'skipped', 'refused', 'rejected', 'expired', 'failed')),
+  mission_id uuid,
+  approval_id text,
+  decision_id text,
+  reason_code text CHECK (length(reason_code) <= 80),
+  reason text CHECK (length(reason) <= 1000),
+  -- When it was decided (it left pending): what a grant's limits and a rule's cooldown count.
+  decided_at timestamptz,
+  created_at timestamptz NOT NULL,
+  updated_at timestamptz NOT NULL,
+  version integer NOT NULL DEFAULT 1,
+  UNIQUE (account_id, id),
+  UNIQUE (account_id, rule_id, incoming_event_id),
+  CHECK ((state = 'started') = (mission_id IS NOT NULL)),
+  CHECK ((state = 'pending') = (decided_at IS NULL)),
+  CHECK (state <> 'awaiting_approval' OR (approval_id IS NOT NULL AND input IS NOT NULL)),
+  FOREIGN KEY (account_id, rule_id, rule_revision) REFERENCES automation.trigger_rule_revisions (account_id, rule_id, revision),
+  FOREIGN KEY (account_id, incoming_event_id) REFERENCES automation.incoming_events (account_id, id) ON DELETE CASCADE,
+  FOREIGN KEY (account_id, grant_id) REFERENCES automation.grants (account_id, id),
+  FOREIGN KEY (account_id, template_id, template_revision) REFERENCES workforce.mission_template_revisions (account_id, template_id, revision),
+  FOREIGN KEY (account_id, department_id) REFERENCES workforce.departments (account_id, id),
+  FOREIGN KEY (account_id, mission_id) REFERENCES workforce.missions (account_id, id),
+  FOREIGN KEY (account_id, approval_id) REFERENCES governance.approvals (account_id, id)
+);
+CREATE INDEX trigger_executions_by_account ON automation.trigger_executions (account_id, created_at DESC, id);
+CREATE INDEX trigger_executions_by_rule ON automation.trigger_executions (account_id, rule_id, decided_at DESC) WHERE state IN ('started', 'awaiting_approval');
+CREATE INDEX trigger_executions_by_grant ON automation.trigger_executions (account_id, grant_id, decided_at DESC) WHERE state IN ('started', 'awaiting_approval');
+CREATE INDEX trigger_executions_by_event ON automation.trigger_executions (account_id, incoming_event_id);
+CREATE INDEX trigger_executions_by_approval ON automation.trigger_executions (account_id, approval_id) WHERE approval_id IS NOT NULL;
+CREATE UNIQUE INDEX trigger_executions_by_mission ON automation.trigger_executions (account_id, mission_id) WHERE mission_id IS NOT NULL;
+CREATE TRIGGER trigger_executions_account_fixed BEFORE UPDATE ON automation.trigger_executions FOR EACH ROW EXECUTE FUNCTION app.account_never_moves();
+`;
+
+// EMAIL CONNECTIONS (Orbit Web 0.8.2): an account's mailboxes, each connected by a person's own sign-in at its provider,
+// and the sign-ins that connect them.
+//
+// - email.connections: one mailbox a person of the account connected. It keeps its sign-in's refresh token only SEALED
+//   (the secret box, bound to the account and the connection), and only while the sign-in works; one that needs a person
+//   to sign in again, or was disconnected, keeps nothing of it. Never deleted: a disconnected connection is a record. One
+//   live connection per mailbox (its provider's own id for it) in an account.
+// - email.sign_ins: one sign-in a person started and has not finished: a digest of its state (the state itself went to
+//   the person's browser alone), its PKCE verifier sealed, the browser session that may finish it, until it runs out.
+//   Taken -- deleted -- by the finish, once.
+const EMAIL_CONNECTIONS = String.raw`
+CREATE SCHEMA email;
+
+CREATE TABLE email.connections (
+  id uuid PRIMARY KEY,
+  account_id uuid NOT NULL REFERENCES app.accounts (id),
+  provider text NOT NULL CHECK (provider IN ('microsoft', 'google')),
+  -- The provider's own id for the mailbox's owner (what makes two sign-ins the same mailbox), its address and its name.
+  subject text NOT NULL CHECK (length(subject) BETWEEN 1 AND 320),
+  mailbox text NOT NULL CHECK (length(mailbox) BETWEEN 3 AND 320),
+  display_name text CHECK (length(display_name) <= 200),
+  -- What the sign-in granted, as the provider said.
+  scopes text[] NOT NULL CHECK (cardinality(scopes) <= 30),
+  can_read boolean NOT NULL,
+  can_send boolean NOT NULL,
+  state text NOT NULL CHECK (state IN ('connected', 'reauth_required', 'disconnected')),
+  refresh_sealed text CHECK (length(refresh_sealed) <= 16384),
+  checked_at timestamptz,
+  last_error text CHECK (length(last_error) <= 500),
+  connected_at timestamptz NOT NULL,
+  connected_by text NOT NULL,
+  disconnected_at timestamptz,
+  disconnected_by text,
+  created_at timestamptz NOT NULL,
+  updated_at timestamptz NOT NULL,
+  version integer NOT NULL DEFAULT 1 CHECK (version >= 1),
+  UNIQUE (account_id, id),
+  -- A sign-in is kept while, and only while, it works.
+  CHECK ((state = 'connected') = (refresh_sealed IS NOT NULL)),
+  CHECK ((state = 'disconnected') = (disconnected_at IS NOT NULL AND disconnected_by IS NOT NULL))
+);
+CREATE UNIQUE INDEX connections_one_live_mailbox ON email.connections (account_id, provider, subject) WHERE state <> 'disconnected';
+CREATE INDEX connections_by_account ON email.connections (account_id, connected_at DESC);
+-- What a disconnect asks: whether another connection of the installation holds a sign-in to the same mailbox.
+CREATE INDEX connections_by_mailbox ON email.connections (provider, subject) WHERE state = 'connected';
+CREATE TRIGGER connections_account_fixed BEFORE UPDATE ON email.connections FOR EACH ROW EXECUTE FUNCTION app.account_never_moves();
+
+CREATE TABLE email.sign_ins (
+  id uuid PRIMARY KEY,
+  account_id uuid NOT NULL REFERENCES app.accounts (id),
+  -- The browser session that started it: the only one that may finish it.
+  session_id uuid NOT NULL,
+  provider text NOT NULL CHECK (provider IN ('microsoft', 'google')),
+  -- A sign-in again to this connection's mailbox (null: a new connection).
+  connection_id uuid,
+  send boolean NOT NULL,
+  state_digest text NOT NULL UNIQUE CHECK (state_digest ~ '^[0-9a-f]{64}$'),
+  verifier_sealed text NOT NULL CHECK (length(verifier_sealed) <= 1024),
+  created_by text NOT NULL,
+  created_at timestamptz NOT NULL,
+  expires_at timestamptz NOT NULL CHECK (expires_at > created_at),
+  FOREIGN KEY (account_id, connection_id) REFERENCES email.connections (account_id, id)
+);
+CREATE INDEX sign_ins_by_account ON email.sign_ins (account_id, expires_at);
+-- What retention reads: the sign-ins of every account that ran out.
+CREATE INDEX sign_ins_by_age ON email.sign_ins (expires_at);
+CREATE TRIGGER sign_ins_account_fixed BEFORE UPDATE ON email.sign_ins FOR EACH ROW EXECUTE FUNCTION app.account_never_moves();
+`;
+
+// 0.8.2 (P4): what may be read of one of the account's mailboxes -- by a department's employees (its grant, which they
+// hold while they are its members) or by one employee (its own grant, which takes the place of its department's). One
+// live grant per department or employee and connection; a change revokes it and writes the next (the history stays), and
+// a disconnect revokes every grant of the connection. Replying and sending name whom: the allow-list binds every
+// recipient of every mail, a reply's sender too. What a grant lets is bounded again, at every use, by the company's
+// ceiling for the mailbox and the employee's own restriction (workforce.access_rules).
+const EMAIL_MAILBOX_GRANTS = String.raw`
+CREATE TABLE email.mailbox_grants (
+  id uuid PRIMARY KEY,
+  account_id uuid NOT NULL REFERENCES app.accounts (id),
+  employee_id uuid,
+  department_id uuid,
+  connection_id uuid NOT NULL,
+  -- The folders (Microsoft) or labels (Gmail) it may read, by the provider's ids, and their names when granted.
+  folder_ids text[] NOT NULL CHECK (cardinality(folder_ids) BETWEEN 1 AND 50 AND array_position(folder_ids, NULL) IS NULL),
+  -- (bounded by what EMAIL_LIMITS lets a grant name: 50 ids of at most 512 characters, names of at most 200)
+  folder_names jsonb NOT NULL CHECK (jsonb_typeof(folder_names) = 'object' AND octet_length(folder_names::text) <= 131072),
+  attachments boolean NOT NULL,
+  may_reply boolean NOT NULL,
+  may_send boolean NOT NULL,
+  -- Whom a reply or a new mail may go to: addresses, or @domains.
+  recipients text[] NOT NULL CHECK (cardinality(recipients) <= 50 AND array_position(recipients, NULL) IS NULL),
+  expires_at timestamptz,
+  created_by text NOT NULL,
+  created_at timestamptz NOT NULL,
+  revoked_by text,
+  revoked_at timestamptz,
+  revoked_reason text CHECK (length(revoked_reason) <= 300),
+  version integer NOT NULL DEFAULT 1 CHECK (version >= 1),
+  UNIQUE (account_id, id),
+  FOREIGN KEY (account_id, employee_id) REFERENCES workforce.employees (account_id, id),
+  FOREIGN KEY (account_id, department_id) REFERENCES workforce.departments (account_id, id),
+  FOREIGN KEY (account_id, connection_id) REFERENCES email.connections (account_id, id),
+  CONSTRAINT mailbox_grant_holder CHECK ((employee_id IS NULL) <> (department_id IS NULL)),
+  CHECK ((revoked_by IS NULL) = (revoked_at IS NULL)),
+  CHECK (revoked_reason IS NULL OR revoked_at IS NOT NULL),
+  CHECK (NOT (may_send OR may_reply) OR cardinality(recipients) > 0),
+  CHECK (expires_at IS NULL OR expires_at > created_at)
+);
+CREATE UNIQUE INDEX mailbox_grants_one_live ON email.mailbox_grants (account_id, employee_id, connection_id) WHERE revoked_at IS NULL AND employee_id IS NOT NULL;
+CREATE UNIQUE INDEX mailbox_grants_one_live_per_department ON email.mailbox_grants (account_id, department_id, connection_id) WHERE revoked_at IS NULL AND department_id IS NOT NULL;
+-- What a disconnect revokes, and what an employee's tools list: the live grants of a connection, of an employee, of a
+-- department.
+CREATE INDEX mailbox_grants_live_by_connection ON email.mailbox_grants (account_id, connection_id) WHERE revoked_at IS NULL;
+CREATE INDEX mailbox_grants_by_employee ON email.mailbox_grants (account_id, employee_id, created_at DESC) WHERE employee_id IS NOT NULL;
+CREATE INDEX mailbox_grants_by_department ON email.mailbox_grants (account_id, department_id, created_at DESC) WHERE department_id IS NOT NULL;
+CREATE TRIGGER mailbox_grants_account_fixed BEFORE UPDATE ON email.mailbox_grants FOR EACH ROW EXECUTE FUNCTION app.account_never_moves();
+`;
+
+// 0.8.2 (P4): mail an employee proposes, and the mail a mailbox receives that automation takes.
+//
+// - email.outbound: one mail an employee proposed -- a reply, or a new mail -- from one of the account's mailboxes, and
+//   what became of it: its intent and its sending in one row. Its sending is recorded BEFORE the provider is asked, so a
+//   crash in between leaves it `sending`, which is never sent again by itself (`unknown`: a person says whether it was).
+//   Its text is kept until EMAIL_LIMITS.outboundTextDays after it was settled; its digest (what an approval was given
+//   for), its addresses and its subject stay. Its Message-ID is Orbit Web's own, so a reply to it is known for one: what
+//   that reply starts is one automated step deeper than what proposed it.
+// - email.watched_folders: the folder (Microsoft) or label (Gmail) of a mailbox an email event source watches -- the
+//   source's own, fixed when it was made.
+// - email.sync_state: how far Orbit Web has read a watched folder (the provider's own cursor), and its trouble.
+const EMAIL_OUTBOUND = String.raw`
+CREATE TABLE email.outbound (
+  id uuid PRIMARY KEY,
+  account_id uuid NOT NULL REFERENCES app.accounts (id),
+  connection_id uuid NOT NULL,
+  employee_id uuid NOT NULL,
+  -- The grant it was proposed under (before it is sent, the employee's grant on the mailbox AS IT IS THEN must let it go).
+  grant_id uuid NOT NULL,
+  -- The attempt that proposed it: its run, its assignment and its mission.
+  run_id uuid,
+  assignment_id uuid,
+  mission_id uuid,
+  operation text NOT NULL CHECK (operation IN ('reply', 'send')),
+  -- A reply's: the provider's id of the mail it answers, that mail's Message-ID, the References it continues, and the
+  -- provider's thread it joins.
+  original_message_id text CHECK (length(original_message_id) BETWEEN 1 AND 512),
+  in_reply_to text CHECK (length(in_reply_to) BETWEEN 3 AND 998),
+  message_references text[] NOT NULL DEFAULT '{}' CHECK (cardinality(message_references) <= 10 AND array_position(message_references, NULL) IS NULL),
+  provider_thread_id text CHECK (length(provider_thread_id) BETWEEN 1 AND 512),
+  to_addresses text[] NOT NULL CHECK (cardinality(to_addresses) BETWEEN 1 AND 20 AND array_position(to_addresses, NULL) IS NULL),
+  cc_addresses text[] NOT NULL DEFAULT '{}' CHECK (cardinality(cc_addresses) <= 20 AND array_position(cc_addresses, NULL) IS NULL),
+  subject text NOT NULL CHECK (length(subject) <= 255),
+  body_text text CHECK (length(body_text) <= 32768),
+  body_cleared_at timestamptz,
+  -- Of its addresses, subject and text, in one canonical form: what an approval is given for.
+  content_digest text NOT NULL CHECK (content_digest ~ '^[0-9a-f]{64}$'),
+  -- The Message-ID Orbit Web gives it.
+  internet_message_id text NOT NULL CHECK (length(internet_message_id) BETWEEN 3 AND 998),
+  causal_depth integer NOT NULL DEFAULT 0 CHECK (causal_depth BETWEEN 0 AND 100),
+  state text NOT NULL CHECK (state IN ('draft', 'awaiting_approval', 'ready', 'sending', 'accepted_by_provider', 'unknown', 'needs_reconciliation', 'failed', 'refused', 'rejected', 'expired', 'cancelled')),
+  reason text CHECK (length(reason) <= 500),
+  approval_id text,
+  decision_id text CHECK (length(decision_id) <= 100),
+  attempts integer NOT NULL DEFAULT 0 CHECK (attempts >= 0),
+  sending_since timestamptz,
+  -- What the provider named it once it took it (Gmail's id for the message sent; Graph names none).
+  provider_message_id text CHECK (length(provider_message_id) BETWEEN 1 AND 512),
+  accepted_at timestamptz,
+  created_at timestamptz NOT NULL,
+  updated_at timestamptz NOT NULL,
+  version integer NOT NULL DEFAULT 1 CHECK (version >= 1),
+  UNIQUE (account_id, id),
+  UNIQUE (account_id, internet_message_id),
+  FOREIGN KEY (account_id, connection_id) REFERENCES email.connections (account_id, id),
+  FOREIGN KEY (account_id, employee_id) REFERENCES workforce.employees (account_id, id),
+  FOREIGN KEY (account_id, grant_id) REFERENCES email.mailbox_grants (account_id, id),
+  FOREIGN KEY (account_id, run_id) REFERENCES workforce.runs (account_id, id),
+  FOREIGN KEY (account_id, assignment_id) REFERENCES workforce.assignments (account_id, id),
+  FOREIGN KEY (account_id, mission_id) REFERENCES workforce.missions (account_id, id),
+  FOREIGN KEY (account_id, approval_id) REFERENCES governance.approvals (account_id, id),
+  CHECK ((operation = 'reply') = (original_message_id IS NOT NULL AND in_reply_to IS NOT NULL)),
+  -- A new mail continues nothing; the provider's thread it went into is known once the provider took it (Gmail's).
+  CHECK (operation = 'reply' OR cardinality(message_references) = 0),
+  CHECK (state <> 'awaiting_approval' OR approval_id IS NOT NULL),
+  CHECK ((state = 'sending') = (sending_since IS NOT NULL)),
+  CHECK ((state = 'accepted_by_provider') = (accepted_at IS NOT NULL)),
+  -- Its text is cleared only once it is settled.
+  CHECK ((body_text IS NULL) = (body_cleared_at IS NOT NULL)),
+  CHECK (body_text IS NOT NULL OR state IN ('accepted_by_provider', 'failed', 'refused', 'rejected', 'expired', 'cancelled'))
+);
+CREATE INDEX outbound_by_account ON email.outbound (account_id, created_at DESC, id);
+CREATE INDEX outbound_by_connection ON email.outbound (account_id, connection_id, created_at DESC, id);
+-- What a disconnect cancels: a connection's mail not handed to its provider.
+CREATE INDEX outbound_unsent ON email.outbound (account_id, connection_id) WHERE state IN ('draft', 'awaiting_approval', 'ready');
+CREATE UNIQUE INDEX outbound_by_approval ON email.outbound (account_id, approval_id) WHERE approval_id IS NOT NULL;
+-- What a mail that comes back is matched by when it names none of Orbit Web's Message-IDs: the provider's thread.
+CREATE INDEX outbound_by_thread ON email.outbound (account_id, connection_id, provider_thread_id) WHERE provider_thread_id IS NOT NULL;
+-- What retention reads: the texts still kept, and the drafts nobody proposed yet, of every account.
+CREATE INDEX outbound_by_age ON email.outbound (updated_at) WHERE body_text IS NOT NULL;
+CREATE INDEX outbound_drafts ON email.outbound (created_at) WHERE state = 'draft';
+CREATE TRIGGER outbound_account_fixed BEFORE UPDATE ON email.outbound FOR EACH ROW EXECUTE FUNCTION app.account_never_moves();
+
+CREATE TABLE email.watched_folders (
+  account_id uuid NOT NULL,
+  source_id uuid NOT NULL,
+  connection_id uuid NOT NULL,
+  -- The provider's id for the folder (Microsoft) or the label (Gmail), and its name when it was chosen.
+  folder_id text NOT NULL CHECK (length(folder_id) BETWEEN 1 AND 512),
+  folder_name text NOT NULL CHECK (length(folder_name) <= 200),
+  created_at timestamptz NOT NULL,
+  PRIMARY KEY (account_id, source_id),
+  FOREIGN KEY (account_id, source_id) REFERENCES automation.event_sources (account_id, id),
+  FOREIGN KEY (account_id, connection_id) REFERENCES email.connections (account_id, id)
+);
+-- What a sync reads: the sources watching a folder.
+CREATE INDEX watched_folders_by_folder ON email.watched_folders (account_id, connection_id, folder_id);
+CREATE TRIGGER watched_folders_account_fixed BEFORE UPDATE ON email.watched_folders FOR EACH ROW EXECUTE FUNCTION app.account_never_moves();
+
+CREATE TABLE email.sync_state (
+  account_id uuid NOT NULL,
+  connection_id uuid NOT NULL,
+  folder_id text NOT NULL CHECK (length(folder_id) BETWEEN 1 AND 512),
+  -- The provider's own way to what arrived since (Graph: the folder's delta link; Gmail: a history id). Null: not read
+  -- yet -- the first read starts at that moment, and takes nothing received before it.
+  cursor text CHECK (length(cursor) <= 4096),
+  started_at timestamptz NOT NULL,
+  last_received_at timestamptz,
+  last_synced_at timestamptz,
+  -- A sync of it under way holds it until then (another waits for its turn), as lease_holder: what a sync writes back
+  -- is written only while it still holds it.
+  lease_until timestamptz,
+  lease_holder uuid,
+  -- Its provider asked Orbit Web to wait (it throttled a read): no sync reads the mailbox's folders again before then.
+  wait_until timestamptz,
+  failures integer NOT NULL DEFAULT 0 CHECK (failures >= 0),
+  resyncs integer NOT NULL DEFAULT 0 CHECK (resyncs >= 0),
+  last_error text CHECK (length(last_error) <= 500),
+  -- The messages ahead of the cursor its provider failed to give (by their id there: in how many runs) -- each waited
+  -- for, so nothing after it is taken first, until it has failed so many runs; then it is passed over. Bounded: only the
+  -- page ahead of the cursor is ever in it.
+  unreadable jsonb NOT NULL DEFAULT '{}' CHECK (jsonb_typeof(unreadable) = 'object' AND octet_length(unreadable::text) <= 65536),
+  -- The messages passed over -- its provider would not give them, or kept failing to -- and why the last one was.
+  passed_over integer NOT NULL DEFAULT 0 CHECK (passed_over >= 0),
+  last_passed_over text CHECK (length(last_passed_over) <= 300),
+  updated_at timestamptz NOT NULL,
+  PRIMARY KEY (account_id, connection_id, folder_id),
+  CHECK ((lease_until IS NULL) = (lease_holder IS NULL)),
+  FOREIGN KEY (account_id, connection_id) REFERENCES email.connections (account_id, id)
+);
+CREATE TRIGGER sync_state_account_fixed BEFORE UPDATE ON email.sync_state FOR EACH ROW EXECUTE FUNCTION app.account_never_moves();
+`;
+
+// DELIVERY (Orbit Web 0.8.2): where a mission's accepted result goes, and what became of it.
+//
+// - delivery.destinations: somewhere outside a mission a result is delivered to, set up by a person: people of the
+//   account (inbox), an https webhook, or exact addresses mailed from a connected mailbox. A webhook signs what it sends
+//   with a secret Orbit Web made -- SEALED (the secret box, bound to the account and the destination), the one it replaced
+//   still signing beside it until previous_secret_until -- and forgets both once it is retired. Disabled, or retired (for
+//   ever), never deleted.
+// - delivery.destination_revisions: where a destination delivers to, kept as revisions that never change. A webhook's
+//   address is kept SEALED (a receiver often takes its own secret in it) and shown only by its origin.
+// - delivery.deliveries: one accepted result to one recipient -- a schedule's (its address: an account's person, or an
+//   outside one nothing of Orbit Web can send to) or a destination's at the revision it was decided for -- and how far
+//   it got. It names the hand-in the owner accepted (its digest) and, for a webhook or a mail, exactly what is sent and
+//   its digest (the database holds the two to each other): what an approval is given for. `send_job` names the one job
+//   that may act on it now: any other finds nothing to do.
+// - delivery.attempts: every try of a delivery, recorded BEFORE it is made: a try whose end nobody saw is never made
+//   again by itself (a person says what became of it).
+const DELIVERY = String.raw`
+CREATE SCHEMA delivery;
+
+CREATE TABLE delivery.destinations (
+  id uuid PRIMARY KEY,
+  account_id uuid NOT NULL REFERENCES app.accounts (id),
+  name text NOT NULL CHECK (length(name) BETWEEN 1 AND 80),
+  description text NOT NULL DEFAULT '' CHECK (length(description) <= 500),
+  kind text NOT NULL CHECK (kind IN ('inbox', 'webhook', 'email')),
+  state text NOT NULL CHECK (state IN ('enabled', 'disabled', 'retired')),
+  revision integer NOT NULL CHECK (revision >= 1),
+  secret_sealed text CHECK (length(secret_sealed) <= 1000),
+  secret_set_at timestamptz,
+  previous_secret_sealed text CHECK (length(previous_secret_sealed) <= 1000),
+  previous_secret_until timestamptz,
+  created_by text NOT NULL,
+  created_at timestamptz NOT NULL,
+  updated_at timestamptz NOT NULL,
+  version integer NOT NULL DEFAULT 1 CHECK (version >= 1),
+  UNIQUE (account_id, id),
+  UNIQUE (account_id, id, kind),
+  -- A webhook signs what it sends, until it is retired; nothing else has a secret.
+  CHECK ((kind = 'webhook' AND state <> 'retired') = (secret_sealed IS NOT NULL)),
+  CHECK ((secret_sealed IS NULL) = (secret_set_at IS NULL)),
+  CHECK ((previous_secret_sealed IS NULL) = (previous_secret_until IS NULL)),
+  CHECK (previous_secret_sealed IS NULL OR secret_sealed IS NOT NULL)
+);
+CREATE INDEX destinations_by_account ON delivery.destinations (account_id, lower(name), id);
+CREATE TRIGGER destinations_account_fixed BEFORE UPDATE ON delivery.destinations FOR EACH ROW EXECUTE FUNCTION app.account_never_moves();
+
+CREATE TABLE delivery.destination_revisions (
+  account_id uuid NOT NULL,
+  destination_id uuid NOT NULL,
+  revision integer NOT NULL CHECK (revision >= 1),
+  kind text NOT NULL CHECK (kind IN ('inbox', 'webhook', 'email')),
+  -- Where it delivers to, as it is shown: an inbox's addresses; a webhook's origin and whether it is inside the
+  -- installation's network; an email destination's recipients.
+  settings jsonb NOT NULL CHECK (jsonb_typeof(settings) = 'object' AND octet_length(settings::text) <= 8192 AND settings ->> 'kind' = kind),
+  url_sealed text CHECK (length(url_sealed) <= 4096),
+  connection_id uuid,
+  created_by text NOT NULL,
+  created_at timestamptz NOT NULL,
+  PRIMARY KEY (account_id, destination_id, revision),
+  UNIQUE (account_id, destination_id, revision, kind),
+  FOREIGN KEY (account_id, destination_id, kind) REFERENCES delivery.destinations (account_id, id, kind),
+  FOREIGN KEY (account_id, connection_id) REFERENCES email.connections (account_id, id),
+  CHECK ((kind = 'webhook') = (url_sealed IS NOT NULL)),
+  CHECK ((kind = 'email') = (connection_id IS NOT NULL))
+);
+CREATE INDEX destination_revisions_by_connection ON delivery.destination_revisions (account_id, connection_id) WHERE connection_id IS NOT NULL;
+CREATE FUNCTION delivery.revision_never_changes() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+  RAISE EXCEPTION 'a destination revision never changes' USING ERRCODE = 'P0001';
+END $$;
+CREATE TRIGGER destination_revisions_fixed BEFORE UPDATE OR DELETE ON delivery.destination_revisions FOR EACH ROW EXECUTE FUNCTION delivery.revision_never_changes();
+
+CREATE TABLE delivery.deliveries (
+  id uuid PRIMARY KEY,
+  account_id uuid NOT NULL REFERENCES app.accounts (id),
+  mission_id uuid NOT NULL,
+  handoff_id uuid NOT NULL,
+  -- The accepted hand-in's digest: what the owner accepted, and what is delivered.
+  digest text NOT NULL CHECK (length(digest) BETWEEN 1 AND 200),
+  -- How it goes: into a person's Needs me, by a person (a schedule's outside recipient), to a webhook, or by mail.
+  route text NOT NULL CHECK (route IN ('inbox', 'external', 'webhook', 'email')),
+  -- Whom it goes to, for a person reading it: an address, a destination's recipients, a webhook's origin.
+  recipient text NOT NULL CHECK (length(recipient) BETWEEN 1 AND 6000),
+  destination_id uuid,
+  destination_revision integer,
+  -- Exactly what a webhook or a mail sends -- a webhook's body; a mail's subject and text, as JSON -- kept to send it again
+  -- as it was decided, and its digest: what an approval is given for.
+  payload text CHECK (length(payload) <= 65536),
+  payload_digest text CHECK (payload_digest ~ '^[0-9a-f]{64}$'),
+  state text NOT NULL CHECK (state IN ('PENDING', 'PENDING_CHANNEL', 'AWAITING_APPROVAL', 'READY', 'SENDING', 'RETRY_WAIT', 'SENT', 'ACCEPTED_BY_PROVIDER', 'NEEDS_RECONCILIATION', 'FAILED', 'CANCELLED')),
+  -- Every try made (never reset), and the try it fails for good after (a person's resend gives it more).
+  attempts integer NOT NULL DEFAULT 0 CHECK (attempts >= 0),
+  attempt_limit integer NOT NULL DEFAULT 10 CHECK (attempt_limit BETWEEN 1 AND 1000),
+  receipt text CHECK (length(receipt) <= 1000),
+  detail text CHECK (length(detail) <= 1000),
+  approval_id text,
+  decision_id text CHECK (length(decision_id) <= 100),
+  next_attempt_at timestamptz,
+  sending_since timestamptz,
+  -- A mail's Message-ID, Orbit Web's own: a reply to it is known for one.
+  message_id text CHECK (length(message_id) BETWEEN 3 AND 998),
+  -- The key of the one job that may send it now (null: none may): a job of another key -- one a person's word or a
+  -- cancellation left behind -- does nothing.
+  send_job text CHECK (length(send_job) BETWEEN 1 AND 300),
+  idempotency_key text NOT NULL CHECK (length(idempotency_key) BETWEEN 1 AND 600),
+  created_at timestamptz NOT NULL,
+  updated_at timestamptz NOT NULL,
+  version integer NOT NULL DEFAULT 1 CHECK (version >= 1),
+  UNIQUE (account_id, id),
+  UNIQUE (account_id, idempotency_key),
+  FOREIGN KEY (account_id, mission_id) REFERENCES workforce.missions (account_id, id),
+  FOREIGN KEY (account_id, handoff_id) REFERENCES workforce.handoffs (account_id, id),
+  -- A destination's delivery goes the way its destination's kind does, to the revision it was decided for.
+  FOREIGN KEY (account_id, destination_id, destination_revision, route) REFERENCES delivery.destination_revisions (account_id, destination_id, revision, kind),
+  FOREIGN KEY (account_id, approval_id) REFERENCES governance.approvals (account_id, id),
+  CHECK ((destination_id IS NULL) = (destination_revision IS NULL)),
+  CHECK (route IN ('inbox', 'external') OR destination_id IS NOT NULL),
+  CHECK (route <> 'external' OR destination_id IS NULL),
+  CHECK ((route IN ('webhook', 'email')) = (payload_digest IS NOT NULL)),
+  CHECK ((route IN ('webhook', 'email')) = (payload IS NOT NULL)),
+  -- What is sent and its digest never part: an approval of one is an approval of the other.
+  CHECK (payload IS NULL OR payload_digest = encode(sha256(convert_to(payload, 'UTF8')), 'hex')),
+  CHECK (state NOT IN ('READY', 'SENDING', 'RETRY_WAIT') OR send_job IS NOT NULL),
+  CHECK ((route = 'email') = (message_id IS NOT NULL)),
+  CHECK (attempts <= attempt_limit),
+  CHECK (state <> 'AWAITING_APPROVAL' OR approval_id IS NOT NULL),
+  CHECK ((state = 'SENDING') = (sending_since IS NOT NULL)),
+  CHECK ((state = 'RETRY_WAIT') = (next_attempt_at IS NOT NULL)),
+  -- A provider's acceptance is a mail's alone (it says nothing of the mail's delivery).
+  CHECK (state <> 'ACCEPTED_BY_PROVIDER' OR route = 'email')
+);
+CREATE INDEX deliveries_by_mission ON delivery.deliveries (account_id, mission_id, created_at, id);
+CREATE INDEX deliveries_by_account ON delivery.deliveries (account_id, created_at DESC, id);
+CREATE INDEX deliveries_by_state ON delivery.deliveries (account_id, state, created_at DESC, id);
+CREATE INDEX deliveries_by_destination ON delivery.deliveries (account_id, destination_id, created_at DESC, id) WHERE destination_id IS NOT NULL;
+CREATE UNIQUE INDEX deliveries_by_approval ON delivery.deliveries (account_id, approval_id) WHERE approval_id IS NOT NULL;
+CREATE UNIQUE INDEX deliveries_by_message ON delivery.deliveries (account_id, message_id) WHERE message_id IS NOT NULL;
+CREATE TRIGGER deliveries_account_fixed BEFORE UPDATE ON delivery.deliveries FOR EACH ROW EXECUTE FUNCTION app.account_never_moves();
+
+CREATE TABLE delivery.attempts (
+  account_id uuid NOT NULL,
+  delivery_id uuid NOT NULL,
+  attempt integer NOT NULL CHECK (attempt BETWEEN 1 AND 1000),
+  state text NOT NULL CHECK (state IN ('sending', 'succeeded', 'failed', 'unknown')),
+  started_at timestamptz NOT NULL,
+  ended_at timestamptz,
+  -- What the receiver answered (a webhook's HTTP status), and what Orbit Web made of it.
+  http_status integer CHECK (http_status BETWEEN 100 AND 599),
+  outcome text CHECK (length(outcome) <= 300),
+  PRIMARY KEY (account_id, delivery_id, attempt),
+  FOREIGN KEY (account_id, delivery_id) REFERENCES delivery.deliveries (account_id, id),
+  CHECK ((state = 'sending') = (ended_at IS NULL))
+);
+CREATE TRIGGER attempts_account_fixed BEFORE UPDATE ON delivery.attempts FOR EACH ROW EXECUTE FUNCTION app.account_never_moves();
+`;
+
+// 0.8.2 (P6): what an employee's accepted work taught it -- its experience -- and what that rests on.
+//
+// - intelligence.grant_uses: what one attempt used under a grant, in a closed vocabulary -- a connector's reads
+//   (connector:github, connector:azure), one of the company's repositories (repository:<catalog entry>), a knowledge base
+//   (knowledge:<server>), a mailbox (mailbox:<connection>), a share of its mission's data (share:<share>). Written by the tool door as a granted tool answers, and as an attempt's inputs
+//   are staged; never by the employee. What an experience rests on is read from here, never from what its note says.
+// - intelligence.experiences: one note an employee wrote in its work tree (/work/.orbit/experience/<name>.md), as Orbit
+//   Web took it with one hand-in: what it says, the evidence it names (resolved to what its employee was given), what its
+//   employee's attempts of that work used (its dependencies), and how far it got. What was taken never changes (what its
+//   employee's search finds it by included); only its state moves, each move a line of its history. A note is KEPT
+//   (published, then active) once it is written into its employee's desk and read back by its digest: one kept note of a
+//   name per employee, and only active ones are searched.
+// - intelligence.experience_history: every state an experience was put in, why, and by whom -- only ever added to.
+const INTELLIGENCE = String.raw`
+CREATE SCHEMA intelligence;
+
+CREATE TABLE intelligence.grant_uses (
+  account_id uuid NOT NULL REFERENCES app.accounts (id),
+  run_id uuid NOT NULL,
+  employee_id uuid NOT NULL,
+  assignment_id uuid NOT NULL,
+  scope text NOT NULL CHECK (scope ~ '^(connector:(github|azure)|(knowledge|mailbox|share|repository):[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$'),
+  first_used_at timestamptz NOT NULL,
+  PRIMARY KEY (account_id, run_id, scope),
+  FOREIGN KEY (account_id, run_id) REFERENCES workforce.runs (account_id, id),
+  FOREIGN KEY (account_id, employee_id) REFERENCES workforce.employees (account_id, id),
+  FOREIGN KEY (account_id, assignment_id) REFERENCES workforce.assignments (account_id, id)
+);
+CREATE INDEX grant_uses_by_work ON intelligence.grant_uses (account_id, assignment_id, employee_id);
+CREATE TRIGGER grant_uses_account_fixed BEFORE UPDATE ON intelligence.grant_uses FOR EACH ROW EXECUTE FUNCTION app.account_never_moves();
+
+CREATE TABLE intelligence.experiences (
+  id uuid PRIMARY KEY,
+  account_id uuid NOT NULL REFERENCES app.accounts (id),
+  employee_id uuid NOT NULL,
+  mission_id uuid NOT NULL,
+  assignment_id uuid NOT NULL,
+  -- The attempt that handed in, and the hand-in the note was taken with.
+  run_id uuid NOT NULL,
+  handoff_revision integer NOT NULL CHECK (handoff_revision >= 1),
+  -- Its file's name (<name>.md).
+  name text NOT NULL CHECK (name ~ '^[a-z0-9][a-z0-9-]{0,62}$'),
+  -- What the note says: null for a note that was refused.
+  kind text CHECK (kind IN ('lesson', 'procedure', 'technique', 'failure_pattern', 'tool_improvement')),
+  title text CHECK (length(title) BETWEEN 1 AND 120),
+  summary text CHECK (length(summary) BETWEEN 1 AND 600),
+  tags text[] NOT NULL CHECK (cardinality(tags) <= 10 AND array_position(tags, NULL) IS NULL),
+  -- Each reference its evidence names, with what it was found to be ([{ref, record}]).
+  evidence jsonb NOT NULL CHECK (jsonb_typeof(evidence) = 'array' AND jsonb_array_length(evidence) <= 10),
+  -- What its employee's attempts of its work had used under a grant when it was taken (grant_uses' scopes).
+  dependencies text[] NOT NULL CHECK (cardinality(dependencies) <= 500 AND array_position(dependencies, NULL) IS NULL),
+  -- The note's text as it was taken (its line ends LF; null: it was refused), its file's size, and the SHA-256 of that
+  -- text's UTF-8 bytes -- what is published, and checked again wherever it is read back.
+  content text CHECK (octet_length(content) <= 32768),
+  size bigint NOT NULL CHECK (size >= 0),
+  content_digest text CHECK (content_digest ~ '^[0-9a-f]{64}$'),
+  state text NOT NULL CHECK (state IN ('candidate', 'validated', 'invalid', 'accepted', 'discarded', 'published', 'active', 'quarantined', 'retired')),
+  -- Why it is in its state: a refused note's problems, why it was discarded, quarantined or retired.
+  reason text CHECK (length(reason) BETWEEN 1 AND 2000),
+  -- What its employee's search finds it by (experience_search): the words of what it says, as it is taken -- its
+  -- title's weighed A, its summary's and tags' B, the text's after its header D -- read by Orbit Web as it reads the
+  -- words searched with (no language's rules, and never this database's own parser).
+  search tsvector NOT NULL,
+  created_at timestamptz NOT NULL,
+  updated_at timestamptz NOT NULL,
+  version integer NOT NULL DEFAULT 1 CHECK (version >= 1),
+  UNIQUE (account_id, id),
+  UNIQUE (account_id, assignment_id, handoff_revision, name),
+  FOREIGN KEY (account_id, employee_id) REFERENCES workforce.employees (account_id, id),
+  FOREIGN KEY (account_id, mission_id) REFERENCES workforce.missions (account_id, id),
+  FOREIGN KEY (account_id, assignment_id) REFERENCES workforce.assignments (account_id, id),
+  FOREIGN KEY (account_id, run_id) REFERENCES workforce.runs (account_id, id),
+  FOREIGN KEY (account_id, assignment_id, handoff_revision) REFERENCES workforce.handoffs (account_id, assignment_id, revision),
+  -- Only a refused note says nothing; every other one says all a note must.
+  CHECK (state = 'invalid' OR (kind IS NOT NULL AND title IS NOT NULL AND summary IS NOT NULL AND content IS NOT NULL)),
+  CHECK (content IS NULL OR content_digest IS NOT NULL),
+  CHECK (state NOT IN ('invalid', 'discarded', 'quarantined', 'retired') OR reason IS NOT NULL)
+);
+-- What a mission's end settles: its notes still waiting for it.
+CREATE INDEX experiences_open_by_mission ON intelligence.experiences (account_id, mission_id) WHERE state IN ('candidate', 'validated');
+CREATE INDEX experiences_by_employee ON intelligence.experiences (account_id, employee_id, state, updated_at DESC);
+-- One kept note of a name per employee: a note kept later of that name replaces the one before it.
+CREATE UNIQUE INDEX experiences_one_kept_per_name ON intelligence.experiences (account_id, employee_id, name) WHERE state IN ('published', 'active');
+-- What an employee's search reads: its own active notes.
+CREATE INDEX experiences_search ON intelligence.experiences USING gin (search) WHERE state = 'active';
+CREATE TRIGGER experiences_account_fixed BEFORE UPDATE ON intelligence.experiences FOR EACH ROW EXECUTE FUNCTION app.account_never_moves();
+CREATE FUNCTION intelligence.experience_fixed() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+  IF (NEW.id, NEW.employee_id, NEW.mission_id, NEW.assignment_id, NEW.run_id, NEW.handoff_revision, NEW.name, NEW.kind, NEW.title, NEW.summary, NEW.tags, NEW.evidence, NEW.dependencies, NEW.content, NEW.size, NEW.content_digest, NEW.search, NEW.created_at)
+     IS DISTINCT FROM (OLD.id, OLD.employee_id, OLD.mission_id, OLD.assignment_id, OLD.run_id, OLD.handoff_revision, OLD.name, OLD.kind, OLD.title, OLD.summary, OLD.tags, OLD.evidence, OLD.dependencies, OLD.content, OLD.size, OLD.content_digest, OLD.search, OLD.created_at) THEN
+    RAISE EXCEPTION 'experience % is what its note said when it was taken: only its state moves', OLD.id USING ERRCODE = 'P0001';
+  END IF;
+  RETURN NEW;
+END $$;
+CREATE TRIGGER experience_fixed BEFORE UPDATE ON intelligence.experiences FOR EACH ROW EXECUTE FUNCTION intelligence.experience_fixed();
+
+CREATE TABLE intelligence.experience_history (
+  account_id uuid NOT NULL REFERENCES app.accounts (id),
+  experience_id uuid NOT NULL,
+  seq integer NOT NULL CHECK (seq >= 1),
+  state text NOT NULL CHECK (state IN ('candidate', 'validated', 'invalid', 'accepted', 'discarded', 'published', 'active', 'quarantined', 'retired')),
+  reason text NOT NULL CHECK (length(reason) BETWEEN 1 AND 2000),
+  -- Who moved it: Orbit Web (system:<what>) or a person (owner:<account>).
+  actor text NOT NULL CHECK (length(actor) BETWEEN 1 AND 200),
+  -- The policy decision that let it move, when one did.
+  decision_id text CHECK (length(decision_id) <= 100),
+  at timestamptz NOT NULL,
+  PRIMARY KEY (account_id, experience_id, seq),
+  FOREIGN KEY (account_id, experience_id) REFERENCES intelligence.experiences (account_id, id)
+);
+CREATE FUNCTION intelligence.history_only_added() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+  RAISE EXCEPTION 'the history of an experience is only ever added to' USING ERRCODE = 'P0001';
+END $$;
+CREATE TRIGGER experience_history_only_added BEFORE UPDATE OR DELETE ON intelligence.experience_history FOR EACH ROW EXECUTE FUNCTION intelligence.history_only_added();
+CREATE TRIGGER experience_history_never_truncated BEFORE TRUNCATE ON intelligence.experience_history FOR EACH STATEMENT EXECUTE FUNCTION intelligence.history_only_added();
+`;
+
+// MIGRATION 17 (0.8.2, P8): COMPANY & DEPARTMENT OBJECTIVES (OKRs)
+// - objectives.objectives: company or department goals with evaluation cadence, target date, and current status/progress.
+// - objectives.key_results: measurable targets (manual or live performance metrics) attached to an objective.
+// - objectives.evaluations: append-only history of scheduled and manual evaluations with per-KR measurements.
+// - objectives.proposals: work proposals toward an objective; an accepted proposal spawns one mission with
+//   origin_kind = 'objective', origin_ref = objective_id, external_ref = proposal_id.
+const OBJECTIVES = String.raw`
+CREATE SCHEMA objectives;
+
+CREATE TABLE objectives.objectives (
+  id uuid PRIMARY KEY,
+  account_id uuid NOT NULL REFERENCES app.accounts (id),
+  title text NOT NULL CHECK (length(title) BETWEEN 1 AND 160),
+  description text NOT NULL DEFAULT '' CHECK (length(description) <= 4000),
+  scope text NOT NULL CHECK (scope IN ('company', 'department')),
+  department_id uuid,
+  owner_employee_id uuid,
+  state text NOT NULL CHECK (state IN ('draft', 'active', 'achieved', 'missed', 'cancelled')),
+  cadence text NOT NULL CHECK (cadence IN ('manual', 'daily', 'weekly')),
+  target_at timestamptz,
+  next_eval_at timestamptz,
+  last_eval_at timestamptz,
+  last_status text CHECK (last_status IN ('on_track', 'at_risk', 'off_track', 'achieved', 'not_measured')),
+  progress_pct numeric(5, 2) CHECK (progress_pct BETWEEN 0 AND 100),
+  created_by text NOT NULL CHECK (length(created_by) BETWEEN 1 AND 200),
+  created_at timestamptz NOT NULL,
+  updated_at timestamptz NOT NULL,
+  version integer NOT NULL DEFAULT 1 CHECK (version >= 1),
+  UNIQUE (account_id, id),
+  CHECK ((scope = 'department') = (department_id IS NOT NULL)),
+  FOREIGN KEY (account_id, department_id) REFERENCES workforce.departments (account_id, id),
+  FOREIGN KEY (account_id, owner_employee_id) REFERENCES workforce.employees (account_id, id)
+);
+CREATE INDEX objectives_by_account ON objectives.objectives (account_id, state, updated_at DESC);
+CREATE INDEX objectives_due_eval ON objectives.objectives (next_eval_at, id) WHERE state = 'active' AND cadence <> 'manual' AND next_eval_at IS NOT NULL;
+CREATE TRIGGER objectives_account_fixed BEFORE UPDATE ON objectives.objectives FOR EACH ROW EXECUTE FUNCTION app.account_never_moves();
+
+CREATE TABLE objectives.key_results (
+  id uuid PRIMARY KEY,
+  account_id uuid NOT NULL REFERENCES app.accounts (id),
+  objective_id uuid NOT NULL,
+  title text NOT NULL CHECK (length(title) BETWEEN 1 AND 160),
+  metric_kind text NOT NULL CHECK (metric_kind IN ('manual', 'missions_completed', 'completion_rate', 'first_pass_rate', 'on_time_rate', 'active_experiences')),
+  metric_window text NOT NULL DEFAULT '30d' CHECK (metric_window IN ('7d', '30d', '90d', 'all')),
+  department_id uuid,
+  employee_id uuid,
+  unit text NOT NULL DEFAULT '' CHECK (length(unit) <= 40),
+  direction text NOT NULL DEFAULT 'increase' CHECK (direction IN ('increase', 'decrease')),
+  start_value double precision NOT NULL DEFAULT 0,
+  target_value double precision NOT NULL,
+  current_value double precision,
+  progress_pct numeric(5, 2) CHECK (progress_pct BETWEEN 0 AND 100),
+  weight integer NOT NULL DEFAULT 1 CHECK (weight BETWEEN 1 AND 100),
+  last_measured_at timestamptz,
+  created_at timestamptz NOT NULL,
+  updated_at timestamptz NOT NULL,
+  version integer NOT NULL DEFAULT 1 CHECK (version >= 1),
+  UNIQUE (account_id, id),
+  CHECK (start_value <> target_value),
+  FOREIGN KEY (account_id, objective_id) REFERENCES objectives.objectives (account_id, id),
+  FOREIGN KEY (account_id, department_id) REFERENCES workforce.departments (account_id, id),
+  FOREIGN KEY (account_id, employee_id) REFERENCES workforce.employees (account_id, id)
+);
+CREATE INDEX key_results_by_objective ON objectives.key_results (account_id, objective_id, created_at ASC);
+CREATE TRIGGER key_results_account_fixed BEFORE UPDATE ON objectives.key_results FOR EACH ROW EXECUTE FUNCTION app.account_never_moves();
+
+CREATE TABLE objectives.evaluations (
+  id uuid PRIMARY KEY,
+  account_id uuid NOT NULL REFERENCES app.accounts (id),
+  objective_id uuid NOT NULL,
+  trigger text NOT NULL CHECK (trigger IN ('scheduled', 'manual')),
+  status text NOT NULL CHECK (status IN ('on_track', 'at_risk', 'off_track', 'achieved', 'not_measured')),
+  progress_pct numeric(5, 2) CHECK (progress_pct BETWEEN 0 AND 100),
+  summary text NOT NULL CHECK (length(summary) BETWEEN 1 AND 2000),
+  measurements jsonb NOT NULL CHECK (jsonb_typeof(measurements) = 'array'),
+  decision_id text CHECK (length(decision_id) <= 100),
+  actor text NOT NULL CHECK (length(actor) BETWEEN 1 AND 200),
+  evaluated_at timestamptz NOT NULL,
+  UNIQUE (account_id, id),
+  FOREIGN KEY (account_id, objective_id) REFERENCES objectives.objectives (account_id, id)
+);
+CREATE INDEX evaluations_by_objective ON objectives.evaluations (account_id, objective_id, evaluated_at DESC);
+CREATE FUNCTION objectives.evaluations_only_added() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+  RAISE EXCEPTION 'objective evaluations are append-only' USING ERRCODE = 'P0001';
+END $$;
+CREATE TRIGGER evaluations_only_added BEFORE UPDATE OR DELETE ON objectives.evaluations FOR EACH ROW EXECUTE FUNCTION objectives.evaluations_only_added();
+CREATE TRIGGER evaluations_never_truncated BEFORE TRUNCATE ON objectives.evaluations FOR EACH STATEMENT EXECUTE FUNCTION objectives.evaluations_only_added();
+
+CREATE TABLE objectives.proposals (
+  id uuid PRIMARY KEY,
+  account_id uuid NOT NULL REFERENCES app.accounts (id),
+  objective_id uuid NOT NULL,
+  title text NOT NULL CHECK (length(title) BETWEEN 1 AND 160),
+  goal text NOT NULL CHECK (length(goal) BETWEEN 1 AND 8000),
+  deliverables jsonb NOT NULL DEFAULT '[]'::jsonb CHECK (jsonb_typeof(deliverables) = 'array'),
+  acceptance_criteria text[] NOT NULL DEFAULT '{}'::text[] CHECK (cardinality(acceptance_criteria) <= 20 AND array_position(acceptance_criteria, NULL) IS NULL),
+  target jsonb NOT NULL CHECK (jsonb_typeof(target) = 'object'),
+  rationale text NOT NULL CHECK (length(rationale) BETWEEN 1 AND 2000),
+  priority integer NOT NULL DEFAULT 5 CHECK (priority BETWEEN 1 AND 10),
+  deadline timestamptz,
+  state text NOT NULL CHECK (state IN ('pending', 'accepted', 'rejected', 'withdrawn')),
+  proposed_by text NOT NULL CHECK (length(proposed_by) BETWEEN 1 AND 200),
+  decision_id text CHECK (length(decision_id) <= 100),
+  decided_by text CHECK (length(decided_by) BETWEEN 1 AND 200),
+  decided_at timestamptz,
+  decision_reason text CHECK (length(decision_reason) BETWEEN 1 AND 1000),
+  mission_id uuid,
+  created_at timestamptz NOT NULL,
+  updated_at timestamptz NOT NULL,
+  version integer NOT NULL DEFAULT 1 CHECK (version >= 1),
+  UNIQUE (account_id, id),
+  CHECK ((state = 'accepted') = (mission_id IS NOT NULL)),
+  CHECK ((state = 'pending') = (decided_at IS NULL)),
+  FOREIGN KEY (account_id, objective_id) REFERENCES objectives.objectives (account_id, id),
+  FOREIGN KEY (account_id, mission_id) REFERENCES workforce.missions (account_id, id)
+);
+CREATE INDEX proposals_by_objective ON objectives.proposals (account_id, objective_id, created_at DESC);
+CREATE TRIGGER proposals_account_fixed BEFORE UPDATE ON objectives.proposals FOR EACH ROW EXECUTE FUNCTION app.account_never_moves();
+`;
+
+// THE COMPANY'S RECORDS (0.8.2 operational hardening, P10): accepted work the company keeps, apart from any employee's
+// desk. A DOCUMENT is one accepted hand-in kept in one scope -- the company's (the owner accepted a mission's final
+// result) or one department's (its manager, the CEO above it, or the owner accepted what it produced) -- and its FILES
+// are the hand-in's artifacts, named by id and hash: their bytes stay where the hand-in keeps them, and a blob a record
+// names can never be deleted (ON DELETE RESTRICT). What a document says of its provenance never changes; only how it is
+// kept (classification, retention) and its publication move. Records key on the company and the hand-in, never on whoever
+// holds the CEO's or a manager's appointment: replacing them changes no record.
+const RECORDS = String.raw`
+CREATE SCHEMA records;
+
+CREATE TABLE records.documents (
+  id uuid PRIMARY KEY,
+  account_id uuid NOT NULL REFERENCES app.accounts (id),
+  scope text NOT NULL CONSTRAINT record_scope CHECK (scope IN ('company', 'department')),
+  department_id uuid,
+  mission_id uuid NOT NULL,
+  assignment_id uuid NOT NULL,
+  handoff_id uuid NOT NULL,
+  handoff_revision integer NOT NULL CONSTRAINT record_handoff_revision CHECK (handoff_revision >= 1),
+  handoff_digest text NOT NULL CONSTRAINT record_handoff_digest CHECK (handoff_digest ~ '^[0-9a-f]{64}$'),
+  title text NOT NULL CONSTRAINT record_title CHECK (char_length(title) BETWEEN 1 AND 300),
+  summary text NOT NULL CONSTRAINT record_summary CHECK (char_length(summary) <= 20000),
+  file_names text NOT NULL DEFAULT '',
+  excerpt text CONSTRAINT record_excerpt CHECK (excerpt IS NULL OR char_length(excerpt) <= 8000),
+  producer_employee_id uuid NOT NULL,
+  producer_department_id uuid,
+  accepted_by text NOT NULL,
+  accepted_by_kind text NOT NULL CONSTRAINT record_acceptor CHECK (accepted_by_kind IN ('owner', 'ceo', 'manager')),
+  accepted_by_employee_id uuid,
+  accepted_at timestamptz NOT NULL,
+  origin_kind text NOT NULL CONSTRAINT record_origin CHECK (origin_kind IN ('person', 'schedule', 'ceo_chat', 'enterprise', 'trigger', 'objective')),
+  template_id uuid,
+  schedule_id uuid,
+  series_key text NOT NULL CONSTRAINT record_series CHECK (char_length(series_key) BETWEEN 1 AND 200),
+  classification text NOT NULL DEFAULT 'internal' CONSTRAINT record_classification CHECK (classification IN ('internal', 'restricted')),
+  retention text NOT NULL DEFAULT 'permanent' CONSTRAINT record_retention CHECK (retention IN ('permanent', 'until')),
+  retain_until timestamptz,
+  publication text NOT NULL DEFAULT 'pending' CONSTRAINT record_publication CHECK (publication IN ('pending', 'published', 'failed')),
+  attempts integer NOT NULL DEFAULT 0 CONSTRAINT record_attempts CHECK (attempts >= 0),
+  last_error text,
+  published_at timestamptz,
+  search tsvector GENERATED ALWAYS AS (to_tsvector('simple', title || ' ' || summary || ' ' || file_names || ' ' || coalesce(excerpt, ''))) STORED,
+  created_at timestamptz NOT NULL,
+  updated_at timestamptz NOT NULL,
+  version integer NOT NULL DEFAULT 1,
+  CONSTRAINT record_account_id UNIQUE (account_id, id),
+  CONSTRAINT record_department FOREIGN KEY (account_id, department_id) REFERENCES workforce.departments (account_id, id),
+  CONSTRAINT record_mission FOREIGN KEY (account_id, mission_id) REFERENCES workforce.missions (account_id, id),
+  CONSTRAINT record_assignment FOREIGN KEY (account_id, assignment_id) REFERENCES workforce.assignments (account_id, id),
+  CONSTRAINT record_handoff FOREIGN KEY (account_id, handoff_id) REFERENCES workforce.handoffs (account_id, id),
+  CONSTRAINT record_producer FOREIGN KEY (account_id, producer_employee_id) REFERENCES workforce.employees (account_id, id),
+  CONSTRAINT record_producer_department FOREIGN KEY (account_id, producer_department_id) REFERENCES workforce.departments (account_id, id),
+  CONSTRAINT record_acceptor_employee FOREIGN KEY (account_id, accepted_by_employee_id) REFERENCES workforce.employees (account_id, id),
+  CONSTRAINT record_template FOREIGN KEY (account_id, template_id) REFERENCES workforce.mission_templates (account_id, id),
+  CONSTRAINT record_schedule FOREIGN KEY (account_id, schedule_id) REFERENCES workforce.schedules (account_id, id),
+  CONSTRAINT record_scope_department CHECK ((scope = 'department') = (department_id IS NOT NULL)),
+  CONSTRAINT record_acceptor_named CHECK ((accepted_by_kind = 'owner') = (accepted_by_employee_id IS NULL)),
+  CONSTRAINT record_kept_until CHECK ((retention = 'until') = (retain_until IS NOT NULL)),
+  CONSTRAINT record_published CHECK ((publication = 'published') = (published_at IS NOT NULL)),
+  CONSTRAINT record_failed CHECK (publication <> 'failed' OR last_error IS NOT NULL)
+);
+-- One record of a hand-in per scope (and department): an acceptance told twice makes nothing new.
+CREATE UNIQUE INDEX one_record_per_handoff ON records.documents (account_id, scope, department_id, handoff_id) NULLS NOT DISTINCT;
+CREATE INDEX records_recent ON records.documents (account_id, accepted_at DESC, id);
+CREATE INDEX records_by_department ON records.documents (account_id, department_id, accepted_at DESC) WHERE scope = 'department';
+CREATE INDEX records_by_mission ON records.documents (account_id, mission_id);
+CREATE INDEX records_by_series ON records.documents (account_id, series_key, accepted_at DESC);
+CREATE INDEX records_unpublished ON records.documents (account_id, created_at) WHERE publication <> 'published';
+CREATE INDEX records_search ON records.documents USING GIN (search);
+CREATE TRIGGER documents_account_fixed BEFORE UPDATE ON records.documents FOR EACH ROW EXECUTE FUNCTION app.account_never_moves();
+-- What a record says of where it came from is kept as it was accepted.
+CREATE FUNCTION records.document_fixed() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+  IF NEW.scope <> OLD.scope OR NEW.department_id IS DISTINCT FROM OLD.department_id OR NEW.mission_id <> OLD.mission_id OR NEW.assignment_id <> OLD.assignment_id
+     OR NEW.handoff_id <> OLD.handoff_id OR NEW.handoff_revision <> OLD.handoff_revision OR NEW.handoff_digest <> OLD.handoff_digest OR NEW.title <> OLD.title
+     OR NEW.summary <> OLD.summary OR NEW.file_names <> OLD.file_names OR NEW.producer_employee_id <> OLD.producer_employee_id
+     OR NEW.producer_department_id IS DISTINCT FROM OLD.producer_department_id OR NEW.accepted_by <> OLD.accepted_by OR NEW.accepted_by_kind <> OLD.accepted_by_kind
+     OR NEW.accepted_by_employee_id IS DISTINCT FROM OLD.accepted_by_employee_id OR NEW.accepted_at <> OLD.accepted_at OR NEW.origin_kind <> OLD.origin_kind
+     OR NEW.template_id IS DISTINCT FROM OLD.template_id OR NEW.schedule_id IS DISTINCT FROM OLD.schedule_id OR NEW.series_key <> OLD.series_key OR NEW.created_at <> OLD.created_at THEN
+    RAISE EXCEPTION 'record % keeps what it was accepted as', OLD.id USING ERRCODE = 'P0001';
+  END IF;
+  RETURN NEW;
+END $$;
+CREATE TRIGGER document_fixed BEFORE UPDATE ON records.documents FOR EACH ROW EXECUTE FUNCTION records.document_fixed();
+CREATE FUNCTION records.document_kept() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+  RAISE EXCEPTION 'record % is the company''s: it is never deleted here', OLD.id USING ERRCODE = 'P0001';
+END $$;
+CREATE TRIGGER document_kept BEFORE DELETE ON records.documents FOR EACH ROW EXECUTE FUNCTION records.document_kept();
+
+CREATE TABLE records.files (
+  id uuid PRIMARY KEY,
+  account_id uuid NOT NULL REFERENCES app.accounts (id),
+  document_id uuid NOT NULL,
+  artifact_id uuid NOT NULL,
+  name text NOT NULL,
+  kind text NOT NULL CONSTRAINT record_file_kind CHECK (kind IN ('deliverable', 'attachment')),
+  media_type text NOT NULL,
+  size bigint NOT NULL CONSTRAINT record_file_size CHECK (size >= 0),
+  sha256 text NOT NULL CONSTRAINT record_file_sha256 CHECK (sha256 ~ '^[0-9a-f]{64}$'),
+  verified_at timestamptz,
+  CONSTRAINT record_file_account_id UNIQUE (account_id, id),
+  CONSTRAINT record_file_once UNIQUE (account_id, document_id, artifact_id),
+  CONSTRAINT record_file_document FOREIGN KEY (account_id, document_id) REFERENCES records.documents (account_id, id),
+  CONSTRAINT record_file_artifact FOREIGN KEY (account_id, artifact_id) REFERENCES workforce.artifacts (account_id, id),
+  -- The bytes a record names are never deleted while it names them.
+  CONSTRAINT record_file_blob FOREIGN KEY (account_id, sha256) REFERENCES workforce.blobs (account_id, sha256) ON DELETE RESTRICT
+);
+CREATE INDEX record_files_by_document ON records.files (account_id, document_id, name);
+CREATE TRIGGER files_account_fixed BEFORE UPDATE ON records.files FOR EACH ROW EXECUTE FUNCTION app.account_never_moves();
+CREATE FUNCTION records.file_fixed() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+  IF TG_OP = 'DELETE' THEN
+    RAISE EXCEPTION 'file % of a record is the company''s: it is never deleted here', OLD.id USING ERRCODE = 'P0001';
+  END IF;
+  IF NEW.document_id <> OLD.document_id OR NEW.artifact_id <> OLD.artifact_id OR NEW.name <> OLD.name OR NEW.kind <> OLD.kind OR NEW.media_type <> OLD.media_type
+     OR NEW.size <> OLD.size OR NEW.sha256 <> OLD.sha256 THEN
+    RAISE EXCEPTION 'file % of a record keeps what it was accepted as', OLD.id USING ERRCODE = 'P0001';
+  END IF;
+  RETURN NEW;
+END $$;
+CREATE TRIGGER file_fixed BEFORE UPDATE OR DELETE ON records.files FOR EACH ROW EXECUTE FUNCTION records.file_fixed();
+`;
+
+// (0.8.2) AN EMPLOYEE'S MANAGED REPOSITORIES: its own copy of each repository the company registered that its work brought
+// in, kept across its missions on its workforce volume (repos/<catalog id>/repo.git, one per repository, every branch it
+// was asked at in it) -- the upstream's own commits, a bounded depth of them, and the employee's ACCEPTED local work on
+// top. Nothing here holds a credential, a URL or a file: the rows say where each line stands.
+const EMPLOYEE_REPOSITORIES = String.raw`
+-- workforce.employee_repositories: one line (a branch) of one employee's copy of one catalog repository. claim: the one
+-- thing that may change the copy's line now -- a sync (CLONING, SYNCING), a promotion of accepted work or a person's
+-- removal of the copy (the line keeps its state) -- what its answer is settled against, and the state the line goes back
+-- to should a sync not run; one never settled is taken back once it is old.
+CREATE TABLE workforce.employee_repositories (
+  id uuid PRIMARY KEY,
+  account_id uuid NOT NULL REFERENCES app.accounts (id),
+  employee_id uuid NOT NULL,
+  repository_id uuid NOT NULL,
+  branch text NOT NULL CONSTRAINT managed_branch CHECK (char_length(branch) BETWEEN 1 AND 200),
+  state text NOT NULL CONSTRAINT managed_state CHECK (state IN ('NOT_CLONED', 'CLONING', 'READY', 'SYNC_REQUIRED', 'SYNCING', 'LOCAL_CHANGES', 'CONFLICTED', 'ACCESS_REVOKED', 'FAILED', 'ARCHIVED')),
+  upstream_revision text CONSTRAINT managed_upstream CHECK (upstream_revision ~ '^[0-9a-f]{40}([0-9a-f]{24})?$'),
+  local_revision text CONSTRAINT managed_local CHECK (local_revision ~ '^[0-9a-f]{40}([0-9a-f]{24})?$'),
+  ahead integer NOT NULL DEFAULT 0 CONSTRAINT managed_ahead CHECK (ahead >= 0),
+  behind integer NOT NULL DEFAULT 0 CONSTRAINT managed_behind CHECK (behind >= 0),
+  shallow boolean NOT NULL DEFAULT true,
+  storage_bytes bigint NOT NULL DEFAULT 0 CONSTRAINT managed_bytes CHECK (storage_bytes >= 0),
+  authorized_mode text CONSTRAINT managed_authorized CHECK (authorized_mode IN ('READ_ONLY', 'READ_WRITE')),
+  authorized_branches text[] NOT NULL DEFAULT '{}',
+  authorized_at timestamptz,
+  last_synced_at timestamptz,
+  last_error text CONSTRAINT managed_error CHECK (last_error IS NULL OR char_length(last_error) <= 1000),
+  claim uuid,
+  claimed_at timestamptz,
+  claimed_for text CONSTRAINT managed_claimed_for CHECK (claimed_for IN ('sync', 'promotion', 'removal')),
+  claimed_from text CONSTRAINT managed_claimed_from CHECK (claimed_from IN ('NOT_CLONED', 'READY', 'SYNC_REQUIRED', 'LOCAL_CHANGES', 'CONFLICTED', 'FAILED', 'ACCESS_REVOKED', 'ARCHIVED')),
+  created_by text NOT NULL,
+  first_assignment_id uuid,
+  created_at timestamptz NOT NULL,
+  updated_at timestamptz NOT NULL,
+  version integer NOT NULL DEFAULT 1 CONSTRAINT managed_version CHECK (version >= 1),
+  CONSTRAINT managed_account_id UNIQUE (account_id, id),
+  CONSTRAINT managed_one_line UNIQUE (account_id, employee_id, repository_id, branch),
+  CONSTRAINT managed_employee FOREIGN KEY (account_id, employee_id) REFERENCES workforce.employees (account_id, id),
+  CONSTRAINT managed_repository FOREIGN KEY (account_id, repository_id) REFERENCES workforce.repository_catalog (account_id, id),
+  CONSTRAINT managed_first_assignment FOREIGN KEY (account_id, first_assignment_id) REFERENCES workforce.assignments (account_id, id),
+  CONSTRAINT managed_claimed CHECK ((state IN ('CLONING', 'SYNCING')) = COALESCE(claimed_for = 'sync', false)),
+  CONSTRAINT managed_claim_whole CHECK ((claim IS NULL) = (claimed_at IS NULL) AND (claim IS NULL) = (claimed_for IS NULL) AND (claim IS NULL) = (claimed_from IS NULL)),
+  CONSTRAINT managed_failed CHECK (state <> 'FAILED' OR last_error IS NOT NULL)
+);
+CREATE INDEX employee_repositories_by_repository ON workforce.employee_repositories (account_id, repository_id);
+CREATE INDEX employee_repositories_claimed ON workforce.employee_repositories (claimed_at) WHERE claim IS NOT NULL;
+CREATE TRIGGER employee_repositories_account_fixed BEFORE UPDATE ON workforce.employee_repositories FOR EACH ROW EXECUTE FUNCTION app.account_never_moves();
+
+-- workforce.assignment_repositories: the lines an assignment's work tree holds a clone of (/work/repos/<leaf>, borrowing
+-- the copy's objects), and what became of its committed work once the assignment ended: promoted into the line (accepted),
+-- or not (rejected, cancelled, failed, handed over, or the line no longer its employee's).
+CREATE TABLE workforce.assignment_repositories (
+  account_id uuid NOT NULL REFERENCES app.accounts (id),
+  assignment_id uuid NOT NULL,
+  managed_id uuid NOT NULL,
+  employee_id uuid NOT NULL,
+  leaf text NOT NULL CONSTRAINT clone_leaf CHECK (leaf ~ '^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$'),
+  branch text NOT NULL,
+  -- The upstream revision and local line the clone was made from (what the attempt was told it is pinned to).
+  upstream_revision text CONSTRAINT clone_upstream CHECK (upstream_revision ~ '^[0-9a-f]{40}([0-9a-f]{24})?$'),
+  local_revision text CONSTRAINT clone_local CHECK (local_revision ~ '^[0-9a-f]{40}([0-9a-f]{24})?$'),
+  cloned_at timestamptz NOT NULL,
+  outcome text CONSTRAINT clone_outcome CHECK (outcome IN ('promoted', 'conflicted', 'nothing', 'not_promoted')),
+  reason text CONSTRAINT clone_reason CHECK (reason IS NULL OR char_length(reason) <= 1000),
+  decided_at timestamptz,
+  PRIMARY KEY (account_id, assignment_id, managed_id),
+  CONSTRAINT clone_leaf_once UNIQUE (account_id, assignment_id, employee_id, leaf),
+  CONSTRAINT clone_assignment FOREIGN KEY (account_id, assignment_id) REFERENCES workforce.assignments (account_id, id),
+  CONSTRAINT clone_line FOREIGN KEY (account_id, managed_id) REFERENCES workforce.employee_repositories (account_id, id),
+  CONSTRAINT clone_employee FOREIGN KEY (account_id, employee_id) REFERENCES workforce.employees (account_id, id),
+  CONSTRAINT clone_decided CHECK ((outcome IS NULL) = (decided_at IS NULL))
+);
+CREATE INDEX assignment_repositories_by_line ON workforce.assignment_repositories (account_id, managed_id);
+CREATE TRIGGER assignment_repositories_account_fixed BEFORE UPDATE ON workforce.assignment_repositories FOR EACH ROW EXECUTE FUNCTION app.account_never_moves();
+
+-- workforce.employee_repository_versions: each promotion of accepted work into a line, numbered per copy (the line it
+-- replaced is kept in the copy as refs/orbit/versions/<version>, the accepted commit as refs/orbit/accepted/<assignment>).
+CREATE TABLE workforce.employee_repository_versions (
+  account_id uuid NOT NULL REFERENCES app.accounts (id),
+  managed_id uuid NOT NULL,
+  employee_id uuid NOT NULL,
+  repository_id uuid NOT NULL,
+  version integer NOT NULL CONSTRAINT promotion_version CHECK (version >= 1),
+  assignment_id uuid NOT NULL,
+  mission_id uuid NOT NULL,
+  handoff_id uuid,
+  commit_id text NOT NULL CONSTRAINT promotion_commit CHECK (commit_id ~ '^[0-9a-f]{40}([0-9a-f]{24})?$'),
+  previous text CONSTRAINT promotion_previous CHECK (previous ~ '^[0-9a-f]{40}([0-9a-f]{24})?$'),
+  local_after text CONSTRAINT promotion_local CHECK (local_after ~ '^[0-9a-f]{40}([0-9a-f]{24})?$'),
+  upstream text CONSTRAINT promotion_upstream CHECK (upstream ~ '^[0-9a-f]{40}([0-9a-f]{24})?$'),
+  how text NOT NULL CONSTRAINT promotion_how CHECK (how IN ('fast-forward', 'merge', 'already', 'conflicted')),
+  settled boolean NOT NULL DEFAULT true,
+  at timestamptz NOT NULL,
+  PRIMARY KEY (account_id, managed_id, assignment_id),
+  CONSTRAINT promotion_number_once UNIQUE (account_id, employee_id, repository_id, version),
+  CONSTRAINT promotion_line FOREIGN KEY (account_id, managed_id) REFERENCES workforce.employee_repositories (account_id, id),
+  CONSTRAINT promotion_assignment FOREIGN KEY (account_id, assignment_id) REFERENCES workforce.assignments (account_id, id),
+  CONSTRAINT promotion_mission FOREIGN KEY (account_id, mission_id) REFERENCES workforce.missions (account_id, id),
+  CONSTRAINT promotion_handoff FOREIGN KEY (account_id, handoff_id) REFERENCES workforce.handoffs (account_id, id),
+  CONSTRAINT promotion_settled CHECK (how = 'conflicted' OR settled)
+);
+CREATE TRIGGER employee_repository_versions_account_fixed BEFORE UPDATE ON workforce.employee_repository_versions FOR EACH ROW EXECUTE FUNCTION app.account_never_moves();
+`;
+
+const SOFTWARE_FACTORY = `
+CREATE SCHEMA factory;
+
+-- One default Software Factory Engineer position per account, tied to the built-in SOFTWARE_FACTORY department.
+CREATE TABLE factory.positions (
+  id uuid PRIMARY KEY,
+  account_id uuid NOT NULL REFERENCES app.accounts (id),
+  department_id uuid NOT NULL,
+  position_kind text NOT NULL DEFAULT 'SOFTWARE_FACTORY_ENGINEER' CHECK (position_kind IN ('SOFTWARE_FACTORY_ENGINEER')),
+  employee_id uuid,
+  resource_strategy text NOT NULL DEFAULT 'MAX_AUTHORIZED' CHECK (resource_strategy IN ('FIXED', 'MAX_AUTHORIZED')),
+  consent_granted_at timestamptz,
+  consent_by text,
+  suspended_at timestamptz,
+  suspended_reason text CHECK (length(suspended_reason) <= 500),
+  created_by text NOT NULL,
+  created_at timestamptz NOT NULL,
+  updated_at timestamptz NOT NULL,
+  version integer NOT NULL DEFAULT 1,
+  UNIQUE (account_id, id),
+  UNIQUE (account_id, department_id),
+  UNIQUE (account_id, position_kind),
+  FOREIGN KEY (account_id, department_id) REFERENCES workforce.departments (account_id, id),
+  FOREIGN KEY (account_id, employee_id) REFERENCES workforce.employees (account_id, id),
+  CONSTRAINT factory_position_consent CHECK ((consent_granted_at IS NULL) = (consent_by IS NULL))
+);
+CREATE TRIGGER factory_positions_account_fixed BEFORE UPDATE ON factory.positions FOR EACH ROW EXECUTE FUNCTION app.account_never_moves();
+
+-- Database-level guard: SOFTWARE_FACTORY holds at most one active/non-archived permanent engineer and zero assistants.
+CREATE FUNCTION factory.enforce_single_engineer() RETURNS trigger LANGUAGE plpgsql AS $$
+DECLARE
+  dept_kind text;
+  other_count integer;
+BEGIN
+  IF NEW.department_id IS NULL THEN
+    RETURN NEW;
+  END IF;
+  SELECT system_kind INTO dept_kind FROM workforce.departments WHERE account_id = NEW.account_id AND id = NEW.department_id;
+  IF dept_kind = 'SOFTWARE_FACTORY' THEN
+    IF NEW.kind <> 'permanent' THEN
+      RAISE EXCEPTION 'SOFTWARE_FACTORY accepts no temporary assistants' USING ERRCODE = 'P0001';
+    END IF;
+    IF NEW.employment NOT IN ('archived', 'deleted') THEN
+      SELECT count(*) INTO other_count
+        FROM workforce.employees
+       WHERE account_id = NEW.account_id
+         AND department_id = NEW.department_id
+         AND id <> NEW.id
+         AND employment NOT IN ('archived', 'deleted');
+      IF other_count > 0 THEN
+        RAISE EXCEPTION 'SOFTWARE_FACTORY accepts at most one permanent engineer' USING ERRCODE = 'P0001';
+      END IF;
+    END IF;
+  END IF;
+  RETURN NEW;
+END $$;
+CREATE TRIGGER factory_single_engineer BEFORE INSERT OR UPDATE OF department_id, employment, kind ON workforce.employees FOR EACH ROW EXECUTE FUNCTION factory.enforce_single_engineer();
+
+-- Database-level guard: the Software Factory Engineer profile keeps maxAssistants = 0, canDelegate = false, canHirePermanent = false.
+CREATE FUNCTION factory.enforce_engineer_profile() RETURNS trigger LANGUAGE plpgsql AS $$
+DECLARE
+  dept_kind text;
+BEGIN
+  SELECT d.system_kind INTO dept_kind
+    FROM workforce.employees e
+    JOIN workforce.departments d ON d.account_id = e.account_id AND d.id = e.department_id
+   WHERE e.account_id = NEW.account_id AND e.id = NEW.employee_id;
+  IF dept_kind = 'SOFTWARE_FACTORY' THEN
+    IF COALESCE((NEW.profile->>'maxAssistants')::integer, 0) <> 0
+       OR COALESCE((NEW.profile->>'canDelegate')::boolean, false) <> false
+       OR COALESCE((NEW.profile->>'canHirePermanent')::boolean, false) <> false THEN
+      RAISE EXCEPTION 'SOFTWARE_FACTORY engineer profile forbids assistants, delegation and permanent hiring' USING ERRCODE = 'P0001';
+    END IF;
+  END IF;
+  RETURN NEW;
+END $$;
+CREATE TRIGGER factory_engineer_profile BEFORE INSERT ON workforce.employee_profiles FOR EACH ROW EXECUTE FUNCTION factory.enforce_engineer_profile();
+
+-- Database-level guard: SOFTWARE_FACTORY neither grants nor receives delegation grants.
+CREATE FUNCTION factory.enforce_no_delegation_grant() RETURNS trigger LANGUAGE plpgsql AS $$
+DECLARE
+  blocked boolean;
+BEGIN
+  IF NEW.state <> 'active' THEN
+    RETURN NEW;
+  END IF;
+  SELECT EXISTS (
+    SELECT 1 FROM workforce.employees e
+      JOIN workforce.departments d ON d.account_id = e.account_id AND d.id = e.department_id
+     WHERE e.account_id = NEW.account_id AND e.id = NEW.employee_id AND d.system_kind = 'SOFTWARE_FACTORY'
+    UNION ALL
+    SELECT 1 FROM workforce.employees e
+      JOIN workforce.departments d ON d.account_id = e.account_id AND d.id = e.department_id
+     WHERE NEW.target_employee_id IS NOT NULL AND e.account_id = NEW.account_id AND e.id = NEW.target_employee_id AND d.system_kind = 'SOFTWARE_FACTORY'
+    UNION ALL
+    SELECT 1 FROM workforce.departments d
+     WHERE NEW.target_department_id IS NOT NULL AND d.account_id = NEW.account_id AND d.id = NEW.target_department_id AND d.system_kind = 'SOFTWARE_FACTORY'
+  ) INTO blocked;
+  IF blocked THEN
+    RAISE EXCEPTION 'SOFTWARE_FACTORY does not participate in delegation grants' USING ERRCODE = 'P0001';
+  END IF;
+  RETURN NEW;
+END $$;
+CREATE TRIGGER factory_no_delegation_grant BEFORE INSERT OR UPDATE ON workforce.delegation_grants FOR EACH ROW EXECUTE FUNCTION factory.enforce_no_delegation_grant();
+
+-- Versioned project bindings narrowing Software Factory authority over registered repositories, branches,
+-- environments, databases, pipelines, export policy, and time/cost bounds.
+CREATE TABLE factory.project_bindings (
+  id uuid PRIMARY KEY,
+  account_id uuid NOT NULL REFERENCES app.accounts (id),
+  name text NOT NULL CHECK (length(name) BETWEEN 1 AND 120),
+  revision integer NOT NULL DEFAULT 1 CHECK (revision >= 1),
+  digest text NOT NULL CHECK (digest ~ '^[0-9a-f]{64}$'),
+  config jsonb NOT NULL CHECK (jsonb_typeof(config) = 'object'),
+  archived_at timestamptz,
+  created_by text NOT NULL,
+  created_at timestamptz NOT NULL,
+  updated_at timestamptz NOT NULL,
+  version integer NOT NULL DEFAULT 1,
+  UNIQUE (account_id, id)
+);
+CREATE UNIQUE INDEX factory_project_bindings_name ON factory.project_bindings (account_id, lower(name)) WHERE archived_at IS NULL;
+CREATE TRIGGER factory_project_bindings_account_fixed BEFORE UPDATE ON factory.project_bindings FOR EACH ROW EXECUTE FUNCTION app.account_never_moves();
+
+-- Versioned requirement containers (direct owner drafts or CEO research-backed accepted outcomes).
+CREATE TABLE factory.requirements (
+  id uuid PRIMARY KEY,
+  account_id uuid NOT NULL REFERENCES app.accounts (id),
+  state text NOT NULL CHECK (state IN ('draft', 'accepted', 'superseded', 'rejected')),
+  current_revision_id uuid,
+  current_revision_no integer NOT NULL DEFAULT 1 CHECK (current_revision_no >= 1),
+  created_by text NOT NULL,
+  created_at timestamptz NOT NULL,
+  updated_at timestamptz NOT NULL,
+  version integer NOT NULL DEFAULT 1,
+  UNIQUE (account_id, id)
+);
+CREATE TRIGGER factory_requirements_account_fixed BEFORE UPDATE ON factory.requirements FOR EACH ROW EXECUTE FUNCTION app.account_never_moves();
+
+-- Immutable requirement revisions with canonical server-side SHA-256 digests and provenance pins.
+CREATE TABLE factory.requirement_revisions (
+  id uuid PRIMARY KEY,
+  account_id uuid NOT NULL REFERENCES app.accounts (id),
+  requirement_id uuid NOT NULL,
+  revision_no integer NOT NULL CHECK (revision_no >= 1),
+  format_revision integer NOT NULL DEFAULT 1 CHECK (format_revision >= 1),
+  digest text NOT NULL CHECK (digest ~ '^[0-9a-f]{64}$'),
+  state text NOT NULL CHECK (state IN ('draft', 'accepted', 'superseded', 'rejected')),
+  source_kind text NOT NULL CHECK (source_kind IN ('direct', 'ceo_research')),
+  conversation_id uuid,
+  proposal_id uuid,
+  source_mission_ids jsonb NOT NULL DEFAULT '[]'::jsonb,
+  source_record_ids jsonb NOT NULL DEFAULT '[]'::jsonb,
+  handoff_hashes jsonb NOT NULL DEFAULT '[]'::jsonb,
+  file_hashes jsonb NOT NULL DEFAULT '[]'::jsonb,
+  objective text NOT NULL CHECK (length(objective) BETWEEN 1 AND 4000),
+  functional_requirements jsonb NOT NULL DEFAULT '[]'::jsonb,
+  non_functional_requirements jsonb NOT NULL DEFAULT '[]'::jsonb,
+  acceptance_criteria jsonb NOT NULL,
+  constraints jsonb NOT NULL DEFAULT '[]'::jsonb,
+  exclusions jsonb NOT NULL DEFAULT '[]'::jsonb,
+  risks jsonb NOT NULL DEFAULT '[]'::jsonb,
+  deliverables jsonb NOT NULL,
+  project_binding_id uuid,
+  accepted_by text,
+  accepted_at timestamptz,
+  accepted_note text,
+  created_by text NOT NULL,
+  created_at timestamptz NOT NULL,
+  UNIQUE (account_id, id),
+  UNIQUE (account_id, requirement_id, revision_no),
+  FOREIGN KEY (account_id, requirement_id) REFERENCES factory.requirements (account_id, id),
+  FOREIGN KEY (account_id, conversation_id) REFERENCES executive.conversations (account_id, id),
+  FOREIGN KEY (account_id, proposal_id) REFERENCES executive.messages (account_id, id),
+  FOREIGN KEY (account_id, project_binding_id) REFERENCES factory.project_bindings (account_id, id)
+);
+ALTER TABLE factory.requirements
+  ADD CONSTRAINT factory_requirements_current_revision
+  FOREIGN KEY (account_id, current_revision_id)
+  REFERENCES factory.requirement_revisions (account_id, id)
+  DEFERRABLE INITIALLY DEFERRED;
+CREATE TRIGGER factory_requirement_revisions_account_fixed BEFORE UPDATE ON factory.requirement_revisions FOR EACH ROW EXECUTE FUNCTION app.account_never_moves();
+
+CREATE FUNCTION factory.requirement_revision_immutable() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+  IF TG_OP = 'DELETE' THEN
+    RAISE EXCEPTION 'requirement revision % is immutable history', OLD.id USING ERRCODE = 'P0001';
+  END IF;
+  IF NEW.digest <> OLD.digest
+     OR NEW.format_revision <> OLD.format_revision
+     OR NEW.source_kind <> OLD.source_kind
+     OR NEW.conversation_id IS DISTINCT FROM OLD.conversation_id
+     OR NEW.proposal_id IS DISTINCT FROM OLD.proposal_id
+     OR NEW.source_mission_ids IS DISTINCT FROM OLD.source_mission_ids
+     OR NEW.source_record_ids IS DISTINCT FROM OLD.source_record_ids
+     OR NEW.handoff_hashes IS DISTINCT FROM OLD.handoff_hashes
+     OR NEW.file_hashes IS DISTINCT FROM OLD.file_hashes
+     OR NEW.objective <> OLD.objective
+     OR NEW.functional_requirements IS DISTINCT FROM OLD.functional_requirements
+     OR NEW.non_functional_requirements IS DISTINCT FROM OLD.non_functional_requirements
+     OR NEW.acceptance_criteria IS DISTINCT FROM OLD.acceptance_criteria
+     OR NEW.constraints IS DISTINCT FROM OLD.constraints
+     OR NEW.exclusions IS DISTINCT FROM OLD.exclusions
+     OR NEW.risks IS DISTINCT FROM OLD.risks
+     OR NEW.deliverables IS DISTINCT FROM OLD.deliverables
+     OR NEW.project_binding_id IS DISTINCT FROM OLD.project_binding_id THEN
+    RAISE EXCEPTION 'requirement revision % content cannot be mutated; create a new revision', OLD.id USING ERRCODE = 'P0001';
+  END IF;
+  RETURN NEW;
+END $$;
+CREATE TRIGGER factory_requirement_revision_immutable BEFORE UPDATE OR DELETE ON factory.requirement_revisions FOR EACH ROW EXECUTE FUNCTION factory.requirement_revision_immutable();
+
+-- Explicit owner-authorized transfer decision, permanently unique per (account_id, source_revision_id).
+CREATE TABLE factory.transfer_decisions (
+  id uuid PRIMARY KEY,
+  account_id uuid NOT NULL REFERENCES app.accounts (id),
+  requirement_id uuid NOT NULL,
+  source_revision_id uuid NOT NULL,
+  requirement_digest text NOT NULL CHECK (requirement_digest ~ '^[0-9a-f]{64}$'),
+  transfer_digest text NOT NULL CHECK (transfer_digest ~ '^[0-9a-f]{64}$'),
+  project_binding_id uuid,
+  binding_revision integer,
+  binding_digest text CHECK (binding_digest IS NULL OR binding_digest ~ '^[0-9a-f]{64}$'),
+  delivery_target text NOT NULL CHECK (delivery_target IN ('LOCAL_VERIFIED', 'PR_VERIFIED', 'STAGING_VERIFIED', 'PRODUCTION_VERIFIED')),
+  mandatory_checks jsonb NOT NULL,
+  excluded_stages jsonb NOT NULL,
+  department_id uuid NOT NULL,
+  employee_id uuid NOT NULL,
+  appointment_id uuid NOT NULL,
+  appointment_revision integer NOT NULL CHECK (appointment_revision >= 1),
+  owner_actor text NOT NULL,
+  confirmed_at timestamptz NOT NULL,
+  note text NOT NULL DEFAULT '',
+  UNIQUE (account_id, id),
+  UNIQUE (account_id, source_revision_id),
+  FOREIGN KEY (account_id, requirement_id) REFERENCES factory.requirements (account_id, id),
+  FOREIGN KEY (account_id, source_revision_id) REFERENCES factory.requirement_revisions (account_id, id),
+  FOREIGN KEY (account_id, project_binding_id) REFERENCES factory.project_bindings (account_id, id),
+  FOREIGN KEY (account_id, department_id) REFERENCES workforce.departments (account_id, id),
+  FOREIGN KEY (account_id, employee_id) REFERENCES workforce.employees (account_id, id),
+  FOREIGN KEY (account_id, appointment_id) REFERENCES workforce.appointments (account_id, id)
+);
+CREATE TRIGGER factory_transfer_decisions_account_fixed BEFORE UPDATE ON factory.transfer_decisions FOR EACH ROW EXECUTE FUNCTION app.account_never_moves();
+
+-- Stable Software Work Order linked 1:1 with exactly one accepted revision, one transfer decision, one mission, and one root assignment.
+CREATE TABLE factory.orders (
+  id uuid PRIMARY KEY,
+  account_id uuid NOT NULL REFERENCES app.accounts (id),
+  requirement_id uuid NOT NULL,
+  source_revision_id uuid NOT NULL,
+  transfer_decision_id uuid NOT NULL,
+  mission_id uuid NOT NULL,
+  root_assignment_id uuid NOT NULL,
+  department_id uuid NOT NULL,
+  employee_id uuid NOT NULL,
+  project_binding_id uuid,
+  binding_revision integer,
+  delivery_target text NOT NULL CHECK (delivery_target IN ('LOCAL_VERIFIED', 'PR_VERIFIED', 'STAGING_VERIFIED', 'PRODUCTION_VERIFIED')),
+  requirement_digest text NOT NULL CHECK (requirement_digest ~ '^[0-9a-f]{64}$'),
+  transfer_digest text NOT NULL CHECK (transfer_digest ~ '^[0-9a-f]{64}$'),
+  mandatory_checks jsonb NOT NULL,
+  excluded_stages jsonb NOT NULL,
+  work_order_cpu_ceiling_millis integer CHECK (work_order_cpu_ceiling_millis IS NULL OR work_order_cpu_ceiling_millis >= 1),
+  work_order_memory_ceiling_mib integer CHECK (work_order_memory_ceiling_mib IS NULL OR work_order_memory_ceiling_mib >= 1),
+  stage text NOT NULL DEFAULT 'INTAKE' CHECK (stage IN ('INTAKE', 'DISCOVERY', 'DESIGN', 'IMPLEMENTATION', 'VERIFICATION', 'BOUNDED_REPAIR', 'CANDIDATE', 'PR_AND_CI', 'RELEASE', 'POST_RELEASE_VERIFICATION', 'DELIVERY')),
+  state text NOT NULL DEFAULT 'AUTHORIZED',
+  created_by text NOT NULL,
+  created_at timestamptz NOT NULL,
+  updated_at timestamptz NOT NULL,
+  version integer NOT NULL DEFAULT 1,
+  UNIQUE (account_id, id),
+  UNIQUE (account_id, source_revision_id),
+  UNIQUE (account_id, transfer_decision_id),
+  UNIQUE (account_id, mission_id),
+  UNIQUE (account_id, root_assignment_id),
+  FOREIGN KEY (account_id, requirement_id) REFERENCES factory.requirements (account_id, id),
+  FOREIGN KEY (account_id, source_revision_id) REFERENCES factory.requirement_revisions (account_id, id),
+  FOREIGN KEY (account_id, transfer_decision_id) REFERENCES factory.transfer_decisions (account_id, id),
+  FOREIGN KEY (account_id, mission_id) REFERENCES workforce.missions (account_id, id),
+  FOREIGN KEY (account_id, root_assignment_id) REFERENCES workforce.assignments (account_id, id),
+  FOREIGN KEY (account_id, department_id) REFERENCES workforce.departments (account_id, id),
+  FOREIGN KEY (account_id, employee_id) REFERENCES workforce.employees (account_id, id),
+  FOREIGN KEY (account_id, project_binding_id) REFERENCES factory.project_bindings (account_id, id)
+);
+CREATE TRIGGER factory_orders_account_fixed BEFORE UPDATE ON factory.orders FOR EACH ROW EXECUTE FUNCTION app.account_never_moves();
+
+-- Distinct owner consent for the read-only Orbit Engine subset executed in Software Factory workstations (ADR 0065 §9).
+-- Separate from app.plugin_grants (native Claude Code plugin consent): digest changes or revocation refuse execution immediately.
+CREATE TABLE factory.engine_consents (
+  account_id uuid NOT NULL REFERENCES app.accounts (id),
+  artifact_kind text NOT NULL CHECK (artifact_kind IN ('orbit_engine_subset')),
+  approved_digest text NOT NULL CHECK (approved_digest ~ '^[0-9a-f]{64}$'),
+  engine_version text,
+  approved boolean NOT NULL,
+  decided_by text NOT NULL,
+  decided_at timestamptz NOT NULL,
+  revoked_at timestamptz,
+  revoked_by text,
+  reason text NOT NULL DEFAULT '',
+  PRIMARY KEY (account_id, artifact_kind)
+);
+CREATE TRIGGER factory_engine_consents_account_fixed BEFORE UPDATE ON factory.engine_consents FOR EACH ROW EXECUTE FUNCTION app.account_never_moves();
+
+-- Bounded receipts of governed Orbit Engine operations invoked through the Factory tool bridge.
+CREATE TABLE factory.engine_receipts (
+  id uuid PRIMARY KEY,
+  account_id uuid NOT NULL REFERENCES app.accounts (id),
+  order_id uuid NOT NULL,
+  run_id uuid NOT NULL,
+  assignment_id uuid NOT NULL,
+  fence integer NOT NULL CHECK (fence >= 1),
+  command_key text NOT NULL,
+  command_version text NOT NULL,
+  engine_digest text NOT NULL CHECK (engine_digest ~ '^[0-9a-f]{64}$'),
+  runtime text NOT NULL,
+  args_digest text NOT NULL CHECK (args_digest ~ '^[0-9a-f]{64}$'),
+  exit_code integer,
+  outcome text NOT NULL CHECK (outcome IN ('ok', 'error', 'refused')),
+  output_digest text NOT NULL CHECK (output_digest ~ '^[0-9a-f]{64}$'),
+  output_bytes integer NOT NULL CHECK (output_bytes >= 0),
+  truncated boolean NOT NULL DEFAULT false,
+  created_at timestamptz NOT NULL,
+  UNIQUE (account_id, id),
+  FOREIGN KEY (account_id, order_id) REFERENCES factory.orders (account_id, id),
+  FOREIGN KEY (account_id, run_id) REFERENCES workforce.runs (account_id, id),
+  FOREIGN KEY (account_id, assignment_id) REFERENCES workforce.assignments (account_id, id)
+);
+CREATE TRIGGER factory_engine_receipts_account_fixed BEFORE UPDATE ON factory.engine_receipts FOR EACH ROW EXECUTE FUNCTION app.account_never_moves();
+CREATE INDEX factory_engine_receipts_by_order ON factory.engine_receipts (account_id, order_id, created_at DESC);
+
+-- Durable engineering checkpoints per Software Work Order (ADR 0065 §13): holds pins, digests, candidate tree,
+-- waiting state, budgets, runtime and repair counts -- never secrets or native provider transcripts.
+CREATE TABLE factory.checkpoints (
+  id uuid PRIMARY KEY,
+  account_id uuid NOT NULL REFERENCES app.accounts (id),
+  order_id uuid NOT NULL,
+  assignment_id uuid NOT NULL,
+  fence integer NOT NULL CHECK (fence >= 1),
+  order_digest text NOT NULL CHECK (order_digest ~ '^[0-9a-f]{64}$'),
+  requirement_digest text NOT NULL CHECK (requirement_digest ~ '^[0-9a-f]{64}$'),
+  stage text NOT NULL CHECK (stage IN ('INTAKE', 'DISCOVERY', 'DESIGN', 'IMPLEMENTATION', 'VERIFICATION', 'BOUNDED_REPAIR', 'CANDIDATE', 'PR_AND_CI', 'RELEASE', 'POST_RELEASE_VERIFICATION', 'DELIVERY')),
+  completed_step text NOT NULL,
+  next_precondition text,
+  candidate_ref text,
+  base_commit text,
+  candidate_commit text,
+  candidate_tree text,
+  input_pins jsonb NOT NULL DEFAULT '{}'::jsonb,
+  engine_digest text,
+  adapter_digests jsonb NOT NULL DEFAULT '{}'::jsonb,
+  receipt_refs jsonb NOT NULL DEFAULT '[]'::jsonb,
+  consumed_budgets jsonb NOT NULL DEFAULT '{}'::jsonb,
+  current_runtime text,
+  waiting_reason text,
+  pending_decision_key text,
+  external_op_ref text,
+  repair_count integer NOT NULL DEFAULT 0 CHECK (repair_count >= 0),
+  created_at timestamptz NOT NULL,
+  UNIQUE (account_id, id),
+  FOREIGN KEY (account_id, order_id) REFERENCES factory.orders (account_id, id),
+  FOREIGN KEY (account_id, assignment_id) REFERENCES workforce.assignments (account_id, id)
+);
+CREATE TRIGGER factory_checkpoints_account_fixed BEFORE UPDATE ON factory.checkpoints FOR EACH ROW EXECUTE FUNCTION app.account_never_moves();
+CREATE INDEX factory_checkpoints_by_order ON factory.checkpoints (account_id, order_id, created_at DESC);
+
+-- Structured evidence records collected during discovery and engineering (ADR 0065 §10):
+-- classifies every claim honestly (OBSERVED, VERIFIED, INFERRED, UNKNOWN, BLOCKED) with freshness and explicit drift/conflict links.
+CREATE TABLE factory.evidence_records (
+  id uuid PRIMARY KEY,
+  account_id uuid NOT NULL REFERENCES app.accounts (id),
+  order_id uuid NOT NULL,
+  criterion_key text,
+  classification text NOT NULL CHECK (classification IN ('OBSERVED', 'VERIFIED', 'INFERRED', 'UNKNOWN', 'BLOCKED')),
+  source_kind text NOT NULL,
+  environment text NOT NULL,
+  revision text NOT NULL,
+  observed_at timestamptz NOT NULL,
+  freshness_seconds integer NOT NULL CHECK (freshness_seconds >= 0),
+  redacted_ref text NOT NULL,
+  summary text NOT NULL,
+  conflict_with_id uuid,
+  recorded_by text NOT NULL,
+  created_at timestamptz NOT NULL,
+  UNIQUE (account_id, id),
+  FOREIGN KEY (account_id, order_id) REFERENCES factory.orders (account_id, id),
+  FOREIGN KEY (account_id, conflict_with_id) REFERENCES factory.evidence_records (account_id, id)
+);
+CREATE TRIGGER factory_evidence_records_account_fixed BEFORE UPDATE ON factory.evidence_records FOR EACH ROW EXECUTE FUNCTION app.account_never_moves();
+CREATE INDEX factory_evidence_records_by_order ON factory.evidence_records (account_id, order_id, observed_at DESC);
+
+-- Trusted independent verification receipts (ADR 0065 §14): written exclusively by the independent verifier outside
+-- editable employee workspaces, cryptographically bound to requirement, transfer, candidate tree, pinned suite, and runner.
+CREATE TABLE factory.verification_receipts (
+  id uuid PRIMARY KEY,
+  account_id uuid NOT NULL REFERENCES app.accounts (id),
+  order_id uuid NOT NULL,
+  criterion_key text NOT NULL,
+  requirement_digest text NOT NULL CHECK (requirement_digest ~ '^[0-9a-f]{64}$'),
+  transfer_digest text NOT NULL CHECK (transfer_digest ~ '^[0-9a-f]{64}$'),
+  source_commit text NOT NULL,
+  candidate_tree text NOT NULL,
+  suite_key text NOT NULL,
+  suite_version text NOT NULL,
+  fixture_revision text NOT NULL,
+  environment text NOT NULL,
+  runtime text NOT NULL,
+  runner_key text NOT NULL,
+  expected_tests jsonb NOT NULL,
+  executed_tests jsonb NOT NULL,
+  passed_count integer NOT NULL CHECK (passed_count >= 0),
+  failed_count integer NOT NULL CHECK (failed_count >= 0),
+  skipped_count integer NOT NULL CHECK (skipped_count >= 0),
+  verdict text NOT NULL CHECK (verdict IN ('PASS', 'FAIL', 'INVALIDATED')),
+  invalidation_reason text,
+  artifact_hash text NOT NULL CHECK (artifact_hash ~ '^[0-9a-f]{64}$'),
+  verifier_signature text NOT NULL CHECK (verifier_signature ~ '^[0-9a-f]{64}$'),
+  verified_at timestamptz NOT NULL,
+  UNIQUE (account_id, id),
+  FOREIGN KEY (account_id, order_id) REFERENCES factory.orders (account_id, id)
+);
+CREATE TRIGGER factory_verification_receipts_account_fixed BEFORE UPDATE ON factory.verification_receipts FOR EACH ROW EXECUTE FUNCTION app.account_never_moves();
+CREATE INDEX factory_verification_receipts_by_order ON factory.verification_receipts (account_id, order_id, verified_at DESC);
+
+-- GOVERNED DATABASE INTELLIGENCE (ADR 0065 §11):
+-- Registered tenant-scoped database destinations, live role/TLS security attestations, and bounded query receipts.
+-- Credentials live strictly in the protected CredentialStore referenced by credential_ref -- NEVER in SQL, prompts or tool containers.
+CREATE SCHEMA db_intelligence;
+
+CREATE TABLE db_intelligence.connections (
+  id uuid PRIMARY KEY,
+  account_id uuid NOT NULL REFERENCES app.accounts (id),
+  name text NOT NULL,
+  engine text NOT NULL CHECK (engine IN ('postgresql', 'mssql', 'mysql')),
+  environment text NOT NULL CHECK (environment IN ('local', 'dev', 'staging', 'production')),
+  host text NOT NULL,
+  port integer NOT NULL CHECK (port BETWEEN 1 AND 65535),
+  database_name text NOT NULL,
+  tls_mode text NOT NULL CHECK (tls_mode IN ('require', 'verify-ca', 'verify-full', 'disable-dev-only')),
+  credential_ref text NOT NULL,
+  credential_version integer NOT NULL DEFAULT 1 CHECK (credential_version >= 1),
+  allowed_schemas text[] NOT NULL DEFAULT ARRAY['public'],
+  allowed_tables text[] NOT NULL DEFAULT '{}',
+  allowed_views text[] NOT NULL DEFAULT '{}',
+  allowed_functions text[] NOT NULL DEFAULT '{}',
+  masked_columns jsonb NOT NULL DEFAULT '{}'::jsonb,
+  tenant_filter_column text,
+  tenant_filter_value text,
+  allow_provider_export boolean NOT NULL DEFAULT false,
+  max_rows integer NOT NULL DEFAULT 100 CHECK (max_rows BETWEEN 1 AND 1000),
+  max_bytes integer NOT NULL DEFAULT 65536 CHECK (max_bytes BETWEEN 512 AND 1048576),
+  statement_timeout_ms integer NOT NULL DEFAULT 5000 CHECK (statement_timeout_ms BETWEEN 100 AND 30000),
+  lock_timeout_ms integer NOT NULL DEFAULT 1000 CHECK (lock_timeout_ms BETWEEN 50 AND 10000),
+  max_concurrency integer NOT NULL DEFAULT 2 CHECK (max_concurrency BETWEEN 1 AND 10),
+  archived_at timestamptz,
+  created_by text NOT NULL,
+  created_at timestamptz NOT NULL,
+  updated_at timestamptz NOT NULL,
+  version integer NOT NULL DEFAULT 1 CHECK (version >= 1),
+  UNIQUE (account_id, id)
+);
+CREATE UNIQUE INDEX db_intelligence_connections_name_live ON db_intelligence.connections (account_id, lower(name)) WHERE archived_at IS NULL;
+CREATE TRIGGER db_intelligence_connections_account_fixed BEFORE UPDATE ON db_intelligence.connections FOR EACH ROW EXECUTE FUNCTION app.account_never_moves();
+
+CREATE TABLE db_intelligence.attestations (
+  id uuid PRIMARY KEY,
+  account_id uuid NOT NULL REFERENCES app.accounts (id),
+  connection_id uuid NOT NULL,
+  credential_version integer NOT NULL CHECK (credential_version >= 1),
+  passed boolean NOT NULL,
+  server_version text,
+  effective_database text,
+  effective_role text,
+  is_superuser boolean NOT NULL,
+  is_bypass_rls boolean NOT NULL,
+  is_db_owner boolean NOT NULL,
+  is_schema_owner boolean NOT NULL,
+  memberships jsonb NOT NULL DEFAULT '[]'::jsonb,
+  excessive_privileges jsonb NOT NULL DEFAULT '[]'::jsonb,
+  tls_verified boolean NOT NULL,
+  rejection_reasons jsonb NOT NULL DEFAULT '[]'::jsonb,
+  attested_at timestamptz NOT NULL,
+  UNIQUE (account_id, id),
+  FOREIGN KEY (account_id, connection_id) REFERENCES db_intelligence.connections (account_id, id)
+);
+CREATE TRIGGER db_intelligence_attestations_account_fixed BEFORE UPDATE ON db_intelligence.attestations FOR EACH ROW EXECUTE FUNCTION app.account_never_moves();
+CREATE INDEX db_intelligence_attestations_latest ON db_intelligence.attestations (account_id, connection_id, attested_at DESC);
+
+CREATE TABLE db_intelligence.query_receipts (
+  id uuid PRIMARY KEY,
+  account_id uuid NOT NULL REFERENCES app.accounts (id),
+  connection_id uuid NOT NULL,
+  employee_id uuid,
+  run_id uuid,
+  operation_kind text NOT NULL,
+  statement_digest text NOT NULL CHECK (statement_digest ~ '^[0-9a-f]{64}$'),
+  outcome text NOT NULL CHECK (outcome IN ('ok', 'refused', 'cancelled', 'error')),
+  row_count integer NOT NULL DEFAULT 0 CHECK (row_count >= 0),
+  byte_count integer NOT NULL DEFAULT 0 CHECK (byte_count >= 0),
+  masked_fields jsonb NOT NULL DEFAULT '[]'::jsonb,
+  provider_exported boolean NOT NULL DEFAULT false,
+  refusal_code text,
+  executed_at timestamptz NOT NULL,
+  UNIQUE (account_id, id),
+  FOREIGN KEY (account_id, connection_id) REFERENCES db_intelligence.connections (account_id, id),
+  FOREIGN KEY (account_id, employee_id) REFERENCES workforce.employees (account_id, id),
+  FOREIGN KEY (account_id, run_id) REFERENCES workforce.runs (account_id, id)
+);
+CREATE TRIGGER db_intelligence_query_receipts_account_fixed BEFORE UPDATE ON db_intelligence.query_receipts FOR EACH ROW EXECUTE FUNCTION app.account_never_moves();
+CREATE INDEX db_intelligence_query_receipts_by_conn ON db_intelligence.query_receipts (account_id, connection_id, executed_at DESC);
+
+-- Separate write credentials, redacted write receipts & ADR 0037 isolated fixture write grants (ADR 0065 §11.2):
+CREATE TABLE db_intelligence.write_credentials (
+  id uuid PRIMARY KEY,
+  account_id uuid NOT NULL REFERENCES app.accounts (id),
+  connection_id uuid NOT NULL,
+  credential_ref text NOT NULL,
+  credential_version integer NOT NULL DEFAULT 1 CHECK (credential_version >= 1),
+  allowed_schemas text[] NOT NULL DEFAULT ARRAY['public'],
+  max_affected_rows_cap integer NOT NULL DEFAULT 100 CHECK (max_affected_rows_cap BETWEEN 1 AND 10000),
+  set_by text NOT NULL,
+  created_at timestamptz NOT NULL,
+  updated_at timestamptz NOT NULL,
+  UNIQUE (account_id, id),
+  UNIQUE (account_id, connection_id),
+  FOREIGN KEY (account_id, connection_id) REFERENCES db_intelligence.connections (account_id, id)
+);
+CREATE TRIGGER db_intelligence_write_credentials_account_fixed BEFORE UPDATE ON db_intelligence.write_credentials FOR EACH ROW EXECUTE FUNCTION app.account_never_moves();
+
+CREATE TABLE db_intelligence.write_receipts (
+  id uuid PRIMARY KEY,
+  account_id uuid NOT NULL REFERENCES app.accounts (id),
+  connection_id uuid NOT NULL,
+  proposal_id uuid,
+  witness_key text NOT NULL,
+  statement_digest text NOT NULL CHECK (statement_digest ~ '^[0-9a-f]{64}$'),
+  params_digest text NOT NULL CHECK (params_digest ~ '^[0-9a-f]{64}$'),
+  max_affected_rows integer NOT NULL CHECK (max_affected_rows >= 0),
+  actual_affected_rows integer NOT NULL DEFAULT 0 CHECK (actual_affected_rows >= 0),
+  outcome text NOT NULL CHECK (outcome IN ('committed', 'rolled_back', 'refused', 'unknown')),
+  reason text,
+  executed_by text NOT NULL,
+  executed_at timestamptz NOT NULL,
+  UNIQUE (account_id, id),
+  UNIQUE (account_id, connection_id, witness_key),
+  FOREIGN KEY (account_id, connection_id) REFERENCES db_intelligence.connections (account_id, id)
+);
+CREATE TRIGGER db_intelligence_write_receipts_account_fixed BEFORE UPDATE ON db_intelligence.write_receipts FOR EACH ROW EXECUTE FUNCTION app.account_never_moves();
+
+CREATE TABLE db_intelligence.fixture_grants (
+  id uuid PRIMARY KEY,
+  account_id uuid NOT NULL REFERENCES app.accounts (id),
+  order_id uuid NOT NULL,
+  fixture_ref text NOT NULL,
+  operation_kind text NOT NULL,
+  candidate_tree text NOT NULL,
+  attempt_no integer NOT NULL CHECK (attempt_no >= 1),
+  max_operations integer NOT NULL CHECK (max_operations BETWEEN 1 AND 100),
+  used_operations integer NOT NULL DEFAULT 0 CHECK (used_operations >= 0),
+  independent_oracle_ref text NOT NULL,
+  expires_at timestamptz NOT NULL,
+  revoked_at timestamptz,
+  minted_by text NOT NULL,
+  created_at timestamptz NOT NULL,
+  UNIQUE (account_id, id),
+  FOREIGN KEY (account_id, order_id) REFERENCES factory.orders (account_id, id)
+);
+CREATE TRIGGER db_intelligence_fixture_grants_account_fixed BEFORE UPDATE ON db_intelligence.fixture_grants FOR EACH ROW EXECUTE FUNCTION app.account_never_moves();
+
+-- AUTONOMOUS CAPABILITY REGISTRY (ADR 0065 §12):
+-- Versioned, digest-pinned governed capabilities (workflow playbooks, mappings, restricted broker adapters).
+-- Never self-imported into the control plane; revocation/retirement/rollback enforced immediately at the tool door.
+CREATE TABLE factory.capabilities (
+  id uuid PRIMARY KEY,
+  account_id uuid NOT NULL REFERENCES app.accounts (id),
+  capability_key text NOT NULL,
+  version text NOT NULL,
+  kind text NOT NULL CHECK (kind IN ('workflow', 'adapter', 'mapping')),
+  transport text NOT NULL,
+  semantic_contract text NOT NULL,
+  scope text NOT NULL CHECK (scope IN ('employee', 'project', 'company')),
+  project_binding_id uuid,
+  employee_id uuid,
+  dependency_closure jsonb NOT NULL DEFAULT '[]'::jsonb,
+  digest text NOT NULL CHECK (digest ~ '^[0-9a-f]{64}$'),
+  effects jsonb NOT NULL DEFAULT '[]'::jsonb,
+  command_schemas jsonb NOT NULL DEFAULT '[]'::jsonb,
+  source_manifest jsonb NOT NULL,
+  conformance_witness jsonb,
+  policy_verdict text NOT NULL CHECK (policy_verdict IN ('pending', 'allowed', 'requires_consent', 'denied')),
+  state text NOT NULL CHECK (state IN ('draft', 'validated', 'active', 'revoked', 'retired', 'rolled_back')),
+  generation_depth integer NOT NULL DEFAULT 1 CHECK (generation_depth BETWEEN 0 AND 1),
+  repair_attempts integer NOT NULL DEFAULT 0 CHECK (repair_attempts BETWEEN 0 AND 2),
+  reuse_count integer NOT NULL DEFAULT 0 CHECK (reuse_count >= 0),
+  consent_by text,
+  consent_at timestamptz,
+  activated_at timestamptz,
+  revoked_at timestamptz,
+  revoked_reason text,
+  previous_revision_id uuid,
+  created_by text NOT NULL,
+  created_at timestamptz NOT NULL,
+  updated_at timestamptz NOT NULL,
+  UNIQUE (account_id, id),
+  UNIQUE (account_id, capability_key, version),
+  FOREIGN KEY (account_id, project_binding_id) REFERENCES factory.project_bindings (account_id, id),
+  FOREIGN KEY (account_id, employee_id) REFERENCES workforce.employees (account_id, id),
+  FOREIGN KEY (account_id, previous_revision_id) REFERENCES factory.capabilities (account_id, id)
+);
+CREATE TRIGGER factory_capabilities_account_fixed BEFORE UPDATE ON factory.capabilities FOR EACH ROW EXECUTE FUNCTION app.account_never_moves();
+CREATE INDEX factory_capabilities_active ON factory.capabilities (account_id, capability_key, state);
+
+-- Attempt-boundary runtime selection records (ADR 0065 §9):
+-- Persists fixed or owner-authorized automatic selection across Claude Code, Codex and Antigravity at new attempt
+-- boundaries only, never mutating an executing runtime and keeping unknown quota/cost strictly UNKNOWN.
+CREATE TABLE factory.runtime_selections (
+  id uuid PRIMARY KEY,
+  account_id uuid NOT NULL REFERENCES app.accounts (id),
+  order_id uuid NOT NULL,
+  assignment_id uuid NOT NULL,
+  fence integer NOT NULL CHECK (fence >= 1),
+  selection_mode text NOT NULL CHECK (selection_mode IN ('FIXED', 'AUTO_AUTHORIZED')),
+  selected_runtime text NOT NULL CHECK (selected_runtime IN ('claude', 'codex', 'agy')),
+  connection_id uuid NOT NULL,
+  model text NOT NULL,
+  effort text,
+  cost_visibility text NOT NULL CHECK (cost_visibility IN ('MEASURED', 'UNKNOWN')),
+  reasons jsonb NOT NULL DEFAULT '[]'::jsonb,
+  excluded_candidates jsonb NOT NULL DEFAULT '[]'::jsonb,
+  previous_runtime text CHECK (previous_runtime IS NULL OR previous_runtime IN ('claude', 'codex', 'agy')),
+  decided_by text NOT NULL,
+  created_at timestamptz NOT NULL,
+  UNIQUE (account_id, id),
+  FOREIGN KEY (account_id, order_id) REFERENCES factory.orders (account_id, id),
+  FOREIGN KEY (account_id, assignment_id) REFERENCES workforce.assignments (account_id, id),
+  FOREIGN KEY (account_id, connection_id) REFERENCES app.ai_connections (account_id, id)
+);
+CREATE TRIGGER factory_runtime_selections_account_fixed BEFORE UPDATE ON factory.runtime_selections FOR EACH ROW EXECUTE FUNCTION app.account_never_moves();
+CREATE INDEX factory_runtime_selections_by_order ON factory.runtime_selections (account_id, order_id, created_at DESC);
+
+-- DURABLE EXTERNAL-EFFECT PROTOCOL (ADR 0065 §§15, 16.1):
+-- Separates immutable proposal -> approval consumption + durable dispatch intent -> leased external attempt ->
+-- UNKNOWN readback reconciliation -> trusted CI receipts. Permanent uniqueness survives job cleanup.
+CREATE TABLE factory.external_proposals (
+  id uuid PRIMARY KEY,
+  account_id uuid NOT NULL REFERENCES app.accounts (id),
+  order_id uuid NOT NULL,
+  action_kind text NOT NULL,
+  operation_kind text NOT NULL CHECK (operation_kind IN ('git_push', 'pull_request', 'git_merge', 'staging_deploy', 'db_external_write', 'production_deploy', 'production_migrate', 'rollback')),
+  environment text NOT NULL,
+  provider_target text NOT NULL,
+  operation_digest text NOT NULL CHECK (operation_digest ~ '^[0-9a-f]{64}$'),
+  payload jsonb NOT NULL,
+  preconditions jsonb NOT NULL DEFAULT '{}'::jsonb,
+  approval_key text,
+  fingerprint text NOT NULL CHECK (fingerprint ~ '^[0-9a-f]{64}$'),
+  state text NOT NULL CHECK (state IN ('proposed', 'approval_requested', 'dispatched', 'reconciling', 'completed', 'failed', 'cancelled', 'superseded')),
+  expires_at timestamptz NOT NULL,
+  requested_by text NOT NULL,
+  employee_id uuid,
+  created_at timestamptz NOT NULL,
+  updated_at timestamptz NOT NULL,
+  UNIQUE (account_id, id),
+  UNIQUE (account_id, order_id, operation_digest),
+  FOREIGN KEY (account_id, order_id) REFERENCES factory.orders (account_id, id),
+  FOREIGN KEY (account_id, employee_id) REFERENCES workforce.employees (account_id, id)
+);
+CREATE TRIGGER factory_external_proposals_account_fixed BEFORE UPDATE ON factory.external_proposals FOR EACH ROW EXECUTE FUNCTION app.account_never_moves();
+CREATE FUNCTION factory.external_proposal_immutable() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+  IF NEW.action_kind <> OLD.action_kind OR NEW.operation_kind <> OLD.operation_kind OR NEW.provider_target <> OLD.provider_target
+     OR NEW.operation_digest <> OLD.operation_digest OR NEW.payload IS DISTINCT FROM OLD.payload
+     OR NEW.preconditions IS DISTINCT FROM OLD.preconditions OR NEW.fingerprint <> OLD.fingerprint THEN
+    RAISE EXCEPTION 'external proposal % is immutable once normalized', OLD.id USING ERRCODE = 'P0001';
+  END IF;
+  RETURN NEW;
+END $$;
+CREATE TRIGGER factory_external_proposal_immutable BEFORE UPDATE ON factory.external_proposals FOR EACH ROW EXECUTE FUNCTION factory.external_proposal_immutable();
+ALTER TABLE db_intelligence.write_receipts ADD CONSTRAINT write_receipts_proposal_fk FOREIGN KEY (account_id, proposal_id) REFERENCES factory.external_proposals (account_id, id);
+
+CREATE TABLE factory.dispatch_intents (
+  id uuid PRIMARY KEY,
+  account_id uuid NOT NULL REFERENCES app.accounts (id),
+  proposal_id uuid NOT NULL,
+  order_id uuid NOT NULL,
+  approval_key text NOT NULL,
+  operation_key text NOT NULL,
+  state text NOT NULL CHECK (state IN ('pending', 'in_flight', 'unknown', 'completed', 'failed', 'cancelled', 'needs_human_reconciliation')),
+  lease_token text,
+  lease_expires_at timestamptz,
+  valid_until timestamptz NOT NULL,
+  result_summary jsonb,
+  error_detail text,
+  created_at timestamptz NOT NULL,
+  updated_at timestamptz NOT NULL,
+  UNIQUE (account_id, id),
+  UNIQUE (account_id, proposal_id),
+  UNIQUE (account_id, operation_key),
+  FOREIGN KEY (account_id, proposal_id) REFERENCES factory.external_proposals (account_id, id),
+  FOREIGN KEY (account_id, order_id) REFERENCES factory.orders (account_id, id)
+);
+CREATE TRIGGER factory_dispatch_intents_account_fixed BEFORE UPDATE ON factory.dispatch_intents FOR EACH ROW EXECUTE FUNCTION app.account_never_moves();
+
+CREATE TABLE factory.external_attempts (
+  id uuid PRIMARY KEY,
+  account_id uuid NOT NULL REFERENCES app.accounts (id),
+  intent_id uuid NOT NULL,
+  proposal_id uuid NOT NULL,
+  order_id uuid NOT NULL,
+  attempt_no integer NOT NULL CHECK (attempt_no >= 1),
+  lease_token text NOT NULL,
+  idempotency_token text NOT NULL,
+  state text NOT NULL CHECK (state IN ('in_flight', 'unknown', 'confirmed', 'failed', 'ambiguous')),
+  remote_ref text,
+  remote_sha text,
+  remote_tree text,
+  provider_payload jsonb,
+  reconciled_at timestamptz,
+  reconciled_by text,
+  started_at timestamptz NOT NULL,
+  ended_at timestamptz,
+  UNIQUE (account_id, id),
+  UNIQUE (account_id, intent_id, attempt_no),
+  FOREIGN KEY (account_id, intent_id) REFERENCES factory.dispatch_intents (account_id, id),
+  FOREIGN KEY (account_id, proposal_id) REFERENCES factory.external_proposals (account_id, id),
+  FOREIGN KEY (account_id, order_id) REFERENCES factory.orders (account_id, id)
+);
+CREATE TRIGGER factory_external_attempts_account_fixed BEFORE UPDATE ON factory.external_attempts FOR EACH ROW EXECUTE FUNCTION app.account_never_moves();
+
+CREATE TABLE factory.ci_receipts (
+  id uuid PRIMARY KEY,
+  account_id uuid NOT NULL REFERENCES app.accounts (id),
+  order_id uuid NOT NULL,
+  repository_ref text NOT NULL,
+  head_sha text NOT NULL,
+  trusted_provider text NOT NULL,
+  workflow_key text NOT NULL,
+  workflow_revision text NOT NULL,
+  run_key text NOT NULL,
+  attempt_no integer NOT NULL CHECK (attempt_no >= 1),
+  conclusion text NOT NULL CHECK (conclusion IN ('success', 'failure', 'cancelled', 'timed_out', 'pending', 'skipped')),
+  trusted boolean NOT NULL,
+  rejection_reason text,
+  observed_at timestamptz NOT NULL,
+  UNIQUE (account_id, id),
+  UNIQUE (account_id, order_id, head_sha, workflow_key, run_key, attempt_no),
+  FOREIGN KEY (account_id, order_id) REFERENCES factory.orders (account_id, id)
+);
+CREATE TRIGGER factory_ci_receipts_account_fixed BEFORE UPDATE ON factory.ci_receipts FOR EACH ROW EXECUTE FUNCTION app.account_never_moves();
+CREATE INDEX factory_ci_receipts_by_order ON factory.ci_receipts (account_id, order_id, head_sha);
+
+-- REGISTERED DEPLOYMENT PIPELINES & RELEASE RECORDS (ADR 0065 §§16.2–16.4):
+-- Supports GitHub Actions reference & Azure DevOps compatible pipelines with pinned workflow revisions,
+-- artifact provenance, target-level release serialization, post-release verification & controlled rollback.
+CREATE TABLE factory.pipelines (
+  id uuid PRIMARY KEY,
+  account_id uuid NOT NULL REFERENCES app.accounts (id),
+  name text NOT NULL CHECK (length(name) BETWEEN 1 AND 160),
+  provider text NOT NULL CHECK (provider IN ('github_actions', 'azure_devops', 'custom_test')),
+  repository_ref text NOT NULL,
+  workflow_key text NOT NULL,
+  workflow_revision text NOT NULL,
+  environment text NOT NULL CHECK (environment IN ('staging', 'production')),
+  target_key text NOT NULL,
+  verifies_pinned_input boolean NOT NULL DEFAULT true,
+  rollback_policy jsonb NOT NULL DEFAULT '{}'::jsonb,
+  last_verified_revision text,
+  last_verified_artifact_digest text CHECK (last_verified_artifact_digest IS NULL OR last_verified_artifact_digest ~ '^[0-9a-f]{64}$'),
+  last_verified_at timestamptz,
+  archived_at timestamptz,
+  created_by text NOT NULL,
+  created_at timestamptz NOT NULL,
+  updated_at timestamptz NOT NULL,
+  version integer NOT NULL DEFAULT 1 CHECK (version >= 1),
+  UNIQUE (account_id, id),
+  UNIQUE (account_id, name)
+);
+CREATE TRIGGER factory_pipelines_account_fixed BEFORE UPDATE ON factory.pipelines FOR EACH ROW EXECUTE FUNCTION app.account_never_moves();
+
+CREATE TABLE factory.release_records (
+  id uuid PRIMARY KEY,
+  account_id uuid NOT NULL REFERENCES app.accounts (id),
+  order_id uuid NOT NULL,
+  pipeline_id uuid NOT NULL,
+  proposal_id uuid,
+  environment text NOT NULL CHECK (environment IN ('staging', 'production')),
+  target_key text NOT NULL,
+  release_kind text NOT NULL CHECK (release_kind IN ('deploy', 'rollback', 'migrate')),
+  revision text NOT NULL,
+  artifact_digest text NOT NULL CHECK (artifact_digest ~ '^[0-9a-f]{64}$'),
+  input_digest text NOT NULL CHECK (input_digest ~ '^[0-9a-f]{64}$'),
+  dependency_pins jsonb NOT NULL DEFAULT '{}'::jsonb,
+  migration_digest text CHECK (migration_digest IS NULL OR migration_digest ~ '^[0-9a-f]{64}$'),
+  rollback_plan jsonb NOT NULL DEFAULT '{}'::jsonb,
+  rollback_from_release_id uuid,
+  state text NOT NULL CHECK (state IN ('proposed', 'in_progress', 'verifying', 'verified', 'unverified', 'failed', 'rolled_back', 'superseded')),
+  serving_revision text,
+  serving_artifact_digest text,
+  health_ok boolean,
+  smoke_ok boolean,
+  migration_state text,
+  verification_problems jsonb NOT NULL DEFAULT '[]'::jsonb,
+  verified_at timestamptz,
+  created_by text NOT NULL,
+  created_at timestamptz NOT NULL,
+  updated_at timestamptz NOT NULL,
+  UNIQUE (account_id, id),
+  FOREIGN KEY (account_id, order_id) REFERENCES factory.orders (account_id, id),
+  FOREIGN KEY (account_id, pipeline_id) REFERENCES factory.pipelines (account_id, id),
+  FOREIGN KEY (account_id, proposal_id) REFERENCES factory.external_proposals (account_id, id),
+  FOREIGN KEY (account_id, rollback_from_release_id) REFERENCES factory.release_records (account_id, id)
+);
+CREATE TRIGGER factory_release_records_account_fixed BEFORE UPDATE ON factory.release_records FOR EACH ROW EXECUTE FUNCTION app.account_never_moves();
+CREATE INDEX factory_release_records_by_order ON factory.release_records (account_id, order_id, created_at DESC);
+-- Serialize conflicting active releases to the same deployment target!
+CREATE UNIQUE INDEX factory_release_active_target ON factory.release_records (account_id, target_key) WHERE state IN ('in_progress', 'verifying');
+`;
+
 // 0.8.0 is Orbit Web's first PostgreSQL release: ONE initial migration (the owner's decision -- no database of an earlier
-// build is upgraded; `cli/db.js reset` empties one). Later releases add migrations after it.
+// build is upgraded; `cli/db.js reset` empties one). Later releases add migrations after it. 0.8.2 starts from an empty
+// database too (its owner's decision): its initial migration changed, so a database of 0.8.1 or before is refused.
 export const MIGRATIONS: readonly Migration[] = [
   {
     version: 1,
@@ -2244,5 +4620,119 @@ ${EXECUTIVE}`,
     version: 4,
     name: "antigravity_runs",
     sql: ANTIGRAVITY_RUNS,
+  },
+  {
+    version: 5,
+    name: "operational_office",
+    sql: OPERATIONAL_OFFICE,
+  },
+  {
+    version: 6,
+    name: "durable_work",
+    sql: DURABLE_WORK,
+  },
+  {
+    version: 7,
+    name: "mission_origins",
+    sql: MISSION_ORIGINS,
+  },
+  {
+    version: 8,
+    name: "enterprise_api",
+    sql: ENTERPRISE_API,
+  },
+  {
+    version: 9,
+    name: "engine_liveness",
+    sql: ENGINE_LIVENESS,
+  },
+  {
+    version: 10,
+    name: "automation_sources",
+    sql: AUTOMATION_SOURCES,
+  },
+  {
+    version: 11,
+    name: "automation_rules",
+    sql: AUTOMATION_RULES,
+  },
+  {
+    version: 12,
+    name: "email_connections",
+    sql: EMAIL_CONNECTIONS,
+  },
+  {
+    version: 13,
+    name: "email_mailbox_grants",
+    sql: EMAIL_MAILBOX_GRANTS,
+  },
+  {
+    version: 14,
+    name: "email_outbound",
+    sql: EMAIL_OUTBOUND,
+  },
+  {
+    version: 15,
+    name: "delivery",
+    sql: DELIVERY,
+  },
+  {
+    version: 16,
+    name: "intelligence",
+    sql: INTELLIGENCE,
+  },
+  {
+    version: 17,
+    name: "objectives",
+    sql: OBJECTIVES,
+  },
+  {
+    version: 18,
+    name: "records",
+    sql: RECORDS,
+  },
+  {
+    version: 19,
+    name: "employee_repositories",
+    sql: EMPLOYEE_REPOSITORIES,
+  },
+  {
+    version: 20,
+    name: "software_factory",
+    sql: SOFTWARE_FACTORY,
+  },
+  {
+    version: 21,
+    name: "software_factory_optional",
+    sql: `
+-- Software Factory is optional: keep DELETE blocked and system_kind immutable, but allow archiving/restoring
+-- the SOFTWARE_FACTORY department row so companies can turn Software Factory off and re-enable it later.
+ALTER TABLE workforce.departments
+  DROP CONSTRAINT IF EXISTS system_department_never_archived;
+
+CREATE OR REPLACE FUNCTION workforce.system_department_protected() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+  IF TG_OP = 'DELETE' THEN
+    IF OLD.system_kind IS NOT NULL THEN
+      RAISE EXCEPTION 'built-in department % (%) cannot be deleted', OLD.id, OLD.system_kind USING ERRCODE = 'P0001';
+    END IF;
+    RETURN OLD;
+  END IF;
+  IF NEW.system_kind IS DISTINCT FROM OLD.system_kind THEN
+    RAISE EXCEPTION 'department % system_kind is immutable', OLD.id USING ERRCODE = 'P0001';
+  END IF;
+  RETURN NEW;
+END $$;
+`,
+  },
+  {
+    version: 22,
+    name: "assignment_recovered_from",
+    sql: `
+-- Preserve the pre-recovery acting state (REVIEWING, ANSWERING, ASSIGNED, RUNNING) when an assignment enters RECOVERING
+-- so reconciliation and owner retries restore REVIEWING/ANSWERING instead of collapsing leads into ASSIGNED.
+ALTER TABLE workforce.assignments
+  ADD COLUMN IF NOT EXISTS recovered_from text;
+`,
   },
 ];

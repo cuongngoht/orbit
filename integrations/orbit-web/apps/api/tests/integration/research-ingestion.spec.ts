@@ -73,7 +73,7 @@ describe("an upload is what its bytes say, within its bound, under a name the se
       ["broken.pdf", Buffer.from("%PDF-1.4\nthis is not a real pdf"), /could not be read/],
       ["scan.pdf", makeTextlessPdf(), /no selectable text.*OCR is not supported/s],
       ["broken.docx", Buffer.concat([Buffer.from("PK\u0003\u0004"), Buffer.alloc(64)]), /ZIP|central directory|damaged/],
-      ["bomb.docx", makeDocxBomb(), /expands to more than research reads/],
+      ["bomb.docx", makeDocxBomb(), /expands to more than Orbit Web reads/],
     ];
     for (const [name, bytes, why] of cases) {
       const failed = await settledSource(h, (await uploaded(h, workspace.id, name, bytes)).id);

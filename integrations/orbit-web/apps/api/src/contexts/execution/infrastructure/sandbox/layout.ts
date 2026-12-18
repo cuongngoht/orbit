@@ -12,6 +12,8 @@
 //                 /cache        the employee's dependency cache (its own quota); /team  the mission's room
 //                 /tmp          tmpfs, min(512 MiB, a quarter of the memory limit)
 //                 /toolbox      a link to /work/toolbox (the desk's toolbox, inside the work tree)
+//                 /repos/<leaf>.git   (0.8.2) each managed repository the attempt was given, read-only; its clone is
+//                               /work/repos/<leaf> (ids.ts repositoryTarget, cloneTarget)
 export const MODEL_PLANE = {
   uid: 10001,
   gid: 10001,
@@ -48,6 +50,7 @@ export const TOOL_PLANE = {
   cache: "/cache",
   team: "/team",
   tmp: "/tmp",
+  repos: "/repos",
 } as const;
 
 // What every tool-plane program sees, beside the proxy variables of its run.

@@ -27,8 +27,6 @@ import {
   MenuTrigger,
   MessageBar,
   MessageBarBody,
-  Radio,
-  RadioGroup,
   Select,
   Spinner,
   Tab,
@@ -65,10 +63,9 @@ import {
 } from "@fluentui/react-icons";
 import { IconBadge, type IconTone } from "../../components/SectionIcons";
 import { Markdown } from "../../components/Markdown";
+import { MobileSectionSelect } from "../../components/MobileSectionSelect";
 import {
   ASSIGNMENT_STATE_TEXT,
-  DELIVERY_STATE_TEXT,
-  WORK_LABEL_TEXT,
   type AssignmentAction,
   type AssignmentTarget,
   type AssignmentView,
@@ -90,10 +87,16 @@ import {
 import { useState, type ReactNode } from "react";
 import type { OfficePage } from "../../hooks/useHashRoute";
 import { useResource } from "../../hooks/useResource";
+import { useViewport } from "../../hooks/useViewport";
 import { useI18n, type I18nContextValue, type MessageKey } from "../../i18n";
 import { bytesText } from "../resources/format";
-import { isNotServed, office, useOfficeRead, wholeRoster, type AssignmentCommand } from "./api";
+import { office, useOfficeRead, wholeRoster, type AssignmentCommand } from "./api";
 import { AsOf, Callout, EmployeeAvatar, ProblemBar, RUN_STATE_KEYS, StateBadge, humanizeActor, humanizeWaitingOn, short, useAction, useOfficeStyles, when, whenSeconds } from "./parts";
+import { useAnswered } from "./AutomationParts";
+import { DeliveryCard } from "./DeliveryCard";
+import { FactoryMissionDeliveryReview } from "./FactoryDeliveryReviewCard";
+import { FactoryOrderTimeline } from "./FactoryOrderTimeline";
+import { presenceOf, presenceSentence } from "./presence";
 import { MissionCommunication } from "./MissionThread";
 import { QueuedBehindCallout } from "./QueuedBehindCallout";
 import { RunDetails } from "./RunDetails";
@@ -439,11 +442,19 @@ const useStyles = makeStyles({
     display: "flex",
     alignItems: "center",
     justifyContent: "space-between",
-    gap: "8px",
+    gap: "6px",
     flexWrap: "nowrap",
     minWidth: 0,
+    width: "100%",
   },
-  tabBarMain: { display: "flex", alignItems: "center", gap: "4px", minWidth: 0 },
+  tabBarMain: {
+    display: "flex",
+    alignItems: "center",
+    gap: "4px",
+    minWidth: 0,
+    flexGrow: 1,
+    overflowX: "auto",
+  },
   advancedTabBtn: {
     flexShrink: 0,
     borderRadius: "8px",
@@ -1011,7 +1022,7 @@ function HandOverDialog({ a, onClose, onDone, onLoadLatest }: { a: AssignmentVie
                     <option value="">{t("office.mission.handOver.choose")}</option>
                     {candidates.map((e) => (
                       <option key={e.id} value={e.id}>
-                        {e.name} — {e.title} ({WORK_LABEL_TEXT[e.workLabel]})
+                        {e.name} — {e.title} ({presenceSentence(presenceOf(e))})
                       </option>
                     ))}
                   </Select>
@@ -1448,11 +1459,33 @@ function AssignmentTreeItem({
                 {t("office.mission.runDetailLabel", { detail: extraRunDetail })}
               </Text>
             )}
-            {runAlert && (
-              <div>
-                <Link as="button" onClick={() => onInspectRun(a.id)} style={{ fontSize: tokens.fontSizeBase200 }}>
-                  {t("office.mission.inspectRunAction")}
-                </Link>
+            {(runAlert || (part && isAttention && (c.commands.includes("retry") || c.commands.includes("resume") || c.repin))) && (
+              <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: "8px", marginTop: "4px" }}>
+                {part && isAttention && c.commands.includes("retry") && (
+                  <Button size="small" appearance="primary" disabled={c.act.busy} onClick={() => void c.run("retry")}>
+                    {t("office.mission.action.retry")}
+                  </Button>
+                )}
+                {part && isAttention && c.commands.includes("resume") && (
+                  <Button size="small" appearance="primary" disabled={c.act.busy} onClick={() => void c.run("resume")}>
+                    {t("office.mission.action.resume")}
+                  </Button>
+                )}
+                {part && isAttention && c.repin && (
+                  <Button size="small" appearance="secondary" disabled={c.act.busy} onClick={() => c.setDialog("repin")}>
+                    {t("office.mission.action.repin")}
+                  </Button>
+                )}
+                {part && isAttention && (
+                  <Link as="button" onClick={() => go("employee", a.employeeId)} style={{ fontSize: tokens.fontSizeBase200 }}>
+                    {t("office.mission.openEmployeeProfile", { name: a.employeeName })}
+                  </Link>
+                )}
+                {runAlert && (
+                  <Link as="button" onClick={() => onInspectRun(a.id)} style={{ fontSize: tokens.fontSizeBase200 }}>
+                    {t("office.mission.inspectRunAction")}
+                  </Link>
+                )}
               </div>
             )}
             {showDetails && (
@@ -1832,6 +1865,34 @@ function Share({ sh, leadName, assignments, onDone }: { sh: DataShareView; leadN
   );
 }
 
+// Where the mission's accepted result goes. What a person's word answered is shown at once, over the mission as last read
+// -- the newer of the two by when the delivery last moved -- so the card says it even when the mission cannot be read
+// again just then; the mission is read again after it all the same.
+function Deliveries({ deliveries, reload }: { deliveries: readonly DeliveryView[]; reload: () => void }) {
+  const { t } = useI18n();
+  const o = useOfficeStyles();
+  const answered = useAnswered<DeliveryView>();
+  return (
+    <section className={o.card} aria-label={t("office.mission.deliveries")}>
+      <SectionHeader icon={<Send16Regular />} tone="neutral" title={t("office.mission.deliveries")} />
+      <ul className={o.list}>
+        {answered.over(deliveries).map((d) => (
+          <DeliveryCard
+            key={d.id}
+            d={d}
+            of="mission"
+            onChanged={(x) => {
+              answered.answer(x);
+              reload();
+            }}
+            onReload={reload}
+          />
+        ))}
+      </ul>
+    </section>
+  );
+}
+
 function Shares({ m, onDone }: { m: MissionDetail; onDone: () => void }) {
   const { t } = useI18n();
   const o = useOfficeStyles();
@@ -1895,54 +1956,6 @@ function TeamRoom({ missionId, go }: { missionId: string; go: Go }) {
         </li>
       ))}
     </ol>
-  );
-}
-
-function Delivery({ d, onDone }: { d: DeliveryView; onDone: () => void }) {
-  const { t } = useI18n();
-  const o = useOfficeStyles();
-  const act = useAction();
-  const [outcome, setOutcome] = useState<"delivered" | "resend">("delivered");
-  const [reason, setReason] = useState("");
-  return (
-    <li className={o.item}>
-      <div className={o.row}>
-        <Text weight="semibold" size={200}>
-          {d.recipient.address}
-        </Text>
-        <Badge appearance="tint" color={d.state === "SENT" ? "success" : d.state === "FAILED" || d.state === "NEEDS_RECONCILIATION" ? "danger" : "informative"}>
-          {DELIVERY_STATE_TEXT[d.state]}
-        </Badge>
-        <Text size={200} className={o.muted}>
-          {t("office.mission.attemptsCount", { count: d.attempts, receipt: d.receipt ? t("office.mission.receiptSuffix", { receipt: d.receipt }) : "" })}
-        </Text>
-      </div>
-      {d.detail && <Text size={200}>{d.detail}</Text>}
-      {d.state === "NEEDS_RECONCILIATION" && (
-        <form
-          className={o.form}
-          aria-label={t("office.mission.settleDeliveryAria", { address: d.recipient.address })}
-          onSubmit={(e) => {
-            e.preventDefault();
-            void act.run(() => office.resolveDelivery(d.id, { outcome, reason: reason.trim() }).catch((err: unknown) => Promise.reject(isNotServed(err) ? new Error(t("office.mission.deliveriesNotServed")) : err))).then((ok) => ok && onDone());
-          }}
-        >
-          <RadioGroup value={outcome} onChange={(_, v) => setOutcome(v.value as "delivered" | "resend")}>
-            <Radio value="delivered" label={t("office.mission.deliveryReached")} />
-            <Radio value="resend" label={t("office.mission.deliveryResend")} />
-          </RadioGroup>
-          <Field label={t("office.mission.howYouKnow")} required>
-            <Input value={reason} onChange={(_, v) => setReason(v.value)} />
-          </Field>
-          <div>
-            <Button type="submit" disabled={act.busy || reason.trim() === ""}>
-              {t("office.mission.recordIt")}
-            </Button>
-          </div>
-          <ProblemBar problem={act.problem} />
-        </form>
-      )}
-    </li>
   );
 }
 
@@ -2254,9 +2267,17 @@ function HandIns({ m, onDone, onLoadLatest }: { m: MissionDetail; onDone: () => 
   // Hand-ins of an assignment the mission does not list: shown, never hidden (there is nothing to review them against).
   groups.push({ key: "", a: null, list: newestFirst(m.handoffs.filter((h) => !order.some((a) => a.id === h.assignmentId))) });
   const shown = groups.filter((g) => g.list.length > 0);
-  if (shown.length === 0) return <Text className={o.muted}>{t("office.mission.handoffsEmpty")}</Text>;
+  if (shown.length === 0) {
+    return (
+      <>
+        <FactoryMissionDeliveryReview missionId={m.id} />
+        <Text className={o.muted}>{t("office.mission.handoffsEmpty")}</Text>
+      </>
+    );
+  }
   return (
     <>
+      <FactoryMissionDeliveryReview missionId={m.id} />
       {shown.map((g) => (
         <section key={g.key} className={s.group} aria-label={g.a === null ? t("office.mission.handInsOther") : t("office.mission.handInsOf", { title: g.a.title })}>
           {g.a !== null && (
@@ -2524,6 +2545,7 @@ export function MissionPage({ id, tab, go }: { id: string; tab: string | null; g
   const { t } = useI18n();
   const s = useStyles();
   const o = useOfficeStyles();
+  const { isMobile } = useViewport();
   const mission = useOfficeRead<MissionDetail>(() => office.mission(id), [id], ["missions", "inbox"], id);
   const [runAssignmentId, setRunAssignmentId] = useState<string | null>(null);
   const [collapsedIds, setCollapsedIds] = useState<Set<string>>(() => new Set());
@@ -2600,7 +2622,7 @@ export function MissionPage({ id, tab, go }: { id: string; tab: string | null; g
               {m.nextAction ? t("office.work.next", { next: m.nextAction }) : ""}
             </Text>
           </div>
-          <AsOf at={mission.loadedAt} />
+          <AsOf at={mission.loadedAt} refreshError={mission.refreshError} />
         </div>
         {m.assignment.state === "QUEUED" && m.queuedBehind && <QueuedBehindCallout employeeName={m.assignment.employeeName} queuedBehind={m.queuedBehind} go={go} />}
         {parts.length > 0 && (
@@ -2667,17 +2689,29 @@ export function MissionPage({ id, tab, go }: { id: string; tab: string | null; g
           </Callout>
         )}
       </section>
-      <div className={`${o.tabStrip} orbit-hscroll`}>
-        <div className={s.tabBarRow}>
-          <div className={s.tabBarMain}>
-            <TabList selectedValue={onAdvancedTab ? "" : current} onTabSelect={(_, d) => go("mission", id, d.value as string)} aria-label={t("office.mission.tabsAria")}>
-              {PRIMARY_MISSION_TABS.map((tabKey) => (
-                <Tab key={tabKey} value={tabKey}>
-                  {t(TAB_KEYS[tabKey])}
-                  {tabKey === "handoffs" && m.handoffs.length > 0 ? ` (${m.handoffs.length})` : ""}
-                </Tab>
-              ))}
-            </TabList>
+      {isMobile ? (
+        <MobileSectionSelect
+          value={current}
+          ariaLabel={t("office.mission.tabsAria")}
+          options={[...PRIMARY_MISSION_TABS, ...advancedTabs].map((tabKey) => ({
+            value: tabKey,
+            label: `${t(TAB_KEYS[tabKey])}${tabKey === "handoffs" && m.handoffs.length > 0 ? ` (${m.handoffs.length})` : ""}`,
+          }))}
+          onChange={(next) => go("mission", id, next)}
+        />
+      ) : (
+        <div className={o.tabStrip}>
+          <div className={s.tabBarRow}>
+            <div className={`${s.tabBarMain} orbit-hscroll`}>
+              <TabList selectedValue={onAdvancedTab ? "" : current} onTabSelect={(_, d) => go("mission", id, d.value as string)} aria-label={t("office.mission.tabsAria")}>
+                {PRIMARY_MISSION_TABS.map((tabKey) => (
+                  <Tab key={tabKey} value={tabKey}>
+                    {t(TAB_KEYS[tabKey])}
+                    {tabKey === "handoffs" && m.handoffs.length > 0 ? ` (${m.handoffs.length})` : ""}
+                  </Tab>
+                ))}
+              </TabList>
+            </div>
             <Menu>
               <MenuTrigger disableButtonEnhancement>
                 <Button
@@ -2709,7 +2743,7 @@ export function MissionPage({ id, tab, go }: { id: string; tab: string | null; g
             </Menu>
           </div>
         </div>
-      </div>
+      )}
 
       {current === "overview" && (
         <div className={s.overviewStack}>
@@ -2719,6 +2753,7 @@ export function MissionPage({ id, tab, go }: { id: string; tab: string | null; g
             showAdvanced={showBriefAdvanced}
             onToggleAdvanced={() => setShowBriefAdvanced((v) => !v)}
           />
+          <FactoryOrderTimeline missionId={m.id} />
           <ResponsibleNowCard m={m} go={go} />
           {hasOpenQuestions && <Questions m={m} onDone={reload} onLoadLatest={reload} />}
           <section className={o.card} aria-label={t("office.mission.plan")}>
@@ -2747,16 +2782,7 @@ export function MissionPage({ id, tab, go }: { id: string; tab: string | null; g
           </section>
           {!hasOpenQuestions && m.clarifications.length > 0 && <Questions m={m} onDone={reload} onLoadLatest={reload} />}
           {m.dataShares.length > 0 && <Shares m={m} onDone={reload} />}
-          {m.deliveries.length > 0 && (
-            <section className={o.card} aria-label={t("office.mission.deliveries")}>
-              <SectionHeader icon={<Send16Regular />} tone="neutral" title={t("office.mission.deliveries")} />
-              <ul className={o.list}>
-                {m.deliveries.map((d) => (
-                  <Delivery key={d.id} d={d} onDone={reload} />
-                ))}
-              </ul>
-            </section>
-          )}
+          {m.deliveries.length > 0 && <Deliveries deliveries={m.deliveries} reload={reload} />}
         </div>
       )}
 

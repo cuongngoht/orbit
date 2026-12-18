@@ -3,7 +3,7 @@
 // every write a worker makes names the run's FENCE (the assignment's at the attempt) and the run's state it expects, so
 // a worker that lost its lease -- or a run replaced by a newer attempt -- changes nothing.
 import { Inject, Injectable } from "@nestjs/common";
-import type { ExecutionProfile, ResourceEvidence, RunState, SandboxAttestation, UsageView } from "@orbit-web/contracts";
+import type { ExecutionProfile, ResourceEvidence, RunPurpose, RunState, SandboxAttestation, SchedulingClass, UsageView } from "@orbit-web/contracts";
 import { Db, jsonParam, type Row } from "../../../infra/db/db.js";
 import type { AttemptHandle } from "../application/sandbox.port.js";
 
@@ -28,11 +28,16 @@ export interface RunRecord {
   sandbox: SandboxAttestation | null;
   handle: AttemptHandle | null;
   waitingReason: string | null;
+  // Its code (concurrency, reserved_for_reviews ...): what admission said it waits on.
+  waitingCode: string | null;
   waitingSince: string | null;
   priority: number;
   stopRequested: string | null;
   // Why this attempt was started (claimed, an answer, its team to review ...).
   wakeReason: string | null;
+  // The same, typed, and the class admission orders it by (contracts/scheduling.ts).
+  purpose: RunPurpose;
+  schedulingClass: SchedulingClass;
   startedAt: string | null;
   endedAt: string | null;
   detail: string | null;
@@ -65,10 +70,13 @@ export const runOf = (r: Row): RunRecord => ({
   sandbox: (r.sandbox as SandboxAttestation | null) ?? null,
   handle: (r.sandbox_handle as AttemptHandle | null) ?? null,
   waitingReason: sn(r.waiting_reason),
+  waitingCode: sn(r.waiting_code),
   waitingSince: sn(r.waiting_since),
   priority: Number(r.priority),
   stopRequested: sn(r.stop_requested),
   wakeReason: sn(r.wake_reason),
+  purpose: s(r.purpose) as RunPurpose,
+  schedulingClass: s(r.scheduling_class) as SchedulingClass,
   startedAt: sn(r.started_at),
   endedAt: sn(r.ended_at),
   detail: sn(r.detail),
@@ -77,8 +85,12 @@ export const runOf = (r: Row): RunRecord => ({
   version: Number(r.version),
 });
 
-export const LIVE_RUN_STATES: readonly RunState[] = ["requested", "waiting_for_resources", "unschedulable", "starting", "running", "unknown"];
+// An assignment has at most one attempt in each (0.8.2): a new one may be asked for while the previous one is still
+// stopping, and waits for it.
+export const STARTED_RUN_STATES: readonly RunState[] = ["starting", "running", "unknown"];
 export const PENDING_RUN_STATES: readonly RunState[] = ["requested", "waiting_for_resources", "unschedulable"];
+export const ACTIVE_OR_PENDING_RUN_STATES: readonly RunState[] = [...PENDING_RUN_STATES, ...STARTED_RUN_STATES];
+export const TERMINAL_RUN_STATES: readonly RunState[] = ["succeeded", "failed", "interrupted", "cancelled"];
 
 @Injectable()
 export class RunRepository {
@@ -95,8 +107,16 @@ export class RunRepository {
     return row === null ? null : runOf(row);
   }
 
-  async live(orbitId: string, assignmentId: string, lock = false): Promise<RunRecord | null> {
-    const row = await this.db.one(`SELECT * FROM workforce.runs WHERE account_id = $1 AND assignment_id = $2 AND state = ANY($3) ORDER BY attempt_no DESC LIMIT 1${lock ? " FOR UPDATE" : ""}`, [orbitId, assignmentId, [...LIVE_RUN_STATES]]);
+  // The attempt of an assignment that started and has not ended -- at most one (one_started_run): a new one is admitted
+  // only once it ended.
+  async started(orbitId: string, assignmentId: string, lock = false): Promise<RunRecord | null> {
+    const row = await this.db.one(`SELECT * FROM workforce.runs WHERE account_id = $1 AND assignment_id = $2 AND state = ANY($3)${lock ? " FOR UPDATE" : ""}`, [orbitId, assignmentId, [...STARTED_RUN_STATES]]);
+    return row === null ? null : runOf(row);
+  }
+
+  // The attempt of an assignment asked for and not started yet -- at most one (one_pending_run).
+  async pendingOf(orbitId: string, assignmentId: string, lock = false): Promise<RunRecord | null> {
+    const row = await this.db.one(`SELECT * FROM workforce.runs WHERE account_id = $1 AND assignment_id = $2 AND state = ANY($3)${lock ? " FOR UPDATE" : ""}`, [orbitId, assignmentId, [...PENDING_RUN_STATES]]);
     return row === null ? null : runOf(row);
   }
 
@@ -120,11 +140,11 @@ export class RunRepository {
     return Number((await this.db.one("SELECT COALESCE(MAX(attempt_no), 0) AS n FROM workforce.runs WHERE account_id = $1 AND assignment_id = $2", [orbitId, assignmentId]))?.n ?? 0);
   }
 
-  async insert(r: { id: string; orbitId: string; assignmentId: string; employeeId: string; attemptNo: number; fence: number; requested: RunRecord["requested"]; priority: number; at: string; wake?: string | null }): Promise<void> {
+  async insert(r: { id: string; orbitId: string; assignmentId: string; employeeId: string; attemptNo: number; fence: number; requested: RunRecord["requested"]; priority: number; at: string; wake?: string | null; purpose: RunPurpose; schedulingClass: SchedulingClass }): Promise<void> {
     await this.db.query(
-      `INSERT INTO workforce.runs (id, account_id, assignment_id, employee_id, attempt_no, state, dispatch_key, fence, requested, priority, waiting_since, created_at, updated_at, wake_reason)
-       VALUES ($1, $2, $3, $4, $5, 'requested', $6, $7, $8::jsonb, $9, $10, $10, $10, $11)`,
-      [r.id, r.orbitId, r.assignmentId, r.employeeId, r.attemptNo, `${r.assignmentId}:${r.attemptNo}`, r.fence, jsonParam(r.requested), r.priority, r.at, r.wake?.slice(0, 200) ?? null],
+      `INSERT INTO workforce.runs (id, account_id, assignment_id, employee_id, attempt_no, state, dispatch_key, fence, requested, priority, waiting_since, created_at, updated_at, wake_reason, purpose, scheduling_class)
+       VALUES ($1, $2, $3, $4, $5, 'requested', $6, $7, $8::jsonb, $9, $10, $10, $10, $11, $12, $13)`,
+      [r.id, r.orbitId, r.assignmentId, r.employeeId, r.attemptNo, `${r.assignmentId}:${r.attemptNo}`, r.fence, jsonParam(r.requested), r.priority, r.at, r.wake?.slice(0, 200) ?? null, r.purpose, r.schedulingClass],
     );
   }
 
@@ -192,6 +212,70 @@ export class RunRepository {
     return (await this.db.query("SELECT * FROM workforce.runs WHERE state IN ('starting', 'running', 'unknown') AND (lease_until IS NULL OR lease_until < now()) ORDER BY updated_at LIMIT $1", [limit])).map(runOf);
   }
 
+  // Assignments still in an acting state (ASSIGNED, RUNNING, REVIEWING, ANSWERING, RECOVERING) whose current-fence run
+  // already ended with its lease released and compute reservation cleared, yet Work never received or committed the end
+  // (e.g. crash between run transition and Work outcome, or REVIEWING/ANSWERING missed by an earlier release): replay
+  // the terminal outcome into Work so it either auto-retries cleanly or moves to BLOCKED with a Needs-me item.
+  async unsettledEndedRuns(limit = 20): Promise<RunRecord[]> {
+    const rows = await this.db.query(
+      `SELECT r.*
+       FROM workforce.assignments a
+       JOIN workforce.runs r ON r.account_id = a.account_id AND r.assignment_id = a.id AND r.fence = a.fence
+       WHERE a.state IN ('ASSIGNED', 'RUNNING', 'REVIEWING', 'ANSWERING', 'RECOVERING')
+         AND r.state = ANY($1::text[])
+         AND (r.lease_until IS NULL OR r.lease_until < now())
+         AND NOT EXISTS (
+           SELECT 1 FROM workforce.compute_reservations c
+           WHERE c.account_id = r.account_id AND c.run_id = r.id AND c.released_at IS NULL
+         )
+         AND NOT EXISTS (
+           SELECT 1 FROM workforce.runs r2
+           WHERE r2.account_id = a.account_id AND r2.assignment_id = a.id
+             AND r2.state = ANY($2::text[])
+         )
+       ORDER BY a.updated_at LIMIT $3`,
+      [[...TERMINAL_RUN_STATES], [...ACTIVE_OR_PENDING_RUN_STATES], limit],
+    );
+    return rows.map(runOf);
+  }
+
+  // Acting assignments with NO run at all for their current fence and no active/pending run (e.g. lost run intent):
+  // Work re-verifies under lock and either requests the missing attempt or moves cleanly to BLOCKED.
+  async missingRunOrphans(graceSeconds = 15, limit = 20): Promise<{ orbitId: string; assignmentId: string; fence: number }[]> {
+    const rows = await this.db.query(
+      `SELECT a.account_id, a.id, a.fence
+       FROM workforce.assignments a
+       WHERE a.state IN ('ASSIGNED', 'RUNNING', 'REVIEWING', 'ANSWERING')
+         AND a.updated_at < now() - make_interval(secs => $1)
+         AND NOT EXISTS (
+           SELECT 1 FROM workforce.runs r
+           WHERE r.account_id = a.account_id AND r.assignment_id = a.id
+             AND (r.fence = a.fence OR r.state = ANY($2::text[]))
+         )
+       ORDER BY a.updated_at LIMIT $3`,
+      [graceSeconds, [...ACTIVE_OR_PENDING_RUN_STATES], limit],
+    );
+    return rows.map((r) => ({ orbitId: String(r.account_id), assignmentId: String(r.id), fence: Number(r.fence) }));
+  }
+
+  // CANCELLING assignments whose runs have all ended (no live or pending run remains): Work settles them to CANCELLED
+  // so their employee reservation is freed and queued work behind them can start.
+  async orphanedCancelling(limit = 20): Promise<{ orbitId: string; assignmentId: string; fence: number }[]> {
+    const rows = await this.db.query(
+      `SELECT a.account_id, a.id, a.fence
+       FROM workforce.assignments a
+       WHERE a.state = 'CANCELLING'
+         AND NOT EXISTS (
+           SELECT 1 FROM workforce.runs r
+           WHERE r.account_id = a.account_id AND r.assignment_id = a.id
+             AND r.state = ANY($1::text[])
+         )
+       ORDER BY a.updated_at LIMIT $2`,
+      [[...ACTIVE_OR_PENDING_RUN_STATES], limit],
+    );
+    return rows.map((r) => ({ orbitId: String(r.account_id), assignmentId: String(r.id), fence: Number(r.fence) }));
+  }
+
   async pending(limit = 200): Promise<RunRecord[]> {
     return (await this.db.query("SELECT * FROM workforce.runs WHERE state = ANY($1) ORDER BY waiting_since, id LIMIT $2", [[...PENDING_RUN_STATES], limit])).map(runOf);
   }
@@ -215,8 +299,18 @@ export class RunRepository {
   }
 
   // The live attempts of an account (of one employee, when named) nobody asked to stop yet.
+  // The live attempts of the account -- of one employee, when named, and of the temporary assistants it engaged (whose
+  // access its own bounds).
   async liveOf(orbitId: string, employeeId: string | null): Promise<RunRecord[]> {
-    return (await this.db.query("SELECT * FROM workforce.runs WHERE account_id = $1 AND ($2::uuid IS NULL OR employee_id = $2) AND state IN ('starting', 'running') AND stop_requested IS NULL ORDER BY created_at", [orbitId, employeeId])).map(runOf);
+    return (
+      await this.db.query(
+        `SELECT * FROM workforce.runs
+          WHERE account_id = $1 AND state IN ('starting', 'running') AND stop_requested IS NULL
+            AND ($2::uuid IS NULL OR employee_id = $2 OR employee_id IN (SELECT e.id FROM workforce.employees e WHERE e.account_id = $1 AND e.engaged_by = $2))
+          ORDER BY created_at`,
+        [orbitId, employeeId],
+      )
+    ).map(runOf);
   }
 
   // The accounts with live attempts (the access watch's heartbeat).

@@ -33,6 +33,13 @@ const mountOf = (m: VolumeMount) => ({ Type: "volume", Source: m.volume, Target:
 // refuses compression with a single file).
 export const LOGS = { Type: "local", Config: { "max-size": "1m", "max-file": "1", compress: "false" } } as const;
 
+// Allocator-launched containers run from the unified Orbit Web image, whose default HEALTHCHECK probes port 3000;
+// disabling it keeps Docker from spawning periodic API health probes inside employee, helper and canary containers.
+export const NO_HEALTHCHECK = { Test: ["NONE"] } as const;
+
+const MODEL_PLANE_PATH = "/opt/claude/bin:/opt/codex/bin:/opt/agy/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin";
+const SYSTEM_PATH = "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin";
+
 // Every container an employee's work runs in.
 const HARDENED = {
   Init: true,
@@ -54,6 +61,8 @@ export interface ToolAreas {
   scratch: string;
   cache: string | null;
   team: string | null;
+  // (0.8.2) The managed repositories an attempt was given, each read-only where the attempt sees it (/repos/<leaf>.git).
+  repositories?: { subpath: string; target: string }[];
 }
 
 export function toolPlaneMounts(workforce: string, areas: ToolAreas): VolumeMount[] {
@@ -65,6 +74,7 @@ export function toolPlaneMounts(workforce: string, areas: ToolAreas): VolumeMoun
     scratch("home", TOOL_PLANE.home, false),
     ...(areas.cache !== null ? [{ volume: workforce, subpath: areas.cache, target: TOOL_PLANE.cache, readOnly: false }] : []),
     ...(areas.team !== null ? [{ volume: workforce, subpath: areas.team, target: TOOL_PLANE.team, readOnly: false }] : []),
+    ...(areas.repositories ?? []).map((r) => ({ volume: workforce, subpath: r.subpath, target: r.target, readOnly: true })),
   ];
 }
 
@@ -93,8 +103,10 @@ export function toolPlaneBody(i: ToolPlaneInput) {
     Hostname: "workstation",
     User: `${TOOL_PLANE.uid}:${TOOL_PLANE.gid}`,
     WorkingDir: TOOL_PLANE.work,
+    Entrypoint: [""],
     Cmd: ["sleep", "infinity"],
-    Env: [...env, ...proxyEnv(i.egress)],
+    Healthcheck: NO_HEALTHCHECK,
+    Env: [...env, "ORBIT_ENGINE_SUBSET_DIR=/opt/orbit/engine", "ORBIT_PLUGIN_DIR=", "ORBIT_WEB_DATA_DIR=", ...proxyEnv(i.egress)],
     Labels: i.labels,
     StopSignal: "SIGTERM",
     StopTimeout: 10,
@@ -147,8 +159,14 @@ export function modelPlaneBody(i: ModelPlaneInput) {
     Hostname: "model-plane",
     User: `${MODEL_PLANE.uid}:${MODEL_PLANE.gid}`,
     WorkingDir: MODEL_PLANE.cwd,
+    Entrypoint: [""],
     Cmd: ["/usr/local/bin/node", "--disable-warning=ExperimentalWarning", MODEL_PLANE.runnerMain],
+    Healthcheck: NO_HEALTHCHECK,
     Env: [
+      `PATH=${MODEL_PLANE_PATH}`,
+      "ORBIT_PLUGIN_DIR=",
+      "ORBIT_ENGINE_SUBSET_DIR=",
+      "ORBIT_WEB_DATA_DIR=",
       `ORBIT_WEB_RUNNER_TOKEN=${i.runnerToken}`,
       `ORBIT_WEB_RUNNER_PORT=${MODEL_PLANE.runnerPort}`,
       `ORBIT_WEB_RUNNER_PASS_ENV=${pass.join(",")}`,
@@ -197,6 +215,7 @@ export function sessionPlaneBody(i: SessionPlaneInput) {
     WorkingDir: SESSION_PLANE.home,
     Entrypoint: [""],
     Cmd: [SESSION_PLANE.node, "--disable-warning=ExperimentalWarning", SESSION_PLANE.runnerMain],
+    Healthcheck: NO_HEALTHCHECK,
     Env: [`ORBIT_WEB_RUNNER_TOKEN=${i.runnerToken}`, `ORBIT_WEB_RUNNER_PORT=${SESSION_PLANE.runnerPort}`, "ORBIT_WEB_RUNNER_PASS_ENV=PATH", `HOME=${SESSION_PLANE.home}`],
     Labels: i.labels,
     StopSignal: "SIGTERM",
@@ -222,7 +241,10 @@ export function storageHelperBody(i: { image: string; prefix: string; mounts: Vo
     Image: i.image,
     Hostname: "storage-helper",
     User: "0:0",
+    Entrypoint: [""],
     Cmd: ["sleep", i.seconds === undefined ? "infinity" : String(i.seconds)],
+    Healthcheck: NO_HEALTHCHECK,
+    Env: [`PATH=${SYSTEM_PATH}`, "HOME=/root"],
     Labels: roleLabels(i.prefix, i.role ?? "storage-helper"),
     HostConfig: {
       Init: true,
@@ -246,7 +268,10 @@ export function storageWorkerBody(i: { image: string; prefix: string; mounts: Vo
     Hostname: "storage-worker",
     User: `${TOOL_PLANE.uid}:${TOOL_PLANE.gid}`,
     WorkingDir: "/",
+    Entrypoint: [""],
     Cmd: ["sleep", "900"],
+    Healthcheck: NO_HEALTHCHECK,
+    Env: [`PATH=${SYSTEM_PATH}`, "HOME=/tmp"],
     Labels: roleLabels(i.prefix, i.role ?? "storage-worker"),
     HostConfig: {
       ...HARDENED,
@@ -266,7 +291,10 @@ export function limitsProbeBody(i: { image: string; prefix: string }) {
     Image: i.image,
     Hostname: "limits-probe",
     User: `${TOOL_PLANE.uid}:${TOOL_PLANE.gid}`,
+    Entrypoint: [""],
     Cmd: ["sleep", "120"],
+    Healthcheck: NO_HEALTHCHECK,
+    Env: [`PATH=${SYSTEM_PATH}`, "HOME=/tmp"],
     Labels: roleLabels(i.prefix, "probe"),
     HostConfig: { ...HARDENED, ...limits(PROBE_LIMITS.cpuMillis, PROBE_LIMITS.memoryMiB, PROBE_LIMITS.pidsLimit), NetworkMode: "none", Tmpfs: { "/tmp": "rw,nosuid,nodev,size=16m,mode=1777" } },
   };

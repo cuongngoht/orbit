@@ -19,8 +19,8 @@ import { AuditService } from "./audit.service.js";
 import { PolicyService } from "./policy.service.js";
 
 const NAMES: Record<PrivilegedSetting, string> = {
-  githubForClaude: "letting Claude Code use GitHub's sign-in",
-  azureForClaude: "letting Claude Code use the Azure CLI's sign-in",
+  githubForClaude: "letting AI chat sessions use GitHub's sign-in",
+  azureForClaude: "letting AI chat sessions use the Azure CLI's sign-in",
   projectPlugins: "running project plugins",
 };
 

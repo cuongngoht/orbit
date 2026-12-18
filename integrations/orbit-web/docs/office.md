@@ -65,7 +65,8 @@ flowchart LR
   RUN of the CEO in office (`workforce.conversation_runs`), admitted by the same pass as attempts and never at the same
   time as another run of the CEO (both ways); it runs the Claude CLI with no tool in a session sandbox of kind
   `executive`, decided by governance as the employee (run kind `executive`). Quick actions are Orbit's records
-  (`executive/domain/records.ts`); a proposal becomes a mission only through `MissionsService.create`.
+  (`executive/domain/records.ts`); a proposal becomes a mission only through `MissionsService.create`, where the CEO's
+  plan sends it (0.8.2, below).
 - **The CEO belongs to no department**: an employee appointed CEO from a department leaves it in the same transaction
   (`EmployeeDepartmentChanged`), a move of the CEO into one is refused (`appointed_ceo`), and the database's
   `appointment_matches()` holds it at commit -- so the CEO's work is the company's: its policy, its room, its defaults.
@@ -75,6 +76,125 @@ flowchart LR
   `appointment.ts` and `execution-precedence.ts` (mission > employee > department > company).
 - **Synchronous edges** stay inside one transaction (eligibility at a claim, the reservation, the run intent);
   everything else crosses as a durable event or a stop request on the run row.
+
+## 0.8.2 bounded contexts (Governed Autonomous Operations)
+
+- **Enterprise** (`contexts/enterprise`, migration 8): department-scoped service accounts, signed API keys, and
+  mission intake (`origin.kind = "enterprise"`) via versioned mission templates; external principals cannot decide on
+  work outcomes (`PEOPLE_ONLY`).
+- **Automation** (`contexts/automation`, migrations 10–11): signed webhook sources, internal completion events,
+  automation grants, trigger rules, and trigger executions (`origin.kind = "trigger"` with causal depth bounds).
+- **Email** (`contexts/email`, migrations 12–14): OAuth-connected Microsoft and Google mailboxes (tokens sealed at rest),
+  folder grants to a department (every member reads through it) or to one employee (in its department's place)
+  (`email_search` / `email_read`; `ReadableMailboxes` holds each to the access resolver), watched-folder automation
+  sources, and governed outbound mail proposals (`email.send`).
+- **Delivery** (`contexts/delivery`, migration 15): immutable external destination revisions (account recipients, signed
+  webhooks, mailbox mail) attached to mission templates; accepted results are sent once via durable `JobQueue` jobs
+  under policy, with owner reconciliation.
+- **Employee intelligence** (`contexts/intelligence`, migration 16): structured experience notes taken at hand-in,
+  validated, accepted with the work, published to the employee's desk with SHA-256 verification, recalled via
+  `experience_search`, swept/quarantined immediately on grant revocation (`AccessHooks`) or departure, woken on
+  `SandboxReady`, and moderated by the owner (`GET/POST /api/experiences/...`).
+- **Performance** (`contexts/performance`): single-snapshot read-only measures (`performance.read`) across company,
+  departments, and employees over closed windows (`7d`, `30d`, `90d`, `all`), reporting honest `null` rates on zero
+  denominators.
+- **Records** (`contexts/records`, migration 18): accepted work kept by the company, apart from any desk
+  (`records.documents`, `records.files`). Records are made from the acceptances the office already announces, in the
+  transaction that handles the event, once: an event delivered again finds its record already made
+  (`one_record_per_handoff`). The rules are in `records/domain/records.ts` (`recordsOfAcceptance`).
+  - **The owner accepts a mission's final result** (`MissionCompleted`): a COMPANY record, whatever the mission's origin
+    and whoever it was given to, and a department record too when its producer belongs to a department.
+  - **A department's manager in office accepts a member's part, or the CEO accepts a manager's integrated result**
+    (`AssignmentAccepted`): a record of that department.
+  - **Any other lead accepts a part**: nothing. That work is intermediate.
+
+  Publication is a durable job (`records.publish`). It reads every file the record names back from the artifact store,
+  verifies its SHA-256 and size, and keeps a bounded excerpt of its text for search. Only then is the record published.
+  A failure is retried with backoff, and a record that cannot be published becomes a *Needs me* item
+  (`record_publication`) and stays accepted. A sweep asks again for every record still pending, so a restart loses
+  nothing.
+
+  A record is never deleted (`document_kept`), its files keep what they were accepted as (`file_fixed`), and the bytes
+  they name cannot be removed from under them (`records.files` → `workforce.blobs` `ON DELETE RESTRICT`). Replacing the
+  CEO, releasing an assistant or deleting a desk changes no record.
+
+  A person reads records only through `records.read` (people only), and every read is audited with what was read, never
+  what it holds: `GET /api/records` (scope, department, mission, origin, dates, publication and a text search),
+  `GET /api/records/:id` (provenance, acceptance, the versions in its series),
+  `GET /api/records/:id/files/:fileId/content` (verified bytes, served as an attachment), `PATCH /api/records/:id`
+  (classification and retention only, at the version read) and `POST /api/records/:id/publish` (ask again). The CEO
+  Desk (`#/ceo/desk`) shows them. CEO Chat stands only on published, *internal* records.
+- **Access** (`contexts/workforce/domain/access.ts`, `modules/employee-access`, migration 1): ONE resolver,
+  `resolveAccess`, decides what an employee holds of each repository the company registered
+  (`workforce.repository_catalog`), each MCP server and each mailbox, from the rules of `workforce.access_rules`, read
+  live at every use and never copied down: not employed or not usable → nothing; the company's ceiling at *No access*
+  → nothing (a mandatory restriction); the company's default; the department's mode, then the employee's own (a
+  restriction, or an exception) replace it (*Inherit* does not); a restriction only lowers; the company's ceiling caps;
+  a temporary assistant never holds more than its lead. Branch lists only narrow, and the company's protected branches
+  are never written to. *Read & write* lets an employee propose writes (each still `connector.write`'s), never push,
+  merge or deploy. Every reader asks it (`EffectiveAccessService`): the Access, Company settings and Department settings
+  pages, a mission's repositories (`MissionRepositoryGrants`: registered, and readable by its receiver or the
+  departments it may pass the work to), an employee's managed repositories, the connector and knowledge tools, the
+  mailbox tools, the access watch and an experience's dependencies. A hire holds nothing of its own; registering a repository grants
+  nobody anything. A change of a rule (`access.manage`, people only, at the version read: `stale_rule`) or a transfer
+  fires `AccessHooks`: live attempts holding what is no longer theirs stop (`ACCESS_REVOKED`), and experience notes
+  resting on it are quarantined.
+- **Managed repositories** (`contexts/workforce/application/managed-repositories.service.ts`, migration 19): each
+  employee keeps its OWN copy of each registered repository its work brought in (`workforce.employee_repositories`, one
+  line per branch), on its workforce volume beside its desk (`repos/<catalog id>/repo.git`, its own quota:
+  `ORBIT_WEB_EMPLOYEE_REPOSITORIES_MIB`), across its missions. The control plane fetches the upstream into a mirror of
+  its own (`<data.control>/repo-mirrors/<account>/<catalog id>.git`) through the source's sign-in -- a bounded depth
+  (`ORBIT_WEB_REPOSITORY_DEPTH`; deeper, twice then four times and at most 256 times it, for a copy holding accepted
+  work on a revision the branch moved further past, until its history reaches that revision again), only the branch
+  asked, no tag or submodule, every object checked, one sync at a time per mirror -- and hands the employee's storage
+  worker a pack of the upstream's own commits that its copy lacks (at most `ORBIT_WEB_REPOSITORY_TRANSFER_MIB`): an
+  unchanged upstream sends nothing, and the credential never leaves the control plane. An attempt is handed only the
+  copies its mission brought in and its employee may read now (`AttemptSpec.repositories`): each mounted read-only at
+  `/repos/<name>.git` and cloned into `/work/repos/<name>`, the upstream as `upstream/<branch>`, the employee as
+  committer, hooks off. Only work the reviewer ACCEPTED is promoted into the copy's local line (`WorkspacePublisher`, in
+  the claim that publishes the desk), each promotion a version (`workforce.employee_repository_versions`; the line it
+  replaced kept as `refs/orbit/versions/<n>`); a line that does not merge cleanly is CONFLICTED, nothing overwritten,
+  and the next attempt told. Nothing is pushed: a change reaches its source only as a pull request a person approves.
+  When its employee may no longer read one, the copy is quarantined (`ACCESS_REVOKED`): never synced, mounted or cloned
+  again, its bytes kept until a person removes them (`DELETE /api/employees/:id/repositories/:repoId`, people only);
+  nothing claims to erase what was already read. A temporary assistant keeps copies of its own (of what its lead shared
+  with its part), never its lead's, and holds them only while its lead may read them too: a change to the lead's access
+  re-checks the assistant's copies and live attempts with the lead's, and its copies go with its sandbox when it is
+  released. An employee that leaves archives its copies (`ARCHIVED`); one that is idle runs nothing. A person reads them
+  (`GET /api/employees/:id/repositories`) and syncs one now (`POST …/:repoId/sync`); every move is audited
+  (`office.repository.changed`).
+- **CEO intelligence** (`contexts/executive`, 0.8.2): before each answer the backend reads what the company knows for the
+  owner's words (`ExecutiveContext`) and hands it to the CEO's tool-less CLI in sections of their own, fenced like the
+  rest of the prompt and marked as data: the ACCEPTED records that match them (`RecordsRepository.forCeo`: published and
+  internal only -- never a restricted record, never a desk -- found by a text search over the owner's words with nothing
+  a query language reads as an operator, the latest filling the rest; each true as of when it was accepted, at most 10
+  and 8 KiB), the missions open and lately ended, each department (its responsibilities, its manager and whether it is
+  free, its people and their duties, the repositories it may read, its work, the reviews it owes, its last 30 days, its
+  objectives, its records), the registered repositories with who may read and write them, and the capacity there is.
+  Each fact is one bounded line under a LABEL (`R1` a record, `M1` a mission, `D1` a department, `G1` a repository); the
+  labels map to ids only on the server (kept on the turn, `executive.turns.context`), so the model never sees an id,
+  and a label it was not given is left out of what it says, said so. The CEO ends each answer with one `orbit-intent`
+  block (`executive/domain/intent.ts`): `DIRECT_ANSWER`, `RETRIEVE_EXISTING_RECORD`, `FOLLOW_UP_EXISTING_MISSION`,
+  `CLARIFICATION_REQUIRED`, `SINGLE_DEPARTMENT_MISSION`, `MULTI_DEPARTMENT_MISSION` or `OPERATIONAL_ACTION_PROPOSAL`
+  (`executive.messages.intent`). A mission it writes is kept only with a plan of departments that reads as written --
+  one department, or several, each once with its own contribution and deliverable -- so a question, a record or a
+  follow-up never makes one. What the plan means against the company now (`executive/domain/plan.ts`,
+  `ExecutivePlans`) is found when the answer is kept and again when the owner gives it: a department gone, without a
+  manager in office or with a suspended one, a repository the company did not register or no chosen department may
+  read, refuse giving it (`plan_not_givable`); a mission still open with the same title or goal is given only when the
+  owner says it is not the same work (`duplicate_mission`, then `confirmDuplicate`). Availability is shown to plan with,
+  never a refusal: the admission pass decides when work starts. Giving it (one click, the existing mission creation,
+  held to who the owner saw) sends a plan of ONE department to that department -- its manager; the CEO runs nothing for
+  it -- and a plan of SEVERAL to the CEO with the confirmed plan kept on the mission (`workforce.missions.delegation`):
+  `TeamService` holds the CEO's delegation to those departments (anything else is "outside the departments the owner
+  confirmed"), each told what it was confirmed for, and the mission's repositories to what they may read. A proposal is
+  given once (`proposal_given`, naming its mission); under its key it answers what it answered. A change only a person
+  makes -- a budget, access, a policy, staffing, a schedule, a setting -- is proposed on the page where a person makes
+  it (`OPERATIONAL_ACTION_PAGES`) and changes nothing: the CEO never raises a budget, changes a policy or grants access.
+- **Objectives** (`contexts/objectives`, migration 17): company and department OKRs (`#/objectives`), manual and
+  live-performance key results, append-only `objectives.evaluations` (manual or scheduled `objective.evaluate` durable
+  jobs), and governed work proposals (`objective.propose` / `objective.manage`) that spawn missions with
+  `origin.kind = "objective"` on acceptance.
 
 ## Temporary assistants
 
@@ -120,10 +240,24 @@ of their `delegate` plan may `hire` (a name, a title, duties, skills, languages)
 ## Work in parallel, and what bounds it
 
 Independent work runs at once: one admission pass admits every candidate that fits, the worker drives each attempt it
-was handed without waiting for another, and a lead's parts with no wait are claimable together. A part that waits for
-another starts as soon as its lead accepts that one: the lead is woken for a result a queued part waits on at once
-(`work/domain/team.ts` `readyToReview`), beside parts still running. What holds work back, in the order admission says
-it (`execution/domain/admission.ts`):
+was handed without waiting for another, and a lead's parts with no wait are claimable together.
+
+**Reviews first (0.8.2).** A lead is woken for a part's hand-in as soon as it arrives, whatever its other parts are
+doing (`work/domain/team.ts` `readyToReview`): it decides on what was handed in, ends its attempt while the others still
+run, and is woken again for the next. A part that waits for another starts as soon as its lead accepts that one. Every
+run says why it exists (`workforce.runs.purpose`: work, review, integration, answer, revision, information, resume,
+retry, recovery) and admission orders each account's queue by the class that follows from it
+(`packages/contracts/src/scheduling.ts`): SECURITY_RECOVERY, REVIEW, REVISION_UNBLOCK, FINALIZATION_PUBLICATION,
+EXISTING_WORK_CONTINUATION, NEW_WORK, BACKGROUND -- then aged priority, then how long it waited. A first attempt is
+NEW_WORK whatever path gave it (a person, a schedule, an objective, CEO Chat, the Enterprise API, a trigger, a lead's
+plan). A review that could start and is not running -- its run waiting, or its lead about to be woken -- **holds the
+capacity it needs** from its account's new and background work: such work that would fit beside it waits,
+`reserved_for_reviews`, naming the reviews (the run's `waitingCode` and `waitingReason`), and starts once they have. A
+review a person must do (a mission's root), one whose employee cannot work or runs something else, and one that can
+never start hold nothing. A transaction that makes a review ready takes the admission fence first (the capacity row FOR
+SHARE), so a pass sees it wholly or not at all; a lead whose wake was lost is woken by the sweep, once at start and
+every 30 seconds. One aging setting (`ORBIT_WEB_AGING_MINUTES`) ages both the claim queue and admission. What holds work
+back, in the order admission says it (`execution/domain/admission.ts`):
 
 - **The account's concurrency** (`maxConcurrent`: by default one per usable vCPU) -- "The account already runs n of its
   n concurrent attempts."
@@ -138,6 +272,28 @@ it (`execution/domain/admission.ts`):
   (`governance.js budget set`), never above the host.
 - **One run of an employee at a time** (and a lead holds itself while its team works), and the dependencies a lead
   declares.
+
+**Seeing what waits for a review (0.8.2).** `GET /api/reviews/pending` (the owner's session;
+`work/application/pending-reviews.queries.ts`) reads, from one snapshot, every hand-in that waits for a decision across
+the office, oldest first: the part or result, its producer, who decides it (the lead, through its own assignment, or the
+person for a mission's result), the hand-in revision and since when it waits, the lead's run it rests on (its state, its
+purpose, admission's own `waitingCode` and `waitingReason`, and whether a stop was asked of it), and what a person must
+decide first (the open Needs me items on the part, its lead or the lead's run). Its standing is the first of an ordered
+set of facts that holds (`work/domain/review-status.ts`, `REVIEW_STATUS_CODES`): the person's own review, a lead that
+cannot work, has ended, is paused or blocked, a run that can never start, a lead reviewing now or running something else
+first, a run admission holds back or has not considered yet, a lead busy elsewhere, no run asked for yet. Beside them,
+the new work admission holds back for these reviews (`reserved_for_reviews`, in its run's own words). The Office shows
+it in Work › Reviews, in Needs me and in the quick review sheet, and a mission's summary says why its first attempt has
+not started (`MissionSummary.admission`: requested, waiting for resources or unschedulable, with the reason the run
+says). Nothing there is worked out by the page.
+
+**The order a pass locks in (0.8.2).** A pass takes the capacity row, then the audit chain of every account with work
+waiting -- only the chains no command holds now, never waiting for one -- and only then those accounts' rows (their
+waiting runs, budgets, the office's version). A person's command holds its account's chain from its start, so a pass
+and a command never each wait for what the other holds: an account whose chain a command holds is left wholly for the
+next pass. Releasing compute takes the chain before the budget too, as does the operator's `governance.js budget set`.
+`src/contexts/lock-order.spec.ts` holds the order in every transaction's own text, and
+`tests/integration/admission-lock-order.spec.ts` holds it for the pass, against a connection that holds the chain.
 
 ## Events
 
@@ -170,7 +326,7 @@ each event they handled in the inbox (`consumer_inbox`) in the transaction of th
 | `AssignmentCancelling`, `AssignmentCancelled`, `AssignmentFailed` | Work | `work.team`, `work.cascade` (a lead's open parts end with it; its question is withdrawn), `execution.workspace-cleanup`, `workforce.assistants` (a root's: its mission's assistants are released) |
 | `EmployeeDepartmentChanged` | Workforce | `execution.access` (an attempt holding another department's room is stopped) |
 | `ReservationReleased` | Work (the employee is free) | `work.scheduler` (its next queued work) |
-| `ExecutiveMissionLinked` | Executive (a mission given from a CEO Chat conversation) | the mission's timeline ("Given to the CEO from CEO Chat") |
+| `ExecutiveMissionLinked` | Executive (a mission given from a CEO Chat conversation) | the mission's timeline ("Given to Research from CEO Chat, as the CEO's plan proposed"; "Given to the CEO from CEO Chat, held to the departments the owner confirmed: …") |
 | `HandoffSubmitted`, `AssignmentAccepted`, `AssignmentBlocked`, `AssignmentFailed`, `AssignmentCancelled`, `ClarificationRequested`, `RunUnschedulable` | Work / Execution | also `executive.notices`: one system message in the conversation a mission was given from (its root's end, a question for the owner, work that cannot start) |
 | `DecisionRequested`, `DecisionResolved` | Work (Needs me) | the pages |
 | `OccurrenceCreated` | Work (a schedule's period) | the pages |
@@ -338,6 +494,18 @@ expired assistant, its sandbox not READY, its connection not connected).
 
 `PROVISIONING → READY | FAILED → ARCHIVED`. READY only once its desk, cache and toolbox areas exist with their labels, a
 write test passed in each, and each area's enforcement level is recorded with its evidence; no container runs.
+
+### A managed repository (Workforce)
+
+One line (a branch) of an employee's copy of one registered repository: `NOT_CLONED → CLONING → READY | LOCAL_CHANGES |
+CONFLICTED`; a settled line (and `SYNC_REQUIRED`, `FAILED`) `→ SYNCING →` a settled state again; a sync that could not
+take the upstream in goes back to the state it left (`FAILED` when the copy has never been made). `READY`: the local line
+is the upstream's. `LOCAL_CHANGES`: it holds accepted commits the upstream does not (and may be behind it).
+`CONFLICTED`: the upstream, or an accepted work tree, does not merge into it cleanly -- nothing overwritten, the accepted
+work kept aside. Any state but `ARCHIVED` `→ ACCESS_REVOKED` when its employee may no longer read it, and back (to
+`SYNC_REQUIRED`, or `NOT_CLONED`) when it may again; `→ ARCHIVED` with its employee, after which nothing moves it. A claim
+(a sync, a promotion, a person's removal) holds the line while it is asked; one nobody settled is taken back after 20
+minutes.
 
 ### A delivery (Work)
 

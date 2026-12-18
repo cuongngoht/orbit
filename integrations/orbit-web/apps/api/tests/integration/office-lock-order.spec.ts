@@ -1,0 +1,96 @@
+// THE ORDER A TRANSACTION TAKES ITS LOCKS IN (0.8.2 operational hardening): the account's audit chain first, then the
+// office's version (AuditService.holdChain). A person's command that moved the office's version and only then recorded
+// itself on the chain could wait for the chain while holding the version -- and whoever held the chain and then moved the
+// version (any command that records before it touches the office) waited for it: PostgreSQL aborted one of the two for a
+// deadlock, and the person was told "something went wrong" (found in the records spec: an objective made while a mission
+// was being accepted).
+//
+// Each case below makes that meeting happen on purpose, with two side connections: one holds the office's version while
+// the command starts; a second takes the chain, then asks for the version; the first lets go. A command that holds the
+// chain FIRST waits for the second in turn, never each for the other.
+import assert from "node:assert/strict";
+import { after, before, describe, test } from "node:test";
+import pg from "pg";
+import type { ObjectiveDetail } from "@orbit-web/contracts";
+import { eventually, startHarness, type Browser, type Harness, type Reply } from "../../src/testing/harness.js";
+
+const ifMatch = (v: number) => ({ "if-match": `"${v}"` });
+
+describe("the audit chain first, then the office's version: a person's command never deadlocks with one that records first", () => {
+  let h: Harness;
+  let b: Browser;
+  let accountId: string;
+
+  before(async () => {
+    h = await startHarness();
+    b = h.owner as Browser;
+    accountId = h.accountId as string;
+    assert.equal((await b.send("POST", "/api/office/setup", { name: "Lock order Co" })).status, 200);
+  });
+
+  after(async () => {
+    await h?.close();
+  });
+
+  const connect = async (): Promise<{ c: pg.Client; pid: number }> => {
+    const c = new pg.Client({ connectionString: h.database.url });
+    await c.connect();
+    return { c, pid: Number((await c.query("SELECT pg_backend_pid() AS pid")).rows[0]?.pid) };
+  };
+  const blocked = (pid: number) => h.sql("SELECT count(*) AS n FROM pg_stat_activity WHERE $1 = ANY(pg_blocking_pids(pid))", [pid]);
+  const waiting = (pid: number) => h.sql("SELECT cardinality(pg_blocking_pids($1)) AS n", [pid]);
+
+  // `act` runs while the office's version is held by one side connection; a second then takes the chain and asks for the
+  // version. Answers what the command answered and what the second connection's own work came to.
+  async function meet(act: () => Promise<Reply>): Promise<{ reply: Reply; other: string }> {
+    const holder = await connect();
+    const recorder = await connect();
+    try {
+      await holder.c.query("BEGIN");
+      await holder.c.query("UPDATE workforce.office_versions SET version = version + 1 WHERE account_id = $1", [accountId]);
+      const reply = act();
+      // The command waits for the version the holder keeps.
+      await eventually(() => blocked(holder.pid), (r) => Number(r[0]?.n) > 0, 10_000);
+      // The second connection records first, as a command that records before it touches the office does.
+      await recorder.c.query("BEGIN");
+      await recorder.c.query("SET LOCAL lock_timeout = '20s'");
+      const other = recorder.c
+        .query("SELECT head_seq FROM governance.audit_chains WHERE id = $1 FOR UPDATE", [`account:${accountId}`])
+        .then(() => recorder.c.query("UPDATE workforce.office_versions SET version = version + 1 WHERE account_id = $1", [accountId]))
+        .then(() => recorder.c.query("COMMIT"))
+        .then(
+          () => "committed",
+          async (err: unknown) => {
+            await recorder.c.query("ROLLBACK").catch(() => undefined);
+            return `refused: ${err instanceof Error ? err.message : String(err)}`;
+          },
+        );
+      await eventually(() => waiting(recorder.pid), (r) => Number(r[0]?.n) > 0, 10_000);
+      await holder.c.query("COMMIT");
+      return { reply: await reply, other: await other };
+    } finally {
+      await holder.c.query("ROLLBACK").catch(() => undefined);
+      await holder.c.end();
+      await recorder.c.end();
+    }
+  }
+
+  test("making an objective, changing it and giving it a key result: each waits its turn, none is aborted for a deadlock", async () => {
+    const made = await meet(() => b.send("POST", "/api/objectives", { title: "Grow the pipeline", scope: "company", cadence: "manual" }));
+    assert.equal(made.reply.status, 201, JSON.stringify(made.reply.body));
+    assert.equal(made.other, "committed");
+    const obj = made.reply.body as ObjectiveDetail;
+
+    const changed = await meet(() => b.send("PATCH", `/api/objectives/${obj.objective.id}`, { description: "Ten new leads a month." }, ifMatch(obj.objective.version)));
+    assert.equal(changed.reply.status, 200, JSON.stringify(changed.reply.body));
+    assert.equal(changed.other, "committed");
+
+    const kr = await meet(() => b.send("POST", `/api/objectives/${obj.objective.id}/key-results`, { title: "Leads", metricKind: "manual", startValue: 0, targetValue: 10, unit: "leads", weight: 1 }));
+    assert.ok(kr.reply.status === 200 || kr.reply.status === 201, JSON.stringify(kr.reply.body));
+    assert.equal(kr.other, "committed");
+
+    const evaluated = await meet(() => b.send("POST", `/api/objectives/${obj.objective.id}/evaluate`, {}));
+    assert.ok(evaluated.reply.status === 200 || evaluated.reply.status === 201, JSON.stringify(evaluated.reply.body));
+    assert.equal(evaluated.other, "committed");
+  });
+});

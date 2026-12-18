@@ -14,12 +14,14 @@ import { useSignOut, type SignOut } from "./features/auth/useSignOut";
 import { ChatScreen } from "./features/chat/ChatScreen";
 import { GovernanceView } from "./features/governance/GovernanceView";
 import { NewSession } from "./features/newSession/NewSession";
+import { ObjectivesView } from "./features/objectives/ObjectivesView";
 import { OfficeView } from "./features/office/OfficeView";
 import { useExecutiveState } from "./features/executive/api";
 import { CeoChatView } from "./features/executive/CeoChatView";
+import { CeoDeskView } from "./features/records/CeoDeskView";
 import { ResearchPage } from "./features/research/ResearchPage";
 import { SettingsDialog } from "./features/settings/SettingsDialog";
-import { useHashRoute, type GovernancePage, type OfficePage } from "./hooks/useHashRoute";
+import { useHashRoute, type GovernancePage, type OfficePage, type OfficeParams } from "./hooks/useHashRoute";
 import { useResearchSessions, useSessions, useSources } from "./hooks/useLive";
 import { useResource, type Resource } from "./hooks/useResource";
 import { useViewport, useVisualViewport } from "./hooks/useViewport";
@@ -121,7 +123,7 @@ function Workspace({ auth, settings, onAuth, reloadAuth, signOut }: WorkspacePro
       delete document.documentElement.dataset.orbitShell;
     };
   }, []);
-  const { route, open, replace, openSettings, closeSettings } = useHashRoute();
+  const { route, open, replace, keepOfficeParams, openSettings, closeSettings } = useHashRoute();
   // What CEO Chat is for this account: whether it has a company decides the navigation (and the `#/ceo` route).
   const executiveState = useExecutiveState();
   const companyName = executiveState.data === null ? undefined : (executiveState.data.company?.name ?? null);
@@ -136,13 +138,15 @@ function Workspace({ auth, settings, onAuth, reloadAuth, signOut }: WorkspacePro
   const selected = route.view.view === "chat" || route.view.view === "research" ? route.view.sessionId : null;
   const governance = route.view.view === "governance" ? route.view : null;
   const office = route.view.view === "office" ? route.view : null;
+  const objectives = route.view.view === "objectives" ? route.view : null;
   const ceo = route.view.view === "ceo" ? route.view : null;
-  // CEO Chat is a company's: with no company, its route is not a place to be.
+  const desk = route.view.view === "desk" ? route.view : null;
+  // CEO Chat and the CEO Desk are a company's: with no company, their routes are not a place to be.
   useEffect(() => {
-    if (ceo !== null && company === null) replace({ view: "new" });
-  }, [ceo, company, replace]);
+    if ((ceo !== null || desk !== null) && company === null) replace({ view: "new" });
+  }, [ceo, desk, company, replace]);
   const goGovernance = useCallback((page: GovernancePage, item: string | null = null) => open({ view: "governance", page, item }), [open]);
-  const goOffice = useCallback((page: OfficePage, item: string | null = null, tab: string | null = null) => open({ view: "office", page, item, tab }), [open]);
+  const goOffice = useCallback((page: OfficePage, item: string | null = null, tab: string | null = null, params: OfficeParams | null = null) => open({ view: "office", page, item, tab, params }), [open]);
 
   // The session ended elsewhere (a sign-out everywhere, an expiry), or its password must change first: the API says so,
   // and the sign-in is read again.
@@ -201,11 +205,15 @@ function Workspace({ auth, settings, onAuth, reloadAuth, signOut }: WorkspacePro
     onSettings: closeDrawer(() => openSettings("account")),
     office: office !== null,
     onOffice: closeDrawer(() => goOffice("overview")),
+    objectives: objectives !== null,
+    onObjectives: closeDrawer(() => open({ view: "objectives", item: null })),
     governance: governance !== null,
     onGovernance: closeDrawer(() => goGovernance("overview")),
     company,
     ceo: ceo !== null,
     onCeo: closeDrawer(() => open({ view: "ceo", conversationId: null })),
+    desk: desk !== null,
+    onDesk: closeDrawer(() => open({ view: "desk", page: "records", item: null })),
     onResources: closeDrawer(() => openSettings("compute")),
     onSignOut: closeDrawer(() => void signOut.signOut()),
     onRenamed: sessions.upsert,
@@ -257,8 +265,21 @@ function Workspace({ auth, settings, onAuth, reloadAuth, signOut }: WorkspacePro
         <div className={s.view}>
           {ceo !== null ? (
             company === null ? null : <CeoChatView state={executiveState} conversationId={ceo.conversationId} go={(conversationId) => open({ view: "ceo", conversationId })} onOpenNav={onOpenNav} />
+          ) : desk !== null ? (
+            company === null ? null : (
+              <CeoDeskView
+                page={desk.page}
+                item={desk.item}
+                go={(page, item = null) => open({ view: "desk", page, item })}
+                goMission={(missionId) => goOffice("mission", missionId)}
+                goObjective={(item) => open({ view: "objectives", item })}
+                onOpenNav={onOpenNav}
+              />
+            )
+          ) : objectives !== null ? (
+            <ObjectivesView item={objectives.item} go={(item) => open({ view: "objectives", item })} goMission={(missionId) => goOffice("mission", missionId)} onOpenNav={onOpenNav} />
           ) : office !== null ? (
-            <OfficeView page={office.page} item={office.item} tab={office.tab} go={goOffice} account={auth.account} onOpenNav={onOpenNav} />
+            <OfficeView page={office.page} item={office.item} tab={office.tab} params={office.params ?? null} go={goOffice} keepParams={keepOfficeParams} account={auth.account} onOpenNav={onOpenNav} />
           ) : governance !== null ? (
             <GovernanceView
               page={governance.page}

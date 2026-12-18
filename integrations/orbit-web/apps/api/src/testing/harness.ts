@@ -592,6 +592,35 @@ export function fixtureGitClone(call: Call, extra: Record<string, string> = {}):
 
 export const gitClone = (file: string, args: string[]): boolean => (file === "git" || file.endsWith("/git")) && args.includes("clone");
 
+// The Azure DevOps fixture's repository as its source holds it: a real repository (main, and dev a branch of it), made
+// once per test process -- what the control plane's repository mirror fetches from in its place (fetchFrom).
+let azureUpstream: string | null = null;
+export function azureUpstreamPath(): string {
+  if (azureUpstream === null) {
+    const dir = mkdtempSync(join(tmpdir(), "orbit-azure-upstream-"));
+    fixtureRepositoryAt(dir);
+    git(dir, "branch", "dev");
+    azureUpstream = dir;
+    process.once("exit", () => rmSync(dir, { recursive: true, force: true }));
+  }
+  return azureUpstream;
+}
+
+// A fetch of the repository mirror's from a repository's URL (`git … fetch … -- <url> <refspec>`), told by the URL.
+export const mirrorFetchFrom =
+  (url: string) =>
+  (file: string, args: string[]): boolean =>
+    (file === "git" || file.endsWith("/git")) && args.includes("fetch") && args.includes(url);
+
+// That fetch, made for real from a folder of the test's in the URL's place: the mirror's own flags kept, the file
+// protocol allowed for this stand-in alone.
+export function fetchFrom(call: Call, upstream: string): { code: number; stdout: string; stderr: string } {
+  const at = call.args.indexOf("--");
+  const args = ["-c", "protocol.file.allow=always", ...call.args.slice(0, at + 1), `file://${upstream}`, ...call.args.slice(at + 2)];
+  const r = spawnSync("git", args, { cwd: call.cwd, encoding: "utf8", env: { ...call.env, PATH: call.env.PATH ?? process.env.PATH ?? "/usr/bin:/bin" } });
+  return { code: r.status ?? 1, stdout: r.stdout, stderr: r.stderr };
+}
+
 // One Azure DevOps organization with one repository (two branches), the Azure CLI signed in, its clone scripted.
 export const AZURE = { organization: "Fabrikam", project: "Fiber", name: "Web", repositoryId: "278d5cd2-584d-4b63-824a-2ba458937249", user: "octo@fabrikam.example" };
 export const AZURE_REPOSITORY = `${AZURE.organization}/${AZURE.repositoryId}`;
@@ -606,7 +635,9 @@ export function azureSignedIn(fake: FakeProcessPort): FakeProcessPort {
     .on(azRest("https://app.vssps.visualstudio.com/_apis/accounts"), { run: { stdout: JSON.stringify({ value: [{ accountName: AZURE.organization }] }) } })
     .on(azRest(`https://dev.azure.com/${AZURE.organization}/_apis/git/repositories?`), { run: { stdout: JSON.stringify({ value: [repo] }) } })
     .on(azRest(`https://dev.azure.com/${AZURE.organization}/_apis/git/repositories/${AZURE.repositoryId}/refs`), { run: { stdout: JSON.stringify({ value: [{ name: "refs/heads/main", objectId: "a".repeat(40) }, { name: "refs/heads/dev", objectId: "b".repeat(40) }] }) } })
-    .on(gitClone, { run: (call) => fixtureGitClone(call) });
+    .on(gitClone, { run: (call) => fixtureGitClone(call) })
+    // The repository mirror fetches it by its clone URL (the remote's, its user name removed).
+    .on(mirrorFetchFrom(`https://dev.azure.com/${AZURE.organization}/${AZURE.project}/_git/${AZURE.name}`), { run: (call) => fetchFrom(call, azureUpstreamPath()) });
 }
 
 // A chat's Claude Code run, and a research run (restricted, no tool): two profiles, told apart by their own flags.

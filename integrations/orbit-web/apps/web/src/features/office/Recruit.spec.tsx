@@ -42,7 +42,7 @@ function api(recruit: ExecutiveCapability = OK, staffing: () => StaffingView = (
 }
 
 function show(go = vi.fn()) {
-  renderLive(<OfficeView page="overview" item={null} tab={null} go={go} account={authAccount()} />);
+  renderLive(<OfficeView page="workforce" item={null} tab={null} go={go} account={authAccount()} />);
   return go;
 }
 

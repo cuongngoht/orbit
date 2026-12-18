@@ -416,9 +416,13 @@ export class ClaudeRunnerService implements OnModuleInit, BeforeApplicationShutd
     const prefs = await this.settings.get(session.accountId);
     const option = modelOf(await this.models.catalogFor(session.accountId, connection.connection), session.model);
     const effort = option !== null && option.efforts.length === 0 ? null : session.effort;
+    // GitHub / Azure switches apply only to non-isolated Autonomous chats (never Plan mode or governed isolation).
+    const credentials = !plan.isolated && session.mode !== "plan";
+    const azure = credentials && prefs.azureForClaude;
+    const github = credentials && prefs.githubForClaude && session.source === "github";
     // In a sandbox of its own a Plan run's workspace is mounted read-only: the container holds what Codex's own
     // read-only sandbox would.
-    const lease = await this.sandboxFor(session, runId, connection, { workspace: session.mode === "plan" ? "ro" : "rw", github: false, azure: false });
+    const lease = await this.sandboxFor(session, runId, connection, { workspace: session.mode === "plan" ? "ro" : "rw", github, azure });
     try {
       if (this.stopRequested.has(session.id)) {
         await lease.release();
@@ -426,8 +430,10 @@ export class ClaudeRunnerService implements OnModuleInit, BeforeApplicationShutd
       }
       if (lease.sandboxed) {
         // Its commands run, held by the container -- which holds this chat's places and nothing else of Orbit Web.
-        const args = codexChatArgs({ model: session.model, effort, mode: session.mode, webTools: prefs.webTools && plan.webTools, execute: plan.execute, note: plan.note, threadId: resume ? session.claudeSessionId : null, images: input.images ?? [], confine: null, container: true });
-        await this.spawnCodex(session, input, runId, plan, connection, lease, args, resume);
+        const ghNote = github ? "GitHub CLI push/PR access is enabled for this repository. Never force-push, never push directly to the default branch, and never run gh auth." : null;
+        const note = [plan.note, ghNote].filter((x): x is string => x !== null && x.trim() !== "").join("\n\n") || null;
+        const args = codexChatArgs({ model: session.model, effort, mode: session.mode, webTools: prefs.webTools && plan.webTools, execute: plan.execute, note, threadId: resume ? session.claudeSessionId : null, images: input.images ?? [], confine: null, container: true });
+        await this.spawnCodex(session, input, runId, plan, connection, lease, args, resume, { azure, github });
         return;
       }
       await this.startCodexHere(session, input, runId, plan, connection, lease, { resume, prefs, effort });
@@ -450,9 +456,9 @@ export class ClaudeRunnerService implements OnModuleInit, BeforeApplicationShutd
     await this.spawnCodex(session, input, runId, plan, connection, lease, args, resume);
   }
 
-  private async spawnCodex(session: SessionRecord, input: RunInput, runId: string, plan: RunPlan, connection: RunConnection, lease: SessionLease, args: string[], resume: boolean): Promise<void> {
+  private async spawnCodex(session: SessionRecord, input: RunInput, runId: string, plan: RunPlan, connection: RunConnection, lease: SessionLease, args: string[], resume: boolean, o: { azure?: boolean; github?: boolean } = {}): Promise<void> {
     await this.runs.start({ id: runId, sessionId: session.id, model: session.model, effort: session.effort, mode: session.mode, resumed: resume });
-    const handle = lease.port.spawn(this.config.binaries.codex, args, { cwd: session.workspacePath, env: { ...codexEnv(this.config, connection.configDir), ...this.envIn(lease, plan.env) } });
+    const handle = lease.port.spawn(this.config.binaries.codex, args, { cwd: session.workspacePath, env: { ...codexEnv(this.config, connection.configDir, o), ...this.envIn(lease, plan.env) } });
     this.attach(session, input, runId, plan, handle, new CodexStreamMapper({ runId, requestedModel: session.model, requestedEffort: session.effort, requestedMode: session.mode, resumed: resume }), lease);
   }
 
@@ -464,7 +470,11 @@ export class ClaudeRunnerService implements OnModuleInit, BeforeApplicationShutd
   private async startAgy(session: SessionRecord, input: RunInput, runId: string, plan: RunPlan, connection: RunConnection): Promise<void> {
     const resume = session.turns > 0;
     const prefs = await this.settings.get(session.accountId);
-    const lease = await this.sandboxFor(session, runId, connection, { workspace: session.mode === "plan" ? "ro" : "rw", github: false, azure: false });
+    // GitHub / Azure switches apply only to non-isolated Autonomous chats (never Plan mode or governed isolation).
+    const credentials = !plan.isolated && session.mode !== "plan";
+    const azure = credentials && prefs.azureForClaude;
+    const github = credentials && prefs.githubForClaude && session.source === "github";
+    const lease = await this.sandboxFor(session, runId, connection, { workspace: session.mode === "plan" ? "ro" : "rw", github, azure });
     try {
       if (this.stopRequested.has(session.id)) {
         await lease.release();
@@ -472,16 +482,18 @@ export class ClaudeRunnerService implements OnModuleInit, BeforeApplicationShutd
       }
       if (!lease.sandboxed) throw new Error("Google Antigravity runs a chat only in a sandbox of the run's own, and this Orbit Web runs chats without one");
       const name = agyAgentName("chat", runId);
-      const agent = agyChatAgent({ name, policy: { mode: session.mode, execute: plan.execute, webTools: prefs.webTools && plan.webTools }, note: plan.note });
+      const ghNote = github ? "GitHub CLI push/PR access is enabled for this repository. Never force-push, never push directly to the default branch, and never run gh auth." : null;
+      const note = [plan.note, ghNote].filter((x): x is string => x !== null && x.trim() !== "").join("\n\n") || null;
+      const agent = agyChatAgent({ name, policy: { mode: session.mode, execute: plan.execute, webTools: prefs.webTools && plan.webTools }, note });
       // Made IN the run's sandbox, never here: what agy would load that its agent does not hold is removed from the home,
       // and the run's agent written -- every step walked without following a link (agy-agent.ts AGY_CHAT_PREP_SCRIPT).
       const prep = (step: "before" | "after") => runAgyScript(lease.port, { node: this.config.binaries.node, cwd: "/tmp", script: AGY_CHAT_PREP_SCRIPT, env: agyChatPrepEnv({ home: connection.configDir, agent, step }) });
       const made = await prep("before");
       if (made !== null) throw new Error(`Google Antigravity's home could not be made ready for the run (${made})`);
-      // Its file tools never reach a sign-in: this connection's home among every other, nor the control plane's rooms.
-      const denied = [this.config.data.connections, connection.configDir, this.config.data.github, this.config.data.azure, this.config.data.app, this.config.data.control];
+      // Its file tools never reach a sign-in: this connection's home among every other, GitHub's config dir, nor the control plane's rooms.
+      const denied = [this.config.data.connections, connection.configDir, this.config.data.github, ...(azure ? [] : [this.config.data.azure]), this.config.data.app, this.config.data.control];
       const run = { model: session.model, agent: name, settings: agyChatSettings([...new Set(denied)]) };
-      const env = { ...agyEnv(this.config, connection.configDir), ...this.envIn(lease, plan.env) };
+      const env = { ...agyEnv(this.config, connection.configDir, { azure, github }), ...this.envIn(lease, plan.env) };
       const mode: AgyMode = session.mode === "plan" ? "plan" : await this.agyAutonomous(lease, connection, { ...run, cwd: session.workspacePath, env });
       const args = agyRunArgs({ ...run, conversationId: resume ? session.claudeSessionId : null, mode });
       await this.runs.start({ id: runId, sessionId: session.id, model: session.model, effort: session.effort, mode: session.mode, resumed: resume });

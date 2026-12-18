@@ -15,14 +15,19 @@ describe("a lead's team: what it is woken for, and what makes a plan givable", (
     assert.equal(allEnded([u("a", "COMPLETED"), u("b", "AWAITING_ACCEPTANCE")]), false);
   });
 
-  test("a result another part waits for is reviewed at once, while unrelated parts are still worked on -- never a result nothing waits for", () => {
-    // {a, b, c after a}: a handed in while b runs -- c can start only on the lead's decision, so the lead is woken now.
+  test("REVIEW FIRST: a hand-in is reviewed as soon as it arrives, whatever its unrelated siblings are doing", () => {
+    // {a, b}: a handed in while b still runs -- before 0.8.2 the lead waited for b to end; now it reviews a at once.
+    assert.equal(leadNext([u("a", "AWAITING_ACCEPTANCE"), u("b", "RUNNING")], 0), "review");
+    assert.equal(leadNext([u("a", "AWAITING_ACCEPTANCE"), u("b", "ASSIGNED")], 0), "review", "a sibling about to start holds nothing back either");
+    assert.equal(leadNext([u("a", "AWAITING_ACCEPTANCE"), u("b", "REVIEWING")], 0), "review", "nor a sibling lead reviewing its own team");
+    assert.equal(leadNext([u("a", "AWAITING_ACCEPTANCE"), u("b", "RUNNING"), u("c", "RUNNING", ["a"])], 0), "review");
+    // {a, b, c after a}: a result a queued part waits for -- reviewed at once, as before.
     assert.equal(leadNext([u("a", "AWAITING_ACCEPTANCE"), u("b", "RUNNING"), u("c", "QUEUED", ["a"])], 0), "review");
-    assert.equal(leadNext([u("a", "AWAITING_ACCEPTANCE"), u("b", "RUNNING"), u("c", "QUEUED", ["a", "b"])], 0), "review", "one of what it waits for is decided now");
-    // Nothing waits for a: the lead reviews once nothing is being worked on.
-    assert.equal(leadNext([u("a", "AWAITING_ACCEPTANCE"), u("b", "RUNNING")], 0), "wait");
-    assert.equal(leadNext([u("a", "AWAITING_ACCEPTANCE"), u("b", "RUNNING"), u("c", "RUNNING", ["a"])], 0), "wait", "a part already started waits for nothing");
+    assert.equal(leadNext([u("a", "AWAITING_ACCEPTANCE"), u("b", "RUNNING"), u("c", "QUEUED", ["a", "b"])], 0), "review");
+    // Nothing handed in and parts still being worked on: it waits (or answers its team's questions).
     assert.equal(leadNext([u("a", "COMPLETED"), u("b", "RUNNING"), u("c", "QUEUED", ["a"])], 0), "wait", "already accepted: c starts on its own");
+    assert.equal(leadNext([u("a", "RUNNING"), u("b", "QUEUED", ["a"])], 0), "wait");
+    assert.equal(leadNext([], 0), "wait", "a lead with no parts has nothing to review");
   });
 
   test("a plan's keys are unique among a lead's parts; a part receives only what it waits for; never to the lead itself", () => {

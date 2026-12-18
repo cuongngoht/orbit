@@ -1,0 +1,24 @@
+[
+  {
+    "id": "aria-hidden-focus",
+    "impact": "serious",
+    "help": "ARIA hidden element must not be focusable or contain focusable elements",
+    "nodes": 4,
+    "targets": [
+      "body > i:nth-child(1)",
+      ".fui-TabList > i:nth-child(1)",
+      "i:nth-child(5)",
+      "i:nth-child(3)"
+    ]
+  },
+  {
+    "id": "color-contrast",
+    "impact": "serious",
+    "help": "Elements must meet minimum color contrast ratio thresholds",
+    "nodes": 2,
+    "targets": [
+      ".___1dznkp3 > .___vqmp7e0.f19jf40t.ftuwxu6",
+      ".___1dznkp3 > .___1yyeejc.f1cmbuwj.fz5stix"
+    ]
+  }
+]

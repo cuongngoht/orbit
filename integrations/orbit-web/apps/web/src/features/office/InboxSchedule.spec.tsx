@@ -58,6 +58,57 @@ describe("Needs me", () => {
     await waitFor(() => expect(api.calls.find((c) => c.path.endsWith("/answer"))?.body).toEqual({ answer: "The 2026 ledger" }));
   });
 
+  test("accepted work its desk could not take is answered on the employee's desk: Needs me opens it, and offers nothing else", async () => {
+    const api = fakeApi()
+      .on("GET", "/api/inbox", () =>
+        inbox([
+          inboxItem({
+            id: "1b000000-0000-4000-8000-000000000009",
+            kind: "desk_publication",
+            title: "Desk: Q3 report",
+            reason: "The desk's quota cannot hold it. Ana's next work waits for it. Publish it once the desk has room (its resources), or let it go.",
+            waiting: null,
+            pin: { assignmentVersion: null, handoffDigest: null, deliveryId: null },
+          }),
+        ]),
+      )
+      .on("GET", `/api/missions/${MISSION_ID}`, () => missionDetail());
+    window.location.hash = "#/office/inbox";
+    renderLive(<OfficeView page="inbox" item={null} tab={null} go={vi.fn()} account={authAccount()} />);
+    const item = await screen.findByRole("listitem", { name: "Desk: Q3 report" });
+    expect(within(item).getByText("Accepted work its desk could not take")).toBeInTheDocument();
+    expect(item.textContent).toContain("Ana's next work waits for it");
+    expect(within(item).getAllByRole("button").map((b) => b.textContent)).toEqual(["Open the desk", "Open the work"]);
+    await userEvent.click(within(item).getByRole("button", { name: "Open the desk" }));
+    await waitFor(() => expect(window.location.hash).toBe(`#/governance/desks/${EMP_ANA}`));
+    expect(api.calls.filter((c) => c.method === "POST")).toEqual([]);
+    window.location.hash = "";
+  });
+
+  test("a desk item whose work no longer names its assignment opens every desk -- each says what is kept for it -- never nothing", async () => {
+    fakeApi()
+      .on("GET", "/api/inbox", () =>
+        inbox([
+          inboxItem({
+            id: "1b000000-0000-4000-8000-000000000010",
+            kind: "desk_publication",
+            assignmentId: "a9000000-0000-4000-8000-000000000099",
+            title: "Desk: Q4 report",
+            reason: "The desk's quota cannot hold it.",
+            waiting: null,
+            pin: { assignmentVersion: null, handoffDigest: null, deliveryId: null },
+          }),
+        ]),
+      )
+      .on("GET", `/api/missions/${MISSION_ID}`, () => missionDetail());
+    window.location.hash = "#/office/inbox";
+    renderLive(<OfficeView page="inbox" item={null} tab={null} go={vi.fn()} account={authAccount()} />);
+    const item = await screen.findByRole("listitem", { name: "Desk: Q4 report" });
+    await userEvent.click(within(item).getByRole("button", { name: "Open the desk" }));
+    await waitFor(() => expect(window.location.hash).toBe("#/governance/desks"));
+    window.location.hash = "";
+  });
+
   test("a question moved up from a team says who asked it and that its lead moved it up; the answer goes to the asker against the version shown, and asked_of_lead is said as the server said it", async () => {
     let n = 0;
     const item = inboxItem({
@@ -124,12 +175,12 @@ describe("Needs me", () => {
       .on("GET", "/api/inbox", (_, url) => {
         const cat = url.searchParams.get("category");
         const filtered = cat === "reviews" ? [reviewItem] : cat === "clarifications" ? [clarificationItem] : all;
-        return inbox(filtered, { open: 2, counts: { total: 2, reviews: 1, clarifications: 1, other: 0 } });
+        return inbox(filtered, { open: 2, counts: { total: 2, reviews: 1, clarifications: 1, other: 0, notices: 0 } });
       })
       .on("GET", `/api/missions/${MISSION_ID}`, () => missionDetail());
     renderLive(<OfficeView page="inbox" item={null} tab={null} go={vi.fn()} account={authAccount()} />);
     const group = await screen.findByRole("group", { name: "Filter by category" });
-    expect(within(group).getByRole("button", { name: "All (2)" })).toHaveAttribute("aria-pressed", "true");
+    expect(within(group).getByRole("button", { name: "All decisions (2)" })).toHaveAttribute("aria-pressed", "true");
     expect(within(group).getByRole("button", { name: "Reviews (1)" })).toBeInTheDocument();
     expect(within(group).getByRole("button", { name: "Clarifications (1)" })).toBeInTheDocument();
 
@@ -151,7 +202,7 @@ describe("Schedule", () => {
     ["a framework's default 404 body", () => withStatus(404, { statusCode: 404, message: "Cannot GET /api/schedules", error: "Not Found" })],
   ])("a server that does not serve schedules yet (%s) is said as such: no crash, nothing to create", async (_, reply) => {
     fakeApi().on("GET", "/api/schedules", reply);
-    renderLive(<OfficeView page="schedule" item={null} tab={null} go={vi.fn()} account={authAccount()} />);
+    renderLive(<OfficeView page="automation" item="schedules" tab={null} go={vi.fn()} account={authAccount()} />);
     expect(await screen.findByText(/Schedules are not available on this Orbit Web yet: it does not serve them\./)).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "New schedule" })).toBeNull();
     expect(screen.getByRole("navigation", { name: "Office" })).toBeInTheDocument();
@@ -161,33 +212,52 @@ describe("Schedule", () => {
     fakeApi()
       .on("GET", "/api/schedules", () => [scheduleView()])
       .on("GET", `/api/schedules/${SCHEDULE_ID}/occurrences`, () => withStatus(404, { error: { code: "not_found", message: "no route" } }));
-    renderLive(<OfficeView page="schedule" item={null} tab={null} go={vi.fn()} account={authAccount()} />);
+    renderLive(<OfficeView page="automation" item="schedules" tab={null} go={vi.fn()} account={authAccount()} />);
     const item = await screen.findByRole("listitem", { name: "Quarterly report" });
     await userEvent.click(within(item).getByRole("button", { name: "Occurrences" }));
     expect(await within(item).findByText("Its occurrences are not available on this Orbit Web yet.")).toBeInTheDocument();
   });
 
-  test("each schedule says its rule, its next run in its own zone and in UTC, and a report is Sent only with a receipt", async () => {
+  test("each schedule says its rule, its next run in its own zone and in UTC, and a report is said received only with a receipt", async () => {
     const api = fakeApi()
       .on("GET", "/api/schedules", () => [scheduleView()])
       .on("GET", `/api/schedules/${SCHEDULE_ID}/occurrences`, () => [occurrence(), occurrence({ id: "0c000000-0000-4000-8000-000000000002", periodKey: "2026-Q2", delivery: "SENT" }), occurrence({ id: "0c000000-0000-4000-8000-000000000003", periodKey: "2026-Q1", delivery: "none", state: "skipped", missionId: null, assignmentState: null })])
       .on("PATCH", `/api/schedules/${SCHEDULE_ID}`, () => scheduleView({ state: "paused", version: 4 }));
-    renderLive(<OfficeView page="schedule" item={null} tab={null} go={vi.fn()} account={authAccount()} />);
+    renderLive(<OfficeView page="automation" item="schedules" tab={null} go={vi.fn()} account={authAccount()} />);
     const item = await screen.findByRole("listitem", { name: "Quarterly report" });
     expect(item.textContent).toContain("Quarterly on day 1 of the quarter's first month at 08:00 (Asia/Ho_Chi_Minh), about the quarter that just ended");
     expect(item.textContent).toContain("2027-01-01 08:00 (Asia/Ho_Chi_Minh) · 2027-01-01 01:00 UTC · period 2026-Q4");
     expect(item.textContent).toContain("Last: period 2026-Q3 · Sending");
-    expect(item.textContent).not.toContain("Sent");
+    expect(item.textContent).not.toContain("Received");
     await userEvent.click(within(item).getByRole("button", { name: "Occurrences" }));
     const occurrences = await within(item).findByRole("list", { name: "Occurrences of Quarterly report" });
     const rows = within(occurrences).getAllByRole("listitem");
-    expect(rows.map((r) => (r.textContent?.includes("Sent") && !r.textContent.includes("Sending") ? "Sent" : r.textContent?.includes("Sending") ? "Sending" : r.textContent?.includes("No delivery") ? "No delivery" : "?"))).toEqual(["Sending", "Sent", "No delivery"]);
+    // The same words a mission's deliveries say: SENT is the receiver's own receipt.
+    expect(rows.map((r) => (r.textContent?.includes("Received") ? "Received" : r.textContent?.includes("Sending") ? "Sending" : r.textContent?.includes("No delivery") ? "No delivery" : "?"))).toEqual(["Sending", "Received", "No delivery"]);
     expect(rows[2]?.textContent).toContain("Skipped");
     await userEvent.click(within(item).getByRole("button", { name: "Pause" }));
     await waitFor(() => expect(api.calls.some((c) => c.method === "PATCH")).toBe(true));
     const patch = api.calls.find((c) => c.method === "PATCH");
     expect(patch?.body).toEqual({ state: "paused" });
     expect(patch?.headers["if-match"]).toBe('"3"');
+  });
+
+  test("a schedule whose runs fail says so -- how many, the error, when it is tried again -- and one that works says nothing of it", async () => {
+    fakeApi().on("GET", "/api/schedules", () => [
+      scheduleView({ failures: 3, lastError: "Time zone Mars/Olympus_Mons is unknown.", retryAt: "2026-11-21T09:04:00.000Z" }),
+      scheduleView({ id: "5c000000-0000-4000-8000-000000000002", name: "Daily totals", failures: 1, lastError: null, retryAt: null, state: "paused" }),
+      scheduleView({ id: "5c000000-0000-4000-8000-000000000003", name: "Weekly digest" }),
+    ]);
+    renderLive(<OfficeView page="automation" item="schedules" tab={null} go={vi.fn()} account={authAccount()} />);
+    const failing = await screen.findByRole("listitem", { name: "Quarterly report" });
+    expect(failing.textContent).toContain("Its last 3 runs failed: Time zone Mars/Olympus_Mons is unknown.");
+    expect(failing.textContent).toContain("It is tried again at 2026-11-21 09:04 UTC; every other schedule runs meanwhile.");
+    // One failure, no error kept, and paused: said without a retry time it will not keep.
+    const paused = screen.getByRole("listitem", { name: "Daily totals" });
+    expect(paused.textContent).toContain("Its last run failed: No reason was recorded.");
+    expect(paused.textContent).not.toContain("tried again");
+    const healthy = screen.getByRole("listitem", { name: "Weekly digest" });
+    expect(healthy.textContent).not.toContain("failed");
   });
 
   test("a new schedule shows its next runs as it is written, worked out by the API, and is created as written", async () => {
@@ -199,7 +269,7 @@ describe("Schedule", () => {
         return [{ dueAt: "2027-01-01T01:00:00.000Z", local: `2027-01-01 ${rule.localTime}`, periodKey: "2026-Q4", periodStart: "2026-10-01", periodEnd: "2026-12-31" }];
       })
       .on("POST", "/api/schedules", () => scheduleView());
-    renderLive(<OfficeView page="schedule" item={null} tab={null} go={vi.fn()} account={authAccount()} />);
+    renderLive(<OfficeView page="automation" item="schedules" tab={null} go={vi.fn()} account={authAccount()} />);
     expect(await screen.findByText("No schedule yet.")).toBeInTheDocument();
     await userEvent.click(screen.getByRole("button", { name: "New schedule" }));
     const form = await screen.findByRole("form", { name: "New schedule" });
@@ -229,7 +299,7 @@ describe("Schedule", () => {
       .on("GET", "/api/schedules", () => [])
       .on("GET", "/api/office/roster", () => roster({ employees: [] }))
       .on("POST", "/api/schedules/preview", () => [{ dueAt: "2027-01-01T08:00:00.000Z", local: "2027-01-01T08:00", periodKey: "2026-12", periodStart: "2026-12-01", periodEnd: "2026-12-31" }]);
-    renderLive(<OfficeView page="schedule" item={null} tab={null} go={vi.fn()} account={authAccount({ timezone: "UTC" })} />);
+    renderLive(<OfficeView page="automation" item="schedules" tab={null} go={vi.fn()} account={authAccount({ timezone: "UTC" })} />);
     await userEvent.click(await screen.findByRole("button", { name: "New schedule" }));
     const form = await screen.findByRole("form", { name: "New schedule" });
     expect(await within(form).findByText("2027-01-01 08:00 UTC · period 2026-12")).toBeInTheDocument();

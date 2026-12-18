@@ -2,7 +2,8 @@
 
 What an AI employee's attempt could do that the account's policy forbids, what stood in the way in 0.8.0, what 0.8.1
 adds (ADR 0063), what each mitigation assumes, what is left, and which test or run shows it. A row names a test only
-where that test fails when the mitigation is removed; "not verified" is said where nothing does.
+where that test fails when the mitigation is removed; "not verified" is said where nothing does. 0.8.2 keeps it off by
+default and closes what turning it on or off could weaken: [Off by default, on and off](#off-by-default-on-and-off-082).
 
 **Trusted computing base.** The host's kernel, the Docker engine, the allocator (the one holder of the Docker socket),
 the Tetragon sensor (privileged, in the host's PID and cgroup namespaces) and whoever operates the host. Nothing below
@@ -63,6 +64,23 @@ stood in for).
 | R4 | A person lowers the requirement unnoticed | policy weakenings need acknowledgment | lowering the mode or removing a control is a weakening (high risk) | -- | -- | governance-core unit (runtime) |
 | R5 | The operator removes the override while policies require enforce | -- | those attempts are refused (`runtime_protection_unavailable`), never run unprotected | -- | an operator who also lowers the floor and every policy can turn it off: they are in the TCB | integration "enforce on a host that has not proven it can prevent: refused before any container" |
 | R6 | Business data is deleted in response to an incident | -- | no response deletes data; the response is ending the run token and stopping two containers | -- | -- | rules unit (the only responses are `revoke` and `stop`) |
+
+## Off by default, on and off (0.8.2)
+
+Every compose file runs without it: no sensor, no privileged container, no eBPF program, no kernel requirement, no
+reserve and no loop. What switching it could weaken, and what holds instead. Each row's test fails when its mitigation
+is removed (checked by breaking it in the compiled code).
+
+| # | threat | before 0.8.2 | 0.8.2 adds | assumes | remaining risk | verified by |
+|---|---|---|---|---|---|---|
+| O1 | A requirement weakened in silence: a floor of observe or enforce left set (in `.env`) when the backend is off | accepted: an observed attempt ran DEGRADED and unobserved, its gate open | refused where both sides read it: the allocator does not start; Orbit Web makes no sandbox, runs no employee's work and its page says why. Every compose file passes the floor to both services, so removing the override cannot drop it | both services read the floor from the same variable | -- | unit "runtime security is OFF unless the operator names a backend…" (the floor without a backend refused); unit "a refused sandbox configuration is said as such" |
+| O2 | The two services disagree -- one restarted with a changed setting and not the other: an attempt held to observe runs where Orbit Web reads nothing the allocator observes, or where nothing observes at all | nothing compared them | before any container, an attempt held to observe or enforce is refused (`runtime_security_mismatch`), audited; the page says the sensor is UNAVAILABLE and which side says what. An attempt held to nothing runs | the allocator's probe says its backend | an account's observe on a host where BOTH are off runs DEGRADED, said on each attempt and on the page (observation is never containment); enforce is refused | integration "(0.8.2) observe where the allocator runs no backend…", "held to nothing it runs; held to observe it is refused…"; unit "the two services disagree: UNAVAILABLE in either direction…" |
+| O3 | The override is removed while an enforced attempt runs: the allocator starts again with no backend and the attempt would run unprotected | the allocator's start restored and watched records only with a backend | its start with the backend off reads the records back (a shell opens only on one), stops both planes of every attempt held to enforce -- with a record or only its label -- and says an observed one DEGRADED; then runs no loop, sensor check or canary | the labels are the allocator's own | an observed attempt runs on, unobserved and said so | `host.spec.ts` "off after a restart: no loop or sensor; the records read back; only what was held to enforce is contained", "…an attempt held to observe goes on, said DEGRADED" |
+| O4 | Two sensors on one host (a second deployment): a policy installed in one is not in the other, and what the allocator reads is not what holds | nothing counted them | the override's sensor has a fixed container name (a second cannot start) and a label; while more than one running container carries it, the sensor is DEGRADED: enforced attempts refused (running ones contained after the deadline), observed ones degraded | sensors are started by the override | a sensor started some other way, without the label, is not counted | unit "one sensor on the host is HEALTHY; a second running one makes it DEGRADED…", "the compose override labels its sensor with the label the allocator counts" |
+| O5 | Runtime security's cost on every installation (a privileged container, kernel programs, polling, held capacity) | already off by default in 0.8.1 | held by tests: no default compose file runs a sensor, asks for a privileged, host-PID or host-cgroup container, mounts `/sys/kernel` or turns the backend on; off, Orbit Web starts no ingestion and reserves nothing for a sensor, and the allocator starts no loop | -- | -- | unit "no default deployment runs a sensor or turns runtime security on: only the override does", "capacity: a runtime security sensor's reserve … only when one runs"; integration "Orbit Web off takes no telemetry and holds nothing for a sensor" |
+| O6 | With the override on, what employees are promised exceeds the host: the override raises the allocator's limits, and the control plane's list said the old ones -- or, laid over the governed deployment, a whole list from the override would have dropped its agent | the allocator's raise was not counted | the override names only the allocator's entry (`ORBIT_WEB_CONTROL_PLANE_LIMITS_OVERRIDE`), put in place by name over whichever compose file is below it; a name the list does not hold is refused | the override's entry equals the allocator's limits it sets (a test holds them equal) | -- | unit "the override raises only the allocator's entry in the control plane, over each compose file it may be laid on", "an override replaces a listed service's control-plane limits by name, and never adds one" |
+
+Turning it off safely is the README's sequence (*Turn it off, safely*): each step rests on a row above or on 0.8.1's.
 
 ## Not covered
 

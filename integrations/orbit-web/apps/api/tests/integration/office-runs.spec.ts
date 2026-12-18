@@ -285,15 +285,23 @@ describe("the office's runs, interrupted, raced, recovered and scheduled", () =>
     const ok = await b.send("POST", `/api/assignments/${root(m).id}/accept`, { handoffDigest: h1?.digest }, ifMatch(root(m).version));
     assert.equal(ok.status, 200, JSON.stringify(ok.body));
     m = await eventually(() => mission(id), (x) => x.deliveries.length === 2);
-    const inboxDelivery = m.deliveries.find((d) => d.recipient.channel === "inbox") as DeliveryView;
-    const external = m.deliveries.find((d) => d.recipient.channel === "external") as DeliveryView;
+    const inboxDelivery = m.deliveries.find((d) => d.route === "inbox") as DeliveryView;
+    const external = m.deliveries.find((d) => d.route === "external") as DeliveryView;
     assert.equal(inboxDelivery.state, "SENT");
     assert.match(inboxDelivery.receipt ?? "", /^inbox:/);
     assert.equal(external.state, "PENDING_CHANNEL", "never sent on a guess");
-    const resolved = await b.send("POST", `/api/deliveries/${external.id}/resolve`, { outcome: "delivered", reason: "Sent by hand on 2026-01-02" });
+    // Nothing of Orbit Web sends to an outside address: sending it again is refused, and it stays the person's to settle.
+    const again = await b.send("POST", `/api/deliveries/${external.id}/resolve`, { outcome: "resend", reason: "Try again" }, ifMatch(external.version));
+    assert.equal(again.status, 409, JSON.stringify(again.body));
+    assert.equal(code(again), "delivery_no_channel");
+    const unread = await b.send("POST", `/api/deliveries/${external.id}/resolve`, { outcome: "delivered", reason: "Sent by hand" });
+    assert.equal(unread.status, 428, "a person's word names the version they read");
+    const resolved = await b.send("POST", `/api/deliveries/${external.id}/resolve`, { outcome: "delivered", reason: "Sent by hand on 2026-01-02" }, ifMatch(external.version));
     assert.equal(resolved.status, 200, JSON.stringify(resolved.body));
     assert.equal((resolved.body as DeliveryView).state, "SENT");
     assert.match((resolved.body as DeliveryView).receipt ?? "", /Sent by hand/);
+    const twice = await b.send("POST", `/api/deliveries/${external.id}/resolve`, { outcome: "delivered", reason: "Again" }, ifMatch(external.version));
+    assert.equal(twice.status, 412, "the version it was read at is gone");
   });
 
   test("a research mission: its sources reach the attempt read-only, and a claim is supported only by a quote the source holds", async () => {

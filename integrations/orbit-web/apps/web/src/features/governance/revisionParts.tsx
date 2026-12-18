@@ -35,7 +35,7 @@ import { useState, type ReactNode } from "react";
 import { useViewport } from "../../hooks/useViewport";
 import { t as tr, useI18n, type MessageKey } from "../../i18n";
 import { ApiError, errorText } from "../../services/api";
-import { Word, byWhom, short, useParts, when } from "./parts";
+import { byWhom, principalsLabel, short, useParts, when, Word } from "./parts";
 
 // The states in which a revision is still a draft: it may be edited, validated, discarded -- and, validated, published.
 export const OPEN = new Set(["DRAFT", "VALIDATED"]);
@@ -45,6 +45,7 @@ const SOURCE_KEYS: Record<RevisionSource, MessageKey> = {
   agent: "governance.policy.source.agent",
   default: "governance.policy.source.default",
   copy: "governance.policy.source.copy",
+  upgrade: "governance.policy.source.upgrade",
 };
 
 const useStyles = makeStyles({
@@ -205,7 +206,7 @@ function Cells({ label, cells }: { label: string; cells: ImpactCell[] }) {
           {cells.map((c) => (
             <TableRow key={`${c.action}|${c.principalType}|${c.resource}|${c.environments.join(",")}|${c.before}|${c.after}`}>
               <TableCell className={s.mono}>{c.action}</TableCell>
-              <TableCell>{c.principalType === "human" ? t("governance.parts.principal.you") : t("governance.policy.principalPlural", { type: c.principalType })}</TableCell>
+              <TableCell>{principalsLabel(c.principalType)}</TableCell>
               <TableCell className={s.mono}>{c.resource === "*" ? t("governance.policy.anyOtherResource") : c.resource}</TableCell>
               <TableCell>{c.environments.length === ENVIRONMENTS.length ? t("governance.policy.anywhere") : c.environments.join(", ")}</TableCell>
               <TableCell>

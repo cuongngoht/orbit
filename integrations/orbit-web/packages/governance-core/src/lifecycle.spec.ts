@@ -68,7 +68,7 @@ test("an approval is asked once, decided once, spent once -- and only on the act
   assert.equal(decideRefusal(approval(), LATER, "human"), "APPROVAL_EXPIRED");
   for (const state of ["granted", "rejected", "consumed"] as const) assert.equal(decideRefusal(approval({ state }), NOW, "human"), "APPROVAL_DECIDED", state);
   // Only a person decides -- an agent never approves anything, a request of its own run least of all.
-  for (const decider of ["agent", "service", "system", "anonymous"] as const) assert.equal(decideRefusal(approval(), NOW, decider), "DECIDER_NOT_A_PERSON", decider);
+  for (const decider of ["agent", "service", "external", "system", "anonymous"] as const) assert.equal(decideRefusal(approval(), NOW, decider), "DECIDER_NOT_A_PERSON", decider);
 
   const granted = approval({ state: "granted" });
   assert.equal(consumeRefusal(granted, "f1", NOW), null);
@@ -79,6 +79,11 @@ test("an approval is asked once, decided once, spent once -- and only on the act
   // The replay: what was spent stays spent, even long after.
   assert.equal(consumeRefusal(approval({ state: "consumed" }), "f1", NOW), "APPROVAL_CONSUMED");
   assert.equal(consumeRefusal(approval({ state: "consumed" }), "f1", LATER), "APPROVAL_CONSUMED");
+  // (0.8.2) An action that could not be worked out, or may no longer run, is not current: never a mismatch (a replay).
+  assert.equal(consumeRefusal(granted, null, NOW), "ACTION_NOT_CURRENT");
+  assert.equal(consumeRefusal(granted, "f1", NOW, false), "ACTION_NOT_CURRENT");
+  assert.equal(consumeRefusal(granted, "f2", NOW, false), "FINGERPRINT_MISMATCH", "an action that changed says so first");
+  assert.equal(consumeRefusal(approval({ state: "consumed" }), null, NOW, false), "APPROVAL_CONSUMED", "a second presentation is a replay whatever the action is now");
   assert.equal(stateAt(approval({ state: "granted" }), LATER), "expired");
   assert.equal(stateAt(approval({ state: "rejected" }), LATER), "rejected");
 });

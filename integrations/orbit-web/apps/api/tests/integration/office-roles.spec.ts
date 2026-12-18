@@ -2,7 +2,8 @@
 // attempt is offered and what its tool door and its hand-in take, from the appointment its employee holds in force.
 //
 //   - the CEO is offered no shell and no connector tool, and both are refused at the door saying why (the connector is
-//     never asked); its hand-in before it gave the work to its departments is refused (ceo_delegates_only);
+//     never asked); a tool that reads only what the employee itself keeps (its kept notes) reads no company system, and
+//     is offered and answered; its hand-in before it gave the work to its departments is refused (ceo_delegates_only);
 //   - a manager with a team is offered neither ask_question nor escalate_question (it decides), both are refused at the
 //     door, and its hand-in before it gave the work to its team is refused (manager_delegates_to_team); it keeps its
 //     shell and its connectors;
@@ -10,7 +11,7 @@
 import assert from "node:assert/strict";
 import { after, before, describe, test } from "node:test";
 import { DEFAULT_PRESETS, type Department, type EmployeeDetail, type MissionAccepted, type MissionDetail, type MissionMessages, type RuntimeConnection } from "@orbit-web/contracts";
-import { CONNECTOR_TOOLS, type ConnectorTools } from "../../src/contexts/execution/application/connector-tools.port.js";
+import { composeTools, CONNECTOR_TOOLS, type ConnectorTools } from "../../src/contexts/execution/application/connector-tools.port.js";
 import { AttemptInputs } from "../../src/contexts/execution/application/attempt-inputs.js";
 import { SANDBOX_PROVIDER } from "../../src/contexts/execution/application/sandbox.port.js";
 import { program } from "../../src/testing/fake-process.js";
@@ -34,6 +35,24 @@ class CompanySystem implements ConnectorTools {
   call(_ctx: unknown, _orbitId: string, employeeId: string) {
     this.calls.push(employeeId);
     return Promise.resolve({ text: "customer: ACME", isError: false });
+  }
+}
+
+// What an employee itself keeps (as its kept notes are): no company system -- who asked it is recorded.
+class OwnRecords implements ConnectorTools {
+  calls: string[] = [];
+  tools() {
+    return Promise.resolve([{ name: "own_recall", description: "Recall what you keep.", inputSchema: { type: "object", properties: {}, additionalProperties: false } }]);
+  }
+  owns(name: string): boolean {
+    return name === "own_recall";
+  }
+  ownOnly(name: string): boolean {
+    return this.owns(name);
+  }
+  call(_ctx: unknown, _orbitId: string, employeeId: string) {
+    this.calls.push(employeeId);
+    return Promise.resolve({ text: "what you keep", isError: false });
   }
 }
 
@@ -63,6 +82,7 @@ describe("roles: the CEO plans, a manager with a team delegates and decides, a m
   let connection: RuntimeConnection;
   const sandbox = new FakeSandboxProvider();
   const crm = new CompanySystem();
+  const own = new OwnRecords();
   const ids: Record<string, string> = {};
   const dept: Record<string, string> = {};
   const said: Record<string, string[]> = {};
@@ -92,7 +112,7 @@ describe("roles: the CEO plans, a manager with a team delegates and decides, a m
   };
 
   before(async () => {
-    h = await startHarness({ overrides: [[SANDBOX_PROVIDER, sandbox], [CONNECTOR_TOOLS, crm]], env: FAST });
+    h = await startHarness({ overrides: [[SANDBOX_PROVIDER, sandbox], [CONNECTOR_TOOLS, composeTools([crm, own])]], env: FAST });
     // What an attempt is handed in /input is read from the store by the real reader, as in a sandbox.
     sandbox.readInput = (p) => h.app.get(AttemptInputs).read(p);
     b = h.owner as Browser;
@@ -108,6 +128,7 @@ describe("roles: the CEO plans, a manager with a team delegates and decides, a m
           note("ceo:prompt", p);
           note("ceo:shell", JSON.stringify(await t.call("shell", { command: "ls" })));
           note("ceo:crm", JSON.stringify(await t.call("crm_lookup", {})));
+          note("ceo:own", JSON.stringify(await t.call("own_recall", {})));
           await t.call("write_file", { path: "/output/plan.md", content: "Done by myself.\n" });
           note("ceo:handin", JSON.stringify(await t.call("submit_handoff", { summary: "Done by myself." })));
           note("ceo:delegate", (await t.call("delegate", { parts: [{ key: "probe", department: "Research", title: "Probe", goal: "[manager-probe] Look into it.", deliverables: ["probe.md"] }] })).text);
@@ -193,6 +214,10 @@ describe("roles: the CEO plans, a manager with a team delegates and decides, a m
     assert.match(said["ceo:prompt"]?.[0] ?? "", /You are the CEO\. You plan and synthesize; you never do the work yourself\./);
     for (const k of ["ceo:shell", "ceo:crm"]) answered(said[k]?.[0], true, /The CEO does not run commands or read the company's systems/);
     assert.ok(!crm.calls.includes(ids.An as string), "the CEO's call never reached the company system");
+    // What it keeps itself is no company system: offered, and answered.
+    assert.ok(ceoTools.includes("own_recall"), ceoTools.join(","));
+    answered(said["ceo:own"]?.[0], false, /what you keep/);
+    assert.deepEqual(own.calls, [ids.An], "asked for the CEO");
     answered(said["ceo:handin"]?.[0], true, /The CEO does not do the work itself/);
     assert.match(said["ceo:delegate"]?.[0] ?? "", /Gave 1 part\(s\) to your team/);
 

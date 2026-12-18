@@ -11,7 +11,7 @@ import { contained } from "../../../../common/workspace-path.js";
 import type { SandboxConfig } from "../../../../config/sandbox-config.js";
 import type { ProcessPort } from "../../../../infra/process/process.port.js";
 import { RunnerProcessPort } from "../../../../infra/process/runner-port.js";
-import type { AreaState, AttemptEvidence, AttemptHandle, AttemptSpec, AttemptStatus, DeskCleaned, DeskCleanOrder, DeskListing, DeskRead, ExecRequest, ExecResult, FileEntry, HostCapabilities, ProvisionResult, SandboxIds, SandboxProvider } from "../../application/sandbox.port.js";
+import type { AreaState, AttemptEvidence, AttemptHandle, AttemptSpec, AttemptStatus, DeskCleaned, DeskCleanOrder, DeskListing, DeskRead, ExecRequest, ExecResult, ExperienceFile, ExperiencePut, ExperienceRemoved, FileEntry, HostCapabilities, ProvisionResult, RepositoryClone, RepositoryCloned, RepositoryPromoted, RepositoryPromotion, RepositorySynced, RepositoryTransfer, SandboxIds, SandboxProvider } from "../../application/sandbox.port.js";
 import { AllocatorClient } from "./allocator-client.js";
 import type { RuntimePull } from "./runtime-security-wire.js";
 import { readSecret, type AllocatorApi, type AttemptRecord, type AttestProbes } from "./allocator-protocol.js";
@@ -72,8 +72,25 @@ export class ContainerSandboxProvider implements SandboxProvider {
     return this.allocator.prepareWorkspace(ids, assignmentId, scratchMiB);
   }
 
-  publishWorkspace(ids: SandboxIds, assignmentId: string, expectedDeskVersion: number) {
-    return this.allocator.publishWorkspace(ids, assignmentId, expectedDeskVersion);
+  publishWorkspace(ids: SandboxIds, assignmentId: string, expectedDeskVersion: number, claim: number) {
+    return this.allocator.publishWorkspace(ids, assignmentId, expectedDeskVersion, claim);
+  }
+
+  // (0.8.2) An employee's managed repositories, each the allocator's.
+  syncRepository(ids: SandboxIds, repositoryId: string, branch: string, quotaMiB: number, transfer: RepositoryTransfer): Promise<RepositorySynced> {
+    return this.allocator.syncRepository(ids, repositoryId, branch, quotaMiB, transfer);
+  }
+
+  cloneRepositories(ids: SandboxIds, assignmentId: string, repositories: readonly RepositoryClone[], committer: { name: string; email: string }): Promise<RepositoryCloned[]> {
+    return this.allocator.cloneRepositories(ids, assignmentId, repositories, committer);
+  }
+
+  promoteRepository(ids: SandboxIds, assignmentId: string, promotion: RepositoryPromotion, committer: { name: string; email: string }): Promise<RepositoryPromoted> {
+    return this.allocator.promoteRepository(ids, assignmentId, promotion, committer);
+  }
+
+  removeRepository(ids: SandboxIds, repositoryId: string): Promise<{ gone: boolean; detail: string }> {
+    return this.allocator.removeRepository(ids, repositoryId);
   }
 
   removeWorkspace(ids: SandboxIds, assignmentId: string): Promise<{ gone: boolean; detail: string }> {
@@ -90,6 +107,18 @@ export class ContainerSandboxProvider implements SandboxProvider {
 
   cleanDesk(ids: SandboxIds, order: DeskCleanOrder, expectedDeskVersion: number): Promise<DeskCleaned> {
     return this.allocator.cleanDesk(ids, order, expectedDeskVersion);
+  }
+
+  putExperience(ids: SandboxIds, experienceId: string, content: Buffer): Promise<ExperiencePut> {
+    return this.allocator.putExperience(ids, experienceId, content);
+  }
+
+  readExperience(ids: SandboxIds, experienceIds: readonly string[]): Promise<ExperienceFile[]> {
+    return this.allocator.readExperience(ids, experienceIds);
+  }
+
+  removeExperience(ids: SandboxIds, experienceIds: readonly string[]): Promise<ExperienceRemoved> {
+    return this.allocator.removeExperience(ids, experienceIds);
   }
 
   private handleOf(r: AttemptRecord): AttemptHandle {

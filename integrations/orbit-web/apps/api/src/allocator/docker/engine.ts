@@ -72,7 +72,7 @@ export interface NetworkInspect {
 }
 
 export interface ExecRun {
-  stdin: Buffer | null;
+  stdin: Buffer | readonly Buffer[] | null;
   // The allocator stops waiting after this (the program itself is held to its own limit inside the container).
   timeoutMs: number;
   onStdout(chunk: Buffer): void;
@@ -289,7 +289,14 @@ export class DockerEngine {
       };
       req.on("upgrade", (_res, socket: Socket, head: Buffer) => {
         follow(socket, head);
-        if (run.stdin !== null) socket.end(run.stdin);
+        if (run.stdin !== null) {
+          if (Buffer.isBuffer(run.stdin)) {
+            socket.end(run.stdin);
+          } else {
+            for (const part of run.stdin) if (part.length > 0) socket.write(part);
+            socket.end();
+          }
+        }
       });
       req.on("response", (res: IncomingMessage) => {
         if (res.statusCode === 200) {

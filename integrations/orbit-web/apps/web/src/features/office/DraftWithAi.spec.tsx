@@ -47,7 +47,7 @@ function api(converse: ExecutiveCapability = OK): { api: FakeApi; ready: () => v
 
 // The hire form at its "Department & role" step, a role already titled.
 async function roleStep(title = "Recruiter") {
-  renderLive(<OfficeView page="overview" item={null} tab={null} go={vi.fn()} account={authAccount()} />);
+  renderLive(<OfficeView page="workforce" item={null} tab={null} go={vi.fn()} account={authAccount()} />);
   const hire = await screen.findByRole("button", { name: "Hire employee" });
   await waitFor(() => expect(hire).toBeEnabled());
   await userEvent.click(hire);

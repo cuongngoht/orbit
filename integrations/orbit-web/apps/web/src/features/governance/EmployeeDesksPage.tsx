@@ -2,7 +2,8 @@
 // rejected at the trial), and the ones being deleted -- with what each holds. Any of them is opened (DeskBrowser): read
 // only, each look recorded. One in the office that holds no work is cleaned up there. One who left keeps its desk and
 // cache committed of the account's storage (read only) until the owner deletes the desk here: then the desk, the cache
-// and every workspace go for good, and the storage is released once the sandbox is read back gone.
+// and every workspace go for good, and the storage is released once the sandbox is read back gone. Accepted work a desk
+// could not take (0.8.2) is counted on its card: it is answered on the desk, and deleting the desk lets it go.
 import { Button, Dialog, DialogActions, DialogBody, DialogContent, DialogSurface, DialogTitle, MessageBar, MessageBarBody, Spinner, Text, makeStyles, shorthands, tokens } from "@fluentui/react-components";
 import { Delete16Regular, FolderOpen16Regular } from "@fluentui/react-icons";
 import { DesksIcon } from "../../components/SectionIcons";
@@ -93,7 +94,13 @@ function Desk({ d, onChanged, go }: { d: EmployeeDesk; onChanged: () => void; go
           measured: measuredText(d),
         })}
       </Text>
-      {d.busy && !left && <Text size={200} className={s.muted}>{t("governance.desks.holdsWorkNow")}</Text>}
+      {d.kept > 0 && !deleting ? (
+        <Text size={200} weight="semibold">
+          {left ? t("governance.desks.keptNowLeft", { count: d.kept }) : t("governance.desks.keptNow", { count: d.kept })}
+        </Text>
+      ) : (
+        d.busy && !left && <Text size={200} className={s.muted}>{t("governance.desks.holdsWorkNow")}</Text>
+      )}
       {deleting ? (
         <Spinner size="tiny" label={d.sandbox?.reason ?? t("governance.desks.beingDeleted")} labelPosition="after" />
       ) : (
@@ -118,6 +125,7 @@ function Desk({ d, onChanged, go }: { d: EmployeeDesk; onChanged: () => void; go
               <DialogTitle>{t("governance.desks.deleteConfirmTitle", { name: d.name })}</DialogTitle>
               <DialogContent>
                 {t("governance.desks.deleteConfirmBody", { held: sizeText(held) })}
+                {d.kept > 0 ? t("governance.desks.keptLetGoOnDelete", { count: d.kept }) : ""}
               </DialogContent>
               <DialogActions>
                 <Button onClick={() => setConfirm(false)}>{t("governance.approval.cancel")}</Button>

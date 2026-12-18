@@ -1,0 +1,24 @@
+[
+  {
+    "id": "aria-hidden-focus",
+    "impact": "serious",
+    "help": "ARIA hidden element must not be focusable or contain focusable elements",
+    "nodes": 2,
+    "targets": [
+      "i:nth-child(1)",
+      "i:nth-child(3)"
+    ],
+    "details": [
+      {
+        "target": "i:nth-child(1)",
+        "html": "<i tabindex=\"0\" role=\"none\" data-tabster-dummy=\"\" aria-hidden=\"true\" style=\"position: fixed; height: 1px; width: 1px; opacity: 0.001; z-index: -1; content-visibility: hidden; top: 0px; left: 0px;\"></i>",
+        "summary": "Fix all of the following:\n  Focusable content should have tabindex=\"-1\", be removed from the DOM, or not be hidden with aria-hidden"
+      },
+      {
+        "target": "i:nth-child(3)",
+        "html": "<i tabindex=\"0\" role=\"none\" data-tabster-dummy=\"\" aria-hidden=\"true\" style=\"position: fixed; height: 1px; width: 1px; opacity: 0.001; z-index: -1; content-visibility: hidden; top: 0px; left: 0px;\"></i>",
+        "summary": "Fix all of the following:\n  Focusable content should have tabindex=\"-1\", be removed from the DOM, or not be hidden with aria-hidden"
+      }
+    ]
+  }
+]

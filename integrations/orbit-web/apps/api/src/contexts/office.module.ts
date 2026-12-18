@@ -10,21 +10,25 @@ import { type DynamicModule, Module, type Provider } from "@nestjs/common";
 import type { AppConfig } from "../config/config.js";
 import { APP_CONFIG } from "../core/tokens.js";
 import { CredentialStore } from "../infra/connections/credentials.js";
+import { allowedPrivate } from "../infra/egress/proxy.js";
 import { AGENT_PROCESS_PORT, type ProcessPort } from "../infra/process/process.port.js";
 import { ConnectionsModule } from "../modules/connections/connections.module.js";
-import { DefaultEmployeeAccessService } from "../modules/employee-access/default-access.service.js";
 import { MissionRepositoryGrants } from "../modules/employee-access/mission-repositories.js";
-import { RepositoryBundler } from "../modules/employee-access/repository-bundler.js";
 import { EmployeeTools } from "../modules/employee-access/employee-tools.js";
 import { EmployeeAccessModule } from "../modules/employee-access/employee-access.module.js";
+import { DbIntelligenceController } from "../modules/db-intelligence/db-intelligence.controller.js";
+import { PgBrokerService } from "../modules/db-intelligence/pg-broker.service.js";
+import { PgWriteBrokerService } from "../modules/db-intelligence/pg-write-broker.service.js";
 import { GovernanceModule } from "../modules/governance/governance.module.js";
 import { AccessWatch } from "./execution/application/access-watch.js";
 import { AttemptInputs } from "./execution/application/attempt-inputs.js";
 import { AttemptManifest } from "./execution/infrastructure/attempt-manifest.js";
-import { CONNECTOR_TOOLS } from "./execution/application/connector-tools.port.js";
-import { REPOSITORY_BUNDLES } from "./execution/application/repository-bundles.port.js";
+import { composeTools, CONNECTOR_TOOLS } from "./execution/application/connector-tools.port.js";
+import { MANAGED_REPOSITORIES } from "./execution/application/managed-repositories.port.js";
 import { MISSION_REPOSITORIES } from "./work/application/mission-repositories.port.js";
 import { SECURITY_HOLDS } from "./work/application/security-holds.port.js";
+import { FACTORY_VERIFICATION_GATE } from "./work/application/factory-verification-gate.port.js";
+import { FACTORY_TRANSFERRED_RECORDS } from "./work/application/factory-transferred-records.port.js";
 import { RuntimeSecurityIngestion } from "./runtime-security/application/ingestion.service.js";
 import { RuntimeSecurityService } from "./runtime-security/application/runtime-security.service.js";
 import { SecurityRepository } from "./runtime-security/infrastructure/security.repository.js";
@@ -33,6 +37,7 @@ import { AdmissionService } from "./execution/application/admission.service.js";
 import { CONNECTION_SECRETS } from "./execution/application/connection-secrets.port.js";
 import { SANDBOX_PROVIDER } from "./execution/application/sandbox.port.js";
 import { ConnectionWatch } from "./execution/application/connection-watch.js";
+import { ConnectionReadiness } from "./workforce/application/connection-readiness.js";
 import { ExecutionWorker } from "./execution/application/execution.worker.js";
 import { ResourcesService } from "./execution/application/resources.service.js";
 import { ResearchInputs } from "./execution/application/research-inputs.js";
@@ -49,26 +54,57 @@ import { ToolsController } from "./execution/presentation/tools.controller.js";
 import { OfficeGovernance } from "./shared/application/commands.js";
 import { EventDispatcher } from "./shared/infrastructure/consumers.js";
 import { Idempotency } from "./shared/infrastructure/idempotency.js";
+import { JobQueue } from "./shared/infrastructure/jobs.js";
+import { Maintenance } from "./shared/infrastructure/maintenance.js";
 import { Outbox } from "./shared/infrastructure/outbox.js";
-import { DeliveriesService } from "./work/application/deliveries.service.js";
+import { DeadLettersController } from "./shared/presentation/dead-letters.controller.js";
+import { DeliveriesService } from "./delivery/application/deliveries.service.js";
+import { DeliveryEngine } from "./delivery/application/delivery-engine.js";
+import { DELIVERY_MAIL } from "./delivery/application/delivery-mail.port.js";
+import { DeliverySender } from "./delivery/application/delivery-sender.js";
+import { DestinationsService } from "./delivery/application/destinations.service.js";
+import { WEBHOOK_TRANSPORT } from "./delivery/application/webhook-transport.port.js";
+import { DeliveryRepository } from "./delivery/infrastructure/deliveries.repository.js";
+import { DestinationRepository } from "./delivery/infrastructure/destinations.repository.js";
+import { PinnedWebhookTransport } from "./delivery/infrastructure/webhook-transport.js";
+import { DeliveriesController } from "./delivery/presentation/deliveries.controller.js";
+import { DestinationsController } from "./delivery/presentation/destinations.controller.js";
+import { DESTINATION_CHECK } from "./work/application/destination-check.port.js";
+import { NoticesService } from "./work/application/notices.service.js";
 import { MissionQueries } from "./work/application/mission.queries.js";
+import { PendingReviewsQueries } from "./work/application/pending-reviews.queries.js";
 import { SchedulesService } from "./work/application/schedules.service.js";
+import { MissionTemplatesService } from "./work/application/mission-templates.service.js";
 import { AttemptDataService } from "./work/application/attempt-data.service.js";
 import { ClarificationsService } from "./work/application/clarifications.service.js";
 import { ClarificationRepository } from "./work/infrastructure/clarifications.repository.js";
 import { OrgReader } from "./work/infrastructure/org.reader.js";
+import { MissionInputRepository } from "./work/infrastructure/mission-inputs.js";
+import { MissionTemplateRepository } from "./work/infrastructure/mission-templates.repository.js";
 import { TeamService } from "./work/application/team.service.js";
+import { WorkLivenessService } from "./work/application/work-liveness.service.js";
 import { MissionsService } from "./work/application/missions.service.js";
 import { DecisionRepository } from "./work/infrastructure/decisions.js";
 import { AssignmentRepository, HandoffRepository, MissionRepository } from "./work/infrastructure/repositories.js";
 import { SourcesCheck } from "./work/infrastructure/sources.check.js";
 import { MissionsController } from "./work/presentation/missions.controller.js";
+import { ReviewsController } from "./work/presentation/reviews.controller.js";
 import { SchedulesController } from "./work/presentation/schedules.controller.js";
+import { TemplatesController } from "./work/presentation/templates.controller.js";
+import { EnterpriseReadsService } from "./enterprise/application/external-reads.service.js";
+import { EnterpriseIntakeService } from "./enterprise/application/intake.service.js";
+import { ServiceAccountsService } from "./enterprise/application/service-accounts.service.js";
+import { EnterpriseOfficeReader } from "./enterprise/infrastructure/office.reader.js";
+import { EnterpriseRequestRepository } from "./enterprise/infrastructure/requests.repository.js";
+import { ServiceAccountRepository } from "./enterprise/infrastructure/service-accounts.repository.js";
+import { EnterpriseApiController } from "./enterprise/presentation/enterprise-api.controller.js";
+import { EnterpriseRequestsController } from "./enterprise/presentation/enterprise-requests.controller.js";
+import { ServiceAccountsController } from "./enterprise/presentation/service-accounts.controller.js";
 import { AppointmentsService } from "./workforce/application/appointments.service.js";
 import { AssistantReleases } from "./workforce/application/assistant-releases.js";
 import { EmployeeEligibility } from "./workforce/application/eligibility.js";
-import { DEFAULT_EMPLOYEE_ACCESS } from "./workforce/application/default-access.port.js";
 import { DeskService } from "./workforce/application/desk.service.js";
+import { ManagedRepositoriesService } from "./workforce/application/managed-repositories.service.js";
 import { EmployeeQueries } from "./workforce/application/employee.queries.js";
 import { HiringService } from "./workforce/application/hiring.service.js";
 import { OfficeService } from "./workforce/application/office.service.js";
@@ -78,10 +114,13 @@ import { ConnectionsReader } from "./workforce/infrastructure/connections.reader
 import { DepartmentRepository, EmployeeRepository, OfficeRepository, SandboxRepository } from "./workforce/infrastructure/repositories.js";
 import { AppointmentsController } from "./workforce/presentation/appointments.controller.js";
 import { DeskController } from "./workforce/presentation/desk.controller.js";
+import { RepositoriesController } from "./workforce/presentation/repositories.controller.js";
 import { OfficeController } from "./workforce/presentation/office.controller.js";
 import { CONVERSATION_DISPATCH } from "./execution/application/conversation-dispatch.port.js";
 import { WorkerSignals } from "./execution/application/worker-signals.js";
 import { ConversationRunRepository } from "./execution/infrastructure/conversation-runs.repository.js";
+import { ExecutiveContext } from "./executive/application/executive-context.js";
+import { ExecutivePlans } from "./executive/application/executive-plans.js";
 import { ExecutiveReports } from "./executive/application/executive-reports.js";
 import { ExecutiveService } from "./executive/application/executive.service.js";
 import { ExecutiveNotices } from "./executive/application/notices.consumer.js";
@@ -95,6 +134,85 @@ import { ExecutiveTurns } from "./executive/application/turns.js";
 import { ExecutiveRepository } from "./executive/infrastructure/executive.repository.js";
 import { ExecutiveStream } from "./executive/infrastructure/executive-stream.js";
 import { ExecutiveController } from "./executive/presentation/executive.controller.js";
+import { EventSourcesService } from "./automation/application/event-sources.service.js";
+import { EventKeeper } from "./automation/application/event-keeper.js";
+import { HookIntakeService } from "./automation/application/hook-intake.service.js";
+import { InternalEvents } from "./automation/application/internal-events.consumer.js";
+import { MailEventKeeper } from "./automation/application/mail-events.js";
+import { IncomingEventRepository } from "./automation/infrastructure/events.repository.js";
+import { EventSourceRepository } from "./automation/infrastructure/sources.repository.js";
+import { AutomationGrantsService } from "./automation/application/automation-grants.service.js";
+import { TriggerRulesService } from "./automation/application/trigger-rules.service.js";
+import { TriggerDispatchService } from "./automation/application/trigger-dispatch.service.js";
+import { TriggerExecutionsService } from "./automation/application/trigger-executions.service.js";
+import { TriggerExecutionRepository } from "./automation/infrastructure/executions.repository.js";
+import { AutomationGrantRepository } from "./automation/infrastructure/grants.repository.js";
+import { AutomationOfficeReader } from "./automation/infrastructure/office.reader.js";
+import { TriggerRuleRepository } from "./automation/infrastructure/rules.repository.js";
+import { AutomationGrantsController } from "./automation/presentation/automation-grants.controller.js";
+import { EventSourcesController } from "./automation/presentation/event-sources.controller.js";
+import { TriggerRulesController } from "./automation/presentation/trigger-rules.controller.js";
+import { TriggerExecutionsController } from "./automation/presentation/trigger-executions.controller.js";
+import { HooksController } from "./automation/presentation/hooks.controller.js";
+import { EmailAccess } from "./email/application/email-access.js";
+import { EmailBroker } from "./email/application/email-broker.js";
+import { DeliveryMailer } from "./email/application/delivery-mail.js";
+import { EmailConnectionsService } from "./email/application/email-connections.service.js";
+import { EmailSendTools } from "./email/application/email-send-tools.js";
+import { EMAIL_PROVIDERS } from "./email/application/email-provider.port.js";
+import { MailboxGrantsService } from "./email/application/mailbox-grants.service.js";
+import { MailCursors } from "./email/application/mail-cursors.js";
+import { MailboxReader } from "./email/application/mailbox-reader.js";
+import { MAIL_EVENTS } from "./email/application/mail-events.port.js";
+import { MailSync } from "./email/application/mail-sync.js";
+import { MailboxTurns } from "./email/application/mailbox-turns.js";
+import { OutboundService } from "./email/application/outbound.service.js";
+import { SourceFolders } from "./email/application/source-folders.js";
+import { EmailConnectionRepository } from "./email/infrastructure/connections.repository.js";
+import { MailDocuments } from "./email/infrastructure/mail-documents.js";
+import { MailboxGrantRepository } from "./email/infrastructure/mailbox-grants.repository.js";
+import { ReadableMailboxes } from "./email/application/readable-mailboxes.js";
+import { OutboundRepository } from "./email/infrastructure/outbound.repository.js";
+import { emailProvidersOf } from "./email/infrastructure/providers.js";
+import { EmailSignInRepository } from "./email/infrastructure/sign-ins.repository.js";
+import { WatchedFolderRepository } from "./email/infrastructure/watched-folders.repository.js";
+import { EMAIL_SOURCES } from "./automation/application/email-sources.port.js";
+import { EmailController } from "./email/presentation/email.controller.js";
+import { EXPERIENCE_INTAKE } from "./execution/application/experience-intake.port.js";
+import { GRANT_USES } from "./execution/application/grant-uses.port.js";
+import { ExperienceIntakeService } from "./intelligence/application/experience-intake.js";
+import { ExperienceBroker } from "./intelligence/application/experience-broker.js";
+import { ExperienceLifecycle } from "./intelligence/application/experience-lifecycle.js";
+import { ExperiencePublisher } from "./intelligence/application/experience-publisher.js";
+import { ExperiencesService } from "./intelligence/application/experiences.service.js";
+import { ExperienceRepository } from "./intelligence/infrastructure/experiences.repository.js";
+import { ExperienceGrants } from "./intelligence/application/experience-grants.js";
+import { ExperiencesController } from "./intelligence/presentation/experiences.controller.js";
+import { PerformanceService } from "./performance/application/performance.service.js";
+import { PerformanceReader } from "./performance/infrastructure/performance.reader.js";
+import { PerformanceController } from "./performance/presentation/performance.controller.js";
+import { ObjectiveEvaluator } from "./objectives/application/objective-evaluator.js";
+import { ObjectivesService } from "./objectives/application/objectives.service.js";
+import { ObjectivesRepository } from "./objectives/infrastructure/objectives.repository.js";
+import { ObjectivesController } from "./objectives/presentation/objectives.controller.js";
+import { RecordsService } from "./records/application/records.service.js";
+import { RecordsRepository } from "./records/infrastructure/records.repository.js";
+import { RecordsController } from "./records/presentation/records.controller.js";
+import { CapabilityFactoryService } from "./factory/application/capability-factory.service.js";
+import { EngineToolsService } from "./factory/application/engine-tools.service.js";
+import { DefaultExternalEffectDriver, EXTERNAL_EFFECT_DRIVER, EXTERNAL_EFFECT_FAULT, ExternalEffectsService } from "./factory/application/external-effects.service.js";
+import { FactoryMetricsService } from "./factory/application/factory-metrics.service.js";
+import { FactoryOrchestratorService } from "./factory/application/factory-orchestrator.service.js";
+import { FactoryPrGateAdapter } from "./factory/application/factory-pr-gate.adapter.js";
+import { FactoryTransferredRecordsAdapter } from "./factory/application/factory-transferred-records.adapter.js";
+import { FactoryProvisioningService } from "./factory/application/factory-provisioning.service.js";
+import { FactoryRequirementsService, FACTORY_TRANSFER_FAULT } from "./factory/application/factory-requirements.service.js";
+import { FactoryVerifierService } from "./factory/application/factory-verifier.service.js";
+import { FactoryWorkflowToolsService } from "./factory/application/factory-workflow-tools.service.js";
+import { ReleasePipelineService } from "./factory/application/release-pipeline.service.js";
+import { RuntimeSelectorService } from "./factory/application/runtime-selector.service.js";
+import { FactoryRepository } from "./factory/infrastructure/factory.repository.js";
+import { FactoryController } from "./factory/presentation/factory.controller.js";
 
 const PROVIDERS: Provider[] = [
   // runtime security (ADR 0063)
@@ -105,6 +223,8 @@ const PROVIDERS: Provider[] = [
   Outbox,
   Idempotency,
   EventDispatcher,
+  JobQueue,
+  Maintenance,
   OfficeGovernance,
   // workforce
   OfficeRepository,
@@ -119,6 +239,7 @@ const PROVIDERS: Provider[] = [
   EmployeeEligibility,
   EmployeeQueries,
   DeskService,
+  ManagedRepositoriesService,
   SandboxProvisioner,
   AssistantReleases,
   // work
@@ -129,13 +250,70 @@ const PROVIDERS: Provider[] = [
   SourcesCheck,
   MissionsService,
   MissionQueries,
+  PendingReviewsQueries,
   SchedulesService,
-  DeliveriesService,
+  MissionTemplatesService,
+  MissionTemplateRepository,
+  ServiceAccountsService,
+  ServiceAccountRepository,
+  EnterpriseOfficeReader,
+  EnterpriseRequestRepository,
+  EnterpriseReadsService,
+  EnterpriseIntakeService,
+  MissionInputRepository,
+  NoticesService,
   TeamService,
+  WorkLivenessService,
   AttemptDataService,
   OrgReader,
   ClarificationRepository,
   ClarificationsService,
+  // automation (0.8.2): event sources and the events they send; the grants, rules and executions that make work of them
+  EventSourceRepository,
+  IncomingEventRepository,
+  EventSourcesService,
+  EventKeeper,
+  HookIntakeService,
+  InternalEvents,
+  MailEventKeeper,
+  AutomationGrantRepository,
+  TriggerRuleRepository,
+  TriggerExecutionRepository,
+  AutomationOfficeReader,
+  AutomationGrantsService,
+  TriggerRulesService,
+  TriggerDispatchService,
+  TriggerExecutionsService,
+  // email (0.8.2): the account's mailbox connections, the sign-ins that connect them, what each employee may read of them
+  // (filling the Access page's mailboxes), the email tools that read them, and the mail employees propose with the tools
+  // that propose it; every read of a mailbox -- and every hand-over of a mail -- takes its turn among that mailbox's calls
+  EmailConnectionRepository,
+  EmailSignInRepository,
+  EmailAccess,
+  EmailConnectionsService,
+  MailboxGrantRepository,
+  ReadableMailboxes,
+  { provide: MailboxTurns, useFactory: () => new MailboxTurns() },
+  MailboxReader,
+  MailSync,
+  MailboxGrantsService,
+  MailCursors,
+  MailDocuments,
+  EmailBroker,
+  OutboundRepository,
+  OutboundService,
+  EmailSendTools,
+  WatchedFolderRepository,
+  SourceFolders,
+  // delivery (0.8.2): where accepted results go outside the office, and each delivery of them -- decided, sent by a job of
+  // its own (a mail through the email context's mailbox), approved by the owner when the policy asks
+  DestinationRepository,
+  DestinationsService,
+  DeliveryRepository,
+  DeliveryEngine,
+  DeliverySender,
+  DeliveriesService,
+  DeliveryMailer,
   // execution
   RunRepository,
   RunRequests,
@@ -149,6 +327,7 @@ const PROVIDERS: Provider[] = [
   WorkspacePublisher,
   ExecutionWorker,
   ConnectionWatch,
+  ConnectionReadiness,
   AccessWatch,
   ModelPlaneEgress,
   ConversationRunRepository,
@@ -160,6 +339,8 @@ const PROVIDERS: Provider[] = [
   ExecutiveStream,
   ExecutiveTurns,
   ExecutiveReports,
+  ExecutiveContext,
+  ExecutivePlans,
   StaffingRepository,
   StaffingRunner,
   DraftRepository,
@@ -169,6 +350,44 @@ const PROVIDERS: Provider[] = [
   ExecutiveService,
   ExecutiveNotices,
   { provide: CONVERSATION_DISPATCH, useExisting: TurnRunner },
+  // employee intelligence (0.8.2): the notes a hand-in takes, what its mission's end makes of them, the grants an
+  // attempt used, the notes a person accepted kept in their employee's desk, what an employee recalls of them, their
+  // lifecycle sweep, and what the owner inspects and moderates.
+  ExperienceRepository,
+  ExperienceGrants,
+  ExperiencePublisher,
+  ExperienceIntakeService,
+  ExperienceBroker,
+  ExperienceLifecycle,
+  ExperiencesService,
+  // performance (0.8.2, P7): live company, department and employee performance measures governed by performance.read.
+  PerformanceReader,
+  PerformanceService,
+  // objectives (0.8.2, P8): company and department OKRs, key results, periodic/manual evaluations, and governed work proposals.
+  ObjectivesRepository,
+  ObjectiveEvaluator,
+  ObjectivesService,
+  // records (0.8.2 operational hardening, P10): the company's and its departments' records of accepted work.
+  RecordsRepository,
+  RecordsService,
+  // software factory (0.8.2, ADR 0065): built-in department, single permanent engineer, frozen requirements, transfer, governed Engine tools, orchestrator, independent verifier & DB broker.
+  FactoryRepository,
+  EngineToolsService,
+  PgBrokerService,
+  PgWriteBrokerService,
+  FactoryOrchestratorService,
+  FactoryVerifierService,
+  FactoryWorkflowToolsService,
+  FactoryPrGateAdapter,
+  FactoryTransferredRecordsAdapter,
+  CapabilityFactoryService,
+  RuntimeSelectorService,
+  ExternalEffectsService,
+  ReleasePipelineService,
+  FactoryMetricsService,
+  FactoryProvisioningService,
+  FactoryRequirementsService,
+  { provide: FACTORY_TRANSFER_FAULT, useValue: null },
 ];
 
 @Module({})
@@ -181,21 +400,48 @@ export class OfficeModule {
     const defaults: Provider[] = [
       ...(bound.has(SANDBOX_PROVIDER) ? [] : [{ provide: SANDBOX_PROVIDER, useFactory: (config: AppConfig, inputs: AttemptInputs, process: ProcessPort) => sandboxProviderOf(config, (p) => inputs.read(p), process), inject: [APP_CONFIG, AttemptInputs, AGENT_PROCESS_PORT] }]),
       ...(bound.has(CONNECTION_SECRETS) ? [] : [{ provide: CONNECTION_SECRETS, useExisting: CredentialStore }]),
-      ...(bound.has(CONNECTOR_TOOLS) ? [] : [{ provide: CONNECTOR_TOOLS, useExisting: EmployeeTools }]),
-      // A mission's repositories: held to its employee's grants, and brought into its attempts as git bundles.
+      // An employee's tools beyond everyone's: the connectors', the knowledge bases' and the mailboxes' it was let use, and
+      // the notes it keeps.
+      ...(bound.has(CONNECTOR_TOOLS)
+        ? []
+        : [{ provide: CONNECTOR_TOOLS, useFactory: (employee: EmployeeTools, email: EmailBroker, sending: EmailSendTools, kept: ExperienceBroker, factoryEngine: EngineToolsService, factoryWorkflow: FactoryWorkflowToolsService, dbBroker: PgBrokerService, capFactory: CapabilityFactoryService) => composeTools([employee, email, sending, kept, factoryEngine, factoryWorkflow, dbBroker, capFactory]), inject: [EmployeeTools, EmailBroker, EmailSendTools, ExperienceBroker, EngineToolsService, FactoryWorkflowToolsService, PgBrokerService, CapabilityFactoryService] }]),
+      // A mission's repositories: the company's registered ones its employee (or the departments it passes the work to) may
+      // read, brought into its attempts as the employee's OWN managed copies (P13) -- each held again to what that
+      // attempt's employee may read, synced by the control plane, mounted read-only, cloned into the work tree.
       ...(bound.has(MISSION_REPOSITORIES) ? [] : [{ provide: MISSION_REPOSITORIES, useExisting: MissionRepositoryGrants }]),
-      ...(bound.has(REPOSITORY_BUNDLES) ? [] : [{ provide: REPOSITORY_BUNDLES, useExisting: RepositoryBundler }]),
-      // Default connector access granted at hire (read-only Azure DevOps when connected).
-      ...(bound.has(DEFAULT_EMPLOYEE_ACCESS) ? [] : [{ provide: DEFAULT_EMPLOYEE_ACCESS, useExisting: DefaultEmployeeAccessService }]),
+      ...(bound.has(MANAGED_REPOSITORIES) ? [] : [{ provide: MANAGED_REPOSITORIES, useExisting: ManagedRepositoriesService }]),
       // A runtime security incident that needs a person holds its assignment from a Retry.
       ...(bound.has(SECURITY_HOLDS) ? [] : [{ provide: SECURITY_HOLDS, useExisting: SecurityRepository }]),
+      // Independent verification gate enforced on both Factory handoffs and owner acceptances (ADR 0065 §§14, 17).
+      ...(bound.has(FACTORY_VERIFICATION_GATE) ? [] : [{ provide: FACTORY_VERIFICATION_GATE, useExisting: FactoryVerifierService }]),
+      // Governed staging of accepted Company Records explicitly transferred with a Software Work Order (ADR 0065 §6).
+      ...(bound.has(FACTORY_TRANSFERRED_RECORDS) ? [] : [{ provide: FACTORY_TRANSFERRED_RECORDS, useExisting: FactoryTransferredRecordsAdapter }]),
+      ...(bound.has(EXTERNAL_EFFECT_DRIVER) ? [] : [{ provide: EXTERNAL_EFFECT_DRIVER, useFactory: () => new DefaultExternalEffectDriver() }]),
+      ...(bound.has(EXTERNAL_EFFECT_FAULT) ? [] : [{ provide: EXTERNAL_EFFECT_FAULT, useValue: null }]),
+      // The mailbox providers this installation registered Orbit Web with (a test binds fakes).
+      ...(bound.has(EMAIL_PROVIDERS) ? [] : [{ provide: EMAIL_PROVIDERS, useFactory: (config: AppConfig) => emailProvidersOf(config), inject: [APP_CONFIG] }]),
+      // The folder an email source watches, kept and read by the email context.
+      ...(bound.has(EMAIL_SOURCES) ? [] : [{ provide: EMAIL_SOURCES, useExisting: SourceFolders }]),
+      ...(bound.has(MAIL_EVENTS) ? [] : [{ provide: MAIL_EVENTS, useExisting: MailEventKeeper }]),
+      // The destinations a template names, kept and checked by the delivery context.
+      ...(bound.has(DESTINATION_CHECK) ? [] : [{ provide: DESTINATION_CHECK, useExisting: DestinationsService }]),
+      // A delivery's mail goes out through the email context; a webhook's post through Orbit Web's one way out, to the
+      // internal ranges this installation names, if any (a test binds receivers of its own).
+      ...(bound.has(DELIVERY_MAIL) ? [] : [{ provide: DELIVERY_MAIL, useExisting: DeliveryMailer }]),
+      ...(bound.has(WEBHOOK_TRANSPORT)
+        ? []
+        : [{ provide: WEBHOOK_TRANSPORT, useFactory: (config: AppConfig) => new PinnedWebhookTransport(config.delivery.privateAllow.length === 0 ? null : allowedPrivate(config.delivery.privateAllow)), inject: [APP_CONFIG] }]),
+      // What an employee's work taught it is taken with its hand-ins, and what its attempts used under a grant recorded, by
+      // the intelligence context.
+      ...(bound.has(EXPERIENCE_INTAKE) ? [] : [{ provide: EXPERIENCE_INTAKE, useExisting: ExperienceIntakeService }]),
+      ...(bound.has(GRANT_USES) ? [] : [{ provide: GRANT_USES, useExisting: ExperienceIntakeService }]),
     ];
     return {
       module: OfficeModule,
       imports: [GovernanceModule, ConnectionsModule, EmployeeAccessModule],
       providers: [...PROVIDERS, AttemptInputs, ...defaults, ...bindings],
-      controllers: [OfficeController, AppointmentsController, DeskController, MissionsController, SchedulesController, ToolsController, ExecutiveController, RuntimeSecurityController],
-      exports: [Outbox, EventDispatcher, ResourcesService, ExecutionWorker, SandboxProvisioner, MissionsService, SchedulesService, ArtifactStore, ResearchInputs, AttemptInputs, RuntimeSecurityService, RuntimeSecurityIngestion],
+      controllers: [OfficeController, AppointmentsController, DeskController, RepositoriesController, MissionsController, ReviewsController, SchedulesController, TemplatesController, EventSourcesController, AutomationGrantsController, TriggerRulesController, TriggerExecutionsController, HooksController, EmailController, DestinationsController, DeliveriesController, ServiceAccountsController, EnterpriseApiController, EnterpriseRequestsController, ToolsController, ExecutiveController, RuntimeSecurityController, DeadLettersController, ExperiencesController, PerformanceController, ObjectivesController, RecordsController, FactoryController, DbIntelligenceController],
+      exports: [Outbox, EventDispatcher, JobQueue, ResourcesService, ExecutionWorker, SandboxProvisioner, MissionsService, SchedulesService, MissionTemplatesService, ArtifactStore, ResearchInputs, AttemptInputs, RuntimeSecurityService, RuntimeSecurityIngestion, ExperienceLifecycle, PerformanceService, ObjectivesService, ObjectiveEvaluator, RecordsService, FactoryProvisioningService, FactoryRequirementsService, EngineToolsService, FactoryOrchestratorService, FactoryVerifierService, PgBrokerService, PgWriteBrokerService, CapabilityFactoryService, RuntimeSelectorService, ExternalEffectsService, ReleasePipelineService, FactoryMetricsService],
     };
   }
 }

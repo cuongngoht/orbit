@@ -9,6 +9,7 @@ import { AuthController } from "./auth.controller.js";
 import { AuthGuard } from "./auth.guard.js";
 import { AuthHooks } from "./auth-hooks.js";
 import { IdentityService } from "./identity.service.js";
+import { ExternalGate } from "./external-gate.js";
 import { PrincipalResolver } from "./principals.js";
 import { ShareRecipients } from "./share-recipients.js";
 import { LoginThrottle } from "./throttle.js";
@@ -53,7 +54,7 @@ class StreamsEnd implements OnApplicationBootstrap, OnApplicationShutdown {
 
 @Global()
 @Module({
-  providers: [AuthHooks, AccountsService, IdentityService, LoginThrottle, PrincipalResolver, ShareRecipients, TrialSeed, StreamsEnd, { provide: APP_GUARD, useClass: AuthGuard }],
+  providers: [AuthHooks, AccountsService, IdentityService, LoginThrottle, PrincipalResolver, ExternalGate, ShareRecipients, TrialSeed, StreamsEnd, { provide: APP_GUARD, useClass: AuthGuard }],
   controllers: [AuthController],
   exports: [AuthHooks, AccountsService, IdentityService, PrincipalResolver, ShareRecipients],
 })

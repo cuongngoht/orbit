@@ -10,12 +10,12 @@ export const trialText = (trial: TrialMode): string => tr("settings.auth.trialTe
 // `onChangePassword` is offered once somebody is signed in (a password is changed by its user).
 export function TrialBar({ trial, onChangePassword }: { trial: TrialMode; onChangePassword?: () => void }) {
   const { t } = useI18n();
-  const { isMobile } = useViewport();
+  const { isMobile, isCompact } = useViewport();
   if (!trial.enabled) return null;
   return (
-    <MessageBar className="orbit-touch" intent="error" layout={isMobile ? "multiline" : "singleline"} aria-label={t("settings.auth.trialTitle")} style={{ borderRadius: 0, flexShrink: 0 }}>
+    <MessageBar className="orbit-touch" intent="error" layout={isMobile || isCompact ? "multiline" : "singleline"} aria-label={t("settings.auth.trialTitle")} style={{ borderRadius: 0, flexShrink: 0, maxWidth: "100%", boxSizing: "border-box" }}>
       <MessageBarBody>
-        <MessageBarTitle>{t("settings.auth.trialTitle")}</MessageBarTitle>
+        <MessageBarTitle>{t("settings.auth.trialTitle")}</MessageBarTitle>{" "}
         {t("settings.auth.trialText", { username: trial.username ?? "admin", password: trial.password ?? "123456" })}
       </MessageBarBody>
       {onChangePassword && (

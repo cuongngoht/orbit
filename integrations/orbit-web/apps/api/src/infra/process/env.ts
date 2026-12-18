@@ -158,19 +158,32 @@ export const ignoredClaudeCredentials = (config: AppConfig): string[] => Object.
 export const neutralClaudeDir = (config: AppConfig): string => join(config.data.home, ".claude");
 
 // Codex and Antigravity, for one connection's home (Codex: CODEX_HOME; Antigravity keeps its settings under HOME).
-export function codexEnv(config: AppConfig, codexHome: string): Record<string, string> {
-  return { ...baseEnv(config), CODEX_HOME: codexHome, BROWSER: "true" };
+// `azure` / `github`: passed only for container-sandboxed Autonomous chats when the account owner enabled that switch.
+export function codexEnv(config: AppConfig, codexHome: string, o: { azure?: boolean; github?: boolean } = {}): Record<string, string> {
+  return {
+    ...baseEnv(config),
+    CODEX_HOME: codexHome,
+    BROWSER: "true",
+    ...(o.azure ? { ...AZURE_PINS, AZURE_CONFIG_DIR: config.data.azure } : {}),
+    ...(o.github ? githubCliEnv(config) : {}),
+  };
 }
 
 // Antigravity's own self-update is switched off: the binary that runs is the one the image pinned.
-export function agyEnv(config: AppConfig, home: string): Record<string, string> {
-  return { ...baseEnv(config, home, true), BROWSER: "true", AGY_CLI_DISABLE_AUTO_UPDATE: "1" };
+export function agyEnv(config: AppConfig, home: string, o: { azure?: boolean; github?: boolean } = {}): Record<string, string> {
+  return {
+    ...baseEnv(config, home, true),
+    BROWSER: "true",
+    AGY_CLI_DISABLE_AUTO_UPDATE: "1",
+    ...(o.azure ? { ...AZURE_PINS, AZURE_CONFIG_DIR: config.data.azure } : {}),
+    ...(o.github ? githubCliEnv(config) : {}),
+  };
 }
 
-// GitHub CLI's sign-in, for a Claude Code a person let use it: gh finds its configuration, never prompts, and git asks gh
-// for the credential of github.com -- and of github.com alone -- as a helper named in git's environment (no git config
-// file is written, and the token never passes through Orbit Web).
-function githubForClaude(config: AppConfig): Record<string, string> {
+// GitHub CLI's sign-in, for an AI chat runtime (Claude Code, Codex or Antigravity) a person let use it: gh finds its
+// configuration, never prompts, and git asks gh for the credential of github.com -- and of github.com alone -- as a
+// helper named in git's environment (no git config file is written, and the token never passes through Orbit Web).
+function githubCliEnv(config: AppConfig): Record<string, string> {
   return {
     GH_CONFIG_DIR: config.data.github,
     GH_PROMPT_DISABLED: "1",
@@ -197,7 +210,7 @@ export function claudeEnv(config: AppConfig, configDir: string, o: { azure?: boo
     BROWSER: "true",
     ...telemetryEnv(config),
     ...(o.azure ? { ...AZURE_PINS, AZURE_CONFIG_DIR: config.data.azure } : {}),
-    ...(o.github ? githubForClaude(config) : {}),
+    ...(o.github ? githubCliEnv(config) : {}),
   };
 }
 

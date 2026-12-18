@@ -5,7 +5,7 @@
 import assert from "node:assert/strict";
 import { after, before, describe, test } from "node:test";
 import { Db, DatabaseUnavailable, jsonParam } from "../../src/infra/db/db.js";
-import { migrate, schemaState, SchemaError, verifySchema } from "../../src/infra/db/migrate.js";
+import { MIGRATOR_SCHEMA, migrate, ownedSchemas, schemaState, SchemaError, verifySchema } from "../../src/infra/db/migrate.js";
 import { MIGRATIONS } from "../../src/infra/db/migrations.js";
 import { resetSchemas } from "../../src/infra/db/reset.js";
 import { createTestDatabase, type TestDatabase } from "../../src/testing/database.js";
@@ -42,12 +42,16 @@ describe("an empty PostgreSQL database becomes Orbit Web's", () => {
   });
 
   test("every table belongs to an Orbit account: account_id uuid NOT NULL, tied by a foreign key toward app.accounts", async () => {
-    const tables = await db.query("SELECT table_schema AS s, table_name AS t FROM information_schema.tables WHERE table_type = 'BASE TABLE' AND table_schema IN ('app', 'research', 'governance', 'workforce') ORDER BY 1, 2");
-    // The two named exceptions: app.accounts (its id IS the OrbitId) and orbit.schema_migrations (not in these schemas).
+    // Every schema Orbit Web owns (the migrator's own aside), so a schema a later release adds is held too.
+    const schemas = ownedSchemas().filter((x) => x !== MIGRATOR_SCHEMA);
+    assert.ok(["enterprise", "security", "automation", "email", "delivery", "intelligence", "objectives", "records", "factory"].every((s) => schemas.includes(s)), schemas.join(", "));
+    const tables = await db.query("SELECT table_schema AS s, table_name AS t FROM information_schema.tables WHERE table_type = 'BASE TABLE' AND table_schema = ANY($1::text[]) ORDER BY 1, 2", [schemas]);
+    // The named exceptions: app.accounts (its id IS the OrbitId), orbit.schema_migrations (the migrator's), and
+    // security.feed (the deployment's one stream of what its sensors saw, 0.8.1: not an account's).
     const problems: string[] = [];
     for (const { s: schema, t: table } of tables) {
       const name = `${String(schema)}.${String(table)}`;
-      if (name === "app.accounts") continue;
+      if (name === "app.accounts" || name === "security.feed") continue;
       const col = await db.one("SELECT data_type, is_nullable FROM information_schema.columns WHERE table_schema = $1 AND table_name = $2 AND column_name = 'account_id'", [String(schema), String(table)]);
       if (col === null) {
         problems.push(`${name} has no account_id`);
@@ -65,6 +69,53 @@ describe("an empty PostgreSQL database becomes Orbit Web's", () => {
     assert.deepEqual(problems, []);
   });
 
+  test("what a record of automation, the Enterprise API, email, delivery, an employee's experience or objectives names of its account -- an approval, a department, a template revision, a connection, a destination's revision, a hand-in too -- is tied to it by a key that starts with account_id", async () => {
+    // What names no row of Orbit Web's: a sender's own ids, a policy decision (kept in the audit chain), and a mail
+    // provider's own ids for a message, a thread or a folder, or a Message-ID. And a mailbox sign-in's browser session,
+    // which is never followed: the finish matches it to the caller's own session.
+    const NAMES_NO_ROW = new Set([
+      "automation.incoming_events.correlation_id",
+      "automation.incoming_events.external_event_id",
+      "automation.trigger_executions.decision_id",
+      "enterprise.requests.decision_id",
+      "email.sign_ins.session_id",
+      "email.outbound.decision_id",
+      "email.outbound.internet_message_id",
+      "email.outbound.original_message_id",
+      "email.outbound.provider_message_id",
+      "email.outbound.provider_thread_id",
+      "email.sync_state.folder_id",
+      "email.watched_folders.folder_id",
+      "delivery.deliveries.decision_id",
+      "delivery.deliveries.message_id",
+      "intelligence.experience_history.decision_id",
+      "objectives.evaluations.decision_id",
+      "objectives.proposals.decision_id",
+    ]);
+    const columns = await db.query(
+      `SELECT c.table_schema AS s, c.table_name AS t, c.column_name AS col FROM information_schema.columns c
+         JOIN information_schema.tables x ON x.table_schema = c.table_schema AND x.table_name = c.table_name AND x.table_type = 'BASE TABLE'
+        WHERE c.table_schema IN ('automation', 'enterprise', 'email', 'delivery', 'intelligence', 'objectives', 'records', 'factory', 'db_intelligence') AND c.column_name LIKE '%\\_id' AND c.column_name <> 'account_id'
+        ORDER BY 1, 2, 3`,
+    );
+    assert.ok(columns.length > 10, String(columns.length));
+    const loose: string[] = [];
+    for (const { s, t, col } of columns) {
+      const name = `${String(s)}.${String(t)}.${String(col)}`;
+      if (NAMES_NO_ROW.has(name)) continue;
+      const keyed = await db.one(
+        `SELECT 1 AS k FROM pg_constraint c
+          WHERE c.contype = 'f' AND c.conrelid = $1::regclass
+            AND (SELECT a.attname FROM pg_attribute a WHERE a.attrelid = c.conrelid AND a.attnum = c.conkey[1]) = 'account_id'
+            AND EXISTS (SELECT 1 FROM unnest(c.conkey) k JOIN pg_attribute a ON a.attrelid = c.conrelid AND a.attnum = k WHERE a.attname = $2)
+          LIMIT 1`,
+        [`${String(s)}.${String(t)}`, String(col)],
+      );
+      if (keyed === null) loose.push(name);
+    }
+    assert.deepEqual(loose, []);
+  });
+
   test("the deployment's own records belong to the reserved system account, which never signs in", async () => {
     const row = await db.one("SELECT kind, status FROM app.accounts WHERE id = $1", [SYSTEM_ACCOUNT]);
     assert.equal(row?.kind, "system");
@@ -79,10 +130,22 @@ describe("an empty PostgreSQL database becomes Orbit Web's", () => {
     assert.deepEqual(await db.query("SELECT version, checksum, applied_at FROM orbit.schema_migrations ORDER BY version"), before);
   });
 
-  test("a database a development build or release candidate of 0.8.0 made (rc01 too) is refused, with the fresh start to run -- and so is one a newer build migrated", async () => {
+  test("a database an earlier release or build made (0.8.1, an 0.8.0 release candidate, an earlier 0.8.2 build) is refused, with the fresh start to run -- and so is one a newer build migrated", async () => {
     const changed = MIGRATIONS.map((m) => ({ ...m, sql: `${m.sql}\n-- edited` }));
-    await assert.rejects(migrate(db, changed), (err: unknown) => err instanceof SchemaError && /development build or release candidate/.test(err.message) && /0\.8\.0-rcNN/.test(err.message) && /db\.js reset --confirm=<database name> --with-data/.test(err.message));
+    await assert.rejects(migrate(db, changed), (err: unknown) => err instanceof SchemaError && /earlier release or build of Orbit Web \(0\.8\.1 or before/.test(err.message) && /0\.8\.0-rcNN/.test(err.message) && /an earlier build of 0\.8\.2/.test(err.message) && /starts from an empty database and migrates nothing/.test(err.message) && /db\.js reset --confirm=<database name> --with-data/.test(err.message));
+    // A later migration an earlier 0.8.2 build applied with other text: refused the same way, naming the fresh start.
+    const later = MIGRATIONS.map((m) => (m.version === MIGRATIONS.length ? { ...m, sql: `${m.sql}\n-- edited` } : m));
+    await assert.rejects(migrate(db, later), (err: unknown) => err instanceof SchemaError && /its text changed after it was applied \(an earlier build of 0\.8\.2 made it\)/.test(err.message) && /db\.js reset --confirm=<database name> --with-data/.test(err.message));
     await assert.rejects(migrate(db, []), (err: unknown) => err instanceof SchemaError || err instanceof RangeError || err instanceof Error);
+  });
+
+  test("a record's files keep their bytes: the blob a record names cannot be deleted, and a record is never deleted or rewritten", async () => {
+    const rule = await db.one(
+      `SELECT c.confdeltype AS del FROM pg_constraint c WHERE c.conrelid = 'records.files'::regclass AND c.conname = 'record_file_blob'`,
+    );
+    assert.equal(rule?.del, "r", "ON DELETE RESTRICT");
+    const triggers = await db.query("SELECT tgname FROM pg_trigger WHERE tgrelid = 'records.documents'::regclass AND NOT tgisinternal ORDER BY 1");
+    assert.deepEqual(triggers.map((r) => String(r.tgname)), ["document_fixed", "document_kept", "documents_account_fixed"]);
   });
 
   test("pgvector answers: the vector type and cosine distance", async () => {
@@ -140,6 +203,35 @@ describe("an empty PostgreSQL database becomes Orbit Web's", () => {
     assert.equal((await db.query("SELECT k FROM tx_probe WHERE k = 'kept'")).length, 1);
   });
 
+  test("what is kept whatever becomes of a transaction runs once the outermost one ends -- committed or rolled back -- outside it", async () => {
+    await db.exec("CREATE TABLE app.end_probe (k text NOT NULL)");
+    const said: string[] = [];
+    await assert.rejects(
+      db.tx(async () => {
+        await db
+          .tx(async () => {
+            await db.afterEnd(async () => {
+              said.push(db.inTransaction() ? "in a transaction of its own" : "bare");
+              await db.query("INSERT INTO end_probe (k) VALUES ('kept after a rollback')");
+            });
+            throw new Error("the inner work is refused");
+          })
+          .catch(() => undefined);
+        assert.deepEqual(said, [], "nothing before the outermost transaction ends");
+        throw new Error("and the outer work with it");
+      }),
+      /outer work/,
+    );
+    assert.deepEqual(said, ["in a transaction of its own"], "it ran once, in a transaction of its own (what it wrote outlived the rollback)");
+    await db.tx(async () => {
+      await db.afterEnd(async () => void said.push("after a commit"));
+    });
+    // Outside a transaction it runs at once.
+    await db.afterEnd(async () => void said.push("at once"));
+    assert.deepEqual(said, ["in a transaction of its own", "after a commit", "at once"]);
+    assert.deepEqual((await db.query("SELECT k FROM end_probe")).map((r) => r.k), ["kept after a rollback"]);
+  });
+
   test("concurrent transactions each hold their own client: no statement goes to another's", async () => {
     await db.exec("CREATE TABLE app.counter_probe (id text PRIMARY KEY, n bigint NOT NULL)");
     await db.query("INSERT INTO counter_probe (id, n) VALUES ('c', 0)");
@@ -179,6 +271,14 @@ describe("an empty PostgreSQL database becomes Orbit Web's", () => {
     const row = await db.one("SELECT t, j FROM nul_probe");
     assert.equal(row?.t, "a�b");
     assert.deepEqual(row?.j, { s: "c�d" });
+  });
+
+  test("half of a surrogate pair in a JSON value (what an outside system may send) is stored as U+FFFD, never refused", async () => {
+    await db.exec("CREATE TABLE app.surrogate_probe (j jsonb)");
+    const sent = JSON.parse(String.raw`{"high":"a\ud800b","low":"\udc00c","pair":"😀","list":["\ud800"]}`) as unknown;
+    await db.query("INSERT INTO surrogate_probe (j) VALUES ($1::jsonb)", [jsonParam(sent)]);
+    const row = await db.one("SELECT j FROM surrogate_probe");
+    assert.deepEqual(row?.j, { high: "a�b", low: "�c", pair: "😀", list: ["�"] });
   });
 
   test("times come back as ISO strings and bigints as numbers", async () => {

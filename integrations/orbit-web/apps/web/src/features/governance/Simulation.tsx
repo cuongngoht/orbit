@@ -9,7 +9,7 @@ import { useState } from "react";
 import { DecisionsIcon } from "../../components/SectionIcons";
 import { useI18n } from "../../i18n";
 import { errorText } from "../../services/api";
-import { Card, CleanSelect, ErrorBar, Word, useParts } from "./parts";
+import { Card, CleanSelect, ErrorBar, principalsLabel, useParts, Word } from "./parts";
 
 // Whom a request may be asked as: the office's live departments, and its employees with the department each is in.
 export interface SimulationPeople {
@@ -169,7 +169,7 @@ export function Simulation({
                 value={asEmployee ? "agent" : principalType}
                 disabled={asEmployee}
                 onChange={setPrincipalType}
-                options={PRINCIPAL_TYPES.map((p) => ({ value: p, label: p === "human" ? t("governance.parts.principal.you") : p }))}
+                options={PRINCIPAL_TYPES.map((p) => ({ value: p, label: principalsLabel(p) }))}
               />
             )}
           </Field>

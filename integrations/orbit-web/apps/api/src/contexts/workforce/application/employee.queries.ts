@@ -44,14 +44,16 @@ export class EmployeeQueries {
   // Governance → Employee desks: every employee's desk -- those in the office first, then those who left (most recent
   // first), then the ones being deleted -- with what each commits of the account's storage and what was last measured
   // in it, and whether it may be looked into (a desk that exists) and cleaned up (its employee in the office, its
-  // sandbox READY, and no work held, running or accepted and not yet on the desk).
+  // sandbox READY, and no work held, running, accepted and not yet on the desk (or being published), or kept for the owner).
   async desks(orbitId: string): Promise<EmployeeDesk[]> {
     const rows = await this.db.query(
       `SELECT e.id, e.name, e.employment, e.employment_reason, e.updated_at, e.version, s.state AS sandbox_state, s.reason AS sandbox_reason, s.desk_version,
               COALESCE(d.committed_mib, 0) AS desk_mib, d.used_mib AS desk_used, d.measured_at,
               COALESCE(c.committed_mib, 0) AS cache_mib, c.used_mib AS cache_used,
+              (SELECT count(*) FROM workforce.desk_publications k WHERE k.account_id = e.account_id AND k.employee_id = e.id AND k.state = 'kept') AS kept,
               EXISTS (SELECT 1 FROM workforce.reservations r WHERE r.account_id = e.account_id AND r.employee_id = e.id)
                 OR EXISTS (SELECT 1 FROM workforce.runs x WHERE x.account_id = e.account_id AND x.employee_id = e.id AND x.state IN ('starting', 'running', 'unknown'))
+                OR EXISTS (SELECT 1 FROM workforce.desk_publications p WHERE p.account_id = e.account_id AND p.employee_id = e.id AND p.state = 'publishing')
                 OR EXISTS (SELECT 1 FROM workforce.assignments a WHERE a.account_id = e.account_id AND a.employee_id = e.id AND a.state = 'COMPLETED'
                              AND NOT EXISTS (SELECT 1 FROM workforce.desk_publications p WHERE p.account_id = a.account_id AND p.assignment_id = a.id)) AS busy
        FROM workforce.employees e
@@ -67,7 +69,8 @@ export class EmployeeQueries {
       const employment = String(r.employment) as EmployeeDesk["employment"];
       const left = employment === "archived" || employment === "deleted";
       const state = String(r.sandbox_state) as SandboxState;
-      const busy = r.busy === true;
+      const kept = Number(r.kept ?? 0);
+      const busy = r.busy === true || kept > 0;
       return {
         employeeId: String(r.id),
         name: String(r.name),
@@ -81,6 +84,7 @@ export class EmployeeQueries {
         cacheUsedMiB: r.cache_used === null ? null : Number(r.cache_used),
         measuredAt: r.measured_at === null ? null : String(r.measured_at),
         deskVersion: Number(r.desk_version),
+        kept,
         busy,
         canBrowse: deskReadable(state),
         canClean: !left && state === "READY" && !busy,
@@ -112,7 +116,7 @@ export class EmployeeQueries {
       );
     const queue = (await work("'QUEUED'", "a.priority DESC, a.eligible_at, a.id", 100)).map(summaryOf);
     const history = (await work("'COMPLETED', 'CANCELLED', 'FAILED_FINAL'", "a.finished_at DESC NULLS LAST, a.id", 20)).map(summaryOf);
-    const published = Number((await this.db.one("SELECT count(*) AS n FROM workforce.desk_publications WHERE account_id = $1 AND employee_id = $2 AND published", [orbitId, id]))?.n ?? 0);
+    const published = Number((await this.db.one("SELECT count(*) AS n FROM workforce.desk_publications WHERE account_id = $1 AND employee_id = $2 AND state = 'published'", [orbitId, id]))?.n ?? 0);
     const usageRows = await this.db.query("SELECT category, used_mib, level, evidence FROM workforce.storage_usage WHERE account_id = $1 AND owner_ref = $2 AND category IN ('desk', 'cache')", [orbitId, id]);
     const usageByArea = new Map<string, { usedMiB: number | null; level: string | null; evidence: string | null }>(
       usageRows.map((u) => [String(u.category), { usedMiB: u.used_mib === null || u.used_mib === undefined ? null : Number(u.used_mib), level: sn(u.level), evidence: sn(u.evidence) }]),

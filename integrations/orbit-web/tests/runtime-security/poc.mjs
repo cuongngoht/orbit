@@ -35,8 +35,8 @@ const opt = (name) => process.argv.find((a) => a.startsWith(`--${name}=`))?.slic
 const flag = (name) => process.argv.includes(`--${name}`);
 
 export const TETRAGON_IMAGE = "quay.io/cilium/tetragon:v1.8.0@sha256:5ed9088a1582131d71b06c98e0d549a37a71ae63ab13aabefc7a47553c822a9d";
-const WORKSTATION = opt("workstation") ?? "ghcr.io/cuongngoht/orbit-web-workstation:0.8.0";
-const MODEL_PLANE = opt("model-plane") ?? "ghcr.io/cuongngoht/orbit-web-model-plane:0.8.0";
+const WORKSTATION = opt("workstation") ?? "ghcr.io/cuongngoht/orbit-web:0.8.2";
+const MODEL_PLANE = opt("model-plane") ?? "ghcr.io/cuongngoht/orbit-web:0.8.2";
 const HELPER = "alpine:latest";
 // The 0.8.0 images carry no canary of their own (0.8.1 bakes one in): a program they hold that no workload of theirs
 // runs stands in for it here.
@@ -158,8 +158,8 @@ function makeWorkload(key, { account, plane, run }) {
   const name = `${P}-${key}`;
   docker(["rm", "-f", name]);
   const labels = ["orbit-web.sandbox=1", `orbit-web.prefix=${P}`, `orbit-web.account=${account}`, `orbit-web.run=${run}`, `orbit-web.dispatch-key=${run}:1`, "orbit-web.fence=1", `orbit-web.role=${plane}`, `orbit-rs-poc=${suffix}`].flatMap((l) => ["--label", l]);
-  const tool = ["--hostname", "workstation", "--user", "20001:20001", "--tmpfs", "/tmp:rw,nosuid,nodev,size=64m,mode=1777", "--mount", `type=volume,src=${volumeFor(`${account}-team`, 20001)},dst=/team,volume-nocopy`, "--mount", `type=volume,src=${volumeFor(`${run}-output`, 20001)},dst=/output,volume-nocopy`, "--mount", `type=volume,src=${volumeFor(`${run}-work`, 20001)},dst=/work,volume-nocopy`, "--workdir", "/work", "--shm-size", "64m", "--cpus", "1", "--memory", "512m", "--pids-limit", "256", WORKSTATION, "sleep", "infinity"];
-  const model = ["--hostname", "model-plane", "--user", "10001:10001", "--tmpfs", "/tmp:rw,nosuid,nodev,size=64m,mode=1777", "--mount", `type=volume,src=${volumeFor(`${run}-connection`, 10001)},dst=/connection,volume-nocopy`, "--cpus", "1", "--memory", "512m", "--pids-limit", "512", "--entrypoint", "sleep", MODEL_PLANE, "infinity"];
+  const tool = ["--hostname", "workstation", "--user", "20001:20001", "--entrypoint", "", "--no-healthcheck", "--tmpfs", "/tmp:rw,nosuid,nodev,size=64m,mode=1777", "--mount", `type=volume,src=${volumeFor(`${account}-team`, 20001)},dst=/team,volume-nocopy`, "--mount", `type=volume,src=${volumeFor(`${run}-output`, 20001)},dst=/output,volume-nocopy`, "--mount", `type=volume,src=${volumeFor(`${run}-work`, 20001)},dst=/work,volume-nocopy`, "--workdir", "/work", "--shm-size", "64m", "--cpus", "1", "--memory", "512m", "--pids-limit", "256", WORKSTATION, "sleep", "infinity"];
+  const model = ["--hostname", "model-plane", "--user", "10001:10001", "--entrypoint", "sleep", "--no-healthcheck", "--tmpfs", "/tmp:rw,nosuid,nodev,size=64m,mode=1777", "--mount", `type=volume,src=${volumeFor(`${run}-connection`, 10001)},dst=/connection,volume-nocopy`, "--cpus", "1", "--memory", "512m", "--pids-limit", "512", MODEL_PLANE, "infinity"];
   const r = docker(["run", "-d", "--name", name, ...HARDENED, ...labels, ...(plane === "tool-plane" ? tool : model)]);
   if (r.status !== 0) throw new Error(`${key} did not start: ${r.stderr.trim()}`);
   const inspect = JSON.parse(docker(["inspect", name]).stdout)[0];

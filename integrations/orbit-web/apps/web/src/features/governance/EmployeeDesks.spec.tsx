@@ -25,6 +25,7 @@ const desk = (over: Partial<EmployeeDesk> = {}): EmployeeDesk => ({
   measuredAt: "2026-11-22T03:05:00.000Z",
   deskVersion: 6,
   busy: false,
+  kept: 0,
   canBrowse: true,
   canClean: false,
   version: 4,
@@ -70,6 +71,19 @@ describe("Governance → Employee desks: every employee's desk, looked into; who
     expect((post?.body as { command: string }).command).toBe("delete");
     expect(post?.headers["if-match"]).toBe('"4"');
     expect(post?.headers["x-orbit-csrf"]).toBe(CSRF);
+  });
+
+  test("accepted work a desk could not take is counted on its card, in place of the work it holds -- one who left is told to let it go, never to publish it; deleting the desk says it is let go", async () => {
+    fakeApi().on("GET", "/api/office/desks", () => list([working({ busy: true, kept: 2, canClean: false }), desk({ kept: 1 })]));
+    renderLive(<EmployeeDesksPage item={null} go={() => undefined} />);
+    const office = await screen.findByRole("region", { name: "In the office" });
+    expect(within(office).getByText(/could not take is kept for you \(2\): open the desk to publish it or let it go/)).toBeInTheDocument();
+    expect(within(office).queryByText(/holds work now/i)).toBeNull();
+    const left = screen.getByRole("region", { name: "Left the office" });
+    expect(within(left).getByText(/kept for you \(1\): open the desk to let it go, or delete the desk/)).toBeInTheDocument();
+    expect(within(left).queryByText(/publish/)).toBeNull();
+    await userEvent.click(within(left).getByRole("button", { name: "Delete the desk…" }));
+    expect((await screen.findByRole("dialog")).textContent).toContain("The accepted work kept for it (1) is let go");
   });
 
   test("a desk being deleted says so, with no second delete; nobody left: nothing held", async () => {

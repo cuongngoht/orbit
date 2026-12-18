@@ -2,7 +2,7 @@
 // account's per-employee ceiling, and a change of the account's budget.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { ceilingProblems, checkResourceProfile, checkUpdateBudget, DEFAULT_PRESETS, RESOURCE_BOUNDS, type PerEmployeeCeiling, type ResourceProfile } from "./resources.js";
+import { ceilingProblems, checkResourceProfile, checkUpdateBudget, concurrencyOf, DEFAULT_PRESETS, RESOURCE_BOUNDS, type PerEmployeeCeiling, type ResourceProfile } from "./resources.js";
 import type { Checked } from "./validate.js";
 
 const errorsOf = <T>(c: Checked<T>): string[] => (c.ok ? [] : c.errors);
@@ -59,4 +59,9 @@ test("a change of the budget names what changes: whole numbers, never below zero
   assert.deepEqual(errorsOf(checkUpdateBudget({ perEmployee: { gpus: 1, cpuMillis: -5 } })), ["perEmployee.gpus must be a known limit and a whole number", "perEmployee.cpuMillis must be a known limit and a whole number"]);
   assert.deepEqual(errorsOf(checkUpdateBudget({ perEmployee: [] })), ["perEmployee must be an object"]);
   assert.deepEqual(checkUpdateBudget("all"), { ok: false, errors: ["the body must be a JSON object"] });
+});
+
+test("what holds the account's concurrency: its attempts and its CEO Chat answers alike, running and waiting (0.8.2)", () => {
+  assert.deepEqual(concurrencyOf({ running: 1, waiting: 2, conversations: { running: 1, waiting: 1 } }), { running: 2, waiting: 3 });
+  assert.deepEqual(concurrencyOf({ running: 1, waiting: 0 }), { running: 1, waiting: 0 }, "an API that reports no answers: attempts only");
 });

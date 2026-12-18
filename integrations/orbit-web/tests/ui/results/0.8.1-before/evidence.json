@@ -1,0 +1,1585 @@
+{
+  "release": "0.8.1",
+  "rows": [
+    {
+      "screen": "office",
+      "viewport": "desktop",
+      "theme": "light",
+      "errors": [],
+      "axe": [
+        {
+          "id": "aria-hidden-focus",
+          "impact": "serious",
+          "help": "ARIA hidden element must not be focusable or contain focusable elements",
+          "nodes": 2,
+          "targets": [
+            "i:nth-child(1)",
+            "i:nth-child(3)"
+          ]
+        },
+        {
+          "id": "color-contrast",
+          "impact": "serious",
+          "help": "Elements must meet minimum color contrast ratio thresholds",
+          "nodes": 10,
+          "targets": [
+            "div[role=\"presentation\"] > .___1mv1gbp.f1wm8e14.f1u78bsq",
+            ".___hg3g0b0 > .___5ix16l0.f1gbmcue.f1rh9g5y > .___1mv1gbp.f1wm8e14.f1u78bsq",
+            ".___1u99y7u",
+            "#avatar-_r_8___initials",
+            ".___7je4vj0.f1063pyq.fblm3xh:nth-child(1) > .___urfiph0.fbotcpb.f19jf40t > .___bvjwd40.f1cmbuwj.f11d4kpn"
+          ]
+        },
+        {
+          "id": "label-content-name-mismatch",
+          "impact": "serious",
+          "help": "Elements must have their visible text as part of their accessible name",
+          "nodes": 8,
+          "targets": [
+            "#menu_r_7_",
+            "button[aria-label=\"Open Needs me (0)\"]",
+            "a",
+            "button[aria-label=\"Change AI model for An\"]",
+            ".___14y0g4w[aria-label=\"Quick preview Minh\"][title=\"Quick preview Minh\"]"
+          ]
+        }
+      ]
+    },
+    {
+      "screen": "work",
+      "viewport": "desktop",
+      "theme": "light",
+      "errors": [],
+      "axe": [
+        {
+          "id": "aria-hidden-focus",
+          "impact": "serious",
+          "help": "ARIA hidden element must not be focusable or contain focusable elements",
+          "nodes": 4,
+          "targets": [
+            "body > i:nth-child(1)",
+            ".fui-TabList > i:nth-child(1)",
+            "i:nth-child(4)",
+            "i:nth-child(3)"
+          ]
+        },
+        {
+          "id": "color-contrast",
+          "impact": "serious",
+          "help": "Elements must meet minimum color contrast ratio thresholds",
+          "nodes": 6,
+          "targets": [
+            "div[role=\"presentation\"] > .___1mv1gbp.fnsq08h.fcpl73t",
+            ".___hg3g0b0 > .___5ix16l0.f1gbmcue.f4xv25i > .___1mv1gbp.fnsq08h.fcpl73t",
+            ".___1u99y7u",
+            "#avatar-_r_8___initials",
+            ".___1ktpo8r.fqag9an.fp67ikv:nth-child(1) > .___33am2v0.f1869bpl.f1ga9sj3 > .___12h6m6c.f19gb1f4.fni485r:nth-child(1) > .fui-Badge.r1iycov.___19amvyr > .___13f5pee.f165xgdd.ftuwxu6 > span:nth-child(2)"
+          ]
+        },
+        {
+          "id": "label-content-name-mismatch",
+          "impact": "serious",
+          "help": "Elements must have their visible text as part of their accessible name",
+          "nodes": 1,
+          "targets": [
+            "#menu_r_7_"
+          ]
+        }
+      ]
+    },
+    {
+      "screen": "needs-me",
+      "viewport": "desktop",
+      "theme": "light",
+      "errors": [],
+      "axe": [
+        {
+          "id": "aria-hidden-focus",
+          "impact": "serious",
+          "help": "ARIA hidden element must not be focusable or contain focusable elements",
+          "nodes": 4,
+          "targets": [
+            "body > i:nth-child(1)",
+            ".fui-TabList > i:nth-child(1)",
+            "i:nth-child(4)",
+            "i:nth-child(3)"
+          ]
+        },
+        {
+          "id": "color-contrast",
+          "impact": "serious",
+          "help": "Elements must meet minimum color contrast ratio thresholds",
+          "nodes": 5,
+          "targets": [
+            "div[role=\"presentation\"] > .___1mv1gbp.fnsq08h.fcpl73t",
+            ".___hg3g0b0 > .___5ix16l0.f1gbmcue.f4xv25i > .___1mv1gbp.fnsq08h.fcpl73t",
+            "li",
+            "#avatar-_r_8___initials",
+            ".___q041si0 > .___gczutb0.fy9rknc.fwrc4pm"
+          ]
+        },
+        {
+          "id": "label-content-name-mismatch",
+          "impact": "serious",
+          "help": "Elements must have their visible text as part of their accessible name",
+          "nodes": 1,
+          "targets": [
+            "#menu_r_7_"
+          ]
+        }
+      ]
+    },
+    {
+      "screen": "mission",
+      "viewport": "desktop",
+      "theme": "light",
+      "errors": [],
+      "axe": [
+        {
+          "id": "aria-hidden-focus",
+          "impact": "serious",
+          "help": "ARIA hidden element must not be focusable or contain focusable elements",
+          "nodes": 4,
+          "targets": [
+            "body > i:nth-child(1)",
+            ".fui-TabList > i:nth-child(1)",
+            "i:nth-child(5)",
+            "i:nth-child(3)"
+          ]
+        },
+        {
+          "id": "color-contrast",
+          "impact": "serious",
+          "help": "Elements must meet minimum color contrast ratio thresholds",
+          "nodes": 7,
+          "targets": [
+            "div[role=\"presentation\"] > .___1mv1gbp.fnsq08h.f1wm8e14",
+            ".___hg3g0b0 > .___5ix16l0.f1gbmcue.f1y2xyjm > .___1mv1gbp.fnsq08h.f1wm8e14",
+            ".___1u99y7u",
+            "#avatar-_r_8___initials",
+            ".___12h6m6c.f19gb1f4.fni485r > .___19amvyr.f1ctqxl6.fui-Badge > .___13f5pee.f165xgdd.ftuwxu6 > span:nth-child(2)"
+          ]
+        },
+        {
+          "id": "label-content-name-mismatch",
+          "impact": "serious",
+          "help": "Elements must have their visible text as part of their accessible name",
+          "nodes": 1,
+          "targets": [
+            "#menu_r_7_"
+          ]
+        }
+      ]
+    },
+    {
+      "screen": "employee-manager",
+      "viewport": "desktop",
+      "theme": "light",
+      "errors": [],
+      "axe": [
+        {
+          "id": "aria-hidden-focus",
+          "impact": "serious",
+          "help": "ARIA hidden element must not be focusable or contain focusable elements",
+          "nodes": 4,
+          "targets": [
+            "body > i:nth-child(1)",
+            ".fui-TabList > i:nth-child(1)",
+            "i:nth-child(5)",
+            "i:nth-child(3)"
+          ]
+        },
+        {
+          "id": "color-contrast",
+          "impact": "serious",
+          "help": "Elements must meet minimum color contrast ratio thresholds",
+          "nodes": 18,
+          "targets": [
+            "div[role=\"presentation\"] > .___1mv1gbp.fnsq08h.f1u78bsq",
+            ".___hg3g0b0 > .___5ix16l0.f1gbmcue.fbtff6s > .___1mv1gbp.fnsq08h.f1u78bsq",
+            ".___1u99y7u",
+            "#avatar-_r_8___initials",
+            ".___g42wgt0.f1809wu7.f1mo0ibp:nth-child(1) > .___vqmp7e0.f19jf40t.ftuwxu6"
+          ]
+        },
+        {
+          "id": "label-content-name-mismatch",
+          "impact": "serious",
+          "help": "Elements must have their visible text as part of their accessible name",
+          "nodes": 1,
+          "targets": [
+            "#menu_r_7_"
+          ]
+        }
+      ]
+    },
+    {
+      "screen": "employee-part",
+      "viewport": "desktop",
+      "theme": "light",
+      "errors": [],
+      "axe": [
+        {
+          "id": "aria-hidden-focus",
+          "impact": "serious",
+          "help": "ARIA hidden element must not be focusable or contain focusable elements",
+          "nodes": 4,
+          "targets": [
+            "body > i:nth-child(1)",
+            ".fui-TabList > i:nth-child(1)",
+            "i:nth-child(5)",
+            "i:nth-child(3)"
+          ]
+        },
+        {
+          "id": "color-contrast",
+          "impact": "serious",
+          "help": "Elements must meet minimum color contrast ratio thresholds",
+          "nodes": 20,
+          "targets": [
+            "div[role=\"presentation\"] > .___1mv1gbp.fnsq08h.f1u78bsq",
+            ".___hg3g0b0 > .___5ix16l0.f1gbmcue.fbtff6s > .___1mv1gbp.fnsq08h.f1u78bsq",
+            ".___1u99y7u",
+            "#avatar-_r_8___initials",
+            ".___g42wgt0.f1809wu7.f1mo0ibp:nth-child(1) > .___vqmp7e0.f19jf40t.ftuwxu6"
+          ]
+        },
+        {
+          "id": "label-content-name-mismatch",
+          "impact": "serious",
+          "help": "Elements must have their visible text as part of their accessible name",
+          "nodes": 1,
+          "targets": [
+            "#menu_r_7_"
+          ]
+        }
+      ]
+    },
+    {
+      "screen": "schedules",
+      "viewport": "desktop",
+      "theme": "light",
+      "errors": [],
+      "axe": [
+        {
+          "id": "aria-hidden-focus",
+          "impact": "serious",
+          "help": "ARIA hidden element must not be focusable or contain focusable elements",
+          "nodes": 2,
+          "targets": [
+            "i:nth-child(1)",
+            "i:nth-child(3)"
+          ]
+        },
+        {
+          "id": "color-contrast",
+          "impact": "serious",
+          "help": "Elements must meet minimum color contrast ratio thresholds",
+          "nodes": 5,
+          "targets": [
+            "div[role=\"presentation\"] > .___1mv1gbp.fnsq08h.fcpl73t",
+            ".___hg3g0b0 > .___5ix16l0.f1gbmcue.f4xv25i > .___1mv1gbp.fnsq08h.fcpl73t",
+            "li",
+            "#avatar-_r_8___initials",
+            ".___q041si0 > .___gczutb0.fy9rknc.fwrc4pm"
+          ]
+        },
+        {
+          "id": "label-content-name-mismatch",
+          "impact": "serious",
+          "help": "Elements must have their visible text as part of their accessible name",
+          "nodes": 1,
+          "targets": [
+            "#menu_r_7_"
+          ]
+        }
+      ]
+    },
+    {
+      "screen": "governance",
+      "viewport": "desktop",
+      "theme": "light",
+      "errors": [],
+      "axe": [
+        {
+          "id": "aria-hidden-focus",
+          "impact": "serious",
+          "help": "ARIA hidden element must not be focusable or contain focusable elements",
+          "nodes": 2,
+          "targets": [
+            "i:nth-child(1)",
+            "i:nth-child(3)"
+          ]
+        },
+        {
+          "id": "color-contrast",
+          "impact": "serious",
+          "help": "Elements must meet minimum color contrast ratio thresholds",
+          "nodes": 12,
+          "targets": [
+            "div[role=\"presentation\"] > .___1mv1gbp.fnsq08h.fcpl73t",
+            ".___hg3g0b0 > .___5ix16l0.fbtff6s.f1gbmcue > .___1mv1gbp.fnsq08h.fcpl73t",
+            "li",
+            "#avatar-_r_8___initials",
+            "#avatar-_r_1v___initials"
+          ]
+        },
+        {
+          "id": "label-content-name-mismatch",
+          "impact": "serious",
+          "help": "Elements must have their visible text as part of their accessible name",
+          "nodes": 1,
+          "targets": [
+            "#menu_r_7_"
+          ]
+        }
+      ]
+    },
+    {
+      "screen": "settings",
+      "viewport": "desktop",
+      "theme": "light",
+      "errors": [],
+      "axe": [
+        {
+          "id": "aria-hidden-focus",
+          "impact": "serious",
+          "help": "ARIA hidden element must not be focusable or contain focusable elements",
+          "nodes": 2,
+          "targets": [
+            "i:nth-child(1)",
+            "i:nth-child(5)"
+          ]
+        },
+        {
+          "id": "color-contrast",
+          "impact": "serious",
+          "help": "Elements must meet minimum color contrast ratio thresholds",
+          "nodes": 4,
+          "targets": [
+            "div[role=\"presentation\"] > .___1mv1gbp.fnsq08h.fcpl73t",
+            "nav > .___5ix16l0.fbtff6s.f1gbmcue > .___1mv1gbp.fnsq08h.fcpl73t",
+            "li",
+            "#avatar-_r_5___initials"
+          ]
+        },
+        {
+          "id": "label-content-name-mismatch",
+          "impact": "serious",
+          "help": "Elements must have their visible text as part of their accessible name",
+          "nodes": 3,
+          "targets": [
+            "#menu_r_4_",
+            ".___1a0a8hx",
+            "#menu_r_b_"
+          ]
+        }
+      ]
+    },
+    {
+      "screen": "office",
+      "viewport": "tablet",
+      "theme": "light",
+      "errors": [],
+      "axe": [
+        {
+          "id": "aria-hidden-focus",
+          "impact": "serious",
+          "help": "ARIA hidden element must not be focusable or contain focusable elements",
+          "nodes": 2,
+          "targets": [
+            "i:nth-child(1)",
+            "i:nth-child(3)"
+          ]
+        },
+        {
+          "id": "color-contrast",
+          "impact": "serious",
+          "help": "Elements must meet minimum color contrast ratio thresholds",
+          "nodes": 6,
+          "targets": [
+            ".___7je4vj0.f1063pyq.fblm3xh:nth-child(1) > .___urfiph0.fbotcpb.f19jf40t > .___bvjwd40.f1cmbuwj.f11d4kpn",
+            ".___7je4vj0.f1063pyq.fblm3xh:nth-child(2) > .___urfiph0.fbotcpb.f19jf40t > .___bvjwd40.f1cmbuwj.f11d4kpn",
+            ".___7je4vj0.f1063pyq.fblm3xh:nth-child(3) > .___urfiph0.fbotcpb.f19jf40t > .___bvjwd40.f1cmbuwj.f11d4kpn",
+            ".___7je4vj0.f1063pyq.fblm3xh:nth-child(5) > .___urfiph0.fbotcpb.f19jf40t > .___bvjwd40.f1cmbuwj.f11d4kpn",
+            ".___7je4vj0.f1063pyq.fblm3xh:nth-child(6) > .___urfiph0.fbotcpb.f19jf40t > .___bvjwd40.f1cmbuwj.f11d4kpn"
+          ]
+        },
+        {
+          "id": "label-content-name-mismatch",
+          "impact": "serious",
+          "help": "Elements must have their visible text as part of their accessible name",
+          "nodes": 7,
+          "targets": [
+            "button[aria-label=\"Open Needs me (0)\"]",
+            "a",
+            "button[aria-label=\"Change AI model for An\"]",
+            ".___14y0g4w[aria-label=\"Quick preview Minh\"][title=\"Quick preview Minh\"]",
+            ".___14y0g4w[aria-label=\"Quick preview Oanh\"][title=\"Quick preview Oanh\"]"
+          ]
+        }
+      ]
+    },
+    {
+      "screen": "work",
+      "viewport": "tablet",
+      "theme": "light",
+      "errors": [],
+      "axe": [
+        {
+          "id": "aria-hidden-focus",
+          "impact": "serious",
+          "help": "ARIA hidden element must not be focusable or contain focusable elements",
+          "nodes": 4,
+          "targets": [
+            "body > i:nth-child(1)",
+            ".fui-TabList > i:nth-child(1)",
+            "i:nth-child(4)",
+            "i:nth-child(3)"
+          ]
+        },
+        {
+          "id": "color-contrast",
+          "impact": "serious",
+          "help": "Elements must meet minimum color contrast ratio thresholds",
+          "nodes": 2,
+          "targets": [
+            "li:nth-child(1) > .___33am2v0.f1869bpl.f1ga9sj3 > .___12h6m6c.f19gb1f4.fni485r:nth-child(1) > .fui-Badge.r1iycov.___19amvyr > .___13f5pee.f165xgdd.ftuwxu6 > span:nth-child(2)",
+            "li:nth-child(2) > .___33am2v0.f1869bpl.f1ga9sj3 > .___12h6m6c.f19gb1f4.fni485r:nth-child(1) > .fui-Badge.r1iycov.___19amvyr > .___13f5pee.f165xgdd.ftuwxu6 > span:nth-child(2)"
+          ]
+        }
+      ]
+    },
+    {
+      "screen": "needs-me",
+      "viewport": "tablet",
+      "theme": "light",
+      "errors": [],
+      "axe": [
+        {
+          "id": "aria-hidden-focus",
+          "impact": "serious",
+          "help": "ARIA hidden element must not be focusable or contain focusable elements",
+          "nodes": 4,
+          "targets": [
+            "body > i:nth-child(1)",
+            ".fui-TabList > i:nth-child(1)",
+            "i:nth-child(4)",
+            "i:nth-child(3)"
+          ]
+        },
+        {
+          "id": "color-contrast",
+          "impact": "serious",
+          "help": "Elements must meet minimum color contrast ratio thresholds",
+          "nodes": 1,
+          "targets": [
+            ".___q041si0 > .___gczutb0.f11d4kpn.f6juhto"
+          ]
+        }
+      ]
+    },
+    {
+      "screen": "mission",
+      "viewport": "tablet",
+      "theme": "light",
+      "errors": [],
+      "axe": [
+        {
+          "id": "aria-hidden-focus",
+          "impact": "serious",
+          "help": "ARIA hidden element must not be focusable or contain focusable elements",
+          "nodes": 4,
+          "targets": [
+            "body > i:nth-child(1)",
+            ".fui-TabList > i:nth-child(1)",
+            "i:nth-child(5)",
+            "i:nth-child(3)"
+          ]
+        },
+        {
+          "id": "color-contrast",
+          "impact": "serious",
+          "help": "Elements must meet minimum color contrast ratio thresholds",
+          "nodes": 4,
+          "targets": [
+            ".___12h6m6c.f19gb1f4.fni485r > .___19amvyr.f1ctqxl6.fui-Badge > .___13f5pee.f165xgdd.ftuwxu6 > span:nth-child(2)",
+            ".___4kn2310.fpqefah.fv61m3o:nth-child(1) > .___6euv7i0.fx1ochg.fqerorx > .___1gg2jqy.fibxuh5.f11d4kpn",
+            ".___4kn2310.fpqefah.fv61m3o:nth-child(2) > .___6euv7i0.fx1ochg.fqerorx > .___1gg2jqy.fibxuh5.f11d4kpn",
+            ".___1v4aagh.f1jhikn6.fcgxt0o > .___19amvyr.f1ctqxl6.fui-Badge > .___13f5pee.f165xgdd.ftuwxu6 > span:nth-child(2)"
+          ]
+        },
+        {
+          "id": "label-content-name-mismatch",
+          "impact": "serious",
+          "help": "Elements must have their visible text as part of their accessible name",
+          "nodes": 2,
+          "targets": [
+            ".___m9vgzs0",
+            ".___8tjeef0"
+          ]
+        }
+      ]
+    },
+    {
+      "screen": "employee-manager",
+      "viewport": "tablet",
+      "theme": "light",
+      "errors": [],
+      "axe": [
+        {
+          "id": "aria-hidden-focus",
+          "impact": "serious",
+          "help": "ARIA hidden element must not be focusable or contain focusable elements",
+          "nodes": 4,
+          "targets": [
+            "body > i:nth-child(1)",
+            ".fui-TabList > i:nth-child(1)",
+            "i:nth-child(5)",
+            "i:nth-child(3)"
+          ]
+        },
+        {
+          "id": "color-contrast",
+          "impact": "serious",
+          "help": "Elements must meet minimum color contrast ratio thresholds",
+          "nodes": 9,
+          "targets": [
+            ".___g42wgt0.f1809wu7.f1mo0ibp:nth-child(1) > .___vqmp7e0.f19jf40t.ftuwxu6",
+            ".___g42wgt0.f1809wu7.f1mo0ibp:nth-child(1) > .___1yyeejc.f1cmbuwj.fz5stix",
+            ".___g42wgt0.f1809wu7.f1mo0ibp:nth-child(2) > .___vqmp7e0.f19jf40t.ftuwxu6",
+            ".___g42wgt0.f1809wu7.f1mo0ibp:nth-child(2) > .___1yyeejc.f1cmbuwj.fz5stix",
+            ".___1dznkp3 > .___vqmp7e0.f19jf40t.ftuwxu6"
+          ]
+        }
+      ]
+    },
+    {
+      "screen": "employee-part",
+      "viewport": "tablet",
+      "theme": "light",
+      "errors": [],
+      "axe": [
+        {
+          "id": "aria-hidden-focus",
+          "impact": "serious",
+          "help": "ARIA hidden element must not be focusable or contain focusable elements",
+          "nodes": 4,
+          "targets": [
+            "body > i:nth-child(1)",
+            ".fui-TabList > i:nth-child(1)",
+            "i:nth-child(5)",
+            "i:nth-child(3)"
+          ]
+        },
+        {
+          "id": "color-contrast",
+          "impact": "serious",
+          "help": "Elements must meet minimum color contrast ratio thresholds",
+          "nodes": 9,
+          "targets": [
+            ".___g42wgt0.f1809wu7.f1mo0ibp:nth-child(1) > .___vqmp7e0.f19jf40t.ftuwxu6",
+            ".___g42wgt0.f1809wu7.f1mo0ibp:nth-child(1) > .___1yyeejc.f1cmbuwj.fz5stix",
+            ".___g42wgt0.f1809wu7.f1mo0ibp:nth-child(2) > .___vqmp7e0.f19jf40t.ftuwxu6",
+            ".___g42wgt0.f1809wu7.f1mo0ibp:nth-child(2) > .___1yyeejc.f1cmbuwj.fz5stix",
+            ".___1dznkp3 > .___vqmp7e0.f19jf40t.ftuwxu6"
+          ]
+        }
+      ]
+    },
+    {
+      "screen": "schedules",
+      "viewport": "tablet",
+      "theme": "light",
+      "errors": [],
+      "axe": [
+        {
+          "id": "aria-hidden-focus",
+          "impact": "serious",
+          "help": "ARIA hidden element must not be focusable or contain focusable elements",
+          "nodes": 2,
+          "targets": [
+            "i:nth-child(1)",
+            "i:nth-child(3)"
+          ]
+        },
+        {
+          "id": "color-contrast",
+          "impact": "serious",
+          "help": "Elements must meet minimum color contrast ratio thresholds",
+          "nodes": 1,
+          "targets": [
+            ".___q041si0 > .___gczutb0.f11d4kpn.f6juhto"
+          ]
+        }
+      ]
+    },
+    {
+      "screen": "governance",
+      "viewport": "tablet",
+      "theme": "light",
+      "errors": [],
+      "axe": [
+        {
+          "id": "aria-hidden-focus",
+          "impact": "serious",
+          "help": "ARIA hidden element must not be focusable or contain focusable elements",
+          "nodes": 2,
+          "targets": [
+            "i:nth-child(1)",
+            "i:nth-child(3)"
+          ]
+        },
+        {
+          "id": "color-contrast",
+          "impact": "serious",
+          "help": "Elements must meet minimum color contrast ratio thresholds",
+          "nodes": 8,
+          "targets": [
+            "#avatar-_r_1s___initials",
+            ".___1tdoh8x.f1k6fduh.f1knas48:nth-child(1) > .___iav1gb0.f19jf40t.f11d4kpn > span > .___13vod6f.f6juhto.f1gl81tg",
+            ".___1tdoh8x.f1k6fduh.f1knas48:nth-child(2) > .___iav1gb0.f19jf40t.f11d4kpn > span > .___13vod6f.f6juhto.f1gl81tg",
+            ".___1ezaem0 > .___iav1gb0.f19jf40t.f11d4kpn > span > .___13vod6f.f6juhto.f1gl81tg",
+            ".___1tdoh8x.f1k6fduh.f1knas48:nth-child(4) > .___iav1gb0.f19jf40t.f11d4kpn > span > .___13vod6f.f6juhto.f1gl81tg"
+          ]
+        }
+      ]
+    },
+    {
+      "screen": "settings",
+      "viewport": "tablet",
+      "theme": "light",
+      "errors": [],
+      "axe": [
+        {
+          "id": "aria-hidden-focus",
+          "impact": "serious",
+          "help": "ARIA hidden element must not be focusable or contain focusable elements",
+          "nodes": 2,
+          "targets": [
+            "i:nth-child(1)",
+            "i:nth-child(5)"
+          ]
+        },
+        {
+          "id": "color-contrast",
+          "impact": "serious",
+          "help": "Elements must meet minimum color contrast ratio thresholds",
+          "nodes": 1,
+          "targets": [
+            "#avatar-_r_4___initials"
+          ]
+        },
+        {
+          "id": "label-content-name-mismatch",
+          "impact": "serious",
+          "help": "Elements must have their visible text as part of their accessible name",
+          "nodes": 3,
+          "targets": [
+            "button[aria-label=\"Account and settings\"]",
+            ".___1a0a8hx",
+            "#menu_r_9_"
+          ]
+        }
+      ]
+    },
+    {
+      "screen": "office",
+      "viewport": "mobile",
+      "theme": "light",
+      "errors": [],
+      "axe": [
+        {
+          "id": "color-contrast",
+          "impact": "serious",
+          "help": "Elements must meet minimum color contrast ratio thresholds",
+          "nodes": 6,
+          "targets": [
+            ".___7je4vj0.f1063pyq.fblm3xh:nth-child(1) > .___urfiph0.fbotcpb.f19jf40t > .___bvjwd40.f1cmbuwj.f11d4kpn",
+            ".___7je4vj0.f1063pyq.fblm3xh:nth-child(2) > .___urfiph0.fbotcpb.f19jf40t > .___bvjwd40.f1cmbuwj.f11d4kpn",
+            ".___7je4vj0.f1063pyq.fblm3xh:nth-child(3) > .___urfiph0.fbotcpb.f19jf40t > .___bvjwd40.f1cmbuwj.f11d4kpn",
+            ".___7je4vj0.f1063pyq.fblm3xh:nth-child(5) > .___urfiph0.fbotcpb.f19jf40t > .___bvjwd40.f1cmbuwj.f11d4kpn",
+            ".___7je4vj0.f1063pyq.fblm3xh:nth-child(6) > .___urfiph0.fbotcpb.f19jf40t > .___bvjwd40.f1cmbuwj.f11d4kpn"
+          ]
+        },
+        {
+          "id": "label-content-name-mismatch",
+          "impact": "serious",
+          "help": "Elements must have their visible text as part of their accessible name",
+          "nodes": 2,
+          "targets": [
+            "button[aria-label=\"Open Needs me (0)\"]",
+            "a"
+          ]
+        }
+      ]
+    },
+    {
+      "screen": "work",
+      "viewport": "mobile",
+      "theme": "light",
+      "errors": [],
+      "axe": [
+        {
+          "id": "color-contrast",
+          "impact": "serious",
+          "help": "Elements must meet minimum color contrast ratio thresholds",
+          "nodes": 2,
+          "targets": [
+            "li:nth-child(1) > .___33am2v0.f1869bpl.f1ga9sj3 > .___12h6m6c.f19gb1f4.fni485r:nth-child(1) > .fui-Badge.r1iycov.___19amvyr > .___13f5pee.f165xgdd.ftuwxu6 > span:nth-child(2)",
+            "li:nth-child(2) > .___33am2v0.f1869bpl.f1ga9sj3 > .___12h6m6c.f19gb1f4.fni485r:nth-child(1) > .fui-Badge.r1iycov.___19amvyr > .___13f5pee.f165xgdd.ftuwxu6 > span:nth-child(2)"
+          ]
+        }
+      ]
+    },
+    {
+      "screen": "needs-me",
+      "viewport": "mobile",
+      "theme": "light",
+      "errors": [],
+      "axe": [
+        {
+          "id": "color-contrast",
+          "impact": "serious",
+          "help": "Elements must meet minimum color contrast ratio thresholds",
+          "nodes": 1,
+          "targets": [
+            ".___q041si0 > .___gczutb0.f11d4kpn.f6juhto"
+          ]
+        }
+      ]
+    },
+    {
+      "screen": "mission",
+      "viewport": "mobile",
+      "theme": "light",
+      "errors": [],
+      "axe": [
+        {
+          "id": "color-contrast",
+          "impact": "serious",
+          "help": "Elements must meet minimum color contrast ratio thresholds",
+          "nodes": 1,
+          "targets": [
+            ".___12h6m6c.f19gb1f4.fni485r > .___19amvyr.f1ctqxl6.fui-Badge > .___13f5pee.f165xgdd.ftuwxu6 > span:nth-child(2)"
+          ]
+        }
+      ]
+    },
+    {
+      "screen": "employee-manager",
+      "viewport": "mobile",
+      "theme": "light",
+      "errors": [],
+      "axe": [
+        {
+          "id": "color-contrast",
+          "impact": "serious",
+          "help": "Elements must meet minimum color contrast ratio thresholds",
+          "nodes": 9,
+          "targets": [
+            ".___g42wgt0.f1809wu7.f1mo0ibp:nth-child(1) > .___vqmp7e0.f19jf40t.ftuwxu6",
+            ".___g42wgt0.f1809wu7.f1mo0ibp:nth-child(1) > .___1yyeejc.f1cmbuwj.fz5stix",
+            ".___g42wgt0.f1809wu7.f1mo0ibp:nth-child(2) > .___vqmp7e0.f19jf40t.ftuwxu6",
+            ".___g42wgt0.f1809wu7.f1mo0ibp:nth-child(2) > .___1yyeejc.f1cmbuwj.fz5stix",
+            ".___1dznkp3 > .___vqmp7e0.f19jf40t.ftuwxu6"
+          ]
+        }
+      ]
+    },
+    {
+      "screen": "employee-part",
+      "viewport": "mobile",
+      "theme": "light",
+      "errors": [],
+      "axe": [
+        {
+          "id": "color-contrast",
+          "impact": "serious",
+          "help": "Elements must meet minimum color contrast ratio thresholds",
+          "nodes": 9,
+          "targets": [
+            ".___g42wgt0.f1809wu7.f1mo0ibp:nth-child(1) > .___vqmp7e0.f19jf40t.ftuwxu6",
+            ".___g42wgt0.f1809wu7.f1mo0ibp:nth-child(1) > .___1yyeejc.f1cmbuwj.fz5stix",
+            ".___g42wgt0.f1809wu7.f1mo0ibp:nth-child(2) > .___vqmp7e0.f19jf40t.ftuwxu6",
+            ".___g42wgt0.f1809wu7.f1mo0ibp:nth-child(2) > .___1yyeejc.f1cmbuwj.fz5stix",
+            ".___1dznkp3 > .___vqmp7e0.f19jf40t.ftuwxu6"
+          ]
+        }
+      ]
+    },
+    {
+      "screen": "schedules",
+      "viewport": "mobile",
+      "theme": "light",
+      "errors": [],
+      "axe": [
+        {
+          "id": "color-contrast",
+          "impact": "serious",
+          "help": "Elements must meet minimum color contrast ratio thresholds",
+          "nodes": 1,
+          "targets": [
+            ".___q041si0 > .___gczutb0.f11d4kpn.f6juhto"
+          ]
+        }
+      ]
+    },
+    {
+      "screen": "governance",
+      "viewport": "mobile",
+      "theme": "light",
+      "errors": [],
+      "axe": [
+        {
+          "id": "color-contrast",
+          "impact": "serious",
+          "help": "Elements must meet minimum color contrast ratio thresholds",
+          "nodes": 7,
+          "targets": [
+            ".___1tdoh8x.f1k6fduh.f1knas48:nth-child(1) > .___iav1gb0.f19jf40t.f11d4kpn > span > .___13vod6f.f6juhto.f1gl81tg",
+            ".___1tdoh8x.f1k6fduh.f1knas48:nth-child(2) > .___iav1gb0.f19jf40t.f11d4kpn > span > .___13vod6f.f6juhto.f1gl81tg",
+            ".___1ezaem0 > .___iav1gb0.f19jf40t.f11d4kpn > span > .___13vod6f.f6juhto.f1gl81tg",
+            ".___1tdoh8x.f1k6fduh.f1knas48:nth-child(4) > .___iav1gb0.f19jf40t.f11d4kpn > span > .___13vod6f.f6juhto.f1gl81tg",
+            ".___1tdoh8x.f1k6fduh.f1knas48:nth-child(5) > .___iav1gb0.f19jf40t.f11d4kpn > span > .___13vod6f.f6juhto.f1gl81tg"
+          ]
+        }
+      ]
+    },
+    {
+      "screen": "settings",
+      "viewport": "mobile",
+      "theme": "light",
+      "errors": [],
+      "axe": [
+        {
+          "id": "color-contrast",
+          "impact": "serious",
+          "help": "Elements must meet minimum color contrast ratio thresholds",
+          "nodes": 2,
+          "targets": [
+            "#avatar-_r_4___initials",
+            ".___1a8925u"
+          ]
+        },
+        {
+          "id": "label-content-name-mismatch",
+          "impact": "serious",
+          "help": "Elements must have their visible text as part of their accessible name",
+          "nodes": 3,
+          "targets": [
+            "button[aria-label=\"Account and settings\"]",
+            ".___clmgih0",
+            ".___1p9l3d4.f1dmdbja.f18p0k4z:nth-child(2)"
+          ]
+        }
+      ]
+    },
+    {
+      "screen": "office",
+      "viewport": "desktop",
+      "theme": "dark",
+      "errors": [],
+      "axe": [
+        {
+          "id": "aria-hidden-focus",
+          "impact": "serious",
+          "help": "ARIA hidden element must not be focusable or contain focusable elements",
+          "nodes": 2,
+          "targets": [
+            "i:nth-child(1)",
+            "i:nth-child(3)"
+          ]
+        },
+        {
+          "id": "color-contrast",
+          "impact": "serious",
+          "help": "Elements must meet minimum color contrast ratio thresholds",
+          "nodes": 1,
+          "targets": [
+            "#avatar-_r_8___initials"
+          ]
+        },
+        {
+          "id": "label-content-name-mismatch",
+          "impact": "serious",
+          "help": "Elements must have their visible text as part of their accessible name",
+          "nodes": 8,
+          "targets": [
+            "#menu_r_7_",
+            "button[aria-label=\"Open Needs me (0)\"]",
+            "a",
+            "button[aria-label=\"Change AI model for An\"]",
+            ".___14y0g4w[aria-label=\"Quick preview Minh\"][title=\"Quick preview Minh\"]"
+          ]
+        }
+      ]
+    },
+    {
+      "screen": "work",
+      "viewport": "desktop",
+      "theme": "dark",
+      "errors": [],
+      "axe": [
+        {
+          "id": "aria-hidden-focus",
+          "impact": "serious",
+          "help": "ARIA hidden element must not be focusable or contain focusable elements",
+          "nodes": 4,
+          "targets": [
+            "body > i:nth-child(1)",
+            ".fui-TabList > i:nth-child(1)",
+            "i:nth-child(4)",
+            "i:nth-child(3)"
+          ]
+        },
+        {
+          "id": "color-contrast",
+          "impact": "serious",
+          "help": "Elements must meet minimum color contrast ratio thresholds",
+          "nodes": 1,
+          "targets": [
+            "#avatar-_r_8___initials"
+          ]
+        },
+        {
+          "id": "label-content-name-mismatch",
+          "impact": "serious",
+          "help": "Elements must have their visible text as part of their accessible name",
+          "nodes": 1,
+          "targets": [
+            "#menu_r_7_"
+          ]
+        }
+      ]
+    },
+    {
+      "screen": "needs-me",
+      "viewport": "desktop",
+      "theme": "dark",
+      "errors": [],
+      "axe": [
+        {
+          "id": "aria-hidden-focus",
+          "impact": "serious",
+          "help": "ARIA hidden element must not be focusable or contain focusable elements",
+          "nodes": 4,
+          "targets": [
+            "body > i:nth-child(1)",
+            ".fui-TabList > i:nth-child(1)",
+            "i:nth-child(4)",
+            "i:nth-child(3)"
+          ]
+        },
+        {
+          "id": "color-contrast",
+          "impact": "serious",
+          "help": "Elements must meet minimum color contrast ratio thresholds",
+          "nodes": 1,
+          "targets": [
+            "#avatar-_r_8___initials"
+          ]
+        },
+        {
+          "id": "label-content-name-mismatch",
+          "impact": "serious",
+          "help": "Elements must have their visible text as part of their accessible name",
+          "nodes": 1,
+          "targets": [
+            "#menu_r_7_"
+          ]
+        }
+      ]
+    },
+    {
+      "screen": "mission",
+      "viewport": "desktop",
+      "theme": "dark",
+      "errors": [],
+      "axe": [
+        {
+          "id": "aria-hidden-focus",
+          "impact": "serious",
+          "help": "ARIA hidden element must not be focusable or contain focusable elements",
+          "nodes": 4,
+          "targets": [
+            "body > i:nth-child(1)",
+            ".fui-TabList > i:nth-child(1)",
+            "i:nth-child(5)",
+            "i:nth-child(3)"
+          ]
+        },
+        {
+          "id": "color-contrast",
+          "impact": "serious",
+          "help": "Elements must meet minimum color contrast ratio thresholds",
+          "nodes": 1,
+          "targets": [
+            "#avatar-_r_8___initials"
+          ]
+        },
+        {
+          "id": "label-content-name-mismatch",
+          "impact": "serious",
+          "help": "Elements must have their visible text as part of their accessible name",
+          "nodes": 1,
+          "targets": [
+            "#menu_r_7_"
+          ]
+        }
+      ]
+    },
+    {
+      "screen": "employee-manager",
+      "viewport": "desktop",
+      "theme": "dark",
+      "errors": [],
+      "axe": [
+        {
+          "id": "aria-hidden-focus",
+          "impact": "serious",
+          "help": "ARIA hidden element must not be focusable or contain focusable elements",
+          "nodes": 4,
+          "targets": [
+            "body > i:nth-child(1)",
+            ".fui-TabList > i:nth-child(1)",
+            "i:nth-child(5)",
+            "i:nth-child(3)"
+          ]
+        },
+        {
+          "id": "color-contrast",
+          "impact": "serious",
+          "help": "Elements must meet minimum color contrast ratio thresholds",
+          "nodes": 3,
+          "targets": [
+            "#avatar-_r_8___initials",
+            ".___1dznkp3 > .___vqmp7e0.f19jf40t.ftuwxu6",
+            ".___1dznkp3 > .___1yyeejc.f1cmbuwj.fz5stix"
+          ]
+        },
+        {
+          "id": "label-content-name-mismatch",
+          "impact": "serious",
+          "help": "Elements must have their visible text as part of their accessible name",
+          "nodes": 1,
+          "targets": [
+            "#menu_r_7_"
+          ]
+        }
+      ]
+    },
+    {
+      "screen": "employee-part",
+      "viewport": "desktop",
+      "theme": "dark",
+      "errors": [],
+      "axe": [
+        {
+          "id": "aria-hidden-focus",
+          "impact": "serious",
+          "help": "ARIA hidden element must not be focusable or contain focusable elements",
+          "nodes": 4,
+          "targets": [
+            "body > i:nth-child(1)",
+            ".fui-TabList > i:nth-child(1)",
+            "i:nth-child(5)",
+            "i:nth-child(3)"
+          ]
+        },
+        {
+          "id": "color-contrast",
+          "impact": "serious",
+          "help": "Elements must meet minimum color contrast ratio thresholds",
+          "nodes": 3,
+          "targets": [
+            "#avatar-_r_8___initials",
+            ".___1dznkp3 > .___vqmp7e0.f19jf40t.ftuwxu6",
+            ".___1dznkp3 > .___1yyeejc.f1cmbuwj.fz5stix"
+          ]
+        },
+        {
+          "id": "label-content-name-mismatch",
+          "impact": "serious",
+          "help": "Elements must have their visible text as part of their accessible name",
+          "nodes": 1,
+          "targets": [
+            "#menu_r_7_"
+          ]
+        }
+      ]
+    },
+    {
+      "screen": "schedules",
+      "viewport": "desktop",
+      "theme": "dark",
+      "errors": [],
+      "axe": [
+        {
+          "id": "aria-hidden-focus",
+          "impact": "serious",
+          "help": "ARIA hidden element must not be focusable or contain focusable elements",
+          "nodes": 2,
+          "targets": [
+            "i:nth-child(1)",
+            "i:nth-child(3)"
+          ]
+        },
+        {
+          "id": "color-contrast",
+          "impact": "serious",
+          "help": "Elements must meet minimum color contrast ratio thresholds",
+          "nodes": 1,
+          "targets": [
+            "#avatar-_r_8___initials"
+          ]
+        },
+        {
+          "id": "label-content-name-mismatch",
+          "impact": "serious",
+          "help": "Elements must have their visible text as part of their accessible name",
+          "nodes": 1,
+          "targets": [
+            "#menu_r_7_"
+          ]
+        }
+      ]
+    },
+    {
+      "screen": "governance",
+      "viewport": "desktop",
+      "theme": "dark",
+      "errors": [],
+      "axe": [
+        {
+          "id": "aria-hidden-focus",
+          "impact": "serious",
+          "help": "ARIA hidden element must not be focusable or contain focusable elements",
+          "nodes": 2,
+          "targets": [
+            "i:nth-child(1)",
+            "i:nth-child(3)"
+          ]
+        },
+        {
+          "id": "color-contrast",
+          "impact": "serious",
+          "help": "Elements must meet minimum color contrast ratio thresholds",
+          "nodes": 2,
+          "targets": [
+            "#avatar-_r_8___initials",
+            "#avatar-_r_1u___initials"
+          ]
+        },
+        {
+          "id": "label-content-name-mismatch",
+          "impact": "serious",
+          "help": "Elements must have their visible text as part of their accessible name",
+          "nodes": 1,
+          "targets": [
+            "#menu_r_7_"
+          ]
+        }
+      ]
+    },
+    {
+      "screen": "settings",
+      "viewport": "desktop",
+      "theme": "dark",
+      "errors": [],
+      "axe": [
+        {
+          "id": "aria-hidden-focus",
+          "impact": "serious",
+          "help": "ARIA hidden element must not be focusable or contain focusable elements",
+          "nodes": 2,
+          "targets": [
+            "i:nth-child(1)",
+            "i:nth-child(5)"
+          ]
+        },
+        {
+          "id": "color-contrast",
+          "impact": "serious",
+          "help": "Elements must meet minimum color contrast ratio thresholds",
+          "nodes": 1,
+          "targets": [
+            "#avatar-_r_5___initials"
+          ]
+        },
+        {
+          "id": "label-content-name-mismatch",
+          "impact": "serious",
+          "help": "Elements must have their visible text as part of their accessible name",
+          "nodes": 3,
+          "targets": [
+            "#menu_r_4_",
+            ".___1a0a8hx",
+            "#menu_r_b_"
+          ]
+        }
+      ]
+    },
+    {
+      "screen": "office",
+      "viewport": "tablet",
+      "theme": "dark",
+      "errors": [],
+      "axe": [
+        {
+          "id": "aria-hidden-focus",
+          "impact": "serious",
+          "help": "ARIA hidden element must not be focusable or contain focusable elements",
+          "nodes": 2,
+          "targets": [
+            "i:nth-child(1)",
+            "i:nth-child(3)"
+          ]
+        },
+        {
+          "id": "label-content-name-mismatch",
+          "impact": "serious",
+          "help": "Elements must have their visible text as part of their accessible name",
+          "nodes": 7,
+          "targets": [
+            "button[aria-label=\"Open Needs me (0)\"]",
+            "a",
+            "button[aria-label=\"Change AI model for An\"]",
+            ".___14y0g4w[aria-label=\"Quick preview Minh\"][title=\"Quick preview Minh\"]",
+            ".___14y0g4w[aria-label=\"Quick preview Oanh\"][title=\"Quick preview Oanh\"]"
+          ]
+        }
+      ]
+    },
+    {
+      "screen": "work",
+      "viewport": "tablet",
+      "theme": "dark",
+      "errors": [],
+      "axe": [
+        {
+          "id": "aria-hidden-focus",
+          "impact": "serious",
+          "help": "ARIA hidden element must not be focusable or contain focusable elements",
+          "nodes": 4,
+          "targets": [
+            "body > i:nth-child(1)",
+            ".fui-TabList > i:nth-child(1)",
+            "i:nth-child(4)",
+            "i:nth-child(3)"
+          ]
+        }
+      ]
+    },
+    {
+      "screen": "needs-me",
+      "viewport": "tablet",
+      "theme": "dark",
+      "errors": [],
+      "axe": [
+        {
+          "id": "aria-hidden-focus",
+          "impact": "serious",
+          "help": "ARIA hidden element must not be focusable or contain focusable elements",
+          "nodes": 4,
+          "targets": [
+            "body > i:nth-child(1)",
+            ".fui-TabList > i:nth-child(1)",
+            "i:nth-child(4)",
+            "i:nth-child(3)"
+          ]
+        }
+      ]
+    },
+    {
+      "screen": "mission",
+      "viewport": "tablet",
+      "theme": "dark",
+      "errors": [],
+      "axe": [
+        {
+          "id": "aria-hidden-focus",
+          "impact": "serious",
+          "help": "ARIA hidden element must not be focusable or contain focusable elements",
+          "nodes": 4,
+          "targets": [
+            "body > i:nth-child(1)",
+            ".fui-TabList > i:nth-child(1)",
+            "i:nth-child(5)",
+            "i:nth-child(3)"
+          ]
+        },
+        {
+          "id": "label-content-name-mismatch",
+          "impact": "serious",
+          "help": "Elements must have their visible text as part of their accessible name",
+          "nodes": 2,
+          "targets": [
+            ".___m9vgzs0",
+            ".___8tjeef0"
+          ]
+        }
+      ]
+    },
+    {
+      "screen": "employee-manager",
+      "viewport": "tablet",
+      "theme": "dark",
+      "errors": [],
+      "axe": [
+        {
+          "id": "aria-hidden-focus",
+          "impact": "serious",
+          "help": "ARIA hidden element must not be focusable or contain focusable elements",
+          "nodes": 4,
+          "targets": [
+            "body > i:nth-child(1)",
+            ".fui-TabList > i:nth-child(1)",
+            "i:nth-child(5)",
+            "i:nth-child(3)"
+          ]
+        },
+        {
+          "id": "color-contrast",
+          "impact": "serious",
+          "help": "Elements must meet minimum color contrast ratio thresholds",
+          "nodes": 2,
+          "targets": [
+            ".___1dznkp3 > .___vqmp7e0.f19jf40t.ftuwxu6",
+            ".___1dznkp3 > .___1yyeejc.f1cmbuwj.fz5stix"
+          ]
+        }
+      ]
+    },
+    {
+      "screen": "employee-part",
+      "viewport": "tablet",
+      "theme": "dark",
+      "errors": [],
+      "axe": [
+        {
+          "id": "aria-hidden-focus",
+          "impact": "serious",
+          "help": "ARIA hidden element must not be focusable or contain focusable elements",
+          "nodes": 4,
+          "targets": [
+            "body > i:nth-child(1)",
+            ".fui-TabList > i:nth-child(1)",
+            "i:nth-child(5)",
+            "i:nth-child(3)"
+          ]
+        },
+        {
+          "id": "color-contrast",
+          "impact": "serious",
+          "help": "Elements must meet minimum color contrast ratio thresholds",
+          "nodes": 2,
+          "targets": [
+            ".___1dznkp3 > .___vqmp7e0.f19jf40t.ftuwxu6",
+            ".___1dznkp3 > .___1yyeejc.f1cmbuwj.fz5stix"
+          ]
+        }
+      ]
+    },
+    {
+      "screen": "schedules",
+      "viewport": "tablet",
+      "theme": "dark",
+      "errors": [],
+      "axe": [
+        {
+          "id": "aria-hidden-focus",
+          "impact": "serious",
+          "help": "ARIA hidden element must not be focusable or contain focusable elements",
+          "nodes": 2,
+          "targets": [
+            "i:nth-child(1)",
+            "i:nth-child(3)"
+          ]
+        }
+      ]
+    },
+    {
+      "screen": "governance",
+      "viewport": "tablet",
+      "theme": "dark",
+      "errors": [],
+      "axe": [
+        {
+          "id": "aria-hidden-focus",
+          "impact": "serious",
+          "help": "ARIA hidden element must not be focusable or contain focusable elements",
+          "nodes": 2,
+          "targets": [
+            "i:nth-child(1)",
+            "i:nth-child(3)"
+          ]
+        },
+        {
+          "id": "color-contrast",
+          "impact": "serious",
+          "help": "Elements must meet minimum color contrast ratio thresholds",
+          "nodes": 1,
+          "targets": [
+            "#avatar-_r_1s___initials"
+          ]
+        }
+      ]
+    },
+    {
+      "screen": "settings",
+      "viewport": "tablet",
+      "theme": "dark",
+      "errors": [],
+      "axe": [
+        {
+          "id": "aria-hidden-focus",
+          "impact": "serious",
+          "help": "ARIA hidden element must not be focusable or contain focusable elements",
+          "nodes": 2,
+          "targets": [
+            "i:nth-child(1)",
+            "i:nth-child(5)"
+          ]
+        },
+        {
+          "id": "color-contrast",
+          "impact": "serious",
+          "help": "Elements must meet minimum color contrast ratio thresholds",
+          "nodes": 1,
+          "targets": [
+            "#avatar-_r_4___initials"
+          ]
+        },
+        {
+          "id": "label-content-name-mismatch",
+          "impact": "serious",
+          "help": "Elements must have their visible text as part of their accessible name",
+          "nodes": 3,
+          "targets": [
+            "button[aria-label=\"Account and settings\"]",
+            ".___1a0a8hx",
+            "#menu_r_9_"
+          ]
+        }
+      ]
+    },
+    {
+      "screen": "office",
+      "viewport": "mobile",
+      "theme": "dark",
+      "errors": [],
+      "axe": [
+        {
+          "id": "label-content-name-mismatch",
+          "impact": "serious",
+          "help": "Elements must have their visible text as part of their accessible name",
+          "nodes": 2,
+          "targets": [
+            "button[aria-label=\"Open Needs me (0)\"]",
+            "a"
+          ]
+        }
+      ]
+    },
+    {
+      "screen": "work",
+      "viewport": "mobile",
+      "theme": "dark",
+      "errors": [],
+      "axe": []
+    },
+    {
+      "screen": "needs-me",
+      "viewport": "mobile",
+      "theme": "dark",
+      "errors": [],
+      "axe": []
+    },
+    {
+      "screen": "mission",
+      "viewport": "mobile",
+      "theme": "dark",
+      "errors": [],
+      "axe": []
+    },
+    {
+      "screen": "employee-manager",
+      "viewport": "mobile",
+      "theme": "dark",
+      "errors": [],
+      "axe": [
+        {
+          "id": "color-contrast",
+          "impact": "serious",
+          "help": "Elements must meet minimum color contrast ratio thresholds",
+          "nodes": 2,
+          "targets": [
+            ".___1dznkp3 > .___vqmp7e0.f19jf40t.ftuwxu6",
+            ".___1dznkp3 > .___1yyeejc.f1cmbuwj.fz5stix"
+          ]
+        }
+      ]
+    },
+    {
+      "screen": "employee-part",
+      "viewport": "mobile",
+      "theme": "dark",
+      "errors": [],
+      "axe": [
+        {
+          "id": "color-contrast",
+          "impact": "serious",
+          "help": "Elements must meet minimum color contrast ratio thresholds",
+          "nodes": 2,
+          "targets": [
+            ".___1dznkp3 > .___vqmp7e0.f19jf40t.ftuwxu6",
+            ".___1dznkp3 > .___1yyeejc.f1cmbuwj.fz5stix"
+          ]
+        }
+      ]
+    },
+    {
+      "screen": "schedules",
+      "viewport": "mobile",
+      "theme": "dark",
+      "errors": [],
+      "axe": []
+    },
+    {
+      "screen": "governance",
+      "viewport": "mobile",
+      "theme": "dark",
+      "errors": [],
+      "axe": []
+    },
+    {
+      "screen": "settings",
+      "viewport": "mobile",
+      "theme": "dark",
+      "errors": [],
+      "axe": [
+        {
+          "id": "color-contrast",
+          "impact": "serious",
+          "help": "Elements must meet minimum color contrast ratio thresholds",
+          "nodes": 1,
+          "targets": [
+            "#avatar-_r_4___initials"
+          ]
+        },
+        {
+          "id": "label-content-name-mismatch",
+          "impact": "serious",
+          "help": "Elements must have their visible text as part of their accessible name",
+          "nodes": 3,
+          "targets": [
+            "button[aria-label=\"Account and settings\"]",
+            ".___clmgih0",
+            ".___1p9l3d4.f1dmdbja.f18p0k4z:nth-child(2)"
+          ]
+        }
+      ]
+    }
+  ]
+}

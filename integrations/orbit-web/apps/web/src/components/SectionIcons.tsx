@@ -232,6 +232,17 @@ export function ScheduleIcon({ size = 20, active }: IconProps) {
   );
 }
 
+// A template: a page with blanks a request fills in.
+export function TemplateIcon({ size = 20, active }: IconProps) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 20 20" fill="none" aria-hidden="true">
+      <path d="M5.25 2.75H11.5L15.25 6.5V15.25C15.25 16.22 14.47 17 13.5 17H5.25C4.28 17 3.5 16.22 3.5 15.25V4.5C3.5 3.53 4.28 2.75 5.25 2.75Z" fill="currentColor" fillOpacity={op(active)} stroke="currentColor" strokeWidth="1.6" strokeLinejoin="round" />
+      <path d="M11.25 3V6.75H15" stroke="currentColor" strokeWidth="1.5" strokeLinejoin="round" />
+      <path d="M6.5 9.75H8.25M10.25 9.75H12.25M6.5 13H12.25" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
+    </svg>
+  );
+}
+
 export function RosterIcon({ size = 20, active }: IconProps) {
   return (
     <svg width={size} height={size} viewBox="0 0 20 20" fill="none" aria-hidden="true">

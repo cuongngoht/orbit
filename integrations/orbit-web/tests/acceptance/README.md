@@ -46,7 +46,7 @@ Needs: Docker, a Claude account (a subscription, or a Console API key), a GitHub
 Expected time: 10 minutes (20 with the optional steps).
 
 1. **Start Orbit Web**: `cd integrations/orbit-web/docker`, write the two database passwords into `.env`, make
-   `allocator.secret` and build the employees' three images (README, *Run it*), `docker compose up -d --build`;
+   `allocator.secret` (README, *Run it*), `docker compose up -d --build`;
    `docker compose ps` says `postgres`, `orbit-web` and `orbit-allocator` running (the first two healthy), and
    `curl -s localhost:3000/api/health` says the database ok with pgvector.
 2. **Open the application**: http://localhost:3000 shows *Set up Orbit Web* and nothing else: no sidebar, no chats;

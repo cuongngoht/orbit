@@ -86,6 +86,11 @@ a,
   text-overflow: ellipsis;
   -webkit-appearance: none !important;
   appearance: none !important;
+  align-content: center;
+  padding-top: 5px !important;
+  padding-bottom: 5px !important;
+  height: auto !important;
+  min-height: 32px;
 }
 
 .fui-Select__select::picker-icon {
@@ -117,7 +122,11 @@ a,
   }
 }
 
+/* A strip that scrolls sideways with its scrollbar hidden: the class makes it scroll, so a strip marked with it never
+   lets what does not fit run past the window (0.8.2: the CEO Desk's page tabs carried only the class, and ran off a
+   phone's edge). */
 .orbit-hscroll {
+  overflow-x: auto;
   scrollbar-width: none;
   -ms-overflow-style: none;
 }
@@ -349,6 +358,16 @@ a,
     animation-iteration-count: 1 !important;
     transition-duration: 0.01ms !important;
   }
+}
+
+/* The Office floor standing still: every desk, bubble and figure loop is held at its first frame. The operational floor
+   (the default) always is -- a floating bubble, typing dots or a spinning pen say nothing a record says, and each loop
+   inside an SVG costs the page style, layout and paint on every frame -- and the illustrated floor is while a person
+   paused its animation. Figures still move to the places their records say. */
+.orbit-floor-still *,
+.orbit-floor-still *::before,
+.orbit-floor-still *::after {
+  animation-play-state: paused !important;
 }
 
 /* highlight.js token colours, one set per theme (the app sets data-theme on <html>). */

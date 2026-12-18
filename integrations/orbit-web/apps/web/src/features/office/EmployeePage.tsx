@@ -44,13 +44,16 @@ import {
 } from "@fluentui/react-components";
 import {
   ArrowCounterclockwise16Regular,
+  BookOpen16Regular,
   Box16Regular,
+  BranchFork16Regular,
   Briefcase16Regular,
   ChevronDown16Regular,
   ChevronRight16Regular,
   Clock16Regular,
   Code16Regular,
   Color16Regular,
+  DataTrending16Regular,
   Edit16Regular,
   ErrorCircle16Regular,
   History16Regular,
@@ -64,9 +67,13 @@ import {
 } from "@fluentui/react-icons";
 import { ASSIGNMENT_STATE_TEXT, DEFAULT_PRESETS, RUNTIME_LABELS, effortFor, effortLabel, type AiConnectionsView, type AppointmentView, type AssignmentSummary, type EmployeeDetail, type Employment, type EmploymentCommand, type ExecutionProfile, type ResourcePreset, type ResourceProfile, type Roster, type SandboxState } from "@orbit-web/contracts";
 import { useState, type ReactElement } from "react";
+import { FriendlyErrorText } from "../../components/FriendlyError";
+import { MobileSectionSelect } from "../../components/MobileSectionSelect";
 import { IconBadge } from "../../components/SectionIcons";
+import { humanSystemError } from "../governance/humanize";
 import type { OfficePage } from "../../hooks/useHashRoute";
 import { useResource } from "../../hooks/useResource";
+import { useViewport } from "../../hooks/useViewport";
 import { useI18n, type I18nContextValue, type MessageKey } from "../../i18n";
 import { get } from "../../services/api";
 import { useResourceSummary } from "../resources/ComputeStorageSection";
@@ -76,28 +83,35 @@ import { AppointmentStateBadge } from "./AppointmentDialogs";
 import { AssignDialog } from "./AssignDialog";
 import { AvatarCustomizer } from "./AvatarCustomizer";
 import { AccessTab } from "./EmployeeAccessTab";
+import { EmployeeExperienceTab } from "./EmployeeExperienceTab";
+import { EmployeePerformanceTab } from "./EmployeePerformanceTab";
+import { EmployeeRepositoriesTab } from "./EmployeeRepositoriesTab";
 import { EmployeeRuntimeSecurityTab } from "./EmployeeRuntimeSecurityTab";
 import { useFloorPrefs } from "./floorPrefs";
 import { useConnections } from "../connections/AiConnectionsSection";
 import { useExecutiveState } from "../executive/api";
 import { DraftWithAi, type DraftFields } from "./DraftWithAi";
 import { AssistantsField, DefaultsThatApply, INHERITED, inheritsModel, usableForEmployees } from "./HireWizard";
-import { AsOf, Callout, EmptyState, ProblemBar, StateBadge, WorkLabelBadge, humanizeActor, humanizeWaitingOn, useAction, useOfficeStyles, when } from "./parts";
-import { EmployeeDeskScene, deskMoodText } from "./VirtualDesk";
+import { AsOf, Callout, EmptyState, PresenceBadge, PresenceLine, ProblemBar, StateBadge, humanizeActor, humanizeWaitingOn, useAction, useOfficeStyles, when } from "./parts";
+import { EmployeeDeskScene } from "./VirtualDesk";
+import { deskPoseOf, presenceOf, presenceSentence } from "./presence";
 import { ResourceFields, resourceProblems, storageProblem } from "./ResourceFields";
 import { RunDetails } from "./RunDetails";
 
 type Go = (page: OfficePage, item?: string | null, tab?: string | null) => void;
 
-export const EMPLOYEE_TABS = ["profile", "work", "access", "resources", "employment", "security"] as const;
+export const EMPLOYEE_TABS = ["profile", "work", "repositories", "experience", "performance", "access", "resources", "employment", "security"] as const;
 type EmployeeTab = (typeof EMPLOYEE_TABS)[number];
-const PRIMARY_EMPLOYEE_TABS: readonly EmployeeTab[] = ["profile", "work", "access"];
+const PRIMARY_EMPLOYEE_TABS: readonly EmployeeTab[] = ["profile", "work", "repositories", "experience", "performance", "access"];
 type AdvancedTab = "resources" | "employment" | "security";
 const ADVANCED_EMPLOYEE_TABS: readonly AdvancedTab[] = ["resources", "employment", "security"];
 const isAdvanced = (tab: EmployeeTab): tab is AdvancedTab => (ADVANCED_EMPLOYEE_TABS as readonly string[]).includes(tab);
 const TAB_KEYS: Record<EmployeeTab, MessageKey> = {
   profile: "office.employee.tab.profile",
   work: "office.employee.tab.work",
+  repositories: "office.employee.tab.repositories",
+  experience: "office.employee.tab.experience",
+  performance: "office.employee.tab.performance",
   access: "office.employee.tab.access",
   resources: "office.employee.tab.resources",
   employment: "office.employee.tab.employment",
@@ -112,6 +126,9 @@ const ADVANCED_EMP_TAB_DESC: Record<AdvancedTab, MessageKey> = {
 const TAB_ICON: Record<EmployeeTab, ReactElement> = {
   profile: <Person16Regular />,
   work: <TaskListLtr20Regular />,
+  repositories: <BranchFork16Regular />,
+  experience: <BookOpen16Regular />,
+  performance: <DataTrending16Regular />,
   access: <Key16Regular />,
   resources: <Box16Regular />,
   employment: <Briefcase16Regular />,
@@ -204,8 +221,7 @@ const useStyles = makeStyles({
     gridTemplateColumns: "repeat(4, minmax(0, 1fr))",
     gap: "10px",
     minWidth: 0,
-    "@media (max-width: 899px)": { gridTemplateColumns: "repeat(2, minmax(0, 1fr))" },
-    "@media (max-width: 479px)": { gridTemplateColumns: "1fr" },
+    "@media (max-width: 899px)": { gridTemplateColumns: "repeat(2, minmax(0, 1fr))", gap: "8px" },
   },
   kpiTile: {
     display: "flex",
@@ -441,7 +457,8 @@ const useStyles = makeStyles({
     color: tokens.colorNeutralForeground3,
     flexShrink: 0,
   },
-  tabBarRow: { display: "flex", alignItems: "center", gap: "4px", minWidth: 0 },
+  tabBarRow: { display: "flex", alignItems: "center", justifyContent: "space-between", gap: "6px", minWidth: 0, width: "100%" },
+  tabBarScroll: { flexGrow: 1, minWidth: 0, overflowX: "auto" },
   advancedTabBtn: {
     flexShrink: 0,
     borderRadius: "8px",
@@ -1034,10 +1051,9 @@ function WorkTab({ e, go, onAssign }: { e: EmployeeDetail; go: Go; onAssign: () 
             <Text size={200} className={o.muted}>
               {t("office.employee.since", { at: when(e.holding.since) })}
             </Text>
-            {e.workLabel.startsWith("waiting") && (
-              <Callout tone="warn" icon={<Clock16Regular />}>
-                {t("office.employee.waitingLabel")}
-                <WorkLabelBadge label={e.workLabel} />
+            {e.operational.state === "waiting" && (
+              <Callout tone={presenceOf(e).ownerActs ? "warn" : "info"} icon={<Clock16Regular />}>
+                <PresenceLine employee={e} inline />
               </Callout>
             )}
           </div>
@@ -1152,6 +1168,19 @@ function ResourcesTab({ e, onSaved, onLoadLatest }: { e: EmployeeDetail; onSaved
   const o = useOfficeStyles();
   const s = useStyles();
   const [editing, setEditing] = useState(false);
+  const [retrying, setRetrying] = useState(false);
+  const [retryError, setRetryError] = useState<string | null>(null);
+  const onRetrySandbox = async () => {
+    setRetrying(true);
+    setRetryError(null);
+    try {
+      onSaved(await office.retrySandbox(e));
+    } catch (err) {
+      setRetryError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setRetrying(false);
+    }
+  };
   const needsCreatorNames = e.resourceRevisions.some((rv) => rv.createdBy.includes("employee:") && !rv.createdBy.endsWith(e.id));
   const creatorRoster = useOfficeRead<Roster>(needsCreatorNames ? () => wholeRoster() : null, [needsCreatorNames], ["roster"]);
   const creatorList = [{ employeeId: e.id, employeeName: e.name }, ...(creatorRoster.data?.employees.map((emp) => ({ employeeId: emp.id, employeeName: emp.name })) ?? [])];
@@ -1188,6 +1217,11 @@ function ResourcesTab({ e, onSaved, onLoadLatest }: { e: EmployeeDetail; onSaved
             </div>
           </div>
           <div className={o.row} style={{ gap: "6px" }}>
+            {sb.state === "FAILED" && (
+              <Button className={o.touch} appearance="primary" icon={<ArrowCounterclockwise16Regular />} disabled={retrying} onClick={() => void onRetrySandbox()}>
+                {retrying ? t("office.employee.retryingSandbox") : t("office.employee.retrySandbox")}
+              </Button>
+            )}
             {(sb.state === "READY" || sb.state === "ARCHIVED") && (
               <Button as="a" href={`#/governance/desks/${encodeURIComponent(e.id)}`} className={o.touch} appearance="subtle" size="small">
                 {t("office.employee.openDeskFiles")}
@@ -1198,9 +1232,14 @@ function ResourcesTab({ e, onSaved, onLoadLatest }: { e: EmployeeDetail; onSaved
             </Button>
           </div>
         </div>
+        {retryError && (
+          <MessageBar intent="error">
+            <MessageBarBody>{retryError}</MessageBarBody>
+          </MessageBar>
+        )}
         {sb.reason && (
-          <Callout tone="warn" icon={<Warning16Regular />}>
-            {sb.reason}
+          <Callout tone={sb.state === "FAILED" ? "danger" : "warn"} icon={<Warning16Regular />}>
+            <FriendlyErrorText raw={sb.reason} />
           </Callout>
         )}
         <Text size={200} className={o.muted}>
@@ -1494,6 +1533,7 @@ export function EmployeePage({ id, tab, go }: { id: string; tab: string | null; 
   const { t } = useI18n();
   const o = useOfficeStyles();
   const s = useStyles();
+  const { isMobile } = useViewport();
   const employee = useOfficeRead<EmployeeDetail>(() => office.employee(id), [id], ["roster", "missions", "connections"]);
   const floorPrefs = useFloorPrefs();
   const [assigning, setAssigning] = useState(false);
@@ -1520,7 +1560,7 @@ export function EmployeePage({ id, tab, go }: { id: string; tab: string | null; 
             <div className={s.deskFrame}>
               <EmployeeDeskScene
                 name={e.name}
-                workLabel={e.workLabel}
+                pose={deskPoseOf(presenceOf(e))}
                 compact
                 seed={e.id}
                 executive={e.appointment?.role === "ceo"}
@@ -1555,7 +1595,7 @@ export function EmployeePage({ id, tab, go }: { id: string; tab: string | null; 
                 <Text as="h2" weight="semibold" size={600} className={o.wrap}>
                   {e.name}
                 </Text>
-                <WorkLabelBadge label={e.workLabel} />
+                <PresenceBadge presence={presenceOf(e)} />
                 <Badge appearance="tint" color={EMPLOYMENT_TONE[e.employment]} style={{ borderRadius: "9999px" }}>
                   {t(EMPLOYMENT_KEYS[e.employment])}
                 </Badge>
@@ -1564,9 +1604,9 @@ export function EmployeePage({ id, tab, go }: { id: string; tab: string | null; 
                 {e.title} · {runsOnShown(t, e.execution)}
               </Text>
               <div className={o.row}>
-                <AsOf at={employee.loadedAt} />
+                <AsOf at={employee.loadedAt} refreshError={employee.refreshError} />
                 <Text size={200} className={o.muted}>
-                  · {deskMoodText(e.workLabel)}
+                  · {presenceSentence(presenceOf(e))}
                 </Text>
               </div>
             </div>
@@ -1641,7 +1681,18 @@ export function EmployeePage({ id, tab, go }: { id: string; tab: string | null; 
         )}
         {e.notReadyReason && (
           <Callout tone="danger" icon={<ErrorCircle16Regular />}>
-            {t("office.floor.notReady", { reason: e.notReadyReason })}
+            <div className={o.between}>
+              {humanSystemError(e.notReadyReason) !== null ? (
+                <FriendlyErrorText raw={e.notReadyReason} />
+              ) : (
+                <span>{t("office.floor.notReady", { reason: e.notReadyReason })}</span>
+              )}
+              {e.sandbox.state === "FAILED" && (
+                <Button size="small" appearance="primary" onClick={() => go("employee", id, "resources")}>
+                  {t("office.employee.retrySandbox")}
+                </Button>
+              )}
+            </div>
           </Callout>
         )}
         {e.connectionWarning && (
@@ -1651,58 +1702,75 @@ export function EmployeePage({ id, tab, go }: { id: string; tab: string | null; 
         )}
       </section>
 
-      <div className={`${o.tabStrip} orbit-hscroll`}>
-        <div className={s.tabBarRow}>
-          <TabList selectedValue={isAdvanced(current) ? "" : current} onTabSelect={(_, d) => go("employee", id, d.value as string)} aria-label={t("office.employee.tabsAria")}>
-            {PRIMARY_EMPLOYEE_TABS.map((tabKey) => (
-              <Tab key={tabKey} value={tabKey} icon={TAB_ICON[tabKey]}>
-                <span className={s.tabLabel}>
-                  <span>{t(TAB_KEYS[tabKey])}</span>
-                  {tabKey === "work" && workCount > 0 && (
-                    <Badge appearance="tint" color="brand" size="small" style={{ borderRadius: "9999px" }}>
-                      {workCount}
-                    </Badge>
-                  )}
-                </span>
-              </Tab>
-            ))}
-          </TabList>
-          <Menu>
-            <MenuTrigger disableButtonEnhancement>
-              <Button
-                size="small"
-                appearance="subtle"
-                icon={<Settings16Regular />}
-                className={mergeClasses(s.advancedTabBtn, isAdvanced(current) && s.advancedTabBtnActive)}
-                aria-label={t("office.employee.tab.advancedAria")}
-              >
-                {isAdvanced(current)
-                  ? t("office.employee.tab.advancedActive", { tab: t(TAB_KEYS[current]) })
-                  : t("office.employee.tab.advanced")}{" "}
-                <ChevronDown16Regular aria-hidden style={{ verticalAlign: "middle", marginLeft: "2px" }} />
-              </Button>
-            </MenuTrigger>
-            <MenuPopover>
-              <MenuList>
-                <MenuGroup>
-                  <MenuGroupHeader>{t("office.mission.advancedMenuHeader")}</MenuGroupHeader>
-                  {ADVANCED_EMPLOYEE_TABS.map((tabKey) => (
-                    <MenuItem key={tabKey} icon={TAB_ICON[tabKey]} onClick={() => go("employee", id, tabKey)}>
-                      <div className={s.menuItemBody}>
-                        <Text weight={current === tabKey ? "semibold" : "regular"}>{t(TAB_KEYS[tabKey])}</Text>
-                        <span className={s.menuItemSub}>{t(ADVANCED_EMP_TAB_DESC[tabKey])}</span>
-                      </div>
-                    </MenuItem>
-                  ))}
-                </MenuGroup>
-              </MenuList>
-            </MenuPopover>
-          </Menu>
+      {isMobile ? (
+        <MobileSectionSelect
+          value={current}
+          ariaLabel={t("office.employee.tabsAria")}
+          options={EMPLOYEE_TABS.map((tabKey) => ({
+            value: tabKey,
+            label: `${t(TAB_KEYS[tabKey])}${tabKey === "work" && workCount > 0 ? ` (${workCount})` : ""}`,
+          }))}
+          onChange={(next) => go("employee", id, next)}
+        />
+      ) : (
+        <div className={o.tabStrip}>
+          <div className={s.tabBarRow}>
+            <div className={`${s.tabBarScroll} orbit-hscroll`}>
+              <TabList selectedValue={isAdvanced(current) ? "" : current} onTabSelect={(_, d) => go("employee", id, d.value as string)} aria-label={t("office.employee.tabsAria")}>
+                {PRIMARY_EMPLOYEE_TABS.map((tabKey) => (
+                  <Tab key={tabKey} value={tabKey} icon={TAB_ICON[tabKey]}>
+                    <span className={s.tabLabel}>
+                      <span>{t(TAB_KEYS[tabKey])}</span>
+                      {tabKey === "work" && workCount > 0 && (
+                        <Badge appearance="tint" color="brand" size="small" style={{ borderRadius: "9999px" }}>
+                          {workCount}
+                        </Badge>
+                      )}
+                    </span>
+                  </Tab>
+                ))}
+              </TabList>
+            </div>
+            <Menu>
+              <MenuTrigger disableButtonEnhancement>
+                <Button
+                  size="small"
+                  appearance="subtle"
+                  icon={<Settings16Regular />}
+                  className={mergeClasses(s.advancedTabBtn, isAdvanced(current) && s.advancedTabBtnActive)}
+                  aria-label={t("office.employee.tab.advancedAria")}
+                >
+                  {isAdvanced(current)
+                    ? t("office.employee.tab.advancedActive", { tab: t(TAB_KEYS[current]) })
+                    : t("office.employee.tab.advanced")}{" "}
+                  <ChevronDown16Regular aria-hidden style={{ verticalAlign: "middle", marginLeft: "2px" }} />
+                </Button>
+              </MenuTrigger>
+              <MenuPopover>
+                <MenuList>
+                  <MenuGroup>
+                    <MenuGroupHeader>{t("office.mission.advancedMenuHeader")}</MenuGroupHeader>
+                    {ADVANCED_EMPLOYEE_TABS.map((tabKey) => (
+                      <MenuItem key={tabKey} icon={TAB_ICON[tabKey]} onClick={() => go("employee", id, tabKey)}>
+                        <div className={s.menuItemBody}>
+                          <Text weight={current === tabKey ? "semibold" : "regular"}>{t(TAB_KEYS[tabKey])}</Text>
+                          <span className={s.menuItemSub}>{t(ADVANCED_EMP_TAB_DESC[tabKey])}</span>
+                        </div>
+                      </MenuItem>
+                    ))}
+                  </MenuGroup>
+                </MenuList>
+              </MenuPopover>
+            </Menu>
+          </div>
         </div>
-      </div>
+      )}
 
       {current === "profile" && <ProfileTab key={e.version} e={e} go={go} onSaved={saved} onLoadLatest={reload} />}
       {current === "work" && <WorkTab e={e} go={go} onAssign={() => setAssigning(true)} />}
+      {current === "repositories" && <EmployeeRepositoriesTab e={e} go={go} />}
+      {current === "experience" && <EmployeeExperienceTab employeeId={e.id} go={go} />}
+      {current === "performance" && <EmployeePerformanceTab employeeId={e.id} />}
       {current === "access" && <AccessTab e={e} onChanged={() => employee.reload()} />}
       {current === "resources" && <ResourcesTab key={e.version} e={e} onSaved={saved} onLoadLatest={reload} />}
       {current === "employment" && <EmploymentTab key={e.version} e={e} onSaved={saved} onLoadLatest={reload} />}

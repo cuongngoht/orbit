@@ -10,6 +10,8 @@
 // THREE AXES, NEVER ONE WORD. An employee's EMPLOYMENT (candidate ... archived) is the organisation's; their
 // AVAILABILITY (available, busy, ineligible) is derived from the reservation and the conditions to run; the health of
 // their CONNECTION and the state of a RUN are separate again. The office shows a WORK LABEL worked out from them.
+import type { RunPurpose, SchedulingClass } from "./scheduling.js";
+import type { DeliveryState, DeliveryView } from "./delivery.js";
 import type { ProtectionEvidence } from "./runtime-security.js";
 import type { Checked } from "./validate.js";
 import { isRuntimeKind, RUNTIME_KINDS, type RuntimeKind } from "./ai-connections.js";
@@ -46,6 +48,8 @@ const lines = (v: unknown, maxItems: number, maxLength: number): string[] | null
 
 export const WORKFORCE_LIMITS = {
   nameLength: 80,
+  // (0.8.2) A department's responsibilities, in a person's words.
+  responsibilitiesLength: 2000,
   titleLength: 120,
   goalLength: 8000,
   textLength: 8000,
@@ -141,17 +145,25 @@ export interface Office {
   defaults: ExecutionDefaults;
 }
 
+export const SYSTEM_DEPARTMENT_KINDS = ["SOFTWARE_FACTORY"] as const;
+export type SystemDepartmentKind = (typeof SYSTEM_DEPARTMENT_KINDS)[number];
+export const isSystemDepartmentKind = (v: unknown): v is SystemDepartmentKind => typeof v === "string" && (SYSTEM_DEPARTMENT_KINDS as readonly string[]).includes(v);
+
 export interface Department {
   id: string;
   name: string;
   position: number;
   archived: boolean;
   version: number;
+  // Server-owned stable identity for built-in system departments (null for ordinary business departments).
+  systemKind: SystemDepartmentKind | null;
   // Members not archived (the viewer's scope).
   members: number;
   // Its manager's appointment (null: none -- a department may have no manager yet), and its execution defaults.
   manager: AppointmentSummary | null;
   defaults: ExecutionDefaults;
+  // (0.8.2) What it is responsible for, in a person's words: how the CEO chooses which department does what.
+  responsibilities: string;
 }
 
 // An incumbent appointment, as a card or a page shows it.
@@ -178,7 +190,8 @@ export type WorkLabel = (typeof WORK_LABELS)[number];
 // Work labels for employees holding an assignment that is NOT actively executing (blocked, awaiting review/info/resources/team, paused).
 export const WAITING_WORK_LABELS: readonly WorkLabel[] = ["waiting_resources", "waiting_team", "waiting_info", "waiting_review", "paused", "cancelling", "reconciling"];
 export const isWaitingWorkLabel = (label: WorkLabel): boolean => WAITING_WORK_LABELS.includes(label);
-export type RosterStatusFilter = WorkLabel | "waiting";
+// A roster filter: an operational state (0.8.2; `waiting` is any held work with no live run), or a 0.8.1 work label.
+export type RosterStatusFilter = WorkLabel | OperationalState;
 
 export const WORK_LABEL_TEXT: Record<WorkLabel, string> = {
   ready: "Ready",
@@ -192,6 +205,97 @@ export const WORK_LABEL_TEXT: Record<WorkLabel, string> = {
   reconciling: "Reconciling",
   not_ready: "Not ready",
 };
+
+// WHAT AN EMPLOYEE IS DOING NOW (0.8.2), from records only, ONE state each so that no count adds two of them up:
+// `executing` needs a live run (an attempt starting, running or unknown, or a CEO Chat answer starting or running);
+// `waiting` holds work with no live run (or is suspended while holding it), always with its reason and who it waits
+// for; `available` holds nothing and could take work now; `not_ready` could not.
+export const OPERATIONAL_STATES = ["executing", "waiting", "available", "not_ready"] as const;
+export type OperationalState = (typeof OPERATIONAL_STATES)[number];
+
+// What a live run does: an assignment's attempt (`work`), a lead's attempt that reviews its team's parts (`review`) or
+// answers their questions (`answer`), or an answer in CEO Chat (`conversation`).
+export const ACTIVITY_KINDS = ["work", "review", "answer", "conversation"] as const;
+export type ActivityKind = (typeof ACTIVITY_KINDS)[number];
+
+// Why held work is not executing: a closed list, each with the party it waits for (`Responsible`).
+export const WAIT_REASONS = [
+  "queued_admission",
+  "employee_running",
+  "previous_attempt",
+  "unschedulable",
+  "between_attempts",
+  "subordinates",
+  "manager_review",
+  "owner_acceptance",
+  "information_lead",
+  "information_owner",
+  "failed_attempt",
+  "paused",
+  "recovering",
+  "cancelling",
+  "suspended",
+  "desk_publication",
+] as const;
+export type WaitReason = (typeof WAIT_REASONS)[number];
+
+export const WAIT_REASON_TEXT: Record<WaitReason, string> = {
+  queued_admission: "Waiting for an execution slot",
+  employee_running: "Waiting for its other run to end",
+  previous_attempt: "Waiting for its previous attempt to stop",
+  unschedulable: "Cannot start as configured",
+  between_attempts: "Its next attempt is being started",
+  subordinates: "Waiting for its team",
+  manager_review: "Waiting for its lead's review",
+  owner_acceptance: "Waiting for your acceptance",
+  information_lead: "Waiting for its lead's answer",
+  information_owner: "Waiting for your answer",
+  failed_attempt: "Needs your decision: its attempt failed",
+  paused: "Paused",
+  recovering: "Being recovered by Orbit",
+  cancelling: "Being cancelled",
+  suspended: "Suspended while holding work",
+  desk_publication: "Waiting for accepted work to reach its desk",
+};
+
+// Who a wait is for: the owner (a decision or an action of theirs; the open Needs-me item when there is one), another
+// employee (a lead's review or answer), the employee's own team (the holders of the parts still open), capacity (the
+// company's budget or the host's, by the admission's code), or Orbit itself (an attempt being started, recovered or
+// stopped).
+export type Responsible =
+  | { kind: "owner"; decisionId: string | null }
+  | { kind: "employee"; employeeId: string; name: string }
+  | { kind: "team"; employees: { employeeId: string; name: string }[] }
+  | { kind: "capacity"; code: string | null }
+  | { kind: "orbit" };
+export const RESPONSIBLE_KINDS = ["owner", "employee", "team", "capacity", "orbit"] as const;
+export type ResponsibleKind = (typeof RESPONSIBLE_KINDS)[number];
+
+export interface Activity {
+  kind: ActivityKind;
+  runId: string;
+  // When the run started (its planes ready), else when admission let it start; never when it was asked for.
+  since: string;
+}
+
+export interface Waiting {
+  reason: WaitReason;
+  responsible: Responsible;
+  // Since when, as the engine recorded it (null: it keeps no time for this wait).
+  since: string | null;
+  // The engine's own words, when it kept some (an admission's reason, a block's reason), bounded.
+  detail: string | null;
+}
+
+export interface OperationalStatus {
+  state: OperationalState;
+  activity: Activity | null;
+  waiting: Waiting | null;
+  // Whether the held assignment is a part of a team's mission (false: a mission's root, or nothing held).
+  part: boolean;
+  // Work waiting behind the held assignment: claimable as soon as the employee is free, or gated (not eligible yet).
+  queue: { claimable: number; gated: number };
+}
 
 export const EMPLOYEE_KINDS = ["permanent", "assistant"] as const;
 export type EmployeeKind = (typeof EMPLOYEE_KINDS)[number];
@@ -239,7 +343,10 @@ export interface EmployeeCard {
   managerId: string | null;
   employment: Employment;
   availability: Availability;
+  // The short word kept from 0.8.1, derived from `operational` (so `working` means executing, nothing else).
   workLabel: WorkLabel;
+  // What the employee is doing now, from records only (0.8.2).
+  operational: OperationalStatus;
   // Why the employee is not ready (a profile not activated, a suspension, a connection that cannot run).
   notReadyReason: string | null;
   // The assignment held now; null when none, or when the viewer may not read it.
@@ -298,7 +405,10 @@ export interface EmployeeDesk {
   measuredAt: string | null;
   // How many accepted results changed the desk.
   deskVersion: number;
-  // It holds an assignment, or an attempt of it is running: its desk is not cleaned now.
+  // Accepted work its desk could not take, kept for the owner to publish or let go (desks.ts, DeskKeptTree).
+  kept: number;
+  // It holds an assignment, an attempt of it is running, accepted work of it is still to reach the desk, or a tree is
+  // kept: its desk is not cleaned now.
   busy: boolean;
   canBrowse: boolean;
   canClean: boolean;
@@ -312,22 +422,28 @@ export interface EmployeeDeskList {
   asOf: string;
 }
 
+// Company-wide counts, each in its own unit: EMPLOYEES (employees, ready, busy, working, waiting, notReady -- every
+// employee in exactly one of ready, working, waiting, notReady), ASSIGNMENTS (queued) and OWNER DECISIONS (inbox and
+// its breakdown; notices are counted apart and are never a decision).
 export interface RosterCounts {
   employees: number;
   ready: number;
-  // Employees holding any reservation (working + waiting). Kept for compatibility.
+  // Employees holding an assignment (each executing it or waiting), whatever else they do.
   busy: number;
-  // Actively executing employees (workLabel === "working").
+  // Employees with a live run (operational state `executing`): an attempt, or an answer in CEO Chat.
   working?: number;
-  // Employees holding blocked, waiting-for-info, review-pending, waiting-for-resources/team, or paused work.
+  // Employees holding work with no live run (operational state `waiting`).
   waiting?: number;
   notReady: number;
+  // Assignments queued behind held work.
   queued: number;
+  // Open owner decisions (reviews + clarifications + other blockers); notices are not among them.
   inbox: number;
-  // Breakdown of open Needs me items: reviews (acceptance) vs clarification requests (information) vs other blockers.
   reviews?: number;
   clarifications?: number;
   otherInbox?: number;
+  // Open notices (a report delivered to the owner's Needs me): read and acknowledged, never decided.
+  notices?: number;
 }
 
 export interface Roster {
@@ -337,11 +453,70 @@ export interface Roster {
   ceo: AppointmentSummary | null;
   departments: Department[];
   employees: EmployeeCard[];
+  // An opaque keyset cursor (department position, name, id) that stays valid whatever moved since the page before.
   nextCursor: string | null;
   // The account's office version this was read at, and when: a page says "data as of".
   version: number;
   asOf: string;
+  // Company-wide, whatever the filter.
   counts: RosterCounts;
+  // How many employees the filter matches (all its pages).
+  filteredTotal?: number;
+}
+
+// Counts of one scope (the company, or one department), each in its own unit.
+export interface OperationsCounts {
+  // EMPLOYEES: each in exactly one operational state.
+  employees: number;
+  executing: number;
+  waiting: number;
+  available: number;
+  notReady: number;
+  // EMPLOYEES waiting, by who they wait for.
+  waitingFor: Record<ResponsibleKind, number>;
+  // EMPLOYEES who need the owner's attention (needsOwnerAttention), whichever state each is in.
+  attention: number;
+  // ASSIGNMENTS: held now, and queued behind held work.
+  heldAssignments: number;
+  queuedAssignments: number;
+  // ROOT MISSIONS still open.
+  openMissions: number;
+}
+
+// ONE read of the whole account's office for the Overview and the floor (0.8.2): every employee's operational status
+// with the scope's counts, from one snapshot. Bounded: beyond OPERATIONS_PAGE employees it pages by a keyset cursor,
+// while the counts are always the whole company's and each department's.
+export interface OfficeOperations {
+  office: Office | null;
+  ceo: AppointmentSummary | null;
+  departments: (Department & { counts: OperationsCounts })[];
+  employees: EmployeeCard[];
+  nextCursor: string | null;
+  counts: OperationsCounts & {
+    // OWNER DECISIONS open (notices apart).
+    decisions: number;
+    reviews: number;
+    clarifications: number;
+    otherDecisions: number;
+    notices: number;
+    // Employees with no department.
+    unassigned: OperationsCounts;
+  };
+  version: number;
+  asOf: string;
+}
+
+export const OPERATIONS_PAGE = 500;
+
+// Whether an employee needs the owner's attention (0.8.2): a decision or an answer of the owner's, an attempt that failed,
+// work that cannot start as configured, an employee not ready, or a connection that cannot run its next attempt. A pause
+// or a suspension is the owner's own hold, not something new to act on; a colleague's review, a team still working,
+// capacity and Orbit's own work are not the owner's to act on at all. The API counts by it and every page lists by it.
+export function needsOwnerAttention(c: Pick<EmployeeCard, "operational" | "connectionWarning">): boolean {
+  if (c.operational.state === "not_ready" || c.connectionWarning !== null) return true;
+  const w = c.operational.waiting;
+  if (w === null || w.reason === "paused" || w.reason === "suspended") return false;
+  return w.responsible.kind === "owner" || w.reason === "unschedulable" || w.reason === "failed_attempt";
 }
 
 export interface EmployeeTemplate {
@@ -366,6 +541,8 @@ export interface CreateDepartmentRequest {
 export interface UpdateDepartmentRequest {
   name?: string;
   position?: number;
+  // (0.8.2) What it is responsible for (empty: not said).
+  responsibilities?: string;
   // Its execution defaults, whole (what its employees run on where their profile leaves a field to it).
   defaults?: ExecutionDefaults;
 }
@@ -513,8 +690,23 @@ export interface ExpectedAssignee {
 export interface MissionTargetPreview {
   target: MissionTarget;
   responsible: (ExpectedAssignee & { employeeName: string; role: "ceo" | "manager" | null; departmentName: string | null }) | null;
-  code: "no_ceo" | "no_manager" | "appointment_suspended" | "not_working" | "ceo_needs_departments" | null;
+  code: "no_ceo" | "no_manager" | "appointment_suspended" | "not_working" | "ceo_needs_departments" | "factory_transfer_required" | null;
   reason: string | null;
+  // The company's registered repositories work given to this target may bring now (0.8.2), as the access resolver lets
+  // its receiver -- or a department the work may be passed to -- read them at their default branch: what the mission is
+  // then held to (none while nobody is responsible). Each attempt is held again to what its own employee may read.
+  repositories: MissionRepositoryOffer[];
+}
+
+// A registered repository a mission may bring, and whose access lets it: the receiver's own, or a department the work
+// may be passed to (its department's work, a manager's department, any department for the CEO's).
+export interface MissionRepositoryOffer {
+  source: "github" | "azure";
+  // As GET /api/repositories names it: what CreateMissionRequest.repositories names.
+  id: string;
+  fullName: string;
+  defaultBranch: string | null;
+  readableBy: "employee" | "department";
 }
 
 // What an assignment was given to, as kept on it: the target asked and the appointment that resolved it.
@@ -538,8 +730,9 @@ export interface CreateMissionRequest {
   // A research workspace whose sources the work may use, and the revisions it is pinned to.
   workspaceId?: string | null;
   sourceRevisionIds?: string[];
-  // Repositories the work brings in (each one the employee may use on its Access tab): a snapshot of each, at its branch
-  // or the default one, given to every attempt as a git bundle in /input.
+  // Repositories the work brings in (each one the employee may use on its Access tab), at its branch or the default one:
+  // every attempt gets its employee's own managed copy of each (0.8.2, P13), mounted read-only and cloned into its work
+  // tree.
   repositories?: MissionRepositoryRequest[];
   deliverables: Deliverable[];
   acceptanceCriteria: string[];
@@ -637,6 +830,12 @@ export interface RunView {
   detail: string | null;
   // Why this attempt was started (claimed, a revision, an answer, a question to answer, its team to review, a resume).
   wakeReason: string | null;
+  // The same, typed, and the class admission orders it by (scheduling.ts): a review never waits behind new work.
+  purpose: RunPurpose;
+  schedulingClass: SchedulingClass;
+  // What it waits on, as a code (reserved_for_reviews, concurrency, budget_cpu, employee_running ...): null while it
+  // waits on nothing.
+  waitingCode: string | null;
 }
 
 // A run (an attempt) of an assignment. `waiting_for_resources`: it could be admitted as configured, but CPU, memory,
@@ -766,6 +965,21 @@ export interface QueuedBehind {
   ownerAction: BlockingOwnerAction | null;
 }
 
+// (0.8.2) Why a mission's root has not started though its employee holds it: the run it waits with, as admission left it
+// -- `requested` (not considered yet), `waiting_for_resources` (its code and the reason in words: `reserved_for_reviews`
+// when new work is held so that reviews of handed-in work start first) or `unschedulable` (it can never start as
+// configured; Needs me says what would let it). Read from the run, never inferred.
+export const ADMISSION_WAIT_STATES = ["requested", "waiting_for_resources", "unschedulable"] as const;
+export type AdmissionWaitState = (typeof ADMISSION_WAIT_STATES)[number];
+
+export interface MissionAdmission {
+  runState: AdmissionWaitState;
+  waitingCode: string | null;
+  waitingReason: string | null;
+  // Since when it waits (null: not said by the run).
+  waitingSince: string | null;
+}
+
 export interface MissionSummary {
   id: string;
   title: string;
@@ -777,6 +991,8 @@ export interface MissionSummary {
   nextAction: string | null;
   // When the root assignment is QUEUED, describes the assignment currently holding the assignee's slot.
   queuedBehind?: QueuedBehind | null;
+  // When the root's run waits to start (0.8.2): what admission said of it. Null or absent: no run of the root waits.
+  admission?: MissionAdmission | null;
   scheduleId: string | null;
   createdAt: string;
   updatedAt: string;
@@ -819,6 +1035,8 @@ export interface ResponsibleNow {
 
 export interface MissionDetail extends MissionSummary {
   createdBy: string;
+  // Where it came from (0.8.2): a person, a schedule, the CEO conversation, ... and the template it was made from.
+  origin: MissionOriginView;
   // Who it was given to (the root assignment's target).
   target: AssignmentTarget | null;
   responsibleNow: ResponsibleNow[];
@@ -829,7 +1047,7 @@ export interface MissionDetail extends MissionSummary {
   deliverables: Deliverable[];
   workspaceId: string | null;
   sourceRevisionIds: string[];
-  // The repositories it brings in (a git bundle of each in every attempt's /input).
+  // The repositories it brings in (every attempt gets its employee's own managed copy of each, cloned into /work/repos).
   repositories: MissionRepositoryView[];
   planRevision: number;
   assignments: AssignmentView[];
@@ -951,7 +1169,7 @@ export interface CommandResult {
 
 // ---- needs me (the inbox) ------------------------------------------------------------------------------------------
 
-export const INBOX_KINDS = ["acceptance", "information", "external_action", "reconciliation", "delivery_channel", "unschedulable", "blocked", "report"] as const;
+export const INBOX_KINDS = ["acceptance", "information", "external_action", "reconciliation", "delivery_channel", "unschedulable", "blocked", "report", "desk_publication", "record_publication"] as const;
 export type InboxKind = (typeof INBOX_KINDS)[number];
 
 export const INBOX_KIND_TEXT: Record<InboxKind, string> = {
@@ -963,6 +1181,8 @@ export const INBOX_KIND_TEXT: Record<InboxKind, string> = {
   unschedulable: "Work that can never start as configured",
   blocked: "Work that is blocked",
   report: "A report delivered to you",
+  desk_publication: "Accepted work its desk could not take",
+  record_publication: "An accepted record that could not be published",
 };
 
 export const INBOX_STATES = ["open", "resolved", "expired", "withdrawn"] as const;
@@ -986,14 +1206,22 @@ export interface InboxItem {
   resolution: string | null;
 }
 
-export const INBOX_CATEGORIES = ["all", "reviews", "clarifications", "other"] as const;
+// `all` is every open DECISION (reviews, clarifications, other); `notices` are what was delivered to the owner to read
+// (a report), acknowledged rather than decided, and never counted as a decision (0.8.2).
+export const INBOX_CATEGORIES = ["all", "reviews", "clarifications", "other", "notices"] as const;
 export type InboxCategory = (typeof INBOX_CATEGORIES)[number];
 
+// The kinds that are notices: read and acknowledged, never decided.
+export const NOTICE_KINDS: readonly InboxKind[] = ["report"];
+
 export interface InboxCounts {
+  // Open decisions: reviews + clarifications + other.
   total: number;
   reviews: number;
   clarifications: number;
   other: number;
+  // Open notices, apart from the decisions (0.8.2).
+  notices: number;
 }
 
 export interface Inbox {
@@ -1082,6 +1310,11 @@ export interface ScheduleView {
   version: number;
   next: ScheduleRun[];
   lastOccurrence: OccurrenceView | null;
+  // A schedule whose run failed is set aside, saying why, and tried again later (0.8.2): how many runs in a row failed,
+  // the last error, and when it is tried again. Every other schedule runs meanwhile.
+  failures: number;
+  lastError: string | null;
+  retryAt: string | null;
 }
 
 export const OCCURRENCE_STATES = ["created", "skipped"] as const;
@@ -1100,42 +1333,149 @@ export interface OccurrenceView {
   createdAt: string;
 }
 
-// Acceptance and delivery are two states: a report is `SENT` only with the receiver's receipt.
-export const DELIVERY_STATES = ["PENDING_CHANNEL", "PENDING", "SENDING", "SENT", "NEEDS_RECONCILIATION", "FAILED"] as const;
-export type DeliveryState = (typeof DELIVERY_STATES)[number];
+// A delivery's states and its view: delivery.ts. Acceptance and delivery are two states: a report is `SENT` only with the
+// receiver's receipt.
 
-export const DELIVERY_STATE_TEXT: Record<DeliveryState, string> = {
-  PENDING_CHANNEL: "No channel yet",
-  PENDING: "Waiting to send",
-  SENDING: "Sending",
-  SENT: "Sent",
-  NEEDS_RECONCILIATION: "Needs reconciliation",
-  FAILED: "Failed",
-};
-
-export interface DeliveryView {
-  id: string;
-  missionId: string;
-  handoffId: string;
-  digest: string;
-  recipient: ScheduleRecipient;
-  state: DeliveryState;
-  attempts: number;
-  receipt: string | null;
-  detail: string | null;
-  createdAt: string;
-  updatedAt: string;
-}
+// A person's word about a delivery (delivery.ts says which states each may be said of): it reached the receiver some
+// other way, it is to go again, or nothing more is done for it. Its reason is recorded.
+export const DELIVERY_OUTCOMES = ["delivered", "resend", "cancel"] as const;
+export type DeliveryOutcome = (typeof DELIVERY_OUTCOMES)[number];
 
 export interface ResolveDeliveryRequest {
-  // A person's word about a delivery nobody can prove: it reached the receiver, or it is to be sent again.
-  outcome: "delivered" | "resend";
+  outcome: DeliveryOutcome;
   reason: string;
+}
+
+// ---- mission origins and templates (0.8.2) ---------------------------------------------------------------------------
+
+// WHERE A MISSION CAME FROM: a person (the owner, in their browser), a schedule's occurrence, the owner's CEO conversation,
+// an external system's request through the Enterprise API, an automation's trigger rule, a business objective. A mission
+// made before 0.8.2 reads as a schedule's when a schedule made it, else as a person's.
+export const MISSION_ORIGIN_KINDS = ["person", "schedule", "ceo_chat", "enterprise", "trigger", "objective"] as const;
+export type MissionOriginKind = (typeof MISSION_ORIGIN_KINDS)[number];
+
+export interface MissionOriginView {
+  kind: MissionOriginKind;
+  // The record that made it: its schedule, its CEO conversation, the intake request, the trigger rule, the objective
+  // (null: a person's).
+  ref: string | null;
+  // The reference the external system gave it -- unique for its origin -- (null: none was given).
+  externalRef: string | null;
+  // The template it was made from, at the revision pinned when it was made (null: none).
+  template: { id: string; revision: number } | null;
+  // How many automated steps led to it (0: none).
+  causalDepth: number;
+}
+
+// A MISSION TEMPLATE (Automation › Templates): what a mission made from it is -- its title, goal, deliverables, acceptance
+// criteria, target, priority and deadline, in the owner's own words -- and the INPUT it takes, held to a restricted schema.
+// An input is DATA: kept beside the mission and given to its attempts as /input/request.json, never written into its
+// title, goal or brief. Every change is a new revision that never changes; a mission pins the revision it was made from.
+// A template's missions are always accepted by the owner.
+export const TEMPLATE_LIMITS = {
+  nameLength: 80,
+  fields: 30,
+  descriptionLength: 500,
+  stringLength: 10_000,
+  enumValues: 100,
+  enumLength: 200,
+  // An input, as JSON.
+  inputBytes: 32_768,
+  // A whole document, as JSON: what each part allows adds up to more than a template keeps.
+  documentBytes: 65_536,
+  deadlineHours: 8_760,
+  // The destinations its missions' results go to (Automation › Destinations).
+  destinations: 10,
+} as const;
+
+export const TEMPLATE_FIELD_TYPES = ["string", "number", "integer", "boolean"] as const;
+export type TemplateFieldType = (typeof TEMPLATE_FIELD_TYPES)[number];
+
+// One field of a template's input: a subset of JSON Schema's keywords -- no pattern, format, reference or nesting.
+export interface TemplateInputField {
+  type: TemplateFieldType;
+  description?: string;
+  // A string's.
+  minLength?: number;
+  maxLength?: number;
+  enum?: string[];
+  // A number's or an integer's.
+  minimum?: number;
+  maximum?: number;
+}
+
+// The input a template takes: a JSON Schema (2020-12) object of named scalar fields, closed to any other.
+export interface TemplateInputSchema {
+  type: "object";
+  properties: Record<string, TemplateInputField>;
+  required: string[];
+  additionalProperties: false;
+}
+
+export type TemplateInput = Record<string, string | number | boolean>;
+
+export interface MissionTemplateDocument {
+  title: string;
+  goal: string;
+  target: MissionTarget;
+  deliverables: Deliverable[];
+  acceptanceCriteria: string[];
+  priority: number;
+  // A mission made from it is due this many hours after it is made (null: no deadline).
+  deadlineHours: number | null;
+  // The research sources its missions are given: a workspace and revisions of its sources (none: null and []).
+  workspaceId: string | null;
+  sourceRevisionIds: string[];
+  inputSchema: TemplateInputSchema;
+  // Where a result the owner accepted is delivered (0.8.2): destinations of the account, each once, none retired (none:
+  // it is delivered nowhere but the mission).
+  destinationIds: string[];
+}
+
+export const MISSION_TEMPLATE_STATES = ["active", "retired"] as const;
+export type MissionTemplateState = (typeof MISSION_TEMPLATE_STATES)[number];
+
+export interface MissionTemplateView {
+  id: string;
+  name: string;
+  state: MissionTemplateState;
+  // Its current revision, and that revision's document and digest (what a mission and an approval pin).
+  revision: number;
+  document: MissionTemplateDocument;
+  digest: string;
+  createdBy: string;
+  createdAt: string;
+  updatedAt: string;
+  version: number;
+}
+
+export interface MissionTemplateRevisionView {
+  revision: number;
+  document: MissionTemplateDocument;
+  digest: string;
+  createdBy: string;
+  createdAt: string;
+}
+
+export interface CreateMissionTemplateRequest {
+  name: string;
+  document: MissionTemplateDocument;
+}
+
+// PATCH /api/automation/templates/:id (If-Match): a new name, a new revision, retired or active again.
+export interface UpdateMissionTemplateRequest {
+  name?: string;
+  document?: MissionTemplateDocument;
+  state?: MissionTemplateState;
 }
 
 // ---- the office's notification on the app stream -------------------------------------------------------------------
 
-export const OFFICE_AREAS = ["roster", "missions", "inbox", "schedules", "connections"] as const;
+// `automation` (0.8.2): mission templates, and what automation keeps beside them. `enterprise` (0.8.2): the service
+// accounts of the Enterprise API, their keys, and the requests external systems made. `email` (0.8.2): the account's
+// mailbox connections. `intelligence` (0.8.2): an employee's kept notes. `objectives` (0.8.2): company objectives, key
+// results, evaluations and work proposals.
+export const OFFICE_AREAS = ["roster", "missions", "inbox", "schedules", "connections", "automation", "enterprise", "email", "intelligence", "objectives", "records"] as const;
 export type OfficeArea = (typeof OFFICE_AREAS)[number];
 
 // An invalidation, never content: the page reads what it may read again. `version` is the account's office version
@@ -1194,8 +1534,11 @@ export const INTEGRATION_EVENTS = {
   SandboxFailed: 1,
   // An archived employee's desk, deleted by its owner, read back gone (ADR 0061).
   SandboxDeleted: 1,
-  // An accepted assignment's workspace was published to its employee's desk (and its toolbox), or could not be.
+  // An accepted assignment's workspace was published to its employee's desk (and its toolbox), or could not be: kept
+  // for the owner (the desk could not take it), or not published (nothing was left to publish).
   DeskPublished: 1,
+  // The owner let a kept work tree go: it never reaches the desk, and its workspace goes (0.8.2).
+  DeskTreeLetGo: 1,
   EmployeeResourcesRevised: 1,
   ResourcesReserved: 1,
   RunWaitingForResources: 1,
@@ -1216,6 +1559,22 @@ export const INTEGRATION_EVENTS = {
   ClarificationEscalated: 1,
   ClarificationWithdrawn: 1,
   AssignmentAnswering: 1,
+  // (0.8.2) An approval was settled without its action running: rejected by the owner, or expired. What waits on it (an
+  // intake request, a delivery, a mail to send) ends -- its aggregate is the approval.
+  ApprovalSettled: 1,
+  // (0.8.2) The owner accepted a mission's result (its root assignment's hand-in, by id, revision and digest): the one
+  // fact whatever acts on an accepted outcome reads, with the mission's origin and template.
+  MissionCompleted: 1,
+  // (0.8.2) A person's review lifted the last security incident that held an employee from automated work: its queue
+  // moves (its aggregate is the employee).
+  SecurityHoldLifted: 1,
+  // (0.8.2, ADR 0065) Governed Autonomous Software Factory lifecycle events.
+  FactoryRequirementAccepted: 1,
+  FactoryOrderAuthorized: 1,
+  FactoryCheckpointRecorded: 1,
+  FactoryVerificationSettled: 1,
+  FactoryCapabilityActivated: 1,
+  FactoryExternalEffectSettled: 1,
 } as const;
 
 export type IntegrationEventType = keyof typeof INTEGRATION_EVENTS;
@@ -1227,7 +1586,7 @@ export interface IntegrationEvent {
   type: IntegrationEventType;
   schemaVersion: number;
   accountId: string;
-  aggregateType: "office" | "department" | "employee" | "sandbox" | "mission" | "assignment" | "run" | "schedule" | "delivery" | "connection" | "budget" | "appointment" | "delegation" | "clarification" | "conversation";
+  aggregateType: "office" | "department" | "employee" | "sandbox" | "mission" | "assignment" | "run" | "schedule" | "delivery" | "connection" | "budget" | "appointment" | "delegation" | "clarification" | "conversation" | "approval" | "factory_requirement" | "factory_order" | "factory_capability" | "factory_effect";
   aggregateId: string;
   aggregateVersion: number;
   // The order of events one save produced.
@@ -1336,17 +1695,20 @@ export function checkCreateDepartment(body: unknown): Checked<CreateDepartmentRe
 
 export function checkUpdateDepartment(body: unknown): Checked<UpdateDepartmentRequest> {
   if (!isRecord(body)) return NOT_OBJECT;
-  const errors = unknownFields(body, ["name", "position", "defaults"]);
+  const errors = unknownFields(body, ["name", "position", "defaults", "responsibilities"]);
   const name = body.name === undefined ? undefined : line(body.name, WORKFORCE_LIMITS.nameLength);
   if (name === null) errors.push(`name must be 1-${WORKFORCE_LIMITS.nameLength} printable characters`);
   if (body.position !== undefined && (!Number.isInteger(body.position) || (body.position as number) < 0 || (body.position as number) > 999)) errors.push("position must be 0-999");
   const defaults = body.defaults === undefined ? undefined : checkExecutionDefaults(body.defaults);
   if (defaults !== undefined && !defaults.ok) errors.push(...defaults.errors);
-  if (body.name === undefined && body.position === undefined && body.defaults === undefined) errors.push("nothing to change: send name, position or defaults");
+  const responsibilities = body.responsibilities === undefined ? undefined : typeof body.responsibilities === "string" && body.responsibilities.length <= WORKFORCE_LIMITS.responsibilitiesLength && !CONTROL.test(body.responsibilities) ? body.responsibilities.trim() : null;
+  if (responsibilities === null) errors.push(`responsibilities must be text of at most ${WORKFORCE_LIMITS.responsibilitiesLength} characters`);
+  if (body.name === undefined && body.position === undefined && body.defaults === undefined && body.responsibilities === undefined) errors.push("nothing to change: send name, position, defaults or responsibilities");
   return checked(errors, () => ({
     ...(name !== undefined ? { name: name as string } : {}),
     ...(body.position !== undefined ? { position: body.position as number } : {}),
     ...(defaults !== undefined && defaults.ok ? { defaults: defaults.value } : {}),
+    ...(typeof responsibilities === "string" ? { responsibilities } : {}),
   }));
 }
 
@@ -1721,9 +2083,207 @@ export function checkResolveDelivery(body: unknown): Checked<ResolveDeliveryRequ
   if (!isRecord(body)) return NOT_OBJECT;
   const errors = unknownFields(body, ["outcome", "reason"]);
   const reason = text(body.reason, WORKFORCE_LIMITS.noteLength);
-  if (body.outcome !== "delivered" && body.outcome !== "resend") errors.push("outcome must be delivered or resend");
-  if (reason === null) errors.push("reason says how this is known: it is recorded");
-  return checked(errors, () => ({ outcome: body.outcome as "delivered" | "resend", reason: reason as string }));
+  if (!(DELIVERY_OUTCOMES as readonly unknown[]).includes(body.outcome)) errors.push(`outcome must be one of ${DELIVERY_OUTCOMES.join(", ")}`);
+  if (reason === null) errors.push("reason says why: it is recorded");
+  return checked(errors, () => ({ outcome: body.outcome as DeliveryOutcome, reason: reason as string }));
+}
+
+// ---- mission templates: their documents, input schemas and inputs ----------------------------------------------------
+
+const FIELD_NAME = /^[A-Za-z][A-Za-z0-9_]{0,63}$/;
+// An unpaired surrogate is not text (PostgreSQL refuses it in JSON).
+const LONE_SURROGATE = /\p{Cs}/u;
+const FIELD_KEYWORDS: Record<TemplateFieldType, readonly string[]> = {
+  string: ["type", "description", "minLength", "maxLength", "enum"],
+  number: ["type", "description", "minimum", "maximum"],
+  integer: ["type", "description", "minimum", "maximum"],
+  boolean: ["type", "description"],
+};
+
+// UTF-8 bytes of a string (no TextEncoder here: the contracts are typed without a DOM or Node library).
+export const utf8Length = (s: string): number => {
+  let n = 0;
+  for (const ch of s) {
+    const c = ch.codePointAt(0) as number;
+    n += c < 0x80 ? 1 : c < 0x800 ? 2 : c < 0x10000 ? 3 : 4;
+  }
+  return n;
+};
+
+const isLength = (v: unknown): v is number => Number.isInteger(v) && (v as number) >= 0 && (v as number) <= TEMPLATE_LIMITS.stringLength;
+
+function stringFieldOf(name: string, f: Record<string, unknown>, errors: string[]): Pick<TemplateInputField, "minLength" | "maxLength" | "enum"> {
+  const out: Pick<TemplateInputField, "minLength" | "maxLength" | "enum"> = {};
+  if (f.minLength !== undefined) {
+    if (isLength(f.minLength)) out.minLength = f.minLength;
+    else errors.push(`${name}.minLength must be a whole number 0-${TEMPLATE_LIMITS.stringLength}`);
+  }
+  if (f.maxLength !== undefined) {
+    if (isLength(f.maxLength) && f.maxLength >= 1) out.maxLength = f.maxLength;
+    else errors.push(`${name}.maxLength must be a whole number 1-${TEMPLATE_LIMITS.stringLength}`);
+  }
+  if (out.minLength !== undefined && out.maxLength !== undefined && out.minLength > out.maxLength) errors.push(`${name}.minLength is more than its maxLength`);
+  if (f.enum !== undefined) {
+    const values = Array.isArray(f.enum) && f.enum.length >= 1 && f.enum.length <= TEMPLATE_LIMITS.enumValues ? f.enum.map((v) => line(v, TEMPLATE_LIMITS.enumLength)) : null;
+    if (values === null || values.some((v, i) => v === null || v !== (f.enum as unknown[])[i]) || new Set(values).size !== values.length) errors.push(`${name}.enum must be 1-${TEMPLATE_LIMITS.enumValues} different values, each a line of at most ${TEMPLATE_LIMITS.enumLength} characters`);
+    else out.enum = values as string[];
+  }
+  return out;
+}
+
+function numberFieldOf(name: string, f: Record<string, unknown>, integer: boolean, errors: string[]): Pick<TemplateInputField, "minimum" | "maximum"> {
+  const out: Pick<TemplateInputField, "minimum" | "maximum"> = {};
+  const bound = (v: unknown): v is number => typeof v === "number" && (integer ? Number.isSafeInteger(v) : Number.isFinite(v));
+  for (const k of ["minimum", "maximum"] as const) {
+    if (f[k] === undefined) continue;
+    if (bound(f[k])) out[k] = f[k];
+    else errors.push(`${name}.${k} must be ${integer ? "a whole number" : "a number"}`);
+  }
+  if (out.minimum !== undefined && out.maximum !== undefined && out.minimum > out.maximum) errors.push(`${name}.minimum is more than its maximum`);
+  return out;
+}
+
+function fieldOf(name: string, f: unknown, errors: string[]): TemplateInputField | null {
+  if (!isRecord(f) || !(TEMPLATE_FIELD_TYPES as readonly unknown[]).includes(f.type)) {
+    errors.push(`${name} must be { type: ${TEMPLATE_FIELD_TYPES.join(" | ")}, ... }`);
+    return null;
+  }
+  const type = f.type as TemplateFieldType;
+  const stray = Object.keys(f).filter((k) => !FIELD_KEYWORDS[type].includes(k));
+  if (stray.length > 0) errors.push(`${name}: a ${type} field takes only ${FIELD_KEYWORDS[type].join(", ")} (not ${stray.slice(0, 5).join(", ")})`);
+  const description = f.description === undefined ? undefined : text(f.description, TEMPLATE_LIMITS.descriptionLength);
+  if (description === null) errors.push(`${name}.description must be 1-${TEMPLATE_LIMITS.descriptionLength} characters`);
+  const rest = type === "string" ? stringFieldOf(name, f, errors) : type === "boolean" ? {} : numberFieldOf(name, f, type === "integer", errors);
+  return { type, ...(description !== undefined && description !== null ? { description } : {}), ...rest };
+}
+
+// The input a template takes, held to the subset of JSON Schema it may use (the object's fields: strings, numbers,
+// integers and booleans, bounded; no pattern, format, reference or nesting; nothing else accepted).
+export function checkTemplateInputSchema(v: unknown): Checked<TemplateInputSchema> {
+  if (!isRecord(v)) return { ok: false, errors: ["inputSchema must be { type: object, properties, required, additionalProperties: false }"] };
+  const errors = unknownFields(v, ["type", "properties", "required", "additionalProperties"]).map((e) => `inputSchema: ${e}`);
+  if (v.type !== "object") errors.push("inputSchema.type must be object");
+  if (v.additionalProperties !== undefined && v.additionalProperties !== false) errors.push("inputSchema.additionalProperties must be false: a template takes only the fields it names");
+  const properties: Record<string, TemplateInputField> = {};
+  const given = v.properties === undefined ? {} : v.properties;
+  if (!isRecord(given) || Object.keys(given).length > TEMPLATE_LIMITS.fields) errors.push(`inputSchema.properties must name at most ${TEMPLATE_LIMITS.fields} fields`);
+  else
+    for (const [name, f] of Object.entries(given)) {
+      if (!FIELD_NAME.test(name)) {
+        errors.push(`inputSchema.properties: a field's name is a letter, then letters, digits or underscores (at most 64)`);
+        continue;
+      }
+      const field = fieldOf(`inputSchema.properties.${name}`, f, errors);
+      if (field !== null) properties[name] = field;
+    }
+  const required = v.required === undefined ? [] : v.required;
+  if (!Array.isArray(required) || required.some((r) => typeof r !== "string" || !Object.hasOwn(properties, r)) || new Set(required).size !== required.length) errors.push("inputSchema.required must name fields of its properties, each once");
+  return checked(errors, () => ({ type: "object" as const, properties, required: [...(required as string[])], additionalProperties: false as const }));
+}
+
+// Why a value is not one a field takes (null: it is). It never repeats the value.
+function valueProblem(f: TemplateInputField, value: unknown): string | null {
+  if (f.type === "boolean") return typeof value === "boolean" ? null : "must be true or false";
+  if (f.type === "number" || f.type === "integer") {
+    const ok = typeof value === "number" && (f.type === "integer" ? Number.isSafeInteger(value) : Number.isFinite(value));
+    if (!ok) return f.type === "integer" ? "must be a whole number" : "must be a number";
+    if (f.minimum !== undefined && (value as number) < f.minimum) return `must be at least ${f.minimum}`;
+    if (f.maximum !== undefined && (value as number) > f.maximum) return `must be at most ${f.maximum}`;
+    return null;
+  }
+  if (typeof value !== "string") return "must be text";
+  if (CONTROL.test(value) || LONE_SURROGATE.test(value)) return "must be text without control characters";
+  const max = f.maxLength ?? TEMPLATE_LIMITS.stringLength;
+  if (value.length < (f.minLength ?? 0) || value.length > max) return `must be ${f.minLength ?? 0}-${max} characters`;
+  if (f.enum !== undefined && !f.enum.includes(value)) return `must be one of the template's values (${f.enum.slice(0, 10).join(", ")}${f.enum.length > 10 ? ", ..." : ""})`;
+  return null;
+}
+
+// An input, held to its template's schema: an object of the fields it names (null or absent: not given), each of the
+// field's type and bounds, every required one given, nothing else -- and at most TEMPLATE_LIMITS.inputBytes as JSON.
+// What it answers names fields, never a value.
+export function checkTemplateInput(schema: TemplateInputSchema, v: unknown): Checked<TemplateInput> {
+  if (!isRecord(v)) return { ok: false, errors: ["the input must be a JSON object of the template's fields"] };
+  const errors: string[] = [];
+  const unknown = Object.keys(v).filter((k) => !Object.hasOwn(schema.properties, k));
+  if (unknown.length > 0) errors.push(`the template's input has no ${unknown.every((k) => FIELD_NAME.test(k)) ? unknown.slice(0, 5).join(", ") : "such fields"} (it takes ${Object.keys(schema.properties).join(", ") || "no fields"})`);
+  const input: TemplateInput = {};
+  for (const [name, field] of Object.entries(schema.properties)) {
+    const value = Object.hasOwn(v, name) ? v[name] : undefined;
+    if (value === undefined || value === null) {
+      if (schema.required.includes(name)) errors.push(`${name} is required`);
+      continue;
+    }
+    const problem = valueProblem(field, value);
+    if (problem !== null) errors.push(`${name} ${problem}`);
+    else input[name] = value as string | number | boolean;
+  }
+  if (errors.length === 0 && utf8Length(JSON.stringify(input)) > TEMPLATE_LIMITS.inputBytes) errors.push(`the input is larger than ${TEMPLATE_LIMITS.inputBytes} bytes as JSON`);
+  return checked(errors, () => input);
+}
+
+export function checkMissionTemplateDocument(v: unknown): Checked<MissionTemplateDocument> {
+  if (!isRecord(v)) return { ok: false, errors: ["document must be a JSON object"] };
+  const errors = unknownFields(v, ["title", "goal", "target", "deliverables", "acceptanceCriteria", "priority", "deadlineHours", "workspaceId", "sourceRevisionIds", "inputSchema", "destinationIds"]).map((e) => `document: ${e}`);
+  const title = line(v.title, WORKFORCE_LIMITS.titleLength);
+  const goal = text(v.goal, WORKFORCE_LIMITS.goalLength);
+  const target = targetOf(v.target, undefined, errors);
+  const deliverables = deliverablesOf(v.deliverables ?? [], errors);
+  const criteria = lines(v.acceptanceCriteria ?? [], WORKFORCE_LIMITS.listItems, WORKFORCE_LIMITS.itemLength);
+  const sources = v.sourceRevisionIds ?? [];
+  const destinations = v.destinationIds ?? [];
+  const schema = checkTemplateInputSchema(v.inputSchema ?? { type: "object", properties: {}, required: [], additionalProperties: false });
+  if (title === null) errors.push(`document.title must be 1-${WORKFORCE_LIMITS.titleLength} printable characters`);
+  if (goal === null) errors.push(`document.goal must be 1-${WORKFORCE_LIMITS.goalLength} characters`);
+  if (criteria === null) errors.push("document.acceptanceCriteria must be a short list of short lines");
+  if (v.priority !== undefined && (!Number.isInteger(v.priority) || (v.priority as number) < 0 || (v.priority as number) > 9)) errors.push("document.priority must be 0-9");
+  if (v.deadlineHours !== undefined && v.deadlineHours !== null && (!Number.isInteger(v.deadlineHours) || (v.deadlineHours as number) < 1 || (v.deadlineHours as number) > TEMPLATE_LIMITS.deadlineHours)) errors.push(`document.deadlineHours must be 1-${TEMPLATE_LIMITS.deadlineHours} hours, or null`);
+  if (!optionalId(v.workspaceId)) errors.push("document.workspaceId must be a research workspace id or null");
+  if (!Array.isArray(sources) || sources.length > WORKFORCE_LIMITS.sources || !sources.every(isWorkforceId)) errors.push(`document.sourceRevisionIds must be at most ${WORKFORCE_LIMITS.sources} revision ids`);
+  else if (sources.length > 0 && (v.workspaceId === undefined || v.workspaceId === null)) errors.push("document.sourceRevisionIds needs the workspaceId they belong to");
+  if (!Array.isArray(destinations) || destinations.length > TEMPLATE_LIMITS.destinations || !destinations.every(isWorkforceId)) errors.push(`document.destinationIds must be at most ${TEMPLATE_LIMITS.destinations} destination ids`);
+  else if (new Set(destinations).size !== destinations.length) errors.push("document.destinationIds names a destination twice");
+  if (!schema.ok) errors.push(...schema.errors);
+  if (errors.length === 0 && utf8Length(JSON.stringify(v)) > TEMPLATE_LIMITS.documentBytes) errors.push(`the document is larger than ${TEMPLATE_LIMITS.documentBytes} bytes as JSON`);
+  return checked(errors, () => ({
+    title: title as string,
+    goal: goal as string,
+    target: target as MissionTarget,
+    deliverables,
+    acceptanceCriteria: criteria as string[],
+    priority: (v.priority as number | undefined) ?? 5,
+    deadlineHours: (v.deadlineHours as number | null | undefined) ?? null,
+    workspaceId: (v.workspaceId as string | null | undefined) ?? null,
+    sourceRevisionIds: [...new Set(sources as string[])],
+    inputSchema: (schema as { ok: true; value: TemplateInputSchema }).value,
+    destinationIds: destinations as string[],
+  }));
+}
+
+export function checkCreateMissionTemplate(body: unknown): Checked<CreateMissionTemplateRequest> {
+  if (!isRecord(body)) return NOT_OBJECT;
+  const errors = unknownFields(body, ["name", "document"]);
+  const name = line(body.name, TEMPLATE_LIMITS.nameLength);
+  if (name === null) errors.push(`name must be 1-${TEMPLATE_LIMITS.nameLength} printable characters`);
+  const document = checkMissionTemplateDocument(body.document);
+  if (!document.ok) errors.push(...document.errors);
+  return checked(errors, () => ({ name: name as string, document: (document as { ok: true; value: MissionTemplateDocument }).value }));
+}
+
+export function checkUpdateMissionTemplate(body: unknown): Checked<UpdateMissionTemplateRequest> {
+  if (!isRecord(body)) return NOT_OBJECT;
+  const errors = unknownFields(body, ["name", "document", "state"]);
+  const name = body.name === undefined ? undefined : line(body.name, TEMPLATE_LIMITS.nameLength);
+  if (name === null) errors.push(`name must be 1-${TEMPLATE_LIMITS.nameLength} printable characters`);
+  const document = body.document === undefined ? undefined : checkMissionTemplateDocument(body.document);
+  if (document !== undefined && !document.ok) errors.push(...document.errors);
+  if (body.state !== undefined && !(MISSION_TEMPLATE_STATES as readonly unknown[]).includes(body.state)) errors.push(`state must be one of ${MISSION_TEMPLATE_STATES.join(", ")}`);
+  if (name === undefined && document === undefined && body.state === undefined) errors.push("send a name, a document or a state to change");
+  return checked(errors, () => ({
+    ...(name !== undefined && name !== null ? { name } : {}),
+    ...(document !== undefined && document.ok ? { document: document.value } : {}),
+    ...(body.state !== undefined ? { state: body.state as MissionTemplateState } : {}),
+  }));
 }
 
 // `If-Match: "7"` (or 7): the version a change was made against. Null: absent or not a version.
@@ -1936,4 +2496,52 @@ export function checkHandOver(body: unknown): Checked<{ employeeId: string; reas
   const reason = body.reason === undefined ? "" : text(body.reason, 1000, true);
   if (reason === null) errors.push("reason must be at most 1000 printable characters");
   return checked(errors, () => ({ employeeId: body.employeeId as string, reason: reason as string }));
+}
+
+// WHAT ORBIT WEB GAVE UP ON (0.8.2): an event a consumer of the office could not handle after its last attempt, and a
+// background job that failed every try -- each kept with its reason, and tried again only by the account's owner.
+//   GET  /api/office/dead-letters           the account's, newest first
+//   POST /api/office/dead-letters/requeue   one of them tried again (recorded on the account's chain)
+export interface DeadDeliveryView {
+  consumerId: string;
+  eventId: string;
+  eventType: string;
+  missionId: string | null;
+  attempts: number;
+  error: string | null;
+  failedAt: string;
+}
+
+export interface DeadJobView {
+  id: string;
+  kind: string;
+  attempts: number;
+  error: string | null;
+  createdAt: string;
+  failedAt: string;
+}
+
+export interface DeadLetters {
+  deliveries: DeadDeliveryView[];
+  jobs: DeadJobView[];
+}
+
+export type RequeueDeadLetterRequest = { kind: "delivery"; consumerId: string; eventId: string } | { kind: "job"; jobId: string };
+
+const CONSUMER_ID = /^[a-z][a-z0-9_.-]{0,63}$/;
+
+export function checkRequeueDeadLetter(body: unknown): Checked<RequeueDeadLetterRequest> {
+  if (!isRecord(body)) return NOT_OBJECT;
+  if (body.kind === "delivery") {
+    const errors = unknownFields(body, ["kind", "consumerId", "eventId"]);
+    if (typeof body.consumerId !== "string" || !CONSUMER_ID.test(body.consumerId)) errors.push("consumerId must be a consumer's name");
+    if (!isWorkforceId(body.eventId)) errors.push("eventId must be an event's id");
+    return checked(errors, () => ({ kind: "delivery", consumerId: body.consumerId as string, eventId: body.eventId as string }));
+  }
+  if (body.kind === "job") {
+    const errors = unknownFields(body, ["kind", "jobId"]);
+    if (!isWorkforceId(body.jobId)) errors.push("jobId must be a job's id");
+    return checked(errors, () => ({ kind: "job", jobId: body.jobId as string }));
+  }
+  return { ok: false, errors: ['kind must be "delivery" or "job"'] };
 }

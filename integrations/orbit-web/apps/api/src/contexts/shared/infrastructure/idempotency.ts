@@ -46,7 +46,23 @@ export class Idempotency {
     return { status: Number(row.status_code), body: row.response };
   }
 
-  // Keeps the answer of this request under its key (in the command's transaction, or after a refusal in one of its own).
+  // A REFUSAL as the answer to this key: kept once the outermost transaction it was refused in ended (so the rollback of
+  // the work around it does not take it back), and never over an answer the key already has -- a request under the same
+  // key that ran in between and was answered is what the key answers.
+  async refused(scope: IdempotencyScope, request: unknown, answer: StoredAnswer): Promise<void> {
+    await this.db.afterEnd(async () => {
+      const now = Date.now();
+      await this.db.query(
+        `INSERT INTO workforce.idempotency_keys AS k (account_id, actor, operation, key, request_digest, status_code, response, created_at, expires_at)
+         VALUES ($1, $2, $3, $4, $5, $6, $7::jsonb, $8, $9)
+         ON CONFLICT (account_id, actor, operation, key) DO UPDATE SET request_digest = excluded.request_digest, status_code = excluded.status_code, response = excluded.response, created_at = excluded.created_at, expires_at = excluded.expires_at
+         WHERE k.expires_at <= now()`,
+        [scope.orbitId, scope.actor, scope.operation, scope.key, requestDigest(request), answer.status, jsonParam(answer.body), new Date(now).toISOString(), new Date(now + IDEMPOTENCY_TTL_HOURS * 3600_000).toISOString()],
+      );
+    });
+  }
+
+  // Keeps the answer of this request under its key, in the command's transaction (after `begin`, under its lock).
   async complete(scope: IdempotencyScope, request: unknown, answer: StoredAnswer): Promise<void> {
     const now = Date.now();
     await this.db.query(

@@ -1,7 +1,6 @@
 // VIRTUAL WORKPLACE PREFERENCES, ACCENTS, AVATAR PALETTES, ELAPSED HELPERS & OPTIONAL CHIME:
 // Keeps user-chosen studio settings (density, sound opt-in, collapsed rooms, custom room colors, avatar outfit/hair/accessory)
 // safely in localStorage with live cross-component sync, plus pure helpers shared across Floor, List, Spotlight, and Employee pages.
-import type { EmployeeCard } from "@orbit-web/contracts";
 import { useCallback, useEffect, useState } from "react";
 
 export type FloorDensity = "cozy" | "compact";
@@ -20,6 +19,15 @@ export interface FloorPrefs {
   density: FloorDensity;
   soundEnabled: boolean;
   pulseOpen: boolean;
+  // The floor's motion stopped (walkers, desk animations): a person's choice, kept; it never touches anybody's work.
+  animationPaused: boolean;
+  // The illustrated floor: available employees stroll to the Pantry and back. Off (the default), every walker stands
+  // where the records put its employee, and nothing moves unless a record moved.
+  illustrative: boolean;
+  // Single-key shortcuts on the Workforce page (WCAG 2.1.4: a person can turn them off).
+  shortcuts: boolean;
+  // Changes of the office's summary said to a screen reader (a polite live region).
+  announce: boolean;
   collapsedRooms: Record<string, boolean>;
   deptAccents: Record<string, number>;
   avatarStyles: Record<string, AvatarCustomization>;
@@ -64,6 +72,10 @@ export const DEFAULT_FLOOR_PREFS: FloorPrefs = {
   density: "cozy",
   soundEnabled: false,
   pulseOpen: false,
+  animationPaused: false,
+  illustrative: false,
+  shortcuts: true,
+  announce: true,
   collapsedRooms: {},
   deptAccents: {},
   avatarStyles: {},
@@ -95,6 +107,10 @@ export function readFloorPrefs(): FloorPrefs {
       density: parsed.density === "compact" ? "compact" : "cozy",
       soundEnabled: parsed.soundEnabled === true,
       pulseOpen: parsed.pulseOpen === true,
+      animationPaused: parsed.animationPaused === true,
+      illustrative: parsed.illustrative === true,
+      shortcuts: parsed.shortcuts !== false,
+      announce: parsed.announce !== false,
       collapsedRooms: parsed.collapsedRooms && typeof parsed.collapsedRooms === "object" ? parsed.collapsedRooms : {},
       deptAccents: parsed.deptAccents && typeof parsed.deptAccents === "object" ? parsed.deptAccents : {},
       avatarStyles: parsed.avatarStyles && typeof parsed.avatarStyles === "object" ? parsed.avatarStyles : {},
@@ -140,6 +156,10 @@ export function useFloorPrefs() {
   );
   const toggleSound = useCallback(() => update((p) => ({ ...p, soundEnabled: !p.soundEnabled })), [update]);
   const togglePulse = useCallback(() => update((p) => ({ ...p, pulseOpen: !p.pulseOpen })), [update]);
+  const toggleAnimation = useCallback(() => update((p) => ({ ...p, animationPaused: !p.animationPaused })), [update]);
+  const toggleIllustrative = useCallback(() => update((p) => ({ ...p, illustrative: !p.illustrative })), [update]);
+  const toggleShortcuts = useCallback(() => update((p) => ({ ...p, shortcuts: !p.shortcuts })), [update]);
+  const toggleAnnounce = useCallback(() => update((p) => ({ ...p, announce: !p.announce })), [update]);
   const toggleRoomCollapsed = useCallback(
     (deptKey: string) =>
       update((p) => ({ ...p, collapsedRooms: { ...p.collapsedRooms, [deptKey]: !p.collapsedRooms[deptKey] } })),
@@ -166,17 +186,7 @@ export function useFloorPrefs() {
     [update],
   );
 
-  return { prefs, toggleDensity, toggleSound, togglePulse, toggleRoomCollapsed, cycleDeptAccent, setAvatarStyle };
-}
-
-export function needsAttention(e: EmployeeCard): boolean {
-  return (
-    e.workLabel === "waiting_review" ||
-    e.workLabel === "waiting_info" ||
-    e.workLabel === "waiting_resources" ||
-    e.workLabel === "not_ready" ||
-    e.connectionWarning !== null
-  );
+  return { prefs, toggleDensity, toggleSound, togglePulse, toggleAnimation, toggleIllustrative, toggleShortcuts, toggleAnnounce, toggleRoomCollapsed, cycleDeptAccent, setAvatarStyle };
 }
 
 export function formatElapsed(iso: string | null | undefined, nowMs: number = Date.now()): string | null {

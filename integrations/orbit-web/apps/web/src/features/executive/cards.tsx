@@ -210,7 +210,7 @@ export function MissionProposalCard({ conversationId, message, canAssign, onGive
           <Textarea value={deliverables} onChange={(_, d) => setDeliverables(d.value)} rows={2} />
         </Field>
         <Field label={t("executive.proposal.fieldCriteria")}>
-          <Textarea value={criteria} onChange={(_, d) => setCriteria(d.value)} rows={2} />
+          <Textarea value={criteria} onChange={(_, d) => setCriteria(d.value)} rows={Math.min(8, Math.max(4, criteria.split("\n").length + 1))} />
         </Field>
       </div>
       {p.deadline !== null && (

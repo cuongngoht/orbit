@@ -1459,11 +1459,33 @@ function AssignmentTreeItem({
                 {t("office.mission.runDetailLabel", { detail: extraRunDetail })}
               </Text>
             )}
-            {runAlert && (
-              <div>
-                <Link as="button" onClick={() => onInspectRun(a.id)} style={{ fontSize: tokens.fontSizeBase200 }}>
-                  {t("office.mission.inspectRunAction")}
-                </Link>
+            {(runAlert || (part && isAttention && (c.commands.includes("retry") || c.commands.includes("resume") || c.repin))) && (
+              <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: "8px", marginTop: "4px" }}>
+                {part && isAttention && c.commands.includes("retry") && (
+                  <Button size="small" appearance="primary" disabled={c.act.busy} onClick={() => void c.run("retry")}>
+                    {t("office.mission.action.retry")}
+                  </Button>
+                )}
+                {part && isAttention && c.commands.includes("resume") && (
+                  <Button size="small" appearance="primary" disabled={c.act.busy} onClick={() => void c.run("resume")}>
+                    {t("office.mission.action.resume")}
+                  </Button>
+                )}
+                {part && isAttention && c.repin && (
+                  <Button size="small" appearance="secondary" disabled={c.act.busy} onClick={() => c.setDialog("repin")}>
+                    {t("office.mission.action.repin")}
+                  </Button>
+                )}
+                {part && isAttention && (
+                  <Link as="button" onClick={() => go("employee", a.employeeId)} style={{ fontSize: tokens.fontSizeBase200 }}>
+                    {t("office.mission.openEmployeeProfile", { name: a.employeeName })}
+                  </Link>
+                )}
+                {runAlert && (
+                  <Link as="button" onClick={() => onInspectRun(a.id)} style={{ fontSize: tokens.fontSizeBase200 }}>
+                    {t("office.mission.inspectRunAction")}
+                  </Link>
+                )}
               </div>
             )}
             {showDetails && (

@@ -69,7 +69,7 @@ export interface GrantedHandoffInput {
   digest: string;
   summary: string;
   mode: "summary" | "full";
-  origin: "share" | "supervision";
+  origin: "mission" | "share" | "supervision";
   ref: string | null;
   artifacts: { name: string; sha256: string }[];
 }

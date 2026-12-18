@@ -28,6 +28,7 @@ import { MANAGED_REPOSITORIES } from "./execution/application/managed-repositori
 import { MISSION_REPOSITORIES } from "./work/application/mission-repositories.port.js";
 import { SECURITY_HOLDS } from "./work/application/security-holds.port.js";
 import { FACTORY_VERIFICATION_GATE } from "./work/application/factory-verification-gate.port.js";
+import { FACTORY_TRANSFERRED_RECORDS } from "./work/application/factory-transferred-records.port.js";
 import { RuntimeSecurityIngestion } from "./runtime-security/application/ingestion.service.js";
 import { RuntimeSecurityService } from "./runtime-security/application/runtime-security.service.js";
 import { SecurityRepository } from "./runtime-security/infrastructure/security.repository.js";
@@ -203,6 +204,7 @@ import { DefaultExternalEffectDriver, EXTERNAL_EFFECT_DRIVER, EXTERNAL_EFFECT_FA
 import { FactoryMetricsService } from "./factory/application/factory-metrics.service.js";
 import { FactoryOrchestratorService } from "./factory/application/factory-orchestrator.service.js";
 import { FactoryPrGateAdapter } from "./factory/application/factory-pr-gate.adapter.js";
+import { FactoryTransferredRecordsAdapter } from "./factory/application/factory-transferred-records.adapter.js";
 import { FactoryProvisioningService } from "./factory/application/factory-provisioning.service.js";
 import { FactoryRequirementsService, FACTORY_TRANSFER_FAULT } from "./factory/application/factory-requirements.service.js";
 import { FactoryVerifierService } from "./factory/application/factory-verifier.service.js";
@@ -377,6 +379,7 @@ const PROVIDERS: Provider[] = [
   FactoryVerifierService,
   FactoryWorkflowToolsService,
   FactoryPrGateAdapter,
+  FactoryTransferredRecordsAdapter,
   CapabilityFactoryService,
   RuntimeSelectorService,
   ExternalEffectsService,
@@ -411,6 +414,8 @@ export class OfficeModule {
       ...(bound.has(SECURITY_HOLDS) ? [] : [{ provide: SECURITY_HOLDS, useExisting: SecurityRepository }]),
       // Independent verification gate enforced on both Factory handoffs and owner acceptances (ADR 0065 §§14, 17).
       ...(bound.has(FACTORY_VERIFICATION_GATE) ? [] : [{ provide: FACTORY_VERIFICATION_GATE, useExisting: FactoryVerifierService }]),
+      // Governed staging of accepted Company Records explicitly transferred with a Software Work Order (ADR 0065 §6).
+      ...(bound.has(FACTORY_TRANSFERRED_RECORDS) ? [] : [{ provide: FACTORY_TRANSFERRED_RECORDS, useExisting: FactoryTransferredRecordsAdapter }]),
       ...(bound.has(EXTERNAL_EFFECT_DRIVER) ? [] : [{ provide: EXTERNAL_EFFECT_DRIVER, useFactory: () => new DefaultExternalEffectDriver() }]),
       ...(bound.has(EXTERNAL_EFFECT_FAULT) ? [] : [{ provide: EXTERNAL_EFFECT_FAULT, useValue: null }]),
       // The mailbox providers this installation registered Orbit Web with (a test binds fakes).

@@ -348,6 +348,28 @@ describe("a team's mission", () => {
     expect(runTab.textContent).toContain("tool calls 7");
     expect(runTab.textContent).toContain("exit 1");
   });
+
+  test("a blocked part surfaces inline Retry, Repin, and employee profile recovery actions directly on the mission tree", async () => {
+    const api = fakeApi()
+      .on("GET", `/api/missions/${MISSION_ID}`, () =>
+        teamMission({
+          part: {
+            employeeName: "Khoa",
+            state: "BLOCKED",
+            reason: "AI model quota reached (resets in 33h58m10s).",
+            waitingOn: "owner",
+            actions: ["retry", "pause", "hand_over", "repin", "cancel"],
+          },
+        }),
+      )
+      .on("POST", `/api/assignments/${PART_ID}/retry`, () => done(PART_ID));
+    show("overview");
+    const parts = await screen.findByRole("group", { name: "Parts of “Q3 team report”" });
+    expect(within(parts).getByRole("button", { name: "Repin…" })).toBeInTheDocument();
+    expect(within(parts).getByRole("button", { name: "Open Khoa's profile" })).toBeInTheDocument();
+    await userEvent.click(within(parts).getByRole("button", { name: "Retry" }));
+    await waitFor(() => expect(api.calls.some((c) => c.path === `/api/assignments/${PART_ID}/retry`)).toBe(true));
+  });
 });
 
 // The thread's own messages (a message's files are a list of their own inside it).

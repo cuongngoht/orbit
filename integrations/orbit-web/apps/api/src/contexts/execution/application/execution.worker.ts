@@ -41,6 +41,7 @@ import { systemActor, type Actor } from "../../shared/application/commands.js";
 import { DomainError } from "../../shared/domain.js";
 import { Outbox } from "../../shared/infrastructure/outbox.js";
 import { ConnectionsReader, usable, type ConnectionFacts } from "../../workforce/infrastructure/connections.reader.js";
+import { classifyCliFailure } from "../domain/run-failure.js";
 import { emptyFacts, promptOf, systemPromptOf, type StreamFacts, type UnnamedStep } from "../infrastructure/claude-employee.adapter.js";
 import { employeeNetworkOf, type EmployeeNetworkConfig } from "../infrastructure/employee-network.js";
 import { agyEmployeeAgent, CODEX_MODEL_FILE, EMPLOYEE_RUNTIMES, type EmployeeRuntime } from "../infrastructure/employee-runtimes.js";
@@ -826,9 +827,15 @@ export class ExecutionWorker implements OnApplicationBootstrap, OnModuleDestroy 
     if (w.exit.spawnError !== null) return { state: "failed", detail: `The AI CLI could not be started in the model plane (${w.exit.spawnError}).`, stoppedFor: null };
     const r = w.facts.result;
     if (w.exit.code === 0 && r !== null && !r.isError) return { state: "succeeded", detail: null, stoppedFor: null };
-    const why = r?.isError ? `the AI CLI reported an error (${r.subtype ?? "error"})${r.text ? `: ${r.text.slice(0, 300)}` : ""}` : w.exit.signal !== null ? `the AI CLI was stopped by ${w.exit.signal}` : `the AI CLI exited with code ${String(w.exit.code)}`;
-    const tail = redactSecrets(w.stderr.trim().split("\n").slice(-2).join(" ")).slice(0, 300);
-    return { state: "failed", detail: `${why}${tail ? ` (${tail})` : ""}.`, stoppedFor: null };
+    const classified = classifyCliFailure({
+      isError: r?.isError === true,
+      subtype: r?.subtype ?? null,
+      text: r?.text ?? null,
+      signal: w.exit.signal,
+      exitCode: w.exit.code,
+      stderrTail: redactSecrets(w.stderr.trim().split("\n").slice(-2).join(" ")),
+    });
+    return { state: "failed", detail: classified.detail, stoppedFor: null };
   }
 
   // ---- settling ---------------------------------------------------------------------------------------------------------

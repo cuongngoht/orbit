@@ -124,6 +124,12 @@ export class ResearchInputs {
     const handoffs = data.handoffs.flatMap((h): StagedInput[] => {
       const file = (prefix: string, name: string) => uniqueInputName(used, `${prefix}-${h.unitKey}-${name}`);
       if (h.origin === "supervision") return h.artifacts.map((a) => ({ name: file("unit", a.name), storePath: `artifact:${orbitId}/${a.sha256}`, origin: "supervision", ref: null, why: `what "${h.unitKey}" handed in (revision ${h.revision}) for your review` }));
+      if (h.origin === "mission") {
+        const why = `accepted Company Record "${h.unitKey}" (revision ${h.revision}), transferred with this mission`;
+        const summary: StagedInput = { name: file("record", "summary.md"), storePath: `handoff-summary:${orbitId}/${h.handoffId}`, origin: "mission", ref: null, why: `${why}: its summary` };
+        if (h.mode === "summary") return [summary];
+        return [summary, ...h.artifacts.map((a) => ({ name: file("record", a.name), storePath: `artifact:${orbitId}/${a.sha256}`, origin: "mission" as const, ref: null, why }))];
+      }
       const why = `"${h.unitKey}"'s accepted hand-in (revision ${h.revision}), shared by your lead`;
       const summary: StagedInput = { name: file("from", "summary.md"), storePath: `handoff-summary:${orbitId}/${h.handoffId}`, origin: "share", ref: h.ref, why: `${why}: its summary` };
       if (h.mode === "summary") return [summary];

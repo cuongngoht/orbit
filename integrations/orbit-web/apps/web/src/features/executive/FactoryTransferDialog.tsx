@@ -134,6 +134,7 @@ export interface FactoryTransferDialogProps {
   initialCriteria?: string;
   sourceMissionIds?: string[];
   sourceRecordIds?: string[];
+  sourceRecordTitles?: string[];
   onTransferred?: (result: FactoryTransferResult) => void;
 }
 
@@ -145,6 +146,7 @@ export function FactoryTransferDialog({
   initialCriteria = "Independently verified against pinned acceptance criteria",
   sourceMissionIds = [],
   sourceRecordIds = [],
+  sourceRecordTitles = [],
   onTransferred,
 }: FactoryTransferDialogProps) {
   const s = useStyles();
@@ -156,6 +158,7 @@ export function FactoryTransferDialog({
   const [bindingTouched, setBindingTouched] = useState(false);
   const [includeCitedRecords, setIncludeCitedRecords] = useState(true);
   const [deliveryTarget, setDeliveryTarget] = useState<DeliveryTarget>("LOCAL_VERIFIED");
+  const [targetTouched, setTargetTouched] = useState(false);
   const [note, setNote] = useState("");
   const [acceptedReq, setAcceptedReq] = useState<FactoryRequirementView | null>(null);
   const [busy, setBusy] = useState(false);
@@ -169,6 +172,11 @@ export function FactoryTransferDialog({
   const bindingList = bindings.data ?? [];
   const effectiveBindingId = bindingTouched ? bindingId : bindingId !== "" ? bindingId : bindingList.length === 1 ? (bindingList[0]?.id ?? "") : "";
   const selectedBinding = bindingList.find((b) => b.id === effectiveBindingId) ?? null;
+  const effectiveDeliveryTarget: DeliveryTarget = targetTouched
+    ? deliveryTarget
+    : selectedBinding !== null && supported.includes("PR_VERIFIED")
+      ? "PR_VERIFIED"
+      : deliveryTarget;
   const canTransfer =
     r !== null &&
     r.status === "READY" &&
@@ -177,7 +185,7 @@ export function FactoryTransferDialog({
     r.employeeId !== null &&
     r.appointmentId !== null &&
     r.slotRevision !== null &&
-    supported.includes(deliveryTarget);
+    supported.includes(effectiveDeliveryTarget);
 
   const handleAcceptRequirement = async () => {
     setBusy(true);
@@ -234,7 +242,7 @@ export function FactoryTransferDialog({
         projectBindingId: selectedBinding?.id ?? null,
         bindingRevision: selectedBinding?.revision ?? null,
         bindingDigest: selectedBinding?.digest ?? null,
-        deliveryTarget,
+        deliveryTarget: effectiveDeliveryTarget,
         expectedAssignee: {
           employeeId: r.employeeId!,
           appointmentId: r.appointmentId!,
@@ -318,7 +326,11 @@ export function FactoryTransferDialog({
                     <Textarea value={objective} onChange={(_, d) => setObjective(d.value)} rows={3} placeholder="Describe the approved software requirement..." />
                   </Field>
                   <Field label="Acceptance criteria (one per line)">
-                    <Textarea value={criteriaText} onChange={(_, d) => setCriteriaText(d.value)} rows={2} />
+                    <Textarea
+                      value={criteriaText}
+                      onChange={(_, d) => setCriteriaText(d.value)}
+                      rows={Math.min(8, Math.max(4, criteriaText.split("\n").length + 1))}
+                    />
                   </Field>
                   <Field label="Scope exclusions (one per line)">
                     <Textarea value={exclusionsText} onChange={(_, d) => setExclusionsText(d.value)} rows={2} />
@@ -346,7 +358,7 @@ export function FactoryTransferDialog({
                     <Checkbox
                       checked={includeCitedRecords}
                       onChange={(_, d) => setIncludeCitedRecords(d.checked === true)}
-                      label={`Link ${sourceRecordIds.length} cited accepted record(s) from this conversation as provenance`}
+                      label={`Link ${sourceRecordIds.length} cited accepted record(s) from this conversation (staged read-only in /input/)${sourceRecordTitles.length > 0 ? `: ${sourceRecordTitles.slice(0, 3).join(", ")}` : ""}`}
                     />
                   )}
                 </>
@@ -363,7 +375,7 @@ export function FactoryTransferDialog({
                     <div className={s.targetGrid} role="radiogroup" aria-label="Delivery target">
                       {ALL_DELIVERY_TARGETS.map((t) => {
                         const enabled = supported.includes(t);
-                        const selected = deliveryTarget === t;
+                        const selected = effectiveDeliveryTarget === t;
                         return (
                           <button
                             key={t}
@@ -372,7 +384,11 @@ export function FactoryTransferDialog({
                             aria-checked={selected}
                             aria-label={`${DELIVERY_TARGET_SHORT[t]} (${t})${!enabled ? " — disabled by account policy" : ""}`}
                             disabled={!enabled}
-                            onClick={() => enabled && setDeliveryTarget(t)}
+                            onClick={() => {
+                              if (!enabled) return;
+                              setTargetTouched(true);
+                              setDeliveryTarget(t);
+                            }}
                             className={mergeClasses(
                               s.targetCard,
                               selected && s.targetSelected,
@@ -427,16 +443,16 @@ export function FactoryTransferDialog({
                     </Text>
 
                     <Text size={200} className={s.muted}>Required checks</Text>
-                    <Text size={200}>{TARGET_REQUIRED_CHECKS[deliveryTarget]}</Text>
+                    <Text size={200}>{TARGET_REQUIRED_CHECKS[effectiveDeliveryTarget]}</Text>
 
                     <Text size={200} className={s.muted}>Resource ceiling</Text>
                     <Text size={200}>{r?.resourceStrategy ?? "MAX_AUTHORIZED"} (bounded by operator, account &amp; review holds)</Text>
 
                     <Text size={200} className={s.muted}>Approvals required</Text>
                     <Text size={200}>
-                      {deliveryTarget === "LOCAL_VERIFIED"
+                      {effectiveDeliveryTarget === "LOCAL_VERIFIED"
                         ? "Owner acceptance only (zero external writes)"
-                        : "Per-action owner governance approval on exact fingerprint before any external write/deploy"}
+                        : "Verified feature-branch PRs open automatically unless restricted in Governance policies; production deploys still require owner approval"}
                     </Text>
 
                     <Text size={200} className={s.muted}>Status</Text>

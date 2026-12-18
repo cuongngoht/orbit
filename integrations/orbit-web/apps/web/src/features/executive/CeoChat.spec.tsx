@@ -1,4 +1,4 @@
-import { act, fireEvent, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import type { ExecutiveConversationDetail, ExecutiveIntent, ExecutiveMessage, ExecutiveState, ExecutiveTurn } from "@orbit-web/contracts";
 import { describe, expect, test, vi } from "vitest";
 import type { Resource } from "../../hooks/useResource";
@@ -353,8 +353,13 @@ describe("what an answer is", () => {
     show(available, CONV);
     const btn = await screen.findByRole("button", { name: "Transfer to Software Factory…" });
     fireEvent.click(btn);
-    const linkCheckbox = (await screen.findByRole("checkbox", { name: /Link 1 cited accepted record/i })) as HTMLInputElement;
+    const dialog = await screen.findByRole("dialog");
+    const linkCheckbox = (await within(dialog).findByRole("checkbox", {
+      name: /Link 1 cited accepted record\(s\) from this conversation \(staged read-only in \/input\/\): cuong\.docx/i,
+    })) as HTMLInputElement;
     expect(linkCheckbox.checked).toBe(true);
+    const objectiveBox = within(dialog).getByPlaceholderText(/Describe the approved software requirement/i) as HTMLTextAreaElement;
+    expect(objectiveBox.value).toContain("cuong.docx");
   });
 });
 

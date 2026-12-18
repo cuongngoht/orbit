@@ -4,12 +4,13 @@
 // input a template's mission was given. Worked out again at every look -- staging, each
 // read of one of its inputs, the access watch -- so a share revoked or a part moved is seen at once. A lead's own sources
 // are its own grant, worked out the same way: a part of a part reads at most what its lead reads.
-import { Inject, Injectable } from "@nestjs/common";
+import { Inject, Injectable, Optional } from "@nestjs/common";
 import { WORKFORCE_LIMITS } from "@orbit-web/contracts";
 import { Db } from "../../../infra/db/db.js";
 import type { AttemptData, GrantedHandoffInput } from "../../execution/application/run-outcomes.port.js";
 import { grantOf, type DataGrant, type ShareFact } from "../domain/data-authorization.js";
 import { SourcesCheck } from "../infrastructure/sources.check.js";
+import { FACTORY_TRANSFERRED_RECORDS, type FactoryTransferredRecordsPort } from "./factory-transferred-records.port.js";
 
 interface AssignmentRow {
   id: string;
@@ -28,6 +29,7 @@ export class AttemptDataService {
   constructor(
     @Inject(Db) private readonly db: Db,
     @Inject(SourcesCheck) private readonly sources: SourcesCheck,
+    @Optional() @Inject(FACTORY_TRANSFERRED_RECORDS) private readonly transferredRecords: FactoryTransferredRecordsPort | null = null,
   ) {}
 
   async of(orbitId: string, assignmentId: string): Promise<AttemptData | null> {
@@ -41,7 +43,14 @@ export class AttemptDataService {
       return g === undefined ? [] : [{ ...p, origin: g.origin, ref: g.ref }];
     });
     const input = a.parentId === null && a.inputDigest !== null ? { missionId: a.missionId, digest: a.inputDigest } : null;
-    return { sources, handoffs: await this.handoffsOf(orbitId, grant), repositories: grant.repositories, withheld: grant.withheld, input };
+    const baseHandoffs = await this.handoffsOf(orbitId, grant);
+    const recordHandoffs =
+      a.parentId === null && this.transferredRecords !== null
+        ? await this.transferredRecords.recordsForAssignment(orbitId, assignmentId)
+        : [];
+    const seen = new Set(baseHandoffs.map((h) => h.handoffId));
+    const handoffs = [...baseHandoffs, ...recordHandoffs.filter((h) => !seen.has(h.handoffId))];
+    return { sources, handoffs, repositories: grant.repositories, withheld: grant.withheld, input };
   }
 
   // Every artifact hash belonging to any hand-in (any status) of this assignment's direct parts: used by the access

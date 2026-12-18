@@ -39,6 +39,7 @@ import { AppointmentRepository } from "../../workforce/infrastructure/appointmen
 import { DepartmentRepository, SandboxRepository } from "../../workforce/infrastructure/repositories.js";
 import { computeBindingDigest, computeRequirementDigest, computeTransferDigest } from "../domain/digests.js";
 import { targetSpecification } from "../domain/targets.js";
+import { formatTransferredRecordsBrief, normalizeTransferredRecordIds, type TransferredRecordSummary } from "../domain/transferred-records.js";
 import { FactoryRepository } from "../infrastructure/factory.repository.js";
 import { FactoryProvisioningService, SUPPORTED_FACTORY_TARGETS } from "./factory-provisioning.service.js";
 
@@ -379,6 +380,7 @@ export class FactoryRequirementsService {
               "5. VERIFIED LOCAL DELIVERY WITH TEST EVIDENCE: Do NOT push or propose remote PRs (`LOCAL_VERIFIED`). Write the required deliverables into `/output` and call `submit_handoff` once `factory_verify_candidate` returns `PASS`, clearly documenting the exact test commands run, pass/fail/skip counts, verified branch/commit/candidate tree SHA, and AC-by-AC test proof.",
             ]),
       ];
+      const referencedRecords = await this.loadTransferredRecordSummaries(orbitId, revision.sourceRecordIds);
       const missionGoal = [
         `Software Work Order ${orderId}`,
         `Requirement Digest: ${revision.digest}`,
@@ -390,6 +392,7 @@ export class FactoryRequirementsService {
         ...(revision.functionalRequirements.length > 0 ? ["", "Functional Requirements:", ...revision.functionalRequirements.map((x) => `- ${x}`)] : []),
         ...(revision.constraints.length > 0 ? ["", "Constraints:", ...revision.constraints.map((x) => `- ${x}`)] : []),
         ...(revision.exclusions.length > 0 ? ["", "Exclusions:", ...revision.exclusions.map((x) => `- ${x}`)] : []),
+        ...formatTransferredRecordsBrief(referencedRecords),
         ...lifecycleGuidance,
       ].join("\n");
 
@@ -595,5 +598,45 @@ export class FactoryRequirementsService {
         throw conflictWith("records_publication_pending", `Mandatory Records publication for ${id} is currently "${row.publication}": transfer stays unavailable until published.`);
       }
     }
+  }
+
+  private async loadTransferredRecordSummaries(orbitId: string, recordIds: readonly string[]): Promise<TransferredRecordSummary[]> {
+    const uniqueIds = normalizeTransferredRecordIds(recordIds);
+    if (uniqueIds.length === 0) return [];
+    const docs = await this.db.query(
+      `SELECT id, title, summary, excerpt
+         FROM records.documents
+        WHERE account_id = $1 AND id = ANY($2::uuid[]) AND publication = 'published' AND classification <> 'restricted'`,
+      [orbitId, uniqueIds],
+    );
+    if (docs.length === 0) return [];
+    const files = await this.db.query(
+      `SELECT document_id, name
+         FROM records.files
+        WHERE account_id = $1 AND document_id = ANY($2::uuid[])
+        ORDER BY name, id`,
+      [orbitId, docs.map((d) => String(d.id))],
+    );
+    const filesByDoc = new Map<string, string[]>();
+    for (const f of files) {
+      const id = String(f.document_id);
+      const list = filesByDoc.get(id) ?? [];
+      list.push(String(f.name));
+      filesByDoc.set(id, list);
+    }
+    const byId = new Map(docs.map((d) => [String(d.id), d]));
+    return uniqueIds.flatMap((id) => {
+      const d = byId.get(id);
+      if (d === undefined) return [];
+      return [
+        {
+          id,
+          title: String(d.title),
+          summary: String(d.summary ?? ""),
+          excerpt: d.excerpt === null || d.excerpt === undefined ? null : String(d.excerpt),
+          fileNames: filesByDoc.get(id) ?? [],
+        },
+      ];
+    });
   }
 }

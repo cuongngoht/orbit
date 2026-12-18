@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { describe, test } from "node:test";
-import { detectDisabledTestsInDiff, parseTestRunnerCounts, validateVerificationChecks } from "./sandbox-verifier.js";
+import { buildCleanArchiveScript, detectDisabledTestsInDiff, parseTestRunnerCounts, validateVerificationChecks } from "./sandbox-verifier.js";
 
 describe("factory sandbox verifier domain rules", () => {
   test("requires at least one build/typecheck check and one automated test check", () => {
@@ -111,5 +111,17 @@ describe("factory sandbox verifier domain rules", () => {
     const silent = parseTestRunnerCounts("unit_test", "done\n", "", 0);
     assert.equal(silent.detected, false);
     assert.equal(silent.passed, 0);
+  });
+
+  test("buildCleanArchiveScript prefers zero-copy hardlinks (cp -al) for node_modules so Turbopack builds stay inside archive root", () => {
+    const script = buildCleanArchiveScript({
+      gitDir: "/work/repos/Coffee/.git",
+      repoDir: "/work/repos/Coffee",
+      verifyAbs: "/work/.orbit-verify/abc123",
+      candidateCommit: "279aa56061c23c38e62d58adddf2e8f7b820f822",
+    });
+    assert.ok(script.includes('cp -al "$src/node_modules" "$dst/node_modules"'));
+    assert.ok(script.includes('rm -rf "$dst/node_modules"; ln -s "$src/node_modules" "$dst/node_modules"'));
+    assert.ok(script.includes('git --git-dir="/work/repos/Coffee/.git" archive --format=tar "279aa56061c23c38e62d58adddf2e8f7b820f822"'));
   });
 });

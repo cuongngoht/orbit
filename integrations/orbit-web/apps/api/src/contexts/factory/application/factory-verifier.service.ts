@@ -27,6 +27,7 @@ import type { RunToolScope } from "../../execution/application/connector-tools.p
 import { SANDBOX_PROVIDER, type SandboxProvider } from "../../execution/application/sandbox.port.js";
 import { evaluateVerificationGate, type VerificationGateResult } from "../domain/workflow.js";
 import {
+  buildCleanArchiveScript,
   detectDisabledTestsInDiff,
   parseTestRunnerCounts,
   STATIC_CHECK_KINDS,
@@ -590,26 +591,7 @@ export class FactoryVerifierService implements FactoryVerificationGate {
     const verifyId = randomUUID().slice(0, 12);
     const verifyRel = `.orbit-verify/${verifyId}`;
     const verifyAbs = `/work/${verifyRel}`;
-    const prepareScript = [
-      `mkdir -p "${verifyAbs}"`,
-      `git --git-dir="${gitDir}" archive --format=tar "${candidateCommit}" | tar -xf - -C "${verifyAbs}"`,
-      // Reuse already-installed node_modules ONLY when package.json & package-lock.json match byte-for-byte.
-      `link_nm() {`,
-      `  local src="$1"; local dst="$2"`,
-      `  if [ -d "$src/node_modules" ] && [ -f "$src/package.json" ] && [ -f "$dst/package.json" ] && cmp -s "$src/package.json" "$dst/package.json"; then`,
-      `    if [ ! -f "$dst/package-lock.json" ] || { [ -f "$src/package-lock.json" ] && cmp -s "$src/package-lock.json" "$dst/package-lock.json"; }; then`,
-      `      ln -s "$src/node_modules" "$dst/node_modules"`,
-      `    fi`,
-      `  fi`,
-      `}`,
-      `link_nm "${repoDir}" "${verifyAbs}"`,
-      `for sub in "${verifyAbs}"/*; do`,
-      `  if [ -d "$sub" ]; then`,
-      `    name=$(basename "$sub")`,
-      `    link_nm "${repoDir}/$name" "$sub"`,
-      `  fi`,
-      `done`,
-    ].join("\n");
+    const prepareScript = buildCleanArchiveScript({ gitDir, repoDir, verifyAbs, candidateCommit });
 
     const checkOutcomes: SandboxCheckOutcome[] = [];
     try {
@@ -638,6 +620,7 @@ export class FactoryVerifierService implements FactoryVerificationGate {
 
         let refusalReason: string | null = null;
         if (r.timedOut) refusalReason = `Check timed out after ${chk.timeoutSeconds}s.`;
+        else if (r.code === 137) refusalReason = "Check exited with code 137 (SIGKILL / container memory limit reached; reduce --max-old-space-size or parallel workers).";
         else if (r.code !== 0) refusalReason = `Check exited with code ${String(r.code)}.`;
         else if (counts.failed > 0) refusalReason = `Check reported ${counts.failed} failing test(s).`;
         else if (counts.skipped > 0) refusalReason = `Check reported ${counts.skipped} skipped test(s); skips are forbidden.`;

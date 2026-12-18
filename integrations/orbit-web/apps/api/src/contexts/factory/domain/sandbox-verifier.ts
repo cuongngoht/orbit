@@ -289,3 +289,34 @@ export function parseTestRunnerCounts(
     runner: "unknown",
   };
 }
+
+// Builds the clean `git archive` materialization script for isolated control-plane verification.
+// Reuses already-installed `node_modules` ONLY when `package.json` & `package-lock.json` match byte-for-byte,
+// preferring zero-copy hardlinks (`cp -al`) over out-of-root symlinks (`ln -s`) so hermetic bundlers such as
+// Next.js 15/16 Turbopack never fail with "symlink points outside project root".
+export function buildCleanArchiveScript(params: {
+  readonly gitDir: string;
+  readonly repoDir: string;
+  readonly verifyAbs: string;
+  readonly candidateCommit: string;
+}): string {
+  return [
+    `mkdir -p "${params.verifyAbs}"`,
+    `git --git-dir="${params.gitDir}" archive --format=tar "${params.candidateCommit}" | tar -xf - -C "${params.verifyAbs}"`,
+    `link_nm() {`,
+    `  local src="$1"; local dst="$2"`,
+    `  if [ -d "$src/node_modules" ] && [ -f "$src/package.json" ] && [ -f "$dst/package.json" ] && cmp -s "$src/package.json" "$dst/package.json"; then`,
+    `    if [ ! -f "$dst/package-lock.json" ] || { [ -f "$src/package-lock.json" ] && cmp -s "$src/package-lock.json" "$dst/package-lock.json"; }; then`,
+    `      cp -al "$src/node_modules" "$dst/node_modules" 2>/dev/null || { rm -rf "$dst/node_modules"; ln -s "$src/node_modules" "$dst/node_modules"; }`,
+    `    fi`,
+    `  fi`,
+    `}`,
+    `link_nm "${params.repoDir}" "${params.verifyAbs}"`,
+    `for sub in "${params.verifyAbs}"/*; do`,
+    `  if [ -d "$sub" ]; then`,
+    `    name=$(basename "$sub")`,
+    `    link_nm "${params.repoDir}/$name" "$sub"`,
+    `  fi`,
+    `done`,
+  ].join("\n");
+}

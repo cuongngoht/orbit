@@ -9,6 +9,7 @@ import { useState } from "react";
 import { useResource } from "../../hooks/useResource";
 import { errorText } from "../../services/api";
 import { DELIVERY_TARGET_SHORT, STAGE_LABELS, factoryApi } from "./factoryApi";
+import { FactoryDeliveryReviewCard, deliveryReviewOf } from "./FactoryDeliveryReviewCard";
 import { useOfficeStyles } from "./parts";
 
 type StageDisplayState = "Completed" | "Running" | "Blocked" | "Failed" | "Inapplicable" | "Waiting";
@@ -127,13 +128,7 @@ export function FactoryOrderTimeline({ missionId }: { missionId: string }) {
   const evidence = order.evidence ?? [];
   const actions = (order.actions ?? []) as OrderActionRow[];
   const latestCp = order.checkpoints[0] ?? null;
-  const externalPrUrl =
-    typeof latestCp?.externalOpRef === "string" &&
-    latestCp.externalOpRef.startsWith("https://") &&
-    !latestCp.externalOpRef.endsWith(".git") &&
-    /\/(pull|pullrequest)\/\d+/i.test(latestCp.externalOpRef)
-      ? latestCp.externalOpRef
-      : null;
+  const externalPrUrl = deliveryReviewOf(order).pullRequest.url;
   const pendingReconcileCount = actions.filter(
     (a) => a.intentId !== null && (a.intentState === "unknown" || a.intentState === "needs_human_reconciliation" || a.intentState === "in_flight"),
   ).length;
@@ -214,6 +209,8 @@ export function FactoryOrderTimeline({ missionId }: { missionId: string }) {
           </>
         )}
       </Text>
+
+      <FactoryDeliveryReviewCard order={order} />
 
       {(order.state === "BLOCKED" || order.state === "FAILED" || pendingReconcileCount > 0) && (
         <MessageBar intent={order.state === "FAILED" ? "error" : "warning"}>

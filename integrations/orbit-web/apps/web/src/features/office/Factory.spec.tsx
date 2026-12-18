@@ -8,6 +8,7 @@ import { I18nProvider } from "../../i18n";
 import { FactoryTransferDialog } from "../executive/FactoryTransferDialog";
 import { ApprovalCard } from "../governance/ApprovalCard";
 import { FactoryOfficeCard } from "./FactoryCard";
+import { FactoryDeliveryReviewCard, FactoryMissionDeliveryReview } from "./FactoryDeliveryReviewCard";
 import { FactoryGovernancePanel } from "./FactoryGovernancePanel";
 import { deriveStageStates, FactoryOrderTimeline } from "./FactoryOrderTimeline";
 import { FactorySetupDialog } from "./FactorySetupDialog";
@@ -986,5 +987,118 @@ describe("F11 Software Factory UX & Accessibility", () => {
     wrap(<FactoryOrderTimeline missionId="msn-1" />);
     const prLink = await screen.findByRole("link", { name: "Open Pull Request" });
     expect(prLink.getAttribute("href")).toBe("https://github.com/cuongngoht/Coffee/pull/42");
+  });
+
+  it("renders structured Test & Verification Evidence and clickable Pull Request for Review on Factory delivery cards", async () => {
+    const deliveredOrder: FactoryOrderView = {
+      ...SAMPLE_ORDER,
+      deliveryTarget: "PR_VERIFIED",
+      stage: "PR_AND_CI",
+      state: "EXECUTING",
+      deliveryReview: {
+        orderId: "ord-1",
+        deliveryTarget: "PR_VERIFIED",
+        stage: "PR_AND_CI",
+        state: "EXECUTING",
+        testEvidence: {
+          verdict: "PASS",
+          passedCount: 435,
+          failedCount: 0,
+          skippedCount: 0,
+          receiptCount: 2,
+          criteriaCovered: ["AC-1", "AC-2"],
+          suite: "control-plane-sandbox-verifier@1.0.0",
+          candidateRef: "feat/phase-0-m01",
+          baseCommit: "1".repeat(40),
+          candidateCommit: "2".repeat(40),
+          candidateTree: "3".repeat(40),
+          artifactHash: "4".repeat(64),
+          verifiedAt: "2026-12-18T08:01:00.000Z",
+          checks: [
+            {
+              name: "api-build",
+              kind: "build",
+              command: "npm run build",
+              cwd: "apps/api",
+              verdict: "PASS",
+              exitCode: 0,
+              durationMs: 920,
+              passed: 1,
+              failed: 0,
+              skipped: 0,
+              outputDigest: "aaaabbbbcccc",
+            },
+            {
+              name: "api-tests",
+              kind: "unit_test",
+              command: "npm test",
+              cwd: "apps/api",
+              verdict: "PASS",
+              exitCode: 0,
+              durationMs: 2400,
+              passed: 434,
+              failed: 0,
+              skipped: 0,
+              outputDigest: "ddddeeeeffff",
+            },
+          ],
+        },
+        pullRequest: {
+          status: "opened",
+          url: "https://github.com/cuongngoht/Coffee/pull/99",
+          number: 99,
+          title: "Phase 0: Foundation & M01",
+          target: "cuongngoht/Coffee",
+          headBranch: "feat/phase-0-m01",
+          baseBranch: "main",
+          approvalId: null,
+          error: null,
+        },
+      },
+    };
+
+    const fetchMock = vi.spyOn(globalThis, "fetch").mockResolvedValue(jsonResponse([deliveredOrder]));
+    const { unmount } = wrap(<FactoryMissionDeliveryReview missionId="msn-1" />);
+    expect(await screen.findByText(/Software Factory Delivery & Review Evidence/i)).toBeTruthy();
+    expect(screen.getByText(/435 passed · 0 failed · 0 skipped/i)).toBeTruthy();
+    expect(screen.getByText("AC-1")).toBeTruthy();
+    expect(screen.getByText("AC-2")).toBeTruthy();
+    expect(screen.getByText(/\$ npm run build \(apps\/api\)/)).toBeTruthy();
+    expect(screen.getByText(/\$ npm test \(apps\/api\)/)).toBeTruthy();
+    const reviewLink = screen.getByRole("link", { name: /Review Pull Request #99/i });
+    expect(reviewLink.getAttribute("href")).toBe("https://github.com/cuongngoht/Coffee/pull/99");
+    expect(screen.getByText("Phase 0: Foundation & M01")).toBeTruthy();
+    expect(screen.getByText(/cuongngoht\/Coffee · feat\/phase-0-m01 → main/)).toBeTruthy();
+    unmount();
+
+    // Non-Factory mission renders nothing.
+    fetchMock.mockResolvedValue(jsonResponse([deliveredOrder]));
+    const nonFactory = wrap(<FactoryMissionDeliveryReview missionId="msn-ordinary" />);
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(2));
+    expect(nonFactory.container.textContent).toBe("");
+    nonFactory.unmount();
+
+    // Pending approval PR shows approval link.
+    const pendingOrder: FactoryOrderView = {
+      ...deliveredOrder,
+      deliveryReview: {
+        ...deliveredOrder.deliveryReview!,
+        pullRequest: {
+          status: "pending_approval",
+          url: null,
+          number: null,
+          title: null,
+          target: "cuongngoht/Coffee",
+          headBranch: "feat/phase-0-m01",
+          baseBranch: "main",
+          approvalId: "apr-123",
+          error: null,
+        },
+      },
+    };
+    wrap(<FactoryDeliveryReviewCard order={pendingOrder} standalone />);
+    expect(screen.getByText(/Awaiting Approval/i)).toBeTruthy();
+    expect(screen.getByText(/apr-123/)).toBeTruthy();
+    expect(screen.getByRole("link", { name: /Open Governance → Approvals/i }).getAttribute("href")).toBe("#/governance/approvals");
   });
 });

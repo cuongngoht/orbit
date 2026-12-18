@@ -228,18 +228,49 @@ export class FactoryPrGateAdapter implements FactoryPrGate, OnModuleInit {
   async onPullRequestExecuted(
     orbitId: string,
     orderId: string,
-    info: { approvalId: string; ok: boolean; outcome: string; prUrl: string | null },
+    info: {
+      approvalId: string;
+      ok: boolean;
+      outcome: string;
+      prUrl: string | null;
+      target?: string;
+      headBranch?: string;
+      baseBranch?: string;
+      title?: string;
+      candidateTree?: string | null;
+    },
   ): Promise<void> {
     try {
       const actor = systemActor(orbitId, "factory-pr-gate", `order:${orderId}:pr:${info.approvalId}`);
+      const branchPart = info.headBranch && info.baseBranch ? ` (${info.headBranch} -> ${info.baseBranch})` : "";
+      const targetPart = info.target ? ` on ${info.target}` : "";
+      const titlePart = info.title ? ` — ${info.title}` : "";
       await this.orchestrator.recordCheckpoint(actor, orderId, {
         stage: "PR_AND_CI",
-        completedStep: info.ok ? `Pull request opened: ${info.prUrl ?? info.outcome}` : `Pull request execution failed: ${info.outcome}`,
+        completedStep: info.ok
+          ? `Pull request opened: ${info.prUrl ?? info.outcome}${branchPart}${targetPart}`
+          : `Pull request execution failed: ${info.outcome}`,
         waitingReason: info.ok ? null : `PR execution failed: ${info.outcome}`,
         pendingDecisionKey: null,
+        candidateRef: info.headBranch ?? undefined,
+        candidateTree: info.candidateTree ?? undefined,
         externalOpRef: info.ok ? (info.prUrl ?? info.outcome) : null,
         orderState: info.ok ? "EXECUTING" : "BLOCKED",
       });
+      if (info.ok && info.prUrl !== null) {
+        await this.orchestrator.recordEvidence(actor, orderId, {
+          criterionKey: null,
+          classification: "OBSERVED",
+          sourceKind: "factory.pull_request",
+          environment: "remote",
+          revision: info.candidateTree ?? "pr",
+          observedAt: new Date().toISOString(),
+          freshnessSeconds: 86_400,
+          redactedRef: info.prUrl,
+          summary: `Opened PR: ${info.prUrl}${branchPart}${targetPart}${titlePart}`.slice(0, 3900),
+          conflictWithId: null,
+        });
+      }
     } catch {
       // Non-fatal timeline sync.
     }

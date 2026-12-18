@@ -50,7 +50,17 @@ export interface FactoryPrGate {
   onPullRequestExecuted(
     orbitId: string,
     orderId: string,
-    info: { approvalId: string; ok: boolean; outcome: string; prUrl: string | null },
+    info: {
+      approvalId: string;
+      ok: boolean;
+      outcome: string;
+      prUrl: string | null;
+      target?: string;
+      headBranch?: string;
+      baseBranch?: string;
+      title?: string;
+      candidateTree?: string | null;
+    },
   ): Promise<void>;
 }
 
@@ -104,7 +114,17 @@ export class FactoryPrGateSlot implements FactoryPrGate {
   onPullRequestExecuted(
     orbitId: string,
     orderId: string,
-    info: { approvalId: string; ok: boolean; outcome: string; prUrl: string | null },
+    info: {
+      approvalId: string;
+      ok: boolean;
+      outcome: string;
+      prUrl: string | null;
+      target?: string;
+      headBranch?: string;
+      baseBranch?: string;
+      title?: string;
+      candidateTree?: string | null;
+    },
   ): Promise<void> {
     return this.filled === null ? Promise.resolve() : this.filled.onPullRequestExecuted(orbitId, orderId, info);
   }

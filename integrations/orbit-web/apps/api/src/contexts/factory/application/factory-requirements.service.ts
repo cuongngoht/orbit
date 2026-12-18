@@ -373,10 +373,10 @@ export class FactoryRequirementsService {
         ...(prTarget
           ? [
               "5. VERIFIED PULL REQUEST (Hard Verification Gate + Auto Feature Push): ONLY AFTER `factory_verify_candidate` returns `PASS` on your final commit tree, call `github_create_pull_request` (or `azure_devops_create_pull_request`) using `repositoryLeaf` (preferred — Orbit Web extracts the exact clean unified diff from your verified workspace without streaming large JSON patches), `headBranch`, `baseBranch`, `title`, `body`, and `commitMessage`. Orbit Web verifies `reconstructedTree === verifiedCandidateTree` and branch protection (never `main` or protected branches); under Software Factory defaults, the verified feature branch is pushed and the PR is opened automatically, returning the live PR URL immediately.",
-              "6. VERIFIED DELIVERY: Write the required deliverables into `/output` (including the live PR URL, verified candidate tree, and test receipts) and call `submit_handoff` (no `diagnostic_only` needed once `factory_verify_candidate` passes).",
+              "6. VERIFIED DELIVERY WITH TEST EVIDENCE & PR FOR REVIEW: Write the required deliverables into `/output` and call `submit_handoff` with a clear structured summary covering: (a) **Test & Verification Evidence** — exact build/typecheck/test commands executed, pass/fail/skip counts, verified commit & candidate tree SHA, and AC-by-AC verification results; and (b) **Pull Request for Review** — clickable live PR URL, `headBranch -> baseBranch`, and key review notes (or approval ID if Governance requires approval). Orbit Web also attaches the signed control-plane test proof & PR link automatically (no `diagnostic_only` needed once verification passes and the PR is created/proposed).",
             ]
           : [
-              "5. VERIFIED LOCAL DELIVERY: Do NOT push or propose remote PRs (`LOCAL_VERIFIED`). Write the required deliverables into `/output` and call `submit_handoff` once `factory_verify_candidate` returns `PASS`.",
+              "5. VERIFIED LOCAL DELIVERY WITH TEST EVIDENCE: Do NOT push or propose remote PRs (`LOCAL_VERIFIED`). Write the required deliverables into `/output` and call `submit_handoff` once `factory_verify_candidate` returns `PASS`, clearly documenting the exact test commands run, pass/fail/skip counts, verified branch/commit/candidate tree SHA, and AC-by-AC test proof.",
             ]),
       ];
       const missionGoal = [

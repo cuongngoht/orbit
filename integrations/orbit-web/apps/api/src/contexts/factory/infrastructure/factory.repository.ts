@@ -24,6 +24,7 @@ import type {
 } from "@orbit-web/contracts";
 import { Db, jsonParam, pgCode, UNIQUE_VIOLATION, type Row } from "../../../infra/db/db.js";
 import { conflictWith, stale } from "../../shared/domain.js";
+import { buildFactoryDeliveryReview } from "../domain/delivery-review.js";
 
 const str = (v: unknown): string => String(v);
 const strOrNull = (v: unknown): string | null => (v === null || v === undefined ? null : String(v));
@@ -1061,6 +1062,16 @@ export class FactoryRepository {
       [orbitId, orderId],
     );
     if (row === null) return null;
+    const [checkpoints, receipts, verificationReceipts, evidence, actions] = await Promise.all([
+      this.listCheckpoints(orbitId, orderId),
+      this.listEngineReceipts(orbitId, orderId),
+      this.listVerificationReceipts(orbitId, orderId),
+      this.listEvidence(orbitId, orderId),
+      this.listOrderActions(orbitId, orderId),
+    ]);
+    const deliveryTarget = str(row.delivery_target) as DeliveryTarget;
+    const stage = str(row.stage) as FactoryStage;
+    const state = str(row.state);
     return {
       id: str(row.id),
       requirementId: str(row.requirement_id),
@@ -1070,22 +1081,32 @@ export class FactoryRepository {
       rootAssignmentId: str(row.root_assignment_id),
       employeeId: str(row.employee_id),
       departmentId: str(row.department_id),
-      deliveryTarget: str(row.delivery_target) as DeliveryTarget,
+      deliveryTarget,
       requirementDigest: str(row.requirement_digest),
       transferDigest: str(row.transfer_digest),
       projectBindingId: strOrNull(row.project_binding_id),
       bindingRevision: row.binding_revision === null ? null : Number(row.binding_revision),
       mandatoryChecks: (row.mandatory_checks as string[]) ?? [],
       excludedStages: (row.excluded_stages as { stage: FactoryStage; reason: string }[]) ?? [],
-      stage: str(row.stage) as FactoryStage,
-      state: str(row.state),
+      stage,
+      state,
       assignmentState: str(row.assignment_state),
       missionState: str(row.mission_state),
-      checkpoints: await this.listCheckpoints(orbitId, orderId),
-      receipts: await this.listEngineReceipts(orbitId, orderId),
-      verificationReceipts: await this.listVerificationReceipts(orbitId, orderId),
-      evidence: await this.listEvidence(orbitId, orderId),
-      actions: await this.listOrderActions(orbitId, orderId),
+      checkpoints,
+      receipts,
+      verificationReceipts,
+      evidence,
+      actions,
+      deliveryReview: buildFactoryDeliveryReview({
+        id: str(row.id),
+        deliveryTarget,
+        stage,
+        state,
+        checkpoints,
+        verificationReceipts,
+        evidence,
+        actions,
+      }),
       publicationState: strOrNull(row.publication_state),
       createdBy: str(row.created_by),
       createdAt: iso(row.created_at),

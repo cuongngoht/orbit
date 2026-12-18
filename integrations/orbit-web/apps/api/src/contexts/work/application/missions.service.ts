@@ -697,10 +697,27 @@ export class MissionsService implements OnModuleInit, RunOutcomes {
         }
         if (!missingNames.includes("independent_verification")) missingNames.push("independent_verification");
       }
-      const digest = handoffDigest({ assignmentId, revision, summary: h.summary, artifacts: h.artifacts, claims: h.claims });
+      const factoryEnrichment =
+        gate !== null && gate.isFactoryOrder && this.factoryGate?.prepareHandoff
+          ? await this.factoryGate.prepareHandoff(orbitId, assignmentId, {
+              summary: h.summary,
+              missingNames,
+              diagnosticOnly: h.diagnosticOnly === true,
+            })
+          : null;
+      if (factoryEnrichment !== null && factoryEnrichment.prProblem !== null) {
+        if (h.diagnosticOnly !== true) {
+          throw conflictWith("factory_pr_required", `Software Factory hand-in refused: ${factoryEnrichment.prProblem}`, {
+            orderId: gate?.orderId ?? null,
+          });
+        }
+        if (!missingNames.includes("pull_request")) missingNames.push("pull_request");
+      }
+      const finalSummary = factoryEnrichment !== null ? factoryEnrichment.summary : h.summary;
+      const digest = handoffDigest({ assignmentId, revision, summary: finalSummary, artifacts: h.artifacts, claims: h.claims });
       const at = new Date().toISOString();
       const id = randomUUID();
-      await this.handoffs.insert({ id, orbitId, assignmentId, runId: h.runId, revision, digest, summary: h.summary, status: "submitted", claims: h.claims, missing: missingNames, submissionKey: h.submissionKey, submittedBy: actor.command.actor, submittedAt: at, review: null });
+      await this.handoffs.insert({ id, orbitId, assignmentId, runId: h.runId, revision, digest, summary: finalSummary, status: "submitted", claims: h.claims, missing: missingNames, submissionKey: h.submissionKey, submittedBy: actor.command.actor, submittedAt: at, review: null });
       for (const x of h.artifacts) {
         const sourceId = x.sourceArtifactId ?? null;
         if (sourceId !== null) {
@@ -732,7 +749,12 @@ export class MissionsService implements OnModuleInit, RunOutcomes {
         missionId: a.data.missionId,
         assignmentId,
         title: `Review revision ${revision}`,
-        reason: missingNames.length > 0 ? `Handed in without the required ${missingNames.join(", ")}.` : "A result was handed in for your review.",
+        reason:
+          factoryEnrichment !== null
+            ? factoryEnrichment.decisionReason
+            : missingNames.length > 0
+              ? `Handed in without the required ${missingNames.join(", ")}.`
+              : "A result was handed in for your review.",
         waiting: actor.command.actor,
         deadline: a.data.deadline,
         pin: { assignmentVersion: a.nextVersion, handoffDigest: digest, deliveryId: null },

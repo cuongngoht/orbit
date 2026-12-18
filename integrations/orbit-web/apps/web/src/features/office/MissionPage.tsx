@@ -94,6 +94,7 @@ import { office, useOfficeRead, wholeRoster, type AssignmentCommand } from "./ap
 import { AsOf, Callout, EmployeeAvatar, ProblemBar, RUN_STATE_KEYS, StateBadge, humanizeActor, humanizeWaitingOn, short, useAction, useOfficeStyles, when, whenSeconds } from "./parts";
 import { useAnswered } from "./AutomationParts";
 import { DeliveryCard } from "./DeliveryCard";
+import { FactoryMissionDeliveryReview } from "./FactoryDeliveryReviewCard";
 import { FactoryOrderTimeline } from "./FactoryOrderTimeline";
 import { presenceOf, presenceSentence } from "./presence";
 import { MissionCommunication } from "./MissionThread";
@@ -2244,9 +2245,17 @@ function HandIns({ m, onDone, onLoadLatest }: { m: MissionDetail; onDone: () => 
   // Hand-ins of an assignment the mission does not list: shown, never hidden (there is nothing to review them against).
   groups.push({ key: "", a: null, list: newestFirst(m.handoffs.filter((h) => !order.some((a) => a.id === h.assignmentId))) });
   const shown = groups.filter((g) => g.list.length > 0);
-  if (shown.length === 0) return <Text className={o.muted}>{t("office.mission.handoffsEmpty")}</Text>;
+  if (shown.length === 0) {
+    return (
+      <>
+        <FactoryMissionDeliveryReview missionId={m.id} />
+        <Text className={o.muted}>{t("office.mission.handoffsEmpty")}</Text>
+      </>
+    );
+  }
   return (
     <>
+      <FactoryMissionDeliveryReview missionId={m.id} />
       {shown.map((g) => (
         <section key={g.key} className={s.group} aria-label={g.a === null ? t("office.mission.handInsOther") : t("office.mission.handInsOf", { title: g.a.title })}>
           {g.a !== null && (

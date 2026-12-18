@@ -33,9 +33,14 @@ import {
   type VerificationCheckInput,
   type VerificationCheckKind,
 } from "../domain/sandbox-verifier.js";
+import {
+  buildFactoryDeliveryReview,
+  enrichFactoryHandoffSummary,
+  formatFactoryDecisionReason,
+} from "../domain/delivery-review.js";
 import { FactoryRepository } from "../infrastructure/factory.repository.js";
 import { FactoryOrchestratorService } from "./factory-orchestrator.service.js";
-import type { FactoryGateEvaluation, FactoryVerificationGate } from "../../work/application/factory-verification-gate.port.js";
+import type { FactoryGateEvaluation, FactoryHandoffEnrichment, FactoryVerificationGate } from "../../work/application/factory-verification-gate.port.js";
 import { FACTORY_ORBIT_STORE_DIR } from "./engine-tools.service.js";
 
 export interface SandboxCandidateVerifyRequest {
@@ -746,7 +751,20 @@ export class FactoryVerifierService implements FactoryVerificationGate {
       ]);
     });
 
-    const summaryLines = checkOutcomes.map((c) => `${c.name} (${c.kind}): ${c.ok ? "PASS" : "FAIL"} [pass=${c.passed}, fail=${c.failed}, skip=${c.skipped}, digest=${c.outputDigest.slice(0, 12)}]`);
+    const summaryLines = checkOutcomes.map((c) => {
+      const cmd = redactSecrets(c.command).replace(/`/g, "'").replace(/\s+/g, " ").trim().slice(0, 160);
+      const parts = [
+        `pass=${c.passed}`,
+        `fail=${c.failed}`,
+        `skip=${c.skipped}`,
+        ...(c.exitCode !== null ? [`exit=${c.exitCode}`] : []),
+        `ms=${c.durationMs}`,
+        ...(c.cwd && c.cwd !== "." ? [`cwd=${c.cwd}`] : []),
+        `cmd=\`${cmd}\``,
+        `digest=${c.outputDigest.slice(0, 12)}`,
+      ];
+      return `${c.name} (${c.kind}): ${c.ok ? "PASS" : "FAIL"} [${parts.join(", ")}]`;
+    });
     if (this.orchestrator !== null) {
       await this.orchestrator.recordEvidence(sysActor, order.id, {
         criterionKey: null,
@@ -814,8 +832,8 @@ export class FactoryVerifierService implements FactoryVerificationGate {
       receipts,
       nextAction: allPassed
         ? order.deliveryTarget === "LOCAL_VERIFIED"
-          ? "Verification PASSED and CANDIDATE is pinned. Submit your verified handoff via submit_handoff (do not call github_create_pull_request on LOCAL_VERIFIED)."
-          : "Verification PASSED and CANDIDATE is pinned. You may now call github_create_pull_request with repositoryLeaf (and orbitTaskId if used) so Orbit Web's PR Gate validates the exact candidate tree and surfaces the PR for owner approval."
+          ? "Verification PASSED and CANDIDATE is pinned. Submit your verified handoff via submit_handoff detailing the test commands, check counts, and verified commit/tree (do not call github_create_pull_request on LOCAL_VERIFIED)."
+          : "Verification PASSED and CANDIDATE is pinned. Next, call github_create_pull_request (or azure_devops_create_pull_request) with repositoryLeaf (and orbitTaskId if used) so Orbit Web opens the PR for review, then call submit_handoff including the PR URL and test evidence."
         : "Verification FAILED. Inspect the failed check excerpts above, repair the code, commit cleanly on your feature branch, and re-run factory_verify_candidate.",
     };
   }
@@ -862,6 +880,51 @@ export class FactoryVerifierService implements FactoryVerificationGate {
     if (order === null) return { isFactoryOrder: false, orderId: null, ok: true, problems: [] };
     const gate = await this.checkOrderGate(orbitId, order.id);
     return { isFactoryOrder: true, orderId: order.id, ok: gate.ok, problems: gate.problems };
+  }
+
+  async prepareHandoff(
+    orbitId: string,
+    assignmentId: string,
+    input: { summary: string; missingNames: readonly string[]; diagnosticOnly: boolean },
+  ): Promise<FactoryHandoffEnrichment | null> {
+    const ref = await this.factory.orderForAssignment(orbitId, assignmentId);
+    if (ref === null) return null;
+    const full = await this.factory.getOrder(orbitId, ref.id);
+    if (full === null) return null;
+    const review =
+      full.deliveryReview ??
+      buildFactoryDeliveryReview({
+        id: full.id,
+        deliveryTarget: full.deliveryTarget,
+        stage: full.stage,
+        state: full.state,
+        checkpoints: full.checkpoints,
+        verificationReceipts: full.verificationReceipts ?? [],
+        evidence: full.evidence ?? [],
+        actions: full.actions,
+      });
+
+    let prProblem: string | null = null;
+    const expectsPr = review.deliveryTarget !== "LOCAL_VERIFIED";
+    const hasRepoCandidate = review.testEvidence.candidateRef !== null || review.testEvidence.candidateCommit !== null;
+    if (expectsPr && hasRepoCandidate) {
+      if (review.pullRequest.status === "not_opened") {
+        prProblem = `Delivery target is ${review.deliveryTarget}, but no pull request has been opened or proposed yet. Call github_create_pull_request (or azure_devops_create_pull_request) with repositoryLeaf to create the PR for review, then call submit_handoff again (or pass diagnostic_only: true if PR creation is blocked).`;
+      } else if (review.pullRequest.status === "failed") {
+        prProblem = `Delivery target is ${review.deliveryTarget}, and pull request creation failed (${review.pullRequest.error ?? "see Factory timeline"}). Fix the issue and retry github_create_pull_request, or pass diagnostic_only: true to hand in a diagnostic report.`;
+      }
+    }
+
+    const effectiveMissing =
+      prProblem !== null && input.diagnosticOnly && !input.missingNames.includes("pull_request")
+        ? [...input.missingNames, "pull_request"]
+        : input.missingNames;
+
+    return {
+      summary: enrichFactoryHandoffSummary(input.summary, review),
+      decisionReason: formatFactoryDecisionReason(review, effectiveMissing),
+      prProblem,
+    };
   }
 
   async markOrderAccepted(orbitId: string, orderId: string, at: string): Promise<void> {

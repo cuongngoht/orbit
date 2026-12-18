@@ -308,6 +308,60 @@ export interface FactoryTransferResult {
   requirementDigest: string;
 }
 
+export interface FactoryTestCheckEvidence {
+  name: string;
+  kind: string | null;
+  command: string | null;
+  cwd: string | null;
+  verdict: "PASS" | "FAIL";
+  exitCode: number | null;
+  durationMs: number | null;
+  passed: number;
+  failed: number;
+  skipped: number;
+  outputDigest: string | null;
+}
+
+export interface FactoryTestEvidenceSummary {
+  verdict: "PASS" | "FAIL" | "PENDING";
+  passedCount: number;
+  failedCount: number;
+  skippedCount: number;
+  receiptCount: number;
+  criteriaCovered: string[];
+  suite: string | null;
+  candidateRef: string | null;
+  baseCommit: string | null;
+  candidateCommit: string | null;
+  candidateTree: string | null;
+  artifactHash: string | null;
+  verifiedAt: string | null;
+  checks: FactoryTestCheckEvidence[];
+}
+
+export type FactoryPullRequestStatus = "opened" | "pending_approval" | "failed" | "not_opened" | "not_applicable";
+
+export interface FactoryPullRequestReview {
+  status: FactoryPullRequestStatus;
+  url: string | null;
+  number: number | null;
+  title: string | null;
+  target: string | null;
+  headBranch: string | null;
+  baseBranch: string | null;
+  approvalId: string | null;
+  error: string | null;
+}
+
+export interface FactoryDeliveryReviewView {
+  orderId: string;
+  deliveryTarget: DeliveryTarget;
+  stage: FactoryStage;
+  state: string;
+  testEvidence: FactoryTestEvidenceSummary;
+  pullRequest: FactoryPullRequestReview;
+}
+
 export interface FactoryOrderView {
   id: string;
   requirementId: string;
@@ -333,6 +387,7 @@ export interface FactoryOrderView {
   verificationReceipts?: FactoryVerificationReceiptView[];
   evidence?: FactoryEvidenceRecordView[];
   actions: unknown[];
+  deliveryReview?: FactoryDeliveryReviewView;
   publicationState: string | null;
   createdBy: string;
   createdAt: string;

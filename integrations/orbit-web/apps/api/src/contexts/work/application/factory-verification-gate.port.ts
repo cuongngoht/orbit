@@ -10,7 +10,18 @@ export interface FactoryGateEvaluation {
   readonly problems: string[];
 }
 
+export interface FactoryHandoffEnrichment {
+  readonly summary: string;
+  readonly decisionReason: string;
+  readonly prProblem: string | null;
+}
+
 export interface FactoryVerificationGate {
   evaluateForAssignment(orbitId: string, assignmentId: string): Promise<FactoryGateEvaluation>;
+  prepareHandoff?(
+    orbitId: string,
+    assignmentId: string,
+    input: { summary: string; missingNames: readonly string[]; diagnosticOnly: boolean },
+  ): Promise<FactoryHandoffEnrichment | null>;
   markOrderAccepted(orbitId: string, orderId: string, at: string): Promise<void>;
 }

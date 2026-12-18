@@ -272,6 +272,11 @@ export class ConnectorWrites implements Executor, OnModuleInit {
           ok: result.ok,
           outcome: result.outcome,
           prUrl: urlMatch ? urlMatch[0] : null,
+          target: `${w.owner}/${w.container}`,
+          headBranch: w.headBranch,
+          baseBranch: w.baseBranch ?? "",
+          title: w.title,
+          candidateTree: w.expectedCandidateTree ?? w.verifiedCandidateTree ?? null,
         });
       }
       return result;
@@ -375,6 +380,11 @@ export class ConnectorWrites implements Executor, OnModuleInit {
           ok: done.ok,
           outcome: done.outcome,
           prUrl: urlMatch ? urlMatch[0] : null,
+          target: `${w.owner}/${w.container}`,
+          headBranch: resolved.headBranch,
+          baseBranch: prepared.baseBranch,
+          title: resolved.title,
+          candidateTree: prepared.candidateTree,
         });
       }
       return { text: done.ok ? `Done: ${done.outcome}` : `The pull request was not created: ${done.outcome}`, isError: !done.ok };

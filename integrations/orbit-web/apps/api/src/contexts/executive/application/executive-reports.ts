@@ -55,7 +55,7 @@ export class ExecutiveReports {
     const ceoId = ops.ceo?.employeeId ?? null;
     const cards = ops.employees;
     const ceoCard = cards.find((e) => e.id === ceoId) ?? null;
-    const departments = ops.departments.map((d) => ({ name: d.name, manager: d.manager?.name ?? null, counts: { employees: d.counts.employees, executing: d.counts.executing, waiting: d.counts.waiting }, people: cards.filter((e) => e.departmentId === d.id).map(person) }));
+    const departments = ops.departments.map((d) => ({ name: d.name, systemKind: d.systemKind, manager: d.manager?.name ?? null, counts: { employees: d.counts.employees, executing: d.counts.executing, waiting: d.counts.waiting }, people: cards.filter((e) => e.departmentId === d.id).map(person) }));
     const open = await this.missions.list(orbitId, { state: "open" });
     const inbox = await this.missions.inbox(orbitId, { open: true, cursor: null });
     const reserved = await this.resources.reserved(orbitId);

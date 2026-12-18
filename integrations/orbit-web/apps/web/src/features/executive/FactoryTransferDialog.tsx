@@ -7,6 +7,7 @@
 import {
   Badge,
   Button,
+  Checkbox,
   Dialog,
   DialogActions,
   DialogBody,
@@ -152,6 +153,8 @@ export function FactoryTransferDialog({
   const [exclusionsText, setExclusionsText] = useState("No unapproved external writes or schema mutations");
   const [risksText, setRisksText] = useState("Verify candidate tree and data freshness before delivery");
   const [bindingId, setBindingId] = useState<string>("");
+  const [bindingTouched, setBindingTouched] = useState(false);
+  const [includeCitedRecords, setIncludeCitedRecords] = useState(true);
   const [deliveryTarget, setDeliveryTarget] = useState<DeliveryTarget>("LOCAL_VERIFIED");
   const [note, setNote] = useState("");
   const [acceptedReq, setAcceptedReq] = useState<FactoryRequirementView | null>(null);
@@ -163,7 +166,9 @@ export function FactoryTransferDialog({
 
   const r = readiness.data;
   const supported = r?.supportedTargets ?? ["LOCAL_VERIFIED"];
-  const selectedBinding = (bindings.data ?? []).find((b) => b.id === bindingId) ?? null;
+  const bindingList = bindings.data ?? [];
+  const effectiveBindingId = bindingTouched ? bindingId : bindingId !== "" ? bindingId : bindingList.length === 1 ? (bindingList[0]?.id ?? "") : "";
+  const selectedBinding = bindingList.find((b) => b.id === effectiveBindingId) ?? null;
   const canTransfer =
     r !== null &&
     r.status === "READY" &&
@@ -196,7 +201,7 @@ export function FactoryTransferDialog({
         sourceKind: conversationId ? "ceo_research" : "direct",
         conversationId,
         sourceMissionIds,
-        sourceRecordIds,
+        sourceRecordIds: includeCitedRecords ? sourceRecordIds : [],
         objective: objective.trim(),
         acceptanceCriteria: criteria.length > 0 ? criteria : [{ id: "AC-1", description: "Verified" }],
         exclusions,
@@ -321,16 +326,29 @@ export function FactoryTransferDialog({
                   <Field label="Risks">
                     <Input value={risksText} onChange={(_, d) => setRisksText(d.value)} />
                   </Field>
-                  <Field label="Project binding (optional)" hint="Narrows allowed branches, environments, and data-export rules.">
-                    <Select value={bindingId} onChange={(_, d) => setBindingId(d.value)}>
+                  <Field label="Project binding (optional)" hint="Attaches the bound repositories to the Software Factory workspace and enforces allowed branches, environments, and data-export rules.">
+                    <Select
+                      value={effectiveBindingId}
+                      onChange={(_, d) => {
+                        setBindingTouched(true);
+                        setBindingId(d.value);
+                      }}
+                    >
                       <option value="">No project binding (default restricted scope)</option>
-                      {(bindings.data ?? []).map((b) => (
+                      {bindingList.map((b) => (
                         <option key={b.id} value={b.id}>
                           {b.name} (rev {b.revision})
                         </option>
                       ))}
                     </Select>
                   </Field>
+                  {sourceRecordIds.length > 0 && (
+                    <Checkbox
+                      checked={includeCitedRecords}
+                      onChange={(_, d) => setIncludeCitedRecords(d.checked === true)}
+                      label={`Link ${sourceRecordIds.length} cited accepted record(s) from this conversation as provenance`}
+                    />
+                  )}
                 </>
               ) : (
                 <>
@@ -405,7 +423,7 @@ export function FactoryTransferDialog({
                     <Text size={200}>
                       {selectedBinding
                         ? `${selectedBinding.name} (rev ${selectedBinding.revision}) · Raw data export: ${selectedBinding.config.dataExportPolicy.allowRawDataExport ? "Allowed" : "Blocked"}`
-                        : "Unbound · Raw data export blocked by default"}
+                        : "Unbound (no repository will be mounted) · Raw data export blocked by default"}
                     </Text>
 
                     <Text size={200} className={s.muted}>Required checks</Text>

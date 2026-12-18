@@ -19,7 +19,7 @@ export interface CompanyRecords {
   // do now, root missions open, owner decisions open (notices apart).
   counts: { employees: number; executing: number; waiting: number; openMissions: number; decisions: number; notices: number };
   ceo: (PersonRecord & { appointment: "active" | "suspended" }) | null;
-  departments: { name: string; manager: string | null; counts: { employees: number; executing: number; waiting: number }; people: PersonRecord[] }[];
+  departments: { name: string; systemKind?: string | null; manager: string | null; counts: { employees: number; executing: number; waiting: number }; people: PersonRecord[] }[];
   // Working outside any department (the CEO excepted).
   unassigned: PersonRecord[];
   // The missions not ended, newest first.
@@ -81,7 +81,7 @@ function departments(r: CompanyRecords): ExecutiveReport {
     ],
     items: r.departments.map((d) => ({
       title: d.name,
-      detail: `${d.manager !== null ? `Manager: ${d.manager}` : "No manager"} · ${d.counts.employees} people, ${d.counts.executing} executing, ${d.counts.waiting} waiting${d.people.length > 0 ? ` · ${d.people.map(personLine).join(", ")}` : ""}`.slice(0, 600),
+      detail: `${d.systemKind === "SOFTWARE_FACTORY" ? "Built-in Software Factory (owner transfer only) · " : ""}${d.manager !== null ? `Manager: ${d.manager}` : "No manager"} · ${d.counts.employees} people, ${d.counts.executing} executing, ${d.counts.waiting} waiting${d.people.length > 0 ? ` · ${d.people.map(personLine).join(", ")}` : ""}`.slice(0, 600),
       href: null,
       tone: d.manager === null ? "warning" : null,
     })),
@@ -122,12 +122,21 @@ const REPORTS: Record<ExecutiveReportKind, (r: CompanyRecords) => ExecutiveRepor
 
 export const reportOf = (kind: ExecutiveReportKind, r: CompanyRecords): ExecutiveReport => REPORTS[kind](r);
 
+const departmentRecordLine = (d: CompanyRecords["departments"][number]): string => {
+  const who = `${d.manager !== null ? `manager ${d.manager}` : "no manager"}; ${d.counts.employees} people${d.people.length > 0 ? `: ${d.people.map(personLine).join(", ")}` : ""}`;
+  if (d.systemKind === "SOFTWARE_FACTORY") return `Department ${d.name} [built-in Software Factory, not CEO-routable]: ${who}`;
+  if (d.systemKind !== undefined && d.systemKind !== null) return `Department ${d.name} [system module ${d.systemKind}, not CEO-routable]: ${who}`;
+  return `Department ${d.name}: ${who}`;
+};
+
 // What a CEO's answer is given to stand on: the records, one fact per line, bounded.
 export function recordLines(r: CompanyRecords): string[] {
+  const hasFactory = r.departments.some((d) => d.systemKind === "SOFTWARE_FACTORY");
   const lines = [
     `Company: ${r.company} (records as of ${r.at})`,
     r.ceo === null ? "CEO: none appointed" : `CEO: ${personLine(r.ceo)}`,
-    ...r.departments.map((d) => `Department ${d.name}: ${d.manager !== null ? `manager ${d.manager}` : "no manager"}; ${d.counts.employees} people${d.people.length > 0 ? `: ${d.people.map(personLine).join(", ")}` : ""}`),
+    ...r.departments.map(departmentRecordLine),
+    ...(hasFactory ? ['Software Factory: isolated by design from CEO department/repo lists & multi-hire (1 permanent engineer); owner sends work via "Transfer to Software Factory…".'] : []),
     ...(r.unassigned.length > 0 ? [`In no department: ${r.unassigned.map(personLine).join(", ")}`] : []),
     `Employees: ${r.counts.employees}, ${r.counts.executing} executing now, ${r.counts.waiting} waiting`,
     `Open missions: ${r.counts.openMissions}`,

@@ -845,4 +845,109 @@ describe("F11 Software Factory UX & Accessibility", () => {
       cacheStorageMiB: 100,
     });
   });
+
+  it("auto-selects a single Project Binding and forwards cited sourceRecordIds unless unchecked", async () => {
+    const singleBinding = {
+      id: "bind-1",
+      name: "Coffee",
+      revision: 1,
+      digest: "c".repeat(64),
+      archived: false,
+      version: 1,
+      createdBy: "owner",
+      createdAt: "2026-12-16T00:00:00.000Z",
+      updatedAt: "2026-12-16T00:00:00.000Z",
+      config: {
+        allowedRepositoryIds: ["repo-1"],
+        allowedBranches: ["main", "feat/*"],
+        environments: ["local"],
+        permittedApis: [],
+        mcpServerIds: [],
+        databaseConnectionIds: [],
+        observabilityResources: [],
+        dependencySources: [],
+        pipelineIds: [],
+        deploymentTargets: [],
+        protectedPaths: [],
+        gateDefinitions: ["build", "test"],
+        rollbackConstraints: [],
+        dataExportPolicy: { allowedProviders: ["claude", "codex", "agy"], allowRawDataExport: false },
+        maxDurationMinutes: 120,
+        maxSpendUsd: null,
+      },
+    };
+    const acceptedReq: FactoryRequirementView = {
+      id: "req-100",
+      state: "accepted",
+      version: 2,
+      revisionId: "rev-100",
+      revisionNo: 1,
+      digest: "d".repeat(64),
+      current: {
+        id: "rev-100",
+        requirementId: "req-100",
+        revisionNo: 1,
+        formatRevision: 1,
+        digest: "d".repeat(64),
+        state: "accepted",
+        sourceKind: "ceo_research",
+        conversationId: "conv-1",
+        proposalId: null,
+        sourceMissionIds: ["mis-1"],
+        sourceRecordIds: ["rec-1", "rec-2"],
+        handoffHashes: [],
+        fileHashes: [],
+        objective: "Implement Phase 0 fixes",
+        functionalRequirements: [],
+        nonFunctionalRequirements: [],
+        acceptanceCriteria: [{ id: "AC-1", description: "Verified" }],
+        constraints: [],
+        exclusions: [],
+        risks: [],
+        deliverables: [{ name: "delivery-report.md", required: true }],
+        projectBindingId: "bind-1",
+        acceptedBy: "owner",
+        acceptedAt: "2026-12-18T00:00:00.000Z",
+        createdBy: "owner",
+        createdAt: "2026-12-18T00:00:00.000Z",
+      },
+      createdAt: "2026-12-18T00:00:00.000Z",
+      updatedAt: "2026-12-18T00:00:00.000Z",
+    };
+
+    const draftPayloads: Record<string, unknown>[] = [];
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+      const url = String(input);
+      if (url.endsWith("/api/factory/readiness")) return jsonResponse(READY_FACTORY);
+      if (url.endsWith("/api/factory/bindings")) return jsonResponse([singleBinding]);
+      if (url.endsWith("/api/factory/requirements") && init?.method === "POST") {
+        draftPayloads.push(JSON.parse(String(init.body ?? "{}")) as Record<string, unknown>);
+        return jsonResponse({ ...acceptedReq, state: "draft", version: 1 }, 201);
+      }
+      if (url.endsWith("/api/factory/requirements/req-100/accept")) return jsonResponse(acceptedReq);
+      return jsonResponse({});
+    });
+
+    wrap(
+      <FactoryTransferDialog
+        open={true}
+        onClose={vi.fn()}
+        conversationId="conv-1"
+        initialObjective="Implement Phase 0 fixes"
+        sourceMissionIds={["mis-1"]}
+        sourceRecordIds={["rec-1", "rec-2"]}
+      />,
+    );
+
+    const select = (await screen.findByRole("combobox")) as HTMLSelectElement;
+    await waitFor(() => expect(select.value).toBe("bind-1"));
+    const recordCheckbox = screen.getByRole("checkbox", { name: /Link 2 cited accepted record/i }) as HTMLInputElement;
+    expect(recordCheckbox.checked).toBe(true);
+
+    fireEvent.click(screen.getByRole("button", { name: "Accept Requirement" }));
+    await waitFor(() => expect(draftPayloads.length).toBe(1));
+    expect(draftPayloads[0]?.projectBindingId).toBe("bind-1");
+    expect(draftPayloads[0]?.sourceRecordIds).toEqual(["rec-1", "rec-2"]);
+    expect(draftPayloads[0]?.sourceMissionIds).toEqual(["mis-1"]);
+  });
 });

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { describe, test } from "node:test";
-import { executiveArgs, executivePrompt } from "../infrastructure/executive-prompt.js";
+import { EXECUTIVE_SYSTEM_PROMPT, executiveArgs, executivePrompt } from "../infrastructure/executive-prompt.js";
 import { placeOf, titleOf } from "./conversation.js";
 import { noticeOf } from "./notices.js";
 import { NO_LABELS } from "./context.js";
@@ -64,6 +64,25 @@ describe("CEO Chat, pure", () => {
     assert.ok(lines.includes("Department Research: manager Minh; 1 people: Lan (Executing: Market scan)"));
     assert.ok(lines.some((l) => l.startsWith("- Market scan: running; with Lan; due 2026-12-01")));
     assert.ok(lines.every((l) => l.length <= 220));
+  });
+
+  test("built-in Software Factory is explicitly marked as isolated from CEO routing/repo lists in records, reports, and system prompt", () => {
+    const withFactory: CompanyRecords = {
+      ...records,
+      departments: [
+        ...records.departments,
+        { name: "Software Factory", systemKind: "SOFTWARE_FACTORY", manager: "Software Factory Engineer", counts: { employees: 1, executing: 0, waiting: 0 }, people: [{ name: "Software Factory Engineer", state: "Available", work: null }] },
+      ],
+    };
+    const lines = recordLines(withFactory);
+    assert.ok(lines.some((l) => l.includes("Department Software Factory [built-in Software Factory, not CEO-routable]: manager Software Factory Engineer; 1 people: Software Factory Engineer (Available)")));
+    assert.ok(lines.some((l) => l.includes('Software Factory: isolated by design from CEO department/repo lists & multi-hire (1 permanent engineer); owner sends work via "Transfer to Software Factory…".')));
+    assert.ok(lines.every((l) => l.length <= 220), "every record line stays untruncated within LINE bound");
+    const deptReport = reportOf("departments", withFactory);
+    const sfItem = deptReport.items.find((i) => i.title === "Software Factory");
+    assert.match(sfItem?.detail ?? "", /^Built-in Software Factory \(owner transfer only\) · Manager: Software Factory Engineer/);
+    assert.match(EXECUTIVE_SYSTEM_PROMPT, /SOFTWARE FACTORY \(built-in isolated system module\)/);
+    assert.match(EXECUTIVE_SYSTEM_PROMPT, /Transfer to Software Factory/);
   });
 
   test("the records' counts are the company's, never the length of a list cut to fit; notices are never decisions", () => {

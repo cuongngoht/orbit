@@ -226,6 +226,15 @@ export function CeoConversation({ conversationId, state, onRecords }: { conversa
   const running = open.find((x) => x.state === "running") ?? null;
   const lastEnded = useMemo(() => [...view.turns].reverse().find((x) => ["failed", "interrupted", "cancelled"].includes(x.state)) ?? null, [view.turns]);
   const lastCompleted = useMemo(() => [...view.turns].reverse().find((x) => x.records.length > 0) ?? null, [view.turns]);
+  const transferSources = useMemo(() => {
+    const missions = new Set<string>(view.links.map((l) => l.missionId));
+    const records = new Set<string>();
+    for (const m of view.messages) {
+      for (const ref of m.intent?.missions ?? []) missions.add(ref.id);
+      for (const rec of m.intent?.records ?? []) records.add(rec.id);
+    }
+    return { missionIds: [...missions].slice(0, 40), recordIds: [...records].slice(0, 40) };
+  }, [view.links, view.messages]);
   const c = composerState(t, state);
   useEffect(() => {
     onRecords(lastCompleted?.records ?? []);
@@ -368,7 +377,8 @@ export function CeoConversation({ conversationId, state, onRecords }: { conversa
           open={transferOpenConv}
           onClose={() => setTransferOpenConv(false)}
           conversationId={conversationId}
-          sourceMissionIds={view.links.map((l) => l.missionId)}
+          sourceMissionIds={transferSources.missionIds}
+          sourceRecordIds={transferSources.recordIds}
           onTransferred={(res) => {
             window.location.hash = officeHref("mission", res.missionId);
           }}

@@ -296,6 +296,66 @@ describe("what an answer is", () => {
     const { container } = renderLive(<IntentCard intent={intentOf({})} />);
     expect(container.textContent).toBe("");
   });
+
+  test("Transfer to Software Factory from a conversation forwards cited records and missions from intents", async () => {
+    const REC_1 = "11111111-1111-4111-8111-111111111111";
+    const MIS_1 = "22222222-2222-4222-8222-222222222222";
+    const detail: ExecutiveConversationDetail = {
+      conversation: { id: CONV, title: "Factory handoff", messages: 2, createdAt: "2026-12-18T00:00:00.000Z", lastMessageAt: null },
+      messages: [
+        message({}),
+        ceoSaid({
+          intent: intentOf({
+            kind: "RETRIEVE_EXISTING_RECORD",
+            records: [{ label: "R1", id: REC_1, title: "cuong.docx", acceptedAt: "2026-12-18T00:00:00.000Z", href: `#/ceo/desk/records/${REC_1}` }],
+            missions: [{ label: "M1", id: MIS_1, title: "Scheduled audit", state: "completed", href: `#/office/mission/${MIS_1}` }],
+          }),
+        }),
+      ],
+      hasOlder: false,
+      turns: [turn({})],
+      links: [],
+      lastSeq: 2,
+    };
+    fakeApi()
+      .on("GET", `/api/executive/conversations/${CONV}`, () => detail)
+      .on("GET", "/api/factory/readiness", () => ({
+        status: "READY",
+        departmentId: "d-sf",
+        departmentName: "Software Factory",
+        departmentVersion: 1,
+        positionId: "p-1",
+        positions: 1,
+        headcount: 1,
+        employeeId: "e-sf",
+        employeeName: "Software Factory Engineer",
+        employeeVersion: 1,
+        employment: "active",
+        appointmentId: "a-sf",
+        appointmentState: "active",
+        slotRevision: 1,
+        sandboxState: "READY",
+        runtime: "agy",
+        connectionId: "k1",
+        model: "gemini-4-neon",
+        effort: null,
+        resourceStrategy: "MAX_AUTHORIZED",
+        consentGranted: true,
+        suspended: false,
+        suspendedReason: null,
+        activeOrderId: null,
+        queuedOrders: 0,
+        supportedTargets: ["LOCAL_VERIFIED", "PR_VERIFIED"],
+        blockers: [],
+        asOf: "2026-12-18T00:00:00.000Z",
+      }))
+      .on("GET", "/api/factory/bindings", () => []);
+    show(available, CONV);
+    const btn = await screen.findByRole("button", { name: "Transfer to Software Factory…" });
+    fireEvent.click(btn);
+    const linkCheckbox = (await screen.findByRole("checkbox", { name: /Link 1 cited accepted record/i })) as HTMLInputElement;
+    expect(linkCheckbox.checked).toBe(true);
+  });
 });
 
 describe("a conversation, folded", () => {

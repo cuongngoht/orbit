@@ -128,7 +128,12 @@ export function FactoryOrderTimeline({ missionId }: { missionId: string }) {
   const actions = (order.actions ?? []) as OrderActionRow[];
   const latestCp = order.checkpoints[0] ?? null;
   const externalPrUrl =
-    typeof latestCp?.externalOpRef === "string" && latestCp.externalOpRef.startsWith("https://") ? latestCp.externalOpRef : null;
+    typeof latestCp?.externalOpRef === "string" &&
+    latestCp.externalOpRef.startsWith("https://") &&
+    !latestCp.externalOpRef.endsWith(".git") &&
+    /\/(pull|pullrequest)\/\d+/i.test(latestCp.externalOpRef)
+      ? latestCp.externalOpRef
+      : null;
   const pendingReconcileCount = actions.filter(
     (a) => a.intentId !== null && (a.intentState === "unknown" || a.intentState === "needs_human_reconciliation" || a.intentState === "in_flight"),
   ).length;

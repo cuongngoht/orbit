@@ -950,4 +950,41 @@ describe("F11 Software Factory UX & Accessibility", () => {
     expect(draftPayloads[0]?.sourceRecordIds).toEqual(["rec-1", "rec-2"]);
     expect(draftPayloads[0]?.sourceMissionIds).toEqual(["mis-1"]);
   });
+
+  it("never renders Open Pull Request for a failed push .git URL, only for a genuine PR URL", async () => {
+    const failedOrder: FactoryOrderView = {
+      ...SAMPLE_ORDER,
+      stage: "PR_AND_CI",
+      state: "BLOCKED",
+      checkpoints: [
+        {
+          ...SAMPLE_ORDER.checkpoints[0]!,
+          stage: "PR_AND_CI",
+          waitingReason: "PR execution failed: missing workflow scope",
+          externalOpRef: "https://github.com/cuongngoht/Coffee.git",
+        },
+      ],
+    };
+    const fetchMock = vi.spyOn(globalThis, "fetch").mockResolvedValue(jsonResponse([failedOrder]));
+    const { unmount } = wrap(<FactoryOrderTimeline missionId="msn-1" />);
+    await screen.findByText(/Software Factory Engineering Timeline/i);
+    expect(screen.queryByRole("link", { name: "Open Pull Request" })).toBeNull();
+    unmount();
+
+    const openedOrder: FactoryOrderView = {
+      ...failedOrder,
+      state: "EXECUTING",
+      checkpoints: [
+        {
+          ...failedOrder.checkpoints[0]!,
+          waitingReason: null,
+          externalOpRef: "https://github.com/cuongngoht/Coffee/pull/42",
+        },
+      ],
+    };
+    fetchMock.mockResolvedValue(jsonResponse([openedOrder]));
+    wrap(<FactoryOrderTimeline missionId="msn-1" />);
+    const prLink = await screen.findByRole("link", { name: "Open Pull Request" });
+    expect(prLink.getAttribute("href")).toBe("https://github.com/cuongngoht/Coffee/pull/42");
+  });
 });

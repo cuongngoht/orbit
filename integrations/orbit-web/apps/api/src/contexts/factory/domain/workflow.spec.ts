@@ -50,6 +50,82 @@ describe("factory workflow transitions & independent verification gate", () => {
     const back = validateStageTransition({ target: "LOCAL_VERIFIED", from: "CANDIDATE", to: "DISCOVERY", repairCount: 0 });
     assert.equal(back.ok, false);
     if (!back.ok) assert.equal(back.code, "invalid_stage_transition");
+
+    // Re-implementation and re-verification after CANDIDATE or PR_AND_CI (e.g. failed push/CI or owner revision) are allowed,
+    // while jumping back to DISCOVERY or DESIGN stays refused.
+    assert.equal(validateStageTransition({ target: "PR_VERIFIED", from: "PR_AND_CI", to: "VERIFICATION", repairCount: 0 }).ok, true);
+    assert.equal(validateStageTransition({ target: "PR_VERIFIED", from: "PR_AND_CI", to: "IMPLEMENTATION", repairCount: 0 }).ok, true);
+    assert.equal(validateStageTransition({ target: "LOCAL_VERIFIED", from: "CANDIDATE", to: "VERIFICATION", repairCount: 0 }).ok, true);
+    assert.equal(validateStageTransition({ target: "PR_VERIFIED", from: "PR_AND_CI", to: "DISCOVERY", repairCount: 0 }).ok, false);
+  });
+
+  test("supersedes workflow-tool BLOCKED evidence once a newer OBSERVED entry resolves the same sourceKind, while keeping verifier/owner blocks enforced", () => {
+    const criteria = [{ id: "AC-1", description: "Feature works" }];
+    const agentBlocked: FactoryEvidenceRecordView = {
+      id: "00000000-0000-4000-8000-000000000101",
+      orderId: "00000000-0000-4000-8000-000000000001",
+      criterionKey: null,
+      classification: "BLOCKED",
+      sourceKind: "github.oauth_scope",
+      environment: "sandbox-workstation",
+      revision: "rev-1",
+      observedAt: "2026-12-18T06:00:00.000Z",
+      freshnessSeconds: 86_400,
+      redactedRef: "workspace://github.oauth_scope",
+      summary: "OAuth missing workflow scope",
+      conflictWithId: null,
+      recordedBy: "system:factory-workflow-tools:order:1:run:1",
+      createdAt: "2026-12-18T06:00:00.000Z",
+    };
+
+    // Unresolved agent BLOCKED evidence still fails the gate.
+    const stillBlocked = evaluateVerificationGate({
+      requirementDigest: REQ_DIGEST,
+      transferDigest: TR_DIGEST,
+      candidateTree: TREE,
+      criteria,
+      receipts: [receipt()],
+      verifySignature: () => true,
+      evidence: [agentBlocked],
+    });
+    assert.equal(stillBlocked.ok, false);
+
+    // Newer OBSERVED evidence for the same sourceKind from workflow-tools supersedes the agent's own BLOCKED note.
+    const agentResolved: FactoryEvidenceRecordView = {
+      ...agentBlocked,
+      id: "00000000-0000-4000-8000-000000000102",
+      classification: "OBSERVED",
+      observedAt: "2026-12-18T07:00:00.000Z",
+      createdAt: "2026-12-18T07:00:00.000Z",
+      summary: "Split workflows out; clean branch verified",
+    };
+    const unblocked = evaluateVerificationGate({
+      requirementDigest: REQ_DIGEST,
+      transferDigest: TR_DIGEST,
+      candidateTree: TREE,
+      criteria,
+      receipts: [receipt()],
+      verifySignature: () => true,
+      evidence: [agentBlocked, agentResolved],
+    });
+    assert.equal(unblocked.ok, true, JSON.stringify(unblocked.problems));
+
+    // A control-plane/verifier BLOCKED entry CANNOT be bypassed by an agent's OBSERVED workflow-tool entry!
+    const verifierBlocked: FactoryEvidenceRecordView = {
+      ...agentBlocked,
+      id: "00000000-0000-4000-8000-000000000103",
+      recordedBy: "system:factory-verifier",
+    };
+    const cannotBypass = evaluateVerificationGate({
+      requirementDigest: REQ_DIGEST,
+      transferDigest: TR_DIGEST,
+      candidateTree: TREE,
+      criteria,
+      receipts: [receipt()],
+      verifySignature: () => true,
+      evidence: [verifierBlocked, agentResolved],
+    });
+    assert.equal(cannotBypass.ok, false);
   });
 
   test("accepts valid signed PASS receipt and rejects fabricated signature, skips, missing tests, stale tree, and stale evidence", () => {

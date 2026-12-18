@@ -49,7 +49,7 @@ const ORDER_STATUS_SPEC: ToolSpec = {
 const RECORD_EVIDENCE_SPEC: ToolSpec = {
   name: FACTORY_RECORD_EVIDENCE_TOOL,
   description:
-    "Record structured Discovery or Design evidence for this Software Work Order (classification: OBSERVED, INFERRED, UNKNOWN, or BLOCKED — VERIFIED is reserved strictly for the control-plane verifier). Use during DISCOVERY to record real repository architecture, frameworks, existing apps/modules, and declared build/test commands, and during DESIGN to record the integration plan mapped to each Acceptance Criterion.",
+    "Record structured Discovery or Design evidence for this Software Work Order (classification: OBSERVED, INFERRED, UNKNOWN, or BLOCKED — VERIFIED is reserved strictly for the control-plane verifier). Note: recording BLOCKED blocks the verification/PR gate until superseded by a newer OBSERVED entry with the same sourceKind (and criterionKey). Use during DISCOVERY to record real repository architecture, frameworks, existing apps/modules, and declared build/test commands, and during DESIGN to record the integration plan mapped to each Acceptance Criterion.",
   inputSchema: {
     type: "object",
     properties: {

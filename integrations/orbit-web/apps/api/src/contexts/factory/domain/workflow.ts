@@ -26,8 +26,9 @@ export type StageTransitionDecision =
   | { ok: true; from: FactoryStage; to: FactoryStage }
   | { ok: false; code: "stage_excluded" | "invalid_stage_transition" | "repair_budget_exhausted"; message: string };
 
-// Allows forward progression across applicable stages of the immutable target, plus bounded repair loops
-// (VERIFICATION -> BOUNDED_REPAIR -> IMPLEMENTATION -> VERIFICATION) up to maxRepairs.
+// Allows forward progression across applicable stages of the immutable target, bounded repair loops
+// (VERIFICATION -> BOUNDED_REPAIR -> IMPLEMENTATION -> VERIFICATION) up to maxRepairs, and post-candidate /
+// post-PR_AND_CI re-implementation or re-verification (e.g. failed push/CI or owner revision request).
 export function validateStageTransition(input: {
   target: DeliveryTarget;
   from: FactoryStage;
@@ -51,6 +52,9 @@ export function validateStageTransition(input: {
     return { ok: true, from: input.from, to: input.to };
   }
   if (input.from === "BOUNDED_REPAIR" && (input.to === "IMPLEMENTATION" || input.to === "VERIFICATION")) {
+    return { ok: true, from: input.from, to: input.to };
+  }
+  if ((input.from === "CANDIDATE" || input.from === "PR_AND_CI") && (input.to === "IMPLEMENTATION" || input.to === "VERIFICATION")) {
     return { ok: true, from: input.from, to: input.to };
   }
   const fromIdx = STAGE_INDEX.get(input.from) ?? -1;
@@ -80,6 +84,27 @@ export interface VerificationGateResult {
   readonly missingCriteria: string[];
   readonly staleEvidenceIds: string[];
   readonly unresolvedConflicts: string[];
+}
+
+const isWorkflowToolRecorder = (recordedBy: string): boolean => recordedBy.startsWith("system:factory-workflow-tools");
+
+const evidenceTimestampMs = (ev: FactoryEvidenceRecordView): number => {
+  const obs = Date.parse(ev.observedAt);
+  const created = Date.parse(ev.createdAt);
+  if (!Number.isNaN(created) && !Number.isNaN(obs)) return Math.max(obs, created);
+  return !Number.isNaN(created) ? created : !Number.isNaN(obs) ? obs : 0;
+};
+
+function isSupersededBlockedEvidence(ev: FactoryEvidenceRecordView, all: readonly FactoryEvidenceRecordView[]): boolean {
+  const evTime = evidenceTimestampMs(ev);
+  const fromWorkflowTool = isWorkflowToolRecorder(ev.recordedBy);
+  return all.some((other) => {
+    if (other.id === ev.id || other.classification === "BLOCKED") return false;
+    if (other.sourceKind !== ev.sourceKind || other.criterionKey !== ev.criterionKey) return false;
+    if (evidenceTimestampMs(other) <= evTime) return false;
+    if (other.classification === "VERIFIED" || !isWorkflowToolRecorder(other.recordedBy)) return true;
+    return fromWorkflowTool;
+  });
 }
 
 // Pure evaluation of whether a Factory order has earned independent verification on its exact candidate tree:
@@ -138,7 +163,7 @@ export function evaluateVerificationGate(input: VerificationGateInput): Verifica
   if (input.evidence !== undefined && input.evidence.length > 0) {
     const now = input.nowMs ?? Date.now();
     for (const ev of input.evidence) {
-      if (ev.classification === "BLOCKED") {
+      if (ev.classification === "BLOCKED" && !isSupersededBlockedEvidence(ev, input.evidence)) {
         problems.push(`Evidence ${ev.id} (${ev.sourceKind}) is BLOCKED: ${ev.summary}`);
       }
       if (ev.conflictWithId !== null) {

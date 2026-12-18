@@ -237,7 +237,7 @@ export class FactoryPrGateAdapter implements FactoryPrGate, OnModuleInit {
         completedStep: info.ok ? `Pull request opened: ${info.prUrl ?? info.outcome}` : `Pull request execution failed: ${info.outcome}`,
         waitingReason: info.ok ? null : `PR execution failed: ${info.outcome}`,
         pendingDecisionKey: null,
-        externalOpRef: info.prUrl ?? info.outcome,
+        externalOpRef: info.ok ? (info.prUrl ?? info.outcome) : null,
         orderState: info.ok ? "EXECUTING" : "BLOCKED",
       });
     } catch {

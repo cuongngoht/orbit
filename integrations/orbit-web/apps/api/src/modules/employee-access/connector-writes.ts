@@ -266,7 +266,7 @@ export class ConnectorWrites implements Executor, OnModuleInit {
       const repoId = typeof approval.params.repoId === "string" && approval.params.repoId !== "" ? approval.params.repoId : `${w.owner}/${w.container}`;
       const result = await this.executePullRequest(w, repoId);
       if (w.factoryOrderId && this.factoryPrGate !== null) {
-        const urlMatch = /https:\/\/\S+/.exec(result.outcome);
+        const urlMatch = result.ok ? /https:\/\/\S+/.exec(result.outcome) : null;
         await this.factoryPrGate.onPullRequestExecuted(approval.accountId, w.factoryOrderId, {
           approvalId: approval.id,
           ok: result.ok,
@@ -369,7 +369,7 @@ export class ConnectorWrites implements Executor, OnModuleInit {
         });
       }
       if (w.factoryOrderId && this.factoryPrGate !== null && ctx.accountId) {
-        const urlMatch = /https:\/\/\S+/.exec(done.outcome);
+        const urlMatch = done.ok ? /https:\/\/\S+/.exec(done.outcome) : null;
         await this.factoryPrGate.onPullRequestExecuted(ctx.accountId, w.factoryOrderId, {
           approvalId: autoApprovalRef,
           ok: done.ok,
@@ -518,7 +518,14 @@ export class ConnectorWrites implements Executor, OnModuleInit {
       await runGit([...remote.helper, "push", "--no-verify", "--", remote.url, `HEAD:refs/heads/${w.headBranch}`], remote.env);
       return w.connector === "github" ? await this.createGitHubPr(w, baseBranch) : await this.createAzurePr(w, baseBranch);
     } catch (err) {
-      return { ok: false, outcome: redactSecrets(err instanceof Error ? err.message : String(err)).slice(0, 300) };
+      const raw = redactSecrets(err instanceof Error ? err.message : String(err));
+      if (/without ['"]?workflow['"]? scope/i.test(raw)) {
+        return {
+          ok: false,
+          outcome: `GitHub rejected pushing .github/workflows/* because the connected GitHub OAuth token lacks the 'workflow' scope. Reconnect GitHub in Settings → Connectors (requests 'workflow' scope), or remove .github/workflows/* from the branch, re-run factory_verify_candidate, and retry PR creation with the workflow diff attached. (${raw.slice(0, 160)})`,
+        };
+      }
+      return { ok: false, outcome: raw.slice(0, 300) };
     } finally {
       rmSync(room, { recursive: true, force: true });
     }

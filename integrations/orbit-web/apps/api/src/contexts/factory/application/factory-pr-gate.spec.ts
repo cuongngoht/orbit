@@ -398,6 +398,59 @@ describe("Software Factory Hard PR Gate & workspace patch extraction", () => {
       assert.equal(nonFactoryRes.isError, false, nonFactoryRes.text);
       assert.equal(requestedApprovals.length, 1);
       assert.match(nonFactoryRes.text, /apr-manual-1/);
+
+      // 4. Failed push (e.g. GitHub OAuth missing 'workflow' scope with https://.../repo.git in stderr)
+      //    NEVER passes the repo .git URL as prUrl and returns actionable remediation guidance!
+      isFactory = true;
+      const executedResults: { ok: boolean; prUrl: string | null; outcome: string }[] = [];
+      const failingGit = {
+        controlGit: async (cwd: string, args: string[]) => {
+          if (args.includes("push")) {
+            return {
+              code: 1,
+              signal: null,
+              stdout: "",
+              stderr: "To https://github.com/cuongngoht/Coffee.git\n ! [remote rejected] HEAD -> feat/with-ci (refusing to allow an OAuth App to create or update workflow '.github/workflows/ci.yml' without 'workflow' scope)\nerror: failed to push some refs to 'https://github.com/cuongngoht/Coffee.git'",
+              timedOut: false,
+              truncated: false,
+              spawnError: null,
+            };
+          }
+          return runGit(cwd, args);
+        },
+      } as unknown as GitGateway;
+      const failSlot = new FactoryPrGateSlot();
+      const failWrites = new ConnectorWrites(config, proc, policy, approvals, sources, failingGit, null, access, failSlot, audit);
+      const failBroker = new ConnectorBroker(config, proc, access, policy, failWrites, failSlot);
+      failSlot.fill({
+        checkBeforePullRequest: async () => ({
+          isFactoryOrder: true,
+          ok: true,
+          orderId: "ord-auto-fail",
+          verifiedCandidateTree: verifiedTree,
+          verifiedBaseCommit: null,
+          verificationSummary: "PASS (42 passed / 0 failed)",
+          autoExecuteVerifiedPr: true,
+        }),
+        verifyReconstructedTree: async () => ({ ok: true }),
+        extractWorkspacePatch: async () => ({ ok: true, patch, headBranch: "feat/with-ci" }),
+        onPullRequestProposed: async () => undefined,
+        onPullRequestExecuted: async (_o, _id, info) => {
+          executedResults.push({ ok: info.ok, prUrl: info.prUrl, outcome: info.outcome });
+        },
+      });
+      const failRes = await failBroker.call(ctx, "acct-1", "emp-1", "github_create_pull_request", {
+        repository: "cuongngoht/Coffee",
+        headBranch: "feat/with-ci",
+        title: "Add CI workflow",
+        repositoryLeaf: "Coffee",
+      }, scope);
+      assert.equal(failRes.isError, true);
+      assert.match(failRes.text, /workflow.*scope/i);
+      assert.match(failRes.text, /Reconnect GitHub|exclude \.github\/workflows|remove \.github\/workflows/i);
+      assert.equal(executedResults.length, 1);
+      assert.equal(executedResults[0]?.ok, false);
+      assert.equal(executedResults[0]?.prUrl, null, "failed push must never treat remote .git URL as prUrl");
     } finally {
       rmSync(tmp, { recursive: true, force: true });
     }

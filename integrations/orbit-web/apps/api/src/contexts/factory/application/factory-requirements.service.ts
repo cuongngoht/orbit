@@ -39,7 +39,12 @@ import { AppointmentRepository } from "../../workforce/infrastructure/appointmen
 import { DepartmentRepository, SandboxRepository } from "../../workforce/infrastructure/repositories.js";
 import { computeBindingDigest, computeRequirementDigest, computeTransferDigest } from "../domain/digests.js";
 import { targetSpecification } from "../domain/targets.js";
-import { formatTransferredRecordsBrief, normalizeTransferredRecordIds, type TransferredRecordSummary } from "../domain/transferred-records.js";
+import {
+  composeFactoryMissionGoal,
+  normalizeTransferredRecordIds,
+  selectUniqueTransferredRecords,
+  type TransferredRecordSummary,
+} from "../domain/transferred-records.js";
 import { FactoryRepository } from "../infrastructure/factory.repository.js";
 import { FactoryProvisioningService, SUPPORTED_FACTORY_TARGETS } from "./factory-provisioning.service.js";
 
@@ -381,20 +386,23 @@ export class FactoryRequirementsService {
             ]),
       ];
       const referencedRecords = await this.loadTransferredRecordSummaries(orbitId, revision.sourceRecordIds);
-      const missionGoal = [
-        `Software Work Order ${orderId}`,
-        `Requirement Digest: ${revision.digest}`,
-        `Transfer Digest: ${transferDigest}`,
-        `Delivery Target: ${req.deliveryTarget}`,
-        "",
-        `Objective: ${revision.objective}`,
-        ...(revision.acceptanceCriteria.length > 0 ? ["", "Acceptance Criteria:", ...revision.acceptanceCriteria.map((c) => `- ${c.id}: ${c.description}`)] : []),
-        ...(revision.functionalRequirements.length > 0 ? ["", "Functional Requirements:", ...revision.functionalRequirements.map((x) => `- ${x}`)] : []),
-        ...(revision.constraints.length > 0 ? ["", "Constraints:", ...revision.constraints.map((x) => `- ${x}`)] : []),
-        ...(revision.exclusions.length > 0 ? ["", "Exclusions:", ...revision.exclusions.map((x) => `- ${x}`)] : []),
-        ...formatTransferredRecordsBrief(referencedRecords),
-        ...lifecycleGuidance,
-      ].join("\n");
+      const missionGoal = composeFactoryMissionGoal({
+        headerLines: [
+          `Software Work Order ${orderId}`,
+          `Requirement Digest: ${revision.digest}`,
+          `Transfer Digest: ${transferDigest}`,
+          `Delivery Target: ${req.deliveryTarget}`,
+        ],
+        objective: revision.objective,
+        detailLines: [
+          ...(revision.acceptanceCriteria.length > 0 ? ["", "Acceptance Criteria:", ...revision.acceptanceCriteria.map((c) => `- ${c.id}: ${c.description}`)] : []),
+          ...(revision.functionalRequirements.length > 0 ? ["", "Functional Requirements:", ...revision.functionalRequirements.map((x) => `- ${x}`)] : []),
+          ...(revision.constraints.length > 0 ? ["", "Constraints:", ...revision.constraints.map((x) => `- ${x}`)] : []),
+          ...(revision.exclusions.length > 0 ? ["", "Exclusions:", ...revision.exclusions.map((x) => `- ${x}`)] : []),
+        ],
+        referencedRecords,
+        lifecycleGuidance,
+      });
 
       const missionAcceptanceCriteria = revision.acceptanceCriteria.slice(0, 20).map((c) => {
         const line = `${c.id}: ${c.description}`;
@@ -604,18 +612,29 @@ export class FactoryRequirementsService {
     const uniqueIds = normalizeTransferredRecordIds(recordIds);
     if (uniqueIds.length === 0) return [];
     const docs = await this.db.query(
-      `SELECT id, title, summary, excerpt
+      `SELECT id, scope, handoff_id, title, summary, excerpt
          FROM records.documents
         WHERE account_id = $1 AND id = ANY($2::uuid[]) AND publication = 'published' AND classification <> 'restricted'`,
       [orbitId, uniqueIds],
     );
     if (docs.length === 0) return [];
+    const uniqueDocs = selectUniqueTransferredRecords(
+      uniqueIds,
+      docs.map((d) => ({
+        id: String(d.id),
+        scope: String(d.scope ?? "department"),
+        handoffId: String(d.handoff_id),
+        title: String(d.title),
+        summary: String(d.summary ?? ""),
+        excerpt: d.excerpt === null || d.excerpt === undefined ? null : String(d.excerpt),
+      })),
+    );
     const files = await this.db.query(
       `SELECT document_id, name
          FROM records.files
         WHERE account_id = $1 AND document_id = ANY($2::uuid[])
         ORDER BY name, id`,
-      [orbitId, docs.map((d) => String(d.id))],
+      [orbitId, uniqueDocs.map((d) => d.id)],
     );
     const filesByDoc = new Map<string, string[]>();
     for (const f of files) {
@@ -624,19 +643,14 @@ export class FactoryRequirementsService {
       list.push(String(f.name));
       filesByDoc.set(id, list);
     }
-    const byId = new Map(docs.map((d) => [String(d.id), d]));
-    return uniqueIds.flatMap((id) => {
-      const d = byId.get(id);
-      if (d === undefined) return [];
-      return [
-        {
-          id,
-          title: String(d.title),
-          summary: String(d.summary ?? ""),
-          excerpt: d.excerpt === null || d.excerpt === undefined ? null : String(d.excerpt),
-          fileNames: filesByDoc.get(id) ?? [],
-        },
-      ];
-    });
+    return uniqueDocs.map((d) => ({
+      id: d.id,
+      handoffId: d.handoffId,
+      scope: d.scope,
+      title: d.title,
+      summary: d.summary,
+      excerpt: d.excerpt,
+      fileNames: filesByDoc.get(d.id) ?? [],
+    }));
   }
 }

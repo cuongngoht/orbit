@@ -18,7 +18,7 @@ const MAX_CRITERIA_LINES = 12;
 
 const cleanLine = (line: string): string =>
   line
-    .replace(/^[-*•\s]+/, "")
+    .replace(/^\s*(?:#+\s*|[-*•]+\s*|\d+[.)]\s*)+/, "")
     .replace(/\*\*/g, "")
     .replace(/`/g, "")
     .replace(/\s+/g, " ")
@@ -28,10 +28,11 @@ function extractAcLines(text: string): string[] {
   const out: string[] = [];
   const seen = new Set<string>();
   for (const raw of text.split(/\r?\n/)) {
+    const trimmed = raw.trim();
+    const tableMatch = /^\|\s*(?:`|\*\*)?(AC-\d+)(?:`|\*\*)?\s*\|\s*([^|]+)\|/i.exec(trimmed);
     const cleaned = cleanLine(raw);
-    const m = /^AC-\d+\s*[:–—-]\s*(.+)$/i.exec(cleaned);
-    if (m === null) continue;
-    const desc = (m[1] ?? "").trim();
+    const lineMatch = /^(AC-\d+)(?:\s*\([^)]{1,80}\))?\s*[:–—-]\s*(.+)$/i.exec(cleaned);
+    const desc = (tableMatch !== null ? cleanLine(tableMatch[2] ?? "") : lineMatch !== null ? (lineMatch[2] ?? "").trim() : "").trim();
     if (desc.length < 6) continue;
     const key = desc.toLowerCase();
     if (seen.has(key)) continue;

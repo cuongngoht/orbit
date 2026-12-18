@@ -7,7 +7,7 @@ import { Inject, Injectable } from "@nestjs/common";
 import { Db } from "../../../infra/db/db.js";
 import type { GrantedHandoffInput } from "../../execution/application/run-outcomes.port.js";
 import type { FactoryTransferredRecordsPort } from "../../work/application/factory-transferred-records.port.js";
-import { normalizeTransferredRecordIds, recordUnitKeyOf } from "../domain/transferred-records.js";
+import { normalizeTransferredRecordIds, recordUnitKeyOf, selectUniqueTransferredRecords } from "../domain/transferred-records.js";
 
 @Injectable()
 export class FactoryTransferredRecordsAdapter implements FactoryTransferredRecordsPort {
@@ -27,7 +27,7 @@ export class FactoryTransferredRecordsAdapter implements FactoryTransferredRecor
     if (ids.length === 0) return [];
 
     const docs = await this.db.query(
-      `SELECT id, title, summary, handoff_id, assignment_id, handoff_revision, handoff_digest
+      `SELECT id, scope, title, summary, handoff_id, assignment_id, handoff_revision, handoff_digest
          FROM records.documents
         WHERE account_id = $1
           AND id = ANY($2::uuid[])
@@ -37,8 +37,20 @@ export class FactoryTransferredRecordsAdapter implements FactoryTransferredRecor
     );
     if (docs.length === 0) return [];
 
-    const byId = new Map(docs.map((d) => [String(d.id), d]));
-    const visibleIds = ids.filter((id) => byId.has(id));
+    const uniqueDocs = selectUniqueTransferredRecords(
+      ids,
+      docs.map((d) => ({
+        id: String(d.id),
+        scope: String(d.scope ?? "department"),
+        handoffId: String(d.handoff_id),
+        assignmentId: String(d.assignment_id),
+        title: String(d.title),
+        summary: String(d.summary),
+        handoffRevision: Number(d.handoff_revision),
+        handoffDigest: String(d.handoff_digest),
+      })),
+    );
+    const visibleIds = uniqueDocs.map((d) => d.id);
     const files = await this.db.query(
       `SELECT document_id, name, sha256
          FROM records.files
@@ -55,20 +67,18 @@ export class FactoryTransferredRecordsAdapter implements FactoryTransferredRecor
     }
 
     const out: GrantedHandoffInput[] = [];
-    for (const [idx, id] of visibleIds.entries()) {
-      const doc = byId.get(id);
-      if (doc === undefined) continue;
+    for (const [idx, doc] of uniqueDocs.entries()) {
       out.push({
-        handoffId: String(doc.handoff_id),
-        assignmentId: String(doc.assignment_id),
-        unitKey: recordUnitKeyOf(idx, String(doc.title)),
-        revision: Number(doc.handoff_revision),
-        digest: String(doc.handoff_digest),
-        summary: String(doc.summary),
+        handoffId: doc.handoffId,
+        assignmentId: doc.assignmentId,
+        unitKey: recordUnitKeyOf(idx, doc.title),
+        revision: doc.handoffRevision,
+        digest: doc.handoffDigest,
+        summary: doc.summary,
         mode: "full",
         origin: "mission",
         ref: null,
-        artifacts: filesByDoc.get(id) ?? [],
+        artifacts: filesByDoc.get(doc.id) ?? [],
       });
     }
     return out;

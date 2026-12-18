@@ -26,7 +26,7 @@ interface FailureRule {
 }
 
 const QUOTA_PATTERN =
-  /resource_exhausted|\bcode\s*429\b|\b429\b.*(?:quota|rate.?limit|too many requests)|individual quota reached|quota exceeded|rate.?limit(?:ed| exceeded)?/i;
+  /resource_exhausted|\bcode\s*429\b|\b429\b.*(?:quota|rate.?limit|too many requests)|\bquota reached\b|quota exceeded|rate.?limit(?:ed| exceeded)?/i;
 const RESET_WINDOW_PATTERN = /resets?\s+in\s+([0-9]+[dhms](?:\s*[0-9]+[dhms])*)/i;
 const AUTH_PATTERN =
   /\bunauthenticated\b|\bstatus["']?\s*[:=]\s*["']?401\b|\binvalid api key\b|\bnot signed in\b|\bsign in again\b|\btoken expired\b/i;

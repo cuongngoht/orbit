@@ -17,6 +17,17 @@ describe("CLI failure diagnostic classifier (execution domain)", () => {
     assert.ok(res.detail.includes("resets in 33h58m10s"));
     assert.ok(res.detail.includes("Repin"));
     assert.ok(!res.detail.includes("AGY_ERROR"));
+
+    const thirdParty = classifyCliFailure({
+      isError: true,
+      subtype: "error",
+      text: "Third-party quota reached. Please switch to Gemini models or upgrade your subscription to increase your limits. Resets in 120h34m47s.",
+      signal: null,
+      exitCode: 1,
+      stderrTail: "",
+    });
+    assert.equal(thirdParty.kind, "provider_quota");
+    assert.ok(thirdParty.detail.includes("resets in 120h34m47s"));
   });
 
   test("classifies authentication failures cleanly", () => {

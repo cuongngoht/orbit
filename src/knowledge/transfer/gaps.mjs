@@ -74,7 +74,7 @@ const CLAIM = /^k-[0-9a-f]{12}$/;
 
 const MOST_CITED = 8;
 
-const strangers = (record, table) => Object.keys(record).filter((k) => !(k in table));
+const strangers = (record, table) => Object.keys(record).filter((k) => !Object.hasOwn(table, k));
 
 function faults(value) {
   if (!isObject(value)) return ["it is not an object"];

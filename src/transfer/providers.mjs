@@ -12,7 +12,7 @@
 //   arriving   validate(entry)       -> sentences; any one of them and it is INVALID
 //              compare(entries, doc) -> { id, state, says, before, ... } for each, reading this store once; `doc` is the
 //                                    whole package, for an owner whose records mean something only beside others
-//              plan(row, action)     -> null when the owner takes the action, else why it does not
+//              plan(row, action, asked)  -> null when the owner takes the action, else why it does not
 //              apply(steps, by)      -> { id, after } or { id, kept }: writes one only while it is still at `before`
 //              verify(steps, by)     -> { id, revision, stands }: is what stands there now what this import writes
 //   and back   images(ids)           what stands there before it is written over
@@ -22,7 +22,9 @@
 // Optional: `applied` and `reverted` (once, after every step: what an owner keeps ABOUT its records), `meta` (one flat
 // fact about the whole category), `bound` (-> { most, held }: how many records its room takes, so an import that would
 // not fit is refused before any of it is written), `reasons` (its own words for what stays behind), `under` (the
-// category it is asked for with) and `projectFree` (its records belong to no project, so one asked for by name may cross).
+// category it is asked for with), `projectFree` (its records belong to no project, so one asked for by name may cross),
+// `offers(value)` (what a record is good for to another, in the words of src/transfer/graph.mjs) and `report(ids)` (what
+// each record that landed still waits for: a reading, after everything is written).
 import { canonicalJson } from "../hash.mjs";
 import { refused, secretShaped, unprintable, unsafePath } from "./guard.mjs";
 import { entryFindings } from "./package.mjs";

@@ -20,6 +20,10 @@ const RECORD = new RegExp(`^(${RECORD_DOMAINS.join("|")}):[A-Za-z0-9][A-Za-z0-9.
 
 const isObject = (v) => typeof v === "object" && v !== null && !Array.isArray(v);
 
+// What a table or an object says under a name SOMEBODY ELSE wrote: only what it was given itself. `constructor` and
+// `toString` answer on every object, and a name is a name only when it is a string.
+export const own = (from, name) => (isObject(from) && typeof name === "string" && Object.hasOwn(from, name) ? from[name] : undefined);
+
 const finite = (v) => typeof v === "number" && Number.isFinite(v);
 
 const sizeOf = (v) => (Array.isArray(v) ? v.length : isObject(v) ? Object.keys(v).length : Number.isInteger(v) && v >= 0 ? v : undefined);
@@ -70,7 +74,7 @@ export const stepOf = (wf, id) => wf.steps.find((s) => s.id === id) ?? null;
 
 const present = (v) => (v === undefined || v === null ? { ok: false } : { ok: true, v });
 
-const fromOf = (from, scope) => ((parts) => (parts[0] === "context" ? present(scope.context?.[parts[1]]) : present(scope.outputs?.get(parts[1])?.[parts[2]])))(from.split("."));
+const fromOf = (from, scope) => ((parts) => (parts[0] === "context" ? present(scope.context?.[parts[1]]) : present(own(scope.outputs?.get(parts[1]), parts[2]))))(from.split("."));
 
 const valueOf = (b, scope) => ("value" in b ? { ok: true, v: b.value } : fromOf(b.from, scope));
 

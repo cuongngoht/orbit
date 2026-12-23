@@ -117,7 +117,7 @@ export const unsafePath = (path) => PATH_RULES.some((rule) => rule(path));
 // neither has a line to mask: a private key's block, and an address with a password inside it.
 const NOT_CREDENTIALS = new Set(["upn", "blob"]);
 
-const CREDENTIAL_BLOCKS = [/-----BEGIN [A-Z ]*PRIVATE KEY-----/, /[a-z][a-z0-9+.-]*:\/\/[^\s/:@]+:(?!\[redacted\])[^\s/@]+@/i];
+const CREDENTIAL_BLOCKS = [/-----BEGIN [A-Z ]*PRIVATE KEY-----/, /:\/\/[^\s/:@]+:(?!\[redacted\])[^\s/@]+@/];
 
 const MASKS = SECRETS.filter((s) => !NOT_CREDENTIALS.has(s.name));
 

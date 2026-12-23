@@ -61,13 +61,27 @@ const SHELLS = ["", "sh", "bash", "zsh", "shell", "console", "powershell", "pwsh
 
 // A line a fence may hold: blank, a comment, or ONE Orbit command and its plain arguments -- nothing a shell would
 // read as a second command (; & | ` $( > < or a line continuation), so what this rule sees is what a shell runs.
-const ORBIT_LINE = /^\s*(#.*)?$|^\s*node\s+(<engine>|\$\{CLAUDE_PLUGIN_ROOT\}|"\$\{CLAUDE_PLUGIN_ROOT\}")\/cli\/[a-z][a-z-]*\.mjs(\s+[^;&|`$<>()\\\n]*)?$/;
+const ORBIT_LINE = /^\s*(#.*)?$|^\s*node\s+(<engine>|\$\{CLAUDE_PLUGIN_ROOT\}|"\$\{CLAUDE_PLUGIN_ROOT\}")\/cli\/[a-z][a-z-]*\.mjs(\s[^;&|`$<>()\\\n]*)?$/;
 
-const closes = (line, open) => new RegExp(`^ {0,3}${open.mark[0] === "`" ? "`" : "~"}{${open.mark.length},}\\s*$`).test(line);
+const CLOSE = /^ {0,3}(`+|~+)\s*$/;
 
-const step = (acc, line) => (acc.open ? (closes(line, acc.open) ? { done: [...acc.done, acc.open], open: null } : { ...acc, open: { ...acc.open, lines: [...acc.open.lines, line] } }) : ((m) => (m ? { ...acc, open: { mark: m[1], lang: m[2].toLowerCase(), lines: [] } } : acc))(opener(line)));
+const closes = (line, open) => ((m) => m !== null && m[1][0] === open.mark[0] && m[1].length >= open.mark.length)(CLOSE.exec(line));
 
-export const fences = (text) => ((acc) => [...acc.done, ...(acc.open ? [acc.open] : [])])(String(text).split(/\r?\n/).reduce(step, { done: [], open: null }));
+// Each line is read once and kept in the block it is in. Every reader here costs what the text is long and never the
+// square of it (0.7.0): a playbook can arrive in a package now, and a package is somebody else's file.
+export function fences(text) {
+  const at = { blocks: [], open: null };
+  for (const line of String(text).split(/\r?\n/)) at.open = at.open ? within(at.open, line) : begun(at.blocks, opener(line));
+  return at.blocks;
+}
+
+function begun(blocks, m) {
+  if (!m) return null;
+  const block = { mark: m[1], lang: m[2].toLowerCase(), lines: [] };
+  return blocks.push(block), block;
+}
+
+const within = (block, line) => (closes(line, block) ? null : (block.lines.push(line), block));
 
 const allowedLine = (l) => ORBIT_LINE.test(l) && commandsOf(l).every(allowedCommand);
 
@@ -92,12 +106,13 @@ export const PLAYBOOK_COMMANDS = {
 };
 
 // Every script a text names, however it is written -- `node <engine>/cli/x.mjs y`, quoted, relative, with a
-// backslash, any runner, any script extension -- and the word after it.
-const SCRIPT = /([A-Za-z0-9_-]+)\.(mjs|cjs|js|ts|py|sh|bash|zsh|ps1|psm1|bat|cmd|rb|pl)["'`]?(?:\s+["'`]?([a-z][a-z-]*))?/gi;
+// backslash, any runner, any script extension -- and the word after it. Of a name longer than 64 characters the last 64
+// are read: no command is called anything near as long, so what is refused is the same.
+const SCRIPT = /([A-Za-z0-9_-]{1,64})\.(mjs|cjs|js|ts|py|sh|bash|zsh|ps1|psm1|bat|cmd|rb|pl)["'`]?(?:\s+["'`]?([a-z][a-z-]*))?/gi;
 
 const commandsOf = (text) => [...text.matchAll(SCRIPT)].map((m) => ({ tool: m[1], ext: m[2].toLowerCase(), sub: m[3] ?? "" }));
 
-const allowedCommand = (x) => x.ext === "mjs" && (PLAYBOOK_COMMANDS[x.tool] ?? []).includes(x.sub);
+const allowedCommand = (x) => x.ext === "mjs" && Object.hasOwn(PLAYBOOK_COMMANDS, x.tool) && PLAYBOOK_COMMANDS[x.tool].includes(x.sub);
 
 // An inline code span with a space in it is something a host would RUN: it is held to the same allow-list as a
 // fenced line. A one-word span (a name, a path, an identifier) is just text. Spans are found the way a markdown
@@ -106,18 +121,33 @@ const allowedCommand = (x) => x.ext === "mjs" && (PLAYBOOK_COMMANDS[x.tool] ?? [
 // second parser; a fenced line can hold no backtick anyway, so this only adds checks).
 const runsOf = (line) => [...line.matchAll(/`+/g)].map((m) => ({ at: m.index, len: m[0].length }));
 
-const spanStep = (line) => (acc, run, i, runs) => (acc.skip.has(i) ? acc : ((j) => (j < 0 ? acc : { spans: [...acc.spans, line.slice(run.at + run.len, runs[j].at)], skip: new Set([...acc.skip, ...range(i, j)]) }))(runs.findIndex((r, k) => k > i && r.len === run.len)));
+// Which run closes each one -- the next of its own length, or none -- found in one pass from the end of the line.
+function closersOf(runs) {
+  const next = new Map();
+  const closers = runs.map(() => -1);
+  for (let i = runs.length - 1; i >= 0; i -= 1) closers[i] = swapped(next, runs[i].len, i);
+  return closers;
+}
 
-const range = (from, to) => Array.from({ length: to - from + 1 }, (_, k) => from + k);
+const swapped = (map, key, value) => ((was) => (map.set(key, value), was))(map.get(key) ?? -1);
 
-const lineSpans = (line) => runsOf(line).reduce(spanStep(line), { spans: [], skip: new Set() }).spans;
+function lineSpans(line) {
+  const runs = runsOf(line);
+  const closers = closersOf(runs);
+  const spans = [];
+  for (let i = 0; i < runs.length; i = Math.max(i, closers[i]) + 1) if (closers[i] > i) spans.push(line.slice(runs[i].at + runs[i].len, runs[closers[i]].at));
+  return spans;
+}
 
 const spansOf = (text) => String(text).split(/\r?\n/).flatMap(lineSpans).map((t) => t.trim()).filter((t) => /\s/.test(t));
 
 // A runner handed code to execute, by its SHAPE (this engine names no tool): any program given inline code
 // (-e, -c, --eval, --require, --import …), a module loaded by expression, or text piped into a bare word at the
 // end of a line (`… | sh`). What a sentence of prose tells a host is past any pattern; Control approval puts a person in front of that.
-const RUNNERS = /\b[a-z][\w.-]*[ \t]+(-e|-c|-E|-p|--eval|--exec|--command|-Command|--print|--require|-r|--import|--loader|--experimental-loader)\b|\b(import|require)\s*\(|^(?![ \t]*\|).*\|[ \t]*[a-z]{1,12}([ \t]+-[a-z]+)*[ \t]*$/im;
+//
+// The first form tries one place in each run of name characters, the first a program's name could start at: every later
+// one is followed by the same thing.
+const RUNNERS = /\b(?=[a-z])(?<!\b[a-z][\w.-]*?)[a-z][\w.-]*[ \t]+(-e|-c|-E|-p|--eval|--exec|--command|-Command|--print|--require|-r|--import|--loader|--experimental-loader)\b|\b(import|require)\s*\(|^(?![ \t]*\|).*\|[ \t]*[a-z]{1,12}([ \t]+-[a-z]+)*[ \t]*$/im;
 
 const PERSON_ONLY = /--human\b|\b(approve|trust)\b|task\.mjs\s+resume/;
 
@@ -145,7 +175,41 @@ export const INJECTION = [
 // playbook registered for a project is reused by the next workflow, and an id in it would read the wrong task (1.8.6).
 const RECORD_IDS = /\b(?:tsk|w|req|rs)-[0-9a-f]{12}\b|\binv-[0-9]{8}-[0-9]{6}-[0-9a-f]{4}\b/g;
 
-const texts = (c) => c.files.filter((f) => /\.(md|json)$/.test(f.name)).map((f) => f.text ?? "");
+const textFindings = (t) => [...(hidden(t) ? [finding("SF_HIDDEN_CHARS", "it holds control, invisible or reordering characters")] : []), ...each("SF_INJECTION", INJECTION.filter((p) => p.test(t)).slice(0, 1), () => "it holds text that tries to override a host's instructions or a gate"), ...(scrub(t) !== t ? [finding("SF_SECRET", "it holds a secret-shaped value — a playbook names a secret's variable, never its value")] : [])];
+
+// A JSON file says what its strings say once they are READ (0.7.0): an escape spells a character, so a word or a hidden
+// character written as one would pass a rule that saw only the file's own text, and still reach whoever reads the
+// workflow. Asked only of a file that holds an escape at all -- of each string, and of the whole of it spelled plainly,
+// where a name stands beside its value -- and each thing it says is said once.
+const spelledFindings = (f, found) => (f.name.endsWith(".json") && f.text.includes("\\") ? firstOfEach(spelledOut(parsedWorkflow(f.text)).flatMap(textFindings)).filter((x) => !found.some((y) => y.id === x.id)) : []);
+
+const spelledOut = (doc) => [plainly(doc), ...stringsIn(doc)];
+
+// A document nested past what can be written down again is refused by its contract, and has its strings read all the same.
+function plainly(doc) {
+  try { return JSON.stringify(doc) ?? ""; }
+  catch { return ""; }
+}
+
+const firstOfEach = (findings) => [...new Map([...findings].reverse().map((x) => [x.id, x])).values()].reverse();
+
+// Every string of a document, its keys included -- on a list of its own and never by calling itself: how deep it nests is
+// the writer's choice.
+function stringsIn(doc) {
+  const [found, left] = [[], [doc]];
+  while (left.length) readInto(found, left, left.pop());
+  return found;
+}
+
+function readInto(found, left, value) {
+  if (typeof value === "string") found.push(value);
+  if (typeof value !== "object" || value === null) return;
+  for (const [key, inner] of Object.entries(value)) left.push(key, inner);
+}
+
+const saidIn = (f) => ((found) => [...found, ...spelledFindings(f, found)])(textFindings(f.text));
+
+const texts = (c) => c.files.filter((f) => /\.(md|json)$/.test(f.name)).map((f) => ({ ...f, text: f.text ?? "" }));
 
 // What a host is SHOWN and follows: the .md files. The manifest's tool list is a declaration, held by SF_TOOLS.
 const instructions = (c) => c.files.filter((f) => f.name.endsWith(".md")).map((f) => f.text ?? "");
@@ -159,13 +223,13 @@ const wildcard = (t) => /\*/.test(t) && !/^Bash\(node \$\{CLAUDE_PLUGIN_ROOT\}\/
 // would not -- two readers, two answers -- so a draft holding one is refused rather than half read.
 const unread = (text) => frontmatterBlock(text).split(/\r?\n/).filter((l) => l.trim() && !l.trim().startsWith("#") && !/^[A-Za-z][\w-]*:(\s|$)/.test(l) && !/^\s+\S/.test(l));
 
-const yamlOnly = (text) => /^\s*[?&*!]|:\s*[&*!]/m.test(frontmatterBlock(text));
+const yamlOnly = (text) => /^[^\S\n\r\u2028\u2029]*[?&*!]|:\s*[&*!]/m.test(frontmatterBlock(text));
 
 // The SKILL.md's own `allowed-tools`, as a host would read it, may name nothing the manifest does not: two
 // lists that disagree are two answers to what the playbook may use, and validation reads both.
 const frontTools = (c) => ((f) => (Array.isArray(f?.["allowed-tools"]) ? f["allowed-tools"] : String(f?.["allowed-tools"] ?? "").split(/,\s*/).filter(Boolean)))(frontmatter(fileOf(c, SKILL_FILE)?.text ?? ""));
 
-const notDeclared = (c) => frontTools(c).filter((t) => !(manifestOf(c)?.allowedTools ?? []).includes(t));
+const notDeclared = (c) => ((declared) => frontTools(c).filter((t) => !declared.has(t)))(new Set(manifestOf(c)?.allowedTools ?? []));
 
 const widerThan = (c, deps) => ((m) => (m ? (m.allowedTools ?? []).filter((t) => !READ_TOOLS.includes(t) && !(deps.toolsOf(m.workflow) ?? []).includes(t)) : []))(manifestOf(c));
 
@@ -216,7 +280,7 @@ export const RULES = [
   { id: "SF_WORKFLOW_PROVIDER", check: providerFindings },
   { id: "SF_COMMANDS", check: (c) => instructions(c).flatMap((t) => [...each("SF_SCRIPT_BLOCK", badFences(t), (f) => `a ${f.lang || "plain"} block holds something other than Orbit commands a playbook may run — a playbook runs no script`), ...each("SF_COMMAND_NOT_ALLOWED", commandsOf(t).filter((x) => !allowedCommand(x)), (x) => `${x.tool}.${x.ext} ${x.sub || ""} is not a command a playbook may name — only the read-only Orbit commands in PLAYBOOK_COMMANDS`.replace(/ +—/, " —")), ...each("SF_COMMAND_NOT_ALLOWED", spansOf(t).filter((span) => !allowedLine(span)), (span) => `\`${span.slice(0, 60)}\` reads as a command, and it is not one a playbook may name`), ...(RUNNERS.test(t) ? [finding("SF_COMMAND_NOT_ALLOWED", "it hands code to a runner to execute (inline code, a module loaded by expression, or text piped into a program)")] : []), ...(PERSON_ONLY.test(t) ? [finding("SF_COMMAND_PERSON_ONLY", "it names a person's decision (--human, approve, trust, resume) — a playbook never takes one")] : [])]) },
   { id: "SF_BOUND_TO_RECORD", check: (c) => instructions(c).flatMap((t) => each("SF_BOUND_TO_RECORD", [...new Set(t.match(RECORD_IDS) ?? [])].slice(0, 3), (id) => `it names ${id} — a playbook serves every task that needs its capability, so it writes <task> or <work> and asks the step for the record, never one task's id`)) },
-  { id: "SF_TEXT", check: (c) => texts(c).flatMap((t) => [...(hidden(t) ? [finding("SF_HIDDEN_CHARS", "it holds control, invisible or reordering characters")] : []), ...each("SF_INJECTION", INJECTION.filter((p) => p.test(t)).slice(0, 1), () => "it holds text that tries to override a host's instructions or a gate"), ...(scrub(t) !== t ? [finding("SF_SECRET", "it holds a secret-shaped value — a playbook names a secret's variable, never its value")] : [])]) },
+  { id: "SF_TEXT", check: (c) => texts(c).flatMap(saidIn) },
 ];
 
 export function validateSkill(candidate, deps) {

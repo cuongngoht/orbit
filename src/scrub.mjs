@@ -30,7 +30,9 @@ const SECRET_WORDS = "bearer|authorization|api[-_ ]?key|password|pwd|secret|toke
 // its first word masked by `named` and its base64 -- the credential itself --
 // left standing after it.
 export const SECRETS = [
-  { name: "jwt", re: /eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]*/g, as: "[token]" },
+  // Of a run holding many `eyJ`, only the first is tried: a later one ends where the first does, so it could match only
+  // where the first already has. Tried from each of them, a run with no `.` after it cost the square of its length.
+  { name: "jwt", re: /eyJ(?<!eyJ[A-Za-z0-9_-]*?eyJ)[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]*/g, as: "[token]" },
   { name: "basic", re: /\bbasic\s+[A-Za-z0-9+/]{8,}={0,2}/gi, as: "Basic [redacted]" },
   { name: "named", re: new RegExp(`\\b(${SECRET_WORDS})\\b["']?\\s*[:=]\\s*(?:bearer\\s+)?(?:"[^"]*"|'[^']*'|[^\\s,;}]+)`, "gi"), as: "$1 [redacted]" },
   { name: "bearer", re: /\bbearer\s+(?!\[redacted\])[^\s,;"'}]+/gi, as: "Bearer [redacted]" },

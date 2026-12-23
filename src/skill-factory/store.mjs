@@ -35,8 +35,9 @@ const fileRow = (io, dir) => (name) => ({ name, kind: io.kind(join(dir, name)), 
 export const filesIn = (io, dir) => io.list(dir).filter((n) => !n.startsWith(".")).sort().map(fileRow(io, dir));
 
 // What a playbook IS, as one hash: every file's name and text, and the manifest without what the engine stamps
-// and without its provenance -- the same playbook drafted by two tasks is one playbook, registered once.
-export const STAMPED_KEYS = ["status", "digest", "version", "createdAt", "verifiedAt", "engineVersion", "registeredBy", "sourceTask", "generationReason", ...SUCCESSION];
+// and without its provenance -- the same playbook drafted by two tasks, or on two machines, is one playbook,
+// registered once.
+export const STAMPED_KEYS = ["status", "digest", "version", "createdAt", "verifiedAt", "engineVersion", "registeredBy", "sourceTask", "generationReason", "importedFrom", ...SUCCESSION];
 
 const contentOf = (f) => (f.name === MANIFEST ? canonicalJson(Object.fromEntries(Object.entries(parsed(f.text) ?? {}).filter(([k]) => !STAMPED_KEYS.includes(k)))) : f.text ?? "");
 

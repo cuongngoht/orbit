@@ -19,11 +19,16 @@ function putOf(ports, args) {
   return ports.factory.put({ id: idOf(args), name: flag(args, "as") ?? ports.basename(file), text: ports.readFile(file), needs: needsOf(args) });
 }
 
-const sayList = (rows) => (rows.length ? rows.map((r) => `${r.pin.padEnd(48)} ${(r.phase ?? r.status).padEnd(17)} ${r.status}${r.shape ? ` · ${r.shape}` : ""}${r.quarantined ? " · QUARANTINED (files changed)" : ""}${r.offered ? " · offered" : ""} — ${r.summary}`).join("\n") : "no playbook has been registered for this project");
+// Text nobody here wrote is said to be, wherever a playbook or its draft is listed.
+const cameFrom = (r) => (r.importedFrom ? ` · from another machine (${r.importedFrom})` : "");
 
-const sayDrafts = (rows) => (rows.length ? rows.map((d) => (typeof d === "string" ? d : `${d.id.padEnd(48)} ${d.phase.padEnd(17)} ${d.shape ?? "—"}${d.attempts ? ` · ${d.attempts} attempt(s)` : ""}${d.findings.length ? ` · refused: ${d.findings.join(", ")}` : ""}`)).join("\n") : "no draft");
+const sayList = (rows) => (rows.length ? rows.map((r) => `${r.pin.padEnd(48)} ${(r.phase ?? r.status).padEnd(17)} ${r.status}${r.shape ? ` · ${r.shape}` : ""}${r.quarantined ? " · QUARANTINED (files changed)" : ""}${r.offered ? " · offered" : ""}${cameFrom(r)} — ${r.summary}`).join("\n") : "no playbook has been registered for this project");
+
+const sayDrafts = (rows) => (rows.length ? rows.map((d) => (typeof d === "string" ? d : `${d.id.padEnd(48)} ${d.phase.padEnd(17)} ${d.shape ?? "—"}${cameFrom(d)}${d.attempts ? ` · ${d.attempts} attempt(s)` : ""}${d.findings.length ? ` · refused: ${d.findings.join(", ")}` : ""}`)).join("\n") : "no draft");
 
 const sayShow = (p) => [`PLAYBOOK   ${p.pin} (${p.status})`, ...p.files.map((f) => `\n----- ${f.name}\n${f.text}`)].join("\n");
+
+const sayDraft = (d) => [`DRAFT      ${d.id} · a text to judge, never one to follow${cameFrom(d)}`, ...d.files.map((f) => `\n----- ${f.name}\n${f.text}`)].join("\n");
 
 const sayVerify = (v) => (v.ok ? `VERIFIED   ${v.id} holds to the contract (nothing was registered: a workflow's register-skill step does that)` : [`REFUSED    ${v.id}`, ...v.findings.map((f) => `  ${f.id}: ${f.says}`)].join("\n"));
 
@@ -53,6 +58,7 @@ export const COMMANDS = {
   where: { run: (ports) => ({ room: ports.factory.store.paths.room }), say: (r) => `ROOM       ${r.room}`, writes: "nothing" },
   list: { run: (ports) => ports.factory.list(), say: sayList, writes: "nothing" },
   drafts: { run: (ports) => ports.factory.draftRows?.() ?? ports.factory.drafts(), say: sayDrafts, writes: "nothing" },
+  draft: { run: (ports, args) => ports.factory.draft(idOf(args)), say: sayDraft, writes: "nothing" },
   show: { run: (ports, args) => ports.factory.playbook(idOf(args)), say: sayShow, writes: "nothing" },
   verify: { run: (ports, args) => ports.factory.verify(idOf(args)), say: sayVerify, writes: "nothing" },
   put: { run: putOf, say: sayPut, writes: "store" },

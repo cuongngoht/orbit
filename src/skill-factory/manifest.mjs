@@ -9,6 +9,7 @@
 // the text rules (no hidden characters, no override text, no secret).
 //
 //   manifestFindings(raw) -> [{ id, says }]
+import { PACKAGE_ID } from "../portable.mjs";
 import { SHAPE_IDS } from "./gap.mjs";
 import { MANIFEST_SCHEMA, RUNS, SCOPES } from "./vocab.mjs";
 
@@ -44,15 +45,24 @@ export const FIELDS = {
   // improvement campaign that scaffolded it. A host can never put a manifest, so neither is ever a host's word.
   successorOf: { required: false, ok: (v) => /^[a-z0-9][a-z0-9-]{1,47}:\d+\.\d+\.\d+:[0-9a-f]{8}$/.test(String(v)), say: "successorOf is the pin <id>:<version>:<digest8> of the version a successor succeeds" },
   campaign: { required: false, ok: (v) => /^imp-[a-f0-9]{12}$/.test(String(v)), say: "campaign is the imp- id of the improvement campaign that scaffolded a successor" },
+  // (0.7.0, ADR 0066) the package a draft ARRIVED in, written by the transfer's door and kept for as long as the playbook
+  // is: what came from another machine waits for a person once it is registered (policy.mjs activationOf).
+  importedFrom: { required: false, ok: (v) => typeof v === "string" && new RegExp(PACKAGE_ID).test(v), say: "importedFrom is the pkg- id of the package a draft arrived in" },
 };
+
+// The package a draft arrived in, when its manifest says so in the only words the door writes: what a sentence may repeat.
+export const arrivedIn = (m) => (FIELDS.importedFrom.ok(m?.importedFrom) ? m.importedFrom : null);
 
 // What the lifecycle writes, and a draft may never bring.
 export const STAMPED = ["status", "digest", "version", "createdAt", "verifiedAt", "engineVersion", "registeredBy", "validation", "approved"];
 
+// The fields of a manifest that do not say what they may, by name: what a caller who may not repeat a value can still say.
+export const brokenIn = (raw) => Object.keys(FIELDS).filter((k) => (raw[k] === undefined ? FIELDS[k].required : !FIELDS[k].ok(raw[k])));
+
 export function manifestFindings(raw) {
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) return [{ id: "SF_MANIFEST_SHAPE", says: "manifest.json is one JSON object" }];
   const stamped = STAMPED.filter((k) => k in raw).map((k) => ({ id: "SF_MANIFEST_STAMPED", says: `${k} is the engine's to stamp — a draft may not carry it` }));
-  const unknown = Object.keys(raw).filter((k) => !(k in FIELDS) && !STAMPED.includes(k)).map((k) => ({ id: "SF_MANIFEST_SHAPE", says: `${k} is not a manifest field` }));
-  const bad = Object.entries(FIELDS).filter(([k, f]) => (raw[k] === undefined ? f.required : !f.ok(raw[k]))).map(([, f]) => ({ id: "SF_MANIFEST_SHAPE", says: f.say }));
+  const unknown = Object.keys(raw).filter((k) => !Object.hasOwn(FIELDS, k) && !STAMPED.includes(k)).map((k) => ({ id: "SF_MANIFEST_SHAPE", says: `${k} is not a manifest field` }));
+  const bad = brokenIn(raw).map((k) => ({ id: "SF_MANIFEST_SHAPE", says: FIELDS[k].say }));
   return [...stamped, ...unknown, ...bad];
 }

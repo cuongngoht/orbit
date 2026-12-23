@@ -9,6 +9,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { effectiveOf } from "../../src/automation/settings.mjs";
+import { idFor, importDraft } from "../../src/skill-factory/lifecycle.mjs";
 import { realIo } from "../../src/store/io.mjs";
 import { factoryPort } from "../../skills/orbit-help/factory.mjs";
 import { narrowedFactory } from "../cli/bind.mjs";
@@ -100,4 +101,45 @@ test("a playbook that breaks Orbit's contract is invalid and never registered", 
   const valid = await act(w, mission, { kind: "validate-skill", draft: drafted.result.draft });
   const registered = await act(w, mission, { kind: "register-skill", draft: drafted.result.draft });
   assert.deepEqual([valid.outcome, registered.outcome, f.full.list().length], ["invalid", "refused", 0]);
+});
+
+// ---- what came from another machine (0.7.0, ADR 0066) -------------------------------------------------------------------
+
+const ID = idFor(CAP);
+
+const PKG = "pkg-0123456789ab";
+
+const arrived = (f) => importDraft(f.full.store, ID, { manifest: { schema: 2, id: ID, origin: "generated", scope: "project", provides: [CAP], needs: ["repository.read"], workflow: "orbit-help", allowedTools: ["Read"], generationReason: "nothing here provides it", engine: ">=0.6.0", shape: "procedure", inputs: "the project's records", outputs: "the step that lost it", evidence: "report", restrictions: "instruction-only" }, files: [{ name: "SKILL.md", text: PLAYBOOK(ID) }], from: PKG, before: null, registered: null });
+
+// Once a person has not let a playbook run, the resolver says so: it is there, and enabling it is what would close the gap.
+const resolvedHere = (f) => (cap) => ((row) => (cap === CAP && row ? { capability: CAP, outcome: row.offered ? "provided" : "gap", remedy: "enable", why: `${row.id} is not usable here`, provider: { kind: "skill", id: row.id, key: `project:${row.id}`, ownership: "project" } } : f.resolve(cap)))(f.full.list().find((r) => r.provides.includes(cap)));
+
+test("38: a draft that arrived is judged before it is kept, and registered it is handed to no run until a person activates it", async (t) => {
+  const f = factoryWorld(t);
+  arrived(f);
+  const w = { ...satelliteWorld(), factory: f.factory, resolve: resolvedHere(f) };
+  const mission = await analyzed(w);
+  const drafted = await act(w, mission, { kind: "resolve-skill", capability: CAP, unit: "wu-1" });
+  assert.deepEqual([drafted.outcome, drafted.result.draft], ["drafted", ID]);
+  assert.match(drafted.result.next, /came from another machine in pkg-0123456789ab.*a text to judge, never one to follow/);
+  assert.equal((await act(w, mission, { kind: "validate-skill", draft: ID })).outcome, "valid", "what arrived holds to the contract as it is");
+  const registered = await act(w, mission, { kind: "register-skill", draft: ID, unit: "wu-1" });
+  assert.deepEqual([registered.outcome, f.full.list()[0].status], ["registered", "verified"]);
+  assert.match(registered.summary, /it waits for a person to activate it in Orbit Control/);
+  await act(w, mission, { kind: "resolve-role", ...explorerRole() });
+  await act(w, mission, { kind: "resolve-template", unit: "wu-1" });
+  const refused = await act(w, mission, { kind: "dispatch", unit: "wu-1" });
+  assert.equal(refused.rule, "SKILL_WITHDRAWN");
+  f.full.status(ID, "active");
+  const env = (await act(w, mission, { kind: "dispatch", unit: "wu-1" })).result.envelope;
+  assert.match(env.contextSlice.skills[0].playbook, /Trace a payment confirmation/);
+});
+
+test("a playbook that waits for a person is neither served to another mission nor generated around", async (t) => {
+  const f = factoryWorld(t);
+  arrived(f);
+  await f.full.register(ID);
+  const w = { ...satelliteWorld(), factory: f.factory, resolve: resolvedHere(f) };
+  const blocked = await act(w, await analyzed(w), { kind: "resolve-skill", capability: CAP, unit: "wu-1" });
+  assert.deepEqual([blocked.outcome, blocked.result.label, f.full.drafts().length], ["blocked", "POLICY_GAP", 0]);
 });

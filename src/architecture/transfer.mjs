@@ -69,7 +69,12 @@ const leaving = {
   label: (value) => value.statement,
   paths: (value) => [...(value.scope ?? []), ...(value.evidence ?? [])],
   needs: (value) => [...(value.evidence ?? []).map((id) => ({ kind: "evidence", id })), ...partsOf(value).map((key) => ({ kind: "record", category: "architecture", id: factId({ kind: "node", key }), name: key }))],
+  offers: (value) => describedBy(value).map((id) => ({ kind: "subject", id })),
 };
+
+// What a fact is a description OF, in the words something else might name it by: a part by its name, a capability by its
+// word, a module by the folder it is. The other kinds describe a rule and not a thing.
+const describedBy = (value) => [value.name, value.capability, value.kind === "module" ? value.key.split("/").at(-1) : null].filter((x) => typeof x === "string" && x !== "");
 
 // The parts of the running system a graph fact names: an edge's two ends, and what a node belongs to.
 const partsOf = (value) => [value.from, value.to, value.of].filter((key) => typeof key === "string" && key !== UNKNOWN_END);

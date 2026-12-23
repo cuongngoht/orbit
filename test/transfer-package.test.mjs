@@ -197,10 +197,41 @@ test("text a terminal would obey, or that reads as something else than it is, is
   for (const text of ["one\r\ntwo\r\n", "one\ntwo", "a\tb", "Đơn hàng — 注文 — 🛒 ⚠️ 👩‍💻", "می‌خواهم", ""]) assert.equal(unprintable({ deep: [text] }), false, JSON.stringify(text));
 });
 
-test("how a record stood where it was is one of three words, and anything else is no package of this format", () => {
-  const stood = (word) => doc({ categories: { architecture: { schemaVersion: 1, entries: [{ ...fact(1), origin: { stood: word } }] } } });
-  for (const word of ["certain", "possible", "contested"]) assert.equal(opened(packageText(stood(word))).categories.architecture.entries[0].origin.stood, word);
-  assert.doesNotMatch(refusedWith("PACKAGE_SHAPE", packageText(stood("approved by your administrator"))), /administrator/);
+const withOrigin = (origin) => doc({ categories: { architecture: { schemaVersion: 1, entries: [{ ...fact(1), origin }] } } });
+
+test("how a record stood where it was is one of four words, and anything else is no package of this format", () => {
+  for (const word of ["certain", "possible", "contested", "draft"]) assert.equal(opened(packageText(withOrigin({ stood: word }))).categories.architecture.entries[0].origin.stood, word);
+  assert.doesNotMatch(refusedWith("PACKAGE_SHAPE", packageText(withOrigin({ stood: "approved by your administrator" }))), /administrator/);
+});
+
+test("where a record comes from is said in this format's words alone: a version, the digests before it, the package it came in", () => {
+  const good = { version: "0.2.0", lineage: [HASH, "b".repeat(64)], via: "pkg-0123456789ab" };
+  assert.deepEqual(opened(packageText(withOrigin(good))).categories.architecture.entries[0].origin, good);
+  for (const bad of [{ version: "two" }, { version: "0.2.0; rm -rf /" }, { lineage: ["not a digest"] }, { lineage: [HASH, 7] }, { lineage: [[HASH]] }, { lineage: HASH }, { via: "../pkg" }, { approvedBy: "somebody" }]) {
+    assert.doesNotMatch(refusedWith("PACKAGE_SHAPE", packageText(withOrigin(bad))), /rm -rf|not a digest|somebody/);
+  }
+  assert.deepEqual(entryOf("x-1", {}, { ...good, lineage: ["not a digest"], version: "two", approvedBy: "somebody" }).origin, { via: good.via }, "and what this format has no words for never leaves in it");
+});
+
+test("a project's root commits are commits, and a list that holds anything else is refused", () => {
+  const rooted = (lineage) => doc({ project: { ...parts().project, lineage } });
+  assert.deepEqual(opened(packageText(rooted(["abcdef1", "0123456"]))).project.lineage, ["abcdef1", "0123456"]);
+  for (const bad of [["main"], ["abcdef1", null], [{}], "abcdef1"]) refusedWith("PACKAGE_SHAPE", packageText(rooted(bad)));
+});
+
+test("18: what a package needs of the other machine names a capability and which of its own categories ask for it", () => {
+  const needing = (...requires) => doc({ requires });
+  const row = { capability: "ledger.read", by: ["architecture"], count: 2 };
+  assert.deepEqual(opened(packageText(needing(row))).manifest.requires, [row]);
+  for (const bad of [{ ...row, capability: "Ledger Read" }, { ...row, by: [] }, { ...row, by: ["../x"] }, { ...row, by: "architecture" }, { ...row, count: 0 }, { ...row, install: "x" }, { capability: "ledger.read" }]) refusedWith("PACKAGE_SHAPE", packageText(needing(bad)));
+  refusedWith("PACKAGE_MANIFEST", packageText(needing({ ...row, by: ["skills"] })));
+});
+
+test("18: what stayed behind is counted by category and reason, and never named", () => {
+  const without = (...excluded) => doc({ excluded });
+  const row = { category: "knowledge", reason: "host-memory", count: 3 };
+  assert.deepEqual(opened(packageText(without(row))).manifest.excluded, [row]);
+  for (const bad of [{ ...row, id: "k-1" }, { ...row, category: "Knowledge!" }, { ...row, reason: "because of /home/alice" }, { ...row, count: -1 }]) assert.doesNotMatch(refusedWith("PACKAGE_SHAPE", packageText(without(bad))), /alice/);
 });
 
 test("40: what names a folder of this machine is found however it is spelled, and a path that only looks like one is not", () => {

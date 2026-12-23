@@ -293,7 +293,7 @@ function handed(ports, taken, r) {
   if (r.error) return settleEngine(ports, taken, r);
   applied(ports, taken.lw.id, r.receipts.map((x) => ["link-receipt", { ...x, action: taken.act }]));
   const lw = loopWorld(ports, taken.lw.id);
-  return { task: lw.id, decision: lw.view.decision.id, action: taken.act, step: taken.step.id, mode: taken.dispatch.mode, how: howOf(ports, lw, taken.step, taken.kind, taken.dispatch, lw.values, { shape: r.shape }), revision: lw.view.revision, lifecycle: lw.view.lifecycle, stage: lw.view.stage, watch: watchOf(lw, ports.host) };
+  return { task: lw.id, decision: lw.view.decision.id, action: taken.act, step: taken.step.id, mode: taken.dispatch.mode, how: howOf(ports, lw, taken.step, taken.kind, taken.dispatch, lw.values, { shape: r.shape, importedFrom: r.importedFrom }), revision: lw.view.revision, lifecycle: lw.view.lifecycle, stage: lw.view.stage, watch: watchOf(lw, ports.host) };
 }
 
 // ---- settling, for an engine step and a host step alike -------------------------------------------------

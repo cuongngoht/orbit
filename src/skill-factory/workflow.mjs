@@ -27,7 +27,7 @@
 //   approval     `owner`: a person allows this step's call, once, before it runs (Orbit Control)
 //
 //   workflowFindings(raw, manifest) -> [{ id, says }]   every rule asked; the dry run only on a workflow the others pass
-import { dryRunFindings, orderOf, WF_API, WF_LIMITS, WF_OPS, WF_TYPES } from "./interpret.mjs";
+import { dryRunFindings, orderOf, own, WF_API, WF_LIMITS, WF_OPS, WF_TYPES } from "./interpret.mjs";
 
 const CAPABILITY = /^[a-z][a-z0-9]*(\.[a-z0-9][a-z0-9-]*)+$/;
 const STEP_ID = /^[a-z][a-z0-9-]{0,31}$/;
@@ -63,7 +63,7 @@ export function ancestorsOf(wf, id, seen = new Set()) {
   return seen;
 }
 
-const outputOf = (wf, ref) => ((m) => (m ? stepsOf(wf).find((s) => s.id === m[1])?.outputs?.[m[2]] ?? null : null))(/^steps\.([^.]+)\.(.+)$/.exec(ref));
+const outputOf = (wf, ref) => ((m) => (m ? own(stepsOf(wf).find((s) => s.id === m[1])?.outputs, m[2]) ?? null : null))(/^steps\.([^.]+)\.(.+)$/.exec(ref));
 
 // What is wrong with one argument's binding: its form, where it reads from, and whether that is an earlier step's output.
 function bindingProblem(wf, s, b) {
@@ -83,9 +83,9 @@ const outputFindings = (s) => [...(entries(s.outputs).length > WF_LIMITS.outputs
 
 function conditionProblem(s, c) {
   if (!isObject(c) || unknownIn(c, ["output", "op", "value"]).length) return "is { output, op, value? }";
-  const type = s.outputs?.[c.output]?.type;
+  const type = own(s.outputs, c.output)?.type;
   if (!type) return `names ${c.output}, which this step does not declare`;
-  const op = WF_OPS[c.op];
+  const op = own(WF_OPS, c.op);
   return !op ? `has an op that is not one of ${Object.keys(WF_OPS).join(", ")}` : !op.types.includes(type) ? `asks ${c.op} of a ${type}` : op.value !== ("value" in c) || ("value" in c && !op.fits(type, c.value)) ? `${op.value ? "compares with a value of the output's own type" : "takes no value"}` : null;
 }
 

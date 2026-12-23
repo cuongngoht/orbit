@@ -31,25 +31,34 @@
 //              the caller read (`expect`), never for a playbook a person switched off, never to a version that no longer
 //              holds to the contract; tasks that pinned a version keep it
 //
-// Every write is under the room's lock; nothing here is ever deleted except a draft that was registered.
+// and, since 0.7.0 (ADR 0066), a draft that ARRIVES from another machine -- a transfer's, never a workflow's:
+//
+//   importDraft   a playbook's files as the DRAFT of its id, marked with the package they came in. It registers nothing:
+//              a workflow asks for the playbook, the contract holds it, and what is registered from it waits for a
+//              person (policy.mjs activationOf)
+//   putBackDraft  what stood there before the import, while the draft is still what the import left
+//
+// Every write is under the room's lock; nothing here is ever deleted except a draft that was registered, and one an
+// import brought or took the place of -- whole, and put back when the import is taken back.
 //
 // A playbook's PHASE (vocab.mjs PHASES) is read off what is kept here every time -- listOf and draftsOf say it
 // -- and never stored: a phase that could disagree with its files would be a second truth.
 import { join } from "node:path";
 import { Refused } from "../errors.mjs";
 import { canonicalJson, sha } from "../hash.mjs";
+import { MOVED, leastFirst, revisionOf } from "../portable.mjs";
 import { withLock } from "../store/lock.mjs";
 import { shapeOf, shapeRow } from "./gap.mjs";
-import { STAMPED } from "./manifest.mjs";
+import { STAMPED, arrivedIn } from "./manifest.mjs";
 import { allowed, activationOf } from "./policy.mjs";
 import { STAMPED_KEYS, digestOf, filesIn } from "./store.mjs";
 import { validateSkill } from "./validate.mjs";
-import { DRAFTED_UNDER, MANIFEST, MANIFEST_SCHEMA, MOVES, SELECT_DOORS, SIDECAR, SKILL_FILE, SUCCESSION, WORKFLOW_FILE, phaseOf, statusRow } from "./vocab.mjs";
+import { DRAFTED_UNDER, ID, MANIFEST, MANIFEST_SCHEMA, MOVES, SELECT_DOORS, SIDECAR, SKILL_FILE, SUCCESSION, WORKFLOW_FILE, phaseOf, statusRow } from "./vocab.mjs";
 import { parsedWorkflow, workflowFindings } from "./workflow.mjs";
 
 const refused = (code, say) => Object.assign(new Refused(`${code}: ${say}`), { code });
 
-const locked = (store, fn) => (store.io.ensureDir(store.paths.room), withLock(store.paths.room, fn, store.io, "another session is registering a playbook for this project — try again in a moment"));
+const locked = (store, fn) => (store.io.ensureDir(store.paths.room), withLock(store.paths.room, () => (mended(store), fn()), store.io, "another session is registering a playbook for this project — try again in a moment"));
 
 const parsed = (text) => {
   try { return JSON.parse(text); }
@@ -95,13 +104,15 @@ export function scaffold(store, s) {
 function drafted(store, id, s) {
   const dir = store.draftDir(id);
   if (!store.io.exists(join(dir, MANIFEST))) store.io.write(join(dir, MANIFEST), json(draftManifest(id, s)));
-  return { id, provides: s.provides, draft: dir, shape: parsed(store.io.read(join(dir, MANIFEST)))?.shape ?? shapeOf(s.provides, s.needs ?? []) };
+  const m = parsed(store.io.read(join(dir, MANIFEST)));
+  if (Array.isArray(m?.provides) && !m.provides.includes(s.provides)) throw refused("SF_DRAFT_OTHER", `the draft kept as ${id} is for another capability than ${s.provides}, and one id has one draft — what stands there is registered, or taken back if an import brought it, first`);
+  return { id, provides: s.provides, draft: dir, shape: m?.shape ?? shapeOf(s.provides, s.needs ?? []), importedFrom: arrivedIn(m) };
 }
 
 const NAME = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}\.md$/;
 
 // A playbook file a host may put: its .md text, or -- since 0.0.4 -- the one workflow.json the engine runs.
-const puttable = (name) => NAME.test(name) || name === WORKFLOW_FILE;
+export const puttable = (name) => NAME.test(name) || name === WORKFLOW_FILE;
 
 // p: { id, name, text, needs? } -- the playbook's text, and the needs it declares when the host knows them.
 export function put(store, p) {
@@ -155,15 +166,17 @@ const pinOf = (row) => `${row.id}:${row.version}:${row.digest.slice(0, 8)}`;
 
 const summaryOf = (files, manifest) => String(manifest.provides.join(", ") + " — " + (/^description:\s*(.+)$/m.exec(files.find((f) => f.name === SKILL_FILE)?.text ?? "")?.[1] ?? "a project playbook")).slice(0, 160);
 
-const attemptsFile = (store, id) => join(store.draftDir(id), ".attempts.json");
+const ATTEMPTS = ".attempts.json";
+
+const attemptsFile = (store, id) => join(store.draftDir(id), ATTEMPTS);
 
 const attemptsOf = (store, id) => parsed(store.io.read(attemptsFile(store, id)) ?? "null") ?? { n: 0 };
 
 // Counted under the room's lock, with the findings of the last refusal kept beside the count -- what a viewer
 // and Control show as the FAILED phase -- so two sessions can never both spend the same attempt.
-function attempted(store, id, values) {
+function attempted(store, id, values, scope = values.skillFactory.scope) {
   const n = attemptsOf(store, id).n ?? 0;
-  allowed({ values, provides: null, scope: values.skillFactory.scope, drafted: 0, attempts: n, active: null });
+  allowed({ values, provides: null, scope, drafted: 0, attempts: n, active: null });
   store.io.write(attemptsFile(store, id), json({ n: n + 1 }));
 }
 
@@ -176,11 +189,18 @@ const hasDraft = (store, id) => store.io.exists(join(store.draftDir(id), MANIFES
 
 // A draft is registered in place -- unless it is a SUCCESSOR (0.3.0), which is staged as a candidate and evaluated,
 // and only ever chosen through selectVersion: a version nobody compared never replaces the one that runs.
-function registrable(store, id) {
+function registrable(store, id, r) {
   const m = draftManifestOf(store, id);
   if (m?.successorOf) throw refused("SF_SUCCESSOR", `${id}'s draft succeeds ${m.successorOf} for ${m.campaign ?? "an improvement campaign"}: it is staged as a candidate and evaluated, never registered in place`);
+  if (waits(m, r) && displaces(store, id)) throw refused("SF_IMPORTED", `${id}'s draft came from another machine, and another version of ${id} is active here — a person switches that one off in Orbit Control first, or the import is rolled back`);
   return hasDraft(store, id);
 }
+
+// What came from another machine is put in place WAITING for a person (policy.mjs activationOf), so registering it never
+// takes a playbook that is running out of service: nobody switched that one off.
+const waits = (m, r) => activationOf({ importedFrom: m?.importedFrom, rolledBackTo: r.rolledBackTo }) !== "active";
+
+const displaces = (store, id) => ((row) => row?.status === "active" && servable(store, row) && row.digest !== digestOf(filesIn(store.io, store.draftDir(id))))(entryOf(store, id));
 
 const draftManifestOf = (store, id) => parsed(store.io.read(join(store.draftDir(id), MANIFEST)) ?? "null");
 
@@ -190,12 +210,15 @@ export const register = (store, id, r) => locked(store, () => registering(store,
 // From the attempt it counts to the row it writes, under ONE hold of the lock: a `put` landing between the
 // verdict and the copy would register files nobody verified.
 function registering(store, id, r) {
-  if (!registrable(store, id)) return alreadyRegistered(store, id);
-  attempted(store, id, r.values);
+  if (!registrable(store, id, r)) return alreadyRegistered(store, id);
+  attempted(store, id, r.values, scopeOf(draftManifestOf(store, id), r));
   const verdict = verifyDraft(store, id, r.deps);
   if (!verdict.ok) return refusedDraft(store, id, verdict);
   return registered(store, id, r);
 }
+
+// A draft written here was given the widest scope a person allows when it was drafted; one that arrived brings its own.
+const scopeOf = (m, r) => (waits(m, r) ? m.scope : r.values.skillFactory.scope);
 
 // No draft: another session registered it a moment ago (what it became is the answer, while it is what a registration
 // itself makes -- active, or verified and waiting for a person -- in place, its files what was verified), or nobody
@@ -242,7 +265,7 @@ function finished(store, id, p, row) {
 
 const manifestIn = (files) => parsed(files.find((f) => f.name === MANIFEST)?.text ?? "null") ?? {};
 
-const rowOf = (id, p) => ((m) => ({ id, version: p.version, digest: p.digest, status: activationOf(p.values), scope: m.scope, provides: m.provides, needs: m.needs, optional: m.optional ?? [], signals: m.signals ?? [], workflow: m.workflow, runs: m.runs ?? "followed", shape: m.shape ?? null, sourceTask: m.sourceTask ?? null, summary: summaryOf(p.files, m), registeredBy: p.by, at: p.at, ...(p.rolledBackTo ? { rolledBackTo: p.rolledBackTo } : {}) }))(manifestIn(p.files));
+const rowOf = (id, p) => ((m) => ({ id, version: p.version, digest: p.digest, status: activationOf({ importedFrom: m.importedFrom, rolledBackTo: p.rolledBackTo }), scope: m.scope, provides: m.provides, needs: m.needs, optional: m.optional ?? [], signals: m.signals ?? [], workflow: m.workflow, runs: m.runs ?? "followed", shape: m.shape ?? null, sourceTask: m.sourceTask ?? null, summary: summaryOf(p.files, m), registeredBy: p.by, at: p.at, ...(m.importedFrom ? { importedFrom: m.importedFrom } : {}), ...(p.rolledBackTo ? { rolledBackTo: p.rolledBackTo } : {}) }))(manifestIn(p.files));
 
 function keptAside(store, prior) {
   if (!prior || !store.io.exists(store.dirOf(prior.id))) return;
@@ -368,8 +391,16 @@ export function rollback(store, id, version, r) {
   const at = join(store.paths.versions, id);
   const name = store.io.list(at).find((n) => n.startsWith(`${version}-`));
   if (!name) throw refused("SF_UNKNOWN", `${id} keeps no version ${version}`);
-  locked(store, () => restored(store, join(at, name), id));
-  return register(store, id, { ...r, rolledBackTo: version });
+  return locked(store, () => rolledBack(store, join(at, name), id, { ...r, rolledBackTo: version }));
+}
+
+// A draft that stands here -- one a host is writing, or one that came from another machine -- steps aside while the
+// version is registered and comes back after it: what is registered is the version as it was kept, and never that version
+// with another draft's files among its own.
+function rolledBack(store, from, id, r) {
+  setAside(store, KEPT, id);
+  try { return (restored(store, from, id), registering(store, id, r)); }
+  finally { mended(store); }
 }
 
 // A kept version back as a draft: its files, and its manifest without what the engine stamped on it.
@@ -388,7 +419,7 @@ const listed = (store) => (r) => ((ok) => ({ ...r, shape: r.shape ?? null, pin: 
 export const listOf = (store) => store.registry().map(listed(store));
 
 // Every draft and the phase it is in: scaffolded, written, or held to the contract and refused.
-const draftRow = (store) => (id) => ((m, a) => ({ id, provides: m?.provides ?? [], shape: m?.shape ?? null, sourceTask: m?.sourceTask ?? null, successorOf: m?.successorOf ?? null, attempts: a.n ?? 0, findings: a.findings ?? [], phase: phaseOf({ draft: true, written: store.io.exists(join(store.draftDir(id), SKILL_FILE)), findings: a.findings ?? [] }) }))(parsed(store.io.read(join(store.draftDir(id), MANIFEST)) ?? "null"), attemptsOf(store, id));
+const draftRow = (store) => (id) => ((m, a) => ({ id, provides: m?.provides ?? [], shape: m?.shape ?? null, sourceTask: m?.sourceTask ?? null, successorOf: m?.successorOf ?? null, importedFrom: arrivedIn(m), attempts: a.n ?? 0, findings: a.findings ?? [], phase: phaseOf({ draft: true, written: store.io.exists(join(store.draftDir(id), SKILL_FILE)), findings: a.findings ?? [] }) }))(parsed(store.io.read(join(store.draftDir(id), MANIFEST)) ?? "null"), attemptsOf(store, id));
 
 export const draftsOf = (store) => store.drafts().map(draftRow(store));
 
@@ -445,7 +476,8 @@ export function scaffoldSuccessor(store, s) {
   return locked(store, () => successorDrafted(store, s, c.parent));
 }
 
-const successorManifest = (m, s) => ({ ...unstampedManifest(m), successorOf: s.of, campaign: s.campaign, generationReason: `a successor of ${s.of}, drafted for ${s.campaign}: what changes is the host's to write, and an evaluation decides whether it runs` });
+// It is written HERE, for a playbook a person already lets this project follow, so it did not arrive in any package.
+const successorManifest = (m, s) => ({ ...unstampedManifest(m), importedFrom: undefined, successorOf: s.of, campaign: s.campaign, generationReason: `a successor of ${s.of}, drafted for ${s.campaign}: what changes is the host's to write, and an evaluation decides whether it runs` });
 
 function successorDrafted(store, s, parent) {
   const existing = draftManifestOf(store, s.id);
@@ -457,9 +489,16 @@ function successorDrafted(store, s, parent) {
 
 // The same campaign asking again is answered with its own draft; anybody else's draft is never taken over.
 function draftedAlready(store, s, m) {
-  if (m.campaign !== s.campaign || m.successorOf !== s.of) throw refused("SF_DRAFT_BUSY", `${s.id} already has a draft being written${m.campaign ? ` for ${m.campaign}` : " by a workflow"} — one draft per playbook at a time`);
+  if (m.campaign !== s.campaign || m.successorOf !== s.of) throw refused("SF_DRAFT_BUSY", `${s.id} already has a draft ${DRAFT_BUSY.find((r) => r.when(m)).says(m)} — one draft per playbook at a time`);
   return { id: s.id, draft: store.draftDir(s.id), of: m.successorOf, campaign: m.campaign, created: false };
 }
+
+// Whose draft it is, in the words a caller is refused with.
+const DRAFT_BUSY = [
+  { when: (m) => Boolean(m.campaign), says: (m) => `being written for ${m.campaign}` },
+  { when: (m) => Boolean(m.importedFrom), says: () => "that came from another machine and nobody has registered" },
+  { when: () => true, says: () => "being written by a workflow" },
+];
 
 const digestOfPin = (store, pin) => ((row) => (row ? versionAt(store, row.dir)?.digest ?? null : null))(quietly(() => pinned(store, pin)));
 
@@ -587,4 +626,106 @@ function placedIn(store, c, m) {
   store.io.write(join(store.dirOf(c.id), SIDECAR), json({ id: c.id, version: m.version, digest: m.digest, at: c.sel.at, by: c.sel.door }));
 }
 
-const selectedRow = (store, c, m) => ({ ...c.row, version: m.version, digest: m.digest, status: "active", provides: m.provides, needs: m.needs, optional: m.optional ?? [], signals: m.signals ?? [], runs: m.runs ?? "followed", summary: summaryOf(filesIn(store.io, store.dirOf(c.id)), m), rolledBackTo: undefined, selectedFrom: pinOf(c.row), selectedBy: c.sel.door, selectedAt: c.sel.at, campaign: c.sel.campaign ?? null });
+const selectedRow = (store, c, m) => ({ ...c.row, version: m.version, digest: m.digest, status: "active", provides: m.provides, needs: m.needs, optional: m.optional ?? [], signals: m.signals ?? [], runs: m.runs ?? "followed", summary: summaryOf(filesIn(store.io, store.dirOf(c.id)), m), rolledBackTo: undefined, importedFrom: m.importedFrom, selectedFrom: pinOf(c.row), selectedBy: c.sel.door, selectedAt: c.sel.at, campaign: c.sel.campaign ?? null });
+
+// ---- a draft that ARRIVES (0.7.0, ADR 0066) ---------------------------------------------------------------------
+//
+// What a playbook from another machine lands as, and all it lands as: the DRAFT of its id, marked with the package it came
+// in. A draft is offered to nobody and run by nobody, and it is held to the whole contract here before it is anything more.
+//
+// A draft is swapped WHOLE, and only while it is still what the caller read: what takes its place is staged beside it, the
+// draft that stood there steps aside, and one rename puts the new one in.
+const STAGED = ".incoming-";
+
+// A draft that stepped aside waits under one of two marks, and the mark says what becomes of it: one that is being
+// REPLACED is gone once what replaces it stands, and one that is KEPT comes back whatever stands in its place. Every hold
+// of the lock settles what a session cut short left aside, before anything else is written -- and what it had only staged
+// never stood anywhere, so it goes.
+const REPLACED = ".was-";
+
+const KEPT = ".kept-";
+
+const SETTLES = {
+  [STAGED]: (store, id) => store.io.remove(beside(store, STAGED, id)),
+  [REPLACED]: (store, id) => (store.io.exists(store.draftDir(id)) ? store.io.remove(beside(store, REPLACED, id)) : broughtBack(store, REPLACED, id)),
+  [KEPT]: (store, id) => (store.io.remove(store.draftDir(id)), broughtBack(store, KEPT, id)),
+};
+
+const beside = (store, mark, id) => store.inRoom("drafts", `${mark}${id}`);
+
+const broughtBack = (store, mark, id) => store.io.rename(beside(store, mark, id), store.draftDir(id));
+
+function setAside(store, mark, id) {
+  if (store.io.exists(store.draftDir(id))) store.io.rename(store.draftDir(id), beside(store, mark, id));
+}
+
+function mended(store) {
+  const left = store.io.list(store.paths.drafts).flatMap((name) => Object.keys(SETTLES).filter((mark) => name.startsWith(mark)).map((mark) => ({ mark, id: name.slice(mark.length) })));
+  for (const { mark, id } of left.filter((x) => ID.test(x.id))) SETTLES[mark](store, id);
+}
+
+// What a draft holds, to the letter, or null when there is none: what a swap is made against, and what taking an import
+// back puts there again. Reads only.
+export function draftOf(store, id) {
+  const files = filesIn(store.io, store.draftDir(id)).map(({ name, kind, text }) => ({ name, kind, text }));
+  return files.length ? { files } : null;
+}
+
+// A draft's text for somebody to JUDGE, and never to follow: nothing has held it to the contract yet, and it may have been
+// written on another machine. Reads only.
+export function draftTextOf(store, id, printable) {
+  const here = draftOf(store, id);
+  if (!here) throw refused("SF_NO_DRAFT", `${id} has no draft here`);
+  return { id, importedFrom: arrivedIn(draftManifestOf(store, id)), files: here.files.filter((f) => f.kind === "file").map((f) => ({ name: f.name, text: printable(f.text) })) };
+}
+
+// What is registered under an id, as one short hash of its row: a draft that was to land where nothing was registered does
+// not land beside something that has been since.
+export const registeredAt = (store, id) => revisionOf(entryOf(store, id));
+
+// d: { manifest, files: [{ name, text }], from: <pkg-…>, before: the revision of the draft the caller read, registered: what
+// registeredAt answered it } -> { id, after } | { id, kept }
+export function importDraft(store, id, d) {
+  if (d.files.some((f) => !puttable(f.name))) throw refused("SF_FILE_NAME", `${id} brings a file that is no playbook file: a .md name or ${WORKFLOW_FILE}, no directory`);
+  return locked(store, () => (registeredAt(store, id) === d.registered ? swapped(store, id, d.before, arrivingDraft(d).files) : { id, kept: MOVED }));
+}
+
+// What `importDraft` writes, in the shape `draftOf` reads it back: whether an import still stands is one comparison, and
+// what is held to the contract before it lands is what lands.
+export const arrivingDraft = (d) => ({ files: [{ name: MANIFEST, text: json({ ...d.manifest, importedFrom: d.from }) }, ...d.files].map((f) => ({ name: f.name, kind: "file", text: f.text })).sort(leastFirst((f) => f.name)) });
+
+// s: { image: what draftOf answered before the import, after: the revision the import left } -> { id, after } | { id, kept }
+export const putBackDraft = (store, id, s) => locked(store, () => swapped(store, id, s.after, s.image?.files ?? null));
+
+const UNSWAPPABLE = [
+  { when: (here, before) => revisionOf(here) !== before, says: MOVED },
+  { when: (here) => Boolean(here?.files.some((f) => f.kind !== "file")), says: "the draft here holds something that is not a plain file, which nothing could put back" },
+];
+
+function swapped(store, id, before, files) {
+  const here = draftOf(store, id);
+  const kept = UNSWAPPABLE.find((r) => r.when(here, before));
+  if (kept) return { id, kept: kept.says };
+  tookPlace(store, id, files);
+  return { id, after: revisionOf(draftOf(store, id)) };
+}
+
+function tookPlace(store, id, files) {
+  stagedAt(store, id, beside(store, STAGED, id), files);
+  setAside(store, REPLACED, id);
+  if (files) broughtBack(store, STAGED, id);
+  store.io.remove(beside(store, REPLACED, id));
+}
+
+// The attempts a draft spent stay counted whatever its text becomes, and what its last refusal said was about other text:
+// the rule a `put` keeps.
+function stagedAt(store, id, dir, files) {
+  const spent = attemptsOf(store, id).n ?? 0;
+  store.io.remove(dir);
+  for (const f of files ?? []) store.io.write(join(dir, f.name), f.text);
+  if (files && spent) store.io.write(join(dir, ATTEMPTS), json({ n: spent }));
+}
+
+// Every version of a playbook kept beside the one in place -- set aside, archived, or waiting to be evaluated -- with the
+// digest it was registered under and the package it came in, when it came in one. Reads only.
+export const keptOf = (store, id) => keptRooms(store, id).flatMap((dir) => store.io.list(dir).filter((n) => VERSION_DIR.test(n)).map((n) => quietly(() => versionAt(store, join(dir, n))))).filter((m) => m?.digest).map((m) => ({ version: m.version, digest: m.digest, status: m.status ?? null, importedFrom: arrivedIn(m) }));

@@ -29,7 +29,7 @@ export function claimFindings(raw, where = "claim", required = REQUIRED) {
   return [...shape, ...unknownFields(raw, where), ...contextFindings(raw.context, where), ...refFindings(raw, where), ...identityFindings(raw, where)];
 }
 
-const unknownFields = (raw, where) => Object.keys(raw).filter((k) => !(k in CLAIM_FIELDS)).map((k) => `${where}: unknown field "${k}"`);
+const unknownFields = (raw, where) => Object.keys(raw).filter((k) => !Object.hasOwn(CLAIM_FIELDS, k)).map((k) => `${where}: unknown field "${k}"`);
 
 export function contextFindings(context, where) {
   if (!isObject(context)) return [];

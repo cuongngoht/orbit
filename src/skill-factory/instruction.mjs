@@ -16,7 +16,10 @@
 // first rows the skill factory holds a generated playbook to (src/skill-factory/validate.mjs): one table.
 import { frontmatter } from "./frontmatter.mjs";
 
-const XML = /<[a-zA-Z/][^>]*>/;
+// Text a host reads as an XML tag: `<` and a letter or a slash, closed anywhere after it. Asked of the first opening
+// alone, because a later one is closed by the same bracket or by none.
+const tagged = (text) => ((at) => at >= 0 && text.includes(">", at))(text.search(/<[a-zA-Z/]/));
+
 const BOOLEAN = new Set(["true", "false"]);
 
 const RULES = [
@@ -24,7 +27,7 @@ const RULES = [
   { says: () => "the frontmatter has no name", fails: (f) => !text(f.name) },
   { says: (f, id) => `name is "${f.name}" but the skill directory is "${id}" — a skill cannot be renamed here`, fails: (f, id) => text(f.name) && text(f.name) !== id },
   { says: () => "the frontmatter has no description", fails: (f) => !text(f.description) },
-  { says: () => "the description contains <angle brackets>, which a host reads as XML and refuses; a placeholder belongs in argument-hint", fails: (f) => XML.test(text(f.description)) },
+  { says: () => "the description contains <angle brackets>, which a host reads as XML and refuses; a placeholder belongs in argument-hint", fails: (f) => tagged(text(f.description)) },
   { says: (f) => `user-invocable is "${f["user-invocable"]}", but it can only be true or false`, fails: (f) => f["user-invocable"] !== undefined && !BOOLEAN.has(String(f["user-invocable"])) },
 ];
 

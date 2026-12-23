@@ -25,8 +25,11 @@ const HEX64 = "^[0-9a-f]{64}$";
 const KEY = "^repo-[0-9a-f]{64}$";
 const COMMIT = "^[0-9a-f]{7,64}$";
 const MOMENT = "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(\\.\\d{1,3})?Z$";
-// How sure the machine that sent a record was of it, from its own sessions. Told to a reader, and counted by nobody.
-const STOOD = ["certain", "possible", "contested"];
+const VERSION = "^\\d+\\.\\d+\\.\\d+$";
+const CATEGORY = "^[a-z][a-z-]{1,31}$";
+// How a record stood on the machine that sent it: how sure its own sessions were of it, or that it was still a draft
+// there. Told to a reader, and counted by nobody.
+const STOOD = ["certain", "possible", "contested", "draft"];
 
 // ---- making one --------------------------------------------------------------------------------------------------
 
@@ -34,7 +37,7 @@ const STOOD = ["certain", "possible", "contested"];
 // not: an odd date in one old record is no reason to lose the record, and a file is never written that would not open.
 export const entryOf = (id, value, origin = {}) => ({ id, digest: digestOf(value), value, origin: { ...worded(origin), ...(origin.scopes ? { scopes: fingerprints(origin.scopes) } : {}) } });
 
-const worded = (origin) => Object.fromEntries(Object.entries(origin).filter(([k, v]) => Object.hasOwn(TABLES.origin, k) && !constraintFindings(TABLES.origin, { [k]: v }, k).length));
+const worded = (origin) => Object.fromEntries(Object.entries(origin).filter(([k, v]) => Object.hasOwn(TABLES.origin, k) && ![constraintFindings, listFindings].some((ask) => ask(TABLES.origin, { [k]: v }, k).length)));
 
 const fingerprints = (scopes) => Object.fromEntries(Object.entries(scopes).filter(([path, hash]) => !unsafePath(path) && HASH.test(String(hash))));
 
@@ -93,13 +96,13 @@ const FORMAT_RULES = [
 // Every table of the document, held whole: what it must have, what each field may be, and nothing it does not name.
 const TABLES = {
   package: { format: { type: "string" }, formatVersion: { type: "integer" }, packageId: { type: "string", pattern: PACKAGE_ID }, createdAt: { type: "string", pattern: MOMENT }, engine: { type: "string", pattern: "^\\d+\\.\\d+\\.\\d+(-[0-9A-Za-z.-]{1,32})?$" }, project: { type: "object" }, selection: { type: "object" }, categories: { type: "object" }, manifest: { type: "object" }, integrity: { type: "object" } },
-  project: { bound: { type: "string", pattern: KEY }, remote: { type: "string", pattern: KEY }, lineage: { type: "array", items: { type: "string" } }, commit: { type: "string", pattern: COMMIT }, branch: { type: "string", pattern: "^[^\\u0000-\\u001f\\u007f]{1,255}$" } },
+  project: { bound: { type: "string", pattern: KEY }, remote: { type: "string", pattern: KEY }, lineage: { type: "array", each: COMMIT }, commit: { type: "string", pattern: COMMIT }, branch: { type: "string", pattern: "^[^\\u0000-\\u001f\\u007f]{1,255}$" } },
   category: { schemaVersion: { type: "integer", minimum: 1 }, meta: { type: "object" }, entries: { type: "array" } },
   entry: { id: { type: "string", pattern: "^[a-z0-9][a-z0-9._-]{0,127}$" }, digest: { type: "string", pattern: HEX64 }, value: { type: "object" }, origin: { type: "object" } },
-  origin: { stood: { enum: STOOD }, commit: { type: "string", pattern: COMMIT }, at: { type: "string", pattern: MOMENT }, scopes: { type: "object" }, via: { type: "string", pattern: PACKAGE_ID } },
+  origin: { stood: { enum: STOOD }, commit: { type: "string", pattern: COMMIT }, at: { type: "string", pattern: MOMENT }, scopes: { type: "object" }, version: { type: "string", pattern: VERSION }, lineage: { type: "array", each: HEX64 }, via: { type: "string", pattern: PACKAGE_ID } },
   manifest: { counts: { type: "object" }, requires: { type: "array" }, excluded: { type: "array" } },
-  requires: { capability: { type: "string", pattern: "^[a-z0-9][a-z0-9._-]{0,127}$" }, by: { type: "array", items: { type: "string" } } },
-  excluded: { category: { type: "string", pattern: "^[a-z][a-z-]{1,31}$" }, reason: { type: "string", pattern: "^[a-z][a-z-]{1,47}$" }, count: { type: "integer", minimum: 1 } },
+  requires: { capability: { type: "string", pattern: "^[a-z0-9][a-z0-9._-]{0,127}$" }, by: { type: "array", minItems: 1, each: CATEGORY }, count: { type: "integer", minimum: 1 } },
+  excluded: { category: { type: "string", pattern: CATEGORY }, reason: { type: "string", pattern: "^[a-z][a-z-]{1,47}$" }, count: { type: "integer", minimum: 1 } },
   integrity: { algorithm: { enum: ["sha256"] }, contentDigest: { type: "string", pattern: HEX64 }, fileDigest: { type: "string", pattern: HEX64 }, encryption: { enum: ["none"] }, signature: { enum: ["none"] } },
 };
 
@@ -110,8 +113,13 @@ function tableFindings(name, record, where) {
   const table = TABLES[name];
   const strangers = Object.keys(record).filter((k) => !Object.hasOwn(table, k)).length;
   const required = Object.keys(table).filter((k) => !(OPTIONAL[name] ?? []).includes(k));
-  return [...missingFindings(required, record, where), ...constraintFindings(table, record, where), ...(strangers ? [`${where}: ${strangers} field(s) this format does not have`] : [])];
+  return [...missingFindings(required, record, where), ...constraintFindings(table, record, where), ...listFindings(table, record, where), ...(strangers ? [`${where}: ${strangers} field(s) this format does not have`] : [])];
 }
+
+// `each` is what every entry of a list looks like, which is this format's own to ask: the shared rules ask an entry's type.
+const listFindings = (table, record, where) => Object.entries(record).filter(([k, v]) => table[k]?.each && Array.isArray(v) && !allLike(v, new RegExp(table[k].each))).map(([k]) => `${where}: an entry of ${k} is not in the shape this format has`);
+
+const allLike = (list, re) => list.every((x) => typeof x === "string" && re.test(x));
 
 const categoriesOf = (doc) => Object.entries(isObject(doc.categories) ? doc.categories : {});
 
@@ -121,7 +129,7 @@ const envelopeFindings = (doc) => [...tableFindings("package", doc, "the package
 
 const rowFindings = (doc) => ["requires", "excluded"].flatMap((part) => doc.manifest[part].flatMap((row, i) => tableFindings(part, row, `manifest.${part} ${i + 1}`)));
 
-const categoryFindings = (doc) => categoriesOf(doc).flatMap(([name, c], i) => (/^[a-z][a-z-]{1,31}$/.test(name) ? tableFindings("category", c, name) : [`category ${i + 1} has no name this format allows`]));
+const categoryFindings = (doc) => categoriesOf(doc).flatMap(([name, c], i) => (new RegExp(CATEGORY).test(name) ? tableFindings("category", c, name) : [`category ${i + 1} has no name this format allows`]));
 
 export const entryFindings = (e, where = "record") => [...tableFindings("entry", e, where), ...(isObject(e?.origin) ? tableFindings("origin", e.origin, `${where}, its origin`) : [])];
 
@@ -141,7 +149,10 @@ const digestFindings = (doc) => [
   ...(fileDigestOf(doc) === doc.integrity.fileDigest ? [] : ["it was changed after it was made"]),
 ];
 
-const manifestFindings = (doc) => (canonicalJson(doc.manifest.counts) === canonicalJson(countsOf(doc.categories)) ? [] : ["its manifest counts other records than it holds"]);
+const manifestFindings = (doc) => [
+  ...(canonicalJson(doc.manifest.counts) === canonicalJson(countsOf(doc.categories)) ? [] : ["its manifest counts other records than it holds"]),
+  ...(doc.manifest.requires.every((r) => r.by.every((name) => Object.hasOwn(doc.categories, name))) ? [] : ["its manifest says a category it does not hold needs something"]),
+];
 
 const RULES = [
   { code: "PACKAGE_SHAPE", lead: "the package is not in the shape this format has", findings: envelopeFindings },

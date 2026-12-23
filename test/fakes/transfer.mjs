@@ -10,12 +10,12 @@ export const NOW = "2026-12-23T09:00:00.000Z";
 const KEY = `repo-${"b".repeat(64)}`;
 
 export function packed(providers, asked = {}, over = {}) {
-  const { categories, excluded } = gathered(providers, asked, over.names ?? (() => false));
-  return { ...sealed({ project: { bound: KEY, remote: KEY }, selection: asked, categories, excluded: excludedCounts(excluded), createdAt: over.at ?? "2026-12-22T08:00:00.000Z", engine: "0.7.0" }), left: excluded };
+  const { categories, requires, circles, excluded, heldBack } = gathered(providers, asked, over.names ?? (() => false));
+  return { ...sealed({ project: { bound: KEY, remote: KEY }, selection: asked, categories, requires, excluded: excludedCounts(excluded), createdAt: over.at ?? "2026-12-22T08:00:00.000Z", engine: "0.7.0" }), left: excluded, heldBack, circles };
 }
 
 // What another machine reads: the file's own text, opened again -- never the object this one made.
-export const sent = ({ left, ...doc }) => opened(packageText(doc));
+export const sent = ({ left, heldBack, circles, ...doc }) => opened(packageText(doc));
 
 export const planFor = (providers, doc, asked = {}) => planned(providers, doc, { strategy: DEFAULT_STRATEGY, ...asked }, KEY);
 

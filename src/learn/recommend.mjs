@@ -13,6 +13,7 @@
 // A rejected recommendation comes back only on STRICTLY MORE independent sessions
 // than it had when it was rejected, and says so when it does. Anything looser and
 // "no" means "ask again next week".
+import { isImported } from "../portable.mjs";
 import { refuseForbidden } from "./forbidden.mjs";
 
 const STATE_RANK = { validated: 0, stale: 1, candidate: 2 };
@@ -82,15 +83,15 @@ const stepOf = (l) => (String(l.key).startsWith("step ") ? String(l.key).split("
 
 const machines = (l) => (l.scope?.hosts ?? []).join(", ") || "the machines that hit it";
 
+// Neither does one a PERSON dictated -- an instruction is no evidence, and a
+// recommendation that cited it would be claiming support the lesson does not
+// have -- nor one a package brought: the runs it rests on are another machine's.
 export function recommendationsFor(lesson) {
   const recipe = RECIPES[lesson.family];
-  if (!recipe || lesson.kind === "said") return [];
+  if (!recipe || lesson.kind === "said" || isImported(lesson)) return [];
   return refuseForbidden(recipe(lesson).map((r, i) => shaped(r, lesson, i)));
 }
 
-// A lesson a PERSON dictated gets no recommendation. It is an instruction, not
-// evidence, and a recommendation that cited it would be claiming support the
-// lesson does not have.
 function shaped(r, lesson, i) {
   const basis = `${lesson.sessions} independent session(s); ${lesson.because}`;
   return { id: `rec--${lesson.id}${i ? `--${i}` : ""}`, lesson: lesson.id, onlyWhen: lesson.applies ?? [], confidence: lesson.state, basis, state: decided(lesson, i), sessions: lesson.sessions ?? 0, hosts: lesson.counters?.hosts ?? 0, ...r };

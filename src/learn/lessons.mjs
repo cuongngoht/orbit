@@ -17,6 +17,7 @@
 import { join } from "node:path";
 import { writeAtomic } from "../store/atomic.mjs";
 import { BAK } from "../store/atomic.mjs";
+import { appendLine } from "../store/lines.mjs";
 import { formatLesson, parseLesson } from "./lesson.mjs";
 import { storePaths } from "./store.mjs";
 
@@ -29,6 +30,10 @@ export function createLessons(root, io, opts = {}) {
 const lessonApi = (c) => ({
   all: () => allLessons(c),
   find: (id) => allLessons(c).find((l) => l.id === id) ?? null,
+  // One lesson by the name of its file, which is its id as this tool writes one: for a caller with a thousand ids to ask
+  // about. A file nothing can read is THERE and reads as nothing, and the two answers together say so.
+  read: (id) => (c.io.exists(lessonFile(c, id)) ? oneLesson(c, `${id}.md`) : null),
+  has: (id) => c.io.exists(lessonFile(c, id)),
   save: (lesson) => writeAtomic(lessonFile(c, lesson.id), formatLesson(lesson), c.io),
   remove: (id) => removeLesson(c, id),
 });
@@ -95,7 +100,7 @@ const readJson = (c, file, fallback) => jsonOr(c.io.read(file), fallback);
 
 const writeJson = (c, file, value) => writeAtomic(file, `${JSON.stringify(value, null, 2)}\n`, c.io);
 
-const addLine = (c, dir, record) => c.io.append(hostFile(dir, c.io.host, "jsonl"), `${JSON.stringify({ at: c.io.now(), host: c.io.host, ...record })}\n`);
+const addLine = (c, dir, record) => appendLine(c.io, hostFile(dir, c.io.host, "jsonl"), { at: c.io.now(), host: c.io.host, ...record });
 
 function readLines(c, dir) {
   const files = c.io.list(dir).filter((n) => n.endsWith(".jsonl"));

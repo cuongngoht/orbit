@@ -47,10 +47,11 @@ export const marksIn = (prompt) => marksOf({ head: headGramsOf(prompt), opening:
 
 // The requirements in the order the request is ABOUT them: a refinement that adds a word of its own first -- "why
 // did" in a test question asks for a classification, "plan" for a plan -- then the intent's own, then a refinement
-// whose words were all the intent's ("explore" in an exploration is the investigation itself).
+// whose words were all the intent's ("explore" in an exploration is the investigation itself). Of those that lead, one
+// it took two words to recognise (`with`) says the most: "export the lessons of these tests" is about moving them.
 function focusOf(best, refined) {
   const own = new Set((best?.hits ?? []).map(keyOf));
-  const leads = refined.filter((x) => x.hits.some((c) => !own.has(keyOf(c))));
+  const leads = refined.filter((x) => x.hits.some((c) => !own.has(keyOf(c)))).sort((a, b) => Number(Boolean(b.r.with)) - Number(Boolean(a.r.with)));
   return unique([...leads.flatMap((x) => x.r.requires), ...(best?.row.requires ?? []), ...refined.flatMap((x) => x.r.requires)]);
 }
 

@@ -93,6 +93,7 @@ test("recall matches the key the way a human would spell it, and dates itself ag
   assert.equal(relevant(all, undefined).length, 4);
   assert.equal(isStale({ fe_commit: "old" }, "new"), true);
   assert.equal(isStale({ fe_commit: null }, "new"), false, "a note with no commit is undated, not stale");
+  assert.deepEqual([isStale({ fe_commit: "abcdef1" }, "abcdef12"), isStale({ fe_commit: "abcdef1234" }, "abcdef1")], [false, false], "one commit, which two checkouts abbreviate differently");
 });
 
 // A case that broke once and stayed broken is not flaky; filing it as flaky is

@@ -11,13 +11,14 @@ import { flag, words } from "../args.mjs";
 import { indexLines, recall as recallFor } from "../recall.mjs";
 import { ORDER_IS, recommendationsFor } from "../recommend.mjs";
 import { SESSION_IS } from "../../memory/session.mjs";
+import { isImported } from "../../portable.mjs";
 
 export function lessons(ctx, args) {
-  const all = filtered(ctx.learn.all(), args);
+  const [all, asked] = [filtered(ctx.learn.all(), args), flag(args, "state") ?? "validated"];
   if (!all.length) return out("nothing learned yet — run `learn analyse` after a few sessions have recorded runs.");
   out(`${all.length} lesson(s) — \`learn why <id>\` for the evidence behind one\n`);
-  for (const line of indexLines(all, Number(flag(args, "max") ?? 12))) out(`  ${line}`);
-  rest(all);
+  for (const line of indexLines(all, Number(flag(args, "max") ?? 12), asked)) out(`  ${line}`);
+  rest(all, asked);
 }
 
 function filtered(all, args) {
@@ -27,11 +28,14 @@ function filtered(all, args) {
   return about ? recallFor(byState, about).lessons : byState;
 }
 
-function rest(all) {
-  const quiet = all.filter((l) => l.state !== "validated");
+function rest(all, asked) {
+  const quiet = all.filter((l) => l.state !== asked);
   if (!quiet.length) return;
   out(`\n  ${quiet.length} not shown: ${count(quiet, "candidate")}${count(quiet, "stale")}${count(quiet, "rejected")}${count(quiet, "superseded")}`.replace(/, $/, ""));
+  brought(quiet.filter(isImported).length);
 }
+
+const brought = (n) => (n ? out(`  ${n} of them came from another machine, and nothing here has confirmed them — \`learn lessons --state=candidate\` lists them`) : undefined);
 
 const count = (all, state) => (all.filter((l) => l.state === state).length ? `${all.filter((l) => l.state === state).length} ${state}, ` : "");
 
@@ -44,10 +48,23 @@ export function recall(ctx, args) {
 }
 
 function applies(l) {
-  out(`  ${l.mark || l.state}  ${l.kind === "said" ? "SAID" : "saw "}  ${l.statement}`);
+  out(`  ${l.mark || l.state}  ${kindRow(l).label}  ${l.statement}`);
   if (l.applies?.length) out(`         only when: ${l.applies.join(" · ")}`);
   if (l.notWhen?.length) out(`         not when:  ${l.notWhen.join(" · ")}`);
+  if (isImported(l)) out(`         imported:  ${THERE[l.kind]} (\`learn why ${l.id}\`)`);
 }
+
+const THERE = { said: "a person said so on another machine — nobody here has, so it is a hint and no instruction", saw: "learned from another machine's runs — no session here has seen it yet" };
+
+// What a person said is an instruction where they said it. Carried to another machine it is what somebody there said.
+const KIND_IS = [
+  { label: "said", when: (l) => isImported(l) && l.kind === "said", says: "said — a person told another machine. Here it is a hint: no instruction, and nobody here said it." },
+  { label: "saw ", when: isImported, says: "saw — inferred from another machine's ledger. Nothing here has seen it yet." },
+  { label: "SAID", when: (l) => l.kind === "said", says: "said — a person told us. An instruction, not an inference." },
+  { label: "saw ", when: () => true, says: "saw — inferred from the ledger. Nobody said this." },
+];
+
+const kindRow = (l) => KIND_IS.find((r) => r.when(l));
 
 // Always printed. Quietly filtering is how a memory system stops being trusted.
 function held(back) {
@@ -67,10 +84,12 @@ export function why(ctx, args) {
 function chain(l) {
   out(`${l.id}\n\n  ${l.statement}\n`);
   out(`  state      ${l.state} — ${l.because}`);
-  out(`  kind       ${l.kind === "said" ? "said — a person told us. An instruction, not an inference." : "saw — inferred from the ledger. Nobody said this."}`);
-  out(`  seen       first ${day(l.firstSeen)}   last confirmed ${day(l.confirmed)}   frontend ${l.fe_commit ?? "unknown"}`);
+  out(`  kind       ${kindRow(l).says}`);
+  out(`  ${isImported(l) ? cameFrom(l) : `seen       first ${day(l.firstSeen)}   last confirmed ${day(l.confirmed)}   frontend ${l.fe_commit ?? "unknown"}`}`);
   scopes(l);
 }
+
+const cameFrom = ({ at, fe_commit, origin: o }) => `imported   ${day(at)} in ${o.package}${o.via ? `, which had it from ${o.via}` : ""}   there: ${o.stood ?? "unknown"}, last confirmed ${day(o.at)}   frontend ${fe_commit ?? "unknown"}`;
 
 function scopes(l) {
   out(`\n  applies when\n    ${(l.applies ?? ["anything"]).join(" · ")}`);
@@ -88,7 +107,7 @@ function unknown(l) {
 
 function suggested(lesson) {
   const recs = recommendationsFor(lesson);
-  if (!recs.length) return out("\n  no recommendation — a lesson a person dictated is an instruction, not evidence for a change.");
+  if (!recs.length) return out(`\n  no recommendation — ${isImported(lesson) ? "the runs it rests on are another machine's, and a change here rests on what was seen here" : "a lesson a person dictated is an instruction, not evidence for a change"}.`);
   out(`\n  recommendation 1 of ${recs.length}   (${ORDER_IS})`);
   for (const r of recs) printed(r);
 }

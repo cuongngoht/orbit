@@ -21,6 +21,8 @@ import { declaredClaims } from "../../src/knowledge/declared.mjs";
 import { organizationPaths } from "../../src/knowledge/store.mjs";
 import { knowledgeTransfers } from "../../src/knowledge/transfer.mjs";
 import { catalogLayer, offerLayers, roomLayers } from "../../src/knowledge/vocabulary.mjs";
+import { learnContext } from "../../src/learn/context.mjs";
+import { lessonsTransfer } from "../../src/learn/transfer.mjs";
 import { physical } from "../../src/project/boundary.mjs";
 import { projectIdentity, revisionRelation } from "../../src/project/identity.mjs";
 import { storeBase } from "../../src/project/repository.mjs";
@@ -84,13 +86,14 @@ async function bound(c, preview) {
   const [p, notes] = [await c.project(), []];
   const deps = { source: p.source, ...(preview ? { io: readOnlyIo(realIo(), (n) => notes.push(n.say)) } : {}) };
   const ctx = knowledgeContext(p.base, c.env, deps);
-  return { providers: ownersOf(c, p, { ctx, arch: architectureContext(p.base, c.env, deps), eng: engineeringContext(p.base, c.env, deps) }), t: createTransfers(ctx.store.root, ctx.io), notes };
+  const others = { arch: architectureContext(p.base, c.env, deps), eng: engineeringContext(p.base, c.env, deps), learn: learnContext(p.base, c.env, deps).learn };
+  return { providers: ownersOf(c, p, { ctx, ...others }), t: createTransfers(ctx.store.root, ctx.io), notes };
 }
 
 // In the order one needs the next: they are written in it, and taken back in its reverse.
-function ownersOf(c, p, { ctx, arch, eng }) {
+function ownersOf(c, p, { ctx, arch, eng, learn }) {
   const [vocabulary, claims, gaps] = knowledgeTransfers({ ...ctx, parts: p.base.knowledge, now, tracked: () => trackedSet(ctx.source.files() ?? []), declared: () => declaredClaims(ctx.io, p.organization.claims, "organization"), effective: p.effective });
   const deps = () => contractOf(c, (capability) => resolvedOne(p.effective(), capability));
   const playbooks = playbookTransfer({ store: createGeneratedSkills(ctx.store.root, ctx.io), deps, values: () => automationAt(ctx.io, c.env, ctx.store.root) });
-  return providersOf([vocabulary, architectureTransfer(arch), claims, gaps, playbooks, engineeringTransfer({ ...eng, now })]);
+  return providersOf([vocabulary, architectureTransfer(arch), claims, gaps, playbooks, engineeringTransfer({ ...eng, now }), lessonsTransfer({ learn, head: () => p.base.frontend.commit() })]);
 }

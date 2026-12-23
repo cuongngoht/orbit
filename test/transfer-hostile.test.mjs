@@ -13,6 +13,9 @@ import { createEngineering } from "../src/engineering/store.mjs";
 import { engineeringTransfer } from "../src/engineering/transfer.mjs";
 import { createKnowledgeParts } from "../src/extensions/knowledge-parts.mjs";
 import { knowledgeTransfers } from "../src/knowledge/transfer.mjs";
+import { makeLesson } from "../src/learn/lesson.mjs";
+import { createLessons } from "../src/learn/lessons.mjs";
+import { lessonsTransfer } from "../src/learn/transfer.mjs";
 import { createGeneratedSkills } from "../src/skill-factory/store.mjs";
 import { playbookTransfer } from "../src/skill-factory/transfer.mjs";
 import { realIo } from "../src/store/io.mjs";
@@ -42,7 +45,9 @@ function destination() {
   const playbooks = playbookTransfer({ store: createGeneratedSkills("/store/product", io), deps: () => SHIPPED, values: () => SETTINGS });
   const building = { eng: createEngineering("/store/product", io), io, source, now: io.now };
   practised(building, [{ ...PRACTICES[0], statement: "what this machine reads there" }]);
-  return providersOf([...knowledgeTransfers(world), architectureTransfer({ arch, source }), playbooks, engineeringTransfer(building)]);
+  const learn = createLessons("/store/product", io);
+  learn.save(makeLesson({ ...LESSONS[1], notWhen: ["what a person here said of it"], state: "validated" }, { now: io.now }));
+  return providersOf([...knowledgeTransfers(world), architectureTransfer({ arch, source }), playbooks, engineeringTransfer(building), lessonsTransfer({ learn, head: () => "abcdef1" })]);
 }
 
 // What the engine ships is what it is, and is read once for all of them.
@@ -63,6 +68,11 @@ const PRACTICES = [
   { kind: "invariant", key: "orders-are-tested", statement: "Every order is tested", scope: ["src/orders"], evidence: ["test/orders.test.mjs"], enforcedBy: ["test/orders.test.mjs"], source: "test-suite", strength: "enforced" },
 ];
 
+const LESSONS = [
+  { kind: "saw", family: "failures", topic: "orbit-ui-failures", about: "case:place-order", key: "step 3 click orders/Save", statement: "place-order stops at step 3 click orders/Save, on another machine.", applies: ["case place-order", "frontend abcdef1"], notWhen: ["a run that stayed green"] },
+  { kind: "said", family: "notes", topic: "orbit-ui-feedback", about: "case:place-order", key: "Seed the ledger first", statement: "Seed the ledger first", applies: ["anything touching case:place-order"], notWhen: ["on a fresh database"] },
+];
+
 // One real record of each shape an owner carries, with every optional field a package may give it.
 const RECORDS = [
   ...Object.values(FACTS).map((value) => ["architecture", value]),
@@ -72,6 +82,7 @@ const RECORDS = [
   ["skills", { manifest: { ...manifestFor(), engine: ">=0.6.0", optional: ["stock.view.read"], signals: ["release checklist"] }, files: [{ name: "NOTES.md", text: "# Notes" }, { name: "SKILL.md", text: GOOD }] }],
   ["skills", { manifest: { ...manifestFor(["release.evidence.read", "release.notes.search"]), id: SKILL_ID, provides: [PROVIDES], engine: ">=0.6.0", runs: "declared" }, files: [{ name: "SKILL.md", text: SKILL_MD }, { name: "workflow.json", text: JSON.stringify(workflowOf()) }] }],
   ...PRACTICES.map((value) => ["engineering", value]),
+  ...LESSONS.map((value) => ["lessons", value]),
   ["gaps", { capability: "stock.view.read", needs: [{ subject: "order.place", consequence: "stock.reserved", observation: "stock.view", context: { site: "a" }, conditional: true, because: ["k-aaaaaaaaaaaa"], by: "vocabulary" }] }],
 ];
 

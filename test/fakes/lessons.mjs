@@ -12,6 +12,8 @@ export function fakeLessons({ lessons = [], tombstones = [], auto = true } = {})
 const api = (kept, buried, state) => ({
   all: () => [...kept.values()],
   find: (id) => kept.get(id) ?? null,
+  read: (id) => kept.get(id) ?? null,
+  has: (id) => kept.has(id),
   save: (l) => saved(kept, l),
   remove: (id) => kept.delete(id),
   tombstones: () => buried,

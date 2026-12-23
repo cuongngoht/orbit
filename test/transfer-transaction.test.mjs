@@ -9,6 +9,8 @@ import { claimId } from "../src/knowledge/model.mjs";
 import { ingest } from "../src/knowledge/ingest.mjs";
 import { replayed } from "../src/knowledge/replay.mjs";
 import { makeFact } from "../src/architecture/model.mjs";
+import { makeLesson } from "../src/learn/lesson.mjs";
+import { promote } from "../src/learn/promote.mjs";
 import { importedBy, takenBackBy, unfinishedIn } from "../src/transfer/apply.mjs";
 import { outcomesOf, stageOf } from "../src/transfer/journal.mjs";
 import { GOOD, PLAYBOOK_ID, manifestFor } from "./fakes/playbook.mjs";
@@ -27,6 +29,10 @@ const gap = (because, over = {}) => ({ capability: "stock.view.read", needs: [{ 
 
 const practice = (name, statement, over = {}) => ({ kind: "convention", key: name, statement, scope: ["src/orders"], evidence: ["src/orders/place.mjs"], source: "repository", strength: "observed", unknowns: [], ...over });
 
+const seen = (about, over = {}) => ({ kind: "saw", family: "failures", topic: "orbit-ui-failures", about, key: "step 3 click orders/Save", statement: `${about} stops at step 3 click orders/Save, on another machine.`, applies: [about], notWhen: [], ...over });
+
+const told = (statement, over = {}) => ({ kind: "said", family: "notes", topic: "orbit-ui-feedback", about: "case:place-order", key: statement, statement, applies: ["anything touching case:place-order"], notWhen: [], ...over });
+
 const playbook = (n) => ({ manifest: { ...manifestFor(), engine: ">=0.6.0" }, files: [{ name: "SKILL.md", text: GOOD.replace("Never mark a row", `Never (${n}) mark a row`) }] });
 
 const by = (owners, category) => owners.providers.find((p) => p.category === category);
@@ -40,6 +46,7 @@ const EARLIER = [
   ["skills", playbook(1), () => ({ version: "1.0.0" })],
   ["vocabulary", { id: "guards", role: "observation", cardinality: "one", doc: "an earlier meaning" }],
   ["engineering", practice("one-operation-one-file", "Each operation is a file, an earlier reading"), () => ({ scopes: { "src/orders": HASH } })],
+  ["lessons", told("Seed the ledger first", { notWhen: ["an earlier word"] }), () => ({ commit: "1234567" })],
 ];
 
 const LATER = [
@@ -57,6 +64,10 @@ const LATER = [
   ["engineering", practice("one-operation-one-file", "Each operation of orders is a file of its own"), readFrom],
   ["engineering", practice("no-shared-state", "Nothing here keeps state between two orders", { strength: "adopted", source: "human-declared-memory" }), readFrom],
   ["engineering", practice("errors-are-typed", "An error carries the word it is known by"), readFrom],
+  ["lessons", told("Seed the ledger first", { notWhen: ["on a fresh database"] })],
+  ["lessons", seen("case:place-order")],
+  ["lessons", seen("case:refund-order"), () => ({ commit: "1234567" })],
+  ["lessons", told("Run it after the import", { notWhen: ["never"] })],
 ];
 
 const packageOf = (owners, records) => packageHolding(records.map(([category, value, origin]) => [by(owners, category), value, origin?.(owners, value) ?? {}]), { meta: { architecture: { scanned: true } } });
@@ -68,6 +79,7 @@ function destination() {
   owners.arch.save(makeFact(module("billing", "what this machine reads there itself"), { now: () => "2026-12-01T00:00:00.000Z", status: "fresh" }));
   ingest({ ...owners.world, now: () => "2026-12-02T00:00:00.000Z" }, [claim({ subject: "stock.reserved", relation: "made-with", object: "stock.table", evidence: ["src/stock/reserve.mjs"] })], { seenBy: { host: "laptop-b", at: "2026-12-02T00:00:00.000Z" } });
   practised(owners.building, [practice("errors-are-typed", "Errors here are strings")], { seenBy: { host: "laptop-b", at: "2026-12-02T00:00:00.000Z" } });
+  owners.learn.save(makeLesson({ ...told("Run it after the import"), state: "validated" }, { now: () => "2026-12-02T00:00:00.000Z", host: "laptop-b" }));
   carriedOut(disk, packageOf(owners, EARLIER), "preserve-local");
   return disk;
 }
@@ -127,10 +139,11 @@ function astray(io) {
 
 // What a session on this machine records of the very things the package was about.
 function recordedHere(io) {
-  const { world, building } = ownersOn(io);
-  const seen = { seenBy: { host: "laptop-b", at: "2026-12-24T00:00:00.000Z" } };
-  ingest(world, [claim(), claim({ object: "mail.sent" }), claim({ object: "audit.written" })], seen);
-  practised(building, [practice("no-shared-state", "Nothing is kept between two orders"), practice("errors-are-typed", "Errors here are strings")], seen);
+  const { world, building, learn } = ownersOn(io);
+  const here = { seenBy: { host: "laptop-b", at: "2026-12-24T00:00:00.000Z" } };
+  ingest(world, [claim(), claim({ object: "mail.sent" }), claim({ object: "audit.written" })], here);
+  practised(building, [practice("no-shared-state", "Nothing is kept between two orders"), practice("errors-are-typed", "Errors here are strings")], here);
+  promote(learn, [{ ...seen("case:refund-order"), for: 2, against: 0, hosts: 1, runs: 2, sessions: ["a", "b"], fe_commit: "abcdef1", firstSeen: "2026-12-23T00:00:00.000Z", confirmed: "2026-12-24T00:00:00.000Z" }], { head: "abcdef1", now: () => "2026-12-24T00:00:00.000Z" });
   return stands(io);
 }
 

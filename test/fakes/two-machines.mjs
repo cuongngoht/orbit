@@ -104,6 +104,12 @@ const PRACTICES = [
   { kind: "convention", key: "one-operation-one-file", statement: "Each operation of orders is a file of its own — mỗi thao tác một tệp", scope: ["src/orders"], evidence: ["src/orders/create.mjs", "src/orders/refund.mjs"], source: "repository", strength: "observed", because: "create and refund are each one file" },
 ];
 
+// The runs two of this project's machines recorded, on two days: what a lesson is made of. Each names its machine, as a run
+// does -- and nothing that leaves may.
+export const RUNNERS = ["kiosk-berlin", "laptop-hanoi"];
+
+const RUNS = [1, 2].map((day) => ({ at: `2026-12-0${day}T09:00:00.000Z`, host: RUNNERS[day - 1], case: "refund-order", status: "FAIL", done: 2, of: 5, failedStep: { i: 3, do: "click", on: "orders/Refund" } }));
+
 const PROVIDED = (capability) => ({ capability, outcome: "provided", met: true, status: "selected", provider: { kind: "builtin", id: "orbit", key: "orbit:x", ownership: "plugin" }, why: "Orbit provides it" });
 
 const lines = (machine, name, rows) => ((file) => (writeFileSync(file, rows.map((r) => JSON.stringify(r)).join("\n")), file))(join(machine.home, name));
@@ -120,11 +126,19 @@ export async function worked(machine) {
   said(machine, "knowledge", ["record", lines(machine, "claims.jsonl", CLAIMS)]);
   said(machine, "knowledge", ["verify", "--subject=refund", "--purpose=verification"]);
   said(machine, "engineering", ["record", lines(machine, "practices.jsonl", PRACTICES)]);
+  learned(machine);
   await registeredOn(machine);
   return machine;
 }
 
 const roomIn = (machine) => join(machine.store, readdirSync(machine.store).find((name) => name.startsWith("repo-") || name.startsWith("prj-") || !["control", "state"].includes(name)));
+
+function learned(machine) {
+  const at = machine.git("rev-parse", "--short", "HEAD");
+  for (const run of RUNS) put(join(roomIn(machine), "runs", `${run.host}.jsonl`), `${JSON.stringify({ ...run, fe_commit: at })}\n`);
+  said(machine, "learn", ["analyse"]);
+  said(machine, "learn", ["remember", "case:refund-order", "Seed the ledger first — nạp sổ cái trước", "--not=on a fresh database"]);
+}
 
 async function registeredOn(machine) {
   const f = factoryPort({ paths: { storeRoot: roomIn(machine) }, io: realIo() }, () => effectiveOf([{ by: "machine", content: { skillFactory: { reuseFirst: false } } }]).values, PROVIDED);

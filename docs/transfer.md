@@ -1,8 +1,9 @@
 # Moving what Orbit knows to another machine
 
 Orbit keeps what it learns about a project on the machine that learned it. `orbit-transfer` moves that knowledge -- the
-architecture, the knowledge and its gaps, the playbooks generated for the project -- to another computer as **one file**,
-and brings it in there without disturbing what that computer already knows.
+architecture, the knowledge and its gaps, the playbooks generated for the project, how its code is built, and what its
+test sessions taught -- to another computer as **one file**, and brings it in there without disturbing what that computer
+already knows.
 
 It needs nothing but the plugin: no Orbit Control, no server, no network. Why it is built this way:
 [ADR 0066](adr/0066-what-a-project-learned-travels-and-what-a-machine-or-a-person-decided-stays.md).
@@ -26,7 +27,7 @@ is true because of **this machine or this person** is not, so it stays.
 
 | Travels | Stays |
 | --- | --- |
-| facts, claims, gaps, the text of a playbook | how many sessions confirmed something |
+| facts, claims, gaps, lessons, the text of a playbook | how many sessions confirmed something, and on which machines |
 | the repository paths each was read from, and what those files hashed to | what a person approved, dismissed, switched on or off |
 | the commit it was read at, and how sure that machine was | registrations, activations, policies, limits |
 | | credentials, sign-ins, sessions, journals, absolute paths, user names |
@@ -45,7 +46,7 @@ node <plugin-root>/cli/transfer.mjs export --all --apply    # writes the file, a
 
 ```text
 WRITTEN       the package is written, and was read back whole
-PROJECT       product · main at 3519a8290bba
+PROJECT       product · main at 61b81ec9a659
 IDENTITY      confirmed (prj-1c8cf64a5ca4) — another checkout of it is recognised by itself
 LEAVES                                         records  stay
               Relations this project declared        0     0
@@ -53,9 +54,11 @@ LEAVES                                         records  stay
               Knowledge claims                       2     0
               Knowledge gaps                         1     0
               Generated playbooks                    1     0
+              Engineering facts                      1     0
+              Learned lessons                        2     0
 NEEDS         the machine it goes to has to bring, by itself:
                 ledger.inspect — 2 record(s) of gaps and knowledge need it
-PACKAGE       pkg-75719ed976be · 8 record(s) · 6.2 KiB · neither encrypted nor signed: whoever holds the file can read it
+PACKAGE       pkg-3f01091d6da5 · 11 record(s) · 8.0 KiB · neither encrypted nor signed: whoever holds the file can read it
 ```
 
 Carry the file over the way you would carry any private file. On the other machine, inside its own checkout of the same
@@ -68,17 +71,19 @@ node <plugin-root>/cli/transfer.mjs import <file> --apply --plan=<pln-…>
 ```
 
 ```text
-PREVIEW       nothing is written yet — this is pln-0f79aaa31f7d
+PREVIEW       nothing is written yet — this is pln-2752752b61b7
 INTEGRITY     VALID — it is whole, just as it was made
 PUBLISHER     UNSIGNED — nothing says who made it, so nothing in it is verified here
 ENCRYPTION    NONE — whoever holds the file can read it
 PROJECT       MATCH — both checkouts are bound to one project (prj-1c8cf64a5ca4)
-REVISION      main at 3519a8290bba — this checkout has moved on since
+REVISION      main at 61b81ec9a659 — this checkout has moved on since
 COMPARED                           incoming  new  same  newer  conflict  stale  waits  blocked
               Architecture facts          4    3     0      0         0      1      0        0
               Knowledge claims            2    2     0      0         0      0      0        0
               Knowledge gaps              1    1     0      0         0      0      0        0
               Generated playbooks         1    1     0      0         0      0      0        0
+              Engineering facts           1    1     0      0         0      0      0        0
+              Learned lessons             2    2     0      0         0      0      0        0
 READY         Architecture facts: 4 will be added — 1 of them as stale: what it was read from has changed here
 ```
 
@@ -127,7 +132,7 @@ then say what the file is without comparing it.
 | Flag | Asks for |
 | --- | --- |
 | `--all` | everything that may leave (`export`) |
-| `--only=architecture,knowledge,gaps,skills` | those categories, any number of them |
+| `--only=<category>,<category>` | those categories, any number of them: `architecture`, `knowledge`, `gaps`, `skills`, `engineering`, `lessons` |
 | `--skill=<id>` or `--skill=<id>:<version>:<digest>` | one playbook, or one version of it; several with commas |
 | `--provides=<capability>` | the playbooks that provide that capability |
 | `--with-dependencies` | what the chosen records need as well: the playbooks a playbook needs, what describes a claim's subject |
@@ -155,6 +160,8 @@ Exit codes are Orbit's own: 0 done (a preview included), 1 `verify` found a reco
 | `knowledge` | claims about this project, each with its context, its evidence and what it leaves unsettled; the relations this project declared | source `imported`, at most *observed*, confirmed by **no** session here |
 | `gaps` | capabilities something needs and nothing provides, with why and what would prove it | a candidate nobody has decided about |
 | `skills` | the playbooks generated for this project: `SKILL.md`, its references, its `workflow.json`, its manifest | an inactive **draft** ([below](#playbooks-after-an-import)) |
+| `engineering` | how this project builds code: its conventions, rules, places and the gates that hold them, each with the files it was read from | source `imported`, at most *observed*: shown after everything a session here knows, and never a rule |
+| `lessons` | what its test sessions taught -- which case stops where, on which build -- and what a person asked to have remembered | a candidate with **no** session behind it: `learn recall` offers it, marked; no session opens with it and no recommendation rests on it |
 
 Where the other kinds of gap live, since Orbit has one word for each and a transfer invents none: a question nobody could
 answer about the architecture or a claim is that record's own `unknowns`, and travels with it; a workflow gap is worked
@@ -174,17 +181,21 @@ its words may be what is wrong with it.
 | Reason | Where |
 | --- | --- |
 | holds a value shaped like a credential · names a folder of this machine · cites a path outside the repository · is larger than one record may be · holds characters a reader would not see · breaks its owner's own rules | everywhere |
-| came from a host's own memory of a session | architecture, knowledge |
+| came from a host's own memory of a session | architecture, knowledge, engineering |
 | was read from this machine's stored configuration, and cites nothing in the repository | architecture |
 | is declared by an organisation or an extension, which the other machine needs for itself | knowledge |
 | is no gap any more · a person here dismissed it | gaps |
 | archived, switched off or quarantined here · still being evaluated · written for one task · a draft (`--drafts` takes it) | skills |
+| was contradicted since · gave way to a newer one · is about a machine · names a machine this project was tested on · is about records only this store keeps | lessons |
+
+A lesson learned from runs says on which machines it was seen. Those names are taken out before it leaves (*stops at step 3,
+on another machine*). A sentence a **person** typed is never rewritten, so one that names a machine does not leave.
 
 ## What never leaves
 
 Whatever is asked for: credentials, tokens and sign-ins · approvals, decisions and policies · sessions, confirmations and
-journals · registrations and activations · installed tools, running processes and sandboxes. No part of the export reads
-the rooms they are in.
+journals · test runs, their evidence and the notes beside them · registrations and activations · installed tools, running
+processes and sandboxes. None of these is in a package.
 
 ## Reading a comparison
 
@@ -219,8 +230,11 @@ and settles which one to believe every time somebody asks, from what each stands
 | `replace` | as the default | yes | the package's record replaces the local one |
 
 `replace` is a person's decision: it has to be typed at a terminal of their own, where they read the plan and type its id
-back. It works on architecture facts and on drafts. It never replaces a claim, a gap somebody decided about, or a
-registered playbook.
+back. It works on architecture facts, engineering facts, lessons and drafts. It never replaces a claim, a gap somebody
+decided about, or a registered playbook, and it never brings back a lesson somebody here forgot.
+
+Claims and gaps are the two that can stand side by side, so they are what `merge` is for. An architecture fact, an
+engineering fact and a lesson are each **one per subject**: of two wordings one stands, and it is the one learned here.
 
 ## Whose project is it
 
@@ -364,7 +378,7 @@ folder per import or export with its journal. The package an import brought is k
 
 | | `cli/storage.mjs` | `cli/transfer.mjs` | Neither |
 | --- | --- | --- | --- |
-| Moves | **test data**: screens, controls, plans, cases | **what Orbit learned**: architecture, knowledge, gaps, playbooks | registrations, activations, policies, approvals, credentials, run history |
+| Moves | **test data**: screens, controls, plans, cases | **what Orbit learned**: architecture, knowledge, gaps, playbooks, engineering facts, lessons | registrations, activations, policies, approvals, credentials, test runs and their notes |
 | From, to | this checkout and this machine's store | one machine and another | each machine's own |
 | Decided by | a person, for writing into the checkout | anyone; a person where [identity or replacement](#trust-and-security) is at stake | a person, in Orbit Control |
 | What arrives is | the same files | candidates, held to the rules here | — |

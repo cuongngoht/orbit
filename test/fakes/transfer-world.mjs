@@ -18,6 +18,8 @@ import { engineeringTransfer } from "../../src/engineering/transfer.mjs";
 import { createKnowledgeParts } from "../../src/extensions/knowledge-parts.mjs";
 import { knowledgeTransfers } from "../../src/knowledge/transfer.mjs";
 import { offerLayers, roomLayers } from "../../src/knowledge/vocabulary.mjs";
+import { createLessons } from "../../src/learn/lessons.mjs";
+import { lessonsTransfer } from "../../src/learn/transfer.mjs";
 import { createGeneratedSkills } from "../../src/skill-factory/store.mjs";
 import { playbookTransfer } from "../../src/skill-factory/transfer.mjs";
 import { readOnlyIo } from "../../src/store/guard.mjs";
@@ -83,13 +85,14 @@ export function ownersOn(io, opts = {}) {
   const arch = createArchitecture(ROOT, io);
   const store = createGeneratedSkills(ROOT, io);
   const building = { eng: createEngineering(ROOT, io), io, source, now: io.now };
-  const providers = providersOf([...knowledgeTransfers(world).slice(0, 1), architectureTransfer({ arch, source }), ...knowledgeTransfers(world).slice(1), playbookTransfer({ store, deps: () => SHIPPED, values: () => SETTINGS }), engineeringTransfer(building)]);
-  return { arch, know: world.know, world, eng: building.eng, building, store, source, providers, t: createTransfers(ROOT, io), stands: () => standing(io, { arch, know: world.know, store, eng: building.eng }) };
+  const learn = createLessons(ROOT, io);
+  const providers = providersOf([...knowledgeTransfers(world).slice(0, 1), architectureTransfer({ arch, source }), ...knowledgeTransfers(world).slice(1), playbookTransfer({ store, deps: () => SHIPPED, values: () => SETTINGS }), engineeringTransfer(building), lessonsTransfer({ learn, head: () => HEAD })]);
+  return { arch, know: world.know, world, eng: building.eng, building, learn, store, source, providers, t: createTransfers(ROOT, io), stands: () => standing(io, { arch, know: world.know, store, eng: building.eng, learn }) };
 }
 
 // What each owner would answer about everything it keeps -- never how its files happen to be spelled, nor what a process
 // that died in the middle of writing one left beside it under a name nobody reads.
-const standing = (io, { arch, know, store, eng }) => ({
+const standing = (io, { arch, know, store, eng, learn }) => ({
   facts: arch.all(),
   baselines: arch.model().model?.scopes ?? null,
   claims: know.all(),
@@ -98,16 +101,20 @@ const standing = (io, { arch, know, store, eng }) => ({
   drafts: store.drafts().sort().map((id) => [id, io.list(store.draftDir(id)).sort().map((name) => [name, io.read(`${store.draftDir(id)}/${name}`)])]),
   registry: store.registry(),
   building: eng.all(),
+  lessons: learn.all().sort((a, b) => (a.id < b.id ? -1 : 1)),
 });
 
 export const REMOTE = `repo-${"b".repeat(64)}`;
 
+// The build this machine's checkout is at, which is the one a package says it was read at unless a test says otherwise.
+export const HEAD = "abcdef1";
+
 // records: [[provider, value, origin]]
 export function packageHolding(records, { at = "2026-12-22T08:00:00.000Z", meta = {} } = {}) {
   const rooms = [...new Set(records.map(([p]) => p.category))];
-  const entries = (category) => records.filter(([p]) => p.category === category).map(([p, value, origin = {}]) => entryOf(p.idOf(value), value, { commit: "abcdef1", at, ...origin }));
+  const entries = (category) => records.filter(([p]) => p.category === category).map(([p, value, origin = {}]) => entryOf(p.idOf(value), value, { commit: HEAD, at, ...origin }));
   const categories = Object.fromEntries(rooms.map((category) => [category, { schemaVersion: 1, meta: meta[category] ?? {}, entries: entries(category) }]));
-  return opened(packageText(sealed({ project: { bound: REMOTE, remote: REMOTE, commit: "abcdef1", branch: "main" }, selection: {}, categories, createdAt: at, engine: "0.7.0" })));
+  return opened(packageText(sealed({ project: { bound: REMOTE, remote: REMOTE, commit: HEAD, branch: "main" }, selection: {}, categories, createdAt: at, engine: "0.7.0" })));
 }
 
 // ---- the commands, over one machine -----------------------------------------------------------------------------------

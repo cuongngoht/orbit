@@ -41,7 +41,7 @@ export function suppressed(candidate, tombs) {
   return verdict(candidate, tomb);
 }
 
-const matching = (candidate, tombs) => tombs.find((t) => t.id === candidate.id || t.fp === claimHash(candidate)) ?? null;
+const matching = (candidate, tombs) => ((fp) => tombs.find((t) => t.id === candidate.id || t.fp === fp) ?? null)(claimHash(candidate));
 
 function verdict(candidate, tomb) {
   const seen = new Set(tomb.evh ?? []);

@@ -40,9 +40,21 @@ commit -- is kept in `origin` as provenance, and nothing here reads it as author
 | knowledge | `imported`, at most `observed`, with **no** session behind it | confirmations, a person's word, an organisation's rule |
 | gaps | a `candidate`, once this machine's resolver agrees it is a gap here | a decision, an offer, a history |
 | playbooks | the inactive draft of its id | a registration, a status, a verified stamp |
+| engineering facts | `imported`, at most `observed`, with **no** session behind it | *enforced by a gate*, a team's decision |
+| lessons | a `candidate` with **no** session behind it | *validated*, a person's instruction, the machines it was seen on |
 
-The first session here that sees the same thing for itself takes a claim over **from the start**: importing one file ten
-times, or from ten colleagues who all imported it from one, confirms nothing (`test/transfer-knowledge.test.mjs`).
+The first session here that sees the same thing for itself takes a claim or an engineering fact over **from the start**,
+and the first two take over a lesson, as they would have found it with nothing there. Importing one file ten times, or
+from ten colleagues who all imported it from one, confirms nothing (`test/transfer-knowledge.test.mjs`,
+`test/transfer-engineering.test.mjs`, `test/transfer-lessons.test.mjs`).
+
+**What was learned on a machine is not always about the project.** A lesson read from test runs names the machines it was
+seen on, and that name is taken out before it leaves; one that is about a machine, and one whose own sentence names one,
+stay. A person's sentence is never rewritten.
+
+**Where a subject has room for one record, the local one stands.** Two claims may contradict each other side by side and
+be settled when they are read. An architecture fact, an engineering fact and a lesson are one per subject, so the
+package's wording goes over one that a session here established only when a person asks for that by name.
 
 ### Freshness is measured against what the record itself was read from
 
@@ -54,11 +66,11 @@ again only what moved. A baseline is written only for a path this store has none
 ### The engine carries; the owners decide
 
 `src/transfer/` knows no category. An owner's side is a **provider** built inside its own subject
-(`src/architecture/transfer.mjs`, `src/knowledge/transfer/`, `src/skill-factory/transfer.mjs`), handed in by one
-composition root (`skills/orbit-transfer/bind.mjs`), and answering the contract in `src/transfer/providers.mjs`: list,
-select, serialize -- validate, compare, plan, apply, verify -- images, revert. A category is one more provider and no
-change to the engine. `src/transfer/` imports only leaves and the store's primitives
-(`test/transfer-boundary.test.mjs`).
+(`transfer.mjs` in `src/architecture/`, `src/skill-factory/`, `src/engineering/` and `src/learn/`, and
+`src/knowledge/transfer/`), handed in by one composition root (`skills/orbit-transfer/bind.mjs`), and answering the
+contract in `src/transfer/providers.mjs`: list, select, serialize -- validate, compare, plan, apply, verify -- images,
+revert. A category is one more provider and no change to the engine: the last two were added as exactly that.
+`src/transfer/` imports only leaves and the store's primitives (`test/transfer-boundary.test.mjs`).
 
 What both sides must say in the same words is a leaf, `src/portable.mjs`: the eleven states, the `imported` source, the
 shape of `origin`, and one ordered table that weighs what arrives against what is here. **A date is never in that table**:
@@ -112,7 +124,11 @@ writes, each through its owner's door and only while its record is still what th
 left as. A process that dies anywhere leaves a journal that says which batch was open, and the records say which of it was
 written: running it again reads those back and writes the rest. Two sessions share one import, and one that slept through
 its own lock finds out from the journal's length (`test/transfer-transaction.test.mjs`, which kills an import after every
-single write it makes).
+single write it makes, and half-way through each line it appends).
+
+Knowledge and engineering keep a journal of their own, written before the record is. So an owner may be asked to finish
+what its journal already says (`recover`) before anything is read back or withdrawn: otherwise a process that died
+between the two, and was then rolled back, would leave a decision the next session carried out.
 
 A rollback is the same order backwards, and touches only a record that is still exactly as the import left it. It
 withdraws records from use; it does not erase the owners' append-only history.

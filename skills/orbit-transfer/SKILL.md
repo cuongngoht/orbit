@@ -1,9 +1,9 @@
 ---
 name: orbit-transfer
 description: >
-  Moves what Orbit knows about this project -- architecture, knowledge, gaps, generated playbooks --
-  to another computer as one file, and brings it in there. Use to export, back up, inspect, import or
-  take back project knowledge. What arrives is unverified and inactive. Not for test cases.
+  Moves what Orbit knows about this project -- architecture, knowledge, gaps, generated playbooks,
+  engineering facts, lessons -- to another computer as one file. Use to export, back up, inspect, import
+  or take back project knowledge. What arrives is unverified and inactive. Not for test cases.
 argument-hint: export all | export architecture | export skill pricing-review | inspect ./project.orbit | import ./project.orbit | history | rollback trf-…
 allowed-tools:
   - Bash(node ${CLAUDE_PLUGIN_ROOT}/cli/transfer.mjs*)
@@ -17,10 +17,11 @@ user-invocable: true
 # Move what a project learned to another machine
 
 **In short.** Take what Orbit learned about this project -- its architecture, its knowledge and the gaps in it, the
-playbooks generated for it -- to another computer as one `.orbit` file, and bring such a file in: look at it first, see
-how every record in it compares with what is here, import what fits, take it back if it was a mistake. Use when somebody
-changes computers, reinstalls, or hands the project to a colleague. It never carries a credential, an approval, a
-session or a policy; what arrives is unverified context and inactive drafts; and what is already here is kept.
+playbooks generated for it, how its code is built, what its test sessions taught -- to another computer as one `.orbit`
+file, and bring such a file in: look at it first, see how every record in it compares with what is here, import what
+fits, take it back if it was a mistake. Use when somebody changes computers, reinstalls, or hands the project to a
+colleague. It never carries a credential, an approval, a session or a policy; what arrives is unverified context and
+inactive drafts; and what is already here is kept.
 
 **One program does all of it**, and it decides everything that is decided here. You choose the command, say what it
 answered, and stop where a person has to decide:
@@ -42,6 +43,7 @@ Answer in the language you were asked in. Vietnamese and English ask for the sam
 | "export the architecture" · "chỉ xuất kiến trúc" | `export --only=architecture` |
 | "export knowledge and gaps" · "xuất kiến thức và những chỗ còn thiếu" | `export --only=knowledge,gaps` |
 | "only the skills Orbit made" · "chỉ export những skill Orbit đã tự tạo" | `export --only=skills` |
+| "how we build code here, and what the tests taught us" · "xuất quy ước code và bài học đã rút ra" | `export --only=engineering,lessons` |
 | "export the pricing-review skill" · "export skill pricing-review" | `export --skill=pricing-review` |
 | "check this file before I import it" · "kiểm tra file này trước khi import" | `inspect <file>` |
 | "import what my old machine knew" · "import kiến thức từ máy cũ" | `import <file>` |
@@ -97,7 +99,7 @@ What the rows mean, when somebody asks:
 | NEW · STALE | comes in, as unverified; a stale one was read from a file that has changed here, and reads as stale |
 | IDENTICAL · LOCAL_NEWER | nothing: what is here says it already, or says it better |
 | INCOMING_NEWER | nothing, unless what is here came from an earlier import |
-| CONFLICT | nothing: both sides are shown. `--strategy=merge` keeps a rival claim beside the local one, and which is right is settled when it is read |
+| CONFLICT | nothing: both sides are shown. `--strategy=merge` keeps a rival **claim** beside the local one, and which is right is settled when it is read; of a fact or a lesson there is one per subject, and the local one stands |
 | MISSING_EVIDENCE · MISSING_DEPENDENCY | what it was read from, or what it needs, is not here |
 | POLICY_BLOCKED · INCOMPATIBLE · INVALID | a setting here, this engine, or a rule its owner has, says no |
 

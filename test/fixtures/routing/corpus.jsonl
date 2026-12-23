@@ -253,3 +253,7 @@
 {"prompt":"which file handles the CSV import?","lang":"en","intent":"general","strategy":"NONE","top":null,"kind":"read-only"}
 {"prompt":"sửa lỗi import trong handler đăng nhập","lang":"vi","intent":"development","strategy":"DIRECT","top":"orbit-develop","kind":"change"}
 {"prompt":"đoạn code nhập đơn hàng từ file nằm ở đâu?","lang":"vi","intent":"general","strategy":"NONE","top":null,"kind":"read-only"}
+{"prompt":"export the lessons learned and the engineering facts to my new laptop","lang":"en","intent":"general","strategy":"DIRECT","top":"orbit-transfer","kind":"transfer"}
+{"prompt":"xuất bài học rút ra từ các lần test sang máy mới","lang":"vi","intent":"qa","strategy":"DIRECT","top":"orbit-transfer","kind":"transfer"}
+{"prompt":"what is our convention for exporting a module?","lang":"en","intent":"engineering","strategy":"NONE","top":null,"kind":"read-only"}
+{"prompt":"import the lessons from the course catalogue API into the lessons table","lang":"en","intent":"general","strategy":"NONE","top":null,"kind":"change"}

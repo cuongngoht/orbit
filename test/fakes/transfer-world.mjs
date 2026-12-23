@@ -1,0 +1,103 @@
+// ONE MACHINE WITH EVERY OWNER on a disk in memory, and PROCESSES that come and go on it: what a transfer leaves behind is
+// asked by killing one at a write of its own and letting the next one find the disk as it was left.
+//
+//   diskOf()                      the disk, and a clock that moves only when something waits or a test says so
+//   processOn(disk, { dies })     an io over it that throws at its `dies`-th write, and at every write after that: a dead
+//                                 process releases no lock and tidies nothing. Every process has a pid of its own
+//   sleepyOn(disk, { at, run })   one that sleeps right before its `at`-th write, while `run` happens
+//   ownersOn(io, opts)            { providers, t, stands() }: every provider and the transfers room, built the way a new
+//                                 command builds them -- nothing remembered from the last one
+//   packageHolding(records, at)   a package holding exactly these values, as another machine would have sealed it
+import { createArchitecture } from "../../src/architecture/store.mjs";
+import { architectureTransfer } from "../../src/architecture/transfer.mjs";
+import { effectiveOf } from "../../src/automation/settings.mjs";
+import { createKnowledgeParts } from "../../src/extensions/knowledge-parts.mjs";
+import { knowledgeTransfers } from "../../src/knowledge/transfer.mjs";
+import { offerLayers, roomLayers } from "../../src/knowledge/vocabulary.mjs";
+import { createGeneratedSkills } from "../../src/skill-factory/store.mjs";
+import { playbookTransfer } from "../../src/skill-factory/transfer.mjs";
+import { realIo } from "../../src/store/io.mjs";
+import { entryOf, opened, packageText, sealed } from "../../src/transfer/package.mjs";
+import { providersOf } from "../../src/transfer/providers.mjs";
+import { createTransfers } from "../../src/transfer/room.mjs";
+import { depsOf } from "../../skills/orbit-help/factory.mjs";
+import { knowledgeWorld } from "./knowledge.mjs";
+import { fakeIo } from "./io.mjs";
+import { memorySource } from "./source.mjs";
+
+export const ROOT = "/store";
+
+export const TREE = { "src/orders/place.mjs": "place", "src/stock/reserve.mjs": "reserve", "src/billing/invoice.mjs": "invoice", "test/orders.test.mjs": "tests" };
+
+export const diskOf = (opts = {}) => fakeIo({ now: () => "2026-12-23T09:00:00.000Z", nowMs: Date.parse("2026-12-23T09:00:00.000Z"), ...opts });
+
+const WRITES = ["write", "writePrivate", "append", "mkdir", "ensureDir", "ensurePrivateDir", "copy", "rename", "remove", "removeFile"];
+
+export class Died extends Error {}
+
+// `torn`: what it was appending when it died reached the disk only in part, as a write cut short does.
+const pids = { next: 5000 };
+
+export function processOn(disk, { dies = Infinity, torn = false } = {}) {
+  const life = { writes: 0, appends: [] };
+  const written = (name) => (...args) => {
+    life.writes += 1;
+    if (name === "append") life.appends.push(life.writes);
+    if (life.writes < dies) return disk[name](...args);
+    if (life.writes === dies && torn && name === "append") disk.append(args[0], args[1].slice(0, Math.floor(args[1].length / 2)));
+    throw new Died(`the process died at write ${life.writes} (${name})`);
+  };
+  return { life, io: { ...disk, pid: (pids.next += 1), ...Object.fromEntries(WRITES.map((name) => [name, written(name)])) } };
+}
+
+export function sleepyOn(disk, { at, run }) {
+  const { io, life } = processOn(disk);
+  const slept = { yet: false };
+  const waits = (name) => (...args) => {
+    if (life.writes + 1 === at && !slept.yet) (slept.yet = true, run());
+    return io[name](...args);
+  };
+  return { ...io, ...Object.fromEntries(WRITES.map((name) => [name, waits(name)])) };
+}
+
+// Long enough for the lock a dead process left to be known for what it is.
+export const later = (disk) => void (disk.state.nowMs += 10 * 60 * 1000);
+
+const PROVIDED = (capability) => ({ capability, outcome: "provided", met: true, status: "selected", provider: { kind: "capability", id: "x", key: "project:x", ownership: "project" } });
+
+const SHIPPED = depsOf(new URL("../..", import.meta.url).pathname, realIo(), PROVIDED);
+
+const SETTINGS = effectiveOf([{ by: "machine", content: { skillFactory: { reuseFirst: false } } }]).values;
+
+export function ownersOn(io, opts = {}) {
+  const source = opts.source ?? memorySource(opts.files ?? TREE);
+  const parts = createKnowledgeParts();
+  const world = knowledgeWorld({ io, source, parts, relations: [{ id: "causes", role: "consequence" }, { id: "made-with", role: "implementation", cardinality: "one" }] });
+  offerLayers(parts, roomLayers(io, world.know.paths.vocabulary, "project"));
+  const arch = createArchitecture(ROOT, io);
+  const store = createGeneratedSkills(ROOT, io);
+  const providers = providersOf([...knowledgeTransfers(world).slice(0, 1), architectureTransfer({ arch, source }), ...knowledgeTransfers(world).slice(1), playbookTransfer({ store, deps: () => SHIPPED, values: () => SETTINGS })]);
+  return { arch, know: world.know, world, store, source, providers, t: createTransfers(ROOT, io), stands: () => standing(io, arch, world.know, store) };
+}
+
+// What each owner would answer about everything it keeps -- never how its files happen to be spelled, nor what a process
+// that died in the middle of writing one left beside it under a name nobody reads.
+const standing = (io, arch, know, store) => ({
+  facts: arch.all(),
+  baselines: arch.model().model?.scopes ?? null,
+  claims: know.all(),
+  gaps: know.opportunities(),
+  words: io.list(know.paths.vocabulary).filter((name) => name.endsWith(".json")).sort().map((name) => [name, io.read(`${know.paths.vocabulary}/${name}`)]),
+  drafts: store.drafts().sort().map((id) => [id, io.list(store.draftDir(id)).sort().map((name) => [name, io.read(`${store.draftDir(id)}/${name}`)])]),
+  registry: store.registry(),
+});
+
+const REMOTE = `repo-${"b".repeat(64)}`;
+
+// records: [[provider, value, origin]]
+export function packageHolding(records, { at = "2026-12-22T08:00:00.000Z", meta = {} } = {}) {
+  const rooms = [...new Set(records.map(([p]) => p.category))];
+  const entries = (category) => records.filter(([p]) => p.category === category).map(([p, value, origin = {}]) => entryOf(p.idOf(value), value, { commit: "abcdef1", at, ...origin }));
+  const categories = Object.fromEntries(rooms.map((category) => [category, { schemaVersion: 1, meta: meta[category] ?? {}, entries: entries(category) }]));
+  return opened(packageText(sealed({ project: { bound: REMOTE, remote: REMOTE, commit: "abcdef1", branch: "main" }, selection: {}, categories, createdAt: at, engine: "0.7.0" })));
+}

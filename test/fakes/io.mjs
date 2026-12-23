@@ -13,7 +13,7 @@ export function fakeIo(opts = {}) {
   const files = new Map();
   const dirs = new Set();
   const notes = [];
-  const state = { mkdirFails: opts.mkdirFails ?? 0, renameFails: opts.renameFails ?? 0, slept: 0, nowMs: opts.nowMs ?? 0 };
+  const state = { mkdirFails: opts.mkdirFails ?? 0, renameFails: opts.renameFails ?? 0, slept: 0, nowMs: opts.nowMs ?? 0, mtimes: new Map() };
   return { files, dirs, notes, state, ...api(files, dirs, notes, state, opts) };
 }
 
@@ -36,10 +36,12 @@ const api = (files, dirs, notes, state, opts) => ({
 const reading = (files, dirs, state, opts) => ({
   exists: (p) => files.has(p) || dirs.has(p),
   read: (p) => files.get(p) ?? null,
-  mtime: (p) => (dirs.has(p) || files.has(p) ? (opts.mtimes?.[p] ?? state.nowMs) : null),
+  // When it was last written on this clock -- or now, for one a test put there by hand and gave no time.
+  mtime: (p) => (dirs.has(p) || files.has(p) ? (opts.mtimes?.[p] ?? state.mtimes.get(p) ?? state.nowMs) : null),
   size: (p) => (files.has(p) ? Buffer.byteLength(files.get(p)) : null),
-  // Either separator names the same directory, as it does on a real Windows disk.
-  list: (p) => [...new Set([...files.keys()].filter((f) => slashed(f).startsWith(`${slashed(p)}/`)).map((f) => f.slice(p.length + 1)).filter((n) => !n.includes("/") && !n.includes("\\")))],
+  // Every entry of a directory, files and directories alike, as readdir answers. Either separator names the same
+  // directory, as it does on a real Windows disk.
+  list: (p) => [...new Set([...files.keys(), ...dirs].filter((f) => slashed(f).startsWith(`${slashed(p)}/`)).map((f) => slashed(f.slice(p.length + 1)).split("/")[0]))],
   bytes: (p) => (files.has(p) ? Buffer.from(files.get(p)) : null),
   readFrom: (p, offset, max) => (files.has(p) ? sliced(Buffer.from(files.get(p)), offset, max) : null),
   kind: (p) => ((opts.symlinks ?? []).includes(p) ? "symlink" : files.has(p) ? "file" : dirs.has(p) ? "dir" : null),
@@ -52,6 +54,7 @@ const sliced = (b, offset, max) => ((buffer) => ({ buffer, next: offset + buffer
 function writing(files, dirs, state) {
   const write = (p, text) => {
     files.set(p, text);
+    state.mtimes.set(p, state.nowMs);
     return p;
   };
   return { write, writePrivate: (p, text) => writtenPrivate(files, state, write, p, text), ...mutating(files, dirs, state, write) };
@@ -80,17 +83,20 @@ const mutating = (files, dirs, state, write) => ({
 function made(dirs, state, p) {
   if (state.mkdirFails-- > 0) throw Object.assign(new Error("EEXIST"), { code: "EEXIST" });
   if (dirs.has(p)) throw Object.assign(new Error("EEXIST"), { code: "EEXIST" });
+  state.mtimes.set(p, state.nowMs);
   dirs.add(p);
 }
 
 // A file, or a directory with everything under it -- a rename moves both. A
-// directory cannot be renamed onto one that exists, as on a real disk.
+// directory cannot be renamed onto one that exists, and nothing can be renamed
+// that is not there, as on a real disk.
 // A child of p on this platform's disk: `/` everywhere, and `\\` on Windows,
 // where the engine's join() builds every path the fake is asked about.
 const under = (k, p) => k === p || k.startsWith(`${p}/`) || k.startsWith(`${p}${sep}`);
 
 function moved(files, dirs, state, a, b) {
   if (state.renameFails-- > 0) throw Object.assign(new Error("EBUSY"), { code: "EBUSY" });
+  if (![...dirs, ...files.keys()].some((k) => under(k, a))) throw Object.assign(new Error("ENOENT"), { code: "ENOENT" });
   if (dirs.has(a) && dirs.has(b)) throw Object.assign(new Error("ENOTEMPTY"), { code: "ENOTEMPTY" });
   for (const d of [...dirs].filter((k) => under(k, a))) movedDir(dirs, d, b + d.slice(a.length));
   for (const f of [...files.keys()].filter((k) => under(k, a))) files.set(b + f.slice(a.length), files.get(f));

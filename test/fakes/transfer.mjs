@@ -1,9 +1,12 @@
-// A transfer driven through the real engine without a disk or a command line: gather, seal, open, plan, and hand each
-// owner its steps. What the transaction adds -- a journal, a lock, a recovery -- is src/transfer/apply.mjs's to prove.
+// A transfer driven through the real engine without a command line: gather, seal, open, plan, and bring it in the way
+// `import --apply` does -- its journal, its batches and its lock on a disk in memory, apart from what the owners keep.
+import { importedBy, takenBackBy } from "../../src/transfer/apply.mjs";
 import { gathered, excludedCounts } from "../../src/transfer/gather.mjs";
 import { opened, packageText, sealed } from "../../src/transfer/package.mjs";
-import { planned, stepsOf } from "../../src/transfer/plan.mjs";
+import { planned } from "../../src/transfer/plan.mjs";
+import { createTransfers } from "../../src/transfer/room.mjs";
 import { DEFAULT_STRATEGY } from "../../src/transfer/vocab.mjs";
+import { fakeIo } from "./io.mjs";
 
 export const NOW = "2026-12-23T09:00:00.000Z";
 
@@ -19,27 +22,17 @@ export const sent = ({ left, heldBack, circles, ...doc }) => opened(packageText(
 
 export const planFor = (providers, doc, asked = {}) => planned(providers, doc, { strategy: DEFAULT_STRATEGY, ...asked }, KEY);
 
+// What `import --apply` hands the engine once a plan stands.
+export const bringing = (providers, doc, asked = {}, plan = planFor(providers, doc, asked)) => ({ doc, text: packageText(doc), plan, asked: { strategy: DEFAULT_STRATEGY, ...asked }, match: "SAME", door: "terminal", source: {} });
+
+// { plan, run, undo() }: `run` is null for a plan that writes nothing, and `undo` says what became of each record.
 export function brought(providers, doc, asked = {}, now = NOW) {
-  const plan = planFor(providers, doc, asked);
-  const done = providers.map((p) => ({ provider: p, ...handed(p, doc, stepsOf(plan.rows.filter((r) => r.category === p.category)), now) }));
-  return { plan, done, undo: () => undone(done) };
+  const x = bringing(providers, doc, asked);
+  const t = createTransfers("/transfers", fakeIo({ now: () => now }));
+  const run = x.plan.rows.some((r) => r.action) ? importedBy(t, providers, x) : null;
+  return { plan: x.plan, run, undo: () => (run ? resultsOf(takenBackBy(t, providers, run.id, "terminal")) : []) };
 }
 
-function handed(provider, doc, steps, now) {
-  const by = { package: doc.packageId, now, operation: "trf-000000000001", meta: doc.categories[provider.category]?.meta ?? {} };
-  const images = Object.fromEntries(provider.images(steps.map((s) => s.id)).map((i) => [i.id, i.image]));
-  const results = provider.apply(steps, by);
-  const written = steps.map((s, i) => ({ ...s, ...results[i], image: images[s.id] })).filter((s) => !s.kept);
-  provider.applied?.(written, by);
-  return { by, results, written };
-}
-
-function undone(done) {
-  return [...done].reverse().flatMap(({ provider, written, by }) => {
-    const results = provider.revert(written, by);
-    provider.reverted?.(written.filter((s, i) => results[i].reverted), by);
-    return results;
-  });
-}
+const resultsOf = (run) => [...run.fold.batches.values()].flatMap((b) => b.reverted ?? []);
 
 export const statesOf = (plan) => Object.fromEntries(plan.rows.map((r) => [r.id, r.state]));

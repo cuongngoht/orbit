@@ -1,0 +1,359 @@
+// AN IMPORT CUT SHORT ANYWHERE is finished by running it again, or taken back as if it had never been (0.7.0, ADR 0066).
+// Not asked of a few chosen places: a process is killed at EVERY write an import makes, one after another, and the next
+// one finds the disk as it was left -- its locks still held, its line half written. Scenarios 10 and 33 to 37.
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { claimId } from "../src/knowledge/model.mjs";
+import { ingest } from "../src/knowledge/ingest.mjs";
+import { makeFact } from "../src/architecture/model.mjs";
+import { importedBy, takenBackBy, unfinishedIn } from "../src/transfer/apply.mjs";
+import { outcomesOf, stageOf } from "../src/transfer/journal.mjs";
+import { GOOD, PLAYBOOK_ID, manifestFor } from "./fakes/playbook.mjs";
+import { bringing } from "./fakes/transfer.mjs";
+import { Died, diskOf, later, ownersOn, packageHolding, processOn, sleepyOn } from "./fakes/transfer-world.mjs";
+
+const HASH = "a".repeat(64);
+
+// ---- what two machines know ------------------------------------------------------------------------------------------
+
+const module = (name, statement) => ({ kind: "module", key: `src/${name}`, statement, scope: [`src/${name}`], evidence: [{ orders: "src/orders/place.mjs", stock: "src/stock/reserve.mjs", billing: "src/billing/invoice.mjs" }[name]], source: "repository", confidence: "certain" });
+
+const claim = (over = {}) => ({ subject: "order.place", relation: "causes", object: "stock.reserved", context: {}, evidence: ["src/orders/place.mjs"], source: "repository", strength: "observed", ...over });
+
+const gap = (because, over = {}) => ({ capability: "stock.view.read", needs: [{ subject: "order.place", consequence: "stock.reserved", observation: "stock.view", context: {}, conditional: false, because, by: "claim", ...over }] });
+
+const playbook = (n) => ({ manifest: { ...manifestFor(), engine: ">=0.6.0" }, files: [{ name: "SKILL.md", text: GOOD.replace("Never mark a row", `Never (${n}) mark a row`) }] });
+
+const by = (owners, category) => owners.providers.find((p) => p.category === category);
+
+const readFrom = (owners, value) => ({ scopes: Object.fromEntries([...(value.scope ?? value.evidence)].map((s) => [s, owners.source.fingerprints([s])[s].hash])) });
+
+const EARLIER = [
+  ["architecture", module("stock", "Stock is kept here, an earlier reading"), () => ({ scopes: { "src/stock": HASH } })],
+  ["knowledge", claim({ object: "mail.sent" }), () => ({ scopes: { "src/orders/place.mjs": HASH } })],
+  ["gaps", gap([claimId(claim({ object: "mail.sent" }))])],
+  ["skills", playbook(1), () => ({ version: "1.0.0" })],
+  ["vocabulary", { id: "guards", role: "observation", cardinality: "one", doc: "an earlier meaning" }],
+];
+
+const LATER = [
+  ["architecture", module("stock", "Stock is reserved here"), readFrom],
+  ["architecture", module("orders", "Orders are placed here"), readFrom],
+  ["architecture", module("billing", "Invoices are made here"), readFrom],
+  ["knowledge", claim({ object: "mail.sent" }), readFrom],
+  ["knowledge", claim(), readFrom],
+  ["knowledge", claim({ subject: "stock.reserved", relation: "made-with", object: "ledger.table", evidence: ["src/stock/reserve.mjs"] }), readFrom],
+  ["knowledge", claim({ object: "audit.written" }), readFrom],
+  ["gaps", gap([claimId(claim())], { consequence: "mail.sent" })],
+  ["skills", playbook(2), () => ({ version: "1.1.0" })],
+  ["vocabulary", { id: "watches", role: "observation", cardinality: "many", doc: "what looks at it" }],
+  ["vocabulary", { id: "guards", role: "observation", cardinality: "many", doc: "another meaning" }],
+];
+
+const packageOf = (owners, records) => packageHolding(records.map(([category, value, origin]) => [by(owners, category), value, origin?.(owners, value) ?? {}]), { meta: { architecture: { scanned: true } } });
+
+// The machine an import arrives at: an earlier import in every room, and words of its own beside it.
+function destination() {
+  const disk = diskOf();
+  const owners = ownersOn(disk);
+  owners.arch.save(makeFact(module("billing", "what this machine reads there itself"), { now: () => "2026-12-01T00:00:00.000Z", status: "fresh" }));
+  ingest({ ...owners.world, now: () => "2026-12-02T00:00:00.000Z" }, [claim({ subject: "stock.reserved", relation: "made-with", object: "stock.table", evidence: ["src/stock/reserve.mjs"] })], { seenBy: { host: "laptop-b", at: "2026-12-02T00:00:00.000Z" } });
+  carriedOut(disk, packageOf(owners, EARLIER), "preserve-local");
+  return disk;
+}
+
+// Two records to a batch, so every room has a first, a middle and a last one.
+const BATCH = 2;
+
+const carriedOut = (io, doc, strategy) => ((owners) => importedBy(owners.t, owners.providers, { ...bringing(owners.providers, doc, { strategy }), batch: BATCH }))(ownersOn(io));
+
+const copyOf = (disk) => ((copy) => (disk.files.forEach((v, k) => copy.files.set(k, v)), disk.dirs.forEach((d) => copy.dirs.add(d)), copy))(diskOf());
+
+const stands = (io) => ownersOn(io).stands();
+
+const survived = (fn) => {
+  try { return { value: fn() }; }
+  catch (error) { return { error }; }
+};
+
+// Every write a process may die at: that one is not made at all, or, when it was a line being added to a file, only half of
+// it. The very last is the lock let go of, and a process that dies there has done everything it was asked.
+function* deaths({ writes, appends }) {
+  for (let dies = 1; dies <= writes; dies += 1) yield { dies, torn: false, at: `killed at write ${dies} of ${writes}` };
+  for (const dies of appends) yield { dies, torn: true, at: `killed half-way through write ${dies} of ${writes}` };
+}
+
+function lifeOf(before, run) {
+  const { io, life } = processOn(copyOf(before));
+  run(io);
+  return life;
+}
+
+function cutShort(before, run, death) {
+  const disk = copyOf(before);
+  const { error } = survived(() => run(processOn(disk, death).io));
+  later(disk);
+  return { disk, error };
+}
+
+const stagesIn = (io) => ((t) => t.list().map((id) => stageOf(t.fold(id)).name))(ownersOn(io).t);
+
+const takenBack = (io, id) => ((owners) => takenBackBy(owners.t, owners.providers, id, "terminal"))(ownersOn(io));
+
+const newestOf = (io, before) => ownersOn(io).t.list().find((id) => !ownersOn(before).t.exists(id)) ?? null;
+
+// ---- 33: killed at every write -----------------------------------------------------------------------------------------
+
+for (const strategy of ["preserve-local", "merge", "replace"]) {
+  const before = destination();
+  const doc = packageOf(ownersOn(before), LATER);
+  const bring = (io) => carriedOut(io, doc, strategy);
+  const whole = copyOf(before);
+  bring(whole);
+  const [was, wanted] = [stands(before), stands(whole)];
+
+  test(`33: \`${strategy}\`, killed at any write at all and run again, ends where an import that was never cut short does`, () => {
+    assert.notDeepEqual(wanted, was, "it does something to begin with");
+    const life = lifeOf(before, bring);
+    const tally = { deaths: 0, resumed: 0 };
+    for (const death of deaths(life)) {
+      const { disk, error } = cutShort(before, bring, death);
+      const again = survived(() => bring(disk));
+      assert.equal(again.error, undefined, `${death.at}: ${again.error?.stack}`);
+      assert.deepEqual(stands(disk), wanted, death.at);
+      assert.deepEqual(stagesIn(disk), ["IMPORTED", "IMPORTED"], `${death.at}: one transfer beside the one that was there`);
+      tally.deaths += error ? 1 : 0;
+      tally.resumed += again.value?.resumed ? 1 : 0;
+    }
+    assert.ok(tally.deaths >= life.writes + life.appends.length - 2 && tally.resumed > life.writes / 2, JSON.stringify({ writes: life.writes, ...tally }));
+  });
+
+  test(`33, 35: \`${strategy}\`, killed at any write at all and taken back, leaves every room as it was found`, () => {
+    for (const death of deaths(lifeOf(before, bring))) {
+      const { disk } = cutShort(before, bring, death);
+      const id = newestOf(disk, before);
+      if (id) takenBack(disk, id);
+      assert.deepEqual(stands(disk), was, death.at);
+      assert.equal(unfinishedIn(ownersOn(disk).t), null, death.at);
+    }
+  });
+
+  test(`33, 35: \`${strategy}\`, taken back by a session that is itself killed at any write, is taken back by the next one`, () => {
+    const id = newestOf(whole, before);
+    const back = (io) => takenBack(io, id);
+    for (const death of deaths(lifeOf(whole, back))) {
+      const { disk } = cutShort(whole, back, death);
+      const again = survived(() => back(disk));
+      assert.equal(again.error, undefined, `${death.at}: ${again.error?.stack}`);
+      assert.deepEqual(stands(disk), was, death.at);
+    }
+  });
+
+  const { writes } = lifeOf(before, bring);
+
+  // Every session here has slept through its own lock, which another one then took for a dead one's.
+  const asleep = (n, meanwhile) => {
+    const disk = copyOf(before);
+    const mine = survived(() => bring(sleepyOn(disk, { at: n, run: () => (later(disk), meanwhile(processOn(disk).io)) })));
+    assert.ok(!mine.error || /another (session|program)/.test(mine.error.message), `asleep at write ${n}: ${mine.error?.stack}`);
+    return disk;
+  };
+
+  test(`34: \`${strategy}\`, two sessions on one import, one of them asleep at any write while the other finishes it, end where one alone does`, () => {
+    for (let n = 1; n <= writes; n += 1) {
+      const disk = asleep(n, (io) => survived(() => bring(io)));
+      assert.deepEqual(stands(disk), wanted, `asleep at write ${n}`);
+      for (const id of ownersOn(disk).t.list().filter((x) => !ownersOn(before).t.exists(x)).reverse()) takenBack(disk, id);
+      assert.deepEqual(stands(disk), was, `asleep at write ${n}, and taken back`);
+    }
+  });
+
+  test(`34, 35: \`${strategy}\`, asleep at any write while another session finishes the import and takes it back, it leaves nothing behind when it wakes`, () => {
+    for (let n = 1; n <= writes; n += 1) {
+      const disk = asleep(n, (io) => (survived(() => bring(io)), takenBack(io, newestOf(io, before))));
+      // Asleep before it had begun anything, it wakes and begins: an import of its own, and nobody has taken that one back.
+      assert.deepEqual(stands(disk), stagesIn(disk).filter((s) => s === "IMPORTED").length > 1 ? wanted : was, `asleep at write ${n}`);
+    }
+  });
+}
+
+// ---- 10: the same package again ------------------------------------------------------------------------------------------
+
+test("10: the same package again writes nothing at all, begins no transfer, and leaves every byte of the store as it was", () => {
+  const disk = destination();
+  const doc = packageOf(ownersOn(disk), LATER);
+  carriedOut(disk, doc, "preserve-local");
+  const bytes = [...disk.files].filter(([p]) => !p.includes("/.lock"));
+  const again = processOn(disk);
+  assert.equal(carriedOut(again.io, doc, "preserve-local"), null);
+  assert.equal(again.life.writes, 0);
+  assert.deepEqual([...disk.files], bytes);
+});
+
+test("10: a package of the same content sealed again later, by another engine, writes nothing either", () => {
+  const disk = destination();
+  const owners = ownersOn(disk);
+  carriedOut(disk, packageOf(owners, LATER), "preserve-local");
+  const resealed = packageHolding(LATER.map(([category, value, origin]) => [by(owners, category), value, origin?.(owners, value) ?? {}]), { at: "2026-12-23T08:59:00.000Z", meta: { architecture: { scanned: true } } });
+  const wanted = stands(disk);
+  assert.equal(carriedOut(disk, resealed, "preserve-local"), null);
+  assert.deepEqual(stands(disk), wanted);
+});
+
+// ---- many batches -------------------------------------------------------------------------------------------------------
+
+test("more records than one batch holds are one import: read back whole, the same again is nothing, and taken back leaves nothing", () => {
+  const disk = diskOf();
+  const many = (n, of) => Array.from({ length: n }, (_, i) => of(i));
+  const files = Object.fromEntries(many(450, (i) => [`src/m${i}/index.mjs`, `m${i}`]));
+  const owners = () => ownersOn(disk, { files });
+  const doc = packageHolding([...many(450, (i) => [by(owners(), "architecture"), { ...module("orders", `Module ${i}`), key: `src/m${i}`, scope: [`src/m${i}`], evidence: [`src/m${i}/index.mjs`] }]), ...many(450, (i) => [by(owners(), "knowledge"), claim({ subject: `m${i}.start`, object: `m${i}.done`, evidence: [`src/m${i}/index.mjs`] })])]);
+  const bring = () => ((o) => importedBy(o.t, o.providers, bringing(o.providers, doc)))(owners());
+  const run = bring();
+  assert.deepEqual([...run.fold.batches.keys()], ["architecture/1", "architecture/2", "architecture/3", "knowledge/1", "knowledge/2", "knowledge/3"]);
+  assert.deepEqual(run.fold.lines.get("finished").stood, { architecture: 450, knowledge: 450 });
+  assert.equal(owners().know.all().every((c) => c.support.seen.length === 0 && c.confidence === "possible"), true, "an import in several batches is still nobody's confirmation");
+  assert.equal(bring(), null);
+  const back = ((o) => takenBackBy(o.t, o.providers, run.id, "terminal"))(owners());
+  assert.equal([...outcomesOf(back.fold).values()].flatMap((m) => [...m.values()]).every((x) => x.reverted), true);
+  assert.deepEqual([owners().arch.all(), owners().know.all(), owners().arch.model().model], [[], [], null]);
+});
+
+test("a limit an owner has is known before the first write: nothing of an import there is no room for is written", () => {
+  const disk = diskOf();
+  const owners = ownersOn(disk);
+  const doc = packageOf(owners, LATER);
+  const full = owners.providers.map((p) => (p.category === "knowledge" ? { ...p, bound: () => ({ most: 3, held: 1 }) } : p));
+  const dying = processOn(disk);
+  assert.throws(() => importedBy(ownersOn(dying.io).t, full, bringing(full, doc)), (e) => e.code === "NO_ROOM" && /holds 1 of at most 3, and this adds 4/.test(e.message));
+  assert.deepEqual([[...disk.files.keys()], ownersOn(disk).t.list()], [[], []]);
+});
+
+// ---- one at a time ---------------------------------------------------------------------------------------------------------
+
+const midway = (before, doc, dies = 60) => cutShort(before, (io) => carriedOut(io, doc, "preserve-local"), { dies, torn: false }).disk;
+
+test("33: while an import is unfinished no other one begins, and what is said names both ways out", () => {
+  const before = destination();
+  const doc = packageOf(ownersOn(before), LATER);
+  const disk = midway(before, doc);
+  const [other, id] = [packageOf(ownersOn(disk), [LATER[2], LATER[6]]), newestOf(disk, before)];
+  const was = stands(disk);
+  assert.throws(() => carriedOut(disk, other, "preserve-local"), (e) => e.code === "TRANSFER_UNFINISHED" && e.message.includes(`import ${id} --apply finishes it`) && e.message.includes(`rollback ${id} takes it back`));
+  assert.deepEqual(stands(disk), was, "and nothing moved for having been asked");
+  takenBack(disk, id);
+  assert.equal(carriedOut(disk, other, "preserve-local").resumed, false, "once it is over, the other one begins");
+});
+
+test("10, 33: an import that has nothing of its own to write, and would only have finished another, begins none when that one is over first", () => {
+  const before = destination();
+  const doc = packageOf(ownersOn(before), LATER);
+  const disk = midway(before, doc);
+  const { t, providers } = ownersOn(disk);
+  const x = bringing(providers, doc);
+  const others = { left: 1 };
+  const waited = { ...t, transact: (fn) => (others.left-- > 0 && carriedOut(disk, doc, "preserve-local"), t.transact(fn)) };
+  assert.equal(importedBy(waited, providers, { ...x, plan: { ...x.plan, rows: x.plan.rows.map((r) => ({ ...r, action: null })) } }), null);
+  assert.deepEqual(stagesIn(disk), ["IMPORTED", "IMPORTED"]);
+});
+
+test("35: an import being taken back is never gone on with, whoever asks and with whatever package", () => {
+  const before = destination();
+  const doc = packageOf(ownersOn(before), LATER);
+  const whole = copyOf(before);
+  const id = carriedOut(whole, doc, "preserve-local").id;
+  const { disk } = cutShort(whole, (io) => takenBack(io, id), { dies: 25, torn: false });
+  assert.deepEqual(stagesIn(disk).sort(), ["IMPORTED", "ROLLING_BACK"]);
+  assert.throws(() => carriedOut(disk, doc, "preserve-local"), (e) => e.code === "TRANSFER_UNFINISHED" && !e.message.includes("finishes it") && e.message.includes(`rollback ${id} takes it back`));
+  takenBack(disk, id);
+  assert.deepEqual(stands(disk), stands(before));
+});
+
+test("33: an error half-way says which import it stopped and how to go on, and hides nothing of itself", () => {
+  const disk = destination();
+  const doc = packageOf(ownersOn(disk), LATER);
+  const { error } = survived(() => carriedOut(processOn(disk, { dies: 60 }).io, doc, "preserve-local"));
+  assert.ok(error instanceof Died);
+  assert.match(error.message, /^the process died at write 60 \(\w+\)\n {2}the import trf-[0-9a-f]{12} stopped part-way, and what it did stands: /);
+  assert.equal(error.transfer, unfinishedIn(ownersOn(disk).t).id);
+});
+
+// ---- 34, 36: what changed meanwhile ------------------------------------------------------------------------------------------
+
+test("34: a record that changes between the plan and the write is left as it is, whichever room it is in, and the rest goes in", () => {
+  const disk = destination();
+  const owners = ownersOn(disk);
+  const doc = packageOf(owners, LATER);
+  const x = bringing(owners.providers, doc, { strategy: "replace" });
+  meddled(disk);
+  const here = stands(disk);
+  const run = importedBy(owners.t, owners.providers, x);
+  const kept = [...outcomesOf(run.fold)].flatMap(([category, m]) => [...m].filter(([, o]) => o.kept).map(([, o]) => [category, o.kept]));
+  assert.deepEqual(kept.map(([category]) => category).sort(), ["architecture", "gaps", "knowledge", "skills"]);
+  assert.equal(kept.every(([, says]) => /changed here while this was running/.test(says)), true);
+  assert.deepEqual(mine(stands(disk)), mine(here));
+});
+
+test("36: what changed here after an import is this machine's, and taking the import back leaves it as it is and says so", () => {
+  const disk = destination();
+  const run = carriedOut(disk, packageOf(ownersOn(disk), LATER), "replace");
+  meddled(disk);
+  const here = stands(disk);
+  const back = takenBack(disk, run.id);
+  const stayed = [...outcomesOf(back.fold)].flatMap(([category, m]) => [...m].filter(([, o]) => o.after && !o.reverted).map(([, o]) => [category, o.stayed]));
+  assert.deepEqual(stayed.map(([category]) => category).sort(), ["architecture", "gaps", "knowledge", "skills"]);
+  assert.equal(stayed.every(([, says]) => /changed here after the import/.test(says)), true, JSON.stringify(stayed));
+  assert.deepEqual(mine(stands(disk)), mine(here));
+  assert.throws(() => takenBackBy(ownersOn(disk).t, ownersOn(disk).providers, "trf-000000000000", "terminal"), (e) => e.code === "TRANSFER_UNKNOWN");
+  assert.deepEqual(stageOf(takenBack(disk, run.id).fold).name, "ROLLED_BACK", "asked again, it is over already, and nothing is written");
+});
+
+// One record of every room read, seen, decided or written again by somebody at this machine.
+function meddled(disk) {
+  const owners = ownersOn(disk);
+  owners.arch.save(makeFact(module("stock", "this machine's own reading"), { now: () => "2026-12-23T09:30:00.000Z", status: "fresh" }));
+  ingest({ ...owners.world, now: () => "2026-12-23T09:30:00.000Z" }, [claim({ object: "mail.sent" })], { seenBy: { host: "laptop-b", at: "2026-12-23T09:30:00.000Z" } });
+  const [gapHere] = owners.know.opportunities();
+  owners.know.saveOpportunity({ ...gapHere, decision: { word: "deferred", at: "2026-12-23T09:30:00.000Z", by: "human" } });
+  disk.write(`${owners.store.draftDir(PLAYBOOK_ID)}/SKILL.md`, GOOD.replace("Never mark a row", "Never, ever mark a row"));
+}
+
+const mine = (s) => ({ fact: s.facts.find((f) => f.key === "src/stock"), claim: s.claims.find((c) => c.object === "mail.sent"), gap: s.gaps[0], draft: s.drafts[0] });
+
+// ---- what is not an import, and what nobody can read ------------------------------------------------------------------------
+
+test("a transfer whose journal nobody here can read is said to be so, is left as it is, and stops nothing else", () => {
+  const disk = destination();
+  const owners = ownersOn(disk);
+  const id = "trf-0123456789ab";
+  disk.write(`${owners.t.room}/${id}/journal.jsonl`, `${JSON.stringify({ at: "2030-01-01T00:00:00.000Z", kind: "opened", schema: 9 })}\n`);
+  disk.write(`${owners.t.room}/${id}/package.orbit`, "another engine's");
+  assert.equal(stageOf(owners.t.fold(id)).name, "UNREADABLE");
+  assert.throws(() => takenBack(disk, id), (e) => e.code === "TRANSFER_NOT_UNDONE" && /not one this engine reads/.test(e.message));
+  assert.equal(carriedOut(disk, packageOf(owners, LATER), "preserve-local").resumed, false);
+  assert.equal(disk.files.get(`${owners.t.room}/${id}/package.orbit`), "another engine's");
+});
+
+test("the package an import brings is private to this machine's user while it is needed, and gone once it is over", () => {
+  const before = destination();
+  const doc = packageOf(ownersOn(before), LATER);
+  const disk = midway(before, doc);
+  const id = newestOf(disk, before);
+  const at = ownersOn(disk).t.stagedAt(id);
+  assert.equal(at, `${ownersOn(disk).t.room}/${id}/package.orbit`);
+  assert.deepEqual(ownersOn(disk).t.staged(id), doc, "and it is the package itself, held to every rule of one again");
+  carriedOut(disk, doc, "preserve-local");
+  assert.equal(ownersOn(disk).t.stagedAt(id), null);
+  assert.deepEqual([...disk.files.keys()].filter((p) => p.endsWith(".orbit") || p.includes(".new-") || p.includes("/.lock")), []);
+});
+
+test("an import whose staged package is gone can still be taken back, and says what it can no longer tell", () => {
+  const before = destination();
+  const doc = packageOf(ownersOn(before), LATER);
+  const disk = midway(before, doc);
+  const id = newestOf(disk, before);
+  disk.removeFile(ownersOn(disk).t.stagedAt(id));
+  const back = takenBack(disk, id);
+  assert.equal(stageOf(back.fold).name, "ROLLED_BACK");
+  assert.equal(unfinishedIn(ownersOn(disk).t), null);
+});

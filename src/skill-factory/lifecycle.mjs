@@ -47,6 +47,7 @@ import { join } from "node:path";
 import { Refused } from "../errors.mjs";
 import { canonicalJson, sha } from "../hash.mjs";
 import { MOVED, leastFirst, revisionOf } from "../portable.mjs";
+import { moveRetried } from "../store/atomic.mjs";
 import { withLock } from "../store/lock.mjs";
 import { shapeOf, shapeRow } from "./gap.mjs";
 import { STAMPED, arrivedIn } from "./manifest.mjs";
@@ -653,10 +654,10 @@ const SETTLES = {
 
 const beside = (store, mark, id) => store.inRoom("drafts", `${mark}${id}`);
 
-const broughtBack = (store, mark, id) => store.io.rename(beside(store, mark, id), store.draftDir(id));
+const broughtBack = (store, mark, id) => moveRetried(beside(store, mark, id), store.draftDir(id), store.io);
 
 function setAside(store, mark, id) {
-  if (store.io.exists(store.draftDir(id))) store.io.rename(store.draftDir(id), beside(store, mark, id));
+  if (store.io.exists(store.draftDir(id))) moveRetried(store.draftDir(id), beside(store, mark, id), store.io);
 }
 
 function mended(store) {
@@ -713,8 +714,18 @@ function swapped(store, id, before, files) {
 function tookPlace(store, id, files) {
   stagedAt(store, id, beside(store, STAGED, id), files);
   setAside(store, REPLACED, id);
-  if (files) broughtBack(store, STAGED, id);
+  if (files) landed(store, id);
   store.io.remove(beside(store, REPLACED, id));
+}
+
+// What stepped aside comes back at once when what was to replace it cannot be put there: another program holds it open,
+// or this session slept through its own lock and the next one has cleared what it had staged.
+function landed(store, id) {
+  try { return broughtBack(store, STAGED, id); }
+  catch (e) {
+    mended(store);
+    throw e;
+  }
 }
 
 // The attempts a draft spent stay counted whatever its text becomes, and what its last refusal said was about other text:

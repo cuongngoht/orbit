@@ -165,11 +165,10 @@ test("15, 38: it lands as a draft, held to the contract here, and nothing is reg
   const here = machine(t);
   const row = only(planFor(here.providers, doc));
   assert.deepEqual([row.state, row.action, row.label], ["NEW", "add", `${PLAYBOOK_ID} — provides ${PROVIDES}`]);
-  const { done } = brought(here.providers, doc);
-  assert.equal(done[0].results[0].kept, undefined);
+  const { run } = brought(here.providers, doc);
   assert.deepEqual([here.f.list(), existsSync(here.store.paths.registry)], [[], false]);
   assert.deepEqual([here.f.draftRows()[0].importedFrom, here.f.draftRows()[0].sourceTask], [doc.packageId, null]);
-  assert.equal(here.providers[0].verify(done[0].written, done[0].by)[0].stands, true);
+  assert.deepEqual(run.fold.lines.get("finished").stood, { skills: 1 }, "read back from where it landed");
   assert.deepEqual(here.providers[0].report([PLAYBOOK_ID])[0].holds, true);
   assert.equal((await here.f.register(PLAYBOOK_ID)).status, "verified", "registered by a workflow, it still waits for a person");
 });

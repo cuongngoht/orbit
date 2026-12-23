@@ -16,6 +16,7 @@ import { knowledgeTransfers } from "../src/knowledge/transfer.mjs";
 import { claims, why } from "../src/knowledge/views/claims.mjs";
 import { offerLayers, roomLayers } from "../src/knowledge/vocabulary.mjs";
 import { excludedCounts } from "../src/transfer/gather.mjs";
+import { writtenBy } from "../src/transfer/journal.mjs";
 import { overfull } from "../src/transfer/plan.mjs";
 import { providersOf } from "../src/transfer/providers.mjs";
 import { knowledgeWorld, seenBy } from "./fakes/knowledge.mjs";
@@ -304,11 +305,11 @@ test("the journal, played again, ends where the store does: an import, a session
 
 test("a rollback cut short and run again says the same, and a claim it had put back is not put back twice", () => {
   const b = computer({ host: "laptop-z" });
-  const { done } = brought(b.providers, sent(packed(computer({ claims: [PLACED] }).providers)));
-  const steps = done.find((d) => d.provider.category === "knowledge").written;
-  assert.deepEqual(withdraw(b, steps, { operation: "trf-000000000001" }), [{ id: claimId(PLACED), reverted: true }]);
+  const { run } = brought(b.providers, sent(packed(computer({ claims: [PLACED] }).providers)));
+  const steps = run.batches.flatMap((batch) => writtenBy(run.fold, batch));
+  assert.deepEqual(withdraw(b, steps, { operation: run.id }), [{ id: claimId(PLACED), reverted: true }]);
   const lines = b.know.journalLines().length;
-  assert.deepEqual(withdraw(b, steps, { operation: "trf-000000000001" }), [{ id: claimId(PLACED), reverted: true }]);
+  assert.deepEqual(withdraw(b, steps, { operation: run.id }), [{ id: claimId(PLACED), reverted: true }]);
   assert.equal(b.know.journalLines().length, lines);
 });
 

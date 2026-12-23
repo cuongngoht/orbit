@@ -52,6 +52,54 @@ export const ACTIONS = Object.freeze({
   replace: { says: "will replace the local one" },
 });
 
+// The columns of a comparison. Every state a record can be in (src/portable.mjs STATES) is in exactly one of them, so a
+// row of it adds up to what the package brought.
+export const COLUMNS = Object.freeze([
+  { name: "new", states: ["NEW"] },
+  { name: "same", states: ["IDENTICAL"] },
+  { name: "newer", states: ["LOCAL_NEWER", "INCOMING_NEWER"] },
+  { name: "conflict", states: ["CONFLICT"] },
+  { name: "stale", states: ["STALE"] },
+  { name: "waits", states: ["MISSING_DEPENDENCY"] },
+  { name: "blocked", states: ["MISSING_EVIDENCE", "INCOMPATIBLE", "POLICY_BLOCKED", "INVALID"] },
+]);
+
+// ---- what a transfer remembers of itself ---------------------------------------------------------------------------
+//
+// Each line a transfer's journal keeps, with the fields it holds: a field no row names never reaches the disk. The first
+// line says which shape of journal this is, and is what makes the transfer exist.
+export const JOURNAL_SCHEMA = 1;
+
+export const LINES = Object.freeze({
+  exported: ["schema", "package", "digest", "path", "bytes", "counts", "selection"],
+  opened: ["schema", "package", "digest", "plan", "strategy", "asked", "match", "door", "now", "batch", "source", "counts"],
+  intent: ["batch", "images"],
+  done: ["batch", "results"],
+  finished: ["stood"],
+  "rollback-started": ["door"],
+  reverted: ["batch", "results"],
+  "rolled-back": [],
+});
+
+// Where a transfer stands, read off the lines it has: the first row whose line is there.
+//
+//   open      it is not over, and nothing else is brought in until it is -- finished, or taken back
+//   forward   a session that is bringing records in may still go on
+//   undoes    what taking it back comes to: something to do, nothing left to do, or a sentence about why it is not done
+export const STAGES = Object.freeze([
+  { name: "EXPORTED", on: "exported", open: false, forward: false, undoes: "an export changed nothing here, so there is nothing to take back — delete its file if nobody needs it", says: "written to a file" },
+  { name: "ROLLED_BACK", on: "rolled-back", open: false, forward: false, undoes: false, says: "taken back" },
+  { name: "ROLLING_BACK", on: "rollback-started", open: true, forward: false, undoes: true, says: "being taken back, and not finished" },
+  { name: "IMPORTED", on: "finished", open: false, forward: true, undoes: true, says: "imported" },
+  { name: "IMPORTING", on: "opened", open: true, forward: true, undoes: true, says: "an import that did not finish" },
+]);
+
+// How a line names a command of this feature; whoever prints it reads the plugin's own path there (src/engined.mjs).
+export const TRANSFER = "node <engine>/cli/transfer.mjs";
+
+// A journal whose first line this engine does not read: another shape of one, or a damaged file. Said, and never touched.
+export const UNREADABLE = Object.freeze({ name: "UNREADABLE", on: null, open: false, forward: false, undoes: "its journal is not one this engine reads, so nothing of it can be taken back, and its files are left as they are", says: "its journal is not one this engine reads" });
+
 // Why a record stays behind on an export: this engine's own rules, over every category. An owner has reasons of its own.
 export const EXCLUSIONS = Object.freeze({
   "not-valid": "does not hold to its owner's own rules",

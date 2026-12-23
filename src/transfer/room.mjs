@@ -1,0 +1,129 @@
+// WHERE a transfer is remembered (0.7.0, ADR 0066): one room in the project's machine store, beside the owners' rooms and
+// never in a repository.
+//
+//   <storeRoot>/transfers/
+//     packages/<name>.orbit      what was exported here, unless a person named another place for it
+//     <trf-id>/journal.jsonl     append-only, and the transfer's ONLY state (src/transfer/journal.mjs)
+//     <trf-id>/plan.json         an import's decisions as they were made: every record's row, and no record's value
+//     <trf-id>/package.orbit     the package an import is bringing, for as long as it is not over
+//     .new-<trf-id>/             one being made
+//     .lock                      one writer at a time
+//
+// A transfer comes to exist by ONE RENAME, with its first line already in its journal: a process that dies earlier leaves
+// a folder nobody reads, which the next writer clears away, and never half a transfer. The package an import is bringing
+// is private to this machine's user and is gone once the import is over: what it said is then in the owners' rooms, or
+// was taken back out.
+//
+// Nothing here is created by reading, every id is checked, and every path is kept in the room.
+import { join } from "node:path";
+import { Blocked } from "../errors.mjs";
+import { contained } from "../project/boundary.mjs";
+import { moveRetried } from "../store/atomic.mjs";
+import { checkedId } from "../store/id.mjs";
+import { withLock } from "../store/lock.mjs";
+import { refused } from "./guard.mjs";
+import { foldOf, isLine, stageOf } from "./journal.mjs";
+import { openPackage } from "./package.mjs";
+import { EXTENSION, JOURNAL_SCHEMA, LINES } from "./vocab.mjs";
+
+export const DIR = "transfers";
+
+export const TRANSFER_ID = { type: "string", pattern: "^trf-[0-9a-f]{12}$" };
+
+export const isTransferId = (id) => new RegExp(TRANSFER_ID.pattern).test(String(id ?? ""));
+
+const BUSY = "another session is moving project intelligence in or out of this project — try again in a moment";
+
+const PLAN_SCHEMA = 1;
+
+const FILES = { journal: "journal.jsonl", plan: "plan.json", staged: `package${EXTENSION}` };
+
+const MAKING = ".new-";
+
+const parsed = (text) => {
+  try { return JSON.parse(text); }
+  catch { return null; }
+};
+
+export function createTransfers(root, io) {
+  const room = join(root, DIR);
+  const at = (...parts) => contained(room, join(room, ...parts));
+  const of = (name) => (id) => at(checkedId(id, TRANSFER_ID), FILES[name]);
+  const c = { io, room, packages: at("packages"), folder: (id) => at(checkedId(id, TRANSFER_ID)), making: (id) => at(`${MAKING}${checkedId(id, TRANSFER_ID)}`), journal: of("journal"), plan: of("plan"), staged: of("staged") };
+  return { room, packages: c.packages, io, ...reading(c), ...writing(c), transact: (fn) => locked(c, fn) };
+}
+
+function locked(c, fn) {
+  c.io.ensureDir(c.room);
+  return withLock(c.room, fn, c.io, BUSY);
+}
+
+// ---- reading -----------------------------------------------------------------------------------------------------
+
+const reading = (c) => ({
+  list: () => idsIn(c).sort(),
+  exists: (id) => c.io.exists(c.journal(id)),
+  // How long a journal is. Only ever longer: a writer that knows its own last length knows whether anybody else wrote.
+  size: (id) => c.io.size(c.journal(id)) ?? 0,
+  fold: (id) => ((lines) => Object.assign(foldOf(lines.filter(isLine)), { lost: lines.filter((l) => !isLine(l)).length }))(linesOf(c, id)),
+  plan: (id) => planOf(c, id),
+  stagedAt: (id) => (c.io.exists(c.staged(id)) ? c.staged(id) : null),
+  staged: (id) => (c.io.exists(c.staged(id)) ? openPackage(c.io, c.staged(id)) : null),
+});
+
+const idsIn = (c) => c.io.list(c.room).filter(isTransferId);
+
+// A line torn by a process that died writing it is dropped, and counted: what it would have said is asked again.
+const linesOf = (c, id) => String(c.io.read(c.journal(id)) ?? "").split("\n").filter(Boolean).map(parsed);
+
+function planOf(c, id) {
+  const plan = parsed(c.io.read(c.plan(id)));
+  if (plan?.schema !== PLAN_SCHEMA || !Array.isArray(plan.rows)) throw refused("TRANSFER_UNREADABLE", `the plan ${id} was made from is missing or damaged, so nothing about it can be finished or taken back — its files are left as they are`);
+  return plan;
+}
+
+// ---- writing -----------------------------------------------------------------------------------------------------
+
+const writing = (c) => ({
+  begin: (id, kind, record, files = {}) => begun(c, id, { kind, record, files }),
+  append: (id, kind, record) => appended(c, c.journal(id), kind, record),
+  unstage: (id) => c.io.removeFile(c.staged(id)),
+  sweep: () => swept(c),
+});
+
+// files: { staged: the package's text, plan: the rows of the plan }
+function begun(c, id, { kind, record, files }) {
+  const [dir, made] = [c.making(id), Object.entries(files)];
+  for (const [name, content] of made) c.io.writePrivate(join(dir, FILES[name]), name === "plan" ? `${JSON.stringify({ schema: PLAN_SCHEMA, rows: content })}\n` : content);
+  const { line } = appended(c, join(dir, FILES.journal), kind, { schema: JOURNAL_SCHEMA, ...record });
+  placed(c, dir, { to: c.folder(id), names: made.map(([name]) => FILES[name]) });
+  return line;
+}
+
+// A session that slept through its own lock finds that the next one has cleared its folder away, in part or whole.
+function placed(c, dir, { to, names }) {
+  if (!names.every((name) => c.io.exists(join(dir, name)))) throw new Blocked(BUSY);
+  try { moveRetried(dir, to, c.io); }
+  catch (e) { throw c.io.exists(dir) ? e : new Blocked(BUSY); }
+}
+
+function appended(c, file, kind, record) {
+  const line = { at: c.io.now(), kind, ...Object.fromEntries(LINES[kind].filter((k) => record[k] !== undefined).map((k) => [k, record[k]])) };
+  const text = `${torn(c, file) ? "\n" : ""}${JSON.stringify(line)}\n`;
+  c.io.append(file, text);
+  return { line: JSON.parse(JSON.stringify(line)), bytes: Buffer.byteLength(text) };
+}
+
+const NEWLINE = 10;
+
+// Whether the last writer died in the middle of a line: its last byte says, whatever the length of the rest.
+const torn = (c, file) => ((size) => size > 0 && c.io.readFrom(file, size - 1, 1).buffer[0] !== NEWLINE)(c.io.size(file) ?? 0);
+
+// What a process that died left and nobody needs: a transfer that was never made, and the package of one that is over. One
+// whose journal nobody can read is somebody's to look at, and is left as it is.
+function swept(c) {
+  for (const name of c.io.list(c.room).filter((n) => n.startsWith(MAKING))) c.io.remove(join(c.room, name));
+  for (const id of idsIn(c).filter((x) => c.io.exists(c.staged(x)) && isOver(c, x))) c.io.removeFile(c.staged(id));
+}
+
+const isOver = (c, id) => ((stage) => stage.on !== null && !stage.open)(stageOf(foldOf(linesOf(c, id).filter(isLine))));

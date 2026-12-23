@@ -165,7 +165,8 @@ function putBack(c, { id, image }) {
 // `architecture ensure` reads the whole tree when nothing has scanned it, and only what moved when something has. So an
 // import of a SCANNED project leaves the baselines the facts were read against, and the next `ensure` re-reads what
 // changed since and nothing else. Only where this store has none, and never for a scope a fact of its own cites: that
-// fact would read as fresh against a hash nobody here ever saw.
+// fact would read as fresh against a hash nobody here ever saw. Nor for one cited by what the import wrote over: put
+// back, that fact would find a baseline it never had.
 
 const hashesOf = (steps) => Object.fromEntries(steps.flatMap((s) => Object.entries(s.origin.scopes ?? {})).map(([s, hash]) => [s, { hash }]));
 
@@ -173,19 +174,21 @@ const citedBy = (facts) => new Set(facts.flatMap((f) => f.scope ?? []));
 
 function baselined(c, steps, by) {
   const { model } = c.arch.model();
-  if (!steps.length || (!model && by.meta?.scanned !== true)) return;
+  const added = without(hashesOf(steps), citedBy([...c.arch.all().filter((f) => !isImported(f)), ...steps.map((s) => s.image).filter(Boolean)]));
+  if (!Object.keys(added).length || (!model && by.meta?.scanned !== true)) return;
   const was = model ?? c.arch.emptyModel(by.now);
-  c.arch.setModel({ ...was, scopes: { ...without(hashesOf(steps), citedBy(c.arch.all().filter((f) => !isImported(f)))), ...was.scopes } });
+  c.arch.setModel({ ...was, scopes: { ...added, ...was.scopes } });
 }
 
 const without = (scopes, taken) => Object.fromEntries(Object.entries(scopes).filter(([s]) => !taken.has(s)));
 
 // A baseline no fact cites has no reader. Taken back only while it is still the hash the package gave: one a local scan
-// has moved is that scan's.
+// has moved is that scan's. A model no scan ever wrote, left with none, was an import's to begin with -- and while it
+// stood, this project would never get its first scan.
 function unbaselined(c, steps) {
-  const [{ model }, left, given] = [c.arch.model(), c.arch.all(), hashesOf(steps)];
+  const [{ model }, cited, given] = [c.arch.model(), citedBy(c.arch.all()), hashesOf(steps)];
   if (!model) return;
-  if (!left.length && model.commit === null) return c.arch.dropModel();
-  const cited = citedBy(left);
-  c.arch.setModel({ ...model, scopes: Object.fromEntries(Object.entries(model.scopes).filter(([s, v]) => cited.has(s) || given[s]?.hash !== v.hash)) });
+  const scopes = Object.fromEntries(Object.entries(model.scopes).filter(([s, v]) => cited.has(s) || given[s]?.hash !== v.hash));
+  if (!Object.keys(scopes).length && model.commit === null) return c.arch.dropModel();
+  c.arch.setModel({ ...model, scopes });
 }

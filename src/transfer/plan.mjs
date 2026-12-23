@@ -115,5 +115,10 @@ function decided(provider, row, asked) {
 // before any of it is written. Half an import is worse than none.
 export const overfull = (providers, plan) => providers.filter((p) => p.bound).map((p) => ({ category: p.category, title: p.title, ...p.bound(), adds: plan.rows.filter((r) => r.category === p.category && r.action && r.before === null).length })).filter((x) => x.held + x.adds > x.most);
 
-// What each written row hands its owner, and what the owner needs beside it.
-export const stepsOf = (rows) => rows.filter((r) => r.action).map((r) => ({ ...r, value: r.entry.value, origin: r.entry.origin }));
+// How many of what, one row per category in the order they are brought: every state counted, and how many are to be written.
+export const talliedBy = (rows) => [...new Set(rows.map((r) => r.category))].map((category) => ((mine) => ({ category, incoming: mine.length, states: statesIn(mine), acts: mine.filter((r) => r.action).length }))(rows.filter((r) => r.category === category)));
+
+const statesIn = (rows) => rows.reduce((counts, r) => ({ ...counts, [r.state]: (counts[r.state] ?? 0) + 1 }), {});
+
+// What a plan leaves for somebody to look at: nothing is done about it, and it is not simply here already.
+export const forReview = (rows) => rows.filter((r) => !r.action && !stateRow(r.state).settled);

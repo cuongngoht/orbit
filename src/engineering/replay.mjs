@@ -1,3 +1,4 @@
+import { WITHDRAWN, takenBack } from "../memory/carried.mjs";
 import { JOURNAL_VERSION } from "../memory/journal.mjs";
 // Re-derive every fact from the journal, and say where the store disagrees.
 //
@@ -23,6 +24,7 @@ export function replayed(lines) {
 
 function applied(facts, line) {
   if (line.v !== JOURNAL_VERSION) throw new Refused("unsupported engineering journal version");
+  if (line.outcome === WITHDRAWN) return takenBack(facts, line, "factId");
   const decision = reconcile({ ...line.candidate, seenBy: line.seenBy }, facts.get(line.factId) ?? null, { human: line.human, evidence: line.evidence });
   if (decision.fact) facts.set(line.factId, { ...decision.fact, id: line.factId });
   return facts;

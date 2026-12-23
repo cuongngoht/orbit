@@ -7,7 +7,8 @@
 // the room is and what a usable state file looks like -- so those are the two
 // parameters and everything else is here once. Engineering, intelligence and
 // knowledge keep their own stores: they journal, and a journal is a different
-// damage rule.
+// damage rule. Engineering's keeps its facts themselves through `factFiles`
+// below, the half that is the same.
 //
 // One file per FACT, and a separate file for the state. That is not filing
 // preference, it is src/learn/lessons.mjs's rule applied to another subject: lose
@@ -29,10 +30,11 @@ import { withLock } from "./lock.mjs";
 // `usable(raw)` says { model, why } of one read from disk.
 export function createFactRoom({ paths, io, empty, usable }) {
   const c = { paths, io, empty, usable };
-  return { paths, host: io.host, ...factApi(c), ...stateApi(c), ...logApi(c) };
+  return { paths, host: io.host, ...factFiles(c), ...stateApi(c), ...logApi(c) };
 }
 
-const factApi = (c) => ({
+// `c` is { paths: { facts }, io }.
+export const factFiles = (c) => ({
   all: () => allFacts(c),
   find: (id) => factNamed(c, id),
   // Whether anything is kept under this name, readable or not: what nobody may write over unread.

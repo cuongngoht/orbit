@@ -113,14 +113,14 @@ export function leftAlone(here, step, volatile = []) {
   return revisionOf(here, volatile) === step.after ? null : { id: step.id, kept: "it was changed here after the import" };
 }
 
-// The order every package, plan and report lists records in: by code unit, the same on every machine and in every
-// locale, which `localeCompare` is not.
 // One question asked once, however many records ask it: `ask` answered from memory for a key it was asked before.
 export function remembered(ask) {
   const known = new Map();
   return (key) => (known.has(key) ? known.get(key) : known.set(key, ask(key)).get(key));
 }
 
+// The order every package, plan and report lists records in: by code unit, the same on every machine and in every
+// locale, which `localeCompare` is not.
 export const leastFirst = (keyOf) => (a, b) => ((x, y) => (x < y ? -1 : x > y ? 1 : 0))(keyOf(a), keyOf(b));
 
 export const byId = leastFirst((x) => x.id);

@@ -11,6 +11,8 @@ import { basename, resolve } from "node:path";
 import { architectureContext, scanRoots } from "../../src/architecture/context.mjs";
 import { trackedSet } from "../../src/architecture/record.mjs";
 import { architectureTransfer } from "../../src/architecture/transfer.mjs";
+import { engineeringContext } from "../../src/engineering/context.mjs";
+import { engineeringTransfer } from "../../src/engineering/transfer.mjs";
 import { Refused } from "../../src/errors.mjs";
 import { withExtensions } from "../../src/extensions/index.mjs";
 import { createSourceTree } from "../../src/frontend/composite.mjs";
@@ -82,13 +84,13 @@ async function bound(c, preview) {
   const [p, notes] = [await c.project(), []];
   const deps = { source: p.source, ...(preview ? { io: readOnlyIo(realIo(), (n) => notes.push(n.say)) } : {}) };
   const ctx = knowledgeContext(p.base, c.env, deps);
-  return { providers: ownersOf(c, p, { ctx, arch: architectureContext(p.base, c.env, deps) }), t: createTransfers(ctx.store.root, ctx.io), notes };
+  return { providers: ownersOf(c, p, { ctx, arch: architectureContext(p.base, c.env, deps), eng: engineeringContext(p.base, c.env, deps) }), t: createTransfers(ctx.store.root, ctx.io), notes };
 }
 
 // In the order one needs the next: they are written in it, and taken back in its reverse.
-function ownersOf(c, p, { ctx, arch }) {
+function ownersOf(c, p, { ctx, arch, eng }) {
   const [vocabulary, claims, gaps] = knowledgeTransfers({ ...ctx, parts: p.base.knowledge, now, tracked: () => trackedSet(ctx.source.files() ?? []), declared: () => declaredClaims(ctx.io, p.organization.claims, "organization"), effective: p.effective });
   const deps = () => contractOf(c, (capability) => resolvedOne(p.effective(), capability));
   const playbooks = playbookTransfer({ store: createGeneratedSkills(ctx.store.root, ctx.io), deps, values: () => automationAt(ctx.io, c.env, ctx.store.root) });
-  return providersOf([vocabulary, architectureTransfer(arch), claims, gaps, playbooks]);
+  return providersOf([vocabulary, architectureTransfer(arch), claims, gaps, playbooks, engineeringTransfer({ ...eng, now })]);
 }

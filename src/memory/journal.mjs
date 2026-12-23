@@ -4,12 +4,16 @@ export const JOURNAL_VERSION = 3;
 
 // The newest materialized write-ahead result: `last` is the record's line with the highest transaction sequence
 // (`readOnce` keeps it). This is a recovery hint in the journal; replay still derives from candidates.
+//
+// The WHOLE record is held to its last line, but for the one word that is written without a line: how fresh it measures
+// (`restamp`). Held to a list of fields instead, a write lost between the two stayed lost wherever only a field the list
+// did not name had moved -- a sentence, an origin -- and an import taken back there left a journal its store denied.
 export function pendingResult(last, current) {
-  if (!last?.result || sameDecision(current, last.result)) return null;
+  if (!last?.result || decided(current) === decided(last.result)) return null;
   return last.result;
 }
-const FIELDS = ['id', 'at', 'commit', 'fingerprint', 'support', 'strength', 'confidence', 'evidence', 'lastSeenBy', 'adoptedBy'];
-const sameDecision = (a, b) => a && FIELDS.every((key) => JSON.stringify(a[key]) === JSON.stringify(b[key]));
+
+const decided = (record) => record && JSON.stringify({ ...record, status: null });
 
 // The journal read ONCE for a batch that already holds the store's lock: every
 // line this batch appends is added to the same list, so a later candidate sees

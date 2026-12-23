@@ -178,6 +178,7 @@ function intended(run, batch) {
 // The records of an unfinished batch that are already what this import writes: a session died after writing them and
 // before it could say so.
 function foundIn(run, batch) {
+  batch.provider.recover?.(batch.steps.map((s) => s.id));
   const { images } = batchIn(run, batch);
   const steps = batch.steps.map((s) => ({ ...s, image: images.get(s.id) ?? null }));
   return new Map(batch.provider.verify(steps, run.by(batch.provider)).filter((v) => v.stands).map((v) => [v.id, { id: v.id, after: v.revision }]));

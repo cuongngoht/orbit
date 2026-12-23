@@ -13,6 +13,8 @@
 import { createArchitecture } from "../../src/architecture/store.mjs";
 import { architectureTransfer } from "../../src/architecture/transfer.mjs";
 import { effectiveOf } from "../../src/automation/settings.mjs";
+import { createEngineering } from "../../src/engineering/store.mjs";
+import { engineeringTransfer } from "../../src/engineering/transfer.mjs";
 import { createKnowledgeParts } from "../../src/extensions/knowledge-parts.mjs";
 import { knowledgeTransfers } from "../../src/knowledge/transfer.mjs";
 import { offerLayers, roomLayers } from "../../src/knowledge/vocabulary.mjs";
@@ -80,13 +82,14 @@ export function ownersOn(io, opts = {}) {
   offerLayers(parts, roomLayers(io, world.know.paths.vocabulary, "project"));
   const arch = createArchitecture(ROOT, io);
   const store = createGeneratedSkills(ROOT, io);
-  const providers = providersOf([...knowledgeTransfers(world).slice(0, 1), architectureTransfer({ arch, source }), ...knowledgeTransfers(world).slice(1), playbookTransfer({ store, deps: () => SHIPPED, values: () => SETTINGS })]);
-  return { arch, know: world.know, world, store, source, providers, t: createTransfers(ROOT, io), stands: () => standing(io, arch, world.know, store) };
+  const building = { eng: createEngineering(ROOT, io), io, source, now: io.now };
+  const providers = providersOf([...knowledgeTransfers(world).slice(0, 1), architectureTransfer({ arch, source }), ...knowledgeTransfers(world).slice(1), playbookTransfer({ store, deps: () => SHIPPED, values: () => SETTINGS }), engineeringTransfer(building)]);
+  return { arch, know: world.know, world, eng: building.eng, building, store, source, providers, t: createTransfers(ROOT, io), stands: () => standing(io, { arch, know: world.know, store, eng: building.eng }) };
 }
 
 // What each owner would answer about everything it keeps -- never how its files happen to be spelled, nor what a process
 // that died in the middle of writing one left beside it under a name nobody reads.
-const standing = (io, arch, know, store) => ({
+const standing = (io, { arch, know, store, eng }) => ({
   facts: arch.all(),
   baselines: arch.model().model?.scopes ?? null,
   claims: know.all(),
@@ -94,6 +97,7 @@ const standing = (io, arch, know, store) => ({
   words: io.list(know.paths.vocabulary).filter((name) => name.endsWith(".json")).sort().map((name) => [name, io.read(`${know.paths.vocabulary}/${name}`)]),
   drafts: store.drafts().sort().map((id) => [id, io.list(store.draftDir(id)).sort().map((name) => [name, io.read(`${store.draftDir(id)}/${name}`)])]),
   registry: store.registry(),
+  building: eng.all(),
 });
 
 export const REMOTE = `repo-${"b".repeat(64)}`;

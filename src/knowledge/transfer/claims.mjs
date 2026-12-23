@@ -14,12 +14,12 @@
 // ranks them on every read, as it does any two (src/knowledge/query.mjs).
 import { relationProblems } from "../../extensions/knowledge-v1.mjs";
 import { FRESH, factState, measure } from "../../freshness.mjs";
-import { sha } from "../../hash.mjs";
-import { NO_SUPPORT, ownWords, stoodOf } from "../../memory/support.mjs";
-import { IMPORTED, MOVED, breaks, carriedOf, isImported, listed, originOf, present, revisionOf, weighed } from "../../portable.mjs";
+import { accounted, readingOf, standing } from "../../memory/carried.mjs";
+import { ownWords } from "../../memory/support.mjs";
+import { IMPORTED, breaks, carriedOf, isImported, listed, originOf, present, revisionOf, weighed } from "../../portable.mjs";
 import { candidateFindings, candidateOf } from "../candidate.mjs";
-import { CLAIM_FIELDS, STAMPED } from "../fields.mjs";
-import { MAX_CLAIMS, ingest, withdraw } from "../ingest.mjs";
+import { CLAIM_FIELDS, ENVELOPE_FIELDS, STAMPED } from "../fields.mjs";
+import { MAX_CLAIMS, ingest, memoryOf, recover, withdraw } from "../ingest.mjs";
 import { canonical, claimId, isReference, pathsIn, said, watched } from "../model.mjs";
 import { rivalsOf } from "../query.mjs";
 import { carriedAs, claimableByObserver, roleRow, sourceRow, storedAt } from "../vocab.mjs";
@@ -50,7 +50,7 @@ function listOf(ctx) {
   return [...ctx.know.all(), ...(ctx.declared?.().claims ?? [])].map((claim) => ({ id: claim.id, record: claim, kept, reason: STAYS.find((s) => s.when(claim))?.reason ?? null }));
 }
 
-const OURS = new Set([...STAMPED, "layer"]);
+const OURS = new Set([...STAMPED, "layer", ...Object.keys(ENVELOPE_FIELDS)]);
 
 // A record another machine's engine stamped is no record of this one's, and an id made there may even be the id of
 // something else here. So what a claim cites is kept as THAT machine's, and leaves again as it first was.
@@ -60,33 +60,11 @@ const asCited = (refs) => refs.map((ref) => String(ref).replace(/^transfer:pkg-[
 
 const valueOf = (claim) => present({ ...Object.fromEntries(Object.entries(claim).filter(([k]) => !OURS.has(k))), because: ownWords(claim.because), evidence: asCited(claim.evidence ?? []), ...(isImported(claim) ? { source: claim.origin.source, strength: claim.origin.strength } : {}) });
 
-// What each scope hashed to when this claim was last read, as far as this store can tell. The room keeps one baseline a
-// scope, shared by every claim that watches it, and the claim's own fingerprint says whether they are still the ones IT
-// was read against. In order:
-//
-//   they are, and it was read clean       they are what it was read against
-//   they are, over uncommitted edits      nothing: what was read is in no commit another machine could hold
-//   it was read clean, and they are not   nothing: a neighbour's reading has moved one since
-//   no one reading covered all it cites   it was confirmed file by file, and is held to what this store holds it to
-const READ = [
-  { when: (claim, hashes) => claim.fingerprint === sha(hashes.join("\n")), says: (claim) => claim.status === FRESH },
-  { when: (claim) => claim.status === FRESH, says: () => false },
-  { when: () => true, says: () => true },
-];
-
-function readAt({ record, kept }) {
-  const scopes = watched(record).map((s) => [s, kept[s]?.hash]);
-  const row = READ.find((r) => r.when(record, scopes.map(([, hash]) => hash)));
-  return row.says(record) ? Object.fromEntries(scopes.filter(([, hash]) => hash)) : {};
-}
-
-const readHere = (row) => ({ stood: stoodOf(row.record.support ?? NO_SUPPORT), commit: row.record.commit, at: row.record.at, scopes: readAt(row) });
-
 const cites = (value) => [...new Set([...watched(value), ...pathsIn(value.evidence)])];
 
 const leaving = (ctx) => ({
   select: (rows) => rows,
-  serialize: (row) => ({ id: row.id, value: valueOf(row.record), origin: carriedOf(row.record, readHere(row)) }),
+  serialize: (row) => ({ id: row.id, value: valueOf(row.record), origin: carriedOf(row.record, readingOf(row.record, watched(row.record), row.kept)) }),
   label: said,
   paths: cites,
   needs: (value) => [{ kind: "subject", id: value.subject }, ...cites(value).map((id) => ({ kind: "evidence", id })), ...(roleRow(relationOf(ctx.parts, value.relation).role)?.needs ? [{ kind: "capability", id: value.object }] : [])],
@@ -100,8 +78,9 @@ const arriving = (ctx) => ({
   compare: (entries, doc) => compared(ctx, entries, doc),
   plan: (row, action) => DECLINES[action]?.(row) ?? null,
   apply: (steps, by) => written({ ...ctx, now: () => by.now }, steps, by),
+  recover: (ids) => recover(ctx, ids),
   images: (ids) => ids.map((id) => ({ id, image: ctx.know.find(id) })),
-  verify: (steps, by) => stood(ctx, steps, by),
+  verify: (steps, by) => standing(memoryOf(ctx.know), steps, by.operation),
   revert: (steps, by) => withdraw(ctx, steps, { operation: by.operation }),
 });
 
@@ -176,14 +155,5 @@ const landing = (step, by) => candidateOf({ ...step.value, evidence: theirs(step
 
 function written(ctx, steps, by) {
   const decided = ingest(ctx, steps.map((s) => landing(s, by)), { operation: by.operation, expected: new Map(steps.map((s) => [s.id, s.before])) });
-  const passed = steps.filter((s, i) => !decided[i].claim);
-  const mine = new Map((passed.length ? stood(ctx, passed, by) : []).filter((s) => s.stands).map((s) => [s.id, s.revision]));
-  return steps.map(({ id }, i) => ((after) => (after ? { id, after } : { id, kept: MOVED }))(revisionOf(decided[i].claim) ?? mine.get(id)));
-}
-
-// Whether what is there now is what THIS import wrote, read off the line it journaled before it wrote anything -- so a
-// claim the import left just before it was cut short is known for its own, and one a session touched since is not.
-function stood(ctx, steps, by) {
-  const wrote = new Map(ctx.know.journalLines().filter((l) => l.operation === by.operation).map((l) => [l.claimId, revisionOf(l.result)]));
-  return steps.map(({ id }) => ((revision) => ({ id, revision, stands: revision !== null && revision === wrote.get(id) }))(revisionOf(ctx.know.find(id))));
+  return accounted(memoryOf(ctx.know), steps, decided.map((d) => d.claim), by.operation);
 }

@@ -3,6 +3,7 @@
 // turn is still a failure somebody can find. It reads only, and every machine fact it shows (the switches in effect,
 // a protocol-2 session's checkpoint queue) is computed by cli/engineering.mjs and handed in, so nothing here reads an
 // environment.
+import { isObservation } from "../../memory/carried.mjs";
 import { out } from "../../query/format.mjs";
 
 export const FINDING_KINDS = ["subscriber-failed", "observer-candidate-refused"];
@@ -10,7 +11,7 @@ export const MAX_FINDINGS = 20;
 
 // -> { switches, observations: [{ host, count, last }], queue, findings }
 export function doctorView(ctx) {
-  const lines = ctx.eng.observations();
+  const lines = ctx.eng.observations().filter(isObservation);
   const hosts = [...new Set(lines.map((l) => l.seenBy?.host ?? "unknown"))].sort();
   const findings = ctx.eng.findings().filter((f) => FINDING_KINDS.includes(f.kind)).slice(-MAX_FINDINGS);
   return { switches: ctx.switches(), observations: hosts.map((host) => observedBy(lines, host)), queue: ctx.queue(), findings };

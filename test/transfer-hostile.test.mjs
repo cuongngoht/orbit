@@ -8,6 +8,9 @@ import { makeFact } from "../src/architecture/model.mjs";
 import { createArchitecture } from "../src/architecture/store.mjs";
 import { architectureTransfer } from "../src/architecture/transfer.mjs";
 import { effectiveOf } from "../src/automation/settings.mjs";
+import { ingest as practised } from "../src/engineering/ingest.mjs";
+import { createEngineering } from "../src/engineering/store.mjs";
+import { engineeringTransfer } from "../src/engineering/transfer.mjs";
 import { createKnowledgeParts } from "../src/extensions/knowledge-parts.mjs";
 import { knowledgeTransfers } from "../src/knowledge/transfer.mjs";
 import { createGeneratedSkills } from "../src/skill-factory/store.mjs";
@@ -37,7 +40,9 @@ function destination() {
   arch.save(makeFact({ ...FACTS.module, statement: "what this machine reads there" }, { now: () => "2026-12-01T00:00:00.000Z" }));
   const world = knowledgeWorld({ io, source, parts: createKnowledgeParts(), relations: [{ id: "made-with", role: "implementation", cardinality: "one" }] });
   const playbooks = playbookTransfer({ store: createGeneratedSkills("/store/product", io), deps: () => SHIPPED, values: () => SETTINGS });
-  return providersOf([...knowledgeTransfers(world), architectureTransfer({ arch, source }), playbooks]);
+  const building = { eng: createEngineering("/store/product", io), io, source, now: io.now };
+  practised(building, [{ ...PRACTICES[0], statement: "what this machine reads there" }]);
+  return providersOf([...knowledgeTransfers(world), architectureTransfer({ arch, source }), playbooks, engineeringTransfer(building)]);
 }
 
 // What the engine ships is what it is, and is read once for all of them.
@@ -53,6 +58,11 @@ const FACTS = {
   relation: { kind: "relation", key: "component:orders-api calls component:stock", statement: "Orders reserve stock", from: "component:orders-api", to: "component:stock", relation: "calls", ...CITES },
 };
 
+const PRACTICES = [
+  { kind: "pattern", key: "one-operation-one-file", statement: "Each operation is a file of its own", scope: ["src/orders"], evidence: ["src/orders/place.mjs"], source: "repository", strength: "observed", examples: [{ path: "src/orders/place.mjs", role: "the shape" }], appliesWhen: ["an operation"], avoidWhen: ["a helper"], because: "read there", unknowns: ["refunds"] },
+  { kind: "invariant", key: "orders-are-tested", statement: "Every order is tested", scope: ["src/orders"], evidence: ["test/orders.test.mjs"], enforcedBy: ["test/orders.test.mjs"], source: "test-suite", strength: "enforced" },
+];
+
 // One real record of each shape an owner carries, with every optional field a package may give it.
 const RECORDS = [
   ...Object.values(FACTS).map((value) => ["architecture", value]),
@@ -61,6 +71,7 @@ const RECORDS = [
   ["vocabulary", { id: "guards", role: "observation", cardinality: "one", doc: "what stands in front of it" }],
   ["skills", { manifest: { ...manifestFor(), engine: ">=0.6.0", optional: ["stock.view.read"], signals: ["release checklist"] }, files: [{ name: "NOTES.md", text: "# Notes" }, { name: "SKILL.md", text: GOOD }] }],
   ["skills", { manifest: { ...manifestFor(["release.evidence.read", "release.notes.search"]), id: SKILL_ID, provides: [PROVIDES], engine: ">=0.6.0", runs: "declared" }, files: [{ name: "SKILL.md", text: SKILL_MD }, { name: "workflow.json", text: JSON.stringify(workflowOf()) }] }],
+  ...PRACTICES.map((value) => ["engineering", value]),
   ["gaps", { capability: "stock.view.read", needs: [{ subject: "order.place", consequence: "stock.reserved", observation: "stock.view", context: { site: "a" }, conditional: true, because: ["k-aaaaaaaaaaaa"], by: "vocabulary" }] }],
 ];
 

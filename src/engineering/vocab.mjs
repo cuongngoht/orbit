@@ -15,7 +15,7 @@
 //
 // Nothing here names a product, a vendor, a stack or a hostname. See
 // src/architecture/vocab.mjs's own header for why that line is never crossed.
-import { IMPORTED } from "../portable.mjs";
+import { IMPORTED, isImported } from "../portable.mjs";
 
 export const KINDS = [
   { name: "language", doc: "a programming language this project is written in" },
@@ -26,7 +26,7 @@ export const KINDS = [
   { name: "security", doc: "how identity or authorisation is resolved" },
   { name: "data-isolation", doc: "how tenant- or owner-scoped data is kept scoped" },
   { name: "workflow", doc: "how this project is normally built, tested or shipped" },
-  { name: "invariant", onlyStrength: "enforced", doc: "a rule this project enforces on itself -- only ever paired with strength: enforced, which `onlyStrength` makes a checked column rather than a sentence" },
+  { name: "invariant", onlyStrength: "enforced", doc: "a rule this project enforces on itself -- only ever paired with strength: enforced, which `onlyStrength` makes a checked column rather than a sentence. One a transfer brings is `observed` until something HERE is seen to enforce it" },
   { name: "extension-point", fields: ["pattern"], doc: "sibling implementations sharing a shape: where a new one of that kind goes" },
 ];
 
@@ -80,11 +80,15 @@ export const STATUS = [
 // rule being enforced. `enforced` also needs `enforcedBy` naming a gate the
 // engine can see (src/engineering/candidate.mjs), so a human statement buys
 // `adopted` and only machine evidence buys `enforced`.
+//
+// `carriedAs`: what it is worth on ANOTHER machine -- a gate nobody here has
+// seen enforce anything was observed there, and a decision made there is advice
+// here, until somebody here adopts it (src/knowledge/vocab.mjs's own column).
 export const STRENGTH = [
-  { name: "enforced", claimableByObserver: false, needsGate: true, doc: "a gate, a test or a tool in THIS repository demonstrably enforces it" },
-  { name: "adopted", claimableByObserver: false, needsGate: false, doc: "the team explicitly decided this -- only human acceptance or an explicit engineering command may set it" },
-  { name: "observed", claimableByObserver: true, needsGate: false, doc: "the code consistently does this. Observed is not mandatory" },
-  { name: "suggested", claimableByObserver: true, needsGate: false, doc: "generic engineering advice or a design-pattern recommendation. Never blocks" },
+  { name: "enforced", claimableByObserver: false, needsGate: true, carriedAs: "observed", doc: "a gate, a test or a tool in THIS repository demonstrably enforces it" },
+  { name: "adopted", claimableByObserver: false, needsGate: false, carriedAs: "suggested", doc: "the team explicitly decided this -- only human acceptance or an explicit engineering command may set it" },
+  { name: "observed", claimableByObserver: true, needsGate: false, carriedAs: "observed", doc: "the code consistently does this. Observed is not mandatory" },
+  { name: "suggested", claimableByObserver: true, needsGate: false, carriedAs: "suggested", doc: "generic engineering advice or a design-pattern recommendation. Never blocks" },
 ];
 
 // How much a fact may STEER a coding agent -- the routing policy, as an ordered
@@ -99,14 +103,20 @@ export const STRENGTH = [
 //
 // A binding fact whose scope moved is REVALIDATE before it is anything else:
 // `stale` means re-check, never false -- and never "still binding, unread".
+//
+// One a transfer brought is CARRIED whatever it was there: it is shown as a
+// hint is, its own row says nobody here has confirmed it, and it comes after
+// everything a session here said -- so however much a package brings, it never
+// pushes what this machine knows off a list that shows seven.
 export const ROUTING = [
   { tier: "REVALIDATE", binding: false, minScore: 1, when: (f) => f.status !== "fresh" && !claimableByObserverRow(f.strength), says: "was binding, but what it watches moved or cannot be settled — re-check before relying on it" },
   { tier: "CONSTRAINT", binding: true, minScore: 1, when: (f) => f.strength === "enforced" && f.confidence === "certain", says: "hard constraint — a gate in this repository enforces it" },
   { tier: "CLAIMED_GATE", binding: false, minScore: 1, when: (f) => f.strength === "enforced", says: "a gate is named but only one session has seen it — confirm the gate before treating it as hard" },
   { tier: "CONVENTION", binding: true, minScore: 1, when: (f) => f.strength === "adopted", says: "project convention — the team decided this; follow it unless told otherwise" },
   { tier: "CONTEXT", binding: false, minScore: 1, when: (f) => f.strength === "observed" && f.confidence === "certain" && f.status === "fresh", says: "strong context — the code consistently does this; not mandatory" },
-  { tier: "HINT", binding: false, minScore: 3, when: (f) => f.strength === "observed", says: "hint only — seen, not settled; never a rule" },
-  { tier: "ADVICE", binding: false, minScore: 3, when: (f) => f.strength === "suggested", says: "recommendation — generic advice, never blocks" },
+  { tier: "HINT", binding: false, minScore: 3, when: (f) => f.strength === "observed" && !isImported(f), says: "hint only — seen, not settled; never a rule" },
+  { tier: "ADVICE", binding: false, minScore: 3, when: (f) => f.strength === "suggested" && !isImported(f), says: "recommendation — generic advice, never blocks" },
+  { tier: "CARRIED", binding: false, minScore: 3, when: (f) => isImported(f), says: "read on another machine and imported — nothing here has confirmed it; never a rule" },
   { tier: "UNROUTED", binding: false, minScore: Infinity, when: () => true, says: "not routed — nothing here can say how far it holds" },
 ];
 
@@ -135,6 +145,9 @@ export const verifiedBy = (source) => BY_SOURCE[source]?.verified === true;
 
 export const sourceRow = (name) => BY_SOURCE[name] ?? null;
 
+// A source only the engine's own door stamps: a candidate typing it is guessing about its own provenance.
+export const stampedOnly = (source) => BY_SOURCE[source]?.stamped === true;
+
 export const routes = (confidence) => BY_CONFIDENCE[confidence]?.routes === true;
 
 // May an AI observer's own candidate claim this strength unescorted? `false`
@@ -147,6 +160,8 @@ function claimableByObserverRow(strength) {
 }
 
 export const needsGate = (strength) => BY_STRENGTH[strength]?.needsGate === true;
+
+export const carriedAs = (strength) => BY_STRENGTH[strength]?.carriedAs ?? null;
 
 export const fieldsOf = (kind) => BY_KIND[kind]?.fields ?? [];
 

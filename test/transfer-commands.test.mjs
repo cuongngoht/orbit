@@ -21,7 +21,9 @@ const gap = () => ({ capability: "stock.view.read", needs: [{ subject: "order.pl
 
 const playbook = (n = 1) => ({ manifest: { ...manifestFor(), engine: ">=0.6.0" }, files: [{ name: "SKILL.md", text: GOOD.replace("Never mark a row", `Never (${n}) mark a row`) }] });
 
-const EVERYTHING = [["architecture", module("orders", "Orders are placed here")], ["architecture", module("billing", "Invoices are made here")], ["knowledge", claim()], ["gaps", gap()], ["skills", playbook(), { version: "1.0.0" }]];
+const practice = (over = {}) => ({ kind: "convention", key: "one-operation-one-file", statement: "Each operation of orders is a file of its own", scope: ["src/orders"], evidence: ["src/orders/place.mjs"], source: "repository", strength: "observed", unknowns: [], ...over });
+
+const EVERYTHING = [["architecture", module("orders", "Orders are placed here")], ["architecture", module("billing", "Invoices are made here")], ["knowledge", claim()], ["gaps", gap()], ["skills", playbook(), { version: "1.0.0" }], ["engineering", practice()]];
 
 const FILE = "/in/project.orbit";
 
@@ -66,8 +68,8 @@ test("`list` says what could leave, what stays and why, and names each record of
   ownersOn(disk).arch.save(makeFact(module("billing", "it lives under /home/alice/work"), { now: () => "2026-12-01T00:00:00.000Z", status: "fresh" }));
   const [before, world] = [bytes(disk), commandWorld(disk, { names: (value) => JSON.stringify(value).includes("/home/alice") })];
   const { answer, says } = await asked(world, "list");
-  assert.deepEqual(answer.categories.map((c) => c.category), ["vocabulary", "architecture", "knowledge", "gaps", "skills"]);
-  assert.deepEqual(answer.categories.slice(1).map((c) => [c.leaves, c.stays.length]), [[1, 1], [1, 0], [0, 0], [0, 0]]);
+  assert.deepEqual(answer.categories.map((c) => c.category), ["vocabulary", "architecture", "knowledge", "gaps", "skills", "engineering"]);
+  assert.deepEqual(answer.categories.slice(1).map((c) => [c.leaves, c.stays.length]), [[1, 1], [1, 0], [0, 0], [0, 0], [0, 0]]);
   assert.match(says, /STAYS [^]* Architecture facts: 1, and each names a folder of this machine\n/);
   assert.match(says, /NEVER +in a package, whatever is asked for:\n +credentials, tokens and sign-ins · approvals, decisions and policies/);
   assert.doesNotMatch(says, /RECORDS/);
@@ -188,7 +190,7 @@ test("`inspect` says what a file is, whose it is and how it compares, and outsid
   const doc = given(disk);
   const { answer, says } = await asked(commandWorld(disk), "inspect", FILE);
   assert.deepEqual([answer.state, answer.package.integrity, answer.package.publisher, answer.package.encryption, answer.about.match.name], ["LOOKED_AT", "VALID", "UNSIGNED", "NONE", "SAME"]);
-  assert.deepEqual(answer.compared.map((c) => [c.category, c.incoming, c.states]), [["architecture", 2, { IDENTICAL: 1, NEW: 1 }], ["knowledge", 1, { IDENTICAL: 1 }], ["gaps", 1, { NEW: 1 }], ["skills", 1, { NEW: 1 }]]);
+  assert.deepEqual(answer.compared.map((c) => [c.category, c.incoming, c.states]), [["architecture", 2, { IDENTICAL: 1, NEW: 1 }], ["knowledge", 1, { IDENTICAL: 1 }], ["gaps", 1, { NEW: 1 }], ["skills", 1, { NEW: 1 }], ["engineering", 1, { NEW: 1 }]]);
   assert.match(says, /PROJECT +MATCH — both checkouts are bound to one project \(prj-b{12}\)/);
   assert.match(says, /NEXT +node <engine>\/cli\/transfer\.mjs import \/in\/project\.orbit\n/);
   const away = await asked(commandWorld(disk, { here: null }), "inspect", FILE);
@@ -243,10 +245,10 @@ test("08, 10: applied, an import says what it wrote and what each draft waits fo
   const { answer, says } = await asked(world, "import", FILE, "--apply", `--plan=${look.answer.plan}`);
   const t = answer.transfer;
   assert.deepEqual([answer.state, answer.resumed, t.stage, t.match, t.strategy], ["IMPORTED", false, "IMPORTED", "SAME", "preserve-local"]);
-  assert.deepEqual(t.came.map((c) => [c.category, c.planned, c.wrote, c.stood]), [["architecture", 2, { add: 2 }, 2], ["knowledge", 1, { add: 1 }, 1], ["gaps", 1, { add: 1 }, 1], ["skills", 1, { add: 1 }, 1]]);
+  assert.deepEqual(t.came.map((c) => [c.category, c.planned, c.wrote, c.stood]), [["architecture", 2, { add: 2 }, 2], ["knowledge", 1, { add: 1 }, 1], ["gaps", 1, { add: 1 }, 1], ["skills", 1, { add: 1 }, 1], ["engineering", 1, { add: 1 }, 1]]);
   assert.deepEqual(t.drafts.map((d) => [d.id, d.status]), [[PLAYBOOK_ID, "IMPORTED_DRAFT"]]);
   assert.match(says, /WROTE +Architecture facts: 2 added — 2 read back/);
-  assert.deepEqual(t.next.map((n) => n.run.replace(/^node <engine>\/cli\//, "").replace(/trf-.*/, "")), ["architecture.mjs ensure", "knowledge.mjs claims --subject=order.place", "knowledge.mjs opportunities", "skill-factory.mjs drafts", "transfer.mjs rollback "]);
+  assert.deepEqual(t.next.map((n) => n.run.replace(/^node <engine>\/cli\//, "").replace(/trf-.*/, "")), ["architecture.mjs ensure", "knowledge.mjs claims --subject=order.place", "knowledge.mjs opportunities", "skill-factory.mjs drafts", "engineering.mjs facts", "transfer.mjs rollback "]);
   assert.deepEqual((await asked(world, "status", t.id)).answer, t, "`status` tells the very same story later");
   const before = bytes(disk);
   const again = await asked(world, "import", FILE, "--apply");
@@ -431,7 +433,7 @@ test("35, 36: taking an import back says what went, and what stays because someb
   const mine = arch.all().find((f) => f.key === "src/orders");
   arch.save(makeFact(module("orders", "read here since"), { now: () => "2026-12-23T10:00:00.000Z", status: "fresh" }));
   const { answer, says } = await asked(world, "rollback", id);
-  assert.deepEqual([answer.stage, answer.came.map((c) => [c.category, c.undone, c.stayed.length])], ["ROLLED_BACK", [["architecture", 1, 1], ["knowledge", 1, 0], ["gaps", 1, 0], ["skills", 1, 0]]]);
+  assert.deepEqual([answer.stage, answer.came.map((c) => [c.category, c.undone, c.stayed.length])], ["ROLLED_BACK", [["architecture", 1, 1], ["knowledge", 1, 0], ["gaps", 1, 0], ["skills", 1, 0], ["engineering", 1, 0]]]);
   assert.match(says, /TAKEN BACK +Architecture facts: 1, as before the import/);
   assert.match(says, /STILL HERE +Architecture facts: 1\n +Orders are placed here\n +it was changed here after the import/);
   assert.doesNotMatch(says, /WROTE|read back/, "what it once wrote is not what it came to");
@@ -456,7 +458,7 @@ test("an account is what the journal says, and says so where the journal or the 
   const kept = disk.read(plan);
   disk.write(plan, "{ torn");
   const { answer, says } = await asked(world, "status", id);
-  assert.deepEqual([answer.stage, answer.came, answer.compared.length], ["IMPORTED", [], 4]);
+  assert.deepEqual([answer.stage, answer.came, answer.compared.length], ["IMPORTED", [], 5]);
   assert.match(says, /DAMAGED[^]*the plan trf-[0-9a-f]{12} was made from is missing or damaged/);
   assert.equal((await refusal(world, "rollback", id)).code, "TRANSFER_UNREADABLE");
   assert.equal(disk.read(plan), "{ torn", "and it is left as it is");
@@ -476,8 +478,8 @@ test("`history` is every transfer in the order they were begun, and says when th
   await asked(commandWorld(disk, { io: at("2026-12-23T09:00:00.000Z") }), "import", FILE, "--apply");
   await asked(commandWorld(disk, { io: at("2026-12-24T09:00:00.000Z") }), "export", "--all", "--drafts", "--apply");
   const { answer, says } = await asked(commandWorld(disk), "history");
-  assert.deepEqual(answer.transfers.map((t) => [t.stage, t.at.slice(0, 10), t.records]), [["IMPORTED", "2026-12-23", 5], ["EXPORTED", "2026-12-24", 5]]);
-  assert.match(says, /IMPORTED +pkg-[0-9a-f]{12} +5\n +trf-[0-9a-f]{12} {2}2026-12-24 09:00 +EXPORTED/);
+  assert.deepEqual(answer.transfers.map((t) => [t.stage, t.at.slice(0, 10), t.records]), [["IMPORTED", "2026-12-23", 6], ["EXPORTED", "2026-12-24", 6]]);
+  assert.match(says, /IMPORTED +pkg-[0-9a-f]{12} +6\n +trf-[0-9a-f]{12} {2}2026-12-24 09:00 +EXPORTED/);
 });
 
 test("40: nothing of what a machine or a person is ever leaves: its registry, its journals, its decisions, its settings", async () => {

@@ -100,6 +100,10 @@ const CLAIMS = [
   { subject: "refund", relation: "requires-capability", object: "ledger.inspect", because: "a refund is proved in the ledger", source: "repository", strength: "observed", evidence: ["src/orders/refund.mjs"], scope: ["src/orders"] },
 ];
 
+const PRACTICES = [
+  { kind: "convention", key: "one-operation-one-file", statement: "Each operation of orders is a file of its own — mỗi thao tác một tệp", scope: ["src/orders"], evidence: ["src/orders/create.mjs", "src/orders/refund.mjs"], source: "repository", strength: "observed", because: "create and refund are each one file" },
+];
+
 const PROVIDED = (capability) => ({ capability, outcome: "provided", met: true, status: "selected", provider: { kind: "builtin", id: "orbit", key: "orbit:x", ownership: "plugin" }, why: "Orbit provides it" });
 
 const lines = (machine, name, rows) => ((file) => (writeFileSync(file, rows.map((r) => JSON.stringify(r)).join("\n")), file))(join(machine.home, name));
@@ -115,6 +119,7 @@ export async function worked(machine) {
   said(machine, "architecture", ["record", lines(machine, "facts.jsonl", FACTS)]);
   said(machine, "knowledge", ["record", lines(machine, "claims.jsonl", CLAIMS)]);
   said(machine, "knowledge", ["verify", "--subject=refund", "--purpose=verification"]);
+  said(machine, "engineering", ["record", lines(machine, "practices.jsonl", PRACTICES)]);
   await registeredOn(machine);
   return machine;
 }

@@ -8,6 +8,7 @@
 // field in.
 import { constraintFindings, missingFindings } from "../constraints.mjs";
 import { short } from "../hash.mjs";
+import { revisionOf } from "../portable.mjs";
 import { scrubEngineering } from "../scrub.mjs";
 import { FACT_FIELDS, REQUIRED, STAMPED, allowedOn, misplacedOn } from "./fields.mjs";
 import { KIND_NAMES, kindsWith, verifiedBy } from "./vocab.mjs";
@@ -18,6 +19,12 @@ export const MODEL_VERSION = 1;
 // from the subject rather than from the wording is what lets a rescan rewrite a
 // file instead of leaving the old sentence beside the new one.
 export const factId = (f) => `eng-${f.kind}-${short(`${f.kind}\u0000${f.key}`)}`;
+
+// What a fact IS, as one hash. `status` is re-measured by `engineering ensure` (freshen.mjs), so it says nothing about
+// whether anybody touched the fact.
+export const VOLATILE = ["status"];
+
+export const revision = (fact) => revisionOf(fact, VOLATILE);
 
 // `required` is a parameter because a CANDIDATE owes less than a fact does:
 // src/engineering/candidate.mjs passes a list without `confidence`, which the

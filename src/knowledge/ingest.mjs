@@ -14,6 +14,7 @@
 // `origin`) comes through here too, and is stamped with none of it: nobody here
 // read it, so it has no commit and no fingerprint of ours, moves no baseline,
 // and its status is what it was read from THERE against this tree.
+import { established, movedFrom, withdrawal } from "../memory/carried.mjs";
 import { evidenceOf } from "../memory/evidence.mjs";
 import { JOURNAL_VERSION, pendingResult, readOnce } from "../memory/journal.mjs";
 import { Refused } from "../errors.mjs";
@@ -22,8 +23,7 @@ import { sha } from "../hash.mjs";
 import { isImported, leftAlone, revisionOf } from "../portable.mjs";
 import { scrubKnowledge } from "../scrub.mjs";
 import { claimId, makeClaim, watched } from "./model.mjs";
-import { established, reconcile } from "./reconcile.mjs";
-import { WITHDRAWN } from "./replay.mjs";
+import { reconcile } from "./reconcile.mjs";
 
 export { JOURNAL_VERSION };
 export const MAX_CLAIMS = 4096;
@@ -58,12 +58,12 @@ const reading = (ctx) => ({ ...ctx, know: readOnce(ctx.know, "journalLines", "cl
 function one(ctx, candidate, stamps, opts) {
   recoverPending(ctx, claimId(candidate));
   const existing = ctx.know.find(claimId(candidate));
-  if (opts.expected && movedFrom(ctx, claimId(candidate), existing, opts.expected)) return { outcome: "kept", claim: null, finding: null };
+  if (opts.expected && movedFrom(memoryOf(ctx.know), claimId(candidate), existing, opts.expected)) return { outcome: "kept", claim: null, finding: null };
   return reconciled(ctx, candidate, existing, stamps, opts);
 }
 
-// No longer what the plan saw -- or a file under its name that nothing here can read, which no plan was made over.
-const movedFrom = (ctx, id, existing, expected) => revisionOf(existing) !== expected.get(id) || (existing === null && ctx.know.has(id));
+// This memory, in the words src/memory/carried.mjs asks for one.
+export const memoryOf = (know) => ({ field: "claimId", lines: know.journalLines, find: know.find, has: know.has, revision: (claim) => revisionOf(claim) });
 
 function reconciled(ctx, candidate, existing, stamps, opts) {
   const evidence = isImported(candidate) ? null : evidenceOf(candidate, stamped(candidate, stamps), candidate.seenBy, established(existing));
@@ -132,6 +132,11 @@ function recoverPending(ctx, id) {
   if (result) ctx.know.save(result);
 }
 
+// The same for claims nobody is recording now: the journal says what a write came to before the store does, so one that
+// was cut short between the two is finished before anybody asks what stands. Left as it was, an import taken back there
+// would be brought back by the next session to record that claim.
+export const recover = (ctx, ids) => ctx.know.transact(() => ((locked) => ids.forEach((id) => recoverPending(locked, id)))(reading(ctx)));
+
 // ---- an import taken back ------------------------------------------------------------------------------------------
 //
 // By the transfer that made it, and no further than it went: each claim is put back as it stood before -- an earlier
@@ -144,10 +149,13 @@ export function withdraw(ctx, steps, opts = {}) {
   return ctx.know.transact(() => ((locked) => steps.map((s) => withdrawn(locked, s, { ...opts, at })))(reading(ctx)));
 }
 
-const withdrawn = (ctx, step, opts) => leftAlone(ctx.know.find(step.id), step) ?? putBack(ctx, step, opts);
+function withdrawn(ctx, step, opts) {
+  recoverPending(ctx, step.id);
+  return leftAlone(ctx.know.find(step.id), step) ?? putBack(ctx, step, opts);
+}
 
 function putBack(ctx, { id, image }, opts) {
-  ctx.know.journal({ v: JOURNAL_VERSION, at: opts.at, claimId: id, outcome: WITHDRAWN, human: false, sequence: ctx.know.next(), result: image ?? null, ...(opts.operation ? { operation: opts.operation } : {}) });
+  ctx.know.journal(withdrawal("claimId", { id, image }, { ...opts, sequence: ctx.know.next() }));
   if (image) ctx.know.save(image);
   if (!image) ctx.know.remove(id);
   return { id, reverted: true };

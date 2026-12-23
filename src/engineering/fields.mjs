@@ -8,6 +8,7 @@
 // (src/engineering/reconcile.mjs) from how many independent sessions actually
 // supplied evidence. A candidate that carries either is a candidate that is
 // guessing, and an unknown field is already a finding.
+import { ORIGIN_FIELD } from "../portable.mjs";
 import { CONFIDENCE_NAMES, KIND_NAMES, SOURCE_NAMES, STATUS_NAMES, STRENGTH_NAMES, fieldsOf } from "./vocab.mjs";
 
 // Every fact carries these, whatever its kind.
@@ -30,6 +31,7 @@ export const COMMON_FIELDS = {
   lastSeenBy: { type: "object", doc: "{ host, at } of the most recent session that confirmed this fact. Stamped, so a reader can date the last confirmation." },
   enforcedBy: { type: "array", items: { type: "string" }, minItems: 1, doc: "The tracked gate or test that enforces this -- required for `enforced`, and checked: every path must be tracked and be a gate the architecture facts cite, or the source must be `test-suite`." },
   adoptedBy: { type: "object", doc: "{ host, at } of the explicit human record that set this strength. Stamped by reconciliation, never supplied." },
+  origin: ORIGIN_FIELD,
   at: { type: "string", doc: "When it was recorded. Stamped by the store, not asked for." },
   commit: { type: "string", doc: "The source commit it was recorded against. Structural -- never masked, or nothing could date it." },
 };
@@ -47,7 +49,7 @@ export const FACT_FIELDS = { ...COMMON_FIELDS, ...KIND_FIELDS };
 // candidate that carries them is a candidate that is guessing. `id` is here
 // because it is DERIVED from kind and key: a candidate naming its own id could
 // name any other fact's, and overwrite it.
-export const STAMPED = ["id", "at", "commit", "status", "fingerprint", "support", "lastSeenBy", "adoptedBy"];
+export const STAMPED = ["id", "at", "commit", "status", "fingerprint", "support", "lastSeenBy", "adoptedBy", "origin"];
 
 export const REQUIRED = ["kind", "key", "statement", "scope", "evidence", "source", "confidence", "strength"];
 

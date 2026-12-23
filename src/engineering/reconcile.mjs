@@ -36,36 +36,71 @@
 // The first two rules -- what confidence is, and how sessions are counted --
 // live in src/memory/support.mjs, because project knowledge (src/knowledge/)
 // reconciles its claims by the very same ones. Both consumers import them directly.
-import { KEEP_SESSIONS, NO_SUPPORT, counted, derive, settled, supportOf } from "../memory/support.mjs";
+//
+// Three rows are about ANOTHER MACHINE'S word (0.7.0, ADR 0066), as they are for
+// a claim, and what such a fact counts for is one leaf for both
+// (src/memory/carried.mjs). It is kept with no session behind it, however often
+// it is carried here (`imported`); it never touches what a session here
+// established (`kept`) -- unless a PERSON put it in that one's place, which is
+// the one thing about a fact's wording anybody can decide here; and the first
+// session that sees the subject for itself takes it over from the start, in its
+// own words (`localize`). Taken over in the package's words, a sentence nobody
+// here wrote would be made certain by sessions that only met its subject.
+import { carriedIn, disputed, established } from "../memory/carried.mjs";
+import { NO_SUPPORT, counted, settled, supportOf } from "../memory/support.mjs";
+import { isImported } from "../portable.mjs";
 import { claimableByObserver } from "./vocab.mjs";
 import { credited } from "../memory/evidence.mjs";
 
+export const OUTCOMES = ["kept", "imported", "contradict", "new", "localize", "adopt", "confirm", "extend"];
 
-export const OUTCOMES = ["contradict", "new", "adopt", "confirm", "extend"];
-
+// `credits`: this row counts the candidate's session for the fact.
 const RULES = [
   {
+    outcome: "kept",
+    credits: false,
+    when: (c, existing, opts) => isImported(c) && established(existing) !== null && !opts.human,
+    result: () => ({ outcome: "kept", fact: null, finding: null }),
+  },
+  {
+    outcome: "imported",
+    credits: false,
+    when: (c) => isImported(c),
+    result: (c, existing) => ({ outcome: "imported", fact: carriedIn(c, existing), finding: null }),
+  },
+  {
     outcome: "contradict",
+    credits: false,
     when: (c, existing) => Boolean(c.contradicts) && existing != null,
     result: contradicted,
   },
   {
     outcome: "new",
+    credits: true,
     when: (c, existing) => existing == null,
-    result: fresh,
+    result: (c) => fresh("new", c, NO_SUPPORT),
+  },
+  {
+    outcome: "localize",
+    credits: true,
+    when: (c, existing) => isImported(existing),
+    result: (c, existing) => fresh("localize", { ...c, unknowns: [...(c.unknowns ?? []), ...worded(c, existing)] }, disputed(existing)),
   },
   {
     outcome: "adopt",
+    credits: true,
     when: (c, existing, opts) => Boolean(opts.human) && c.strength !== existing.strength,
     result: adopted,
   },
   {
     outcome: "confirm",
+    credits: true,
     when: (c, existing) => sameEvidence(c.evidence, existing.evidence),
     result: (c, existing) => merged("confirm", existing, c, existing.evidence),
   },
   {
     outcome: "extend",
+    credits: true,
     when: () => true,
     result: (c, existing) => merged("extend", existing, c, union(existing.evidence, c.evidence)),
   },
@@ -73,21 +108,25 @@ const RULES = [
 
 export function reconcile(candidate, existing, opts = {}) {
   const row = RULES.find((r) => r.when(candidate, existing, opts));
-  return evidenceDecision(row.result(candidate, existing, opts), candidate, existing, opts);
+  const decision = row.result(candidate, existing, opts);
+  return row.credits && opts.evidence ? evidenceDecision(decision, candidate, established(existing), opts) : decision;
 }
 
 function evidenceDecision(decision, candidate, existing, opts) {
-  if (!opts.evidence || decision.outcome === "contradict") return decision;
   const support = credited(existing, decision.fact.support, candidate.seenBy, opts.evidence);
   return { ...decision, fact: settled(decision.fact, support, decision.fact.because) };
 }
 
-function fresh(c) {
+function fresh(outcome, c, standing) {
   const { seenBy, contradicts: _contradicts, ...rest } = c;
-  const support = counted({ ...NO_SUPPORT, examples: (rest.evidence ?? []).length }, seenBy, "seen");
+  const support = counted({ ...standing, examples: (rest.evidence ?? []).length }, seenBy, "seen");
   const fact = settled({ ...rest, lastSeenBy: seenBy, ...adoption(rest, seenBy) }, support, rest.because);
-  return { outcome: "new", fact, finding: null };
+  return { outcome, fact, finding: null };
 }
+
+// One subject has one fact, so what the other machine had said of it in other words is not kept as one: it is said on
+// the fact that takes its place, as what nothing here has settled.
+const worded = (c, existing) => (c.statement === existing.statement ? [] : [`on the machine it was first imported from this read "${existing.statement}" (${existing.origin.strength} there) — nothing here has settled which wording holds`]);
 
 // A strength only a person may set is dated to that person's record.
 const adoption = (fact, seenBy) => (claimableByObserver(fact.strength) ? {} : { adoptedBy: seenBy });

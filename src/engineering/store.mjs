@@ -9,6 +9,8 @@
 import { Refused } from "../errors.mjs";
 import { join } from "node:path";
 import { writeAtomic } from "../store/atomic.mjs";
+import { factFiles } from "../store/fact-room.mjs";
+import { appendLine } from "../store/lines.mjs";
 import { withLock } from "../store/lock.mjs";
 import { emptyModel, usableModel } from "./model.mjs";
 
@@ -37,39 +39,12 @@ function transact(c, fn) {
   return withLock(c.paths.state, fn, c.io);
 }
 
-const factApi = (c) => ({
-  all: () => allFacts(c),
-  find: (id) => allFacts(c).find((f) => f.id === id) ?? null,
-  save: (fact) => writeAtomic(factFile(c, fact.id), `${JSON.stringify(fact, null, 2)}\n`, c.io),
+function factApi(c) {
+  const files = factFiles(c);
   // The one write that is NOT reconciliation: freshness re-measured, and only
   // `status` moves. Everything a person or an observer decided stays byte for
   // byte what it was -- src/engineering/freshen.mjs is its only caller.
-  restamp: (fact, status) => writeAtomic(factFile(c, fact.id), `${JSON.stringify({ ...fact, status }, null, 2)}\n`, c.io),
-  remove: (id) => removeFact(c, id),
-});
-
-const factFile = (c, id) => join(c.paths.facts, `${id}.json`);
-
-// Reading never creates. A project nobody has analysed yet leaves nothing
-// behind.
-function allFacts(c) {
-  const files = c.io.list(c.paths.facts).filter((n) => n.endsWith(".json"));
-  return files.map((n) => oneFact(c, n)).filter(Boolean);
-}
-
-// A fact this tool cannot read is REPORTED and left exactly as it is, never
-// rewritten and never deleted -- src/architecture/store.mjs's same rule.
-function oneFact(c, name) {
-  const fact = parsed(c.io.read(join(c.paths.facts, name)));
-  if (!fact) c.io.note({ kind: "unreadable-fact", say: `${name} is not in the shape this tool writes — it is left exactly as it is, and nothing here reads it` });
-  return fact;
-}
-
-function removeFact(c, id) {
-  const file = factFile(c, id);
-  if (!c.io.exists(file)) return false;
-  c.io.removeFile(file);
-  return true;
+  return { ...files, restamp: (fact, status) => files.save({ ...fact, status }) };
 }
 
 const stateApi = (c) => ({
@@ -114,7 +89,7 @@ const logApi = (c) => ({
   observations: () => readLines(c, c.paths.observations),
   journal: (line) => journaled(c, line),
   findings: () => readLines(c, c.paths.findings),
-  addFinding: (f) => c.io.append(join(c.paths.findings, `${c.io.host}.jsonl`), `${JSON.stringify({ at: c.io.now(), host: c.io.host, ...f })}\n`),
+  addFinding: (f) => appendLine(c.io, join(c.paths.findings, `${c.io.host}.jsonl`), { at: c.io.now(), host: c.io.host, ...f }),
 });
 
 // A machine-written line, torn: dropped, and the file survives -- the opposite
@@ -134,7 +109,7 @@ function parsed(text) {
 }
 
 function journaled(c, line) {
-  c.io.append(join(c.paths.observations, `${c.io.host}.jsonl`), `${JSON.stringify(line)}\n`);
+  appendLine(c.io, join(c.paths.observations, `${c.io.host}.jsonl`), line);
 }
 
 function checkedWrite(c, model) {

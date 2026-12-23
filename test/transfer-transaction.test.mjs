@@ -3,8 +3,11 @@
 // one finds the disk as it was left -- its locks still held, its line half written. Scenarios 10 and 33 to 37.
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { ingest as practised } from "../src/engineering/ingest.mjs";
+import { compared } from "../src/engineering/replay.mjs";
 import { claimId } from "../src/knowledge/model.mjs";
 import { ingest } from "../src/knowledge/ingest.mjs";
+import { replayed } from "../src/knowledge/replay.mjs";
 import { makeFact } from "../src/architecture/model.mjs";
 import { importedBy, takenBackBy, unfinishedIn } from "../src/transfer/apply.mjs";
 import { outcomesOf, stageOf } from "../src/transfer/journal.mjs";
@@ -22,6 +25,8 @@ const claim = (over = {}) => ({ subject: "order.place", relation: "causes", obje
 
 const gap = (because, over = {}) => ({ capability: "stock.view.read", needs: [{ subject: "order.place", consequence: "stock.reserved", observation: "stock.view", context: {}, conditional: false, because, by: "claim", ...over }] });
 
+const practice = (name, statement, over = {}) => ({ kind: "convention", key: name, statement, scope: ["src/orders"], evidence: ["src/orders/place.mjs"], source: "repository", strength: "observed", unknowns: [], ...over });
+
 const playbook = (n) => ({ manifest: { ...manifestFor(), engine: ">=0.6.0" }, files: [{ name: "SKILL.md", text: GOOD.replace("Never mark a row", `Never (${n}) mark a row`) }] });
 
 const by = (owners, category) => owners.providers.find((p) => p.category === category);
@@ -34,6 +39,7 @@ const EARLIER = [
   ["gaps", gap([claimId(claim({ object: "mail.sent" }))])],
   ["skills", playbook(1), () => ({ version: "1.0.0" })],
   ["vocabulary", { id: "guards", role: "observation", cardinality: "one", doc: "an earlier meaning" }],
+  ["engineering", practice("one-operation-one-file", "Each operation is a file, an earlier reading"), () => ({ scopes: { "src/orders": HASH } })],
 ];
 
 const LATER = [
@@ -48,6 +54,9 @@ const LATER = [
   ["skills", playbook(2), () => ({ version: "1.1.0" })],
   ["vocabulary", { id: "watches", role: "observation", cardinality: "many", doc: "what looks at it" }],
   ["vocabulary", { id: "guards", role: "observation", cardinality: "many", doc: "another meaning" }],
+  ["engineering", practice("one-operation-one-file", "Each operation of orders is a file of its own"), readFrom],
+  ["engineering", practice("no-shared-state", "Nothing here keeps state between two orders", { strength: "adopted", source: "human-declared-memory" }), readFrom],
+  ["engineering", practice("errors-are-typed", "An error carries the word it is known by"), readFrom],
 ];
 
 const packageOf = (owners, records) => packageHolding(records.map(([category, value, origin]) => [by(owners, category), value, origin?.(owners, value) ?? {}]), { meta: { architecture: { scanned: true } } });
@@ -58,6 +67,7 @@ function destination() {
   const owners = ownersOn(disk);
   owners.arch.save(makeFact(module("billing", "what this machine reads there itself"), { now: () => "2026-12-01T00:00:00.000Z", status: "fresh" }));
   ingest({ ...owners.world, now: () => "2026-12-02T00:00:00.000Z" }, [claim({ subject: "stock.reserved", relation: "made-with", object: "stock.table", evidence: ["src/stock/reserve.mjs"] })], { seenBy: { host: "laptop-b", at: "2026-12-02T00:00:00.000Z" } });
+  practised(owners.building, [practice("errors-are-typed", "Errors here are strings")], { seenBy: { host: "laptop-b", at: "2026-12-02T00:00:00.000Z" } });
   carriedOut(disk, packageOf(owners, EARLIER), "preserve-local");
   return disk;
 }
@@ -67,7 +77,14 @@ const BATCH = 2;
 
 const carriedOut = (io, doc, strategy) => ((owners) => importedBy(owners.t, owners.providers, { ...bringing(owners.providers, doc, { strategy }), batch: BATCH }))(ownersOn(io));
 
-const copyOf = (disk) => ((copy) => (disk.files.forEach((v, k) => copy.files.set(k, v)), disk.dirs.forEach((d) => copy.dirs.add(d)), copy))(diskOf());
+// The same disk again, with the time each thing on it was made: a dead session's lock is as old on the copy as it was.
+function copyOf(disk) {
+  const copy = diskOf({ nowMs: disk.state.nowMs });
+  disk.files.forEach((text, path) => copy.files.set(path, text));
+  disk.dirs.forEach((path) => copy.dirs.add(path));
+  disk.state.mtimes.forEach((at, path) => copy.state.mtimes.set(path, at));
+  return copy;
+}
 
 const stands = (io) => ownersOn(io).stands();
 
@@ -100,6 +117,23 @@ const stagesIn = (io) => ((t) => t.list().map((id) => stageOf(t.fold(id)).name))
 
 const takenBack = (io, id) => ((owners) => takenBackBy(owners.t, owners.providers, id, "terminal"))(ownersOn(io));
 
+// Where a journal, played again from its first line, does not end where its store does: the ids it is about.
+function astray(io) {
+  const { know, eng } = ownersOn(io);
+  const [said, stored] = [replayed(know.journalLines()), new Map(know.all().map((c) => [c.id, c]))];
+  const word = (c) => JSON.stringify(c && [c.source, c.strength, c.confidence, c.support.sessions, c.support.against]);
+  return [...[...new Set([...said.keys(), ...stored.keys()])].filter((id) => word(said.get(id)) !== word(stored.get(id))), ...compared(eng.all(), eng.observations()).filter((r) => r.state !== "same").map((r) => r.id)];
+}
+
+// What a session on this machine records of the very things the package was about.
+function recordedHere(io) {
+  const { world, building } = ownersOn(io);
+  const seen = { seenBy: { host: "laptop-b", at: "2026-12-24T00:00:00.000Z" } };
+  ingest(world, [claim(), claim({ object: "mail.sent" }), claim({ object: "audit.written" })], seen);
+  practised(building, [practice("no-shared-state", "Nothing is kept between two orders"), practice("errors-are-typed", "Errors here are strings")], seen);
+  return stands(io);
+}
+
 const newestOf = (io, before) => ownersOn(io).t.list().find((id) => !ownersOn(before).t.exists(id)) ?? null;
 
 // ---- 33: killed at every write -----------------------------------------------------------------------------------------
@@ -128,13 +162,18 @@ for (const strategy of ["preserve-local", "merge", "replace"]) {
     assert.ok(tally.deaths >= life.writes + life.appends.length - 2 && tally.resumed > life.writes / 2, JSON.stringify({ writes: life.writes, ...tally }));
   });
 
-  test(`33, 35: \`${strategy}\`, killed at any write at all and taken back, leaves every room as it was found`, () => {
+  test(`33, 35: \`${strategy}\`, killed at any write at all and taken back, leaves every room as it was found, and nothing the next session would act on`, () => {
+    const never = recordedHere(copyOf(before));
     for (const death of deaths(lifeOf(before, bring))) {
       const { disk } = cutShort(before, bring, death);
       const id = newestOf(disk, before);
       if (id) takenBack(disk, id);
       assert.deepEqual(stands(disk), was, death.at);
       assert.equal(unfinishedIn(ownersOn(disk).t), null, death.at);
+      assert.deepEqual(astray(disk), [], `${death.at}: a journal says what the store does`);
+      assert.deepEqual(recordedHere(copyOf(disk)), never, `${death.at}: what is recorded here next stands as if nothing had ever come`);
+      bring(disk);
+      assert.deepEqual(stands(disk), wanted, `${death.at}: and the same package comes in whole again`);
     }
   });
 

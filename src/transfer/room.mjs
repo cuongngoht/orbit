@@ -20,6 +20,7 @@ import { Blocked } from "../errors.mjs";
 import { contained } from "../project/boundary.mjs";
 import { moveRetried } from "../store/atomic.mjs";
 import { checkedId } from "../store/id.mjs";
+import { appendLine } from "../store/lines.mjs";
 import { withLock } from "../store/lock.mjs";
 import { refused } from "./guard.mjs";
 import { foldOf, isLine, stageOf } from "./journal.mjs";
@@ -109,15 +110,8 @@ function placed(c, dir, { to, names }) {
 
 function appended(c, file, kind, record) {
   const line = { at: c.io.now(), kind, ...Object.fromEntries(LINES[kind].filter((k) => record[k] !== undefined).map((k) => [k, record[k]])) };
-  const text = `${torn(c, file) ? "\n" : ""}${JSON.stringify(line)}\n`;
-  c.io.append(file, text);
-  return { line: JSON.parse(JSON.stringify(line)), bytes: Buffer.byteLength(text) };
+  return { bytes: appendLine(c.io, file, line), line: JSON.parse(JSON.stringify(line)) };
 }
-
-const NEWLINE = 10;
-
-// Whether the last writer died in the middle of a line: its last byte says, whatever the length of the rest.
-const torn = (c, file) => ((size) => size > 0 && c.io.readFrom(file, size - 1, 1).buffer[0] !== NEWLINE)(c.io.size(file) ?? 0);
 
 // What a process that died left and nobody needs: a transfer that was never made, and the package of one that is over. One
 // whose journal nobody can read is somebody's to look at, and is left as it is.

@@ -26,6 +26,7 @@
 // established (`kept`), and the first session here that sees the same thing for
 // itself takes it over from the start (`localize`), so nothing another machine
 // counted is ever added to what this one did.
+import { carriedIn, disputed, established } from "../memory/carried.mjs";
 import { NO_SUPPORT, counted, settled, supportOf } from "../memory/support.mjs";
 import { isImported } from "../portable.mjs";
 import { MAX_EVIDENCE } from "./fields.mjs";
@@ -38,7 +39,7 @@ export const OUTCOMES = ["kept", "imported", "contradict", "unfounded", "new", "
 // `credits`: this row counts the candidate's session for the claim.
 const RULES = [
   { outcome: "kept", credits: false, when: (c, existing) => isImported(c) && established(existing) !== null, result: () => ({ outcome: "kept", claim: null, finding: null }) },
-  { outcome: "imported", credits: false, when: (c) => isImported(c), result: landed },
+  { outcome: "imported", credits: false, when: (c) => isImported(c), result: (c, existing) => ({ outcome: "imported", claim: carriedIn(c, existing), finding: null }) },
   { outcome: "contradict", credits: false, when: (c, existing) => Boolean(c.contradicts) && existing != null, result: contradicted },
   { outcome: "unfounded", credits: false, when: (c) => Boolean(c.contradicts), result: unfounded },
   { outcome: "new", credits: true, when: (_c, existing) => existing == null, result: (c) => fresh("new", c, NO_SUPPORT) },
@@ -54,9 +55,6 @@ export function reconcile(candidate, existing, opts = {}) {
   return row.credits && opts.evidence ? evidenceDecision(decision, candidate, established(existing), opts) : decision;
 }
 
-// What sessions HERE built up: nothing, for a claim that is still a package's.
-export const established = (existing) => (existing == null || isImported(existing) ? null : existing);
-
 function evidenceDecision(decision, candidate, existing, opts) {
   const support = credited(existing, decision.claim.support, candidate.seenBy, opts.evidence);
   return { ...decision, claim: settled(decision.claim, support, decision.claim.because) };
@@ -68,16 +66,6 @@ function fresh(outcome, c, standing) {
   const claim = settled({ ...rest, lastSeenBy: seenBy, ...adoption(rest, seenBy) }, support, rest.because);
   return { outcome, claim, finding: null };
 }
-
-function landed(c, existing) {
-  const { seenBy: _seenBy, contradicts: _contradicts, ...rest } = c;
-  const claim = settled(rest, { ...disputed(existing), examples: (rest.evidence ?? []).length }, rest.because);
-  return { outcome: "imported", claim, finding: null };
-}
-
-// What sessions here said AGAINST a claim outlives where the claim came from: they saw it, and neither a newer package
-// nor the first session to agree answers them.
-const disputed = (existing) => (existing == null ? NO_SUPPORT : ((s) => ({ ...NO_SUPPORT, against: s.against, contested: s.contested }))(supportOf(existing)));
 
 // A strength only a person may set is dated to that person's record.
 const adoption = (claim, seenBy) => (claimableByObserver(claim.strength) ? {} : { adoptedBy: seenBy });

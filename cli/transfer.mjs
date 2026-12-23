@@ -1,7 +1,7 @@
 #!/usr/bin/env node
-// MOVE WHAT THIS PROJECT LEARNED to another machine, as one file: its architecture, its knowledge and the gaps in it, and
-// the playbooks generated for it. Never a credential, an approval, a session or a policy -- what is true of a machine or
-// of a person stays with them.
+// MOVE WHAT THIS PROJECT LEARNED to another machine, as one file: its architecture, its knowledge and the gaps in it, the
+// playbooks generated for it, and how it builds code. Never a credential, an approval, a session or a policy -- what is
+// true of a machine or of a person stays with them.
 //
 //   node transfer.mjs list [--only=<categories>] [--drafts]
 //                                     what is kept here that could leave, and what stays and why. With --only, every
@@ -28,7 +28,7 @@
 //   node transfer.mjs rollback <transfer>
 //                                     take back what an import wrote and nobody has changed since
 //
-// Categories: architecture, knowledge, gaps, skills. Every command takes --json.
+// Categories: architecture, knowledge, gaps, skills, engineering. Every command takes --json.
 //
 // Strategies: preserve-local (the default) adds what is missing and refreshes only what an earlier import brought · skip
 // adds only what is missing and fresh · merge also keeps what the two sides disagree about, beside each other · review

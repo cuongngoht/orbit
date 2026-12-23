@@ -57,7 +57,7 @@ test("01, 08, 10, 31, 32, 35, 37 to 41: everything one machine learned goes to a
   assert.deepEqual(keptBy(w.a), beforeA, "a preview writes nothing");
   const sent = answered(w.a, "export", "--all", `--output=${w.room}`, "--apply");
   assert.deepEqual([sent.state, sent.package.id, sent.package.bytes], ["WRITTEN", look.package.id, look.package.bytes]);
-  assert.deepEqual(Object.fromEntries(sent.categories.map((c) => [c.category, c.leaves])), { vocabulary: 0, architecture: 4, knowledge: 2, gaps: 1, skills: 1 });
+  assert.deepEqual(Object.fromEntries(sent.categories.map((c) => [c.category, c.leaves])), { vocabulary: 0, architecture: 4, knowledge: 2, gaps: 1, skills: 1, engineering: 1 });
   assert.equal(statSync(sent.path).mode & 0o777, 0o600);
 
   // 31, 32, 40: what is in it is the project's, spelled the one way every system spells it, and nobody's machine
@@ -76,11 +76,12 @@ test("01, 08, 10, 31, 32, 35, 37 to 41: everything one machine learned goes to a
 
   // 08: and then it is brought in, as it was shown
   const done = answered(w.b, "import", sent.path, "--apply", `--plan=${preview.plan}`);
-  assert.deepEqual(done.transfer.came.map((c) => [c.category, c.stood]), [["architecture", 4], ["knowledge", 2], ["gaps", 1], ["skills", 1]]);
+  assert.deepEqual(done.transfer.came.map((c) => [c.category, c.stood]), [["architecture", 4], ["knowledge", 2], ["gaps", 1], ["skills", 1], ["engineering", 1]]);
   assert.match(facts(w.b), /fresh +possible +stack[^]*/, "usable at once, never more than possible, and fresh where what it was read from is what is here");
   assert.match(facts(w.b), /unknown +possible +node +Billing writes the invoice — hoá đơn/, "what the first machine never measured, it cannot say of itself");
   assert.doesNotMatch(facts(w.b), / certain /);
   assert.match(w.b.cli("knowledge", ["claims", "--subject=orders"]).stdout, /calls[^]*billing/);
+  assert.match(w.b.cli("engineering", ["recall", "--for=add an operation to orders"]).stdout, /CARRIED[^]*mỗi thao tác một tệp/, "what the other machine knew of how this is built is offered to a task here, as what it is");
 
   // 38, 39: nothing of it was registered, activated, decided or asked about
   const [room] = readdirSync(w.b.store).filter((name) => existsSync(join(w.b.store, name, "generated-skills"))).map((name) => join(w.b.store, name));
@@ -127,8 +128,8 @@ test("09, 11, 13, 27 to 30: on a machine that has worked on another branch, what
   const { rows, compared } = answered(w.b, "import", path);
   const orders = rows.find((r) => r.label === "Orders places and refunds what a customer buys");
   assert.deepEqual([orders.state, orders.action, orders.here], ["CONFLICT", null, "Orders are only placed here"]);
-  assert.deepEqual(rows.filter((r) => r.state === "MISSING_EVIDENCE").map((r) => [r.label, r.action]), [["refund requires-capability ledger.inspect (everywhere)", null]], "what it was read from is gone from this branch");
-  assert.deepEqual(compared.map((c) => c.category), ["architecture", "knowledge", "gaps", "skills"]);
+  assert.deepEqual(rows.filter((r) => r.state === "MISSING_EVIDENCE").map((r) => [r.label, r.action]), [["refund requires-capability ledger.inspect (everywhere)", null], ["Each operation of orders is a file of its own — mỗi thao tác một tệp", null]], "what they were read from is gone from this branch");
+  assert.deepEqual(compared.map((c) => c.category), ["architecture", "knowledge", "gaps", "skills", "engineering"]);
   const before = facts(w.b);
   transfer(w.b, "import", path, "--apply");
   assert.equal(facts(w.b), before, "nothing the package says of the same thing took its place");

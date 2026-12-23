@@ -9,6 +9,7 @@
 // knows a great deal still answers in a screenful. UNKNOWN is said, never filled.
 import { Refused } from "../../errors.mjs";
 import { words } from "../../learn/args.mjs";
+import { cameFrom, isObservation } from "../../memory/carried.mjs";
 import { isImported } from "../../portable.mjs";
 import { out } from "../../query/format.mjs";
 import { askOf, gathered } from "../gather.mjs";
@@ -104,25 +105,13 @@ function provenance(ctx, claim) {
 
 const keptBy = (claim) => (isImported(claim) ? "a record of the machine it came from" : "a reference the engine stamped");
 
-// What an imported claim was where it was recorded: its provenance there, never its standing here.
-function cameFrom(claim) {
-  if (!isImported(claim)) return [];
-  const o = claim.origin;
-  return [`IMPORTED      ${day(claim.at)} in ${o.package}${o.via ? `, which had it from ${o.via}` : ""}`, `ORIGIN        ${o.source} · ${o.strength}${o.stood ? ` · ${o.stood}` : ""} there — recorded at ${o.commit ?? "no commit recorded"} on ${day(o.at)}`];
-}
-
-const day = (at) => String(at ?? "").slice(0, 10) || "an unknown date";
-
 function meaning(ctx, claim) {
   const relation = relationOf(ctx.parts, claim.relation);
   out(`RELATION      ${relation.declared ? `${relation.role ?? "no role"} · cardinality ${relation.cardinality} · declared by ${relation.from}` : "declared by nobody — kept and shown, derives nothing"}${interpretersOf(ctx.parts, claim.relation).length ? ` · understood by ${interpretersOf(ctx.parts, claim.relation).join(", ")}` : ""}`);
   for (const r of rivalsOf(ctx.know.all(), claim, ctx.parts)) out(`RIVAL         ${said(r)} — ${r.id}`);
-  out(`JOURNAL       ${ctx.know.journalLines().filter((l) => l.claimId === claim.id && observation(l)).length} observation(s) behind it`);
+  out(`JOURNAL       ${ctx.know.journalLines().filter((l) => l.claimId === claim.id && isObservation(l)).length} observation(s) behind it`);
   notKnown(claim);
 }
-
-// A line somebody HERE is behind: a package's own, and one that took a package back, are not observations.
-const observation = (line) => Boolean(line.candidate) && !isImported(line.candidate);
 
 // Printed ALWAYS: a section that vanished when empty would teach a reader that
 // its absence means "everything is known".

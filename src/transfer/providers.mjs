@@ -1,0 +1,73 @@
+// THE CONTRACT every category of a transfer is served through, the one list of who serves what, and the one list of what
+// a record is held to on BOTH sides of a transfer.
+//
+// A provider lives inside the subject that owns its records -- src/architecture/transfer.mjs, src/knowledge/transfer.mjs
+// and so on -- and is built by the composition root (skills/orbit-transfer/bind.mjs), which hands them here. This engine
+// carries records, and decides nothing about one: what may leave, what a record that arrives is worth, whether two agree,
+// and how one is written and taken back are the owner's, through the owner's own rules and the owner's own door.
+//
+//   leaving    list()                every record kept, each with a reason when it stays behind
+//              select(rows, asked)   the ones a request means
+//              serialize(row)        -> { id, value, origin }: what it says, and how it was read
+//   arriving   validate(entry)       -> sentences; any one of them and it is INVALID
+//              compare(entries)      -> { id, state, says, before, ... } for each, reading this store once
+//              plan(row, action)     -> null when the owner takes the action, else why it does not
+//              apply(steps, by)      -> { id, after } or { id, kept }: writes one only while it is still at `before`
+//              verify(steps, by)     -> { id, revision, stands }: is what stands there now this package's record
+//   and back   images(ids)           what stands there before it is written over
+//              revert(steps, by)     -> { id, reverted } or { id, kept }: only while it is still at `after`
+//   about one  idOf(value) · label(value) · paths(value) · needs(value) · has(id)
+//
+// Optional: `applied` and `reverted` (once, after every step: what an owner keeps ABOUT its records), `meta` (one flat
+// fact about the whole category), `reasons` (its own words for what stays behind), `under` (the category it is asked for
+// with) and `projectFree` (its records belong to no project, so one asked for by name may cross).
+import { canonicalJson } from "../hash.mjs";
+import { refused, secretShaped, unsafePath } from "./guard.mjs";
+import { entryFindings } from "./package.mjs";
+import { EXCLUSIONS, LIMITS } from "./vocab.mjs";
+
+export const CONTRACT = Object.freeze(["list", "select", "serialize", "validate", "compare", "plan", "apply", "verify", "images", "revert", "idOf", "label", "paths", "needs", "has"]);
+
+export function providersOf(list) {
+  const broken = list.flatMap((p) => CONTRACT.filter((name) => typeof p[name] !== "function").map((name) => `${p.category}.${name}`));
+  if (broken.length) throw new TypeError(`a transfer provider does not hold to its contract: ${broken.join(", ")}`);
+  return list;
+}
+
+// The categories a person may name: a category that travels with another is not one of its own.
+export const categoriesOf = (providers) => providers.filter((p) => !p.under).map((p) => p.category);
+
+export function chosenBy(providers, names) {
+  if (!names) return providers;
+  const strangers = names.filter((n) => !categoriesOf(providers).includes(n));
+  if (strangers.length) throw refused("CATEGORY_UNKNOWN", `there is no category called that — ask for ${categoriesOf(providers).join(", ")}`);
+  return providers.filter((p) => names.includes(p.category) || names.includes(p.under));
+}
+
+// ---- what a record is held to ------------------------------------------------------------------------------------
+//
+// One list for both directions, so a package this engine writes is one it would open: a record that would be refused on
+// arrival stays behind instead. In order, and the first that fails is the reason -- what a record IS comes before what
+// it says, and a value is looked at only once its owner says it has the shape its owner writes. `names` answers whether
+// a value names a folder of this machine, which only a record that is LEAVING is asked.
+const HELD = [
+  { reason: "not-valid", broken: (p, e) => [...p.validate(e), ...(entryFindings(e).length ? [EXCLUSIONS["not-valid"]] : [])] },
+  { reason: "not-valid", broken: (p, e) => (p.idOf(e.value) === e.id ? [] : ["its id is not the one its content has"]) },
+  { reason: "secret-shaped", broken: (p, e) => said("secret-shaped", secretShaped(e.value)) },
+  { reason: "names-this-machine", broken: (p, e, names) => said("names-this-machine", names(e.value)) },
+  { reason: "unsafe-path", broken: (p, e) => said("unsafe-path", p.paths(e.value).some(unsafePath)) },
+  { reason: "too-large", broken: (p, e) => said("too-large", canonicalJson(e).length > LIMITS.entryBytes) },
+];
+
+const said = (reason, broken) => (broken ? [EXCLUSIONS[reason]] : []);
+
+const NAMES_NOTHING = () => false;
+
+// -> { reason, says } for the first rule a record breaks, or null. What it says is the rule, never the value.
+export function brokenBy(provider, entry, names = NAMES_NOTHING) {
+  for (const rule of HELD) {
+    const says = rule.broken(provider, entry, names);
+    if (says.length) return { reason: rule.reason, says: says[0] };
+  }
+  return null;
+}

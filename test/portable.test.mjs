@@ -73,11 +73,12 @@ test("a revision ignores what an owner re-stamps, and nothing else", () => {
 });
 
 test("two records that disagree are settled by which was read from the tree as it is now, and otherwise not at all", () => {
-  assert.equal(rivalOf("fresh", "stale"), "LOCAL_NEWER");
-  assert.equal(rivalOf("fresh", "unknown"), "LOCAL_NEWER");
-  assert.equal(rivalOf("stale", "fresh"), "INCOMING_NEWER");
-  for (const same of ["fresh", "stale", "unknown"]) assert.equal(rivalOf(same, same), "CONFLICT", same);
-  assert.equal(rivalOf("unknown", "stale"), "CONFLICT");
+  const state = (here, there) => rivalOf(here, there).state;
+  assert.equal(state("fresh", "stale"), "LOCAL_NEWER");
+  assert.equal(state("fresh", "unknown"), "LOCAL_NEWER");
+  assert.equal(state("stale", "fresh"), "INCOMING_NEWER");
+  for (const same of ["fresh", "stale", "unknown"]) assert.equal(state(same, same), "CONFLICT", same);
+  assert.equal(state("unknown", "stale"), "CONFLICT");
 });
 
 test("the states a transfer may say are the eleven, once each, and every one explains itself", () => {

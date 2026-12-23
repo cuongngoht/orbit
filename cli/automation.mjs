@@ -65,6 +65,7 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { commandEnvironment } from "../skills/orbit-learn/hosts/settings.mjs";
 import { drainLater, hostFlags, improveLater, protocolTwo } from "../skills/orbit-learn/hosts/drain.mjs";
+import { gatesOf } from "../src/architecture/model.mjs";
 import { createArchitecture } from "../src/architecture/store.mjs";
 import { childOf } from "../src/automation/dispatch.mjs";
 import { engineeringContext } from "../src/engineering/context.mjs";
@@ -179,7 +180,7 @@ function childTaught(id) {
 
 function engineeringFor(h) {
   const ctx = engineeringContext({ project: h.paths, config: h.config ?? { frontend: { roots: [] } } }, ENV);
-  return { ...ctx, now: () => new Date().toISOString(), gates: () => new Set(createArchitecture(ctx.store.root, ctx.io).all().filter((f) => f.kind === "invariant").flatMap((f) => f.evidence ?? [])), trace: (type, data) => (switchOf(ENV, "TRACE", "trace", true) ? quietly(() => emitterFor()(type, data)) : null) };
+  return { ...ctx, now: () => new Date().toISOString(), gates: () => gatesOf(createArchitecture(ctx.store.root, ctx.io).all()), trace: (type, data) => (switchOf(ENV, "TRACE", "trace", true) ? quietly(() => emitterFor()(type, data)) : null) };
 }
 
 const checksDeclared = (h) => quietly(() => checksOf(look(bindRuntime({ pluginRoot: PLUGIN_ROOT, env: ENV, cwd: h.paths.root })).view.components)) ?? [];

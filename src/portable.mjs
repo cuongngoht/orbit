@@ -34,6 +34,10 @@ export const stateRow = (name) => BY_STATE[name] ?? null;
 
 export const PACKAGE_ID = "^pkg-[0-9a-f]{12}$";
 
+// The one word every owner's source table has for a record that arrived this way: never verified, because nobody HERE
+// looked, and `stamped`, because only a transfer's own door may say it -- a candidate typing it is guessing.
+export const IMPORTED = "imported";
+
 // The field an owner's table gives an imported record. It is STAMPED by the door that imports, so a candidate arriving
 // any other way that carries it is guessing about its own provenance.
 export const ORIGIN_FIELD = { type: "object", doc: "Where an imported record came from: the package that carried it, the source, confidence, commit and time it had there, and what each of its scopes hashed to when it was read. Stamped by the transfer's door alone. Provenance, never authority." };
@@ -43,8 +47,9 @@ export const present = (fields) => Object.fromEntries(Object.entries(fields).fil
 
 // `carried` is what the package says about the record's reading; `said` is what the record said about ITSELF there, in
 // its owner's words (a source, a confidence, a strength). `via` is the package it had already come from, when the
-// machine that exported it had imported it: a second hop is said, and never hidden behind the first.
-export const originOf = (carried, pkg, said = {}) => present({ package: pkg, ...said, commit: carried?.commit, at: carried?.at, scopes: carried?.scopes, via: carried?.via });
+// machine that exported it had imported it: a second hop is said, and never hidden behind the first. `scopes` is always
+// there, if only empty: a record with none would be measured against this store's baseline, as one read here is.
+export const originOf = (carried, pkg, said = {}) => present({ package: pkg, ...said, commit: carried?.commit, at: carried?.at, scopes: carried?.scopes ?? {}, via: carried?.via });
 
 // The other direction: what a package says about a record's reading. A record this machine itself imported keeps the
 // reading it was imported with -- nobody here read it again -- and names the package it came in.
@@ -56,15 +61,44 @@ export const isImported = (record) => typeof record?.origin?.package === "string
 // plan names the revision it was made against, and a rollback undoes a record only while it is still the one it left.
 export const revisionOf = (record, volatile = []) => (record ? short(canonicalJson(Object.fromEntries(Object.entries(record).filter(([k]) => !volatile.includes(k)))), 16) : null);
 
+// Which of its owner's rules a record from a package broke, as the names of the FIELDS they are about. Never the owner's
+// own sentence: that one quotes what it was given, and this one was given somebody else's file.
+export const brokenFields = (findings, table) => Object.keys(table).filter((field) => findings.some((f) => new RegExp(`\\b${field}\\b`).test(f)));
+
+export const breaks = (what, findings, table) => (findings.length ? [`it does not hold to what ${what} is held to${((fields) => (fields.length ? ` — ${fields.join(", ")}` : ""))(brokenFields(findings, table))}`] : []);
+
+// At most `most` of a list, and how many more there are: a preview names what it found, and stays one line.
+export const listed = (items, most = 3) => `${items.slice(0, most).join(", ")}${items.length > most ? ` and ${items.length - most} more` : ""}`;
+
 // Two records about one thing that say different things: the one read from the tree as it is NOW beats the one read
 // from something older, and two that stand alike are a conflict nothing here can settle. Never decided by a date.
 const RIVALS = [
-  { state: "LOCAL_NEWER", when: (here, incoming) => here === "fresh" && incoming !== "fresh" },
-  { state: "INCOMING_NEWER", when: (here, incoming) => here !== "fresh" && incoming === "fresh" },
-  { state: "CONFLICT", when: () => true },
+  { state: "LOCAL_NEWER", when: (here, there) => here === "fresh" && there !== "fresh", says: "what is here was read from this tree as it is now, and the package's was not" },
+  { state: "INCOMING_NEWER", when: (here, there) => here !== "fresh" && there === "fresh", says: "the package's was read from this tree as it is now, and what is here was not" },
+  { state: "CONFLICT", when: () => true, says: "they disagree, and nothing here settles which is right" },
 ];
 
-export const rivalOf = (here, incoming) => RIVALS.find((r) => r.when(here, incoming)).state;
+export const rivalOf = (here, there) => RIVALS.find((r) => r.when(here, there));
+
+// One incoming record against what is here, in the one order every owner of facts asks it. `x` is
+//   { missing: the paths it cites that this repository does not track · held: something here is about the same thing ·
+//     same: and says the same · imported: and is itself an import nobody confirmed · here, there: how fresh each reads }
+const WEIGHED = [
+  { state: "MISSING_EVIDENCE", when: (x) => x.missing.length > 0, says: (x) => `it cites ${listed(x.missing)}, which this repository does not track` },
+  { state: "STALE", when: (x) => !x.held && x.there === "stale", says: () => "what it was read from has changed here since, so it will read as stale until something re-reads it" },
+  { state: "NEW", when: (x) => !x.held && x.there === "fresh", says: () => "the files it was read from are the same here" },
+  { state: "NEW", when: (x) => !x.held, says: () => "whether the files it was read from are the same here cannot be settled" },
+  { state: "INCOMING_NEWER", when: (x) => x.same && x.imported && x.here !== "fresh" && x.there === "fresh", says: () => "an earlier package brought it from an older tree, and this one read it from the tree as it is now" },
+  { state: "IDENTICAL", when: (x) => x.same, says: () => "already here, saying the same" },
+];
+
+export function weighed(x) {
+  const row = WEIGHED.find((r) => r.when(x));
+  return row ? { state: row.state, says: row.says(x) } : ((r) => ({ state: r.state, says: r.says }))(rivalOf(x.here, x.there));
+}
+
+// What a record is kept for when it moved between the look and the write.
+export const MOVED = "it changed here while this was running";
 
 // The order every package, plan and report lists records in: by code unit, the same on every machine and in every
 // locale, which `localeCompare` is not.

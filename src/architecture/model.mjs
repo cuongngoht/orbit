@@ -12,6 +12,7 @@
 // never be promoted to "this was checked against the code" by writing a boolean.
 import { constraintFindings, missingFindings } from "../constraints.mjs";
 import { short } from "../hash.mjs";
+import { isImported } from "../portable.mjs";
 import { scrubFact } from "../scrub.mjs";
 import { FACT_FIELDS, REQUIRED, allowedOn, misplacedOn } from "./fields.mjs";
 import { graphFactFindings } from "./relations.mjs";
@@ -60,6 +61,12 @@ function stamps(deps) {
 // Asked of the TABLE, never of the fact. A caller writing
 // `fact.source !== "claude-memory"` would be one row away from being wrong.
 export const verifiedAgainstSource = (fact) => verifiedBy(fact?.source);
+
+// The files this project's own GATES are declared in: the one kind of evidence an `enforced` claim may rest on, in the
+// engineering memory and in knowledge alike -- so it is answered here, once, for every root that hands it to them. An
+// imported fact is not a gate. That another machine read a rule here is a reason to look; a rule the project enforces
+// on itself has to be seen HERE before anything is held to it, or a package could write its own authority.
+export const gatesOf = (facts) => new Set(facts.filter((f) => f.kind === "invariant" && !isImported(f)).flatMap((f) => f.evidence ?? []));
 
 // What the store keeps ABOUT the facts, as opposed to the facts themselves:
 // which commit the last scan saw, and what each scope hashed to then. Separate

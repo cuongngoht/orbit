@@ -15,6 +15,7 @@ import { capabilitiesOf } from "../../qa/capability.mjs";
 import { decide } from "../ensure.mjs";
 import { ensureFacts } from "../facts.mjs";
 import { layerFacts, look } from "../capability.mjs";
+import { verifiedAgainstSource } from "../model.mjs";
 import { CONFIG_FILE } from "../../project/config.mjs";
 import { basename } from "node:path";
 import { out } from "../../query/format.mjs";
@@ -45,9 +46,10 @@ function known(ctx, facts, decision) {
   for (const f of relevant) out(`  ${marked(f)}${f.statement}`);
 }
 
-// A fact nobody checked against the code is MARKED, never hidden -- the habit
-// src/learn/recall.mjs keeps for a stale lesson, for the same reason.
-const marked = (f) => (f.source === "claude-memory" || f.source === "human-declared-memory" ? "[unverified] " : "");
+// A fact nobody here checked against the code is MARKED, never hidden -- the habit
+// src/learn/recall.mjs keeps for a stale lesson, for the same reason. Asked of the
+// source's own row, so a source added to the table is marked from its first day.
+const marked = (f) => (verifiedAgainstSource(f) ? "" : "[unverified] ");
 
 function performed(ctx, facts, decision, args) {
   const opts = { scopes: facts.moved, layerTools: capabilitiesOf(ctx.config) };

@@ -4,7 +4,7 @@
 //   packageId · createdAt · engine   its content's own id, when and by which engine it was made
 //   project                      who it is about, in words another machine can check (src/project/identity.mjs)
 //   selection                    what was asked for
-//   categories.<name>            { schemaVersion, entries: [{ id, digest, value, origin }] }, in id order
+//   categories.<name>            { schemaVersion, meta, entries: [{ id, digest, value, origin }] }, in id order
 //   manifest                     how many of each, what the destination has to provide itself, what stayed behind and why
 //   integrity                    the digests -- and, said outright, that it is neither encrypted nor signed
 //
@@ -28,13 +28,19 @@ const MOMENT = "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(\\.\\d{1,3})?Z$";
 
 // ---- making one --------------------------------------------------------------------------------------------------
 
-export const entryOf = (id, value, origin) => ({ id, digest: digestOf(value), value, origin: origin ?? {} });
+// What a record says about its own reading is kept where this format has the words for it, and left out where it has
+// not: an odd date in one old record is no reason to lose the record, and a file is never written that would not open.
+export const entryOf = (id, value, origin = {}) => ({ id, digest: digestOf(value), value, origin: { ...worded(origin), ...(origin.scopes ? { scopes: fingerprints(origin.scopes) } : {}) } });
+
+const worded = (origin) => Object.fromEntries(Object.entries(origin).filter(([k, v]) => Object.hasOwn(TABLES.origin, k) && !constraintFindings(TABLES.origin, { [k]: v }, k).length));
+
+const fingerprints = (scopes) => Object.fromEntries(Object.entries(scopes).filter(([path, hash]) => !unsafePath(path) && HASH.test(String(hash))));
 
 export const digestOf = (value) => sha(canonicalJson(value));
 
 // `parts` is { project, selection, categories: { name: { schemaVersion, entries } }, requires, excluded, createdAt, engine }.
 export function sealed(parts) {
-  const categories = Object.fromEntries(Object.entries(parts.categories).map(([name, c]) => [name, { schemaVersion: c.schemaVersion, entries: [...c.entries].sort(byId) }]));
+  const categories = Object.fromEntries(Object.entries(parts.categories).map(([name, c]) => [name, { schemaVersion: c.schemaVersion, meta: c.meta ?? {}, entries: [...c.entries].sort(byId) }]));
   const contentDigest = contentDigestOf(categories);
   const doc = { format: FORMAT, formatVersion: FORMAT_VERSION, packageId: packageIdOf(contentDigest), createdAt: parts.createdAt, engine: parts.engine, project: present(parts.project), selection: parts.selection, categories, manifest: { counts: countsOf(categories), requires: parts.requires ?? [], excluded: parts.excluded ?? [] }, integrity: { algorithm: "sha256", contentDigest, encryption: "none", signature: "none" } };
   return { ...doc, integrity: { ...doc.integrity, fileDigest: fileDigestOf(doc) } };
@@ -86,7 +92,7 @@ const FORMAT_RULES = [
 const TABLES = {
   package: { format: { type: "string" }, formatVersion: { type: "integer" }, packageId: { type: "string", pattern: PACKAGE_ID }, createdAt: { type: "string", pattern: MOMENT }, engine: { type: "string", pattern: "^\\d+\\.\\d+\\.\\d+(-[0-9A-Za-z.-]{1,32})?$" }, project: { type: "object" }, selection: { type: "object" }, categories: { type: "object" }, manifest: { type: "object" }, integrity: { type: "object" } },
   project: { bound: { type: "string", pattern: KEY }, remote: { type: "string", pattern: KEY }, lineage: { type: "array", items: { type: "string" } }, commit: { type: "string", pattern: COMMIT }, branch: { type: "string", pattern: "^[^\\u0000-\\u001f\\u007f]{1,255}$" } },
-  category: { schemaVersion: { type: "integer", minimum: 1 }, entries: { type: "array" } },
+  category: { schemaVersion: { type: "integer", minimum: 1 }, meta: { type: "object" }, entries: { type: "array" } },
   entry: { id: { type: "string", pattern: "^[a-z0-9][a-z0-9._-]{0,127}$" }, digest: { type: "string", pattern: HEX64 }, value: { type: "object" }, origin: { type: "object" } },
   origin: { commit: { type: "string", pattern: COMMIT }, at: { type: "string", pattern: MOMENT }, scopes: { type: "object" }, via: { type: "string", pattern: PACKAGE_ID } },
   manifest: { counts: { type: "object" }, requires: { type: "array" }, excluded: { type: "array" } },
@@ -115,7 +121,7 @@ const rowFindings = (doc) => ["requires", "excluded"].flatMap((part) => doc.mani
 
 const categoryFindings = (doc) => categoriesOf(doc).flatMap(([name, c], i) => (/^[a-z][a-z-]{1,31}$/.test(name) ? tableFindings("category", c, name) : [`category ${i + 1} has no name this format allows`]));
 
-const entryFindings = (doc) => entriesOf(doc).flatMap(({ e, where }) => [...tableFindings("entry", e, where), ...(isObject(e?.origin) ? tableFindings("origin", e.origin, `${where}, its origin`) : [])]);
+export const entryFindings = (e, where = "record") => [...tableFindings("entry", e, where), ...(isObject(e?.origin) ? tableFindings("origin", e.origin, `${where}, its origin`) : [])];
 
 // Strictly ascending, so an id is there once and one content has one order.
 const orderFindings = (doc) => categoriesOf(doc).flatMap(([name, c]) => c.entries.flatMap((e, i) => (i > 0 && c.entries[i - 1].id >= e.id ? [`${name} entry ${i + 1} is repeated or out of order`] : [])));
@@ -140,7 +146,7 @@ const RULES = [
   { code: "PACKAGE_SHAPE", lead: "the package is not in the shape this format has", findings: rowFindings },
   { code: "PACKAGE_SHAPE", lead: "the package is not in the shape this format has", findings: categoryFindings },
   { code: "PACKAGE_TOO_LARGE", lead: "the package is larger than this engine reads", findings: sizeFindings },
-  { code: "PACKAGE_SHAPE", lead: "the package is not in the shape this format has", findings: entryFindings },
+  { code: "PACKAGE_SHAPE", lead: "the package is not in the shape this format has", findings: (doc) => entriesOf(doc).flatMap(({ e, where }) => entryFindings(e, where)) },
   { code: "PACKAGE_ORDER", lead: "the package lists its records wrongly", findings: orderFindings },
   { code: "PACKAGE_DIGEST", lead: "the package is not whole", findings: digestFindings },
   { code: "PACKAGE_MANIFEST", lead: "the package's manifest is wrong", findings: manifestFindings },

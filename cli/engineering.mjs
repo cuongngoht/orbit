@@ -48,6 +48,7 @@ import { Blocked, EXIT, Refused } from "../src/run/errors.mjs";
 import { COMMANDS, runEngineering } from "../src/engineering/index.mjs";
 import { engineeringContext } from "../src/engineering/context.mjs";
 import { createContext } from "../src/run/context.mjs";
+import { gatesOf } from "../src/architecture/model.mjs";
 import { createArchitecture } from "../src/architecture/store.mjs";
 import { createWorkingSet } from "../src/engineering/working-set/store.mjs";
 import { fold } from "../src/engineering/working-set/fold.mjs";
@@ -77,7 +78,7 @@ function main() {
 // the architecture store, so no new lateral edge exists between them.
 function ready() {
   const ctx = engineeringContext(createContext({}, ENV), ENV);
-  return { ...ctx, seenBy: ENV.ORBIT_SESSION ? { host: ctx.io.host, at: ctx.io.now(), session: ENV.ORBIT_SESSION } : undefined, read: readInput, now: () => new Date().toISOString(), gates: () => gatesOf(ctx), session: () => sessionOf(ctx), near: () => sessionOf(ctx).scopes, switches: () => switchesOf(ENV), queue: () => queueOf(ctx) };
+  return { ...ctx, seenBy: ENV.ORBIT_SESSION ? { host: ctx.io.host, at: ctx.io.now(), session: ENV.ORBIT_SESSION } : undefined, read: readInput, now: () => new Date().toISOString(), gates: () => gatesHere(ctx), session: () => sessionOf(ctx), near: () => sessionOf(ctx).scopes, switches: () => switchesOf(ENV), queue: () => queueOf(ctx) };
 }
 
 // What `doctor` shows of this machine (src/engineering/views/doctor.mjs): each switch the observer depends on, in
@@ -100,7 +101,7 @@ function queueOf(ctx) {
 // session of its own, so this is a best guess and is only ever used to rank.
 const sessionOf = (ctx) => fold(currentLines(createWorkingSet(workingSetDir(ctx.project), realIo())));
 
-const gatesOf = (ctx) => new Set(createArchitecture(ctx.store.root, ctx.io).all().filter((f) => f.kind === "invariant").flatMap((f) => f.evidence ?? []));
+const gatesHere = (ctx) => gatesOf(createArchitecture(ctx.store.root, ctx.io).all());
 
 // stdin when no path is named, because an observer agent has no Write: it
 // reports candidates and the parent pipes them here.

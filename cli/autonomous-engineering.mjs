@@ -69,6 +69,7 @@ import { fileURLToPath } from "node:url";
 import { commandEnvironment } from "../skills/orbit-learn/hosts/settings.mjs";
 import { drainLater, hostFlags, protocolTwo } from "../skills/orbit-learn/hosts/drain.mjs";
 import { requirementWorld } from "../skills/orbit-requirements/bind.mjs";
+import { gatesOf } from "../src/architecture/model.mjs";
 import { createArchitecture } from "../src/architecture/store.mjs";
 import { engineeringContext } from "../src/engineering/context.mjs";
 import { learnedFrom } from "../src/engineering/observe/task.mjs";
@@ -200,7 +201,7 @@ function taught(id) {
 // bound the way cli/engineering.mjs binds it.
 function engineeringFor(h) {
   const ctx = engineeringContext({ project: h.paths, config: h.config ?? { frontend: { roots: [] } } }, ENV);
-  return { ...ctx, now: () => new Date().toISOString(), gates: () => new Set(createArchitecture(ctx.store.root, ctx.io).all().filter((f) => f.kind === "invariant").flatMap((f) => f.evidence ?? [])), trace: (type, data) => (switchOf(ENV, "TRACE", "trace", true) ? quietly(() => emitterFor()(type, data)) : null) };
+  return { ...ctx, now: () => new Date().toISOString(), gates: () => gatesOf(createArchitecture(ctx.store.root, ctx.io).all()), trace: (type, data) => (switchOf(ENV, "TRACE", "trace", true) ? quietly(() => emitterFor()(type, data)) : null) };
 }
 
 // ---- the checkout, and the rooms it keeps -----------------------------------------------------

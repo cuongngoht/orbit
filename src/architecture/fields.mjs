@@ -11,6 +11,7 @@
 // cannot claim to have been checked against the tree by setting a boolean. An
 // unknown field is already a finding, which is what makes that structural rather
 // than a convention.
+import { ORIGIN_FIELD } from "../portable.mjs";
 import { CONFIDENCE_NAMES, KIND_NAMES, SOURCE_NAMES, STATUS_NAMES, fieldsOf } from "./vocab.mjs";
 
 // Every fact carries these, whatever its kind.
@@ -29,6 +30,7 @@ export const COMMON_FIELDS = {
   unknowns: { type: "array", items: { type: "string" }, doc: "What this fact could NOT determine. Always present, even when empty: a section that vanishes teaches the reader that its absence means everything is known." },
   at: { type: "string", doc: "When it was recorded. Stamped by the store, not asked for." },
   commit: { type: "string", doc: "The source commit it was recorded against. Structural — never masked, or nothing could date it." },
+  origin: ORIGIN_FIELD,
 };
 
 // Extra fields, allowed only on the kinds whose row lists them.

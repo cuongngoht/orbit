@@ -63,6 +63,7 @@ import { collect } from "../src/engineering/working-set/collect.mjs";
 import { engineering } from "../src/lifecycle/subscribers/engineering.mjs";
 import { switches } from "../src/lifecycle/subscribers/switches.mjs";
 import { engineeringContext } from "../src/engineering/context.mjs";
+import { gatesOf } from "../src/architecture/model.mjs";
 import { createArchitecture } from "../src/architecture/store.mjs";
 import { createWorkingSet } from "../src/engineering/working-set/store.mjs";
 import { createEngineering } from "../src/engineering/store.mjs";
@@ -320,7 +321,7 @@ function engineeringOf(event) {
   const project = located(event?.cwd);
   if (!project) return null;
   const ctx = engineeringContext({ project, config: project.config }, ENV);
-  return { ...ctx, now: () => new Date().toISOString(), gates: () => new Set(createArchitecture(ctx.store.root, ctx.io).all().filter((f) => f.kind === "invariant").flatMap((f) => f.evidence ?? [])), trace: (type, data) => traceOf(event)?.emit(type, data) };
+  return { ...ctx, now: () => new Date().toISOString(), gates: () => gatesOf(createArchitecture(ctx.store.root, ctx.io).all()), trace: (type, data) => traceOf(event)?.emit(type, data) };
 }
 
 // The session's working set lives with the session's PROJECT, not wherever its shell stands (1.8.7): a host that

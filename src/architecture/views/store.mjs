@@ -10,6 +10,7 @@ import { factState, measure } from "../../freshness.mjs";
 import { layerFacts } from "../capability.mjs";
 import { out } from "../../query/format.mjs";
 import { verifiedAgainstSource } from "../model.mjs";
+import { isImported } from "../../portable.mjs";
 
 export function where(ctx) {
   const found = ctx.store;
@@ -77,6 +78,7 @@ function listed(all, scopes) {
 // Said out loud rather than filtered: a fact nobody checked against the code is
 // still worth having, and hiding it guarantees nobody ever checks it.
 function unverified(all) {
-  const memory = all.filter((f) => !verifiedAgainstSource(f));
+  const [imported, memory] = [all.filter(isImported), all.filter((f) => !verifiedAgainstSource(f) && !isImported(f))];
   if (memory.length) out(`  ${memory.length} of them came from memory and were never checked against the code`);
+  if (imported.length) out(`  ${imported.length} of them were read on another machine and imported; nothing here has checked them — \`architecture ensure --rescan\` reads this tree itself`);
 }

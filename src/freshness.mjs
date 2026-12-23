@@ -75,6 +75,10 @@ function carriedState(measured, was) {
   return measured.hash === was ? FRESH : STALE;
 }
 
+// The baseline ONE record is held to, in the shape `measure` reads a model's: its own when it was imported. For a reader
+// that says each scope beside the record's state -- "unchanged" next to `stale` would be two stories about one file.
+export const baselineOf = (fact, model) => (fact?.origin?.scopes ? { scopes: Object.fromEntries(Object.entries(fact.origin.scopes).map(([s, hash]) => [s, { hash }])) } : model);
+
 // Which scopes a rescan would have to cover: the ones that moved, plus the ones
 // nothing can speak for. Never every scope -- that is a bootstrap, and it is a
 // different decision with a different name.

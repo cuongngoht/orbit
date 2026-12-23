@@ -5,9 +5,10 @@
 // `why` is the whole chain and is allowed to be long, and `capabilities` answers
 // a question a planner asks that neither of the others does.
 import { Refused } from "../../errors.mjs";
-import { factState, measure } from "../../freshness.mjs";
+import { baselineOf, factState, measure } from "../../freshness.mjs";
 import { out } from "../../query/format.mjs";
 import { verifiedAgainstSource } from "../model.mjs";
+import { isImported } from "../../portable.mjs";
 import { words } from "../../learn/args.mjs";
 
 export function facts(ctx, args) {
@@ -36,7 +37,7 @@ export function why(ctx, args) {
 }
 
 function chain(ctx, fact) {
-  const scopes = measure([fact], ctx.arch.model().model, ctx.source);
+  const scopes = measure([fact], baselineOf(fact, ctx.arch.model().model), ctx.source);
   out(`FACT          ${fact.statement}\n`);
   out(`STATUS        ${factState(fact, scopes)}${fact.because ? ` — ${fact.because}` : ""}`);
   out(`CONFIDENCE    ${fact.confidence}`);
@@ -45,11 +46,17 @@ function chain(ctx, fact) {
 
 function provenance(ctx, fact, scopes) {
   out(`SOURCE        ${fact.source} — ${verifiedAgainstSource(fact) ? "verified against source" : "NOT verified against source; nobody checked this against the code"}`);
-  for (const s of fact.scope ?? []) out(`SCOPE         ${s.padEnd(28)} ${scopes[s]?.say ?? "not measured"}`);
-  for (const e of fact.evidence ?? []) out(`EVIDENCE      ${e}`);
-  out(`LAST VERIFIED ${fact.commit ?? "no commit recorded"} on ${String(fact.at ?? "").slice(0, 10) || "an unknown date"}`);
+  for (const line of [...cameFrom(fact), ...citing(fact, scopes)]) out(line);
+  out(`LAST VERIFIED ${isImported(fact) ? "never on this machine" : lastRead(fact)}`);
   unknown(fact);
 }
+
+const citing = (fact, scopes) => [...(fact.scope ?? []).map((s) => `SCOPE         ${s.padEnd(28)} ${scopes[s]?.say ?? "not measured"}`), ...(fact.evidence ?? []).map((e) => `EVIDENCE      ${e}`)];
+
+const lastRead = (f) => `${f.commit ?? "no commit recorded"} on ${String(f.at ?? "").slice(0, 10) || "an unknown date"}`;
+
+// What an imported fact was on the machine that read it: its provenance there, never its standing here.
+const cameFrom = (f) => (isImported(f) ? [`IMPORTED      ${String(f.at ?? "").slice(0, 10)} in ${f.origin.package}${f.origin.via ? `, which had it from ${f.origin.via}` : ""}`, `ORIGIN        ${f.origin.source}, ${f.origin.confidence} there — read at ${lastRead(f.origin)}`] : []);
 
 // Printed ALWAYS, even when empty. A section that vanishes teaches the reader
 // that its absence means "everything is known" -- the habit every lesson's

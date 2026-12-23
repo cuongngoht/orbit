@@ -23,14 +23,17 @@ const BY_MATCH = index(MATCHES);
 
 export const matchRow = (name) => BY_MATCH[name] ?? null;
 
-// What a strategy may do about a record in each state, as the action an owner is asked for. A state with no action is
-// left alone and said so. `person` marks the one that puts the package's word over what is here.
+// What a strategy may do about a record in each state: the actions its owner is asked for, in order, and the first it
+// takes is the plan's. A state with none is left alone and said so. `person` marks the one that puts the package's word
+// over what is here.
+const FITS = { NEW: ["add"], STALE: ["add"], MISSING_DEPENDENCY: ["add"] };
+
 export const STRATEGIES = Object.freeze([
-  { name: "preserve-local", person: false, does: { NEW: "add", STALE: "add", MISSING_DEPENDENCY: "add", INCOMING_NEWER: "refresh" }, doc: "adds what is not here, refreshes only what is itself an unconfirmed import, and keeps every local record as it is" },
-  { name: "skip", person: false, does: { NEW: "add" }, doc: "adds only what nothing here says and whose files are unchanged; leaves everything else out" },
-  { name: "merge", person: false, does: { NEW: "add", STALE: "add", MISSING_DEPENDENCY: "add", INCOMING_NEWER: "unite", CONFLICT: "unite" }, doc: "as preserve-local, and keeps the package's word BESIDE a local one that disagrees, where the owner can hold both" },
+  { name: "preserve-local", person: false, does: { ...FITS, INCOMING_NEWER: ["refresh"] }, doc: "adds what is not here, refreshes only what is itself an unconfirmed import, and keeps every local record as it is" },
+  { name: "skip", person: false, does: { NEW: ["add"] }, doc: "adds only what nothing here says and whose files are unchanged; leaves everything else out" },
+  { name: "merge", person: false, does: { ...FITS, INCOMING_NEWER: ["refresh", "unite"], CONFLICT: ["unite"] }, doc: "as preserve-local, and keeps the package's word BESIDE a local one that disagrees, where the owner can hold both" },
   { name: "review", person: false, does: {}, doc: "says what each record is and writes nothing" },
-  { name: "replace", person: true, does: { NEW: "add", STALE: "add", MISSING_DEPENDENCY: "add", INCOMING_NEWER: "replace", CONFLICT: "replace" }, doc: "puts the package's record in place of a local one that disagrees — a person's decision, at a terminal" },
+  { name: "replace", person: true, does: { ...FITS, INCOMING_NEWER: ["refresh", "replace"], CONFLICT: ["replace"] }, doc: "puts the package's record in place of a local one that disagrees — a person's decision, at a terminal" },
 ]);
 
 export const STRATEGY_NAMES = STRATEGIES.map((s) => s.name);
@@ -49,9 +52,10 @@ export const ACTIONS = Object.freeze({
   replace: { says: "will replace the local one" },
 });
 
-// Why a record stays behind on an export. The first three are the engine's own rules over every category; an owner adds
-// its reasons to its own rows.
+// Why a record stays behind on an export: this engine's own rules, over every category. An owner has reasons of its own.
 export const EXCLUSIONS = Object.freeze({
+  "not-valid": "does not hold to its owner's own rules",
+  repeated: "is about the same thing as another record here",
   "secret-shaped": "holds a value shaped like a credential",
   "names-this-machine": "names a folder of this machine",
   "unsafe-path": "cites a path that is not relative to the repository",

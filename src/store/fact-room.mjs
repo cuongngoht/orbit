@@ -34,12 +34,22 @@ export function createFactRoom({ paths, io, empty, usable }) {
 
 const factApi = (c) => ({
   all: () => allFacts(c),
-  find: (id) => allFacts(c).find((f) => f.id === id) ?? null,
+  find: (id) => factNamed(c, id),
   save: (fact) => writeAtomic(factFile(c, fact.id), `${JSON.stringify(fact, null, 2)}\n`, c.io),
   remove: (id) => removeFact(c, id),
 });
 
 const factFile = (c, id) => join(c.paths.facts, `${id}.json`);
+
+// One fact is one file, named by its id: read by itself, never by reading every other. An id is a plain name or it is
+// nobody's -- it arrives from a command line, and a path in it would read a file outside the room.
+const PLAIN = /^[A-Za-z0-9][A-Za-z0-9_-]*$/;
+
+function factNamed(c, id) {
+  if (!PLAIN.test(String(id ?? "")) || !c.io.exists(factFile(c, id))) return null;
+  const fact = oneFact(c, `${id}.json`);
+  return fact?.id === id ? fact : null;
+}
 
 // Reading never creates. A project nobody has scanned leaves nothing behind.
 function allFacts(c) {
@@ -66,6 +76,9 @@ function removeFact(c, id) {
 const stateApi = (c) => ({
   model: () => readModel(c),
   setModel: (m) => saveModel(c, m),
+  // Back to "nothing has scanned this project": what taking back the import that made the state file has to leave, since
+  // a state with no fact beside it would say this project was read and found empty.
+  dropModel: () => withLock(c.paths.state, () => c.io.removeFile(c.paths.model), c.io),
   emptyModel: (now) => c.empty(now),
 });
 

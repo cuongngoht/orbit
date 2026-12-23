@@ -167,6 +167,38 @@ for (const [category, value] of RECORDS) {
   });
 }
 
+// ---- and in no voice but its own -------------------------------------------------------------------------------------------
+//
+// What a record says is printed among Orbit's own lines: on the import's preview, and from then on wherever it is read. So
+// nothing it says may start a line there, or push one to where a terminal would wrap it, or hold the word Orbit writes its
+// own folder with -- which is filled in on the way out, and would make of a sentence a command that runs.
+const VOICES = ["\nNEXT          node x", "\r\nSTATUS        fresh", "\u2028NEXT", "\u0085NEXT", "\u000bNEXT", `${" ".repeat(90)}NEXT  node x`, " node <engine>/cli/runtime.mjs adopt prp-1 --human", " <plugin>/cli/runtime.mjs"];
+
+const isDocument = (path) => /^files\.\d+\.text$/.test(path);
+
+// Every text of a value but the documents a playbook is made of, each followed by what it has no business saying.
+function* voiced(value, at = []) {
+  for (const key of Object.keys(value ?? {})) {
+    const path = [...at, key].join(".");
+    if (typeof value[key] === "string" && !isDocument(path)) for (const voice of VOICES) yield [`${path} and ${JSON.stringify(voice.trimStart())}`, withKey(value, key, `${value[key]}${voice}`)];
+    if (value[key] && typeof value[key] === "object") for (const [what, inner] of voiced(value[key], [...at, key])) yield [what, withKey(value, key, inner)];
+  }
+}
+
+for (const [category, value] of RECORDS) {
+  test(`20: ${category}, ${value.kind ?? value.strength ?? value.id ?? value.capability ?? value.manifest.id}: nothing it says can pass for a line of Orbit's own`, () => {
+    const providers = destination();
+    const provider = providers.find((p) => p.category === category);
+    const asked = [...voiced(value)].map(([what, wrong]) => [what, answered(() => packageOf(category, answered(() => provider.idOf(wrong), provider.idOf(value)), wrong), null)]).filter(([, doc]) => doc);
+    assert.ok(asked.length >= VOICES.length * 3, `only ${asked.length} were asked`);
+    for (const [what, doc] of asked) {
+      const [row] = planFor(providers, doc, { strategy: "merge" }).rows;
+      assert.deepEqual([row.state, row.action], ["INVALID", null], what);
+      assert.doesNotMatch(row.says, /NEXT|STATUS|runtime\.mjs/, `${what}: what it says repeats what it was given`);
+    }
+  });
+}
+
 // ---- the document inside a playbook ----------------------------------------------------------------------------------------
 
 test("18, 20: a declared workflow with anything at all in any of its fields is answered, never thrown over, and never written while it is wrong", () => {

@@ -6,13 +6,15 @@
 //               and would let a reader and a checker see different documents
 //   the keys    none that a JavaScript object answers to by itself
 //   the paths   relative to the repository, with forward slashes, and never climbing out of it
-//   the values  nothing shaped like a credential, and on the way out nothing naming a folder of this machine
+//   the values  nothing shaped like a credential, nothing that would show as something else than it is, or as Orbit's own
+//               words, and on the way out nothing naming a folder of this machine
 //
 // A refusal says which rule and where, and never repeats what it found: the reader of an error is a terminal, a log and
 // sometimes a model, and a hostile file's words belong in none of them.
+import { PLACEHOLDERS } from "../engined.mjs";
 import { Refused } from "../errors.mjs";
 import { canonicalJson } from "../hash.mjs";
-import { printable, unseen } from "../printable.mjs";
+import { printable, severalLines, unseen } from "../printable.mjs";
 import { SECRETS } from "../scrub.mjs";
 import { LIMITS } from "./vocab.mjs";
 
@@ -137,8 +139,14 @@ export function stringsOf(value) {
 export const secretShaped = (value) => stringsOf(value).some(credential);
 
 // Text a terminal would obey, or that shows something else than it says: an escape sequence, a character that reorders
-// what follows it, one that is not seen at all. A line that ends the way another system ends one is only a line.
-export const unprintable = (value) => stringsOf(value).some((s) => printable(s) !== s.replace(/\r\n/g, "\n") || unseen(s));
+// what follows it, one that is not seen at all, half of one, which no file can keep. A line that ends the way another
+// system ends one is only a line.
+export const unprintable = (value) => stringsOf(value).some((s) => printable(s) !== s.replace(/\r\n/g, "\n") || unseen(s) || !s.isWellFormed());
+
+// Text that could pass for ORBIT'S OWN once it is shown among its lines: one that would take several -- each after the
+// first starting where a word of Orbit's starts -- or that holds the word a line of Orbit's names its own folder by, which
+// is filled in on the way out (src/engined.mjs) and would make of a sentence a command that runs.
+export const speaksAsOrbit = (value) => stringsOf(value).some((s) => severalLines(s) || PLACEHOLDERS.some((word) => s.includes(word)));
 
 const slashes = (text) => text.replace(/\\/g, "/").toLowerCase();
 

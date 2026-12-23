@@ -33,9 +33,9 @@ who approved it, registrations, policies, credentials, sessions, absolute paths.
   asking again; `rollback` takes back what nobody has changed since, and names what it leaves. Held by killing a process
   at every single write of an import and of a rollback.
 - **A package is untrusted input.** Its size, depth, spelling, fields, paths and digests are checked before a word of it
-  is believed. A record holding something shaped like a credential neither leaves nor lands, and a playbook that looks
-  like it is trying to take its reader over is refused. The file is plain text, unsigned, and says so. Nothing in one
-  runs, and nothing opens a network connection.
+  is believed. A record holding something shaped like a credential neither leaves nor lands, one whose text could pass for
+  a line of Orbit's own is refused, and so is a playbook that looks like it is trying to take its reader over. The file is
+  plain text, unsigned, and says so. Nothing in one runs, and nothing opens a network connection.
 - **Asked for in English or Vietnamese.** The router needs two things to hear a transfer: what Orbit keeps, and that it
   is to be moved. "Export what we learned" is one; "what we learned about the export" and "add the export endpoint" are
   not. Of 120 prompts written by somebody who had not seen its words, it hears 46 of the 60 requests (19 of the 28
@@ -54,6 +54,8 @@ project for it, whether or not anything was imported.
   and the engineering memory alike. A process killed in the middle of a journal line took the next line with it.
 - A tool called `constructor.mjs` in a playbook, a comparison called `toString` in a declared workflow and an
   architecture fact of the kind `constructor` each ended in an error of the engine's own.
+- A sentence recorded over several lines -- an architecture or engineering fact's, a claim's reason -- is kept on one. Its
+  later lines were printed wherever it was read as if they were Orbit's own.
 - A dozen patterns that read a playbook, a manifest or an identifier cost the square of a text's length; each is linear.
 - Characters that show as nothing (Unicode tags, zero-width, soft hyphens) are refused in a playbook, because they hide
   an instruction from whoever reviews it. Words written as JSON escapes in `workflow.json` are held to the rules on

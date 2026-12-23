@@ -86,6 +86,19 @@ test("the sentence this machine makes of its own counts stays here; why somebody
   assert.deepEqual(said, { "one-operation-one-file": undefined, "no-shared-state": "the module has no top-level let" });
 });
 
+test("a sentence recorded over several lines is one line from now on, in the store and in its journal, and one kept from before still leaves", () => {
+  const spread = practice({ kind: "pattern", statement: "Each operation\n  is a file of its own", because: "seen in\r\nboth of them", appliesWhen: ["a new\noperation"], unknowns: ["what of\na batch"] });
+  const a = computer({ facts: [spread, PURE] });
+  const kept = here(a, spread);
+  assert.deepEqual([kept.statement, kept.appliesWhen, kept.unknowns], [FILES.statement, ["a new operation"], ["what of a batch"]]);
+  assert.equal(a.eng.observations().some((l) => /\n/.test(l.candidate.statement)), false);
+  assert.deepEqual(astray(a), []);
+  a.eng.save({ ...kept, statement: spread.statement });
+  const doc = packed(a.providers);
+  assert.deepEqual([doc.left, entriesOf(doc).find((e) => e.id === kept.id).value.statement], [[], FILES.statement]);
+  assert.deepEqual(statesOf(planFor(a.providers, sent(doc))), { [kept.id]: "IDENTICAL", [factId(PURE)]: "IDENTICAL" });
+});
+
 test("what a host remembered of a session stays behind, counted and said", () => {
   const a = computer({ facts: [FILES, { ...PURE, source: "claude-memory" }] });
   const doc = packed(a.providers);

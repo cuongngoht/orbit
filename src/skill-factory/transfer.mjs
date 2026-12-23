@@ -130,6 +130,8 @@ const leaving = {
   serialize: ({ id, value, origin }) => ({ id, value, origin }),
   label: ({ manifest: m }) => `${m.id} — provides ${listed(m.provides)}`,
   paths: () => [],
+  // Its documents are documents; everything else about it is shown a line at a time.
+  lines: ({ manifest, files }) => [manifest, files.map((f) => f.name)],
   needs: ({ manifest: m }) => [...m.needs.map(capability), ...(m.optional ?? []).map((id) => ({ ...capability(id), optional: true }))],
   offers: ({ manifest: m }) => m.provides.map(capability),
 };

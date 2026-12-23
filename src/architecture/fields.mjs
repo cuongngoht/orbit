@@ -57,6 +57,10 @@ export const STAMPED = ["at", "commit", "status", "fingerprint"];
 
 export const REQUIRED = ["kind", "key", "statement", "scope", "evidence", "source", "confidence"];
 
+// What is SAID in a fact, beside what is cited, copied or derived: each is one line, however it was written
+// (src/printable.mjs) -- a view prints it among lines of its own.
+export const PROSE = ["statement", "because", "unknowns", "pattern"];
+
 export const COMMON_NAMES = Object.keys(COMMON_FIELDS);
 
 // Which fields this kind may carry: the common ones, plus its own row's.

@@ -9,8 +9,9 @@
 // stamped here, never asked for.
 import { constraintFindings, missingFindings } from "../constraints.mjs";
 import { short } from "../hash.mjs";
+import { inOneLine } from "../printable.mjs";
 import { scrub, scrubKnowledge } from "../scrub.mjs";
-import { CLAIM_FIELDS, DIMENSION, MAX_DIMS, REQUIRED, VALUE } from "./fields.mjs";
+import { CLAIM_FIELDS, DIMENSION, MAX_DIMS, PROSE, REQUIRED, VALUE } from "./fields.mjs";
 
 export const CLAIM_VERSION = 1;
 export const MODEL_VERSION = 1;
@@ -57,8 +58,10 @@ const identityFindings = (raw, where) => identity(raw).filter((v) => scrub(v) !=
 
 export function makeClaim(raw, deps = {}) {
   const base = { v: CLAIM_VERSION, unknowns: [], layer: "project", ...raw, context: canonical(raw.context) };
-  return scrubKnowledge({ ...base, ...stamps(deps), id: claimId(base) });
+  return scrubKnowledge({ ...worded(base), ...stamps(deps), id: claimId(base) });
 }
+
+export const worded = (raw) => inOneLine(raw, PROSE);
 
 // Dropped when absent rather than written as null: a null would be a value
 // nobody declared, sitting in a record that claims to have been validated.

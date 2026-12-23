@@ -19,7 +19,7 @@ import { IMPORTED, breaks, carriedOf, isImported, originOf, present, weighed } f
 import { ENVELOPE_FIELDS, candidateFindings, candidateOf } from "./candidate.mjs";
 import { FACT_FIELDS, STAMPED } from "./fields.mjs";
 import { ingest, memoryOf, recover, withdraw } from "./ingest.mjs";
-import { factId, isObject, revision, watched } from "./model.mjs";
+import { factId, isObject, revision, watched, worded } from "./model.mjs";
 import { trackedSet } from "./record.mjs";
 import { carriedAs, claimableByObserver, sourceRow } from "./vocab.mjs";
 
@@ -49,7 +49,9 @@ const OURS = new Set([...STAMPED, "confidence", ...Object.keys(ENVELOPE_FIELDS)]
 
 // What a fact says, and what it was called where it was READ: an import that is exported again is still the first
 // machine's, so sending a fact on changes nothing about it.
-const valueOf = (fact) => present({ ...Object.fromEntries(Object.entries(fact).filter(([k]) => !OURS.has(k))), because: ownWords(fact.because), ...(isImported(fact) ? { source: fact.origin.source, strength: fact.origin.strength } : {}) });
+const valueOf = (fact) => present({ ...contentOf(worded(fact)), ...(isImported(fact) ? { source: fact.origin.source, strength: fact.origin.strength } : {}) });
+
+const contentOf = (fact) => ({ ...Object.fromEntries(Object.entries(fact).filter(([k]) => !OURS.has(k))), because: ownWords(fact.because) });
 
 const cites = (value) => [...new Set([...watched(value), ...value.evidence])];
 
@@ -114,7 +116,7 @@ function rowOf(e, w) {
 
 // Two facts about one subject say the same when their sentences are the same: this room's own rule, by which an
 // observation in other words is a finding and never a rewrite (src/engineering/reconcile.mjs).
-const against = (here, value, w) => ({ held: here !== null, same: here?.statement === value.statement, imported: isImported(here), decided: here !== null && !claimableByObserver(here.strength), here: here && factState(held(here), w.scopes) });
+const against = (here, value, w) => ({ held: here !== null, same: here !== null && worded(here).statement === value.statement, imported: isImported(here), decided: here !== null && !claimableByObserver(here.strength), here: here && factState(held(here), w.scopes) });
 
 // What this room will not do about a fact, and why; an action it takes says nothing.
 const DECLINES = {

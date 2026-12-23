@@ -53,6 +53,9 @@ export const STAMPED = ["id", "at", "commit", "status", "fingerprint", "support"
 
 export const REQUIRED = ["kind", "key", "statement", "scope", "evidence", "source", "confidence", "strength"];
 
+// What is SAID in a fact -- src/architecture/fields.mjs's same list, and the same rule: each is one line.
+export const PROSE = ["statement", "because", "unknowns", "appliesWhen", "avoidWhen", "pattern", "examples"];
+
 export const COMMON_NAMES = Object.keys(COMMON_FIELDS);
 
 // Which fields this kind may carry: the common ones, plus its own row's.

@@ -856,7 +856,8 @@ src/transfer/  (0.7.0, ADR 0066) WHAT A PROJECT LEARNED, on another machine. It 
                account.mjs (what it came to) · import.mjs · views.mjs · index.mjs (COMMANDS). The owners' side is a
                `transfer.mjs` inside each owner; skills/orbit-transfer/bind.mjs is the one place the two meet
 src/printable.mjs  a LEAF: text a terminal may be handed -- control characters and reordering marks removed, so a
-               manifest's text cannot drive the terminal it is printed to
+               manifest's text cannot drive the terminal it is printed to; and a record's sentence kept on ONE line
+               (`oneLine`, 0.7.0), so what somebody wrote cannot start a line among Orbit's own
 src/engined.mjs  a LEAF (0.6.0, Q3): `<engine>` and `<plugin>` read as the plugin's own root (one `/` separator), in a
                line (`engined`) or in every string of a value (`enginedDeep`). A module names a command with the
                placeholder; each writer a host reads -- the three hooks' payloads, a CLI's printed()/--json, the query

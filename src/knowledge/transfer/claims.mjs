@@ -20,7 +20,7 @@ import { IMPORTED, breaks, carriedOf, isImported, listed, originOf, present, rev
 import { candidateFindings, candidateOf } from "../candidate.mjs";
 import { CLAIM_FIELDS, ENVELOPE_FIELDS, STAMPED } from "../fields.mjs";
 import { MAX_CLAIMS, ingest, memoryOf, recover, withdraw } from "../ingest.mjs";
-import { canonical, claimId, isReference, pathsIn, said, watched } from "../model.mjs";
+import { canonical, claimId, isReference, pathsIn, said, watched, worded } from "../model.mjs";
 import { rivalsOf } from "../query.mjs";
 import { carriedAs, claimableByObserver, roleRow, sourceRow, storedAt } from "../vocab.mjs";
 import { relationOf } from "../vocabulary.mjs";
@@ -58,7 +58,9 @@ const theirs = (refs, pkg) => refs.map((ref) => (isReference(ref) ? `transfer:${
 
 const asCited = (refs) => refs.map((ref) => String(ref).replace(/^transfer:pkg-[0-9a-f]{12}#/, ""));
 
-const valueOf = (claim) => present({ ...Object.fromEntries(Object.entries(claim).filter(([k]) => !OURS.has(k))), because: ownWords(claim.because), evidence: asCited(claim.evidence ?? []), ...(isImported(claim) ? { source: claim.origin.source, strength: claim.origin.strength } : {}) });
+const valueOf = (claim) => present({ ...contentOf(worded(claim)), ...(isImported(claim) ? { source: claim.origin.source, strength: claim.origin.strength } : {}) });
+
+const contentOf = (claim) => ({ ...Object.fromEntries(Object.entries(claim).filter(([k]) => !OURS.has(k))), because: ownWords(claim.because), evidence: asCited(claim.evidence ?? []) });
 
 const cites = (value) => [...new Set([...watched(value), ...pathsIn(value.evidence)])];
 

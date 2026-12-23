@@ -13,8 +13,9 @@
 import { constraintFindings, missingFindings } from "../constraints.mjs";
 import { short } from "../hash.mjs";
 import { isImported } from "../portable.mjs";
+import { inOneLine } from "../printable.mjs";
 import { scrubFact } from "../scrub.mjs";
-import { FACT_FIELDS, REQUIRED, allowedOn, misplacedOn } from "./fields.mjs";
+import { FACT_FIELDS, PROSE, REQUIRED, allowedOn, misplacedOn } from "./fields.mjs";
 import { graphFactFindings } from "./relations.mjs";
 import { KIND_NAMES, kindsWith, verifiedBy } from "./vocab.mjs";
 
@@ -47,8 +48,10 @@ const said = (kind, k, where) => (misplacedOn(kind, k) ? `${where}: ${k} belongs
 export function makeFact(raw, deps = {}) {
   const base = { unknowns: [], ...raw };
   const id = raw.id ?? factId(base);
-  return scrubFact({ ...base, ...stamps(deps), id });
+  return scrubFact({ ...worded(base), ...stamps(deps), id });
 }
+
+export const worded = (raw) => inOneLine(raw, PROSE);
 
 // Dropped when absent rather than written as null: the field table says these
 // are strings, and a null would be a value nobody declared sitting in a record

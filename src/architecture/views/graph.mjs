@@ -4,6 +4,7 @@
 // The vocabulary the roles are read from (`ctx.topology`) and the ids other subjects know their
 // things by (`ctx.joins`) are bound by the composition root, cli/architecture.mjs. A context with
 // neither still prints the graph, every name undeclared and nothing linked -- and says so.
+import { UNCONFIRMED } from "../../portable.mjs";
 import { out } from "../../query/format.mjs";
 import { mergeVocabulary } from "../../topology/vocabulary.mjs";
 import { graphOf } from "../graph-view.mjs";
@@ -35,12 +36,12 @@ const notes = (counts) => NOTES.filter((n) => n.when(counts)).map((n) => n.say(c
 
 function nodesOf(nodes) {
   out("\nnodes:");
-  for (const n of nodes) out(`  ${String(n.role ?? "—").padEnd(13)} ${String(n.nodeKind).padEnd(16)} ${clip(n.key, 56).padEnd(56)} ${n.status.padEnd(7)} ${n.confidence}${linksText(n)}`);
+  for (const n of nodes) out(`  ${String(n.role ?? "—").padEnd(13)} ${String(n.nodeKind).padEnd(16)} ${clip(n.key, 56).padEnd(56)} ${n.status.padEnd(7)} ${n.confidence}${linksText(n)}${broughtText(n)}`);
 }
 
 function relationsOf(relations) {
   out("\nrelations:");
-  for (const r of relations) out(`  ${clip(r.from, 40)} ─${r.relation}${r.role ? "" : " (undeclared)"}→ ${clip(r.to, 40)}  ${r.status} ${r.confidence}`);
+  for (const r of relations) out(`  ${clip(r.from, 40)} ─${r.relation}${r.role ? "" : " (undeclared)"}→ ${clip(r.to, 40)}  ${r.status} ${r.confidence}${broughtText(r)}`);
 }
 
 function conflictsOf(conflicts) {
@@ -48,6 +49,8 @@ function conflictsOf(conflicts) {
   out("\nconflicts (shown, never resolved here):");
   for (const c of conflicts) out(`  ${clip(c.relation, 60)}\n      ${c.says}`);
 }
+
+const broughtText = (x) => (x.imported ? `  [${UNCONFIRMED}]` : "");
 
 const linksText = (n) => (Object.keys(n.links ?? {}).length ? `  ↔ ${Object.keys(n.links).join(", ")}` : "");
 

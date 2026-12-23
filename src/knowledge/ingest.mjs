@@ -22,7 +22,7 @@ import { factState, scopeState } from "../freshness.mjs";
 import { sha } from "../hash.mjs";
 import { isImported, leftAlone, revisionOf } from "../portable.mjs";
 import { scrubKnowledge } from "../scrub.mjs";
-import { claimId, makeClaim, watched } from "./model.mjs";
+import { claimId, makeClaim, watched, worded } from "./model.mjs";
 import { reconcile } from "./reconcile.mjs";
 
 export { JOURNAL_VERSION };
@@ -35,7 +35,7 @@ export const MAX_CLAIMS = 65536;
 // opts: { seenBy, human } and, from a transfer, `operation` (whose lines these are) and `expected` (a map from claim id
 // to the revision a plan saw, null where nothing stood): a claim that is no longer what the plan saw is left alone.
 export function ingest(ctx, candidates, opts = {}) {
-  const seen = candidates.map((c) => ({ ...c, seenBy: opts.seenBy ?? ctx.seenBy ?? { host: ctx.know.host, at: ctx.now() } }));
+  const seen = candidates.map((c) => ({ ...worded(c), seenBy: opts.seenBy ?? ctx.seenBy ?? { host: ctx.know.host, at: ctx.now() } }));
   const stamps = stampsFor(ctx, seen);
   return ctx.know.transact(() => settled(ctx, seen, stamps, opts));
 }

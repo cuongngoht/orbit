@@ -57,6 +57,11 @@ export const carriedOf = (record, local) => present(record.origin ? { stood: rec
 
 export const isImported = (record) => typeof record?.origin?.package === "string";
 
+// What a list of this machine's own records says beside one of them that was brought here.
+export const UNCONFIRMED = "imported — nothing here has confirmed it";
+
+export const markOf = (record) => (isImported(record) ? `  [${UNCONFIRMED}]` : "");
+
 // What a record IS, as one short hash: everything but the fields its owner re-stamps on a read or a re-measurement. A
 // plan names the revision it was made against, and a rollback undoes a record only while it is still the one it left.
 export const revisionOf = (record, volatile = []) => (record ? short(canonicalJson(Object.fromEntries(Object.entries(record).filter(([k]) => !volatile.includes(k)))), 16) : null);
@@ -67,8 +72,13 @@ const brokenFields = (findings, table) => Object.keys(table).filter((field) => f
 
 export const breaks = (what, findings, table) => (findings.length ? [`it does not hold to what ${what} is held to${((fields) => (fields.length ? ` — ${fields.join(", ")}` : ""))(brokenFields(findings, table))}`] : []);
 
-// At most `most` of a list, and how many more there are: a preview names what it found, and stays one line.
-export const listed = (items, most = 3) => `${items.slice(0, most).join(", ")}${items.length > most ? ` and ${items.length - most} more` : ""}`;
+// At most `most` of a list, each of them in short, and how many more there are: a preview names what it found, and stays
+// one line -- however much of one somebody else's file put into a name.
+export const listed = (items, most = 3) => `${items.slice(0, most).map(inShort).join(", ")}${items.length > most ? ` and ${items.length - most} more` : ""}`;
+
+const LONGEST = 160;
+
+const inShort = (item) => ((s) => (s.length > LONGEST ? `${s.slice(0, LONGEST - 1)}…` : s))(String(item).replace(/\s+/g, " "));
 
 // Two records about one thing that say different things: the one read from the tree as it is NOW beats the one read
 // from something older, and two that stand alike are a conflict nothing here can settle. Never decided by a date.

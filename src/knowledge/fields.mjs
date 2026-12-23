@@ -61,6 +61,6 @@ export const ENVELOPE_FIELDS = {
   contradicts: { type: "string", pattern: "^k-[0-9a-f]{12}$", doc: "The id of the claim this observation says is wrong — which must be this candidate's own claim." },
 };
 
-// What the prose fields may never carry into a claim: the scrubber masks them
-// on the way in (src/scrub.mjs KNOW_TEXT).
+// What is SAID in a claim, beside its triple: masked on the way in
+// (src/scrub.mjs KNOW_TEXT), and kept on one line, however it was written.
 export const PROSE = ["because", "unknowns"];

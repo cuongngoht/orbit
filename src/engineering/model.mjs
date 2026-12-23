@@ -9,8 +9,9 @@
 import { constraintFindings, missingFindings } from "../constraints.mjs";
 import { short } from "../hash.mjs";
 import { revisionOf } from "../portable.mjs";
+import { inOneLine } from "../printable.mjs";
 import { scrubEngineering } from "../scrub.mjs";
-import { FACT_FIELDS, REQUIRED, STAMPED, allowedOn, misplacedOn } from "./fields.mjs";
+import { FACT_FIELDS, PROSE, REQUIRED, STAMPED, allowedOn, misplacedOn } from "./fields.mjs";
 import { KIND_NAMES, kindsWith, verifiedBy } from "./vocab.mjs";
 
 export const MODEL_VERSION = 1;
@@ -55,8 +56,10 @@ const said = (kind, k, where) => (misplacedOn(kind, k) ? `${where}: ${k} belongs
 // match kind and key was a way to overwrite some other fact entirely.
 export function makeFact(raw, deps = {}) {
   const base = { unknowns: [], ...raw };
-  return scrubEngineering({ ...base, ...stamps(deps), id: factId(base) });
+  return scrubEngineering({ ...worded(base), ...stamps(deps), id: factId(base) });
 }
+
+export const worded = (raw) => inOneLine(raw, PROSE);
 
 // Dropped when absent rather than written as null: the field table says these
 // are typed values, and a null would be a value nobody declared sitting in a

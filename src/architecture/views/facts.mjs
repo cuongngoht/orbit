@@ -8,7 +8,7 @@ import { Refused } from "../../errors.mjs";
 import { baselineOf, factState, measure } from "../../freshness.mjs";
 import { out } from "../../query/format.mjs";
 import { verifiedAgainstSource } from "../model.mjs";
-import { isImported } from "../../portable.mjs";
+import { isImported, markOf } from "../../portable.mjs";
 import { words } from "../../learn/args.mjs";
 
 export function facts(ctx, args) {
@@ -22,7 +22,7 @@ export function facts(ctx, args) {
 const empty = (ctx, kind) => (ctx.arch.all().length ? `no fact of kind "${kind}"` : "nothing has scanned this project yet — `architecture ensure` builds a snapshot");
 
 function listed(all) {
-  for (const f of [...all].sort(byKind)) out(`  ${f.status.padEnd(7)} ${f.confidence.padEnd(8)} ${f.kind.padEnd(16)} ${clip(f.statement, 64)}\n${"".padEnd(35)}${f.id}`);
+  for (const f of [...all].sort(byKind)) out(`  ${f.status.padEnd(7)} ${f.confidence.padEnd(8)} ${f.kind.padEnd(16)} ${clip(f.statement, 64)}\n${"".padEnd(35)}${f.id}${markOf(f)}`);
 }
 
 const byKind = (a, b) => String(a.kind).localeCompare(String(b.kind)) || String(a.key).localeCompare(String(b.key));

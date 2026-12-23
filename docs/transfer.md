@@ -181,7 +181,7 @@ its words may be what is wrong with it.
 
 | Reason | Where |
 | --- | --- |
-| holds a value shaped like a credential · names a folder of this machine · cites a path outside the repository · is larger than one record may be · holds characters a reader would not see · breaks its owner's own rules · was left out by name (`--except`) | everywhere |
+| holds a value shaped like a credential · names a folder of this machine · cites a path outside the repository · is larger than one record may be · holds characters a reader would not see · holds a text that could pass for Orbit's own words · breaks its owner's own rules · was left out by name (`--except`) | everywhere |
 | came from a host's own memory of a session | architecture, knowledge, engineering |
 | was read from this machine's stored configuration, and cites nothing in the repository | architecture |
 | is declared by an organisation or an extension, which the other machine needs for itself | knowledge |
@@ -341,8 +341,11 @@ stays in it as history, and a `.bak` beside a file may hold its previous version
   trust for private files. This release encrypts nothing, and says so.
 - **Nothing in a package runs.** Importing never starts a scan, an install, a workflow or a playbook, and never opens a
   network connection. A playbook's text is refused when it looks like it is trying to take a reader over.
-- **Text in a record is still somebody else's text.** An imported statement is shown to a model as unverified context.
-  Read a package from somebody you would not take a patch from the way you would read that patch.
+- **Text in a record is still somebody else's text.** An imported statement is shown to a model as unverified context, and
+  every list of what is known here marks it as imported. It cannot speak as Orbit: a record whose text runs over several
+  lines, or holds the placeholder Orbit's own commands name its folder by, is `INVALID`, so nothing in a package starts a
+  line of its own in what Orbit prints. Read a package from somebody you would not take a patch from the way you would
+  read that patch.
 - **Secrets are looked for on both sides.** Leaving, a record that holds something shaped like a credential stays, and is
   never masked and sent. Arriving, such a record is `INVALID`. The value is printed in neither case. This is a search by
   shape: it finds the shapes it knows ([`src/scrub.mjs`](../src/scrub.mjs)), and it is no reason to skip looking at

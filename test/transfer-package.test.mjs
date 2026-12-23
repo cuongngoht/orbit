@@ -9,7 +9,7 @@ import { after, test } from "node:test";
 import { Refused } from "../src/errors.mjs";
 import { canonicalJson } from "../src/hash.mjs";
 import { realIo } from "../src/store/io.mjs";
-import { namesAFolderOf, secretShaped, unprintable, unsafePath } from "../src/transfer/guard.mjs";
+import { namesAFolderOf, secretShaped, speaksAsOrbit, unprintable, unsafePath } from "../src/transfer/guard.mjs";
 import { entryOf, openPackage, opened, oversized, packageText, sealed } from "../src/transfer/package.mjs";
 import { FORMAT_VERSION, LIMITS } from "../src/transfer/vocab.mjs";
 
@@ -195,8 +195,16 @@ test("23: a value shaped like a credential is found as a value and as a key — 
 });
 
 test("text a terminal would obey, or that reads as something else than it is, is found — and a line ended for another system is a line", () => {
-  for (const text of ["\u001b[2Jcleared", "rm -rf \u202Egpj.x", "a\u0007b", "zero\u200bwidth", "\u{E0041}\u{E0042}", "\r over the line before"]) assert.equal(unprintable({ deep: [text] }), true, JSON.stringify(text));
+  for (const text of ["\u001b[2Jcleared", "rm -rf \u202Egpj.x", "a\u0007b", "zero\u200bwidth", "\u{E0041}\u{E0042}", "\r over the line before", "half a character \ud83d"]) assert.equal(unprintable({ deep: [text] }), true, JSON.stringify(text));
   for (const text of ["one\r\ntwo\r\n", "one\ntwo", "a\tb", "Đơn hàng — 注文 — 🛒 ⚠️ 👩‍💻", "می‌خواهم", ""]) assert.equal(unprintable({ deep: [text] }), false, JSON.stringify(text));
+});
+
+test("a text that could pass for a line of Orbit's own is found, as a value and as a key — and one a reader would read as one sentence is not", () => {
+  for (const text of ["a sentence\nNEXT  node x", "a\r\nb", "a\u2028b", "a\u2029b", "a\u0085b", "a\fb", `a${" ".repeat(16)}b`, "run node <engine>/cli/x.mjs", "<plugin>"]) {
+    assert.equal(speaksAsOrbit({ deep: [text] }), true, JSON.stringify(text));
+    assert.equal(speaksAsOrbit({ [text]: 1 }), true, JSON.stringify(text));
+  }
+  for (const text of ["one sentence, with  two spaces", "a\tb", "app/[id]/<T>.tsx", "the engine/plugin split", "Đơn hàng — 注文 — 🛒", ""]) assert.equal(speaksAsOrbit({ deep: [text] }), false, JSON.stringify(text));
 });
 
 const withOrigin = (origin) => doc({ categories: { architecture: { schemaVersion: 1, entries: [{ ...fact(1), origin }] } } });

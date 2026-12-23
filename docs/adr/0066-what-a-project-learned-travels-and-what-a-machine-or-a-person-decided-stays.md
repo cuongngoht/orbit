@@ -92,6 +92,13 @@ and is left out, because one bad record is no reason to lose the rest, and its i
 The same list holds a record on the way **out**: what would be refused there stays here, counted, with its reason. A
 playbook's text is never masked. Text that somebody will follow is sent as it is, or not at all.
 
+**A record speaks in no voice but its own.** What it says is printed among Orbit's own lines, for a person and for a
+model, on the preview and from then on wherever it is read. So no text of a record may end a line, push one to where a
+terminal would wrap it, or hold the placeholder that Orbit's commands name the plugin's folder by, which is filled in on
+the way out (`speaksAsOrbit`, `src/transfer/guard.mjs`). A playbook's documents are documents, and are held to the
+playbook validator instead. The owners' own constructors keep a sentence on one line, so nothing recorded here is lost by
+it, and every list that shows an imported record says so beside it (`markOf`, `src/portable.mjs`).
+
 ### Which project it is, asked before anything else
 
 `src/project/identity.mjs` gives each side only what another machine would arrive at by itself: a digest of the declared

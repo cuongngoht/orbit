@@ -10,8 +10,9 @@ import { CONFIG_SCOPE } from "../src/architecture/source.mjs";
 import { createArchitecture } from "../src/architecture/store.mjs";
 import { architectureTransfer } from "../src/architecture/transfer.mjs";
 import { ensure } from "../src/architecture/views/ensure.mjs";
-import { why } from "../src/architecture/views/facts.mjs";
-import { diff } from "../src/architecture/views/store.mjs";
+import { facts, why } from "../src/architecture/views/facts.mjs";
+import { graph } from "../src/architecture/views/graph.mjs";
+import { capabilities, diff } from "../src/architecture/views/store.mjs";
 import { factState, measure } from "../src/freshness.mjs";
 import { excludedCounts } from "../src/transfer/gather.mjs";
 import { providersOf } from "../src/transfer/providers.mjs";
@@ -99,6 +100,18 @@ test("23: a fact holding something shaped like a credential, or naming a folder 
   assert.doesNotMatch(JSON.stringify(doc.manifest), /hunter22|alice/);
 });
 
+test("a sentence recorded over several lines is one line from now on, and one kept from before leaves as one and is still the same fact", () => {
+  const spread = { ...BILLING, statement: "Invoices are made here\n  and nowhere else", unknowns: ["who pays\nthem"], because: "read in\r\nthe folder" };
+  const kept = makeFact(spread);
+  assert.deepEqual([kept.statement, kept.unknowns, kept.because], ["Invoices are made here and nowhere else", ["who pays them"], "read in the folder"]);
+  const a = computer(TREE, [ORDERS]);
+  a.arch.save({ ...kept, ...spread });
+  const doc = packed(a.providers);
+  assert.deepEqual(doc.left, []);
+  assert.equal(doc.categories.architecture.entries.find((e) => e.id === idOf(BILLING)).value.statement, kept.statement);
+  assert.deepEqual(statesOf(planFor(a.providers, sent(doc))), { [idOf(ORDERS)]: "IDENTICAL", [idOf(BILLING)]: "IDENTICAL" });
+});
+
 // ---- arriving ----
 
 test("08: into a clean destination every fact arrives as an unverified import, usable at once and marked for what it is", () => {
@@ -112,6 +125,20 @@ test("08: into a clean destination every fact arrives as an unverified import, u
   assert.match(text, /SOURCE\s+imported — NOT verified against source/);
   assert.match(text, /ORIGIN\s+repository, certain there/);
   assert.match(text, /LAST VERIFIED never on this machine/);
+});
+
+test("wherever this machine's facts are listed, one that was imported says so beside itself", () => {
+  const VAULT = { kind: "capability", key: "vault", capability: "vault", statement: "secrets come from a vault", scope: ["package.json"], evidence: ["package.json"], source: "repository", confidence: "certain" };
+  const node = (name) => ({ kind: "node", key: `component:${name}`, nodeKind: "component", name, statement: `the ${name} service`, scope: ["src/orders"], evidence: ["src/orders/create.mjs"], source: "repository", confidence: "certain" });
+  const CALLS = { kind: "relation", key: "component:orders calls component:stock", relation: "calls", from: "component:orders", to: "component:stock", statement: "orders reserve stock", scope: ["src/orders"], evidence: ["src/orders/create.mjs"], source: "repository", confidence: "certain" };
+  const [a, b] = [computer(TREE, [ORDERS, VAULT, node("orders"), node("stock"), CALLS]), computer(TREE, [BILLING, node("billing")])];
+  brought(b.providers, sent(packed(a.providers)));
+  const MARK = /imported — nothing here has confirmed it/;
+  const marked = (text) => text.split("\n").filter((l) => MARK.test(l)).length;
+  const [listing, drawn, able] = [printed(() => facts(b, [])), printed(() => graph(b)), printed(() => capabilities(b))];
+  assert.deepEqual([marked(listing), marked(drawn), marked(able)], [5, 3, 1], [listing, drawn, able].join("\n\n"));
+  assert.doesNotMatch(listing.split("\n").filter((l) => /billing/i.test(l)).join("\n"), MARK, "and what this machine read itself does not");
+  assert.deepEqual(JSON.parse(printed(() => graph(b, ["--json"]))).nodes.map((n) => [n.name, n.imported]), [["billing", false], ["orders", true], ["stock", true]]);
 });
 
 test("importing never raises a confidence: what nothing could determine there is still what nothing could determine", () => {

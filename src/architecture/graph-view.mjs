@@ -6,7 +6,8 @@
 // confidence -- so a frozen graph (artifacts/graphs, src/investigation/graphs.mjs) says which
 // graph an obligation was derived from, and two reads of one snapshot agree byte for byte in
 // whatever order the facts were listed. Freshness is SHOWN and never digested: a scope that moved
-// says "re-read it", and does not make the graph a different graph.
+// says "re-read it", and does not make the graph a different graph. Nor does where a fact was read
+// (0.7.0): one an import brought says so beside itself.
 //
 // A role is READ off the vocabulary handed in (src/topology/vocabulary.mjs), never off a fact: a
 // kind or a relation no layer declares is shown with no role and derives nothing. What the graph
@@ -17,6 +18,7 @@
 // the ids another subject knows its things by -- and a node whose role is one of `roles` and whose
 // name is one of `ids` is linked to that subject by id. Nothing is imported to do it.
 import { canonicalJson, sha } from "../hash.mjs";
+import { isImported } from "../portable.mjs";
 import { relationRoleOf } from "../topology/vocab.mjs";
 import { kindOf, mergeVocabulary, relationOf } from "../topology/vocabulary.mjs";
 import { UNKNOWN_END } from "./relations.mjs";
@@ -41,7 +43,7 @@ function viewsOf(facts, kind, view) {
 
 const order = (a, b) => (String(a) < String(b) ? -1 : String(a) > String(b) ? 1 : 0);
 
-const factPart = (f) => ({ attributes: f.attributes ?? {}, confidence: f.confidence, status: f.status ?? "unknown", evidence: f.evidence ?? [], unknowns: f.unknowns ?? [], id: f.id });
+const factPart = (f) => ({ attributes: f.attributes ?? {}, confidence: f.confidence, status: f.status ?? "unknown", evidence: f.evidence ?? [], unknowns: f.unknowns ?? [], id: f.id, imported: isImported(f) });
 
 function nodeView(f, vocab) {
   const kind = kindOf(vocab, f.nodeKind);

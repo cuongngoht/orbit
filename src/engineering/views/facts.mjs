@@ -8,7 +8,7 @@ import { Refused } from "../../errors.mjs";
 import { out } from "../../query/format.mjs";
 import { cameFrom } from "../../memory/carried.mjs";
 import { verifiedAgainstSource } from "../model.mjs";
-import { isImported } from "../../portable.mjs";
+import { isImported, markOf } from "../../portable.mjs";
 import { words } from "../../learn/args.mjs";
 
 export function facts(ctx, args) {
@@ -22,7 +22,7 @@ export function facts(ctx, args) {
 const empty = (ctx, kind) => (ctx.eng.all().length ? `no fact of kind "${kind}"` : "nothing has recorded this project's engineering yet — `engineering record` (or the observer agent, piped through it) builds it up");
 
 function listed(all) {
-  for (const f of [...all].sort(byKind)) out(`  ${f.strength.padEnd(9)} ${f.status.padEnd(7)} ${f.confidence.padEnd(8)} ${f.kind.padEnd(16)} ${clip(f.statement, 56)}\n${"".padEnd(43)}${f.id}${isImported(f) ? "  [imported — nothing here has confirmed it]" : ""}`);
+  for (const f of [...all].sort(byKind)) out(`  ${f.strength.padEnd(9)} ${f.status.padEnd(7)} ${f.confidence.padEnd(8)} ${f.kind.padEnd(16)} ${clip(f.statement, 56)}\n${"".padEnd(43)}${f.id}${markOf(f)}`);
 }
 
 const byKind = (a, b) => String(a.kind).localeCompare(String(b.kind)) || String(a.key).localeCompare(String(b.key));

@@ -16,7 +16,7 @@ import { factState, measure } from "../freshness.mjs";
 import { canonicalJson } from "../hash.mjs";
 import { IMPORTED, MOVED, breaks, carriedOf, isImported, leftAlone, originOf, revisionOf, weighed } from "../portable.mjs";
 import { FACT_FIELDS, KIND_FIELDS, STAMPED } from "./fields.mjs";
-import { factFindings, factId, makeFact } from "./model.mjs";
+import { factFindings, factId, makeFact, worded } from "./model.mjs";
 import { trackedSet } from "./record.mjs";
 import { UNKNOWN_END } from "./relations.mjs";
 import { CONFIG_SCOPE } from "./source.mjs";
@@ -58,7 +58,7 @@ const OURS = new Set([...STAMPED, "id", "origin"]);
 
 // What a fact says, and what it was called where it was READ: an import that is exported again is still the first
 // machine's reading, so sending a fact on changes nothing about it.
-const valueOf = (fact) => ({ ...Object.fromEntries(Object.entries(fact).filter(([k]) => !OURS.has(k))), ...(isImported(fact) ? { source: fact.origin.source, confidence: fact.origin.confidence } : {}) });
+const valueOf = (fact) => ({ ...Object.fromEntries(Object.entries(worded(fact)).filter(([k]) => !OURS.has(k))), ...(isImported(fact) ? { source: fact.origin.source, confidence: fact.origin.confidence } : {}) });
 
 // The hash each scope had when the fact was read. Its own fingerprint is the first scope's, and dates the fact itself;
 // the others are what the last scan recorded, which is what this store would hold the fact to. A scope with uncommitted
@@ -127,7 +127,7 @@ const says = (value) => canonicalJson(SAYS.map((k) => value[k] ?? null));
 function rowOf(e, w) {
   const here = w.here.get(e.id) ?? null;
   const fresh = { here: here && factState(here, w.scopes), there: factState(theirs(e), w.scopes) };
-  const found = { damaged: here === null && w.has(e.id), missing: [...new Set([...e.value.scope, ...e.value.evidence])].filter((p) => !held(w, p)), held: here !== null, same: here !== null && says(here) === says(e.value), imported: isImported(here), ...fresh };
+  const found = { damaged: here === null && w.has(e.id), missing: [...new Set([...e.value.scope, ...e.value.evidence])].filter((p) => !held(w, p)), held: here !== null, same: here !== null && says(worded(here)) === says(e.value), imported: isImported(here), ...fresh };
   return { id: e.id, ...weighed(found), before: revision(here), status: fresh.there, imported: found.imported, here: here?.statement ?? null };
 }
 

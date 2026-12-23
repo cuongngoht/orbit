@@ -10,7 +10,7 @@ import { factState, measure } from "../../freshness.mjs";
 import { layerFacts } from "../capability.mjs";
 import { out } from "../../query/format.mjs";
 import { verifiedAgainstSource } from "../model.mjs";
-import { isImported } from "../../portable.mjs";
+import { isImported, markOf } from "../../portable.mjs";
 
 export function where(ctx) {
   const found = ctx.store;
@@ -40,7 +40,7 @@ export function capabilities(ctx) {
   const stored = ctx.arch.all().filter((f) => f.kind === "capability");
   const layers = layerFacts(capabilitiesOf(ctx.config), "ui-tests/project.json");
   out("capabilities — what this project can be held to\n");
-  for (const f of merged(stored, layers)) out(`  ${verdictOf(f).padEnd(10)} ${String(f.capability).padEnd(22)} ${f.statement}`);
+  for (const f of merged(stored, layers)) out(`  ${verdictOf(f).padEnd(10)} ${String(f.capability).padEnd(22)} ${f.statement}${markOf(f)}`);
   gaps(merged(stored, layers));
 }
 

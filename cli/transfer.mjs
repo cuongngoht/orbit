@@ -51,7 +51,7 @@ import { resourceFactory } from "../skills/orbit-learn/hosts/resources.mjs";
 import { commandEnvironment } from "../skills/orbit-learn/hosts/settings.mjs";
 import { transferWorld } from "../skills/orbit-transfer/bind.mjs";
 import { engined, enginedDeep } from "../src/engined.mjs";
-import { printable } from "../src/printable.mjs";
+import { printable, printableJson } from "../src/printable.mjs";
 import { command } from "../src/project/command.mjs";
 import { COMMANDS } from "../src/transfer/index.mjs";
 import { sayImport } from "../src/transfer/views.mjs";
@@ -66,7 +66,7 @@ async function main() {
   const entry = Object.hasOwn(COMMANDS, cmd ?? "") ? COMMANDS[cmd] : null;
   if (!entry) return help();
   const result = await entry.run(await worldHere(), args);
-  console.log(args.includes("--json") ? JSON.stringify(enginedDeep(result, PLUGIN_ROOT), null, 2) : shown(entry.say(result)));
+  console.log(args.includes("--json") ? printableJson(JSON.stringify(enginedDeep(result, PLUGIN_ROOT), null, 2)) : shown(entry.say(result)));
   process.exitCode = entry.code?.(result) ?? 0;
 }
 

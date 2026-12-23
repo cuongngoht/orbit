@@ -10,7 +10,7 @@
 import { Refused } from "../../errors.mjs";
 import { words } from "../../learn/args.mjs";
 import { cameFrom, isObservation } from "../../memory/carried.mjs";
-import { isImported } from "../../portable.mjs";
+import { UNCONFIRMED, isImported } from "../../portable.mjs";
 import { out } from "../../query/format.mjs";
 import { askOf, gathered } from "../gather.mjs";
 import { interpreted } from "../interpreters.mjs";
@@ -41,7 +41,7 @@ function printed(ctx, g, answer, notes) {
 }
 
 // What a reader must know beside what a claim says: that another machine said it, and that what it watches moved.
-const marks = (r) => [...(isImported(r.claim) ? ["imported — nothing here has confirmed it"] : []), ...(r.measured === "fresh" || r.claim.layer !== "project" ? [] : [r.measured])];
+const marks = (r) => [...(isImported(r.claim) ? [UNCONFIRMED] : []), ...(r.measured === "fresh" || r.claim.layer !== "project" ? [] : [r.measured])];
 
 const row = (r) => `  ${r.tier.toUpperCase().padEnd(11)} ${said(r.claim)}${marks(r).map((m) => ` [${m}]`).join("")}`;
 

@@ -27,7 +27,7 @@
 // and its status is what it was read from THERE against this tree.
 import { JOURNAL_VERSION, pendingResult, readOnce } from "../memory/journal.mjs";
 import { established, movedFrom, withdrawal } from "../memory/carried.mjs";
-import { factId, makeFact, revision, VOLATILE, watched } from "./model.mjs";
+import { factId, makeFact, revision, VOLATILE, watched, worded } from "./model.mjs";
 import { replayed } from "./replay.mjs";
 import { reconcile } from "./reconcile.mjs";
 import { factState, scopeState } from "../freshness.mjs";
@@ -46,7 +46,7 @@ export const memoryOf = (eng) => ({ field: "factId", lines: eng.observations, fi
 export function ingest(ctx, candidates, opts = {}) {
   const seenBy = opts.seenBy ?? ctx.seenBy ?? { host: ctx.eng.host, at: ctx.now() };
   const stamps = stampsFor(ctx, candidates);
-  return ctx.eng.transact(() => batch(ctx, candidates, seenBy, stamps, opts));
+  return ctx.eng.transact(() => batch(ctx, candidates.map(worded), seenBy, stamps, opts));
 }
 
 // Returns the fact AS SAVED -- id, stamps and masking applied -- so what a

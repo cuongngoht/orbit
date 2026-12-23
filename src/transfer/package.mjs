@@ -53,7 +53,7 @@ export function sealed(parts) {
 
 export const packageText = written;
 
-export const packageIdOf = (contentDigest) => `pkg-${contentDigest.slice(0, 12)}`;
+const packageIdOf = (contentDigest) => `pkg-${contentDigest.slice(0, 12)}`;
 
 const countsOf = (categories) => Object.fromEntries(Object.entries(categories).map(([name, c]) => [name, c.entries.length]));
 

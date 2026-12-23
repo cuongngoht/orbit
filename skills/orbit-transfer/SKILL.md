@@ -50,6 +50,7 @@ Answer in the language you were asked in. Vietnamese and English ask for the sam
 | "bring in whatever is missing here" · "đồng bộ những kiến thức còn thiếu từ file này" | `import <file>` (that is what it does by default) |
 | "import this skill but do not activate it" · "import skill này nhưng chưa kích hoạt" | `import <file> --only=skills` (nothing it brings is ever active) |
 | "undo that import" · "hoàn tác lần import vừa rồi" | `history`, then `rollback <trf-…>` |
+| "take back what came from this file" · "gỡ những gì đã nhập từ file này" | `inspect <file>`: BEFORE names the import; then `rollback <trf-…>` |
 
 A playbook that needs another playbook comes along with `--with-dependencies`. A draft nobody has verified leaves only
 with `--drafts`: say that it is one.
@@ -100,8 +101,9 @@ What the rows mean, when somebody asks:
 | IDENTICAL · LOCAL_NEWER | nothing: what is here says it already, or says it better |
 | INCOMING_NEWER | nothing, unless what is here came from an earlier import |
 | CONFLICT | nothing: both sides are shown. `--strategy=merge` keeps a rival **claim** beside the local one, and which is right is settled when it is read; of a fact or a lesson there is one per subject, and the local one stands |
-| MISSING_EVIDENCE · MISSING_DEPENDENCY | what it was read from, or what it needs, is not here |
-| POLICY_BLOCKED · INCOMPATIBLE · INVALID | a setting here, this engine, or a rule its owner has, says no |
+| MISSING_DEPENDENCY | comes in, and says what it waits for: something it needs is not provided here yet |
+| MISSING_EVIDENCE | nothing: it cites a file this checkout does not track |
+| POLICY_BLOCKED · INCOMPATIBLE · INVALID | nothing: a setting here, this engine, or a rule its owner has, says no |
 
 ## 4. When it stops for a person
 

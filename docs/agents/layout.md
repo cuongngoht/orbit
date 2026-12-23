@@ -40,6 +40,8 @@ src/scrub.mjs  masking by SHAPE, as a LEAF -- the committed corpus and the lesso
 src/project/   resolve repoRoot, dataRoot and storeRoot; Git identity + checkout bindings; explicitly named data directories.
                data-home.mjs: one explicit home stamp, else the store; read, never written; `knownCheckout` in
                repository.mjs is what the hooks ask before they observe a checkout
+               identity.mjs (0.7.0): who a project is to ANOTHER machine -- the key it would have there, never one
+               made from a path; the root commits its history starts from; how two commits relate, by git's own answer
 src/tests-tree.mjs  a LEAF: where a case, a plan and a report sit -- one folder per SCREEN, the
                two-level scan, `folderOf` (a case's `start`, `_no-screen`, never an unsafe id)
 src/seat.mjs   (1.8.9) a project's SEAT in the store: `ensureProject` -- bind the checkout, and write if absent

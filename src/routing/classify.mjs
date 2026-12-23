@@ -19,7 +19,7 @@
 // (command, opt-out, continue, halt, status, change -- table words); `shape` is counts; `focus` the requirements in the order the
 // request is about them. Confidence is unchanged in meaning: two cues of the person's own, or more, is `high`.
 import { GENERAL, INTENTS, MARKS, REFINEMENTS } from "./intents.mjs";
-import { WEIGHTS, gramsOf, headGramsOf, keyOf, openingGramsOf, shapeOf, startOf } from "./terms.mjs";
+import { WEIGHTS, gramsOf, headGramsOf, keyOf, openingGramsOf, placesOf, shapeOf, startOf } from "./terms.mjs";
 
 export function classify(prompt, intents = INTENTS, refinements = REFINEMENTS) {
   const read = { grams: gramsOf(prompt), head: headGramsOf(prompt), opening: openingGramsOf(prompt), start: startOf(prompt), shape: shapeOf(prompt) };
@@ -63,9 +63,14 @@ const refinedOf = (refinements, id, grams) => refinements.filter((r) => applies(
 
 const hitsOf = (cues, grams) => cues.filter((c) => grams.has(keyOf(c)));
 
-// A refinement whose cues name a THING may say the words it has to stand beside (`with`, 0.7.0): without one of them it
-// asks for nothing.
-const beside = (r, grams) => !r.with || hitsOf(r.with, grams).length > 0;
+// A refinement whose cues name a THING may say what it has to stand beside (0.7.0), and without it asks for nothing: a
+// word anywhere in the prompt (`with`), or a verb that acts on the thing (`verbs`) -- one that comes before it, and near.
+// "Export what we learned" moves it; "what we learned about the export" does not.
+const beside = (r, grams) => !r.with || hitsOf(r.with, grams).length > 0 || actedOn(r, grams);
+
+const NEAR = 6;
+
+const actedOn = (r, grams) => (r.verbs ?? []).flatMap((v) => placesOf(grams, v)).some((at) => r.cues.some((c) => placesOf(grams, c).some((to) => to >= at && to - at <= NEAR)));
 
 const inside = (a, b) => keyOf(a) !== keyOf(b) && ` ${keyOf(b)} `.includes(` ${keyOf(a)} `);
 

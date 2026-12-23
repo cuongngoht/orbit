@@ -93,7 +93,7 @@ const OWN_ANSWERS = new Set(["__proto__", "constructor", "prototype"]);
 
 const isObject = (v) => typeof v === "object" && v !== null;
 
-export const answersByItself = (value) => isObject(value) && (Object.keys(value).some((k) => OWN_ANSWERS.has(k)) || Object.values(value).some(answersByItself));
+const answersByItself = (value) => isObject(value) && (Object.keys(value).some((k) => OWN_ANSWERS.has(k)) || Object.values(value).some(answersByItself));
 
 // ---- the paths ---------------------------------------------------------------------------------------------------
 

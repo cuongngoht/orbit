@@ -319,6 +319,9 @@ another version, and no second transfer is begun.
 that a session here has since confirmed and a playbook that was registered since are **kept, and named**. It puts back what
 a `replace` or a refresh had replaced.
 
+You have only the file, and not the `trf-…`? `inspect <file>` says under BEFORE which imports brought it in here, when,
+and whether they still stand.
+
 A rollback takes records out of **use**; it is not an eraser. The knowledge journal is append-only, so the withdrawn claim
 stays in it as history, and a `.bak` beside a file may hold its previous version.
 

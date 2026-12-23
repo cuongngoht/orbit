@@ -22,7 +22,7 @@ import { dispatchedBy, explainNeeds } from "../src/routing/explain.mjs";
 import { BUDGET_BYTES, formatDecision } from "../src/routing/format.mjs";
 import { INTENTS, REFINEMENTS } from "../src/routing/intents.mjs";
 import { MAX_SELECTED, ROUTE_DECISION_VERSION, route } from "../src/routing/resolve.mjs";
-import { GRAM_LIMIT, termsOf } from "../src/routing/terms.mjs";
+import { GRAM_LIMIT, gramsOf, mentions, termsOf } from "../src/routing/terms.mjs";
 import { resource } from "../src/resources/model.mjs";
 import { effectiveTools } from "../src/tools/effective.mjs";
 import { realIo } from "../src/store/io.mjs";
@@ -316,6 +316,12 @@ test("the classifier is deterministic, its cues fit in a gram, and a pasted file
   const started = process.hrtime.bigint();
   assert.equal(classify(huge).intent.id, "code-review");
   assert.ok(Number(process.hrtime.bigint() - started) / 1e6 < 2000, "bounded by TEXT_LIMIT");
+});
+
+test("a cue may name a KIND of file, whatever each one is called, and a host's last label is not one", () => {
+  for (const text of ["load ./handover.orbit here", "what is in this .orbit file?", "nhập C:\\Users\\An\\Dự-án.ORBIT, rồi xem", "is `project.orbit` whole?"]) assert.ok(mentions(gramsOf(text), "*.orbit"), text);
+  for (const text of ["which files did orbit read?", "orbit.config.json", "an orbit. A file."]) assert.ok(!mentions(gramsOf(text), "*.orbit"), text);
+  assert.ok(!mentions(gramsOf("call https://api.example.net/v1"), ".net"), "a signal without the star is the word it always was");
 });
 
 // A PO report is its own kind of help: more of its words than code review's in

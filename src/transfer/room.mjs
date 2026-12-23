@@ -29,7 +29,7 @@ import { EXTENSION, JOURNAL_SCHEMA, LINES } from "./vocab.mjs";
 
 export const DIR = "transfers";
 
-export const TRANSFER_ID = { type: "string", pattern: "^trf-[0-9a-f]{12}$" };
+const TRANSFER_ID = { type: "string", pattern: "^trf-[0-9a-f]{12}$" };
 
 export const isTransferId = (id) => new RegExp(TRANSFER_ID.pattern).test(String(id ?? ""));
 

@@ -63,7 +63,7 @@ export const revisionOf = (record, volatile = []) => (record ? short(canonicalJs
 
 // Which of its owner's rules a record from a package broke, as the names of the FIELDS they are about. Never the owner's
 // own sentence: that one quotes what it was given, and this one was given somebody else's file.
-export const brokenFields = (findings, table) => Object.keys(table).filter((field) => findings.some((f) => new RegExp(`\\b${field}\\b`).test(f)));
+const brokenFields = (findings, table) => Object.keys(table).filter((field) => findings.some((f) => new RegExp(`\\b${field}\\b`).test(f)));
 
 export const breaks = (what, findings, table) => (findings.length ? [`it does not hold to what ${what} is held to${((fields) => (fields.length ? ` — ${fields.join(", ")}` : ""))(brokenFields(findings, table))}`] : []);
 

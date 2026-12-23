@@ -60,10 +60,13 @@
 // source for the version a project pins. Each requirement is one a resource's own signals still gate, so
 // the refinement asks and the resource's own words decide -- "our mission statement" asks for no mission.
 //
-// `with` (0.7.0) is for a request it takes two words to recognise: what is moved, and that it is to be moved. "Add the
-// export endpoint" names a movement and nothing Orbit keeps; "what are our knowledge gaps?" names what Orbit keeps and
-// no movement; only the two together ask for a transfer. A thing that could be anybody's -- "this skill", "this backup"
-// -- counts only where no intent's own words say the prompt is about something else.
+// `with` and `verbs` (0.7.0) are for a request it takes two words to recognise: what is moved, and that it is to be moved.
+// "Add the export endpoint" names a movement and nothing Orbit keeps; "what are our knowledge gaps?" names what Orbit
+// keeps and no movement; only the two together ask for a transfer. Another computer says it wherever it stands (`with`).
+// A verb says it only of what comes after it (`verbs`), because most products export, import and restore something:
+// "what did we learn about the import job?" moves nothing, and in Vietnamese the two verbs are the everyday words for
+// goods received and issued. A thing that could be anybody's -- "this skill", "this backup" -- counts only where no
+// intent's own words say the prompt is about something else.
 
 export const GENERAL = "general";
 
@@ -86,9 +89,31 @@ export const INTENTS = [
   { id: "documentation", cues: ["how does", "how do", "how to", "what does", "what is", "what are", "difference between", "documentation", "docs", "explain", "api reference", "giải thích", "làm sao", "như thế nào", "là gì", "tài liệu", "khác nhau"], requires: ["documentation.search", "technology.context"] },
 ];
 
-// What is said when something is to leave this machine or has just arrived on it, and the thing itself never is one.
-const MOVED = ["export", "exporting", "import", "importing", "xuất", "nhập"];
-const MOVES = [...MOVED, "transfer", "sync", "back up", "backup", "restore", "another machine", "another computer", "another laptop", "other machine", "other computer", "other laptop", "new machine", "new computer", "new laptop", "old machine", "old computer", "old laptop", "đồng bộ", "sao lưu", "khôi phục", "máy khác", "máy cũ", "máy mới", "máy tính khác", "máy tính cũ", "máy tính mới"];
+// What is said when something is to leave this machine or has just arrived on it: a verb, a verb that points back at what
+// was already named, another computer, or both words in one -- the kind of file it travels as, an export of Orbit's own.
+const MOVED = ["export", "exporting", "exported", "import", "importing", "imported", "xuất", "nhập", "nạp"];
+const MOVING = [...MOVED, "transfer", "transferring", "sync", "back up", "backing up", "backup", "restore", "restoring", "đồng bộ", "sao lưu", "khôi phục"];
+const POINTS_BACK = [
+  ...["export", "import", "restore"].flatMap((verb) => ["it", "them", "that", "those"].map((it) => `${verb} ${it}`)),
+  ...["back it up", "back them up", "export nó", "import nó", "xuất nó", "nhập nó", "nạp nó", "export riêng", "xuất riêng"],
+];
+const ELSEWHERE = [
+  ...["another", "other", "new", "old"].flatMap((which) => ["machine", "computer", "laptop", "pc"].map((what) => `${which} ${what}`)),
+  ...["switching", "changing"].flatMap((how) => ["machines", "computers", "laptops"].map((what) => `${how} ${what}`)),
+  ...["khác", "cũ", "mới"].flatMap((which) => ["máy", "máy tính", "laptop"].map((what) => `${what} ${which}`)),
+  ...["sang máy", "qua máy", "từ máy", "bên máy", "đổi máy", "đổi laptop", "thay máy", "cài lại máy", "cài lại win"],
+];
+const TRAVELS = ["*.orbit", "orbit file", "orbit package", "orbit backup", "orbit export", "orbit import", "export orbit", "import orbit", "back up orbit", "backup orbit", "knowledge export", "knowledge import", "file orbit", "gói orbit", "xuất orbit", "nhập orbit", "nạp orbit", "sao lưu orbit"];
+
+// What Orbit keeps about a project, as people name it: by its kind, or by who knows it.
+const KEPT = [
+  ...["project knowledge", "project intelligence", "orbit knowledge", "orbit intelligence", "knowledge of this", "knowledge about this", "export knowledge", "import knowledge", "knowledge gap", "knowledge gaps", "export architecture", "import architecture", "architecture facts"],
+  ...["generated skill", "generated skills", "generated playbook", "generated playbooks", "orbit skills", "skills orbit", "engineering facts", "engineering intelligence", "learned lessons", "lessons learned", "lessons from our"],
+  ...["orbit made", "orbit wrote", "orbit generated", "orbit created", "orbit viết", "orbit tạo", "orbit sinh"],
+  ...["orbit learned", "orbit has learned", "orbit knows", "orbit picked up", "what orbit", "everything orbit", "orbit data", "orbit's data", "everything i learned", "everything we learned", "you learned", "you've learned", "you have learned", "you know about"],
+  ...["kiến thức", "tri thức", "kiến trúc orbit", "dữ liệu orbit", "skill orbit", "skill đã sinh", "skill đã tạo", "skill tự sinh", "skill tự tạo", "skill được sinh", "skill sinh ra", "playbook đã sinh", "playbook đã tạo", "bài học đã", "bài học rút"],
+  ...["gì orbit", "orbit đã học", "orbit học được", "orbit biết", "orbit đã biết", "orbit đang biết", "orbit đang lưu", "orbit phân tích", "bạn đã học"],
+];
 
 // Narrower requirements a cue adds, but only inside the intents it names
 // (`*`: any intent, `general` included). "plan" means a test plan inside a QA
@@ -110,7 +135,7 @@ export const REFINEMENTS = [
   { within: ["*"], cues: ["playbook", "playbooks", "self-improvement", "improvement campaign"], requires: ["improvement.campaign"] },
   { within: ["*"], cues: ["acceptance criteria", "acceptance criterion", "nghiệm thu"], requires: ["goal.orchestration"] },
   { within: ["*"], cues: ["research how", "research whether", "research which", "research the", "official docs", "official documentation", "nghiên cứu"], requires: ["research.sourced"] },
-  { within: ["*"], cues: ["project knowledge", "project intelligence", "orbit knowledge", "orbit intelligence", "orbit learned", "orbit knows", "everything i learned", "everything we learned", "knowledge of this", "knowledge about this", "export knowledge", "import knowledge", "knowledge gap", "knowledge gaps", "export architecture", "import architecture", "architecture facts", "generated skill", "generated skills", "generated playbook", "generated playbooks", "orbit skills", "skills orbit", "engineering facts", "engineering intelligence", "learned lessons", "lessons learned", "kiến thức", "skill orbit", "bài học đã", "bài học rút"], with: MOVES, requires: ["intelligence.transfer"] },
+  { within: ["*"], cues: [...KEPT, ...TRAVELS], with: [...ELSEWHERE, ...POINTS_BACK, ...TRAVELS], verbs: MOVING, requires: ["intelligence.transfer"] },
   { within: [GENERAL], cues: ["this skill", "this playbook", "this backup", "backup file", "skill này", "playbook này", "file backup này"], with: MOVED, requires: ["intelligence.transfer"] },
   { within: ["*"], cues: ["multi-agent", "multi agent", "orbit satellite", "satellite mission", "use satellite", "with satellite", "as a mission", "run a mission", "start a mission", "nhiều agent"], requires: ["mission.orchestration"] },
 ];

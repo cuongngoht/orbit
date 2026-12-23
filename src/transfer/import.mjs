@@ -12,7 +12,7 @@
 // (src/protected/authorize.mjs personAct). Everything else is anybody's, because nothing an import writes is believed,
 // offered or run for having been imported.
 import { personAct } from "../protected/authorize.mjs";
-import { accountOf, shownRow, titled } from "./account.mjs";
+import { accountOf, shownRow, titled, transfersOf } from "./account.mjs";
 import { goesOn, importedBy, unfinished, unfinishedIn, unknown, waysOut } from "./apply.mjs";
 import { atHome } from "./export.mjs";
 import { refused } from "./guard.mjs";
@@ -46,10 +46,11 @@ export async function inspecting(world, request) {
 // Compared under the strategy an import has when none is named, and with whatever could ever come in: what it needs first
 // is said beside it.
 async function beside(world, x, request) {
-  const { providers, notes } = await world.reads();
+  const ports = await world.reads();
+  const { providers } = ports;
   const plan = planned(providers, x.doc, { strategy: DEFAULT_STRATEGY, only: comparable(providers, x, request.asked.only) }, world.here.key);
   const way = wayIn(x.about.match, x.about.project);
-  return { state: "LOOKED_AT", ...x.said, unlocks: way.says, ...lookOf({ providers, notes }, x.doc, plan), next: [{ run: request.instead("import", ...way.flags), more: way.flags.join(" "), says: "shows exactly what an import would do, under a plan it can be held to" }] };
+  return { state: "LOOKED_AT", ...x.said, unlocks: way.says, ...lookOf(ports, x.doc, plan), next: [{ run: request.instead("import", ...way.flags), more: way.flags.join(" "), says: "shows exactly what an import would do, under a plan it can be held to" }] };
 }
 
 const named = (provider) => provider.under ?? provider.category;
@@ -62,7 +63,7 @@ function comparable(providers, { doc, about }, only = null) {
 }
 
 // `whole`: a strategy that writes nothing was asked for to be read, so a reader is shown every row of it.
-const lookOf = ({ providers, notes = [] }, doc, plan) => ({ plan: plan.id, strategy: plan.strategy, whole: !Object.keys(strategyRow(plan.strategy).does).length, compared: titled(providers, talliedBy(plan.rows)), unread: strangeTo(providers, doc), full: overfull(providers, plan), circles: plan.circles, unreadable: [...new Set(notes)], rows: [...plan.rows.filter((r) => r.action), ...forReview(plan.rows)].map(shownRow) });
+const lookOf = ({ providers, t, notes = [] }, doc, plan) => ({ before: transfersOf(t, doc.packageId), plan: plan.id, strategy: plan.strategy, whole: !Object.keys(strategyRow(plan.strategy).does).length, compared: titled(providers, talliedBy(plan.rows)), unread: strangeTo(providers, doc), full: overfull(providers, plan), circles: plan.circles, unreadable: [...new Set(notes)], rows: [...plan.rows.filter((r) => r.action), ...forReview(plan.rows)].map(shownRow) });
 
 // ---- holding it to its owners' rules -------------------------------------------------------------------------------------
 

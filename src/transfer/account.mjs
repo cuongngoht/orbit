@@ -2,8 +2,9 @@
 // the owners say of the records that stand. `import --apply` ends with it, `status` answers it later and a rollback reports
 // it, so no two of them can tell one story in two ways.
 //
-//   historyOf(t)          every transfer of this project, in the order they were begun
-//   accountOf(ports, id)  one of them -- `ports` is { t, providers, files }
+//   historyOf(t)               every transfer of this project, in the order they were begun
+//   transfersOf(t, packageId)  those of one very package, the latest first
+//   accountOf(ports, id)       one of them -- `ports` is { t, providers, files }
 import { leastFirst } from "../portable.mjs";
 import { unknown, waysOut } from "./apply.mjs";
 import { outcomesOf, stageOf } from "./journal.mjs";
@@ -18,6 +19,9 @@ const readable = (stage) => stage.on !== null;
 export const historyOf = (t) => ({ transfers: t.list().map((id) => ((fold) => rowOf(id, fold, stageOf(fold)))(t.fold(id))).sort(leastFirst((r) => `${r.at ?? ""} ${r.id}`)) });
 
 const rowOf = (id, fold, stage) => ({ id, stage: stage.name, says: stage.says, at: fold.first?.at ?? null, ...(readable(stage) ? { package: fold.first.package, records: total(fold.first.kind === "exported" ? fold.first.counts : fold.lines.get("finished")?.stood) } : {}) });
+
+// Whoever has the file in hand knows neither its id nor the id of what brought it in.
+export const transfersOf = (t, packageId) => historyOf(t).transfers.filter((r) => r.package === packageId).reverse();
 
 export function accountOf(ports, id) {
   const fold = ports.t.exists(id) ? ports.t.fold(id) : unknown(id);

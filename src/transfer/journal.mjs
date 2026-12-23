@@ -20,7 +20,7 @@ const ABOUT_A_BATCH = {
   reverted: (line, was) => ({ reverted: togetherOf(was.reverted, line.results, "reverted") }),
 };
 
-export const emptyFold = () => ({ first: null, lines: new Map(), batches: new Map() });
+const emptyFold = () => ({ first: null, lines: new Map(), batches: new Map() });
 
 export function folded(x, line) {
   const was = x.batches.get(line.batch) ?? NOTHING;

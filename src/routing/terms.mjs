@@ -19,20 +19,32 @@ export function termsOf(text) {
   return found.map((t) => t.replace(/[._-]+$/, "")).filter(Boolean);
 }
 
+// A FILE is named by what somebody called it, which no table can list, and by its KIND, which one can (0.7.0): a cue
+// written `*.orbit` is any term that ends so. Only a cue with the star asks for a kind, so `api.example.net` stays a host
+// and never says the `.net` a technology's own signal means.
+const KIND = /\.[\p{L}\p{N}]+$/u;
+const STARRED = /^\*\.[\p{L}\p{N}]+$/u;
+
+const kindOf = (term) => (term.match(KIND) ?? []).map((ext) => `*${ext}`);
+
 // How a table entry is spelled once normalised -- the same reduction, so a cue
 // written "Pull Request" matches a prompt that says "pull request".
-export const keyOf = (phrase) => termsOf(phrase).join(" ");
+export const keyOf = (phrase) => (STARRED.test(phrase) ? phrase.toLowerCase() : termsOf(phrase).join(" "));
 
+// Every gram, and the terms it begins at (0.7.0): most tables ask only whether one is there, and a verb's row asks whether
+// it stands before what it acts on.
 export function gramsOf(text) {
   const terms = termsOf(text);
-  const grams = new Set();
-  terms.forEach((_, at) => added(grams, terms, at));
+  const grams = new Map();
+  terms.forEach((term, at) => [...kindOf(term), ...runsAt(terms, at)].forEach((gram) => noted(grams, gram, at)));
   return grams;
 }
 
-function added(grams, terms, at) {
-  for (let n = 1; n <= GRAM_LIMIT && at + n <= terms.length; n++) grams.add(terms.slice(at, at + n).join(" "));
-}
+const runsAt = (terms, at) => Array.from({ length: Math.min(GRAM_LIMIT, terms.length - at) }, (_, n) => terms.slice(at, at + n + 1).join(" "));
+
+const noted = (grams, gram, at) => (grams.has(gram) ? grams.get(gram).push(at) : grams.set(gram, [at]));
+
+export const placesOf = (grams, phrase) => grams.get(keyOf(phrase)) ?? [];
 
 export const mentions = (grams, phrase) => grams.has(keyOf(phrase));
 

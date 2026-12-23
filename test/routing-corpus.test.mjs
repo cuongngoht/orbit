@@ -17,8 +17,8 @@ import { lifecycleEvent } from "../src/lifecycle/event.mjs";
 import { router } from "../src/lifecycle/subscribers/router.mjs";
 import { pluginBuiltins, pluginComponents } from "../src/resources/plugin.mjs";
 import { PROVIDERS } from "../src/resources/providers/index.mjs";
-import { getEffectiveResources } from "../src/resources/registry.mjs";
-import { INTENTS, GENERAL } from "../src/routing/intents.mjs";
+import { everyResource, getEffectiveResources } from "../src/resources/registry.mjs";
+import { INTENTS, GENERAL, REFINEMENTS } from "../src/routing/intents.mjs";
 import { ACTIVATION_PATHS, STRATEGY_WORDS } from "../src/routing/strategy.mjs";
 import { realIo } from "../src/store/io.mjs";
 
@@ -135,5 +135,34 @@ test("moving what Orbit knows brings orbit-transfer in, in both languages, and a
   for (const r of moved) assert.deepEqual([r.decision.activation.id, r.decision.strategy.shown], ["orbit-transfer", true], r.row.prompt);
   const near = RESULTS.filter((r) => r.row.kind !== "transfer" && /export|import|xuất|nhập|knowledge|another machine/i.test(r.row.prompt));
   assert.ok(near.length >= 12, "the corpus keeps prompts that merely name an export, an import or what is known");
-  for (const r of near) assert.equal([...r.decision.selected, ...r.decision.approval].some((e) => e.id === "orbit-transfer"), false, r.row.prompt);
+  for (const r of near) assert.equal(bringsTransfer(r), false, r.row.prompt);
+});
+
+const bringsTransfer = (r) => [...r.decision.selected, ...r.decision.approval].some((e) => e.id === "orbit-transfer");
+
+// The corpus was written beside the table, so it flatters it. These 120 were not: somebody who had never seen a cue wrote
+// sixty requests for a transfer and sixty that only sound like one. Half were measured before anybody read them, and 19 of
+// its 28 requests came through, against 2 with the table as it was. A request that is missed still meets the skill's own
+// description; one sent there wrongly interrupts other work -- so the second number is none.
+test("prompts nobody shaped to the table: at least 42 of 60 requests for a transfer reach it, and none of 60 that only sound like one", () => {
+  const strangers = readFileSync(join(REPO, "test", "fixtures", "routing", "transfer.jsonl"), "utf8").trim().split("\n").map((l) => JSON.parse(l)).map((row) => ({ row, ...routed(row) }));
+  const [asked, others] = [true, false].map((want) => strangers.filter((r) => r.row.transfer === want));
+  assert.deepEqual([asked.length, others.length], [60, 60]);
+  assert.deepEqual(others.filter(bringsTransfer).map((r) => r.row.prompt), []);
+  assert.ok(asked.filter(bringsTransfer).length >= 42, `${asked.filter(bringsTransfer).length} of 60; missed: ${asked.filter((r) => !bringsTransfer(r)).map((r) => r.row.prompt.slice(0, 60)).join(" | ")}`);
+});
+
+// A verb says it of what comes AFTER it (`verbs`): the same words the other way round ask what is known about somebody's
+// import, and goods are received and issued with the same two verbs in Vietnamese.
+test("what is known ABOUT an export or an import moves nothing; the same words with the verb in front do", () => {
+  const asks = ["what has Orbit learned about our import job?", "using what Orbit knows about this repo, implement the CSV export", "what are the lessons learned about the export job?", "are there knowledge gaps in the backup module?", "Orbit có kiến thức gì về phiếu nhập kho chưa?", "kiến thức về quy trình xuất hóa đơn nằm ở đâu?", "bài học đã rút ra ở màn hình nhập hàng là gì?"];
+  for (const prompt of asks) assert.equal(bringsTransfer(routed({ prompt })), false, prompt);
+  for (const prompt of ["export what Orbit has learned", "import the lessons learned", "back up the knowledge gaps", "nhập kiến thức", "xuất những bài học đã rút ra"]) assert.equal(bringsTransfer(routed({ prompt })), true, prompt);
+});
+
+// The skill is recommended on its own words alone (`requiresSignal`), so a word the table hears and the catalog does not
+// list would be a request recognised and then dropped.
+test("every word a transfer is recognised by is a signal of the skill that does it, and nothing else is", () => {
+  const heard = REFINEMENTS.filter((r) => r.requires.includes("intelligence.transfer")).flatMap((r) => [...(r.verbs ?? []), ...(r.with ?? [])]);
+  assert.deepEqual([...everyResource(REGISTRY).find((r) => r.id === "orbit-transfer").routing.signals].sort(), [...new Set(heard)].sort());
 });

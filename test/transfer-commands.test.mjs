@@ -487,6 +487,22 @@ test("an account is what the journal says, and says so where the journal or the 
   assert.equal((await refusal(world, "rollback", id)).code, "TRANSFER_NOT_UNDONE");
 });
 
+test("whoever has only the file is told which transfers it was already part of, the latest first", async () => {
+  const disk = diskOf();
+  given(disk);
+  const world = (now) => commandWorld(disk, { io: { ...disk, now: () => now } });
+  const looked = await asked(world("2026-12-23T08:00:00.000Z"), "inspect", FILE);
+  assert.deepEqual([looked.answer.before, /BEFORE/.test(looked.says)], [[], false], "never before");
+  const first = (await asked(world("2026-12-23T09:00:00.000Z"), "import", FILE, "--apply")).answer.transfer.id;
+  const again = await asked(world("2026-12-23T10:00:00.000Z"), "import", FILE, "--apply");
+  assert.deepEqual([again.answer.state, again.answer.before.map((t) => t.id)], ["UNCHANGED", [first]]);
+  await asked(world("2026-12-23T11:00:00.000Z"), "rollback", first);
+  const second = (await asked(world("2026-12-23T12:00:00.000Z"), "import", FILE, "--apply")).answer.transfer.id;
+  const { answer, says } = await asked(world("2026-12-23T13:00:00.000Z"), "inspect", FILE);
+  assert.deepEqual(answer.before.map((t) => [t.id, t.stage]), [[second, "IMPORTED"], [first, "ROLLED_BACK"]]);
+  assert.match(says, new RegExp(`BEFORE +${second} · begun 2026-12-23 12:00 UTC · imported\\n +${first} · begun 2026-12-23 09:00 UTC · taken back`));
+});
+
 test("`history` is every transfer in the order they were begun, and says when there is none", async () => {
   const disk = diskOf();
   assert.match((await asked(commandWorld(disk), "history")).says, /none yet: nothing was exported from this project, or imported into it/);

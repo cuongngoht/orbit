@@ -63,6 +63,8 @@ const REVISIONS = {
 
 const aboutLines = (a) => (a.match ? [line("PROJECT", `${a.match.word} — ${a.match.because} (${a.project})`), line("REVISION", `${placed(a)} — ${REVISIONS[a.revision]}`)] : [line("PROJECT", `${a.project} · ${placed(a)}`)]);
 
+const beforeLines = (before) => block("BEFORE", some(before, 3, (t) => [`${t.id}${begunAt(t.at)} · ${t.says}`], (n) => `… and ${many(n)} earlier`));
+
 // ---- what leaves -----------------------------------------------------------------------------------------------------------
 
 const staysLines = (categories) => block("STAYS", categories.flatMap((c) => c.stays.map((s) => `${c.title}: ${many(s.count)}, and each ${s.says}`)));
@@ -168,6 +170,7 @@ export const sayLook = (x) => told([
   packageLines(x.package),
   aboutLines(x.about),
   x.unlocks ? line("", x.unlocks) : null,
+  beforeLines(x.before ?? []),
   ...(x.compared ? comparison(x) : [table("HOLDS", ["", "records"], Object.entries(x.package.counts)), neededLines(x.needs)]),
   nextLines(x.next),
 ]);

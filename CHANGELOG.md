@@ -35,8 +35,11 @@ who approved it, registrations, policies, credentials, sessions, absolute paths.
   is believed. A record holding something shaped like a credential neither leaves nor lands, and a playbook that looks
   like it is trying to take its reader over is refused. The file is plain text, unsigned, and says so. Nothing in one
   runs, and nothing opens a network connection.
-- **Asked for in English or Vietnamese.** The router needs two words to hear a transfer, what Orbit keeps and that it is
-  to be moved, so "add the export endpoint" is still development.
+- **Asked for in English or Vietnamese.** The router needs two things to hear a transfer: what Orbit keeps, and that it
+  is to be moved. "Export what we learned" is one; "what we learned about the export" and "add the export endpoint" are
+  not. Of 120 prompts written by somebody who had not seen its words, it hears 46 of the 60 requests (19 of the 28
+  nobody read before measuring) and none of the 60 that only sound like one. The rest reach the skill by its
+  description, when the host's model picks it.
 
 **Large projects.** Measured between two simulated computers (`test/perf/transfer.bench.mjs`): 62,000 records, 50,000 of
 them claims, are exported in 10 seconds, imported in 37 and taken back in 17. Four things were asked again for every

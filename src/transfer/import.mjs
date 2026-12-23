@@ -1,0 +1,177 @@
+// WHAT ARRIVES: a package looked at, held to its owners' rules, and brought in (0.7.0, ADR 0066).
+//
+//   inspecting(world, request)   what a file is, who it is about, and what importing it here would come to
+//   verifying(world, request)    whether it is whole, and which of its records break a rule of their owner
+//   importing(world, request)    one import: what it would do, or -- applied -- what it did
+//
+// Whose project it is about is asked before anything else (src/transfer/identity.mjs), and a preview is the whole of an
+// import but its writes: the same rows, decided by the same code, under an id an apply can be held to.
+//
+// Two things only a person decides, and a person proves it by typing the plan's id at a terminal of their own: that a
+// project known by another identity is this one, and that the package's word goes over what is here
+// (src/protected/authorize.mjs personAct). Everything else is anybody's, because nothing an import writes is believed,
+// offered or run for having been imported.
+import { personAct } from "../protected/authorize.mjs";
+import { accountOf, shownRow, titled } from "./account.mjs";
+import { goesOn, importedBy, unfinished, unfinishedIn, unknown, waysOut } from "./apply.mjs";
+import { atHome } from "./export.mjs";
+import { refused } from "./guard.mjs";
+import { aboutOf, couldCross, crossingOf, crossingRefusal, projectOf, wayIn } from "./identity.mjs";
+import { stageOf } from "./journal.mjs";
+import { openPackage, packageText } from "./package.mjs";
+import { forReview, overfull, planned, strangeTo, talliedBy } from "./plan.mjs";
+import { brokenBy, chosenBy } from "./providers.mjs";
+import { isTransferId } from "./room.mjs";
+import { DEFAULT_STRATEGY, PLAINLY, TRANSFER, strategyRow } from "./vocab.mjs";
+
+// ---- the file ----------------------------------------------------------------------------------------------------------
+
+const received = (world, word) => described(world, world.files, world.at(word));
+
+function described(world, io, file) {
+  const doc = openPackage(io, file);
+  const about = aboutOf(world.here, doc);
+  return { doc, about, said: { package: { id: doc.packageId, bytes: io.size(file), createdAt: doc.createdAt, engine: doc.engine, integrity: "VALID", ...PLAINLY, counts: doc.manifest.counts }, project: world.here && projectOf(world.here), about, needs: doc.manifest.requires.map((r) => ({ ...r, shipped: world.ships(r.capability) })) } };
+}
+
+// ---- looking at it -----------------------------------------------------------------------------------------------------
+
+const AWAY = [{ run: null, says: "inside a checkout of its project, this also compares every record with what is there" }];
+
+export async function inspecting(world, request) {
+  const x = received(world, request.word);
+  return world.here ? beside(world, x, request) : { state: "AWAY", ...x.said, next: AWAY };
+}
+
+// Compared under the strategy an import has when none is named, and with whatever could ever come in: what it needs first
+// is said beside it.
+async function beside(world, x, request) {
+  const { providers, notes } = await world.reads();
+  const plan = planned(providers, x.doc, { strategy: DEFAULT_STRATEGY, only: comparable(providers, x, request.asked.only) }, world.here.key);
+  const way = wayIn(x.about.match, x.about.project);
+  return { state: "LOOKED_AT", ...x.said, unlocks: way.says, ...lookOf({ providers, notes }, x.doc, plan), next: [{ run: request.instead("import", ...way.flags), more: way.flags.join(" "), says: "shows exactly what an import would do, under a plan it can be held to" }] };
+}
+
+const named = (provider) => provider.under ?? provider.category;
+
+// The categories asked for that this engine reads, and that could ever come in here.
+function comparable(providers, { doc, about }, only = null) {
+  const strange = new Set(strangeTo(providers, doc).map((s) => s.category));
+  const unread = new Set(providers.filter((p) => strange.has(p.category)).map(named));
+  return [...new Set(chosenBy(providers, only).filter((p) => couldCross(about.match, p)).map(named))].filter((name) => !unread.has(name));
+}
+
+// `whole`: a strategy that writes nothing was asked for to be read, so a reader is shown every row of it.
+const lookOf = ({ providers, notes = [] }, doc, plan) => ({ plan: plan.id, strategy: plan.strategy, whole: !Object.keys(strategyRow(plan.strategy).does).length, compared: titled(providers, talliedBy(plan.rows)), unread: strangeTo(providers, doc), full: overfull(providers, plan), circles: plan.circles, unreadable: [...new Set(notes)], rows: [...plan.rows.filter((r) => r.action), ...forReview(plan.rows)].map(shownRow) });
+
+// ---- holding it to its owners' rules -------------------------------------------------------------------------------------
+
+export async function verifying(world, request) {
+  const x = received(world, request.word);
+  if (!world.here) return { state: "WHOLE", ...x.said, broken: [], unread: [], next: [{ run: null, says: "inside a checkout, this also holds every record to its owner's rules" }] };
+  const { providers } = await world.reads();
+  const [broken, unread] = [brokenIn(providers, x.doc), strangeTo(providers, x.doc)];
+  return { state: broken.length + unread.length ? "BROKEN" : "HOLDS", ...x.said, broken, unread, next: [] };
+}
+
+const readIn = (doc) => (provider) => doc.categories[provider.category]?.schemaVersion === provider.schemaVersion;
+
+const brokenIn = (providers, doc) => providers.filter(readIn(doc)).flatMap((p) => doc.categories[p.category].entries.map((e) => ({ category: p.category, id: e.id, ...brokenBy(p, e) })).filter((b) => b.reason));
+
+// ---- bringing it in ----------------------------------------------------------------------------------------------------
+
+// An import that stopped comes before anything else that was asked for: by its id, or by its very package again.
+export async function importing(world, request) {
+  atHome(world);
+  const ports = { ...(await (request.apply ? world.writes() : world.reads())), files: world.files };
+  const x = { ...(isTransferId(request.word) ? stopped(world, ports.t, request.word) : received(world, request.word)), ports, request, open: unfinishedIn(ports.t) };
+  return goesOn(x.open, x.doc) ? goneOn(x) : begun(world, x);
+}
+
+const OVER = [
+  { code: "TRANSFER_OVER", when: ({ stage }) => !stage.open, says: ({ id, stage }) => `${id} is ${stage.says}, so there is nothing of it left to import` },
+  { code: "TRANSFER_TAKEN_BACK", when: ({ stage }) => !stage.forward, says: ({ id, stage }) => `${id} is ${stage.says}, and an import that is being taken back never goes forward again: ${TRANSFER} rollback ${id} sees it through` },
+  { code: "PACKAGE_MISSING", when: ({ file }) => file === null, says: ({ id }) => `the package ${id} was bringing in is gone from here: import the file itself again, or take back what came of it with ${TRANSFER} rollback ${id}` },
+];
+
+function stopped(world, t, id) {
+  const x = { id, stage: stageOf(t.exists(id) ? t.fold(id) : unknown(id)), file: t.stagedAt(id) };
+  const over = OVER.find((o) => o.when(x));
+  if (over) throw refused(over.code, over.says(x));
+  return described(world, t.io, x.file);
+}
+
+// It is finished as it was planned when it began, whatever is asked for now: nobody is asked twice for one decision, and
+// whoever wants more asks again once it is over.
+function goneOn({ doc, ports, open, said, request }) {
+  if (request.apply) importedBy(ports.t, ports.providers, { doc, plan: { rows: [] } });
+  const transfer = accountOf(ports, open.id);
+  return { state: request.apply ? "IMPORTED" : "UNFINISHED", resumed: true, ...said, transfer, next: transfer.next };
+}
+
+async function begun(world, x) {
+  const cross = crossed(x.ports.providers, x);
+  const plan = unmoved(planned(x.ports.providers, x.doc, cross.asked, world.here.key), x.request.plan);
+  const look = { ...x.said, ...lookOf(x.ports, x.doc, plan) };
+  const outcome = OUTCOMES.find((o) => o.when({ ...x, plan }));
+  return { state: outcome.state, ...look, ...(await outcome.does(world, { ...x, ...cross, plan, look })) };
+}
+
+// Which records may cross into this project at all, and what the plan is then asked for.
+function crossed(providers, x) {
+  const said = claimed(x);
+  const crossing = crossingOf(x.about.match, said);
+  const only = x.request.asked.only ?? (crossing?.reuse ? providers.filter(crossing.allows).map(named) : null);
+  if (!crossing || !chosenBy(providers, only).every(crossing.allows)) throw crossingRefusal(x.about.match, { project: x.about.project, line: (flags) => x.request.again(...flags) });
+  return { crossing, asked: { ...x.request.asked, ...(only ? { only } : {}), strategy: x.request.strategy, ...(crossing.reuse ? { reuse: true } : {}), ...(crossing.person ? { mapped: x.about.project } : {}) } };
+}
+
+function claimed({ about, request: { mapped, reuse } }) {
+  if (mapped !== null && mapped !== about.project) throw refused("PROJECT_NOT_NAMED", `--map names another project than the one this package came from, which is ${about.project}`);
+  return { project: about.project, mapped, reuse };
+}
+
+function unmoved(plan, read) {
+  if (read && read !== plan.id) throw refused("STALE_PLAN", "what an import would do here is not what that preview said: the package, what was asked for, or something this project keeps has changed since. Look at it again, and apply what it says then");
+  return plan;
+}
+
+// In order: what becomes of it.
+const OUTCOMES = [
+  { state: "HELD_UP", when: (x) => x.open !== null, does: (world, x) => heldUp(x) },
+  { state: "UNCHANGED", when: (x) => !x.plan.rows.some((r) => r.action), does: () => ({ next: [] }) },
+  { state: "PREVIEW", when: (x) => !x.request.apply, does: (world, x) => ({ next: applying(x) }) },
+  { state: "IMPORTED", when: () => true, does: (world, x) => applied(world, x) },
+];
+
+function heldUp({ ports, open, request }) {
+  if (request.apply) throw unfinished(ports.t, open);
+  return { held: { id: open.id, says: open.stage.says }, next: waysOut(ports.t, open) };
+}
+
+// ---- and whose decision it is ------------------------------------------------------------------------------------------
+
+const PERSONS = [
+  { when: (x) => x.crossing.person, says: ({ about }) => `the package came from ${about.project}, which nothing here can tell to be this project, and only a person can say that it is.` },
+  { when: (x) => strategyRow(x.plan.strategy).person, says: ({ plan }) => `\`--strategy=${plan.strategy}\` puts the package's word over what is here, and only a person decides that.` },
+];
+
+const flagsOf = (x) => [...(PERSONS.some((p) => p.when(x)) ? ["--human"] : []), "--apply", `--plan=${x.plan.id}`];
+
+const applying = (x) => (x.look.full.length ? [] : [{ run: x.request.again(...flagsOf(x)), more: flagsOf(x).join(" "), says: `writes what is ready and nothing else${PERSONS.some((p) => p.when(x)) ? " — a person runs it, in a terminal of their own" : ""}` }]);
+
+async function applied(world, x) {
+  await authorised(world, x);
+  const { doc, plan, asked, about, ports } = x;
+  const run = importedBy(ports.t, ports.providers, { doc, text: packageText(doc), plan, asked, match: about.match.name, door: world.door, source: { commit: doc.project.commit, branch: doc.project.branch, at: doc.createdAt, engine: doc.engine } });
+  const transfer = accountOf(ports, run.id);
+  return { resumed: run.resumed, transfer, next: transfer.next };
+}
+
+async function authorised(world, x) {
+  const theirs = PERSONS.filter((p) => p.when(x));
+  if (!theirs.length) return;
+  const command = x.request.again(...flagsOf(x)) ?? `the same command again, with ${flagsOf(x).join(" ")}`;
+  const act = personAct(await world.actor(x.plan.id, { state: "PREVIEW", ...x.look, next: [] }), x.plan.id, { lead: theirs.map((p) => p.says(x)).join(" "), what: "the import", command });
+  if (!act.allowed) throw refused(`PERSON_${act.by}`, act.says);
+}

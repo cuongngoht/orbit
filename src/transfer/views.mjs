@@ -1,0 +1,224 @@
+// WHAT A TERMINAL IS TOLD (0.7.0, ADR 0066): each command's answer as lines, and nothing an answer does not hold -- `--json`
+// prints the same answer whole.
+//
+// A label comes out of a record, and a record may have come out of somebody else's file: it is shown as one quoted line,
+// never as more. A long list is shown in part, and says how long it is.
+import { listed } from "../portable.mjs";
+import { quote } from "../quote.mjs";
+import { ACTIONS, COLUMNS } from "./vocab.mjs";
+
+const NAME = 14;
+
+const line = (name, text) => `${name.padEnd(NAME)}${text}`;
+
+const block = (name, lines) => lines.map((text, i) => line(i ? "" : name, text));
+
+const told = (parts) => parts.flat().filter((l) => l !== null).join("\n");
+
+const many = (n) => n.toLocaleString("en-US");
+
+const SIZES = [
+  { least: 1024 * 1024, says: (n) => `${(n / 1024 / 1024).toFixed(1)} MiB` },
+  { least: 1024, says: (n) => `${(n / 1024).toFixed(1)} KiB` },
+  { least: 0, says: (n) => `${n} bytes` },
+];
+
+const sizeOf = (bytes) => SIZES.find((s) => bytes >= s.least).says(bytes);
+
+// The first column is words and reads from the left; the rest are numbers and line up on the right.
+function table(name, head, rows) {
+  const cells = [head, ...rows].map((r) => r.map((c) => (typeof c === "number" ? many(c) : c)));
+  const wide = head.map((_, i) => Math.max(...cells.map((r) => r[i].length)));
+  return block(name, cells.map((r) => r.map((c, i) => (i ? c.padStart(wide[i] + 2) : c.padEnd(wide[i]))).join("")));
+}
+
+// At most `most` of a list, each as its own lines, and how many more there are.
+const some = (items, most, sayOne, rest) => [...items.slice(0, most).flatMap(sayOne), ...(items.length > most ? [rest(items.length - most)] : [])];
+
+const nextLines = (next) => block("NEXT", next.flatMap((n) => ((run) => (run ? [run, `  ${n.says}`] : [n.says]))(n.run ?? (n.more ? `the same command again, with ${n.more}` : null))));
+
+// ---- whose it is, and what a file is -------------------------------------------------------------------------------------
+
+const placed = ({ branch, commit }) => [branch && quote(branch, 80), commit && commit.slice(0, 12)].filter(Boolean).join(" at ") || "no commit yet";
+
+const projectLines = (p) => [
+  line("PROJECT", `${quote(p.name, 80)} · ${placed(p)}`),
+  line("IDENTITY", p.confirmed ? `confirmed (${p.id}) — another checkout of it is recognised by itself` : `not confirmed (${p.id}) — it has no remote and no declared id, so on another machine a person has to say it is this one, or both declare one: cli/init.mjs . --project-id=your-id`),
+];
+
+const packageLines = (p) => [
+  line("PACKAGE", `${p.id} · ${sizeOf(p.bytes)} · made ${p.createdAt.slice(0, 10)} by Orbit ${p.engine}`),
+  line("INTEGRITY", `${p.integrity} — it is whole, just as it was made`),
+  line("PUBLISHER", `${p.publisher} — nothing says who made it, so nothing in it is verified here`),
+  line("ENCRYPTION", `${p.encryption} — whoever holds the file can read it`),
+];
+
+const REVISIONS = {
+  same: "the very commit this checkout is at",
+  ahead: "this checkout has moved on since",
+  behind: "a later commit than this checkout is at",
+  diverged: "this checkout and that one have each gone their own way since they parted",
+  unknown: "a commit this checkout does not have, so the two cannot be compared",
+};
+
+const aboutLines = (a) => (a.match ? [line("PROJECT", `${a.match.word} — ${a.match.because} (${a.project})`), line("REVISION", `${placed(a)} — ${REVISIONS[a.revision]}`)] : [line("PROJECT", `${a.project} · ${placed(a)}`)]);
+
+// ---- what leaves -----------------------------------------------------------------------------------------------------------
+
+const staysLines = (categories) => block("STAYS", categories.flatMap((c) => c.stays.map((s) => `${c.title}: ${many(s.count)}, and each ${s.says}`)));
+
+const unreadableLines = (unreadable) => block("DAMAGED", some(unreadable, 5, (says) => [quote(says, 240)], (n) => `… and ${many(n)} more`));
+
+const neverLines = (never) => block("NEVER", ["in a package, whatever is asked for:", `  ${never.join(" · ")}`]);
+
+const staying = (c) => c.stays.reduce((n, s) => n + s.count, 0);
+
+const RECORDS_SHOWN = 100;
+
+// A record by the name it goes by: its id, and what it says where that is not the same thing.
+const nameOf = (r) => (r.label?.startsWith(r.id) ? quote(r.label, 160) : `${r.id}  ${r.stays ? `stays: it ${r.stays}` : quote(r.label, 160)}`);
+
+const recordLines = (categories) => block("RECORDS", categories.filter((c) => c.records?.length).flatMap((c) => [`${c.title}:`, ...some(c.records, RECORDS_SHOWN, (r) => [`  ${nameOf(r)}`], (n) => `  … and ${many(n)} more — --json has every one`)]));
+
+export const sayList = (x) => told([
+  projectLines(x.project),
+  table("HERE", ["", "kept", "can leave", "stay"], x.categories.map((c) => [c.title, c.leaves + staying(c), c.leaves, staying(c)])),
+  staysLines(x.categories),
+  unreadableLines(x.unreadable),
+  recordLines(x.categories),
+  neverLines(x.never),
+  nextLines(x.next),
+]);
+
+const EXPORTS = {
+  NOTHING: "nothing of what was asked for can leave, so there is no package to write",
+  UNCHANGED: "this very package is already there, and nothing was written",
+  PREVIEW: "nothing is written yet",
+  WRITTEN: "the package is written, and was read back whole",
+};
+
+const neededLines = (needs) => block("NEEDS", ((mine) => (mine.length ? ["the machine it goes to has to bring, by itself:", ...some(mine, 10, neededBy, (n) => `  … and ${many(n)} more`)] : []))(needs.filter((n) => !n.shipped)));
+
+const neededBy = (n) => [`  ${n.capability} — ${many(n.count)} record(s) of ${n.by.join(" and ")} need it`, ...(n.held ?? []).map((h) => `    ${quote(h.id, 80)} provides it here, and stays here`)];
+
+const circleLines = (circles) => block("CIRCLE", some(circles, 5, (c) => [`${listed(c.map((x) => x.id), 5)} wait for each other`], (n) => `… and ${many(n)} more like it`));
+
+export const sayExport = (x) => told([
+  line(x.state, EXPORTS[x.state]),
+  projectLines(x.project),
+  table("LEAVES", ["", "records", "stay"], x.categories.map((c) => [c.title, c.leaves, staying(c)])),
+  staysLines(x.categories),
+  unreadableLines(x.unreadable),
+  neverLines(x.never),
+  neededLines(x.needs),
+  circleLines(x.circles),
+  ...(x.records ? [line("PACKAGE", `${x.package.id} · ${many(x.records)} record(s) · ${sizeOf(x.package.bytes)} · neither encrypted nor signed: whoever holds the file can read it`), line("FILE", x.path)] : []),
+  nextLines(x.next),
+]);
+
+// ---- what arrives -----------------------------------------------------------------------------------------------------------
+
+const inColumns = (c) => COLUMNS.map((column) => column.states.reduce((n, state) => n + (c.states[state] ?? 0), 0));
+
+const comparedLines = (compared) => table("COMPARED", ["", "incoming", ...COLUMNS.map((c) => c.name)], compared.map((c) => [c.title, c.incoming, ...inColumns(c)]));
+
+const strangeLines = (unread) => block("UNREAD", unread.map((u) => `${quote(u.category, 40)}: ${u.reads === null ? "this engine has no such category" : `written in schema ${u.schemaVersion}, and this engine reads ${u.reads}`}`));
+
+const fullLines = (full) => block("NO ROOM", full.map((f) => `${f.title}: ${many(f.held)} are here of at most ${many(f.most)}, and this would add ${many(f.adds)} — import part of it by name, with --only`));
+
+const titlesIn = (x) => new Map(x.compared.map((c) => [c.category, c.title]));
+
+const staleIn = (rows) => ((n) => (n ? ` — ${many(n)} of them as stale: what it was read from has changed here` : ""))(rows.filter((r) => r.state === "STALE").length);
+
+const perAction = (rows) => Object.entries(ACTIONS).map(([action, a]) => ({ says: a.says, n: rows.filter((r) => r.action === action).length })).filter((a) => a.n).map((a) => `${many(a.n)} ${a.says}`).join(", ");
+
+const byCategory = (rows, titles) => [...titles].map(([category, title]) => ({ title, rows: rows.filter((r) => r.category === category) })).filter((c) => c.rows.length);
+
+const readyLines = (x) => ((each) => block("READY", each.length || x.state === "UNCHANGED" ? each.map((c) => `${c.title}: ${perAction(c.rows)}${staleIn(c.rows)}`) : ["nothing: no record of it would be written"]))(byCategory(x.rows.filter((r) => r.action), titlesIn(x)));
+
+const REVIEWED = 3;
+
+const reviewOf = (r) => [`  ${r.state}  ${r.label ? quote(r.label, 160) : r.id}`, `    ${r.says}`, ...(r.here ? [`    here: ${quote(r.here, 160)}`] : []), ...(r.why ? [`    ${r.why}`] : [])];
+
+// Every row for whoever asked for them all, and a few of each kind for everybody else.
+const reviewLines = (rows, titles, all = false) => block("REVIEW", byCategory(rows.filter((r) => !r.action), titles).flatMap((c) => [`${c.title}: ${many(c.rows.length)} for somebody to look at, and nothing is done about any of them`, ...some(c.rows, all ? Infinity : REVIEWED, reviewOf, (n) => `  … and ${many(n)} more — --strategy=review shows every one, and writes nothing`)]));
+
+const DRAFTS_SHOWN = 10;
+
+const standLine = (d) => `    ${d.capability}  ${d.stands}${d.optional ? " (optional)" : ""} — ${d.says}`;
+
+const draftOf = (d) => [`  ${d.id}  ${d.status}`, ...d.dependencies.map(standLine), `    ${d.holds === false ? `it does not hold to the contract here yet (${listed(d.found, 5)})` : d.then}`];
+
+const draftLines = (drafts) => block("DRAFTS", drafts.length ? [`${many(drafts.length)} playbook(s), each a draft that nothing offers and nothing runs`, ...some(drafts, DRAFTS_SHOWN, draftOf, (n) => `  … and ${many(n)} more`)] : []);
+
+const comingDrafts = (rows) => rows.filter((r) => r.action && r.readiness).map((r) => ({ id: r.id, ...r.readiness }));
+
+const LOOKS = {
+  AWAY: () => "there is no Git checkout here, so this is about the file alone",
+  LOOKED_AT: () => "nothing was written, and nothing was asked of anybody",
+  PREVIEW: (x) => `nothing is written yet — this is ${x.plan}`,
+  UNCHANGED: (x) => `there is nothing in it to write here${x.rows.length ? "" : ": everything it says is already here"}`,
+  HELD_UP: (x) => `${x.held.id} is ${x.held.says}, and nothing else is brought in until it is over`,
+};
+
+const comparison = (x) => [comparedLines(x.compared), strangeLines(x.unread), fullLines(x.full), readyLines(x), draftLines(comingDrafts(x.rows)), circleLines(x.circles), unreadableLines(x.unreadable), reviewLines(x.rows, titlesIn(x), x.whole)].flat();
+
+export const sayLook = (x) => told([
+  line(x.state.replace("_", " "), LOOKS[x.state](x)),
+  packageLines(x.package),
+  aboutLines(x.about),
+  x.unlocks ? line("", x.unlocks) : null,
+  ...(x.compared ? comparison(x) : [table("HOLDS", ["", "records"], Object.entries(x.package.counts)), neededLines(x.needs)]),
+  nextLines(x.next),
+]);
+
+const CHECKS = {
+  WHOLE: "the file is whole; whether its records hold is for a checkout to say",
+  HOLDS: "the file is whole, and every record in it holds to its owner's rules here",
+  BROKEN: "the file is whole, and not everything in it could come in here",
+};
+
+export const sayVerify = (x) => told([
+  line(x.state, CHECKS[x.state]),
+  packageLines(x.package),
+  aboutLines(x.about),
+  strangeLines(x.unread),
+  block("BROKEN", some(x.broken, 20, (b) => [`${b.category} ${b.id}: ${b.says}`], (n) => `… and ${many(n)} more — --json has every one`)),
+  nextLines(x.next),
+]);
+
+// ---- what a transfer came to -------------------------------------------------------------------------------------------------
+
+const DONE = { add: "added", refresh: "refreshed", unite: "kept beside the local one", replace: "put in place of the local one" };
+
+const wroteOf = (c) => Object.entries(c.wrote).map(([action, n]) => `${many(n)} ${DONE[action]}`).join(", ");
+
+// How many were read back is what an import ended with, and says nothing any more once something of it was taken back.
+const readBack = (c) => (c.stood && !c.undone && !c.stayed.length ? ` — ${many(c.stood)} read back` : "");
+
+const wroteLines = (came) => block("WROTE", came.filter((c) => Object.keys(c.wrote).length).map((c) => `${c.title}: ${wroteOf(c)}${readBack(c)}`));
+
+const countLines = (name, came, field, says) => block(name, came.filter((c) => c[field]).map((c) => `${c.title}: ${many(c[field])}, ${says}`));
+
+const alone = (r) => [`  ${r.label ? quote(r.label, 160) : r.id}`, `    ${r.why}`];
+
+const aloneLines = (name, came, field) => block(name, came.filter((c) => c[field].length).flatMap((c) => [`${c.title}: ${many(c[field].length)}`, ...some(c[field], 5, alone, (n) => `  … and ${many(n)} more — --json has every one`)]));
+
+const cameFrom = (t) => [line("PACKAGE", `${t.package}${t.source.commit ? ` · from ${placed(t.source)}` : ""}${t.source.engine ? ` · made by Orbit ${t.source.engine}` : ""}`), line("STRATEGY", t.strategy)];
+
+const ACCOUNTS = {
+  export: (t) => [line("PACKAGE", `${t.package} · ${sizeOf(t.bytes)}`), line("FILE", `${t.path}${t.there ? "" : " — it is not there any more"}`), table("LEFT WITH", ["", "records"], Object.entries(t.counts))],
+  import: (t) => [cameFrom(t), t.damaged ? line("DAMAGED", t.damaged) : null, wroteLines(t.came), countLines("TAKEN BACK", t.came, "undone", "as before the import"), countLines("NOT REACHED", t.came, "unreached", "not written yet"), aloneLines("LEFT ALONE", t.came, "left"), aloneLines("STILL HERE", t.came, "stayed"), draftLines(t.drafts), reviewLines(t.review, titlesIn(t))],
+};
+
+const begunAt = (at) => (at ? ` · begun ${at.slice(0, 16).replace("T", " ")} UTC` : "");
+
+const accountLines = (t) => [line(t.stage.replace("_", " "), `${t.id}${begunAt(t.at)}${t.open || !t.kind ? ` — ${t.says}` : ""}`), ...(t.lost ? [line("DAMAGED", `${many(t.lost)} line(s) of its journal could not be read, and were left as they are`)] : []), ...(t.kind ? ACCOUNTS[t.kind](t) : [])];
+
+export const sayAccount = (t) => told([...accountLines(t), nextLines(t.next)]);
+
+const RESUMED = "this finished an import that had stopped, as it was planned then — run it again if you asked for more now";
+
+export const sayImport = (x) => (x.transfer ? told([...accountLines(x.transfer), ...(x.resumed && x.state === "IMPORTED" ? [line("RESUMED", RESUMED)] : []), nextLines(x.next)]) : sayLook(x));
+
+export const sayHistory = (x) => told([x.transfers.length ? table("TRANSFERS", ["", "", "", "records"], x.transfers.map((t) => [`${t.id}  ${(t.at ?? "").slice(0, 16).replace("T", " ")}`, t.stage, t.package ?? "", t.records ?? "—"])) : line("TRANSFERS", "none yet: nothing was exported from this project, or imported into it")]);

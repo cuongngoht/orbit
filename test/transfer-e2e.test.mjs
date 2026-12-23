@@ -1,0 +1,228 @@
+// TWO COMPUTERS, ONE FILE BETWEEN THEM, and the real command line on both (0.7.0, ADR 0066): what a person who changes
+// machines actually does, over real repositories and real stores. Nothing here reaches a network, and that is asked: every
+// door Node has to one is shut before a command's first line, and every git process is written down.
+//
+// What each command answers in every state is test/transfer-commands.test.mjs.
+import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import { chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { hostname, userInfo } from "node:os";
+import { join } from "node:path";
+import { test } from "node:test";
+import { fileURLToPath } from "node:url";
+import { PLAYBOOK_ID } from "./fakes/playbook.mjs";
+import { committed, keptBy, machineAt, repositoryAt, twoMachines, worked, written } from "./fakes/two-machines.mjs";
+
+const ENGINE = fileURLToPath(new URL("..", import.meta.url));
+
+const posix = process.platform !== "win32";
+
+// The machine and the person this suite runs as, where their names are long enough to be nobody's word for anything else.
+const OURS = [hostname(), userInfo().username].filter((word) => word.length > 6);
+
+const python = posix && spawnSync("python3", ["-c", "import pty"]).status === 0;
+
+function transfer(machine, ...args) {
+  const r = machine.cli("transfer", args);
+  assert.ok([0, 1, 2, 3].includes(r.status), `${args.join(" ")} ended with ${r.status}: ${r.stderr}`);
+  assert.doesNotMatch(r.stdout + r.stderr, /<engine>|<plugin>|\n {4}at |undefined|NaN/, args.join(" "));
+  return r;
+}
+
+const answered = (machine, ...args) => ((r) => (assert.equal(r.status, 0, r.stderr || r.stdout), JSON.parse(r.stdout)))(transfer(machine, ...args, "--json"));
+
+const facts = (machine) => machine.cli("architecture", ["facts"]).stdout;
+
+// Every door to a network shut, and every git process this machine starts written down.
+function cutOff(machine, room) {
+  const [bin, log] = [join(room, `${machine.user}-bin`), join(room, `${machine.user}-git.log`)];
+  mkdirSync(bin);
+  const git = spawnSync("sh", ["-c", "command -v git"], { encoding: "utf8" }).stdout.trim();
+  writeFileSync(join(bin, "git"), `#!/bin/sh\nprintf '%s\\n' "$*" >> '${log}'\nexec '${git}' "$@"\n`);
+  chmodSync(join(bin, "git"), 0o755);
+  Object.assign(machine.env, { PATH: `${bin}:${machine.env.PATH}`, NODE_OPTIONS: `--import=${join(ENGINE, "test", "fakes", "no-network.mjs")}` });
+  return () => (existsSync(log) ? readFileSync(log, "utf8").split("\n").filter(Boolean) : []);
+}
+
+test("01, 08, 10, 31, 32, 35, 37 to 41: everything one machine learned goes to another as one file, and comes to exactly what it may", { skip: posix ? false : "a shell script stands in for git here" }, async (t) => {
+  const w = twoMachines();
+  t.after(w.remove);
+  await worked(w.a);
+  const [gitOfA, gitOfB] = [cutOff(w.a, w.room), cutOff(w.b, w.room)];
+
+  // 01: one package of everything, previewed first
+  const beforeA = keptBy(w.a);
+  const look = answered(w.a, "export", "--all");
+  assert.equal(look.state, "PREVIEW");
+  assert.deepEqual(keptBy(w.a), beforeA, "a preview writes nothing");
+  const sent = answered(w.a, "export", "--all", `--output=${w.room}`, "--apply");
+  assert.deepEqual([sent.state, sent.package.id, sent.package.bytes], ["WRITTEN", look.package.id, look.package.bytes]);
+  assert.deepEqual(Object.fromEntries(sent.categories.map((c) => [c.category, c.leaves])), { vocabulary: 0, architecture: 4, knowledge: 2, gaps: 1, skills: 1 });
+  assert.equal(statSync(sent.path).mode & 0o777, 0o600);
+
+  // 31, 32, 40: what is in it is the project's, spelled the one way every system spells it, and nobody's machine
+  const text = readFileSync(sent.path, "utf8");
+  assert.ok(text.includes("docs/kiến-trúc.md") && text.includes("hoá đơn"));
+  for (const theirs of [w.a.home, w.a.checkout, "alice", "work/product", "git.example.test", "tsk-0123456789ab", ...OURS]) assert.ok(!text.includes(theirs), `the package says ${theirs}`);
+
+  // 37: looking at it on the other machine leaves no trace, not even a store
+  const beforeB = keptBy(w.b);
+  const seen = answered(w.b, "inspect", sent.path);
+  assert.deepEqual([seen.state, seen.about.match.name, seen.about.revision, seen.package.publisher], ["LOOKED_AT", "SAME", "same", "UNSIGNED"]);
+  assert.equal(answered(w.b, "verify", sent.path).state, "HOLDS");
+  const preview = answered(w.b, "import", sent.path, "--dry-run");
+  assert.deepEqual(keptBy(w.b), beforeB);
+  assert.equal(existsSync(w.b.store), false);
+
+  // 08: and then it is brought in, as it was shown
+  const done = answered(w.b, "import", sent.path, "--apply", `--plan=${preview.plan}`);
+  assert.deepEqual(done.transfer.came.map((c) => [c.category, c.stood]), [["architecture", 4], ["knowledge", 2], ["gaps", 1], ["skills", 1]]);
+  assert.match(facts(w.b), /fresh +possible +stack[^]*/, "usable at once, never more than possible, and fresh where what it was read from is what is here");
+  assert.match(facts(w.b), /unknown +possible +node +Billing writes the invoice — hoá đơn/, "what the first machine never measured, it cannot say of itself");
+  assert.doesNotMatch(facts(w.b), / certain /);
+  assert.match(w.b.cli("knowledge", ["claims", "--subject=orders"]).stdout, /calls[^]*billing/);
+
+  // 38, 39: nothing of it was registered, activated, decided or asked about
+  const [room] = readdirSync(w.b.store).filter((name) => existsSync(join(w.b.store, name, "generated-skills"))).map((name) => join(w.b.store, name));
+  assert.deepEqual([existsSync(join(room, "generated-skills", "registry.json")), readdirSync(join(room, "generated-skills", "drafts"))], [false, [PLAYBOOK_ID]]);
+  const [gap] = readdirSync(join(room, "knowledge", "opportunities")).filter((n) => n.endsWith(".json")).map((n) => JSON.parse(readFileSync(join(room, "knowledge", "opportunities", n), "utf8")));
+  assert.deepEqual([gap.content?.state ?? gap.state, gap.content?.decision ?? gap.decision ?? null], ["candidate", null]);
+  assert.deepEqual(readdirSync(room).filter((name) => ["tasks", "work", "automation", "improvement", "orchestration"].includes(name)), []);
+
+  // 10: again, and again, it is nothing
+  const once = keptBy(w.b);
+  assert.equal(answered(w.b, "import", sent.path, "--apply").state, "UNCHANGED");
+  assert.deepEqual(keptBy(w.b), once);
+
+  // what it brought leaves again as the same content
+  assert.equal(answered(w.b, "export", "--all", "--drafts").package.id, sent.package.id);
+
+  // 35: and it can all be taken back
+  assert.equal(answered(w.b, "rollback", done.transfer.id).stage, "ROLLED_BACK");
+  assert.match(facts(w.b), /nothing has scanned this project yet/, "as it was before anything arrived, first scan included");
+  assert.deepEqual(readdirSync(join(room, "generated-skills", "drafts")), []);
+
+  // 41: git was asked about the repository in front of it, and nothing else
+  const asked = [...gitOfA(), ...gitOfB()];
+  assert.ok(asked.length > 0);
+  assert.deepEqual(asked.filter((line) => /\b(fetch|pull|push|clone|ls-remote|remote update|submodule|archive --remote)\b/.test(line)), []);
+});
+
+test("09, 11, 13, 27 to 30: on a machine that has worked on another branch, what is there stays and what moved is said", async (t) => {
+  const w = twoMachines();
+  t.after(w.remove);
+  await worked(w.a);
+  await worked(w.b);
+  const { path } = answered(w.a, "export", "--all", `--output=${w.room}`, "--apply");
+  w.b.git("checkout", "-qb", "feature/hoá-đơn");
+  written(w.b.checkout, { "src/billing/invoice.mjs": "export const invoice = () => 33;\n" });
+  committed(w.b.checkout, "billing moves on");
+  const same = answered(w.b, "import", path);
+  assert.deepEqual([same.state, same.about.revision, same.about.branch], ["UNCHANGED", "ahead", "main"], "two machines that read the same say nothing new to each other");
+  const mine = join(w.b.home, "mine.jsonl");
+  writeFileSync(mine, JSON.stringify({ kind: "node", key: "component:orders", nodeKind: "component", name: "orders", statement: "Orders are only placed here", scope: ["src/orders"], evidence: ["src/orders/create.mjs"], source: "repository", confidence: "possible" }));
+  assert.equal(w.b.cli("architecture", ["record", mine]).status, 0);
+  w.b.git("rm", "-q", "src/orders/refund.mjs");
+  committed(w.b.checkout, "refunds go");
+  const { rows, compared } = answered(w.b, "import", path);
+  const orders = rows.find((r) => r.label === "Orders places and refunds what a customer buys");
+  assert.deepEqual([orders.state, orders.action, orders.here], ["CONFLICT", null, "Orders are only placed here"]);
+  assert.deepEqual(rows.filter((r) => r.state === "MISSING_EVIDENCE").map((r) => [r.label, r.action]), [["refund requires-capability ledger.inspect (everywhere)", null]], "what it was read from is gone from this branch");
+  assert.deepEqual(compared.map((c) => c.category), ["architecture", "knowledge", "gaps", "skills"]);
+  const before = facts(w.b);
+  transfer(w.b, "import", path, "--apply");
+  assert.equal(facts(w.b), before, "nothing the package says of the same thing took its place");
+});
+
+test("26 and forks: whose project a file is about is asked of the repositories themselves", async (t) => {
+  const w = twoMachines();
+  t.after(w.remove);
+  await worked(w.a);
+  const { path } = answered(w.a, "export", "--all", `--output=${w.room}`, "--apply");
+  const fork = machineAt(w.room, { user: "carol", at: "fork", upstream: w.upstream, remote: "https://git.example.test/carol/product.git" });
+  const other = machineAt(w.room, { user: "eve", at: "else", upstream: repositoryAt(join(w.room, "elsewhere"), { "a.txt": "x" }, "another project"), remote: "https://git.example.test/team/other.git" });
+  const found = transfer(fork, "import", path, "--apply");
+  assert.equal(found.status, 2);
+  const way = found.stderr.trim().split("\n").at(-1).trim();
+  assert.match(way, /^node \S+cli\/transfer\.mjs import \S+ --map=prj-[0-9a-f]{12} --apply$|^node \S+cli\/transfer\.mjs import \S+ --map=prj-[0-9a-f]{12}$/);
+  assert.equal(transfer(fork, "import", path, way.match(/--map=\S+/)[0], "--human", "--apply").status, 2, "an agent's shell cannot say it is a person");
+  assert.equal(transfer(other, "import", path, "--apply").status, 2);
+  assert.deepEqual([existsSync(fork.store), existsSync(other.store)], [false, false]);
+  const reused = answered(other, "import", path, "--reuse-skills", "--apply");
+  assert.deepEqual(reused.transfer.came.map((c) => c.category), ["skills"]);
+});
+
+test("a person at a terminal of their own is shown the plan and types its id; anything else writes nothing", { skip: python ? false : "no POSIX pty here (Windows, or no python3): NOT TESTED" }, async (t) => {
+  const w = twoMachines();
+  t.after(w.remove);
+  await worked(w.a);
+  const { path } = answered(w.a, "export", "--all", `--output=${w.room}`, "--apply");
+  const fork = machineAt(w.room, { user: "carol", at: "fork", upstream: w.upstream, remote: null });
+  const { plan, about } = answered(fork, "import", path, "--map=prj-" + JSON.parse(readFileSync(path, "utf8")).project.bound.slice(5, 17));
+  const line = [process.execPath, join(ENGINE, "cli", "transfer.mjs"), "import", path, `--map=${about.project}`, "--human", "--apply", `--plan=${plan}`];
+  const wrong = typedAt(fork, line, "yes");
+  assert.deepEqual([wrong.exit, existsSync(fork.store)], [2, false], wrong.out);
+  assert.match(wrong.out, /PREVIEW[^]*COMPARED[^]*type pln-[0-9a-f]{12} to import this:/, "they read what they are asked about first");
+  const right = typedAt(fork, line, plan);
+  assert.equal(right.exit, 0, right.out);
+  assert.match(right.out, /IMPORTED +trf-/);
+  assert.match(facts(fork), /Billing writes the invoice/);
+});
+
+const DRIVER = `
+import json, os, pty, select, sys, time
+argv, cwd, word = json.loads(sys.argv[1]), sys.argv[2], sys.argv[3]
+pid, fd = pty.fork()
+if pid == 0:
+    os.chdir(cwd); os.execv(argv[0], argv)
+out, sent, deadline = b"", False, time.time() + 60
+while time.time() < deadline:
+    if select.select([fd], [], [], 0.1)[0]:
+        try: chunk = os.read(fd, 65536)
+        except OSError: break
+        if not chunk: break
+        out += chunk
+    if not sent and b"to import this:" in out:
+        os.write(fd, word.encode() + b"\\n"); sent = True
+_, st = os.waitpid(pid, 0)
+sys.stdout.buffer.write(json.dumps({"exit": os.waitstatus_to_exitcode(st), "out": out.decode("utf8", "replace")}).encode())
+`;
+
+const typedAt = (machine, argv, word) => JSON.parse(spawnSync("python3", ["-c", DRIVER, JSON.stringify(argv), machine.checkout, word], { env: { ...machine.env, TERM: "dumb" }, encoding: "utf8" }).stdout);
+
+test("19, 21, and a file from anywhere: a package that is not whole, not a file or not one at all is refused whole", async (t) => {
+  const w = twoMachines();
+  t.after(w.remove);
+  await worked(w.a);
+  const { path } = answered(w.a, "export", "--only=architecture", `--output=${w.room}`, "--apply");
+  const text = readFileSync(path, "utf8");
+  const files = { "changed.orbit": text.replace("Billing writes", "Billing burns"), "cut.orbit": text.slice(0, -40), "empty.orbit": "", "page.orbit": "<html></html>", "deep.orbit": "[".repeat(100000) };
+  for (const [name, content] of Object.entries(files)) writeFileSync(join(w.room, name), content);
+  if (posix) symlinkSync(path, join(w.room, "link.orbit"));
+  for (const name of [...Object.keys(files), ...(posix ? ["link.orbit"] : []), "nowhere.orbit"]) {
+    for (const command of ["inspect", "verify", "import"]) {
+      const r = transfer(w.b, command, join(w.room, name));
+      assert.deepEqual([r.status, r.stdout], [2, ""], `${command} ${name}`);
+      assert.ok(r.stderr.length > 10 && !r.stderr.includes("burns") && !r.stderr.includes(w.room), r.stderr);
+    }
+  }
+  assert.equal(existsSync(w.b.store), false);
+  const away = w.b.cli("transfer", ["inspect", path], { cwd: w.room });
+  assert.deepEqual([away.status, /AWAY/.test(away.stdout)], [0, true], "a file can be looked at where there is no project at all");
+});
+
+test("a file goes where a person says, spelled the way a person spells it, and never into a repository", async (t) => {
+  const w = twoMachines();
+  t.after(w.remove);
+  await worked(w.a);
+  const at = (output) => answered(w.a, "export", "--only=architecture", `--output=${output}`, "--apply");
+  const home = at("~");
+  assert.match(home.path.slice(w.a.home.length), /^[\\/]pkg-[0-9a-f]{12}-[0-9a-f]{8}\.orbit$/);
+  assert.equal(at("../mine.orbit").path, join(w.a.checkout, "..", "mine.orbit"), "from where the command was run");
+  assert.equal(answered(w.b, "inspect", home.path).state, "LOOKED_AT");
+  assert.equal(answered(w.a, "inspect", "../mine.orbit").state, "LOOKED_AT");
+  assert.equal(answered(w.a, "inspect", `~/${home.path.split(/[\\/]/).at(-1)}`).state, "LOOKED_AT");
+  const before = keptBy(w.a);
+  for (const output of [".", "docs", "docs/a.orbit", w.a.checkout, w.b.checkout, "../nowhere/a.orbit", "../mine.txt"]) assert.equal(transfer(w.a, "export", "--all", `--output=${output}`, "--apply").status, 2, output);
+  assert.deepEqual(keptBy(w.a), before);
+});

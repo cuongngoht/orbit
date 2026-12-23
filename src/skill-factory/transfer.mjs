@@ -16,7 +16,7 @@
 import { Refused } from "../errors.mjs";
 import { breaks, leftAlone, listed, present, remembered, revisionOf } from "../portable.mjs";
 import { arrivingDraft, draftOf, idFor, importDraft, keptOf, listOf, pinned, putBackDraft, puttable, registeredAt } from "./lifecycle.mjs";
-import { FIELDS, STAMPED, arrivedIn, manifestFindings } from "./manifest.mjs";
+import { CAPABILITY, FIELDS, STAMPED, arrivedIn, manifestFindings } from "./manifest.mjs";
 import { readinessOf, unmetOf } from "./readiness.mjs";
 import { digestOf, filesIn } from "./store.mjs";
 import { validateSkill } from "./validate.mjs";
@@ -27,8 +27,10 @@ import { LIMITS, MANIFEST, SKILL_FILE, SUCCESSION } from "./vocab.mjs";
 // values  () -> the automation settings in effect
 export function playbookTransfer({ store, deps, values }) {
   const c = { store, values, ...contractsOf(deps) };
-  return { category: "skills", title: "Generated playbooks", schemaVersion: 1, projectFree: true, reasons: REASONS, idOf, list: (asked = {}) => kept(c, asked), ...leaving, ...arriving(c) };
+  return { category: "skills", title: "Generated playbooks", schemaVersion: 1, projectFree: true, next: () => NEXT, reasons: REASONS, idOf, list: (asked = {}) => kept(c, asked), ...leaving, ...arriving(c) };
 }
+
+const NEXT = { run: "node <engine>/cli/skill-factory.mjs drafts", says: "lists the drafts; none is offered or run until a workflow registers it and a person activates it" };
 
 const isObject = (v) => typeof v === "object" && v !== null && !Array.isArray(v);
 
@@ -149,11 +151,17 @@ const called = (x, ref) => x.id === ref || (ref.includes(":") && quietly(() => p
 
 const REF = /^[a-z0-9][a-z0-9-]{1,47}(:\d+\.\d+\.\d+:[0-9a-f]{8})?$/;
 
+// A name nobody here goes by is refused rather than answered with nothing: somebody asked for a playbook, and would
+// carry away a file without it.
 function chosen(rows, by) {
   if (!by.ids && !by.provides) return rows;
-  const unknown = (by.ids ?? []).filter((ref) => !rows.some((x) => called(x, ref)));
-  if (unknown.length) throw Object.assign(new Refused(`there is no playbook called ${listed(unknown.map((ref) => (REF.test(ref) ? ref : "that")))} — list the ones there are first`), { code: "SKILL_UNKNOWN" });
+  allKnown("called", REF, (by.ids ?? []).filter((ref) => !rows.some((x) => called(x, ref))));
+  allKnown("that provides", CAPABILITY, (by.provides ?? []).filter((cap) => !rows.some((x) => provided(x).includes(cap))));
   return rows.filter((x) => (by.ids ?? []).some((ref) => called(x, ref)) || provided(x).some((cap) => (by.provides ?? []).includes(cap)));
+}
+
+function allKnown(how, shape, unknown) {
+  if (unknown.length) throw Object.assign(new Refused(`there is no playbook ${how} ${listed(unknown.map((word) => (shape.test(word) ? word : "that")))} — list the ones there are first`), { code: "SKILL_UNKNOWN" });
 }
 
 // ---- what a package may say about one --------------------------------------------------------------------------------

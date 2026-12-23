@@ -60,8 +60,10 @@ test("26: a repository with another history and another remote is a different pr
   const found = matchOf(identityOf(stranger), identityOf(a));
   assert.equal(found.name, "DIFFERENT");
   assert.equal(crossingOf(found, { project: "prj-a", mapped: "prj-a", reuse: false }), null, "not even a person's mapping crosses it");
-  assert.match(crossingRefusal(found, { project: "prj-a" }).message, /never cross projects/);
-  assert.equal(crossingRefusal(found, { project: "prj-a" }).code, "PROJECT_DIFFERENT");
+  const refusal = crossingRefusal(found, { project: "prj-a", line: (flags) => `import it ${flags.join(" ")}` });
+  assert.match(refusal.message, /never crosses to another[^]*import it --reuse-skills$/, "it says what may, and how");
+  assert.equal(refusal.code, "PROJECT_DIFFERENT");
+  assert.match(crossingRefusal(found, { project: "prj-a", line: () => null }).message, /the same command again, with --reuse-skills$/, "a file whose name no shell line can hold is never put in one");
 });
 
 test("a fork shares its first commit and not its remote: a person says whether it is the same project", () => {

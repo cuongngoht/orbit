@@ -29,8 +29,10 @@ const revision = (fact) => revisionOf(fact, VOLATILE);
 
 export function architectureTransfer({ arch, source }) {
   const c = { arch, source, local: null };
-  return { category: "architecture", title: "Architecture facts", schemaVersion: 1, reasons: REASONS, idOf: factId, ...leaving, ...arriving(c), list: () => listOf(c), meta: () => ({ scanned: c.arch.model().model !== null }) };
+  return { category: "architecture", title: "Architecture facts", schemaVersion: 1, next: () => NEXT, reasons: REASONS, idOf: factId, ...leaving, ...arriving(c), list: () => listOf(c), meta: () => ({ scanned: c.arch.model().model !== null }) };
 }
+
+const NEXT = { run: "node <engine>/cli/architecture.mjs ensure", says: "says what of this architecture still holds here, and re-reads only what moved" };
 
 // ---- leaving -----------------------------------------------------------------------------------------------------
 
@@ -112,7 +114,7 @@ const theirs = (e) => ({ scope: e.value.scope, origin: { scopes: e.origin.scopes
 function worldOf(c, entries) {
   const here = new Map(c.arch.all().map((f) => [f.id, f]));
   const rivals = entries.map((e) => here.get(e.id)).filter(Boolean);
-  return { here, tracked: trackedSet(c.source.files() ?? []), scopes: measure([...entries.map(theirs), ...rivals], c.arch.model().model, c.source) };
+  return { here, has: c.arch.has, tracked: trackedSet(c.source.files() ?? []), scopes: measure([...entries.map(theirs), ...rivals], c.arch.model().model, c.source) };
 }
 
 // `.` is the whole tree, and the stored configuration is a scope every project answers for.
@@ -125,7 +127,7 @@ const says = (value) => canonicalJson(SAYS.map((k) => value[k] ?? null));
 function rowOf(e, w) {
   const here = w.here.get(e.id) ?? null;
   const fresh = { here: here && factState(here, w.scopes), there: factState(theirs(e), w.scopes) };
-  const found = { missing: [...new Set([...e.value.scope, ...e.value.evidence])].filter((p) => !held(w, p)), held: here !== null, same: here !== null && says(here) === says(e.value), imported: isImported(here), ...fresh };
+  const found = { damaged: here === null && w.has(e.id), missing: [...new Set([...e.value.scope, ...e.value.evidence])].filter((p) => !held(w, p)), held: here !== null, same: here !== null && says(here) === says(e.value), imported: isImported(here), ...fresh };
   return { id: e.id, ...weighed(found), before: revision(here), status: fresh.there, imported: found.imported, here: here?.statement ?? null };
 }
 
@@ -143,8 +145,11 @@ const lowered = (confidence) => (routes(confidence) ? "possible" : confidence);
 
 const landed = (step, by) => makeFact({ ...step.value, source: IMPORTED, confidence: lowered(step.value.confidence), origin: originOf(step.origin, by.package, { source: step.value.source, confidence: step.value.confidence }) }, { now: () => by.now, status: step.status });
 
+// A file under its name that nothing here can read is somebody's to look at, and stood there for nobody's plan.
+const unread = (c, id) => c.arch.find(id) === null && c.arch.has(id);
+
 function written(c, step, by) {
-  if (revision(c.arch.find(step.id)) !== step.before) return { id: step.id, kept: MOVED };
+  if (revision(c.arch.find(step.id)) !== step.before || unread(c, step.id)) return { id: step.id, kept: MOVED };
   c.arch.save(landed(step, by));
   return { id: step.id, after: revision(c.arch.find(step.id)) };
 }

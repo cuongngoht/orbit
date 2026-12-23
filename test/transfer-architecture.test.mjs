@@ -335,3 +335,33 @@ test("a preview asks the tree once, however many facts there are", () => {
   assert.deepEqual([b.source.calls.files, b.source.calls.fingerprints, b.source.calls.read], [1, 1, 0]);
   assert.equal(contents(b), was, "and writes nothing");
 });
+
+// ---- a room somebody damaged ----
+
+test("a damaged fact is left exactly as it is: no strategy writes over it, and taking the import back does not touch it", () => {
+  const doc = sent(packed(computer(TREE, [ORDERS, BILLING]).providers));
+  for (const text of ["{ torn", JSON.stringify({ id: "arch-module-00000000", v: 1 })]) {
+    const b = computer();
+    const file = `${b.arch.paths.facts}/${idOf(ORDERS)}.json`;
+    b.io.write(file, text);
+    const before = b.arch.all();
+    for (const strategy of ["preserve-local", "merge", "replace"]) {
+      const { plan, undo } = brought(b.providers, doc, { strategy });
+      assert.deepEqual(statesOf(plan), { [idOf(ORDERS)]: "INCOMPATIBLE", [idOf(BILLING)]: "NEW" }, strategy);
+      assert.match(plan.rows.find((r) => r.id === idOf(ORDERS)).says, /cannot be read, so it is left exactly as it is/);
+      undo();
+      assert.deepEqual([b.io.read(file), b.arch.all()], [text, before], strategy);
+    }
+  }
+});
+
+test("one damaged after the look is not written over either", () => {
+  const [doc, b] = [sent(packed(computer(TREE, [ORDERS]).providers)), computer()];
+  const [row] = planFor(b.providers, doc).rows;
+  const file = `${b.arch.paths.facts}/${row.id}.json`;
+  b.io.write(file, "{ torn");
+  const [provider] = b.providers;
+  const [left] = provider.apply([{ ...row, value: ORDERS, origin: { scopes: {} } }], { package: doc.packageId, operation: "trf-000000000000", now: "2026-12-23T00:00:00.000Z", meta: {} });
+  assert.match(left.kept, /changed/);
+  assert.equal(b.io.read(file), "{ torn");
+});

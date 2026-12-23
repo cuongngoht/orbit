@@ -27,8 +27,11 @@ import { relationOf } from "../vocabulary.mjs";
 
 // `ctx` is the knowledge context cli/knowledge.mjs builds, its vocabulary offered.
 export function claimsTransfer(ctx) {
-  return { category: "knowledge", title: "Knowledge claims", schemaVersion: 1, reasons: REASONS, idOf: claimId, ...leaving(ctx), ...arriving(ctx), list: () => listOf(ctx), bound: () => ({ most: MAX_CLAIMS, held: ctx.know.count() }) };
+  return { category: "knowledge", title: "Knowledge claims", schemaVersion: 1, next: (ids) => askingAbout(ctx, ids), reasons: REASONS, idOf: claimId, ...leaving(ctx), ...arriving(ctx), list: () => listOf(ctx), bound: () => ({ most: MAX_CLAIMS, held: ctx.know.count() }) };
 }
+
+// `knowledge claims` answers about a subject, so the line asks about one or two of the ones that came.
+const askingAbout = (ctx, ids) => ((subjects) => ({ run: `node <engine>/cli/knowledge.mjs claims --subject=${subjects.join(",")}`, says: "shows what is known of that here now, each answer with how far to trust it" }))([...new Set(ids.slice(0, 2).map((id) => ctx.know.find(id)?.subject).filter(Boolean))]);
 
 // ---- leaving -----------------------------------------------------------------------------------------------------
 
@@ -132,7 +135,7 @@ function worldOf(ctx, entries, doc) {
   const claims = ctx.know.all();
   const about = grouped(claims);
   const near = [...new Set(entries.map((e) => aboutOf(e.value)))].flatMap((key) => about.get(key) ?? []);
-  return { about, here: new Map(claims.map((c) => [c.id, c])), parts: withTheirWords(ctx.parts, doc), tracked: ctx.tracked(), scopes: measure([...entries.map(carried), ...near.map(held)], ctx.know.model().model, ctx.source) };
+  return { about, has: ctx.know.has, here: new Map(claims.map((c) => [c.id, c])), parts: withTheirWords(ctx.parts, doc), tracked: ctx.tracked(), scopes: measure([...entries.map(carried), ...near.map(held)], ctx.know.model().model, ctx.source) };
 }
 
 function grouped(claims) {
@@ -152,7 +155,7 @@ function withTheirWords(parts, doc) {
 function rowOf(e, w) {
   const here = w.here.get(e.id) ?? null;
   const facing = here ? [here] : rivalsOf(w.about.get(aboutOf(e.value)) ?? [], { ...e.value, id: e.id, context: canonical(e.value.context) }, w.parts);
-  const found = { missing: cites(e.value).filter((p) => p !== "." && !w.tracked.has(p)), held: facing.length > 0, same: here !== null, imported: facing.length > 0 && facing.every(isImported), decided: facing.some((c) => !claimableByObserver(c.strength)), here: freshest(facing, w.scopes), there: factState(carried(e), w.scopes) };
+  const found = { damaged: here === null && w.has(e.id), missing: cites(e.value).filter((p) => p !== "." && !w.tracked.has(p)), held: facing.length > 0, same: here !== null, imported: facing.length > 0 && facing.every(isImported), decided: facing.some((c) => !claimableByObserver(c.strength)), here: freshest(facing, w.scopes), there: factState(carried(e), w.scopes) };
   return { id: e.id, ...weighed(found), before: revisionOf(here), status: found.there, imported: found.imported, here: facing.length ? listed(facing.map(said)) : null };
 }
 

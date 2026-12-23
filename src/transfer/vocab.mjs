@@ -9,12 +9,13 @@ export const EXTENSION = ".orbit";
 export const LIMITS = Object.freeze({ packageBytes: 128 * 1024 * 1024, entryBytes: 256 * 1024, entries: 200000, depth: 16, pathLength: 1024, batch: 200 });
 
 // Whether the project a package came from is this one. `allows` is what may be imported: everything; everything once a
-// PERSON says the two are one project; or only what belongs to no project, and only when it was asked for by name.
+// PERSON says the two are one project; or only what belongs to no project, and only when it was asked for by name. `word`
+// is what a reader is told.
 export const MATCHES = Object.freeze([
-  { name: "SAME", allows: "all", doc: "the same project: the same remote, or the same declared id" },
-  { name: "RELATED", allows: "mapped", doc: "the same history under another identity — a fork, or a repository whose address changed on one side only" },
-  { name: "UNKNOWN", allows: "mapped", doc: "one side has nothing another machine could recognise it by — no remote and no declared id, or a shallow clone" },
-  { name: "DIFFERENT", allows: "reuse", doc: "another project" },
+  { name: "SAME", word: "MATCH", allows: "all", doc: "the same project: the same remote, or the same declared id" },
+  { name: "RELATED", word: "RELATED", allows: "mapped", doc: "the same history under another identity — a fork, or a repository whose address changed on one side only" },
+  { name: "UNKNOWN", word: "UNKNOWN", allows: "mapped", doc: "one side has nothing another machine could recognise it by — no remote and no declared id, or a shallow clone" },
+  { name: "DIFFERENT", word: "DIFFERENT", allows: "reuse", doc: "another project" },
 ]);
 
 const index = (rows) => Object.fromEntries(rows.map((r) => [r.name, r]));
@@ -99,6 +100,10 @@ export const TRANSFER = "node <engine>/cli/transfer.mjs";
 
 // A journal whose first line this engine does not read: another shape of one, or a damaged file. Said, and never touched.
 export const UNREADABLE = Object.freeze({ name: "UNREADABLE", on: null, open: false, forward: false, undoes: "its journal is not one this engine reads, so nothing of it can be taken back, and its files are left as they are", says: "its journal is not one this engine reads" });
+
+// What a package is NOT, said wherever one is described: a digest tells whether a file is whole, and nothing here tells who
+// made it or keeps anybody who holds it from reading it.
+export const PLAINLY = Object.freeze({ encryption: "NONE", publisher: "UNSIGNED" });
 
 // Why a record stays behind on an export: this engine's own rules, over every category. An owner has reasons of its own.
 export const EXCLUSIONS = Object.freeze({

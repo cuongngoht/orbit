@@ -26,6 +26,7 @@ import { randomUUID } from "node:crypto";
 import { refused } from "./guard.mjs";
 import { foldOf, folded, stageOf, writtenBy } from "./journal.mjs";
 import { forReview, overfull, talliedBy } from "./plan.mjs";
+import { isTransferId } from "./room.mjs";
 import { LIMITS, TRANSFER } from "./vocab.mjs";
 
 // ---- one transfer, as a session works on it --------------------------------------------------------------------------
@@ -92,7 +93,7 @@ const ENTRIES = [
   { when: nothingTo, enter: () => null },
   { when: (open) => open === null, enter: (t, providers, x) => begun(t, providers, x) },
   { when: (open, x) => goesOn(open, x.doc), enter: (t, providers, x, open) => runOf(t, providers, open.id, { doc: x.doc, rows: t.plan(open.id).rows, fold: open.fold, resumed: true }) },
-  { when: () => true, enter: (t, providers, x, open) => { throw refused("TRANSFER_UNFINISHED", `${open.id} is ${open.stage.says}, and nothing else is brought in until it is over: ${waysOut(t, open)}`); } },
+  { when: () => true, enter: (t, providers, x, open) => { throw unfinished(t, open); } },
 ];
 
 const entered = (t, providers, x, open) => ENTRIES.find((e) => e.when(open, x)).enter(t, providers, x, open);
@@ -100,7 +101,12 @@ const entered = (t, providers, x, open) => ENTRIES.find((e) => e.when(open, x)).
 // Whether applying this package goes on with that transfer rather than beginning another.
 export const goesOn = (open, doc) => open !== null && open.stage.forward && open.fold.first.digest === doc.integrity.fileDigest;
 
-export const waysOut = (t, open) => [...(open.stage.forward && t.stagedAt(open.id) ? [`${TRANSFER} import ${open.id} --apply finishes it`] : []), `${TRANSFER} rollback ${open.id} takes it back`].join(", ");
+// What can be done about a transfer that is not over, as lines to run.
+export const waysOut = (t, open) => [...(open.stage.forward && t.stagedAt(open.id) ? [{ run: `${TRANSFER} import ${open.id} --apply`, says: "finishes it, as it was planned then" }] : []), { run: `${TRANSFER} rollback ${open.id}`, says: "takes it back" }];
+
+const inWords = (ways) => ways.map((w) => `${w.run} ${w.says}`).join(", ");
+
+export const unfinished = (t, open) => refused("TRANSFER_UNFINISHED", `${open.id} is ${open.stage.says}, and nothing else is brought in until it is over: ${inWords(waysOut(t, open))}`);
 
 function begun(t, providers, { doc, text, plan, asked, match, door, source, batch = LIMITS.batch }) {
   roomFor(providers, plan);
@@ -128,7 +134,7 @@ function carried(run, word, fn) {
   catch (e) { throw Object.assign(e, { transfer: run.id, message: `${e.message}\n  ${leftAs(run, word, stageNow(run))}` }); }
 }
 
-const leftAs = (run, word, stage) => (stage.open ? `the ${word} ${run.id} stopped part-way, and what it did stands: ${waysOut(run.t, { id: run.id, stage })}` : `${run.id} is ${stage.says}`);
+const leftAs = (run, word, stage) => (stage.open ? `the ${word} ${run.id} stopped part-way, and what it did stands: ${inWords(waysOut(run.t, { id: run.id, stage }))}` : `${run.id} is ${stage.says}`);
 
 function stageNow(run) {
   try { return stageOf(run.t.fold(run.id)); }
@@ -210,14 +216,17 @@ const partsOf = (run) => [...new Set(run.batches.map((b) => b.provider))].map((p
 
 // ---- and back --------------------------------------------------------------------------------------------------------
 
+export const unknown = (id) => {
+  throw refused("TRANSFER_UNKNOWN", `there is no transfer ${isTransferId(id) ? id : "called that"} here — \`${TRANSFER} history\` lists the ones there are`);
+};
+
 export function takenBackBy(t, providers, id, door) {
   const run = t.transact(() => reopened(t, providers, id));
   return stageOf(run.fold).undoes ? carried(run, "rollback of", () => undone(run, door)) : run;
 }
 
 function reopened(t, providers, id) {
-  if (!t.exists(id)) throw refused("TRANSFER_UNKNOWN", `there is no transfer ${id} here — \`history\` lists the ones there are`);
-  const fold = t.fold(id);
+  const fold = t.exists(id) ? t.fold(id) : unknown(id);
   const { undoes } = stageOf(fold);
   if (typeof undoes === "string") throw refused("TRANSFER_NOT_UNDONE", `${id}: ${undoes}`);
   return runOf(t, providers, id, { doc: t.staged(id), rows: t.plan(id).rows, fold });

@@ -58,9 +58,12 @@ const reading = (ctx) => ({ ...ctx, know: readOnce(ctx.know, "journalLines", "cl
 function one(ctx, candidate, stamps, opts) {
   recoverPending(ctx, claimId(candidate));
   const existing = ctx.know.find(claimId(candidate));
-  if (opts.expected && revisionOf(existing) !== opts.expected.get(claimId(candidate))) return { outcome: "kept", claim: null, finding: null };
+  if (opts.expected && movedFrom(ctx, claimId(candidate), existing, opts.expected)) return { outcome: "kept", claim: null, finding: null };
   return reconciled(ctx, candidate, existing, stamps, opts);
 }
+
+// No longer what the plan saw -- or a file under its name that nothing here can read, which no plan was made over.
+const movedFrom = (ctx, id, existing, expected) => revisionOf(existing) !== expected.get(id) || (existing === null && ctx.know.has(id));
 
 function reconciled(ctx, candidate, existing, stamps, opts) {
   const evidence = isImported(candidate) ? null : evidenceOf(candidate, stamped(candidate, stamps), candidate.seenBy, established(existing));

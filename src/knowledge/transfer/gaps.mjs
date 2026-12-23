@@ -18,8 +18,10 @@ import { MAX_NEEDS, MAX_OPPORTUNITIES, UNSETTLED, bringIn, broughtOver, needKey,
 import { MAX_CAPABILITIES, resolved } from "../verify.mjs";
 
 export function gapsTransfer(ctx) {
-  return { category: "gaps", title: "Knowledge gaps", schemaVersion: 1, reasons: REASONS, idOf: (value) => opportunityId(value.capability), ...leaving, ...arriving(ctx), list: () => ctx.know.opportunities().map(judged), bound: () => ({ most: MAX_OPPORTUNITIES, held: ctx.know.opportunities().length }) };
+  return { category: "gaps", title: "Knowledge gaps", schemaVersion: 1, next: () => NEXT, reasons: REASONS, idOf: (value) => opportunityId(value.capability), ...leaving, ...arriving(ctx), list: () => ctx.know.opportunities().map(judged), bound: () => ({ most: MAX_OPPORTUNITIES, held: ctx.know.opportunities().length }) };
 }
+
+const NEXT = { run: "node <engine>/cli/knowledge.mjs opportunities", says: "lists the gaps, for a person to decide about" };
 
 // ---- leaving -----------------------------------------------------------------------------------------------------
 

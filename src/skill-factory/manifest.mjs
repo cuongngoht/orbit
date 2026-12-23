@@ -13,7 +13,7 @@ import { PACKAGE_ID } from "../portable.mjs";
 import { SHAPE_IDS } from "./gap.mjs";
 import { MANIFEST_SCHEMA, RUNS, SCOPES } from "./vocab.mjs";
 
-const CAPABILITY = /^[a-z][a-z0-9]*(\.[a-z0-9][a-z0-9-]*)+$/;
+export const CAPABILITY = /^[a-z][a-z0-9]*(\.[a-z0-9][a-z0-9-]*)+$/;
 const isList = (v, re) => Array.isArray(v) && v.length <= 16 && v.every((x) => typeof x === "string" && re.test(x));
 const isText = (v, max) => typeof v === "string" && v.trim().length > 0 && v.length <= max;
 

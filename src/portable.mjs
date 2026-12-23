@@ -21,7 +21,7 @@ export const STATES = Object.freeze([
   { name: "STALE", settled: false, writes: true, doc: "the files it was read from have changed here since — it reads as stale, which means re-read it and never means false" },
   { name: "MISSING_EVIDENCE", settled: false, writes: false, doc: "it cites a file this repository does not track" },
   { name: "MISSING_DEPENDENCY", settled: false, writes: true, doc: "it needs something nothing here provides yet" },
-  { name: "INCOMPATIBLE", settled: false, writes: false, doc: "it was made for an engine this one is not" },
+  { name: "INCOMPATIBLE", settled: false, writes: false, doc: "this engine cannot set it beside what is here: it was made for another one, or what is kept under its name cannot be read" },
   { name: "POLICY_BLOCKED", settled: false, writes: false, doc: "a policy on this machine does not allow what it needs" },
   { name: "INVALID", settled: false, writes: false, doc: "it does not hold to its owner's own rules" },
 ]);
@@ -81,10 +81,12 @@ const RIVALS = [
 export const rivalOf = (here, there) => RIVALS.find((r) => r.when(here, there));
 
 // One incoming record against what is here, in the one order every owner of facts asks it. `x` is
-//   { missing: the paths it cites that this repository does not track · held: something here is about the same thing ·
+//   { damaged: what is kept here under its name cannot be read · missing: the paths it cites that this repository does
+//     not track · held: something here is about the same thing ·
 //     same: and says the same · imported: and is itself an import nobody confirmed · decided: and is what a person here
 //     decided · here, there: how fresh each reads }
 const WEIGHED = [
+  { state: "INCOMPATIBLE", when: (x) => x.damaged === true, says: () => "what is kept here under its name cannot be read, so it is left exactly as it is and nothing is written over it" },
   { state: "MISSING_EVIDENCE", when: (x) => x.missing.length > 0, says: (x) => `it cites ${listed(x.missing)}, which this repository does not track` },
   { state: "STALE", when: (x) => !x.held && x.there === "stale", says: () => "what it was read from has changed here since, so it will read as stale until something re-reads it" },
   { state: "NEW", when: (x) => !x.held && x.there === "fresh", says: () => "the files it was read from are the same here" },

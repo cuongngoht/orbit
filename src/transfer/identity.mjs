@@ -35,20 +35,38 @@ export const matchOf = (here, there) => ((row) => ({ ...matchRow(row.match), bec
 // preview of that very package -- which names the package itself when the project has nothing to be named by.
 export const projectIdOf = (there, packageId) => `prj-${String(there.bound ?? there.remote ?? there.lineage?.[0] ?? packageId).replace(/^(repo|pkg)-/, "").slice(0, 12)}`;
 
-// What may be imported, given the match and what was asked for. -> { categories(name) → may it, person, because }
+// Both sides as a person is told of them. `here` is what the composition root found this command in:
+// { name, key, identity, relationTo(commit) } -- the folder's name for its own reader, and never put in a package.
+export const projectOf = (here) => ({ name: here.name, id: projectIdOf(here.identity, here.key), confirmed: !unnamed(here.identity), branch: here.identity.branch ?? null, commit: here.identity.commit ?? null });
+
+// Who a package is about, and -- inside a checkout -- how that project and that commit stand to this one.
+export const aboutOf = (here, doc) => ({ project: projectIdOf(doc.project, doc.packageId), branch: doc.project.branch ?? null, commit: doc.project.commit ?? null, match: here ? matchOf(here.identity, doc.project) : null, revision: here ? here.relationTo(doc.project.commit) : null });
+
+// What may be imported, given the match and what was asked for. -> { person, reuse, allows(provider) } or null
 //   mapped    the project's id a person typed after --map
 //   reuse     whether playbooks were asked for by name for ANOTHER project
 const CROSSINGS = [
-  { when: (match) => match.allows === "all", person: false, allows: () => true },
-  { when: (match, asked) => match.allows === "mapped" && asked.mapped === asked.project, person: true, allows: () => true },
-  { when: (match, asked) => asked.reuse, person: false, allows: (provider) => provider.projectFree === true },
+  { when: (match) => match.allows === "all", person: false, reuse: false, allows: () => true },
+  { when: (match, asked) => match.allows === "mapped" && asked.mapped === asked.project, person: true, reuse: false, allows: () => true },
+  { when: (match, asked) => asked.reuse, person: false, reuse: true, allows: (provider) => provider.projectFree === true },
 ];
 
 export const crossingOf = (match, asked) => CROSSINGS.find((c) => c.when(match, asked)) ?? null;
 
-const HOW = {
-  mapped: (asked) => `A person who knows they are one project says so, in a terminal of their own: --map=${asked.project} --human --apply`,
-  reuse: () => "Architecture, knowledge and lessons never cross projects. Its playbooks may, when they are asked for: --only=skills --reuse-skills",
+// What could come in at all, once whoever has to say so has said it: what a look at a package compares.
+export const couldCross = (match, provider) => match.allows !== "reuse" || provider.projectFree === true;
+
+// What to ask for so that something of it may come in at all, and who may ask. `says` is for a reader of a comparison.
+const WAYS = {
+  all: { flags: () => [], says: null, how: null },
+  mapped: { flags: (project) => [`--map=${project}`], says: "nothing of it comes in until a person says that the two are one project", how: "If they are one project, only a person can say so. This shows what would come in then, and what that person runs" },
+  reuse: { flags: () => ["--reuse-skills"], says: "nothing of that project comes in here; its playbooks may, once they are asked for", how: "What is known of one project never crosses to another. Its playbooks may, once they are asked for. This shows what would come in" },
 };
 
-export const crossingRefusal = (match, asked) => refused(`PROJECT_${match.name}`, `this package is not about this project, as far as anything here can tell: ${match.because}. ${(HOW[match.allows] ?? HOW.reuse)(asked)}`);
+export const wayIn = (match, project) => ((way) => ({ flags: way.flags(project), says: way.says, how: way.how }))(WAYS[match.allows]);
+
+// `line(flags)` says the same request with more after it, or null when it cannot be said on one.
+export function crossingRefusal(match, { project, line }) {
+  const { flags, how } = wayIn(match, project);
+  return refused(`PROJECT_${match.name}`, `this package is not about this project, as far as anything here can tell: ${match.because}. ${how}:\n  ${line(flags) ?? `the same command again, with ${flags.join(" ")}`}`);
+}

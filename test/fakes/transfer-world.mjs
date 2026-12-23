@@ -8,6 +8,8 @@
 //   ownersOn(io, opts)            { providers, t, stands() }: every provider and the transfers room, built the way a new
 //                                 command builds them -- nothing remembered from the last one
 //   packageHolding(records, at)   a package holding exactly these values, as another machine would have sealed it
+//   commandWorld(disk, opts)      the `world` src/transfer/index.mjs runs its commands in, over that machine: what the real
+//                                 one binds (skills/orbit-transfer/bind.mjs), and every owner built again per command
 import { createArchitecture } from "../../src/architecture/store.mjs";
 import { architectureTransfer } from "../../src/architecture/transfer.mjs";
 import { effectiveOf } from "../../src/automation/settings.mjs";
@@ -16,7 +18,9 @@ import { knowledgeTransfers } from "../../src/knowledge/transfer.mjs";
 import { offerLayers, roomLayers } from "../../src/knowledge/vocabulary.mjs";
 import { createGeneratedSkills } from "../../src/skill-factory/store.mjs";
 import { playbookTransfer } from "../../src/skill-factory/transfer.mjs";
+import { readOnlyIo } from "../../src/store/guard.mjs";
 import { realIo } from "../../src/store/io.mjs";
+import { COMMANDS } from "../../src/transfer/index.mjs";
 import { entryOf, opened, packageText, sealed } from "../../src/transfer/package.mjs";
 import { providersOf } from "../../src/transfer/providers.mjs";
 import { createTransfers } from "../../src/transfer/room.mjs";
@@ -92,7 +96,7 @@ const standing = (io, arch, know, store) => ({
   registry: store.registry(),
 });
 
-const REMOTE = `repo-${"b".repeat(64)}`;
+export const REMOTE = `repo-${"b".repeat(64)}`;
 
 // records: [[provider, value, origin]]
 export function packageHolding(records, { at = "2026-12-22T08:00:00.000Z", meta = {} } = {}) {
@@ -100,4 +104,35 @@ export function packageHolding(records, { at = "2026-12-22T08:00:00.000Z", meta 
   const entries = (category) => records.filter(([p]) => p.category === category).map(([p, value, origin = {}]) => entryOf(p.idOf(value), value, { commit: "abcdef1", at, ...origin }));
   const categories = Object.fromEntries(rooms.map((category) => [category, { schemaVersion: 1, meta: meta[category] ?? {}, entries: entries(category) }]));
   return opened(packageText(sealed({ project: { bound: REMOTE, remote: REMOTE, commit: "abcdef1", branch: "main" }, selection: {}, categories, createdAt: at, engine: "0.7.0" })));
+}
+
+// ---- the commands, over one machine -----------------------------------------------------------------------------------
+
+const HERE = { name: "product", key: REMOTE, identity: { bound: REMOTE, remote: REMOTE, lineage: ["1".repeat(40)], commit: "abcdef1".padEnd(40, "0"), branch: "main" }, relationTo: () => "same" };
+
+// opts: { here (null outside a checkout), io (a process's own), actor(planId, preview), names, ships, ...what ownersOn takes }
+export function commandWorld(disk, opts = {}) {
+  const io = opts.io ?? disk;
+  const notes = [];
+  const preview = () => ownersOn(readOnlyIo(io, (n) => notes.push(n.say)), opts);
+  return {
+    here: opts.here === undefined ? HERE : opts.here && { ...HERE, ...opts.here },
+    reads: () => ({ ...preview(), notes }),
+    writes: () => ownersOn(io, opts),
+    files: io,
+    at: (path) => path,
+    names: opts.names ?? (() => false),
+    ships: opts.ships ?? ((capability) => capability === "repository.read"),
+    door: "terminal",
+    actor: opts.actor ?? (() => ({ door: "terminal", human: false, tty: false, confirmed: null })),
+    now: io.now,
+    engine: "0.7.0",
+  };
+}
+
+// One command as a terminal runs it: its answer, what it says, and the code it exits with.
+export async function asked(world, name, ...args) {
+  const entry = COMMANDS[name];
+  const answer = await entry.run(world, args);
+  return { answer, says: entry.say(answer), code: entry.code?.(answer) ?? 0 };
 }

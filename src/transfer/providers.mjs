@@ -23,8 +23,9 @@
 // fact about the whole category), `bound` (-> { most, held }: how many records its room takes, so an import that would
 // not fit is refused before any of it is written), `reasons` (its own words for what stays behind), `under` (the
 // category it is asked for with), `projectFree` (its records belong to no project, so one asked for by name may cross),
-// `offers(value)` (what a record is good for to another, in the words of src/transfer/graph.mjs) and `report(ids)` (what
-// each record that landed still waits for: a reading, after everything is written).
+// `offers(value)` (what a record is good for to another, in the words of src/transfer/graph.mjs), `report(ids)` (what
+// each record that landed still waits for: a reading, after everything is written) and `next(ids)` (-> { run, says }: the
+// line that shows what the records that landed came to -- shown, and never run).
 import { canonicalJson } from "../hash.mjs";
 import { refused, secretShaped, unprintable, unsafePath } from "./guard.mjs";
 import { entryFindings } from "./package.mjs";

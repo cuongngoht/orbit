@@ -72,10 +72,11 @@ const projectSkillsAt = (env, projectRoot, io) => () => {
 
 function playbookRows(env, projectRoot, io) {
   const storeRoot = repositoryPaths(projectRoot, env)?.storeRoot;
-  if (!storeRoot) return [];
-  const values = effectiveOf([{ by: "machine", content: readAutomation(io, join(stateRooms(storeBase(env)).automation, "settings.json")).content }, { by: "project", content: readAutomation(io, join(storeRoot, "automation", "settings.json")).content }]).values;
-  return projectSkillsOf({ paths: { storeRoot }, io }, values)();
+  return storeRoot ? projectSkillsOf({ paths: { storeRoot }, io }, automationAt(io, env, storeRoot))() : [];
 }
+
+// The automation settings in force for one project: this machine's, narrowed by the project's own.
+export const automationAt = (io, env, storeRoot) => effectiveOf([{ by: "machine", content: readAutomation(io, join(stateRooms(storeBase(env)).automation, "settings.json")).content }, { by: "project", content: readAutomation(io, join(storeRoot, "automation", "settings.json")).content }]).values;
 
 // The readers a skill's pack ships, as registry rows: ready when a connection with a
 // credential is set up. Listing them reads the connection store and nothing else --

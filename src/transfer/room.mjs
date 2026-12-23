@@ -62,7 +62,7 @@ function locked(c, fn) {
 
 const reading = (c) => ({
   list: () => idsIn(c).sort(),
-  exists: (id) => c.io.exists(c.journal(id)),
+  exists: (id) => isTransferId(id) && c.io.exists(c.journal(id)),
   // How long a journal is. Only ever longer: a writer that knows its own last length knows whether anybody else wrote.
   size: (id) => c.io.size(c.journal(id)) ?? 0,
   fold: (id) => ((lines) => Object.assign(foldOf(lines.filter(isLine)), { lost: lines.filter((l) => !isLine(l)).length }))(linesOf(c, id)),

@@ -35,6 +35,8 @@ export function createFactRoom({ paths, io, empty, usable }) {
 const factApi = (c) => ({
   all: () => allFacts(c),
   find: (id) => factNamed(c, id),
+  // Whether anything is kept under this name, readable or not: what nobody may write over unread.
+  has: (id) => isKept(c, id),
   save: (fact) => writeAtomic(factFile(c, fact.id), `${JSON.stringify(fact, null, 2)}\n`, c.io),
   remove: (id) => removeFact(c, id),
 });
@@ -45,8 +47,10 @@ const factFile = (c, id) => join(c.paths.facts, `${id}.json`);
 // nobody's -- it arrives from a command line, and a path in it would read a file outside the room.
 const PLAIN = /^[A-Za-z0-9][A-Za-z0-9_-]*$/;
 
+const isKept = (c, id) => PLAIN.test(String(id ?? "")) && c.io.exists(factFile(c, id));
+
 function factNamed(c, id) {
-  if (!PLAIN.test(String(id ?? "")) || !c.io.exists(factFile(c, id))) return null;
+  if (!isKept(c, id)) return null;
   const fact = oneFact(c, `${id}.json`);
   return fact?.id === id ? fact : null;
 }

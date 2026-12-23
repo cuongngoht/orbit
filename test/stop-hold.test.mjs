@@ -329,8 +329,10 @@ const run = (p, file, args, env = {}, input = undefined) => spawnSync(process.ex
 const hook = (p, file, payload, env = {}) => run(p, file, [], env, JSON.stringify({ session_id: RAW, cwd: p.repo, ...payload }));
 
 // A coordinated workflow this session started, as /orbit-help starts one: its task carries the session's mark.
+// With Orbit Live switched off: a start otherwise leaves a viewer's launcher running after it has answered, and its lock is
+// a write in this store that no hook made (test/follow-through.test.mjs).
 function workflow(p) {
-  const started = run(p, "automation.mjs", ["start", "--for=implement the refund approval rule and verify it", "--json"], { ORBIT_SESSION: hostSession("claude", RAW) });
+  const started = run(p, "automation.mjs", ["start", "--for=implement the refund approval rule and verify it", "--json"], { ORBIT_SESSION: hostSession("claude", RAW), ORBIT_LIVE: "off" });
   assert.equal(started.status, 0, started.stderr);
   return JSON.parse(started.stdout).task;
 }

@@ -15,7 +15,9 @@
 //                             (src/store/control.mjs readState/writeState: a
 //                             unsupported or corrupt schema refused unchanged)
 //   vocabulary/*.json         this project's own relation rows -- the one
-//                             directory a PERSON writes into
+//                             directory a PERSON writes into; a transfer keeps
+//                             what another machine declared beside them, one
+//                             `imported-<relation>.json` each
 //
 // The organisation's room sits beside the projects under the store base and is
 // only ever READ here. Nothing in this file writes into a repository.
@@ -67,6 +69,9 @@ const claimApi = (c) => ({
   has: (id) => c.io.exists(claimFile(c, id)),
   count: () => claimNames(c).length,
   save: (claim) => writeAtomic(claimFile(c, claim.id), `${JSON.stringify(claim, null, 2)}\n`, c.io),
+  // Only an import that is taken back removes a claim (src/knowledge/ingest.mjs `withdraw`): what a session here saw is
+  // contradicted, never deleted.
+  remove: (id) => c.io.removeFile(claimFile(c, id)),
 });
 
 const claimNames = (c) => c.io.list(c.paths.claims).filter((n) => n.endsWith(".json"));
@@ -125,6 +130,7 @@ const opportunityApi = (c) => ({
   opportunities: () => c.io.list(c.paths.opportunities).filter((n) => n.endsWith(".json")).sort().map((n) => readState(c.io, join(c.paths.opportunities, n), {}, OPPORTUNITY_SCHEMA)).filter((d) => d.id && !d.unreadable),
   opportunity: (id) => opportunityOf(c, id),
   saveOpportunity: (doc) => writeState(c.io, opportunityFile(c, doc.id), doc, OPPORTUNITY_SCHEMA),
+  removeOpportunity: (id) => c.io.removeFile(opportunityFile(c, id)),
   vocabularyDir: () => c.paths.vocabulary,
 });
 

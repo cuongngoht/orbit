@@ -7,7 +7,7 @@ import { join } from "node:path";
 import { after, test } from "node:test";
 import { Refused } from "../src/errors.mjs";
 import { factState, measure, scopeState } from "../src/freshness.mjs";
-import { STATES, carriedOf, isImported, originOf, revisionOf, rivalOf, stateRow } from "../src/portable.mjs";
+import { STATES, breaks, byId, carriedOf, isImported, leftAlone, listed, originOf, revisionOf, rivalOf, stateRow, weighed } from "../src/portable.mjs";
 import { readOnlyIo } from "../src/store/guard.mjs";
 import { realIo } from "../src/store/io.mjs";
 import { memorySource } from "./fakes/source.mjs";
@@ -85,6 +85,42 @@ test("the states a transfer may say are the eleven, once each, and every one exp
   assert.deepEqual(STATES.map((s) => s.name), ["NEW", "IDENTICAL", "LOCAL_NEWER", "INCOMING_NEWER", "CONFLICT", "STALE", "MISSING_EVIDENCE", "MISSING_DEPENDENCY", "INCOMPATIBLE", "POLICY_BLOCKED", "INVALID"]);
   assert.ok(STATES.every((s) => s.doc && !(s.settled && s.writes)));
   assert.equal(stateRow("APPROVED"), null);
+});
+
+const weigh = (over = {}) => weighed({ missing: [], held: true, same: false, imported: false, decided: false, here: "stale", there: "fresh", ...over }).state;
+
+test("a person's decision stands before freshness is even asked, and missing evidence comes before everything", () => {
+  assert.equal(weigh(), "INCOMING_NEWER");
+  assert.equal(weigh({ decided: true }), "LOCAL_NEWER");
+  assert.equal(weigh({ decided: true, same: true }), "IDENTICAL", "and one that says the same decides nothing");
+  assert.equal(weigh({ decided: true, missing: ["src/a.mjs"] }), "MISSING_EVIDENCE");
+  assert.equal(weigh({ same: true, imported: true }), "INCOMING_NEWER", "a newer reading of the same import is worth having");
+  assert.equal(weigh({ same: true }), "IDENTICAL", "of what a session here saw, it is not");
+});
+
+test("what a record breaks is said by the names of its fields, and never by what was in them", () => {
+  const [says] = breaks("a fact", ['it: scope "../../etc/passwd" must be a repo-relative path', "it: statement is required"], { scope: {}, statement: {}, evidence: {} });
+  assert.match(says, /— scope, statement$/);
+  assert.doesNotMatch(says, /passwd/);
+  assert.deepEqual(breaks("a fact", [], {}), []);
+  assert.equal(listed(["a", "b", "c", "d", "e"]), "a, b, c and 2 more");
+});
+
+test("records are listed by code unit, so two machines in two locales list them alike", () => {
+  assert.deepEqual([{ id: "é" }, { id: "Z" }, { id: "a" }, { id: "đ" }, { id: "Z" }].sort(byId).map((x) => x.id), ["Z", "Z", "a", "é", "đ"]);
+});
+
+// ---- taking one back ---------------------------------------------------------------------------------------------------
+
+test("36: a record is taken back only while it is what the import left, and one already back is not taken back twice", () => {
+  const [left, before, touched] = [{ id: "x", says: "theirs" }, { id: "x", says: "ours" }, { id: "x", says: "theirs, and read again" }];
+  const step = { id: "x", after: revisionOf(left), image: before };
+  assert.equal(leftAlone(left, step), null, "the owner is to put the image back");
+  assert.deepEqual(leftAlone(before, step), { id: "x", reverted: true }, "a rollback cut short had reached it");
+  assert.match(leftAlone(touched, step).kept, /changed here after the import/);
+  assert.match(leftAlone(null, step).kept, /changed here/, "one somebody removed is not brought back");
+  assert.deepEqual(leftAlone(null, { ...step, image: null }), { id: "x", reverted: true }, "nor is one that was not here before removed twice");
+  assert.equal(leftAlone({ ...left, status: "stale" }, step, ["status"]), null, "what its owner re-stamps is not a change");
 });
 
 // ---- the io of a preview -----------------------------------------------------------------------------------------------

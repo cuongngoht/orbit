@@ -8,6 +8,7 @@
 // (model.mjs `said`). What prose a claim does carry -- why, and what it could
 // not settle -- is scrubbed on the way in.
 import { ID } from "../extensions/knowledge-v1.mjs";
+import { ORIGIN_FIELD } from "../portable.mjs";
 import { CONFIDENCE_NAMES, LAYER_NAMES, SOURCE_NAMES, STATUS_NAMES, STRENGTH_NAMES } from "./vocab.mjs";
 
 // A context holds at most this many dimensions: a claim that needs more is
@@ -44,11 +45,12 @@ export const CLAIM_FIELDS = {
   at: { type: "string", doc: "When it was recorded. Stamped." },
   commit: { type: "string", doc: "The source commit it was recorded against. Stamped, never masked." },
   fingerprint: { type: "string", doc: "What its scope hashed to when recorded. Compared, never interpreted." },
+  origin: ORIGIN_FIELD,
 };
 
 // What the engine owns. A candidate carrying any of these is claiming to have
 // been checked, repeated or dated by filling a field in.
-export const STAMPED = ["v", "id", "at", "commit", "status", "fingerprint", "support", "lastSeenBy", "adoptedBy", "confidence"];
+export const STAMPED = ["v", "id", "at", "commit", "status", "fingerprint", "support", "lastSeenBy", "adoptedBy", "confidence", "origin"];
 
 export const REQUIRED = ["v", "id", "subject", "relation", "object", "context", "evidence", "source", "strength", "layer", "confidence"];
 

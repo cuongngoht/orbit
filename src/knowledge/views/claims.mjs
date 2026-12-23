@@ -9,6 +9,7 @@
 // knows a great deal still answers in a screenful. UNKNOWN is said, never filled.
 import { Refused } from "../../errors.mjs";
 import { words } from "../../learn/args.mjs";
+import { isImported } from "../../portable.mjs";
 import { out } from "../../query/format.mjs";
 import { askOf, gathered } from "../gather.mjs";
 import { interpreted } from "../interpreters.mjs";
@@ -38,7 +39,10 @@ function printed(ctx, g, answer, notes) {
   footer(ctx, g, answer, notes);
 }
 
-const row = (r) => `  ${r.tier.toUpperCase().padEnd(11)} ${said(r.claim)}${r.measured === "fresh" || r.claim.layer !== "project" ? "" : ` [${r.measured}]`}`;
+// What a reader must know beside what a claim says: that another machine said it, and that what it watches moved.
+const marks = (r) => [...(isImported(r.claim) ? ["imported — nothing here has confirmed it"] : []), ...(r.measured === "fresh" || r.claim.layer !== "project" ? [] : [r.measured])];
+
+const row = (r) => `  ${r.tier.toUpperCase().padEnd(11)} ${said(r.claim)}${marks(r).map((m) => ` [${m}]`).join("")}`;
 
 const concern = (a) => (a.role ? `${a.role.concern} · ${a.relation.id} is ${a.role.name}` : `${a.relation.id} has no role here — kept, derives nothing`);
 
@@ -93,18 +97,32 @@ function chain(ctx, claim, status) {
 
 function provenance(ctx, claim) {
   out(`SOURCE        ${claim.source} · ${sourceRow(claim.source)?.verified ? "verified against source" : "NOT verified against source"} · ${claim.strength} · layer ${claim.layer}`);
-  for (const e of claim.evidence ?? []) out(`EVIDENCE      ${e}${isReference(e) ? "  (a reference the engine stamped)" : ""}`);
+  for (const line of [...cameFrom(claim), ...(claim.evidence ?? []).map((e) => `EVIDENCE      ${e}${isReference(e) ? `  (${keptBy(claim)})` : ""}`)]) out(line);
   out(`SUPPORT       ${claim.support ? `${claim.support.sessions} independent session(s) · ${claim.support.against} against · confidence ${claim.confidence}` : `confidence ${claim.confidence} — not reconciled (${claim.layer})`}`);
   meaning(ctx, claim);
 }
+
+const keptBy = (claim) => (isImported(claim) ? "a record of the machine it came from" : "a reference the engine stamped");
+
+// What an imported claim was where it was recorded: its provenance there, never its standing here.
+function cameFrom(claim) {
+  if (!isImported(claim)) return [];
+  const o = claim.origin;
+  return [`IMPORTED      ${day(claim.at)} in ${o.package}${o.via ? `, which had it from ${o.via}` : ""}`, `ORIGIN        ${o.source} · ${o.strength}${o.stood ? ` · ${o.stood}` : ""} there — recorded at ${o.commit ?? "no commit recorded"} on ${day(o.at)}`];
+}
+
+const day = (at) => String(at ?? "").slice(0, 10) || "an unknown date";
 
 function meaning(ctx, claim) {
   const relation = relationOf(ctx.parts, claim.relation);
   out(`RELATION      ${relation.declared ? `${relation.role ?? "no role"} · cardinality ${relation.cardinality} · declared by ${relation.from}` : "declared by nobody — kept and shown, derives nothing"}${interpretersOf(ctx.parts, claim.relation).length ? ` · understood by ${interpretersOf(ctx.parts, claim.relation).join(", ")}` : ""}`);
   for (const r of rivalsOf(ctx.know.all(), claim, ctx.parts)) out(`RIVAL         ${said(r)} — ${r.id}`);
-  out(`JOURNAL       ${ctx.know.journalLines().filter((l) => l.claimId === claim.id).length} observation(s) behind it`);
+  out(`JOURNAL       ${ctx.know.journalLines().filter((l) => l.claimId === claim.id && observation(l)).length} observation(s) behind it`);
   notKnown(claim);
 }
+
+// A line somebody HERE is behind: a package's own, and one that took a package back, are not observations.
+const observation = (line) => Boolean(line.candidate) && !isImported(line.candidate);
 
 // Printed ALWAYS: a section that vanished when empty would teach a reader that
 // its absence means "everything is known".

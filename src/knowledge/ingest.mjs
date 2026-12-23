@@ -9,18 +9,27 @@
 // hashed clean, `unknown` when it is dirty or gone: a claim recorded over
 // uncommitted edits is never called current). The whole batch is one lock, and
 // the BOUND is checked before any of it is written.
+//
+// A claim a transfer brings (0.7.0, ADR 0066: `source: imported`, with an
+// `origin`) comes through here too, and is stamped with none of it: nobody here
+// read it, so it has no commit and no fingerprint of ours, moves no baseline,
+// and its status is what it was read from THERE against this tree.
+import { evidenceOf } from "../memory/evidence.mjs";
 import { JOURNAL_VERSION, pendingResult, readOnce } from "../memory/journal.mjs";
 import { Refused } from "../errors.mjs";
 import { factState, scopeState } from "../freshness.mjs";
 import { sha } from "../hash.mjs";
+import { isImported, leftAlone, revisionOf } from "../portable.mjs";
 import { scrubKnowledge } from "../scrub.mjs";
 import { claimId, makeClaim, watched } from "./model.mjs";
-import { reconcile } from "./reconcile.mjs";
+import { established, reconcile } from "./reconcile.mjs";
+import { WITHDRAWN } from "./replay.mjs";
 
 export { JOURNAL_VERSION };
-import { evidenceOf } from "../memory/evidence.mjs";
 export const MAX_CLAIMS = 4096;
 
+// opts: { seenBy, human } and, from a transfer, `operation` (whose lines these are) and `expected` (a map from claim id
+// to the revision a plan saw, null where nothing stood): a claim that is no longer what the plan saw is left alone.
 export function ingest(ctx, candidates, opts = {}) {
   const seen = candidates.map((c) => ({ ...c, seenBy: opts.seenBy ?? ctx.seenBy ?? { host: ctx.know.host, at: ctx.now() } }));
   const stamps = stampsFor(ctx, seen);
@@ -31,27 +40,36 @@ export function ingest(ctx, candidates, opts = {}) {
 // too, and a second recorder must not interleave between the two.
 function settled(ctx, candidates, stamps, opts) {
   const decided = batch(ctx, candidates, stamps, opts);
-  remembered(ctx, stamps);
+  remembered(ctx, stamps, candidates.filter((c) => !isImported(c)));
   return decided;
 }
 
 function batch(ctx, candidates, stamps, opts) {
   const fresh = new Set(candidates.map(claimId).filter((id) => !ctx.know.has(id))).size;
   if (ctx.know.count() + fresh > MAX_CLAIMS) throw new Refused(`the knowledge room would hold more than ${MAX_CLAIMS} claims — the bound; nothing of this batch was written`);
-  const locked = { ...ctx, know: readOnce(ctx.know, "journalLines") };
+  const locked = reading(ctx);
   return candidates.map((c) => one(locked, c, stamps, opts));
 }
+
+const reading = (ctx) => ({ ...ctx, know: readOnce(ctx.know, "journalLines", "claimId") });
 
 // Returns the claim AS SAVED -- id, stamps and masking applied -- so what a
 // caller prints is what the store holds.
 function one(ctx, candidate, stamps, opts) {
   recoverPending(ctx, claimId(candidate));
-  return reconciled(ctx, candidate, stamps, opts);
+  const existing = ctx.know.find(claimId(candidate));
+  if (opts.expected && revisionOf(existing) !== opts.expected.get(claimId(candidate))) return { outcome: "kept", claim: null, finding: null };
+  return reconciled(ctx, candidate, existing, stamps, opts);
 }
 
-function reconciled(ctx, candidate, stamps, opts) {
-  const trusted = { ...opts, evidence: evidenceOf(candidate, stamped(candidate, stamps), candidate.seenBy, ctx.know.find(claimId(candidate))) };
-  const decision = reconcile(candidate, ctx.know.find(claimId(candidate)), trusted);
+function reconciled(ctx, candidate, existing, stamps, opts) {
+  const evidence = isImported(candidate) ? null : evidenceOf(candidate, stamped(candidate, stamps), candidate.seenBy, established(existing));
+  const trusted = { ...opts, evidence };
+  const decision = reconcile(candidate, existing, trusted);
+  return decision.claim || decision.finding ? recorded(ctx, candidate, decision, stamps, trusted) : decision;
+}
+
+function recorded(ctx, candidate, decision, stamps, trusted) {
   const claim = decision.claim ? makeClaim(decision.claim, stamped(decision.claim, stamps)) : null;
   written(ctx, journalEntry(ctx, candidate, decision, stamps, trusted, claim), decision.finding, claim);
   return { ...decision, claim };
@@ -81,25 +99,53 @@ function stampsFor(ctx, candidates) {
 // was observed, so the honest answers are fresh (clean) and unknown.
 function stamped(claim, stamps) {
   const states = Object.fromEntries(watched(claim).map((s) => [s, scopeState(stamps.now[s] ?? null, stamps.now[s]?.hash)]));
+  const status = watched(claim).length ? factState({ scope: watched(claim), origin: claim.origin }, states) : "unknown";
+  return { ...(isImported(claim) ? {} : readHere(claim, stamps)), status, now: () => stamps.at };
+}
+
+function readHere(claim, stamps) {
   const hashes = watched(claim).map((s) => stamps.now[s]?.hash);
-  const fingerprint = hashes.length && hashes.every(Boolean) ? sha(hashes.join("\n")) : undefined;
-  return { commit: stamps.commit, fingerprint, status: watched(claim).length ? factState({ scope: watched(claim), origin: claim.origin }, states) : "unknown", now: () => stamps.at };
+  return { commit: stamps.commit, fingerprint: hashes.length && hashes.every(Boolean) ? sha(hashes.join("\n")) : undefined };
 }
 
 // The baselines later readers measure against, kept in state rather than on a
-// claim, because claims sharing a scope share one baseline.
-function remembered(ctx, stamps) {
+// claim, because claims sharing a scope share one baseline. Only a scope that
+// was READ here moves it: moved for an import, every claim here that shares the
+// scope would read as if somebody had looked at it again.
+function remembered(ctx, stamps, observed) {
+  if (!observed.length) return;
   const model = ctx.know.model().model ?? ctx.know.emptyModel(stamps.at);
-  const scopes = Object.fromEntries(Object.entries(stamps.now).filter(([, v]) => v?.hash).map(([s, v]) => [s, { hash: v.hash }]));
+  const scopes = Object.fromEntries([...new Set(observed.flatMap(watched))].filter((s) => stamps.now[s]?.hash).map((s) => [s, { hash: stamps.now[s].hash }]));
   ctx.know.setModel({ ...model, at: stamps.at, commit: stamps.commit ?? model.commit, scopes: { ...model.scopes, ...scopes } });
 }
 
 function journalEntry(ctx, candidate, decision, stamps, opts, claim) {
   const line = entry(candidate, decision, stamps, opts);
-  return { ...line, result: claim, sequence: Math.max(0, ...ctx.know.journalLines().map((l) => l.sequence ?? 0)) + 1 };
+  return { ...line, result: claim, sequence: ctx.know.next(), ...(opts.operation ? { operation: opts.operation } : {}) };
 }
 
 function recoverPending(ctx, id) {
-  const result = pendingResult(ctx.know.journalLines(), 'claimId', id, ctx.know.find(id));
+  const result = pendingResult(ctx.know.latest(id), ctx.know.find(id));
   if (result) ctx.know.save(result);
+}
+
+// ---- an import taken back ------------------------------------------------------------------------------------------
+//
+// By the transfer that made it, and no further than it went: each claim is put back as it stood before -- an earlier
+// import, or nothing -- only while it is still exactly what that transfer left. One a session here has since looked at
+// is that session's. Journaled first, like every other decision, so a replay ends where the store does.
+//
+// steps: [{ id, after (the revision the import left), image (what stood before, or null) }]
+export function withdraw(ctx, steps, opts = {}) {
+  const at = ctx.now();
+  return ctx.know.transact(() => ((locked) => steps.map((s) => withdrawn(locked, s, { ...opts, at })))(reading(ctx)));
+}
+
+const withdrawn = (ctx, step, opts) => leftAlone(ctx.know.find(step.id), step) ?? putBack(ctx, step, opts);
+
+function putBack(ctx, { id, image }, opts) {
+  ctx.know.journal({ v: JOURNAL_VERSION, at: opts.at, claimId: id, outcome: WITHDRAWN, human: false, sequence: ctx.know.next(), result: image ?? null, ...(opts.operation ? { operation: opts.operation } : {}) });
+  if (image) ctx.know.save(image);
+  if (!image) ctx.know.remove(id);
+  return { id, reverted: true };
 }

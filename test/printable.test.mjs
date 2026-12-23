@@ -6,7 +6,7 @@ import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "nod
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { printable } from "../src/printable.mjs";
+import { printable, unseen } from "../src/printable.mjs";
 import { sealed } from "./home.mjs";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
@@ -19,6 +19,11 @@ test("control characters and reordering marks are removed; a line feed, a tab an
   assert.equal(printable("Ngô Hoàng — 22.x ≥ ünï"), "Ngô Hoàng — 22.x ≥ ünï");
   assert.equal(printable(null), "");
   assert.equal(printable("\u0085\u009b31m"), "31m", "the 8-bit controls too");
+});
+
+test("a character that shows as nothing is found, and those a script or an emoji is spelled with are not", () => {
+  for (const text of ["a\u200bb", "\ufeffa", "a\u00adb", "a\u2060b", "\u061c", "\u3164", "ok\u{E0069}\u{E0067}\u{E006E}", "a\u{E0101}"]) assert.equal(unseen(text), true, JSON.stringify(text));
+  for (const text of ["Đơn hàng đã được xác nhận", "注文", "می‌خواهم", "क्‍ष", "⚠️ careful", "👨‍👩‍👧", "a\r\n\tb", "", null]) assert.equal(unseen(text), false, JSON.stringify(text));
 });
 
 test("a repository that puts an escape sequence in what it says does not get it onto a person's terminal", (t) => {

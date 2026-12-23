@@ -11,3 +11,11 @@ const CONTROL = /[\u0000-\u0008\u000B-\u001F\u007F-\u009F]/g;
 const REORDERING = /[‎‏‪-‮⁦-⁩]/g;
 
 export const printable = (text) => String(text ?? "").replace(CONTROL, "").replace(REORDERING, "");
+
+// And what a reader would NOT have read (0.7.0): a character that shows as nothing at all. A person looking a text over
+// sees past it and a model does not -- the block Unicode calls tags spells whole sentences that way -- so where a text
+// from another machine is judged by reading it, one that holds any is refused rather than cleaned. The four a script or
+// an emoji is spelled with (two joiners, two presentation marks) are in ordinary text everywhere and are not among them.
+const UNSEEN = /(?![\u200C\u200D\uFE0E\uFE0F])\p{Default_Ignorable_Code_Point}/u;
+
+export const unseen = (text) => UNSEEN.test(String(text ?? ""));

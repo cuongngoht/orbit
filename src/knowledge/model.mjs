@@ -31,7 +31,7 @@ export function claimFindings(raw, where = "claim", required = REQUIRED) {
 
 const unknownFields = (raw, where) => Object.keys(raw).filter((k) => !(k in CLAIM_FIELDS)).map((k) => `${where}: unknown field "${k}"`);
 
-function contextFindings(context, where) {
+export function contextFindings(context, where) {
   if (!isObject(context)) return [];
   const entries = Object.entries(context);
   const tooMany = entries.length > MAX_DIMS ? [`${where}: context holds ${entries.length} dimensions — at most ${MAX_DIMS}; a claim that needs more is several claims`] : [];

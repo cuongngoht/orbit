@@ -53,7 +53,22 @@ export function settled(record, support, said) {
 const BECAUSE = [
   { when: (s) => s.against > 0, say: (s) => `${s.against} session(s) contradict it — contested, so it stays possible however many support it` },
   { when: (s) => s.sessions >= 2, say: (s) => `${s.sessions} independent session(s), 0 contradicting` },
+  { when: (s) => s.sessions === 0, say: (_s, said) => said ?? "no session here has confirmed it — another machine's word" },
   { when: () => true, say: (_s, said) => said ?? "one session — an observation, not yet certain" },
 ];
 
 const because = (support, said) => BECAUSE.find((r) => r.when(support)).say(support, said);
+
+// ---- a record that leaves this machine, and one that came from another (0.7.0, ADR 0066) ---------------------------
+//
+// Sessions are counted HERE, so neither a count nor the sentence made of one goes with a record: what goes is what
+// whoever recorded it SAID, when they said anything. The sentences above are told from it by their shape, since the
+// numbers in one are this machine's.
+const shapeOf = (text) => String(text).replace(/\d+/g, "#");
+
+const DERIVED = new Set(BECAUSE.map((r) => shapeOf(r.say({ sessions: 1, against: 1 }))));
+
+export const ownWords = (text) => (text === undefined || DERIVED.has(shapeOf(text)) ? undefined : text);
+
+// How it stood where it was: one word, told to the next reader and counted by nobody.
+export const stoodOf = (support) => (support.against > 0 ? "contested" : derive(support));

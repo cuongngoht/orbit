@@ -10,19 +10,21 @@
 //              select(rows, asked)   the ones a request means
 //              serialize(row)        -> { id, value, origin }: what it says, and how it was read
 //   arriving   validate(entry)       -> sentences; any one of them and it is INVALID
-//              compare(entries)      -> { id, state, says, before, ... } for each, reading this store once
+//              compare(entries, doc) -> { id, state, says, before, ... } for each, reading this store once; `doc` is the
+//                                    whole package, for an owner whose records mean something only beside others
 //              plan(row, action)     -> null when the owner takes the action, else why it does not
 //              apply(steps, by)      -> { id, after } or { id, kept }: writes one only while it is still at `before`
-//              verify(steps, by)     -> { id, revision, stands }: is what stands there now this package's record
+//              verify(steps, by)     -> { id, revision, stands }: is what stands there now what this import writes
 //   and back   images(ids)           what stands there before it is written over
 //              revert(steps, by)     -> { id, reverted } or { id, kept }: only while it is still at `after`
 //   about one  idOf(value) · label(value) · paths(value) · needs(value) · has(id)
 //
 // Optional: `applied` and `reverted` (once, after every step: what an owner keeps ABOUT its records), `meta` (one flat
-// fact about the whole category), `reasons` (its own words for what stays behind), `under` (the category it is asked for
-// with) and `projectFree` (its records belong to no project, so one asked for by name may cross).
+// fact about the whole category), `bound` (-> { most, held }: how many records its room takes, so an import that would
+// not fit is refused before any of it is written), `reasons` (its own words for what stays behind), `under` (the
+// category it is asked for with) and `projectFree` (its records belong to no project, so one asked for by name may cross).
 import { canonicalJson } from "../hash.mjs";
-import { refused, secretShaped, unsafePath } from "./guard.mjs";
+import { refused, secretShaped, unprintable, unsafePath } from "./guard.mjs";
 import { entryFindings } from "./package.mjs";
 import { EXCLUSIONS, LIMITS } from "./vocab.mjs";
 
@@ -54,6 +56,7 @@ const HELD = [
   { reason: "not-valid", broken: (p, e) => [...p.validate(e), ...(entryFindings(e).length ? [EXCLUSIONS["not-valid"]] : [])] },
   { reason: "not-valid", broken: (p, e) => (p.idOf(e.value) === e.id ? [] : ["its id is not the one its content has"]) },
   { reason: "secret-shaped", broken: (p, e) => said("secret-shaped", secretShaped(e.value)) },
+  { reason: "unprintable", broken: (p, e) => said("unprintable", unprintable(e.value)) },
   { reason: "names-this-machine", broken: (p, e, names) => said("names-this-machine", names(e.value)) },
   { reason: "unsafe-path", broken: (p, e) => said("unsafe-path", p.paths(e.value).some(unsafePath)) },
   { reason: "too-large", broken: (p, e) => said("too-large", canonicalJson(e).length > LIMITS.entryBytes) },

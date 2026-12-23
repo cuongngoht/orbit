@@ -49,11 +49,11 @@ export const present = (fields) => Object.fromEntries(Object.entries(fields).fil
 // its owner's words (a source, a confidence, a strength). `via` is the package it had already come from, when the
 // machine that exported it had imported it: a second hop is said, and never hidden behind the first. `scopes` is always
 // there, if only empty: a record with none would be measured against this store's baseline, as one read here is.
-export const originOf = (carried, pkg, said = {}) => present({ package: pkg, ...said, commit: carried?.commit, at: carried?.at, scopes: carried?.scopes ?? {}, via: carried?.via });
+export const originOf = (carried, pkg, said = {}) => present({ package: pkg, ...said, stood: carried?.stood, commit: carried?.commit, at: carried?.at, scopes: carried?.scopes ?? {}, via: carried?.via });
 
 // The other direction: what a package says about a record's reading. A record this machine itself imported keeps the
 // reading it was imported with -- nobody here read it again -- and names the package it came in.
-export const carriedOf = (record, local) => present(record.origin ? { commit: record.origin.commit, at: record.origin.at, scopes: record.origin.scopes, via: record.origin.package } : local);
+export const carriedOf = (record, local) => present(record.origin ? { stood: record.origin.stood, commit: record.origin.commit, at: record.origin.at, scopes: record.origin.scopes, via: record.origin.package } : local);
 
 export const isImported = (record) => typeof record?.origin?.package === "string";
 
@@ -82,7 +82,8 @@ export const rivalOf = (here, there) => RIVALS.find((r) => r.when(here, there));
 
 // One incoming record against what is here, in the one order every owner of facts asks it. `x` is
 //   { missing: the paths it cites that this repository does not track · held: something here is about the same thing ·
-//     same: and says the same · imported: and is itself an import nobody confirmed · here, there: how fresh each reads }
+//     same: and says the same · imported: and is itself an import nobody confirmed · decided: and is what a person here
+//     decided · here, there: how fresh each reads }
 const WEIGHED = [
   { state: "MISSING_EVIDENCE", when: (x) => x.missing.length > 0, says: (x) => `it cites ${listed(x.missing)}, which this repository does not track` },
   { state: "STALE", when: (x) => !x.held && x.there === "stale", says: () => "what it was read from has changed here since, so it will read as stale until something re-reads it" },
@@ -90,6 +91,7 @@ const WEIGHED = [
   { state: "NEW", when: (x) => !x.held, says: () => "whether the files it was read from are the same here cannot be settled" },
   { state: "INCOMING_NEWER", when: (x) => x.same && x.imported && x.here !== "fresh" && x.there === "fresh", says: () => "an earlier package brought it from an older tree, and this one read it from the tree as it is now" },
   { state: "IDENTICAL", when: (x) => x.same, says: () => "already here, saying the same" },
+  { state: "LOCAL_NEWER", when: (x) => x.decided === true, says: () => "a person here already decided otherwise" },
 ];
 
 export function weighed(x) {
@@ -100,6 +102,17 @@ export function weighed(x) {
 // What a record is kept for when it moved between the look and the write.
 export const MOVED = "it changed here while this was running";
 
+// TAKING ONE BACK, the rule every owner follows: the answer when there is nothing for the owner to do -- the record
+// already stands as it did before the import (a rollback that was cut short had reached it), or something here changed
+// it since, and it is this machine's now -- or null, when it is still exactly what the import left and the owner is to
+// put `step.image` back in its place.
+export function leftAlone(here, step, volatile = []) {
+  if (revisionOf(here, volatile) === revisionOf(step.image ?? null, volatile)) return { id: step.id, reverted: true };
+  return revisionOf(here, volatile) === step.after ? null : { id: step.id, kept: "it was changed here after the import" };
+}
+
 // The order every package, plan and report lists records in: by code unit, the same on every machine and in every
 // locale, which `localeCompare` is not.
-export const byId = (a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
+export const leastFirst = (keyOf) => (a, b) => ((x, y) => (x < y ? -1 : x > y ? 1 : 0))(keyOf(a), keyOf(b));
+
+export const byId = leastFirst((x) => x.id);

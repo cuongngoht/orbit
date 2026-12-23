@@ -18,6 +18,7 @@
 // the same `verified`. What is new is said as a COLUMN, so no module below
 // ever tests a name.
 import { CARDINALITY, ROLES } from "../extensions/knowledge-v1.mjs";
+import { IMPORTED } from "../portable.mjs";
 
 export { CARDINALITY, ROLES };
 
@@ -36,15 +37,18 @@ export const SOURCES = [
   { name: "host-memory", verified: false, host: true, recordable: false, strengths: ["observed", "suggested"], doc: "what a coding host's own memory says, through a host-memory provider — context for one invocation, never stored, never truth" },
   { name: "investigation", verified: false, host: false, recordable: true, stamped: true, strengths: ["observed"], doc: "what an autonomous investigation verified, citing the journal record it rests on — the engine's own claim, never typed in" },
   { name: "work-receipt", verified: false, host: false, recordable: true, stamped: true, strengths: ["observed", "suggested"], doc: "what a piece of work learned from a provider it asked through the gates, citing the receipt it rests on — the engine's own claim, never typed in, and never a requirement" },
+  { name: IMPORTED, verified: false, host: false, recordable: true, stamped: true, strengths: ["observed", "suggested"], doc: "brought in from another machine by a transfer package, which says where it was read — context until something here confirms it, and never what a person here decided" },
 ];
 
 // HOW BINDING -- engineering's four words and meanings, asserted equal.
 // `observes`: the claim reports what the cited source demonstrably does.
+// `carriedAs`: what it is worth on ANOTHER machine -- a gate nobody here has seen enforce anything was observed there,
+// and a decision nobody here made is somebody's advice.
 export const STRENGTH = [
-  { name: "enforced", claimableByObserver: false, needsGate: true, observes: false, doc: "a gate, a test or a tool in this repository demonstrably enforces it" },
-  { name: "adopted", claimableByObserver: false, needsGate: false, observes: false, doc: "a person decided this — only an explicit --human record may set it" },
-  { name: "observed", claimableByObserver: true, needsGate: false, observes: true, doc: "the cited source demonstrably does this. Observed is not mandatory" },
-  { name: "suggested", claimableByObserver: true, needsGate: false, observes: false, doc: "an inference or a hint — somebody's reading, never a demonstration" },
+  { name: "enforced", claimableByObserver: false, needsGate: true, observes: false, carriedAs: "observed", doc: "a gate, a test or a tool in this repository demonstrably enforces it" },
+  { name: "adopted", claimableByObserver: false, needsGate: false, observes: false, carriedAs: "suggested", doc: "a person decided this — only an explicit --human record may set it" },
+  { name: "observed", claimableByObserver: true, needsGate: false, observes: true, carriedAs: "observed", doc: "the cited source demonstrably does this. Observed is not mandatory" },
+  { name: "suggested", claimableByObserver: true, needsGate: false, observes: false, carriedAs: "suggested", doc: "an inference or a hint — somebody's reading, never a demonstration" },
 ];
 
 export const CONFIDENCE = [
@@ -107,6 +111,7 @@ export const stampedOnly = (source) => BY_SOURCE[source]?.stamped === true;
 export const claimableByObserver = (strength) => BY_STRENGTH[strength]?.claimableByObserver === true;
 export const needsGate = (strength) => BY_STRENGTH[strength]?.needsGate === true;
 export const observes = (strength) => BY_STRENGTH[strength]?.observes === true;
+export const carriedAs = (strength) => BY_STRENGTH[strength]?.carriedAs ?? null;
 export const routes = (confidence) => BY_CONFIDENCE[confidence]?.routes === true;
 export const counts = (status) => BY_STATUS[status]?.counts === true;
 export const storedAt = (layer) => BY_LAYER[layer]?.stored === true;

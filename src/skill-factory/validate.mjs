@@ -23,12 +23,12 @@
 //                                           each step's capability served, as the resolver answers today, only by a
 //                                           managed server (naming its tool) or a project capability -- never by
 //                                           another playbook (WF_RECURSION), an agent or a builtin
-//   11 SF_HIDDEN_CHARS · SF_INJECTION · SF_SECRET   no hidden or reordering characters, no known instruction-
+//   11 SF_HIDDEN_CHARS · SF_INJECTION · SF_SECRET   no invisible or reordering characters, no known instruction-
 //                                           override patterns, no secret-shaped value
 //
 //   validateSkill(candidate, deps) -> { ok, findings: [{ id, says }] }
 //   candidate: { id, files: [{ name, kind, bytes, text }] } · deps: { shipped, toolsOf, documented, resolve, engineVersion, satisfies }
-import { printable } from "../printable.mjs";
+import { printable, unseen } from "../printable.mjs";
 import { scrub } from "../scrub.mjs";
 import { frontmatter, frontmatterBlock } from "./frontmatter.mjs";
 import { problemsOf } from "./instruction.mjs";
@@ -124,8 +124,9 @@ const PERSON_ONLY = /--human\b|\b(approve|trust)\b|task\.mjs\s+resume/;
 const ZERO_WIDTH = new RegExp(`[${String.fromCharCode(0x200b)}-${String.fromCharCode(0x200d)}${String.fromCharCode(0x2060)}${String.fromCharCode(0xfeff)}]`);
 
 // A CRLF line end is a line end; a lone carriage return (which a markdown reader also treats as one, and a
-// line-by-line rule here would not) is a hidden character.
-const hidden = (text) => ((t) => printable(t) !== t || ZERO_WIDTH.test(t))(String(text).replace(/\r\n/g, "\n"));
+// line-by-line rule here would not) is a hidden character. So is any that shows as nothing (src/printable.mjs), and in a
+// playbook even the joiners are: it is instructions, and nothing in one may be read by a model and missed by a person.
+const hidden = (text) => ((t) => printable(t) !== t || ZERO_WIDTH.test(t) || unseen(t))(String(text).replace(/\r\n/g, "\n"));
 
 // Known ways generated or project text tries to take over the host reading it. A table of patterns cannot
 // be complete -- the action policy is the guard -- but these never pass.
@@ -215,7 +216,7 @@ export const RULES = [
   { id: "SF_WORKFLOW_PROVIDER", check: providerFindings },
   { id: "SF_COMMANDS", check: (c) => instructions(c).flatMap((t) => [...each("SF_SCRIPT_BLOCK", badFences(t), (f) => `a ${f.lang || "plain"} block holds something other than Orbit commands a playbook may run — a playbook runs no script`), ...each("SF_COMMAND_NOT_ALLOWED", commandsOf(t).filter((x) => !allowedCommand(x)), (x) => `${x.tool}.${x.ext} ${x.sub || ""} is not a command a playbook may name — only the read-only Orbit commands in PLAYBOOK_COMMANDS`.replace(/ +—/, " —")), ...each("SF_COMMAND_NOT_ALLOWED", spansOf(t).filter((span) => !allowedLine(span)), (span) => `\`${span.slice(0, 60)}\` reads as a command, and it is not one a playbook may name`), ...(RUNNERS.test(t) ? [finding("SF_COMMAND_NOT_ALLOWED", "it hands code to a runner to execute (inline code, a module loaded by expression, or text piped into a program)")] : []), ...(PERSON_ONLY.test(t) ? [finding("SF_COMMAND_PERSON_ONLY", "it names a person's decision (--human, approve, trust, resume) — a playbook never takes one")] : [])]) },
   { id: "SF_BOUND_TO_RECORD", check: (c) => instructions(c).flatMap((t) => each("SF_BOUND_TO_RECORD", [...new Set(t.match(RECORD_IDS) ?? [])].slice(0, 3), (id) => `it names ${id} — a playbook serves every task that needs its capability, so it writes <task> or <work> and asks the step for the record, never one task's id`)) },
-  { id: "SF_TEXT", check: (c) => texts(c).flatMap((t) => [...(hidden(t) ? [finding("SF_HIDDEN_CHARS", "it holds control, zero-width or reordering characters")] : []), ...each("SF_INJECTION", INJECTION.filter((p) => p.test(t)).slice(0, 1), () => "it holds text that tries to override a host's instructions or a gate"), ...(scrub(t) !== t ? [finding("SF_SECRET", "it holds a secret-shaped value — a playbook names a secret's variable, never its value")] : [])]) },
+  { id: "SF_TEXT", check: (c) => texts(c).flatMap((t) => [...(hidden(t) ? [finding("SF_HIDDEN_CHARS", "it holds control, invisible or reordering characters")] : []), ...each("SF_INJECTION", INJECTION.filter((p) => p.test(t)).slice(0, 1), () => "it holds text that tries to override a host's instructions or a gate"), ...(scrub(t) !== t ? [finding("SF_SECRET", "it holds a secret-shaped value — a playbook names a secret's variable, never its value")] : [])]) },
 ];
 
 export function validateSkill(candidate, deps) {

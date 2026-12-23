@@ -57,6 +57,7 @@ export const EXCLUSIONS = Object.freeze({
   "not-valid": "does not hold to its owner's own rules",
   repeated: "is about the same thing as another record here",
   "secret-shaped": "holds a value shaped like a credential",
+  unprintable: "holds characters a terminal obeys, or that a reader would not see",
   "names-this-machine": "names a folder of this machine",
   "unsafe-path": "cites a path that is not relative to the repository",
   "too-large": "is larger than one record of a package may be",

@@ -1,0 +1,150 @@
+// The knowledge GAPS' side of a transfer (0.7.0, ADR 0066): a capability something here needed and nothing provided, and
+// what would have been proved through it.
+//
+// A gap is a fact about ONE machine -- what is installed and enabled THERE -- so the first question about one that arrives
+// is whether it is a gap here at all, and only this machine's own resolver answers it (src/knowledge/verify.mjs). Provided
+// here, it no longer applies; blocked by a policy here, it is a person's decision and no gap; otherwise it lands as a
+// `candidate`, which provisions nothing, enables nothing and asks nobody anything.
+//
+// What a person decided about one -- deferred, accepted, ignored -- never leaves: that is theirs, and made there. The gap
+// itself does, as what is missing and why. How strongly it is implied stays behind as well, because that is how far the
+// claims behind it are trusted, and they are trusted afresh where they arrive.
+import { CAPABILITY_ID } from "../../capability/contract-v1.mjs";
+import { constraintFindings, missingFindings } from "../../constraints.mjs";
+import { ID, ROLES } from "../../extensions/knowledge-v1.mjs";
+import { breaks, carriedOf, isImported, leastFirst, listed, originOf } from "../../portable.mjs";
+import { contextFindings, isObject, whenOf } from "../model.mjs";
+import { MAX_NEEDS, MAX_OPPORTUNITIES, UNSETTLED, bringIn, broughtOver, needKey, opportunityId, revision, takeBack, unmetBy } from "../opportunities.mjs";
+import { MAX_CAPABILITIES, resolved } from "../verify.mjs";
+
+export function gapsTransfer(ctx) {
+  return { category: "gaps", title: "Knowledge gaps", schemaVersion: 1, reasons: REASONS, idOf: (value) => opportunityId(value.capability), ...leaving, ...arriving(ctx), list: () => ctx.know.opportunities().map(judged), bound: () => ({ most: MAX_OPPORTUNITIES, held: ctx.know.opportunities().length }) };
+}
+
+// ---- leaving -----------------------------------------------------------------------------------------------------
+
+const REASONS = {
+  closed: "is no gap any more: something provides it, or nothing here implies it now",
+  dismissed: "a person here said it is not worth closing, and that is theirs to say",
+};
+
+const STAYS = [
+  { reason: "dismissed", when: (doc) => doc.state === "ignored" },
+  { reason: "closed", when: (doc) => doc.state === "resolved" || doc.state === "stale" || !(doc.needs ?? []).length },
+];
+
+const judged = (doc) => ({ id: doc.id, record: doc, reason: STAYS.find((s) => s.when(doc))?.reason ?? null });
+
+// A need without how strongly it is implied; the needs of one gap in one order, whichever run found them first.
+const needOf = ({ tier: _tier, ...need }) => need;
+
+const valueOf = (doc) => ({ capability: doc.capability, needs: doc.needs.map(needOf).sort(leastFirst(needKey)) });
+
+const leaving = {
+  select: (rows) => rows,
+  serialize: ({ id, record }) => ({ id, value: valueOf(record), origin: carriedOf(record, { at: record.first }) }),
+  label: (value) => `${value.capability} — would prove ${listed(value.needs.map(provesOf))}`,
+  paths: () => [],
+  needs: (value) => [{ kind: "capability", id: value.capability }, ...citedBy(value).map((id) => ({ kind: "record", category: "knowledge", id, name: id }))],
+};
+
+const provesOf = (n) => `${n.consequence ?? n.observation ?? n.subject}${n.conditional ? whenOf(n.context) : ""}`;
+
+const citedBy = (value) => [...new Set(value.needs.flatMap((n) => n.because))].sort();
+
+// ---- what a package may say about one --------------------------------------------------------------------------------
+
+const GAP = {
+  capability: { type: "string", pattern: CAPABILITY_ID.source.toLowerCase() },
+  needs: { type: "array", minItems: 1 },
+};
+
+const NEED = {
+  subject: { type: "string", pattern: ID },
+  ...Object.fromEntries(ROLES.filter((r) => r.marks).map((r) => [r.marks, { type: "string", pattern: ID }])),
+  context: { type: "object" },
+  conditional: { type: "boolean" },
+  because: { type: "array", items: { type: "string" } },
+  by: { type: "string", pattern: ID },
+};
+
+const NEED_REQUIRED = ["subject", "context", "conditional", "because", "by"];
+
+const CLAIM = /^k-[0-9a-f]{12}$/;
+
+const MOST_CITED = 8;
+
+const strangers = (record, table) => Object.keys(record).filter((k) => !(k in table));
+
+function faults(value) {
+  if (!isObject(value)) return ["it is not an object"];
+  const shape = [...missingFindings(Object.keys(GAP), value, "it"), ...constraintFindings(GAP, value, "it"), ...strangers(value, GAP)];
+  return shape.length ? breaks("a knowledge gap", shape, GAP) : needFaults(value.needs);
+}
+
+function needFaults(needs) {
+  const each = needs.flatMap(needFindings);
+  if (needs.length > MAX_NEEDS) return [`it holds more than the ${MAX_NEEDS} needs one gap keeps`];
+  if (each.length) return breaks("a need of a gap", each, NEED);
+  return new Set(needs.map(needKey)).size < needs.length ? ["it says one need twice"] : [];
+}
+
+function needFindings(need) {
+  if (!isObject(need)) return ["a need is not an object"];
+  const cited = Array.isArray(need.because) && need.because.length <= MOST_CITED && need.because.every((id) => CLAIM.test(id));
+  return [...missingFindings(NEED_REQUIRED, need, "it"), ...constraintFindings(NEED, need, "it"), ...strangers(need, NEED), ...contextFindings(need.context, "it"), ...(cited ? [] : ["because names something that is no claim"])];
+}
+
+// ---- arriving ----------------------------------------------------------------------------------------------------
+
+const arriving = (ctx) => ({
+  validate: (entry) => faults(entry.value),
+  has: (id) => ctx.know.opportunity(id) !== null,
+  compare: (entries) => ((answers) => entries.map((e) => rowOf(e, ctx.know.opportunity(e.id), answers.get(e.value.capability))))(answeredHere(ctx, entries)),
+  plan: (row, action) => DECLINES[action]?.(row) ?? null,
+  apply: (steps, by) => bringIn(ctx, steps.map((s) => landing(s, by)), runOf(by)),
+  images: (ids) => ids.map((id) => ({ id, image: ctx.know.opportunity(id) })),
+  verify: (steps, by) => steps.map((s) => stood(s, ctx.know.opportunity(s.id), by)),
+  revert: (steps) => takeBack(ctx, steps),
+});
+
+// What this machine's own resolver says about each capability, asked once whatever their number. It answers so many at a
+// time, so they are asked in pieces: one it did not reach would read as a gap nobody looked at.
+function answeredHere(ctx, entries) {
+  const needs = entries.map((e) => ({ capability: e.value.capability, proves: { subject: e.value.needs[0].subject } }));
+  const effective = needs.length ? ctx.effective() : null;
+  const pieces = Array.from({ length: Math.ceil(needs.length / MAX_CAPABILITIES) }, (_, i) => needs.slice(i * MAX_CAPABILITIES, (i + 1) * MAX_CAPABILITIES));
+  return new Map(pieces.flatMap((piece) => resolved(piece, effective).results).map((r) => [r.capability, r]));
+}
+
+// In order: whether it is a gap HERE, then whether it is already settled here -- by a person, or by this engine's own look
+// at this project -- and only then what the two machines say differently.
+const WEIGHED = [
+  { state: "POLICY_BLOCKED", when: (x) => x.answer.outcome === "decision", says: () => "a policy on this machine blocks what could provide it, and that is a person's to change" },
+  { state: "LOCAL_NEWER", when: (x) => x.answer.met, says: (x) => `it no longer applies: ${x.answer.provider.id} provides it here` },
+  { state: "LOCAL_NEWER", when: (x) => x.here && !UNSETTLED.includes(x.here.state), says: (x) => `it is already settled here (${x.here.state}), and that stands` },
+  { state: "NEW", when: (x) => !x.here, says: (x) => (x.answer.gap ? "nothing usable here provides it either" : "whether something here provides it could not be settled") },
+  { state: "IDENTICAL", when: (x) => !x.extra, says: () => "already known here, for the same reasons" },
+  { state: "INCOMING_NEWER", when: () => true, says: (x) => `already known here, and the package gives ${x.extra} reason(s) more` },
+];
+
+function rowOf(e, here, answer) {
+  const x = { here, answer, extra: here ? unmetBy(here, e.value.needs).length : 0 };
+  const row = WEIGHED.find((r) => r.when(x));
+  return { id: e.id, state: row.state, says: row.says(x), before: revision(here), imported: isImported(here), remedy: answer.remedy ?? "prepare", here: here ? here.state : null };
+}
+
+// A gap found here is this machine's own record of what it needed; only an import nobody here has derived again is the
+// package's to bring up to date.
+const DECLINES = {
+  refresh: (row) => (row.imported ? null : "it was found here too, so its reasons are this machine's — `--strategy=merge` adds the package's beside them"),
+  replace: () => "a gap is never replaced: what a person here decided about one stays, and `--strategy=merge` adds the package's reasons",
+};
+
+// ---- writing, and what stands ----------------------------------------------------------------------------------------
+
+const landing = (step, by) => ({ ...step, origin: originOf(step.origin, by.package) });
+
+const runOf = (by) => ({ at: by.now, reason: by.package });
+
+const stood = (step, here, by) => ({ id: step.id, revision: revision(here), stands: revision(here) === revision(broughtOver(step.image, landing(step, by), runOf(by))) });

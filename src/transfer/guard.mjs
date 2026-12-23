@@ -12,7 +12,7 @@
 // sometimes a model, and a hostile file's words belong in none of them.
 import { Refused } from "../errors.mjs";
 import { canonicalJson } from "../hash.mjs";
-import { printable } from "../printable.mjs";
+import { printable, unseen } from "../printable.mjs";
 import { SECRETS } from "../scrub.mjs";
 import { LIMITS } from "./vocab.mjs";
 
@@ -135,6 +135,10 @@ export function stringsOf(value) {
 }
 
 export const secretShaped = (value) => stringsOf(value).some(credential);
+
+// Text a terminal would obey, or that shows something else than it says: an escape sequence, a character that reorders
+// what follows it, one that is not seen at all. A line that ends the way another system ends one is only a line.
+export const unprintable = (value) => stringsOf(value).some((s) => printable(s) !== s.replace(/\r\n/g, "\n") || unseen(s));
 
 const slashes = (text) => text.replace(/\\/g, "/").toLowerCase();
 

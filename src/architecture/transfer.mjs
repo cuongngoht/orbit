@@ -14,7 +14,7 @@
 // engine can verify is read off THIS machine's stored project.json, and the destination reads its own.
 import { factState, measure } from "../freshness.mjs";
 import { canonicalJson } from "../hash.mjs";
-import { IMPORTED, MOVED, breaks, carriedOf, isImported, originOf, revisionOf, weighed } from "../portable.mjs";
+import { IMPORTED, MOVED, breaks, carriedOf, isImported, leftAlone, originOf, revisionOf, weighed } from "../portable.mjs";
 import { FACT_FIELDS, KIND_FIELDS, STAMPED } from "./fields.mjs";
 import { factFindings, factId, makeFact } from "./model.mjs";
 import { trackedSet } from "./record.mjs";
@@ -44,11 +44,12 @@ const STAYS = [
   { reason: "machine-configuration", when: (f) => outside(f) },
 ];
 
-const outside = (value) => (value.evidence ?? []).every((p) => p === CONFIG_SCOPE);
+const outside = (value) => [value.evidence ?? []].flat().every((p) => p === CONFIG_SCOPE);
 
 function listOf(c) {
-  const kept = c.arch.model().model?.scopes ?? {};
-  return c.arch.all().map((fact) => ({ id: factId(fact), record: fact, kept, reason: STAYS.find((s) => s.when(fact))?.reason ?? null }));
+  const [facts, { model }] = [c.arch.all(), c.arch.model()];
+  const now = measure(facts, model, c.source);
+  return facts.map((fact) => ({ id: factId(fact), record: fact, kept: model?.scopes ?? {}, now, reason: STAYS.find((s) => s.when(fact))?.reason ?? null }));
 }
 
 const OURS = new Set([...STAMPED, "id", "origin"]);
@@ -58,8 +59,9 @@ const OURS = new Set([...STAMPED, "id", "origin"]);
 const valueOf = (fact) => ({ ...Object.fromEntries(Object.entries(fact).filter(([k]) => !OURS.has(k))), ...(isImported(fact) ? { source: fact.origin.source, confidence: fact.origin.confidence } : {}) });
 
 // The hash each scope had when the fact was read. Its own fingerprint is the first scope's, and dates the fact itself;
-// the others are what the last scan recorded, which is what this store would hold the fact to.
-const readAt = (row) => Object.fromEntries((row.record.scope ?? []).map((s, i) => [s, (i === 0 ? row.record.fingerprint : null) ?? row.kept[s]?.hash]).filter(([, hash]) => hash));
+// the others are what the last scan recorded, which is what this store would hold the fact to. A scope with uncommitted
+// edits is said to nobody: its hash is the index's, and what was read there is not what another checkout holds.
+const readAt = (row) => Object.fromEntries((row.record.scope ?? []).map((s, i) => [s, (i === 0 ? row.record.fingerprint : null) ?? row.kept[s]?.hash]).filter(([s, hash]) => hash && !row.now[s]?.dirty));
 
 const leaving = {
   select: (rows) => rows,
@@ -142,13 +144,15 @@ function written(c, step, by) {
   return { id: step.id, after: revision(c.arch.find(step.id)) };
 }
 
-const stood = (step, here, by) => ({ id: step.id, revision: revision(here), stands: here?.origin?.package === by.package && says(here) === says(landed(step, by)) });
+// Whether what is there now is what this import writes, to the letter: anything done to it since is somebody's here.
+const stood = (step, here, by) => ({ id: step.id, revision: revision(here), stands: revision(here) === revision(landed(step, by)) });
 
-function reverted(c, step) {
-  const here = c.arch.find(step.id);
-  if (!here && !step.image) return { id: step.id, reverted: true };
-  if (revision(here) !== step.after) return { id: step.id, kept: "it was changed here after the import" };
-  return ((step.image ? c.arch.save(step.image) : c.arch.remove(step.id)), { id: step.id, reverted: true });
+const reverted = (c, step) => leftAlone(c.arch.find(step.id), step, VOLATILE) ?? putBack(c, step);
+
+function putBack(c, { id, image }) {
+  if (image) c.arch.save(image);
+  if (!image) c.arch.remove(id);
+  return { id, reverted: true };
 }
 
 // ---- what the room keeps ABOUT its facts ----------------------------------------------------------------------------

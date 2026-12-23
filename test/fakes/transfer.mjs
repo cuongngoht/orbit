@@ -26,7 +26,7 @@ export function brought(providers, doc, asked = {}, now = NOW) {
 }
 
 function handed(provider, doc, steps, now) {
-  const by = { package: doc.packageId, now, meta: doc.categories[provider.category]?.meta ?? {} };
+  const by = { package: doc.packageId, now, operation: "trf-000000000001", meta: doc.categories[provider.category]?.meta ?? {} };
   const images = Object.fromEntries(provider.images(steps.map((s) => s.id)).map((i) => [i.id, i.image]));
   const results = provider.apply(steps, by);
   const written = steps.map((s, i) => ({ ...s, ...results[i], image: images[s.id] })).filter((s) => !s.kept);

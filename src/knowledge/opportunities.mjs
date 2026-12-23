@@ -17,13 +17,17 @@
 // from, in the context it was asked in. A verify over one feature never stales
 // an opportunity another feature raised. And a need that rests on anything a
 // host's memory said this session never enters the store at all.
+import { ROLES } from "../extensions/knowledge-v1.mjs";
 import { Refused } from "../errors.mjs";
 import { short } from "../hash.mjs";
 import { KEEP_SESSIONS } from "../memory/support.mjs";
 import { sessionMarks } from "../memory/session.mjs";
+import { MOVED, leftAlone, revisionOf } from "../portable.mjs";
 import { quote } from "../quote.mjs";
 import { scrub } from "../scrub.mjs";
 import { applies } from "./applies.mjs";
+import { canonical } from "./model.mjs";
+import { TIERS } from "./vocab.mjs";
 
 export const STATES = ["candidate", "offered", "deferred", "accepted", "resolved", "ignored", "stale"];
 export const MAX_OPPORTUNITIES = 256;
@@ -80,8 +84,9 @@ function created(r, run) {
 }
 
 // The needs a run did NOT examine are kept as they were; the ones it examined
-// are replaced by what it derived now.
-function merged(doc, r, run) {
+// are replaced by what it derived now. A gap derived HERE is no longer only
+// another machine's word, whoever told it first.
+function merged({ origin: _told, ...doc }, r, run) {
   const kept = (doc.needs ?? []).filter((n) => !examined(n, run));
   return { ...doc, remedy: r.remedy, needs: [...persistable(r).map(needOf), ...kept].slice(0, MAX_NEEDS), last: run.at };
 }
@@ -113,8 +118,76 @@ export function askedIn(doc, run) {
   return { ...doc, state, offered: doc.offered ?? run.at, asked, history: historyOf(doc, entry(run, state === doc.state ? "resurfaced" : "offer", "engine")) };
 }
 
-// The only caller of `know.saveOpportunity` -- a test greps for it. A new
-// opportunity past the bound is refused and said; a decision is never pruned.
+// ---- what a transfer brings (0.7.0, ADR 0066) ---------------------------------
+//
+// A gap another machine found is a CANDIDATE here and nothing more: no
+// decision, no offer and no question asked there comes with it, and no tier
+// either -- how strongly knowledge implies a need is read off the claims HERE,
+// so until something here derives it, it is the weakest there is and is never
+// asked about (src/knowledge/surface.mjs WEAK). `run` is { at, reason: the
+// package }.
+
+// The states nobody has settled: not a person (deferred, accepted, ignored), not
+// this engine's own look at this project (resolved, stale). Another machine's
+// reasons may join one of these, and nothing it says moves any other.
+export const UNSETTLED = ["candidate", "offered"];
+
+const told = (need) => ({ ...need, tier: TIERS.at(-1) });
+
+const PROVES = ["subject", ...ROLES.map((r) => r.marks).filter(Boolean)];
+
+// What one need IS: what it proves and where. How it was derived may differ.
+export const needKey = (n) => JSON.stringify([...PROVES.map((k) => n[k] ?? null), canonical(n.context)]);
+
+// The needs one that stands here has not met, as many as it still has room for.
+export const unmetBy = (doc, needs) => ((known) => needs.filter((n) => !known.has(needKey(n))).slice(0, MAX_NEEDS - known.size))(new Set(doc.needs.map(needKey)));
+
+const landed = (s, run) => ({ id: s.id, capability: s.value.capability, state: "candidate", remedy: s.remedy, needs: s.value.needs.map(told), first: run.at, last: run.at, resolvedBy: null, decided: null, offered: null, asked: {}, history: [entry(run, "imported", "transfer", run.reason)], origin: s.origin });
+
+const united = (doc, s, run) => ({ ...doc, needs: [...doc.needs, ...unmetBy(doc, s.value.needs).map(told)], last: run.at, history: historyOf(doc, entry(run, "united", "transfer", run.reason)) });
+
+// What each action a plan may hold makes of the one that stands here: a new
+// one, an earlier import brought up to date, or this machine's own with the
+// needs it had not met -- its state, its decision and its history untouched.
+const BROUGHT = {
+  add: (_doc, s, run) => landed(s, run),
+  refresh: (doc, s, run) => ({ ...united(doc, s, run), origin: s.origin }),
+  unite: (doc, s, run) => united(doc, s, run),
+};
+
+export const broughtOver = (doc, step, run) => BROUGHT[step.action](doc, step, run);
+
+// A re-read stamps the schema it was read as; nothing else about one changes by reading it.
+const VOLATILE = ["schema"];
+
+export const revision = (doc) => revisionOf(doc, VOLATILE);
+
+// steps: [{ id, action, value: { capability, needs }, remedy (this machine's own answer to it), origin (as it is kept
+// here), before }] -> { id, after } or { id, kept }
+export function bringIn(ctx, steps, run) {
+  return ctx.know.transact(() => broughtIn(ctx, steps.map((s) => ({ step: s, here: ctx.know.opportunity(s.id) })), run));
+}
+
+function broughtIn(ctx, found, run) {
+  const still = found.filter((x) => revision(x.here) === x.step.before);
+  const written = new Set(settle(ctx, still.map((x) => broughtOver(x.here, x.step, run))).written);
+  return found.map(({ step }) => (written.has(step.id) ? { id: step.id, after: revision(ctx.know.opportunity(step.id)) } : { id: step.id, kept: MOVED }));
+}
+
+// And taken back, only while it is what that import left (src/portable.mjs).
+export function takeBack(ctx, steps) {
+  return ctx.know.transact(() => steps.map((s) => leftAlone(ctx.know.opportunity(s.id), s, VOLATILE) ?? putBack(ctx, s)));
+}
+
+function putBack(ctx, { id, image }) {
+  if (image) ctx.know.saveOpportunity(image);
+  if (!image) ctx.know.removeOpportunity(id);
+  return { id, reverted: true };
+}
+
+// Every gap that is found, decided or brought is written here, and only this
+// file calls `know.saveOpportunity` -- a test greps for it. A new opportunity
+// past the bound is refused and said; a decision is never pruned.
 export function settle(ctx, docs) {
   const existing = new Set(ctx.know.opportunities().map((d) => d.id));
   const room = MAX_OPPORTUNITIES - existing.size;

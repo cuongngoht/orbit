@@ -22,7 +22,7 @@ export function planned(providers, doc, asked, key) {
 }
 
 function weighedAll(providers, doc, asked) {
-  const found = chosenBy(providers, asked.only).map((p) => ({ provider: p, rows: rowsOf(p, doc.categories[p.category]?.entries ?? [], asked) }));
+  const found = chosenBy(providers, asked.only).map((p) => ({ provider: p, rows: rowsOf(p, doc, asked) }));
   const known = new Set(found.flatMap(({ provider, rows }) => rows.filter(arrives).map((r) => named(provider.category, r.id))));
   return found.flatMap(({ provider, rows }) => rows.map((r) => decided(provider, linked(r, providers, known), strategyRow(asked.strategy))));
 }
@@ -51,9 +51,9 @@ const planIdOf = (p, asked) => `pln-${short(canonicalJson([p.file, p.key, asked,
 
 // An entry that breaks a rule is INVALID, and its owner is never asked to compare it: what it holds is not what its
 // owner writes, so nothing its owner would read off it means anything.
-function rowsOf(provider, entries, asked) {
-  const judged = provider.select(entries, asked).map((e) => ({ e, broken: brokenBy(provider, e) }));
-  const rows = new Map(provider.compare(judged.filter((j) => !j.broken).map((j) => j.e)).map((r) => [r.id, r]));
+function rowsOf(provider, doc, asked) {
+  const judged = provider.select(doc.categories[provider.category]?.entries ?? [], asked).map((e) => ({ e, broken: brokenBy(provider, e) }));
+  const rows = new Map(provider.compare(judged.filter((j) => !j.broken).map((j) => j.e), doc).map((r) => [r.id, r]));
   return judged.map(({ e, broken }) => ({ category: provider.category, entry: e, ...(broken ? { id: e.id, state: "INVALID", says: broken.says, before: null, label: null } : { label: provider.label(e.value), ...rows.get(e.id) }) }));
 }
 
@@ -76,6 +76,10 @@ function decided(provider, row, strategy) {
   const taken = asked.find((a) => a.why === null);
   return { ...row, action: taken?.action ?? null, why: taken ? null : asked.at(-1)?.why ?? null };
 }
+
+// The rooms this plan would overfill, each with the most it takes and what it holds: said on the preview, and refused
+// before any of it is written. Half an import is worse than none.
+export const overfull = (providers, plan) => providers.filter((p) => p.bound).map((p) => ({ category: p.category, title: p.title, ...p.bound(), adds: plan.rows.filter((r) => r.category === p.category && r.action && r.before === null).length })).filter((x) => x.held + x.adds > x.most);
 
 // What each written row hands its owner, and what the owner needs beside it.
 export const stepsOf = (rows) => rows.filter((r) => r.action).map((r) => ({ ...r, value: r.entry.value, origin: r.entry.origin }));

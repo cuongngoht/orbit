@@ -72,6 +72,16 @@ test("02: architecture leaves as what each fact says, with nothing a machine sta
   }
 });
 
+test("a scope with uncommitted edits is said to nobody: what was read there is in no commit another checkout holds", () => {
+  const scopes = (dirty) => {
+    const a = computer(TREE, [ORDERS, BILLING]);
+    for (const path of dirty) a.source.state.dirty.add(path);
+    return Object.fromEntries(packed(a.providers).categories.architecture.entries.map((e) => [e.value.key, Object.keys(e.origin.scopes)]));
+  };
+  assert.deepEqual(scopes([]), { "src/orders": ["src/orders"], "src/billing": ["src/billing"] });
+  assert.deepEqual(scopes(["src/orders/refund.mjs"]), { "src/orders": [], "src/billing": ["src/billing"] });
+});
+
 test("a host's own memory and what was read from this machine's configuration stay behind, each with its reason", () => {
   const a = computer(TREE, [ORDERS, { ...BILLING, source: "claude-memory", confidence: "possible" }, { kind: "capability", key: "layer:sql", capability: "sql", statement: "nothing here can read the sql layer", scope: [CONFIG_SCOPE], evidence: [CONFIG_SCOPE], source: "project-config", confidence: "certain" }]);
   const doc = packed(a.providers);

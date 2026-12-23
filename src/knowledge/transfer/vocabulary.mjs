@@ -1,0 +1,128 @@
+// What this project's own relations MEAN, carried beside the claims that use them (0.7.0, ADR 0066): a claim whose
+// relation nobody declares is kept and shown and derives nothing, so claims without these would arrive mute. It is asked
+// for as part of the knowledge, never by itself.
+//
+// Only a row a person wrote into this project's vocabulary leaves. One an organisation or an extension declares is the
+// organisation's or the extension's to declare on the other machine too, and is counted as staying behind.
+//
+// A row that arrives is kept in a file of its own, `imported-<relation>.json`, which is offered after every file a person
+// wrote (src/knowledge/vocabulary.mjs roomLayers). So a meaning declared here wins, now and whenever somebody writes one,
+// and nothing here ever edits a person's file.
+import { join } from "node:path";
+import { RELATION_FIELDS, relationProblems, sameMeaning } from "../../extensions/knowledge-v1.mjs";
+import { MOVED, breaks, carriedOf, isImported, leftAlone, originOf, revisionOf } from "../../portable.mjs";
+import { writeAtomic } from "../../store/atomic.mjs";
+import { VOCABULARY_SCHEMA, broughtFile, broughtFrom, roomLayers } from "../vocabulary.mjs";
+
+export function vocabularyTransfer(ctx) {
+  return { category: "vocabulary", under: "knowledge", title: "Relations this project declared", schemaVersion: 1, reasons: REASONS, idOf: (value) => value.id, ...leaving, ...arriving(ctx), list: () => listOf(ctx) };
+}
+
+// ---- leaving -----------------------------------------------------------------------------------------------------
+
+const REASONS = {
+  "declared-elsewhere": "is declared by an organisation or an extension, which the other machine needs for itself",
+  "not-in-effect": "means something else here: another declaration of the same relation came first",
+};
+
+const STAYS = [
+  { reason: "not-valid", when: (row) => relationProblems(row, "it").length > 0 },
+  { reason: "not-in-effect", when: (row, had) => had !== null && !sameMeaning(had, row) },
+];
+
+function listOf(ctx) {
+  const own = roomLayers(ctx.io, ctx.know.paths.vocabulary, "project").flatMap((l) => l.rows.map((row) => ownRow(ctx, l, row)));
+  const mine = new Set(own.map((r) => r.id));
+  const used = [...new Set(ctx.know.all().map((c) => c.relation))].filter((id) => !mine.has(id) && elsewhere(ctx.parts.relation(id)));
+  return [...own, ...used.map((id) => ({ id, record: { id }, reason: "declared-elsewhere" }))];
+}
+
+// Orbit's own rows are on every machine Orbit is, and a relation nobody declares has no meaning to carry.
+const elsewhere = (had) => had !== null && had.layer !== "orbit";
+
+const ownRow = (ctx, layer, row) => ({ id: String(row?.id), record: row, origin: layer.origin, reason: STAYS.find((s) => s.when(row, ctx.parts.relation(row?.id)))?.reason ?? null });
+
+const leaving = {
+  select: (rows) => rows,
+  serialize: (row) => ({ id: row.id, value: row.record, origin: carriedOf({ origin: row.origin }, {}) }),
+  label: (value) => `${value.id} — ${meaningOf(value)}`,
+  paths: () => [],
+  needs: () => [],
+};
+
+const meaningOf = (row) => `${row.role ?? "no role"}, ${row.cardinality ?? "many"}`;
+
+// ---- arriving ----------------------------------------------------------------------------------------------------
+
+const arriving = (ctx) => ({
+  validate: (entry) => breaks("a relation", relationProblems(entry.value, "it"), RELATION_FIELDS),
+  has: (id) => ctx.parts.relation(id) !== null,
+  compare: (entries) => entries.map((e) => rowOf(ctx, e)),
+  plan: (row, action) => DECLINES[action]?.(row) ?? null,
+  apply: (steps, by) => ctx.know.transact(() => steps.map((s) => written(ctx, s, by))),
+  images: (ids) => ids.map((id) => ({ id, image: fileOf(ctx, id) })),
+  verify: (steps, by) => steps.map((s) => stood(s, fileOf(ctx, s.id), by)),
+  revert: (steps) => ctx.know.transact(() => steps.map((s) => leftAlone(fileOf(ctx, s.id), s) ?? putBack(ctx, s))),
+});
+
+const pathOf = (ctx, id) => join(ctx.know.paths.vocabulary, broughtFile(id));
+
+// The file of one relation as it stands. One nobody can read is still somebody's: it has a revision, and is written over
+// by nothing.
+function fileOf(ctx, id) {
+  const text = ctx.io.read(pathOf(ctx, id));
+  return text === null ? null : parsed(text);
+}
+
+function parsed(text) {
+  try { return JSON.parse(text) ?? { unreadable: text }; }
+  catch { return { unreadable: text }; }
+}
+
+// What an earlier import left for it, when it is one this engine can read.
+function broughtRow(file, id) {
+  const row = (Array.isArray(file?.relations) ? file.relations : []).find((r) => r?.id === id);
+  return row && !relationProblems(row, "it").length ? { ...row, from: broughtFrom(id) } : null;
+}
+
+// `had` is what the relation means here, `file` the one an earlier import left for it.
+const MEANINGS = [
+  { state: "IDENTICAL", when: (x) => x.had && sameMeaning(x.had, x.value), says: () => "it already means the same here" },
+  { state: "CONFLICT", when: (x) => x.had, says: (x) => `${x.had.from} already declares it as ${meaningOf(x.had)}, and one relation has one meaning` },
+  { state: "CONFLICT", when: (x) => x.file, says: () => "the file it would be kept in is already here, and does not declare it" },
+  { state: "NEW", when: () => true, says: () => "nothing here says what it means" },
+];
+
+function rowOf(ctx, e) {
+  const file = fileOf(ctx, e.id);
+  const x = { had: ctx.parts.relation(e.id) ?? broughtRow(file, e.id), file, value: e.value };
+  const row = MEANINGS.find((m) => m.when(x));
+  return { id: e.id, state: row.state, says: row.says(x), before: revisionOf(x.file), imported: isImported(x.file) && x.had?.from === broughtFrom(e.id), here: x.had ? meaningOf(x.had) : null };
+}
+
+const DECLINES = {
+  unite: () => "one relation has one meaning here, so the two cannot stand beside each other",
+  replace: (row) => (row.imported ? null : "what a relation means here is a person's to declare, in a file a package never edits"),
+};
+
+// ---- writing, and taking back ---------------------------------------------------------------------------------------
+
+const DOC = "Declared on another machine and brought here by a transfer. A file of your own in this directory that declares the same relation is read first.";
+
+const landed = (step, by) => ({ schema: VOCABULARY_SCHEMA, doc: DOC, origin: originOf(step.origin, by.package), relations: [step.value] });
+
+const saved = (ctx, id, doc) => writeAtomic(pathOf(ctx, id), `${JSON.stringify(doc, null, 2)}\n`, ctx.io, false);
+
+function written(ctx, step, by) {
+  if (revisionOf(fileOf(ctx, step.id)) !== step.before) return { id: step.id, kept: MOVED };
+  saved(ctx, step.id, landed(step, by));
+  return { id: step.id, after: revisionOf(fileOf(ctx, step.id)) };
+}
+
+const stood = (step, here, by) => ({ id: step.id, revision: revisionOf(here), stands: revisionOf(here) === revisionOf(landed(step, by)) });
+
+function putBack(ctx, { id, image }) {
+  if (image) saved(ctx, id, image);
+  if (!image) ctx.io.removeFile(pathOf(ctx, id));
+  return { id, reverted: true };
+}

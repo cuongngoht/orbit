@@ -9,7 +9,7 @@ import { after, test } from "node:test";
 import { Refused } from "../src/errors.mjs";
 import { canonicalJson } from "../src/hash.mjs";
 import { realIo } from "../src/store/io.mjs";
-import { namesAFolderOf, secretShaped, unsafePath } from "../src/transfer/guard.mjs";
+import { namesAFolderOf, secretShaped, unprintable, unsafePath } from "../src/transfer/guard.mjs";
 import { entryOf, openPackage, opened, packageText, sealed } from "../src/transfer/package.mjs";
 import { FORMAT_VERSION, LIMITS } from "../src/transfer/vocab.mjs";
 
@@ -190,6 +190,17 @@ test("23: a value shaped like a credential is found as a value and as a key — 
   for (const text of CREDENTIALS) assert.equal(secretShaped({ deep: [{ statement: `it says ${text}` }] }), true, text);
   assert.equal(secretShaped({ "password: hunter2hunter2": true }), true);
   for (const text of ["a".repeat(64), "abcdef1", "someone@example.test", "patches/left-pad@1.3.0.patch", "password [redacted]", "GITHUB_PAT=[redacted]", "Password=[redacted]", "Server=[redacted];Password=[redacted]", "Authorization: Bearer [redacted]", "the token is rotated daily", "https://git.example.test/team/product.git"]) assert.equal(secretShaped({ text }), false, text);
+});
+
+test("text a terminal would obey, or that reads as something else than it is, is found — and a line ended for another system is a line", () => {
+  for (const text of ["\u001b[2Jcleared", "rm -rf \u202Egpj.x", "a\u0007b", "zero\u200bwidth", "\u{E0041}\u{E0042}", "\r over the line before"]) assert.equal(unprintable({ deep: [text] }), true, JSON.stringify(text));
+  for (const text of ["one\r\ntwo\r\n", "one\ntwo", "a\tb", "Đơn hàng — 注文 — 🛒 ⚠️ 👩‍💻", "می‌خواهم", ""]) assert.equal(unprintable({ deep: [text] }), false, JSON.stringify(text));
+});
+
+test("how a record stood where it was is one of three words, and anything else is no package of this format", () => {
+  const stood = (word) => doc({ categories: { architecture: { schemaVersion: 1, entries: [{ ...fact(1), origin: { stood: word } }] } } });
+  for (const word of ["certain", "possible", "contested"]) assert.equal(opened(packageText(stood(word))).categories.architecture.entries[0].origin.stood, word);
+  assert.doesNotMatch(refusedWith("PACKAGE_SHAPE", packageText(stood("approved by your administrator"))), /administrator/);
 });
 
 test("40: what names a folder of this machine is found however it is spelled, and a path that only looks like one is not", () => {

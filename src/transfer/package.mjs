@@ -25,6 +25,8 @@ const HEX64 = "^[0-9a-f]{64}$";
 const KEY = "^repo-[0-9a-f]{64}$";
 const COMMIT = "^[0-9a-f]{7,64}$";
 const MOMENT = "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(\\.\\d{1,3})?Z$";
+// How sure the machine that sent a record was of it, from its own sessions. Told to a reader, and counted by nobody.
+const STOOD = ["certain", "possible", "contested"];
 
 // ---- making one --------------------------------------------------------------------------------------------------
 
@@ -94,7 +96,7 @@ const TABLES = {
   project: { bound: { type: "string", pattern: KEY }, remote: { type: "string", pattern: KEY }, lineage: { type: "array", items: { type: "string" } }, commit: { type: "string", pattern: COMMIT }, branch: { type: "string", pattern: "^[^\\u0000-\\u001f\\u007f]{1,255}$" } },
   category: { schemaVersion: { type: "integer", minimum: 1 }, meta: { type: "object" }, entries: { type: "array" } },
   entry: { id: { type: "string", pattern: "^[a-z0-9][a-z0-9._-]{0,127}$" }, digest: { type: "string", pattern: HEX64 }, value: { type: "object" }, origin: { type: "object" } },
-  origin: { commit: { type: "string", pattern: COMMIT }, at: { type: "string", pattern: MOMENT }, scopes: { type: "object" }, via: { type: "string", pattern: PACKAGE_ID } },
+  origin: { stood: { enum: STOOD }, commit: { type: "string", pattern: COMMIT }, at: { type: "string", pattern: MOMENT }, scopes: { type: "object" }, via: { type: "string", pattern: PACKAGE_ID } },
   manifest: { counts: { type: "object" }, requires: { type: "array" }, excluded: { type: "array" } },
   requires: { capability: { type: "string", pattern: "^[a-z0-9][a-z0-9._-]{0,127}$" }, by: { type: "array", items: { type: "string" } } },
   excluded: { category: { type: "string", pattern: "^[a-z][a-z-]{1,31}$" }, reason: { type: "string", pattern: "^[a-z][a-z-]{1,47}$" }, count: { type: "integer", minimum: 1 } },

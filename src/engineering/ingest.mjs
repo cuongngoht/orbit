@@ -41,7 +41,7 @@ export function ingest(ctx, candidates, opts = {}) {
 // caller prints is what the store holds, never the draft before makeFact.
 function one(ctx, candidate, stamps, opts) {
   recoverPending(ctx, factId(candidate));
-  const prior = opts.operation ? ctx.eng.observations().find((l) => l.operation === opts.operation && l.factId === factId(candidate)) : null;
+  const prior = opts.operation ? ctx.eng.within(opts.operation, factId(candidate)) : null;
   if (prior) return recovered(ctx, prior);
   return reconciled(ctx, candidate, stamps, opts);
 }
@@ -100,7 +100,7 @@ function remembered(ctx, stamps) {
 }
 
 function batch(ctx, candidates, seenBy, stamps, opts) {
-  const locked = { ...ctx, eng: readOnce(ctx.eng, "observations") };
+  const locked = { ...ctx, eng: readOnce(ctx.eng, "observations", "factId") };
   const decided = candidates.map((c) => one(locked, { ...c, seenBy }, stamps, opts));
   remembered(ctx, stamps);
   return decided;
@@ -108,8 +108,7 @@ function batch(ctx, candidates, seenBy, stamps, opts) {
 
 function journalEntry(ctx, candidate, decision, stamps, opts, fact) {
   const line = entry(candidate, decision, stamps, opts);
-  const sequence = Math.max(0, ...ctx.eng.observations().map((l) => l.sequence ?? 0)) + 1;
-  return { ...line, v: JOURNAL_VERSION, sequence, result: fact, operation: opts.operation, stamp: { at: fact?.at, commit: fact?.commit, fingerprint: fact?.fingerprint, status: fact?.status } };
+  return { ...line, v: JOURNAL_VERSION, sequence: ctx.eng.next(), result: fact, operation: opts.operation, stamp: { at: fact?.at, commit: fact?.commit, fingerprint: fact?.fingerprint, status: fact?.status } };
 }
 
 function recovered(ctx, prior) {
@@ -126,6 +125,6 @@ function repaired(ctx, fact, outcome) {
 }
 
 function recoverPending(ctx, id) {
-  const result = pendingResult(ctx.eng.observations(), 'factId', id, ctx.eng.find(id));
+  const result = pendingResult(ctx.eng.latest(id), ctx.eng.find(id));
   if (result) ctx.eng.save(result);
 }

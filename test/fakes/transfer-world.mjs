@@ -128,11 +128,10 @@ export function commandWorld(disk, opts = {}) {
   const preview = () => ownersOn(readOnlyIo(io, (n) => notes.push(n.say)), opts);
   return {
     here: opts.here === undefined ? HERE : opts.here && { ...HERE, ...opts.here },
-    reads: () => ({ ...preview(), notes }),
+    reads: () => ({ ...preview(), notes, names: opts.names ?? (() => false) }),
     writes: () => ownersOn(io, opts),
     files: io,
     at: (path) => path,
-    names: opts.names ?? (() => false),
     ships: opts.ships ?? ((capability) => capability === "repository.read"),
     door: "terminal",
     actor: opts.actor ?? (() => ({ door: "terminal", human: false, tty: false, confirmed: null })),

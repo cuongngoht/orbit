@@ -56,7 +56,7 @@ export function chosenBy(providers, names) {
 // One list for both directions, so a package this engine writes is one it would open: a record that would be refused on
 // arrival stays behind instead. In order, and the first that fails is the reason -- what a record IS comes before what
 // it says, and a value is looked at only once its owner says it has the shape its owner writes. `names` answers whether
-// a value names a folder of this machine, which only a record that is LEAVING is asked.
+// a value names this machine, which only a record that is LEAVING is asked.
 const HELD = [
   { reason: "not-valid", broken: (p, e) => [...p.validate(e), ...(entryFindings(e).length ? [EXCLUSIONS["not-valid"]] : [])] },
   { reason: "not-valid", broken: (p, e) => (p.idOf(e.value) === e.id ? [] : ["its id is not the one its content has"]) },

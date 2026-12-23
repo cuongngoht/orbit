@@ -26,6 +26,9 @@ who approved it, registrations, policies, credentials, sessions, absolute paths.
   one of eleven states (`NEW` to `INVALID`), by content and evidence, never by a date. By default what is here stands;
   `skip`, `merge` and `review` are there to choose, and `replace` is a person's. `export --except=<id>` keeps back a
   record that `list` showed.
+- **What leaves is said, and what must not is looked for.** A record that names a machine it was learned on, a folder there
+  or its user stays, whichever way the path is spelled, unless the repository says the name itself. So does one that holds
+  something shaped like a credential, a token nobody named included. `docs/transfer.md` says what that search cannot see.
 - **Whose project it is comes first.** The same remote or the same declared id is the same project, whatever the branch,
   the commit or the folder. Another project is refused. A fork, or a checkout with no remote, takes a person at a
   terminal who types the plan's id. Playbooks alone may cross, with `--reuse-skills`.
@@ -56,6 +59,8 @@ project for it, whether or not anything was imported.
   architecture fact of the kind `constructor` each ended in an error of the engine's own.
 - A sentence recorded over several lines -- an architecture or engineering fact's, a claim's reason -- is kept on one. Its
   later lines were printed wherever it was read as if they were Orbit's own.
+- `client_secret=…` and `db_password: …` are masked in a sentence, as they already were as a field: a secret's word at the
+  end of a longer name is still one. A password's Vietnamese word is one too. This holds wherever Orbit masks text.
 - A dozen patterns that read a playbook, a manifest or an identifier cost the square of a text's length; each is linear.
 - Characters that show as nothing (Unicode tags, zero-width, soft hyphens) are refused in a playbook, because they hide
   an instruction from whoever reviews it. Words written as JSON escapes in `workflow.json` are held to the rules on

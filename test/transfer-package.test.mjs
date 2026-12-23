@@ -2,14 +2,15 @@
 // every way of changing one, hiding something in one or making one too much to read is refused by a named rule, before
 // any owner sees a record -- and no refusal repeats what the file said.
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync, symlinkSync, truncateSync, writeFileSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, truncateSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, test } from "node:test";
 import { Refused } from "../src/errors.mjs";
 import { canonicalJson } from "../src/hash.mjs";
 import { realIo } from "../src/store/io.mjs";
-import { namesAFolderOf, secretShaped, speaksAsOrbit, unprintable, unsafePath } from "../src/transfer/guard.mjs";
+import { looksIssued, namesThisMachine, secretShaped, speaksAsOrbit, unprintable, unsafePath } from "../src/transfer/guard.mjs";
 import { entryOf, openPackage, opened, oversized, packageText, sealed } from "../src/transfer/package.mjs";
 import { FORMAT_VERSION, LIMITS } from "../src/transfer/vocab.mjs";
 
@@ -181,17 +182,88 @@ test("24: a package, or a record, larger than its limit is refused — and the f
 const CREDENTIALS = [
   "password: hunter2hunter2",
   "GITHUB_PAT=ghp_abcdefghijklmnop",
+  "client_secret = hunter2hunter2",
+  "db_password: hunter2",
+  "mật khẩu: hunter2",
   "Authorization: Bearer abcdef0123456789",
   "Server=db;User ID=sa;Password=hunter2",
+  "AccountKey=hunter2hunter2==;EndpointSuffix=core",
+  "secret access key: hunter2hunter2",
   "postgres://app:hunter2@db/prod",
   "-----BEGIN OPENSSH PRIVATE KEY-----",
   `eyJ${"a".repeat(20)}.${"b".repeat(20)}.${"c".repeat(20)}`,
+  "sign in as a clerk, the password is hunter2",
+  "the password for staging is Passw0rd!",
+  "mật khẩu là Abc12345",
+];
+
+const NOT_ONE = [
+  "a".repeat(64), "abcdef1", "someone@example.test", "patches/left-pad@1.3.0.patch", "password [redacted]", "GITHUB_PAT=[redacted]", "client_secret=[redacted]", "Password=[redacted]", "Server=[redacted];Password=[redacted]", "Authorization: Bearer [redacted]",
+  "the password is hashed before it is kept", "a password is asked for twice", "mật khẩu được băm trước khi lưu", "the private key: never leaves the vault", "secret_name: orders-db",
 ];
 
 test("23: a value shaped like a credential is found as a value and as a key — and a commit, an address or a mask is not one", () => {
   for (const text of CREDENTIALS) assert.equal(secretShaped({ deep: [{ statement: `it says ${text}` }] }), true, text);
   assert.equal(secretShaped({ "password: hunter2hunter2": true }), true);
-  for (const text of ["a".repeat(64), "abcdef1", "someone@example.test", "patches/left-pad@1.3.0.patch", "password [redacted]", "GITHUB_PAT=[redacted]", "Password=[redacted]", "Server=[redacted];Password=[redacted]", "Authorization: Bearer [redacted]", "the token is rotated daily", "https://git.example.test/team/product.git"]) assert.equal(secretShaped({ text }), false, text);
+  for (const text of NOT_ONE) assert.equal(secretShaped({ text }), false, text);
+});
+
+test("23: a secret kept as a name and its value is found, though neither says it alone", () => {
+  for (const value of [{ password: "hunter2" }, { deep: [{ client_secret: "hunter2hunter2" }] }, { "api-key": "k-1234567" }, { mat_khau: "Abc12345" }]) assert.equal(secretShaped(value), true, JSON.stringify(value));
+  for (const value of [{ credential: "managed-identity" }, { token: { type: "count", path: "items" } }, { password: "[redacted]" }, { token: "" }, { secret: 7 }, { path: "src/token2" }]) assert.equal(secretShaped(value), false, JSON.stringify(value));
+});
+
+// Made here from a digest, which is as good as drawn at random, in the letters each kind of token is issued in: no file
+// of this repository then holds anything a scanner for lost credentials would stop at.
+const bytesOf = (seed) => [...createHash("sha512").update(seed).digest(), ...createHash("sha512").update(`${seed}.`).digest()];
+
+const drawn = (letters, length) => (seed) => bytesOf(seed).slice(0, length).map((b) => letters[b % letters.length]).join("");
+
+const [UPPER, LOWER, DIGITS] = ["ABCDEFGHIJKLMNOPQRSTUVWXYZ", "abcdefghijklmnopqrstuvwxyz", "0123456789"];
+
+const ISSUED = {
+  "capitals and digits behind a prefix": [(seed) => `AKIA${drawn(`${UPPER}234567`, 16)(seed)}`, 93],
+  "36 letters and digits behind a prefix": [(seed) => `ghp_${drawn(UPPER + LOWER + DIGITS, 36)(seed)}`, 96],
+  "40 of base64": [drawn(`${UPPER}${LOWER}${DIGITS}+/`, 40), 95],
+  "35 of base64url behind a prefix": [(seed) => `AIza${drawn(`${UPPER}${LOWER}${DIGITS}-_`, 35)(seed)}`, 92],
+  "24 behind two prefixes": [(seed) => `sk_live_${drawn(UPPER + LOWER + DIGITS, 24)(seed)}`, 90],
+  "52 of base32": [drawn(`${LOWER}234567`, 52), 99],
+  "84 letters and digits": [drawn(UPPER + LOWER + DIGITS, 84), 99],
+  "88 of base64, as a store's key is": [(seed) => `${drawn(`${UPPER}${LOWER}${DIGITS}+/`, 86)(seed)}==`, 99],
+};
+
+test("23: a token nobody named beside it is found by looking drawn at random, whoever issued it", () => {
+  for (const [kind, [make, atLeast]] of Object.entries(ISSUED)) {
+    const seeds = Array.from({ length: 400 }, (_, i) => `${kind} ${i}`);
+    const found = seeds.filter((seed) => secretShaped({ statement: `billing answers to ${make(seed)} on staging` })).length;
+    assert.ok(found / seeds.length >= atLeast / 100, `${kind}: ${found} of ${seeds.length}`);
+  }
+});
+
+const ORDINARY = [
+  "0123456789abcdef0123456789abcdef01234567", "123e4567-e89b-12d3-a456-426614174000", "sha256:9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08",
+  "createOrderFromShoppingCartWithDiscountCode2", "getHTTPSResponseFromURLWithRetries", "TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256", "RSASSA-PKCS1-v1_5", "2026-12-23T10:15:00.000Z", "20261223T101500Z",
+  "win10-x64-net8.0-windows10.0.19041.0", "k8s-v1-28-x64-linux-gnu2-34", "ORBIT_CONNECTION_STRING_FOR_ORDERS_V2", "SECTION003000000000000000000", "0x007f9e7184f0a0",
+  "src/orders/2026/place-order.v2.test.mjs", "Đơn-hàng-số-12345678-đã-thanh-toán", "arch-module-0a1b2c3d", "wss://example.test/v1/orders/stream2", "0.0.0-canary-20261223-abc1234",
+];
+
+test("23: and what people really write is no token: a digest, an id, a version, a path, a name in camel case", () => {
+  for (const text of ORDINARY) assert.equal(secretShaped({ statement: `it says ${text} here` }), false, text);
+});
+
+test("23: this repository's own documents hold nothing that looks issued", () => {
+  const docs = new URL("../docs/", import.meta.url);
+  const pages = readdirSync(docs, { recursive: true }).filter((name) => name.endsWith(".md")).map((name) => readFileSync(new URL(name.replaceAll("\\", "/"), docs), "utf8"));
+  assert.ok(pages.length > 50);
+  assert.deepEqual(pages.flatMap((text) => text.split(/\s+/)).filter((word) => looksIssued(word)), []);
+});
+
+test("looking for a credential costs what a text is long, whatever it holds", () => {
+  const over = (words) => words.repeat(Math.ceil(200000 / words.length));
+  const said = ["secret_key=", "secret key: ", "password is ", "the password for a b c ", "mật khẩu là ", "x_token='", "x_token=\"y_token='", "://a:b", "://a", "-----BEGIN A ", "%2F%zz", "%E4%2F"];
+  const long = [...said, ..."aA0_- /=:"].flatMap((c) => [over(c), over(`password ${c}`), over(`x_token${c}`), over(`aB1${c}`)]);
+  const slowest = Math.max(...long.map((text) => ((began) => (secretShaped({ text }), performance.now() - began))(performance.now())));
+  assert.ok(slowest < 1000, `${Math.round(slowest)} ms for one text of 200 KB`);
 });
 
 test("text a terminal would obey, or that reads as something else than it is, is found — and a line ended for another system is a line", () => {
@@ -244,10 +316,35 @@ test("18: what stayed behind is counted by category and reason, and never named"
   for (const bad of [{ ...row, id: "k-1" }, { ...row, category: "Knowledge!" }, { ...row, reason: "because of /home/alice" }, { ...row, count: -1 }]) assert.doesNotMatch(refusedWith("PACKAGE_SHAPE", packageText(without(bad))), /alice/);
 });
 
+const ALICE = { folders: ["/home/alice", "C:\\Users\\alice"], homes: ["/home/alice", "C:\\Users\\alice"], checkouts: ["/home/alice/work/product", "C:\\Users\\alice\\src\\sản phẩm"] };
+
 test("40: what names a folder of this machine is found however it is spelled, and a path that only looks like one is not", () => {
-  const names = namesAFolderOf(["/home/alice", "/home/alice/work/product", "C:\\Users\\alice"]);
+  const names = namesThisMachine(ALICE);
   for (const text of ["read at /home/alice/work/product/src", "see /home/alice", "C:\\Users\\alice\\x", "c:/users/alice/x", "file:///home/alice/x", "src/home/alice.ts, read at /home/alice/x"]) assert.equal(names({ text }), true, text);
-  for (const text of ["GET /home/orders", "/home/alice2/x", "src/home/alice.ts is a page", "alice"]) assert.equal(names({ text }), false, text);
+  for (const text of ["GET /home/orders", "/home/alice2/x", "src/home/alice.ts is a page", "alice", "~/.orbit/projects", "$HOME/.config", "~/work/products", "100%2F7", "%zz%2"]) assert.equal(names({ text }), false, text);
   assert.equal(names({ "/home/alice/x": 1 }), true, "and as a key");
-  assert.equal(namesAFolderOf(["/"])({ text: "/x" }), false, "a home at the root names nothing");
+  assert.equal(namesThisMachine({ folders: ["/"] })({ text: "/x" }), false, "a home at the root names nothing");
+  assert.equal(namesThisMachine({})({ text: "/home/alice" }), false);
+});
+
+test("40: the same folder as a string of code, an address, another shell and the other system of one machine spell it", () => {
+  const names = namesThisMachine(ALICE);
+  const spelled = {
+    "written twice over, as in a string of code": ["C:\\\\Users\\\\alice\\\\x", "/home//alice/x"],
+    "as an address": ["file:///C:/Users/alice/x", "?at=%2Fhome%2Falice%2Fx", "C%3A%5CUsers%5Calice", "?back=%252Fhome%252Falice", "?at=%E4%20%2Fhome%2Falice"],
+    "as Git's shell and as Linux on Windows mount a drive": ["/c/Users/alice/x", "/mnt/c/Users/alice/x", "/cygdrive/c/users/alice"],
+    "the checkout, from the home it is under": ["cd ~/work/product", "$HOME/work/product/src", "${HOME}/work/product", "%USERPROFILE%\\src\\sản phẩm", "$env:USERPROFILE\\src\\sản phẩm\\x"],
+    "with its accents apart": ["~/src/sản phẩm".normalize("NFD")],
+  };
+  for (const [how, texts] of Object.entries(spelled)) for (const text of texts) assert.equal(names({ text }), true, `${how}: ${text}`);
+  assert.equal(namesThisMachine({ folders: ["/mnt/c/Users/alice"] })({ text: "C:\\Users\\alice\\x" }), true, "and the other way round");
+});
+
+test("40: this machine's own name and its user's are found as words, unless the project says them itself", () => {
+  const said = [];
+  const names = namesThisMachine({ ...ALICE, names: ["alice", "Alices-MacBook-Pro.local", "Alices-MacBook-Pro"], said: (word) => (said.push(word), word === "orders-ci") });
+  for (const text of ["ask Alice about refunds", "alice/refund-fix", "alice_dev owns it", "it runs on Alices-MacBook-Pro", "ALICES-MACBOOK-PRO.LOCAL is slow", "?by=%41lice"]) assert.equal(names({ text }), true, text);
+  for (const text of ["malice", "alicea", "Alicés", "MacBook-Pro", "nobody"]) assert.equal(names({ text }), false, text);
+  assert.deepEqual([...new Set(said)].sort(), ["alice", "alices-macbook-pro", "alices-macbook-pro.local"], "the project is asked about a name only when something says it");
+  assert.equal(said.length, 3, "and once");
 });

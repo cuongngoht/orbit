@@ -9,10 +9,10 @@ import { chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, statSync, 
 import { hostname, userInfo } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { MAX_BATCH } from "../src/knowledge/record.mjs";
 import { PLAYBOOK_ID } from "./fakes/playbook.mjs";
-import { RUNNERS, committed, keptBy, machineAt, repositoryAt, twoMachines, worked, written } from "./fakes/two-machines.mjs";
+import { PRODUCT, RUNNERS, committed, keptBy, machineAt, repositoryAt, roomIn, twoMachines, worked, written } from "./fakes/two-machines.mjs";
 
 const ENGINE = fileURLToPath(new URL("..", import.meta.url));
 
@@ -124,6 +124,38 @@ function learnt(machine, n) {
 }
 
 const ofTheTree = (line) => /ls-files|status --porcelain|rev-parse --short HEAD/.test(line);
+
+// What a computer and its account are called is the system's to say, so here a module loaded before each command says it.
+function called(machine, room, { host, user }) {
+  const file = join(room, `${machine.user}-called.mjs`);
+  writeFileSync(file, `import os from "node:os";\nimport { syncBuiltinESMExports } from "node:module";\nos.hostname = () => ${JSON.stringify(host)};\nos.userInfo = () => ({ username: ${JSON.stringify(user)} });\nsyncBuiltinESMExports();\n`);
+  machine.env.NODE_OPTIONS = `--import=${pathToFileURL(file)}`;
+}
+
+test("40: what a computer, its user and the machines it tested on are called, and every spelling of its folders, stay on it -- unless the project says the name itself", (t) => {
+  const w = twoMachines({ ...PRODUCT, CODEOWNERS: "src/billing @Carol.Tran\n" });
+  t.after(w.remove);
+  const noted = (machine, says) => {
+    written(machine.home, { "facts.jsonl": says.map((statement, i) => JSON.stringify({ kind: "convention", key: `note-${i}`, statement, scope: ["src/orders"], evidence: ["src/orders/create.mjs"], source: "repository", confidence: "possible" })).join("\n") });
+    const r = machine.cli("architecture", ["record", join(machine.home, "facts.jsonl")]);
+    assert.equal(r.status, 0, r.stdout + r.stderr);
+  };
+  const theirs = ["ask alice.nguyen before a refund", "measured on Alices-MacBook-Pro", "ALICE seeds the ledger", "read in ~/work/product/src", `opened as ${encodeURIComponent(w.a.checkout)}`, `kept under ${w.a.home}/notes`, `${w.a.store.replaceAll("/", "\\\\")} is full`, "a refund times out on kiosk-berlin"];
+  called(w.a, w.room, { host: "Alices-MacBook-Pro.local", user: "alice.nguyen" });
+  w.a.git("checkout", "-qb", "alice.nguyen/refund-fix");
+  noted(w.a, [...theirs, "orders asks billing for an invoice"]);
+  written(roomIn(w.a), { "runs/kiosk-berlin.jsonl": JSON.stringify({ at: "2026-12-01T09:00:00.000Z", host: "kiosk-berlin", case: "refund-order", status: "PASS" }) });
+  const { categories } = answered(w.a, "list", "--only=architecture");
+  assert.deepEqual([categories[0].leaves, categories[0].stays.map((s) => [s.reason, s.count])], [1, [["names-this-machine", theirs.length]]]);
+  const text = readFileSync(answered(w.a, "export", "--all", "--apply").path, "utf8");
+  assert.ok(text.includes("orders asks billing for an invoice"));
+  for (const word of ["alice", "macbook", "kiosk", "work/product", "work%2fproduct"]) assert.ok(!text.toLowerCase().includes(word), word);
+
+  // the same rule on the machine of somebody the repository names: everybody who has it has read the name there
+  called(w.b, w.room, { host: "kiosk", user: "carol.tran" });
+  noted(w.b, ["billing is carol.tran's", "the kiosk prints invoices"]);
+  assert.deepEqual(answered(w.b, "list", "--only=architecture").categories[0].records.map((r) => [r.label, r.stays !== null]), [["billing is carol.tran's", false], [null, true]]);
+});
 
 test("git is asked once what the tree holds, however many batches an import is written in", { skip: posix ? false : "a shell script stands in for git here" }, (t) => {
   const w = twoMachines();

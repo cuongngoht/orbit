@@ -30,6 +30,10 @@ export function lessonsTransfer({ learn, head }) {
   return { category: "lessons", title: "Learned lessons", schemaVersion: 1, next: () => NEXT, reasons: REASONS, idOf: lessonId, ...leaving, ...arriving({ learn, head }), list: () => kept(learn) };
 }
 
+// Every machine a lesson here knows of. No record leaves with one of their names in it, whoever keeps the record: that is
+// asked of all of them at once, by whoever binds them (skills/orbit-transfer/bind.mjs).
+export const machinesOf = (learn) => [learn.host, ...learn.all().flatMap((l) => [l.host, ...hostsOf(l)])];
+
 const NEXT = { run: "node <engine>/cli/learn.mjs recall", says: "lists what was learned, with what arrived marked as confirmed by nobody here yet" };
 
 // ---- leaving -----------------------------------------------------------------------------------------------------
@@ -39,15 +43,10 @@ const REASONS = {
   replaced: "gave way to a newer lesson",
   "about-a-machine": "is about a machine, not about the project",
   "about-local-records": "is about records only this store keeps — its notes, or the versions of its playbooks",
-  "names-a-machine": "names a machine this project was tested on",
 };
 
 // In one order whatever the disk's: of two that say one thing, the first is the one that goes (src/transfer/gather.mjs).
-function kept(learn) {
-  const all = learn.all().sort(byId);
-  const named = namesOneOf([learn.host, ...all.flatMap((l) => [l.host, ...hostsOf(l)])]);
-  return all.map((l) => ({ id: l.id, record: l, reason: staysFor(l, named) }));
-}
+const kept = (learn) => learn.all().sort(byId).map((l) => ({ id: l.id, record: l, reason: staysFor(l) }));
 
 // What a lesson is ABOUT decides whether it means anything elsewhere, so it is asked on both sides of a transfer.
 const NOT_THE_PROJECT = [
@@ -60,20 +59,11 @@ const STAYS = [
   { reason: "replaced", when: (l) => l.state === "superseded" },
   ...NOT_THE_PROJECT.map(({ reason, when }) => ({ reason, when: (l, value) => when(value) })),
   { reason: "about-a-machine", when: (l) => [l.evidence?.missing ?? []].flat().includes(BLOCKED_IS) },
-  { reason: "names-a-machine", when: (l, value, named) => named(value) },
 ];
 
-const staysFor = (lesson, named) => ((value) => STAYS.find((s) => s.when(lesson, value, named))?.reason ?? null)(valueOf(lesson));
+const staysFor = (lesson) => ((value) => STAYS.find((s) => s.when(lesson, value))?.reason ?? null)(valueOf(lesson));
 
 const hostsOf = (lesson) => [lesson.scope?.hosts ?? []].flat().map(String);
-
-// Every machine any lesson here knows of, for the sentence a person typed: `localhost` is what each of them calls itself,
-// and two letters are nobody's name.
-function namesOneOf(hosts) {
-  const names = [...new Set(hosts.filter(Boolean).map((h) => String(h).toLowerCase()))].filter((h) => h.length > 2 && !/^localhost(\.|$)/.test(h));
-  const found = new RegExp(`(?<![\\w-])(?:${names.map((h) => h.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("|")})(?![\\w-])`, "i");
-  return (value) => names.length > 0 && Object.values(value).flat().some((text) => found.test(text));
-}
 
 const LISTS = ["applies", "notWhen"];
 

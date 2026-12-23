@@ -13,11 +13,14 @@ import { createLessons } from "../src/learn/lessons.mjs";
 import { promote } from "../src/learn/promote.mjs";
 import { indexText, recall as recalled } from "../src/learn/recall.mjs";
 import { recommendationsFor } from "../src/learn/recommend.mjs";
-import { lessonsTransfer } from "../src/learn/transfer.mjs";
+import { lessonsTransfer, machinesOf } from "../src/learn/transfer.mjs";
 import { lessons, recall, why } from "../src/learn/views/lessons.mjs";
 import { remember } from "../src/learn/views/write.mjs";
+import { hostNames } from "../src/portable.mjs";
 import { suggestionsFrom } from "../src/qa/suggest.mjs";
+import { namesThisMachine } from "../src/transfer/guard.mjs";
 import { providersOf } from "../src/transfer/providers.mjs";
+import { EXCLUSIONS } from "../src/transfer/vocab.mjs";
 import { fakeIo } from "./fakes/io.mjs";
 import { brought, packed, planFor, sent, statesOf } from "./fakes/transfer.mjs";
 
@@ -26,9 +29,9 @@ const HEAD = "abcdef1";
 const OLDER = "1234567";
 
 // One computer: its lessons, on a disk of its own, and the build its checkout is at.
-function computer({ host = "laptop-a", head = HEAD, kept = [], io = fakeIo({ host, now: () => "2026-12-20T10:00:00.000Z" }) } = {}) {
+function computer({ host = "laptop-a", head = HEAD, kept = [], ofTheProject = () => false, io = fakeIo({ host, now: () => "2026-12-20T10:00:00.000Z" }) } = {}) {
   const learn = createLessons("/store", io);
-  const here = { io, learn, head, ctx: { learn, frontend: { commit: () => here.head }, now: () => "2026-12-23T10:00:00.000Z" }, providers: providersOf([lessonsTransfer({ learn, head: () => here.head })]) };
+  const here = { io, learn, head, names: (value) => namesThisMachine({ names: machinesOf(learn).flatMap(hostNames), said: ofTheProject })(value), ctx: { learn, frontend: { commit: () => here.head }, now: () => "2026-12-23T10:00:00.000Z" }, providers: providersOf([lessonsTransfer({ learn, head: () => here.head })]) };
   for (const l of kept) learn.save(l);
   return here;
 }
@@ -43,7 +46,10 @@ const entriesOf = (doc) => doc.categories.lessons.entries;
 
 const contents = (c) => JSON.stringify([...c.io.files.entries()].sort());
 
-const leftBy = (c) => packed(c.providers).left.map((x) => [x.id, x.reason]);
+// As a real binding asks: of every record, whether it names a machine a lesson here knows of.
+const packedBy = (c) => packed(c.providers, {}, { names: c.names });
+
+const leftBy = (c) => packedBy(c).left.map((x) => [x.id, x.reason]);
 
 const fromAnother = (...kept) => sent(packed(computer({ kept }).providers));
 
@@ -80,7 +86,7 @@ test("nothing any family of lessons learned names a machine when it leaves, and 
   const families = [...new Set(c.learn.all().map((l) => l.family))].sort();
   assert.deepEqual(families, ["drift", "failures", "recovery", "timing"], "every family that reads a run has something to say here");
   assert.ok(c.learn.all().some((l) => /kiosk-berlin/.test(l.statement)), "and says where it saw it, on the machine that saw it");
-  const { left, ...doc } = packed(c.providers);
+  const { left, ...doc } = packedBy(c);
   assert.doesNotMatch(JSON.stringify(entriesOf(doc)), /kiosk|hanoi|berlin/);
   assert.deepEqual([...new Set(entriesOf(doc).map((e) => e.value.family))].sort(), families);
   assert.deepEqual(left.map((x) => [x.id, x.reason]), [["saw--failures--case-refund-order--status-blocked", "about-a-machine"]], "what a machine lacks is that machine's");
@@ -101,13 +107,20 @@ test("what stays, and the reason each one is given", () => {
   assert.deepEqual(reasons, {
     "failures--case-place-order--a": "refuted", "failures--case-place-order--b": "replaced",
     "notes--machine--the-driver-here-is-old": "about-a-machine",
-    "notes--case-place-order--on-kiosk-berlin-the-seed-job-is-broken": "names-a-machine",
-    "notes--case-place-order--everything-on-laptop-a-is-slow": "names-a-machine",
+    "notes--case-place-order--on-kiosk-berlin-the-seed-job-is-broken": "names-this-machine",
+    "notes--case-place-order--everything-on-laptop-a-is-slow": "names-this-machine",
     "notes--case-place-order--written-down-and-seen-in-the-runs": "about-local-records",
     "improvement--release-notes--release-notes-2": "about-local-records",
   });
-  assert.deepEqual(entriesOf(packed(c.providers)).map((e) => e.id), ["saw--failures--case-place-order--c"]);
-  assert.deepEqual([...new Set(Object.values(reasons))].filter((r) => !c.providers[0].reasons[r]), [], "each is said in words");
+  assert.deepEqual(entriesOf(packedBy(c)).map((e) => e.id), ["saw--failures--case-place-order--c"]);
+  assert.deepEqual([...new Set(Object.values(reasons))].filter((r) => !{ ...EXCLUSIONS, ...c.providers[0].reasons }[r]), [], "each is said in words");
+});
+
+test("a machine is known by the part of its name people use, and one the project names itself is no secret of anybody's", () => {
+  const on = (host, more = {}) => computer({ host, kept: [said("The seed job is slow on kiosk"), said("Seed the ledger first")], ...more });
+  assert.deepEqual(leftBy(on("Kiosk.berlin.example.test")).map(([, reason]) => reason), ["names-this-machine"]);
+  assert.deepEqual(leftBy(on("Kiosk.berlin.example.test", { ofTheProject: (name) => name === "kiosk" })), [], "its own pipeline runs on it, and says so");
+  assert.deepEqual(leftBy(on("other.example.test")), []);
 });
 
 test("a lesson a person corrected is still the same lesson on the other machine, and of two that say one thing one goes", () => {

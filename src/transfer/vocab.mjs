@@ -112,7 +112,7 @@ export const EXCLUSIONS = Object.freeze({
   "secret-shaped": "holds a value shaped like a credential",
   unprintable: "holds characters a terminal obeys, or that a reader would not see",
   "speaks-as-orbit": "holds a text that could pass for Orbit's own words: it runs over several lines, or names the plugin's folder by Orbit's placeholder",
-  "names-this-machine": "names a folder of this machine",
+  "names-this-machine": "names a machine it was learned on, a folder there or its user",
   "unsafe-path": "cites a path that is not relative to the repository",
   "too-large": "is larger than one record of a package may be",
   "left-out": "was left out by name",

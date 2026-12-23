@@ -4,7 +4,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { Blocked, Refused } from "../src/errors.mjs";
 import { credentialProblem, envSecrets, referenceProblem, secretSource } from "../src/secrets.mjs";
-import { maskShapes, maskValues, scrub, scrubbed } from "../src/scrub.mjs";
+import { maskShapes, maskValues, scrub, scrubLines, scrubbed } from "../src/scrub.mjs";
 import { fakeVault } from "./fakes/vault.mjs";
 
 const PAT = "ghp_CanaryToken0123456789abcdefghijKLMN";
@@ -71,4 +71,18 @@ test("Basic credentials, pat-named keys and secret-named env assignments are mas
   assert.equal(scrub("GITHUB_PAT=abcdef123456 PATH=/usr/bin"), "GITHUB_PAT=[redacted] PATH=/usr/bin");
   assert.deepEqual(scrubbed({ ado_pat: "x", credentials: "y", path: "/a", patch: "p" }), { ado_pat: "[redacted]", credentials: "[redacted]", path: "/a", patch: "p" });
   assert.equal(maskShapes(`token ${PAT} end`, ["gh[pousr]_[A-Za-z0-9]{20,}"]), "token [redacted] end");
+});
+
+test("a secret's word at the end of a longer name is still a secret's, in a sentence as it is in a key", () => {
+  for (const [text, masked] of [
+    ["client_secret=s3cr3t-client then", "client_secret=[redacted] then"],
+    ["db_password: s3cr3t-db, port 5432", "db_password=[redacted], port 5432"],
+    ['{"access_token": "s3cr3t access"}', '{"access_token=[redacted]}'],
+    ["mật khẩu: S3cr3t-Vi rồi", "mật khẩu [redacted] rồi"],
+    ["MAT_KHAU=s3cr3t-vi", "MAT_KHAU [redacted]"],
+  ]) assert.equal(scrub(text), masked);
+  for (const text of ["client_secret=[redacted]", "secret_name: orders-db", "token_count=5", "the refresh_token flow", "a path_to: /x", "client_secret="]) assert.equal(scrub(text), text, text);
+  assert.equal(scrub(scrub("db_password: s3cr3t-db")), scrub("db_password: s3cr3t-db"), "a mask is not masked again");
+  assert.equal(scrubLines("a\nclient_secret=\ns3cr3t\nb").split("\n").length, 4, "and a log keeps its lines");
+  assert.deepEqual(scrubbed({ "mật khẩu": "x", mat_khau: "y", khau: "z" }), { "mật khẩu": "[redacted]", mat_khau: "[redacted]", khau: "z" });
 });

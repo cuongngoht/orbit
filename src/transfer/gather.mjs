@@ -4,7 +4,8 @@
 //
 //   gathered(providers, asked, names) -> { categories, requires, circles, excluded: [{ category, id, reason }], heldBack,
 //                                          named }
-//     names(value)   does it name a folder of this machine (src/transfer/guard.mjs namesAFolderOf)
+//     names(value)   does it name a machine it was learned on, a folder there or its user (src/transfer/guard.mjs
+//                    namesThisMachine)
 //     requires       the capabilities these records need and none of them provides: the other machine's to bring
 //     circles        the ones that wait for each other
 //     heldBack       [{ capability, id, reason }]: a record here that provides one of `requires`, and why it stays

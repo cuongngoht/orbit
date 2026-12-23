@@ -246,8 +246,9 @@ Grouped by subject; every rule binds every change, whichever group it sits in.
   `src/memory/session.mjs`. `pickRun` allow-lists evidence and `quote()` bounds free text.
 - **What a project learned travels; what a machine or a person decided stays (0.7.0, ADR 0066).** `cli/transfer.mjs`
   moves architecture, knowledge, gaps, playbook text, engineering facts and lessons by allow-list, with the hashes of
-  the files a record was read from -- never a session count, an approval, a registration, a status, a setting, a path of
-  this machine or a value shaped like a credential, and it says what stayed. What arrives is a CANDIDATE handed to its
+  the files a record was read from -- never a session count, an approval, a registration, a status, a setting, a value
+  shaped like a credential, or a record that names a machine it was learned on, a folder there or its user (compared by
+  value; a name the repository says itself is not one), and it says what stayed. What arrives is a CANDIDATE handed to its
   owner's own door: unverified, no session behind it, its `origin` saying where it came from. It never writes over what
   this machine established (`replace` is a person's, `personAct`), and a playbook lands as a draft no path of the engine
   activates (`activationOf`, `src/skill-factory/policy.mjs`). Another project's knowledge never comes in; one that is

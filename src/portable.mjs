@@ -129,6 +129,28 @@ export function remembered(ask) {
   return (key) => (known.has(key) ? known.get(key) : known.set(key, ask(key)).get(key));
 }
 
+// WHO AND WHERE, as words: what a machine, and whoever uses it, are called. A record that says one of them is about that
+// machine or that person -- unless the project says the word itself (`said(name)`): then it is the project's, and whoever
+// has the repository has read it there.
+//
+//   namesOneOf(names, said) -> (text) => does it say one of them, in any case, as a word of its own
+//
+// Never a name every machine has, nor one of two letters, which is a word long before it is somebody's name.
+const EVERY_MACHINES = new Set(["localhost", "root", "administrator"]);
+
+const tellsOneApart = (name) => name.length > 2 && /\p{L}/u.test(name) && !EVERY_MACHINES.has(name.split(".")[0]);
+
+export const literally = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+
+export function namesOneOf(names, said = () => false) {
+  const own = [...new Set(names.filter(Boolean).map((n) => String(n).toLowerCase()))].filter(tellsOneApart).map((name) => ({ name, word: new RegExp(`(?<![\\p{L}\\p{N}])${literally(name)}(?![\\p{L}\\p{N}])`, "iu") }));
+  const theirs = remembered(said);
+  return (text) => own.some(({ name, word }) => word.test(text) && !theirs(name));
+}
+
+// What follows the first dot of a machine's name is its network's: of `kiosk.local`, `kiosk` is what people call it.
+export const hostNames = (host) => [host, String(host ?? "").split(".")[0]];
+
 // The order every package, plan and report lists records in: by code unit, the same on every machine and in every
 // locale, which `localeCompare` is not.
 export const leastFirst = (keyOf) => (a, b) => ((x, y) => (x < y ? -1 : x > y ? 1 : 0))(keyOf(a), keyOf(b));

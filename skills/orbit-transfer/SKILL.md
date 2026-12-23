@@ -70,8 +70,9 @@ node ${CLAUDE_PLUGIN_ROOT}/cli/transfer.mjs export --all --apply
 The first says what would leave, what stays and why; the second writes it. When they asked for an export, that is the
 go-ahead: run the preview, say what it said, then apply. Say:
 
-- the counts per category, as printed, and what STAYS with its reason -- a record that names a folder of this machine or
-  looks like a secret is left out, and is only ever named by its id;
+- the counts per category, as printed, and what STAYS with its reason -- a record that names a machine, a folder on it or
+  its user, or that looks like a secret, is left out, and is only ever named by its id. Orbit cannot know a customer's or a
+  colleague's name for one: when the file goes to somebody else, say that `list` shows what each record says;
 - what the other machine must provide itself (NEEDS): a capability somebody there has to have a tool or a playbook for;
 - STILL NAMED, when they kept a record back: something that leaves still speaks of it. Say which, and ask whether that is to
   stay as well, before you apply;

@@ -6,7 +6,7 @@
 //
 // Two bindings, and a preview gets the one that cannot write: reading a damaged record otherwise logs that it was read.
 // Whatever a command does not ask for is not built -- `history` loads no extension, and `export` no registry.
-import { homedir } from "node:os";
+import { homedir, hostname, userInfo } from "node:os";
 import { basename, resolve } from "node:path";
 import { architectureContext, scanRoots } from "../../src/architecture/context.mjs";
 import { trackedSet } from "../../src/architecture/record.mjs";
@@ -23,7 +23,8 @@ import { organizationPaths } from "../../src/knowledge/store.mjs";
 import { knowledgeTransfers } from "../../src/knowledge/transfer.mjs";
 import { catalogLayer, offerLayers, roomLayers } from "../../src/knowledge/vocabulary.mjs";
 import { learnContext } from "../../src/learn/context.mjs";
-import { lessonsTransfer } from "../../src/learn/transfer.mjs";
+import { lessonsTransfer, machinesOf } from "../../src/learn/transfer.mjs";
+import { hostNames, namesOneOf } from "../../src/portable.mjs";
 import { physical } from "../../src/project/boundary.mjs";
 import { projectIdentity, revisionRelation } from "../../src/project/identity.mjs";
 import { storeBase } from "../../src/project/repository.mjs";
@@ -34,7 +35,7 @@ import { createGeneratedSkills } from "../../src/skill-factory/store.mjs";
 import { playbookTransfer } from "../../src/skill-factory/transfer.mjs";
 import { readOnlyIo } from "../../src/store/guard.mjs";
 import { realIo } from "../../src/store/io.mjs";
-import { namesAFolderOf } from "../../src/transfer/guard.mjs";
+import { namesThisMachine } from "../../src/transfer/guard.mjs";
 import { providersOf } from "../../src/transfer/providers.mjs";
 import { createTransfers } from "../../src/transfer/room.mjs";
 import { engineVersion } from "../../src/version.mjs";
@@ -51,9 +52,9 @@ const lazy = (make) => {
 
 export function transferWorld(env, opts) {
   const paths = checkoutAt(env, opts.cwd);
-  const c = { env, opts, readable: readOnlyIo(realIo()) };
+  const c = { env, opts, paths, readable: readOnlyIo(realIo()) };
   Object.assign(c, { project: lazy(() => loaded(c)), shipped: lazy(() => contractOf(c, null).shipped.provides) });
-  return { here: paths && hereOf(paths), reads: () => bound(c, true), writes: () => bound(c, false), files: realIo(), at: (path) => resolve(opts.cwd, fromHome(path)), names: paths && namesAFolderOf(foldersOf(paths)), ships: (capability) => c.shipped().has(capability), door: opts.door, actor: opts.actor, now, engine: engineVersion() };
+  return { here: paths && hereOf(paths), reads: () => bound(c, true), writes: () => bound(c, false), files: realIo(), at: (path) => resolve(opts.cwd, fromHome(path)), ships: (capability) => c.shipped().has(capability), door: opts.door, actor: opts.actor, now, engine: engineVersion() };
 }
 
 // A shell reads `~` where a word begins, and leaves it alone behind `--output=`.
@@ -67,7 +68,33 @@ function checkoutAt(env, cwd) {
 
 const hereOf = (paths) => ({ name: basename(paths.root), key: paths.storeKey, identity: projectIdentity(paths), relationTo: (commit) => revisionRelation(paths.root, commit) });
 
-const foldersOf = (paths) => [...new Set([homedir(), paths.root, paths.repoRoot, paths.storeRoot, paths.storeBase].filter(Boolean).flatMap((p) => [p, physical(p)]))];
+// ---- what is this machine's alone, and stays on it -------------------------------------------------------------------
+
+const wherever = (...folders) => [...new Set(folders.filter(Boolean).flatMap((p) => [p, physical(p)]))];
+
+// Whoever uses it: their account, and the folder an account is given. A container may run as somebody no file of it names.
+function account() {
+  try { return userInfo().username; }
+  catch { return null; }
+}
+
+// Every machine known here: this one, and each one a run or a lesson says it happened on.
+const machines = (p, learn) => [hostname(), ...p.base.memory.runs(Infinity).map((r) => r.host), ...machinesOf(learn)];
+
+// The project says a name itself when a tracked file does, or is called by it. Asked only about a name some record says,
+// and while git cannot answer, the name is taken for a machine's.
+const saidBy = (source) => (name) => source.says(name) === true || (source.files() ?? []).some(namesOneOf([name]));
+
+const ownOf = ({ paths }, p, learn) => namesThisMachine({
+  folders: wherever(homedir(), paths.storeRoot, paths.storeBase),
+  homes: wherever(homedir()),
+  checkouts: wherever(paths.root, paths.repoRoot),
+  names: [account(), basename(homedir()), ...new Set(machines(p, learn).flatMap(hostNames))],
+  said: saidBy(p.source),
+});
+
+// Made when the first record is asked about: an import asks it of none.
+const namesOf = (...own) => ((asked) => (value) => asked()(value))(lazy(() => ownOf(...own)));
 
 const contractOf = (c, resolve) => depsOf(c.opts.pluginRoot, c.readable, resolve);
 
@@ -88,7 +115,7 @@ async function bound(c, preview) {
   const deps = { source: p.source, ...(preview ? { io: readOnlyIo(realIo(), (n) => notes.push(n.say)) } : {}) };
   const ctx = knowledgeContext(p.base, c.env, deps);
   const others = { arch: architectureContext(p.base, c.env, deps), eng: engineeringContext(p.base, c.env, deps), learn: learnContext(p.base, c.env, deps).learn };
-  return { providers: ownersOf(c, p, { ctx, ...others }), t: createTransfers(ctx.store.root, ctx.io), notes };
+  return { providers: ownersOf(c, p, { ctx, ...others }), t: createTransfers(ctx.store.root, ctx.io), notes, names: namesOf(c, p, others.learn) };
 }
 
 // In the order one needs the next: they are written in it, and taken back in its reverse.

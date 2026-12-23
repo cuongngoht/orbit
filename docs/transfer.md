@@ -29,8 +29,8 @@ is true because of **this machine or this person** is not, so it stays.
 | --- | --- |
 | facts, claims, gaps, lessons, the text of a playbook | how many sessions confirmed something, and on which machines |
 | the repository paths each was read from, and what those files hashed to | what a person approved, dismissed, switched on or off |
-| the commit it was read at, and how sure that machine was | registrations, activations, policies, limits |
-| | credentials, sign-ins, sessions, journals, absolute paths, user names |
+| the commit it was read at, how sure that machine was, and that a person there had said it (never who) | registrations, activations, policies, limits |
+| | credentials, sign-ins, sessions, journals, and what the machine, its folders and its user are called |
 
 So an import is a set of **candidates**. Each goes through the same door a new record on this machine goes through, and
 the part of Orbit that owns it decides what it is worth here.
@@ -181,13 +181,20 @@ its words may be what is wrong with it.
 
 | Reason | Where |
 | --- | --- |
-| holds a value shaped like a credential · names a folder of this machine · cites a path outside the repository · is larger than one record may be · holds characters a reader would not see · holds a text that could pass for Orbit's own words · breaks its owner's own rules · was left out by name (`--except`) | everywhere |
+| holds a value shaped like a credential · names a machine it was learned on, a folder there or its user · cites a path outside the repository · is larger than one record may be · holds characters a reader would not see · holds a text that could pass for Orbit's own words · breaks its owner's own rules · was left out by name (`--except`) | everywhere |
 | came from a host's own memory of a session | architecture, knowledge, engineering |
 | was read from this machine's stored configuration, and cites nothing in the repository | architecture |
 | is declared by an organisation or an extension, which the other machine needs for itself | knowledge |
 | is no gap any more · a person here dismissed it | gaps |
 | archived, switched off or quarantined here · still being evaluated · written for one task · a draft (`--drafts` takes it) | skills |
-| was contradicted since · gave way to a newer one · is about a machine · names a machine this project was tested on · is about records only this store keeps | lessons |
+| was contradicted since · gave way to a newer one · is about a machine · is about records only this store keeps | lessons |
+
+**Which names those are is known, not guessed**: this computer's, and every machine's that a test run or a lesson here says
+it happened on; your account's, and your home folder's; and your home, the store and the checkout as paths, however they
+are spelled (`~/work/product`, `C:\Users\you`, `/mnt/c/Users/you`, `%2Fhome%2Fyou`). A record that says one of them
+stays, and a branch called after one is not named in the file. The exception is a name the repository says itself: whoever
+has the repository has read it there. Any other name -- a customer's, a colleague's, a server's -- is a word like any
+other to Orbit, so look at what leaves before you send it to somebody (`list --only=…`).
 
 A lesson learned from runs says on which machines it was seen. Those names are taken out before it leaves (*stops at step 3,
 on another machine*). A sentence a **person** typed is never rewritten, so one that names a machine does not leave.
@@ -196,7 +203,8 @@ on another machine*). A sentence a **person** typed is never rewritten, so one t
 
 Whatever is asked for: credentials, tokens and sign-ins · approvals, decisions and policies · sessions, confirmations and
 journals · test runs, their evidence and the notes beside them · registrations and activations · installed tools, running
-processes and sandboxes. None of these is in a package.
+processes and sandboxes. No part of Orbit that keeps one of these is ever asked for it. What somebody wrote into a
+record's own sentence is another matter, and is looked for ([below](#trust-and-security)).
 
 ## Reading a comparison
 
@@ -346,11 +354,17 @@ stays in it as history, and a `.bak` beside a file may hold its previous version
   lines, or holds the placeholder Orbit's own commands name its folder by, is `INVALID`, so nothing in a package starts a
   line of its own in what Orbit prints. Read a package from somebody you would not take a patch from the way you would
   read that patch.
-- **Secrets are looked for on both sides.** Leaving, a record that holds something shaped like a credential stays, and is
-  never masked and sent. Arriving, such a record is `INVALID`. The value is printed in neither case. This is a search by
-  shape: it finds the shapes it knows ([`src/scrub.mjs`](../src/scrub.mjs)), and it is no reason to skip looking at
-  `list --only=…` before sending a file to somebody. `export --except=<id>` keeps back what you find there, and
-  says (STILL NAMED) when something that leaves still speaks of it, as a gap does of the claims it came from.
+- **Secrets are looked for on both sides, by their shape.** Leaving, a record that holds something shaped like a credential
+  stays, and is never masked and sent. Arriving, such a record is `INVALID`. The value is printed in neither case.
+  - *Found:* whatever Orbit masks in its own logs ([`src/scrub.mjs`](../src/scrub.mjs)) -- `password: …`,
+    `client_secret=…`, a bearer token, a connection string --, a private key, a password in an address, one told in a
+    sentence in English or Vietnamese (*the password is …*), a field called after a secret, and a token that looks drawn
+    at random, whoever issued it: measured, 88 to 100 in 100 of 22 characters or more, and 73 in 100 of 20.
+  - *Not found:* a token written in hexadecimal, which looks like every commit and digest here, and a password that is an
+    ordinary word.
+  - So it is no reason to skip looking at `list --only=…` before sending a file to somebody. `export --except=<id>` keeps
+    back what you find there, and says (STILL NAMED) when something that leaves still speaks of it, as a gap does of the
+    claims it came from.
 - **Two things take a person**, at a terminal, reading the plan and typing its id: another identity for the same project,
   and `--strategy=replace`. Everything else an agent may do, because nothing an import writes is believed, offered or run
   for having been imported.
@@ -364,8 +378,9 @@ on every machine, but for when it was made.
 format · formatVersion        "orbit-transfer", 1
 packageId                     pkg- and the first 12 characters of the content digest
 createdAt · engine            when, and by which version of Orbit
-project                       who it is about: a digest of the remote or the declared id, the first commits, the branch, the commit
-selection                     what was asked for
+project                       who it is about: a digest of the remote or the declared id, the first commits, the branch (unless it
+                              is called after its author), the commit
+selection                     what was asked for, of what is there
 categories.<name>             { schemaVersion, meta, entries: [{ id, digest, value, origin }] }
 manifest                      counts · what the destination has to bring itself · what stayed behind, by reason
 integrity                     sha256 · contentDigest · fileDigest · encryption: none · signature: none

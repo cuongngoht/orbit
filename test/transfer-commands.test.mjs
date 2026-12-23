@@ -13,7 +13,7 @@ import { opportunityId } from "../src/knowledge/opportunities.mjs";
 import { packageText, sealed } from "../src/transfer/package.mjs";
 import { COLUMNS } from "../src/transfer/vocab.mjs";
 import { GOOD, PLAYBOOK_ID, manifestFor } from "./fakes/playbook.mjs";
-import { asked as run, commandWorld, Died, diskOf, later, ownersOn, packageHolding, processOn } from "./fakes/transfer-world.mjs";
+import { REMOTE, asked as run, commandWorld, Died, diskOf, later, ownersOn, packageHolding, processOn } from "./fakes/transfer-world.mjs";
 
 const module = (name, statement, over = {}) => ({ kind: "module", key: `src/${name}`, statement, scope: [`src/${name}`], evidence: [{ orders: "src/orders/place.mjs", stock: "src/stock/reserve.mjs", billing: "src/billing/invoice.mjs" }[name]], source: "repository", confidence: "certain", ...over });
 
@@ -74,11 +74,11 @@ test("`list` says what could leave, what stays and why, and names each record of
   const { answer, says } = await asked(world, "list");
   assert.deepEqual(answer.categories.map((c) => c.category), ["vocabulary", "architecture", "knowledge", "gaps", "skills", "engineering", "lessons"]);
   assert.deepEqual(answer.categories.slice(1).map((c) => [c.leaves, c.stays.length]), [[1, 1], [1, 0], [0, 0], [0, 0], [0, 0], [0, 0]]);
-  assert.match(says, /STAYS [^]* Architecture facts: 1, and each names a folder of this machine\n/);
+  assert.match(says, /STAYS [^]* Architecture facts: 1, and each names a machine it was learned on, a folder there or its user\n/);
   assert.match(says, /NEVER +in a package, whatever is asked for:\n +credentials, tokens and sign-ins · approvals, decisions and policies/);
   assert.doesNotMatch(says, /RECORDS/);
   const one = await asked(world, "list", "--only=architecture");
-  assert.match(one.says, /RECORDS +Architecture facts:\n +arch-module-[0-9a-f]+ {2}Orders are placed here\n +arch-module-[0-9a-f]+ {2}stays: it names a folder of this machine/);
+  assert.match(one.says, /RECORDS +Architecture facts:\n +arch-module-[0-9a-f]+ {2}Orders are placed here\n +arch-module-[0-9a-f]+ {2}stays: it names a machine it was learned on, a folder there or its user/);
   assert.doesNotMatch(JSON.stringify(one.answer), /alice/, "what stays is named by its id, never by its words");
   assert.equal(bytes(disk), before);
 });
@@ -200,6 +200,26 @@ test("a package that cannot be written whole is not written at all", async () =>
   }
 });
 
+test("40: a branch somebody named after themselves stays, and the commit says which tree this was", async () => {
+  const branched = (branch) => commandWorld(taught(), { here: { identity: { bound: REMOTE, remote: REMOTE, lineage: [], commit: "abcdef1".padEnd(40, "0"), branch } }, names: (value) => JSON.stringify(value ?? "").includes("alice") });
+  const sentFrom = async (branch) => ((world) => run(world, "export", "--all", "--apply").then(({ answer }) => JSON.parse(world.files.read(answer.path)).project))(branched(branch));
+  assert.deepEqual(await sentFrom("release/2"), { bound: REMOTE, remote: REMOTE, lineage: [], commit: "abcdef1".padEnd(40, "0"), branch: "release/2" });
+  assert.deepEqual(Object.keys(await sentFrom("alice/refund-fix")).sort(), ["bound", "commit", "lineage", "remote"]);
+});
+
+test("40: a playbook asked for by name that stays is not named in the file as having been asked for", async () => {
+  const disk = taught();
+  const { store } = ownersOn(disk);
+  for (const [name, text] of [["SKILL.md", GOOD], ["manifest.json", JSON.stringify({ ...manifestFor(), engine: ">=0.6.0" })]]) disk.write(`${store.draftDir(PLAYBOOK_ID)}/${name}`, text);
+  const world = commandWorld(disk);
+  const told = async (...words) => ((r) => JSON.parse(disk.read(r.answer.path)).selection)(await run(world, "export", "--only=knowledge", ...words, "--apply"));
+  const [here] = manifestFor().provides;
+  assert.deepEqual(await told(`--skill=${PLAYBOOK_ID}`, "--drafts"), { only: ["knowledge", "skills"], drafts: true, skills: [PLAYBOOK_ID] });
+  assert.deepEqual(await told(`--skill=${PLAYBOOK_ID}`), { only: ["knowledge", "skills"], skills: [] }, "a draft stays, and is only counted");
+  assert.deepEqual(await told(`--provides=${here}`, "--drafts"), { only: ["knowledge", "skills"], drafts: true, provides: [here] });
+  assert.deepEqual(await told(`--provides=${here}`), { only: ["knowledge", "skills"], provides: [] });
+});
+
 test("nothing to export is said for what it is: nothing here, or nothing of it that may leave", async () => {
   const bare = commandWorld(diskOf());
   const look = await asked(bare, "export", "--all");
@@ -207,7 +227,7 @@ test("nothing to export is said for what it is: nothing here, or nothing of it t
   assert.match((await refusal(bare, "export", "--all", "--apply")).says, /keeps nothing of what was asked for yet/);
   const kept = commandWorld(taught(), { names: () => true });
   const found = await refusal(kept, "export", "--all", "--apply");
-  assert.deepEqual([found.code, /Architecture facts: 1, and each names a folder of this machine; Knowledge claims: 1/.test(found.says)], ["NOTHING_TO_EXPORT", true], found.says);
+  assert.deepEqual([found.code, /Architecture facts: 1, and each names a machine it was learned on, a folder there or its user; Knowledge claims: 1/.test(found.says)], ["NOTHING_TO_EXPORT", true], found.says);
 });
 
 // Every gap here says the same of another capability: the text of the file is as long as no file may be, and little else is.

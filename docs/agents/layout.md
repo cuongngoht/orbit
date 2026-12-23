@@ -123,7 +123,8 @@ src/memory/    the run ledger + the notes + a run's EVIDENCE: three rooms in the
                taken over by the first one here that sees the same) · journal.mjs `readOnce`, a journal
                read once a process and again only when it has grown
 src/portable.mjs  a LEAF (0.7.0, ADR 0066): what a record carries when it came from another machine -- its `origin`,
-               its revision -- and the eleven STATES one that arrives may be in. Read by the owners that say
+               its revision -- the eleven STATES one that arrives may be in, and whether a text says one of a list
+               of names (`namesOneOf`: a machine's, its user's). Read by the owners that say
                them and by src/transfer/, which carries their records; it imports hash and errors
 src/hash.mjs · src/quote.mjs · src/freshness.mjs · src/tokens.mjs   four more LEAVES: the one
                hash, the one door free text comes through, the one answer to "has the tree moved
@@ -847,7 +848,8 @@ src/transfer/  (0.7.0, ADR 0066) WHAT A PROJECT LEARNED, on another machine. It 
                `store/{atomic,lines,id,lock}` (test/transfer-boundary.test.mjs). vocab.mjs (the FORMAT, LIMITS, MATCHES,
                STRATEGIES, the journal's LINES and STAGES) · providers.mjs (the CONTRACT a category is served through, and
                HELD, what a record is held to on BOTH sides) · guard.mjs (a file as somebody else's: size before reading,
-               depth before parsing, the one canonical spelling, paths) · package.mjs (the `.orbit` document, its digests) ·
+               depth before parsing, the one canonical spelling, paths; and what a value may not hold: a credential by its
+               shape, Orbit's own voice, the name of a machine, its folders or its user) · package.mjs (the `.orbit` document, its digests) ·
                identity.mjs (is this package about this project, and who has to say so when that is not certain) · request.mjs
                (a command's flags; one nobody declared is refused) · gather.mjs + export.mjs (what leaves; read back before
                it has its name) · graph.mjs (what needs what, circles, what the destination provides) · plan.mjs (states

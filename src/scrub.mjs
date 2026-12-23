@@ -23,8 +23,9 @@
 // `pat` (a personal access token) and `credential` joined in 1.6.0, with the
 // project-report connections: `GITHUB_PAT`, `ado_pat` and `credential` are how
 // such a key is actually spelled, and the boundary below keeps `path` and
-// `patch` out of it.
-const SECRET_WORDS = "bearer|authorization|api[-_ ]?key|password|pwd|secret|token|pat|credentials?";
+// `patch` out of it. A password has its Vietnamese word too (0.7.0), with its
+// marks or typed without them.
+const SECRET_WORDS = "bearer|authorization|api[-_ ]?key|password|pwd|secret|token|pat|credentials?|m[ậa]t[-_ ]?kh[ẩa]u";
 
 // `basic` comes BEFORE `named`: "Authorization: Basic <base64>" otherwise has
 // its first word masked by `named` and its base64 -- the credential itself --
@@ -41,6 +42,10 @@ export const SECRETS = [
   // inside `GITHUB_PAT`. A shell dump or an error quoting an env line is the
   // likeliest way a token reaches a log.
   { name: "assign", re: /\b([A-Z][A-Z0-9_]*(?:PAT|TOKEN|SECRET|PASSWORD|PWD|API_?KEY|CREDENTIALS?))\s*=\s*(?!\[redacted\])[^\s,;"'}]+/g, as: "$1=[redacted]" },
+  // The same word at the end of any longer name, `client_secret=…` and `db_password: …`: a key is asked this way already
+  // (SECRET_NAME below), and a sentence says the name as the key spells it. A quoted value only where it closes on its
+  // line: one still open is `named`'s to hold back (openSecretLine).
+  { name: "joined", re: new RegExp(`(?<=[a-z0-9]_)(${SECRET_WORDS})\\b["']?\\s*[:=]\\s*(?!\\[redacted\\])(?:"[^"\\n]*"|'[^'\\n]*'|[^\\s,;"'}]+)`, "gi"), as: "$1=[redacted]" },
   { name: "conn", re: /\b(Server|Data Source|User ID|Uid|Pwd|Password)=[^;\s]+/gi, as: "$1=[redacted]" },
   // Anchored at the start of a run of the characters a local part may hold: a leftmost match begins there anyway, so what
   // is masked is unchanged, and a long run with no `@` in it (a token, a base64 blob) is tried once instead of from every

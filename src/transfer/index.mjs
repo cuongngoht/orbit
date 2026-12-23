@@ -7,11 +7,11 @@
 // `world` is what a composition root binds, once per command (skills/orbit-transfer/bind.mjs transferWorld):
 //
 //   here              the checkout it was asked in: { name, key, identity, relationTo(commit) } -- null outside one
-//   reads()           -> { providers, t, notes }: every owner and the room, on a disk nothing can write to; `notes` is what
-//                     an owner could not read as it was asked
+//   reads()           -> { providers, t, notes, names }: every owner and the room, on a disk nothing can write to; `notes`
+//                     is what an owner could not read as it was asked, and `names(value)` whether a value names a machine
+//                     known here, a folder of this one or its user (src/transfer/guard.mjs namesThisMachine)
 //   writes()          -> { providers, t }: the same, writing
 //   files, at(path)   the disk a person's own file is on, and where a word of theirs points
-//   names(value)      whether a value names a folder of this machine
 //   ships(capability) whether every machine with Orbit on it has that
 //   door, actor(planId, preview)   who asks, and -- once a person has to -- what this could establish about them
 //   now(), engine

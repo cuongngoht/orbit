@@ -12,6 +12,7 @@ import { dirname, join } from "node:path";
 import { Blocked, Refused } from "../errors.mjs";
 import { canonicalJson, short } from "../hash.mjs";
 import { physical, repositoryAt } from "../project/boundary.mjs";
+import { present } from "../portable.mjs";
 import { moveRetried } from "../store/atomic.mjs";
 import { newId } from "./apply.mjs";
 import { excludedCounts, gathered, reasonSays } from "./gather.mjs";
@@ -29,8 +30,8 @@ export function atHome(world) {
 // somebody who carries the file away should know that there was more.
 async function leaving(world, { asked }) {
   const here = atHome(world);
-  const { providers, t, notes } = await world.reads();
-  return { here, providers, packages: t.packages, asked, found: gathered(providers, asked, world.names), unreadable: [...new Set(notes)] };
+  const { providers, t, notes, names } = await world.reads();
+  return { here, providers, packages: t.packages, asked, names, found: gathered(providers, asked, names), unreadable: [...new Set(notes)] };
 }
 
 // ---- what there is -----------------------------------------------------------------------------------------------------
@@ -61,14 +62,23 @@ export async function exporting(world, request) {
 
 async function packed(world, request) {
   const x = await leaving(world, request);
-  const text = packageText(sealed({ project: x.here.identity, selection: toldOf(x.asked), categories: x.found.categories, requires: x.found.requires, excluded: excludedCounts(x.found.excluded), createdAt: world.now(), engine: world.engine }));
+  const text = packageText(sealed({ project: projectSaid(x), selection: askedSaid(x), categories: x.found.categories, requires: x.found.requires, excluded: excludedCounts(x.found.excluded), createdAt: world.now(), engine: world.engine }));
   const made = { ...x, request, text, bytes: Buffer.byteLength(text), doc: held(text) };
   return { ...made, records: Object.values(made.doc.manifest.counts).reduce((n, count) => n + count, 0), place: placeOf(world, made) };
 }
 
-// What was asked for is said in the file. What was asked to stay is only counted there: a name that was left out and
-// written down beside it is not left out.
-const toldOf = ({ except, ...selection }) => selection;
+// A branch is called whatever whoever made it called it, and often after themselves: one that says whose machine this is
+// stays, and the commit says as well which tree this was read from.
+const projectSaid = ({ here, names }) => ({ ...here.identity, branch: names(here.identity.branch) ? null : here.identity.branch });
+
+// What was asked for is said in the file, for what of it is there. What stayed is only counted, whether it was asked to
+// stay or could not leave: a name that was left out and written down beside it is not left out.
+const askedSaid = ({ asked: { except, skills, provides, ...selection }, providers, found }) => ((went) => present({ ...selection, skills: skills?.filter(went), provides: provides?.filter(went) }))(among(providers, found));
+
+function among(providers, found) {
+  const went = new Set(providers.flatMap((p) => (found.categories[p.category]?.entries ?? []).flatMap((e) => [e.id, ...(p.offers?.(e.value) ?? []).map((o) => o.id)])));
+  return (word) => went.has(word.split(":")[0]);
+}
 
 // Opened the way the other machine will open it, before anybody is told it is there.
 function held(text) {

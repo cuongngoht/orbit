@@ -43,7 +43,7 @@ const SNIFF = 8000;
 // evidence about. `dirty` means only what the index cannot see: an unstaged edit or an untracked file.
 export function createFrontend(roots, exec = execFileSync, { staged = false } = {}) {
   const root = roots.find((r) => existsSync(r)) ?? null;
-  const git = (args, max, emptyOn) => (root ? ran(root, args, exec, max, emptyOn) : null);
+  const git = (args, max, answers) => (root ? ran(root, args, exec, max, answers) : null);
   return { root, commit: () => trimmed(staged ? git(["write-tree"]) : git(["rev-parse", "--short", "HEAD"])), branch: () => trimmed(git(["rev-parse", "--abbrev-ref", "HEAD"])), ...tree(git, staged) };
 }
 
@@ -69,6 +69,7 @@ const tree = (git, staged = false) => ({
   read: (rel) => source(git(["show", `${staged ? ":0" : "HEAD"}:${slashes(rel)}`], MAX_FILE)),
   fingerprints: (scopes) => fingerprintsOf(git, scopes, staged),
   search: (pattern) => searched(git(["grep", "-I", "--cached", "--full-name", "-n", "-E", pattern, "--", "."], MAX_LIST, NO_MATCH)),
+  says: (word) => told(git(["grep", "-I", "--cached", "-q", "-i", "-w", "-F", "-e", word, "--", "."], MAX_FILE, NOT_SAID)),
   changed: (from) => nulList(git(["diff", "--name-only", "-z", `${from}..HEAD`, "--", "."], MAX_LIST)),
 });
 
@@ -82,14 +83,19 @@ export function gitlinks(root, exec = execFileSync) {
 
 // `git grep` exits 1 for "nothing matched", which is an ANSWER and not a
 // failure. Every other non-zero status stays null, so "no imports anywhere" and
-// "this is not a checkout" remain two different things.
-const NO_MATCH = 1;
+// "this is not a checkout" remain two different things. Asked only WHETHER a word
+// is said (`says`, -q), git stops at the first line that says it and prints
+// nothing either way, so there the status is the whole answer.
+const NO_MATCH = { 1: "" };
+const NOT_SAID = { 1: "no" };
 
-function ran(root, args, exec, max, emptyOn) {
+const told = (out) => (out === null ? null : out !== NOT_SAID[1]);
+
+function ran(root, args, exec, max, answers = {}) {
   try {
     return exec("git", ["-C", root, ...args], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"], timeout: GIT_TIMEOUT_MS, maxBuffer: max ?? MAX_FILE });
   } catch (e) {
-    return e?.status === emptyOn ? "" : null;
+    return answers[e?.status] ?? null;
   }
 }
 

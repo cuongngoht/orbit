@@ -6,6 +6,7 @@ import { spawnSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
+import { createSourceTree } from "../src/frontend/composite.mjs";
 import { createFrontend } from "../src/frontend/index.mjs";
 import { sha } from "../src/hash.mjs";
 import { sealed } from "./home.mjs";
@@ -133,4 +134,22 @@ test("a search that matches nothing answers an empty list; only a search that co
   assert.deepEqual(source.search("createOrder").map((h) => [h.path, h.line]), [["src/orders.mjs", 1]]);
   assert.deepEqual(source.search("notAnywhereInThisTree"), [], "nothing matched is an answer");
   assert.equal(createFrontend([join(dir, "missing")]).search("createOrder"), null, "no checkout to ask is not one");
+});
+
+test("whether the project says a word is a yes or a no -- in any case, whole, and taken as it is written", (t) => {
+  const dir = repository(t, { "README.md": "Ask Alice.Nguyen about --refunds\n", "sub/app.mjs": "// kiosk-berlin\n" });
+  writeFileSync(join(dir, "notes.txt"), "only on this disk: laptop-a\n");
+  const source = createFrontend([dir]);
+  assert.deepEqual(["alice.nguyen", "ALICE", "--refunds", "kiosk-berlin"].map(source.says), [true, true, true, true]);
+  assert.deepEqual(["alic", "aliceXnguyen", ".*", "laptop-a"].map(source.says), [false, false, false, false], "part of a word, a pattern, and what nobody committed are not said");
+  assert.equal(createFrontend([join(dir, "sub")]).says("alice"), false, "a root that is a folder of the repository answers for itself");
+  assert.equal(createFrontend([join(dir, "missing")]).says("alice"), null, "and nobody to ask is no answer");
+});
+
+test("a project of several checkouts says what any one of them says, and is not known to say nothing while one cannot be asked", (t) => {
+  const [app, worker] = [repository(t, { "a.md": "alice\n" }), repository(t, { "b.md": "bob\n" })];
+  const both = createSourceTree([app, worker]);
+  assert.deepEqual(["alice", "bob", "carol"].map(both.says), [true, true, false]);
+  rmSync(join(worker, ".git"), { recursive: true });
+  assert.deepEqual([both.says("alice"), both.says("carol")], [true, null]);
 });

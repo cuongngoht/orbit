@@ -7,15 +7,16 @@
 //   the keys    none that a JavaScript object answers to by itself
 //   the paths   relative to the repository, with forward slashes, and never climbing out of it
 //   the values  nothing shaped like a credential, nothing that would show as something else than it is, or as Orbit's own
-//               words, and on the way out nothing naming a folder of this machine
+//               words, and on the way out nothing naming a machine it was learned on, a folder there or its user
 //
 // A refusal says which rule and where, and never repeats what it found: the reader of an error is a terminal, a log and
 // sometimes a model, and a hostile file's words belong in none of them.
 import { PLACEHOLDERS } from "../engined.mjs";
 import { Refused } from "../errors.mjs";
 import { canonicalJson } from "../hash.mjs";
+import { literally, namesOneOf } from "../portable.mjs";
 import { printable, severalLines, unseen } from "../printable.mjs";
-import { SECRETS } from "../scrub.mjs";
+import { SECRETS, SECRET_NAME } from "../scrub.mjs";
 import { LIMITS } from "./vocab.mjs";
 
 export const refused = (code, says) => Object.assign(new Refused(says), { code });
@@ -114,21 +115,6 @@ export const unsafePath = (path) => PATH_RULES.some((rule) => rule(path));
 
 // ---- the values --------------------------------------------------------------------------------------------------
 
-// The shapes src/scrub.mjs masks, less the two that are not credentials: an address names a person, and a long run of
-// hex is what every commit and digest in a package looks like. Two more are refused here and masked nowhere, because
-// neither has a line to mask: a private key's block, and an address with a password inside it.
-const NOT_CREDENTIALS = new Set(["upn", "blob"]);
-
-const CREDENTIAL_BLOCKS = [/-----BEGIN [A-Z ]*PRIVATE KEY-----/, /:\/\/[^\s/:@]+:(?!\[redacted\])[^\s/@]+@/];
-
-const MASKS = SECRETS.filter((s) => !NOT_CREDENTIALS.has(s.name));
-
-// Asked of what a shape MATCHED, never as "would masking change it": `Password=[redacted]` is a mask already, and the
-// next pass would only spell it another way.
-const IS_A_MASK = /\[(redacted|token)\]$/;
-
-const credential = (text) => CREDENTIAL_BLOCKS.some((re) => re.test(text)) || MASKS.some((m) => [...text.matchAll(m.re)].some(([found]) => !IS_A_MASK.test(found)));
-
 // Every string in a value, its keys included: a credential typed as a key is still one.
 export function stringsOf(value) {
   if (typeof value === "string") return [value];
@@ -136,7 +122,65 @@ export function stringsOf(value) {
   return isObject(value) ? Object.entries(value).flatMap(([k, v]) => [k, ...stringsOf(v)]) : [];
 }
 
-export const secretShaped = (value) => stringsOf(value).some(credential);
+// SHAPED LIKE A CREDENTIAL, asked four ways. By the shapes src/scrub.mjs masks, less the two that are not credentials: an
+// address names a person, and a long run of hex is what every commit and digest in a package looks like. By four more,
+// refused here and masked nowhere, because a log is masked to be read on and a file that is carried away is not. By its
+// look, for a token nobody named (looksIssued). And as a name beside its value, which neither of them says alone.
+//
+// What none of the four can tell is said where a person decides what to send (docs/transfer.md): a token in hexadecimal
+// looks like a commit, and a password that is a word looks like one.
+const NOT_CREDENTIALS = new Set(["upn", "blob"]);
+
+const MASKS = SECRETS.filter((s) => !NOT_CREDENTIALS.has(s.name));
+
+// Asked of what a shape MATCHED, never as "would masking change it": `Password=[redacted]` is a mask already, and the
+// next pass would only spell it another way.
+const IS_A_MASK = /\[(redacted|token)\]$/;
+
+const masked = (text) => MASKS.some((m) => [...text.matchAll(m.re)].some(([found]) => !IS_A_MASK.test(found)));
+
+// What somebody types to be hard to guess: letters with a digit among them, which is no word of a sentence. Looked for a
+// little way in and no further, so that a text saying `key=` ten thousand times is not read ten thousand times.
+const TYPED = "(?=\\S{0,64}[0-9])(?=\\S{0,64}[A-Za-z])[^\\s\"'`,;()<>]{6,}";
+
+const PASSWORD = "(?<![\\p{L}\\p{N}])(?:pass(?:word|code|phrase)|pwd|m[ậa]t kh[ẩa]u)";
+
+const SHAPES = [
+  /-----BEGIN [A-Z ]*PRIVATE KEY-----/,
+  /:\/\/[^\s/:@]+:(?!\[redacted\])[^\s/@]+@/,
+  new RegExp(`(?:access|account|encryption|private|secret|signing)[-_ ]?key["']?\\s*[:=]\\s*["']?${TYPED}`, "i"),
+  new RegExp(`${PASSWORD}(?: (?:for|of|on|in|to|cho|của)(?: \\S+){1,3})? (?:is|was|là) ["'\`]?${TYPED}`, "iu"),
+];
+
+const credential = (text) => masked(text) || SHAPES.some((shape) => shape.test(text)) || looksIssued(text);
+
+const ALL_TYPED = new RegExp(`^${TYPED}$`);
+
+const named = (value) => isObject(value) && Object.entries(value).some(([k, v]) => (typeof v === "string" ? SECRET_NAME.test(k) && ALL_TYPED.test(v) : named(v)));
+
+export const secretShaped = (value) => named(value) || stringsOf(value).some(credential);
+
+// A token somebody was ISSUED, by looking drawn at random, whoever issued it: in a word, a name or a version, letters and
+// digits come in stretches, and drawn at random they change places every other character. Measured over seven million
+// words of documentation it takes about a hundred for one, and nearly every one of those is an opaque id.
+const RUNS = /[A-Za-z0-9_+/-]{16,}/g;
+
+const DIGEST = /^(?:0x)?(?:[0-9a-f]+|[0-9A-F]+)$/;
+
+const STRETCH = /[0-9]+|[A-Z]?[a-z]+|[A-Z]+(?![a-z])|[A-Z]/g;
+
+const turnsIn = (part) => (part.match(/(?<=[0-9])[A-Za-z]|(?<=[A-Za-z])[0-9]/g) ?? []).length;
+
+// `parts` are the pieces of one run that are neither short nor a digest.
+const DRAWN = [
+  (parts) => ((all) => all.length >= 16 && all.length < 2.2 * parts.reduce((n, p) => n + p.match(STRETCH).length, 0))(parts.join("")),
+  (parts) => parts.some((p) => p.length >= 16 && turnsIn(p) >= 4),
+  (parts) => parts.some((p) => /^[A-Z0-9]{20,}$/.test(p) && turnsIn(p) >= 2),
+];
+
+const partsOf = (run) => run.split(/[^A-Za-z0-9]+/).filter((p) => p.length >= 6 && !DIGEST.test(p));
+
+export const looksIssued = (text) => (text.match(RUNS) ?? []).map(partsOf).some((parts) => DRAWN.some((looks) => looks(parts)));
 
 // Text a terminal would obey, or that shows something else than it says: an escape sequence, a character that reorders
 // what follows it, one that is not seen at all, half of one, which no file can keep. A line that ends the way another
@@ -148,14 +192,51 @@ export const unprintable = (value) => stringsOf(value).some((s) => printable(s) 
 // is filled in on the way out (src/engined.mjs) and would make of a sentence a command that runs.
 export const speaksAsOrbit = (value) => stringsOf(value).some((s) => severalLines(s) || PLACEHOLDERS.some((word) => s.includes(word)));
 
-const slashes = (text) => text.replace(/\\/g, "/").toLowerCase();
+// ---- what is this machine's alone ----------------------------------------------------------------------------------
 
-const literally = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+// Handed in by the composition root, and never a guess at what one looks like: `/home/orders` is a page of somebody's
+// product.
+//
+//   namesThisMachine({ folders, homes, checkouts, names, said }) -> (value) => does it name one
+//     folders     the home, the store          homes   where a shell's own word for a home stands for one
+//     checkouts   a folder too, and under a home known by that word as well
+//     names       of its user, and of every machine known here; `said(name)` is whether the project says one itself
+//                 (src/portable.mjs)
+export function namesThisMachine({ folders = [], homes = [], checkouts = [], names = [], said }) {
+  const [every, theirs, under] = [[...folders, ...checkouts], checkouts, homes].map((list) => list.map(plain).map(slashed));
+  const [inside, spoken] = [startsInOneOf(spelled(every, theirs, under)), namesOneOf(names, said)];
+  return (value) => stringsOf(value).map(plain).some((text) => inside(text) || spoken(text));
+}
 
-// `folders` are this machine's own -- the home, the checkout, the store -- handed in by the composition root. Never a
-// guess at what a home folder looks like: `/home/orders` is a page of somebody's product. And only as a path that
-// STARTS there: `src/home/alice.ts` is a file of the repository, whoever is signed in.
-export function namesAFolderOf(folders) {
-  const mine = folders.map(slashes).filter((f) => f.length > 3).map((f) => new RegExp(`(?<![a-z0-9_.-])${literally(f)}(?![a-z0-9_-])`));
-  return (value) => stringsOf(value).some((s) => /[\\/]/.test(s) && mine.some((re) => re.test(slashes(s))));
+// A text as it reads once every address in it is spelled out -- twice, for one inside another -- and every accent is part
+// of its letter.
+const plain = (text) => spelledOut(spelledOut(text)).normalize("NFC");
+
+const spelledOut = (text) => text.replace(/(?:%[0-9a-f]{2})+/gi, decodedOr);
+
+// An address in bytes of some other alphabet still spells its slashes and its plain letters the way every one does.
+function decodedOr(bytes) {
+  try { return decodeURIComponent(bytes); }
+  catch { return bytes.replace(/%[0-7][0-9a-f]/gi, (byte) => decodeURIComponent(byte)); }
+}
+
+const slashed = (text) => text.replace(/[\\/]+/g, "/").toLowerCase();
+
+// A drive by its letter, and as Git's shell, Linux on Windows and Cygwin each mount it.
+const DRIVES = [(d) => `${d}:/`, (d) => `/${d}/`, (d) => `/mnt/${d}/`, (d) => `/cygdrive/${d}/`];
+
+const ON_A_DRIVE = /^(?:([a-z]):|\/(?:mnt\/|cygdrive\/)?([a-z]))\/(.+)$/;
+
+const onDrives = (folder) => ((m) => (m ? DRIVES.map((on) => on(m[1] ?? m[2]) + m[3]) : [folder]))(ON_A_DRIVE.exec(folder));
+
+const HOMES = ["~", "$home", "${home}", "%userprofile%", "$env:userprofile"];
+
+const underHomes = (checkout, homes) => homes.filter((home) => checkout.startsWith(`${home}/`)).flatMap((home) => HOMES.map((word) => word + checkout.slice(home.length)));
+
+const spelled = (folders, checkouts, homes) => [...new Set([...folders.filter((f) => f.length > 3).flatMap(onDrives), ...checkouts.flatMap((c) => underHomes(c, homes))])];
+
+// Only as a path that STARTS there: `src/home/alice.ts` is a file of the repository, whoever is signed in.
+function startsInOneOf(folders) {
+  const mine = new RegExp(`(?<![a-z0-9_.-])(?:${folders.map(literally).join("|")})(?![a-z0-9_-])`);
+  return (text) => folders.length > 0 && /[\\/]/.test(text) && mine.test(slashed(text));
 }

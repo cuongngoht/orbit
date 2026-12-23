@@ -131,7 +131,7 @@ export async function worked(machine) {
   return machine;
 }
 
-const roomIn = (machine) => join(machine.store, readdirSync(machine.store).find((name) => name.startsWith("repo-") || name.startsWith("prj-") || !["control", "state"].includes(name)));
+export const roomIn = (machine) => join(machine.store, readdirSync(machine.store).find((name) => name.startsWith("repo-") || name.startsWith("prj-") || !["control", "state"].includes(name)));
 
 function learned(machine) {
   const at = machine.git("rev-parse", "--short", "HEAD");

@@ -7,7 +7,7 @@ import { join } from "node:path";
 import { after, test } from "node:test";
 import { Refused } from "../src/errors.mjs";
 import { factState, measure, scopeState } from "../src/freshness.mjs";
-import { STATES, breaks, byId, carriedOf, isImported, leftAlone, listed, originOf, revisionOf, rivalOf, stateRow, weighed } from "../src/portable.mjs";
+import { STATES, breaks, byId, carriedOf, hostNames, isImported, leftAlone, listed, namesOneOf, originOf, revisionOf, rivalOf, stateRow, weighed } from "../src/portable.mjs";
 import { readOnlyIo } from "../src/store/guard.mjs";
 import { realIo } from "../src/store/io.mjs";
 import { memorySource } from "./fakes/source.mjs";
@@ -140,4 +140,14 @@ test("37: a preview's io reads, and refuses every other thing the real one can d
   assert.deepEqual(noted, [{ kind: "seen" }]);
   assert.deepEqual(readdirSync(temp), ["kept.txt"]);
   assert.equal(io.read(file), "as it was");
+});
+
+// ---- the names of a machine and of whoever uses it -------------------------------------------------------------------
+
+test("a name is found as a word of its own, in any case, and never one every machine has or one of two letters", () => {
+  const says = namesOneOf(["cuong.ngo", "Nguyễn", "kiosk-7", "root", "localhost", "localhost.localdomain", "vm", "10.0.0.1", "", null, undefined]);
+  for (const text of ["ask cuong.ngo", "CORP\\CUONG.NGO", "nguyễn/refund", "kiosk-7's disk", "kiosk-7-old"]) assert.equal(says(text), true, text);
+  for (const text of ["cuong ngo", "Nguyễna", "kiosk-77", "the root module on localhost", "a vm", "at 10.0.0.1", "localhost.localdomain", ""]) assert.equal(says(text), false, text);
+  assert.equal(namesOneOf([])("anything"), false);
+  assert.deepEqual([hostNames("kiosk.local"), hostNames("kiosk"), hostNames(null)], [["kiosk.local", "kiosk"], ["kiosk", "kiosk"], [null, ""]]);
 });

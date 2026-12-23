@@ -46,14 +46,14 @@ const CAPABILITY = new RegExp(CAPABILITY_ID.source.toLowerCase());
 export function derive(claims, ask, parts, status = {}) {
   const state = started(claims, ask, parts, status);
   walk(state);
-  return finished(state, interpreted(parts, [...new Map(state.walked.map((c) => [c.id, c])).values()], ask, state.info));
+  return finished(state, interpreted(parts, [...state.walked.values()], ask, state.info));
 }
 
 function started(claims, ask, parts, status) {
   const rows = graded(ownFirst(claims), ask, parts, status);
   const subjects = subjectsOf(claims, ask);
   const queue = subjects.map((s) => ({ node: s, depth: 0, nodes: [s], context: ask.context ?? {}, conditional: false, tier: "rule", path: [], proves: { subject: s }, session: false }));
-  return { ask, parts, rows, info: new Map(rows.map((r) => [r.claim.id, r])), subjects, queue, visits: 0, needs: [], walked: [], consequences: new Map(), uninterpreted: new Set(), unresolvable: [], cycles: [], dropped: [], truncated: false };
+  return { ask, parts, rows, info: new Map(rows.map((r) => [r.claim.id, r])), subjects, queue, visits: 0, needs: [], walked: new Map(), consequences: new Map(), uninterpreted: new Set(), unresolvable: [], cycles: [], dropped: [], truncated: false };
 }
 
 // Where the walk starts: what the task names outright, the concepts every token
@@ -81,7 +81,7 @@ const nextIn = (queue) => queue.splice(Math.max(0, queue.findIndex((item) => !is
 
 function visit(state, item) {
   const groups = settle(state.rows.filter((r) => r.claim.subject === item.node && r.grade !== "excluded"), state.ask.context ?? {});
-  state.walked.push(...groups.flatMap((g) => g.rows.map((r) => r.claim)));
+  for (const { claim } of groups.flatMap((g) => g.rows)) state.walked.set(claim.id, claim);
   for (const r of groups.flatMap(followedIn)) STEPS.find((s) => s.when(r)).apply(state, item, r);
 }
 

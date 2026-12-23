@@ -225,6 +225,27 @@ test("at most 40 items, ordered by class and then by evidence weight, with the r
 
 // ---- freshness ------------------------------------------------------------------------------------------------------
 
+test("a path ten thousand records cite is one item that counts them all, found as quickly as any", () => {
+  const knowledge = Array.from({ length: 10000 }, (_, i) => ({ id: `k-${i}`, subject: "ledger", object: `part-${i}`, paths: ["src/db/pool.mjs"] }));
+  const began = performance.now();
+  const listing = relevanceOf({ task: TASK, tree, architecture: ARCHITECTURE, knowledge: [...knowledge, ...knowledge] });
+  const states = Object.fromEntries(knowledge.map((c) => [`knowledge:${c.id}`, "fresh"]));
+  assert.deepEqual([weightOf(byRef(listing)["file:src/db/pool.mjs"]), basisOf(listing).filter((b) => b.owner === "knowledge").length, freshened(listing, states).relevant.length], [10000, 10000, listing.items.length]);
+  assert.ok(performance.now() - began < 3000);
+});
+
+test("what a package brought fills what is left of the list, and takes no place from what this machine's own records give", () => {
+  const files = Array.from({ length: 120 }, (_, i) => `src/f${String(i).padStart(3, "0")}.mjs`);
+  const cites = (path, i, more = {}) => ({ id: `k-${i}${more.origin ? "x" : ""}`, subject: "ledger", object: `part-${i}`, paths: [path], ...more });
+  const brought = [0, 1, 2].flatMap((n) => files.slice(0, 80).map((path, i) => cites(path, `${n}${i}`, { origin: { package: "pkg-1" } })));
+  const refs = (knowledge) => relevanceOf({ task: "rotate the vault key", tree: treeOf(files), knowledge }).items.map((i) => i.ref);
+  const mine = files.slice(90, 120).map(cites);
+  const both = refs([...brought, ...mine]);
+  assert.deepEqual([both.length, refs(mine).every((ref) => both.includes(ref)), both.filter((ref) => ref < "src/f080").length], [RELEVANCE_LIMIT, true, 10]);
+  assert.equal(refs(brought).length, RELEVANCE_LIMIT, "and where nothing here speaks, it is the list");
+  assert.deepEqual(relevanceOf({ task: "rotate the vault key", tree: treeOf(files), knowledge: [...brought, ...mine] }).total, 110, "all of it counted");
+});
+
 test("freshness is the least fresh of what an item rests on -- each record measured on its own, never one HEAD for all", () => {
   const listing = relevanceOf({ task: TASK, tree, architecture: ARCHITECTURE });
   const basis = basisOf(listing);
@@ -292,7 +313,7 @@ test("src/context imports only leaves: no owner is reached from here -- the comp
   const dir = new URL("../src/context/", import.meta.url);
   for (const file of readdirSync(dir).filter((f) => f.endsWith(".mjs"))) {
     const text = readFileSync(new URL(file, dir), "utf8");
-    for (const spec of specifiersOf(text)) assert.match(spec, /^(\.\/[a-z-]+\.mjs|\.\.\/(tokens|printable|scrub|errors)\.mjs)$/, `src/context/${file} imports ${spec}`);
+    for (const spec of specifiersOf(text)) assert.match(spec, /^(\.\/[a-z-]+\.mjs|\.\.\/(tokens|printable|scrub|errors|grouped|portable)\.mjs)$/, `src/context/${file} imports ${spec}`);
     assert.doesNotMatch(text.replace(/^\s*\/\/.*$/gm, ""), /\bimport\s*\(/, `src/context/${file} imports nothing at run time`);
   }
   assert.deepEqual(specifiersOf('import {\n  a,\n} from "../architecture/store.mjs";\nimport \'./x.mjs\';\nexport { b } from "../work/store.mjs";\n// from "../not/code.mjs"\n'), ["../architecture/store.mjs", "./x.mjs", "../work/store.mjs"], "what the guard reads: every specifier, however it is written");

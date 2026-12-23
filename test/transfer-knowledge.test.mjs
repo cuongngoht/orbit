@@ -376,6 +376,16 @@ test("`knowledge record` cannot be used to say a claim was imported", () => {
   assert.match(candidateFindings({ ...PLACED, source: "imported" }, "it").join(), /never typed in/);
 });
 
+test("a package of six thousand claims about one thing meets six thousand here, and each is weighed against them once", () => {
+  const many = (word, relation = "guards") => Array.from({ length: 6000 }, (_, i) => claim({ relation, object: `${word}.check${i}` }));
+  const b = computer({ host: "laptop-z", claims: many("ours"), organization: [GUARDS] });
+  const doc = sent(packed(computer({ claims: many("theirs"), organization: [GUARDS] }).providers));
+  const began = performance.now();
+  const rows = rowsOf(planFor(b.providers, doc), "knowledge");
+  assert.ok(performance.now() - began < 8000, `${Math.round(performance.now() - began)} ms`);
+  assert.deepEqual([rows.length, new Set(rows.map((r) => r.state)), rows.every((r) => / and 5997 more$/.test(r.here))], [6000, new Set(["CONFLICT"]), true]);
+});
+
 test("a preview reads the room, the tree and the resolver once each, however many claims there are, and writes nothing", () => {
   const many = Array.from({ length: 150 }, (_, i) => claim({ object: `thing.n${i}` }));
   const doc = sent(packed(computer({ claims: many }).providers));

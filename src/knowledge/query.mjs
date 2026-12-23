@@ -25,11 +25,15 @@
 // machine's own claims are chosen, settled and ordered as though nothing had
 // been brought, and what was comes after them -- so it fills what is left of a
 // list, and the answers that were there before are the answers still.
+//
+// However many claims speak to one question, it is looked through a fixed
+// number of times: one subject and relation may hold as many as the room does.
 import { factState, measure } from "../freshness.mjs";
+import { groupedBy } from "../grouped.mjs";
 import { isImported } from "../portable.mjs";
 import { tokens } from "../tokens.mjs";
 import { applies, merged, narrower, unmet } from "./applies.mjs";
-import { groupedBy, watched } from "./model.mjs";
+import { aboutOf, watched } from "./model.mjs";
 import { AUTHORITY, authorityOf, competes, isCarried, rankOf, roleRow } from "./vocab.mjs";
 import { interpretersOf, relationOf } from "./vocabulary.mjs";
 
@@ -89,29 +93,30 @@ const asking = (ask) => Boolean((ask.tokens ?? []).length || (ask.subjects ?? []
 
 export function answers(rows, ask) {
   const relevant = rows.filter((r) => shown(r, asking(ask)));
-  const groups = [...groupsOf(relevant).values()].map((g) => settledGroup(g, ask.context ?? {}));
-  return groups.sort(byWeight);
+  return settle(relevant, ask.context ?? {}).sort(byWeight);
 }
 
 // Every row, settled per (subject, relation) -- with NO relevance filter: a
 // derivation follows what holds, whether or not the task's words named it.
-export const settle = (rows, context = {}) => [...groupsOf(rows).values()].map((g) => settledGroup(g, context));
+export const settle = (rows, context = {}) => [...groupedBy(rows, (r) => `${r.claim.subject}\u0000${r.claim.relation}`).values()].map((g) => settledGroup(g, context));
 
-function groupsOf(rows) {
-  const groups = new Map();
-  for (const r of rows) groups.set(`${r.claim.subject}\u0000${r.claim.relation}`, [...(groups.get(`${r.claim.subject}\u0000${r.claim.relation}`) ?? []), r]);
-  return groups;
-}
+// The strongest rung any of them stands on, as AUTHORITY orders them.
+const rungOf = (rows) => rows.reduce((top, r) => Math.min(top, rankOf(r.tier)), AUTHORITY.length);
 
-const best = (holding) => holding.filter((r) => rankOf(r.tier) === Math.min(...holding.map((x) => rankOf(x.tier))));
+const best = (holding) => ((top) => holding.filter((r) => rankOf(r.tier) === top))(rungOf(holding));
 
 const objectsOf = (rows) => [...new Set(rows.map((r) => r.claim.object))];
 
-// The one strongest holder whose context nests every other's -- or null.
+// The one strongest holder whose context nests every other's -- or null. Looked for among the PLACES they hold in, which
+// are as few as the question's own dimensions make: one that holds two objects has no winner in it, and one that holds a
+// single object wins over another that holds the same one, or that its context nests.
 function nestedWinner(rows) {
-  const winners = rows.filter((r) => rows.every((o) => o === r || o.claim.object === r.claim.object || narrower(r.claim.context, o.claim.context)));
-  return winners.length && objectsOf(winners).length === 1 ? winners[0] : null;
+  const places = [...groupedBy(rows, (r) => JSON.stringify(r.claim.context)).values()].map((held) => ({ first: held[0], objects: objectsOf(held) }));
+  const winners = places.filter((p) => p.objects.length === 1 && places.every((o) => o === p || yields(o, p))).map((p) => p.first);
+  return objectsOf(winners).length === 1 ? winners[0] : null;
 }
+
+const yields = (o, p) => (o.objects.length === 1 && o.objects[0] === p.objects[0]) || narrower(p.first.claim.context, o.first.claim.context);
 
 const WINNER = [
   { status: "unknown", when: (g) => !g.holding.length, prevails: () => [] },
@@ -125,15 +130,16 @@ function settledGroup(rows, context) {
   const g = { rows, relation: rows[0].relation, holding: rows.filter((r) => r.grade === "holds") };
   const row = WINNER.find((w) => w.when(g));
   const prevails = row.prevails(g);
-  return { subject: rows[0].claim.subject, relation: rows[0].relation, role: roleRow(rows[0].relation.role), status: row.status, rows, prevails, rivals: g.holding.filter((r) => !objectsOf(prevails).includes(r.claim.object)), conditional: rows.filter((r) => r.grade === "conditional").map((r) => ({ ...r, unmet: unmet(r.claim.context, context) })), score: Math.max(...weighty(rows).map((r) => r.score)) };
+  const sides = { prevails, rivals: besides(g.holding, prevails), conditional: rows.filter((r) => r.grade === "conditional").map((r) => ({ ...r, unmet: unmet(r.claim.context, context) })) };
+  return { subject: rows[0].claim.subject, relation: g.relation, role: roleRow(g.relation.role), status: row.status, rows, ...sides, rung: rungOf(Object.values(sides).flat()), score: weighty(rows).reduce((most, r) => Math.max(most, r.score), 0) };
 }
+
+const besides = (holding, prevails) => ((won) => holding.filter((r) => !won.has(r.claim.object)))(new Set(objectsOf(prevails)));
 
 // How directly a task touches an answer is how directly it touches what is said HERE, where anything is.
 const weighty = (rows) => ((own) => (own.length ? own : rows))(rows.filter((r) => !isCarried(r)));
 
-const tierOf = (g) => Math.min(...[...g.prevails, ...g.rivals, ...g.conditional].map((r) => rankOf(r.tier)), AUTHORITY.length);
-
-const byWeight = (a, b) => tierOf(a) - tierOf(b) || b.score - a.score || (a.subject < b.subject ? -1 : a.subject > b.subject ? 1 : 0);
+const byWeight = (a, b) => a.rung - b.rung || b.score - a.score || (a.subject < b.subject ? -1 : a.subject > b.subject ? 1 : 0);
 
 // Everything a question needs, in one call: widen, grade, settle, bound.
 export function query(claims, ask, parts, status = {}) {
@@ -154,7 +160,9 @@ const uninterpretedOf = (claims, parts) => [...new Set(claims.map((c) => c.relat
 
 // Rivals of ONE claim -- another object for the same subject and relation in
 // the SAME context, when that relation competes. Said by `record`, never stored.
-export const rivalsOf = (claims, claim, parts) => (competes(relationOf(parts, claim.relation).cardinality) ? claims.filter((c) => c.id !== claim.id && c.subject === claim.subject && c.relation === claim.relation && c.object !== claim.object && JSON.stringify(c.context) === JSON.stringify(claim.context)) : []);
+export const rivalsOf = (claims, claim, parts) => (competes(relationOf(parts, claim.relation).cardinality) ? about(claims, claim).filter((c) => c.object !== claim.object) : []);
+
+const about = (claims, claim) => ((key) => claims.filter((c) => c.subject === claim.subject && aboutOf(c) === key))(aboutOf(claim));
 
 // Two of these claims, all of one relation, that name different objects for one subject and can both hold in one place --
 // or null. Side by side while the relation holds many, they are rivals the moment something says it holds one.

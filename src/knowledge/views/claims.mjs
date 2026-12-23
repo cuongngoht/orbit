@@ -1,4 +1,4 @@
-// `knowledge claims [--for="…"] [--subject=a,b] [--context=k=v,…] [--json]` and
+// `knowledge claims [--for="…"] [--subject=a,b] [--context=k=v,…] [--json [--rows=<n>]]` and
 // `knowledge why <claim-id>` -- the read side. Neither writes anything: freshness
 // is MEASURED for the answer and never stamped back, and what host memory hinted
 // is shown for this invocation only.
@@ -8,9 +8,9 @@
 // asked, with its authority tier and its conflicts -- bounded, so a project that
 // knows a great deal still answers in a screenful. UNKNOWN is said, never filled.
 import { Refused } from "../../errors.mjs";
-import { words } from "../../learn/args.mjs";
+import { flag, words } from "../../learn/args.mjs";
 import { cameFrom, isObservation } from "../../memory/carried.mjs";
-import { UNCONFIRMED, isImported } from "../../portable.mjs";
+import { UNCONFIRMED, isImported, listed } from "../../portable.mjs";
 import { out } from "../../query/format.mjs";
 import { askOf, gathered } from "../gather.mjs";
 import { interpreted } from "../interpreters.mjs";
@@ -25,7 +25,7 @@ export function claims(ctx, args) {
   const g = gathered(ctx, askOf(ctx, args));
   const answer = query(g.claims, g.ask, ctx.parts, measured(ctx, g.stored));
   const notes = interpreted(ctx.parts, shownClaims(answer), g.ask, new Map(graded(shownClaims(answer), g.ask, ctx.parts).map((r) => [r.claim.id, r])));
-  if (args.includes("--json")) return out(JSON.stringify(jsonOf(ctx, g, answer, notes), null, 2));
+  if (args.includes("--json")) return out(JSON.stringify(jsonOf(ctx, g, answer, notes, rowsAsked(args)), null, 2));
   printed(ctx, g, answer, notes);
 }
 
@@ -49,12 +49,19 @@ const concern = (a) => (a.role ? `${a.role.concern} · ${a.relation.id} is ${a.r
 
 const conditionalText = (a) => (a.conditional.length ? ` · also ${a.conditional.slice(0, 2).map((r) => `${r.claim.object}${whenOf(r.claim.context)}`).join("; ")}` : "");
 
+// How many of the others one line of an answer names, and how many a list of them prints before it says how many more.
+export const NAMED = 7;
+
+const rival = (r) => `${r.claim.object} (${r.tier})`;
+
 const LINES = {
-  known: (a) => [row(a.prevails[0]), `              ${concern(a)}${a.rivals.length ? ` · outranks ${a.rivals.map((r) => `${r.claim.object} (${r.tier})`).join(", ")}` : ""}${conditionalText(a)} — ${a.prevails[0].claim.id}`],
+  known: (a) => [row(a.prevails[0]), `              ${concern(a)}${a.rivals.length ? ` · outranks ${listed(a.rivals.map(rival), NAMED)}` : ""}${conditionalText(a)} — ${a.prevails[0].claim.id}`],
   many: (a) => [...a.prevails.slice(0, 3).map(row), `              ${concern(a)}${a.prevails.length > 3 ? ` · ${a.prevails.length - 3} more` : ""}${conditionalText(a)}`],
-  unknown: (a) => [`  UNKNOWN     ${a.subject} ${a.relation.id} … — it depends on ${[...new Set(a.conditional.flatMap((r) => r.unmet))].join(", ")}: ${a.conditional.slice(0, 3).map((r) => `${r.claim.object}${whenOf(r.claim.context)}`).join("; ")}`],
-  ambiguous: (a) => [`  AMBIGUOUS   ${a.subject} ${a.relation.id}: ${a.rivals.map((r) => `${r.claim.object} (${r.tier})`).join(" | ")} — nothing ranks them; a person decides`],
+  unknown: (a) => [`  UNKNOWN     ${a.subject} ${a.relation.id} … — it depends on ${listed([...new Set(a.conditional.flatMap((r) => r.unmet))], NAMED)}: ${a.conditional.slice(0, 3).map((r) => `${r.claim.object}${whenOf(r.claim.context)}`).join("; ")}`],
+  ambiguous: (a) => [`  AMBIGUOUS   ${a.subject} ${a.relation.id}: ${firstOf(a.rivals.map(rival)).join(" | ")} — nothing ranks them; a person decides`],
 };
+
+export const firstOf = (lines) => (lines.length > NAMED ? [...lines.slice(0, NAMED), `… and ${lines.length - NAMED} more`] : lines);
 
 function footer(ctx, g, answer, notes) {
   hostBlock(g);
@@ -72,14 +79,24 @@ function hostBlock(g) {
 
 const unknowns = (ctx, g) => [...(ctx.notes ?? []).map((n) => n.say), ...g.declared.refused.map((r) => `declared ${r.at}: ${r.why}`), ...g.recall.unknowns];
 
-function jsonOf(ctx, g, answer, notes) {
+function jsonOf(ctx, g, answer, notes, most) {
   const hostMemory = { hints: g.recall.hints.map((h) => ({ id: h.id, provider: h.provider, title: h.title })), targets: g.targets, unknowns: g.recall.unknowns };
-  return { version: 1, ask: { tokens: g.ask.tokens, subjects: g.ask.subjects, context: g.ask.context }, answers: answer.answers.map(answerJson), total: answer.total, hostMemory, opportunities: ctx.know.opportunities().filter((o) => OPEN.includes(o.state)).length, uninterpreted: answer.uninterpreted, notes: notes.notes, problems: notes.problems };
+  return { version: 1, ask: { tokens: g.ask.tokens, subjects: g.ask.subjects, context: g.ask.context }, answers: answer.answers.map((a) => answerJson(a, most)), total: answer.total, hostMemory, opportunities: ctx.know.opportunities().filter((o) => OPEN.includes(o.state)).length, uninterpreted: answer.uninterpreted, notes: notes.notes, problems: notes.problems };
 }
 
 const rowJson = (r) => ({ id: r.claim.id, object: r.claim.object, context: r.claim.context, tier: r.tier, measured: r.measured, source: r.claim.source, strength: r.claim.strength, layer: r.claim.layer, confidence: r.claim.confidence });
 
-const answerJson = (a) => ({ subject: a.subject, relation: a.relation.id, role: a.role?.name ?? null, concern: a.role?.concern ?? null, cardinality: a.relation.cardinality, status: a.status, prevails: a.prevails.map(rowJson), rivals: a.rivals.map(rowJson), conditional: a.conditional.map((r) => ({ ...rowJson(r), unmet: r.unmet })) });
+// Every row of an answer, or as many a side as `--rows=` asks for: what was said here first, and each side counted whole.
+// Another command reads this through a pipe, and one answer that outgrew it would take all the others down with it.
+function rowsAsked(args) {
+  const most = Number(flag(args, "rows") ?? Infinity);
+  if (!(most >= 1)) throw new Refused("--rows takes how many rows a side of an answer may list, 1 or more: knowledge claims --json --rows=50");
+  return most;
+}
+
+const SIDES = ["prevails", "rivals", "conditional"];
+
+const answerJson = (a, most) => ({ subject: a.subject, relation: a.relation.id, role: a.role?.name ?? null, concern: a.role?.concern ?? null, cardinality: a.relation.cardinality, status: a.status, counts: Object.fromEntries(SIDES.map((side) => [side, a[side].length])), prevails: a.prevails.slice(0, most).map(rowJson), rivals: a.rivals.slice(0, most).map(rowJson), conditional: a.conditional.slice(0, most).map((r) => ({ ...rowJson(r), unmet: r.unmet })) });
 
 export function why(ctx, args) {
   const [id] = words(args);
@@ -108,7 +125,7 @@ const keptBy = (claim) => (isImported(claim) ? "a record of the machine it came 
 function meaning(ctx, claim) {
   const relation = relationOf(ctx.parts, claim.relation);
   out(`RELATION      ${relation.declared ? `${relation.role ?? "no role"} · cardinality ${relation.cardinality} · declared by ${relation.from}` : "declared by nobody — kept and shown, derives nothing"}${interpretersOf(ctx.parts, claim.relation).length ? ` · understood by ${interpretersOf(ctx.parts, claim.relation).join(", ")}` : ""}`);
-  for (const r of rivalsOf(ctx.know.all(), claim, ctx.parts)) out(`RIVAL         ${said(r)} — ${r.id}`);
+  for (const line of firstOf(rivalsOf(ctx.know.all(), claim, ctx.parts).map((r) => `${said(r)} — ${r.id}`))) out(`RIVAL         ${line}`);
   out(`JOURNAL       ${ctx.know.journalLines().filter((l) => l.claimId === claim.id && isObservation(l)).length} observation(s) behind it`);
   notKnown(claim);
 }

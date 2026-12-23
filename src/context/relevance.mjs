@@ -21,12 +21,16 @@
 // Within a class, items are ordered by EVIDENCE WEIGHT: one per owner record that cites the item, three for a path the
 // task writes out, one per task word a name matches. At most RELEVANCE_LIMIT are listed and the rest COUNTED -- and a
 // name nothing but the listing vouches for is listed at most LISTING_LIMIT times, so broad words never crowd out what
-// an owner holds. FRESHNESS is the least fresh of what an item rests on, each measured by the composition root against
-// that owner's own scope fingerprints (src/freshness.mjs, never HEAD), and joined after the bound (`freshened`).
+// an owner holds. Neither does a package (0.7.0): what this machine's own records give is chosen first, as though
+// nothing had been brought, and what was fills the rest of the list. FRESHNESS is the least fresh of what an item rests
+// on, each measured by the composition root against that owner's own scope fingerprints (src/freshness.mjs, never HEAD),
+// and joined after the bound (`freshened`).
 //
 // A PATH IS LISTED ONLY WHEN THE TRACKED TREE HOLDS IT: a fact citing a file since deleted lists nothing, and no
 // listing at all lists no path. No embeddings, no dependency, and no language is parsed here: what a file imports is a
 // relation adapter's, in a pack (src/context/relations.mjs walks one hop; skills/orbit-develop/relations/ reads).
+import { groupedBy, uniqueBy } from "../grouped.mjs";
+import { isImported } from "../portable.mjs";
 import { printable } from "../printable.mjs";
 import { identifierTokens } from "../tokens.mjs";
 
@@ -195,7 +199,9 @@ const relationItems = (f, keys) => [...(keys.has(f.from) && f.to !== UNKNOWN_END
 
 const directNodes = (w, d) => ofKind(w.architecture, "node").filter((f) => named(w.want, f.name ?? "") || (f.evidence ?? []).some((p) => d.paths.has(p)));
 
-const fromGraph = (w, d) => ((nodes) => [...nodes.flatMap((f) => nodeItems(w, f)), ...ofKind(w.architecture, "relation").flatMap((f) => relationItems(f, new Set(nodes.map((n) => n.key))))])(directNodes(w, d));
+const fromGraph = (w, d) => ((nodes, keys) => [...nodes.flatMap((f) => nodeItems(w, f)), ...ofKind(w.architecture, "relation").flatMap((f) => relationItems(f, keys))])(...keyed(directNodes(w, d)));
+
+const keyed = (nodes) => [nodes, new Set(nodes.map((n) => n.key))];
 
 const fromIntegrations = (w, d) => w.intelligence.filter((f) => (f.evidence ?? []).some((p) => d.paths.has(p))).map((f) => atRef("component", f.key, "dependency", INTEL(f)));
 
@@ -216,16 +222,16 @@ const keyOf = (c) => `${c.kind}\u0000${c.ref}`;
 
 const rank = (cls) => CLASSES.indexOf(cls);
 
-const uniqueBy = (list, key) => list.filter((x, at) => list.findIndex((y) => key(y) === key(x)) === at);
-
 const evidenceKey = (e) => `${e.source}\u0000${e.id}`;
 
 const basisKey = (b) => `${b.owner}\u0000${b.id}`;
 
-const joined = (a, b) => (a ? { ...a, class: rank(b.class) < rank(a.class) ? b.class : a.class, evidence: uniqueBy([...a.evidence, ...b.evidence], evidenceKey), basis: uniqueBy([...a.basis, ...b.basis], basisKey), by: a.by === "engine" || b.by === "engine" ? "engine" : "host-verified", path: a.path || b.path } : b);
+// Everything said about one item, joined at once however many records say it: one path may be cited by as many as an
+// owner holds.
+const joined = (said) => (said.length > 1 ? { ...said[0], class: CLASSES.find((cls) => said.some((c) => c.class === cls)), evidence: uniqueBy(said.flatMap((c) => c.evidence), evidenceKey), basis: uniqueBy(said.flatMap((c) => c.basis), basisKey), by: said.some((c) => c.by === "engine") ? "engine" : "host-verified", path: said.some((c) => c.path) } : said[0]);
 
 function merged(candidates, into = new Map()) {
-  for (const c of candidates) into.set(keyOf(c), joined(into.get(keyOf(c)), c));
+  for (const [key, said] of groupedBy(candidates, keyOf)) into.set(key, joined([...(into.has(key) ? [into.get(key)] : []), ...said]));
   return into;
 }
 
@@ -251,10 +257,10 @@ const listable = (w, item) => !item.path || heldPath(w, item.ref);
 
 const countsOf = (items, aside) => Object.fromEntries(CLASSES.map((cls) => [cls, items.filter((i) => i.class === cls).length + (cls === "direct" ? aside : 0)]));
 
-function listed(w, map, aside) {
-  const all = ordered([...map.values()].filter((item) => listable(w, item)));
-  const shown = all.slice(0, RELEVANCE_LIMIT);
-  return { items: shown, total: all.length + aside, more: all.length + aside - shown.length, byClass: countsOf(all, aside), paths: shown.filter((i) => i.path && i.class === "direct").map((i) => i.ref) };
+function listed(all, own) {
+  const chosen = new Set(uniqueBy([...own.items, ...all.items].map(keyOf), (key) => key).slice(0, RELEVANCE_LIMIT));
+  const shown = all.items.filter((item) => chosen.has(keyOf(item)));
+  return { items: shown, total: all.items.length + all.aside, more: all.items.length + all.aside - shown.length, byClass: countsOf(all.items, all.aside), paths: shown.filter((i) => i.path && i.class === "direct").map((i) => i.ref) };
 }
 
 const worldOf = (input) => ({ task: input.task ?? "", tree: input.tree ?? null, names: namesOf(input.tree), want: new Set(identifierTokens(input.task)), refs: input.refs ?? [], architecture: input.architecture ?? [], intelligence: input.intelligence ?? [], engineering: input.engineering ?? [], knowledge: input.knowledge ?? [], workingSet: input.workingSet ?? {}, plan: input.plan ?? null, relations: input.relations ?? {} });
@@ -265,11 +271,20 @@ const worldOf = (input) => ({ task: input.task ?? "", tree: input.tree ?? null, 
 //             plan ({ components: [{ key, reason }], checks: [{ id, component }] } | null),
 //             relations (src/context/relations.mjs `relatedOf`, or nothing) }
 export function relevanceOf(input) {
-  const w = worldOf(input);
+  const all = itemsOf(worldOf(input));
+  return listed(all, RECORDS.some((k) => (input[k] ?? []).some(isImported)) ? itemsOf(worldOf(ownOf(input))) : all);
+}
+
+// The owners whose records a package may bring, and what they hold without them.
+const RECORDS = ["architecture", "engineering", "knowledge"];
+
+const ownOf = (input) => ({ ...input, ...Object.fromEntries(RECORDS.map((k) => [k, (input[k] ?? []).filter((x) => !isImported(x))])) });
+
+function itemsOf(w) {
   const map = merged(OWN.flatMap((source) => source(w)));
   const aside = setAside(map);
   const d = directOf(w, [...map.values()]);
-  return listed(w, merged(RELATED.flatMap((source) => source(w, d)), map), aside);
+  return { items: ordered([...merged(RELATED.flatMap((source) => source(w, d)), map).values()].filter((item) => listable(w, item))), aside };
 }
 
 // The direct FILES the relations are followed from: each one something besides its name made direct -- a path the task

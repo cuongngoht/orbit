@@ -12,9 +12,10 @@
 // would take both answers away.
 import { join } from "node:path";
 import { RELATION_FIELDS, relationProblems, sameMeaning } from "../../extensions/knowledge-v1.mjs";
+import { groupedBy } from "../../grouped.mjs";
 import { MOVED, breaks, carriedOf, isImported, leftAlone, listed, originOf, remembered, revisionOf } from "../../portable.mjs";
 import { writeAtomic } from "../../store/atomic.mjs";
-import { groupedBy, said } from "../model.mjs";
+import { said } from "../model.mjs";
 import { sideBySide } from "../query.mjs";
 import { competes } from "../vocab.mjs";
 import { VOCABULARY_SCHEMA, broughtFile, broughtFrom, roomLayers } from "../vocabulary.mjs";

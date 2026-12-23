@@ -126,6 +126,9 @@ src/portable.mjs  a LEAF (0.7.0, ADR 0066): what a record carries when it came f
                its revision -- the eleven STATES one that arrives may be in, and whether a text says one of a list
                of names (`namesOneOf`: a machine's, its user's). Read by the owners that say
                them and by src/transfer/, which carries their records; it imports hash and errors
+src/grouped.mjs   a LEAF (0.7.0): a list in groups, and a list without its repeats, each looked through once -- one
+               file or one question may have tens of thousands of records about it, and a group copied
+               for every member it gains costs their square
 src/hash.mjs · src/quote.mjs · src/freshness.mjs · src/tokens.mjs   four more LEAVES: the one
                hash, the one door free text comes through, the one answer to "has the tree moved
                under this fact" (fresh · stale · unknown, scoped), and the one reduction of a task

@@ -42,7 +42,7 @@ function guarded(interpreter, handed, ask, info) {
 const frozen = (claims) => Object.freeze(claims.map((c) => Object.freeze({ ...c, context: Object.freeze({ ...c.context }), evidence: Object.freeze([...(c.evidence ?? [])]) })));
 
 function checked(interpreter, out, handed, info) {
-  const given = new Set(handed.map((c) => c.id));
+  const given = new Map(handed.map((c, at) => [c.id, at]));
   const judged = (Array.isArray(out?.needs) ? out.needs : []).map((n) => needOf(interpreter, n, { given, handed, info }));
   const notes = (Array.isArray(out?.notes) ? out.notes : []).slice(0, MAX_NOTES).map((n) => `${interpreter.id}: ${quote(scrub(String(n)), 200)}`);
   return { needs: judged.filter((j) => j.need).map((j) => j.need), notes, problems: judged.filter((j) => j.why).map((j) => j.why) };
@@ -59,7 +59,7 @@ function needOf(interpreter, raw, world) {
 }
 
 function shapedNeed(interpreter, raw, capability, because, world) {
-  const cited = world.handed.filter((c) => because.includes(c.id));
+  const cited = [...new Set(because)].map((id) => world.given.get(id)).sort((a, b) => a - b).map((at) => world.handed[at]);
   const context = cited.reduce((ctx, c) => (ctx ? merged(ctx, c.context) : null), {});
   const tier = cited.map((c) => world.info.get(c.id)?.tier ?? "inference").reduce(weaker, "rule");
   return { capability, proves: provesOf(raw?.proves, cited[0]), context: context ?? {}, conditional: cited.some((c) => world.info.get(c.id)?.grade === "conditional"), tier, because, session: cited.some((c) => c.layer === "session"), by: interpreter.id };

@@ -2,9 +2,10 @@
 // PROJECT KNOWLEDGE: what this project's concepts have to do with one another,
 // in which context, on what evidence -- and what it would take to prove a change.
 //
-//   node knowledge.mjs claims [--for="…"] [--subject=a,b] [--context=k=v,…] [--json]
+//   node knowledge.mjs claims [--for="…"] [--subject=a,b] [--context=k=v,…] [--json [--rows=<n>]]
 //                                          the few answers a task touches, settled per subject and
-//                                          relation in that context, each with its authority
+//                                          relation in that context, each with its authority; --rows
+//                                          lists at most that many a side, and `counts` says how many
 //   node knowledge.mjs why <claim-id>       one claim: evidence, authority, freshness now, rivals
 //   node knowledge.mjs record [<file>] [--human] [--dry]
 //                                          candidate claims, one JSON object per line (stdin when

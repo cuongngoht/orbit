@@ -97,7 +97,7 @@ const engineeringFor = (b, r) => recall(quietly(() => r.eng.all(), []), { asked:
 
 const answeredRows = (json) => (json?.answers ?? []).flatMap((a) => [...(a.prevails ?? []), ...(a.rivals ?? []), ...(a.conditional ?? [])]);
 
-const claimOf = (r, row) => ((claim) => (claim ? { id: claim.id, subject: claim.subject, object: claim.object, paths: claimWatched(claim), measured: row.measured } : null))(quietly(() => r.know.find(row.id)));
+const claimOf = (r, row) => ((claim) => (claim ? { id: claim.id, subject: claim.subject, object: claim.object, paths: claimWatched(claim), measured: row.measured, origin: claim.origin } : null))(quietly(() => r.know.find(row.id)));
 
 // The knowledge owner's own answer for the task -- asked only when the store holds a claim to answer with.
 const knowledgeFor = (b, r) => (quietly(() => r.know.count(), 0) > 0 ? answeredRows(quietly(() => b.claims())).map((row) => claimOf(r, row)).filter(Boolean) : []);

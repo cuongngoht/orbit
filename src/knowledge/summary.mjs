@@ -15,12 +15,16 @@
 // read one relation two ways.
 import { emptyRegistries } from "../extensions/registries.mjs";
 import { loadExtensions } from "../extensions/loader.mjs";
+import { groupedBy } from "../grouped.mjs";
+import { isImported, ownFirst } from "../portable.mjs";
 import { machineContext } from "../store/context.mjs";
+import { aboutOf } from "./model.mjs";
 import { authorityOf, competes, roleRow } from "./vocab.mjs";
 import { createKnowledge, organizationPaths } from "./store.mjs";
 import { catalogLayer, offerLayers, relationOf, roomLayers } from "./vocabulary.mjs";
 
 export const MAX_CONFLICTS = 20;
+export const MAX_OBJECTS = 20;
 export const MAX_OPPORTUNITIES = 50;
 
 // deps: { project, env, pluginRoot, storeBase }
@@ -59,20 +63,25 @@ function relationsOf(claims, parts) {
 // The dimensions contexts are keyed by -- names and how many values each takes,
 // never the values themselves.
 function dimensionsOf(claims) {
-  const values = new Map();
-  for (const c of claims) for (const [k, v] of Object.entries(c.context ?? {})) values.set(k, new Set([...(values.get(k) ?? []), v]));
-  return [...values].map(([name, set]) => ({ name, values: set.size })).sort((a, b) => (a.name < b.name ? -1 : 1));
+  const used = groupedBy(claims.flatMap((c) => Object.entries(c.context ?? {})), ([name]) => name);
+  return [...used].map(([name, pairs]) => ({ name, values: new Set(pairs.map(([, v]) => v)).size })).sort((a, b) => (a.name < b.name ? -1 : 1));
 }
 
 // Competing objects for one subject and relation in ONE context -- the
-// conflicts a person may need to settle. Which prevails is the query's to say.
+// conflicts a person may need to settle, those among what was said here first.
+// Which prevails is the query's to say.
 function conflictsOf(claims, parts) {
-  const groups = new Map();
-  for (const c of claims.filter((x) => competes(relationOf(parts, x.relation).cardinality))) groups.set(JSON.stringify([c.subject, c.relation, c.context]), [...(groups.get(JSON.stringify([c.subject, c.relation, c.context])) ?? []), c]);
-  return [...groups.values()].filter((g) => new Set(g.map((c) => c.object)).size > 1).map((g) => ({ subject: g[0].subject, relation: g[0].relation, context: g[0].context, objects: g.map((c) => ({ object: c.object, tier: authorityOf(c).tier, id: c.id })) })).slice(0, MAX_CONFLICTS);
+  const groups = groupedBy(claims.filter((x) => competes(relationOf(parts, x.relation).cardinality)), aboutOf);
+  const rivals = [...groups.values()].filter(disagree);
+  return ownFirst(rivals, (g) => !disagree(g.filter((c) => !isImported(c)))).slice(0, MAX_CONFLICTS).map(conflictOf);
 }
 
-function opportunitiesOf(docs) {
-  const items = docs.map((o) => ({ id: o.id, capability: o.capability, state: o.state, remedy: o.remedy, subjects: new Set((o.needs ?? []).map((n) => n.subject)).size, last: o.last, decided: o.decided ?? null }));
-  return { byState: tally(docs, (o) => o.state), items: items.sort((a, b) => (a.last < b.last ? 1 : -1)).slice(0, MAX_OPPORTUNITIES) };
-}
+const disagree = (group) => new Set(group.map((c) => c.object)).size > 1;
+
+const conflictOf = (g) => ({ subject: g[0].subject, relation: g[0].relation, context: g[0].context, total: g.length, objects: ownFirst(g).slice(0, MAX_OBJECTS).map((c) => ({ object: c.object, tier: authorityOf(c).tier, id: c.id })) });
+
+const newest = (a, b) => (a.last < b.last ? 1 : -1);
+
+const itemOf = (o) => ({ id: o.id, capability: o.capability, state: o.state, remedy: o.remedy, subjects: new Set((o.needs ?? []).map((n) => n.subject)).size, last: o.last, decided: o.decided ?? null });
+
+const opportunitiesOf = (docs) => ({ byState: tally(docs, (o) => o.state), items: ownFirst([...docs].sort(newest)).slice(0, MAX_OPPORTUNITIES).map(itemOf) });

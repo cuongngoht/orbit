@@ -141,8 +141,11 @@ async function resources(project) {
   return effectiveResourcesOf({ ...realWorld({ pluginRoot: PLUGIN_ROOT, projectRoot: process.cwd(), env: ENV, nativeFactory }), capabilities: () => caps ?? [] });
 }
 
-// The knowledge owner's own answer for the task, as its JSON: asked only when the store holds a claim.
-const claimsAnswer = () => ((r) => (r.ok ? JSON.parse(r.out) : null))(processes.run(process.execPath, [join(PLUGIN_ROOT, "cli", "knowledge.mjs"), "claims", "--for-stdin", "--json"], { input: TASK, env: ENV }));
+// The knowledge owner's own answer for the task, as its JSON: asked only when the store holds a claim, and for as many
+// rows as a listing could use -- one question may have tens of thousands, more than a pipe carries.
+const CLAIM_ROWS = 50;
+
+const claimsAnswer = () => ((r) => (r.ok ? JSON.parse(r.out) : null))(processes.run(process.execPath, [join(PLUGIN_ROOT, "cli", "knowledge.mjs"), "claims", "--for-stdin", "--json", `--rows=${CLAIM_ROWS}`], { input: TASK, env: ENV }));
 
 const groundingFor = (project, worked) => groundingOf({ env: ENV, pluginRoot: PLUGIN_ROOT, cwd: process.cwd(), project, task: TASK, refs: INPUT.refs ?? [], workingSet: worked.latest, claims: claimsAnswer, work: WORK });
 

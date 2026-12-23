@@ -65,6 +65,12 @@ project for it, whether or not anything was imported.
 - `client_secret=…` and `db_password: …` are masked in a sentence, as they already were as a field: a secret's word at the
   end of a longer name is still one. A password's Vietnamese word is one too. This holds wherever Orbit masks text.
 - A dozen patterns that read a playbook, a manifest or an identifier cost the square of a text's length; each is linear.
+- `context --for` took minutes in a project where a thousand claims cite one file, and a question that thousands of claims
+  answer cost the square of their number. Each is read through once now (`src/grouped.mjs`): 1,500 claims took 173
+  seconds and take one. A line that lists rivals names seven and counts the rest.
+- Past some three thousand claims on one question, `context` left out everything knowledge had answered, without a word:
+  the answer outgrew the pipe between the two commands. It asks for as many rows as it can use (`knowledge claims --json
+  --rows=<n>`; `counts` says how many there are).
 - Characters that show as nothing (Unicode tags, zero-width, soft hyphens) are refused in a playbook, because they hide
   an instruction from whoever reviews it. Words written as JSON escapes in `workflow.json` are held to the rules on
   instructions, hidden characters and secrets.

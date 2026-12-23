@@ -13,15 +13,15 @@
 // Two claims that disagree are never settled on the way in: both are kept where a strategy asks for both, and the query
 // ranks them on every read, as it does any two (src/knowledge/query.mjs).
 import { FRESH, factState, measure } from "../../freshness.mjs";
+import { groupedBy } from "../../grouped.mjs";
 import { accounted, readingOf, standing } from "../../memory/carried.mjs";
 import { ownWords } from "../../memory/support.mjs";
-import { IMPORTED, breaks, carriedOf, isImported, listed, originOf, present, revisionOf, weighed } from "../../portable.mjs";
+import { IMPORTED, breaks, carriedOf, isImported, listed, originOf, present, remembered, revisionOf, weighed } from "../../portable.mjs";
 import { candidateFindings, candidateOf } from "../candidate.mjs";
 import { CLAIM_FIELDS, ENVELOPE_FIELDS, STAMPED } from "../fields.mjs";
 import { MAX_CLAIMS, ingest, memoryOf, recover, withdraw } from "../ingest.mjs";
-import { canonical, claimId, isReference, pathsIn, said, watched, worded } from "../model.mjs";
-import { rivalsOf } from "../query.mjs";
-import { carriedAs, claimableByObserver, roleRow, sourceRow, storedAt } from "../vocab.mjs";
+import { aboutOf, claimId, isReference, pathsIn, said, watched, worded } from "../model.mjs";
+import { carriedAs, claimableByObserver, competes, roleRow, sourceRow, storedAt } from "../vocab.mjs";
 import { relationOf } from "../vocabulary.mjs";
 import { wordsBrought } from "./vocabulary.mjs";
 
@@ -108,21 +108,13 @@ const held = (claim) => ({ scope: watched(claim), origin: claim.origin });
 
 const carried = (e) => ({ scope: watched(e.value), origin: { scopes: e.origin.scopes ?? {} } });
 
-// What a claim is ABOUT, where it holds: two that share it and name different objects may disagree.
-const aboutOf = (c) => JSON.stringify([c.subject, c.relation, canonical(c.context)]);
-
 // One read of the room, one listing and one git call, whatever the number of claims.
 function worldOf(ctx, entries, doc) {
   const claims = ctx.know.all();
-  const about = grouped(claims);
+  const about = groupedBy(claims, aboutOf);
   const near = [...new Set(entries.map((e) => aboutOf(e.value)))].flatMap((key) => about.get(key) ?? []);
-  return { about, has: ctx.know.has, here: new Map(claims.map((c) => [c.id, c])), parts: withTheirWords(ctx, doc, claims), tracked: ctx.tracked(), scopes: measure([...entries.map(carried), ...near.map(held)], ctx.know.model().model, ctx.source) };
-}
-
-function grouped(claims) {
-  const about = new Map(claims.map((c) => [aboutOf(c), []]));
-  for (const c of claims) about.get(aboutOf(c)).push(c);
-  return about;
+  const scopes = measure([...entries.map(carried), ...near.map(held)], ctx.know.model().model, ctx.source);
+  return { scopes, has: ctx.know.has, here: new Map(claims.map((c) => [c.id, c])), parts: withTheirWords(ctx, doc, claims), tracked: ctx.tracked(), facing: remembered((key) => facingOf(about.get(key) ?? [], scopes)) };
 }
 
 // Whether two objects of one relation compete is the relation's own row, and a package brings the rows its project
@@ -134,10 +126,17 @@ function withTheirWords({ parts, ...ctx }, doc, claims) {
 
 function rowOf(e, w) {
   const here = w.here.get(e.id) ?? null;
-  const facing = here ? [here] : rivalsOf(w.about.get(aboutOf(e.value)) ?? [], { ...e.value, id: e.id, context: canonical(e.value.context) }, w.parts);
-  const found = { damaged: here === null && w.has(e.id), missing: cites(e.value).filter((p) => p !== "." && !w.tracked.has(p)), held: facing.length > 0, same: here !== null, imported: facing.length > 0 && facing.every(isImported), decided: facing.some((c) => !claimableByObserver(c.strength)), here: freshest(facing, w.scopes), there: factState(carried(e), w.scopes) };
-  return { id: e.id, ...weighed(found), before: revisionOf(here), status: found.there, imported: found.imported, here: facing.length ? listed(facing.map(said)) : null };
+  const { shown, ...facing } = here ? facingOf([here], w.scopes) : rivalsOf(e.value, w);
+  const found = { ...facing, damaged: here === null && w.has(e.id), missing: cites(e.value).filter((p) => p !== "." && !w.tracked.has(p)), same: here !== null, there: factState(carried(e), w.scopes) };
+  return { id: e.id, ...weighed(found), before: revisionOf(here), status: found.there, imported: found.imported, here: shown };
 }
+
+// What a claim that is not here faces: every one here about the same thing, where the relation holds one. They all name
+// another object, since the same object would make it the same claim -- so they are weighed once, however many of a
+// package ask.
+const rivalsOf = (value, w) => w.facing(competes(relationOf(w.parts, value.relation).cardinality) ? aboutOf(value) : null);
+
+const facingOf = (claims, scopes) => ({ held: claims.length > 0, imported: claims.length > 0 && claims.every(isImported), decided: claims.some((c) => !claimableByObserver(c.strength)), here: freshest(claims, scopes), shown: claims.length ? listed(claims.map(said)) : null });
 
 function freshest(claims, scopes) {
   const states = claims.map((c) => factState(held(c), scopes));

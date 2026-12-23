@@ -59,6 +59,11 @@
 // specification's acceptance criteria and a mission -- and (0.6.0, U5) a technical question to be answered from a
 // source for the version a project pins. Each requirement is one a resource's own signals still gate, so
 // the refinement asks and the resource's own words decide -- "our mission statement" asks for no mission.
+//
+// `with` (0.7.0) is for a request it takes two words to recognise: what is moved, and that it is to be moved. "Add the
+// export endpoint" names a movement and nothing Orbit keeps; "what are our knowledge gaps?" names what Orbit keeps and
+// no movement; only the two together ask for a transfer. A thing that could be anybody's -- "this skill", "this backup"
+// -- counts only where no intent's own words say the prompt is about something else.
 
 export const GENERAL = "general";
 
@@ -81,6 +86,10 @@ export const INTENTS = [
   { id: "documentation", cues: ["how does", "how do", "how to", "what does", "what is", "what are", "difference between", "documentation", "docs", "explain", "api reference", "giải thích", "làm sao", "như thế nào", "là gì", "tài liệu", "khác nhau"], requires: ["documentation.search", "technology.context"] },
 ];
 
+// What is said when something is to leave this machine or has just arrived on it, and the thing itself never is one.
+const MOVED = ["export", "exporting", "import", "importing", "xuất", "nhập"];
+const MOVES = [...MOVED, "transfer", "sync", "back up", "backup", "restore", "another machine", "another computer", "another laptop", "other machine", "other computer", "other laptop", "new machine", "new computer", "new laptop", "old machine", "old computer", "old laptop", "đồng bộ", "sao lưu", "khôi phục", "máy khác", "máy cũ", "máy mới", "máy tính khác", "máy tính cũ", "máy tính mới"];
+
 // Narrower requirements a cue adds, but only inside the intents it names
 // (`*`: any intent, `general` included). "plan" means a test plan inside a QA
 // prompt; inside a release prompt it means nothing this table knows.
@@ -101,6 +110,8 @@ export const REFINEMENTS = [
   { within: ["*"], cues: ["playbook", "playbooks", "self-improvement", "improvement campaign"], requires: ["improvement.campaign"] },
   { within: ["*"], cues: ["acceptance criteria", "acceptance criterion", "nghiệm thu"], requires: ["goal.orchestration"] },
   { within: ["*"], cues: ["research how", "research whether", "research which", "research the", "official docs", "official documentation", "nghiên cứu"], requires: ["research.sourced"] },
+  { within: ["*"], cues: ["project knowledge", "project intelligence", "orbit knowledge", "orbit intelligence", "orbit learned", "orbit knows", "everything i learned", "everything we learned", "knowledge of this", "knowledge about this", "export knowledge", "import knowledge", "knowledge gap", "knowledge gaps", "export architecture", "import architecture", "architecture facts", "generated skill", "generated skills", "generated playbook", "generated playbooks", "orbit skills", "skills orbit", "learned lessons", "kiến thức", "skill orbit", "bài học đã"], with: MOVES, requires: ["intelligence.transfer"] },
+  { within: [GENERAL], cues: ["this skill", "this playbook", "this backup", "backup file", "skill này", "playbook này", "file backup này"], with: MOVED, requires: ["intelligence.transfer"] },
   { within: ["*"], cues: ["multi-agent", "multi agent", "orbit satellite", "satellite mission", "use satellite", "with satellite", "as a mission", "run a mission", "start a mission", "nhiều agent"], requires: ["mission.orchestration"] },
 ];
 

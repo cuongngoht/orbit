@@ -104,7 +104,7 @@ dependency direction and data: [docs/architecture.md](architecture.md).
 
 Name a skill yourself (`/orbit-help`; in Claude Code also `/orbit:orbit-help`), or let the host pick one: each
 description's first sentence says *when* to use it, within the host's listing budget (300 characters each, 7,500 for
-all 26).
+all 27).
 
 ### Entry points
 
@@ -149,6 +149,7 @@ all 26).
 | Skill | Use it for |
 | --- | --- |
 | `orbit-control` | Orbit Control started and its URL returned: MCP servers, CLI tools, report connections and sign-in, limits, policies, the router. |
+| `orbit-transfer` | What Orbit learned about this project moved to another computer as one file, and brought in there: previewed first, unverified and inactive when it lands, able to be taken back ([guide](transfer.md)). |
 | `orbit-report` | A product owner's report from GitHub or Azure DevOps, read once, frozen and rendered as one offline HTML page ([project reports](#project-reports)). |
 | `orbit-release` | A new version of Orbit itself shipped, or Orbit installed or upgraded in another repository. |
 

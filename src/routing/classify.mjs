@@ -58,9 +58,13 @@ function focusOf(best, refined) {
 // (`requiresSignal`) was chosen because one of them is in the prompt -- a word that names it, not one anybody uses.
 export const heard = (intent, chosen) => intent?.confidence !== "low" || (chosen ?? []).some((c) => c.gated);
 
-const refinedOf = (refinements, id, grams) => refinements.filter((r) => applies(r, id)).map((r) => ({ r, hits: hitsOf(r.cues, grams) })).filter((x) => x.hits.length);
+const refinedOf = (refinements, id, grams) => refinements.filter((r) => applies(r, id) && beside(r, grams)).map((r) => ({ r, hits: hitsOf(r.cues, grams) })).filter((x) => x.hits.length);
 
 const hitsOf = (cues, grams) => cues.filter((c) => grams.has(keyOf(c)));
+
+// A refinement whose cues name a THING may say the words it has to stand beside (`with`, 0.7.0): without one of them it
+// asks for nothing.
+const beside = (r, grams) => !r.with || hitsOf(r.with, grams).length > 0;
 
 const inside = (a, b) => keyOf(a) !== keyOf(b) && ` ${keyOf(b)} `.includes(` ${keyOf(a)} `);
 

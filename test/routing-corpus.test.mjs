@@ -126,3 +126,14 @@ test("a research request brings orbit-research in, in both languages, and a prom
   assert.ok(near.length >= 3, "the corpus keeps prompts that merely name research or a version");
   for (const r of near) assert.equal([...r.decision.selected, ...r.decision.approval].some((e) => e.id === "orbit-research"), false, r.row.prompt);
 });
+
+// 0.7.0 (ADR 0066): it takes two words to ask for a transfer -- what Orbit keeps, and that it is to be moved -- so a
+// product's own export or import, and a question about what is known, bring nothing in.
+test("moving what Orbit knows brings orbit-transfer in, in both languages, and an export, an import or a gap on its own never does", () => {
+  const moved = RESULTS.filter((r) => r.row.kind === "transfer");
+  assert.ok(moved.filter((r) => r.row.lang === "en").length >= 5 && moved.filter((r) => r.row.lang === "vi").length >= 5);
+  for (const r of moved) assert.deepEqual([r.decision.activation.id, r.decision.strategy.shown], ["orbit-transfer", true], r.row.prompt);
+  const near = RESULTS.filter((r) => r.row.kind !== "transfer" && /export|import|xuất|nhập|knowledge|another machine/i.test(r.row.prompt));
+  assert.ok(near.length >= 12, "the corpus keeps prompts that merely name an export, an import or what is known");
+  for (const r of near) assert.equal([...r.decision.selected, ...r.decision.approval].some((e) => e.id === "orbit-transfer"), false, r.row.prompt);
+});

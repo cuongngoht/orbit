@@ -231,3 +231,25 @@
 {"prompt":"explain what the research module in src/research does","lang":"en","intent":"documentation","strategy":"NONE","top":null,"kind":"read-only"}
 {"prompt":"which version of node does this project need to run?","lang":"en","intent":"environment","strategy":"DIRECT","top":"orbit-runtime","kind":"runtime"}
 {"prompt":"tìm xem quy tắc hoàn tiền được định nghĩa ở đâu","lang":"vi","intent":"general","strategy":"NONE","top":null,"kind":"read-only"}
+{"prompt":"Export everything I learned about this project","lang":"en","intent":"general","strategy":"DIRECT","top":"orbit-transfer","kind":"transfer"}
+{"prompt":"Move Orbit project intelligence to another computer","lang":"en","intent":"general","strategy":"DIRECT","top":"orbit-transfer","kind":"transfer"}
+{"prompt":"back up what Orbit knows about this repo before I reinstall my laptop","lang":"en","intent":"general","strategy":"DIRECT","top":"orbit-transfer","kind":"transfer"}
+{"prompt":"only export the generated skills, nothing else","lang":"en","intent":"general","strategy":"DIRECT","top":"orbit-transfer","kind":"transfer"}
+{"prompt":"check the project knowledge package from my old laptop before importing it","lang":"en","intent":"general","strategy":"DIRECT","top":"orbit-transfer","kind":"transfer"}
+{"prompt":"import this skill but don't activate it yet","lang":"en","intent":"general","strategy":"DIRECT","top":"orbit-transfer","kind":"transfer"}
+{"prompt":"export the architecture facts and the knowledge gaps for Minh's machine","lang":"en","intent":"architecture","strategy":"DIRECT","top":"orbit-transfer","kind":"transfer"}
+{"prompt":"Xuất toàn bộ kiến thức dự án để chuyển sang máy khác","lang":"vi","intent":"general","strategy":"DIRECT","top":"orbit-transfer","kind":"transfer"}
+{"prompt":"Export architecture và knowledge gaps","lang":"vi","intent":"architecture","strategy":"DIRECT","top":"orbit-transfer","kind":"transfer"}
+{"prompt":"Chỉ export những skill Orbit đã tự tạo","lang":"vi","intent":"general","strategy":"DIRECT","top":"orbit-transfer","kind":"transfer"}
+{"prompt":"Import kiến thức từ máy cũ","lang":"vi","intent":"general","strategy":"DIRECT","top":"orbit-transfer","kind":"transfer"}
+{"prompt":"Kiểm tra file backup này trước khi import","lang":"vi","intent":"general","strategy":"DIRECT","top":"orbit-transfer","kind":"transfer"}
+{"prompt":"Đồng bộ những kiến thức còn thiếu từ file này","lang":"vi","intent":"general","strategy":"DIRECT","top":"orbit-transfer","kind":"transfer"}
+{"prompt":"Import skill này nhưng chưa kích hoạt","lang":"vi","intent":"general","strategy":"DIRECT","top":"orbit-transfer","kind":"transfer"}
+{"prompt":"sao lưu kiến thức dự án trước khi cài lại máy","lang":"vi","intent":"general","strategy":"DIRECT","top":"orbit-transfer","kind":"transfer"}
+{"prompt":"fix the import in this skill's handler, it points at the old path","lang":"en","intent":"development","strategy":"DIRECT","top":"orbit-develop","kind":"change"}
+{"prompt":"implement a button that lets an editor export the knowledge base articles as PDF","lang":"en","intent":"development","strategy":"DIRECT","top":"orbit-develop","kind":"change"}
+{"prompt":"why does the nightly import fail on another machine and not here?","lang":"en","intent":"general","strategy":"NONE","top":null,"kind":"read-only"}
+{"prompt":"what are our knowledge gaps on the billing module?","lang":"en","intent":"documentation","strategy":"NONE","top":null,"kind":"read-only"}
+{"prompt":"which file handles the CSV import?","lang":"en","intent":"general","strategy":"NONE","top":null,"kind":"read-only"}
+{"prompt":"sửa lỗi import trong handler đăng nhập","lang":"vi","intent":"development","strategy":"DIRECT","top":"orbit-develop","kind":"change"}
+{"prompt":"đoạn code nhập đơn hàng từ file nằm ở đâu?","lang":"vi","intent":"general","strategy":"NONE","top":null,"kind":"read-only"}

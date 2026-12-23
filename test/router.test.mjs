@@ -311,7 +311,7 @@ test("a recommended managed server comes with how to reach it, since the host's 
 
 test("the classifier is deterministic, its cues fit in a gram, and a pasted file costs the same as a sentence", () => {
   assert.deepEqual(classify("Review PR 123").intent, classify("Review PR 123").intent);
-  for (const row of [...INTENTS, ...REFINEMENTS]) for (const cue of row.cues) assert.ok(termsOf(cue).length <= GRAM_LIMIT && termsOf(cue).length > 0, cue);
+  for (const row of [...INTENTS, ...REFINEMENTS]) for (const cue of [...row.cues, ...(row.with ?? [])]) assert.ok(termsOf(cue).length <= GRAM_LIMIT && termsOf(cue).length > 0, cue);
   const huge = `review this PR\n${"const x = 1;\n".repeat(200000)}`;
   const started = process.hrtime.bigint();
   assert.equal(classify(huge).intent.id, "code-review");

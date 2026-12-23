@@ -128,6 +128,12 @@
       "description": "Let Claude start the orbit-improve skill (autonomous self-improvement of this project's playbooks and Satellite roles). Off: a PreToolUse hook refuses it and says why. Unset counts as on, so an install with no settings runs everything. An exported ORBIT_SKILL_IMPROVE overrides this on one machine.",
       "default": true
     },
+    "skill_transfer": {
+      "type": "boolean",
+      "title": "Skill · orbit-transfer",
+      "description": "Let Claude start the orbit-transfer skill (export and import what Orbit knows about this project). Off: a PreToolUse hook refuses it and says why. Unset counts as on, so an install with no settings runs everything. An exported ORBIT_SKILL_TRANSFER overrides this on one machine.",
+      "default": true
+    },
     "skill_learn_ui": {
       "type": "boolean",
       "title": "Skill · orbit-learn",

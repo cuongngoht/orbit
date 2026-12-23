@@ -1,0 +1,416 @@
+# Moving what Orbit knows to another machine
+
+Orbit keeps what it learns about a project on the machine that learned it. `orbit-transfer` moves that knowledge -- the
+architecture, the knowledge and its gaps, the playbooks generated for the project -- to another computer as **one file**,
+and brings it in there without disturbing what that computer already knows.
+
+It needs nothing but the plugin: no Orbit Control, no server, no network. Why it is built this way:
+[ADR 0066](adr/0066-what-a-project-learned-travels-and-what-a-machine-or-a-person-decided-stays.md).
+
+## Contents
+
+[The idea in one table](#the-idea-in-one-table) · [Walkthrough: two computers](#walkthrough-two-computers) ·
+[Asking for it](#asking-for-it) · [Commands](#commands) · [What can leave](#what-can-leave) ·
+[What never leaves](#what-never-leaves) · [Reading a comparison](#reading-a-comparison) ·
+[Strategies](#strategies-when-the-two-sides-disagree) · [Whose project is it](#whose-project-is-it) ·
+[Playbooks after an import](#playbooks-after-an-import) ·
+[When it stops half-way, and taking it back](#when-it-stops-half-way-and-taking-it-back) ·
+[Trust and security](#trust-and-security) · [The package](#the-package) ·
+[Which command moves what](#which-command-moves-what) · [Troubleshooting](#troubleshooting) ·
+[Compatibility](#compatibility)
+
+## The idea in one table
+
+What is true because of the repository's **content** is true on every machine that has the repository, so it travels. What
+is true because of **this machine or this person** is not, so it stays.
+
+| Travels | Stays |
+| --- | --- |
+| facts, claims, gaps, the text of a playbook | how many sessions confirmed something |
+| the repository paths each was read from, and what those files hashed to | what a person approved, dismissed, switched on or off |
+| the commit it was read at, and how sure that machine was | registrations, activations, policies, limits |
+| | credentials, sign-ins, sessions, journals, absolute paths, user names |
+
+So an import is a set of **candidates**. Each goes through the same door a new record on this machine goes through, and
+the part of Orbit that owns it decides what it is worth here.
+
+## Walkthrough: two computers
+
+On the machine that knows the project, inside its checkout:
+
+```bash
+node <plugin-root>/cli/transfer.mjs export --all            # what would leave, what stays, and why. Writes nothing
+node <plugin-root>/cli/transfer.mjs export --all --apply    # writes the file, and says where
+```
+
+```text
+WRITTEN       the package is written, and was read back whole
+PROJECT       product · main at 3519a8290bba
+IDENTITY      confirmed (prj-1c8cf64a5ca4) — another checkout of it is recognised by itself
+LEAVES                                         records  stay
+              Relations this project declared        0     0
+              Architecture facts                     4     0
+              Knowledge claims                       2     0
+              Knowledge gaps                         1     0
+              Generated playbooks                    1     0
+NEEDS         the machine it goes to has to bring, by itself:
+                ledger.inspect — 2 record(s) of gaps and knowledge need it
+PACKAGE       pkg-75719ed976be · 8 record(s) · 6.2 KiB · neither encrypted nor signed: whoever holds the file can read it
+```
+
+Carry the file over the way you would carry any private file. On the other machine, inside its own checkout of the same
+project -- any folder, any operating system, any branch:
+
+```bash
+node <plugin-root>/cli/transfer.mjs inspect <file>          # what it is, whose, and how it compares with what is here
+node <plugin-root>/cli/transfer.mjs import <file>           # exactly what an import would do, under a plan's id
+node <plugin-root>/cli/transfer.mjs import <file> --apply --plan=<pln-…>
+```
+
+```text
+PREVIEW       nothing is written yet — this is pln-0f79aaa31f7d
+INTEGRITY     VALID — it is whole, just as it was made
+PUBLISHER     UNSIGNED — nothing says who made it, so nothing in it is verified here
+ENCRYPTION    NONE — whoever holds the file can read it
+PROJECT       MATCH — both checkouts are bound to one project (prj-1c8cf64a5ca4)
+REVISION      main at 3519a8290bba — this checkout has moved on since
+COMPARED                           incoming  new  same  newer  conflict  stale  waits  blocked
+              Architecture facts          4    3     0      0         0      1      0        0
+              Knowledge claims            2    2     0      0         0      0      0        0
+              Knowledge gaps              1    1     0      0         0      0      0        0
+              Generated playbooks         1    1     0      0         0      0      0        0
+READY         Architecture facts: 4 will be added — 1 of them as stale: what it was read from has changed here
+```
+
+Afterwards the answer says what came in and what to look at next. Nothing in that list is run for you. If it was a
+mistake:
+
+```bash
+node <plugin-root>/cli/transfer.mjs history
+node <plugin-root>/cli/transfer.mjs rollback <trf-…>
+```
+
+## Asking for it
+
+In a host, ask in English or Vietnamese; the skill picks the command, runs it, and says what it answered.
+
+| English | Tiếng Việt |
+| --- | --- |
+| `/orbit-transfer export all` | `/orbit-transfer export all` |
+| Export everything I learned about this project | Xuất toàn bộ kiến thức dự án để chuyển sang máy khác |
+| Export the architecture and the knowledge gaps | Export architecture và knowledge gaps |
+| Only export the skills Orbit generated | Chỉ export những skill Orbit đã tự tạo |
+| Check this backup file before importing it | Kiểm tra file backup này trước khi import |
+| Import what my old machine knew | Import kiến thức từ máy cũ |
+| Bring in whatever is missing here from this file | Đồng bộ những kiến thức còn thiếu từ file này |
+| Import this skill but do not activate it | Import skill này nhưng chưa kích hoạt |
+| Undo that import | Hoàn tác lần import vừa rồi |
+
+## Commands
+
+Every command is run inside the project's checkout, and takes `--json`. `inspect` and `verify` also work anywhere, and
+then say what the file is without comparing it.
+
+| Command | What it does | Writes |
+| --- | --- | --- |
+| `list` | what is kept here that could leave, what stays and why. With `--only=…`, every record by name | nothing |
+| `export` | a preview of one package. `--apply` writes it | with `--apply`: one file, and one line about it |
+| `inspect <file>` | what a package is, whose project, and how every record compares with what is here | nothing |
+| `verify <file>` | whether it is whole, and whether every record holds to its owner's rules. Exit 1 when one does not | nothing |
+| `import <file>` | a preview, under a plan's id. `--apply` does it | with `--apply` |
+| `import <trf-…> --apply` | finishes an import that stopped, as it was planned | yes |
+| `history` · `status <trf-…>` | every transfer of this project; what one of them came to | nothing |
+| `rollback <trf-…>` | takes back what an import wrote and nobody has changed since | yes |
+
+### Choosing records
+
+| Flag | Asks for |
+| --- | --- |
+| `--all` | everything that may leave (`export`) |
+| `--only=architecture,knowledge,gaps,skills` | those categories, any number of them |
+| `--skill=<id>` or `--skill=<id>:<version>:<digest>` | one playbook, or one version of it; several with commas |
+| `--provides=<capability>` | the playbooks that provide that capability |
+| `--with-dependencies` | what the chosen records need as well: the playbooks a playbook needs, what describes a claim's subject |
+| `--drafts` | playbook drafts too, which the package marks as unverified (`list`, `export`) |
+
+### Everything else
+
+| Flag | On | Means |
+| --- | --- | --- |
+| `--apply` · `--dry-run` | `export`, `import` | do it · say what it would do (the default, spelled out) |
+| `--output=<folder or file.orbit>` | `export` | where to put it. Never inside a repository, never over a file |
+| `--plan=<pln-…>` | `import` | do exactly what that preview said, or refuse because something moved |
+| `--strategy=<name>` | `import` | what to do where the two sides disagree ([below](#strategies-when-the-two-sides-disagree)) |
+| `--map=<prj-…> --human` | `import` | a person says that two identities are one project ([below](#whose-project-is-it)) |
+| `--reuse-skills` | `import` | bring playbooks in from another project |
+
+Exit codes are Orbit's own: 0 done (a preview included), 1 `verify` found a record that breaks a rule, 2 REFUSED,
+3 BLOCKED.
+
+## What can leave
+
+| Category | What it holds | How it lands |
+| --- | --- | --- |
+| `architecture` | modules, boundaries, dependencies, capabilities, technologies, the system graph's nodes and relations, and what each leaves unknown | source `imported`, confidence `possible`: shown as context, never acted on by itself |
+| `knowledge` | claims about this project, each with its context, its evidence and what it leaves unsettled; the relations this project declared | source `imported`, at most *observed*, confirmed by **no** session here |
+| `gaps` | capabilities something needs and nothing provides, with why and what would prove it | a candidate nobody has decided about |
+| `skills` | the playbooks generated for this project: `SKILL.md`, its references, its `workflow.json`, its manifest | an inactive **draft** ([below](#playbooks-after-an-import)) |
+
+Where the other kinds of gap live, since Orbit has one word for each and a transfer invents none: a question nobody could
+answer about the architecture or a claim is that record's own `unknowns`, and travels with it; a workflow gap is worked
+out by the skill factory whenever a workflow asks, and is stored nowhere.
+
+**Not exported, because it is cheaper to read again than to carry:** which technologies and integrations a project uses
+(`cli/intelligence.mjs`), which a scan re-derives from the checkout.
+
+**Not this command's:** test data -- screens, controls, plans, cases -- moves with `cli/storage.mjs`
+([below](#which-command-moves-what)).
+
+### What stays, and why
+
+`list` and `export` count every record that stays, with its reason. It is named by its id and never by its words, because
+its words may be what is wrong with it.
+
+| Reason | Where |
+| --- | --- |
+| holds a value shaped like a credential · names a folder of this machine · cites a path outside the repository · is larger than one record may be · holds characters a reader would not see · breaks its owner's own rules | everywhere |
+| came from a host's own memory of a session | architecture, knowledge |
+| was read from this machine's stored configuration, and cites nothing in the repository | architecture |
+| is declared by an organisation or an extension, which the other machine needs for itself | knowledge |
+| is no gap any more · a person here dismissed it | gaps |
+| archived, switched off or quarantined here · still being evaluated · written for one task · a draft (`--drafts` takes it) | skills |
+
+## What never leaves
+
+Whatever is asked for: credentials, tokens and sign-ins · approvals, decisions and policies · sessions, confirmations and
+journals · registrations and activations · installed tools, running processes and sandboxes. No part of the export reads
+the rooms they are in.
+
+## Reading a comparison
+
+Each record of a package is in exactly one state. It is decided by what the two sides say and by what the files they were
+read from hash to **now, here** -- never by which has the later date.
+
+| State | Means | By default |
+| --- | --- | --- |
+| `NEW` | nothing here says it yet | added |
+| `STALE` | nothing here says it, and what it was read from has changed here | added, and reads as stale: *read it again*, never *false* |
+| `MISSING_DEPENDENCY` | it needs something nothing here provides yet | added, and says what it waits for |
+| `IDENTICAL` | it is already here | left |
+| `LOCAL_NEWER` | what is here was read from this tree as it is now and the package's was not, or a person here already decided | left |
+| `INCOMING_NEWER` | the other way round | refreshed only when what is here came from an earlier import |
+| `CONFLICT` | both speak about one thing, they disagree, and nothing here settles which is right | left; both sides are shown |
+| `MISSING_EVIDENCE` | it cites a file this repository does not track | left |
+| `POLICY_BLOCKED` | a policy on this machine does not allow what it needs | left |
+| `INCOMPATIBLE` | it was made for another engine, or what is kept here under its name cannot be read | left |
+| `INVALID` | it breaks its owner's own rules | left |
+
+Two contradicting **claims** are not one overwriting the other. Orbit keeps both when you ask it to (`--strategy=merge`),
+and settles which one to believe every time somebody asks, from what each stands on.
+
+## Strategies: when the two sides disagree
+
+| `--strategy=` | Adds | Refreshes an earlier import | Where they disagree |
+| --- | --- | --- | --- |
+| `preserve-local` (default) | what is missing, stale or waiting | yes | keeps the local record |
+| `skip` | only what is missing and unchanged here | no | keeps the local record |
+| `merge` | as the default | yes | keeps the package's word **beside** the local one, where its owner can hold both |
+| `review` | nothing | no | shows every row |
+| `replace` | as the default | yes | the package's record replaces the local one |
+
+`replace` is a person's decision: it has to be typed at a terminal of their own, where they read the plan and type its id
+back. It works on architecture facts and on drafts. It never replaces a claim, a gap somebody decided about, or a
+registered playbook.
+
+## Whose project is it
+
+An import asks first whether the package is about this project. The folder, the user name and the machine say nothing
+about that, so they are never asked.
+
+| Match | When | What may come in |
+| --- | --- | --- |
+| `MATCH` | the same remote, or the same declared project id. Another branch or another commit is still a match, and is said | everything |
+| `RELATED` | a shared first commit under another identity: a fork, a template's copy, a repository whose address changed on one side | everything, once a **person** says the two are one project |
+| `UNKNOWN` | one side has no remote and no declared id, or is a shallow clone | the same |
+| `DIFFERENT` | another project | playbooks alone, and only with `--reuse-skills` |
+
+To say that two identities are one project, a person runs the line the refusal prints, in a terminal of their own:
+
+```bash
+node <plugin-root>/cli/transfer.mjs import <file> --map=<prj-…> --human --apply --plan=<pln-…>
+```
+
+It shows the plan and asks for its id. An agent cannot do this, with or without the flag: it can read an id, and it
+cannot be a person at a terminal.
+
+A repository that has no remote on purpose can be recognised by itself all the same. Give it the same id on each machine,
+**before Orbit is first used there** -- a checkout keeps the identity it was first bound to:
+
+```bash
+node <plugin-root>/cli/init.mjs . --project-id=<the same id on every machine>
+```
+
+## Playbooks after an import
+
+An imported playbook is instructions somebody else's machine wrote. It lands as a **draft**: nothing offers it, nothing
+runs it, and no import ever changes that.
+
+```text
+IMPORTED_DRAFT ──► a workflow here needs it ──► held to the contract, again ──► registered: verified ──► a person ──► active
+```
+
+1. **The import checks it as a draft written here is checked** (`node cli/skill-factory.mjs verify <id>` runs the same
+   rules): its frontmatter, its manifest, its workflow, the tools it asks for, instructions that try to take a reader
+   over, anything shaped like a secret, and whether a playbook that ships already has its name.
+2. **The import says what it waits for here**, capability by capability:
+
+   | Word | Means |
+   | --- | --- |
+   | `AVAILABLE` | something here provides it |
+   | `MISSING_PROVIDER` | nothing here does |
+   | `MISSING_CONFIGURATION` | what could provide it is here and not ready |
+   | `DISABLED` | what could provide it is here and switched off |
+   | `POLICY_RESTRICTED` | a policy keeps what could provide it off |
+   | `UNKNOWN` | nobody has looked yet |
+
+3. **A coordinated workflow that needs its capability** finds the draft, holds it to the contract once more and registers
+   it. That leaves it `verified`, and still not used -- even where this machine activates its own playbooks by itself.
+4. **A person activates it** in Orbit Control (Automation).
+
+Read a draft with `node cli/skill-factory.mjs draft <id>`; list them with `drafts`.
+
+One playbook of a name stands at a time. While a version of it is registered here, an imported one waits as a draft
+beside it: archive the registered one in Orbit Control, and the next workflow that needs the capability takes the draft.
+
+Playbooks are the one category that may cross to **another** project, with `--reuse-skills`. They land the same way: as
+drafts, held to that project's own rules.
+
+## When it stops half-way, and taking it back
+
+An import writes in batches, and says in its own journal what it is about to write before it writes it. A machine that
+goes to sleep, a full disk or a closed terminal leaves an import that **knows how far it got**:
+
+```bash
+node <plugin-root>/cli/transfer.mjs history                       # IMPORTING — one that did not finish
+node <plugin-root>/cli/transfer.mjs import <trf-…> --apply        # finish it, as it was planned
+node <plugin-root>/cli/transfer.mjs rollback <trf-…>              # or take back what it wrote
+```
+
+Until one of the two is done, no other import starts. Importing the same file again finishes it too.
+
+**Importing the same file twice** changes nothing: every record is already here, no session is counted, no playbook gets
+another version, and no second transfer is begun.
+
+**A rollback** takes back each record that is still exactly as the import left it. A record that somebody changed, a claim
+that a session here has since confirmed and a playbook that was registered since are **kept, and named**. It puts back what
+a `replace` or a refresh had replaced.
+
+A rollback takes records out of **use**; it is not an eraser. The knowledge journal is append-only, so the withdrawn claim
+stays in it as history, and a `.bak` beside a file may hold its previous version.
+
+## Trust and security
+
+- **A package is untrusted input, every time.** It is opened by strict rules before a word of it is believed: its size,
+  its depth, its exact spelling, every field, every path, both digests. Anything wrong refuses the whole file, with
+  nothing written. A record that is only wrong *for its owner* is marked `INVALID` and left out.
+- **A digest proves the file is whole. It proves nothing about who made it.** Anyone can compute one, so packages say
+  `UNSIGNED`, and nothing in one is ever verified for having been in it.
+- **It is plain text.** Whoever holds the file can read what your project learned. It is written readable by you alone
+  (mode 0600, where the system has modes) and outside every repository. To protect it on the way, use what you already
+  trust for private files. This release encrypts nothing, and says so.
+- **Nothing in a package runs.** Importing never starts a scan, an install, a workflow or a playbook, and never opens a
+  network connection. A playbook's text is refused when it looks like it is trying to take a reader over.
+- **Text in a record is still somebody else's text.** An imported statement is shown to a model as unverified context.
+  Read a package from somebody you would not take a patch from the way you would read that patch.
+- **Secrets are looked for on both sides.** Leaving, a record that holds something shaped like a credential stays, and is
+  never masked and sent. Arriving, such a record is `INVALID`. The value is printed in neither case. This is a search by
+  shape: it finds the shapes it knows ([`src/scrub.mjs`](../src/scrub.mjs)), and it is no reason to skip looking at
+  `list --only=…` before sending a file to somebody.
+- **Two things take a person**, at a terminal, reading the plan and typing its id: another identity for the same project,
+  and `--strategy=replace`. Everything else an agent may do, because nothing an import writes is believed, offered or run
+  for having been imported.
+
+## The package
+
+One JSON document, written one way: keys sorted, no spaces, records in id order. The same knowledge gives the same file
+on every machine, but for when it was made.
+
+```text
+format · formatVersion        "orbit-transfer", 1
+packageId                     pkg- and the first 12 characters of the content digest
+createdAt · engine            when, and by which version of Orbit
+project                       who it is about: a digest of the remote or the declared id, the first commits, the branch, the commit
+selection                     what was asked for
+categories.<name>             { schemaVersion, meta, entries: [{ id, digest, value, origin }] }
+manifest                      counts · what the destination has to bring itself · what stayed behind, by reason
+integrity                     sha256 · contentDigest · fileDigest · encryption: none · signature: none
+```
+
+- **`contentDigest`** covers what the records say, and nothing about when or where they were read. Exporting twice, or
+  exporting what was imported, gives the same one.
+- **`fileDigest`** covers every other byte, so nothing in the file can be edited and still open.
+- **`origin`**, beside a record and never in its digest, says where it was read: the commit, the time, how sure that
+  machine was, and what each cited path hashed to. This is what lets the other machine tell *still true* from *has
+  changed* without scanning the repository.
+- `project` holds digests, a branch and commits: no address, no path, no name.
+
+Limits, all checked before the work they bound: 128 MiB a package, 256 KiB a record, 200,000 records, 16 levels deep,
+1,024 characters a path.
+
+What a transfer remembers is in one room of the machine store, `<store>/transfers/`: the packages exported here, and one
+folder per import or export with its journal. The package an import brought is kept only until the import is over.
+
+## Which command moves what
+
+| | `cli/storage.mjs` | `cli/transfer.mjs` | Neither |
+| --- | --- | --- | --- |
+| Moves | **test data**: screens, controls, plans, cases | **what Orbit learned**: architecture, knowledge, gaps, playbooks | registrations, activations, policies, approvals, credentials, run history |
+| From, to | this checkout and this machine's store | one machine and another | each machine's own |
+| Decided by | a person, for writing into the checkout | anyone; a person where [identity or replacement](#trust-and-security) is at stake | a person, in Orbit Control |
+| What arrives is | the same files | candidates, held to the rules here | — |
+
+A generated playbook therefore has two lives. Its **text** is portable, and `transfer` moves it. Its **standing** --
+registered, active, trusted -- is each machine's own, and is earned again on each.
+
+## Troubleshooting
+
+A refusal says what is wrong, writes nothing, and where there is a way on it ends with the line that takes it.
+
+| It says | Because | Do |
+| --- | --- | --- |
+| *there is no Git checkout of one here* | the command was run outside the project | run it inside its checkout |
+| *this package is not about this project, as far as anything here can tell* | it is a fork's, a repository with another address, or another project's: the sentence goes on to say which | run the line it prints, and read [whose project is it](#whose-project-is-it) |
+| *only a person can say that it is* · *only a person decides that* | an identity, or `--strategy=replace` | a person runs the printed line in a terminal of their own |
+| *--human needs a terminal a person is typing in* | an agent's shell is not one, and neither is a pipe | the same |
+| *what an import would do here is not what that preview said* | something moved between the preview and the apply | preview again, and read what changed |
+| *an import that did not finish, and nothing else is brought in until it is over* | an earlier import stopped half-way | finish it or take it back: both lines are printed |
+| *the package is not whole* · *not written the way Orbit writes one* | the file changed after it was made: a hand, an editor, a bad copy | copy it again, or export again. A package cannot be repaired by hand |
+| *not valid JSON* · *not valid UTF-8 text* · *not an Orbit transfer package* | it is something else, or half of one | check that the copy finished |
+| *this engine cannot read this package* · *does not read what the package holds* | a newer Orbit made it | update Orbit here, or ask for the categories it can read with `--only` |
+| *larger than … MiB* · *more than the … MiB one package may be* | it is past [the limits](#the-package) | export part of it with `--only` |
+| *a key no document of Orbit's may have* · *names a path outside the repository* · *not in the shape this format has* | it holds what no export of Orbit's writes | do not use it, and ask where it came from |
+| *is a symbolic link* · *is not a regular file* · *there is no such package* | the name is not the file's | name the file itself |
+| *that place is inside a repository* · *something else is already there* · *no place to write a package* | `--output` | name a folder outside every repository |
+| *there is not room for all of it* | the project would hold more claims or gaps than one project may | import part of it with `--only` |
+| *is missing or damaged, so nothing about it can be finished or taken back* | a file of that transfer was changed or lost | it is left as it is. What it wrote stays until its owners' own commands change it |
+
+**"The import says STALE for everything."** The checkout is on another commit than the machine that exported. The facts
+are in, and marked. `node cli/architecture.mjs ensure` reads again only what moved.
+
+**"A claim is MISSING_EVIDENCE."** It cites a file this branch does not track. Check out the branch it was made on (the
+preview names it) and import again, or leave it.
+
+**"The playbook came in and nothing uses it."** That is the design ([above](#playbooks-after-an-import)). `status <trf-…>`
+says what it still waits for.
+
+**"My remote changed address."** The other machine still has the old one: `git remote set-url origin <new>` there makes
+the two match again.
+
+## Compatibility
+
+The feature ships with the plugin, from 0.7.0, on every host Orbit supports: Claude Code, Codex, Antigravity CLI and Grok
+Build all find the same skill and run the same command. A package made in one host opens in any other. Node.js 20 or
+newer; Windows, macOS and Linux. Paths in a package are repository paths with forward slashes, whichever system wrote it.
+
+A package is read by the engine that has its format and its owners' schemas. A newer one is refused by its version, and
+never half-read. There is no conversion of older packages: Orbit reads the current format alone.

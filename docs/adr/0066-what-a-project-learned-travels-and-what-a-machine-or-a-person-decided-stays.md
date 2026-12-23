@@ -1,0 +1,146 @@
+# ADR 0066 — What a project learned travels, and what a machine or a person decided stays
+
+## Status
+
+Accepted (0.7.0), 2026-12-23. Adds `cli/transfer.mjs`, the `orbit-transfer` skill, `src/transfer/`, `src/portable.mjs`
+and the room `<store>/transfers/`. Changes no layout and migrates nothing. It stands beside `cli/storage.mjs`, which moves
+test data and is unchanged. What it does for a person: [docs/transfer.md](../transfer.md).
+
+## Context
+
+1. What Orbit learns about a project is kept in the machine store of the computer that learned it. A new computer, a
+   reinstall or a colleague starts from nothing, and pays again for every scan, every claim and every playbook.
+2. Copying the store is not an answer. Beside the knowledge it holds what must never move: approvals, policies, sign-in
+   state, session journals, absolute paths. And a copied record would arrive claiming what only the other machine can
+   say: *verified*, *confirmed by four sessions*, *active*.
+3. Every kind of knowledge already has an owner with a door of its own -- a validator, a reconciler, a lifecycle -- and
+   the owners may not import one another (AGENTS.md). A transfer that wrote their files itself would be a second,
+   weaker door into each.
+4. Freshness was measured against **one** baseline per store: what each path hashed to when this machine last scanned it.
+   A fact read elsewhere has no part in that. The next local scan would have moved the baseline, and a fact nobody here
+   had looked at would have started reading as *fresh*.
+5. A file somebody hands you is input from outside. It may be damaged, made by a newer Orbit, about another project, or
+   written to harm.
+
+## Decision
+
+### One rule decides what travels
+
+**What is true because of the repository's content travels. What is true because of this machine or this person stays.**
+Everything below is that rule applied. A record's words, its evidence and what that evidence hashed to are content. How
+many sessions saw it, who approved it, whether it is switched on and where the checkout lies are not.
+
+So an import is never a restore. It is a set of candidates handed to each owner's own door, under a source every owner's
+table calls unverified: `imported` (`src/portable.mjs`). What the record was *there* -- its source, its confidence, its
+commit -- is kept in `origin` as provenance, and nothing here reads it as authority.
+
+| Category | Lands as | What it can never bring |
+| --- | --- | --- |
+| architecture | `imported`, at most `possible` | *verified by the engine* |
+| knowledge | `imported`, at most `observed`, with **no** session behind it | confirmations, a person's word, an organisation's rule |
+| gaps | a `candidate`, once this machine's resolver agrees it is a gap here | a decision, an offer, a history |
+| playbooks | the inactive draft of its id | a registration, a status, a verified stamp |
+
+The first session here that sees the same thing for itself takes a claim over **from the start**: importing one file ten
+times, or from ten colleagues who all imported it from one, confirms nothing (`test/transfer-knowledge.test.mjs`).
+
+### Freshness is measured against what the record itself was read from
+
+`origin.scopes` carries what each cited path hashed to when the record was read, and `src/freshness.mjs` holds an imported
+record to that rather than to this store's baseline. An imported fact is therefore *fresh*, *stale* or *unknown* the
+moment it lands, with no scan; it stays so through any number of local ones; and `architecture ensure` afterwards reads
+again only what moved. A baseline is written only for a path this store has none for.
+
+### The engine carries; the owners decide
+
+`src/transfer/` knows no category. An owner's side is a **provider** built inside its own subject
+(`src/architecture/transfer.mjs`, `src/knowledge/transfer/`, `src/skill-factory/transfer.mjs`), handed in by one
+composition root (`skills/orbit-transfer/bind.mjs`), and answering the contract in `src/transfer/providers.mjs`: list,
+select, serialize -- validate, compare, plan, apply, verify -- images, revert. A category is one more provider and no
+change to the engine. `src/transfer/` imports only leaves and the store's primitives
+(`test/transfer-boundary.test.mjs`).
+
+What both sides must say in the same words is a leaf, `src/portable.mjs`: the eleven states, the `imported` source, the
+shape of `origin`, and one ordered table that weighs what arrives against what is here. **A date is never in that table**:
+which side is newer is read off whose evidence still hashes to what it was read from, on this checkout, now.
+
+### A package is whole, and is never trusted
+
+One canonical JSON document (`src/transfer/package.mjs`). Two digests, because *the same knowledge* and *the same file*
+are two questions: the content digest covers what the records say, and gives one package id to one content whoever
+exported it; the file digest covers every other byte. Neither says who made it. A package says `unsigned` and `none` for
+encryption, and every view repeats it.
+
+`src/transfer/guard.mjs` holds the file to its rules before anything in it is believed: a regular file, its size before
+it is read, its depth before it is parsed, no key an object answers to by itself, and byte for byte the one way Orbit
+writes a document -- which is what refuses a repeated key, since a parser would keep one of the two and a checker might
+have seen the other. A structural fault refuses the **whole** file. A record that breaks its *owner's* rules is `INVALID`
+and is left out, because one bad record is no reason to lose the rest, and its id and rule are said without its words.
+
+The same list holds a record on the way **out**: what would be refused there stays here, counted, with its reason. A
+playbook's text is never masked. Text that somebody will follow is sent as it is, or not at all.
+
+### Which project it is, asked before anything else
+
+`src/project/identity.mjs` gives each side only what another machine would arrive at by itself: a digest of the declared
+id or the remote, and the first commits. `src/transfer/identity.mjs` turns the two into one row: SAME imports; RELATED (a
+shared history under another identity) and UNKNOWN import once a person says they are one project; DIFFERENT lets nothing
+in but playbooks, and only when they were asked for as such. The branch and the commit are said and never decide it.
+
+### Two decisions are a person's
+
+That a project known by another identity is this one, and that the package's word goes over what is here
+(`--strategy=replace`). Each is held to the existing rule for a person's own act (`personAct`,
+`src/protected/authorize.mjs`): Orbit Control's door, or a terminal where somebody reads the plan and types its id back.
+Everything else is autonomous, because a transfer writes only the machine store, and nothing it writes is believed,
+offered or run for having been written. None of the five protected boundaries is crossed.
+
+Registering a playbook that arrived never activates it, even where the machine activates its own by policy
+(`src/skill-factory/policy.mjs`): what a policy trusts is what was drafted here.
+
+### A plan is what was shown
+
+A preview is the whole of an import but its writes, decided by the same code, under an id over the file, the project, the
+request and the revision of every local record it stands on. `--apply --plan=<id>` refuses when any of it moved
+(`STALE_PLAN`). An apply without one makes its own. Either way each record is written only while what stands there is
+still what the plan saw: one that moved in between is left as it is, and named.
+
+### One order lets it be finished, or taken back
+
+An import is a journal in `<store>/transfers/<trf-id>/`. Each batch is: *intent*, with what stood there before; the
+writes, each through its owner's door and only while its record is still what the plan saw; *done*, with what each was
+left as. A process that dies anywhere leaves a journal that says which batch was open, and the records say which of it was
+written: running it again reads those back and writes the rest. Two sessions share one import, and one that slept through
+its own lock finds out from the journal's length (`test/transfer-transaction.test.mjs`, which kills an import after every
+single write it makes).
+
+A rollback is the same order backwards, and touches only a record that is still exactly as the import left it. It
+withdraws records from use; it does not erase the owners' append-only history.
+
+### It is asked for in two words
+
+"Add the export endpoint" and "what are our knowledge gaps?" are both ordinary requests. Only *what is moved* and *that it
+moves*, together, ask for a transfer, so a refinement of the prompt router may name the words it has to stand beside
+(`with`, `src/routing/intents.mjs`; `test/routing-corpus.test.mjs`).
+
+## Consequences
+
+- Adding a category means writing one provider inside its owner and one line in the binding. The owners' own rules reach
+  the transfer by themselves: a stricter playbook validator is a stricter import.
+- An imported record is weaker than the one it was made from, always. A team that wants its own word back on a new
+  machine confirms it there, which is one session's work and not a scan of the repository.
+- Whoever holds a package can read what the project learned. Encryption was left out rather than done by halves: a key
+  that has to be passed around needs its own design. The format has the field.
+- An imported playbook waits for a coordinated workflow to need it, and then for a person. There is no command that
+  registers one, because there is none for a playbook written here either.
+- Orbit Control has no page for this yet. It can call the same commands (`src/transfer/index.mjs`) when it does.
+
+## Alternatives
+
+- **Copy the project's room.** Fast, and it carries every approval, policy and absolute path with it (Context 2).
+- **Re-derive everything on the new machine.** Free for what a scan derives, which is why
+  `src/intelligence/`'s facts are not exported. Impossible for what sessions learned and a scan cannot see.
+- **Keep the confirmations.** Four sessions there are four sessions nobody here can check, and a file that can be
+  imported twice would count them twice.
+- **Settle conflicts on the way in.** The knowledge room already keeps rivals and ranks them on every read. A transfer
+  that chose would hide the disagreement it found.

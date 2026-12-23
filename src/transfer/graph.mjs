@@ -14,6 +14,7 @@
 //   widened(asked, whole)            what was asked for, and everything of the whole that it needs
 //   requiresOf(graph)                [{ capability, by, count }] nothing among them provides
 //   circlesOf(graph)                 [[{ category, id }]] that wait for each other
+//   namersOf(graph, { category, id })  [{ category, id }] among them that name that record, whether or not it is there
 import { leastFirst } from "../portable.mjs";
 import { identifierTokens } from "../tokens.mjs";
 
@@ -94,6 +95,10 @@ function counted(rows, capability, category) {
   row.by.add(category);
   row.count += 1;
 }
+
+// ---- who speaks of one ----------------------------------------------------------------------------------------------
+
+export const namersOf = (graph, { category, id }) => recordsIn(graph, graph.asked.get(word("record", category, id)) ?? []);
 
 // ---- which wait for each other --------------------------------------------------------------------------------------
 //

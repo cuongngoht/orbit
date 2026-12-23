@@ -120,6 +120,22 @@ test("a record named with --except stays, whatever else needs it, and the file t
   assert.deepEqual(await needed(`--except=${claimId(claim())}`), ["gaps"], "being needed does not bring it back");
 });
 
+// Kept back, a claim is still what a gap says it is for. Whoever keeps it back is told so while it can be helped.
+test("what leaves and still names a record that was kept back is said, on the preview and on the export", async () => {
+  const disk = diskOf();
+  given(disk);
+  const world = commandWorld(disk);
+  await asked(world, "import", FILE, "--apply");
+  const [back, from] = [claimId(claim()), opportunityId("stock.view.read")];
+  const preview = await asked(world, "export", "--all", `--except=${back}`);
+  assert.deepEqual(preview.answer.named.map((n) => [n.id, n.by.map((r) => [r.category, r.id])]), [[back, [["gaps", from]]]]);
+  assert.match(preview.says, new RegExp(`STILL NAMED +${back} stays, and what leaves still speaks of it:\\n +${from} [^]*--except`));
+  assert.deepEqual((await asked(world, "export", "--only=gaps", `--except=${back}`)).answer.named.length, 1, "whether or not it was asked for");
+  const both = await asked(world, "export", "--all", `--except=${back},${from}`, "--apply");
+  assert.deepEqual([both.answer.named, /STILL NAMED/.test(both.says), disk.read(both.answer.path).includes(back)], [[], false, false]);
+  assert.deepEqual((await asked(world, "export", "--all")).answer.named, []);
+});
+
 test("every record `list` names can be left out by that name, and a name that is nobody's is refused before anything is written", async () => {
   const disk = diskOf();
   given(disk);

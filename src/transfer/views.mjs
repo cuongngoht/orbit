@@ -105,6 +105,10 @@ const neededBy = (n) => [`  ${n.capability} — ${many(n.count)} record(s) of ${
 
 const circleLines = (circles) => block("CIRCLE", some(circles, 5, (c) => [`${listed(c.map((x) => x.id), 5)} wait for each other`], (n) => `… and ${many(n)} more like it`));
 
+const namedLines = (named) => block("STILL NAMED", named.length ? [...some(named, 5, namedBy, (n) => `… and ${many(n)} more like it`), "--except takes what speaks of it as well, if that is to stay too"] : []);
+
+const namedBy = (n) => [`${n.id} stays, and what leaves still speaks of it:`, ...some(n.by, 5, (r) => [`  ${nameOf(r)}`], (more) => `  … and ${many(more)} more`)];
+
 export const sayExport = (x) => told([
   line(x.state, EXPORTS[x.state]),
   projectLines(x.project),
@@ -114,6 +118,7 @@ export const sayExport = (x) => told([
   neverLines(x.never),
   neededLines(x.needs),
   circleLines(x.circles),
+  namedLines(x.named),
   ...(x.records ? [line("PACKAGE", `${x.package.id} · ${many(x.records)} record(s) · ${sizeOf(x.package.bytes)} · neither encrypted nor signed: whoever holds the file can read it`), line("FILE", x.path)] : []),
   nextLines(x.next),
 ]);

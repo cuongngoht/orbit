@@ -92,10 +92,15 @@ function nothing(x) {
   return null;
 }
 
-const answerOf = (world, x) => ({ project: projectOf(x.here), categories: partsOf(x), records: x.records, package: { id: x.doc.packageId, bytes: x.bytes, ...PLAINLY }, path: x.place.path, needs: needsOf(world, x.found), circles: x.found.circles, unreadable: x.unreadable, never: NEVER });
+const answerOf = (world, x) => ({ project: projectOf(x.here), categories: partsOf(x), records: x.records, package: { id: x.doc.packageId, bytes: x.bytes, ...PLAINLY }, path: x.place.path, needs: needsOf(world, x.found), circles: x.found.circles, named: namedIn(x), unreadable: x.unreadable, never: NEVER });
 
 // What the other machine has to provide itself, and what provides it here and cannot leave.
 const needsOf = (world, found) => found.requires.map((r) => ({ ...r, shipped: world.ships(r.capability), held: found.heldBack.filter((h) => h.capability === r.capability).map(({ category, id, reason }) => ({ category, id, reason })) }));
+
+// What a record that was kept back is still spoken of by, in the words of what leaves.
+const namedIn = ({ providers, found }) => found.named.map(({ id, by }) => ({ id, by: by.map((r) => ({ ...r, label: labelOf(providers, found, r) })) }));
+
+const labelOf = (providers, found, { category, id }) => providers.find((p) => p.category === category).label(found.categories[category].entries.find((e) => e.id === id).value);
 
 // ---- where it goes -----------------------------------------------------------------------------------------------------
 

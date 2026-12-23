@@ -346,8 +346,8 @@ stays in it as history, and a `.bak` beside a file may hold its previous version
 - **Secrets are looked for on both sides.** Leaving, a record that holds something shaped like a credential stays, and is
   never masked and sent. Arriving, such a record is `INVALID`. The value is printed in neither case. This is a search by
   shape: it finds the shapes it knows ([`src/scrub.mjs`](../src/scrub.mjs)), and it is no reason to skip looking at
-  `list --only=…` before sending a file to somebody. `export --except=<id>` keeps back what you find there. Another record
-  may still speak of it: a gap names the claims it came from.
+  `list --only=…` before sending a file to somebody. `export --except=<id>` keeps back what you find there, and
+  says (STILL NAMED) when something that leaves still speaks of it, as a gap does of the claims it came from.
 - **Two things take a person**, at a terminal, reading the plan and typing its id: another identity for the same project,
   and `--strategy=replace`. Everything else an agent may do, because nothing an import writes is believed, offered or run
   for having been imported.

@@ -50,6 +50,7 @@ Answer in the language you were asked in. Vietnamese and English ask for the sam
 | "import what my old machine knew" · "import kiến thức từ máy cũ" | `import <file>` |
 | "bring in whatever is missing here" · "đồng bộ những kiến thức còn thiếu từ file này" | `import <file>` (that is what it does by default) |
 | "import this skill but do not activate it" · "import skill này nhưng chưa kích hoạt" | `import <file> --only=skills` (nothing it brings is ever active) |
+| "let the file win over what is here" · "lấy theo file, ghi đè cái đang có" | `import <file> --strategy=replace`: a preview, and a person's to apply (section 4). UNCHANGED means that nothing differs, and nobody has to do anything |
 | "undo that import" · "hoàn tác lần import vừa rồi" | `history`, then `rollback <trf-…>` |
 | "take back what came from this file" · "gỡ những gì đã nhập từ file này" | `inspect <file>`: BEFORE names the import; then `rollback <trf-…>` |
 
@@ -71,7 +72,9 @@ go-ahead: run the preview, say what it said, then apply. Say:
 
 - the counts per category, as printed, and what STAYS with its reason -- a record that names a folder of this machine or
   looks like a secret is left out, and is only ever named by its id;
-- what the other machine must provide itself (NEEDS);
+- what the other machine must provide itself (NEEDS): a capability somebody there has to have a tool or a playbook for;
+- STILL NAMED, when they kept a record back: something that leaves still speaks of it. Say which, and ask whether that is to
+  stay as well, before you apply;
 - **the file's real path**, and that it is **neither encrypted nor signed**: whoever holds it can read what this project
   learned. It is not something to attach to a ticket or commit.
 
@@ -108,9 +111,10 @@ What the columns of COMPARED count, and what happens to such a record:
 
 ## 4. When it stops for a person
 
-- **It could be the same project under another identity** (a fork, a remote that moved, no remote at all): the refusal
-  prints a line with `--map=…`. That line only shows what would come in, so run it and say what it shows. The line IT
-  ends with has `--human` and the plan's id: that one is theirs.
+- **It could be the same project under another identity** (a fork, a remote that moved, no remote at all): `inspect`, or
+  the refusal of an `import`, prints a line with `--map=…`. That line only shows what would come in, so run it and say
+  what it shows. The line IT ends with has `--human` and the plan's id: that one is theirs, because only they can say that
+  the two are one project.
 - **`--strategy=replace`**: the same. Show the preview; the line it ends with is theirs.
 - Their line goes to them whole, to run in a terminal of their own, where it shows the plan and asks them to type its id.
   Never run a line with `--human`, never add it, and never ask them to paste an id to you: you cannot be the person, and
@@ -129,7 +133,7 @@ playbook now?"), look before you answer: `status <trf-…>` changes nothing, and
 
 Say plainly, for each playbook: it arrived as a **draft**, what it still waits for here (a provider that is missing,
 switched off, not set up, or held by a policy), and that nobody can use it until a workflow here needs it, verifies and
-registers it, and a person activates it in Orbit Control.
+registers it, and a person activates it in Orbit Control (`/orbit-control` opens it).
 
 Do not call anything that came in verified, confirmed, approved or active. It is what another machine said.
 

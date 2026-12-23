@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import { join } from "node:path";
 import { after, test } from "node:test";
 import { projectIdentity, revisionRelation } from "../src/project/identity.mjs";
-import { repositoryPaths } from "../src/project/repository.mjs";
+import { offline, repositoryPaths } from "../src/project/repository.mjs";
 import { machineContext } from "../src/store/context.mjs";
 import { crossingOf, crossingRefusal, matchOf, projectIdOf } from "../src/transfer/identity.mjs";
 import { MATCHES } from "../src/transfer/vocab.mjs";
@@ -133,4 +133,10 @@ test("every match says what it allows, and only another project's playbooks may 
     assert.equal(crossingOf(m, asked).allows(playbooks), true, m.name);
     assert.equal(crossingOf(m, asked).allows(facts), false, `${m.name}: facts never ride along`);
   }
+});
+
+test("41: git is handed over with every way to a network taken from it, and the rest of its environment as it was", () => {
+  const given = offline({ PATH: process.env.PATH, HOME: "/home/somebody", GIT_ALLOW_PROTOCOL: "https" });
+  const has = JSON.parse(given(process.execPath, ["-p", "JSON.stringify(process.env)"], { encoding: "utf8" }));
+  assert.deepEqual([has.HOME, has.GIT_ALLOW_PROTOCOL, has.GIT_NO_LAZY_FETCH], ["/home/somebody", "none", "1"]);
 });

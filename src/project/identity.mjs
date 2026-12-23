@@ -11,7 +11,8 @@
 //   lineage  the root commits its history starts from. The same in a clone, in a fork and after a rename -- so it
 //            RELATES two repositories and never makes them one project: a template's children share it too
 //
-// Nothing here writes, and nothing reaches a network: every answer is git's own, about the repository in front of it.
+// Nothing here writes, and every answer is git's own, about the repository in front of it. Whether git may go and fetch
+// what a partial clone lacks is up to the one handed in (`offline`, src/project/repository.mjs).
 import { resolve } from "node:path";
 import { physical } from "./boundary.mjs";
 import { gitValue, repositoryIdentity, repositoryKey } from "./repository.mjs";

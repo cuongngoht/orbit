@@ -5,6 +5,7 @@
 //   transferWorld(env, { cwd, pluginRoot, nativeFactory, door, actor }) -> the `world` src/transfer/index.mjs names
 //
 // Two bindings, and a preview gets the one that cannot write: reading a damaged record otherwise logs that it was read.
+// Neither gets a git that can reach a network (`offline`): a package names commits this checkout may not have.
 // Whatever a command does not ask for is not built -- `history` loads no extension, and `export` no registry.
 import { homedir, hostname, userInfo } from "node:os";
 import { basename, resolve } from "node:path";
@@ -27,7 +28,7 @@ import { lessonsTransfer, machinesOf } from "../../src/learn/transfer.mjs";
 import { hostNames, namesOneOf } from "../../src/portable.mjs";
 import { physical } from "../../src/project/boundary.mjs";
 import { projectIdentity, revisionRelation } from "../../src/project/identity.mjs";
-import { storeBase } from "../../src/project/repository.mjs";
+import { gitValue, offline, storeBase } from "../../src/project/repository.mjs";
 import { effectiveResourcesOf } from "../../src/resources/compose.mjs";
 import { createContext } from "../../src/run/context.mjs";
 import { runtimeProject } from "../../src/runtime/context.mjs";
@@ -52,9 +53,9 @@ const lazy = (make) => {
 
 export function transferWorld(env, opts) {
   const paths = checkoutAt(env, opts.cwd);
-  const c = { env, opts, paths, readable: readOnlyIo(realIo()) };
+  const c = { env, opts, paths, exec: offline(env), readable: readOnlyIo(realIo()) };
   Object.assign(c, { project: lazy(() => loaded(c)), shipped: lazy(() => contractOf(c, null).shipped.provides) });
-  return { here: paths && hereOf(paths), reads: () => bound(c, true), writes: () => bound(c, false), files: realIo(), at: (path) => resolve(opts.cwd, fromHome(path)), ships: (capability) => c.shipped().has(capability), door: opts.door, actor: opts.actor, now, engine: engineVersion() };
+  return { here: paths && hereOf(paths, (root, args) => gitValue(root, args, c.exec)), reads: () => bound(c, true), writes: () => bound(c, false), files: realIo(), at: (path) => resolve(opts.cwd, fromHome(path)), ships: (capability) => c.shipped().has(capability), door: opts.door, actor: opts.actor, now, engine: engineVersion() };
 }
 
 // A shell reads `~` where a word begins, and leaves it alone behind `--output=`.
@@ -66,7 +67,7 @@ function checkoutAt(env, cwd) {
   catch (e) { if (e instanceof Refused) return null; throw e; }
 }
 
-const hereOf = (paths) => ({ name: basename(paths.root), key: paths.storeKey, identity: projectIdentity(paths), relationTo: (commit) => revisionRelation(paths.root, commit) });
+const hereOf = (paths, git) => ({ name: basename(paths.root), key: paths.storeKey, identity: projectIdentity(paths, git), relationTo: (commit) => revisionRelation(paths.root, commit, git) });
 
 // ---- what is this machine's alone, and stays on it -------------------------------------------------------------------
 
@@ -102,7 +103,7 @@ const contractOf = (c, resolve) => depsOf(c.opts.pluginRoot, c.readable, resolve
 
 async function loaded(c) {
   const base = await withExtensions(createContext({}, c.env, c.opts.cwd));
-  const x = { base, source: asRead(createSourceTree(scanRoots(base))), organization: organizationPaths(storeBase(c.env)) };
+  const x = { base, source: asRead(createSourceTree(scanRoots(base), c.exec)), organization: organizationPaths(storeBase(c.env)) };
   const { know } = knowledgeContext(base, c.env, { io: c.readable, source: x.source });
   offerLayers(base.knowledge, [catalogLayer(c.opts.pluginRoot, c.readable), ...roomLayers(c.readable, x.organization.vocabulary, "organization"), ...roomLayers(c.readable, know.paths.vocabulary, "project")]);
   return { ...x, effective: lazy(() => effectiveResourcesOf({ ...realWorld({ pluginRoot: c.opts.pluginRoot, projectRoot: base.project.root, env: c.env, nativeFactory: c.opts.nativeFactory }), capabilities: () => base.capabilities.list() })) };

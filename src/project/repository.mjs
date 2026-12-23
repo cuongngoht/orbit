@@ -17,6 +17,13 @@ export function gitValue(root, args, exec = execFileSync) {
   catch { return null; }
 }
 
+// Git, asked only about what is on this disk. A clone made without the contents of its files (`--filter`) fetches whatever
+// it lacks the moment it is asked about it, and says nothing. Two words for one thing: the first is git's own since 2.45,
+// and the second, a list of transports with none in it, is what an older one obeys.
+const ON_THIS_DISK = { GIT_NO_LAZY_FETCH: "1", GIT_ALLOW_PROTOCOL: "none" };
+
+export const offline = (env = process.env) => (file, args, opts) => execFileSync(file, args, { ...opts, env: { ...env, ...ON_THIS_DISK } });
+
 export function remoteIdentity(remote, root) {
   const url = remote.replace(/^([^/@:]+@)?([^/:]+):(?=[^/])/, "ssh://$2/");
   if (!url.includes("://")) return `local:${physical(resolve(root, remote))}`;

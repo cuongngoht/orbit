@@ -348,7 +348,8 @@ stays in it as history, and a `.bak` beside a file may hold its previous version
   (mode 0600, where the system has modes) and outside every repository. To protect it on the way, use what you already
   trust for private files. This release encrypts nothing, and says so.
 - **Nothing in a package runs.** Importing never starts a scan, an install, a workflow or a playbook, and never opens a
-  network connection. A playbook's text is refused when it looks like it is trying to take a reader over.
+  network connection: not through git either, in a clone that fetches the files it lacks when they are asked for
+  (`git clone --filter`). A playbook's text is refused when it looks like it is trying to take a reader over.
 - **Text in a record is still somebody else's text.** An imported statement is shown to a model as unverified context, and
   every list of what is known here marks it as imported. It cannot speak as Orbit: a record whose text runs over several
   lines, or holds the placeholder Orbit's own commands name its folder by, is `INVALID`, so nothing in a package starts a

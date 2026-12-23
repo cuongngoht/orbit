@@ -4,7 +4,7 @@
 //
 // What each command answers in every state is test/transfer-commands.test.mjs.
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import { chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { hostname, userInfo } from "node:os";
 import { join } from "node:path";
@@ -155,6 +155,28 @@ test("40: what a computer, its user and the machines it tested on are called, an
   called(w.b, w.room, { host: "kiosk", user: "carol.tran" });
   noted(w.b, ["billing is carol.tran's", "the kiosk prints invoices"]);
   assert.deepEqual(answered(w.b, "list", "--only=architecture").categories[0].records.map((r) => [r.label, r.stays !== null]), [["billing is carol.tran's", false], [null, true]]);
+});
+
+// A clone made without the contents of its files fetches what it lacks the moment git is asked about it -- and a package from
+// a machine that is ahead always names a commit this one lacks.
+test("41: a clone that would fetch what it lacks fetches nothing for a transfer, whatever the package names", async (t) => {
+  const w = twoMachines(undefined, { b: { clone: ["--filter=blob:none"] } });
+  t.after(w.remove);
+  await worked(w.a);
+  written(w.upstream, { "src/orders/refund.mjs": "export const refund = () => 9;\n" });
+  const ahead = committed(w.upstream, "a commit only the server and the other machine have");
+  w.a.git("fetch", "-q", w.upstream, "main");
+  w.a.git("merge", "-q", "--ff-only", "FETCH_HEAD");
+  const { path } = answered(w.a, "export", "--all", "--apply");
+  for (const option of ["allowFilter", "allowAnySHA1InWant"]) execFileSync("git", ["-C", w.upstream, "config", `uploadpack.${option}`, "true"]);
+  w.b.git("remote", "set-url", "origin", pathToFileURL(w.upstream).href);
+  const held = () => w.b.git("count-objects", "-v");
+  const before = held();
+  w.b.env.GIT_TRACE = join(w.room, "trace.log");
+  for (const words of [["inspect", path], ["import", path], ["import", path, "--apply"], ["status"], ["export", "--all"]]) transfer(w.b, ...words);
+  assert.equal(held(), before, "nothing was brought into the clone");
+  assert.doesNotMatch(readFileSync(w.b.env.GIT_TRACE, "utf8"), /upload-pack/, "and the server was never spoken to");
+  assert.match(transfer(w.b, "inspect", path).stdout, new RegExp(ahead.slice(0, 12)), "the commit is said for what it is: one this checkout does not have");
 });
 
 test("git is asked once what the tree holds, however many batches an import is written in", { skip: posix ? false : "a shell script stands in for git here" }, (t) => {

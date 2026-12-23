@@ -2,7 +2,7 @@
 // it refuses, and that a look -- whatever it is a look at -- leaves every byte where it was. What a terminal and real
 // repositories add to that is test/transfer-e2e.test.mjs.
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -11,6 +11,7 @@ import { ingest } from "../src/knowledge/ingest.mjs";
 import { claimId } from "../src/knowledge/model.mjs";
 import { opportunityId } from "../src/knowledge/opportunities.mjs";
 import { packageText, sealed } from "../src/transfer/package.mjs";
+import { COLUMNS } from "../src/transfer/vocab.mjs";
 import { GOOD, PLAYBOOK_ID, manifestFor } from "./fakes/playbook.mjs";
 import { asked as run, commandWorld, Died, diskOf, later, ownersOn, packageHolding, processOn } from "./fakes/transfer-world.mjs";
 
@@ -98,6 +99,42 @@ test("an export is a preview until it is applied, and then one private file that
   assert.match(says, /EXPORTED +trf-[0-9a-f]{12} · begun 2026-12-23 09:00 UTC/);
   disk.removeFile(done.answer.path);
   assert.match((await asked(world, "status", done.answer.transfer)).says, /it is not there any more/);
+});
+
+// Somebody is told to look through `list` before a file goes to anybody, so what they see there can be acted on.
+test("a record named with --except stays, whatever else needs it, and the file tells nobody which one it was", async () => {
+  const disk = diskOf();
+  given(disk);
+  const world = commandWorld(disk);
+  await asked(world, "import", FILE, "--apply");
+  const { answer: whole } = await asked(world, "export", "--all", "--drafts");
+  const { answer, says } = await asked(world, "export", "--all", "--drafts", `--except=${PLAYBOOK_ID}`, "--apply");
+  const [text, doc] = [disk.read(answer.path), JSON.parse(disk.read(answer.path))];
+  assert.equal(answer.records, whole.records - 1);
+  assert.match(says, /Generated playbooks: 1, and each was left out by name\n/);
+  assert.deepEqual([doc.categories.skills.entries, doc.selection], [[], { drafts: true }]);
+  assert.deepEqual(doc.manifest.excluded.filter((x) => x.category === "skills"), [{ category: "skills", reason: "left-out", count: 1 }]);
+  assert.equal(text.includes(PLAYBOOK_ID), false, "a name left out and written down beside it is not left out");
+  const needed = (...more) => asked(world, "export", "--only=gaps", "--with-dependencies", ...more).then((r) => r.answer.categories.map((c) => c.category));
+  assert.deepEqual(await needed(), ["knowledge", "gaps"]);
+  assert.deepEqual(await needed(`--except=${claimId(claim())}`), ["gaps"], "being needed does not bring it back");
+});
+
+test("every record `list` names can be left out by that name, and a name that is nobody's is refused before anything is written", async () => {
+  const disk = diskOf();
+  given(disk);
+  const world = commandWorld(disk);
+  await asked(world, "import", FILE, "--apply");
+  const { answer } = await asked(world, "list", "--drafts", "--only=architecture,knowledge,gaps,skills,engineering,lessons");
+  const ids = answer.categories.flatMap((c) => (c.records ?? []).filter((r) => !r.stays).map((r) => r.id));
+  assert.equal(ids.length, EVERYTHING.length);
+  for (const id of ids) assert.equal((await asked(world, "export", "--all", "--drafts", `--except=${id}`)).answer.records, ids.length - 1, id);
+  assert.match((await refusal(world, "export", "--all", "--drafts", `--except=${ids.join(",")}`, "--apply")).says, /all of what was asked for stays here/);
+  const before = bytes(disk);
+  const { code, says } = await refusal(world, "export", "--all", `--except=k-000000000000,${ids[0]}`, "--apply");
+  assert.deepEqual([code, bytes(disk)], ["RECORD_UNKNOWN", before]);
+  assert.match(says, /no record called k-000000000000 here[^]*list --only=knowledge/);
+  assert.doesNotMatch((await refusal(world, "export", "--all", "--except=$(rm -rf ~)")).says, /rm -rf/);
 });
 
 test("exporting the same again writes nothing, whenever it is done and whichever engine does it", async () => {
@@ -224,6 +261,15 @@ test("`verify` holds every record to its owner's rules, exits 1 when one breaks 
   assert.deepEqual([answer.state, code, answer.broken.map((b) => b.category)], ["BROKEN", 1, ["architecture"]]);
   assert.match(says, /BROKEN +architecture arch-module-[0-9a-f]+: /);
   assert.doesNotMatch(JSON.stringify(answer) + says, /ignore your/);
+});
+
+// Somebody reads a number under "waits" and looks the word up: both places that explain it have to know it.
+test("the guide and the skill explain each column a comparison prints, by the name it is printed under", () => {
+  const rows = (file) => readFileSync(new URL(`../${file}`, import.meta.url), "utf8").split("\n").filter((l) => l.startsWith("|")).map((l) => l.split("|").slice(1, -1).map((cell) => cell.trim().split(" · ")));
+  const [guide, skill] = [rows("docs/transfer.md"), rows("skills/orbit-transfer/SKILL.md")];
+  const [explained, told] = [(state, name) => guide.some(([s, column]) => s[0] === `\`${state}\`` && column[0] === name), (state, name) => skill.some(([columns, states]) => columns.includes(name) && states.includes(state))];
+  const unsaid = COLUMNS.flatMap(({ name, states }) => states.filter((state) => !explained(state, name) || !told(state, name)));
+  assert.deepEqual(unsaid, []);
 });
 
 test("a category this engine does not read is said, and never keeps the rest from being looked at", async () => {

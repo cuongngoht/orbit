@@ -7,10 +7,12 @@
 //                                     what is kept here that could leave, and what stays and why. With --only, every
 //                                     record of those categories by name
 //   node transfer.mjs export (--all | --only=<categories> | --skill=<id|pin> | --provides=<capability>)
-//                            [--with-dependencies] [--drafts] [--output=<folder|file.orbit>] [--apply]
+//                            [--except=<records>] [--with-dependencies] [--drafts] [--output=<folder|file.orbit>]
+//                            [--apply]
 //                                     one package of it. Shows what would be in it; --apply writes the file, in this
 //                                     project's room of the machine store unless --output names another place, and never
-//                                     inside a repository. --with-dependencies brings what the records need along
+//                                     inside a repository. --with-dependencies brings what the records need along;
+//                                     --except leaves records out by the id `list --only` names them by
 //   node transfer.mjs inspect <file> [--only=<categories>]
 //                                     what a package is, whose project it is about, and how every record in it compares
 //                                     with what is here

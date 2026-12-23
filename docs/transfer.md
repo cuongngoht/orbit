@@ -136,6 +136,7 @@ then say what the file is without comparing it.
 | `--skill=<id>` or `--skill=<id>:<version>:<digest>` | one playbook, or one version of it; several with commas |
 | `--provides=<capability>` | the playbooks that provide that capability |
 | `--with-dependencies` | what the chosen records need as well: the playbooks a playbook needs, what describes a claim's subject |
+| `--except=<id>,<id>` | all of that but these records, by the id `list --only=…` gives them (`export`). The file says how many were left out, and never which |
 | `--drafts` | playbook drafts too, which the package marks as unverified (`list`, `export`) |
 
 ### Everything else
@@ -180,7 +181,7 @@ its words may be what is wrong with it.
 
 | Reason | Where |
 | --- | --- |
-| holds a value shaped like a credential · names a folder of this machine · cites a path outside the repository · is larger than one record may be · holds characters a reader would not see · breaks its owner's own rules | everywhere |
+| holds a value shaped like a credential · names a folder of this machine · cites a path outside the repository · is larger than one record may be · holds characters a reader would not see · breaks its owner's own rules · was left out by name (`--except`) | everywhere |
 | came from a host's own memory of a session | architecture, knowledge, engineering |
 | was read from this machine's stored configuration, and cites nothing in the repository | architecture |
 | is declared by an organisation or an extension, which the other machine needs for itself | knowledge |
@@ -200,21 +201,22 @@ processes and sandboxes. None of these is in a package.
 ## Reading a comparison
 
 Each record of a package is in exactly one state. It is decided by what the two sides say and by what the files they were
-read from hash to **now, here** -- never by which has the later date.
+read from hash to **now, here** -- never by which has the later date. The table a preview prints counts them in seven
+columns; what is left for you to look at is listed below it, each under its state's own name.
 
-| State | Means | By default |
-| --- | --- | --- |
-| `NEW` | nothing here says it yet | added |
-| `STALE` | nothing here says it, and what it was read from has changed here | added, and reads as stale: *read it again*, never *false* |
-| `MISSING_DEPENDENCY` | it needs something nothing here provides yet | added, and says what it waits for |
-| `IDENTICAL` | it is already here | left |
-| `LOCAL_NEWER` | what is here was read from this tree as it is now and the package's was not, or a person here already decided | left |
-| `INCOMING_NEWER` | the other way round | refreshed only when what is here came from an earlier import |
-| `CONFLICT` | both speak about one thing, they disagree, and nothing here settles which is right | left; both sides are shown |
-| `MISSING_EVIDENCE` | it cites a file this repository does not track | left |
-| `POLICY_BLOCKED` | a policy on this machine does not allow what it needs | left |
-| `INCOMPATIBLE` | it was made for another engine, or what is kept here under its name cannot be read | left |
-| `INVALID` | it breaks its owner's own rules | left |
+| State | Counted under | Means | By default |
+| --- | --- | --- | --- |
+| `NEW` | new | nothing here says it yet | added |
+| `STALE` | stale | nothing here says it, and what it was read from has changed here | added, and reads as stale: *read it again*, never *false* |
+| `MISSING_DEPENDENCY` | waits | it needs something nothing here provides yet | added, and says what it waits for |
+| `IDENTICAL` | same | it is already here | left |
+| `LOCAL_NEWER` | newer | what is here was read from this tree as it is now and the package's was not, or a person here already decided | left |
+| `INCOMING_NEWER` | newer | the other way round | refreshed only when what is here came from an earlier import |
+| `CONFLICT` | conflict | both speak about one thing, they disagree, and nothing here settles which is right | left; both sides are shown |
+| `MISSING_EVIDENCE` | blocked | it cites a file this repository does not track | left |
+| `POLICY_BLOCKED` | blocked | a policy on this machine does not allow what it needs | left |
+| `INCOMPATIBLE` | blocked | it was made for another engine, or what is kept here under its name cannot be read | left |
+| `INVALID` | blocked | it breaks its owner's own rules | left |
 
 Two contradicting **claims** are not one overwriting the other. Orbit keeps both when you ask it to (`--strategy=merge`),
 and settles which one to believe every time somebody asks, from what each stands on.
@@ -248,14 +250,16 @@ about that, so they are never asked.
 | `UNKNOWN` | one side has no remote and no declared id, or is a shallow clone | the same |
 | `DIFFERENT` | another project | playbooks alone, and only with `--reuse-skills` |
 
-To say that two identities are one project, a person runs the line the refusal prints, in a terminal of their own:
+To say that two identities are one project takes two lines. The refusal prints the first, which only shows what would come
+in and may be run by anybody. That preview ends with the second, which a person runs in a terminal of their own:
 
 ```bash
+node <plugin-root>/cli/transfer.mjs import <file> --map=<prj-…>
 node <plugin-root>/cli/transfer.mjs import <file> --map=<prj-…> --human --apply --plan=<pln-…>
 ```
 
-It shows the plan and asks for its id. An agent cannot do this, with or without the flag: it can read an id, and it
-cannot be a person at a terminal.
+The second shows the plan again and asks for its id. An agent cannot do this, with or without the flag: it can read an id,
+and it cannot be a person at a terminal.
 
 A repository that has no remote on purpose can be recognised by itself all the same. Give it the same id on each machine,
 **before Orbit is first used there** -- a checkout keeps the identity it was first bound to:
@@ -342,7 +346,8 @@ stays in it as history, and a `.bak` beside a file may hold its previous version
 - **Secrets are looked for on both sides.** Leaving, a record that holds something shaped like a credential stays, and is
   never masked and sent. Arriving, such a record is `INVALID`. The value is printed in neither case. This is a search by
   shape: it finds the shapes it knows ([`src/scrub.mjs`](../src/scrub.mjs)), and it is no reason to skip looking at
-  `list --only=…` before sending a file to somebody.
+  `list --only=…` before sending a file to somebody. `export --except=<id>` keeps back what you find there. Another record
+  may still speak of it: a gap names the claims it came from.
 - **Two things take a person**, at a terminal, reading the plan and typing its id: another identity for the same project,
   and `--strategy=replace`. Everything else an agent may do, because nothing an import writes is believed, offered or run
   for having been imported.

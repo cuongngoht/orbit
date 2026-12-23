@@ -30,7 +30,7 @@ const TRANSFER_WORD = "a transfer by its id — `history` lists them";
 // it goes on as it was planned, so there is nothing left to choose.
 export const TAKES = Object.freeze({
   list: { word: null, flags: ["only", "drafts"] },
-  export: { word: null, flags: ["all", ...PICKED, "drafts", "output", "dry-run", "apply"] },
+  export: { word: null, flags: ["all", ...PICKED, "except", "drafts", "output", "dry-run", "apply"] },
   inspect: { word: PACKAGE, flags: ["only"] },
   verify: { word: PACKAGE, flags: [] },
   import: { word: `${PACKAGE}, or the id of an import that did not finish`, flags: [...PICKED, "strategy", "plan", "map", "human", "reuse-skills", "dry-run", "apply"], resumed: ["dry-run", "apply"] },
@@ -40,7 +40,7 @@ export const TAKES = Object.freeze({
 });
 
 // The flags that take a value, each with one as an example.
-const VALUED = { only: "architecture,knowledge", skill: "pricing-review", provides: "report.generate", output: "../project.orbit", strategy: "merge", plan: "pln-0123456789ab", map: "prj-0123456789ab" };
+const VALUED = { only: "architecture,knowledge", skill: "pricing-review", provides: "report.generate", except: "k-0123456789ab", output: "../project.orbit", strategy: "merge", plan: "pln-0123456789ab", map: "prj-0123456789ab" };
 
 const AGAINST = [["apply", "dry-run"], ["all", "only"], ["all", "skill"], ["all", "provides"]];
 
@@ -83,7 +83,7 @@ function askedOf(args) {
   const picked = Object.entries(PICKS).map(([name, p]) => ({ ...p, value: listIn(args, name) })).filter((p) => p.value);
   const only = listIn(args, "only");
   const wider = only || picked.length ? [...new Set([...(only ?? []), ...picked.map((p) => p.of)])].sort() : null;
-  return present({ only: wider, ...Object.fromEntries(picked.map((p) => [p.field, p.value])), dependencies: orNothing(has(args, "with-dependencies")), drafts: orNothing(has(args, "drafts")) });
+  return present({ only: wider, ...Object.fromEntries(picked.map((p) => [p.field, p.value])), except: listIn(args, "except"), dependencies: orNothing(has(args, "with-dependencies")), drafts: orNothing(has(args, "drafts")) });
 }
 
 export function requestOf(command, args) {

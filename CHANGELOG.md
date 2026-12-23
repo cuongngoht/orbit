@@ -24,7 +24,8 @@ who approved it, registrations, policies, credentials, sessions, absolute paths.
   activates it in Orbit Control.
 - **Shown first, and decided by what is here.** `export` and `import` write nothing without `--apply`. Every record is
   one of eleven states (`NEW` to `INVALID`), by content and evidence, never by a date. By default what is here stands;
-  `skip`, `merge` and `review` are there to choose, and `replace` is a person's.
+  `skip`, `merge` and `review` are there to choose, and `replace` is a person's. `export --except=<id>` keeps back a
+  record that `list` showed.
 - **Whose project it is comes first.** The same remote or the same declared id is the same project, whatever the branch,
   the commit or the folder. Another project is refused. A fork, or a checkout with no remote, takes a person at a
   terminal who types the plan's id. Playbooks alone may cross, with `--reuse-skills`.

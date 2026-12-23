@@ -1095,7 +1095,7 @@ ORBIT_STORE_DIR=/tmp/l node cli/intelligence.mjs resolve <intent> [--json]   # r
 ORBIT_UI_TESTS=test/fixtures/ui-tests ORBIT_STORE_DIR=/tmp/l node cli/help.mjs  # where to start, and why (docs/plugin.md)
 node cli/record-edge.mjs <p.jsonl> [--replace] [--dry]       # append new controls · --replace edits in place
 ORBIT_STORE_DIR=/tmp/l node cli/storage.mjs where|import [--apply]|export (--all|--screen=…|--case=…|--plan=…) [--apply --human]   # where test data lives; a person moves it
-ORBIT_STORE_DIR=/tmp/l node cli/transfer.mjs list|export (--all|--only=…|--skill=…) [--with-dependencies] [--apply]   # what Orbit learned, as one file for another machine (docs/transfer.md)
+ORBIT_STORE_DIR=/tmp/l node cli/transfer.mjs list|export (--all|--only=…|--skill=…) [--except=…] [--with-dependencies] [--apply]   # what Orbit learned, as one file for another machine (docs/transfer.md)
 ORBIT_STORE_DIR=/tmp/l node cli/transfer.mjs inspect|verify|import <file> [--only=…] [--strategy=…] [--apply] | history | status|rollback <trf-…>
 ORBIT_STORE_DIR=/tmp/l node cli/engineering.mjs doctor [--json]   # is the observer on here, has it run, what stopped it
 node cli/report.mjs [<evidence-dir>]                         # that run as report.html, into reports/

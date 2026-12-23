@@ -38,6 +38,8 @@ test("what is wrong with a request is said once, before anything is read, and sa
     [["import", "a.orbit", "--strategy=theirs"], new RegExp(`no such strategy — one of ${STRATEGY_NAMES.join(", ")}`)],
     [["inspect", "a.orbit", "--apply"], /inspect does not take --apply/],
     [["history", "--only=skills"], /history does not take --only/],
+    [["export", "--all", "--except"], /--except needs a value, as in --except=k-0123456789ab/],
+    [["import", "a.orbit", "--except=k-0123456789ab"], /import does not take --except/],
   ];
   for (const [[command, ...args], says] of wrong) {
     const found = refusal(command, ...args);
@@ -53,6 +55,7 @@ test("one request is one request, in whatever order it was typed", () => {
   assert.deepEqual(asked("--skill=b,a", "--only=gaps"), asked("--only=gaps", "--skill=a,b"));
   assert.deepEqual(asked(), {}, "and what was not said is not there");
   assert.deepEqual(requestOf("export", ["--all"]).asked, {}, "`--all` is what nothing else says");
+  assert.deepEqual(requestOf("export", ["--all", "--except=k-2, k-1,k-2"]).asked, { except: ["k-1", "k-2"] });
 });
 
 test("naming a playbook asks for the playbooks, whatever else is asked for beside them", () => {

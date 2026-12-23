@@ -114,6 +114,7 @@ export const EXCLUSIONS = Object.freeze({
   "names-this-machine": "names a folder of this machine",
   "unsafe-path": "cites a path that is not relative to the repository",
   "too-large": "is larger than one record of a package may be",
+  "left-out": "was left out by name",
 });
 
 // What no package ever holds, whatever is asked for: said on every preview, because "nothing was left out" and "this is

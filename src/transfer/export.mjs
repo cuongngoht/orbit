@@ -61,10 +61,14 @@ export async function exporting(world, request) {
 
 async function packed(world, request) {
   const x = await leaving(world, request);
-  const text = packageText(sealed({ project: x.here.identity, selection: x.asked, categories: x.found.categories, requires: x.found.requires, excluded: excludedCounts(x.found.excluded), createdAt: world.now(), engine: world.engine }));
+  const text = packageText(sealed({ project: x.here.identity, selection: toldOf(x.asked), categories: x.found.categories, requires: x.found.requires, excluded: excludedCounts(x.found.excluded), createdAt: world.now(), engine: world.engine }));
   const made = { ...x, request, text, bytes: Buffer.byteLength(text), doc: held(text) };
   return { ...made, records: Object.values(made.doc.manifest.counts).reduce((n, count) => n + count, 0), place: placeOf(world, made) };
 }
+
+// What was asked for is said in the file. What was asked to stay is only counted there: a name that was left out and
+// written down beside it is not left out.
+const toldOf = ({ except, ...selection }) => selection;
 
 // Opened the way the other machine will open it, before anybody is told it is there.
 function held(text) {

@@ -75,7 +75,7 @@ Expected time: 10 minutes (20 with the optional steps).
 10. **Send**: `Fix the incorrect addition in sum.mjs so the existing test passes. Do not modify the test.`
 11. **The real Claude CLI runs**: the chat shows *Started Claude Code 2.1.328 · claude-sonnet-… · Medium effort ·
     Autonomous*.
-12. **Orbit is active**: the same line shows *Orbit 0.6.0 loaded*.
+12. **Orbit is active**: the same line shows *Orbit 0.7.0 loaded*.
 13. **The source changed**: *Changes* (top right) lists `sum.mjs` (M, +1 −1) and nothing else.
 14. **The test passes**: a tool card `$ node --test …` shows `pass 1`, `fail 0` in its output; or
     `docker exec orbit-web sh -c 'cd /data/workspaces/*/repository && node --test'`.

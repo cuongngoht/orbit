@@ -84,7 +84,9 @@ the text of a work item, and there is no migration. A fourth, `<store>/tasks/<ts
 autonomous EXECUTION of a work: an append-only journal of its stages, attempts, decisions, actions,
 receipt links and approvals, and the only state a task has (src/task/). A fifth, `<store>/improvement/` (0.3.0, ADR 0045),
 keeps a campaign's journal of decisions, one opportunity per fingerprint and when detection last ran: created on first
-write, never on read, and holding no owner's records, only their ids, pins and digests.
+write, never on read, and holding no owner's records, only their ids, pins and digests. A sixth, `<store>/transfers/`
+(0.7.0, ADR 0066), keeps what was exported from here and one append-only journal per export and import: created on first
+write, never on read, and what an import brought is in its owners' rooms, never here.
 
 One more is keyed by CHECKOUT and not by project, because what it takes to run a checkout differs per
 checkout: `<store>/checkouts/<checkoutId>/` (the understanding, proposals, environment instances and a
@@ -149,6 +151,10 @@ tests named are what hold them:
 - `src/improvement/` imports only the leaves, `learn/args`, `memory/session`, `project/boundary` and the store's
   primitives; `cli/improve.mjs` hands the owners in, and only it, `cli/live.mjs` and `control-server/src/core.mjs`
   import it (`test/improvement-boundary.test.mjs`).
+- `src/transfer/` imports only the leaves, `learn/args`, `project/boundary`, `protected/authorize` and the store's
+  primitives, and names no owner's room; each owner's side of a transfer is a provider inside that owner,
+  `skills/orbit-transfer/bind.mjs` hands them in, and only it and `cli/transfer.mjs` import it
+  (`test/transfer-boundary.test.mjs`).
 - `src/orchestration/` sits above all of them and imports none: `cli/autonomous-engineering.mjs` hands everything in
   (`test/orchestration-vocab.test.mjs`), and the store root it is handed is `projectStoreRoot(base, key)`
   (`src/project/repository.mjs`).
@@ -159,7 +165,8 @@ tests named are what hold them:
 - Where two sides must give one answer and neither may import the other, the answer is a LEAF: `src/policy.mjs` (the
   resolver and the MCP gate), `src/freshness.mjs`, `src/protected/` (every executor's verdict on one action; it imports
   only `src/hash.mjs`, `src/scrub.mjs` and `src/printable.mjs`), `src/attribution.mjs` (one attribution word about one
-  call) and `src/ecosystems/` (architecture and intelligence).
+  call), `src/ecosystems/` (architecture and intelligence) and `src/portable.mjs` (what a record from another machine says
+  of itself: its owner and the transfer engine).
 - One owner each: `src/store/archive.mjs` is the install transaction `src/tools/` (with `src/tools/pylock.mjs`) and
   `src/mcp/` both call; `src/tools/launch.mjs` builds what a child of a tool that keeps identity state is given;
   `src/connections/auth.mjs` is the contract every request's authorization goes through, and `src/connections/` reads
@@ -237,6 +244,17 @@ Grouped by subject; every rule binds every change, whichever group it sits in.
   gitignored directory. A typed store path that fails is Refused; an unwritable default is Blocked.
   Two independent sessions earn a lesson; one is an observation. Independence is `(host, UTC date)` from
   `src/memory/session.mjs`. `pickRun` allow-lists evidence and `quote()` bounds free text.
+- **What a project learned travels; what a machine or a person decided stays (0.7.0, ADR 0066).** `cli/transfer.mjs`
+  moves architecture, knowledge, gaps, playbook text, engineering facts and lessons by allow-list, with the hashes of
+  the files a record was read from -- never a session count, an approval, a registration, a status, a setting, a path of
+  this machine or a value shaped like a credential, and it says what stayed. What arrives is a CANDIDATE handed to its
+  owner's own door: unverified, no session behind it, its `origin` saying where it came from. It never writes over what
+  this machine established (`replace` is a person's, `personAct`), and a playbook lands as a draft no path of the engine
+  activates (`activationOf`, `src/skill-factory/policy.mjs`). Another project's knowledge never comes in; one that is
+  not certainly this project needs a person to say it is; playbooks alone may cross, asked for by name. A package is
+  untrusted input, refused whole for its shape and record by record for its content, the value never printed. A preview
+  writes nothing; the same import twice writes nothing; one cut short is finished or taken back; a rollback leaves what
+  changed here since (`test/transfer-*.test.mjs`).
 
 ### Code rules
 
@@ -1077,6 +1095,8 @@ ORBIT_STORE_DIR=/tmp/l node cli/intelligence.mjs resolve <intent> [--json]   # r
 ORBIT_UI_TESTS=test/fixtures/ui-tests ORBIT_STORE_DIR=/tmp/l node cli/help.mjs  # where to start, and why (docs/plugin.md)
 node cli/record-edge.mjs <p.jsonl> [--replace] [--dry]       # append new controls · --replace edits in place
 ORBIT_STORE_DIR=/tmp/l node cli/storage.mjs where|import [--apply]|export (--all|--screen=…|--case=…|--plan=…) [--apply --human]   # where test data lives; a person moves it
+ORBIT_STORE_DIR=/tmp/l node cli/transfer.mjs list|export (--all|--only=…|--skill=…) [--with-dependencies] [--apply]   # what Orbit learned, as one file for another machine (docs/transfer.md)
+ORBIT_STORE_DIR=/tmp/l node cli/transfer.mjs inspect|verify|import <file> [--only=…] [--strategy=…] [--apply] | history | status|rollback <trf-…>
 ORBIT_STORE_DIR=/tmp/l node cli/engineering.mjs doctor [--json]   # is the observer on here, has it run, what stopped it
 node cli/report.mjs [<evidence-dir>]                         # that run as report.html, into reports/
 node cli/report.mjs --screen=<id>                            # ONE SCREEN, every case that touched it
@@ -1115,10 +1135,11 @@ ORBIT_STORE_DIR=/tmp/l node cli/live.mjs pane --host=claude [--auto] < session.j
 claude plugin validate . && node skills/orbit-release/pane-check.mjs   # the Claude Code pane module, by the host's own tools (tested staged: Orbit Control's vitest files sit under this root)
 ORBIT_STORE_DIR=/tmp/l node cli/live.mjs settings --apply='{"pane":{"widthPercent":36,"focusCli":true}}' --revision=<r>   # how wide the viewer beside the CLI is
 ORBIT_BENCH=1 node --test --test-reporter=spec test/perf/activity.bench.mjs   # what observing a running check costs, measured
+ORBIT_BENCH=1 ORBIT_BENCH_SIZES=small,medium,large node --test --test-reporter=spec test/perf/transfer.bench.mjs   # what a transfer costs, measured
 ORBIT_STORE_DIR=/tmp/l node cli/live.mjs pin <task> | unpin | settings | where | doctor [--claude]
 ORBIT_STORE_DIR=/tmp/l node cli/automation.mjs status | doctor | plan --for="…" | where   # automation, read (docs/plugin.md)
 ORBIT_STORE_DIR=/tmp/l node cli/automation.mjs start --for="…" [--ref=<item>] | context <task> | step <task> | settle <task> | reconcile <task> | finish <task>
-ORBIT_STORE_DIR=/tmp/l node cli/skill-factory.mjs list | drafts | show <id|pin> | put <id> <file.md> | verify <id> | where   # generated playbooks
+ORBIT_STORE_DIR=/tmp/l node cli/skill-factory.mjs list | drafts | draft <id> | show <id|pin> | put <id> <file.md> | verify <id> | where   # generated playbooks
 ORBIT_STORE_DIR=/tmp/l node cli/improve.mjs status | analyse [--dry] | opportunities | candidates | show <id> | metrics | doctor | where   # self-improvement (ADR 0045)
 ORBIT_STORE_DIR=/tmp/l node cli/improve.mjs start <opp> | step <imp> | resume <imp> | evaluate <imp> | candidate <imp> --file=… | link <imp> --mission=… --side=… | reconcile <imp>
 ORBIT_STORE_DIR=/tmp/l node cli/host.mjs render|apply|remove --host=claude --kind=statusline [--human]   # Claude Code's status line

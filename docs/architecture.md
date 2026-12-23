@@ -188,7 +188,8 @@ capability | skill-factory | dsl | graph | ports | store | ecosystems → projec
   project                                      a checkout's paths, identity and store root
 
   beside every layer, the LEAVES any module may import: errors · hash · quote · scrub · printable · freshness ·
-  tokens · version · tests-tree · catalog · secrets · process/env · policy · protected/ · attribution · engined
+  tokens · version · tests-tree · catalog · secrets · process/env · policy · protected/ · attribution · engined ·
+  portable
 ```
 
 "Ports" are the doors to the world outside the process, each with one real adapter, and fakes in `test/fakes/`:
@@ -198,8 +199,8 @@ configuration, and hands each subject what it needs; that is why the boundaries 
 subject is a function of what it was given, so its test substitutes a fake for every port.
 
 Some subjects are not on the line, and their boundary is stated on its own: below for `src/task/`, `src/improvement/`,
-`src/requirements/`, `src/sources/` and `src/work/`, and in the module map for the rest (`src/goal/` imports leaves
-and the store only; `src/live/` imports only leaves, the store primitives and itself).
+`src/transfer/`, `src/requirements/`, `src/sources/` and `src/work/`, and in the module map for the rest (`src/goal/`
+imports leaves and the store only; `src/live/` imports only leaves, the store primitives and itself).
 
 ### The import boundaries
 
@@ -229,6 +230,18 @@ runtime, the workspace's git, the check runner's Process port, project context, 
 bound by `cli/autonomous-engineering.mjs` and handed IN (`test/orchestration-vocab.test.mjs` greps the imports). The
 project's store root it is handed comes from `projectStoreRoot(base, key)` (`src/project/repository.mjs`), the one
 definition `repositoryPaths` uses too.
+
+#### Moving what a project learned
+
+`src/transfer/` (0.7.0, ADR 0066) carries records between machines and knows what none of them means: it imports only
+the leaves, `learn/args`, `project/boundary`, `protected/authorize` and the store's primitives. What a category's records
+are, which may leave, what one that arrives is worth and how it is written belong to a PROVIDER inside its own subject
+(`src/architecture/transfer.mjs`, `src/knowledge/transfer/`, `src/skill-factory/transfer.mjs`,
+`src/engineering/transfer.mjs`, `src/learn/transfer.mjs`), which imports nothing of `src/transfer/` back.
+`skills/orbit-transfer/bind.mjs` is the one place the two meet: it builds the owners' real stores and hands the providers
+in, and only it and `cli/transfer.mjs` import `src/transfer/` (`test/transfer-boundary.test.mjs` greps all of it). What
+both sides have to say in the same words -- a record's states, its `origin`, its revision -- is the leaf
+`src/portable.mjs`.
 
 #### Run and extensions
 
@@ -362,6 +375,7 @@ The same shape holds for every owner: one writes, the rest read back.
 | what a QA investigation found | `src/investigation/`, its journal and its oracle rules | autonomous engineering, the security auditor, Satellite |
 | how this project builds code | `src/engineering/` (`ingest.mjs`, the one write door) | project context, help |
 | what a project knows | `src/knowledge/` (`ingest.mjs`, the only caller of `know.save`) | knowledge queries, verification, project context |
+| what an import or an export did | `src/transfer/` (`room.mjs`, one append-only journal a transfer); every record it carries is written by its own owner | `transfer status`, `history`, `rollback` |
 | the checkout outside `ui-tests/` | `src/runtime/writer.mjs`, crossed only by a person's own act in Orbit Control | -- |
 
 ## Data
@@ -400,6 +414,7 @@ The same shape holds for every owner: one writes, the rest read back.
     sources/  requirements/  work/    what a work item WAS, what a requirement says, what is being done about it
     tasks/  goals/  orchestration/  workspaces/  autonomous-qa/          executions: journals, workspaces, QA
     generated-skills/  improvement/  satellite/       project playbooks, improvement campaigns, missions
+    transfers/                        what was exported from here and imported here: packages, a journal each
     checkouts/<checkoutId>/           per CHECKOUT: runtime understanding, proposals, environments, settings
     runtime/<host>/                   live and per host: sessions and logs
 ```
@@ -414,6 +429,11 @@ Two kinds of state live elsewhere on purpose. A connection's credential is never
 store (`src/secrets.mjs`, `skills/orbit-control/vault.mjs`), and Orbit keeps the reference. The evaluator's campaigns
 live under `$ORBIT_EVAL_HOME` (default `~/.orbit-eval`); what a person commits of them is exported under
 `evaluator/results/`, which is export-ignored.
+
+What Orbit knows about a project moves to another machine as one `.orbit` file and never as a copy of the store, which
+also holds this machine's approvals, settings and paths (ADR 0066, [docs/transfer.md](transfer.md)). A record that came
+that way says so (`source: imported`, `origin`), is held to the hashes it was read from, and is confirmed here or stays
+unverified.
 
 ### What never lives in a checkout
 
@@ -583,6 +603,27 @@ On Claude Code every hook below is wired; the other hosts carry fewer of them ([
 7. Self-improvement (`src/improvement/`, ADR 0045) rides the same moments: a playbook or a role improves only when
    independent sessions show it, through its owner's one selection door.
 
+### Moving what a project learned
+
+```bash
+node cli/transfer.mjs export --all --apply      # on the computer that knows the project
+node cli/transfer.mjs import <file> --apply     # on another one, in its own checkout of it
+```
+
+1. `skills/orbit-transfer/bind.mjs` builds the owners' real stores and one PROVIDER for each category. A look is given
+   stores that refuse every write.
+2. **Out.** Each provider says which of its records may leave, and what of each is true of the repository rather than of
+   this machine (`src/transfer/gather.mjs`). What is shaped like a credential, or names this machine, stays. The file is
+   one canonical JSON document, read back before it is given its name (`src/transfer/package.mjs`).
+3. **In.** The file is untrusted: its size, depth, spelling, shape, paths and digests are checked before a record of it is
+   believed (`src/transfer/guard.mjs`, `package.mjs`), and then whose project it is (`src/transfer/identity.mjs`). Each
+   provider compares its entries with what is here in one reading, and `src/transfer/plan.mjs` turns states into actions
+   under the strategy asked for. The plan's id covers the package, this project and every record it would touch.
+4. **Applied** in batches (`src/transfer/apply.mjs`): what stood there, the writes, each through its owner's own door and
+   only while its record is what the plan saw, then what each came to. A process that dies leaves a journal the next one
+   finishes, or takes back.
+5. What landed is a candidate. Its owner's existing rules confirm, refresh or replace it from there on.
+
 ### A release
 
 1. **The fast tier.** `node skills/orbit-release/ship.mjs --ci` runs the definition of done as data
@@ -615,6 +656,7 @@ Orbit grows by data and by contracts, rarely by a new branch in `src/`. Find the
 | a project's own validator, relation or interpreter | an extension module | the project's store room, outside every repository | `src/extensions/contract.mjs`; a capability sees only `src/extensions/context-v1.mjs` |
 | a workflow nothing provides | an instruction-only playbook, optionally with a declared `workflow.json` | `<store>/generated-skills/` | `src/skill-factory/`; ADR 0030 |
 | a host | an adapter that normalizes its payloads into one lifecycle event | `skills/orbit-learn/hosts/` | `normalize()`, held by `test/host-conformance.test.mjs` |
+| a kind of knowledge a transfer carries | a PROVIDER inside the subject that owns the records | `src/<subject>/transfer.mjs`, and one line in `skills/orbit-transfer/bind.mjs` | `src/transfer/providers.mjs`; ADR 0066 |
 | a language's file relations | a relation adapter | `skills/orbit-develop/relations/` | `src/context/relations.mjs`; ADR 0058 |
 | what a library means, or an idiom it is used through | a technology descriptor (data) or a pure usage analyser | a pack, such as `skills/orbit-dotnet/` | the registries of `src/intelligence/` |
 | an MCP server or a CLI tool Orbit may use | a catalog row; a managed server or a pinned private install | `catalog/mcp.json`, `catalog/tools.json` | `src/mcp/` (managed by a person in Orbit Control), `src/tools/` |
@@ -649,7 +691,7 @@ The decisions behind the code are the ADRs in [docs/adr/](adr/), by subject:
 | packs, adapters and standards | [0034](adr/0034-orbit-ships-capability-packs-a-project-opts-into.md), [0035](adr/0035-the-orbit-adapter-protocol.md), [0040](adr/0040-standards-and-policies-are-configured-in-orbit-control.md), [0052](adr/0052-an-adapter-operation-declares-what-its-request-carries.md) |
 | autonomy, boundaries and sign-in | [0042](adr/0042-autonomous-by-default-protected-boundaries.md), [0043](adr/0043-orbit-signs-in-through-an-azure-cli-profile-of-its-own.md) |
 | the product's identity | [0026](adr/0026-orbit-identity.md) |
-| the store, learning and context | [0024](adr/0024-the-store-is-the-home-of-test-data.md), [0025](adr/0025-learning-on-by-default.md), [0058](adr/0058-a-task-knows-enough-by-levels-on-its-own-work.md) |
+| the store, learning and context | [0024](adr/0024-the-store-is-the-home-of-test-data.md), [0025](adr/0025-learning-on-by-default.md), [0058](adr/0058-a-task-knows-enough-by-levels-on-its-own-work.md), [0066](adr/0066-what-a-project-learned-travels-and-what-a-machine-or-a-person-decided-stays.md) |
 | activation, follow-through and self-improvement | [0045](adr/0045-autonomous-self-improvement-on-independent-evidence.md), [0050](adr/0050-the-host-activates-orbit-by-capability-and-orbit-verifies-what-happened.md), [0059](adr/0059-proactive-execution-from-facts-said-once-and-explained.md) |
 | measuring a release | [0057](adr/0057-an-independent-evaluator-measures-a-release.md) (0046-0056 are the in-repo benchmark it replaced, kept as the record) |
 | Orbit Web | [0060](adr/0060-orbit-web-a-browser-host-around-the-official-clis.md), [0061](adr/0061-orbit-web-0-8-0.md), [0062](adr/0062-orbit-web-ceo-chat.md), [0063](adr/0063-orbit-web-0-8-1-runtime-security.md), [0064](adr/0064-orbit-web-0-8-2-operational-hardening.md) |

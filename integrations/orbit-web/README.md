@@ -43,7 +43,7 @@ files run the pinned `pgvector/pgvector:0.8.1-pg17` image beside it). The image 
 | Azure CLI (`az`, optional) | 2.91.0 | the plugin's own hash-checked lock (`catalog/locks/`), on CPython 3.13.15 (SHA-256 per architecture) -- exactly as Orbit's catalog pins it |
 | git | 2.39 (Debian 12) | the base image's digest |
 | Node.js | 24 | the base image's digest (`node:24-bookworm`) |
-| Orbit plugin | the commit the image is built from (0.6.0 today) | `git archive` of that commit |
+| Orbit plugin | the commit the image is built from (0.7.0 today) | `git archive` of that commit |
 | Orbit Web (NestJS API + React/Fluent UI v9 app) | 0.8.2 | `package-lock.json`, exact versions |
 | tini | 0.19.0 | release binary, SHA-256 per architecture |
 

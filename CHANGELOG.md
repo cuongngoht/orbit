@@ -1,5 +1,67 @@
 # Changelog
 
+## 0.7.0
+
+A minor release of the Orbit plugin. **What Orbit learned about a project moves to another computer as one file.** A new
+skill, `orbit-transfer`, and its command, `cli/transfer.mjs`, export a project's architecture, knowledge, knowledge gaps,
+generated playbooks, engineering facts and lessons, and bring them in there beside what that computer already knows. The
+guide is `docs/transfer.md`; the decision is ADR 0066.
+
+All contract changes are additive: `cli/transfer.mjs` (`list`, `export`, `inspect`, `verify`, `import`, `history`,
+`status`, `rollback`) and the `.orbit` package, format 1; the room `<store>/transfers/`; the source `imported` on an
+architecture fact, a claim and an engineering fact; `origin` on every record a package brought (`importedFrom` on a
+playbook's draft); the journal outcomes `imported`, `localize` and `withdrawn`; `cli/skill-factory.mjs draft <id>`; the
+option `skill_transfer`; and a 27th skill. A project's knowledge room holds 65,536 claims, where it held 4,096.
+
+**Portable project intelligence (ADR 0066).** What is true because of the repository's content is true wherever the
+repository is, so it travels. What is true because of one machine or one person stays: how often something was confirmed,
+who approved it, registrations, policies, credentials, sessions, absolute paths.
+
+- **An import is a set of candidates.** Each record goes through the door its owner already has, and lands unverified,
+  with no session behind it, held to the hashes of the files it was read from, and marked as another machine's word, a
+  mark nobody can type in. A session here that sees the same thing takes it over from zero, and the same package imported
+  twice changes nothing. Imported playbooks are drafts: nothing registers one but a workflow that needs it, and a person
+  activates it in Orbit Control.
+- **Shown first, and decided by what is here.** `export` and `import` write nothing without `--apply`. Every record is
+  one of eleven states (`NEW` to `INVALID`), by content and evidence, never by a date. By default what is here stands;
+  `skip`, `merge` and `review` are there to choose, and `replace` is a person's.
+- **Whose project it is comes first.** The same remote or the same declared id is the same project, whatever the branch,
+  the commit or the folder. Another project is refused. A fork, or a checkout with no remote, takes a person at a
+  terminal who types the plan's id. Playbooks alone may cross, with `--reuse-skills`.
+- **Finished or taken back, never half.** An import keeps a journal and writes in batches. One cut short is finished by
+  asking again; `rollback` takes back what nobody has changed since, and names what it leaves. Held by killing a process
+  at every single write of an import and of a rollback.
+- **A package is untrusted input.** Its size, depth, spelling, fields, paths and digests are checked before a word of it
+  is believed. A record holding something shaped like a credential neither leaves nor lands, and a playbook that looks
+  like it is trying to take its reader over is refused. The file is plain text, unsigned, and says so. Nothing in one
+  runs, and nothing opens a network connection.
+- **Asked for in English or Vietnamese.** The router needs two words to hear a transfer, what Orbit keeps and that it is
+  to be moved, so "add the export endpoint" is still development.
+
+**Large projects.** Measured between two simulated computers (`test/perf/transfer.bench.mjs`): 62,000 records, 50,000 of
+them claims, are exported in 10 seconds, imported in 37 and taken back in 17. Four things were asked again for every
+batch or every record, and are asked once now: what a scope hashes to, a journal, the claims' folder, and the lock that
+all projects of a machine share. `architecture ensure` and a question of the knowledge room are quicker on a large
+project for it, whether or not anything was imported.
+
+**Fixed on the way**, each with its test:
+
+- A write that died after its journal line was finished only when one of a few named fields had changed, in the knowledge
+  and the engineering memory alike. A process killed in the middle of a journal line took the next line with it.
+- A tool called `constructor.mjs` in a playbook, a comparison called `toString` in a declared workflow and an
+  architecture fact of the kind `constructor` each ended in an error of the engine's own.
+- A dozen patterns that read a playbook, a manifest or an identifier cost the square of a text's length; each is linear.
+- Characters that show as nothing (Unicode tags, zero-width, soft hyphens) are refused in a playbook, because they hide
+  an instruction from whoever reviews it. Words written as JSON escapes in `workflow.json` are held to the rules on
+  instructions, hidden characters and secrets.
+- Satellite served a generated playbook nobody had activated, and would have generated another around one that was
+  waiting for a person or switched off.
+- A person's rollback to an earlier version of a playbook mixed the files of a waiting draft into it.
+- `learn lessons --state=` lists what it selects, where it only ever listed validated lessons. One commit abbreviated at
+  two lengths is one build, so no note or lesson is stale for its spelling.
+
+Not in this release: Orbit Control has no page for transfers, and a package is neither encrypted nor signed.
+
 ## Orbit Web 0.8.2
 
 Orbit Web **0.8.2** turns the virtual office into a **governed autonomous operations** platform: durable background
@@ -21,11 +83,11 @@ measures, and company/department Objectives (OKRs).
 - built-in, routing-isolated `SOFTWARE_FACTORY` department and single engineer position (`SETUP_REQUIRED` until explicit owner setup) with guided setup, governance hub, and unified multi-runtime (Claude Code, OpenAI Codex, Google Antigravity) connector support;
 - frozen SHA-256 requirements, project bindings with managed repository picker, and transactional exactly-once transfers (separate from business acceptance);
 - `MAX_AUTHORIZED` resource allocation preserving review holds, DRF fairness, and joint storage accounting;
-- full default **Orbit Plugin** access (`/opt/orbit/plugin`: 61 CLIs, 29 skills, 20 agents) across Claude Code, Codex, and Antigravity for Software Factory work orders (preserving explicit owner revocation, digest checks, dual-plane isolation, and unchanged Chat/ordinary-department defaults);
+- full default **Orbit Plugin** access (`/opt/orbit/plugin`: 62 CLIs, 30 skills, 20 agents) across Claude Code, Codex, and Antigravity for Software Factory work orders (preserving explicit owner revocation, digest checks, dual-plane isolation, and unchanged Chat/ordinary-department defaults);
 - independent control-plane sandbox verification (`factory_verify_candidate`), hard server-side PR tree gate (`reconstructedTree === verifiedCandidateTree`), automatic feature-branch PR creation after Control-Plane `PASS` (while keeping `main`/protected branches, `deny`, `LOCAL_VERIFIED`, merges, and production boundaries protected), governed PostgreSQL read/write intelligence (`db_intelligence.*`), autonomous capability development/conformance, durable 6-step external-effect reconciliation, and redacted operational metrics;
 - **one unified Docker image** (`ghcr.io/cuongngoht/orbit-web:0.8.2`) serving the API/web app, allocator, session sandboxes, employee tool/model planes, and storage helper.
 
-The Orbit plugin it bundles stays 0.6.0, unchanged. **0.8.2 starts from an empty PostgreSQL database** (migrations 1
+The Orbit plugin it bundles is 0.7.0, above. **0.8.2 starts from an empty PostgreSQL database** (migrations 1
 through 20). A database made by 0.8.1 or earlier, or by an earlier build of 0.8.2, is refused at start with the
 `db.js reset --confirm=<database name> --with-data` command.
 

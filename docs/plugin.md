@@ -20,7 +20,7 @@ investigates a running application the way a QA engineer would, and shows its wo
 - **Product-neutral** — the engine names no product, vendor or stack; your project declares its own.
 - **Zero dependencies** — plain Node.js 20 or newer, no npm packages.
 
-This document describes the Orbit plugin **0.6.0**. What changed in each release: [CHANGELOG.md](../CHANGELOG.md).
+This document describes the Orbit plugin **0.7.0**. What changed in each release: [CHANGELOG.md](../CHANGELOG.md).
 
 ## Contents
 
@@ -221,7 +221,8 @@ Every skill is backed by commands under `cli/`. On any host the reliable form is
 | Viewing | `live.mjs` · `trace.mjs` · `host.mjs` | Orbit Live; the session trail; Claude Code's status line |
 | Resources | `resources.mjs` · `mcp.mjs` | the registry and a dry route (`route "<prompt>"`); MCP servers, called through every gate |
 | | `skill-factory.mjs` · `qc-tool.mjs` · `setup.mjs` | generated playbooks; this project's QC tools; installing declared tools |
-| Data and reports | `storage.mjs` · `init.mjs` · `project-report.mjs` | where test data lives, and a person's transfers; seating a project; product owner reports |
+| Data and reports | `storage.mjs` · `init.mjs` · `project-report.mjs` | where test data lives, and a person's transfers of it; seating a project; product owner reports |
+| | `transfer.mjs` | what Orbit learned about this project, moved to another computer as one file (`export`, `inspect`, `import`, `rollback`) |
 | More | `improve.mjs` · `satellite/cli/satellite.mjs` | self-improvement; Orbit Satellite missions |
 
 **Exit codes**, the same across the CLIs: `0` done · `1` failed (only where something can fail: a test case, a plan or
@@ -250,7 +251,8 @@ All durable state lives **outside your product repository**, in the machine stor
   directory directly. Moving data between the two is a person's act (`storage import`, `storage export`), previewed and
   checked with per-file digests.
 - **Reports, evidence, lessons, goals, requirements, works, tasks, generated playbooks and improvement campaigns**
-  always stay in the store.
+  always stay in the store. A copied store is no way to move to another computer: it holds this one's approvals,
+  settings and paths. What Orbit *learned* moves with [`transfer`](#moving-to-another-computer).
 
 ## Settings and switches
 
@@ -347,8 +349,9 @@ command — and unknown is never production.
 ## Feature guides
 
 [Goals](#goals) · [Requirements, work and tasks](#requirements-work-and-tasks) · [Project context](#project-context) ·
-[Project memory](#project-memory) · [Coordinated workflows](#coordinated-workflows-and-playbooks) ·
-[Autonomous engineering](#autonomous-engineering) · [Unified work tracking](#unified-work-tracking) ·
+[Project memory](#project-memory) · [Moving to another computer](#moving-to-another-computer) ·
+[Coordinated workflows](#coordinated-workflows-and-playbooks) · [Autonomous engineering](#autonomous-engineering) ·
+[Unified work tracking](#unified-work-tracking) ·
 [Running the application](#running-the-application) · [UI test cases](#ui-test-cases) · [Autonomous QA](#autonomous-qa) ·
 [Orbit Satellite](#orbit-satellite) · [Self-improvement](#autonomous-self-improvement) ·
 [The session trail](#the-session-trail) · [Project reports](#project-reports) ·
@@ -423,7 +426,7 @@ deleted, renamed away or gone on a branch switch is `GONE`.
 | Technologies | what is declared, used and configured (a technology is not a capability); integrations by system *and* operation; `resolve` says reuse, build, unknown or blocked, and never acts | `intelligence.mjs ensure`, `technologies`, `integrations`, `resolve <intent>` |
 | Engineering conventions | how this project builds code, from tracked files and the checks that passed | `engineering.mjs facts`, `why <id>`, `doctor` |
 | Knowledge | claims, each a relation in a context (two contexts are two claims); authority derived: rule · adopted · source · confirmed · host-memory · inference | `knowledge.mjs claims --for="…"`, `opportunities` |
-| Lessons | what repeated in independent sessions (two machines or two UTC days); one session is only an observation | `learn.mjs lessons`, `why <id>`, `recall` |
+| Lessons | what repeated in independent sessions (two machines or two UTC days); one session is only an observation, and one brought from another computer is only a candidate | `learn.mjs lessons`, `why <id>`, `recall` |
 
 The **system graph** (`architecture graph`) projects the running system — nodes (components, workloads, interfaces,
 channels, schedules, stores) and relations (calls, publishes-to, consumes-from …), each with evidence, freshness and
@@ -438,6 +441,24 @@ times a session, never stronger than `observed`, and only in a checkout the mach
 that commits `ui-tests/`, or `ORBIT_UI_TESTS`); `engineering doctor` says whether it ran and what stopped it. Your
 **host's memory** is a hint: it can point discovery somewhere, but never becomes a fact or enters the store, and current
 source always outranks it.
+
+### Moving to another computer
+
+What Orbit learned about a project — its architecture, knowledge and knowledge gaps, the playbooks generated for it, how
+its code is built and what its test sessions taught — leaves as **one `.orbit` file** and is brought in on another
+computer that has the same repository. Ask for it in English or Vietnamese ("export everything Orbit learned about this
+project", "import kiến thức từ máy cũ"), use `/orbit-transfer`, or run:
+
+```bash
+node cli/transfer.mjs export --all [--apply]            # what would leave and what stays; --apply writes the file
+node cli/transfer.mjs import <file.orbit> [--apply]     # how it compares with what is here; --apply brings it in
+node cli/transfer.mjs history | status <trf-…> | rollback <trf-…>
+```
+
+It works offline, needs no Orbit Control, and writes only in the machine store. What arrives is **unverified context and
+inactive drafts**: nothing here is overwritten, no approval, session count, setting or credential comes along, and no
+playbook runs until a workflow here needs it and a person activates it. The file is neither encrypted nor signed. The
+whole guide, with a walkthrough of two computers: [docs/transfer.md](transfer.md).
 
 ### Coordinated workflows and playbooks
 
@@ -457,6 +478,7 @@ own gate (the MCP broker or the capability pipeline) and every call a receipt of
 node cli/automation.mjs status | plan --for="<objective>" | context <task> | reconcile <task>
 node cli/skill-factory.mjs discover --for=release.readiness.verification   # reusable (and its pin) or which gap
 node cli/skill-factory.mjs workflow <id|pin> | runs <id> | review <id>     # its steps; its runs; a successor proposed
+node cli/skill-factory.mjs drafts | draft <id>     # the drafts here, and one's text to judge — one may come from another computer
 ```
 
 ### Autonomous engineering
@@ -768,6 +790,7 @@ from a Claude Code cloud session.
 | Document | About |
 | --- | --- |
 | [docs/architecture.md](architecture.md) | The architecture: layers, dependency direction, data |
+| [docs/transfer.md](transfer.md) | Moving what Orbit learned about a project to another computer |
 | [docs/hosts.md](hosts.md) | How each host binds Orbit: hooks, sessions, what each host can show, native acceptance |
 | [docs/orbit-current-contract.md](orbit-current-contract.md) | Current contracts and fresh-install behaviour |
 | [docs/adr/](adr/) | Architecture decision records |

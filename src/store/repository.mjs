@@ -27,7 +27,12 @@ export function prepareRepository(store, io) {
   return prepareBinding(project, io);
 }
 
+// Every write in the store comes through here, and only the first of a checkout has a binding to make: the lock is the
+// whole machine's, so taking it to find that out again had fifty thousand claims arriving in one project keep every other
+// project's sessions waiting for it (0.7.0). A binding is made whole by one rename and is never written again, so one
+// that is there is the answer; one that is not is asked about once more under the lock.
 function prepareBinding(project, io) {
+  if (io.exists(project.bindingFile)) return;
   const file = storePath(project.storeBase, project.bindingFile);
   io.ensureDir(dirname(file));
   return withLock(dirname(file), () => saveBinding(project, file, io), io);

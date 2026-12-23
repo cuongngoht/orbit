@@ -67,7 +67,7 @@ test('the journal read once answers for a record by sequence, for an operation b
   const line = (sequence, id, extra = {}) => ({ v: 3, claimId: id, outcome: 'new', sequence, ...extra });
   const lines = [line(4, 'a', { host: 'later' }), line(1, 'a'), line(2, 'b', { operation: 'op', outcome: 'first' }), line(3, 'b', { operation: 'op', outcome: 'second' })].map(({ host, ...l }) => l);
   const written = [];
-  const port = readOnce({ journalLines: () => lines.slice(), journal: (l) => written.push(l) }, 'journalLines', 'claimId');
+  const port = readOnce({ journalLines: () => lines.slice(), journal: (l) => written.push(l), journalBytes: () => 0 }, 'journalLines', 'claimId');
   assert.deepEqual([port.latest('a').sequence, port.latest('b').sequence, port.latest('c')], [4, 3, null], 'a shard read later is not a newer line');
   assert.deepEqual([port.within('op', 'b').outcome, port.within('op', 'a'), port.within('other', 'b')], ['first', null, null]);
   assert.equal(port.next(), 5);
@@ -75,6 +75,56 @@ test('the journal read once answers for a record by sequence, for an operation b
   assert.deepEqual([port.latest('c').sequence, port.within('op', 'c').sequence, port.next(), port.journalLines().length, written.length], [5, 5, 6, 5, 1]);
 });
 test('a line the engine does not know stops a batch before it writes', () => {
-  assert.throws(() => readOnce({ journalLines: () => [{ v: 2 }] }, 'journalLines', 'claimId'), /Unsupported memory journal version/);
-  assert.throws(() => readOnce({ journalLines: () => [{ v: 3, told: 'by nobody' }] }, 'journalLines', 'claimId'), /files unchanged/);
+  assert.throws(() => readOnce({ journalLines: () => [{ v: 2 }], journalBytes: () => 0 }, 'journalLines', 'claimId'), /Unsupported memory journal version/);
+  assert.throws(() => readOnce({ journalLines: () => [{ v: 3, told: 'by nobody' }], journalBytes: () => 0 }, 'journalLines', 'claimId'), /files unchanged/);
+});
+// BETWEEN TWO BATCHES of one process (0.7.0) the lock is anybody's: what was read stands for as long as nobody else wrote.
+// Two sessions on one disk, each a machine of its own, and how often each read its journals whole.
+function sessionOn(disk, host) {
+  const eng = createEngineering('/store', { ...disk, host });
+  const reads = { whole: 0 };
+  const counted = { ...eng, observations: () => ((reads.whole += 1), eng.observations()) };
+  const source = { commit: () => 'commit', fingerprints: (scopes) => Object.fromEntries(scopes.map((s) => [s, { hash: 'same', dirty: 0 }])) };
+  const practise = (key) => ingest({ eng: counted, now: disk.now, source }, [{ ...candidate, key }], { seenBy: seen('codex', host), operation: `${host}-${key}-${reads.whole}` })[0];
+  return { eng, reads, practise };
+}
+test('a process reads the journal once however many batches it writes, and again once another session has written to it', () => {
+  const disk = fakeIo();
+  const [here, there] = [sessionOn(disk, 'laptop-a'), sessionOn(disk, 'laptop-b')];
+  for (const key of ['a', 'b', 'c']) here.practise(key);
+  assert.equal(here.reads.whole, 1);
+  there.practise('a');
+  const again = here.practise('a');
+  assert.equal(here.reads.whole, 2, 'what somebody else wrote is read before anything is decided');
+  here.practise('d');
+  assert.equal(here.reads.whole, 2);
+  assert.deepEqual(here.eng.observations().map((l) => l.sequence).sort(), [1, 2, 3, 4, 5, 6], 'and no two lines share a place, whoever wrote them');
+  assert.deepEqual(replayed(here.eng.observations()).get(again.fact.id).support, here.eng.find(again.fact.id).support);
+});
+test('a line a dead session left half written costs that line, and is no reason to read the rest again', () => {
+  const disk = fakeIo();
+  const here = sessionOn(disk, 'laptop-a');
+  here.practise('a');
+  disk.append(`${here.eng.paths.observations}/laptop-a.jsonl`, '{"v":3,"factId":"half');
+  for (const key of ['b', 'c', 'd']) here.practise(key);
+  assert.equal(here.reads.whole, 2, 'once at first, once because the room had grown');
+  assert.deepEqual(here.eng.observations().map((l) => l.sequence), [1, 2, 3, 4]);
+});
+test('a journal that is no longer what this process left is read from the start, also when it became shorter', () => {
+  const disk = fakeIo();
+  const here = sessionOn(disk, 'laptop-a');
+  for (const key of ['a', 'b']) here.practise(key);
+  const file = `${here.eng.paths.observations}/laptop-a.jsonl`;
+  disk.write(file, `${disk.read(file).split('\n')[0]}\n`);
+  here.practise('c');
+  assert.deepEqual([here.reads.whole, here.eng.observations().map((l) => l.sequence)], [2, [1, 2]]);
+});
+test('a line nobody here can read is refused each time it is met, and never only the first', () => {
+  const disk = fakeIo();
+  const here = sessionOn(disk, 'laptop-a');
+  here.practise('a');
+  disk.append(`${here.eng.paths.observations}/laptop-z.jsonl`, '{"v":99}\n');
+  const before = [...disk.files];
+  for (const _ of [1, 2, 3]) assert.throws(() => here.practise('b'), /Unsupported memory journal version/);
+  assert.deepEqual([...disk.files], before, 'and nothing is written beside it');
 });

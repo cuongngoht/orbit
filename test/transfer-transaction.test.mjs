@@ -271,6 +271,28 @@ test("more records than one batch holds are one import: read back whole, the sam
   assert.deepEqual([owners().arch.all(), owners().know.all(), owners().arch.model().model], [[], [], null]);
 });
 
+// A batch is how long one turn holds the store's lock, and nothing else about an import may depend on it: a journal read
+// again for every batch had fifty thousand claims parse six million lines, and the claims' folder listed as often.
+test("an import and its rollback read each journal and list each room as often in one batch as in ten", () => {
+  const many = (category, of) => (owners) => Array.from({ length: 40 }, (_, i) => [by(owners, category), of(i)]);
+  const holding = [many("knowledge", (i) => claim({ subject: `order-${i}` })), many("engineering", (i) => practice(`practice-${i}`, `Rule ${i}`)), many("architecture", (i) => ({ ...module("orders", `Module ${i}`), key: `src/m${i}` }))];
+  const asked = (batch) => {
+    const [disk, seen] = [diskOf(), []];
+    const noted = (name) => (path) => (/\/(journal|observations)(\/[^/]+\.jsonl)?$|\/(claims|facts)$/.test(path) && seen.push(`${name} ${path}`), disk[name](path));
+    const o = ownersOn({ ...disk, read: noted("read"), list: noted("list") });
+    const run = importedBy(o.t, o.providers, { ...bringing(o.providers, packageHolding(holding.flatMap((of) => of(o)))), batch });
+    assert.equal(run.batches.length, (3 * 40) / batch);
+    const forward = seen.splice(0).sort();
+    takenBackBy(o.t, o.providers, run.id, "terminal");
+    assert.deepEqual([o.know.all(), o.eng.all(), o.arch.all()], [[], [], []]);
+    return { forward: forward.filter((x) => !sized(x)), back: seen.sort().filter((x) => !sized(x)) };
+  };
+  assert.deepEqual(asked(4), asked(40));
+});
+
+// Listing a room of journals to ask how long they are is one short listing a batch, and reads none of them.
+const sized = (x) => /^list .*\/(journal|observations)$/.test(x);
+
 test("a limit an owner has is known before the first write: nothing of an import there is no room for is written", () => {
   const disk = diskOf();
   const owners = ownersOn(disk);

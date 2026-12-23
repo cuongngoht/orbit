@@ -16,6 +16,7 @@ import { engineeringTransfer } from "../../src/engineering/transfer.mjs";
 import { Refused } from "../../src/errors.mjs";
 import { withExtensions } from "../../src/extensions/index.mjs";
 import { createSourceTree } from "../../src/frontend/composite.mjs";
+import { asRead } from "../../src/frontend/reading.mjs";
 import { knowledgeContext } from "../../src/knowledge/context.mjs";
 import { declaredClaims } from "../../src/knowledge/declared.mjs";
 import { organizationPaths } from "../../src/knowledge/store.mjs";
@@ -74,7 +75,7 @@ const contractOf = (c, resolve) => depsOf(c.opts.pluginRoot, c.readable, resolve
 
 async function loaded(c) {
   const base = await withExtensions(createContext({}, c.env, c.opts.cwd));
-  const x = { base, source: createSourceTree(scanRoots(base)), organization: organizationPaths(storeBase(c.env)) };
+  const x = { base, source: asRead(createSourceTree(scanRoots(base))), organization: organizationPaths(storeBase(c.env)) };
   const { know } = knowledgeContext(base, c.env, { io: c.readable, source: x.source });
   offerLayers(base.knowledge, [catalogLayer(c.opts.pluginRoot, c.readable), ...roomLayers(c.readable, x.organization.vocabulary, "organization"), ...roomLayers(c.readable, know.paths.vocabulary, "project")]);
   return { ...x, effective: lazy(() => effectiveResourcesOf({ ...realWorld({ pluginRoot: c.opts.pluginRoot, projectRoot: base.project.root, env: c.env, nativeFactory: c.opts.nativeFactory }), capabilities: () => base.capabilities.list() })) };

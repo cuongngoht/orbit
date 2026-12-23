@@ -26,7 +26,11 @@ import { claimId, makeClaim, watched } from "./model.mjs";
 import { reconcile } from "./reconcile.mjs";
 
 export { JOURNAL_VERSION };
-export const MAX_CLAIMS = 4096;
+
+// What one project's room holds at most. A question reads the whole room, so this is what bounds a question: over fifty
+// thousand claims one was measured to take under a second, and three for `context`; no hook asks one (docs/transfer.md,
+// "How much, and how long"). It was 4,096 before a project's knowledge could be carried here whole (0.7.0).
+export const MAX_CLAIMS = 65536;
 
 // opts: { seenBy, human } and, from a transfer, `operation` (whose lines these are) and `expected` (a map from claim id
 // to the revision a plan saw, null where nothing stood): a claim that is no longer what the plan saw is left alone.
@@ -45,10 +49,19 @@ function settled(ctx, candidates, stamps, opts) {
 }
 
 function batch(ctx, candidates, stamps, opts) {
-  const fresh = new Set(candidates.map(claimId).filter((id) => !ctx.know.has(id))).size;
-  if (ctx.know.count() + fresh > MAX_CLAIMS) throw new Refused(`the knowledge room would hold more than ${MAX_CLAIMS} claims — the bound; nothing of this batch was written`);
   const locked = reading(ctx);
+  admitted(locked.know, new Set(candidates.map(claimId).filter((id) => !ctx.know.has(id))).size);
   return candidates.map((c) => one(locked, c, stamps, opts));
+}
+
+// The room is listed once, and after that counted by what is let into it here, for as long as nobody else writes there
+// (`readOnce`): brought in two hundred at a time, fifty thousand claims otherwise had it listed two hundred and fifty
+// times. What was let in need not have stayed, so it is listed again before anything is refused for it -- and one that
+// was never listed is no number, and fits nothing.
+function admitted({ room, count }, fresh) {
+  const held = room.held + fresh <= MAX_CLAIMS ? room.held : count();
+  if (held + fresh > MAX_CLAIMS) throw new Refused(`the knowledge room would hold more than ${MAX_CLAIMS} claims — the bound; nothing of this batch was written`);
+  room.held = held + fresh;
 }
 
 const reading = (ctx) => ({ ...ctx, know: readOnce(ctx.know, "journalLines", "claimId") });

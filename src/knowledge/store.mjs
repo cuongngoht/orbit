@@ -25,7 +25,7 @@ import { Refused } from "../errors.mjs";
 import { join } from "node:path";
 import { writeAtomic } from "../store/atomic.mjs";
 import { readState, writeState } from "../store/control.mjs";
-import { appendLine } from "../store/lines.mjs";
+import { appendLine, bytesIn } from "../store/lines.mjs";
 import { withLock } from "../store/lock.mjs";
 import { CLAIM_VERSION, emptyModel, usableModel } from "./model.mjs";
 
@@ -109,15 +109,14 @@ function readModel(c) {
 const logApi = (c) => ({
   journal: (line) => journaled(c, line),
   journalLines: () => readLines(c, c.paths.journal),
+  journalBytes: () => bytesIn(c.io, c.paths.journal),
   addFinding: (f) => appendLine(c.io, join(c.paths.findings, `${hostFile(c)}.jsonl`), { at: c.io.now(), host: c.io.host, ...f }),
   findings: () => readLines(c, c.paths.findings),
 });
 
 const hostFile = (c) => String(c.io.host ?? "host").replace(/[^A-Za-z0-9._-]/g, "_");
 
-function journaled(c, line) {
-  appendLine(c.io, join(c.paths.journal, `${hostFile(c)}.jsonl`), line);
-}
+const journaled = (c, line) => appendLine(c.io, join(c.paths.journal, `${hostFile(c)}.jsonl`), line);
 
 function readLines(c, dir) {
   const files = c.io.list(dir).filter((n) => n.endsWith(".jsonl")).sort();

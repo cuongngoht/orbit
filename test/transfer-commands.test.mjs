@@ -9,6 +9,7 @@ import { test } from "node:test";
 import { makeFact } from "../src/architecture/model.mjs";
 import { ingest } from "../src/knowledge/ingest.mjs";
 import { claimId } from "../src/knowledge/model.mjs";
+import { opportunityId } from "../src/knowledge/opportunities.mjs";
 import { packageText, sealed } from "../src/transfer/package.mjs";
 import { GOOD, PLAYBOOK_ID, manifestFor } from "./fakes/playbook.mjs";
 import { asked as run, commandWorld, Died, diskOf, later, ownersOn, packageHolding, processOn } from "./fakes/transfer-world.mjs";
@@ -154,6 +155,20 @@ test("nothing to export is said for what it is: nothing here, or nothing of it t
   const kept = commandWorld(taught(), { names: () => true });
   const found = await refusal(kept, "export", "--all", "--apply");
   assert.deepEqual([found.code, /Architecture facts: 1, and each names a folder of this machine; Knowledge claims: 1/.test(found.says)], ["NOTHING_TO_EXPORT", true], found.says);
+});
+
+// Every gap here says the same of another capability: the text of the file is as long as no file may be, and little else is.
+test("24: more than one package may hold is not written, and the refusal says how to take it in parts", async () => {
+  const disk = taught();
+  const needs = Array.from({ length: 40 }, () => ({ subject: "order.place", consequence: "ạ".repeat(2000), observation: "stock.view", context: {}, conditional: false, because: [], by: "claim" }));
+  const large = Array.from({ length: 600 }, (_, i) => ({ id: opportunityId(`stock.view.n${i}`), reason: null, record: { capability: `stock.view.n${i}`, needs, first: "2026-12-01T00:00:00.000Z" } }));
+  const world = commandWorld(disk);
+  const reads = () => ((all) => ({ ...all, providers: all.providers.map((p) => (p.category === "gaps" ? { ...p, list: () => large, validate: () => [] } : p)) }))(world.reads());
+  const was = bytes(disk);
+  const { code, says } = await refusal({ ...world, reads }, "export", "--all", "--apply");
+  assert.equal(code, "PACKAGE_TOO_LARGE", says);
+  assert.match(says, /more than the 128 MiB one package may be .* --only/);
+  assert.equal(bytes(disk), was);
 });
 
 test("what nobody could read is said on every look, because no file of it can leave", async () => {

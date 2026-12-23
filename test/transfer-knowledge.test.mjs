@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { test } from "node:test";
 import { createKnowledgeParts } from "../src/extensions/knowledge-parts.mjs";
 import { candidateFindings } from "../src/knowledge/candidate.mjs";
-import { ingest, withdraw } from "../src/knowledge/ingest.mjs";
+import { ingest, MAX_CLAIMS, withdraw } from "../src/knowledge/ingest.mjs";
 import { claimId } from "../src/knowledge/model.mjs";
 import { decided, discovered, opportunityId, settle } from "../src/knowledge/opportunities.mjs";
 import { judge } from "../src/knowledge/record.mjs";
@@ -382,8 +382,8 @@ test("a room that would not hold them all says so before the first is written", 
   const b = computer({ host: "laptop-z" });
   const plan = planFor(b.providers, sent(packed(computer({ claims: [PLACED, MADE] }).providers)));
   assert.deepEqual(overfull(b.providers, plan), []);
-  b.know.count = () => 4095;
-  assert.deepEqual(overfull(b.providers, plan).map((x) => [x.category, x.held, x.adds, x.most]), [["knowledge", 4095, 2, 4096]]);
+  b.know.count = () => MAX_CLAIMS - 1;
+  assert.deepEqual(overfull(b.providers, plan).map((x) => [x.category, x.held, x.adds, x.most]), [["knowledge", MAX_CLAIMS - 1, 2, MAX_CLAIMS]]);
 });
 
 // ---- what a relation means ---------------------------------------------------------------------------------------------

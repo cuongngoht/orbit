@@ -7,6 +7,7 @@ import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "nod
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { createFrontend } from "../src/frontend/index.mjs";
+import { sha } from "../src/hash.mjs";
 import { sealed } from "./home.mjs";
 
 const IDENTITY = { GIT_AUTHOR_NAME: "t", GIT_AUTHOR_EMAIL: "t@t", GIT_COMMITTER_NAME: "t", GIT_COMMITTER_EMAIL: "t@t" };
@@ -54,6 +55,49 @@ test("a file that is only STAGED is listed and not readable: it is in the index 
   assert.equal(source.read("apps/new/package.json"), null, "but there is nothing at HEAD to read");
   git(dir, "commit", "-qm", "add");
   assert.equal(source.read("apps/new/package.json"), '{ "name": "new" }', "and it reads once it is committed");
+});
+
+// WHICH FILES LIE UNDER A SCOPE is git's own answer to `ls-files -- <path>`, so git is what this is held to: each scope
+// alone and beside every other, whatever their names look like next to each other. One pass over the listing answers all
+// of them (0.7.0), where it had been one pass a scope.
+const MIXED = ["root.txt", "src.txt", "src/ab.mjs", "src/ab/x.mjs", "src/ab/c/y.mjs", "src/abc/z.mjs", "src/a b/ü.mjs", "docs/kiến-trúc.md", "docs/deep/er/still/n.md"];
+
+const above = (path) => path.split("/").slice(0, -1).map((_, i, parts) => parts.slice(0, i + 1).join("/"));
+
+test("a scope hashes to exactly what git lists under it, asked alone or beside every other", (t) => {
+  const dir = repository(t, Object.fromEntries(MIXED.map((path, i) => [path, String(i)])));
+  writeFileSync(join(dir, "src/ab/x.mjs"), "edited");
+  mkdirSync(join(dir, "src/new"));
+  writeFileSync(join(dir, "src/new/untracked.mjs"), "");
+  const listed = (scope, ...verb) => git(dir, ...verb, "-z", "--", `:(literal)${scope}`).stdout.split("\0").filter(Boolean);
+  const scopes = [".", ...new Set(MIXED.flatMap((path) => [...above(path), path]))];
+  const source = createFrontend([dir]);
+  const together = source.fingerprints(scopes);
+  for (const scope of scopes) {
+    const rows = listed(scope, "ls-files", "-s", "--full-name");
+    assert.deepEqual(together[scope], { hash: sha(rows.join("\n")), files: rows.length, dirty: listed(scope, "status", "--porcelain").length }, scope);
+    assert.deepEqual(source.fingerprints([scope]), { [scope]: together[scope] }, `${scope}, asked alone`);
+  }
+  assert.deepEqual([together["."].files, together.src.dirty, together["src/ab"].files], [9, 2, 2]);
+});
+
+test("every spelling of a scope is answered under the name it was asked by, and a name nothing lies under is gone", (t) => {
+  const source = createFrontend([repository(t, { "src/ab/x.mjs": "1", "src/abc.mjs": "2" })]);
+  const got = source.fingerprints(["src/ab", "src\\ab", ".", "", "src/a", "src/ab/", "src/ab/x.mjs/y", "constructor", "__proto__"]);
+  assert.deepEqual(got["src\\ab"], got["src/ab"]);
+  assert.deepEqual([got[""], got[""].files], [got["."], 2]);
+  for (const gone of ["src/a", "src/ab/", "src/ab/x.mjs/y", "constructor"]) assert.equal(got[gone], null, gone);
+  assert.deepEqual(source.fingerprints([]), {});
+});
+
+test("ten thousand scopes of ten thousand files are one pass over what git lists, and two questions of git", () => {
+  const files = Array.from({ length: 10_000 }, (_, i) => `src/area-${i % 100}/part-${i}/index.mjs`);
+  const asked = [];
+  const exec = (_git, args) => (asked.push(args[2]), args[2] === "ls-files" ? files.map((path, i) => `100644 ${sha(String(i))} 0\t${path}`).join("\0") : "");
+  const at = performance.now();
+  const got = createFrontend([process.cwd()], exec).fingerprints(files.map((path) => dirname(path)));
+  assert.ok(performance.now() - at < 1500, `took ${Math.round(performance.now() - at)} ms`);
+  assert.deepEqual([asked, Object.keys(got).length, got["src/area-7/part-7"].files], [["ls-files", "status"], 10_000, 1]);
 });
 
 // A task's workspace is a clone with uncommitted edits: HEAD would answer with what it began from. `staged` reads the INDEX,

@@ -150,6 +150,14 @@ moves*, together, ask for a transfer, so a refinement of the prompt router may n
 - An imported playbook waits for a coordinated workflow to need it, and then for a person. There is no command that
   registers one, because there is none for a playbook written here either.
 - Orbit Control has no page for this yet. It can call the same commands (`src/transfer/index.mjs`) when it does.
+- Bringing a record in costs one journal line and one file, and nothing that grows with the project. Four things did: every
+  scope was hashed by listing the tree for it, every batch read the whole journal and listed the claims' folder, and every
+  write took the lock all projects of the machine share. For 62,000 records that was 168 seconds in and 129 back out;
+  asked once each, it is 37 and 17. All four are in shared code, so `architecture ensure` and a question of the knowledge
+  room are quicker on a large project whether or not anything was ever imported.
+- A project's room holds 65,536 claims, where it held 4,096: a project's knowledge could not be carried whole otherwise. A
+  question still reads the whole room, which at fifty thousand claims takes under a second, and no hook asks one. A
+  project that needs more than this needs an index, not a larger number.
 
 ## Alternatives
 

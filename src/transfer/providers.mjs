@@ -28,10 +28,9 @@
 // src/transfer/graph.mjs), `report(ids)` (what each record that landed still waits for: a reading, after everything is
 // written) and `next(ids)` (-> { run, says }: the line that shows what the records that landed came to -- shown, and
 // never run).
-import { canonicalJson } from "../hash.mjs";
 import { refused, secretShaped, unprintable, unsafePath } from "./guard.mjs";
-import { entryFindings } from "./package.mjs";
-import { EXCLUSIONS, LIMITS } from "./vocab.mjs";
+import { entryFindings, oversized } from "./package.mjs";
+import { EXCLUSIONS } from "./vocab.mjs";
 
 export const CONTRACT = Object.freeze(["list", "select", "serialize", "validate", "compare", "plan", "apply", "verify", "images", "revert", "idOf", "label", "paths", "needs", "has"]);
 
@@ -64,7 +63,7 @@ const HELD = [
   { reason: "unprintable", broken: (p, e) => said("unprintable", unprintable(e.value)) },
   { reason: "names-this-machine", broken: (p, e, names) => said("names-this-machine", names(e.value)) },
   { reason: "unsafe-path", broken: (p, e) => said("unsafe-path", p.paths(e.value).some(unsafePath)) },
-  { reason: "too-large", broken: (p, e) => said("too-large", canonicalJson(e).length > LIMITS.entryBytes) },
+  { reason: "too-large", broken: (p, e) => said("too-large", oversized(e)) },
 ];
 
 const said = (reason, broken) => (broken ? [EXCLUSIONS[reason]] : []);

@@ -10,7 +10,7 @@ import { Refused } from "../src/errors.mjs";
 import { canonicalJson } from "../src/hash.mjs";
 import { realIo } from "../src/store/io.mjs";
 import { namesAFolderOf, secretShaped, unprintable, unsafePath } from "../src/transfer/guard.mjs";
-import { entryOf, openPackage, opened, packageText, sealed } from "../src/transfer/package.mjs";
+import { entryOf, openPackage, opened, oversized, packageText, sealed } from "../src/transfer/package.mjs";
 import { FORMAT_VERSION, LIMITS } from "../src/transfer/vocab.mjs";
 
 const temp = mkdtempSync(join(tmpdir(), "orbit-package-"));
@@ -171,7 +171,9 @@ test("24: a package, or a record, larger than its limit is refused — and the f
   truncateSync(huge, LIMITS.packageBytes + 1);
   const io = { ...realIo(), bytes: () => assert.fail("a file past the limit was read") };
   assert.throws(() => openPackage(io, huge), (e) => e.code === "PACKAGE_TOO_LARGE");
-  refusedWith("PACKAGE_TOO_LARGE", packageText(doc({ categories: { architecture: { schemaVersion: 1, entries: [fact(1, "x".repeat(LIMITS.entryBytes))] } } })));
+  // A limit in bytes is one in every language: a third as many letters of this one take as many.
+  for (const text of ["x".repeat(LIMITS.entryBytes), "ạ".repeat(LIMITS.entryBytes / 3)]) refusedWith("PACKAGE_TOO_LARGE", packageText(doc({ categories: { architecture: { schemaVersion: 1, entries: [fact(1, text)] } } })));
+  assert.deepEqual(["x".repeat(LIMITS.entryBytes - 1000), "ạ".repeat(LIMITS.entryBytes / 3 - 1000)].map((text) => oversized(fact(1, text))), [false, false]);
 });
 
 // ---- 23: what is shaped like a credential ---------------------------------------------------------------------------

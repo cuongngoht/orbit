@@ -17,8 +17,8 @@ It needs nothing but the plugin: no Orbit Control, no server, no network. Why it
 [Playbooks after an import](#playbooks-after-an-import) ·
 [When it stops half-way, and taking it back](#when-it-stops-half-way-and-taking-it-back) ·
 [Trust and security](#trust-and-security) · [The package](#the-package) ·
-[Which command moves what](#which-command-moves-what) · [Troubleshooting](#troubleshooting) ·
-[Compatibility](#compatibility)
+[How much, and how long](#how-much-and-how-long) · [Which command moves what](#which-command-moves-what) ·
+[Troubleshooting](#troubleshooting) · [Compatibility](#compatibility)
 
 ## The idea in one table
 
@@ -373,6 +373,35 @@ Limits, all checked before the work they bound: 128 MiB a package, 256 KiB a rec
 
 What a transfer remembers is in one room of the machine store, `<store>/transfers/`: the packages exported here, and one
 folder per import or export with its journal. The package an import brought is kept only until the import is over.
+
+## How much, and how long
+
+Measured on Linux with four cores, 15 GB of memory and Node 22, each command a process of its own over a real git
+repository. Run it on your own machine with
+`ORBIT_BENCH=1 node --test --test-reporter=spec test/perf/transfer.bench.mjs`.
+
+| | small | medium | large |
+| --- | --- | --- | --- |
+| files in the repository | 200 | 2,000 | 10,000 |
+| architecture facts · claims | 100 · 500 | 1,000 · 5,000 | 10,000 · 50,000 |
+| gaps · playbooks | 10 · 5 | 50 · 50 | 200 · 300 |
+| engineering facts · lessons | 20 · 10 | 200 · 100 | 1,000 · 500 |
+| the file | 0.4 MiB | 3.8 MiB | 37 MiB |
+| `export --all --apply` | 0.3 s | 1.2 s | 9.6 s |
+| `inspect`, or a preview of the import | 0.3 s | 1.0 s | 6.9 s |
+| `import --apply` | 0.7 s | 4.1 s | 37 s |
+| the same import again | 0.3 s | 1.1 s | 7.9 s |
+| `rollback` | 0.3 s | 1.6 s | 17 s |
+| the longest another session was kept waiting | 0.1 s | 0.3 s | 2.6 s |
+
+- **Memory.** Each command of the large project was also run with its heap held to 512 MiB, and finished. The file is read
+  whole, which is why its size is limited before a byte of it is read.
+- **Another session goes on working meanwhile.** An import holds the project's store for one batch of 200 records at a
+  time, never for all of them.
+- **What a room holds is bounded as well**: 65,536 claims and 256 gaps a project. An import that would not fit is refused
+  (`NO_ROOM`) before any of it is written.
+- **After it.** No hook reads the claims, so a prompt takes as long as it did. A question reads them all: over fifty
+  thousand, `knowledge claims` and `knowledge verify` answer in under a second and `context` in about three.
 
 ## Which command moves what
 

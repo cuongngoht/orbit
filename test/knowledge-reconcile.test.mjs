@@ -66,8 +66,26 @@ test("freshness is stamped from the scope at recording: clean is fresh, uncommit
 test("the room is bounded, and a batch past the bound writes nothing at all", () => {
   const ctx = knowledgeWorld();
   ctx.know.count = () => MAX_CLAIMS;
-  assert.throws(() => ingest(ctx, [candidate()], { seenBy: seenBy() }), /would hold more than 4096 claims/);
+  assert.throws(() => ingest(ctx, [candidate()], { seenBy: seenBy() }), /would hold more than 65536 claims/);
   assert.equal(ctx.know.journalLines().length, 0);
+});
+
+// Listing fifty thousand files to add two hundred is most of what adding them costs, so a process that goes on writing
+// counts for itself (0.7.0) -- and before it refuses anything it looks again, because what it let in need not have stayed.
+test("the room is listed once for as long as nobody else writes there, and again before anything is refused", () => {
+  const ctx = knowledgeWorld();
+  const [real, room] = [ctx.know.count, { others: MAX_CLAIMS - 2, listed: 0 }];
+  ctx.know.count = () => ((room.listed += 1), real() + room.others);
+  const record = (object) => ingest(ctx, [candidate({ object })], { seenBy: seenBy() });
+  record("group.created");
+  record("audit.written");
+  assert.equal(room.listed, 1);
+  const lines = ctx.know.journalLines().length;
+  assert.throws(() => record("mail.sent"), /would hold more than/);
+  assert.deepEqual([room.listed, real(), ctx.know.journalLines().length], [2, 2, lines], "one too many, and nothing of it is written");
+  record("audit.written");
+  room.others -= 1;
+  assert.equal(record("mail.sent")[0].outcome, "new", "one has gone, and there is room again");
 });
 
 test("prose is scrubbed on the way in, and identity is never masked", () => {

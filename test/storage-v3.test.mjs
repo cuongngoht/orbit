@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join, resolve } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { loadProject } from '../src/project/index.mjs';
 import { repositoryPaths, remoteIdentity } from '../src/project/repository.mjs';
@@ -16,6 +16,7 @@ import { runCase } from '../src/run/run-case.mjs';
 import { outDir } from '../src/run/result.mjs';
 import { publishRun } from '../src/report/publish.mjs';
 import { editData } from '../src/store/edit.mjs';
+import { realIo } from '../src/store/io.mjs';
 import { contained } from '../src/project/boundary.mjs';
 import { Refused } from '../src/errors.mjs';
 import { sealed } from './home.mjs';
@@ -148,6 +149,25 @@ test('modern evidence and runtime reject paths outside their rooms and child sym
   assert.throws(() => machine.io.write(join(p.storeRoot, 'evidence', 'leak'), 'bad'), Refused);
   assert.deepEqual(readdirSync(outside), []);
   assert.throws(() => contained(p.storeRoot, join(p.storeRoot, '../bad')), Refused);
+});
+
+// The lock beside a checkout's binding is the whole MACHINE's, so while one project holds it no session of any other can
+// write. A checkout is bound once: its first write takes that lock, and none after it does (0.7.0).
+test('only the first write of a checkout takes the lock every project on the machine shares', () => {
+  const p = repositoryPaths(repo('bound-once', 'https://example.test/team/bound-once.git'), env);
+  const [real, made] = [realIo(), []];
+  const io = { ...real, mkdir: (path) => (made.push(path), real.mkdir(path)) };
+  const machineWide = () => made.filter((path) => dirname(path) === dirname(p.bindingFile)).length;
+  const written = (name) => machineContext({ project: p, config: {} }, env, { io }).io.write(join(p.storeRoot, name), name);
+  written('one');
+  assert.equal(machineWide(), 1);
+  assert.deepEqual(JSON.parse(readFileSync(p.bindingFile, 'utf8')), { key: p.storeKey, root: p.root });
+  for (const name of ['two', 'three']) written(name);
+  assert.equal(machineWide(), 1);
+  assert.deepEqual(['one', 'two', 'three'].map((name) => readFileSync(join(p.storeRoot, name), 'utf8')), ['one', 'two', 'three']);
+  rmSync(p.bindingFile);
+  written('four');
+  assert.deepEqual([machineWide(), existsSync(p.bindingFile)], [2, true], 'one that is gone is made again, by whoever writes next');
 });
 
 test('shared editing refuses stale input rather than overwriting it', () => {

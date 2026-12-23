@@ -10,6 +10,7 @@ import { hostname, userInfo } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
+import { MAX_BATCH } from "../src/knowledge/record.mjs";
 import { PLAYBOOK_ID } from "./fakes/playbook.mjs";
 import { RUNNERS, committed, keptBy, machineAt, repositoryAt, twoMachines, worked, written } from "./fakes/two-machines.mjs";
 
@@ -108,6 +109,35 @@ test("01, 08, 10, 31, 32, 35, 37 to 41: everything one machine learned goes to a
   const asked = [...gitOfA(), ...gitOfB()];
   assert.ok(asked.length > 0);
   assert.deepEqual(asked.filter((line) => /\b(fetch|pull|push|clone|ls-remote|remote update|submodule|archive --remote)\b/.test(line)), []);
+});
+
+// What an import is decided on is what every record of it is dated by, so what the tree holds is asked of git once -- its
+// listing, its edits, its commit -- and never again for a batch. Four hundred and fifty records are three batches.
+const calls = (i) => ({ subject: `order-${i}`, relation: "calls", object: "billing", because: "read where it is written", source: "repository", strength: "observed", evidence: ["src/orders/create.mjs"], scope: ["src/orders"] });
+
+function learnt(machine, n) {
+  for (let from = 0; from < n; from += MAX_BATCH) {
+    const input = Array.from({ length: Math.min(MAX_BATCH, n - from) }, (_, i) => JSON.stringify(calls(from + i))).join("\n");
+    const told = machine.cli("knowledge", ["record"], { input });
+    assert.equal(told.status, 0, told.stderr || told.stdout);
+  }
+}
+
+const ofTheTree = (line) => /ls-files|status --porcelain|rev-parse --short HEAD/.test(line);
+
+test("git is asked once what the tree holds, however many batches an import is written in", { skip: posix ? false : "a shell script stands in for git here" }, (t) => {
+  const w = twoMachines();
+  t.after(w.remove);
+  learnt(w.a, 450);
+  const { path } = answered(w.a, "export", "--all", `--output=${w.room}`, "--apply");
+  const gitOfB = cutOff(w.b, w.room);
+  for (const [args, state] of [[[], "PREVIEW"], [["--apply"], "IMPORTED"]]) {
+    const before = gitOfB().length;
+    assert.equal(answered(w.b, "import", path, ...args).state, state);
+    const asked = gitOfB().slice(before).filter(ofTheTree);
+    assert.ok(asked.some((line) => /ls-files -s/.test(line)), "the scopes were hashed");
+    assert.deepEqual(asked, [...new Set(asked)], state);
+  }
 });
 
 test("09, 11, 13, 27 to 30: on a machine that has worked on another branch, what is there stays and what moved is said", async (t) => {

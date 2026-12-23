@@ -4,6 +4,8 @@
 //
 // Its last byte says whether there is one, whatever the length of the rest: a journal of fifty thousand lines is not read
 // to add one.
+import { join } from "node:path";
+
 const NEWLINE = 10;
 
 const torn = (io, file) => ((size) => size > 0 && io.readFrom(file, size - 1, 1).buffer[0] !== NEWLINE)(io.size(file) ?? 0);
@@ -14,3 +16,7 @@ export function appendLine(io, file, line) {
   io.append(file, text);
   return Buffer.byteLength(text);
 }
+
+// How much a room of journals holds, one file a machine, without reading any of it. Lines are only ever added, so a room
+// that holds what it held when this was last asked has had nothing written to it since.
+export const bytesIn = (io, dir) => io.list(dir).filter((name) => name.endsWith(".jsonl")).reduce((sum, name) => sum + (io.size(join(dir, name)) ?? 0), 0);

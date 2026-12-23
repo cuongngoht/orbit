@@ -15,38 +15,51 @@ export function pendingResult(last, current) {
 
 const decided = (record) => record && JSON.stringify({ ...record, status: null });
 
-// The journal read ONCE for a batch that already holds the store's lock: every
-// line this batch appends is added to the same list, so a later candidate sees
-// it and a sequence is still the next one. Without the lock nobody else can
-// append, which is the only reason a cached read is still the whole journal.
+// The journal read ONCE by a process that writes to it, however many batches it writes. Every caller holds the store's
+// lock, and every line it appends is added to what was read, so a later candidate sees it and a sequence is still the
+// next one. Between two batches the lock is anybody's: a journal only ever grows, so one that is as long as this process
+// left it is the one it knows, and one that has grown was written by another session and is read again from the start.
 //
-// And INDEXED once (0.7.0): the last line of each record, the first line of each (operation, record) and the highest
-// sequence are kept as lines arrive. Asked of the list instead, each was a pass over every line there is for every
-// candidate of the batch, so recording a thousand claims beside fifty thousand read fifty million lines.
+// And INDEXED as it is read (0.7.0): the last line of each record, the first line of each (operation, record) and the
+// highest sequence. Asked of the list instead, each was a pass over every line there is for every candidate -- and read
+// again for every batch, bringing fifty thousand claims in parsed six million lines to add one each.
 //
 //   latest(id)            the record's line with the highest sequence, or null
 //   within(operation, id) the line this operation already wrote for the record, or null
 //   next()                the sequence the next line takes
+//   room                  a place for what its caller works out about the records, kept as long as the reading is
+//
+// `port` is the store itself, the same one for as long as the process keeps it: { [read](), journal(line) -> the bytes it
+// added, journalBytes() }.
+const READ = new WeakMap();
+
 export function readOnce(port, read, field) {
-  const lines = currentJournal(port[read]());
-  const index = lines.reduce((x, line) => indexed(x, line, field), { latest: new Map(), within: new Map(), top: 0 });
-  return { ...port, [read]: () => lines, journal: (line) => appended(port, { lines, index, field }, line), latest: (id) => index.latest.get(id) ?? null, within: (operation, id) => index.within.get(keyOf(operation, id)) ?? null, next: () => index.top + 1 };
+  const x = asLeft(port) ?? readAgain(port, read, field);
+  return { ...port, [read]: () => x.lines, journal: (line) => appended(port, x, line), latest: (id) => x.latest.get(id) ?? null, within: (operation, id) => x.within.get(keyOf(operation, id)) ?? null, next: () => x.top + 1, room: x.room };
+}
+
+const asLeft = (port) => ((x) => (x && x.bytes === port.journalBytes() ? x : null))(READ.get(port));
+
+function readAgain(port, read, field) {
+  const x = { field, bytes: port.journalBytes(), lines: [], latest: new Map(), within: new Map(), top: 0, room: {} };
+  for (const line of currentJournal(port[read]())) indexed(x, line);
+  READ.set(port, x);
+  return x;
 }
 
 const keyOf = (operation, id) => `${operation}\u0000${id}`;
 
-function indexed(index, line, field) {
-  const id = line[field];
-  if ((line.sequence ?? 0) >= (index.latest.get(id)?.sequence ?? 0)) index.latest.set(id, line);
-  if (line.operation && !index.within.has(keyOf(line.operation, id))) index.within.set(keyOf(line.operation, id), line);
-  index.top = Math.max(index.top, line.sequence ?? 0);
-  return index;
+function indexed(x, line) {
+  const id = line[x.field];
+  if ((line.sequence ?? 0) >= (x.latest.get(id)?.sequence ?? 0)) x.latest.set(id, line);
+  if (line.operation && !x.within.has(keyOf(line.operation, id))) x.within.set(keyOf(line.operation, id), line);
+  x.top = Math.max(x.top, line.sequence ?? 0);
+  x.lines.push(line);
 }
 
-function appended(port, { lines, index, field }, line) {
-  port.journal(line);
-  lines.push(line);
-  indexed(index, line, field);
+function appended(port, x, line) {
+  x.bytes += port.journal(line);
+  indexed(x, line);
 }
 
 const JOURNAL_FIELDS = ["v", "at", "factId", "claimId", "candidate", "seenBy", "human", "commit", "outcome", "evidence", "sequence", "result", "operation", "stamp"];

@@ -136,7 +136,10 @@ export const entryFindings = (e, where = "record") => [...tableFindings("entry",
 // Strictly ascending, so an id is there once and one content has one order.
 const orderFindings = (doc) => categoriesOf(doc).flatMap(([name, c]) => c.entries.flatMap((e, i) => (i > 0 && c.entries[i - 1].id >= e.id ? [`${name} entry ${i + 1} is repeated or out of order`] : [])));
 
-const sizeFindings = (doc) => ((all) => (all.length > LIMITS.entries ? [`it holds more than ${LIMITS.entries} records`] : all.filter(({ e }) => canonicalJson(e).length > LIMITS.entryBytes).map(({ where }) => `${where} is larger than one record may be`)))(entriesOf(doc));
+// In bytes, as a file is: a letter of most of the world's languages takes two or three of them.
+export const oversized = (entry) => Buffer.byteLength(canonicalJson(entry)) > LIMITS.entryBytes;
+
+const sizeFindings = (doc) => ((all) => (all.length > LIMITS.entries ? [`it holds more than ${LIMITS.entries} records`] : all.filter(({ e }) => oversized(e)).map(({ where }) => `${where} is larger than one record may be`)))(entriesOf(doc));
 
 const HASH = new RegExp(HEX64);
 

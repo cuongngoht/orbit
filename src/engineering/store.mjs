@@ -10,7 +10,7 @@ import { Refused } from "../errors.mjs";
 import { join } from "node:path";
 import { writeAtomic } from "../store/atomic.mjs";
 import { factFiles } from "../store/fact-room.mjs";
-import { appendLine } from "../store/lines.mjs";
+import { appendLine, bytesIn } from "../store/lines.mjs";
 import { withLock } from "../store/lock.mjs";
 import { emptyModel, usableModel } from "./model.mjs";
 
@@ -88,6 +88,7 @@ function saveModel(c, m) {
 const logApi = (c) => ({
   observations: () => readLines(c, c.paths.observations),
   journal: (line) => journaled(c, line),
+  journalBytes: () => bytesIn(c.io, c.paths.observations),
   findings: () => readLines(c, c.paths.findings),
   addFinding: (f) => appendLine(c.io, join(c.paths.findings, `${c.io.host}.jsonl`), { at: c.io.now(), host: c.io.host, ...f }),
 });
@@ -108,9 +109,7 @@ function parsed(text) {
   }
 }
 
-function journaled(c, line) {
-  appendLine(c.io, join(c.paths.observations, `${c.io.host}.jsonl`), line);
-}
+const journaled = (c, line) => appendLine(c.io, join(c.paths.observations, `${c.io.host}.jsonl`), line);
 
 function checkedWrite(c, model) {
   readModel(c);

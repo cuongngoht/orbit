@@ -18,16 +18,21 @@
 // WHEN it holds. Contexts merge along a path, and a path whose claims hold in
 // incompatible places is dropped.
 //
+// The walk is bounded, and what a package brought is followed last: where a
+// path rests on another machine's word it waits until every path of this
+// machine's own was walked, so it can add an answer and never cost one.
+//
 // What it cannot do, it says: a consequence nothing observes is UNOBSERVABLE, a
 // relation no row and no interpreter understands is UNINTERPRETED, a loop is a
 // CYCLE, and a walk that hit its bound is TRUNCATED. Nothing is guessed.
 import { CAPABILITY_ID } from "../capability/contract-v1.mjs";
+import { isImported, ownFirst } from "../portable.mjs";
 import { merged } from "./applies.mjs";
 import { interpreted } from "./interpreters.mjs";
 import { watched } from "./model.mjs";
 import { graded, namedBy, settle } from "./query.mjs";
 import { interpretersOf } from "./vocabulary.mjs";
-import { roleRow, weaker } from "./vocab.mjs";
+import { isCarried, rankOf, roleRow, weaker } from "./vocab.mjs";
 
 export const MAX_SUBJECTS = 8;
 export const MAX_DEPTH = 4;
@@ -45,7 +50,7 @@ export function derive(claims, ask, parts, status = {}) {
 }
 
 function started(claims, ask, parts, status) {
-  const rows = graded(claims, ask, parts, status);
+  const rows = graded(ownFirst(claims), ask, parts, status);
   const subjects = subjectsOf(claims, ask);
   const queue = subjects.map((s) => ({ node: s, depth: 0, nodes: [s], context: ask.context ?? {}, conditional: false, tier: "rule", path: [], proves: { subject: s }, session: false }));
   return { ask, parts, rows, info: new Map(rows.map((r) => [r.claim.id, r])), subjects, queue, visits: 0, needs: [], walked: [], consequences: new Map(), uninterpreted: new Set(), unresolvable: [], cycles: [], dropped: [], truncated: false };
@@ -54,17 +59,25 @@ function started(claims, ask, parts, status) {
 // Where the walk starts: what the task names outright, the concepts every token
 // of whose id the task uses, and what the working set changed -- bounded.
 export function subjectsOf(claims, ask) {
+  const here = claims.filter((c) => !isImported(c));
+  return [...new Set([...(ask.subjects ?? []), ...startsIn(here, ask), ...startsIn(claims.filter(isImported), ask)])].slice(0, MAX_SUBJECTS);
+}
+
+function startsIn(claims, ask) {
   const named = [...new Set(claims.flatMap((c) => [c.subject, c.object]))].filter((id) => namedBy(id, ask));
-  const changed = claims.filter((c) => touched(c, ask.changed ?? [])).map((c) => c.subject);
-  return [...new Set([...(ask.subjects ?? []), ...named, ...changed])].slice(0, MAX_SUBJECTS);
+  return [...named, ...claims.filter((c) => touched(c, ask.changed ?? [])).map((c) => c.subject)];
 }
 
 const touched = (claim, changed) => watched(claim).some((s) => changed.some((p) => p === s || p.startsWith(`${s}/`)));
 
 function walk(state) {
-  while (state.queue.length && state.needs.length < MAX_NEEDS && state.visits++ < MAX_VISITS) visit(state, state.queue.shift());
+  while (state.queue.length && !enough(state) && state.visits++ < MAX_VISITS) visit(state, nextIn(state.queue));
   if (state.queue.length) state.truncated = true;
 }
+
+const enough = (state) => state.needs.filter((n) => !isCarried(n)).length >= MAX_NEEDS;
+
+const nextIn = (queue) => queue.splice(Math.max(0, queue.findIndex((item) => !isCarried(item))), 1)[0];
 
 function visit(state, item) {
   const groups = settle(state.rows.filter((r) => r.claim.subject === item.node && r.grade !== "excluded"), state.ask.context ?? {});
@@ -89,7 +102,7 @@ function followed(state, item, r) {
 }
 
 function consequenceSeen(state, r, next) {
-  if (roleRow(r.relation.role).marks === "consequence") state.consequences.set(next.node, { subject: next.proves.subject, because: next.path });
+  if (roleRow(r.relation.role).marks === "consequence" && !(isCarried(next) && state.consequences.has(next.node))) state.consequences.set(next.node, { subject: next.proves.subject, because: next.path });
   state.queue.push(next);
 }
 
@@ -104,7 +117,7 @@ function needed(state, item, r) {
 }
 
 function finished(state, interp) {
-  const needs = distinct([...state.needs, ...interp.needs]).slice(0, MAX_NEEDS);
+  const needs = distinct(ownFirst([...state.needs, ...interp.needs], isCarried)).slice(0, MAX_NEEDS);
   const proved = new Set(needs.map((n) => n.proves.consequence).filter(Boolean));
   const unobservable = [...state.consequences].filter(([c]) => !proved.has(c)).map(([consequence, at]) => ({ consequence, subject: at.subject, because: at.because }));
   return { subjects: state.subjects, needs, unobservable, uninterpreted: [...state.uninterpreted].filter((id) => !interpretersOf(state.parts, id).length).sort(), unresolvable: state.unresolvable, cycles: state.cycles, dropped: state.dropped, truncated: state.truncated, notes: interp.notes, problems: interp.problems, understood: interp.understood };
@@ -112,4 +125,7 @@ function finished(state, interp) {
 
 const keyOf = (n) => JSON.stringify([n.capability, n.proves, n.context]);
 
-const distinct = (needs) => [...new Map(needs.map((n) => [keyOf(n), n])).values()];
+// One need however many paths lead to it, on the word of the strongest of them.
+const distinct = (needs) => [...needs.reduce((known, n) => known.set(keyOf(n), stronger(known.get(keyOf(n)), n)), new Map()).values()];
+
+const stronger = (had, n) => (had && rankOf(had.tier) < rankOf(n.tier) ? had : n);

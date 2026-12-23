@@ -3,7 +3,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { ingest } from "../src/knowledge/ingest.mjs";
-import { measured, query } from "../src/knowledge/query.mjs";
+import { measured, query, sideBySide } from "../src/knowledge/query.mjs";
 import { claims } from "../src/knowledge/views/claims.mjs";
 import { tokens } from "../src/tokens.mjs";
 import { candidate, knowledgeWorld, seenBy } from "./fakes/knowledge.mjs";
@@ -97,4 +97,18 @@ test("with no task, only what binds is shown; with one, a hint needs a direct hi
   ingest(ctx, [built("mechanism.x", {})], { seenBy: seenBy() });
   assert.equal(query(ctx.know.all(), { tokens: [], subjects: [], context: {}, near: [] }, ctx.parts).answers.length, 0);
   assert.equal(asked(ctx, {}, "something unrelated entirely").answers.length, 0);
+});
+
+test("two claims stand side by side when they name different things and can both hold in one place", () => {
+  const named = (object, context = {}, subject = "group.created") => ({ subject, object, context });
+  const [x, y] = [named("mechanism.x"), named("mechanism.y")];
+  assert.deepEqual(sideBySide([x, named("mechanism.x", { site: "a" }), named("mechanism.y", {}, "group.closed")]), null, "one thing twice, and another subject's");
+  assert.deepEqual(sideBySide([x, y]), [x, y]);
+  assert.deepEqual(sideBySide([named("mechanism.x", { site: "a" }), named("mechanism.y", { site: "b" })]), null, "never in one place");
+  assert.deepEqual(sideBySide([x, named("mechanism.y", { site: "b" })]).map((c) => c.object), ["mechanism.x", "mechanism.y"], "what holds everywhere holds there too");
+  assert.deepEqual(sideBySide([named("mechanism.x", { site: "a" }), named("mechanism.y", { tier: "one" })]).map((c) => c.object), ["mechanism.x", "mechanism.y"], "in site a of tier one both do");
+  const everywhere = Array.from({ length: 40000 }, (_, i) => named(`mechanism.n${i}`, { site: `s${i}`, tier: "one" }));
+  const began = performance.now();
+  assert.equal(sideBySide(everywhere), null);
+  assert.ok(performance.now() - began < 2000, "however many places one subject is described in");
 });

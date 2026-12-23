@@ -20,11 +20,17 @@
 //   ambiguous  anything else: two answers nobody can rank. UNKNOWN, not a coin
 //
 // Support and recency only order what is shown; they never pick a winner.
+//
+// What a package brought is asked about beside all this, never through it: this
+// machine's own claims are chosen, settled and ordered as though nothing had
+// been brought, and what was comes after them -- so it fills what is left of a
+// list, and the answers that were there before are the answers still.
 import { factState, measure } from "../freshness.mjs";
+import { isImported } from "../portable.mjs";
 import { tokens } from "../tokens.mjs";
-import { applies, narrower, unmet } from "./applies.mjs";
-import { watched } from "./model.mjs";
-import { AUTHORITY, authorityOf, competes, rankOf, roleRow } from "./vocab.mjs";
+import { applies, merged, narrower, unmet } from "./applies.mjs";
+import { groupedBy, watched } from "./model.mjs";
+import { AUTHORITY, authorityOf, competes, isCarried, rankOf, roleRow } from "./vocab.mjs";
 import { interpretersOf, relationOf } from "./vocabulary.mjs";
 
 export const LIMIT = 7;
@@ -119,8 +125,11 @@ function settledGroup(rows, context) {
   const g = { rows, relation: rows[0].relation, holding: rows.filter((r) => r.grade === "holds") };
   const row = WINNER.find((w) => w.when(g));
   const prevails = row.prevails(g);
-  return { subject: rows[0].claim.subject, relation: rows[0].relation, role: roleRow(rows[0].relation.role), status: row.status, rows, prevails, rivals: g.holding.filter((r) => !objectsOf(prevails).includes(r.claim.object)), conditional: rows.filter((r) => r.grade === "conditional").map((r) => ({ ...r, unmet: unmet(r.claim.context, context) })), score: Math.max(...rows.map((r) => r.score)) };
+  return { subject: rows[0].claim.subject, relation: rows[0].relation, role: roleRow(rows[0].relation.role), status: row.status, rows, prevails, rivals: g.holding.filter((r) => !objectsOf(prevails).includes(r.claim.object)), conditional: rows.filter((r) => r.grade === "conditional").map((r) => ({ ...r, unmet: unmet(r.claim.context, context) })), score: Math.max(...weighty(rows).map((r) => r.score)) };
 }
+
+// How directly a task touches an answer is how directly it touches what is said HERE, where anything is.
+const weighty = (rows) => ((own) => (own.length ? own : rows))(rows.filter((r) => !isCarried(r)));
 
 const tierOf = (g) => Math.min(...[...g.prevails, ...g.rivals, ...g.conditional].map((r) => rankOf(r.tier)), AUTHORITY.length);
 
@@ -128,9 +137,15 @@ const byWeight = (a, b) => tierOf(a) - tierOf(b) || b.score - a.score || (a.subj
 
 // Everything a question needs, in one call: widen, grade, settle, bound.
 export function query(claims, ask, parts, status = {}) {
-  const wide = widened(claims, ask);
-  const all = answers(graded(claims, wide, parts, status), wide);
+  const all = answers(askedOf(claims, ask).flatMap((x) => graded(x.claims, x.ask, parts, status)), ask);
   return { answers: all.slice(0, ask.limit ?? LIMIT), total: all.length, uninterpreted: uninterpretedOf(claims, parts) };
+}
+
+// This machine's own claims, asked as far as they lead themselves; then what a package brought, as far as either does.
+function askedOf(claims, ask) {
+  const own = claims.filter((c) => !isImported(c));
+  const brought = claims.filter(isImported);
+  return [{ claims: own, ask: widened(own, ask) }, { claims: brought, ask: widened([...own, ...brought], ask) }];
 }
 
 // Relations in use that nothing here understands: kept and shown, never
@@ -140,3 +155,27 @@ const uninterpretedOf = (claims, parts) => [...new Set(claims.map((c) => c.relat
 // Rivals of ONE claim -- another object for the same subject and relation in
 // the SAME context, when that relation competes. Said by `record`, never stored.
 export const rivalsOf = (claims, claim, parts) => (competes(relationOf(parts, claim.relation).cardinality) ? claims.filter((c) => c.id !== claim.id && c.subject === claim.subject && c.relation === claim.relation && c.object !== claim.object && JSON.stringify(c.context) === JSON.stringify(claim.context)) : []);
+
+// Two of these claims, all of one relation, that name different objects for one subject and can both hold in one place --
+// or null. Side by side while the relation holds many, they are rivals the moment something says it holds one.
+export const sideBySide = (claims) => firstFrom(groupedBy(claims, (c) => c.subject).values(), pairIn);
+
+function firstFrom(list, look) {
+  for (const x of list) {
+    const found = look(x);
+    if (found) return found;
+  }
+  return null;
+}
+
+function pairIn(claims) {
+  if (new Set(claims.map((c) => c.object)).size < 2) return null;
+  const parting = partingOf(claims);
+  return parting ? firstFrom(groupedBy(claims, (c) => c.context[parting]).values(), pairIn) : firstFrom(claims, (a) => beside(a, claims));
+}
+
+// A dimension every one of them names, and not all alike: two on different sides of it never hold in one place, so each
+// side is looked through by itself.
+const partingOf = (claims) => Object.keys(claims[0].context ?? {}).find((k) => claims.every((c) => k in (c.context ?? {})) && new Set(claims.map((c) => c.context[k])).size > 1);
+
+const beside = (a, claims) => ((b) => (b ? [a, b] : null))(claims.find((c) => c.object !== a.object && merged(a.context, c.context)));

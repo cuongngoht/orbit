@@ -22,12 +22,12 @@ import { Refused } from "../errors.mjs";
 import { short } from "../hash.mjs";
 import { KEEP_SESSIONS } from "../memory/support.mjs";
 import { sessionMarks } from "../memory/session.mjs";
-import { MOVED, leftAlone, revisionOf } from "../portable.mjs";
+import { MOVED, leftAlone, ownFirst, revisionOf } from "../portable.mjs";
 import { quote } from "../quote.mjs";
 import { scrub } from "../scrub.mjs";
 import { applies } from "./applies.mjs";
 import { canonical } from "./model.mjs";
-import { TIERS } from "./vocab.mjs";
+import { CARRIED, isCarried } from "./vocab.mjs";
 
 export const STATES = ["candidate", "offered", "deferred", "accepted", "resolved", "ignored", "stale"];
 export const MAX_OPPORTUNITIES = 256;
@@ -85,10 +85,11 @@ function created(r, run) {
 
 // The needs a run did NOT examine are kept as they were; the ones it examined
 // are replaced by what it derived now. A gap derived HERE is no longer only
-// another machine's word, whoever told it first.
+// another machine's word, whoever told it first -- and past the bound, the
+// needs that go are the ones that rest on one.
 function merged({ origin: _told, ...doc }, r, run) {
   const kept = (doc.needs ?? []).filter((n) => !examined(n, run));
-  return { ...doc, remedy: r.remedy, needs: [...persistable(r).map(needOf), ...kept].slice(0, MAX_NEEDS), last: run.at };
+  return { ...doc, remedy: r.remedy, needs: ownFirst([...persistable(r).map(needOf), ...kept], isCarried).slice(0, MAX_NEEDS), last: run.at };
 }
 
 const examined = (need, run) => (run.subjects ?? []).includes(need.subject) && applies(need.context, run.context ?? {}) !== "excluded";
@@ -132,7 +133,7 @@ export function askedIn(doc, run) {
 // reasons may join one of these, and nothing it says moves any other.
 export const UNSETTLED = ["candidate", "offered"];
 
-const told = (need) => ({ ...need, tier: TIERS.at(-1) });
+const told = (need) => ({ ...need, tier: CARRIED });
 
 const PROVES = ["subject", ...ROLES.map((r) => r.marks).filter(Boolean)];
 

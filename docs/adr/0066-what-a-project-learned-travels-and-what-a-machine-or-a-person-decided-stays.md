@@ -66,6 +66,16 @@ so where a person decides what to send.
 be settled when they are read. An architecture fact, an engineering fact and a lesson are one per subject, so the
 package's wording goes over one that a session here established only when a person asks for that by name.
 
+**An import changes no answer this machine already had.** Rivals among claims are settled when they are read, so keeping
+both records is not enough: ranked level with a claim made here that has gone stale or was only suggested, a package's
+claim in a narrower context would have won. What a package brought therefore stands on a rung of its own under every
+other (`carried`, `src/knowledge/vocab.mjs`), is asked beside this machine's claims and never through them, and wherever
+a list is cut it is what goes first (`src/knowledge/query.mjs`, `derive.mjs`). A declaration can do the same harm without
+contradicting anything -- that a subject holds one turns two claims that stood side by side into rivals -- so one that
+speaks against what sessions here saw is a conflict and stays out (`src/knowledge/transfer/vocabulary.mjs`).
+`test/knowledge-carried.test.mjs` holds it over two thousand drawn worlds: the answers from before come first, in their
+order, saying what they said.
+
 ### Freshness is measured against what the record itself was read from
 
 `origin.scopes` carries what each cited path hashed to when the record was read, and `src/freshness.mjs` holds an imported

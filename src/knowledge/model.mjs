@@ -22,6 +22,15 @@ export const isObject = (v) => typeof v === "object" && v !== null && !Array.isA
 // depend on how somebody typed it.
 export const canonical = (context) => Object.fromEntries(Object.entries(isObject(context) ? context : {}).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)));
 
+// A list in groups, each in the order it had, looked through once however long one of them is.
+export function groupedBy(list, keyOf) {
+  const groups = new Map();
+  for (const x of list) groupIn(groups, keyOf(x)).push(x);
+  return groups;
+}
+
+const groupIn = (groups, key) => groups.get(key) ?? groups.set(key, []).get(key);
+
 export const claimId = (c) => `k-${short(JSON.stringify([c.subject, c.relation, c.object, canonical(c.context)]), 12)}`;
 
 export function claimFindings(raw, where = "claim", required = REQUIRED) {

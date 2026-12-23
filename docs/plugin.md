@@ -425,7 +425,7 @@ deleted, renamed away or gone on a branch switch is `GONE`.
 | Architecture | modules, boundaries, gates and the system graph (below); `ensure` normally answers `CURRENT` after a few git calls | `architecture.mjs ensure`, `facts`, `why <id>`, `graph`, `diff` |
 | Technologies | what is declared, used and configured (a technology is not a capability); integrations by system *and* operation; `resolve` says reuse, build, unknown or blocked, and never acts | `intelligence.mjs ensure`, `technologies`, `integrations`, `resolve <intent>` |
 | Engineering conventions | how this project builds code, from tracked files and the checks that passed | `engineering.mjs facts`, `why <id>`, `doctor` |
-| Knowledge | claims, each a relation in a context (two contexts are two claims); authority derived: rule · adopted · source · confirmed · host-memory · inference | `knowledge.mjs claims --for="…"`, `opportunities` |
+| Knowledge | claims, each a relation in a context (two contexts are two claims); authority derived: rule · adopted · source · confirmed · host-memory · inference · carried (another machine's word, under all of it) | `knowledge.mjs claims --for="…"`, `opportunities` |
 | Lessons | what repeated in independent sessions (two machines or two UTC days); one session is only an observation, and one brought from another computer is only a candidate | `learn.mjs lessons`, `why <id>`, `recall` |
 
 The **system graph** (`architecture graph`) projects the running system — nodes (components, workloads, interfaces,

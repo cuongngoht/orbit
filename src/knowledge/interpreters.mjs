@@ -16,11 +16,12 @@
 // own answer, and anything it returns that does not hold to the contract is
 // dropped with a reason rather than trusted.
 import { CAPABILITY_ID } from "../capability/contract-v1.mjs";
+import { ownFirst } from "../portable.mjs";
 import { quote } from "../quote.mjs";
 import { scrub } from "../scrub.mjs";
 import { merged } from "./applies.mjs";
 import { isObject } from "./model.mjs";
-import { weaker } from "./vocab.mjs";
+import { isCarried, weaker } from "./vocab.mjs";
 
 export const MAX_INTERPRETED_NEEDS = 12;
 export const MAX_NOTES = 8;
@@ -29,7 +30,7 @@ export const MAX_NOTES = 8;
 // derives is only as strong as the weakest claim it cites.
 export function interpreted(parts, claims, ask, info) {
   const results = parts.interpreters().map((i) => guarded(i, claims.filter((c) => i.understands.includes(c.relation)), ask, info));
-  return { needs: results.flatMap((r) => r.needs).slice(0, MAX_INTERPRETED_NEEDS), notes: results.flatMap((r) => r.notes).slice(0, MAX_NOTES), problems: results.flatMap((r) => r.problems), understood: results.filter((r) => r.handed).map((r) => r.id) };
+  return { needs: ownFirst(results.flatMap((r) => r.needs), isCarried).slice(0, MAX_INTERPRETED_NEEDS), notes: results.flatMap((r) => r.notes).slice(0, MAX_NOTES), problems: results.flatMap((r) => r.problems), understood: results.filter((r) => r.handed).map((r) => r.id) };
 }
 
 function guarded(interpreter, handed, ask, info) {

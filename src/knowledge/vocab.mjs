@@ -26,7 +26,8 @@ export { CARDINALITY, ROLES };
 // truth. `recordable`: may a candidate from it enter the store at all (a host's
 // memory never does: it is read for one invocation and forgotten).
 // `strengths`: what a candidate from it may claim, when its word is all there
-// is. `null` means whatever the candidate contract otherwise allows.
+// is. `null` means whatever the candidate contract otherwise allows. `carried`:
+// said on another machine, and by nobody on this one.
 export const SOURCES = [
   { name: "repository", verified: true, host: false, recordable: true, strengths: null, doc: "tracked source, read through the source port" },
   { name: "package-manifest", verified: true, host: false, recordable: true, strengths: null, doc: "a dependency manifest this project commits" },
@@ -37,7 +38,7 @@ export const SOURCES = [
   { name: "host-memory", verified: false, host: true, recordable: false, strengths: ["observed", "suggested"], doc: "what a coding host's own memory says, through a host-memory provider — context for one invocation, never stored, never truth" },
   { name: "investigation", verified: false, host: false, recordable: true, stamped: true, strengths: ["observed"], doc: "what an autonomous investigation verified, citing the journal record it rests on — the engine's own claim, never typed in" },
   { name: "work-receipt", verified: false, host: false, recordable: true, stamped: true, strengths: ["observed", "suggested"], doc: "what a piece of work learned from a provider it asked through the gates, citing the receipt it rests on — the engine's own claim, never typed in, and never a requirement" },
-  { name: IMPORTED, verified: false, host: false, recordable: true, stamped: true, strengths: ["observed", "suggested"], doc: "brought in from another machine by a transfer package, which says where it was read — context until something here confirms it, and never what a person here decided" },
+  { name: IMPORTED, verified: false, host: false, recordable: true, stamped: true, carried: true, strengths: ["observed", "suggested"], doc: "brought in from another machine by a transfer package, which says where it was read — context until something here confirms it, and never what a person here decided" },
 ];
 
 // HOW BINDING -- engineering's four words and meanings, asserted equal.
@@ -103,6 +104,7 @@ const BY_CARDINALITY = index(CARDINALITY);
 export const sourceRow = (name) => BY_SOURCE[name] ?? null;
 export const verifiedBy = (source) => BY_SOURCE[source]?.verified === true;
 export const hostSource = (source) => BY_SOURCE[source]?.host === true;
+const carriedSource = (source) => BY_SOURCE[source]?.carried === true;
 export const recordable = (source) => BY_SOURCE[source]?.recordable === true;
 export const strengthsFor = (source) => BY_SOURCE[source]?.strengths ?? null;
 // A source only the engine's STAMPED door records (src/knowledge/record.mjs
@@ -128,16 +130,25 @@ export const rolesWhere = (column) => ROLES.filter((r) => r[column]).map((r) => 
 // from the axes a claim already carries rather than stored beside them: an
 // explicit rule, then a person's decision, then what current source shows, then
 // what independent sessions confirmed, then a host's memory, then everything
-// else. First match wins, the last always matches, and every predicate reads a
-// column. `measured` is freshness as measured NOW, never the status stamped at
-// recording -- a moved scope must not keep a claim at `source`.
+// else a session here said. First match wins, the last always matches, and
+// every predicate reads a column. `measured` is freshness as measured NOW,
+// never the status stamped at recording -- a moved scope must not keep a claim
+// at `source`.
+//
+// Under all of them is what another machine said (0.7.0, ADR 0066). It answers
+// where nothing here does, and is outranked by the slightest thing that was
+// seen here, whichever of the two is newer or narrower -- so bringing it in
+// changes no answer this machine already had.
+export const CARRIED = "carried";
+
 export const AUTHORITY = [
   { tier: "rule", binding: true, minScore: 1, when: (c) => (needsGate(c.strength) && routes(c.confidence) && counts(c.measured)) || (rulesAt(c.layer) && !claimableByObserver(c.strength)), says: "a rule — a gate in this repository enforces it, or the organisation declared it" },
   { tier: "adopted", binding: true, minScore: 1, when: (c) => !claimableByObserver(c.strength), says: "a person decided this — follow it unless told otherwise" },
   { tier: "source", binding: false, minScore: 1, when: (c) => verifiedBy(c.source) && counts(c.measured) && observes(c.strength), says: "the current source shows it" },
   { tier: "confirmed", binding: false, minScore: 1, when: (c) => routes(c.confidence) && observes(c.strength) && !hostSource(c.source), says: "two independent sessions, nothing against — the source may have moved since" },
   { tier: "host-memory", binding: false, minScore: 3, when: (c) => hostSource(c.source), says: "the host's memory says so — context for this invocation, never truth" },
-  { tier: "inference", binding: false, minScore: 3, when: () => true, says: "one observation, advice or an inference — never a rule" },
+  { tier: "inference", binding: false, minScore: 3, when: (c) => !carriedSource(c.source), says: "one observation, advice or an inference — never a rule" },
+  { tier: CARRIED, binding: false, minScore: 3, when: () => true, says: "another machine said it — context until a session here has seen it too, and it comes after anything one has" },
 ];
 
 export const TIERS = AUTHORITY.map((a) => a.tier);
@@ -148,3 +159,6 @@ export const rankOf = (tier) => (TIERS.includes(tier) ? TIERS.indexOf(tier) : TI
 
 // The weaker of two tiers: what a chain of claims is worth is its weakest link.
 export const weaker = (a, b) => (rankOf(a) >= rankOf(b) ? a : b);
+
+// A need, a step or an answer that rests on what another machine said.
+export const isCarried = (x) => x.tier === CARRIED;

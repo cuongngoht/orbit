@@ -228,7 +228,8 @@ src/knowledge/ PROJECT KNOWLEDGE: what this project's concepts have to do with o
                {subject, relation, object, context}; the id hashes the canonical context, so two
                contexts are two claims and nothing collapses into a global rule. vocab.mjs the
                tables (SOURCES + host-memory, LAYERS orbit·organization·project·session, PURPOSES,
-               AUTHORITY -- rule · adopted · source · confirmed · host-memory · inference, DERIVED
+               AUTHORITY -- rule · adopted · source · confirmed · host-memory · inference ·
+               carried (what a package brought, under everything said here), DERIVED
                on every read and never stored) · model.mjs + fields.mjs + candidate.mjs what a
                claim and a candidate may say · applies.mjs excluded · holds · conditional, and
                specificity is NESTING only · vocabulary.mjs relation rows offered layer by layer

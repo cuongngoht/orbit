@@ -12,7 +12,6 @@
 //
 // Two claims that disagree are never settled on the way in: both are kept where a strategy asks for both, and the query
 // ranks them on every read, as it does any two (src/knowledge/query.mjs).
-import { relationProblems } from "../../extensions/knowledge-v1.mjs";
 import { FRESH, factState, measure } from "../../freshness.mjs";
 import { accounted, readingOf, standing } from "../../memory/carried.mjs";
 import { ownWords } from "../../memory/support.mjs";
@@ -24,6 +23,7 @@ import { canonical, claimId, isReference, pathsIn, said, watched, worded } from 
 import { rivalsOf } from "../query.mjs";
 import { carriedAs, claimableByObserver, roleRow, sourceRow, storedAt } from "../vocab.mjs";
 import { relationOf } from "../vocabulary.mjs";
+import { wordsBrought } from "./vocabulary.mjs";
 
 // `ctx` is the knowledge context cli/knowledge.mjs builds, its vocabulary offered.
 export function claimsTransfer(ctx) {
@@ -116,7 +116,7 @@ function worldOf(ctx, entries, doc) {
   const claims = ctx.know.all();
   const about = grouped(claims);
   const near = [...new Set(entries.map((e) => aboutOf(e.value)))].flatMap((key) => about.get(key) ?? []);
-  return { about, has: ctx.know.has, here: new Map(claims.map((c) => [c.id, c])), parts: withTheirWords(ctx.parts, doc), tracked: ctx.tracked(), scopes: measure([...entries.map(carried), ...near.map(held)], ctx.know.model().model, ctx.source) };
+  return { about, has: ctx.know.has, here: new Map(claims.map((c) => [c.id, c])), parts: withTheirWords(ctx, doc, claims), tracked: ctx.tracked(), scopes: measure([...entries.map(carried), ...near.map(held)], ctx.know.model().model, ctx.source) };
 }
 
 function grouped(claims) {
@@ -126,10 +126,9 @@ function grouped(claims) {
 }
 
 // Whether two objects of one relation compete is the relation's own row, and a package brings the rows its project
-// declared. One declared here is read first, whatever the package says of it.
-function withTheirWords(parts, doc) {
-  const rows = (doc.categories.vocabulary?.entries ?? []).filter((e) => !relationProblems(e.value, "it").length);
-  const brought = new Map(rows.map((e) => [e.value.id, e.value]));
+// declared. One declared here is read first, whatever the package says of it, and one that will not land here says nothing.
+function withTheirWords({ parts, ...ctx }, doc, claims) {
+  const brought = wordsBrought({ parts, ...ctx }, doc.categories.vocabulary?.entries ?? [], () => claims);
   return { relation: (id) => parts.relation(id) ?? brought.get(id) ?? null };
 }
 

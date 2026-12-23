@@ -46,8 +46,8 @@ test("the authority ladder is consistent with engineering's routing, cell by cel
   }
 });
 
-test("the ladder's order is the brief's: rule · adopted · source · confirmed · host-memory · inference", () => {
-  assert.deepEqual(know.TIERS, ["rule", "adopted", "source", "confirmed", "host-memory", "inference"]);
+test("the ladder's order is the brief's: rule · adopted · source · confirmed · host-memory · inference -- and under it what another machine said", () => {
+  assert.deepEqual(know.TIERS, ["rule", "adopted", "source", "confirmed", "host-memory", "inference", "carried"]);
   const tier = (c) => know.authorityOf({ layer: "project", status: "fresh", ...c }).tier;
   assert.equal(tier({ strength: "adopted", source: "human-declared-memory", layer: "organization", confidence: "possible" }), "rule", "an organisation's decision is a rule");
   assert.equal(tier({ strength: "adopted", source: "human-declared-memory", confidence: "possible" }), "adopted");

@@ -215,7 +215,7 @@ test("13: two machines that disagree are a conflict that is shown and left alone
   const { plan } = brought(b.providers, doc, { strategy: "merge" });
   assert.equal(plan.rows[0].action, "unite");
   assert.deepEqual([here(b, OTHER).source, here(b, MADE).source], ["repository", "imported"]);
-  assert.match(printed(() => claims(b, ["--for=what is stock reserved made with"])), /SOURCE\s+stock\.reserved made-with queue\.topic[^]*outranks ledger\.table \(inference\)/, "what this tree shows outranks what a package says");
+  assert.match(printed(() => claims(b, ["--for=what is stock reserved made with"])), /SOURCE\s+stock\.reserved made-with queue\.topic[^]*outranks ledger\.table \(carried\)/, "what this tree shows outranks what a package says");
   assert.match(planFor(b.providers, sent(packed(computer({ claims: [claim({ ...MADE, object: "file.store" })] }).providers)), { strategy: "replace" }).rows[0].why, /never replaces another/);
 });
 
@@ -438,6 +438,32 @@ test("whether two claims disagree is asked of the package's own words where noth
   assert.equal(rowsOf(mute, "knowledge")[0].state, "NEW", "and with nobody saying, no conflict is inferred");
 });
 
+test("a relation is not said to hold one where this machine holds two side by side: the word stays out, and both answers stand", () => {
+  const mine = [claim({ relation: "guards", object: "auth.check" }), claim({ relation: "guards", object: "quota.check" })];
+  const b = computer({ host: "laptop-z", claims: mine });
+  const answered = () => printed(() => claims(later(b), ["--subject=order.place"]));
+  const was = answered();
+  assert.match(was, /auth\.check[^]*quota\.check/);
+  for (const strategy of ["preserve-local", "merge", "replace"]) {
+    const { plan, undo } = brought(later(b).providers, sent(packed(withWords().providers)), { strategy });
+    const [word] = rowsOf(plan, "vocabulary");
+    assert.deepEqual([word.state, word.action], ["CONFLICT", null], strategy);
+    assert.match(word.says, /holds two side by side: order\.place guards auth\.check \(everywhere\), order\.place guards quota\.check \(everywhere\)/);
+    assert.deepEqual(rowsOf(plan, "knowledge").map((r) => [r.state, r.action]), [["NEW", "add"]], "so its claims are weighed as the relation is here, where it holds many");
+    assert.doesNotMatch(answered(), /AMBIGUOUS|outranks/);
+    undo();
+  }
+  assert.equal(answered(), was);
+});
+
+test("two that never hold in one place, and two that only a package said, are no reason to keep a relation's meaning out", () => {
+  const apart = [claim({ relation: "guards", object: "auth.check", context: { site: "a" } }), claim({ relation: "guards", object: "quota.check", context: { site: "b" } })];
+  assert.equal(statesOf(planFor(computer({ host: "laptop-z", claims: apart }).providers, sent(packed(withWords([GUARDS], []).providers)))).guards, "NEW");
+  const b = computer({ host: "laptop-z" });
+  brought(b.providers, sent(packed(computer({ claims: [GUARDED, claim({ relation: "guards", object: "quota.check" })] }).providers)));
+  assert.equal(statesOf(planFor(later(b).providers, sent(packed(withWords([GUARDS], []).providers)))).guards, "NEW");
+});
+
 test("a row an organisation or an extension declares, one that is not in effect and one that is no row stay behind, each for its reason", () => {
   const a = computer({ organization: [{ id: "owned-by" }, { id: "guards", role: "observation" }], claims: [claim({ relation: "owned-by", object: "team.stock" })] });
   words(a, "ours.json", [GUARDS, { id: "watches", role: "nonsense" }, { id: "helps" }]);
@@ -491,7 +517,7 @@ test("39: a gap arrives as a candidate and nothing more: undecided, unasked, and
   assert.deepEqual(rowsOf(plan, "gaps").map((r) => [r.state, r.action]), [["NEW", "add"]]);
   const got = b.know.opportunity(STOCK);
   assert.deepEqual([got.state, got.decided, got.offered, got.asked, got.resolvedBy], ["candidate", null, null, {}, null], "accepted there is undecided here");
-  assert.deepEqual([got.needs.map((n) => n.tier), got.remedy, got.origin.package], [["inference"], "prepare", plan.package]);
+  assert.deepEqual([got.needs.map((n) => n.tier), got.remedy, got.origin.package], [["carried"], "prepare", plan.package]);
   assert.deepEqual(got.history.map((h) => [h.action, h.by, h.reason]), [["imported", "transfer", plan.package]]);
   const world = { purpose: "verification", workflow: "orbit-qa", seenBy: seenBy(), derived: new Map([["stock.view.read", [need()]]]), demanded: new Map([["stock.view.read", 9]]) };
   assert.deepEqual([surfaced(got, world).row, surfaced(got, world).asks], ["WEAK", false]);
@@ -533,7 +559,7 @@ test("reasons only the package has are added where a person asks for both, and m
   assert.match(kept.why, /--strategy=merge/);
   const { undo } = brought(b.providers, more, { strategy: "merge" });
   const got = b.know.opportunity(STOCK);
-  assert.deepEqual([got.state, got.offered, got.origin, got.needs.map((n) => [n.subject, n.tier])], ["offered", day("20"), undefined, [["order.place", "source"], ["order.cancel", "inference"]]]);
+  assert.deepEqual([got.state, got.offered, got.origin, got.needs.map((n) => [n.subject, n.tier])], ["offered", day("20"), undefined, [["order.place", "source"], ["order.cancel", "carried"]]]);
   assert.deepEqual(rowsOf(planFor(b.providers, more, { strategy: "merge" }), "gaps").map((r) => r.state), ["IDENTICAL"]);
   assert.equal(undo().every((r) => r.reverted), true);
   assert.equal(b.know.opportunity(STOCK).needs.length, 1);

@@ -7,11 +7,16 @@
 //
 // A row that arrives is kept in a file of its own, `imported-<relation>.json`, which is offered after every file a person
 // wrote (src/knowledge/vocabulary.mjs roomLayers). So a meaning declared here wins, now and whenever somebody writes one,
-// and nothing here ever edits a person's file.
+// and nothing here ever edits a person's file. Nor does it land where this machine's own claims say otherwise: that a
+// relation holds one object is no fact about it here while sessions here saw two of them side by side, and declared so it
+// would take both answers away.
 import { join } from "node:path";
 import { RELATION_FIELDS, relationProblems, sameMeaning } from "../../extensions/knowledge-v1.mjs";
-import { MOVED, breaks, carriedOf, isImported, leftAlone, originOf, revisionOf } from "../../portable.mjs";
+import { MOVED, breaks, carriedOf, isImported, leftAlone, listed, originOf, remembered, revisionOf } from "../../portable.mjs";
 import { writeAtomic } from "../../store/atomic.mjs";
+import { groupedBy, said } from "../model.mjs";
+import { sideBySide } from "../query.mjs";
+import { competes } from "../vocab.mjs";
 import { VOCABULARY_SCHEMA, broughtFile, broughtFrom, roomLayers } from "../vocabulary.mjs";
 
 export function vocabularyTransfer(ctx) {
@@ -54,10 +59,12 @@ const meaningOf = (row) => `${row.role ?? "no role"}, ${row.cardinality ?? "many
 
 // ---- arriving ----------------------------------------------------------------------------------------------------
 
+const wrongIn = (entry) => relationProblems(entry.value, "it");
+
 const arriving = (ctx) => ({
-  validate: (entry) => breaks("a relation", relationProblems(entry.value, "it"), RELATION_FIELDS),
+  validate: (entry) => breaks("a relation", wrongIn(entry), RELATION_FIELDS),
   has: (id) => ctx.parts.relation(id) !== null,
-  compare: (entries) => entries.map((e) => rowOf(ctx, e)),
+  compare: (entries) => compared(ctx, entries, () => ctx.know.all()),
   plan: (row, action) => DECLINES[action]?.(row) ?? null,
   apply: (steps, by) => ctx.know.transact(() => steps.map((s) => written(ctx, s, by))),
   images: (ids) => ids.map((id) => ({ id, image: fileOf(ctx, id) })),
@@ -85,17 +92,33 @@ function broughtRow(file, id) {
   return row && !relationProblems(row, "it").length ? { ...row, from: broughtFrom(id) } : null;
 }
 
-// `had` is what the relation means here, `file` the one an earlier import left for it.
+// What the words of a package will say here once it is imported: those no declaration and no claim here speaks against.
+// `claims` answers with this project's, asked only when a row could make rivals of two.
+export function wordsBrought(ctx, entries, claims) {
+  const whole = entries.filter((e) => !wrongIn(e).length);
+  const land = new Set(compared(ctx, whole, claims).filter((r) => r.state === "NEW").map((r) => r.id));
+  return new Map(whole.filter((e) => land.has(e.id)).map((e) => [e.id, e.value]));
+}
+
+function compared(ctx, entries, claims) {
+  const seen = remembered(() => groupedBy(claims().filter((c) => !isImported(c)), (c) => c.relation));
+  return entries.map((e) => rowOf(ctx, e, (id) => seen("here").get(id) ?? []));
+}
+
+// `had` is what the relation means here, `file` the one an earlier import left for it, `pair` two claims of this machine's
+// own that would be rivals under it.
 const MEANINGS = [
   { state: "IDENTICAL", when: (x) => x.had && sameMeaning(x.had, x.value), says: () => "it already means the same here" },
   { state: "CONFLICT", when: (x) => x.had, says: (x) => `${x.had.from} already declares it as ${meaningOf(x.had)}, and one relation has one meaning` },
   { state: "CONFLICT", when: (x) => x.file, says: () => "the file it would be kept in is already here, and does not declare it" },
+  { state: "CONFLICT", when: (x) => x.pair, says: (x) => `it says a subject holds one, and this machine holds two side by side: ${listed(x.pair.map(said))} — a file of your own that declares it settles which is so` },
   { state: "NEW", when: () => true, says: () => "nothing here says what it means" },
 ];
 
-function rowOf(ctx, e) {
+function rowOf(ctx, e, usesHere) {
   const file = fileOf(ctx, e.id);
-  const x = { had: ctx.parts.relation(e.id) ?? broughtRow(file, e.id), file, value: e.value };
+  const had = ctx.parts.relation(e.id) ?? broughtRow(file, e.id);
+  const x = { had, file, value: e.value, pair: !had && !file && competes(e.value.cardinality) ? sideBySide(usesHere(e.id)) : null };
   const row = MEANINGS.find((m) => m.when(x));
   return { id: e.id, state: row.state, says: row.says(x), before: revisionOf(x.file), imported: isImported(x.file) && x.had?.from === broughtFrom(e.id), here: x.had ? meaningOf(x.had) : null };
 }

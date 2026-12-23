@@ -26,6 +26,9 @@ who approved it, registrations, policies, credentials, sessions, absolute paths.
   one of eleven states (`NEW` to `INVALID`), by content and evidence, never by a date. By default what is here stands;
   `skip`, `merge` and `review` are there to choose, and `replace` is a person's. `export --except=<id>` keeps back a
   record that `list` showed.
+- **No answer changes for having imported.** A claim from a package stands under every claim made here, so it answers
+  where nothing did and is named beside yours where the two differ. A word of the package's vocabulary that would make
+  rivals of two claims held here stays out, and says which two.
 - **What leaves is said, and what must not is looked for.** A record that names a machine it was learned on, a folder there
   or its user stays, whichever way the path is spelled, unless the repository says the name itself. So does one that holds
   something shaped like a credential, a token nobody named included. `docs/transfer.md` says what that search cannot see.

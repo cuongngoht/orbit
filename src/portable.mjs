@@ -57,6 +57,10 @@ export const carriedOf = (record, local) => present(record.origin ? { stood: rec
 
 export const isImported = (record) => typeof record?.origin?.package === "string";
 
+// This machine's own first, and what a package brought after it, each in the order it had: wherever a list is cut at a
+// bound, what is cut is the other machine's.
+export const ownFirst = (items, brought = isImported) => [...items.filter((x) => !brought(x)), ...items.filter((x) => brought(x))];
+
 // What a list of this machine's own records says beside one of them that was brought here.
 export const UNCONFIRMED = "imported — nothing here has confirmed it";
 

@@ -227,7 +227,14 @@ columns; what is left for you to look at is listed below it, each under its stat
 | `INVALID` | blocked | it breaks its owner's own rules | left |
 
 Two contradicting **claims** are not one overwriting the other. Orbit keeps both when you ask it to (`--strategy=merge`),
-and settles which one to believe every time somebody asks, from what each stands on.
+and settles which one to believe every time somebody asks, from what each stands on. A claim that came in a package stands
+under every claim made here, the weakest and the outdated included, so an import never changes an answer you already had:
+it answers where you had none, and is named beside yours (`outranks … (carried)`) where the two differ. A session here that
+sees the same thing takes it over, and from then on it counts like any other.
+
+What a **relation** means is held to the same rule. A package may say that a subject has only one of something; where this
+computer holds two side by side, that would make rivals of them and take both answers away, so the row is a `CONFLICT` that
+names the two, and the claims come in without it. A vocabulary file of your own settles it.
 
 ## Strategies: when the two sides disagree
 

@@ -454,7 +454,9 @@ Grouped by subject; every rule binds every change, whichever group it sits in.
   recalled and shown; it derives nothing until a row or an interpreter understands it. Rivals are
   settled when READ, never overwritten when written, and an unsettled rivalry is UNKNOWN with the
   dimensions that would settle it. Authority (rule · adopted · source · confirmed · host-memory ·
-  inference) is computed from what a claim already says, never stored. Nothing under
+  inference · carried) is computed from what a claim already says, never stored. `carried` is what a
+  package brought and no session here has seen: it answers where nothing here does, and no list this
+  machine's own claims fill is cut to make room for it (`test/knowledge-carried.test.mjs`). Nothing under
   `src/knowledge/` names a technology, a product, a domain or a host -- tests grep for each.
 - **A gap is an opportunity, and only a person decides one.** A capability nothing here provides
   is remembered as ONE opportunity per capability, and `knowledge` exits 0: development goes on,

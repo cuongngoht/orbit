@@ -1,0 +1,106 @@
+// What a record keeps when it came from another machine (src/portable.mjs), how its freshness is asked
+// (src/freshness.mjs), and the io a preview reads through (src/store/guard.mjs).
+import assert from "node:assert/strict";
+import { mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { after, test } from "node:test";
+import { Refused } from "../src/errors.mjs";
+import { factState, measure, scopeState } from "../src/freshness.mjs";
+import { STATES, carriedOf, isImported, originOf, revisionOf, rivalOf, stateRow } from "../src/portable.mjs";
+import { readOnlyIo } from "../src/store/guard.mjs";
+import { realIo } from "../src/store/io.mjs";
+import { memorySource } from "./fakes/source.mjs";
+
+const temp = mkdtempSync(join(tmpdir(), "orbit-portable-"));
+after(() => rmSync(temp, { recursive: true, force: true }));
+
+// ---- freshness of an imported record ---------------------------------------------------------------------------------
+
+const source = () => memorySource({ "src/a.mjs": "one\n", "src/b.mjs": "two\n" }, { commit: "c1" });
+const hashNow = (s, scope) => s.fingerprints([scope])[scope].hash;
+
+test("an imported record is held to what IT was read from: a neighbour's rescan never makes it fresh", () => {
+  const tree = source();
+  const there = hashNow(tree, "src/a.mjs");
+  const imported = { scope: ["src/a.mjs"], origin: { package: "pkg-0123456789ab", scopes: { "src/a.mjs": there } } };
+  const own = { scope: ["src/a.mjs"] };
+  const model = { scopes: { "src/a.mjs": { hash: there } } };
+  assert.equal(factState(imported, measure([imported], model, tree)), "fresh", "the files are the ones it was read from");
+  tree.write("src/a.mjs", "one, changed\n");
+  assert.equal(factState(imported, measure([imported], model, tree)), "stale");
+  const rescanned = { scopes: { "src/a.mjs": { hash: hashNow(tree, "src/a.mjs") } } };
+  assert.equal(factState(own, measure([own], rescanned, tree)), "fresh", "what this machine read again is current");
+  assert.equal(factState(imported, measure([imported], rescanned, tree)), "stale", "and what nobody here read again is not");
+});
+
+test("an imported record whose scope is dirty, gone or was never measured there is unknown, never false", () => {
+  const was = "a".repeat(64);
+  const fact = { scope: ["src/a.mjs"], origin: { package: "pkg-0123456789ab", scopes: { "src/a.mjs": was } } };
+  const say = (now) => factState(fact, { "src/a.mjs": scopeState(now, was) });
+  assert.equal(say({ hash: was, dirty: 0 }), "fresh");
+  assert.equal(say({ hash: was, dirty: 2 }), "unknown");
+  assert.equal(say(null), "unknown");
+  assert.equal(factState({ ...fact, origin: { package: "pkg-0123456789ab", scopes: {} } }, { "src/a.mjs": scopeState({ hash: was, dirty: 0 }, was) }), "unknown");
+});
+
+test("a record this machine made is measured exactly as it always was", () => {
+  assert.equal(factState({ scope: ["a"] }, { a: { state: "fresh" } }), "fresh");
+  assert.equal(factState({ scope: ["a", "b"] }, { a: { state: "fresh" }, b: { state: "stale" } }), "stale");
+  assert.equal(factState({ scope: ["a"] }, {}), "unknown");
+});
+
+// ---- where a record came from -----------------------------------------------------------------------------------------
+
+test("a second hop says both packages, and still tells the reading it was first made from", () => {
+  const read = { commit: "c1", at: "2026-01-01T00:00:00Z", scopes: { "src/a.mjs": "h1" } };
+  const first = { id: "x", origin: originOf(read, "pkg-aaaaaaaaaaaa", { source: "repository", confidence: "certain" }) };
+  assert.equal(isImported(first), true);
+  assert.deepEqual(carriedOf(first, { commit: "c9", at: "2026-09-09T00:00:00Z" }), { ...read, via: "pkg-aaaaaaaaaaaa" }, "not this machine's own commit: nobody here read it again");
+  const second = originOf(carriedOf(first), "pkg-bbbbbbbbbbbb", { source: "repository" });
+  assert.equal(second.package, "pkg-bbbbbbbbbbbb");
+  assert.equal(second.via, "pkg-aaaaaaaaaaaa");
+  assert.equal(second.commit, "c1");
+  assert.equal(isImported({ id: "x" }), false);
+  assert.deepEqual(carriedOf({ id: "x" }, { commit: "c9", at: undefined }), { commit: "c9" }, "and an absent field is dropped, never null");
+});
+
+test("a revision ignores what an owner re-stamps, and nothing else", () => {
+  const record = { id: "x", statement: "says", status: "fresh", at: "1" };
+  assert.equal(revisionOf(record, ["status", "at"]), revisionOf({ ...record, status: "stale", at: "2" }, ["status", "at"]));
+  assert.notEqual(revisionOf(record, ["status", "at"]), revisionOf({ ...record, statement: "says otherwise" }, ["status", "at"]));
+  assert.equal(revisionOf(null), null);
+});
+
+test("two records that disagree are settled by which was read from the tree as it is now, and otherwise not at all", () => {
+  assert.equal(rivalOf("fresh", "stale"), "LOCAL_NEWER");
+  assert.equal(rivalOf("fresh", "unknown"), "LOCAL_NEWER");
+  assert.equal(rivalOf("stale", "fresh"), "INCOMING_NEWER");
+  for (const same of ["fresh", "stale", "unknown"]) assert.equal(rivalOf(same, same), "CONFLICT", same);
+  assert.equal(rivalOf("unknown", "stale"), "CONFLICT");
+});
+
+test("the states a transfer may say are the eleven, once each, and every one explains itself", () => {
+  assert.deepEqual(STATES.map((s) => s.name), ["NEW", "IDENTICAL", "LOCAL_NEWER", "INCOMING_NEWER", "CONFLICT", "STALE", "MISSING_EVIDENCE", "MISSING_DEPENDENCY", "INCOMPATIBLE", "POLICY_BLOCKED", "INVALID"]);
+  assert.ok(STATES.every((s) => s.doc && !(s.settled && s.writes)));
+  assert.equal(stateRow("APPROVED"), null);
+});
+
+// ---- the io of a preview -----------------------------------------------------------------------------------------------
+
+test("37: a preview's io reads, and refuses every other thing the real one can do — whatever is added to it later", () => {
+  const file = join(temp, "kept.txt");
+  writeFileSync(file, "as it was");
+  const noted = [];
+  const io = readOnlyIo(realIo(), (f) => noted.push(f));
+  assert.equal(io.read(file), "as it was");
+  assert.equal(io.kind(file), "file");
+  const reads = new Set(["exists", "read", "mtime", "size", "list", "bytes", "kind", "readFrom", "now", "nowMs", "sleep", "note"]);
+  const others = Object.entries(realIo()).filter(([name, does]) => typeof does === "function" && !reads.has(name)).map(([name]) => name);
+  assert.ok(others.length >= 10, "and the port does have writers");
+  for (const name of others) assert.throws(() => io[name](join(temp, "new"), "x"), Refused, name);
+  io.note({ kind: "seen" });
+  assert.deepEqual(noted, [{ kind: "seen" }]);
+  assert.deepEqual(readdirSync(temp), ["kept.txt"]);
+  assert.equal(io.read(file), "as it was");
+});

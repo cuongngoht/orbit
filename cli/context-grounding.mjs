@@ -144,7 +144,7 @@ const scopesOfBasis = (basis, facts) => basis.flatMap((x) => (FACT_SCOPES[x.owne
 
 const measuredScopes = (scopes, now, model) => Object.fromEntries(scopes.map((s) => [s, scopeState(now[s] ?? null, model?.scopes?.[s]?.hash)]));
 
-const factStateOf = (fact, now, model, scopes) => (fact ? factState({ scope: scopes(fact) }, measuredScopes(scopes(fact), now, model)) : "unknown");
+const factStateOf = (fact, now, model, scopes) => (fact ? factState({ scope: scopes(fact), origin: fact.origin }, measuredScopes(scopes(fact), now, model)) : "unknown");
 
 const UNDERSTOOD = { CURRENT: "fresh", STALE: "stale" };
 

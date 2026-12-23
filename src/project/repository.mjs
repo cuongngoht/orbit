@@ -64,8 +64,8 @@ const bindingFileOf = (base, root) => contained(base, join(base, "state", "check
 function boundPaths(root, base, projectId, env) {
   const bindingFile = bindingFileOf(base, root);
   const known = binding(bindingFile);
-  const key = known?.key ?? `repo-${sha(identity(root, projectId))}`;
-  if (projectId && known && known.key !== `repo-${sha(`id:${projectId}`)}`) throw new Refused("this checkout is already bound to another project; nothing changed");
+  const key = known?.key ?? repositoryKey(repositoryIdentity(root, projectId));
+  if (projectId && known && known.key !== repositoryKey(`id:${projectId}`)) throw new Refused("this checkout is already bound to another project; nothing changed");
   return paths(root, base, key, bindingFile, env);
 }
 
@@ -80,7 +80,11 @@ function checkedBinding(record) {
   return record;
 }
 
-function identity(root, projectId) {
+export const repositoryKey = (identity) => `repo-${sha(identity)}`;
+
+// What a checkout nobody bound would be known by. src/project/identity.mjs asks it too: which of these words another
+// machine would arrive at by itself is the question a transfer turns on.
+export function repositoryIdentity(root, projectId = null) {
   if (projectId) return `id:${projectId}`;
   const remote = gitValue(root, ["remote", "get-url", "origin"]);
   if (remote) return `remote:${remoteIdentity(remote, root)}`;
@@ -110,6 +114,6 @@ export const knownCheckout = (p) => Boolean(p) && (p.dataHome === "explicit" || 
 export function explicitProjectPaths(dataRoot, env = process.env) {
   const root = physical(resolve(dataRoot, ".."));
   const base = storeBase(env);
-  const key = `repo-${sha(`directory:${physical(dataRoot)}`)}`;
+  const key = repositoryKey(`directory:${physical(dataRoot)}`);
   return { ...paths(root, base, key, bindingFileOf(base, root), env), dataRoot, uiTests: dataRoot, dataHome: "explicit", dataHomeBy: "explicit", ...treePaths(dataRoot) };
 }

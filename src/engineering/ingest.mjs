@@ -86,7 +86,7 @@ function stamped(fact, stamps) {
   const states = Object.fromEntries(watched(fact).map((s) => [s, scopeState(stamps.now[s] ?? null, stamps.now[s]?.hash)]));
   const hashes = watched(fact).map((s) => stamps.now[s]?.hash);
   const fingerprint = hashes.every(Boolean) ? sha(hashes.join("\n")) : undefined;
-  return { commit: stamps.commit, fingerprint, status: factState({ scope: watched(fact) }, states), now: () => stamps.at };
+  return { commit: stamps.commit, fingerprint, status: factState({ scope: watched(fact), origin: fact.origin }, states), now: () => stamps.at };
 }
 
 // The scope hashes the freshness check will compare against later. Kept in

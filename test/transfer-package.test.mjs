@@ -1,0 +1,201 @@
+// A `.orbit` package is somebody else's file (src/transfer/guard.mjs, src/transfer/package.mjs). It opens only whole:
+// every way of changing one, hiding something in one or making one too much to read is refused by a named rule, before
+// any owner sees a record -- and no refusal repeats what the file said.
+import assert from "node:assert/strict";
+import { mkdtempSync, rmSync, symlinkSync, truncateSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { after, test } from "node:test";
+import { Refused } from "../src/errors.mjs";
+import { canonicalJson } from "../src/hash.mjs";
+import { realIo } from "../src/store/io.mjs";
+import { namesAFolderOf, secretShaped, unsafePath } from "../src/transfer/guard.mjs";
+import { entryOf, openPackage, opened, packageText, sealed } from "../src/transfer/package.mjs";
+import { FORMAT_VERSION, LIMITS } from "../src/transfer/vocab.mjs";
+
+const temp = mkdtempSync(join(tmpdir(), "orbit-package-"));
+after(() => rmSync(temp, { recursive: true, force: true }));
+
+const HASH = "a".repeat(64);
+const fact = (n, says = "says so") => entryOf(`arch-module-0000000${n}`, { kind: "module", key: `m${n}`, statement: `module ${n} ${says}` }, { commit: "abcdef1", at: "2026-12-01T00:00:00.000Z", scopes: { "src/orders": HASH } });
+const parts = (extra = {}) => ({ project: { bound: null, remote: `repo-${HASH}`, commit: "abcdef1", branch: "main" }, selection: { categories: ["architecture"] }, categories: { architecture: { schemaVersion: 1, entries: [fact(2), fact(1)] } }, createdAt: "2026-12-23T00:00:00.000Z", engine: "0.7.0", ...extra });
+const doc = (extra) => sealed(parts(extra));
+
+const refusedWith = (code, text) => {
+  const said = (() => { try { opened(text); } catch (e) { return e; } return null; })();
+  assert.ok(said instanceof Refused, `expected ${code}, and it opened`);
+  assert.equal(said.code, code, said.message);
+  return said.message;
+};
+
+test("a package opens to exactly what was sealed, and one content has one id whenever and in whatever order it is made", () => {
+  const made = doc();
+  assert.deepEqual(opened(packageText(made)), made);
+  const later = sealed(parts({ createdAt: "2027-01-01T00:00:00.000Z", engine: "0.8.0", categories: { architecture: { schemaVersion: 1, entries: [fact(1), fact(2)] } } }));
+  assert.equal(later.packageId, made.packageId);
+  assert.equal(later.integrity.contentDigest, made.integrity.contentDigest);
+  assert.notEqual(later.integrity.fileDigest, made.integrity.fileDigest, "and two files stay two files");
+  assert.notEqual(doc({ categories: { architecture: { schemaVersion: 1, entries: [fact(1, "otherwise"), fact(2)] } } }).packageId, made.packageId);
+});
+
+test("when a record was read is not part of what it says: the content id ignores it, the file digest does not", () => {
+  const read = (at) => doc({ categories: { architecture: { schemaVersion: 1, entries: [{ ...fact(1), origin: { at } }] } } });
+  const [one, two] = [read("2026-01-01T00:00:00Z"), read("2026-02-02T00:00:00Z")];
+  assert.equal(one.packageId, two.packageId);
+  assert.notEqual(one.integrity.fileDigest, two.integrity.fileDigest);
+});
+
+test("a package says it is neither encrypted nor signed, and one that claims otherwise does not open", () => {
+  assert.equal(doc().integrity.encryption, "none");
+  assert.equal(doc().integrity.signature, "none");
+  const signed = doc();
+  refusedWith("PACKAGE_SHAPE", packageText({ ...signed, integrity: { ...signed.integrity, signature: "a-trusted-key" } }));
+});
+
+// ---- 19: nothing in it can be changed -----------------------------------------------------------------------------
+
+const CHANGES = {
+  "a record's words": (d) => (d.categories.architecture.entries[0].value.statement = "module 1 is owned by somebody else"),
+  "a record's provenance": (d) => (d.categories.architecture.entries[0].origin.scopes["src/orders"] = "b".repeat(64)),
+  "the project it is about": (d) => (d.project.remote = `repo-${"b".repeat(64)}`),
+  "when it was made": (d) => (d.createdAt = "2020-01-01T00:00:00.000Z"),
+  "its own id": (d) => (d.packageId = "pkg-000000000000"),
+  "a record taken out": (d) => d.categories.architecture.entries.pop(),
+};
+
+for (const [what, change] of Object.entries(CHANGES)) {
+  test(`19: ${what}, changed after it was made, is refused`, () => {
+    const made = structuredClone(doc());
+    change(made);
+    refusedWith("PACKAGE_DIGEST", packageText(made));
+  });
+}
+
+test("19: a record re-digested by hand still does not match the content digest, and re-sealing it makes another package", () => {
+  const made = structuredClone(doc());
+  made.categories.architecture.entries[0] = fact(1, "quietly edited");
+  assert.match(refusedWith("PACKAGE_DIGEST", packageText(made)), /content digest/);
+});
+
+test("a key written twice shows a reader one document and a parser another: refused, and so is any other spelling", () => {
+  const text = packageText(doc());
+  refusedWith("PACKAGE_NOT_CANONICAL", text.replace('"createdAt":', '"createdAt":"2001-01-01T00:00:00.000Z","createdAt":'));
+  refusedWith("PACKAGE_NOT_CANONICAL", `${JSON.stringify(JSON.parse(text), null, 2)}\n`);
+  refusedWith("PACKAGE_NOT_CANONICAL", text.trimEnd());
+});
+
+// ---- 18, 25: the shape and the version -----------------------------------------------------------------------------
+
+test("18: a manifest that counts other records than the package holds is refused", () => {
+  const made = doc();
+  const lying = sealedWith(made, { manifest: { ...made.manifest, counts: { architecture: 3 } } });
+  refusedWith("PACKAGE_MANIFEST", packageText(lying));
+  refusedWith("PACKAGE_SHAPE", packageText(sealedWith(made, { manifest: { ...made.manifest, approved: true } })));
+  refusedWith("PACKAGE_SHAPE", packageText(sealedWith(made, { manifest: { ...made.manifest, excluded: [{ category: "architecture", reason: "x", count: 0 }] } })));
+});
+
+// A forger who recomputes the file digest: everything but what the changed part itself is held to.
+const sealedWith = (made, change) => ((d) => ({ ...d, integrity: { ...d.integrity, fileDigest: fileDigest(d) } }))({ ...made, ...change });
+const fileDigest = (d) => sealedDigest({ ...d, integrity: { ...d.integrity, fileDigest: undefined } });
+const { sha } = await import("../src/hash.mjs");
+const sealedDigest = (d) => sha(canonicalJson(d));
+
+test("25: another format, a format from another engine and a field nobody declared are each refused as themselves", () => {
+  refusedWith("PACKAGE_FORMAT", '{"hello":"world"}\n');
+  refusedWith("PACKAGE_FORMAT", "[]\n");
+  refusedWith("PACKAGE_VERSION", packageText(sealedWith(doc(), { formatVersion: FORMAT_VERSION + 1 })));
+  refusedWith("PACKAGE_SHAPE", packageText(sealedWith(doc(), { execute: "node x" })));
+  const made = doc();
+  refusedWith("PACKAGE_SHAPE", packageText(sealedWith(made, { categories: { architecture: { entries: made.categories.architecture.entries } } })));
+  refusedWith("PACKAGE_SHAPE", packageText(sealedWith(made, { categories: { "../x": made.categories.architecture } })));
+});
+
+test("a record listed twice, or out of order, is refused: one content has one order", () => {
+  const twice = structuredClone(doc());
+  twice.categories.architecture.entries = [fact(1), fact(1)];
+  refusedWith("PACKAGE_ORDER", packageText(twice));
+  const turned = structuredClone(doc());
+  turned.categories.architecture.entries.reverse();
+  refusedWith("PACKAGE_ORDER", packageText(turned));
+});
+
+// ---- what a hostile file tries --------------------------------------------------------------------------------------
+
+test("malformed JSON, bytes that are not text, and a nest too deep to walk are refused before anything reads them", () => {
+  refusedWith("PACKAGE_NOT_JSON", "{ truncated");
+  refusedWith("PACKAGE_TOO_DEEP", "[".repeat(5_000_000));
+  refusedWith("PACKAGE_TOO_DEEP", `{"a":${"[".repeat(LIMITS.depth + 1)}${"]".repeat(LIMITS.depth + 1)}}`);
+  const file = join(temp, "bytes.orbit");
+  writeFileSync(file, Buffer.from([0x7b, 0xff, 0xfe, 0x7d]));
+  assert.throws(() => openPackage(realIo(), file), (e) => e instanceof Refused && e.code === "PACKAGE_NOT_TEXT");
+});
+
+test("brackets inside a string are text, not nesting, however its quotes are escaped", () => {
+  const quoted = doc({ categories: { architecture: { schemaVersion: 1, entries: [fact(1, `${"[".repeat(500)} \\" \\\\ "`)] } } });
+  assert.equal(opened(packageText(quoted)).packageId, quoted.packageId);
+});
+
+test("a key a JavaScript object answers to by itself is refused, wherever it is", () => {
+  const text = packageText(doc());
+  for (const key of ["__proto__", "constructor", "prototype"]) refusedWith("PACKAGE_KEY", text.replace('"kind":"module"', `"${key}":{"polluted":true},"kind":"module"`));
+  assert.equal({}.polluted, undefined);
+});
+
+test("20: a scope that climbs out, is absolute, or is spelled for another system is refused", () => {
+  for (const path of ["../../etc/passwd", "/etc/passwd", "C:/Windows/system32", "~/.ssh/id_rsa", "src\\orders", "src/\u0007x"]) {
+    const made = doc({ categories: { architecture: { schemaVersion: 1, entries: [{ ...fact(1), origin: { scopes: { [path]: HASH } } }] } } });
+    const said = refusedWith("PACKAGE_PATH", packageText(made));
+    assert.ok(!said.includes(path), "and the path is not repeated");
+  }
+});
+
+test("paths: what a repository may hold is safe in any language, and nothing that leaves it is", () => {
+  for (const path of ["src/orders/create.mjs", "docs/kiến-trúc.md", "a file with spaces.md", "worker::src/a.cs", "a::src/b.cs", ".github/x.yml", "patches/left-pad@1.3.0.patch", ".", "orbit:project-config"]) assert.equal(unsafePath(path), false, path);
+  for (const path of ["", null, 7, "..", "a/../b", "/a", "\\\\server\\share", "c:x", "D:/x", "~/x", "a\nb", "x".repeat(LIMITS.pathLength + 1)]) assert.equal(unsafePath(path), true, String(path));
+});
+
+test("21: a package that is a link, or not a file at all, is refused without being followed", () => {
+  const real = join(temp, "real.orbit");
+  writeFileSync(real, packageText(doc()));
+  assert.equal(openPackage(realIo(), real).packageId, doc().packageId);
+  const link = join(temp, "link.orbit");
+  symlinkSync(real, link);
+  assert.throws(() => openPackage(realIo(), link), (e) => e.code === "PACKAGE_LINK" && !e.message.includes(temp));
+  assert.throws(() => openPackage(realIo(), temp), (e) => e.code === "PACKAGE_NOT_A_FILE");
+  assert.throws(() => openPackage(realIo(), join(temp, "nothing")), (e) => e.code === "PACKAGE_MISSING");
+});
+
+test("24: a package, or a record, larger than its limit is refused — and the file without being read", () => {
+  const huge = join(temp, "huge.orbit");
+  writeFileSync(huge, "");
+  truncateSync(huge, LIMITS.packageBytes + 1);
+  const io = { ...realIo(), bytes: () => assert.fail("a file past the limit was read") };
+  assert.throws(() => openPackage(io, huge), (e) => e.code === "PACKAGE_TOO_LARGE");
+  refusedWith("PACKAGE_TOO_LARGE", packageText(doc({ categories: { architecture: { schemaVersion: 1, entries: [fact(1, "x".repeat(LIMITS.entryBytes))] } } })));
+});
+
+// ---- 23: what is shaped like a credential ---------------------------------------------------------------------------
+
+const CREDENTIALS = [
+  "password: hunter2hunter2",
+  "GITHUB_PAT=ghp_abcdefghijklmnop",
+  "Authorization: Bearer abcdef0123456789",
+  "Server=db;User ID=sa;Password=hunter2",
+  "postgres://app:hunter2@db/prod",
+  "-----BEGIN OPENSSH PRIVATE KEY-----",
+  `eyJ${"a".repeat(20)}.${"b".repeat(20)}.${"c".repeat(20)}`,
+];
+
+test("23: a value shaped like a credential is found as a value and as a key — and a commit, an address or a mask is not one", () => {
+  for (const text of CREDENTIALS) assert.equal(secretShaped({ deep: [{ statement: `it says ${text}` }] }), true, text);
+  assert.equal(secretShaped({ "password: hunter2hunter2": true }), true);
+  for (const text of ["a".repeat(64), "abcdef1", "someone@example.test", "patches/left-pad@1.3.0.patch", "password [redacted]", "GITHUB_PAT=[redacted]", "Password=[redacted]", "Server=[redacted];Password=[redacted]", "Authorization: Bearer [redacted]", "the token is rotated daily", "https://git.example.test/team/product.git"]) assert.equal(secretShaped({ text }), false, text);
+});
+
+test("40: what names a folder of this machine is found however it is spelled, and a path that only looks like one is not", () => {
+  const names = namesAFolderOf(["/home/alice", "/home/alice/work/product", "C:\\Users\\alice"]);
+  for (const text of ["read at /home/alice/work/product/src", "see /home/alice", "C:\\Users\\alice\\x", "c:/users/alice/x", "file:///home/alice/x", "src/home/alice.ts, read at /home/alice/x"]) assert.equal(names({ text }), true, text);
+  for (const text of ["GET /home/orders", "/home/alice2/x", "src/home/alice.ts is a page", "alice"]) assert.equal(names({ text }), false, text);
+  assert.equal(names({ "/home/alice/x": 1 }), true, "and as a key");
+  assert.equal(namesAFolderOf(["/"])({ text: "/x" }), false, "a home at the root names nothing");
+});

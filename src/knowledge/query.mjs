@@ -40,7 +40,7 @@ const WORD = 1;
 // declaration) is `unknown`, which is the truth about it.
 export function measured(ctx, claims) {
   const scopes = measure(claims.map((c) => ({ scope: watched(c) })), ctx.know.model().model, ctx.source);
-  return Object.fromEntries(claims.map((c) => [c.id, watched(c).length ? factState({ scope: watched(c) }, scopes) : "unknown"]));
+  return Object.fromEntries(claims.map((c) => [c.id, watched(c).length ? factState({ scope: watched(c), origin: c.origin }, scopes) : "unknown"]));
 }
 
 export function graded(claims, ask, parts, status = {}) {

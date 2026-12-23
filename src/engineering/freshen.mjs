@@ -21,7 +21,7 @@ export function ensureFacts(ctx, args = []) {
 
 // A fact whose measured state differs from the one it carries. Every other fact
 // is left byte for byte as it was.
-const changesOf = (all, scopes) => all.map((fact) => ({ fact, status: factState({ scope: watched(fact) }, scopes) })).filter((c) => c.status !== c.fact.status);
+const changesOf = (all, scopes) => all.map((fact) => ({ fact, status: factState({ scope: watched(fact), origin: fact.origin }, scopes) })).filter((c) => c.status !== c.fact.status);
 
 // The only write, and only when the decision's `restamps` column says so. It
 // moves `status` and nothing else -- a judgement is reconciliation's, never

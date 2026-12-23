@@ -83,7 +83,7 @@ function stamped(claim, stamps) {
   const states = Object.fromEntries(watched(claim).map((s) => [s, scopeState(stamps.now[s] ?? null, stamps.now[s]?.hash)]));
   const hashes = watched(claim).map((s) => stamps.now[s]?.hash);
   const fingerprint = hashes.length && hashes.every(Boolean) ? sha(hashes.join("\n")) : undefined;
-  return { commit: stamps.commit, fingerprint, status: watched(claim).length ? factState({ scope: watched(claim) }, states) : "unknown", now: () => stamps.at };
+  return { commit: stamps.commit, fingerprint, status: watched(claim).length ? factState({ scope: watched(claim), origin: claim.origin }, states) : "unknown", now: () => stamps.at };
 }
 
 // The baselines later readers measure against, kept in state rather than on a

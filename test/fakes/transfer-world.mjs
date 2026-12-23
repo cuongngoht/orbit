@@ -110,10 +110,10 @@ export const REMOTE = `repo-${"b".repeat(64)}`;
 export const HEAD = "abcdef1";
 
 // records: [[provider, value, origin]]
-export function packageHolding(records, { at = "2026-12-22T08:00:00.000Z", meta = {} } = {}) {
+export function packageHolding(records, { at = "2026-12-22T08:00:00.000Z" } = {}) {
   const rooms = [...new Set(records.map(([p]) => p.category))];
   const entries = (category) => records.filter(([p]) => p.category === category).map(([p, value, origin = {}]) => entryOf(p.idOf(value), value, { commit: HEAD, at, ...origin }));
-  const categories = Object.fromEntries(rooms.map((category) => [category, { schemaVersion: 1, meta: meta[category] ?? {}, entries: entries(category) }]));
+  const categories = Object.fromEntries(rooms.map((category) => [category, { schemaVersion: 1, entries: entries(category) }]));
   return opened(packageText(sealed({ project: { bound: REMOTE, remote: REMOTE, commit: HEAD, branch: "main" }, selection: {}, categories, createdAt: at, engine: "0.7.0" })));
 }
 

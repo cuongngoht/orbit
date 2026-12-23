@@ -184,9 +184,11 @@ for (const [name, size] of Object.entries(SIZES)) {
     row("knowledge record, one claim", run(b, "knowledge", ["record", asked]));
     row("knowledge claims --subject", run(b, "knowledge", ["claims", "--subject=part-3"]));
     row("architecture facts", run(b, "architecture", ["facts"]));
-    const asks = run(b, "architecture", ["ensure"]);
-    assert.match(asks.out, /^ARCHITECTURE CURRENT$/m, "nothing the import brought makes this machine read the tree again");
-    row("architecture ensure", asks, "CURRENT");
+    const [first, asks] = [run(b, "architecture", ["ensure"]), run(b, "architecture", ["ensure"])];
+    assert.match(first.out, /^ARCHITECTURE BOOTSTRAP$/m, "no import passes for this machine's own first scan");
+    assert.match(asks.out, /^ARCHITECTURE CURRENT$/m, "nothing the import brought makes this machine read the tree a second time");
+    row("architecture ensure, first", first, "BOOTSTRAP");
+    row("architecture ensure, again", asks, "CURRENT");
     const back = run(b, "transfer", ["rollback", id, "--json"]);
     row("rollback", back, inTurns(longestTurn(b, id, "rollback-started")));
   });

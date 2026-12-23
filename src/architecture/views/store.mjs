@@ -6,8 +6,9 @@
 // that will not say where it keeps things, or quietly writes somewhere other
 // than you expect, is one nobody can audit.
 import { capabilitiesOf } from "../../qa/capability.mjs";
-import { factState, measure } from "../../freshness.mjs";
+import { factState } from "../../freshness.mjs";
 import { layerFacts } from "../capability.mjs";
+import { ensureFacts } from "../facts.mjs";
 import { out } from "../../query/format.mjs";
 import { verifiedAgainstSource } from "../model.mjs";
 import { isImported, markOf } from "../../portable.mjs";
@@ -60,11 +61,10 @@ function gaps(all) {
 // What has moved under the snapshot, without changing it. The read-only form of
 // what `ensure` would act on.
 export function diff(ctx) {
-  const all = ctx.arch.all();
-  if (!all.length) return out("nothing has scanned this project yet — `architecture ensure` builds a snapshot");
-  const scopes = measure(all, ctx.arch.model().model, ctx.source);
-  out(`snapshot at ${ctx.arch.model().model?.commit ?? "an unrecorded commit"} · source now at ${ctx.source.commit() ?? "unknown"}\n`);
-  listed(all, scopes);
+  const { facts, scopes, model } = ensureFacts(ctx);
+  if (!facts.length) return out("nothing has scanned this project yet — `architecture ensure` builds a snapshot");
+  out(`${model ? `snapshot at ${model.commit ?? "an unrecorded commit"}` : "nothing here has scanned this project yet"} · source now at ${ctx.source.commit() ?? "unknown"}\n`);
+  listed(facts, scopes);
 }
 
 function listed(all, scopes) {

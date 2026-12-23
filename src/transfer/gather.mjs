@@ -53,7 +53,7 @@ function joined(parts, { whole, back }) {
 
 const EVERYTHING = { only: null, skills: null, provides: null };
 
-const categoryOf = ({ provider, entries }) => ({ schemaVersion: provider.schemaVersion, meta: provider.meta?.() ?? {}, entries });
+const categoryOf = ({ provider, entries }) => ({ schemaVersion: provider.schemaVersion, entries });
 
 // A category nobody asked for is there only while something in it was needed.
 const together = (chosen, whole) => widened(chosen, whole).filter((x) => x.entries.length > 0 || chosen.some((c) => c.provider === x.provider));

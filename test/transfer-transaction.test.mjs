@@ -70,7 +70,7 @@ const LATER = [
   ["lessons", told("Run it after the import", { notWhen: ["never"] })],
 ];
 
-const packageOf = (owners, records) => packageHolding(records.map(([category, value, origin]) => [by(owners, category), value, origin?.(owners, value) ?? {}]), { meta: { architecture: { scanned: true } } });
+const packageOf = (owners, records) => packageHolding(records.map(([category, value, origin]) => [by(owners, category), value, origin?.(owners, value) ?? {}]));
 
 // The machine an import arrives at: an earlier import in every room, and words of its own beside it.
 function destination() {
@@ -246,7 +246,7 @@ test("10: a package of the same content sealed again later, by another engine, w
   const disk = destination();
   const owners = ownersOn(disk);
   carriedOut(disk, packageOf(owners, LATER), "preserve-local");
-  const resealed = packageHolding(LATER.map(([category, value, origin]) => [by(owners, category), value, origin?.(owners, value) ?? {}]), { at: "2026-12-23T08:59:00.000Z", meta: { architecture: { scanned: true } } });
+  const resealed = packageHolding(LATER.map(([category, value, origin]) => [by(owners, category), value, origin?.(owners, value) ?? {}]), { at: "2026-12-23T08:59:00.000Z" });
   const wanted = stands(disk);
   assert.equal(carriedOut(disk, resealed, "preserve-local"), null);
   assert.deepEqual(stands(disk), wanted);

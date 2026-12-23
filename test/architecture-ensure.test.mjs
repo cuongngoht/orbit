@@ -27,6 +27,22 @@ test("no snapshot bootstraps; a snapshot whose state cannot be read says so and 
   assert.equal(torn.scan, "all");
 });
 
+// Having read a project is this machine's to say (0.7.0, ADR 0066), so facts that came from another one are no scan of it
+// -- and there is no state here that anybody failed to read.
+test("facts another machine brought are not a scan here: the first one still happens, and says what becomes of them", () => {
+  const first = decide(facts({ model: null, count: 9, brought: 9, moved: ["src/run"], modelWhy: "nothing has scanned this project yet" }));
+  assert.deepEqual([first.name, first.scan], ["BOOTSTRAP", "all"]);
+  assert.match(first.say, /The 9 fact\(s\) from another machine stay as they are marked/);
+  assert.doesNotMatch(decide(facts({ model: null, count: 0, brought: 0 })).say, /another machine/);
+});
+
+test("a line names a dozen of the scopes that moved, and says how many more there are", () => {
+  const moved = Array.from({ length: 4000 }, (_, i) => `src/area-${i}`);
+  const { say } = decide(facts({ moved }));
+  assert.match(say, /^4000 scope\(s\) moved .*src\/area-11 and 3988 more — re-reading those and nothing else$/);
+  assert.doesNotMatch(say, /src\/area-12/);
+});
+
 // The whole point of the feature, as one assertion.
 test("a current snapshot decides CURRENT and reads nothing", () => {
   const d = decide(facts());

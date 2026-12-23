@@ -4,7 +4,7 @@
 //   packageId · createdAt · engine   its content's own id, when and by which engine it was made
 //   project                      who it is about, in words another machine can check (src/project/identity.mjs)
 //   selection                    what was asked for
-//   categories.<name>            { schemaVersion, meta, entries: [{ id, digest, value, origin }] }, in id order
+//   categories.<name>            { schemaVersion, entries: [{ id, digest, value, origin }] }, in id order
 //   manifest                     how many of each, what the destination has to provide itself, what stayed behind and why
 //   integrity                    the digests -- and, said outright, that it is neither encrypted nor signed
 //
@@ -45,7 +45,7 @@ export const digestOf = (value) => sha(canonicalJson(value));
 
 // `parts` is { project, selection, categories: { name: { schemaVersion, entries } }, requires, excluded, createdAt, engine }.
 export function sealed(parts) {
-  const categories = Object.fromEntries(Object.entries(parts.categories).map(([name, c]) => [name, { schemaVersion: c.schemaVersion, meta: c.meta ?? {}, entries: [...c.entries].sort(byId) }]));
+  const categories = Object.fromEntries(Object.entries(parts.categories).map(([name, c]) => [name, { schemaVersion: c.schemaVersion, entries: [...c.entries].sort(byId) }]));
   const contentDigest = contentDigestOf(categories);
   const doc = { format: FORMAT, formatVersion: FORMAT_VERSION, packageId: packageIdOf(contentDigest), createdAt: parts.createdAt, engine: parts.engine, project: present(parts.project), selection: parts.selection, categories, manifest: { counts: countsOf(categories), requires: parts.requires ?? [], excluded: parts.excluded ?? [] }, integrity: { algorithm: "sha256", contentDigest, encryption: "none", signature: "none" } };
   return { ...doc, integrity: { ...doc.integrity, fileDigest: fileDigestOf(doc) } };
@@ -97,7 +97,7 @@ const FORMAT_RULES = [
 const TABLES = {
   package: { format: { type: "string" }, formatVersion: { type: "integer" }, packageId: { type: "string", pattern: PACKAGE_ID }, createdAt: { type: "string", pattern: MOMENT }, engine: { type: "string", pattern: "^\\d+\\.\\d+\\.\\d+(-[0-9A-Za-z.-]{1,32})?$" }, project: { type: "object" }, selection: { type: "object" }, categories: { type: "object" }, manifest: { type: "object" }, integrity: { type: "object" } },
   project: { bound: { type: "string", pattern: KEY }, remote: { type: "string", pattern: KEY }, lineage: { type: "array", each: COMMIT }, commit: { type: "string", pattern: COMMIT }, branch: { type: "string", pattern: "^[^\\u0000-\\u001f\\u007f]{1,255}$" } },
-  category: { schemaVersion: { type: "integer", minimum: 1 }, meta: { type: "object" }, entries: { type: "array" } },
+  category: { schemaVersion: { type: "integer", minimum: 1 }, entries: { type: "array" } },
   entry: { id: { type: "string", pattern: "^[a-z0-9][a-z0-9._-]{0,127}$" }, digest: { type: "string", pattern: HEX64 }, value: { type: "object" }, origin: { type: "object" } },
   origin: { stood: { enum: STOOD }, commit: { type: "string", pattern: COMMIT }, at: { type: "string", pattern: MOMENT }, scopes: { type: "object" }, version: { type: "string", pattern: VERSION }, lineage: { type: "array", each: HEX64 }, via: { type: "string", pattern: PACKAGE_ID } },
   manifest: { counts: { type: "object" }, requires: { type: "array" }, excluded: { type: "array" } },

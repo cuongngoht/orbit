@@ -365,7 +365,7 @@ test("a damaged fact is left exactly as it is: no strategy writes over it, not e
   const clean = computer({ host: "laptop-y" });
   const steps = planFor(clean.providers, doc).rows.map((r) => ({ ...r, ...entriesOf(doc).find((e) => e.id === r.id) }));
   clean.io.write(join(clean.eng.paths.facts, `${factId(FILES)}.json`), "{ torn");
-  const left = clean.providers[0].apply(steps, { package: doc.packageId, operation: "trf-000000000000", now: NOW, meta: {} });
+  const left = clean.providers[0].apply(steps, { package: doc.packageId, operation: "trf-000000000000", now: NOW });
   assert.deepEqual(left.map((r) => [r.id, Boolean(r.after)]).sort(), [[factId(FILES), false], [factId(PURE), true]].sort());
   assert.equal(clean.io.read(join(clean.eng.paths.facts, `${factId(FILES)}.json`)), "{ torn");
 });

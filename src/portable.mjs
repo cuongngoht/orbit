@@ -80,6 +80,9 @@ export const breaks = (what, findings, table) => (findings.length ? [`it does no
 // one line -- however much of one somebody else's file put into a name.
 export const listed = (items, most = 3) => `${items.slice(0, most).map(inShort).join(", ")}${items.length > most ? ` and ${items.length - most} more` : ""}`;
 
+// How many a line about a whole checkout names: every scope that moved, say, when an import brought thousands of them.
+export const MANY = 12;
+
 const LONGEST = 160;
 
 const inShort = (item) => ((s) => (s.length > LONGEST ? `${s.slice(0, LONGEST - 1)}…` : s))(String(item).replace(/\s+/g, " "));

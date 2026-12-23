@@ -108,6 +108,7 @@ test("25: another format, a format from another engine and a field nobody declar
   refusedWith("PACKAGE_SHAPE", packageText(sealedWith(doc(), { execute: "node x" })));
   const made = doc();
   refusedWith("PACKAGE_SHAPE", packageText(sealedWith(made, { categories: { architecture: { entries: made.categories.architecture.entries } } })));
+  refusedWith("PACKAGE_SHAPE", packageText(sealedWith(made, { categories: { architecture: { ...made.categories.architecture, meta: { scanned: true } } } })));
   refusedWith("PACKAGE_SHAPE", packageText(sealedWith(made, { categories: { "../x": made.categories.architecture } })));
 });
 

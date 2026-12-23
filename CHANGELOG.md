@@ -26,6 +26,9 @@ who approved it, registrations, policies, credentials, sessions, absolute paths.
   one of eleven states (`NEW` to `INVALID`), by content and evidence, never by a date. By default what is here stands;
   `skip`, `merge` and `review` are there to choose, and `replace` is a person's. `export --except=<id>` keeps back a
   record that `list` showed.
+- **An import is no scan.** Imported architecture is there to read at once, each fact marked for whether what it was read
+  from is what is here. A checkout nothing here has scanned still gets its first scan, 0.6 seconds for 10,000 files; no
+  package can say it had one.
 - **No answer changes for having imported.** A claim from a package stands under every claim made here, so it answers
   where nothing did and is named beside yours where the two differ. A word of the package's vocabulary that would make
   rivals of two claims held here stays out, and says which two.

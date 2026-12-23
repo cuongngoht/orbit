@@ -345,7 +345,7 @@ test("a damaged claim is left exactly as it is: no strategy writes over it, not 
   const clean = computer({ host: "laptop-y" });
   const steps = rowsOf(planFor(clean.providers, doc), "knowledge").map((r) => ({ ...r, ...doc.categories.knowledge.entries.find((e) => e.id === r.id) }));
   clean.io.write(join(clean.know.paths.claims, `${claimId(PLACED)}.json`), "{ torn");
-  const left = clean.providers.find((p) => p.category === "knowledge").apply(steps, { package: doc.packageId, operation: "trf-000000000000", now: NOW, meta: {} });
+  const left = clean.providers.find((p) => p.category === "knowledge").apply(steps, { package: doc.packageId, operation: "trf-000000000000", now: NOW });
   assert.deepEqual(left.map((r) => [r.id, Boolean(r.after)]).sort(), [[claimId(PLACED), false], [claimId(MADE), true]].sort());
   assert.equal(clean.io.read(join(clean.know.paths.claims, `${claimId(PLACED)}.json`)), "{ torn");
 });

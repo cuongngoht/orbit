@@ -12,6 +12,8 @@
 // fact. What `ensure` may do is re-MEASURE: restamp `status` where a scope has
 // moved (or settled), and say which scopes owe a fresh observation. `stale`
 // means re-observe it, and never means false.
+import { MANY, listed } from "../portable.mjs";
+
 export const DECISIONS = [
   {
     name: "BLOCKED_SOURCE",
@@ -39,7 +41,7 @@ export const DECISIONS = [
     name: "REVALIDATE",
     restamps: true,
     when: (f) => f.moved.length > 0,
-    say: (f) => `${f.moved.length} scope(s) moved or cannot be settled: ${f.moved.join(", ")} — the facts over them are marked; re-observe those and nothing else`,
+    say: (f) => `${f.moved.length} scope(s) moved or cannot be settled: ${listed(f.moved, MANY)} — the facts over them are marked; re-observe those and nothing else`,
   },
   {
     name: "CURRENT",

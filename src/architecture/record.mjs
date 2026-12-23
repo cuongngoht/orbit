@@ -49,7 +49,7 @@ export function trackedSet(files) {
   return all;
 }
 
-const dirsOf = (f) => f.split("/").slice(0, -1).map((_, i, parts) => parts.slice(0, i + 1).join("/"));
+export const dirsOf = (f) => f.split("/").slice(0, -1).map((_, i, parts) => parts.slice(0, i + 1).join("/"));
 
 export function judge(candidates, world) {
   const rows = candidates.map((c) => (c.why ? c : weighed(c, world)));

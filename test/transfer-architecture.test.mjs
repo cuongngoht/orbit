@@ -277,24 +277,72 @@ test("a relation naming a part nobody described is kept, and says which part is 
 
 // ---- what `architecture ensure` does next ----
 
-test("after importing a scanned project, `ensure` reads nothing; once a scope moves it re-reads that one alone", () => {
+//
+// Having read a project is true of a machine, so no package says it of another one: not by what it holds, and not by what
+// it says of itself.
+
+// A rule no scan derives: what a session wrote down, and nothing here would ever read again for itself.
+const RULE = { ...BILLING, kind: "convention", key: "one-invoice-one-file", statement: "One invoice is one file" };
+
+const next = (c) => decide(ensureFacts(c, []));
+
+const looked = (c) => (printed(() => ensure(c, [])), next(c));
+
+test("an import never passes for a reading: a checkout nothing here has scanned gets its first scan, before it and after it", () => {
   const [a, b] = [computer(TREE, [ORDERS, BILLING]), computer()];
-  assert.equal(decide(ensureFacts(b, [])).name, "BOOTSTRAP");
-  brought(b.providers, sent(packed(a.providers)));
-  assert.equal(decide(ensureFacts(b, [])).name, "CURRENT");
-  b.source.write("src/orders/create.mjs", "export const create = () => 42;");
-  const next = ensureFacts(b, []);
-  assert.deepEqual([decide(next).name, next.moved], ["INCREMENTAL", ["src/orders"]]);
+  const { undo } = brought(b.providers, sent(packed(a.providers)));
+  assert.equal(b.arch.model().model, null, "it wrote facts, and nothing about what was read here");
+  assert.deepEqual([next(b).name, next(b).scan], ["BOOTSTRAP", "all"]);
+  assert.match(next(b).say, /^nothing here has scanned this project yet .*The 2 fact\(s\) from another machine stay as they are marked/);
+  assert.match(printed(() => diff(b)), /^nothing here has scanned this project yet .*\n\n +fresh +src\/orders .*unchanged\n +fresh +src\/billing .*unchanged\n\n2 of 2 fact/);
+  undo();
+  assert.deepEqual([next(b).name, next(b).scan], ["BOOTSTRAP", "all"], "taken back, nothing of it stands in for a scan either");
 });
 
-test("a project nobody had scanned, or a package that wrote nothing, still gets its first scan here", () => {
-  const a = computer(TREE);
-  a.arch.save(makeFact(ORDERS));
-  const [b, c] = [computer(), computer({ "README.md": "x" })];
+test("the first scan is this machine's own: taking the import back afterwards leaves all of it, and only it", () => {
+  const [a, b, alone] = [computer(TREE, [ORDERS, BILLING, RULE]), computer(), computer()];
+  const { undo } = brought(b.providers, sent(packed(a.providers)));
+  assert.equal(looked(b).name, "CURRENT");
+  assert.ok(b.arch.find(idOf(RULE)), "what no scan derives is still here, still another machine's word");
+  undo();
+  looked(alone);
+  assert.deepEqual(b.arch.all().map((f) => [f.id, f.source, f.statement]).sort(), alone.arch.all().map((f) => [f.id, f.source, f.statement]).sort());
+  assert.equal(next(b).name, "CURRENT");
+});
+
+test("where this project was scanned, an import makes `ensure` read what moved since, once, and nothing else", () => {
+  const [a, b] = [computer(TREE, [ORDERS, RULE]), computer(TREE, [ORDERS])];
   brought(b.providers, sent(packed(a.providers)));
-  assert.equal(decide(ensureFacts(b, [])).scan, "all", "facts without a state beside them are read around, never trusted as a scan");
-  brought(c.providers, sent(packed(computer(TREE, [ORDERS]).providers)));
-  assert.equal(decide(ensureFacts(c, [])).name, "BOOTSTRAP");
+  assert.equal(next(b).name, "CURRENT", "what it was read from there is what is here");
+  b.source.write("src/billing/invoice.mjs", "export const invoice = () => 42;");
+  assert.deepEqual([next(b).name, ensureFacts(b, []).moved], ["INCREMENTAL", ["src/billing"]]);
+  const after = looked(b);
+  assert.equal(after.name, "CURRENT", "looked at once, there is nothing to go back for");
+  assert.match(after.say, /and 1 from another machine say what was there before it moved/);
+  assert.equal(factState(b.arch.find(idOf(RULE)), ensureFacts(b, []).scopes), "stale", "and the look does not make it true again");
+});
+
+test("a path nothing says the hash of is looked at once, and one that is gone here not at all", () => {
+  const unmeasured = computer(TREE);
+  unmeasured.arch.save(makeFact(RULE));
+  const [b, c] = [computer(TREE, [ORDERS]), computer(TREE, [ORDERS])];
+  brought(b.providers, sent(packed(unmeasured.providers)));
+  assert.deepEqual([next(b).name, looked(b).name], ["INCREMENTAL", "CURRENT"]);
+  assert.equal(factState(b.arch.find(idOf(RULE)), ensureFacts(b, []).scopes), "unknown", "still nobody's to vouch for");
+  brought(c.providers, sent(packed(computer(TREE, [RULE]).providers)));
+  c.source.remove("src/billing/invoice.mjs");
+  assert.equal(next(c).name, "CURRENT");
+  assert.match(next(c).say, /and 1 from another machine say what was there before it moved/);
+});
+
+test("a hash a package brought never dates a fact of this machine's own: it would vouch for a reading nobody here made", () => {
+  const b = computer();
+  b.arch.save(makeFact(ORDERS));
+  b.arch.setModel(b.arch.emptyModel("2026-12-01T00:00:00.000Z"));
+  brought(b.providers, sent(packed(computer(TREE, [{ ...ORDERS, kind: "convention", key: "src/orders" }, BILLING]).providers)));
+  const { scopes, moved } = ensureFacts(b, []);
+  assert.deepEqual([scopes["src/orders"].state, scopes["src/billing"].state, moved], ["unknown", "fresh", ["src/orders"]]);
+  assert.deepEqual(b.arch.model().model.scopes, {});
 });
 
 test("a scan here takes a fact over: what this machine reads itself replaces what it was told", () => {
@@ -311,25 +359,17 @@ test("a scan here takes a fact over: what this machine reads itself replaces wha
   assert.doesNotMatch(printed(() => diff(b)), /another machine/);
 });
 
-test("a baseline is never left for a scope this machine's own fact cites: it would vouch for a reading nobody made", () => {
-  const b = computer();
-  b.arch.save(makeFact(ORDERS));
-  b.arch.setModel(b.arch.emptyModel("2026-12-01T00:00:00.000Z"));
-  brought(b.providers, sent(packed(computer(TREE, [{ ...ORDERS, kind: "convention", key: "src/orders" }, BILLING]).providers)));
-  assert.deepEqual(Object.keys(b.arch.model().model.scopes), ["src/billing"]);
-});
-
 // ---- taking it back ----
 
-test("35: taking an import back leaves the room as it was found, baselines and all", () => {
-  const empty = computer();
-  const [a, scanned] = [computer(TREE, [ORDERS, BILLING]), computer(TREE, [ORDERS])];
-  const doc = sent(packed(a.providers));
-  assert.equal(brought(empty.providers, doc).undo().every((r) => r.reverted), true);
-  assert.deepEqual([empty.arch.all(), empty.arch.model().model], [[], null]);
-  const [facts, model] = [JSON.stringify(scanned.arch.all()), JSON.stringify(scanned.arch.model())];
-  brought(scanned.providers, doc).undo();
-  assert.deepEqual([JSON.stringify(scanned.arch.all()), JSON.stringify(scanned.arch.model())], [facts, model]);
+test("35: taking an import back leaves the room as it was found, to the byte", () => {
+  const doc = sent(packed(computer(TREE, [ORDERS, BILLING]).providers));
+  for (const c of [computer(), computer(TREE, [ORDERS]), computer(TREE, [{ ...ORDERS, statement: "Orders live here" }, RULE])]) {
+    const was = contents(c);
+    const { undo } = brought(c.providers, doc);
+    assert.notEqual(contents(c), was);
+    assert.equal(undo().every((r) => r.reverted), true);
+    assert.equal(contents(c), was);
+  }
 });
 
 test("36: a fact this machine read again after the import is this machine's, and is not taken back", () => {
@@ -347,7 +387,7 @@ test("34: a fact that changed between the look and the write is kept, and never 
   const [a, b] = [computer(TREE, [ORDERS]), computer()];
   const plan = planFor(b.providers, sent(packed(a.providers)));
   read(b, [{ ...ORDERS, statement: "somebody here got there first" }]);
-  const [result] = b.providers[0].apply(plan.rows.map((r) => ({ ...r, value: r.entry.value, origin: r.entry.origin })), { package: plan.package, now: "2026-12-23T00:00:00.000Z", meta: {} });
+  const [result] = b.providers[0].apply(plan.rows.map((r) => ({ ...r, value: r.entry.value, origin: r.entry.origin })), { package: plan.package, now: "2026-12-23T00:00:00.000Z" });
   assert.match(result.kept, /changed here while this was running/);
   assert.equal(b.arch.find(idOf(ORDERS)).statement, "somebody here got there first");
 });
@@ -388,7 +428,7 @@ test("one damaged after the look is not written over either", () => {
   const file = `${b.arch.paths.facts}/${row.id}.json`;
   b.io.write(file, "{ torn");
   const [provider] = b.providers;
-  const [left] = provider.apply([{ ...row, value: ORDERS, origin: { scopes: {} } }], { package: doc.packageId, operation: "trf-000000000000", now: "2026-12-23T00:00:00.000Z", meta: {} });
+  const [left] = provider.apply([{ ...row, value: ORDERS, origin: { scopes: {} } }], { package: doc.packageId, operation: "trf-000000000000", now: "2026-12-23T00:00:00.000Z" });
   assert.match(left.kept, /changed/);
   assert.equal(b.io.read(file), "{ torn");
 });

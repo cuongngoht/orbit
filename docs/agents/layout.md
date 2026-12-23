@@ -168,7 +168,8 @@ src/architecture/  what this project IS, as evidence-backed facts kept beside th
                roles read off src/topology/vocabulary.mjs, other subjects joined by id at the composition root
                -- never a second store; views/graph.mjs is `architecture graph [--json]`.
                transfer.mjs (0.7.0) the facts' side of a transfer: one that arrives lands `imported` and
-               `possible`, held to the hashes it was read from, and moves no baseline a scan here took
+               `possible`, held to the hashes it was read from; it writes no baseline, so a checkout nothing here has
+               scanned still gets its first scan, and a path only such facts cite is read again only when it moves
 src/topology/  (0.1.0, ADR 0033) a LEAF architecture and qa both read: vocab.mjs the STRUCTURAL roles (node
                roles, relation roles, MEANINGS, BOUNDARIES) · vocabulary.mjs the NAMES, layered plugin
                (catalog/topology.json, catalog/semantics.json) → organisation → project; an id nobody declared

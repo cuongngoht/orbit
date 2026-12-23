@@ -13,10 +13,12 @@ import { dirname, join } from "node:path";
 import { test } from "node:test";
 import { ANALYZERS } from "../src/architecture/analyzers/index.mjs";
 import { CONVENTION_SCOPES } from "../src/architecture/analyzers/shape.mjs";
+import { scan } from "../src/architecture/scan.mjs";
 import { createArchitecture } from "../src/architecture/store.mjs";
 import { ensure } from "../src/architecture/views/ensure.mjs";
 import { createSourceTree } from "../src/frontend/composite.mjs";
 import { realIo } from "../src/store/io.mjs";
+import { memorySource } from "./fakes/source.mjs";
 import { sealed } from "./home.mjs";
 
 const GIT_ENV = { GIT_AUTHOR_NAME: "t", GIT_AUTHOR_EMAIL: "t@orbit.invalid", GIT_COMMITTER_NAME: "t", GIT_COMMITTER_EMAIL: "t@orbit.invalid" };
@@ -127,4 +129,15 @@ test("an incremental look opens only files under the scopes that moved", (t) => 
   opened.length = 0;
   assert.equal(looked(ctx), "INCREMENTAL");
   assert.deepEqual(opened, ["lib/package.json"], "only the manifest that moved is opened again");
+});
+
+// What a look is narrowed to, asked of a tree in memory: which manifests it opened. A path is in a scope when it is the
+// scope or lies under it, and `.` is the whole tree -- worked out from the path, so thousands of scopes cost a file no
+// more than two do (0.7.0: a transfer may bring as many as there are files).
+test("an incremental look opens exactly what lies under the scopes that moved, however many those are", () => {
+  const files = Object.fromEntries(["package.json", ...["a", "a/b", "a/bc", "ab", "a/b/c", "d/e"].map((dir) => `${dir}/package.json`)].map((path) => [path, "{}"]));
+  const opened = (scopes) => ((source) => (scan({ source }, { scan: "scopes" }, { scopes }), [...new Set(source.calls.paths)].sort()))(memorySource(files));
+  const under = (scopes) => Object.keys(files).filter((p) => scopes.some((s) => s === "." || p === s || p.startsWith(`${s}/`))).sort();
+  for (const scopes of [["a"], ["a/b"], ["ab", "d"], ["package.json"], ["a/b/package.json"], ["."], ["nowhere"], [], ["a/", "/a", "a/b/c/package"], Object.keys(files)]) assert.deepEqual(opened(scopes), under(scopes), JSON.stringify(scopes));
+  assert.deepEqual(opened(Array.from({ length: 200000 }, (_, i) => `gone/${i}`)), []);
 });

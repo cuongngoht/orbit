@@ -389,7 +389,7 @@ createdAt · engine            when, and by which version of Orbit
 project                       who it is about: a digest of the remote or the declared id, the first commits, the branch (unless it
                               is called after its author), the commit
 selection                     what was asked for, of what is there
-categories.<name>             { schemaVersion, meta, entries: [{ id, digest, value, origin }] }
+categories.<name>             { schemaVersion, entries: [{ id, digest, value, origin }] }
 manifest                      counts · what the destination has to bring itself · what stayed behind, by reason
 integrity                     sha256 · contentDigest · fileDigest · encryption: none · signature: none
 ```
@@ -472,7 +472,9 @@ A refusal says what is wrong, writes nothing, and where there is a way on it end
 | *is missing or damaged, so nothing about it can be finished or taken back* | a file of that transfer was changed or lost | it is left as it is. What it wrote stays until its owners' own commands change it |
 
 **"The import says STALE for everything."** The checkout is on another commit than the machine that exported. The facts
-are in, and marked. `node cli/architecture.mjs ensure` reads again only what moved.
+are in, and marked. `node cli/architecture.mjs ensure` reads this checkout for itself: all of it, once, where nothing here
+has scanned it yet, and from then on only what moved. What it finds becomes this machine's own; what only the other
+machine knew stays marked.
 
 **"A claim is MISSING_EVIDENCE."** It cites a file this branch does not track. Check out the branch it was made on (the
 preview names it) and import again, or leave it.

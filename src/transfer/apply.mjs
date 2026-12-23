@@ -33,11 +33,9 @@ import { LIMITS, TRANSFER } from "./vocab.mjs";
 
 // How many records a batch holds is what the transfer was opened with, whatever this engine would cut one into now: the
 // journal names its batches, and a name has to mean the same records to whoever finishes it.
-const runOf = (t, providers, id, { doc, rows, fold, resumed = false }) => ({ t, id, doc, rows, fold, resumed, size: t.size(id), batches: batchesOf(providers, rows, doc, fold.first.batch), by: byOf(id, fold.first, doc) });
-
-// What its owners are told of the import a record belongs to. The moment is the one it was opened at, whoever finishes it
-// and whenever: a record read back is compared with what THIS import writes, to the letter.
-const byOf = (id, opened, doc) => (provider) => ({ package: opened.package, operation: id, now: opened.now, meta: doc?.categories[provider.category]?.meta ?? {} });
+// What its owners are told of the import a record belongs to is the same whoever finishes it and whenever, the moment it
+// was opened at included: a record read back is compared with what THIS import writes, to the letter.
+const runOf = (t, providers, id, { doc, rows, fold, resumed = false }) => ({ t, id, doc, rows, fold, resumed, size: t.size(id), batches: batchesOf(providers, rows, doc, fold.first.batch), by: { package: fold.first.package, operation: id, now: fold.first.now } });
 
 function batchesOf(providers, rows, doc, size) {
   const acted = rows.filter((r) => r.action);
@@ -181,30 +179,27 @@ function foundIn(run, batch) {
   batch.provider.recover?.(batch.steps.map((s) => s.id));
   const { images } = batchIn(run, batch);
   const steps = batch.steps.map((s) => ({ ...s, image: images.get(s.id) ?? null }));
-  return new Map(batch.provider.verify(steps, run.by(batch.provider)).filter((v) => v.stands).map((v) => [v.id, { id: v.id, after: v.revision }]));
+  return new Map(batch.provider.verify(steps, run.by).filter((v) => v.stands).map((v) => [v.id, { id: v.id, after: v.revision }]));
 }
 
 function resultsOf(run, batch, there) {
   const rest = batch.steps.filter((s) => !there.has(s.id));
-  const wrote = new Map((rest.length ? batch.provider.apply(rest, run.by(batch.provider)) : []).map((r) => [r.id, r]));
+  const wrote = new Map((rest.length ? batch.provider.apply(rest, run.by) : []).map((r) => [r.id, r]));
   return batch.steps.map((s) => there.get(s.id) ?? wrote.get(s.id));
 }
 
-// What each owner keeps ABOUT its records comes after all of them, and then every one is read back from where it stands:
-// what an import says it wrote is what is there.
+// Every record is read back from where it stands, once all of them are written: what an import says it wrote is what is
+// there.
 function concluded(run) {
   goingOn(run);
-  if (run.fold.lines.has("finished")) return;
-  const parts = partsOf(run);
-  for (const { provider, steps } of parts) provider.applied?.(steps, run.by(provider));
-  stillGoing(run, parts);
+  if (!run.fold.lines.has("finished")) ended(run, { stood: Object.fromEntries(partsOf(run).map(({ provider, steps }) => [provider.category, provider.verify(steps, run.by).filter((v) => v.stands).length])) });
 }
 
-function stillGoing(run, parts) {
+// Reading them back takes its time too, and another session may have begun to take it back meanwhile.
+function ended(run, record) {
   caughtUp(run);
-  if (!stageOf(run.fold).forward) for (const { provider, steps } of parts) provider.reverted?.(steps, run.by(provider));
   goingOn(run);
-  closed(run, "finished", { stood: Object.fromEntries(parts.map(({ provider, steps }) => [provider.category, provider.verify(steps, run.by(provider)).filter((v) => v.stands).length])) });
+  closed(run, "finished", record);
 }
 
 function closed(run, kind, record) {
@@ -261,14 +256,9 @@ function reverted(run, batch) {
 
 function takenOut(run, batch) {
   const steps = writtenBy(run.fold, batch);
-  said(run, "reverted", { batch: batch.name, results: steps.length ? batch.provider.revert(steps, run.by(batch.provider)) : [] });
+  said(run, "reverted", { batch: batch.name, results: steps.length ? batch.provider.revert(steps, run.by) : [] });
 }
 
 function over(run) {
-  if (run.fold.lines.has("rolled-back")) return;
-  const gone = goneIn(run);
-  for (const { provider, steps } of partsOf(run).reverse()) provider.reverted?.(steps.filter((s) => gone.get(provider).has(s.id)), run.by(provider));
-  closed(run, "rolled-back", {});
+  if (!run.fold.lines.has("rolled-back")) closed(run, "rolled-back", {});
 }
-
-const goneIn = (run) => new Map(partsOf(run).map(({ provider }) => [provider, new Set(run.batches.filter((b) => b.provider === provider).flatMap((b) => batchIn(run, b).reverted ?? []).filter((r) => r.reverted).map((r) => r.id))]));

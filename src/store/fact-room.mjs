@@ -82,9 +82,6 @@ function removeFact(c, id) {
 const stateApi = (c) => ({
   model: () => readModel(c),
   setModel: (m) => saveModel(c, m),
-  // Back to "nothing has scanned this project": what taking back the import that made the state file has to leave, since
-  // a state with no fact beside it would say this project was read and found empty.
-  dropModel: () => withLock(c.paths.state, () => c.io.removeFile(c.paths.model), c.io),
   emptyModel: (now) => c.empty(now),
 });
 

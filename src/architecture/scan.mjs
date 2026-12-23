@@ -16,6 +16,7 @@
 // eight facts a fixture has, and unusable on a repository with two hundred.
 import { ANALYZERS, analyseWith, analyzersReading } from "./analyzers/index.mjs";
 import { makeFact } from "./model.mjs";
+import { dirsOf } from "./record.mjs";
 import { measure } from "../freshness.mjs";
 import { shape } from "./analyzers/shape.mjs";
 
@@ -94,12 +95,14 @@ function stamp(raw, scopes, commit, now) {
 function narrowed(files, decision, opts) {
   if (files === null) return null;
   if (decision.scan !== "scopes") return files;
-  return files.filter((f) => (opts.scopes ?? []).some((s) => under(f, s)));
+  return ((scopes) => files.filter((f) => under(f, scopes)))(new Set(opts.scopes ?? []));
 }
 
 // The same reading of a scope the source port uses, including `.` meaning the
 // whole tree. Two spellings of "is this path in that scope" would be two answers.
-const under = (p, s) => s === "." || s === "" || p === s || p.startsWith(`${s}/`);
+// Asked of the file and the folders above it, so what a file costs is its depth
+// and never how many scopes moved.
+const under = (p, scopes) => [".", "", p].some((s) => scopes.has(s)) || dirsOf(p).some((d) => scopes.has(d));
 
 // What the scan recorded about the tree, for the NEXT decision to compare
 // against: one hash per scope any fact names. Folded into whatever the previous

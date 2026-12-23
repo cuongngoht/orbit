@@ -80,8 +80,17 @@ order, saying what they said.
 
 `origin.scopes` carries what each cited path hashed to when the record was read, and `src/freshness.mjs` holds an imported
 record to that rather than to this store's baseline. An imported fact is therefore *fresh*, *stale* or *unknown* the
-moment it lands, with no scan; it stays so through any number of local ones; and `architecture ensure` afterwards reads
-again only what moved. A baseline is written only for a path this store has none for.
+moment it lands, with no scan, and stays so through any number of local ones.
+
+**An import writes no baseline, so it never passes for a reading.** That a project was scanned is true of a machine. The
+first version of this carried it over: a package said whether its machine had scanned, and the import left that machine's
+hashes where a scan leaves its own, so that the next `architecture ensure` would read nothing. An independent review took
+that apart. One forged fact and that one word, and a checkout nobody here had ever read was CURRENT. A rollback could not
+tell whose state it was taking away. And a folder the package knew nothing of was never looked for. What it saved was
+half a second, once: a whole scan of 10,000 files takes 0.6, and reading one folder in forty again takes as long, since
+the listing is read whole either way. So a checkout nothing here has scanned gets its first scan, and what that finds for
+itself becomes this machine's own. After it, a path that only a package's facts cite is held to the hash it came with:
+`ensure` looks there once when it has moved, and not at all while it has not (`src/architecture/facts.mjs`).
 
 ### The engine carries; the owners decide
 

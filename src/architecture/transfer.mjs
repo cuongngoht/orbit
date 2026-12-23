@@ -10,6 +10,10 @@
 // question at once, marked for what it is, and never passes for something this machine looked at. The next local scan
 // that derives the same fact simply writes its own over it, as it does over any fact of its own.
 //
+// Facts are ALL it brings. What this machine has read of the project is kept beside them, and no package has a word in
+// it: neither in what it says of itself nor in what it covers. A checkout nothing here has scanned still gets its first
+// scan (facts.mjs, ensure.mjs), and there is nothing about one to take back.
+//
 // What stays behind: a host's own memory of a session, and a fact with no evidence in the repository at all -- what this
 // engine can verify is read off THIS machine's stored project.json, and the destination reads its own.
 import { factState, measure } from "../freshness.mjs";
@@ -29,10 +33,10 @@ const revision = (fact) => revisionOf(fact, VOLATILE);
 
 export function architectureTransfer({ arch, source }) {
   const c = { arch, source, local: null };
-  return { category: "architecture", title: "Architecture facts", schemaVersion: 1, next: () => NEXT, reasons: REASONS, idOf: factId, ...leaving, ...arriving(c), list: () => listOf(c), meta: () => ({ scanned: c.arch.model().model !== null }) };
+  return { category: "architecture", title: "Architecture facts", schemaVersion: 1, next: () => NEXT, reasons: REASONS, idOf: factId, ...leaving, ...arriving(c), list: () => listOf(c) };
 }
 
-const NEXT = { run: "node <engine>/cli/architecture.mjs ensure", says: "says what of this architecture still holds here, and re-reads only what moved" };
+const NEXT = { run: "node <engine>/cli/architecture.mjs ensure", says: "reads this project itself if nothing here has yet, and only what moved if something has" };
 
 // ---- leaving -----------------------------------------------------------------------------------------------------
 
@@ -89,11 +93,9 @@ const arriving = (c) => ({
   compare: (entries) => compared(c, entries),
   plan: (row, action) => DECLINES[action]?.(row) ?? null,
   apply: (steps, by) => steps.map((s) => written(c, s, by)),
-  applied: (steps, by) => baselined(c, steps, by),
   images: (ids) => ids.map((id) => ({ id, image: c.arch.find(id) })),
   verify: (steps, by) => steps.map((s) => stood(s, c.arch.find(s.id), by)),
   revert: (steps) => steps.map((s) => reverted(c, s)),
-  reverted: (steps) => unbaselined(c, steps),
 });
 
 // A record made for the store carries what only a store may say; one that arrives saying it is not a fact's content.
@@ -163,37 +165,4 @@ function putBack(c, { id, image }) {
   if (image) c.arch.save(image);
   if (!image) c.arch.remove(id);
   return { id, reverted: true };
-}
-
-// ---- what the room keeps ABOUT its facts ----------------------------------------------------------------------------
-//
-// `architecture ensure` reads the whole tree when nothing has scanned it, and only what moved when something has. So an
-// import of a SCANNED project leaves the baselines the facts were read against, and the next `ensure` re-reads what
-// changed since and nothing else. Only where this store has none, and never for a scope a fact of its own cites: that
-// fact would read as fresh against a hash nobody here ever saw. Nor for one cited by what the import wrote over: put
-// back, that fact would find a baseline it never had.
-
-const hashesOf = (steps) => Object.fromEntries(steps.flatMap((s) => Object.entries(s.origin.scopes ?? {})).map(([s, hash]) => [s, { hash }]));
-
-const citedBy = (facts) => new Set(facts.flatMap((f) => f.scope ?? []));
-
-function baselined(c, steps, by) {
-  const { model } = c.arch.model();
-  const added = without(hashesOf(steps), citedBy([...c.arch.all().filter((f) => !isImported(f)), ...steps.map((s) => s.image).filter(Boolean)]));
-  if (!Object.keys(added).length || (!model && by.meta?.scanned !== true)) return;
-  const was = model ?? c.arch.emptyModel(by.now);
-  c.arch.setModel({ ...was, scopes: { ...added, ...was.scopes } });
-}
-
-const without = (scopes, taken) => Object.fromEntries(Object.entries(scopes).filter(([s]) => !taken.has(s)));
-
-// A baseline no fact cites has no reader. Taken back only while it is still the hash the package gave: one a local scan
-// has moved is that scan's. A model no scan ever wrote, left with none, was an import's to begin with -- and while it
-// stood, this project would never get its first scan.
-function unbaselined(c, steps) {
-  const [{ model }, cited, given] = [c.arch.model(), citedBy(c.arch.all()), hashesOf(steps)];
-  if (!model) return;
-  const scopes = Object.fromEntries(Object.entries(model.scopes).filter(([s, v]) => cited.has(s) || given[s]?.hash !== v.hash));
-  if (!Object.keys(scopes).length && model.commit === null) return c.arch.dropModel();
-  c.arch.setModel({ ...model, scopes });
 }

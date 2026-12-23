@@ -35,7 +35,7 @@ const FILE = "/in/project.orbit";
 function given(disk, records = EVERYTHING, { file = FILE, at } = {}) {
   const { providers, source } = ownersOn(diskOf());
   const readFrom = (value) => ({ scopes: Object.fromEntries((value.scope ?? value.evidence ?? []).map((s) => [s, source.fingerprints([s])[s].hash])) });
-  const doc = packageHolding(records.map(([category, value, origin]) => [providers.find((p) => p.category === category), value, origin ?? readFrom(value)]), { at, meta: { architecture: { scanned: true } } });
+  const doc = packageHolding(records.map(([category, value, origin]) => [providers.find((p) => p.category === category), value, origin ?? readFrom(value)]), { at });
   disk.write(file, packageText(doc));
   return doc;
 }
@@ -311,7 +311,7 @@ test("the guide and the skill explain each column a comparison prints, by the na
 test("a category this engine does not read is said, and never keeps the rest from being looked at", async () => {
   const disk = taught();
   const doc = structuredClone(given(disk));
-  const strange = sealed({ project: doc.project, selection: {}, categories: { ...doc.categories, architecture: { ...doc.categories.architecture, schemaVersion: 2 }, recipes: { schemaVersion: 1, meta: {}, entries: [] } }, createdAt: doc.createdAt, engine: "0.9.0" });
+  const strange = sealed({ project: doc.project, selection: {}, categories: { ...doc.categories, architecture: { ...doc.categories.architecture, schemaVersion: 2 }, recipes: { schemaVersion: 1, entries: [] } }, createdAt: doc.createdAt, engine: "0.9.0" });
   disk.write(FILE, packageText(strange));
   const { answer, says } = await asked(commandWorld(disk), "inspect", FILE);
   assert.deepEqual(answer.unread, [{ category: "architecture", schemaVersion: 2, reads: 1 }, { category: "recipes", schemaVersion: 1, reads: null }]);

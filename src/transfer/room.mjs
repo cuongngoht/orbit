@@ -4,7 +4,8 @@
 //   <storeRoot>/transfers/
 //     packages/<name>.orbit      what was exported here, unless a person named another place for it
 //     <trf-id>/journal.jsonl     append-only, and the transfer's ONLY state (src/transfer/journal.mjs)
-//     <trf-id>/plan.json         an import's decisions as they were made: every record's row, and no record's value
+//     <trf-id>/plan.json         an import's decisions as they were made: every record's row, and no record's value. What
+//                                an import that stopped is finished by, and nothing else is read off it but words to show
 //     <trf-id>/package.orbit     the package an import is bringing, for as long as it is not over
 //     .new-<trf-id>/             one being made
 //     .lock                      one writer at a time
@@ -22,7 +23,6 @@ import { moveRetried } from "../store/atomic.mjs";
 import { checkedId } from "../store/id.mjs";
 import { appendLine } from "../store/lines.mjs";
 import { withLock } from "../store/lock.mjs";
-import { refused } from "./guard.mjs";
 import { foldOf, isLine, stageOf } from "./journal.mjs";
 import { openPackage } from "./package.mjs";
 import { EXTENSION, JOURNAL_SCHEMA, LINES } from "./vocab.mjs";
@@ -67,9 +67,11 @@ const reading = (c) => ({
   // How long a journal is. Only ever longer: a writer that knows its own last length knows whether anybody else wrote.
   size: (id) => c.io.size(c.journal(id)) ?? 0,
   fold: (id) => ((lines) => Object.assign(foldOf(lines.filter(isLine)), { lost: lines.filter((l) => !isLine(l)).length }))(linesOf(c, id)),
+  // What only going ON with an import takes: the rows it was planned with, and the package it was bringing. Null for one that
+  // is gone or damaged, which is no error here: taking an import back needs neither.
   plan: (id) => planOf(c, id),
   stagedAt: (id) => (c.io.exists(c.staged(id)) ? c.staged(id) : null),
-  staged: (id) => (c.io.exists(c.staged(id)) ? openPackage(c.io, c.staged(id)) : null),
+  staged: (id) => stagedIn(c, id),
 });
 
 const idsIn = (c) => c.io.list(c.room).filter(isTransferId);
@@ -77,10 +79,11 @@ const idsIn = (c) => c.io.list(c.room).filter(isTransferId);
 // A line torn by a process that died writing it is dropped, and counted: what it would have said is asked again.
 const linesOf = (c, id) => String(c.io.read(c.journal(id)) ?? "").split("\n").filter(Boolean).map(parsed);
 
-function planOf(c, id) {
-  const plan = parsed(c.io.read(c.plan(id)));
-  if (plan?.schema !== PLAN_SCHEMA || !Array.isArray(plan.rows)) throw refused("TRANSFER_UNREADABLE", `the plan ${id} was made from is missing or damaged, so nothing about it can be finished or taken back — its files are left as they are`);
-  return plan;
+const planOf = (c, id) => ((plan) => (plan?.schema === PLAN_SCHEMA && Array.isArray(plan.rows) ? plan.rows : null))(parsed(c.io.read(c.plan(id))));
+
+function stagedIn(c, id) {
+  try { return openPackage(c.io, c.staged(id)); }
+  catch { return null; }
 }
 
 // ---- writing -----------------------------------------------------------------------------------------------------

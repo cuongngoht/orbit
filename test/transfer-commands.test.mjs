@@ -548,7 +548,8 @@ test("an account is what the journal says, and says so where the journal or the 
   const disk = diskOf();
   given(disk);
   const world = commandWorld(disk);
-  const { id } = (await asked(world, "import", FILE, "--apply")).answer.transfer;
+  const whole = (await asked(world, "import", FILE, "--apply")).answer.transfer;
+  const { id } = whole;
   const [plan, journal] = [`/store/transfers/${id}/plan.json`, `/store/transfers/${id}/journal.jsonl`];
   disk.append(journal, "{ torn by a crash\n");
   const torn = await asked(world, "status", id);
@@ -557,9 +558,9 @@ test("an account is what the journal says, and says so where the journal or the 
   const kept = disk.read(plan);
   disk.write(plan, "{ torn");
   const { answer, says } = await asked(world, "status", id);
-  assert.deepEqual([answer.stage, answer.came, answer.compared.length], ["IMPORTED", [], 6]);
-  assert.match(says, /DAMAGED[^]*the plan trf-[0-9a-f]{12} was made from is missing or damaged/);
-  assert.equal((await refusal(world, "rollback", id)).code, "TRANSFER_UNREADABLE");
+  const counted = (t) => t.came.map(({ category, wrote, stood, stands }) => [category, wrote, stood, stands]);
+  assert.deepEqual([answer.stage, counted(answer), answer.compared.length], ["IMPORTED", counted(whole), 6], "what it wrote is still known");
+  assert.match(says, /DAMAGED +what it was going to do can no longer be read, so this is its journal's word alone/);
   assert.equal(disk.read(plan), "{ torn", "and it is left as it is");
   disk.write(plan, kept);
   disk.write(journal, disk.read(journal).replace('"schema":1', '"schema":9'));
@@ -567,6 +568,51 @@ test("an account is what the journal says, and says so where the journal or the 
   assert.deepEqual([strange.answer.stage, strange.answer.kind, strange.answer.next], ["UNREADABLE", undefined, []]);
   assert.deepEqual((await asked(world, "history")).answer.transfers.map((t) => [t.stage, t.package]), [["UNREADABLE", undefined]]);
   assert.equal((await refusal(world, "rollback", id)).code, "TRANSFER_NOT_UNDONE");
+});
+
+// An import that takes minutes is looked at while it runs, or after it died: both are told how far it came, by what is in
+// the store and not by what it was going to be.
+test("33: an import that was cut short says how far it came: what is written, what was being written, and what it never reached", async () => {
+  const records = Array.from({ length: 450 }, (_, i) => ["architecture", module("orders", `Orders are placed here, reading ${i}`, { key: `src/orders/${i}` })]);
+  const [disk, other] = [diskOf(), diskOf()];
+  for (const d of [disk, other]) given(d, records);
+  const { io, life } = processOn(other);
+  await run(commandWorld(other, { io }), "import", FILE, "--apply");
+  await assert.rejects(run(commandWorld(disk, { io: processOn(disk, { dies: life.writes - 40 }).io }), "import", FILE, "--apply"));
+  later(disk);
+  const world = commandWorld(disk);
+  const here = ownersOn(disk).arch.all().length;
+  const [row] = (await asked(world, "history")).answer.transfers;
+  assert.deepEqual([row.stage, row.open, row.records], ["IMPORTING", true, 400]);
+  assert.match((await asked(world, "history")).says, /IMPORTING +pkg-[0-9a-f]{12} +400 so far/);
+  const { answer, says } = await asked(world, "status", row.id);
+  const [facts] = answer.came;
+  assert.deepEqual([facts.planned, facts.wrote, facts.unsettled, facts.unreached], [450, { add: 400 }, 50, 0]);
+  assert.ok(here > 400 && here < 450, `${here} are here`);
+  assert.match(says, /WROTE +Architecture facts: 400 added\n/);
+  assert.match(says, /CUT SHORT +Architecture facts: 50, being written when it stopped: some of them may be here/);
+  await asked(world, "import", row.id, "--apply");
+  assert.deepEqual((await asked(world, "history")).answer.transfers.map((t) => [t.stage, t.open, t.records]), [["IMPORTED", false, 450]]);
+});
+
+test("33, 35: an import that stopped and whose own files were damaged since holds nothing up: it is taken back, and the next one begins", async () => {
+  const other = "/in/other.orbit";
+  for (const [name, refused] of [["plan.json", "TRANSFER_UNREADABLE"], ["package.orbit", "PACKAGE_MISSING"]]) {
+    const disk = diskOf();
+    given(disk);
+    await assert.rejects(run(commandWorld(disk, { io: processOn(disk, { dies: 60 }).io }), "import", FILE, "--apply"));
+    later(disk);
+    given(disk, [["architecture", module("stock", "Stock is reserved here")]], { file: other });
+    const world = commandWorld(disk);
+    const [{ id }] = (await asked(world, "history")).answer.transfers;
+    disk.write(`/store/transfers/${id}/${name}`, "{ torn");
+    const held = await refusal(world, "import", other, "--apply");
+    assert.deepEqual([held.code, held.says.includes("finishes it"), held.says.includes(`rollback ${id} takes it back`)], ["TRANSFER_UNFINISHED", false, true], held.says);
+    assert.equal((await refusal(world, "import", id)).code, refused);
+    assert.deepEqual((await asked(world, "status", id)).answer.next.map((n) => n.run), [`node <engine>/cli/transfer.mjs rollback ${id}`], "nothing is offered that cannot be done");
+    assert.equal((await asked(world, "rollback", id)).answer.stage, "ROLLED_BACK");
+    assert.equal((await asked(world, "import", other, "--apply")).answer.state, "IMPORTED");
+  }
 });
 
 test("whoever has only the file is told which transfers it was already part of, the latest first", async () => {

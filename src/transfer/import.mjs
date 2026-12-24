@@ -13,7 +13,7 @@
 // offered or run for having been imported.
 import { personAct } from "../protected/authorize.mjs";
 import { accountOf, shownRow, titled, transfersOf } from "./account.mjs";
-import { goesOn, importedBy, unfinished, unfinishedIn, unknown, waysOut } from "./apply.mjs";
+import { goesOn, importedBy, unfinished, unfinishedIn, unknown, unplanned, waysOut } from "./apply.mjs";
 import { atHome } from "./export.mjs";
 import { refused } from "./guard.mjs";
 import { aboutOf, couldCross, crossingOf, crossingRefusal, projectOf, wayIn } from "./identity.mjs";
@@ -26,12 +26,11 @@ import { DEFAULT_STRATEGY, PLAINLY, TRANSFER, strategyRow } from "./vocab.mjs";
 
 // ---- the file ----------------------------------------------------------------------------------------------------------
 
-const received = (world, word) => described(world, world.files, world.at(word));
+const received = (world, word) => ((file) => described(world, openPackage(world.files, file), world.files.size(file)))(world.at(word));
 
-function described(world, io, file) {
-  const doc = openPackage(io, file);
+function described(world, doc, bytes) {
   const about = aboutOf(world.here, doc);
-  return { doc, about, said: { package: { id: doc.packageId, bytes: io.size(file), createdAt: doc.createdAt, engine: doc.engine, integrity: "VALID", ...PLAINLY, counts: doc.manifest.counts }, project: world.here && projectOf(world.here), about, needs: doc.manifest.requires.map((r) => ({ ...r, shipped: world.ships(r.capability) })) } };
+  return { doc, about, said: { package: { id: doc.packageId, bytes, createdAt: doc.createdAt, engine: doc.engine, integrity: "VALID", ...PLAINLY, counts: doc.manifest.counts }, project: world.here && projectOf(world.here), about, needs: doc.manifest.requires.map((r) => ({ ...r, shipped: world.ships(r.capability) })) } };
 }
 
 // ---- looking at it -----------------------------------------------------------------------------------------------------
@@ -90,16 +89,19 @@ export async function importing(world, request) {
 }
 
 const OVER = [
+  { code: "TRANSFER_UNREADABLE", when: ({ stage }) => stage.on === null, says: ({ id, stage }) => `${id}: ${stage.says}, so nothing of it can be gone on with — import the file itself again` },
   { code: "TRANSFER_OVER", when: ({ stage }) => !stage.open, says: ({ id, stage }) => `${id} is ${stage.says}, so there is nothing of it left to import` },
   { code: "TRANSFER_TAKEN_BACK", when: ({ stage }) => !stage.forward, says: ({ id, stage }) => `${id} is ${stage.says}, and an import that is being taken back never goes forward again: ${TRANSFER} rollback ${id} sees it through` },
-  { code: "PACKAGE_MISSING", when: ({ file }) => file === null, says: ({ id }) => `the package ${id} was bringing in is gone from here: import the file itself again, or take back what came of it with ${TRANSFER} rollback ${id}` },
+  { code: "TRANSFER_UNREADABLE", when: ({ rows }) => rows === null, says: ({ id }) => unplanned(id).message },
+  { code: "PACKAGE_MISSING", when: ({ doc }) => doc === null, says: ({ id }) => `the package ${id} was bringing in is gone from here, or damaged: import the file itself again, or take back what came of it with ${TRANSFER} rollback ${id}` },
 ];
 
 function stopped(world, t, id) {
-  const x = { id, stage: stageOf(t.exists(id) ? t.fold(id) : unknown(id)), file: t.stagedAt(id) };
+  const stage = stageOf(t.exists(id) ? t.fold(id) : unknown(id));
+  const x = { id, stage, ...(stage.open && stage.forward ? { rows: t.plan(id), doc: t.staged(id) } : {}) };
   const over = OVER.find((o) => o.when(x));
   if (over) throw refused(over.code, over.says(x));
-  return described(world, t.io, x.file);
+  return described(world, x.doc, t.io.size(t.stagedAt(id)));
 }
 
 // It is finished as it was planned when it began, whatever is asked for now: nobody is asked twice for one decision, and

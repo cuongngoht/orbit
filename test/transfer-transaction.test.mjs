@@ -70,17 +70,32 @@ const LATER = [
   ["lessons", told("Run it after the import", { notWhen: ["never"] })],
 ];
 
+// And what the same machine says of the same things later still.
+const LATEST = [
+  ["architecture", module("stock", "Stock is counted here"), readFrom],
+  ["knowledge", claim({ object: "mail.sent", because: "the mail goes out once the stock is held" }), readFrom],
+  ["skills", playbook(3), () => ({ version: "1.2.0" })],
+  ["engineering", practice("one-operation-one-file", "Each operation is a file named for what it does"), readFrom],
+  ["lessons", told("Seed the ledger first", { notWhen: ["on a shared database"] })],
+];
+
 const packageOf = (owners, records) => packageHolding(records.map(([category, value, origin]) => [by(owners, category), value, origin?.(owners, value) ?? {}]));
 
-// The machine an import arrives at: an earlier import in every room, and words of its own beside it.
-function destination() {
+// What a machine knows for itself, before anything was ever brought to it.
+function untouched() {
   const disk = diskOf();
   const owners = ownersOn(disk);
   owners.arch.save(makeFact(module("billing", "what this machine reads there itself"), { now: () => "2026-12-01T00:00:00.000Z", status: "fresh" }));
   ingest({ ...owners.world, now: () => "2026-12-02T00:00:00.000Z" }, [claim({ subject: "stock.reserved", relation: "made-with", object: "stock.table", evidence: ["src/stock/reserve.mjs"] })], { seenBy: { host: "laptop-b", at: "2026-12-02T00:00:00.000Z" } });
   practised(owners.building, [practice("errors-are-typed", "Errors here are strings")], { seenBy: { host: "laptop-b", at: "2026-12-02T00:00:00.000Z" } });
   owners.learn.save(makeLesson({ ...told("Run it after the import"), state: "validated" }, { now: () => "2026-12-02T00:00:00.000Z", host: "laptop-b" }));
-  carriedOut(disk, packageOf(owners, EARLIER), "preserve-local");
+  return disk;
+}
+
+// The machine an import arrives at: an earlier import in every room, and words of its own beside it.
+function destination() {
+  const disk = untouched();
+  carriedOut({ ...disk, now: () => "2026-12-20T09:00:00.000Z" }, packageOf(ownersOn(disk), EARLIER), "preserve-local");
   return disk;
 }
 
@@ -228,6 +243,129 @@ for (const strategy of ["preserve-local", "merge", "replace"]) {
     }
   });
 }
+
+// ---- 35: two imports, taken back in either order -------------------------------------------------------------------------
+//
+// Two packages from one project hold much the same records, so the later import writes over what the earlier one left. The
+// earlier one, taken back first, has to leave those alone: what stands there is not what it wrote. Once the later one goes
+// too, what IT found there is nobody's any more.
+
+const reasonsLeft = (io, id) => ((owners) => [...outcomesOf(owners.t.fold(id)).values()].flatMap((m) => [...m.values()].map((o) => o.stayed)).filter(Boolean))(ownersOn(io));
+
+for (const strategy of ["preserve-local", "merge", "replace"]) {
+  const alone = stands(untouched());
+  const before = destination();
+  const [earlier] = ownersOn(before).t.list();
+  const both = copyOf(before);
+  carriedOut(both, packageOf(ownersOn(before), LATER), strategy);
+  const later = newestOf(both, before);
+
+  test(`35: \`${strategy}\`, two imports taken back in either order leave every room as it was before the first of them`, () => {
+    for (const order of [[later, earlier], [earlier, later]]) {
+      const disk = copyOf(both);
+      const left = order.map((id) => (takenBack(disk, id), reasonsLeft(disk, id).length));
+      assert.deepEqual(stands(disk), alone, `${order}`);
+      assert.deepEqual(astray(disk), [], "and a journal says what the store does");
+      assert.equal(left[0] > 0, order[0] === earlier, "the earlier one, taken back first, has to leave what the later one wrote over");
+      assert.deepEqual(order.flatMap((id) => reasonsLeft(disk, id)), [], "and once both are gone neither says that anything of it is still here");
+    }
+  });
+
+  test(`33, 35: \`${strategy}\`, the later of the two killed at any write while it is taken back last, is taken back whole by the next one`, () => {
+    const one = copyOf(both);
+    takenBack(one, earlier);
+    const back = (io) => takenBack(io, later);
+    for (const death of deaths(lifeOf(one, back))) {
+      const { disk } = cutShort(one, back, death);
+      const again = survived(() => back(disk));
+      assert.equal(again.error, undefined, `${death.at}: ${again.error?.stack}`);
+      assert.deepEqual([stands(disk), astray(disk)], [alone, []], death.at);
+      assert.deepEqual([earlier, later].flatMap((id) => reasonsLeft(disk, id)), [], death.at);
+    }
+  });
+}
+
+// The ids of the imports on a disk, in the order they were begun.
+const inOrder = (io) => ((t) => t.list().sort((a, b) => (t.fold(a).first.at < t.fold(b).first.at ? -1 : 1)))(ownersOn(io).t);
+
+test("35: of three imports of the same records, whichever are gone, what stands is what those that are not would have left", () => {
+  const disk = destination();
+  const next = (day, records) => carriedOut({ ...disk, now: () => `2026-12-${day}T09:00:00.000Z` }, packageOf(ownersOn(disk), records), "replace");
+  next(21, LATER);
+  next(22, LATEST);
+  const [first, second, third] = inOrder(disk);
+  const after = (...ids) => ((d) => (ids.forEach((id) => takenBack(d, id)), stands(d)))(copyOf(disk));
+  assert.deepEqual(after(first, third), after(third, first), "the second one stands in both");
+  const alone = stands(untouched());
+  for (const order of [[first, second, third], [first, third, second], [second, first, third], [second, third, first], [third, first, second], [third, second, first]]) assert.deepEqual(after(...order), alone, `${order.map((id) => [first, second, third].indexOf(id) + 1)}`);
+});
+
+// ---- 33, 35: its own files are damaged ---------------------------------------------------------------------------------------
+//
+// Going on needs what was planned and what was to be written; going back needs neither. So damage to either is no dead end.
+
+const fileOf = (io, id, name) => `${ownersOn(io).t.room}/${id}/${name}`;
+
+const damaged = (disk, file, text) => (text === null ? disk.removeFile(file) : disk.write(file, text));
+
+test("35: a finished import is taken back by its journal alone, whatever became of its plan", () => {
+  const before = destination();
+  const whole = copyOf(before);
+  carriedOut(whole, packageOf(ownersOn(before), LATER), "replace");
+  const id = newestOf(whole, before);
+  for (const text of ['{"schema":1,"rows":[', "{}", null]) {
+    const disk = copyOf(whole);
+    damaged(disk, fileOf(disk, id, "plan.json"), text);
+    takenBack(disk, id);
+    assert.deepEqual(stands(disk), stands(before), String(text));
+  }
+});
+
+// Every record by what it is known by, with all that is said of it.
+const everyRecord = (s) => new Map([...["facts", "claims", "gaps", "building", "lessons"].flatMap((room) => s[room].map((r) => [r.id, JSON.stringify(r)])), ...s.drafts.map(([id, files]) => [id, JSON.stringify(files)]), ...s.words.map(([, text]) => [JSON.parse(text).relations[0].id, text])]);
+
+const CANNOT_TELL = /nothing here shows whether the import wrote it/;
+
+test("33, 35: an import cut short with its plan or its package damaged is taken back at any point of it, says of which records it cannot tell, and leaves the way free", () => {
+  const before = destination();
+  const doc = packageOf(ownersOn(before), LATER);
+  const bring = (io) => carriedOut(io, doc, "preserve-local");
+  const [was, { writes }] = [everyRecord(stands(before)), lifeOf(before, bring)];
+  const tally = { refused: 0, untold: 0 };
+  for (const [i, [name, text]] of [["plan.json", '{"schema":1,"rows":['], ["plan.json", null], ["package.orbit", "{}"], ["package.orbit", null]].entries()) for (let dies = 3 + i; dies < writes; dies += 4) {
+    const { disk } = cutShort(before, bring, { dies, torn: false });
+    const id = newestOf(disk, before);
+    if (!id || unfinishedIn(ownersOn(disk).t) === null) continue;
+    damaged(disk, fileOf(disk, id, name), text);
+    if (name === "plan.json") assert.throws(() => bring(disk), (e) => (tally.refused += 1) && e.code === "TRANSFER_UNREADABLE" && e.message.includes(`rollback ${id}`) && !e.message.includes("finishes it"), `${name}, write ${dies}`);
+    const back = takenBack(disk, id);
+    const untold = [...outcomesOf(back.fold).values()].flatMap((m) => [...m.values()]).filter((o) => CANNOT_TELL.test(o.kept)).map((o) => o.id);
+    const other = [...everyRecord(stands(disk))].filter(([key, text]) => was.get(key) !== text).map(([key]) => key);
+    assert.deepEqual(other.filter((key) => !untold.includes(key)), [], `${name}, write ${dies}: what is left is what it said it could not tell`);
+    assert.ok(untold.length <= BATCH, "and that is one batch at most");
+    tally.untold += untold.length;
+    assert.equal(unfinishedIn(ownersOn(disk).t), null);
+    assert.equal(bring(disk).resumed, false, "the next one begins");
+  }
+  assert.ok(tally.refused > 10 && tally.untold > 10, JSON.stringify(tally));
+});
+
+test("35: where the journal no longer says what stood there before, nothing that did is deleted: what the plan shows was new goes, and the rest stays and is said to", () => {
+  const before = destination();
+  const disk = copyOf(before);
+  carriedOut(disk, packageOf(ownersOn(before), LATER), "replace");
+  const [id, was, here] = [newestOf(disk, before), everyRecord(stands(before)), stands(disk)];
+  const journal = fileOf(disk, id, "journal.jsonl");
+  disk.write(journal, disk.read(journal).split("\n").filter((l) => !l.includes('"kind":"intent"')).join("\n"));
+  const blind = copyOf(disk);
+  takenBack(disk, id);
+  assert.deepEqual([...everyRecord(stands(disk)).keys()].sort(), [...was.keys()].sort());
+  for (const [key, text] of everyRecord(stands(disk))) assert.equal(text, everyRecord(here).get(key), `${key} is as the import left it`);
+  assert.ok(reasonsLeft(disk, id).length > 5 && reasonsLeft(disk, id).every((says) => /no longer says what stood there before/.test(says)), reasonsLeft(disk, id)[0]);
+  damaged(blind, fileOf(blind, id, "plan.json"), null);
+  takenBack(blind, id);
+  assert.deepEqual(stands(blind), here, "and with neither to go by, nothing is touched");
+});
 
 // ---- 10: the same package again ------------------------------------------------------------------------------------------
 

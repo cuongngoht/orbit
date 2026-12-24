@@ -155,9 +155,9 @@ still what the plan saw: one that moved in between is left as it is, and named.
 
 ### One order lets it be finished, or taken back
 
-An import is a journal in `<store>/transfers/<trf-id>/`. Each batch is: *intent*, with what stood there before; the
-writes, each through its owner's door and only while its record is still what the plan saw; *done*, with what each was
-left as. A process that dies anywhere leaves a journal that says which batch was open, and the records say which of it was
+An import is a journal in `<store>/transfers/<trf-id>/`. Each batch is: *intent*, naming every record of it with what
+stood there before; the writes, each through its owner's door and only while its record is still what the plan saw;
+*done*, with what each was left as. A process that dies anywhere leaves a journal that says which batch was open, and the records say which of it was
 written: running it again reads those back and writes the rest. Two sessions share one import, and one that slept through
 its own lock finds out from the journal's length (`test/transfer-transaction.test.mjs`, which kills an import after every
 single write it makes, and half-way through each line it appends).
@@ -168,6 +168,17 @@ between the two, and was then rolled back, would leave a decision the next sessi
 
 A rollback is the same order backwards, and touches only a record that is still exactly as the import left it. It
 withdraws records from use; it does not erase the owners' append-only history.
+
+Two things about it were wrong at first, and an independent reading found both:
+
+- **Going back needs the journal alone.** It used to need the plan too, so one damaged file kept an unfinished import from
+  being finished *and* from being taken back, and with it every later import from beginning. Going on still needs the plan
+  and the package, because both say what is to be written; going back needs only what was, and the journal is what says it.
+- **What is put back is what stood before every import that is gone** (`src/transfer/beneath.mjs`). Two packages from one
+  project hold much the same records, so a later import writes over what an earlier one left. The earlier one, taken back
+  first, has to leave those. Putting them back when the later one goes too would strand them for good, and with them
+  whatever a person had let the earlier one replace. So a rollback looks beneath: where what it would put back is the
+  record of an import that is gone, it puts back what stood before that one.
 
 ### It is asked for in two words
 

@@ -19,7 +19,7 @@ const spelled = (file) => file.split("\\").join("/");
 
 const ENGINE = walk("src/transfer");
 
-const LEAVES = ["../constraints.mjs", "../engined.mjs", "../errors.mjs", "../hash.mjs", "../portable.mjs", "../printable.mjs", "../quote.mjs", "../scrub.mjs", "../tokens.mjs", "../learn/args.mjs", "../protected/authorize.mjs", "../project/boundary.mjs", "../store/atomic.mjs", "../store/lines.mjs", "../store/id.mjs", "../store/lock.mjs", "node:path", "node:crypto"];
+const LEAVES = ["../constraints.mjs", "../engined.mjs", "../errors.mjs", "../grouped.mjs", "../hash.mjs", "../portable.mjs", "../printable.mjs", "../quote.mjs", "../scrub.mjs", "../tokens.mjs", "../learn/args.mjs", "../protected/authorize.mjs", "../project/boundary.mjs", "../store/atomic.mjs", "../store/lines.mjs", "../store/id.mjs", "../store/lock.mjs", "node:path", "node:crypto"];
 
 const REACHES = /process\.|Date\.now\(|new Date\(|node:(fs|child_process|net|tls|http|https|http2|dns|os|vm|worker_threads|module)|fetch\(|eval\(|new Function\(|import\(/;
 

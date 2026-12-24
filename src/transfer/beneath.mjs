@@ -1,0 +1,47 @@
+// WHAT IS PUT BACK where one import had written over another (0.7.0, ADR 0066). Two packages from one project hold much the
+// same records, so a later import writes over what an earlier one left -- and the two may be taken back in any order.
+//
+// The earlier one, taken back first, has to leave such a record alone: what stands there is not what it wrote. When the
+// later one goes too, what IT found there is an import's that is gone, and putting that back would strand it: nothing would
+// ever take it out again, nor bring back what a person had it replace. So what is put back is what stood before the
+// EARLIER one, and so on down for as long as what lies beneath is an import that had to leave it.
+//
+//   beneath(t, run)            -> (category, outcomes) -> the same, each with what is to be put back as its `image`, and as
+//                                 `gone` the imports it had to look beneath: [{ transfer, batch }]
+//   sayingSo(t, run, went)     tells each of those that what it had to leave has gone with this one
+//
+// It is read off the journals alone. What an import left and what the next one found are one revision, and each owner says
+// both the same way; so an owner is asked nothing, and a record somebody here has touched in between is nobody's to take.
+import { groupedBy } from "../grouped.mjs";
+import { leastFirst, remembered } from "../portable.mjs";
+import { outcomesOf, stageOf } from "./journal.mjs";
+
+const begunAt = (id, fold) => `${fold.first?.at ?? ""} ${id}`;
+
+// A journal in another engine's shape says nothing here.
+function readIn(t, id) {
+  const fold = t.fold(id);
+  return { id, begun: begunAt(id, fold), outcomes: remembered(() => (stageOf(fold).on === null ? new Map() : outcomesOf(fold))) };
+}
+
+export function beneath(t, run) {
+  const read = remembered((key) => readIn(t, key.split(" ")[0]));
+  const earlier = () => t.list().map((id) => read(`${id} ${t.size(id)}`)).filter((e) => e.begun < begunAt(run.id, run.fold)).sort(leastFirst((e) => e.begun)).reverse();
+  return (category, outcomes) => ((below) => outcomes.map((o) => lookedBeneath({ ...o, gone: [] }, { run, category, below })))(outcomes.some((o) => o.before) ? earlier() : []);
+}
+
+// The last import before this one that left exactly what was found, and only when it had to leave it to this one.
+function lookedBeneath(o, { run, category, below }) {
+  const at = o.before ? below.findIndex((e) => theirs(e, category, o)?.after === o.before) : -1;
+  const left = at < 0 ? null : theirs(below[at], category, o);
+  if (!left || left.untold || !(left.stayed || left.with === run.id)) return o;
+  return lookedBeneath({ ...o, before: left.before, image: left.image, gone: [...o.gone, { transfer: below[at].id, batch: left.batch }] }, { run, category, below: below.slice(at + 1) });
+}
+
+const theirs = (earlier, category, { id }) => earlier.outcomes().get(category)?.get(id);
+
+// Said before this import says it of itself: whoever finishes a rollback that stops between the two finds it again.
+export function sayingSo(t, run, went) {
+  const told = groupedBy(went.flatMap((o) => o.gone.map((g) => ({ ...g, id: o.id }))), (g) => `${g.transfer} ${g.batch}`);
+  for (const rows of told.values()) t.append(rows[0].transfer, "reverted", { batch: rows[0].batch, results: rows.map(({ id }) => ({ id, reverted: true, with: run.id })) });
+}

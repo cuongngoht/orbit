@@ -208,6 +208,8 @@ const wroteLines = (came) => block("WROTE", came.filter((c) => Object.keys(c.wro
 
 const countLines = (name, came, field, says) => block(name, came.filter((c) => c[field]).map((c) => `${c.title}: ${many(c[field])}, ${says}`));
 
+const alongLines = (along) => block("ALONG", along.map((a) => `${many(a.records)} that ${a.transfer} had to leave here when it was taken back, because this import had written over them`));
+
 const alone = (r) => [`  ${r.label ? quote(r.label, 160) : r.id}`, `    ${r.why}`];
 
 const aloneLines = (name, came, field) => block(name, came.filter((c) => c[field].length).flatMap((c) => [`${c.title}: ${many(c[field].length)}`, ...some(c[field], 5, alone, (n) => `  … and ${many(n)} more — --json has every one`)]));
@@ -216,7 +218,7 @@ const cameFrom = (t) => [line("PACKAGE", `${t.package}${t.source.commit ? ` · f
 
 const ACCOUNTS = {
   export: (t) => [line("PACKAGE", `${t.package} · ${sizeOf(t.bytes)}`), line("FILE", `${t.path}${t.there ? "" : " — it is not there any more"}`), table("LEFT WITH", ["", "records"], Object.entries(t.counts))],
-  import: (t) => [cameFrom(t), t.damaged ? line("DAMAGED", t.damaged) : null, wroteLines(t.came), countLines("TAKEN BACK", t.came, "undone", "as before the import"), countLines("NOT REACHED", t.came, "unreached", "not written yet"), aloneLines("LEFT ALONE", t.came, "left"), aloneLines("STILL HERE", t.came, "stayed"), draftLines(t.drafts), reviewLines(t.review, titlesIn(t))],
+  import: (t) => [cameFrom(t), t.damaged ? line("DAMAGED", t.damaged) : null, wroteLines(t.came), countLines("TAKEN BACK", t.came, "undone", "as before the import"), alongLines(t.along), countLines("CUT SHORT", t.came, "unsettled", "being written when it stopped: some of them may be here"), countLines("NOT REACHED", t.came, "unreached", "not written"), aloneLines("LEFT ALONE", t.came, "left"), aloneLines("STILL HERE", t.came, "stayed"), draftLines(t.drafts), reviewLines(t.review, titlesIn(t))],
 };
 
 const begunAt = (at) => (at ? ` · begun ${at.slice(0, 16).replace("T", " ")} UTC` : "");
@@ -229,4 +231,6 @@ const RESUMED = "this finished an import that had stopped, as it was planned the
 
 export const sayImport = (x) => (x.transfer ? told([...accountLines(x.transfer), ...(x.resumed && x.state === "IMPORTED" ? [line("RESUMED", RESUMED)] : []), nextLines(x.next)]) : sayLook(x));
 
-export const sayHistory = (x) => told([x.transfers.length ? table("TRANSFERS", ["", "", "", "records"], x.transfers.map((t) => [`${t.id}  ${(t.at ?? "").slice(0, 16).replace("T", " ")}`, t.stage, t.package ?? "", t.records ?? "—"])) : line("TRANSFERS", "none yet: nothing was exported from this project, or imported into it")]);
+const written = (t) => (t.records === undefined ? "—" : `${many(t.records)}${t.open ? " so far" : ""}`);
+
+export const sayHistory = (x) => told([x.transfers.length ? table("TRANSFERS", ["", "", "", "records"], x.transfers.map((t) => [`${t.id}  ${(t.at ?? "").slice(0, 16).replace("T", " ")}`, t.stage, t.package ?? "", written(t)])) : line("TRANSFERS", "none yet: nothing was exported from this project, or imported into it")]);

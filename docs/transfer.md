@@ -324,12 +324,14 @@ An import writes in batches, and says in its own journal what it is about to wri
 goes to sleep, a full disk or a closed terminal leaves an import that **knows how far it got**:
 
 ```bash
-node <plugin-root>/cli/transfer.mjs history                       # IMPORTING — one that did not finish
+node <plugin-root>/cli/transfer.mjs history                       # IMPORTING, and how many records are in so far
 node <plugin-root>/cli/transfer.mjs import <trf-…> --apply        # finish it, as it was planned
 node <plugin-root>/cli/transfer.mjs rollback <trf-…>              # or take back what it wrote
 ```
 
-Until one of the two is done, no other import starts. Importing the same file again finishes it too.
+Until one of the two is done, no other import starts. Importing the same file again finishes it too. Finishing it takes
+its plan and its copy of the package; **taking it back takes its journal and nothing else**. So where one of the other two
+is damaged, `rollback` is still a way out, and the file can then be imported again.
 
 **Importing the same file twice** changes nothing: every record is already here, no session is counted, no playbook gets
 another version, and no second transfer is begun.
@@ -337,6 +339,10 @@ another version, and no second transfer is begun.
 **A rollback** takes back each record that is still exactly as the import left it. A record that somebody changed, a claim
 that a session here has since confirmed and a playbook that was registered since are **kept, and named**. It puts back what
 a `replace` or a refresh had replaced.
+
+Two imports can be taken back in **either order**. The later one wrote over some of what the earlier one brought, so the
+earlier one, taken back first, has to leave those. They go when the later one does (its account says so under ALONG), and
+what stands then is what stood before the earlier one.
 
 You have only the file, and not the `trf-…`? `inspect <file>` says under BEFORE which imports brought it in here, when,
 and whether they still stand.
@@ -469,7 +475,9 @@ A refusal says what is wrong, writes nothing, and where there is a way on it end
 | *is a symbolic link* · *is not a regular file* · *there is no such package* | the name is not the file's | name the file itself |
 | *that place is inside a repository* · *something else is already there* · *no place to write a package* | `--output` | name a folder outside every repository |
 | *there is not room for all of it* | the project would hold more claims or gaps than one project may | import part of it with `--only` |
-| *is missing or damaged, so nothing about it can be finished or taken back* | a file of that transfer was changed or lost | it is left as it is. What it wrote stays until its owners' own commands change it |
+| *is missing or damaged, so it cannot be finished* · *is gone from here, or damaged* | the plan of an unfinished import, or its copy of the package, was changed or lost | `rollback <trf-…>` takes back what came of it, and then the file can be imported again |
+| *what was planned, or the package itself, is gone or damaged, so nothing here shows whether the import wrote it* | the same, for the records it was writing when it stopped | they are left as they are: at most one batch of 200. Importing the file again shows which of them are here |
+| *its journal is not one this engine reads* | the journal of that transfer was changed or lost, or a newer Orbit wrote it | it is left as it is, and holds up no other import. What it wrote stays, marked as the other machine's word |
 
 **"The import says STALE for everything."** The checkout is on another commit than the machine that exported. The facts
 are in, and marked. `node cli/architecture.mjs ensure` reads this checkout for itself: all of it, once, where nothing here

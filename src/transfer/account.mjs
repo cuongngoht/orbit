@@ -1,11 +1,13 @@
 // WHAT A TRANSFER CAME TO, read back off what it left (0.7.0, ADR 0066): its journal, the plan it was made from, and what
 // the owners say of the records that stand. `import --apply` ends with it, `status` answers it later and a rollback reports
-// it, so no two of them can tell one story in two ways.
+// it, so no two of them can tell one story in two ways. The journal is what makes any of it true; what the plan adds is
+// what each record says, and which of them the import never came to.
 //
 //   historyOf(t)               every transfer of this project, in the order they were begun
 //   transfersOf(t, packageId)  those of one very package, the latest first
 //   accountOf(ports, id)       one of them -- `ports` is { t, providers, files }
 import { leastFirst } from "../portable.mjs";
+import { groupedBy } from "../grouped.mjs";
 import { unknown, waysOut } from "./apply.mjs";
 import { outcomesOf, stageOf } from "./journal.mjs";
 import { ACTIONS, TRANSFER } from "./vocab.mjs";
@@ -18,7 +20,15 @@ const readable = (stage) => stage.on !== null;
 
 export const historyOf = (t) => ({ transfers: t.list().map((id) => ((fold) => rowOf(id, fold, stageOf(fold)))(t.fold(id))).sort(leastFirst((r) => `${r.at ?? ""} ${r.id}`)) });
 
-const rowOf = (id, fold, stage) => ({ id, stage: stage.name, says: stage.says, at: fold.first?.at ?? null, ...(readable(stage) ? { package: fold.first.package, records: total(fold.first.kind === "exported" ? fold.first.counts : fold.lines.get("finished")?.stood) } : {}) });
+const rowOf = (id, fold, stage) => ({ id, stage: stage.name, says: stage.says, at: fold.first?.at ?? null, ...(readable(stage) ? { package: fold.first.package, open: stage.open, records: RECORDS[fold.first.kind](fold) } : {}) });
+
+const everyOutcome = (fold) => [...outcomesOf(fold)].flatMap(([category, became]) => [...became.values()].map((o) => ({ ...o, category })));
+
+// Those a file left with; those an import wrote, which for one that is not over is how far it has come.
+const RECORDS = {
+  exported: ({ first }) => total(first.counts),
+  opened: (fold) => everyOutcome(fold).filter((o) => o.after).length,
+};
 
 // Whoever has the file in hand knows neither its id nor the id of what brought it in.
 export const transfersOf = (t, packageId) => historyOf(t).transfers.filter((r) => r.package === packageId).reverse();
@@ -32,19 +42,15 @@ export function accountOf(ports, id) {
 
 const ABOUT = {
   exported: ({ files }, { fold: { first } }) => ({ kind: "export", package: first.package, path: first.path, there: files.kind(first.path) === "file", bytes: first.bytes, counts: first.counts, next: [] }),
-  opened: (ports, x) => imported(ports, { ...x, ...plannedIn(ports.t, x.id) }),
+  opened: (ports, x) => imported(ports, x, ports.t.plan(x.id)),
 };
 
-// The plan of an import, or why there is none to read: its journal still says how far it got.
-function plannedIn(t, id) {
-  try { return { rows: t.plan(id).rows, damaged: null }; }
-  catch (e) { return { rows: [], damaged: e.message }; }
-}
+const NO_PLAN = "what it was going to do can no longer be read, so this is its journal's word alone: the records it began to write, by their ids";
 
-function imported(ports, x) {
+function imported(ports, x, rows) {
   const { first } = x.fold;
-  const came = becameOf(ports.providers, x);
-  return { kind: "import", package: first.package, source: first.source ?? {}, match: first.match, strategy: first.strategy, damaged: x.damaged, compared: titled(ports.providers, first.counts), came, drafts: waitingIn(ports.providers, came), review: x.stage.forward ? x.rows.filter((r) => !r.action).map(shownRow) : [], next: nextOf(ports, x, came) };
+  const came = becameOf(ports.providers, x.fold, rows);
+  return { kind: "import", package: first.package, source: first.source ?? {}, match: first.match, strategy: first.strategy, damaged: rows ? null : NO_PLAN, compared: titled(ports.providers, first.counts), came, along: takenAlong(x.fold), drafts: waitingIn(ports.providers, came), review: x.stage.forward ? (rows ?? []).filter((r) => !r.action).map(shownRow) : [], next: nextOf(ports, x, came) };
 }
 
 const titleIn = (providers, category) => providers.find((p) => p.category === category)?.title ?? category;
@@ -59,6 +65,7 @@ export const shownRow = ({ category, id, label, state, says, action, why, here, 
 // In order, and the last always holds.
 const FATES = [
   { fate: "unreached", when: (o) => !o },
+  { fate: "unsettled", when: (o) => !o.settled },
   { fate: "left", when: (o) => o.after === null, why: (o) => o.kept },
   { fate: "undone", when: (o) => o.reverted },
   { fate: "stayed", when: (o) => o.stayed !== null, why: (o) => o.stayed },
@@ -67,15 +74,26 @@ const FATES = [
 
 const STANDS = ["written", "stayed"];
 
-function becameOf(providers, { fold, rows }) {
+// Every record something was to be done about, by the plan; or every one it began on, by the journal.
+function becameOf(providers, fold, planned) {
   const outcomes = outcomesOf(fold);
-  const fates = rows.filter((r) => r.action).map((r) => ((o) => ((f) => ({ category: r.category, id: r.id, label: r.label ?? null, action: r.action, fate: f.fate, why: f.why?.(o) ?? null }))(FATES.find((f) => f.when(o))))(outcomes.get(r.category)?.get(r.id)));
-  return [...new Set(fates.map((f) => f.category))].map((category) => summed(titleIn(providers, category), category, fates.filter((f) => f.category === category), fold.lines.get("finished")?.stood ?? {}));
+  const fates = (planned?.filter((r) => r.action) ?? everyOutcome(fold)).map((r) => fateOf(r, outcomes.get(r.category)?.get(r.id)));
+  return [...groupedBy(fates, (f) => f.category)].map(([category, rows]) => summed(titleIn(providers, category), category, rows, fold.lines.get("finished")?.stood ?? {}));
 }
 
-const named = (rows, fate) => rows.filter((r) => r.fate === fate).map(({ id, label, why }) => ({ id, label, why }));
+const fateOf = ({ category, id, label = null, action }, o) => ((f) => ({ category, id, label, action, fate: f.fate, why: f.why?.(o) ?? null }))(FATES.find((f) => f.when(o)));
 
-const summed = (title, category, rows, stood) => ({ category, title, planned: rows.length, wrote: Object.fromEntries(Object.keys(ACTIONS).map((action) => [action, rows.filter((r) => r.action === action && r.fate === "written").length]).filter(([, n]) => n)), stood: stood[category] ?? 0, stands: rows.filter((r) => STANDS.includes(r.fate)).map((r) => r.id), undone: rows.filter((r) => r.fate === "undone").length, unreached: rows.filter((r) => r.fate === "unreached").length, left: named(rows, "left"), stayed: named(rows, "stayed") });
+function summed(title, category, rows, stood) {
+  const by = groupedBy(rows, (r) => r.fate);
+  const count = (fate) => by.get(fate)?.length ?? 0;
+  const named = (fate) => (by.get(fate) ?? []).map(({ id, label, why }) => ({ id, label, why }));
+  return { category, title, planned: rows.length, wrote: wroteBy(by.get("written") ?? []), stood: stood[category] ?? 0, stands: rows.filter((r) => STANDS.includes(r.fate)).map((r) => r.id), undone: count("undone"), unreached: count("unreached"), unsettled: count("unsettled"), left: named("left"), stayed: named("stayed") };
+}
+
+const wroteBy = (written) => ((by) => Object.fromEntries(Object.keys(ACTIONS).filter((action) => by.has(action)).map((action) => [action, by.get(action).length])))(groupedBy(written, (r) => r.action));
+
+// What other imports had had to leave to this one, and has gone with it (src/transfer/beneath.mjs).
+const takenAlong = (fold) => [...groupedBy(everyOutcome(fold).flatMap((o) => o.past), (id) => id)].map(([transfer, records]) => ({ transfer, records: records.length }));
 
 // What each record that stands still waits for, from the owners that have something to say about it.
 const waitingIn = (providers, came) => providers.filter((p) => p.report).flatMap((p) => p.report(came.find((c) => c.category === p.category)?.stands ?? []));

@@ -315,7 +315,7 @@ test("the journal, played again, ends where the store does: an import, a session
 test("a rollback cut short and run again says the same, and a claim it had put back is not put back twice", () => {
   const b = computer({ host: "laptop-z" });
   const { run } = brought(b.providers, sent(packed(computer({ claims: [PLACED] }).providers)));
-  const steps = run.batches.flatMap((batch) => writtenBy(run.fold, batch));
+  const steps = run.batches.flatMap((batch) => writtenBy(run.fold, batch.name));
   assert.deepEqual(withdraw(b, steps, { operation: run.id }), [{ id: claimId(PLACED), reverted: true }]);
   const lines = b.know.journalLines().length;
   assert.deepEqual(withdraw(b, steps, { operation: run.id }), [{ id: claimId(PLACED), reverted: true }]);

@@ -127,7 +127,7 @@ export const MOVED = "it changed here while this was running";
 // put `step.image` back in its place.
 export function leftAlone(here, step, volatile = []) {
   if (revisionOf(here, volatile) === revisionOf(step.image ?? null, volatile)) return { id: step.id, reverted: true };
-  return revisionOf(here, volatile) === step.after ? null : { id: step.id, kept: "it was changed here after the import" };
+  return revisionOf(here, volatile) === step.after ? null : { id: step.id, kept: "it was changed here after the import: by somebody here, or by a later import that can be taken back too" };
 }
 
 // One question asked once, however many records ask it: `ask` answered from memory for a key it was asked before.

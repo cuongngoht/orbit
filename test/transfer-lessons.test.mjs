@@ -292,7 +292,7 @@ test("35, 36: taken back, each stands as it did before -- and one a person or a 
   const second = brought(b.providers, fromAnother(said(), saw()));
   promote(b.learn, [seenHere()], { head: HEAD });
   const undone = Object.fromEntries(second.undo().map((r) => [r.id, r.reverted ?? r.kept]));
-  assert.deepEqual(undone, { [said().id]: true, [saw().id]: "it was changed here after the import" });
+  assert.deepEqual([undone[said().id], /^it was changed here after the import/.test(undone[saw().id])], [true, true]);
   assert.equal(b.learn.find(saw().id).state, "validated");
 });
 

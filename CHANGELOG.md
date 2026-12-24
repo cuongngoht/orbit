@@ -39,8 +39,9 @@ who approved it, registrations, policies, credentials, sessions, absolute paths.
   the commit or the folder. Another project is refused. A fork, or a checkout with no remote, takes a person at a
   terminal who types the plan's id. Playbooks alone may cross, with `--reuse-skills`.
 - **Finished or taken back, never half.** An import keeps a journal and writes in batches. One cut short is finished by
-  asking again; `rollback` takes back what nobody has changed since, and names what it leaves. Held by killing a process
-  at every single write of an import and of a rollback.
+  asking again; `rollback` takes back what nobody has changed since, and names what it leaves. It needs the journal and no
+  other file, and two imports of the same records can be taken back in either order. Held by killing a process at every
+  single write of an import and of a rollback.
 - **A package is untrusted input.** Its size, depth, spelling, fields, paths and digests are checked before a word of it
   is believed. A record holding something shaped like a credential neither leaves nor lands, one whose text could pass for
   a line of Orbit's own is refused, and so is a playbook that looks like it is trying to take its reader over. The file is

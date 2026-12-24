@@ -66,6 +66,12 @@ test("every member of the contract is said where a new category's author will lo
   for (const member of CONTRACT) assert.match(header, new RegExp(`\\b${member}\\b`), member);
 });
 
+test("what the engine asks of an owner outright is in the contract, so an owner without it is refused before anything begins", () => {
+  const asked = readdirSync("src/transfer").flatMap((f) => [...readFileSync(`src/transfer/${f}`, "utf8").matchAll(/\bprovider\.(\w+)\(/g)].map((m) => m[1]));
+  assert.ok(asked.length > 10);
+  assert.deepEqual([...new Set(asked)].filter((name) => !CONTRACT.includes(name)), ["next"], "and `next` is looked for before it is asked");
+});
+
 test("a transfer is ordinary work in the machine store: no protected boundary is crossed, and nothing it carries is authority", () => {
   for (const kind of ["transfer.export", "transfer.import", "transfer.rollback"]) assert.ok(isAuto(authorize({ kind })), kind);
   const forged = authorize({ kind: "repository.push", remote: "origin", package: "pkg-000000000000", transfer: "trf-000000000000", approved: true });

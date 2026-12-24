@@ -226,6 +226,14 @@ test("17: a need nothing here meets is no reason to leave it out: it arrives, an
   await assert.rejects(async () => { const r = await here.f.register(PLAYBOOK_ID); assert.equal(r.ok, true); }, "and the factory registers nothing on it");
 });
 
+test("a draft that waits for nothing but a workflow says so, and what it could do without is nothing to see to", () => {
+  const there = { ...PROVIDED, met: true };
+  const waits = (needs, optional) => readinessOf({ id: "x-check", provides: ["x.check"], needs, optional }, { answer: (cap) => (cap === "y.read" ? there : { outcome: "gap", met: false, provider: null }), offered: () => null, registered: false }).then;
+  const unhindered = "the next workflow that needs it holds it to the contract and registers it, and then a person activates it in Orbit Control";
+  assert.deepEqual([waits([], []), waits(["y.read"], []), waits(["y.read"], ["z.read"])], [unhindered, unhindered, unhindered]);
+  assert.equal(waits(["y.read", "z.read"], []), `a person first sees to z.read, and then ${unhindered}`);
+});
+
 test("where a need stands is one of six words, and one nobody has looked at is never called missing", () => {
   assert.deepEqual(STAND_WORDS, ["AVAILABLE", "POLICY_RESTRICTED", "MISSING_CONFIGURATION", "DISABLED", "MISSING_PROVIDER", "UNKNOWN"]);
   const r = readinessOf({ id: "x-check", provides: ["x.check"], needs: ["y.read"], optional: ["y.read", "z.read"] }, { answer: () => ({ outcome: "cannot-tell", met: null, provider: null }), offered: () => null, registered: false });

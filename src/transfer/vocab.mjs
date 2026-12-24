@@ -88,8 +88,8 @@ export const LINES = Object.freeze({
 
 // The lines something else is done on the strength of, and could not be told of without: that a package is about to leave,
 // what is about to be written, and that the package it came from is not needed any more. Each is on the disk itself
-// before that is done. No other line is, nor is any record: sixty thousand of them would take minutes, and what a power
-// cut takes of them is looked for (src/transfer/apply.mjs).
+// before that is done. No other line is, nor is any record: waiting for each of sixty thousand took half a minute where it
+// was measured, and what a power cut takes of them is looked for (src/transfer/apply.mjs).
 export const FLUSHED = Object.freeze(["exported", "opened", "intent", "finished", "rolled-back"]);
 
 // Where a transfer stands, read off the lines it has: the first row whose line is there.

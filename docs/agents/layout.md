@@ -33,7 +33,8 @@ cli/session-facts.mjs  (0.6.0, P2) a composition HELPER: the facts about a sessi
 cli/transfer.mjs  (0.7.0, ADR 0066) what Orbit learned about a project, moved to another machine as one file: list,
                export, inspect, verify, import, history, status, rollback. The binding is skills/orbit-transfer/bind.mjs,
                the engine src/transfer/
-src/errors.mjs the three typed stops, as a LEAF -- the ports throw them too
+src/errors.mjs the three typed stops, as a LEAF -- the ports throw them too · `outcomeOf`: a disk with no room left, typed
+               where a command ends (cli/, project/command.mjs) and nowhere before
 src/constraints.mjs  a field table's JSON-Schema fragment, ENFORCED (dsl and project both use it)
 src/scrub.mjs  masking by SHAPE, as a LEAF -- the committed corpus and the lessons both pass
                through it, and neither may import the other

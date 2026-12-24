@@ -25,7 +25,7 @@
 // command asks the product nothing, so it can never find the product wrong.
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
-import { Blocked, EXIT, Refused } from "../src/run/errors.mjs";
+import { Blocked, EXIT, Refused, outcomeOf } from "../src/run/errors.mjs";
 import { COMMANDS, runLearn } from "../src/learn/index.mjs";
 import { createContext } from "../src/run/context.mjs";
 import { learnContext } from "../src/learn/context.mjs";
@@ -51,7 +51,8 @@ function help() {
   console.log(lines.slice(0, end).join("\n"));
 }
 
-function stopped(e) {
+function stopped(error) {
+  const e = outcomeOf(error);
   if (e instanceof Refused) return exitWith("REFUSED", e.message);
   if (e instanceof Blocked) return exitWith("BLOCKED", `BLOCKED: ${e.message}`);
   throw e;

@@ -69,9 +69,10 @@ project for it, whether or not anything was imported.
 
 - A write that died after its journal line was finished only when one of a few named fields had changed, in the knowledge
   and the engineering memory alike. A process killed in the middle of a journal line took the next line with it.
-- On a disk with no room left, whatever writes to the store waited ten seconds and then blamed another session. It says at
-  once that the disk is full, and leaves no lock in the way. A record another session removes while it is being read is
-  one that is not there; it was an error.
+- On a disk with no room left, whatever writes to the store waited ten seconds and then blamed another session, or, where
+  there was just enough for its lock, ended in a stack trace and exit 1. Either way it ends as BLOCKED (3) now, says at once
+  that the disk is full, and leaves no lock in the way. A record another session removes while it is being read is one that
+  is not there; it was an error.
 - One empty file among the knowledge gaps, as a power cut can leave, made every command that reads them refuse. A file
   with nothing in it is no record now, and is reported as no damage, among facts, claims, gaps and lessons alike.
 - `knowledge claims` left out what holds only under a condition wherever nothing could settle which of the other claims is

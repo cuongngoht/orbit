@@ -6,15 +6,14 @@
 // No folder of this machine's is said: where a store or a home lies names whose it is, and an error is the first thing
 // somebody pastes into a ticket. Of a file the system names, its last part is; of one in the store, where it is in there.
 import { basename, sep } from "node:path";
-import { Blocked } from "../errors.mjs";
+import { Blocked, NO_ROOM } from "../errors.mjs";
 import { quote } from "../quote.mjs";
 
 const NOT_ALLOWED = "a sandbox or the file's permissions refuse it";
 const NO_HANDLES = "too many files are open on this machine";
 
 const SAYS = {
-  ENOSPC: "there is no room left on the disk",
-  EDQUOT: "this user has no room left on the disk",
+  ...NO_ROOM,
   EFBIG: "this user may not write a file that large",
   EROFS: "the disk can only be read",
   EACCES: NOT_ALLOWED,

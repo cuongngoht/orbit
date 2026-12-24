@@ -2,7 +2,7 @@
 // in src/errors.mjs, so the PORTS can throw them too) and the exit codes.
 import { fromEnv, varName } from "../project/env.mjs";
 import { Refused } from "../errors.mjs";
-export { Blocked, Refused, StepError } from "../errors.mjs";
+export { Blocked, Refused, StepError, outcomeOf } from "../errors.mjs";
 
 // PARTIAL is exit 0 -- a deliberate --from/--to slice is the documented way to
 // debug a case, and a non-zero code there would break every wrapper checking $?.

@@ -266,6 +266,10 @@ the text of new files, in no order. So:
 - whoever goes on with an import, or takes one back, looks at what stands under every record it had planned: a record is
   known for the import's by what it says, where no line says so. What stood before one is known by its line alone, and
   never guessed at: an import's own record is not taken for what it wrote over;
+- before writing anything, whoever goes on makes sure of what the other session wrote. That one can have been killed
+  before it did: its line, or the very name of the transfer, is there to be read, and would be gone with the power, while
+  what was written on the strength of it stands, and is no transfer's (`madeSure`, `src/transfer/room.mjs`; `emptied`,
+  `src/skill-factory/lifecycle.mjs`);
 - a record's file with nothing in it is no record, in every room where a record is one file, and nothing to refuse over
   (`blank`, `src/store/atomic.mjs`). Nor is what a room keeps of its last scan;
 - what a whole store is found by is there with all it holds or not at all: the small file that says which project a
@@ -273,7 +277,8 @@ the text of new files, in no order. So:
   for every command and not for a transfer alone (`writeSurely`). A cut soon after the first import on a new computer had
   left both with nothing in them, and every command refused that store from then on, for ever.
 
-That test also cuts the power, at every write and every flush of an import and of a rollback, and once more after that. Its
+That test also cuts the power, at every write and every flush of an import and of a rollback, and once more after that.
+And it kills one session at each thing it was about to make sure of, lets another go on, and cuts the power then. Its
 disk keeps what it was asked to keep and draws the rest by lot: how much of a file, and which of the names that were given
 since their folder was last flushed (`test/fakes/power.mjs`). The disk it had at first kept every name, and so hid all of
 the second point. That the commands do ask a real disk for as much is a test of its own (`test/transfer-e2e.test.mjs`).

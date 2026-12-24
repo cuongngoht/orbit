@@ -4,7 +4,8 @@
 // to a disk without them.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import fs, { mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { syncBuiltinESMExports } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Worker } from "node:worker_threads";
@@ -102,6 +103,28 @@ test("a flush leaves a file, or a folder and what is in it, as it is, and says w
 
 test("where a file system knows nothing of flushing, what was written counts as written", { skip: process.platform === "win32" && "it has no such device to ask" }, () => {
   realIo().flush("/dev/null");
+});
+
+function whileRefused(call, code, does) {
+  const own = fs[call];
+  const put = (it) => (Object.assign(fs, { [call]: it }), syncBuiltinESMExports());
+  put(() => { throw Object.assign(new Error(`${code}: as the system says it, ${call}`), { code }); });
+  try { return does(); }
+  finally { put(own); }
+}
+
+// Windows opens no folder for anybody, and a folder this user may write to and not list is no other: what is in it by which
+// name nobody can be made sure of there. Of a file that may be: that it was not is always said.
+test("a folder that nobody may flush is no reason to stop, and a file that could not be flushed is", (t) => {
+  const room = mkdtempSync(join(tmpdir(), "orbit-io-"));
+  t.after(() => rmSync(room, { recursive: true, force: true }));
+  const [io, file] = [realIo(), join(room, "journal.jsonl")];
+  io.append(file, "one line\n");
+  for (const call of ["openSync", "fsyncSync"]) for (const code of ["EPERM", "EACCES"]) {
+    whileRefused(call, code, () => io.flush(room));
+    assert.throws(() => whileRefused(call, code, () => io.flush(file)), { code }, `${call}, ${code}`);
+    assert.throws(() => whileRefused(call, "EIO", () => io.flush(room)), { code: "EIO" }, "what is no matter of being allowed is said of a folder too");
+  }
 });
 
 // Each store that keeps a file per record, and a name such a file has there.

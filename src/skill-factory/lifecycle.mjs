@@ -659,7 +659,7 @@ const REPLACED = ".was-";
 const KEPT = ".kept-";
 
 const SETTLES = {
-  [STAGED]: (store, id) => store.io.remove(beside(store, STAGED, id)),
+  [STAGED]: (store, id) => emptied(store, beside(store, STAGED, id)),
   [REPLACED]: (store, id) => (store.io.exists(store.draftDir(id)) ? cleared(store, beside(store, REPLACED, id), id) : broughtBack(store, REPLACED, id)),
   [KEPT]: (store, id) => (store.io.remove(store.draftDir(id)), broughtBack(store, KEPT, id)),
 };
@@ -746,6 +746,12 @@ function cleared(store, dir, id) {
   const out = beside(store, STAGED, stagedAs(id));
   store.io.flush(store.paths.drafts);
   moveRetried(dir, out, store.io);
+  emptied(store, out);
+}
+
+// Whoever empties it makes sure of its name first, and not only the session that gave it that name: one that finds it so
+// cannot know whether the other lived to do it, and with the power the draft would be back under its own, half empty.
+function emptied(store, out) {
   store.io.flush(store.paths.drafts);
   store.io.remove(out);
 }

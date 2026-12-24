@@ -995,7 +995,8 @@ test("35: taken back once more, an import that was cut short says nothing of a r
   const [{ id }] = (await asked(commandWorld(cut), "history")).answer.transfers;
   const first = await asked(commandWorld(cut), "rollback", id);
   assert.equal(first.answer.stage, "ROLLED_BACK");
-  assert.doesNotMatch(first.says, /STAYS|KEPT/);
+  // of a batch it had begun, each that it never wrote is named; of those it never came to, how many there are
+  assert.match(first.says, /\nNOT REACHED +(.*: 1, not written\n +)*Engineering facts: 1, not written\n +Learned lessons: 1, not written\nLEFT ALONE +Architecture facts: 1\n +Invoices are made here\n +the import stopped before it wrote this one$/);
   practised(ownersOn(cut).building, [own], { seenBy: { host: "laptop-b", at: "2026-12-23T10:00:00.000Z" } });
   const stood = ownersOn(cut).stands();
   const again = await asked(commandWorld(cut), "rollback", id);

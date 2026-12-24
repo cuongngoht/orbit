@@ -66,8 +66,8 @@ export class Died extends Error {}
 const pids = { next: 5000 };
 
 export function processOn(disk, { dies = Infinity, torn = false } = {}) {
-  const life = { writes: 0, appends: [], renames: [] };
-  const noted = { append: life.appends, rename: life.renames };
+  const life = { writes: 0, appends: [], renames: [], flushes: [] };
+  const noted = { append: life.appends, rename: life.renames, flush: life.flushes };
   const written = (name) => (...args) => {
     life.writes += 1;
     noted[name]?.push(life.writes);

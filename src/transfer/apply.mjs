@@ -53,6 +53,12 @@ import { HOLDS_UP, LIMITS, TRANSFER } from "./vocab.mjs";
 // was opened at included: a record read back is compared with what THIS import writes, to the letter.
 const runOf = (t, providers, id, fold, { batches = [], resumed = false } = {}) => ({ t, providers, id, fold, batches, resumed, slept: false, beneath: beneath(t, { id, fold }), by: { package: fold.first.package, operation: id, now: fold.first.now, still: t.mine } });
 
+// One that another session worked on. It may have died before what it wrote was on the disk itself (src/transfer/room.mjs).
+function joined(t, providers, id, fold, how) {
+  t.madeSure(id);
+  return runOf(t, providers, id, fold, how);
+}
+
 // How many records a batch holds is what the transfer was opened with, whatever this engine would cut one into now: the
 // journal names its batches, and a name has to mean the same records to whoever finishes it.
 function batchesOf(providers, rows, doc, size) {
@@ -91,7 +97,9 @@ const aboutOne = (run, batch, does) => inTurn(run, () => (run.slept && batch.pro
 const looksAgain = (run) => run.resumed || run.slept;
 
 function caughtUp(run) {
-  if (run.t.size(run.id) !== run.fold.size) run.fold = run.t.fold(run.id);
+  if (run.t.size(run.id) === run.fold.size) return;
+  run.t.madeSure(run.id);
+  run.fold = run.t.fold(run.id);
 }
 
 function said(run, kind, record = {}) {
@@ -154,7 +162,7 @@ export const unplanned = (id) => refused("TRANSFER_UNREADABLE", `what ${id} was 
 function goneOnWith(t, providers, { doc }, { id, fold }) {
   const rows = t.plan(id);
   if (!rows) throw unplanned(id);
-  return runOf(t, providers, id, fold, { batches: batchesOf(providers, rows, doc, fold.first.batch), resumed: true });
+  return joined(t, providers, id, fold, { batches: batchesOf(providers, rows, doc, fold.first.batch), resumed: true });
 }
 
 // What can be done about a transfer that is not over, as lines to run: only what would do it, so what going on takes is
@@ -312,7 +320,7 @@ function reopened(t, providers, id) {
   const { nothing } = stageOf(fold);
   if (nothing) throw refused("TRANSFER_NOT_UNDONE", `${id}: ${nothing}`);
   served(providers, [...fold.batches.keys()].map(categoryOf));
-  return runOf(t, providers, id, fold, { resumed: fold.lines.has("rollback-started") });
+  return joined(t, providers, id, fold, { resumed: fold.lines.has("rollback-started") });
 }
 
 function undone(run, door) {

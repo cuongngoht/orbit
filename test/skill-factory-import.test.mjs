@@ -384,24 +384,46 @@ function diedAt(dies, disk, run) {
   return life.writes >= dies;
 }
 
+// What somebody finds there once the power is back and a session has cleared up: one whole draft, and nothing beside it.
+function foundWhole(disk, seed, swap, when) {
+  const left = powerCut(disk, seed);
+  later(left);
+  const store = createGeneratedSkills(ROOT, left);
+  settleDrafts(store);
+  const now = revisionOf(draftOf(store, PLAYBOOK_ID));
+  assert.ok([swap.there, swap.then].map((d) => revisionOf(d)).includes(now), `${when}, seed ${seed}: ${JSON.stringify(draftOf(store, PLAYBOOK_ID)?.files.map((f) => [f.name, f.text.length]))}`);
+  assert.deepEqual(left.list(store.paths.drafts).filter((name) => name !== "another-playbook"), now === null ? [] : [PLAYBOOK_ID], `${when}, seed ${seed}`);
+  return now;
+}
+
+const seeds = (does) => Array.from({ length: 24 }, (_, i) => does(i + 1));
+
 for (const swap of SWAPS) {
   test(`33: whenever the power goes while a draft ${swap.says}, one whole draft stands there afterwards, or none where none did, and it can be done again`, () => {
     const seen = new Set();
     for (let dies = 1, going = true; going; dies += 1) {
-      for (let seed = 1; seed <= 24; seed += 1) {
-        const disk = rememberedFrom(diskWith(swap.there));
-        going = diedAt(dies, disk, swap.does);
-        const left = powerCut(disk, seed);
-        later(left);
-        const store = createGeneratedSkills(ROOT, left);
-        settleDrafts(store);
-        const now = revisionOf(draftOf(store, PLAYBOOK_ID));
-        assert.ok([swap.there, swap.then].map((d) => revisionOf(d)).includes(now), `the power went at write ${dies}, seed ${seed}: ${JSON.stringify(draftOf(store, PLAYBOOK_ID)?.files.map((f) => [f.name, f.text.length]))}`);
-        assert.deepEqual(left.list(store.paths.drafts).filter((name) => name !== "another-playbook"), now === null ? [] : [PLAYBOOK_ID], `write ${dies}, seed ${seed}`);
-        seen.add(now);
-      }
+      for (const now of seeds((seed) => ((disk) => ((going = diedAt(dies, disk, swap.does)), foundWhole(disk, seed, swap, `the power went at write ${dies}`)))(rememberedFrom(diskWith(swap.there))))) seen.add(now);
     }
     assert.equal(seen.size, 2, "both what stood there and what was to come were seen");
+  });
+
+  // What a session leaves beside a draft the next one clears away, and it goes file by file: by then what stands instead of
+  // it has to be there for good.
+  test(`33: a session is killed while a draft ${swap.says}, and the power goes while the next one clears up after it: one whole draft stands there all the same, or none where none did`, () => {
+    const cleared = [];
+    for (let dies = 1, killed = true; killed; dies += 1) {
+      for (let cut = 1, going = true; going; cut += 1) {
+        seeds((seed) => {
+          const disk = rememberedFrom(diskWith(swap.there));
+          killed = diedAt(dies, disk, swap.does);
+          later(disk);
+          going = diedAt(cut, disk, settleDrafts);
+          foundWhole(disk, seed, swap, `killed at write ${dies}, and the power went at write ${cut} of the next one`);
+        });
+        cleared.push(going);
+      }
+    }
+    assert.ok(cleared.filter(Boolean).length > 10, "the next one hardly ever had anything to clear up");
   });
 }
 

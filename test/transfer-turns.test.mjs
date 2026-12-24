@@ -15,8 +15,9 @@ import { tombstoneFor } from "../src/learn/forget.mjs";
 import { makeLesson } from "../src/learn/lesson.mjs";
 import { put } from "../src/skill-factory/lifecycle.mjs";
 import { TurnLost } from "../src/store/lock.mjs";
-import { outcomesOf } from "../src/transfer/journal.mjs";
+import { outcomesOf, stageOf } from "../src/transfer/journal.mjs";
 import { GOOD, PLAYBOOK_ID } from "./fakes/playbook.mjs";
+import { rememberedFrom } from "./fakes/power.mjs";
 import { LATER, astray, by, carriedOut, cutShort, destination, everyRecord, lifeOf, module, newestOf, packageOf, reasonsLeft, recordedHere, stagesIn, stands, survived, takenBack } from "./fakes/transfer-rounds.mjs";
 import { asked, commandWorld, copyOf, dozingOn, later, ownersOn, processOn, sleepyOn } from "./fakes/transfer-world.mjs";
 
@@ -64,6 +65,8 @@ function unnamed(disk) {
 
 // A transfer is opened, finished and taken back once each, however many sessions went on with it.
 const saidTwice = (disk) => ((t) => t.list().flatMap((id) => ((kinds) => kinds.filter((kind, i) => ["opened", "finished", "rolled-back"].includes(kind) && kinds.indexOf(kind) < i))(linesOf(disk, t, id))))(ownersOn(disk).t);
+
+const stageNow = (disk, id) => stageOf(ownersOn(disk).t.fold(id)).name;
 
 const linesOf = (disk, t, id) => disk.read(`${t.room}/${id}/journal.jsonl`).split("\n").filter(Boolean).map((line) => JSON.parse(line).kind);
 
@@ -152,6 +155,50 @@ test("36: whatever this machine said while a rollback was asleep is named as wha
   const stayed = [...outcomesOf(ownersOn(disk).t.fold(id))].flatMap(([category, m]) => [...m.values()].filter((o) => o.stayed).map(() => category));
   assert.deepEqual([...new Set(stayed)].sort(), ["architecture", "engineering", "gaps", "knowledge", "lessons", "skills"]);
   assert.equal(reasonsLeft(disk, id).every((says) => /changed here after the import/.test(says)), true);
+});
+
+// What another session wrote it may have died before it was sure of. Whoever wakes and reads that goes on from there, and so
+// makes sure of it before it writes a thing: else, with the power, the line would be gone and what rests on it would stand.
+test("33: what a session finds in the journal when it wakes it makes sure of before it writes anything itself", () => {
+  const bring = bringing("replace");
+  const killedAnnouncing = (disk) => (({ appends, flushes }) => survived(() => bring(processOn(disk, { dies: flushes.filter((n) => appends.includes(n - 1)).at(-2) }).io)))(lifeOf(disk, bring));
+  const met = [];
+  each(looksOf(before, bring), (at) => {
+    const [disk, woke] = [rememberedFrom(copyOf(before)), {}];
+    const goesOn = () => (later(disk), killedAnnouncing(disk), later(disk), Object.assign(woke, { id: newestOf(disk, before), from: disk.state.log.length }));
+    survived(() => bring(dozingOn(disk, { at, run: goesOn }).io));
+    const did = disk.state.log.slice(woke.from).filter(([, path]) => !path.includes("/.lock"));
+    const [sure, wrote] = [did.findIndex(([does, path]) => does === "flush" && path.endsWith(`${woke.id}/journal.jsonl`)), did.findIndex(([does]) => ["write", "append", "rename"].includes(does))];
+    assert.ok(wrote === -1 || (sure !== -1 && sure < wrote), `asleep at look ${at}: ${JSON.stringify(did.slice(0, 4).map(([does, path]) => [does, path]))}`);
+    if (wrote !== -1) met.push(at);
+  });
+  assert.ok(met.length > 20, `only ${met.length} of them went on`);
+});
+
+// Asleep before its `at`-th look at whose turn it is, and once more right after it has then read what another session wrote
+// into the journal they share.
+const dozingTwice = (at) => (disk, run) => {
+  const naps = { taken: 0 };
+  const nap = () => void ((naps.taken += 1), run());
+  const { io } = dozingOn(disk, { at, run: nap });
+  const bytes = (path) => ((held) => (naps.taken === 1 && /\/transfers\/.*\/journal\.jsonl$/.test(path) && nap(), held))(io.bytes(path));
+  return { ...io, bytes };
+};
+
+// How long a journal was is part of what was read of it. Asked for a moment later, it is how long another session has made
+// it by then, and that one's lines are never read by anybody who goes by it.
+test("33, 35: asleep again right after it has read how far another session went with its import, while a third takes that back, a session writes nothing more into it", () => {
+  const bring = bringing("merge");
+  const goesOnUntilItsLastLine = (x) => (survived(() => bring(processOn(x, { dies: lifeOf(x, bring).appends.at(-1) }).io)), later(x));
+  const twice = [];
+  each(looksOf(before, bring), (at) => {
+    const others = [goesOnUntilItsLastLine, (x, io) => takenBack(io(), newestOf(x, before))];
+    const { disk, met } = asleep(before, bring, (x, io) => (others.shift()(x, io), stands(x)), dozingTwice(at));
+    if (others.length) return;
+    assert.deepEqual([stands(disk), stageNow(disk, newestOf(disk, before))], [met, "ROLLED_BACK"], `asleep at look ${at}`);
+    twice.push(at);
+  });
+  assert.ok(twice.length > 10, `asleep twice in only ${twice.length} of them`);
 });
 
 // ---- asleep in the one instant after it has looked ----------------------------------------------------------------------

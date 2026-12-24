@@ -7,7 +7,7 @@ import { claimId } from "../src/knowledge/model.mjs";
 import { outcomesOf } from "../src/transfer/journal.mjs";
 import { blockedBy } from "../src/transfer/machine.mjs";
 import { powerCut, rememberedFrom } from "./fakes/power.mjs";
-import { LATER, astray, carriedOut, claim, cutShort, damaged, destination, everyRecord, fileOf, gap, lifeOf, newestOf, packageOf, stagesIn, stands, survived, takenBack, untouched } from "./fakes/transfer-rounds.mjs";
+import { LATER, LATEST, astray, carriedOut, claim, cutShort, damaged, destination, everyRecord, fileOf, gap, lifeOf, newestOf, packageOf, stagesIn, stands, survived, takenBack, untouched } from "./fakes/transfer-rounds.mjs";
 import { asked, commandWorld, copyOf, fullOn, later, ownersOn, processOn } from "./fakes/transfer-world.mjs";
 
 // ---- 33: the power goes ------------------------------------------------------------------------------------------------
@@ -67,6 +67,61 @@ for (const { strategy, at, before } of ARRIVES) {
         assert.equal(error, undefined, `${of}, ${says}: ${error?.stack}`);
         assert.deepEqual(stands(left), was, `${of}, ${says}`);
       }
+    }
+  });
+}
+
+// A process that is killed leaves all it wrote, sure of it or not, and the next one goes on from there: on the strength of a
+// line, or of the very name of the transfer, that would be gone with the power, while what it wrote itself stands. So the
+// first is killed at each thing it was about to make sure of.
+for (const { strategy, at, before } of ARRIVES) {
+  const doc = packageOf(ownersOn(before), [...LATER, NEW_GAP]);
+  const other = packageOf(ownersOn(before), LATEST);
+  const bring = (io) => carriedOut(io, doc, strategy);
+  const back = (io) => ownersOn(io).t.list().filter((id) => !ownersOn(before).t.exists(id)).forEach((id) => takenBack(io, id));
+  const whole = copyOf(before);
+  bring(whole);
+  const [was, wanted] = [stands(before), stands(whole)];
+  const PAIRS = [
+    { says: "an import, and another session finishes it", start: before, killed: bring, goesOn: bring, then: [[bring, wanted], [back, was]] },
+    { says: "an import, and another session takes it back", start: before, killed: bring, goesOn: back, then: [[back, was]] },
+    { says: "an import, and another session brings in another package once it is over", start: before, killed: bring, goesOn: (io) => survived(() => carriedOut(io, other, strategy)), then: [[back, was]] },
+    { says: "a rollback, and another session finishes it", start: whole, killed: back, goesOn: back, then: [[back, was]] },
+  ];
+
+  const outcomes = (disk, then, says) => {
+    for (let seed = 1; seed <= 6; seed += 1) for (const [does, ends] of then) {
+      const left = powerCut(disk, seed);
+      later(left);
+      does(left);
+      assert.deepEqual(stands(left), ends, `${says}, seed ${seed}`);
+    }
+  };
+
+  const goneOnWith = (start, killed, dies, goesOn) => {
+    const disk = rememberedFrom(copyOf(start));
+    survived(() => killed(processOn(disk, { dies }).io));
+    later(disk);
+    goesOn(disk);
+    return disk;
+  };
+
+  for (const { says, start, killed, goesOn, then } of PAIRS) {
+    test(`33, 35: \`${strategy}\`, ${at}: a session is killed before it could make sure of what it wrote, in ${says}. Then the power goes, and nothing is left that no transfer knows of`, () => {
+      const { flushes } = lifeOf(start, killed);
+      assert.ok(flushes.length > 5, `${flushes.length} of them`);
+      for (const dies of flushes) outcomes(goneOnWith(start, killed, dies, goesOn), then, `killed at write ${dies}`);
+    });
+  }
+
+  // What stood under a record is in the line that announces its batch, and nowhere else once it is written over.
+  test(`33, 35: \`${strategy}\`, ${at}: a session is killed as it announces what it is about to write, and the power goes while the next one writes that: what stood there can still be put back`, () => {
+    const { appends, flushes } = lifeOf(before, bring);
+    const announcing = flushes.filter((n) => appends.includes(n - 1));
+    assert.ok(announcing.length > 5, `${announcing.length} of them`);
+    for (const dies of announcing) for (const nth of [0, 1, 2]) {
+      const putInPlace = (disk) => ((cut) => survived(() => bring(processOn(disk, { dies: cut }).io)))((lifeOf(disk, bring).renames[nth] ?? 0) + 1);
+      outcomes(goneOnWith(before, bring, dies, putInPlace), [[back, was]], `killed at write ${dies}, and the power went once the next one had put ${nth + 1} in place`);
     }
   });
 }

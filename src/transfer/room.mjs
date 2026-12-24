@@ -113,7 +113,8 @@ function stagedIn(c, id) {
 const writing = (c) => ({
   begin: (id, kind, record, files = {}) => begun(c, id, { kind, record, files }),
   append: (id, kind, record) => appended(c, c.journal(id), kind, record),
-  unstage: (id) => c.io.removeFile(c.staged(id)),
+  madeSure: (id) => madeSure(c, id),
+  unstage: (id) => unstaged(c, id),
   sweep: () => swept(c),
 });
 
@@ -167,8 +168,26 @@ function placed(c, id) {
 // One whose name cannot be made sure of gives it back -- while the turn is still this one's: once it is not, another
 // session may have gone on with it.
 function named(c, id) {
-  try { for (const folder of [c.room, dirname(c.room)]) c.io.flush(folder); }
+  try { sureOfNames(c); }
   catch (e) { throw (quietly(() => c.io.rename(c.folder(id), c.making(id))), e); }
+}
+
+function sureOfNames(c) {
+  for (const folder of [c.room, dirname(c.room)]) c.io.flush(folder);
+}
+
+// For whoever goes on from what another session wrote. That one can have died before it was sure of its last line, or of
+// the transfer's very name: they are there to be read, and with the power they would be gone -- while what was written on
+// the strength of them stands, and is nobody's.
+function madeSure(c, id) {
+  c.io.flush(c.journal(id));
+  sureOfNames(c);
+}
+
+// The package of an import that is over goes once the line that says so is there for good, whoever wrote that.
+function unstaged(c, id) {
+  c.io.flush(c.journal(id));
+  c.io.removeFile(c.staged(id));
 }
 
 function appended(c, file, kind, record) {
@@ -183,7 +202,7 @@ function appended(c, file, kind, record) {
 function swept(c) {
   for (const name of c.io.list(c.room).filter((n) => n.startsWith(MAKING))) c.io.remove(join(c.room, name));
   for (const name of c.io.list(c.packages).filter((n) => n.endsWith(UNDONE))) c.io.removeFile(join(c.packages, name));
-  for (const id of idsIn(c).filter((x) => c.io.exists(c.staged(x)) && isOver(c, x))) c.io.removeFile(c.staged(id));
+  for (const id of idsIn(c).filter((x) => c.io.exists(c.staged(x)) && isOver(c, x))) unstaged(c, id);
 }
 
 const isOver = (c, id) => ((stage) => stage.on !== null && !stage.open)(stageOf(foldIn(c, id)));

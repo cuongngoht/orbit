@@ -105,7 +105,10 @@ test("07: exported with its dependencies, one playbook brings the playbook it ne
   const whole = packed(PROVIDERS(), { only: ["skills"], skills: ["s-1"], dependencies: true });
   assert.deepEqual([Object.keys(whole.categories), whole.categories.skills.entries.map((e) => e.id)], [["skills"], ["s-1", "s-2"]]);
   assert.deepEqual(whole.manifest.requires, [{ capability: "project.context", by: ["skills"], count: 1 }, { capability: "queue.read", by: ["skills"], count: 1 }]);
-  assert.deepEqual(whole.heldBack, [{ capability: "queue.read", category: "skills", id: "s-off", reason: "archived" }], "and what here would have met it, and why that stays");
+  const off = { capability: "queue.read", category: "skills", id: "s-off", reason: "archived" };
+  assert.deepEqual(whole.heldBack, [off], "and what here would have met it, and why that stays");
+  const less = packed(PROVIDERS(), { only: ["skills"], skills: ["s-1"], dependencies: true, except: ["s-2"] });
+  assert.deepEqual([less.categories.skills.entries.map((e) => e.id), less.heldBack], [["s-1"], [{ capability: "sql.query", category: "skills", id: "s-2", reason: "left-out" }, off]], "one that somebody keeps back is what would have met it, too");
 });
 
 test("07: claims exported with their dependencies bring what describes the things they are about", () => {

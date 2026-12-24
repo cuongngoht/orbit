@@ -3,7 +3,7 @@
 // nothing more, and that taking it back never takes back what a person here has made of it since.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { effectiveOf } from "../src/automation/settings.mjs";
@@ -350,6 +350,31 @@ test("14: what a person here switched off stands, and one archived is not brough
   assert.deepEqual([same.state, same.action], ["LOCAL_NEWER", null], "the very version somebody here archived");
   const other = await stateAfter(t, async (h) => (await registered(h), h.f.archive(PLAYBOOK_ID)), doc);
   assert.deepEqual([other.state, other.action], ["NEW", "add"], "an archived one made room for another");
+});
+
+test("an archived version stands in nobody's way: one that arrives waits for a workflow and for no person to archive anything, said before and after", async (t) => {
+  const doc = await theirs(t, { text: reworded(textFor(PLAYBOOK_ID, PROVIDES)) });
+  const here = machine(t);
+  await registered(here);
+  const beside = only(planFor(here.providers, doc, { strategy: "merge" })).readiness.then;
+  here.f.archive(PLAYBOOK_ID);
+  const { readiness } = only(planFor(here.providers, doc));
+  brought(here.providers, doc);
+  assert.match(beside, /^a version of \S+ is registered here, and one stands at a time: a person archives that one/);
+  assert.match(readiness.then, /^the next workflow that needs it/);
+  assert.deepEqual(here.providers[0].report([PLAYBOOK_ID]), [{ id: PLAYBOOK_ID, broken: null, ...readiness }]);
+});
+
+test("a version kept aside that is damaged or half gone keeps no other from leaving or arriving", async (t) => {
+  const doc = await theirs(t, { text: reworded(textFor(PLAYBOOK_ID, PROVIDES)) });
+  const m = machine(t);
+  await registered(m);
+  for (const [version, manifest] of [["0.0.7-00000000", null], ["0.0.8-00000000", "{ \"id\": "], ["0.0.9-00000000", "{}"]]) {
+    mkdirSync(m.store.inRoom(".versions", PLAYBOOK_ID, version), { recursive: true });
+    if (manifest) writeFileSync(join(m.store.inRoom(".versions", PLAYBOOK_ID, version), "manifest.json"), manifest);
+  }
+  assert.deepEqual(packed(m.providers).categories.skills.entries.map((e) => e.id), [PLAYBOOK_ID]);
+  assert.deepEqual(only(planFor(m.providers, doc)).state, "CONFLICT");
 });
 
 test("12: another version of a playbook registered here is a conflict that changes nothing; `merge` puts theirs beside it as a draft", async (t) => {

@@ -51,7 +51,7 @@ test("a successor starts as the version it succeeds, marked with that pin and it
   const draft = f.successorDraft(PLAYBOOK_ID);
   assert.deepEqual([draft.exists, draft.successorOf, draft.campaign, draft.written], [true, parent.pin, CAMPAIGN, false], "nothing changed yet: the host has not written");
   assert.equal(f.scaffoldSuccessor({ id: PLAYBOOK_ID, of: parent.pin, campaign: CAMPAIGN }).created, false, "the same campaign asking again is answered with its own draft");
-  assert.throws(() => f.scaffoldSuccessor({ id: PLAYBOOK_ID, of: parent.pin, campaign: "imp-ffffffffffff" }), (e) => e.code === "SF_DRAFT_BUSY");
+  assert.throws(() => f.scaffoldSuccessor({ id: PLAYBOOK_ID, of: parent.pin, campaign: "imp-ffffffffffff" }), (e) => e.code === "SF_DRAFT_BUSY" && e.message.includes(`being written for ${CAMPAIGN}`));
   await assert.rejects(f.register(PLAYBOOK_ID), (e) => e.code === "SF_SUCCESSOR", "a successor is staged and evaluated, never registered in place");
   assert.equal(f.current(PLAYBOOK_ID).pin, parent.pin);
 });

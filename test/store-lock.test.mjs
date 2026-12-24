@@ -42,6 +42,20 @@ test("an EPERM that persists is a refused write after a bounded few attempts -- 
   assert.ok(waitsOf(PASSING.EPERM) < waitsOf(BACKOFF.length) / 50);
 });
 
+test("a look at the lock that is refused while it goes -- the same release, met by an io whose looks are strict -- ends no write either", () => {
+  for (const [code, times] of [["EEXIST", 6], ["EPERM", PASSING.EPERM]]) {
+    const io = fakeIo();
+    const seen = refusing(io, code, times);
+    io.mtime = () => thrown("EPERM");
+    assert.equal(withLock("/store/room", () => "wrote", io), "wrote", code);
+    assert.deepEqual([seen.tries, io.state.slept], [times + 1, waitsOf(times)], `${code}: it waited as for a held lock`);
+  }
+  const io = fakeIo();
+  refusing(io, "EPERM", Infinity);
+  io.mtime = () => thrown("EPERM");
+  assert.throws(() => withLock("/store/room", () => assert.fail("nothing runs"), io), (e) => e instanceof Blocked && /cannot be written here \(EPERM\)/.test(e.message), "and what the place itself refuses is said by the lock");
+});
+
 test("EACCES and EROFS never pass: a refused write at once, with nothing waited for", () => {
   for (const code of ["EACCES", "EROFS"]) {
     const io = fakeIo();

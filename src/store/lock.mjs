@@ -106,10 +106,16 @@ function owned(lock, io) {
 }
 
 function breakIfStale(lock, io) {
-  const at = io.mtime(lock);
-  const age = at ? io.nowMs() - at : 0;
+  const age = ageOf(lock, io);
   if (age <= (io.staleMs ?? STALE_MS)) return;
   broken(lock, io, age, ownerOf(lock, io));
+}
+
+// How long it has been held. A look that is refused -- the same release in flight, met by an io whose looks are strict --
+// tells nobody that: the lock is waited for as any other is, and what the place itself refuses, the next mkdir says.
+function ageOf(lock, io) {
+  try { return io.nowMs() - (io.mtime(lock) || io.nowMs()); }
+  catch { return 0; }
 }
 
 // Two waiters can judge the SAME stale lock, and the slower one must not remove

@@ -9,11 +9,11 @@ import { ingest } from "../src/knowledge/ingest.mjs";
 import { claimId } from "../src/knowledge/model.mjs";
 import { makeLesson } from "../src/learn/lesson.mjs";
 import { importedBy, takenBackBy } from "../src/transfer/apply.mjs";
-import { outcomesOf } from "../src/transfer/journal.mjs";
+import { foldOf, grown, outcomesOf } from "../src/transfer/journal.mjs";
 import { GOOD, PLAYBOOK_ID, manifestFor } from "./fakes/playbook.mjs";
 import { bringing } from "./fakes/transfer.mjs";
 import { LATER, LATEST, astray, carriedOut, cutShort, deaths, destination, lifeOf, newestOf, packageOf, playbook, reasonsLeft, stands, survived, takenBack, untouched } from "./fakes/transfer-rounds.mjs";
-import { copyOf, diskOf, ownersOn, packageHolding } from "./fakes/transfer-world.mjs";
+import { copyOf, diskOf, ownersOn, packageHolding, sleepyOn } from "./fakes/transfer-world.mjs";
 
 // ---- a model of it -------------------------------------------------------------------------------------------------------
 //
@@ -218,3 +218,79 @@ for (const [goes, days] of Object.entries(CLOCKS)) {
     assert.deepEqual(stands(disk), stands(mine));
   });
 }
+
+// ---- what it costs, and what another session does meanwhile --------------------------------------------------------------
+//
+// A journal is as long as what its import brought, and it is asked about once for every batch. Read again each time, that
+// of 62,000 records was read three hundred times over, and no computer had room for what that left behind: an import that
+// had gone in could never be taken out.
+
+const partsOf = (n, word) => Array.from({ length: n }, (_, i) => ["architecture", { ...says.architecture(`${word}, part ${i}`), key: `src/stock/part-${i}` }, () => READ_FROM.architecture]);
+
+// How often each of these transfers' journals is read from its first line to its last.
+function readings(disk, ids, act) {
+  const read = [];
+  act({ ...disk, bytes: (path) => (read.push(path), disk.bytes(path)) });
+  return ids.map((id) => read.filter((path) => path.endsWith(`/${id}/journal.jsonl`)).length);
+}
+
+test("35: to take an import back its own journal and every other's are read as often for twenty batches as for two, in either order", () => {
+  const inAll = (n) => {
+    const disk = diskOf();
+    const next = (word) => ((had) => (carriedOut(disk, packageOf(ownersOn(disk), partsOf(n, word)), "replace"), newestOf(disk, had)))(copyOf(disk));
+    const [first, second] = [next("as it was read first"), next("as it was read again")];
+    const back = (order) => ((d) => order.map((id) => readings(d, [first, second], (io) => takenBack(io, id))))(copyOf(disk));
+    return [back([first, second]), back([second, first])];
+  };
+  assert.deepEqual(inAll(40), inAll(4));
+});
+
+test("35: what is known of a journal and one line more is what reading all of it says", () => {
+  const disk = destination();
+  const [earlier] = ownersOn(disk).t.list();
+  const before = copyOf(disk);
+  carriedOut(disk, packageOf(ownersOn(disk), LATER), "replace");
+  const later = newestOf(disk, before);
+  for (const id of [earlier, later]) takenBack(disk, id);
+  for (const id of [earlier, later]) {
+    const lines = disk.read(`${ownersOn(disk).t.room}/${id}/journal.jsonl`).trim().split("\n").map((l) => JSON.parse(l));
+    const known = Object.assign(foldOf([]), { size: 0 });
+    lines.forEach((line, i) => assert.deepEqual(grown(known, { line, bytes: 10 }), Object.assign(foldOf(lines.slice(0, i + 1)), { size: 10 * (i + 1) }), `${id}, line ${i + 1} (${line.kind})`));
+  }
+});
+
+test("35: a journal in another engine's shape says nothing of what lies beneath an import, so what that one had found is put back as it was found", () => {
+  const before = destination();
+  const [earlier] = ownersOn(before).t.list();
+  const disk = copyOf(before);
+  carriedOut(disk, packageOf(ownersOn(before), LATER), "replace");
+  const later = newestOf(disk, before);
+  takenBack(disk, earlier);
+  const file = `${ownersOn(disk).t.room}/${earlier}/journal.jsonl`;
+  disk.write(file, disk.read(file).replace('"schema":1', '"schema":2'));
+  takenBack(disk, later);
+  assert.deepEqual([stands(disk).facts, stands(disk).building], [stands(before).facts, stands(before).building]);
+});
+
+// The earlier one had to leave what the later one wrote over, so from then on that is the later one's to go past -- which
+// it had read about when it began, and hears of only by looking again.
+test("34, 35: the later of two imports, on its way back when another session takes the earlier one back, puts nothing back of that one's, whenever that happens", () => {
+  const alone = stands(untouched());
+  const before = destination();
+  const [earlier] = ownersOn(before).t.list();
+  const both = copyOf(before);
+  carriedOut(both, packageOf(ownersOn(before), LATER), "replace");
+  const later = newestOf(both, before);
+  const seen = { between: 0, meanwhile: 0 };
+  for (let at = 1, slept = true; slept; at += 1) {
+    const disk = copyOf(both);
+    slept = null;
+    const went = survived(() => takenBack(sleepyOn(disk, { at, run: () => { slept = survived(() => takenBack(disk, earlier)); } }), later));
+    if (!slept) break;
+    seen[slept.error ? "meanwhile" : "between"] += 1;
+    if (slept.error) takenBack(disk, earlier);
+    if (went.error) takenBack(disk, later);
+    assert.deepEqual([stands(disk), astray(disk)], [alone, []], `asleep before write ${at}: ${slept.error?.message ?? "taken back"}`);
+  }
+  assert.ok(seen.between > 5, JSON.stringify(seen));
+});

@@ -39,9 +39,9 @@ import { randomUUID } from "node:crypto";
 import { Blocked } from "../errors.mjs";
 import { inPieces } from "../grouped.mjs";
 import { TurnLost } from "../store/lock.mjs";
-import { beneath, sayingSo } from "./beneath.mjs";
+import { beneath } from "./beneath.mjs";
 import { refused } from "./guard.mjs";
-import { categoryOf, folded, stageOf, writtenBy } from "./journal.mjs";
+import { categoryOf, grown, stageOf, writtenBy } from "./journal.mjs";
 import { blockedBy } from "./machine.mjs";
 import { overfull, talliedBy, toldOf } from "./plan.mjs";
 import { BUSY, isTransferId } from "./room.mjs";
@@ -102,11 +102,7 @@ function caughtUp(run) {
   run.fold = run.t.fold(run.id);
 }
 
-function said(run, kind, record = {}) {
-  const { line, bytes } = run.t.append(run.id, kind, record);
-  folded(run.fold, line);
-  run.fold.size += bytes;
-}
+const said = (run, kind, record = {}) => grown(run.fold, run.t.append(run.id, kind, record));
 
 const batchIn = (run, batch) => run.fold.batches.get(batch.name) ?? {};
 
@@ -115,7 +111,11 @@ const batchIn = (run, batch) => run.fold.batches.get(batch.name) ?? {};
 // What holds another import up now, with all that says what can be done about it.
 export const heldUpBy = (t) => ((open) => ((x) => (x?.stage.open ? x : null))(open && t.whole(open.id)))(unfinishedIn(t));
 
-const eachOf = (t) => t.list().map((id) => ((fold) => ({ id, fold, stage: stageOf(fold) }))(t.fold(id)));
+// Of one that is over nobody asks more than how it stands, so no more is kept: a journal is as long as what its import
+// brought, and a project may have many.
+const eachOf = (t) => t.list().map((id) => standing(id, t.fold(id)));
+
+const standing = (id, fold) => ((stage) => ({ id, stage, size: fold.size, fold: stage.open ? fold : null }))(stageOf(fold));
 
 const theOpen = (all) => all.find((x) => x.stage.open) ?? null;
 
@@ -127,7 +127,7 @@ export const unfinishedIn = (t) => theOpen(eachOf(t));
 // have ended in between, and looks once more (`again`), and which one is not over, and says so (`open`).
 export function watched(t) {
   const before = new Map(t.list().map((id) => [id, t.size(id)]));
-  const endedSince = ({ id, fold, stage }) => !stage.open && stage.nothing === null && fold.size !== before.get(id);
+  const endedSince = ({ id, size, stage }) => !stage.open && stage.nothing === null && size !== before.get(id);
   return () => ((all) => ({ open: theOpen(all), again: all.some(endedSince) }))(eachOf(t));
 }
 
@@ -399,10 +399,10 @@ function reverted(run, batch) {
 // Each is put back as what stood there before this import: or before another, when what stood there is one's that is gone
 // (src/transfer/beneath.mjs). Only what no line says yet is said.
 function takenOut(run, batch) {
-  const wrote = run.beneath(categoryOf(batch.name), toldAnew(batch, writtenBy(run.fold, batch.name)));
+  const wrote = run.beneath.under(categoryOf(batch.name), toldAnew(batch, writtenBy(run.fold, batch.name)));
   const back = putBackBy(batch.provider, wrote.filter((o) => !o.untold && !o.again), run.by);
   const news = wrote.filter((o) => !o.reverted && (back.get(o.id)?.reverted || o.stayed === null));
-  sayingSo(run.t, run, news.filter((o) => back.get(o.id)?.reverted));
+  run.beneath.sayingSo(news.filter((o) => back.get(o.id)?.reverted));
   if (news.length) said(run, "reverted", { batch: batch.name, results: news.map((o) => becameOf(o, back.get(o.id))) });
 }
 

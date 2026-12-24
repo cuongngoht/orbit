@@ -11,7 +11,8 @@
 //
 // What the first machine knows is written straight into its rooms, in the shape its owners write it: how it came to be
 // known is not what is measured. What the second machine is asked afterwards is -- a claim recorded beside those the
-// import brought, and the question a session asks before it works.
+// import brought, and the question a session asks before it works. And then it all comes once more, with every file and
+// every record changed: written over what is there, and taken back in the order that has to look beneath.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
@@ -33,7 +34,7 @@ import { makeLesson } from "../../src/learn/lesson.mjs";
 import { realIo } from "../../src/store/io.mjs";
 import { STALE_MS } from "../../src/store/lock.mjs";
 import { GOOD, PLAYBOOK_ID } from "../fakes/playbook.mjs";
-import { twoMachines } from "../fakes/two-machines.mjs";
+import { committed, twoMachines, written } from "../fakes/two-machines.mjs";
 
 const ON = process.env.ORBIT_BENCH === "1";
 
@@ -53,7 +54,7 @@ const folder = (i) => `src/area-${i % 40}/part-${i % 500}`;
 
 const fileAt = (i) => `${folder(i)}/file-${i}.mjs`;
 
-const treeOf = ({ files }) => ({ "package.json": "{\"name\":\"product\",\"version\":\"1.0.0\"}\n", ...Object.fromEntries(upTo(files, (i) => [fileAt(i), `export const f${i} = () => ${i};\n`])) });
+const treeOf = ({ files }, plus = "") => ({ "package.json": "{\"name\":\"product\",\"version\":\"1.0.0\"}\n", ...Object.fromEntries(upTo(files, (i) => [fileAt(i), `export const f${i} = () => ${i}${plus};\n`])) });
 
 const citing = (i, files) => ({ scope: [folder(i % files)], evidence: [fileAt(i % files), fileAt((i * 7 + 3) % files)] });
 
@@ -83,12 +84,12 @@ const SEEN = (at) => ({ support: { examples: 1, sessions: 1, against: 0, seen: [
 
 const hashedOf = (tree, folders) => Object.fromEntries(Object.entries(tree.fingerprints(folders)).map(([scope, { hash }]) => [scope, { hash }]));
 
-function taught(machine, size) {
+function taught(machine, size, more = "") {
   const [io, root, at] = [realIo(), roomOf(machine), new Date().toISOString()];
   const scopes = hashedOf(createSourceTree([machine.checkout]), [...new Set(upTo(size.files, folder))]);
   const [now, commit] = [() => at, machine.git("rev-parse", "--short", "HEAD")];
   const [arch, know, eng, learn] = [createArchitecture(root, io), createKnowledge(root, io), createEngineering(root, io), createLessons(root, io)];
-  const kept = (save, make, print) => (record) => save(make(record, { now, commit, fingerprint: print(scopes[record.scope[0]].hash), status: "fresh" }));
+  const kept = (save, make, print) => (record) => save(make({ ...record, ...(record.because ? { because: `${record.because}${more}` } : { statement: `${record.statement}${more}` }) }, { now, commit, fingerprint: print(scopes[record.scope[0]].hash), status: "fresh" }));
   upTo(size.facts, (i) => ({ ...factOf(i), ...citing(i, size.files), source: "repository", confidence: "possible" })).forEach(kept(arch.save, makeFact, (hash) => hash));
   upTo(size.claims, (i) => ({ ...CLAIM(i, size.files), ...SEEN(at) })).forEach(kept(know.save, makeClaim, sha));
   upTo(size.practices, (i) => ({ ...PRACTICE(i), ...citing(i, size.files), ...SEEN(at) })).forEach(kept(eng.save, makePractice, sha));
@@ -96,6 +97,14 @@ function taught(machine, size) {
   for (const room of [arch, know, eng]) room.setModel({ ...room.emptyModel(at), commit, scopes });
   upTo(size.gaps, (i) => gapOf(i, at)).forEach(know.saveOpportunity);
   upTo(size.lessons, LESSON).forEach((lesson) => learn.save(makeLesson({ ...lesson, fe_commit: commit }, { now, host: "laptop-a" })));
+}
+
+// Every file says something else, the second machine has that commit too, and the first one has read all of it again.
+function movedOn([a, b], size) {
+  written(a.checkout, treeOf(size, " + 1"));
+  committed(a.checkout, "every file once more");
+  b.git("pull", "-q", a.checkout, "main");
+  taught(a, size, ", once more");
 }
 
 const roomOf = (machine) => join(machine.store, readdirSync(machine.store).find((name) => name.startsWith("repo-")));
@@ -189,7 +198,21 @@ for (const [name, size] of Object.entries(SIZES)) {
     assert.match(asks.out, /^ARCHITECTURE CURRENT$/m, "nothing the import brought makes this machine read the tree a second time");
     row("architecture ensure, first", first, "BOOTSTRAP");
     row("architecture ensure, again", asks, "CURRENT");
-    const back = run(b, "transfer", ["rollback", id, "--json"]);
-    row("rollback", back, inTurns(longestTurn(b, id, "rollback-started")));
+    const taken = (what, one) => row(what, run(b, "transfer", ["rollback", one, "--json"]), inTurns(longestTurn(b, one, "rollback-started")));
+    taken("rollback", id);
+    const here = () => run(b, "transfer", ["list", "--json"]).answer().categories;
+    const alone = here();
+    const [newer, bringing] = [join(a.home, "out", "newer.orbit"), (from) => run(b, "transfer", ["import", from, "--apply", "--json"])];
+    const earlier = bringing(file).answer().transfer.id;
+    movedOn([a, b], size);
+    run(a, "transfer", ["export", "--all", `--output=${newer}`, "--apply", "--json"]);
+    const over = bringing(newer);
+    const later = over.answer().transfer.id;
+    const rewritten = Object.values(over.answer().transfer.came).reduce((n, c) => n + Object.values(c.wrote).reduce((m, x) => m + x, 0), 0);
+    assert.equal(rewritten, size.facts + size.claims + size.practices - 1, "all that changed is written over, but for the claim that is the second machine's own by now");
+    row("import --apply, all of it changed", over, `${rewritten} written over, ${inTurns(longestTurn(b, later, "opened"))}`);
+    taken("rollback of the earlier, first", earlier);
+    taken("rollback of the later, then", later);
+    assert.deepEqual(here(), alone, "and nothing of either is here any more");
   });
 }

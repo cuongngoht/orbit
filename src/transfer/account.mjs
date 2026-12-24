@@ -21,8 +21,8 @@ const total = (counts) => Object.values(counts ?? {}).reduce((n, count) => n + c
 const readable = (stage) => stage.on !== null;
 
 export function historyOf(t) {
-  const all = t.list().map((id) => ({ id, fold: t.fold(id) })).sort(leastFirst((x) => placeOf(x.id, x.fold)));
-  return { transfers: all.map(({ id, fold }) => rowOf(id, fold, stageOf(fold))) };
+  const all = t.list().map((id) => ((fold) => ({ place: placeOf(id, fold), row: rowOf(id, fold, stageOf(fold)) }))(t.fold(id)));
+  return { transfers: all.sort(leastFirst((x) => x.place)).map((x) => x.row) };
 }
 
 const rowOf = (id, fold, stage) => ({ id, stage: stage.name, says: stage.says, at: fold.first?.at ?? null, ...(readable(stage) ? { package: fold.first.package, open: stage.open, records: RECORDS[fold.first.kind](fold) } : {}) });

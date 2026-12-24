@@ -2,7 +2,7 @@
 // got, what it wrote, what stood there before -- is a fold of them and is kept nowhere else.
 //
 //   foldOf(lines)        -> { first, lines: Map(kind -> the last of it), batches: Map(name -> { steps, results, reverted }) }
-//   folded(x, line)      one line more, for a writer that knows its own
+//   grown(x, added)      the same with one line more, for whoever has just written it (src/transfer/room.mjs append)
 //   stageOf(x)           the row of STAGES it is at
 //   nthOf(x)             the how-manieth transfer of this project it is
 //   placeOf(id, x)       where it stands among the others, as text that sorts
@@ -38,7 +38,7 @@ const ABOUT_A_BATCH = {
 
 const emptyFold = () => ({ first: null, lines: new Map(), batches: new Map() });
 
-export function folded(x, line) {
+function folded(x, line) {
   const was = x.batches.get(line.batch) ?? NOTHING;
   x.first ??= line;
   x.lines.set(line.kind, line);
@@ -47,6 +47,8 @@ export function folded(x, line) {
 }
 
 export const foldOf = (lines) => lines.reduce((x, line) => folded(x, line), emptyFold());
+
+export const grown = (x, { line, bytes }) => Object.assign(folded(x, line), { size: x.size + bytes });
 
 const about = (line, field, idOf) => typeof line.batch === "string" && Array.isArray(line[field]) && line[field].every((x) => typeof idOf(x ?? {}) === "string");
 

@@ -10,6 +10,7 @@ import { MAX_NEEDS as KEPT_NEEDS, MAX_OPPORTUNITIES, discovered, opportunityId, 
 import { LIMIT, MAX_HOPS, query } from "../src/knowledge/query.mjs";
 import { surfaced, tierOf } from "../src/knowledge/surface.mjs";
 import { AUTHORITY, CARRIED, TIERS, authorityOf } from "../src/knowledge/vocab.mjs";
+import { answerLines } from "../src/knowledge/views/claims.mjs";
 import { opportunities } from "../src/knowledge/views/verify.mjs";
 import { tokens } from "../src/tokens.mjs";
 import { candidate, knowledgeWorld, seenBy } from "./fakes/knowledge.mjs";
@@ -206,6 +207,26 @@ test("over two thousand small worlds, the answers this machine had come first, i
     assert.deepEqual(after.slice(0, before.length).map(said), before.map(said), `world ${seed}`);
     assert.equal(after.slice(before.length).some(ours), false, `world ${seed}: nothing else of ours was dragged in`);
   }
+});
+
+// What a line names is a word of it, not a piece of one: `order` is not named by `order.line`.
+const names = (text, object) => new RegExp(`(^|[^\\w.-])${object.replaceAll(".", "\\.")}(?![\\w.-])`).test(text);
+
+const printedOf = (claims, ask) => new Map(query(claims, ask, PARTS).answers.map((a) => [`${a.subject} ${a.relation.id}`, { text: answerLines(a).join("\n"), mine: [...a.prevails, ...a.rivals, ...a.conditional].filter((r) => r.tier !== CARRIED).map((r) => r.claim.object) }]));
+
+test("and what is printed of them still names every claim of this machine's own that it named before", () => {
+  for (let seed = 1; seed <= 2000; seed += 1) {
+    const { mine, brought, ask } = drawn(seed);
+    const [before, after] = [printedOf(mine, ask), printedOf([...brought, ...mine], ask)];
+    for (const [about, was] of before) for (const object of was.mine.filter((o) => names(was.text, o))) assert.ok(names(after.get(about).text, object), `world ${seed}: ${object} is gone from\n${was.text}\n${after.get(about).text}`);
+  }
+});
+
+test("a line that ranks nobody says what holds here under a condition, as every other line does", () => {
+  const rivals = [theirs({ object: "one" }), theirs({ object: "other" })];
+  const [answer] = query([...rivals, own({ context: { site: "a" } })], asking("order"), PARTS).answers;
+  assert.deepEqual(answerLines(answer), ["  AMBIGUOUS   order made-with: one (carried) | other (carried) — nothing ranks them; a person decides · also ledger when site=a"]);
+  assert.equal(answerLines(query(rivals, asking("order"), PARTS).answers[0])[0].includes("also"), false);
 });
 
 test("and every need this machine derived is still derived, in its order and on the same word", () => {

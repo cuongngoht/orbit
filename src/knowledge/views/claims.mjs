@@ -36,7 +36,7 @@ const contextText = (context) => whenOf(context).trim().replace(/^when /, "") ||
 function printed(ctx, g, answer, notes) {
   out(`KNOWLEDGE${g.ask.tokens.length ? `  for: ${g.ask.tokens.slice(0, 8).join(", ")}` : "  (no task — binding claims only)"}  in: ${contextText(g.ask.context)}`);
   if (!answer.answers.length) out(g.stored.length ? "  nothing recorded speaks to this — UNKNOWN, not permission to guess" : "  nothing is recorded about this project yet — `knowledge record` starts it");
-  for (const a of answer.answers) for (const line of LINES[a.status](a)) out(line);
+  for (const a of answer.answers) for (const line of answerLines(a)) out(line);
   footer(ctx, g, answer, notes);
 }
 
@@ -58,8 +58,10 @@ const LINES = {
   known: (a) => [row(a.prevails[0]), `              ${concern(a)}${a.rivals.length ? ` · outranks ${listed(a.rivals.map(rival), NAMED)}` : ""}${conditionalText(a)} — ${a.prevails[0].claim.id}`],
   many: (a) => [...a.prevails.slice(0, 3).map(row), `              ${concern(a)}${a.prevails.length > 3 ? ` · ${a.prevails.length - 3} more` : ""}${conditionalText(a)}`],
   unknown: (a) => [`  UNKNOWN     ${a.subject} ${a.relation.id} … — it depends on ${listed([...new Set(a.conditional.flatMap((r) => r.unmet))], NAMED)}: ${a.conditional.slice(0, 3).map((r) => `${r.claim.object}${whenOf(r.claim.context)}`).join("; ")}`],
-  ambiguous: (a) => [`  AMBIGUOUS   ${a.subject} ${a.relation.id}: ${firstOf(a.rivals.map(rival)).join(" | ")} — nothing ranks them; a person decides`],
+  ambiguous: (a) => [`  AMBIGUOUS   ${a.subject} ${a.relation.id}: ${firstOf(a.rivals.map(rival)).join(" | ")} — nothing ranks them; a person decides${conditionalText(a)}`],
 };
+
+export const answerLines = (a) => LINES[a.status](a);
 
 export const firstOf = (lines) => (lines.length > NAMED ? [...lines.slice(0, NAMED), `… and ${lines.length - NAMED} more`] : lines);
 

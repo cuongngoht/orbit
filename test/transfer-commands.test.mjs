@@ -605,6 +605,24 @@ test("while one import is not over, another is looked at and not begun; taking t
   assert.equal((await asked(world, "import", other, "--apply")).answer.state, "IMPORTED");
 });
 
+// Nothing here reads these back. They are for whoever asks, one day, what was let in, on which look at it and by what way.
+test("a transfer's journal says what was asked for, which plan was carried out, and through which door", async () => {
+  const disk = diskOf();
+  given(disk);
+  const world = commandWorld(disk);
+  const kept = (id) => disk.read(`${ownersOn(disk).t.room}/${id}/journal.jsonl`).trim().split("\n").map((l) => JSON.parse(l));
+  const { answer: looked } = await asked(world, "import", FILE, "--only=knowledge");
+  const { id } = (await asked(world, "import", FILE, "--only=knowledge", "--apply")).answer.transfer;
+  const sent = (await asked(world, "export", "--only=knowledge", "--apply")).answer;
+  await asked(world, "rollback", id);
+  const [opened, ...rest] = kept(id);
+  assert.deepEqual([opened.plan, opened.asked, opened.strategy, opened.match, opened.door], [looked.plan, { only: ["knowledge"], strategy: "preserve-local" }, "preserve-local", "SAME", "terminal"]);
+  assert.deepEqual([opened.package, opened.digest], ((doc) => [doc.packageId, doc.integrity.fileDigest])(JSON.parse(disk.read(FILE))));
+  assert.equal(rest.find((l) => l.kind === "rollback-started").door, "terminal");
+  const [exported] = kept(sent.transfer);
+  assert.deepEqual([exported.package, exported.path, exported.selection, exported.digest], ((doc) => [doc.packageId, sent.path, doc.selection, doc.integrity.fileDigest])(JSON.parse(disk.read(sent.path))));
+});
+
 test("a transfer named by its id is only ever gone on with while there is something of it to go on with", async () => {
   const disk = diskOf();
   given(disk);

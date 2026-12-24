@@ -137,14 +137,26 @@ function called(machine, room, { host, user }) {
   machine.env.NODE_OPTIONS = `--import=${pathToFileURL(file)}`;
 }
 
+function noted(machine, says) {
+  written(machine.home, { "facts.jsonl": says.map((statement, i) => JSON.stringify({ kind: "convention", key: `note-${i}`, statement, scope: ["src/orders"], evidence: ["src/orders/create.mjs"], source: "repository", confidence: "possible" })).join("\n") });
+  const r = machine.cli("architecture", ["record", join(machine.home, "facts.jsonl")]);
+  assert.equal(r.status, 0, r.stdout + r.stderr);
+}
+
+test("40: a home that is reached through a link is one home, by either of its names", { skip: posix ? false : "making a link takes a privilege there" }, (t) => {
+  const w = twoMachines();
+  t.after(w.remove);
+  const linked = join(w.room, "people");
+  symlinkSync(w.a.home, linked);
+  Object.assign(w.a.env, { HOME: linked, USERPROFILE: linked });
+  noted(w.a, [`kept under ${w.a.home}/notes`, `kept under ${linked}/notes`, "orders asks billing for an invoice"]);
+  const [{ leaves, stays }] = answered(w.a, "list", "--only=architecture").categories;
+  assert.deepEqual([leaves, stays.map((s) => [s.reason, s.count])], [1, [["names-this-machine", 2]]]);
+});
+
 test("40: what a computer, its user and the machines it tested on are called, and every spelling of its folders, stay on it -- unless the project says the name itself", (t) => {
   const w = twoMachines({ ...PRODUCT, CODEOWNERS: "src/billing @Carol.Tran\n" });
   t.after(w.remove);
-  const noted = (machine, says) => {
-    written(machine.home, { "facts.jsonl": says.map((statement, i) => JSON.stringify({ kind: "convention", key: `note-${i}`, statement, scope: ["src/orders"], evidence: ["src/orders/create.mjs"], source: "repository", confidence: "possible" })).join("\n") });
-    const r = machine.cli("architecture", ["record", join(machine.home, "facts.jsonl")]);
-    assert.equal(r.status, 0, r.stdout + r.stderr);
-  };
   const theirs = ["ask alice.nguyen before a refund", "measured on Alices-MacBook-Pro", "ALICE seeds the ledger", "read in ~/work/product/src", `opened as ${encodeURIComponent(w.a.checkout)}`, `kept under ${w.a.home}/notes`, `${w.a.store.replaceAll("/", "\\\\")} is full`, "a refund times out on kiosk-berlin"];
   called(w.a, w.room, { host: "Alices-MacBook-Pro.local", user: "alice.nguyen" });
   w.a.git("checkout", "-qb", "alice.nguyen/refund-fix");
@@ -242,6 +254,14 @@ test("09, 11, 13, 27 to 30: on a machine that has worked on another branch, what
   const before = facts(w.b);
   transfer(w.b, "import", path, "--apply");
   assert.equal(facts(w.b), before, "nothing the package says of the same thing took its place");
+});
+
+test("asked for nothing, or for something it does not do, the command says how it is used", (t) => {
+  const w = twoMachines();
+  t.after(w.remove);
+  const said = (...args) => ((r) => [r.status, r.stderr, r.stdout.split("\n")[0].slice(0, 36), r.stdout.includes("transfer.mjs rollback <")])(w.a.cli("transfer", args));
+  for (const args of [[], ["send"], ["constructor"], ["--json"]]) assert.deepEqual(said(...args), [0, "", "// MOVE WHAT THIS PROJECT LEARNED to", true], args.join(" "));
+  assert.equal(existsSync(w.a.store), false);
 });
 
 // What makes two claims rivals is a word of the vocabulary that ships with Orbit: nobody here has declared one.

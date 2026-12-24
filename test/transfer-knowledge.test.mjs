@@ -401,7 +401,10 @@ test("a preview reads the room, the tree and the resolver once each, however man
 test("a room that would not hold them all says so before the first is written", () => {
   const b = computer({ host: "laptop-z" });
   const plan = planFor(b.providers, sent(packed(computer({ claims: [PLACED, MADE] }).providers)));
-  assert.deepEqual(overfull(b.providers, plan), []);
+  for (const held of [0, MAX_CLAIMS - 2]) {
+    b.know.count = () => held;
+    assert.deepEqual(overfull(b.providers, plan), [], "and one they just fill holds them");
+  }
   b.know.count = () => MAX_CLAIMS - 1;
   assert.deepEqual(overfull(b.providers, plan).map((x) => [x.category, x.held, x.adds, x.most]), [["knowledge", MAX_CLAIMS - 1, 2, MAX_CLAIMS]]);
 });

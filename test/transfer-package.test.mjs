@@ -144,9 +144,11 @@ test("a record listed twice, or out of order, is refused: one content has one or
 test("malformed JSON, bytes that are not text, and a nest too deep to walk are refused before anything reads them", () => {
   refusedWith("PACKAGE_NOT_JSON", "{ truncated");
   refusedWith("PACKAGE_TOO_DEEP", "[".repeat(5_000_000));
-  const nested = (deep) => `${"[".repeat(deep)}${"]".repeat(deep)}`;
-  refusedWith("PACKAGE_TOO_DEEP", nested(LIMITS.depth + 1));
-  assert.throws(() => opened(nested(LIMITS.depth)), (e) => e.code !== "PACKAGE_TOO_DEEP", "at the limit it is read, and refused for what it is");
+  for (const [open, shut] of [["[", "]"], ['{"a":', "}"]]) {
+    const nested = (deep) => `${open.repeat(deep)}1${shut.repeat(deep)}`;
+    refusedWith("PACKAGE_TOO_DEEP", nested(LIMITS.depth + 1));
+    assert.throws(() => opened(nested(LIMITS.depth)), (e) => e.code && e.code !== "PACKAGE_TOO_DEEP", "at the limit it is read, and refused for what it is");
+  }
   const file = join(temp, "bytes.orbit");
   writeFileSync(file, Buffer.from([0x7b, 0xff, 0xfe, 0x7d]));
   assert.throws(() => openPackage(realIo(), file), (e) => e instanceof Refused && e.code === "PACKAGE_NOT_TEXT");
@@ -154,7 +156,7 @@ test("malformed JSON, bytes that are not text, and a nest too deep to walk are r
 
 test("brackets inside a string are text, not nesting, however its quotes are escaped", () => {
   const nest = "[".repeat(500);
-  const quoted = doc({ categories: { architecture: { schemaVersion: 1, entries: [fact(1, `${nest} \\" ${nest} \\\\ " ${nest}`), fact(2, `${nest} " ${nest}`)] } } });
+  const quoted = doc({ categories: { architecture: { schemaVersion: 1, entries: [fact(1, 'it ends in a "quoted word"'), fact(2, `${nest} \\" ${nest} \\\\ " ${nest}`), fact(3, `${nest} " ${nest}`)] } } });
   assert.equal(opened(packageText(quoted)).packageId, quoted.packageId);
 });
 

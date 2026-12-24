@@ -123,6 +123,8 @@ const PROVIDERS = () => providersOf([
 test("07: exported with its dependencies, one playbook brings the playbook it needs, and the package says what is still needed", () => {
   const alone = packed(PROVIDERS(), { only: ["skills"], skills: ["s-1"] });
   assert.deepEqual([alone.categories.skills.entries.map((e) => e.id), alone.manifest.requires.map((r) => r.capability)], [["s-1"], ["queue.read", "sql.query"]]);
+  const asking = [...PROVIDERS(), owner("gaps", [{ id: "g-1", needs: [cap("queue.read")] }])];
+  assert.deepEqual([packed(asking, { only: ["gaps"] }), packed(asking, { only: ["gaps"], dependencies: true })].map((x) => x.heldBack.map((h) => h.id)), [[], ["s-off"]], "a category nobody asked for is looked through only for what is needed of it");
   const whole = packed(PROVIDERS(), { only: ["skills"], skills: ["s-1"], dependencies: true });
   assert.deepEqual([Object.keys(whole.categories), whole.categories.skills.entries.map((e) => e.id)], [["skills"], ["s-1", "s-2"]]);
   assert.deepEqual(whole.manifest.requires, [{ capability: "project.context", by: ["skills"], count: 1 }, { capability: "queue.read", by: ["skills"], count: 1 }]);

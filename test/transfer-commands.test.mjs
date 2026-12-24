@@ -857,10 +857,10 @@ test("an account is what the journal says, and says so where the journal or the 
   const whole = (await asked(world, "import", FILE, "--apply")).answer.transfer;
   const { id } = whole;
   const [plan, journal] = [`/store/transfers/${id}/plan.json`, `/store/transfers/${id}/journal.jsonl`];
-  disk.append(journal, "{ torn by a crash\n");
+  disk.append(journal, '{ torn by a crash\n{"kind":"constructor"}\n{"kind":"audited","by":"a later engine"}\n');
   const torn = await asked(world, "status", id);
-  assert.deepEqual([torn.answer.stage, torn.answer.lost], ["IMPORTED", 1]);
-  assert.match(torn.says, /DAMAGED +1 line\(s\) of its journal could not be read/);
+  assert.deepEqual([torn.answer.stage, torn.answer.lost], ["IMPORTED", 3]);
+  assert.match(torn.says, /DAMAGED +3 line\(s\) of its journal could not be read/);
   const kept = disk.read(plan);
   disk.write(plan, "{ torn");
   const { answer, says } = await asked(world, "status", id);

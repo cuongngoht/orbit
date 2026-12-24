@@ -419,6 +419,12 @@ test("a later version of what an import brought takes the draft's place; a draft
   assert.deepEqual([mine.state, mine.action], ["INCOMING_NEWER", null], "the text is the one they started from, and it is this machine's draft");
   assert.match(mine.why, /the draft here was written here/);
   assert.equal(only(planFor(own.providers, second, { strategy: "replace" })).action, "replace");
+  const uses = machine(t);
+  brought(uses.providers, first);
+  await uses.f.register(PLAYBOOK_ID);
+  const theirsNow = ["preserve-local", "replace", "merge"].map((strategy) => only(planFor(uses.providers, second, { strategy })));
+  assert.deepEqual(theirsNow.map((r) => [r.state, r.action]), [["INCOMING_NEWER", null], ["INCOMING_NEWER", null], ["INCOMING_NEWER", "unite"]], "registered here, it is not a package's to refresh, wherever it came from");
+  assert.match(theirsNow[0].why, /what is here is registered, and an import never changes that/);
 });
 
 test("files somebody changed by hand are nobody's version of anything: nothing is compared with them, and nothing lands on them", async (t) => {
@@ -463,6 +469,7 @@ test("35, 36: an import is taken back while it is still what it left; registered
   assert.deepEqual(first.undo(), [{ id: PLAYBOOK_ID, reverted: true }]);
   assert.deepEqual(here.store.drafts(), []);
   assert.deepEqual(first.undo(), [{ id: PLAYBOOK_ID, reverted: true }], "taking it back twice says the same");
+  assert.deepEqual(here.providers[0].report([PLAYBOOK_ID]), [], "and nothing is said to wait of one that is not there");
   const second = brought(here.providers, doc);
   await here.f.register(PLAYBOOK_ID);
   assert.match(second.undo()[0].kept, /registered here since/);

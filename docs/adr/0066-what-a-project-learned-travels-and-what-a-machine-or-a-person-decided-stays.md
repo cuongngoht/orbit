@@ -256,15 +256,24 @@ table counted `.orbit` both as the thing and as its movement, so "why did this U
 to this skill and not to the failure analyst. A review found that, not the 120 prompts the table had been measured on:
 none of their ordinary ones named the folder. Three rules came of it:
 
-- no word says both *what* and *that it moves*, and the folder `.orbit` is no file of that kind;
+- *what* and *that it moves* are each said by a word of their own. Two things say both: the name of the file it travels
+  as, `*.orbit`, and a phrase like "export orbit". The folder `.orbit` is no file of that kind;
 - the more people use a word for something else, the more has to stand beside it: a word of Orbit's own needs a movement;
-  "kiến thức", "architecture" or "lessons learned" needs the other computer, or the file, as well;
+  "kiến thức", "architecture" or "lessons learned" needs the other computer as well;
 - a prompt at work on something else -- a change, a test, a review -- is about that, unless it says all three.
 
 Measured on 320 prompts written without sight of the table, a part of them set aside until it was finished: 72 of 120
 requests are heard (14 of the 26 set aside), and one of 200 ordinary prompts is taken for one (none of the 64 set aside):
-a ground station whose own files end in `.orbit`. A test holds both numbers, and holds that every other prompt is answered
-as if the table had no such rows (`test/routing-corpus.test.mjs`).
+a ground station whose own files end in `.orbit`.
+
+Another review read the table and wrote 118 prompts to be taken wrongly; 47 were. The table had let "this file" stand in
+for the other computer, so "roll back the knowledge changes in this file" came here -- and those two words had not earned
+one of the requests. "This file", "this skill" and "this backup" are whatever somebody has in front of them. They count in
+three sentences now, each for what it says besides: what is missing is synced *from* the file, the skill is *not* to be
+active, the backup is looked at *before* it is imported. 22 of the 118 are still taken: about an orbit, a file that ends
+so, or something named the way Orbit names what it keeps. The numbers are held by what each prompt is labelled as, and
+never by what the router made of it, and so is the rest of its answer: as if the table had no such rows
+(`test/routing-corpus.test.mjs`).
 
 ## Consequences
 

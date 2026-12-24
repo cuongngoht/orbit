@@ -54,11 +54,13 @@ who approved it, registrations, policies, credentials, sessions, absolute paths.
   plain text, unsigned, and says so. Nothing in one runs, and nothing opens a network connection.
 - **Asked for in English or Vietnamese.** The router needs two things to hear a transfer: what Orbit keeps, and that it
   is to be moved. "Export what we learned" is one; "what we learned about the export" and "add the export endpoint" are
-  not. A prompt at work on something else, or one that names what is moved by an everyday word ("nạp kiến thức vào
-  chatbot"), has to name the other computer as well. It is built to stay silent rather than to interrupt: of 200 prompts
-  that only sound like a transfer it takes one for one (a project whose own files end in `.orbit`), and it hears 72 of
-  120 real requests, all 320 written without sight of its words. The rest reach the skill by its description, when the
-  host's model picks it, or by `/orbit-transfer`. A prompt that asks for no transfer is routed exactly as in 0.6.0.
+  not. A `.orbit` file named by its name is enough alone. A prompt at work on something else, or one that names what is
+  moved by an everyday word ("nạp kiến thức vào chatbot"), has to name the other computer as well. It is built to stay
+  silent rather than to interrupt: of 200 prompts that only sound like a transfer it takes one for one, and it hears 72 of
+  120 real requests, all 320 written without sight of its words. Of 118 more, written by somebody who had read them to be
+  taken wrongly, 22 are: most in a project that is itself about orbits, or whose own files end in `.orbit`. Any other
+  prompt is routed as in 0.6.0. A request it misses reaches the skill by its description, when the host's model picks it,
+  or by `/orbit-transfer`.
 
 **Large projects.** Measured between two simulated computers (`test/perf/transfer.bench.mjs`): 62,000 records, 50,000 of
 them claims, are exported in 10 seconds, imported in 37 and taken back in 17. Four things were asked again for every

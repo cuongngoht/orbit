@@ -91,8 +91,10 @@ export const INTENTS = [
 // ---- what Orbit knows, moved to another computer (0.7.0, ADR 0066) ----
 //
 // The router only advises, and a request it misses still meets the skill's own description. One it takes for a transfer
-// that is none sends somebody's failing test, bug or report to the wrong place. So no word here says both WHAT is to be
-// moved and THAT it moves, and the more people use a word for something else, the more has to stand beside it.
+// that is none sends somebody's failing test, bug or report to the wrong place. So it takes WHAT is to be moved and THAT it
+// moves, and the more people use a word for something else, the more has to stand beside it. Only two things ask for a
+// transfer alone: the name of the file it travels as, and a phrase that holds both. A project whose own files end in
+// `.orbit`, or whose own data is about orbits, pays for that, and is the one that does.
 
 // That it moves: a verb, a verb that points back at what was already named, or another computer.
 const MOVED = ["export", "exporting", "exported", "import", "importing", "imported", "xuất", "nhập", "nạp"];
@@ -123,34 +125,42 @@ const PACKAGES = ["*.orbit", ".orbit file", ".orbit package", "file .orbit", "g�
 const BY_KIND = [
   ...["project knowledge", "project intelligence", "knowledge of this", "knowledge about this", "knowledge gap", "knowledge gaps", "architecture facts", "engineering facts", "engineering intelligence"],
   ...["generated skill", "generated skills", "generated playbook", "generated playbooks", "orbit skills", "skills orbit", "orbit made", "orbit wrote", "orbit generated", "orbit created"],
-  ...["everything i learned", "everything we learned", "you learned", "you've learned", "you have learned", "what you know", "everything you know"],
+  ...["everything i learned", "everything we learned", "you learned", "you've learned", "you have learned"],
   ...["skill orbit", "skill đã sinh", "skill đã tạo", "skill tự sinh", "skill tự tạo", "skill được sinh", "skill sinh ra", "playbook đã sinh", "playbook đã tạo", "bài học rút", "học đã rút"],
-  ...["orbit viết", "orbit tạo", "orbit sinh", "bạn đã học", "bạn học được", "gì bạn biết"],
+  ...["orbit viết", "orbit tạo", "orbit sinh", "bạn đã học", "bạn học được"],
 ];
 
 // Everyday words: a chatbot is fed knowledge, a diagram of the architecture is exported, a project's office keeps the
-// lessons it learned, and a satellite has an orbit.
-const EVERYDAY = ["orbit", "knowledge", "architecture", "lessons learned", "learned lessons", "lessons from our", "kiến thức", "tri thức", "kiến trúc"];
-const THIS_FILE = ["this file", "file này", "file đó"];
+// lessons it learned, a satellite has an orbit, and anybody is asked to use what they know.
+const EVERYDAY = ["orbit", "knowledge", "architecture", "lessons learned", "learned lessons", "lessons from our", "what you know", "everything you know", "kiến thức", "tri thức", "kiến trúc", "gì bạn biết"];
+
+// "This file", "this skill" and "this backup" are whatever somebody has in front of them, most often a source file, a
+// host's own skill and a database's dump. Three sentences are a transfer all the same, each for what it says besides: what
+// is missing is synced FROM the file, the skill comes in and is NOT to be active, the backup is looked at BEFORE it is
+// imported.
+const OUT_OF_IT = ["from this file", "từ file này", "từ file đó"];
+const NOT_ACTIVE = ["don't activate", "not activate", "without activating", "chưa kích hoạt", "không kích hoạt", "đừng kích hoạt"];
+const LOOKED_AT_FIRST = ["before importing", "before import", "before i import", "trước khi import", "trước khi nhập", "trước khi nạp"];
 
 // Orbit and its movement in one phrase, a word for each.
 const ASKED_OUTRIGHT = ["export orbit", "orbit export", "back up orbit", "backup orbit", "orbit backup", "orbit xuất", "xuất orbit", "nhập orbit", "nạp orbit", "sao lưu orbit"];
 
 // The intents of a prompt that is at work on nothing else: it asks, or none of its words say what it is about. One at
 // work on something -- a change, a test, a review, a release -- is about THAT, and has to say all three: what, that it
-// moves, and to which computer. So has one that names what is moved by an everyday word.
+// moves, and to which computer. So has one that names what is moved by an everyday word, but for the three sentences above.
 const ASKING = [GENERAL, "architecture", "engineering", "environment", "documentation"];
 
 const TRANSFERS = [
   { within: ["*"], cues: [...OURS, ...PACKAGES, ...BY_KIND], verbs: HANDLING, with: ELSEWHERE },
-  { within: ASKING, cues: EVERYDAY, verbs: HANDLING, with: [...ELSEWHERE, ...THIS_FILE] },
+  { within: ASKING, cues: EVERYDAY, verbs: HANDLING, with: ELSEWHERE },
   { within: ASKING, cues: [...PACKAGES, ...ASKED_OUTRIGHT] },
   { within: ASKING, cues: OURS, verbs: HANDLING },
   { within: ASKING, cues: OURS, with: [...ELSEWHERE, ...POINTS_BACK] },
   { within: ASKING, cues: BY_KIND, verbs: MOVING },
   { within: ASKING, cues: BY_KIND, with: POINTS_BACK },
-  { within: [GENERAL], cues: ["this skill", "this playbook", "skill này", "playbook này"], verbs: MOVED },
-  { within: [GENERAL], cues: ["this backup", "file backup này"], with: MOVED },
+  { within: [GENERAL], cues: ["knowledge", "kiến thức", "tri thức"], verbs: ["sync", "đồng bộ"], with: OUT_OF_IT },
+  { within: [GENERAL], cues: ["this skill", "this playbook", "skill này", "playbook này"], verbs: MOVED, with: NOT_ACTIVE },
+  { within: [GENERAL], cues: ["this backup", "file backup này"], with: LOOKED_AT_FIRST },
 ].map((row) => ({ ...row, leads: true, requires: ["intelligence.transfer"] }));
 
 // Narrower requirements a cue adds, but only inside the intents it names

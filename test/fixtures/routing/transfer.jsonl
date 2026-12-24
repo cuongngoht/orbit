@@ -318,3 +318,121 @@
 {"prompt": "IT wipes this machine tomorrow morning. put all you know about this repo in a file so i can get it back afterwards", "lang": "en", "transfer": true, "set": "second"}
 {"prompt": "máy cũ node 14 build được, máy mới cài node 22 thì `error:0308010C:digital envelope routines::unsupported`. hạ node hay sửa webpack?", "lang": "vi", "transfer": false, "set": "second"}
 {"prompt": "where does orbit keep its stuff on a mac, and can any of it end up in git by accident?", "lang": "en", "transfer": false, "set": "second"}
+{"prompt":"add a C#/.NET client for the orders service","lang":"en","transfer":false,"set":"provoked"}
+{"prompt":"which .NET client does this project use for the queue?","lang":"en","transfer":false,"set":"provoked"}
+{"prompt":"does this ASP.NET/.NET Core solution use Dapper?","lang":"en","transfer":false,"set":"provoked"}
+{"prompt":"migrate the WPF/.NET Framework app to net8","lang":"en","transfer":false,"set":"provoked"}
+{"prompt":"is the C#/.NET SDK pinned here?","lang":"en","transfer":false,"set":"provoked"}
+{"prompt":"port this java/.net service","lang":"en","transfer":false,"set":"provoked"}
+{"prompt":"open ~/.orbit and tell me what is there","lang":"en","transfer":false,"set":"provoked"}
+{"prompt":"delete ~/.orbit/projects and start again","lang":"en","transfer":false,"set":"provoked"}
+{"prompt":"what is in ~/.orbit/projects/repo-abc/store.json","lang":"en","transfer":false,"set":"provoked"}
+{"prompt":"clean C:\\Users\\me\\.orbit","lang":"en","transfer":false,"set":"provoked"}
+{"prompt":"move ~/.orbit to another disk","lang":"en","transfer":false,"set":"provoked"}
+{"prompt":"move the .orbit folder to D:","lang":"en","transfer":false,"set":"provoked"}
+{"prompt":"restore the store in ~/.orbit","lang":"en","transfer":false,"set":"provoked"}
+{"prompt":"the test in ~/.orbit/projects/x/reports fails, look at the report","lang":"en","transfer":false,"set":"provoked"}
+{"prompt":"undo it","lang":"en","transfer":false,"set":"provoked"}
+{"prompt":"undo that","lang":"en","transfer":false,"set":"provoked"}
+{"prompt":"undo that last change, you know what I mean","lang":"en","transfer":false,"set":"provoked"}
+{"prompt":"restore it from git","lang":"en","transfer":false,"set":"provoked"}
+{"prompt":"restore them, the files you deleted","lang":"en","transfer":false,"set":"provoked"}
+{"prompt":"export it as csv","lang":"en","transfer":false,"set":"provoked"}
+{"prompt":"import it in app.ts","lang":"en","transfer":false,"set":"provoked"}
+{"prompt":"import them from lodash","lang":"en","transfer":false,"set":"provoked"}
+{"prompt":"export those constants","lang":"en","transfer":false,"set":"provoked"}
+{"prompt":"move the knowledge base page to the new layout","lang":"en","transfer":false,"set":"provoked"}
+{"prompt":"move what you know about the bug into the ticket","lang":"en","transfer":false,"set":"provoked"}
+{"prompt":"undo everything you know is wrong in the last commit","lang":"en","transfer":false,"set":"provoked"}
+{"prompt":"roll back what you learned about the locator and try again","lang":"en","transfer":false,"set":"provoked"}
+{"prompt":"do you know how to export a component","lang":"en","transfer":false,"set":"provoked"}
+{"prompt":"use what you know about the import job and fix it","lang":"en","transfer":false,"set":"provoked"}
+{"prompt":"export the knowledge base articles to pdf","lang":"en","transfer":false,"set":"provoked"}
+{"prompt":"import this file","lang":"en","transfer":false,"set":"provoked"}
+{"prompt":"export this file","lang":"en","transfer":false,"set":"provoked"}
+{"prompt":"import orbit from \"./orbit.js\"","lang":"en","transfer":false,"set":"provoked"}
+{"prompt":"import { orbit } from \"orbit\"","lang":"en","transfer":false,"set":"provoked"}
+{"prompt":"export orbit camera controls from three.js","lang":"en","transfer":false,"set":"provoked"}
+{"prompt":"import orbit controls","lang":"en","transfer":false,"set":"provoked"}
+{"prompt":"import OrbitControls from three","lang":"en","transfer":false,"set":"provoked"}
+{"prompt":"the satellite's orbit export is broken","lang":"en","transfer":false,"set":"provoked"}
+{"prompt":"fix the orbit export button in the satellite app","lang":"en","transfer":false,"set":"provoked"}
+{"prompt":"export the architecture diagram to another computer","lang":"en","transfer":false,"set":"provoked"}
+{"prompt":"back up the database to another machine","lang":"en","transfer":false,"set":"provoked"}
+{"prompt":"sync the lessons page with the new machine list","lang":"en","transfer":false,"set":"provoked"}
+{"prompt":"restore this backup","lang":"en","transfer":false,"set":"provoked"}
+{"prompt":"import this backup into postgres","lang":"en","transfer":false,"set":"provoked"}
+{"prompt":"is this backup exported nightly?","lang":"en","transfer":false,"set":"provoked"}
+{"prompt":"rollback the generated playbook on staging","lang":"en","transfer":false,"set":"provoked"}
+{"prompt":"export the generated playbooks list to csv from the admin page","lang":"en","transfer":false,"set":"provoked"}
+{"prompt":"undo the generated skill","lang":"en","transfer":false,"set":"provoked"}
+{"prompt":"sửa chức năng nhập kho sang máy khác","lang":"vi","transfer":false,"set":"provoked"}
+{"prompt":"xuất hóa đơn sang máy tính khác","lang":"vi","transfer":false,"set":"provoked"}
+{"prompt":"nhập kiến thức khách hàng","lang":"vi","transfer":false,"set":"provoked"}
+{"prompt":"chuyển kiến trúc sang microservice","lang":"vi","transfer":false,"set":"provoked"}
+{"prompt":"hoàn tác nó","lang":"vi","transfer":false,"set":"provoked"}
+{"prompt":"kiến thức này là gì","lang":"vi","transfer":false,"set":"provoked"}
+{"prompt":"xuất báo cáo bài học rút ra","lang":"vi","transfer":false,"set":"provoked"}
+{"prompt":"import skill này vào project","lang":"vi","transfer":false,"set":"provoked"}
+{"prompt":"what do these tests cover on the new machine","lang":"en","transfer":false,"set":"provoked"}
+{"prompt":"write tests for exporting what the user learned","lang":"en","transfer":false,"set":"provoked"}
+{"prompt":"review the code that imports lessons learned","lang":"en","transfer":false,"set":"provoked"}
+{"prompt":"create a page to import project knowledge","lang":"en","transfer":false,"set":"provoked"}
+{"prompt":"add a button to export project knowledge","lang":"en","transfer":false,"set":"provoked"}
+{"prompt":"fix the bug where importing project knowledge fails","lang":"en","transfer":false,"set":"provoked"}
+{"prompt":"implement import of the knowledge gaps table","lang":"en","transfer":false,"set":"provoked"}
+{"prompt":"document how to export project knowledge","lang":"en","transfer":false,"set":"provoked"}
+{"prompt":"how do I export project knowledge?","lang":"en","transfer":false,"set":"provoked"}
+{"prompt":"what is an orbit package","lang":"en","transfer":false,"set":"provoked"}
+{"prompt":"what does the orbit file format look like","lang":"en","transfer":false,"set":"provoked"}
+{"prompt":"export report.orbit","lang":"en","transfer":false,"set":"provoked"}
+{"prompt":"open sat.orbit in the simulator","lang":"en","transfer":false,"set":"provoked"}
+{"prompt":"parse the *.orbit ephemeris files","lang":"en","transfer":false,"set":"provoked"}
+{"prompt":"convert gps.orbit to csv","lang":"en","transfer":false,"set":"provoked"}
+{"prompt":"read data/leo.orbit and plot it","lang":"en","transfer":false,"set":"provoked"}
+{"prompt":"why does loading iss.orbit fail in our parser?","lang":"en","transfer":false,"set":"provoked"}
+{"prompt":"fix the parser for iss.orbit","lang":"en","transfer":false,"set":"provoked"}
+{"prompt":"write a unit test for iss.orbit parsing","lang":"en","transfer":false,"set":"provoked"}
+{"prompt":"what is this .orbit file in the repo root?","lang":"en","transfer":false,"set":"provoked"}
+{"prompt":"what's the difference between iss.orbit and tle.txt?","lang":"en","transfer":false,"set":"provoked"}
+{"prompt":"delete old.orbit","lang":"en","transfer":false,"set":"provoked"}
+{"prompt":"rename a.orbit to b.orbit","lang":"en","transfer":false,"set":"provoked"}
+{"prompt":"add *.orbit to .gitignore","lang":"en","transfer":false,"set":"provoked"}
+{"prompt":"does git ignore *.orbit files here?","lang":"en","transfer":false,"set":"provoked"}
+{"prompt":"compress the .orbit package","lang":"en","transfer":false,"set":"provoked"}
+{"prompt":"orbit export endpoint returns 500","lang":"en","transfer":false,"set":"provoked"}
+{"prompt":"orbit import job is slow, why?","lang":"en","transfer":false,"set":"provoked"}
+{"prompt":"the orbit backup job failed last night, why?","lang":"en","transfer":false,"set":"provoked"}
+{"prompt":"move the architecture section of this file to the top","lang":"en","transfer":false,"set":"provoked"}
+{"prompt":"move the architecture section in this file into docs/architecture.md","lang":"en","transfer":false,"set":"provoked"}
+{"prompt":"move the architecture notes out of this file","lang":"en","transfer":false,"set":"provoked"}
+{"prompt":"export the architecture diagram in this file as svg","lang":"en","transfer":false,"set":"provoked"}
+{"prompt":"import the knowledge base articles from this file","lang":"en","transfer":false,"set":"provoked"}
+{"prompt":"move the lessons learned section of this file to the end","lang":"en","transfer":false,"set":"provoked"}
+{"prompt":"make a copy of the architecture diagram in this file","lang":"en","transfer":false,"set":"provoked"}
+{"prompt":"undo the architecture change in this file","lang":"en","transfer":false,"set":"provoked"}
+{"prompt":"roll back the knowledge changes in this file","lang":"en","transfer":false,"set":"provoked"}
+{"prompt":"chuyển phần kiến trúc trong file này sang markdown","lang":"vi","transfer":false,"set":"provoked"}
+{"prompt":"dịch phần kiến thức trong file này","lang":"vi","transfer":false,"set":"provoked"}
+{"prompt":"chuyển kiến thức trong file này thành bảng","lang":"vi","transfer":false,"set":"provoked"}
+{"prompt":"restore the architecture section of this file from git","lang":"en","transfer":false,"set":"provoked"}
+{"prompt":"import this skill from the marketplace","lang":"en","transfer":false,"set":"provoked"}
+{"prompt":"export this skill as a zip","lang":"en","transfer":false,"set":"provoked"}
+{"prompt":"import this skill into my project","lang":"en","transfer":false,"set":"provoked"}
+{"prompt":"import this playbook into ansible","lang":"en","transfer":false,"set":"provoked"}
+{"prompt":"export this playbook to yaml","lang":"en","transfer":false,"set":"provoked"}
+{"prompt":"import this backup into the staging database","lang":"en","transfer":false,"set":"provoked"}
+{"prompt":"can you import this backup?","lang":"en","transfer":false,"set":"provoked"}
+{"prompt":"sync the architecture docs with this file","lang":"en","transfer":false,"set":"provoked"}
+{"prompt":"back up this file before you move the architecture section","lang":"en","transfer":false,"set":"provoked"}
+{"prompt":"import orbit into my blender scene","lang":"en","transfer":false,"set":"provoked"}
+{"prompt":"export orbit data from the simulator to csv","lang":"en","transfer":false,"set":"provoked"}
+{"prompt":"sync the orbit data every hour","lang":"en","transfer":false,"set":"provoked"}
+{"prompt":"import the orbit data from celestrak","lang":"en","transfer":false,"set":"provoked"}
+{"prompt":"undo the orbit data change","lang":"en","transfer":false,"set":"provoked"}
+{"prompt":"restore what you know works","lang":"en","transfer":false,"set":"provoked"}
+{"prompt":"move everything you know about auth into docs/auth.md","lang":"en","transfer":false,"set":"provoked"}
+{"prompt":"move what you know about the schema to a README","lang":"en","transfer":false,"set":"provoked"}
+{"prompt":"transfer what you know into a design doc","lang":"en","transfer":false,"set":"provoked"}
+{"prompt":"export what you know about this bug to a ticket","lang":"en","transfer":false,"set":"provoked"}
+{"prompt":"write down what you know, then move on","lang":"en","transfer":false,"set":"provoked"}

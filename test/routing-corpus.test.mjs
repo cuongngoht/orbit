@@ -141,12 +141,15 @@ test("moving what Orbit knows brings orbit-transfer in, in both languages, and a
 
 const bringsTransfer = (r) => [...r.decision.selected, ...r.decision.approval].some((e) => e.id === "orbit-transfer");
 
-// The corpus was written beside the table, so it flatters it. These 320 were written without sight of a cue: 120 requests
-// for a transfer among 200 prompts that only sound like one, twenty of which (`review`) an earlier table did take for one
-// -- "why did this UI test fail? ~/.orbit/projects/…" went to orbit-transfer and not to the failure analyst. A request
-// that is missed still meets the skill's own description; one sent there wrongly interrupts other work, so this is the
-// number that counts. The one it still gets wrong is a project whose own files end in `.orbit`.
-const UNSHAPED = readFileSync(join(REPO, "test", "fixtures", "routing", "transfer.jsonl"), "utf8").trim().split("\n").map((l) => JSON.parse(l)).map((row) => ({ row, ...routed(row) }));
+// The corpus was written beside the table, so it flatters it. 320 of these were written without sight of a cue: 120
+// requests for a transfer among 200 prompts that only sound like one, twenty of which (`review`) an earlier table did take
+// for one -- "why did this UI test fail? ~/.orbit/projects/…" went to orbit-transfer and not to the failure analyst. A
+// request that is missed still meets the skill's own description; one sent there wrongly interrupts other work, so this is
+// the number that counts. The one it still gets wrong is a project whose own files end in `.orbit`. The other 118
+// (`provoked`) are by somebody who had read the table and wrote what it would get wrong: no measure of how often it does,
+// and the best there is of where.
+const WRITTEN = readFileSync(join(REPO, "test", "fixtures", "routing", "transfer.jsonl"), "utf8").trim().split("\n").map((l) => JSON.parse(l)).map((row) => ({ row, ...routed(row) }));
+const [PROVOKED, UNSHAPED] = [true, false].map((want) => WRITTEN.filter((r) => (r.row.set === "provoked") === want));
 
 test("prompts nobody shaped to the table: of 200 that only sound like a transfer one is taken for one, and at least 72 of 120 requests are heard", () => {
   const [asked, others] = [true, false].map((want) => UNSHAPED.filter((r) => r.row.transfer === want));
@@ -155,14 +158,20 @@ test("prompts nobody shaped to the table: of 200 that only sound like a transfer
   assert.ok(asked.filter(bringsTransfer).length >= 72, `${asked.filter(bringsTransfer).length} of 120`);
 });
 
-// 0.6.0 knew no transfer. What it answered a prompt that asks for none, it still answers: the same intent, the same
-// requirements, the same provider, whatever this table grows into.
-test("a prompt that asks for no transfer is answered as if the table had no such rows", () => {
+// 0.6.0 knew no transfer, and what it answered a prompt that asks for none -- by its label, never by what the router made
+// of it -- is answered still. What the rows cost is all here: a prompt about an orbit or a file that ends so, one that
+// names what Orbit keeps by its kind, and one that says all three of what, that it moves, and to which computer.
+const COSTS = /\.orbit\b|\borbit\b|project knowledge|generated playbooks|to another computer/i;
+
+test("a prompt that asks for no transfer is answered as if the table had no such rows, unless it is about an orbit or says all that a transfer does", () => {
   const without = REFINEMENTS.filter((r) => !r.requires.includes("intelligence.transfer"));
   const said = (c) => JSON.stringify([c.intent, c.cues, c.requirements, c.asked, c.matched, c.marks, c.focus]);
-  const prompts = [...UNSHAPED, ...RESULTS].filter((r) => !bringsTransfer(r)).map((r) => r.row.prompt);
-  assert.ok(prompts.length > 400, `${prompts.length}`);
-  for (const p of prompts) assert.equal(said(classify(p)), said(classify(p, INTENTS, without)), p);
+  const changed = (rows) => rows.map((r) => r.row.prompt).filter((p) => said(classify(p)) !== said(classify(p, INTENTS, without)));
+  const [corpus, unshaped] = [RESULTS.filter((r) => r.row.kind !== "transfer"), UNSHAPED.filter((r) => !r.row.transfer)];
+  assert.deepEqual([corpus.length >= 240, unshaped.length, PROVOKED.length], [true, 200, 118]);
+  assert.deepEqual([corpus, unshaped].map((rows) => changed(rows).length), [0, 1]);
+  assert.ok(changed(PROVOKED).length <= 22, `${changed(PROVOKED).length} of 118`);
+  assert.deepEqual(changed(PROVOKED).filter((p) => !COSTS.test(p)), []);
 });
 
 // The sentences the guide offers are the ones people copy. Two of its rows speak of what was said before them.
@@ -185,11 +194,26 @@ test("what is known ABOUT an export or an import moves nothing; the same words w
 test("an everyday word, and a prompt at work on something else, ask for a transfer only when they name the other computer too", () => {
   const silent = [
     ...["nạp kiến thức sản phẩm vào chatbot", "export architecture diagram as SVG", "export the lessons learned register to Excel", "the knowledge import job is slow", "restore the backup file from yesterday", "does this skill import anything from src?"],
+    ...["move the architecture section of this file to the top", "roll back the knowledge changes in this file", "chuyển kiến thức trong file này thành bảng", "transfer what you know into a design doc", "sync the knowledge page with the new design"],
     ...["fix the export of the knowledge gaps table", "write a test that imports lessons learned from a CSV", "review the pull request that exports orbit data", "move the orbit import code to its own class", "install orbit on the new machine", "import orbit from '../orbit.js' fails, fix it"],
   ];
   const heard = ["nạp kiến thức vào máy mới", "export the architecture to my new laptop", "move Orbit to another computer", "fix nothing, just export the knowledge gaps to my other laptop", "test xong rồi, xuất bài học rút ra sang máy khác"];
   for (const prompt of silent) assert.equal(bringsTransfer(routed({ prompt })), false, prompt);
   for (const prompt of heard) assert.equal(bringsTransfer(routed({ prompt })), true, prompt);
+});
+
+// What somebody has in front of them is theirs, and most often no package. Three sentences the guide offers are about one
+// all the same, for what they say besides; without that they are about a source file, a host's skill and a database's dump.
+test("this file, this skill and this backup ask for a transfer only in a sentence that says what is to become of them", () => {
+  const pairs = [
+    ["sync the knowledge that is missing here from this file", "sync the architecture docs with this file"],
+    ["đồng bộ những kiến thức còn thiếu từ file này", "dịch phần kiến thức trong file này"],
+    ["import this skill but don't activate it yet", "import this skill into my project"],
+    ["import skill này nhưng chưa kích hoạt", "import skill này vào project"],
+    ["check this backup before importing it", "import this backup into postgres"],
+    ["kiểm tra file backup này trước khi import", "file backup này nặng quá, nén lại giúp"],
+  ];
+  for (const [asks, does] of pairs) assert.deepEqual([asks, does].map((prompt) => bringsTransfer(routed({ prompt }))), [true, false], `${asks} / ${does}`);
 });
 
 // The skill is recommended on its own words alone (`requiresSignal`), so a word the table hears and the catalog does not

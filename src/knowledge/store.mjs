@@ -105,7 +105,7 @@ const stateApi = (c) => ({
 
 function readModel(c) {
   const text = c.io.read(c.paths.model);
-  if (text === null) return { model: null, why: "nothing has recorded knowledge about this project yet" };
+  if (blank(text)) return { model: null, why: "nothing has recorded knowledge about this project yet" };
   return checkedModel(usableModel(parsed(text)));
 }
 

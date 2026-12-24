@@ -13,8 +13,10 @@ import { createEngineering } from "../src/engineering/store.mjs";
 import { createIntelligence } from "../src/intelligence/store.mjs";
 import { createKnowledge } from "../src/knowledge/store.mjs";
 import { createLessons } from "../src/learn/lessons.mjs";
+import { writeAtomic, writeSurely } from "../src/store/atomic.mjs";
 import { realIo } from "../src/store/io.mjs";
 import { fakeIo } from "./fakes/io.mjs";
+import { powerCut, rememberedFrom } from "./fakes/power.mjs";
 
 // The other session: a file and a folder that come and go as fast as a disk lets them, until it has done so `times` times.
 const OTHER = `
@@ -139,3 +141,45 @@ for (const room of BROUGHT_ROOMS) {
     }
   });
 }
+
+// What a room keeps beside its records: what of the checkout was read, and when.
+for (const room of ["architecture", "engineering", "knowledge"]) {
+  test(`${room}: a state file with nothing in it is one nobody has written yet, and the next one is put there; one that says what this engine does not read is left as it is`, () => {
+    const io = fakeIo();
+    const store = ROOMS[room][0]("/store", io);
+    const never = store.model();
+    for (const text of ["", "\0\0\0\0"]) {
+      io.write(store.paths.model, text);
+      assert.deepEqual(store.model(), never, JSON.stringify(text));
+      store.setModel(store.emptyModel("2026-12-24T00:00:00.000Z"));
+      assert.equal(store.model().model.at, "2026-12-24T00:00:00.000Z");
+    }
+    io.write(store.paths.model, "{");
+    assert.throws(() => store.setModel(store.emptyModel("later")), /not a JSON object/);
+    assert.equal(io.read(store.paths.model), "{");
+  });
+}
+
+// ---- what a store is found by ------------------------------------------------------------------------------------------
+
+test("what a whole store is found by is there with all it holds, or not at all, whenever the power goes; a new record is not waited for, not even by whoever asks for what is lasting", () => {
+  const found = { surely: new Set(), record: new Set() };
+  for (let seed = 1; seed <= 90; seed += 1) {
+    const disk = rememberedFrom(fakeIo());
+    writeAtomic("/store/room/a-record.json", "a record", { ...disk, durable: true }, false);
+    writeSurely("/store/store.json", "what it is", disk);
+    const left = powerCut(disk, seed);
+    found.surely.add(left.read("/store/store.json"));
+    found.record.add(left.read("/store/room/a-record.json"));
+  }
+  assert.deepEqual([found.surely, found.record], [new Set([null, "what it is"]), new Set([null, "", "\0".repeat(8), "a record"])]);
+});
+
+test("one that takes the place of another is whole whenever the power goes, the old one or the new", () => {
+  for (let seed = 1; seed <= 90; seed += 1) {
+    const disk = fakeIo();
+    disk.write("/store/store.json", "what it was");
+    writeSurely("/store/store.json", "what it is", rememberedFrom(disk));
+    assert.equal(powerCut(disk, seed).read("/store/store.json"), "what it is", `seed ${seed}: its name was asked for too`);
+  }
+});

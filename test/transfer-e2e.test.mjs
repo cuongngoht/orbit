@@ -275,6 +275,9 @@ function restsOn(events) {
   return { held, named: ["transfers", ""].map((folder) => events.slice(begun, first).some((e) => e.does === "flush" && e.path === folder)) };
 }
 
+// What the whole store is found by, which the first command there makes: on the disk itself before it has its name.
+const foundBy = (events) => events.flatMap((e, i) => (/^(store|\.\.\/state\/checkouts\/[0-9a-f]+)\.json$/.test(e.path) && e.does === "name" ? [{ path: basename(e.path) === "store.json" ? "store" : "binding", sure: certain(events.slice(0, i), e.from) }] : []));
+
 test("33: the real commands ask the disk itself for whatever no power cut may take: what a transfer rests on, what takes a record's place, and a file that is said to have been made", { skip: posix ? false : "a folder is not flushed there: the system keeps its names in order itself" }, async (t) => {
   const { a, b, room, remove } = twoMachines();
   t.after(remove);
@@ -283,6 +286,7 @@ test("33: the real commands ask the disk itself for whatever no power cut may ta
   const makes = watched(a, room, "export", "--all", `--output=${first}`, "--apply");
   for (const path of [first, room]) assert.ok(certain(makes, relative(roomIn(a), path)), path);
   const brings = watched(b, room, "import", first, "--apply");
+  assert.deepEqual(foundBy(brings), [{ path: "binding", sure: true }, { path: "store", sure: true }]);
   const earlier = importsOf(b);
   goneOn(a, b);
   watched(a, room, "export", "--all", `--output=${second}`, "--apply");

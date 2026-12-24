@@ -12,6 +12,7 @@ import { createContext } from '../src/run/context.mjs';
 import { createDrafts } from '../src/draft/index.mjs';
 import { fakeIo } from './fakes/io.mjs';
 import { fakeContext } from './fakes/context.mjs';
+import { powerCut, rememberedFrom } from './fakes/power.mjs';
 import { runCase } from '../src/run/run-case.mjs';
 import { outDir } from '../src/run/result.mjs';
 import { publishRun } from '../src/report/publish.mjs';
@@ -168,6 +169,23 @@ test('only the first write of a checkout takes the lock every project on the mac
   rmSync(p.bindingFile);
   written('four');
   assert.deepEqual([machineWide(), existsSync(p.bindingFile)], [2, true], 'one that is gone is made again, by whoever writes next');
+});
+
+// Two small files say which project a checkout is and what its store is, and whatever writes first makes them. A power cut
+// that left one of them with nothing in it had every command refuse the whole store from then on (0.7.0).
+test('the power may go the moment a checkout was first written to: the two files its store is found by are whole, or are made again', () => {
+  const p = repositoryPaths(repo('cut-short', 'https://example.test/team/cut-short.git'), env);
+  const files = [p.bindingFile, join(p.storeRoot, 'store.json')];
+  const [found, written] = [new Set(), (io) => machineContext({ project: p, config: {} }, env, { io }).io.write(join(p.storeRoot, 'a-record'), 'anything')];
+  for (let seed = 1; seed <= 90; seed += 1) {
+    const disk = rememberedFrom(fakeIo());
+    written(disk);
+    const left = powerCut(disk, seed);
+    for (const file of files) found.add(left.read(file) === null ? 'not there' : left.read(file) === disk.read(file));
+    written(left);
+    assert.deepEqual(files.map((file) => left.read(file)), files.map((file) => disk.read(file)), `seed ${seed}`);
+  }
+  assert.deepEqual([...found].sort(), ['not there', true]);
 });
 
 test('shared editing refuses stale input rather than overwriting it', () => {

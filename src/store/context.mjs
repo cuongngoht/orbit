@@ -17,7 +17,7 @@ import { dirname, join, resolve as resolvePath } from "node:path";
 import { homedir } from "node:os";
 import { Blocked, Refused } from "../errors.mjs";
 import { realIo } from "./io.mjs";
-import { writeAtomic } from "./atomic.mjs";
+import { writeSurely } from "./atomic.mjs";
 import { withLock } from "./lock.mjs";
 import { STORE_LAYOUT, STORE_FILE } from "../project/paths.mjs";
 import { guardedIo } from "./guard.mjs";
@@ -55,7 +55,7 @@ function stampStore(store, io) {
 
 function writeStamp(store, file, io) {
   if (io.exists(file)) return;
-  return writeAtomic(file, `${JSON.stringify({ layout: STORE_LAYOUT, key: store.key, at: io.now() }, null, 2)}\n`, io, false);
+  return writeSurely(file, `${JSON.stringify({ layout: STORE_LAYOUT, key: store.key, at: io.now() }, null, 2)}\n`, io);
 }
 
 // Walked rather than asked of git: a child process spawning git to decide where

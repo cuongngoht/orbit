@@ -122,7 +122,7 @@ const stateApi = (c) => ({
 // the reader somewhere completely different.
 function readModel(c) {
   const text = c.io.read(c.paths.model);
-  if (text === null) return { model: null, why: "nothing has scanned this project yet" };
+  if (blank(text)) return { model: null, why: "nothing has scanned this project yet" };
   return judged(c, parsed(text));
 }
 

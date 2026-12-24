@@ -2,7 +2,7 @@ import { accessSync, constants, existsSync, readFileSync, statSync } from "node:
 import { dirname, join } from "node:path";
 import { Blocked, Refused } from "../errors.mjs";
 import { storePath } from "./guard.mjs";
-import { writeAtomic } from "./atomic.mjs";
+import { writeSurely } from "./atomic.mjs";
 import { withLock } from "./lock.mjs";
 import { STORE_FILE } from "../project/paths.mjs";
 
@@ -40,7 +40,7 @@ function prepareBinding(project, io) {
 
 function saveBinding(project, file, io) {
   if (io.exists(file)) return;
-  return writeAtomic(file, `${JSON.stringify({ key: project.storeKey, root: project.root })}\n`, io, false);
+  return writeSurely(file, `${JSON.stringify({ key: project.storeKey, root: project.root })}\n`, io);
 }
 
 function writableStore(store) {
@@ -61,7 +61,7 @@ function checkWritable(path) {
 // (a context's prepare() stamps it first), so a decision can never invent a layout or erase one.
 export function restamp(storeRoot, patch, io) {
   const file = storePath(storeRoot, join(storeRoot, STORE_FILE));
-  return withLock(storeRoot, () => writeAtomic(file, `${JSON.stringify({ ...stampOf(file, io), ...patch, at: io.now() }, null, 2)}\n`, io, false), io);
+  return withLock(storeRoot, () => writeSurely(file, `${JSON.stringify({ ...stampOf(file, io), ...patch, at: io.now() }, null, 2)}\n`, io), io);
 }
 
 function stampOf(file, io) {

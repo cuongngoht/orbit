@@ -9,17 +9,19 @@
 // leave a window with no file at the target at all, and a reader landing in that
 // window sees a store that lost a lesson.
 //
-// There is no fsync, unless the io says `durable`. A power cut losing the last
-// lesson written is acceptable -- the evidence it was derived from is still in the
-// store, and the next `analyse` derives it again. Paying for durability the data
-// does not need would be cost with no matching risk. What such a cut can leave is
-// the NAME of a file that is new, with nothing in it: `blank` says so of its text,
-// and every room an import writes to reads such a record as not there.
+// There is no fsync, unless the io says `durable` or the file is one of the few a
+// store is found by (`writeSurely`). A power cut losing the last lesson written is
+// acceptable -- the evidence it was derived from is still in the store, and the next
+// `analyse` derives it again. Paying for durability the data does not need would be
+// cost with no matching risk. What such a cut can leave is the NAME of a file that is
+// new, with nothing in it: `blank` says so of its text, and every room an import
+// writes to reads such a record as not there.
 //
 // What an import takes the place of, nothing derives again (ADR 0066). There the new
 // text is on the disk itself before it has the old one's name, so whenever the power
 // goes one of the two is there whole. A record nothing stood under takes nobody's
 // place, and waits for nothing.
+import { dirname } from "node:path";
 import { Blocked, Refused } from "../errors.mjs";
 
 // About two seconds in all (0.0.2): three sessions seating one project at once on a busy Windows runner held one
@@ -30,14 +32,25 @@ export const BAK = ".bak";
 // No bytes at all, or as many zeros as it was to have: which of the two is the file system's.
 export const blank = (text) => !/[^\0\s]/.test(text ?? "");
 
-export function writeAtomic(file, text, io, keepBackup = true) {
+export const writeAtomic = (file, text, io, keepBackup = true) => published(file, text, io, { keepBackup, surely: io.durable && io.exists(file) });
+
+// What a whole store is found by: which project a checkout is, and what the store says it is. Whatever else is written
+// rests on these two and none of it can say them again, and with nothing in one of them every command refuses the store.
+// So what they hold is on the disk before they have their names, and their names are when this returns.
+export function writeSurely(file, text, io) {
+  published(file, text, io, { keepBackup: false, surely: true });
+  io.flush(dirname(file));
+  return file;
+}
+
+function published(file, text, io, { keepBackup, surely }) {
   const tmp = `${file}.tmp-${io.pid}`;
-  try { return replaced(file, tmp, text, io, keepBackup); }
+  try { return replaced(file, tmp, text, io, { keepBackup, surely }); }
   finally { discardTemporary(tmp, io); }
 }
 
-function replaced(file, tmp, text, io, keepBackup) {
-  written(tmp, text, io, io.durable && io.exists(file));
+function replaced(file, tmp, text, io, { keepBackup, surely }) {
+  written(tmp, text, io, surely);
   if (keepBackup) backup(file, io);
   return renamed(tmp, file, io);
 }

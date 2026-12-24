@@ -8,7 +8,7 @@
 // fact so two writers never meet and an unreadable one costs exactly one fact.
 import { Refused } from "../errors.mjs";
 import { join } from "node:path";
-import { writeAtomic } from "../store/atomic.mjs";
+import { blank, writeAtomic } from "../store/atomic.mjs";
 import { factFiles } from "../store/fact-room.mjs";
 import { appendLine, bytesIn } from "../store/lines.mjs";
 import { withLock } from "../store/lock.mjs";
@@ -59,7 +59,7 @@ const stateApi = (c) => ({
 // somewhere completely different.
 function readModel(c) {
   const text = c.io.read(c.paths.model);
-  if (text === null) return { model: null, why: "nothing has analysed this project's engineering yet" };
+  if (blank(text)) return { model: null, why: "nothing has analysed this project's engineering yet" };
   return judged(c, parsed(text));
 }
 

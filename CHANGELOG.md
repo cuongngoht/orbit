@@ -81,6 +81,8 @@ project for it, whether or not anything was imported.
   it was an error.
 - One empty file among the knowledge gaps, as a power cut can leave, made every command that reads them refuse. A file
   with nothing in it is no record now, and is reported as no damage, among facts, claims, gaps and lessons alike.
+- A power cut soon after a checkout's first command could leave the two small files its store is found by with nothing in
+  them, and every command then refused that store. They are on the disk itself before they have their names now.
 - `knowledge claims` left out what holds only under a condition wherever nothing could settle which of the other claims is
   right. It is named there too, as it is beside every other answer.
 - A tool called `constructor.mjs` in a playbook, a comparison called `toString` in a declared workflow and an

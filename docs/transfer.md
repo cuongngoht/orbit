@@ -354,9 +354,10 @@ plan or its copy is damaged, `rollback` is still a way out, and the file can the
 is on the disk for certain before a record of it is written, what takes the place of a record you have is there before the
 old one goes, and finishing an import or taking it back looks at what is really in the store, whatever the journal has kept.
 Records that are new here are not waited for one by one: with sixty thousand of them that alone took half a minute where it
-was measured, and a disk that is slower to confirm takes many times that. So where the power goes soon after an import said
-it was done, some of the last new ones may be missing: import the same file again, and it adds what is not there. Where it
-goes soon after a rollback, some may be back: run that rollback again, and it takes them out.
+was measured, and a disk that is slower to confirm takes many times that. So where the power goes within half a minute or so
+of an import that said it was done, the new ones written in that time may be missing, which of a small import is all of
+them: import the same file again, and it adds what is not there. Where it goes as soon after a rollback, some may be back:
+run that rollback again, and it takes them out.
 
 **Importing the same file twice** changes nothing: every record is already here, no session is counted, no playbook gets
 another version, and no second transfer is begun.

@@ -43,9 +43,11 @@ function allFacts(c) {
   return files.map((n) => oneFact(c, n)).filter(Boolean);
 }
 
+// One that went away since it was listed was removed: it is not damaged.
 function oneFact(c, name) {
-  const fact = parsed(c.io.read(join(c.paths.facts, name)));
-  if (!fact) c.io.note({ kind: "unreadable-fact", say: `${name} is not in the shape this tool writes — it is left exactly as it is, and nothing here reads it` });
+  const text = c.io.read(join(c.paths.facts, name));
+  const fact = parsed(text);
+  if (!fact && text !== null) c.io.note({ kind: "unreadable-fact", say: `${name} is not in the shape this tool writes — it is left exactly as it is, and nothing here reads it` });
   return fact;
 }
 

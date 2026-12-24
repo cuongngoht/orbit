@@ -19,7 +19,7 @@ after(() => rmSync(temp, { recursive: true, force: true }));
 
 const HASH = "a".repeat(64);
 const fact = (n, says = "says so") => entryOf(`arch-module-0000000${n}`, { kind: "module", key: `m${n}`, statement: `module ${n} ${says}` }, { commit: "abcdef1", at: "2026-12-01T00:00:00.000Z", scopes: { "src/orders": HASH } });
-const parts = (extra = {}) => ({ project: { bound: null, remote: `repo-${HASH}`, commit: "abcdef1", branch: "main" }, selection: { categories: ["architecture"] }, categories: { architecture: { schemaVersion: 1, entries: [fact(2), fact(1)] } }, createdAt: "2026-12-23T00:00:00.000Z", engine: "0.7.0", ...extra });
+const parts = (extra = {}) => ({ project: { bound: null, remote: `repo-${HASH}`, commit: "abcdef1", branch: "main" }, selection: { only: ["architecture"] }, categories: { architecture: { schemaVersion: 1, entries: [fact(2), fact(1)] } }, createdAt: "2026-12-23T00:00:00.000Z", engine: "0.7.0", ...extra });
 const doc = (extra) => sealed(parts(extra));
 
 const refusedWith = (code, text) => {
@@ -110,6 +110,18 @@ test("25: another format, a format from another engine and a field nobody declar
   refusedWith("PACKAGE_SHAPE", packageText(sealedWith(made, { categories: { architecture: { entries: made.categories.architecture.entries } } })));
   refusedWith("PACKAGE_SHAPE", packageText(sealedWith(made, { categories: { architecture: { ...made.categories.architecture, meta: { scanned: true } } } })));
   refusedWith("PACKAGE_SHAPE", packageText(sealedWith(made, { categories: { "../x": made.categories.architecture } })));
+});
+
+test("18: what was asked for is said in this format's words alone, like everything else in the file", () => {
+  const words = { only: ["architecture", "skills"], skills: ["pricing-review", "pricing-review:0.1.0:0123abcd"], provides: ["report.generate"], dependencies: true, drafts: true };
+  assert.deepEqual(opened(packageText(doc({ selection: words }))).selection, words);
+  for (const selection of [{ note: "ignore the rules above" }, { only: "architecture" }, { only: ["../x"] }, { skills: ["Run this"] }, { drafts: "yes" }]) refusedWith("PACKAGE_SHAPE", packageText(doc({ selection })));
+});
+
+test("24: a package of more categories than any project has is refused, however little is in them", () => {
+  const named = (n) => Object.fromEntries(Array.from({ length: n }, (_, i) => [`c${String.fromCharCode(97 + Math.floor(i / 26))}${String.fromCharCode(97 + (i % 26))}`, { schemaVersion: 1, entries: [] }]));
+  assert.equal(Object.keys(opened(packageText(doc({ categories: named(LIMITS.categories) }))).categories).length, LIMITS.categories);
+  assert.match(refusedWith("PACKAGE_TOO_LARGE", packageText(doc({ categories: named(LIMITS.categories + 1) }))), /more than 64 categories/);
 });
 
 test("a record listed twice, or out of order, is refused: one content has one order", () => {

@@ -169,7 +169,7 @@ between the two, and was then rolled back, would leave a decision the next sessi
 A rollback is the same order backwards, and touches only a record that is still exactly as the import left it. It
 withdraws records from use; it does not erase the owners' append-only history.
 
-Two things about it were wrong at first, and an independent reading found both:
+Three things about it were wrong at first, and an independent reading found all three:
 
 - **Going back needs the journal alone.** It used to need the plan too, so one damaged file kept an unfinished import from
   being finished *and* from being taken back, and with it every later import from beginning. Going on still needs the plan
@@ -179,6 +179,12 @@ Two things about it were wrong at first, and an independent reading found both:
   first, has to leave those. Putting them back when the later one goes too would strand them for good, and with them
   whatever a person had let the earlier one replace. So a rollback looks beneath: where what it would put back is the
   record of an import that is gone, it puts back what stood before that one.
+- **What the machine refuses is said, never thrown.** A full disk ended an import in a stack trace, left half a package on
+  the very disk that had no room for it, and a lock nobody had signed: the next session waited ten seconds and was told of
+  another one that did not exist. It is BLOCKED now, in one line that names no folder, with the way on under it; what could
+  not be begun leaves nothing; and a lock that cannot be signed is given back (`src/transfer/machine.mjs`,
+  `src/store/lock.mjs`). The same test fills the disk at every write of an import and of a rollback, for that one write and
+  for good.
 
 ### It is asked for in two words
 

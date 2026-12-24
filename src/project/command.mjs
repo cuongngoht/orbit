@@ -16,7 +16,10 @@ export function command(main) {
 const settled = (result) => (result && typeof result.then === "function" ? result.catch(stopped) : result);
 
 function stopped(error) {
-  if (!(error instanceof Refused) && !(error instanceof Blocked)) throw error;
+  if (!(error instanceof Refused) && !(error instanceof Blocked)) throw legible(error);
   console.error(printable(engined(error.message, pluginRoot())));
   process.exitCode = error instanceof Refused ? 2 : 3;
 }
+
+// A defect keeps its trace, which is how somebody finds it; the commands it names are read like those of any other line.
+const legible = (error) => (error instanceof Error ? Object.assign(error, { message: engined(error.message, pluginRoot()) }) : error);

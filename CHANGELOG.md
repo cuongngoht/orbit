@@ -62,6 +62,9 @@ project for it, whether or not anything was imported.
 
 - A write that died after its journal line was finished only when one of a few named fields had changed, in the knowledge
   and the engineering memory alike. A process killed in the middle of a journal line took the next line with it.
+- On a disk with no room left, whatever writes to the store waited ten seconds and then blamed another session. It says at
+  once that the disk is full, and leaves no lock in the way. A record another session removes while it is being read is
+  one that is not there; it was an error.
 - A tool called `constructor.mjs` in a playbook, a comparison called `toString` in a declared workflow and an
   architecture fact of the kind `constructor` each ended in an error of the engine's own.
 - A sentence recorded over several lines -- an architecture or engineering fact's, a claim's reason -- is kept on one. Its

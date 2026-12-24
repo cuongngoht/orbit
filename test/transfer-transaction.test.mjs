@@ -9,13 +9,15 @@ import { claimId } from "../src/knowledge/model.mjs";
 import { ingest } from "../src/knowledge/ingest.mjs";
 import { replayed } from "../src/knowledge/replay.mjs";
 import { makeFact } from "../src/architecture/model.mjs";
+import { Blocked } from "../src/errors.mjs";
 import { makeLesson } from "../src/learn/lesson.mjs";
 import { promote } from "../src/learn/promote.mjs";
 import { importedBy, takenBackBy, unfinishedIn } from "../src/transfer/apply.mjs";
 import { outcomesOf, stageOf } from "../src/transfer/journal.mjs";
+import { blockedBy } from "../src/transfer/machine.mjs";
 import { GOOD, PLAYBOOK_ID, manifestFor } from "./fakes/playbook.mjs";
 import { bringing } from "./fakes/transfer.mjs";
-import { Died, diskOf, later, ownersOn, packageHolding, processOn, sleepyOn } from "./fakes/transfer-world.mjs";
+import { Died, diskOf, fullOn, later, ownersOn, packageHolding, processOn, sleepyOn } from "./fakes/transfer-world.mjs";
 
 const HASH = "a".repeat(64);
 
@@ -240,6 +242,71 @@ for (const strategy of ["preserve-local", "merge", "replace"]) {
       const disk = asleep(n, (io) => (survived(() => bring(io)), takenBack(io, newestOf(io, before))));
       // Asleep before it had begun anything, it wakes and begins: an import of its own, and nobody has taken that one back.
       assert.deepEqual(stands(disk), stagesIn(disk).filter((s) => s === "IMPORTED").length > 1 ? wanted : was, `asleep at write ${n}`);
+    }
+  });
+}
+
+// ---- 33: a disk that fills ---------------------------------------------------------------------------------------------
+//
+// It is no process's death: whoever was writing goes on running, lets go of what it holds, and has to say what happened.
+// Full until somebody makes room, or for one write only, when another program has given some back by the next.
+
+// What is in the next one's way: a lock, or half a package on a disk that has no room for it. A draft half staged is not,
+// and goes with whatever comes next, as one a killed process left does.
+const IN_THE_WAY = /\/(\.lock|\.new-[^/]*)(\/|$)/;
+
+const HALF_MADE = /\/(\.lock|\.new-[^/]*|\.incoming-[^/]*|\.was-[^/]*)(\/|$)|\.tmp-/;
+
+const leftOn = (disk, kind) => [...disk.files.keys(), ...disk.dirs].filter((path) => kind.test(path));
+
+// The error as every command hands it on (src/transfer/index.mjs).
+function filledUp(before, run, { at, lasts }) {
+  const disk = copyOf(before);
+  const { error } = survived(() => run(fullOn(disk, { at, lasts }).io));
+  return { disk, error: blockedBy(error) };
+}
+
+function* fillings(before, run) {
+  const { life, io } = fullOn(copyOf(before), { at: Infinity });
+  run(io);
+  for (let at = 1; at <= life.writes; at += 1) for (const lasts of [1, Infinity]) yield { at, lasts, says: `full at write ${at}, ${lasts === 1 ? "that one" : "and stays so"}` };
+}
+
+// What whoever ran it reads: that the disk is full and that the way on is still open, said by BLOCKED and by no stack trace.
+const saidFull = (error, disk, says) => {
+  assert.ok(error instanceof Blocked, `${says}: ${error?.stack}`);
+  assert.match(error.message, /no room left on (the|that) disk|could not be written — ENOSPC/, says);
+  assert.deepEqual(leftOn(disk, IN_THE_WAY), [], says);
+};
+
+for (const strategy of ["merge", "replace"]) {
+  const before = destination();
+  const doc = packageOf(ownersOn(before), LATER);
+  const bring = (io) => carriedOut(io, doc, strategy);
+  const whole = copyOf(before);
+  bring(whole);
+  const [was, wanted, id] = [stands(before), stands(whole), newestOf(whole, before)];
+
+  test(`33: \`${strategy}\`, on a disk that fills at any write at all, says so, holds nobody up, and is finished or taken back once there is room`, () => {
+    for (const filling of fillings(before, bring)) {
+      const { disk, error } = filledUp(before, bring, filling);
+      saidFull(error, disk, filling.says);
+      const back = copyOf(disk);
+      bring(disk);
+      assert.deepEqual([stands(disk), leftOn(disk, HALF_MADE), disk.state.slept], [wanted, [], 0], `${filling.says}: finished, and nobody was waited for`);
+      const begun = newestOf(back, before);
+      if (begun) takenBack(back, begun);
+      assert.deepEqual([stands(back), astray(back), leftOn(back, HALF_MADE)], [was, [], []], `${filling.says}: taken back`);
+    }
+  });
+
+  test(`33, 35: \`${strategy}\`, taken back on a disk that fills at any write at all, says so and is taken back whole once there is room`, () => {
+    const back = (io) => takenBack(io, id);
+    for (const filling of fillings(whole, back)) {
+      const { disk, error } = filledUp(whole, back, filling);
+      saidFull(error, disk, filling.says);
+      back(disk);
+      assert.deepEqual([stands(disk), astray(disk), leftOn(disk, HALF_MADE), disk.state.slept], [was, [], [], 0], filling.says);
     }
   });
 }

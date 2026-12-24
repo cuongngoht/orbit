@@ -95,12 +95,23 @@ const writing = (c) => ({
   sweep: () => swept(c),
 });
 
+// One that cannot be begun leaves nothing: a package half staged is what a full disk has least room for.
+function begun(c, id, what) {
+  try { return made(c, id, what); }
+  catch (e) { throw (cleared(c, c.making(id)), e); }
+}
+
+function cleared(c, dir) {
+  try { c.io.remove(dir); }
+  catch { /* the next import sweeps it away, and why this one was not begun is what has to be said */ }
+}
+
 // files: { staged: the package's text, plan: the rows of the plan }
-function begun(c, id, { kind, record, files }) {
-  const [dir, made] = [c.making(id), Object.entries(files)];
-  for (const [name, content] of made) c.io.writePrivate(join(dir, FILES[name]), name === "plan" ? `${JSON.stringify({ schema: PLAN_SCHEMA, rows: content })}\n` : content);
+function made(c, id, { kind, record, files }) {
+  const [dir, held] = [c.making(id), Object.entries(files)];
+  for (const [name, content] of held) c.io.writePrivate(join(dir, FILES[name]), name === "plan" ? `${JSON.stringify({ schema: PLAN_SCHEMA, rows: content })}\n` : content);
   const { line } = appended(c, join(dir, FILES.journal), kind, { schema: JOURNAL_SCHEMA, ...record });
-  placed(c, dir, { to: c.folder(id), names: made.map(([name]) => FILES[name]) });
+  placed(c, dir, { to: c.folder(id), names: held.map(([name]) => FILES[name]) });
   return line;
 }
 

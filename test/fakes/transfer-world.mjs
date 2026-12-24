@@ -5,6 +5,8 @@
 //   processOn(disk, { dies })     an io over it that throws at its `dies`-th write, and at every write after that: a dead
 //                                 process releases no lock and tidies nothing. Every process has a pid of its own
 //   sleepyOn(disk, { at, run })   one that sleeps right before its `at`-th write, while `run` happens
+//   fullOn(disk, { at, lasts })   one whose disk has no room left at its `at`-th write, for `lasts` of them: what takes no
+//                                 room still works, and of what did take some, the part that fitted is there
 //   ownersOn(io, opts)            { providers, t, stands() }: every provider and the transfers room, built the way a new
 //                                 command builds them -- nothing remembered from the last one
 //   packageHolding(records, at)   a package holding exactly these values, as another machine would have sealed it
@@ -66,6 +68,35 @@ export function sleepyOn(disk, { at, run }) {
     return io[name](...args);
   };
   return { ...io, ...Object.fromEntries(WRITES.map((name) => [name, waits(name)])) };
+}
+
+// What needs room on a disk, and what is there of it when there was not enough. A full disk still renames and removes, and
+// gives back what it holds.
+const half = (text) => text.slice(0, Math.floor(text.length / 2));
+
+const FITTED = {
+  write: (disk, [path, text]) => disk.write(path, half(text)),
+  writePrivate: (disk, [path, text]) => disk.writePrivate(path, half(text)),
+  append: (disk, [path, text]) => disk.append(path, half(text)),
+  copy: (disk, [from, to]) => disk.write(to, half(disk.read(from) ?? "")),
+  mkdir: () => {},
+  ensureDir: () => {},
+  ensurePrivateDir: () => {},
+};
+
+// A folder that is there already is made again for nothing.
+const takesNone = (disk, name, [path]) => name.startsWith("ensure") && disk.exists(path);
+
+export const systemError = (code, syscall, path) => Object.assign(new Error(`${code}: as the system says it, ${syscall}${path ? ` '${path}'` : ""}`), { code, syscall, errno: -1, ...(path ? { path } : {}) });
+
+export function fullOn(disk, { at, lasts = Infinity }) {
+  const life = { writes: 0 };
+  const written = (name) => (...args) => {
+    if (takesNone(disk, name, args) || (life.writes += 1) < at || life.writes >= at + lasts) return disk[name](...args);
+    FITTED[name](disk, args);
+    throw systemError("ENOSPC", "write");
+  };
+  return { life, io: { ...disk, pid: (pids.next += 1), ...Object.fromEntries(Object.keys(FITTED).map((name) => [name, written(name)])) } };
 }
 
 // Long enough for the lock a dead process left to be known for what it is.
@@ -132,6 +163,7 @@ export function commandWorld(disk, opts = {}) {
     writes: () => ownersOn(io, opts),
     files: io,
     at: (path) => path,
+    stores: [ROOT],
     ships: opts.ships ?? ((capability) => capability === "repository.read"),
     door: "terminal",
     actor: opts.actor ?? (() => ({ door: "terminal", human: false, tty: false, confirmed: null })),

@@ -23,8 +23,10 @@ export const refused = (code, says) => Object.assign(new Refused(says), { code }
 
 // ---- the file ----------------------------------------------------------------------------------------------------
 
+const MISSING = { code: "PACKAGE_MISSING", when: (io, file) => io.kind(file) === null, says: () => "there is no such package" };
+
 const FILE_RULES = [
-  { code: "PACKAGE_MISSING", when: (io, file) => io.kind(file) === null, says: () => "there is no such package" },
+  MISSING,
   { code: "PACKAGE_LINK", when: (io, file) => io.kind(file) === "symlink", says: () => "the package is a symbolic link — name the file itself" },
   { code: "PACKAGE_NOT_A_FILE", when: (io, file) => io.kind(file) !== "file", says: () => "the package is not a regular file" },
   { code: "PACKAGE_TOO_LARGE", when: (io, file) => io.size(file) > LIMITS.packageBytes, says: () => `the package is larger than ${LIMITS.packageBytes / 1024 / 1024} MiB, the most this engine reads` },
@@ -32,8 +34,9 @@ const FILE_RULES = [
 
 export function textOf(io, file) {
   const broken = FILE_RULES.find((r) => r.when(io, file));
-  if (broken) throw refused(broken.code, broken.says());
-  return decoded(io.bytes(file));
+  const bytes = broken ? null : io.bytes(file);
+  if (bytes === null) throw ((rule) => refused(rule.code, rule.says()))(broken ?? MISSING);
+  return decoded(bytes);
 }
 
 function decoded(bytes) {

@@ -64,22 +64,28 @@ function acquire(lock, io, busy) {
 }
 
 // A lock directory that could not be made because the place REFUSES writes -- a sandbox, the
-// file's permissions, a read-only disk -- is not another session holding it: waiting would only
-// end in a sentence that sends somebody looking for a writer that does not exist.
-const DENIED = ["EPERM", "EACCES", "EROFS"];
+// file's permissions, a read-only disk, a full one -- is not another session holding it: waiting
+// would only end in a sentence that sends somebody looking for a writer that does not exist.
+const REFUSED = "a sandbox or the file's permissions refuse it";
+const FULL = "there is no room left on that disk";
+const DENIED = { EPERM: REFUSED, EACCES: REFUSED, EROFS: REFUSED, ENOSPC: FULL, EDQUOT: FULL };
+
+const isDenied = (e) => Object.hasOwn(DENIED, String(e?.code));
 
 // EPERM is also what Windows answers to a mkdir that races another process REMOVING a directory of
 // the same name -- a release in flight, gone in milliseconds -- and every store writer takes this
 // lock, so reading it as a refusal cost a write (a trail line dropped; 0.5.0 review of B7). An
 // EPERM is therefore a refusal only once it PERSISTS: the first PASSING[code] attempts wait as for
-// a held lock, the next refuses -- tens of milliseconds, never the whole backoff. EACCES and EROFS
-// never pass, and are refused at once.
+// a held lock, the next refuses -- tens of milliseconds, never the whole backoff. The others never
+// pass, and are refused at once.
 export const PASSING = { EPERM: 3 };
 
 function refusedWrite(e, lock, attempt) {
-  if (DENIED.includes(e?.code) && attempt >= (PASSING[e.code] ?? 0)) throw new Blocked(`${dirname(lock)} cannot be written here (${e.code}): a sandbox or the file's permissions refuse it, so nothing was written — this is not another session`);
+  if (isDenied(e) && attempt >= (PASSING[e.code] ?? 0)) throw denied(e, lock);
   return false;
 }
+
+const denied = (e, lock) => new Blocked(`${dirname(lock)} cannot be written here (${e.code}): ${DENIED[e.code]}, so nothing was written — this is not another session`);
 
 function took(lock, io, attempt) {
   try {
@@ -87,8 +93,15 @@ function took(lock, io, attempt) {
   } catch (e) {
     return refusedWrite(e, lock, attempt);
   }
+  return owned(lock, io);
+}
+
+// A lock its owner could not be written in is given back at once. Left there it is an unknown
+// process's, and holds everybody up, this writer's own next try included, until it counts as stale.
+function owned(lock, io) {
   const token = randomUUID();
-  io.write(join(lock, OWNER), JSON.stringify({ host: io.host, pid: io.pid, at: io.now(), token }));
+  try { io.write(join(lock, OWNER), JSON.stringify({ host: io.host, pid: io.pid, at: io.now(), token })); }
+  catch (e) { throw (letGo(lock, io), isDenied(e) ? denied(e, lock) : e); }
   return token;
 }
 
@@ -146,10 +159,12 @@ const describe = (owner) => (owner ? `${owner.host}/${owner.pid}` : "an unknown 
 
 const heldBy = (lock, io) => `another session is writing this project's lessons (${describe(ownerOf(lock, io))}) — try again in a moment`;
 
+const release = (lock, io, token) => (ownerOf(lock, io)?.token === token ? letGo(lock, io) : undefined);
+
 // Guarded, so a failure to let go can never mask the error that got us here.
-function release(lock, io, token) {
+function letGo(lock, io) {
   try {
-    if (ownerOf(lock, io)?.token === token) io.remove(lock);
+    io.remove(lock);
   } catch {
     io.note({ kind: "lock-stuck", say: `${lock} could not be removed; the next writer will break it` });
   }

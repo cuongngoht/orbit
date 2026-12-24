@@ -12,6 +12,7 @@
 //                     known here, a folder of this one or its user (src/transfer/guard.mjs namesThisMachine)
 //   writes()          -> { providers, t }: the same, writing
 //   files, at(path)   the disk a person's own file is on, and where a word of theirs points
+//   stores            the folders the store lies in here, the inner one first: what no message says
 //   ships(capability) whether every machine with Orbit on it has that
 //   door, actor(planId, preview)   who asks, and -- once a person has to -- what this could establish about them
 //   now(), engine
@@ -19,6 +20,7 @@ import { takenBackBy } from "./apply.mjs";
 import { accountOf, historyOf } from "./account.mjs";
 import { atHome, exporting, listing } from "./export.mjs";
 import { importing, inspecting, verifying } from "./import.mjs";
+import { blockedBy, insideStore } from "./machine.mjs";
 import { requestOf } from "./request.mjs";
 import { sayAccount, sayExport, sayHistory, sayImport, sayList, sayLook, sayVerify } from "./views.mjs";
 
@@ -33,7 +35,10 @@ async function rolledBack(world, { word }) {
   return accountOf(ports, takenBackBy(ports.t, ports.providers, word, world.door).id);
 }
 
-const asked = (name, does) => (world, args) => does(world, requestOf(name, args));
+const asked = (name, does) => async (world, args) => {
+  try { return await does(world, requestOf(name, args)); }
+  catch (e) { throw insideStore(blockedBy(e), world.stores); }
+};
 
 const SAID = {
   list: { does: listing, say: sayList, writes: false },

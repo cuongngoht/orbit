@@ -329,6 +329,9 @@ node <plugin-root>/cli/transfer.mjs import <trf-…> --apply        # finish it,
 node <plugin-root>/cli/transfer.mjs rollback <trf-…>              # or take back what it wrote
 ```
 
+What the machine itself refuses, such as a full disk or a folder a sandbox keeps closed, ends as BLOCKED (3) in one line,
+and under it are the same two ways on: make room, then run one of them. An export that cannot be finished leaves no file.
+
 Until one of the two is done, no other import starts. Importing the same file again finishes it too. Finishing it takes
 its plan and its copy of the package; **taking it back takes its journal and nothing else**. So where one of the other two
 is damaged, `rollback` is still a way out, and the file can then be imported again.
@@ -408,8 +411,8 @@ integrity                     sha256 · contentDigest · fileDigest · encryptio
   changed* without scanning the repository.
 - `project` holds digests, a branch and commits: no address, no path, no name.
 
-Limits, all checked before the work they bound: 128 MiB a package, 256 KiB a record, 200,000 records, 16 levels deep,
-1,024 characters a path.
+Limits, all checked before the work they bound: 128 MiB a package, 256 KiB a record, 200,000 records, 64 categories,
+16 levels deep, 1,024 characters a path.
 
 What a transfer remembers is in one room of the machine store, `<store>/transfers/`: the packages exported here, and one
 folder per import or export with its journal. The package an import brought is kept only until the import is over.
@@ -474,6 +477,7 @@ A refusal says what is wrong, writes nothing, and where there is a way on it end
 | *a key no document of Orbit's may have* · *names a path outside the repository* · *not in the shape this format has* | it holds what no export of Orbit's writes | do not use it, and ask where it came from |
 | *is a symbolic link* · *is not a regular file* · *there is no such package* | the name is not the file's | name the file itself |
 | *that place is inside a repository* · *something else is already there* · *no place to write a package* | `--output` | name a folder outside every repository |
+| *there is no room left on the disk* · *a sandbox or the file's permissions refuse it* · *cannot be written here* | the machine refused it, not Orbit (exit 3) | see to that, and run the line it prints if it prints one: without one, nothing was begun |
 | *there is not room for all of it* | the project would hold more claims or gaps than one project may | import part of it with `--only` |
 | *is missing or damaged, so it cannot be finished* · *is gone from here, or damaged* | the plan of an unfinished import, or its copy of the package, was changed or lost | `rollback <trf-…>` takes back what came of it, and then the file can be imported again |
 | *what was planned, or the package itself, is gone or damaged, so nothing here shows whether the import wrote it* | the same, for the records it was writing when it stopped | they are left as they are: at most one batch of 200. Importing the file again shows which of them are here |

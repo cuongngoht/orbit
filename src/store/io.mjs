@@ -32,22 +32,36 @@ const clock = (deps) => ({ now: deps.now ?? (() => new Date().toISOString()), no
 // the rule src/memory/index.mjs already follows.
 const readers = () => ({
   exists: (p) => existsSync(p),
-  read: (p) => (existsSync(p) ? readFileSync(p, "utf8") : null),
-  mtime: (p) => (existsSync(p) ? statSync(p).mtimeMs : null),
+  read: (p) => whenThere(p, () => readFileSync(p, "utf8")),
+  mtime: (p) => whenThere(p, () => statSync(p).mtimeMs),
   // How big a file is, without reading it: an append-only log checks its cap on
   // every event, and reading megabytes to count them would cost more than it keeps.
-  size: (p) => (existsSync(p) ? statSync(p).size : null),
-  list: (p) => (existsSync(p) ? readdirSync(p) : []),
+  size: (p) => whenThere(p, () => statSync(p).size),
+  list: (p) => whenThere(p, () => readdirSync(p), []),
   // The bytes as they are, for a hash or a copy that must not pass through a
   // text decoding; and what an entry IS, without following a link.
-  bytes: (p) => (existsSync(p) ? readFileSync(p) : null),
+  bytes: (p) => whenThere(p, () => readFileSync(p)),
   kind: (p) => entryKind(p),
   // Bytes from `offset` on, at most `maxBytes`, without reading what came before: a follower
   // (src/store/follow.mjs) reads only what is new. Bytes, not text: a multibyte character can
   // straddle the window, and only whole lines are ever decoded. `size` is the file's size at the
   // moment of the read, so a caller tells "nothing more" (next === size) from "the window was full".
-  readFrom: (p, offset, maxBytes) => (existsSync(p) ? rangeOf(p, offset, maxBytes) : null),
+  readFrom: (p, offset, maxBytes) => whenThere(p, () => rangeOf(p, offset, maxBytes)),
 });
+
+// What is not there is null, or an empty list -- and so is what went away between the look and the read: another session
+// let go of its lock, forgot a lesson, took an import back. Anything else the system says is said.
+const GONE = ["ENOENT", "ENOTDIR"];
+
+function whenThere(path, look, none = null) {
+  try { return existsSync(path) ? look() : none; }
+  catch (e) { return goneOr(e, none); }
+}
+
+function goneOr(e, none) {
+  if (!GONE.includes(e?.code)) throw e;
+  return none;
+}
 
 function rangeOf(path, offset, maxBytes) {
   const fd = openSync(path, "r");

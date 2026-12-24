@@ -27,6 +27,9 @@ const COMMIT = "^[0-9a-f]{7,64}$";
 const MOMENT = "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(\\.\\d{1,3})?Z$";
 const VERSION = "^\\d+\\.\\d+\\.\\d+$";
 const CATEGORY = "^[a-z][a-z-]{1,31}$";
+const CAPABILITY = "^[a-z0-9][a-z0-9._-]{0,127}$";
+// A playbook by its id, or by its pin.
+const PLAYBOOK = "^[a-z0-9][a-z0-9.:-]{0,127}$";
 // How a record stood on the machine that sent it: how sure its own sessions were of it, or that it was still a draft
 // there. Told to a reader, and counted by nobody.
 const STOOD = ["certain", "possible", "contested", "draft"];
@@ -97,16 +100,17 @@ const FORMAT_RULES = [
 const TABLES = {
   package: { format: { type: "string" }, formatVersion: { type: "integer" }, packageId: { type: "string", pattern: PACKAGE_ID }, createdAt: { type: "string", pattern: MOMENT }, engine: { type: "string", pattern: "^\\d+\\.\\d+\\.\\d+(-[0-9A-Za-z.-]{1,32})?$" }, project: { type: "object" }, selection: { type: "object" }, categories: { type: "object" }, manifest: { type: "object" }, integrity: { type: "object" } },
   project: { bound: { type: "string", pattern: KEY }, remote: { type: "string", pattern: KEY }, lineage: { type: "array", each: COMMIT }, commit: { type: "string", pattern: COMMIT }, branch: { type: "string", pattern: "^[^\\u0000-\\u001f\\u007f]{1,255}$" } },
+  selection: { only: { type: "array", each: CATEGORY }, skills: { type: "array", each: PLAYBOOK }, provides: { type: "array", each: CAPABILITY }, dependencies: { type: "boolean" }, drafts: { type: "boolean" } },
   category: { schemaVersion: { type: "integer", minimum: 1 }, entries: { type: "array" } },
   entry: { id: { type: "string", pattern: "^[a-z0-9][a-z0-9._-]{0,127}$" }, digest: { type: "string", pattern: HEX64 }, value: { type: "object" }, origin: { type: "object" } },
   origin: { stood: { enum: STOOD }, commit: { type: "string", pattern: COMMIT }, at: { type: "string", pattern: MOMENT }, scopes: { type: "object" }, version: { type: "string", pattern: VERSION }, lineage: { type: "array", each: HEX64 }, via: { type: "string", pattern: PACKAGE_ID } },
   manifest: { counts: { type: "object" }, requires: { type: "array" }, excluded: { type: "array" } },
-  requires: { capability: { type: "string", pattern: "^[a-z0-9][a-z0-9._-]{0,127}$" }, by: { type: "array", minItems: 1, each: CATEGORY }, count: { type: "integer", minimum: 1 } },
+  requires: { capability: { type: "string", pattern: CAPABILITY }, by: { type: "array", minItems: 1, each: CATEGORY }, count: { type: "integer", minimum: 1 } },
   excluded: { category: { type: "string", pattern: CATEGORY }, reason: { type: "string", pattern: "^[a-z][a-z-]{1,47}$" }, count: { type: "integer", minimum: 1 } },
   integrity: { algorithm: { enum: ["sha256"] }, contentDigest: { type: "string", pattern: HEX64 }, fileDigest: { type: "string", pattern: HEX64 }, encryption: { enum: ["none"] }, signature: { enum: ["none"] } },
 };
 
-const OPTIONAL = { project: Object.keys(TABLES.project), origin: Object.keys(TABLES.origin) };
+const OPTIONAL = Object.fromEntries(["project", "selection", "origin"].map((name) => [name, Object.keys(TABLES[name])]));
 
 function tableFindings(name, record, where) {
   if (!isObject(record)) return [`${where} is not an object`];
@@ -125,7 +129,7 @@ const categoriesOf = (doc) => Object.entries(isObject(doc.categories) ? doc.cate
 
 const entriesOf = (doc) => categoriesOf(doc).flatMap(([name, c]) => (Array.isArray(c?.entries) ? c.entries : []).map((e, i) => ({ e, where: `${name} entry ${i + 1}` })));
 
-const envelopeFindings = (doc) => [...tableFindings("package", doc, "the package"), ...["project", "manifest", "integrity"].flatMap((part) => tableFindings(part, doc[part], part))];
+const envelopeFindings = (doc) => [...tableFindings("package", doc, "the package"), ...["project", "selection", "manifest", "integrity"].flatMap((part) => tableFindings(part, doc[part], part))];
 
 const rowFindings = (doc) => ["requires", "excluded"].flatMap((part) => doc.manifest[part].flatMap((row, i) => tableFindings(part, row, `manifest.${part} ${i + 1}`)));
 
@@ -138,6 +142,8 @@ const orderFindings = (doc) => categoriesOf(doc).flatMap(([name, c]) => c.entrie
 
 // In bytes, as a file is: a letter of most of the world's languages takes two or three of them.
 export const oversized = (entry) => Buffer.byteLength(canonicalJson(entry)) > LIMITS.entryBytes;
+
+const manyFindings = (doc) => (categoriesOf(doc).length > LIMITS.categories ? [`it holds more than ${LIMITS.categories} categories`] : []);
 
 const sizeFindings = (doc) => ((all) => (all.length > LIMITS.entries ? [`it holds more than ${LIMITS.entries} records`] : all.filter(({ e }) => oversized(e)).map(({ where }) => `${where} is larger than one record may be`)))(entriesOf(doc));
 
@@ -159,6 +165,7 @@ const manifestFindings = (doc) => [
 
 const RULES = [
   { code: "PACKAGE_SHAPE", lead: "the package is not in the shape this format has", findings: envelopeFindings },
+  { code: "PACKAGE_TOO_LARGE", lead: "the package is larger than this engine reads", findings: manyFindings },
   { code: "PACKAGE_SHAPE", lead: "the package is not in the shape this format has", findings: rowFindings },
   { code: "PACKAGE_SHAPE", lead: "the package is not in the shape this format has", findings: categoryFindings },
   { code: "PACKAGE_TOO_LARGE", lead: "the package is larger than this engine reads", findings: sizeFindings },

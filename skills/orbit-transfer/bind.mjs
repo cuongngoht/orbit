@@ -55,7 +55,7 @@ export function transferWorld(env, opts) {
   const paths = checkoutAt(env, opts.cwd);
   const c = { env, opts, paths, exec: offline(env), readable: readOnlyIo(realIo()) };
   Object.assign(c, { project: lazy(() => loaded(c)), shipped: lazy(() => contractOf(c, null).shipped.provides) });
-  return { here: paths && hereOf(paths, (root, args) => gitValue(root, args, c.exec)), reads: () => bound(c, true), writes: () => bound(c, false), files: realIo(), at: (path) => resolve(opts.cwd, fromHome(path)), ships: (capability) => c.shipped().has(capability), door: opts.door, actor: opts.actor, now, engine: engineVersion() };
+  return { here: paths && hereOf(paths, (root, args) => gitValue(root, args, c.exec)), reads: () => bound(c, true), writes: () => bound(c, false), files: realIo(), at: (path) => resolve(opts.cwd, fromHome(path)), stores: paths ? [paths.storeRoot, paths.storeBase] : [], ships: (capability) => c.shipped().has(capability), door: opts.door, actor: opts.actor, now, engine: engineVersion() };
 }
 
 // A shell reads `~` where a word begins, and leaves it alone behind `--output=`.

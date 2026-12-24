@@ -51,6 +51,26 @@ test("EACCES and EROFS never pass: a refused write at once, with nothing waited 
   }
 });
 
+test("a disk with no room left is a refused write at once, and is told from a permission and from another session", () => {
+  for (const code of ["ENOSPC", "EDQUOT"]) {
+    const io = fakeIo();
+    const seen = refusing(io, code, Infinity);
+    assert.throws(() => withLock("/store/room", () => assert.fail("nothing runs"), io), (e) => e instanceof Blocked && new RegExp(`cannot be written here \\(${code}\\): there is no room left on that disk.*this is not another session`).test(e.message));
+    assert.deepEqual([seen.tries, io.state.slept], [1, 0], `${code}: nothing waited for a writer that does not exist`);
+  }
+});
+
+test("a lock its owner could not be written in is given back at once: it would hold everybody up as a stranger's", () => {
+  const io = fakeIo();
+  const { write } = io;
+  io.write = (p, text) => (p.endsWith("owner.json") ? thrown("ENOSPC") : write(p, text));
+  assert.throws(() => withLock("/store/room", () => assert.fail("nothing runs"), io), (e) => e instanceof Blocked && /cannot be written here \(ENOSPC\)/.test(e.message));
+  assert.equal(io.exists("/store/room/.lock"), false);
+  io.write = write;
+  assert.equal(withLock("/store/room", () => "wrote", io), "wrote");
+  assert.equal(io.state.slept, 0, "and nobody waited for it");
+});
+
 test("a port whose backoff is shorter than the passing attempts still ends on the refusal, never on another session", () => {
   const io = fakeIo({ backoff: [1] });
   refusing(io, "EPERM", Infinity);

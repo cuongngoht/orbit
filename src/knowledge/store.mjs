@@ -81,11 +81,13 @@ const claimNames = (c) => c.io.list(c.paths.claims).filter((n) => n.endsWith(".j
 const allClaims = (c) => claimNames(c).map((n) => oneClaim(c, n, true)).filter(Boolean);
 
 // A claim this tool cannot read -- torn, or written in a format it does not
-// know -- is REPORTED and left exactly as it is, never rewritten or deleted.
+// know -- is REPORTED and left exactly as it is, never rewritten or deleted. One
+// that went away since it was listed is neither: an import was taken back.
 function oneClaim(c, name, report) {
-  const claim = parsed(c.io.read(join(c.paths.claims, name)));
+  const text = c.io.read(join(c.paths.claims, name));
+  const claim = parsed(text);
   const usable = claim && claim.v === CLAIM_VERSION ? claim : null;
-  if (!usable && report) c.io.note({ kind: "unreadable-claim", say: `${name} is not a claim this engine can read — it is left exactly as it is` });
+  if (!usable && report && text !== null) c.io.note({ kind: "unreadable-claim", say: `${name} is not a claim this engine can read — it is left exactly as it is` });
   return usable;
 }
 

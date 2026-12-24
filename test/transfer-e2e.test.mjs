@@ -23,12 +23,17 @@ const OURS = [hostname(), userInfo().username].filter((word) => word.length > 6)
 
 const python = posix && spawnSync("python3", ["-c", "import pty"]).status === 0;
 
-function transfer(machine, ...args) {
-  const r = machine.cli("transfer", args);
+const transfer = (machine, ...args) => legible(machine.cli("transfer", args), args);
+
+function legible(r, args) {
   assert.ok([0, 1, 2, 3].includes(r.status), `${args.join(" ")} ended with ${r.status}: ${r.stderr}`);
   assert.doesNotMatch(r.stdout + r.stderr, /<engine>|<plugin>|\n {4}at |undefined|NaN/, args.join(" "));
   return r;
 }
+
+// The same, for a user the system lets write no file longer than that many blocks: what a disk with no room answers, asked
+// of a real one.
+const limited = (machine, blocks, ...args) => legible(spawnSync("sh", ["-c", `ulimit -f ${blocks}; exec "$0" "$@"`, process.execPath, join(ENGINE, "cli", "transfer.mjs"), ...args], { cwd: machine.checkout, env: machine.env, encoding: "utf8" }), args);
 
 const answered = (machine, ...args) => ((r) => (assert.equal(r.status, 0, r.stderr || r.stdout), JSON.parse(r.stdout)))(transfer(machine, ...args, "--json"));
 
@@ -192,6 +197,25 @@ test("git is asked once what the tree holds, however many batches an import is w
     assert.ok(asked.some((line) => /ls-files -s/.test(line)), "the scopes were hashed");
     assert.deepEqual(asked, [...new Set(asked)], state);
   }
+});
+
+test("33, 35: a write the system itself refuses stops an import and its rollback in words, and the line that is said goes on from there", { skip: posix ? false : "no limit to set on a file's length here" }, async (t) => {
+  const w = twoMachines();
+  t.after(w.remove);
+  await worked(w.a);
+  const { path } = answered(w.a, "export", "--all", `--output=${w.room}`, "--apply");
+  learnt(w.b, 450);
+  const before = keptBy(w.b);
+  const [none, partly] = [limited(w.b, 4, "import", path, "--apply"), limited(w.b, 200, "import", path, "--apply")];
+  for (const r of [none, partly]) assert.deepEqual([r.status, r.stdout, /this user may not write a file that large \(EFBIG\)|could not be written — EFBIG/.test(r.stderr)], [3, "", true], r.stderr);
+  assert.equal(none.stderr.trim().split("\n").length, 1, "nothing was begun, and there is nothing to go on with");
+  const [, id, onwards] = partly.stderr.match(/\n {2}the import (trf-[0-9a-f]{12}) stopped part-way, and what it did stands: node "?[^"\n]+cli\/transfer\.mjs"? (import trf-[0-9a-f]{12} --apply) finishes it, as it was planned then, /);
+  assert.equal(answered(w.b, ...onwards.split(" ")).state, "IMPORTED");
+  const back = limited(w.b, 200, "rollback", id);
+  assert.deepEqual([back.status, back.stderr.includes(`cli/transfer.mjs rollback ${id} takes it back`), back.stderr.includes("finishes it")], [3, true, false], back.stderr);
+  assert.equal(answered(w.b, "rollback", id).stage, "ROLLED_BACK");
+  const records = (kept) => kept.filter(([file]) => /\/(facts|claims|opportunities|drafts|lessons)\//.test(file) && !file.endsWith(".bak"));
+  assert.deepEqual(records(keptBy(w.b)).filter(([file]) => !file.endsWith("/")), records(before).filter(([file]) => !file.endsWith("/")), "and every record of this machine's own is as it was");
 });
 
 test("09, 11, 13, 27 to 30: on a machine that has worked on another branch, what is there stays and what moved is said", async (t) => {

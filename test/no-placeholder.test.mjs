@@ -13,6 +13,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { PLACEHOLDERS, engined, enginedDeep, rootWord } from "../src/engined.mjs";
 import { hostSession } from "../src/memory/session.mjs";
+import { command } from "../src/project/command.mjs";
 import { UI_TESTS } from "./fakes/context.mjs";
 import { sealed } from "./home.mjs";
 
@@ -64,6 +65,14 @@ test("the one leaf reads both placeholders, in a line and in every string of a v
   const deep = enginedDeep({ a: ["node <engine>/cli/a.mjs"], b: { c: "<plugin>" }, n: 3, z: null }, "C:\\x");
   assert.deepEqual(deep, { a: ["node C:/x/cli/a.mjs"], b: { c: "C:/x" }, n: 3, z: null });
   assert.doesNotThrow(() => JSON.parse(engined(JSON.stringify({ a: "node <engine>/cli/a.mjs" }), "C:\\x")), "a line that is JSON stays JSON");
+});
+
+test("a defect that names a command on its way out names the plugin's own path, and keeps the trace somebody finds it by", async () => {
+  const defect = () => Object.assign(new TypeError("no such thing — node <engine>/cli/transfer.mjs history says how it was left"), { here: true });
+  const said = (e) => e instanceof TypeError && e.here && placeholderIn(e.message) === null && e.message.includes(`${SAID_ROOT}cli/transfer.mjs history`) && /no-placeholder\.test/.test(e.stack);
+  assert.throws(() => command(() => { throw defect(); }), said);
+  await assert.rejects(command(async () => { throw defect(); }), said);
+  assert.throws(() => command(() => { throw "a word"; }), (e) => e === "a word");
 });
 
 test("every hook Claude Code runs, fed every recorded payload of its event, says the plugin's own path and never a placeholder", (t) => {

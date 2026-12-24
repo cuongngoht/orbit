@@ -13,7 +13,7 @@ import { opportunityId } from "../src/knowledge/opportunities.mjs";
 import { packageText, sealed } from "../src/transfer/package.mjs";
 import { COLUMNS } from "../src/transfer/vocab.mjs";
 import { GOOD, PLAYBOOK_ID, manifestFor } from "./fakes/playbook.mjs";
-import { REMOTE, asked as run, commandWorld, Died, diskOf, later, ownersOn, packageHolding, processOn } from "./fakes/transfer-world.mjs";
+import { REMOTE, asked as run, commandWorld, Died, diskOf, fullOn, later, ownersOn, packageHolding, processOn, systemError } from "./fakes/transfer-world.mjs";
 
 const module = (name, statement, over = {}) => ({ kind: "module", key: `src/${name}`, statement, scope: [`src/${name}`], evidence: [{ orders: "src/orders/place.mjs", stock: "src/stock/reserve.mjs", billing: "src/billing/invoice.mjs" }[name]], source: "repository", confidence: "certain", ...over });
 
@@ -185,17 +185,19 @@ test("a file goes only where a person could mean, never into a repository and ne
   assert.equal((await asked(world, "export", "--all", "--output=/out/mine.orbit", "--apply")).answer.state, "UNCHANGED");
 });
 
-test("a package that cannot be written whole is not written at all", async () => {
-  const full = Object.assign(new Error("no space"), { code: "ENOSPC" });
+test("a package that cannot be written whole, or listed as written, is not written at all", async () => {
+  const { io, life } = fullOn(taught(), { at: Infinity });
+  await run(commandWorld(io), "export", "--all", "--apply");
+  assert.ok(life.writes > 3, "a lock, the package and the line that lists it");
   const breaks = {
-    "the disk is full": (io) => ({ ...io, writePrivate: () => { throw full; } }),
+    ...Object.fromEntries(Array.from({ length: life.writes }, (_, i) => [`the disk is full at write ${i + 1}`, (disk) => fullOn(disk, { at: i + 1 }).io])),
     "what is read back is not what was written": (io) => ({ ...io, bytes: (p) => (p.includes(".new") ? Buffer.from("{}") : io.bytes(p)) }),
-    "it cannot be given its name": (io) => ({ ...io, rename: () => { throw Object.assign(new Error("no"), { code: "EROFS" }); } }),
+    "it cannot be given its name": (io) => ({ ...io, rename: () => { throw systemError("EROFS", "rename"); } }),
   };
   for (const [what, broken] of Object.entries(breaks)) {
     const disk = taught();
     const found = await refusal(commandWorld(disk, { io: broken(disk) }), "export", "--all", "--apply");
-    assert.equal(found.kind, "Blocked", what);
+    assert.deepEqual([found.kind, /\/store/.test(found.says)], ["Blocked", false], `${what}: ${found.says}`);
     assert.deepEqual([...disk.files.keys()].filter((f) => f.includes("/transfers/")), [], `${what}: nothing half written is left, and nothing is remembered of it`);
   }
 });
@@ -389,6 +391,39 @@ test("what is in conflict is shown with both sides and left alone, and each stra
   }
   const left = { architecture: null, knowledge: null };
   assert.deepEqual(states, { "preserve-local": left, skip: left, merge: { architecture: null, knowledge: "unite" }, review: left });
+});
+
+// Which writes a command makes, and after which of them there is a transfer to go on with, is the test's to find out: at
+// each of them the disk may be full.
+test("33: what the machine refuses ends as BLOCKED, in words that name no folder of anybody's, and say how to go on once there is something to go on with", async () => {
+  const disk = taught();
+  given(disk);
+  const seen = new Set();
+  for (let at = 1; at <= 40; at += 1) {
+    const stopped = diskOf();
+    for (const [path, text] of disk.files) stopped.files.set(path, text);
+    const { code, kind, says } = await refusal(commandWorld(stopped, { io: fullOn(stopped, { at }).io }), "import", FILE, "--apply");
+    const [what, way, ...more] = says.split("\n");
+    assert.deepEqual([kind, code, more], ["Blocked", undefined, []], says);
+    assert.match(what, /^there is no room left on the disk \(ENOSPC\)$|^[a-z-]+(\/\S+)? cannot be written here \(ENOSPC\): there is no room left on that disk, so nothing was written|^[a-z-]+\/\S+ could not be written — ENOSPC/);
+    const [id] = ownersOn(stopped).t.list();
+    assert.equal(way, id && `  the import ${id} stopped part-way, and what it did stands: node <engine>/cli/transfer.mjs import ${id} --apply finishes it, as it was planned then, node <engine>/cli/transfer.mjs rollback ${id} takes it back`);
+    seen.add(Boolean(id));
+  }
+  assert.deepEqual([...seen], [false, true], "before anything was begun, and after");
+});
+
+test("what cannot be read is said of each command that reads it, by the file's own name; a defect of the engine's stays what it is", async () => {
+  const disk = taught();
+  given(disk);
+  const reading = (code) => commandWorld(disk, { io: { ...disk, bytes: (path) => { throw systemError(code, "open", path); } } });
+  for (const words of [["inspect", FILE], ["verify", FILE], ["import", FILE], ["import", FILE, "--apply"]]) {
+    assert.deepEqual(await refusal(reading("EACCES"), ...words), { code: undefined, kind: "Blocked", says: "a sandbox or the file's permissions refuse it (EACCES, at project.orbit)" });
+    assert.equal((await refusal(reading("ESTALE"), ...words)).says, "this machine would not do it (ESTALE, at project.orbit)");
+  }
+  const defect = commandWorld(disk, { io: { ...disk, bytes: () => { throw new TypeError("no such function"); } } });
+  assert.deepEqual(await refusal(defect, "inspect", FILE), { code: undefined, kind: "TypeError", says: "no such function" });
+  assert.equal((await refusal(commandWorld(disk, { io: { ...disk, bytes: () => null } }), "inspect", FILE)).code, "PACKAGE_MISSING", "gone since it was looked at");
 });
 
 test("33: an import that was cut short is finished by its id or by its file, exactly as it was planned", async () => {

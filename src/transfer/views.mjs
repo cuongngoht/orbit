@@ -28,7 +28,7 @@ const sizeOf = (bytes) => SIZES.find((s) => bytes >= s.least).says(bytes);
 // The first column is words and reads from the left; the rest are numbers and line up on the right.
 function table(name, head, rows) {
   const cells = [head, ...rows].map((r) => r.map((c) => (typeof c === "number" ? many(c) : c)));
-  const wide = head.map((_, i) => Math.max(...cells.map((r) => r[i].length)));
+  const wide = head.map((_, i) => cells.reduce((most, r) => Math.max(most, r[i].length), 0));
   return block(name, cells.map((r) => r.map((c, i) => (i ? c.padStart(wide[i] + 2) : c.padEnd(wide[i]))).join("")));
 }
 

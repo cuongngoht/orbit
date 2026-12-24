@@ -1,0 +1,89 @@
+// The disk every store reads through (src/store/io.mjs): what is not there is null, or an empty list -- and so is what
+// another session takes away between the look and the read. A store whose records can be removed (a lesson forgotten, an
+// import taken back) is read by sessions that listed them a moment before, and one that was put to sleep in between wakes
+// to a disk without them.
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { Worker } from "node:worker_threads";
+import { createArchitecture } from "../src/architecture/store.mjs";
+import { createEngineering } from "../src/engineering/store.mjs";
+import { createIntelligence } from "../src/intelligence/store.mjs";
+import { createKnowledge } from "../src/knowledge/store.mjs";
+import { createLessons } from "../src/learn/lessons.mjs";
+import { realIo } from "../src/store/io.mjs";
+import { fakeIo } from "./fakes/io.mjs";
+
+// The other session: a file and a folder that come and go as fast as a disk lets them, until it has done so `times` times.
+const OTHER = `
+const { workerData: { file, folder, times, over } } = require("node:worker_threads");
+const fs = require("node:fs");
+for (let i = 0; i < times; i += 1) {
+  fs.writeFileSync(file, "a record");
+  fs.rmSync(file);
+  fs.mkdirSync(folder);
+  fs.rmdirSync(folder);
+}
+Atomics.store(new Int32Array(over), 0, 1);
+`;
+
+const LOOKS = {
+  read: (io, { file }) => io.read(file),
+  bytes: (io, { file }) => io.bytes(file)?.toString() ?? null,
+  size: (io, { file }) => io.size(file),
+  mtime: (io, { file }) => (io.mtime(file) === null ? null : "a time"),
+  readFrom: (io, { file }) => (io.readFrom(file, 0, 100) === null ? null : "a window"),
+  list: (io, { folder }) => io.list(folder).length,
+};
+
+const WINDOWS = process.platform === "win32" && "a file deleted while it is read is refused there, and is not gone";
+
+test("what goes away between the look and the read is not there, whichever way it is read -- and nobody is thrown out for it", { skip: WINDOWS }, async (t) => {
+  const room = mkdtempSync(join(tmpdir(), "orbit-io-"));
+  t.after(() => rmSync(room, { recursive: true, force: true }));
+  const [io, at, over] = [realIo(), { file: join(room, "k-1.json"), folder: join(room, "facts") }, new SharedArrayBuffer(4)];
+  const other = new Worker(OTHER, { eval: true, workerData: { ...at, times: 6000, over } });
+  const seen = Object.fromEntries(Object.keys(LOOKS).map((name) => [name, new Set()]));
+  while (!Atomics.load(new Int32Array(over), 0)) for (const [name, look] of Object.entries(LOOKS)) seen[name].add(look(io, at));
+  await other.terminate();
+  assert.deepEqual([...seen.list], [0]);
+  for (const name of ["bytes", "size", "mtime", "readFrom"]) assert.ok(seen[name].has(null), `${name} never saw it gone`);
+});
+
+test("a file that is there and cannot be read is no missing one: the system's own refusal is what a caller gets", () => {
+  const room = mkdtempSync(join(tmpdir(), "orbit-io-"));
+  try { assert.throws(() => realIo().read(room), { code: "EISDIR" }); }
+  finally { rmSync(room, { recursive: true, force: true }); }
+});
+
+test("nothing is made by looking, and a name under a file is not there either", () => {
+  const room = mkdtempSync(join(tmpdir(), "orbit-io-"));
+  const io = realIo();
+  writeFileSync(join(room, "a-file"), "text");
+  for (const path of [join(room, "none"), join(room, "a-file", "under")]) assert.deepEqual([io.read(path), io.size(path), io.mtime(path), io.bytes(path), io.readFrom(path, 0, 9), io.list(path)], [null, null, null, null, null, []]);
+  rmSync(room, { recursive: true, force: true });
+});
+
+// Each store that keeps a file per record, and a name such a file has there.
+const ROOMS = {
+  architecture: [createArchitecture, "facts", "arch-module-00000000.json"],
+  engineering: [createEngineering, "facts", "eng-convention-00000000.json"],
+  intelligence: [createIntelligence, "facts", "intel-technology-00000000.json"],
+  knowledge: [createKnowledge, "claims", "k-000000000000.json"],
+  lessons: [createLessons, "lessons", "seed-the-ledger-first.md"],
+};
+
+for (const [room, [create, folder, name]] of Object.entries(ROOMS)) {
+  test(`${room}: a record that went away since it was listed is not there, and only one that is there and cannot be read is said to be damaged`, () => {
+    const io = fakeIo();
+    const store = create("/store", io);
+    const file = join(store.paths[folder], name);
+    io.write(file, "torn");
+    assert.deepEqual([store.all(), io.notes.length], [[], 1]);
+    assert.match(io.notes[0].say, new RegExp(`${name.replaceAll(".", "\\.")} is not .* it is left exactly as it is`));
+    io.read = (path) => (path === file ? null : io.files.get(path) ?? null);
+    assert.deepEqual([store.all(), io.notes.length], [[], 1]);
+  });
+}

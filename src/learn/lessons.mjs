@@ -45,10 +45,12 @@ function allLessons(c) {
   return files.map((n) => oneLesson(c, n)).filter(Boolean);
 }
 
+// One that went away since it was listed was forgotten, or its import was taken back: it is not damaged.
 function oneLesson(c, name) {
   const file = join(c.paths.lessons, name);
-  const lesson = parseLesson(c.io.read(file), file);
-  if (!lesson) c.io.note({ kind: "unreadable-lesson", say: `${name} is not in the shape this tool writes — it is left exactly as it is, and will not be updated` });
+  const text = c.io.read(file);
+  const lesson = parseLesson(text, file);
+  if (!lesson && text !== null) c.io.note({ kind: "unreadable-lesson", say: `${name} is not in the shape this tool writes — it is left exactly as it is, and will not be updated` });
   return lesson;
 }
 

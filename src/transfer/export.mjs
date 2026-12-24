@@ -9,7 +9,7 @@
 //
 // `world` is what the composition root binds (skills/orbit-transfer/bind.mjs).
 import { dirname, join } from "node:path";
-import { Blocked, Refused } from "../errors.mjs";
+import { Blocked } from "../errors.mjs";
 import { canonicalJson, short } from "../hash.mjs";
 import { physical, repositoryAt } from "../project/boundary.mjs";
 import { present } from "../portable.mjs";
@@ -18,6 +18,7 @@ import { newId } from "./apply.mjs";
 import { excludedCounts, gathered, reasonSays } from "./gather.mjs";
 import { refused, textOf } from "./guard.mjs";
 import { projectOf } from "./identity.mjs";
+import { blockedBy } from "./machine.mjs";
 import { openPackage, opened, packageText, sealed } from "./package.mjs";
 import { EXTENSION, LIMITS, NEVER, PLAINLY, TRANSFER } from "./vocab.mjs";
 
@@ -155,22 +156,28 @@ function holds(io, path, doc) {
 // The file first and the line about it after, both while nobody else moves anything in or out of this project.
 async function put(world, x) {
   const [{ t }, id] = [await world.writes(), newId()];
+  const io = x.request.output ? world.files : t.io;
   t.transact(() => {
-    written(x.request.output ? world.files : t.io, x.place.path, x.text);
-    t.begin(id, "exported", { package: x.doc.packageId, digest: x.doc.integrity.fileDigest, path: x.place.path, bytes: x.bytes, counts: x.doc.manifest.counts, selection: x.asked });
+    written(io, x.place.path, x.text);
+    orNoFile(io, x.place.path, () => t.begin(id, "exported", { package: x.doc.packageId, digest: x.doc.integrity.fileDigest, path: x.place.path, bytes: x.bytes, counts: x.doc.manifest.counts, selection: x.asked }));
   });
   return id;
 }
 
-// Whatever stops it, nothing half written is left where somebody would take it for a package.
+// Whatever stops it, nothing half written is left where somebody would take it for a package, and no package nothing here
+// knows of.
 function written(io, path, text) {
   const making = `${path}.${newId()}.new`;
-  try { return (io.writePrivate(making, text), readBack(io, making, text), moveRetried(making, path, io)); }
-  catch (e) { throw (io.removeFile(making), unwritten(e)); }
+  orNoFile(io, making, () => (io.writePrivate(making, text), readBack(io, making, text), moveRetried(making, path, io)));
+}
+
+function orNoFile(io, path, does) {
+  try { return does(); }
+  catch (e) { throw (io.removeFile(path), unwritten(e)); }
 }
 
 function readBack(io, path, text) {
   if (textOf(io, path) !== text) throw new Blocked("what was read back is not what was written, so the package was not kept — write it to another disk");
 }
 
-const unwritten = (e) => (e instanceof Refused || e instanceof Blocked ? e : new Blocked(`the package could not be written there (${e.code ?? "the system gave no reason"}), and nothing of it is left`));
+const unwritten = (e) => ((said) => (said === e ? e : new Blocked(`the package could not be written, and nothing of it is left: ${said.message}`)))(blockedBy(e));

@@ -6,7 +6,7 @@ export const EXTENSION = ".orbit";
 
 // Explicit, and checked before anything is read, parsed or walked. Generous for a real project -- ten thousand facts
 // and fifty thousand claims fit with room to spare -- and finite, because the file is somebody else's.
-export const LIMITS = Object.freeze({ packageBytes: 128 * 1024 * 1024, entryBytes: 256 * 1024, entries: 200000, depth: 16, pathLength: 1024, batch: 200 });
+export const LIMITS = Object.freeze({ packageBytes: 128 * 1024 * 1024, entryBytes: 256 * 1024, entries: 200000, categories: 64, depth: 16, pathLength: 1024, batch: 200 });
 
 // Whether the project a package came from is this one. `allows` is what may be imported: everything; everything once a
 // PERSON says the two are one project; or only what belongs to no project, and only when it was asked for by name. `word`

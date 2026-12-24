@@ -30,6 +30,7 @@ import { revisionOf } from "../portable.mjs";
 import { beneath, sayingSo } from "./beneath.mjs";
 import { refused } from "./guard.mjs";
 import { categoryOf, foldOf, folded, stageOf, writtenBy } from "./journal.mjs";
+import { blockedBy } from "./machine.mjs";
 import { forReview, overfull, talliedBy } from "./plan.mjs";
 import { isTransferId } from "./room.mjs";
 import { LIMITS, TRANSFER } from "./vocab.mjs";
@@ -143,8 +144,10 @@ function roomFor(providers, plan) {
 // another session has seen it through meanwhile.
 function carried(run, word, fn) {
   try { return fn(); }
-  catch (e) { throw Object.assign(e, { transfer: run.id, message: `${e.message}\n  ${leftAs(run, word, stageNow(run))}` }); }
+  catch (e) { throw leaving(run, word, blockedBy(e)); }
 }
+
+const leaving = (run, word, e) => Object.assign(e, { transfer: run.id, message: `${e.message}\n  ${leftAs(run, word, stageNow(run))}` });
 
 const leftAs = (run, word, stage) => (stage.open ? `the ${word} ${run.id} stopped part-way, and what it did stands: ${inWords(waysOut(run.t, { id: run.id, stage }))}` : `${run.id} is ${stage.says}`);
 

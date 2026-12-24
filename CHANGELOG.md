@@ -44,14 +44,14 @@ who approved it, registrations, policies, credentials, sessions, absolute paths.
   terminal, where a person reads the plan and types its id: a step meant for a person, and no proof of one, so nothing is
   trusted for having passed it. Playbooks alone may cross, with `--reuse-skills`.
 - **Finished or taken back, never half.** An import keeps a journal and writes in batches. One cut short is finished by
-  asking again; `rollback` takes back what nobody has changed since, and names what it leaves. It needs the journal and no
-  other file, and two imports of the same records can be taken back in either order, whatever the clock did between them.
-  A gap that was read here off a claim which goes closes with it. What the journal says is on the disk before a record is
-  written, what takes a record's place is there before the old one goes, and what no journal says is looked at. Other
-  sessions may record meanwhile, and an import that wakes up on a laptop which was closed finds out before it writes
-  anything more. Held at every single write of an import and of a rollback: the process is killed, or put to sleep while
-  others go on, the disk is full, and the power goes, that one on a disk in memory which keeps no more than a real one
-  promises.
+  asking again; `rollback` takes back what nobody has changed since, puts back what stood there before, and names what
+  it leaves. It needs the journal and no other file, and two imports of the same records can be taken back in either
+  order, whatever the clock did between them. A gap that was read here off a claim which goes closes with it. What the
+  journal says is on the disk before a record is written, what takes a record's place is there before the old one goes,
+  and what no journal says is looked at. Other sessions may record meanwhile, and an import that wakes up on a laptop
+  which was closed finds out before it writes anything more. Held at every single write of an import and of a rollback:
+  the process is killed, or put to sleep while others go on, the disk is full, and the power goes, that one on a disk in
+  memory which keeps no more than a real one promises.
 - **A package is untrusted input.** Its size, depth, spelling, fields, paths and digests are checked before a word of it
   is believed. A record holding something shaped like a credential neither leaves nor lands, one whose text could pass for
   a line of Orbit's own is refused, and so is a playbook that looks like it is trying to take its reader over. The file is

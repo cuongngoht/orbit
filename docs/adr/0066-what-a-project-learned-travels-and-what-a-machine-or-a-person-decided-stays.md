@@ -183,10 +183,10 @@ Knowledge and engineering keep a journal of their own, written before the record
 what its journal already says (`recover`) before anything is read back or withdrawn: otherwise a process that died
 between the two, and was then rolled back, would leave a decision the next session carried out.
 
-A rollback is the same order backwards, and touches only a record that is still exactly as the import left it. It
-withdraws records from use; it does not erase the owners' append-only history.
+A rollback is the same order backwards, and writes over a record only while it is still exactly as the import left it.
+It withdraws records from use; it does not erase the owners' append-only history.
 
-Several things about it were wrong at first, and independent readings found them:
+Several things about it were wrong at first, and independent readings found most of them:
 
 - **Going back needs no file but the journal.** It used to need the plan too, so one damaged file kept an unfinished import
   from being finished *and* from being taken back, and with it every later import from beginning. Going on still needs the
@@ -201,6 +201,14 @@ Several things about it were wrong at first, and independent readings found them
   somebody had edited here, and let a package replace, was not put back. It is held to a model anybody can check, in which
   a record is a pile of what was written there and a rollback takes its own layer out of it, over histories drawn by lot
   (`test/transfer-order.test.mjs`).
+- **Nothing there is not the same as changed.** A record an import had put in the place of another could be gone by the
+  time the import was taken back: a file deleted by hand, or empty. It was called changed here and left alone, and what
+  it had replaced stayed in the import's journal, where nobody looks. Putting that back writes over nothing, so it is
+  put back, also where the journal no longer says whether the import had come to the record (`leftAlone`,
+  `src/portable.mjs`; `SETTLED`, `src/transfer/apply.mjs`). Two things are not that. A file that cannot be read is
+  something, and is left as it is. And where a record goes by somebody's word its owner keeps a note of it, and asks
+  that first: a lesson forgotten since stays forgotten, and a playbook's draft that was put back, and has been
+  registered since, stays registered.
 - **What was read off an import goes with it.** Asking a question here writes down the gaps it finds, and one found off a
   package's claims stayed when they were taken back: open for good, for a reason nobody could look up, about subjects no
   claim was left to name. Two rules answer it. A gap a package told of is still the package's when a run here only finds

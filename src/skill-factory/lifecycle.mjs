@@ -711,10 +711,17 @@ export function importDraft(store, id, d, still) {
 // what is held to the contract before it lands is what lands.
 export const arrivingDraft = (d) => ({ files: [{ name: MANIFEST, text: json({ ...d.manifest, importedFrom: d.from }) }, ...d.files].map((f) => ({ name: f.name, kind: "file", text: f.text })).sort(leastFirst((f) => f.name)) });
 
-// s: { image: what draftOf answered before the import, after: the revision the import left } -> { id, reverted } | { id, kept }
-export const putBackDraft = (store, id, s, still) => locked(store, () => leftAlone(draftOf(store, id), { id, ...s }) ?? putBack(store, id, s), still);
+// s: { image: what draftOf answered before the import, after: the revision the import left, reverted: whether it was
+// put back before } -> { id, reverted } | { id, kept }
+export const putBackDraft = (store, id, s, still) => locked(store, () => takenBack(store, draftOf(store, id), { id, ...s }), still);
 
-const putBack = (store, id, { image, after }) => ((went) => (went.kept ? went : { id, reverted: true }))(swapped(store, id, after, image?.files ?? null));
+// A draft goes by being registered, or staged as the next version. One that was put back once, and is gone, went so.
+function takenBack(store, here, step) {
+  if (here === null && step.reverted) return { id: step.id, reverted: true };
+  return leftAlone(here, step) ?? putBack(store, here, step);
+}
+
+const putBack = (store, here, { id, image }) => ((went) => (went.kept ? went : { id, reverted: true }))(swapped(store, id, revisionOf(here), image?.files ?? null));
 
 const UNSWAPPABLE = [
   { when: (here, before) => revisionOf(here) !== before, says: MOVED },

@@ -15,7 +15,7 @@ import { constraintFindings, missingFindings } from "../constraints.mjs";
 import { FRESH, STALE, UNKNOWN } from "../freshness.mjs";
 import { canonicalJson } from "../hash.mjs";
 import { isStale } from "../memory/note.mjs";
-import { MOVED, breaks, byId, carriedOf, imagesOf, isImported, leftAlone, originOf, revisionOf, weighed } from "../portable.mjs";
+import { MOVED, breaks, byId, carriedOf, imagesOf, isImported, leftAlone, originOf, revisionOf, standsAs, weighed } from "../portable.mjs";
 import { scrubbed } from "../scrub.mjs";
 import { BLOCKED_IS } from "./families/failures.mjs";
 import { FAMILY_NAMES } from "./families/index.mjs";
@@ -105,8 +105,8 @@ const arriving = (c) => ({
   apply: (steps, by) => c.learn.transact(() => ((forgotten) => steps.map((s) => written(c, s, by, forgotten)))(c.learn.tombstones()), by.still),
   recover: () => c.learn.quiet(),
   images: (ids) => imagesOf(ids, (id) => here(c, id)),
-  verify: (steps, by) => steps.map((s) => stood(s, here(c, s.id), by)),
-  revert: (steps, by) => c.learn.transact(() => steps.map((s) => leftAlone(here(c, s.id), s) ?? putBack(c, s)), by.still),
+  verify: (steps, by) => steps.map((s) => stood(s, standsAs(revisionOf(here(c, s.id)), () => c.learn.damaged(s.id)), by)),
+  revert: (steps, by) => c.learn.transact(() => ((forgotten) => steps.map((s) => reverted(c, s, forgotten)))(forgottenSince(c, by.now)), by.still),
 });
 
 // The file a lesson came from is where it is kept, and no part of it.
@@ -218,7 +218,19 @@ function written(c, step, by, forgotten) {
   return { id: step.id, after: revisionOf(here(c, step.id)) };
 }
 
-const stood = (step, local, by) => ({ id: step.id, revision: revisionOf(local), stands: revisionOf(local) === revisionOf(landed(step, by)) });
+const stood = (step, local, by) => ({ id: step.id, revision: local, stands: local === revisionOf(landed(step, by)) });
+
+// The one way a lesson goes is that somebody forgets it, and that is kept a note of. What the import had put it in the
+// place of is the same lesson, and stays as forgotten as it is: whatever showed it, nothing has since. A note from
+// before the import is of a lesson that was learned again after it.
+const forgottenSince = (c, at) => new Set(c.learn.tombstones().filter((t) => t.at >= at).map((t) => t.id));
+
+function reverted(c, step, forgotten) {
+  const local = here(c, step.id);
+  const left = leftAlone(local, step, [], () => c.learn.damaged(step.id));
+  if (!left && local === null && forgotten.has(step.id)) return { id: step.id, kept: STAYS_FORGOTTEN, gone: true };
+  return left ?? putBack(c, step);
+}
 
 function putBack(c, { id, image }) {
   if (image) c.learn.save(image);

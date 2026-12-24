@@ -297,6 +297,32 @@ test("35, 36: taken back, each stands as it did before -- and one a person or a 
   assert.equal(b.learn.find(saw().id).state, "validated");
 });
 
+// What an earlier package had said, a later one says in its place, on a machine whose clock goes on.
+function saidAgain(between = () => {}) {
+  const clock = { at: "2026-12-20T10:00:00.000Z" };
+  const b = computer({ host: "laptop-b", io: fakeIo({ host: "laptop-b", now: () => clock.at }) });
+  brought(b.providers, fromAnother(said("Seed the ledger first", { fe_commit: OLDER })));
+  between(b);
+  const { undo } = brought(b.providers, fromAnother(said(), saw()));
+  assert.equal(b.learn.find(said().id).fe_commit, HEAD);
+  clock.at = "2026-12-24T10:00:00.000Z";
+  return { b, undo };
+}
+
+test("35, 36: a lesson somebody here forgot after the import stays forgotten when that is taken back, and so does the one it had been put in the place of", () => {
+  const { b, undo } = saidAgain();
+  for (const { id } of [said(), saw()]) quietly(() => forget(b.ctx, [id]));
+  assert.deepEqual(undo(), [{ id: said().id, kept: "it was forgotten here, and that stands", gone: true }, { id: saw().id, reverted: true }]);
+  assert.deepEqual(b.learn.all(), []);
+});
+
+test("35: one whose file is only lost comes back as it stood before the import, though somebody had forgotten it once before that, and it was learned again", () => {
+  const { b, undo } = saidAgain((here) => here.learn.addTombstone(tombstoneFor(said())));
+  b.io.removeFile(join(b.learn.paths.lessons, `${said().id}.md`));
+  assert.deepEqual(undo().map((r) => r.reverted), [true, true]);
+  assert.deepEqual(b.learn.all().map((l) => [l.id, l.fe_commit]), [[said().id, OLDER]]);
+});
+
 // ---- while another session has its say ---------------------------------------------------------------------------------------
 
 // Every way a lesson is written here but by an import: what somebody asks for, and the port they ask it of.

@@ -188,7 +188,7 @@ export function withdraw(ctx, steps, opts = {}) {
 
 function withdrawn(ctx, step, opts) {
   recoverPending(ctx, step.id);
-  return leftAlone(ctx.eng.find(step.id), step, VOLATILE) ?? putBack(ctx, step, opts);
+  return leftAlone(ctx.eng.find(step.id), step, VOLATILE, () => ctx.eng.damaged(step.id)) ?? putBack(ctx, step, opts);
 }
 
 function putBack(ctx, { id, image }, opts) {

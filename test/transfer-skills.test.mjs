@@ -476,6 +476,20 @@ test("35, 36: an import is taken back while it is still what it left; registered
   assert.equal(here.f.list().length, 1);
 });
 
+// A draft goes by being registered, and by nothing else Orbit does. So one that was put back, and is gone when the
+// import is taken back once more, went that way: brought back again, it would stand beside itself.
+test("35, 36: a draft of this machine's own that was put back, and has been registered since, does not come back when the import is taken back once more", async (t) => {
+  const here = machine(t);
+  await drafted(here, { text: reworded(textFor(PLAYBOOK_ID, PROVIDES)) });
+  const own = draftOf(here.store, PLAYBOOK_ID);
+  const { undo } = brought(here.providers, await theirs(t), { strategy: "replace" });
+  assert.notDeepEqual(draftOf(here.store, PLAYBOOK_ID), own);
+  assert.deepEqual([undo(), draftOf(here.store, PLAYBOOK_ID)], [[{ id: PLAYBOOK_ID, reverted: true }], own]);
+  assert.equal((await here.f.register(PLAYBOOK_ID)).ok, true);
+  undo();
+  assert.deepEqual([here.store.drafts(), here.f.list().length], [[], 1]);
+});
+
 test("36: a draft a host has written on since is kept", async (t) => {
   const here = machine(t);
   const { undo } = brought(here.providers, await theirs(t));

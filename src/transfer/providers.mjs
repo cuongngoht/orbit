@@ -14,9 +14,12 @@
 //                                    whole package, for an owner whose records mean something only beside others
 //              plan(row, action, asked)  -> null when the owner takes the action, else why it does not
 //              apply(steps, by)      -> { id, after } or { id, kept }: writes one only while it is still at `before`
-//              verify(steps, by)     -> { id, revision, stands }: is what stands there now what this import writes
+//              verify(steps, by)     -> { id, revision, stands }: is what stands there now what this import writes?
+//                                    `revision` is null where nothing stands, and what nobody can read is not nothing
 //   and back   images(ids)           -> { id, image, revision }: what stands there before it is written over
-//              revert(steps, by)     -> { id, reverted } or { id, kept }: only while it is still at `after`
+//              revert(steps, by)     -> { id, reverted } or { id, kept }: puts `image` back only while the record is still
+//                                    at `after`, or where nothing stands -- unless somebody here has done away with it,
+//                                    which is { id, kept, gone: true }
 //              recover(ids)          before a batch is read back: whoever was writing in the owner's room is through, or
 //                                    writes nothing more, and a write that was cut short between two steps is settled
 //   about one  idOf(value) · label(value) · paths(value) · needs(value) · has(id)

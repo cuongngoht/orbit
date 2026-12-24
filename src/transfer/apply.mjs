@@ -263,15 +263,15 @@ function foundIn(run, batch) {
   return new Map(lookedAt(run, batch).filter((s) => s.stands).map((s) => [s.id, { id: s.id, after: s.revision }]));
 }
 
-// What stands under each record of a batch now, whatever the journal says of it: { id, before, revision, stands }. What an
-// import writes is made of what the package says and of what stood there before; without either, nobody can tell whether
-// what stands is that, and `stands` is null.
+// What stands under each record of a batch now, whatever the journal says of it, as `{ id, before, image, revision,
+// stands }`. What an import writes is made of what the package says and of what stood there before; without either,
+// nobody can tell whether what stands is that, and `stands` is null.
 function lookedAt(run, batch) {
   const steps = stepsOf(run, batch);
   batch.provider.recover(steps.map((s) => s.id));
   const [asked, rest] = [steps.filter(isTold), steps.filter((s) => !isTold(s))];
   const seen = new Map([...(asked.length ? batch.provider.verify(asked, run.by) : []), ...(rest.length ? batch.provider.images(rest.map((s) => s.id)) : [])].map((v) => [v.id, v]));
-  return steps.map(({ id, before }) => ({ id, before, revision: seen.get(id).revision, stands: seen.get(id).stands ?? null }));
+  return steps.map(({ id, before, image }) => ({ id, before, image, revision: seen.get(id).revision, stands: seen.get(id).stands ?? null }));
 }
 
 const stepsOf = (run, batch) => ((begun) => batch.steps.map((s) => ({ ...s, image: begun?.get(s.id)?.image ?? null })))(batchIn(run, batch).steps);
@@ -352,11 +352,21 @@ const begunIn = (run, name) => ({ name, provider: run.providers.find((p) => p.ca
 const CANNOT_TELL = "nothing left of this import shows whether it wrote what stands there: its plan, its package or its journal is damaged or gone";
 const NEVER_WRITTEN = "the import stopped before it wrote this one";
 const NOT_ITS_OWN = "what stands there is not as this import writes it: it was changed here since, or was never the import's";
+const UNSAID = "the journal no longer says what stood there before, and nothing is put back that nobody knows";
+
+// What a record was left as of which nothing is left: no revision is written so.
+const NOTHING = "nothing";
 
 // What a batch came to whose end the journal does not tell, by what is there now. In order, and the last always holds.
+//
+// Where nothing stands and something did, nobody can tell whether the import had come to it. What it would have
+// replaced is nowhere but in its journal either way, and there is nothing there to write over: so it goes back with the
+// rest.
 const SETTLED = [
   { when: (s) => s.stands, as: (s) => ({ id: s.id, after: s.revision }) },
   { when: (s) => s.revision === s.before, as: (s) => ({ id: s.id, kept: NEVER_WRITTEN }) },
+  { when: (s) => s.revision === null && s.image, as: (s) => ({ id: s.id, after: NOTHING }) },
+  { when: (s) => s.revision === null, as: (s) => ({ id: s.id, kept: UNSAID }) },
   { when: (s) => s.stands === null, as: (s) => ({ id: s.id, kept: CANNOT_TELL }) },
   { when: () => true, as: (s) => ({ id: s.id, kept: NOT_ITS_OWN }) },
 ];
@@ -372,7 +382,7 @@ function settled(run, batch) {
 // end it tells, only that a record does stand as the import writes it.
 function isNewOf({ steps, results }) {
   const wrote = new Set((results ?? []).filter((r) => r.after).map((r) => r.id));
-  return results ? (r) => r.after && !wrote.has(r.id) : (r) => steps?.has(r.id) || r.kept !== NEVER_WRITTEN;
+  return results ? (r) => r.after && r.after !== NOTHING && !wrote.has(r.id) : (r) => steps?.has(r.id) || r.kept !== NEVER_WRITTEN;
 }
 
 // What was written in the instant a turn was lost, into an import that another session has taken back since.
@@ -405,7 +415,6 @@ function toldAnew(batch, wrote) {
 
 const putBackBy = (provider, steps, by) => new Map((steps.length ? provider.revert(steps, by) : []).map((r) => [r.id, r]));
 
-const UNSAID = "the journal no longer says what stood there before, and nothing is put back that nobody knows";
 const BROUGHT_AGAIN = "a later import brought the very same again, and it is that one's to take back";
 
 const becameOf = ({ id, gone, again }, result = { id, kept: again ? BROUGHT_AGAIN : UNSAID }) => (result.reverted && gone.length ? { ...result, past: gone.map((g) => g.transfer) } : result);

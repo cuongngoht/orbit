@@ -18,7 +18,7 @@
 // engine can verify is read off THIS machine's stored project.json, and the destination reads its own.
 import { factState, measure } from "../freshness.mjs";
 import { canonicalJson } from "../hash.mjs";
-import { IMPORTED, MOVED, breaks, carriedOf, imagesOf, isImported, leftAlone, originOf, revisionOf, weighed } from "../portable.mjs";
+import { IMPORTED, MOVED, breaks, carriedOf, imagesOf, isImported, leftAlone, originOf, revisionOf, standsAs, weighed } from "../portable.mjs";
 import { FACT_FIELDS, KIND_FIELDS, STAMPED } from "./fields.mjs";
 import { factFindings, factId, makeFact, worded } from "./model.mjs";
 import { trackedSet } from "./record.mjs";
@@ -95,7 +95,7 @@ const arriving = (c) => ({
   apply: (steps, by) => c.arch.transact(() => steps.map((s) => written(c, s, by)), by.still),
   recover: () => c.arch.quiet(),
   images: (ids) => imagesOf(ids, c.arch.find, revision),
-  verify: (steps, by) => steps.map((s) => stood(s, c.arch.find(s.id), by)),
+  verify: (steps, by) => steps.map((s) => stood(s, standsAs(revision(c.arch.find(s.id)), () => c.arch.damaged(s.id)), by)),
   revert: (steps, by) => c.arch.transact(() => steps.map((s) => reverted(c, s)), by.still),
 });
 
@@ -158,9 +158,9 @@ function written(c, step, by) {
 }
 
 // Whether what is there now is what this import writes, to the letter: anything done to it since is somebody's here.
-const stood = (step, here, by) => ({ id: step.id, revision: revision(here), stands: revision(here) === revision(landed(step, by)) });
+const stood = (step, here, by) => ({ id: step.id, revision: here, stands: here === revision(landed(step, by)) });
 
-const reverted = (c, step) => leftAlone(c.arch.find(step.id), step, VOLATILE) ?? putBack(c, step);
+const reverted = (c, step) => leftAlone(c.arch.find(step.id), step, VOLATILE, () => c.arch.damaged(step.id)) ?? putBack(c, step);
 
 function putBack(c, { id, image }) {
   if (image) c.arch.save(image);

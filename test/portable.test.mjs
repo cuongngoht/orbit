@@ -119,8 +119,10 @@ test("36: a record is taken back only while it is what the import left, and one 
   assert.equal(leftAlone(left, step), null, "the owner is to put the image back");
   assert.deepEqual(leftAlone(before, step), { id: "x", reverted: true }, "a rollback cut short had reached it");
   assert.match(leftAlone(touched, step).kept, /changed here after the import/);
-  assert.match(leftAlone(null, step).kept, /changed here/, "one somebody removed is not brought back");
-  assert.deepEqual(leftAlone(null, { ...step, image: null }), { id: "x", reverted: true }, "nor is one that was not here before removed twice");
+  assert.equal(leftAlone(null, step), null, "where nothing stands nothing is written over, and what stood there before is nowhere but in the step");
+  assert.deepEqual(leftAlone(null, { ...step, image: null }), { id: "x", reverted: true }, "one that was not here before is not removed twice");
+  for (const image of [before, null]) assert.match(leftAlone(null, { ...step, image }, [], () => true).kept, /cannot be read, so it is left exactly as it is/, "what nobody can read is not nothing");
+  assert.equal(leftAlone(left, step, [], () => assert.fail("it was read")), null, "and is asked about only where nothing was read");
   assert.equal(leftAlone({ ...left, status: "stale" }, step, ["status"]), null, "what its owner re-stamps is not a change");
 });
 

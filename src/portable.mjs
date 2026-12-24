@@ -126,13 +126,29 @@ export function weighed(x) {
 // What a record is kept for when it moved between the look and the write.
 export const MOVED = "what stands here is no longer what this was planned on";
 
-// TAKING ONE BACK, the rule every owner follows: the answer when there is nothing for the owner to do -- the record
-// already stands as it did before the import (a rollback that was cut short had reached it), or something here changed
-// it since, and it is this machine's now -- or null, when it is still exactly what the import left and the owner is to
-// put `step.image` back in its place.
-export function leftAlone(here, step, volatile = []) {
-  if (revisionOf(here, volatile) === revisionOf(step.image ?? null, volatile)) return { id: step.id, reverted: true };
-  return revisionOf(here, volatile) === step.after ? null : { id: step.id, kept: "it was changed here after the import: by somebody here, or by a later import that can be taken back too" };
+// What stands under a name, as one word: its revision, or that there is something there which nothing here can read, or
+// null. What cannot be read is not nothing, and is asked about only where nothing was read.
+const UNREAD = "unread";
+
+export const standsAs = (revision, unread) => revision ?? (unread() ? UNREAD : null);
+
+// TAKING ONE BACK, the rule every owner follows, in order: `is` is what stands there, `was` what stood there before the
+// import, and `after` what that left there.
+//
+// What no row holds for is the owner's to do: `step.image` goes back in its place. That is a record still exactly as
+// the import left it -- and a place where nothing stands any more. Nothing is written over there, and what the import
+// had replaced, somebody's own word perhaps, is by then nowhere but in its journal. That a record is gone is not yet
+// that somebody here did away with it: an owner that knows a way for one to go keeps a note of it, and asks that first.
+const ALONE = [
+  { when: (x) => x.is === UNREAD, then: { kept: "what is kept here under its name cannot be read, so it is left exactly as it is" } },
+  { when: (x) => x.is === x.was, then: { reverted: true } },
+  { when: (x) => x.is !== null && x.is !== x.after, then: { kept: "it was changed here after the import: by somebody here, or by a later import that can be taken back too" } },
+];
+
+export function leftAlone(here, step, volatile = [], unread = () => false) {
+  const x = { is: standsAs(revisionOf(here, volatile), unread), was: revisionOf(step.image ?? null, volatile), after: step.after };
+  const row = ALONE.find((r) => r.when(x));
+  return row ? { id: step.id, ...row.then } : null;
 }
 
 // One question asked once, however many records ask it: `ask` answered from memory for a key it was asked before.

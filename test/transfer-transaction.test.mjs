@@ -428,6 +428,167 @@ test("36: what changed here after an import is this machine's, and taking the im
   assert.deepEqual(stageOf(takenBack(disk, run.id).fold).name, "ROLLED_BACK", "asked again, it is over already, and nothing is written");
 });
 
+// Nothing here ever takes a record of these rooms away, but that somebody forgets a lesson, or registers a draft. So
+// one that is gone is an accident, and what the import had put it in the place of is nowhere but in its journal.
+const A_RECORD = /\/(architecture\/facts|engineering\/facts|claims|opportunities|vocabulary|lessons)\/[^/]+\.(json|md)$/;
+
+function replacedWhole() {
+  const before = destination();
+  const disk = copyOf(before);
+  const { id } = carriedOut(disk, packageOf(ownersOn(before), LATER), "replace");
+  const files = [...disk.files.keys()].filter((file) => A_RECORD.test(file) && disk.read(file) !== before.read(file));
+  return { before, disk, id, files, over: files.filter((file) => before.exists(file)) };
+}
+
+test("35: where nothing stands any more, what the import had replaced comes back, whichever room it is in", () => {
+  const { before, disk, id, files, over } = replacedWhole();
+  assert.deepEqual([...new Set(over.map((file) => file.match(A_RECORD)[1]))].sort(), ["architecture/facts", "claims", "engineering/facts", "lessons", "opportunities", "vocabulary"]);
+  const LOST = { gone: (x, file) => x.removeFile(file), empty: (x, file) => x.write(file, "") };
+  for (const file of files) for (const [how, loses] of Object.entries(LOST)) {
+    const x = copyOf(disk);
+    loses(x, file);
+    takenBack(x, id);
+    assert.deepEqual([stands(x), reasonsLeft(x, id)], [stands(before), []], `${file} was ${how}`);
+  }
+  const x = copyOf(disk);
+  x.remove(ownersOn(x).store.draftDir(PLAYBOOK_ID));
+  takenBack(x, id);
+  assert.deepEqual([stands(x), reasonsLeft(x, id)], [stands(before), []], "and a playbook's draft, which nobody registered");
+});
+
+test("35: taken back once more, what had been put back and is gone since comes back again -- but a draft, which goes no way but somebody's", () => {
+  const { before, disk, id, over } = replacedWhole();
+  takenBack(disk, id);
+  for (const file of over) {
+    const x = copyOf(disk);
+    x.removeFile(file);
+    takenBack(x, id);
+    assert.deepEqual(stands(x), stands(before), file);
+  }
+  disk.remove(ownersOn(disk).store.draftDir(PLAYBOOK_ID));
+  takenBack(disk, id);
+  assert.deepEqual(stands(disk), { ...stands(before), drafts: [] });
+});
+
+// The process dies in the middle of a batch, and before anybody takes the import back what stood there before it is
+// lost as well: whether the import had come to that record is then told by nothing at all.
+test("33, 35: where nothing stands any more and the journal does not say what became of a record, what stood there before the import comes back too", () => {
+  const before = destination();
+  const bring = (io) => carriedOut(io, packageOf(ownersOn(before), LATER), "replace");
+  const begunOver = (x, id) => [...outcomesOf(ownersOn(x).t.fold(id))].flatMap(([category, m]) => [...m.values()].filter((o) => !o.settled && o.image).map((o) => ({ category, id: o.id })));
+  const loses = (x, one) => (one.category === "skills" ? x.remove(ownersOn(x).store.draftDir(one.id)) : [...x.files.keys()].filter((file) => A_RECORD.test(file) && file.includes(one.id)).forEach((file) => x.removeFile(file)));
+  const lost = [];
+  for (const death of deaths(lifeOf(before, bring))) {
+    const { disk } = cutShort(before, bring, death);
+    const id = newestOf(disk, before);
+    for (const one of id ? begunOver(disk, id) : []) {
+      const x = copyOf(disk);
+      loses(x, one);
+      takenBack(x, id);
+      assert.deepEqual([stands(x), reasonsLeft(x, id)], [stands(before), []], `${death.at}, and ${one.category} ${one.id} is gone`);
+      lost.push(one.category);
+    }
+  }
+  assert.deepEqual([...new Set(lost)].sort(), ["architecture", "engineering", "gaps", "knowledge", "lessons", "skills", "vocabulary"]);
+});
+
+test("35: where nothing stands any more and the line that said what did is lost too, nothing is put back, and that is what is said of it", () => {
+  const before = destination();
+  const bring = (io) => carriedOut(io, packageOf(ownersOn(before), LATER), "replace");
+  const [stock] = ownersOn(before).arch.all().filter((f) => f.key === "src/stock");
+  const file = [...before.files.keys()].find((path) => A_RECORD.test(path) && path.includes(stock.id));
+  const opens = [...deaths(lifeOf(before, bring))].map((death) => cutShort(before, bring, death).disk).filter((x) => newestOf(x, before) && ownersOn(x).arch.find(stock.id).statement !== stock.statement);
+  const [disk, id] = [opens[0], newestOf(opens[0], before)];
+  const journal = fileOf(disk, id, "journal.jsonl");
+  disk.write(journal, disk.read(journal).split("\n").filter((line) => !line.includes(stock.id)).join("\n"));
+  disk.removeFile(file);
+  const { kept, after } = outcomesOf(takenBack(disk, id).fold).get("architecture").get(stock.id);
+  assert.deepEqual([after, disk.exists(file)], [null, false]);
+  assert.match(kept, /no longer says what stood there before, and nothing is put back that nobody knows/);
+});
+
+// Between the line that says what the import is about to do and its doing it, somebody here writes the record again:
+// that one is left alone. That it is gone later is nothing the import had any part in, however often it is taken back.
+test("36: a record the import had left alone, and that is gone since, is no matter of its rollback", () => {
+  const before = destination();
+  const doc = packageOf(ownersOn(before), LATER);
+  const again = (disk) => ownersOn(disk).arch.save(makeFact(module("stock", "read here in that very moment"), { now: () => "2026-12-23T09:30:00.000Z", status: "fresh" }));
+  const { writes } = lifeOf(before, (io) => carriedOut(io, doc, "replace"));
+  const met = [];
+  for (let n = 1; n <= writes; n += 1) {
+    const disk = copyOf(before);
+    const { value } = survived(() => carriedOut(sleepyOn(disk, { at: n, run: () => again(disk) }), doc, "replace"));
+    const [fact] = ownersOn(disk).arch.all().filter((f) => f.key === "src/stock");
+    const outcome = value && outcomesOf(value.fold).get("architecture").get(fact.id);
+    if (!outcome?.kept || !outcome.image) continue;
+    ownersOn(disk).arch.remove(fact.id);
+    for (const _once of ["taken back", "and once more"]) takenBack(disk, value.id);
+    met.push(ownersOn(disk).arch.find(fact.id));
+  }
+  assert.ok(met.length > 0 && met.every((fact) => fact === null), JSON.stringify(met));
+});
+
+// A room that keeps a journal of its own puts such a record right from that, and one that will answer nothing while a
+// file in it is damaged answers a rollback nothing either.
+const MENDS = ["claims", "engineering/facts"];
+
+test("36: a record nobody can read is left to the last byte when the import is taken back, and said to be, whether anything stood there before or not", () => {
+  const { before, disk, id, files } = replacedWhole();
+  for (const file of files) {
+    const x = copyOf(disk);
+    x.write(file, "{ not json");
+    const { error } = survived(() => takenBack(x, id));
+    const [room, why] = [file.match(A_RECORD)[1], reasonsLeft(x, id)];
+    if (MENDS.includes(room)) assert.deepEqual([error, stands(x), why], [undefined, stands(before), []], file);
+    else assert.equal(x.read(file), "{ not json", file);
+    if (room === "opportunities") assert.match(error.message, /corrupt Orbit state/, file);
+    if (!MENDS.includes(room) && room !== "opportunities") assert.deepEqual([error, why.length, /cannot be read, so it is left exactly as it is/.test(why[0])], [undefined, 1, true], `${file}: ${why}`);
+    if (!MENDS.includes(room)) continue;
+    const bare = copyOf(disk);
+    bare.write(file, "{ not json");
+    [...bare.files.keys()].filter((path) => /\/(knowledge|engineering)\/.+\.jsonl$/.test(path)).forEach((path) => bare.removeFile(path));
+    takenBack(bare, id);
+    assert.deepEqual([bare.read(file), reasonsLeft(bare, id).filter((says) => /cannot be read/.test(says)).length], ["{ not json", 1], `${file}, and no journal to put it right from`);
+  }
+});
+
+test("36: what nobody can read is told from what is not there by every owner that is asked what stands, and from what an import writes", () => {
+  const { before, disk, files } = replacedWhole();
+  const run = carriedOut(copyOf(before), packageOf(ownersOn(before), LATER), "replace");
+  const steps = run.batches.flatMap(({ provider, steps: all }) => all.map((s) => ({ category: provider.category, step: { ...s, image: outcomesOf(run.fold).get(provider.category).get(s.id).image } })));
+  const told = (x, { category, step }) => survived(() => by(ownersOn(x), category).verify([step], run.by)[0]);
+  for (const file of files) {
+    const one = steps.find(({ step }) => file.includes(step.id));
+    const [lost, hurt] = [copyOf(disk), copyOf(disk)];
+    lost.removeFile(file);
+    hurt.write(file, "{ not json");
+    assert.deepEqual(told(lost, one).value, { id: one.step.id, revision: null, stands: false }, file);
+    const { value, error } = told(hurt, one);
+    assert.ok(error ? /corrupt Orbit state/.test(error.message) : value.revision !== null && value.stands === false, `${file}: ${JSON.stringify(value)}`);
+  }
+});
+
+test("33, 36: a new record that nobody can read, in a batch the process died in, is never said to be one that was not written", () => {
+  const before = destination();
+  const bring = (io) => carriedOut(io, packageOf(ownersOn(before), LATER), "replace");
+  const written = (x) => [...x.files.keys()].filter((file) => /\/(architecture\/facts|lessons)\/[^/]+\.(json|md)$/.test(file) && !before.exists(file));
+  const said = [];
+  for (const death of deaths(lifeOf(before, bring))) {
+    const { disk } = cutShort(before, bring, death);
+    const id = newestOf(disk, before);
+    const open = id ? [...outcomesOf(ownersOn(disk).t.fold(id)).values()].flatMap((m) => [...m.values()]).filter((o) => !o.settled).map((o) => o.id) : [];
+    for (const file of written(disk).filter((path) => open.some((x) => path.includes(x)))) {
+      const x = copyOf(disk);
+      x.write(file, "{ not json");
+      const { kept } = [...outcomesOf(takenBack(x, id).fold).values()].flatMap((m) => [...m.values()]).find((o) => file.includes(o.id));
+      assert.match(kept, /what stands there is not as this import writes it/, `${death.at}: ${file}`);
+      assert.equal(x.read(file), "{ not json");
+      said.push(file.split("/").at(-2));
+    }
+  }
+  assert.deepEqual([...new Set(said)].sort(), ["facts", "lessons"]);
+});
+
 // One record of every room read, seen, decided or written again by somebody at this machine.
 function meddled(disk) {
   const owners = ownersOn(disk);

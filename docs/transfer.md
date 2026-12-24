@@ -373,10 +373,12 @@ run that rollback again, and it takes them out.
 forgotten since stays as they left it, no session is counted, no playbook gets another version, and no second transfer is
 begun.
 
-**A rollback** takes back each record that is still exactly as the import left it. A record that somebody changed, a claim
-that a session here has since confirmed and a playbook that was registered since are **kept, and named**. It puts back what
-a `replace` or a refresh had replaced. And where a session here has since read a gap off a claim that goes, that gap
-closes with it (`stale`), unless a claim of yours implies it too or a person has decided about it.
+**A rollback** takes back each record that is still exactly as the import left it. A record that somebody changed, a
+claim that a session here has since confirmed and a playbook that was registered since are **kept, and named**. It puts
+back what a `replace` or a refresh had replaced, also where nothing stands in its place any more; but a lesson somebody
+has forgotten since stays forgotten, and a file nobody can read is left as it is, and named. And where a session here
+has since read a gap off a claim that goes, that gap closes with it (`stale`), unless a claim of yours implies it too or
+a person has decided about it.
 
 Two imports can be taken back in **either order**. The later one wrote over some of what the earlier one brought, so the
 earlier one, taken back first, has to leave those. They go when the later one does (its account says so under ALONG), and

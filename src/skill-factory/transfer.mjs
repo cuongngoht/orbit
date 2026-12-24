@@ -326,7 +326,7 @@ const tookIt = (c, id, pkg) => [...c.store.registry().filter((r) => r.id === id)
 
 function reverted(c, step, by) {
   if (tookIt(c, step.id, by.package)) return { id: step.id, kept: "it was registered here since, so what becomes of it is a person's to say in Orbit Control" };
-  return putBackDraft(c.store, step.id, { image: step.image, after: step.after }, by.still);
+  return putBackDraft(c.store, step.id, { image: step.image, after: step.after, reverted: step.reverted }, by.still);
 }
 
 // The draft as it LANDED, held to the whole contract here once more, and what it waits for. It is one look at it: between

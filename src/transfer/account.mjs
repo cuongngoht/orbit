@@ -87,6 +87,7 @@ const FATES = [
   { fate: "unsettled", when: (o) => !o.settled },
   { fate: "left", when: (o) => o.after === null, why: (o) => o.kept },
   { fate: "undone", when: (o) => o.reverted },
+  { fate: "left", when: (o) => o.away, why: (o) => o.stayed },
   { fate: "stayed", when: (o) => o.stayed !== null, why: (o) => o.stayed },
   { fate: "written", when: () => true },
 ];

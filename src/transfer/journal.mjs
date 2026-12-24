@@ -12,8 +12,9 @@
 //   an outcome           { id, batch, action, before, image    what was to be done, and what stood there: its revision and it
 //                          untold                              no line says what stood there, and nobody may guess at it
 //                          settled, after | kept               whether its batch is over, and what it was left as, or why not
-//                          reverted | stayed, with, past }     what became of it when the import was taken back
-//                                                              (`with` and `past`: src/transfer/beneath.mjs)
+//                          reverted | stayed, away             what became of it when the import was taken back, and
+//                                                              `away` where it is gone and was not put back either
+//                          with, past }                        src/transfer/beneath.mjs
 import { JOURNAL_SCHEMA, LINES, STAGES, UNREADABLE } from "./vocab.mjs";
 
 const NOTHING = Object.freeze({ steps: null, results: null, reverted: null });
@@ -85,7 +86,7 @@ function outcomesIn(x, name) {
   return [...new Set([...(steps?.keys() ?? []), ...done.keys()])].map((id) => ({ id, batch: name, ...outcomeOf(steps?.get(id) ?? LOST, done.get(id), back.get(id)) }));
 }
 
-const outcomeOf = (step, done, back) => ({ ...step, untold: isUntold(step), settled: done !== undefined, after: done?.after ?? null, kept: done?.kept ?? null, reverted: back?.reverted === true, stayed: back?.kept ?? null, with: back?.with ?? null, past: back?.past ?? [] });
+const outcomeOf = (step, done, back) => ({ ...step, untold: isUntold(step), settled: done !== undefined, after: done?.after ?? null, kept: done?.kept ?? null, reverted: back?.reverted === true, stayed: back?.kept ?? null, away: back?.gone === true, with: back?.with ?? null, past: back?.past ?? [] });
 
 export const writtenBy = (x, name) => outcomesIn(x, name).filter((o) => o.after);
 

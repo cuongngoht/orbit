@@ -13,7 +13,7 @@
 //   { find(id), has(id), revision(record), reading() -> its journal, as src/memory/journal.mjs `readOnce` answers it }
 import { FRESH } from "../freshness.mjs";
 import { sha } from "../hash.mjs";
-import { MOVED, isImported } from "../portable.mjs";
+import { MOVED, isImported, standsAs } from "../portable.mjs";
 import { JOURNAL_VERSION } from "./journal.mjs";
 import { NO_SUPPORT, settled, stoodOf, supportOf } from "./support.mjs";
 
@@ -75,7 +75,7 @@ export const movedFrom = (memory, id, existing, expected) => memory.revision(exi
 export function standing(memory, steps, wrote) {
   const { latest } = memory.reading();
   const left = (step) => ((last) => (last?.operation === wrote.operation && last.outcome !== WITHDRAWN ? last.result : wrote.made(step)))(latest(step.id));
-  return steps.map((step) => ((revision) => ({ id: step.id, revision, stands: revision !== null && revision === memory.revision(left(step)) }))(memory.revision(memory.find(step.id))));
+  return steps.map((step) => ((revision) => ({ id: step.id, revision, stands: revision !== null && revision === memory.revision(left(step)) }))(standsAs(memory.revision(memory.find(step.id)), () => memory.has(step.id))));
 }
 
 // What became of each step, `written` being the record its memory's door wrote for it, or null.

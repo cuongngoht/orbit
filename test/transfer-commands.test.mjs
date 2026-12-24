@@ -17,7 +17,7 @@ import { tombstoneFor } from "../src/learn/forget.mjs";
 import { packageText, sealed } from "../src/transfer/package.mjs";
 import { COLUMNS } from "../src/transfer/vocab.mjs";
 import { GOOD, PLAYBOOK_ID, manifestFor } from "./fakes/playbook.mjs";
-import { Died, REMOTE, asked as run, commandWorld, copyOf, diskOf, fullOn, later, ownersOn, packageHolding, processOn, systemError } from "./fakes/transfer-world.mjs";
+import { Died, HEAD, REMOTE, asked as run, commandWorld, copyOf, diskOf, fullOn, later, ownersOn, packageHolding, processOn, systemError } from "./fakes/transfer-world.mjs";
 
 const module = (name, statement, over = {}) => ({ kind: "module", key: `src/${name}`, statement, scope: [`src/${name}`], evidence: [{ orders: "src/orders/place.mjs", stock: "src/stock/reserve.mjs", billing: "src/billing/invoice.mjs" }[name]], source: "repository", confidence: "certain", ...over });
 
@@ -885,6 +885,25 @@ test("35, 36: taking an import back says what went, and what stays because someb
   assert.equal(bytes(disk), before);
   assert.equal((await refusal(world, "rollback", "trf-000000000000")).code, "TRANSFER_UNKNOWN");
   assert.doesNotMatch((await refusal(world, "status", "not an id; rm -rf ~")).says, /rm -rf/);
+});
+
+test("35, 36: what somebody here forgot after the import is named as left alone when that is taken back, and not as still here", async () => {
+  const disk = diskOf();
+  const [world, other] = [commandWorld(disk), "/in/other.orbit"];
+  given(disk, [["lessons", seen(), { commit: "1234567" }]]);
+  given(disk, [["lessons", seen(), { commit: HEAD }]], { file: other });
+  await asked(world, "import", FILE, "--apply");
+  const { transfer } = (await asked(world, "import", other, "--apply")).answer;
+  assert.deepEqual(transfer.came[0].wrote, { refresh: 1 });
+  const { learn } = ownersOn(disk);
+  const [lesson] = learn.all();
+  learn.addTombstone(tombstoneFor(lesson));
+  learn.remove(lesson.id);
+  const { answer, says } = await asked(world, "rollback", transfer.id);
+  assert.deepEqual([answer.stage, answer.came.map((c) => [c.undone, c.stayed, c.left.map((r) => r.id)])], ["ROLLED_BACK", [[0, [], [lesson.id]]]]);
+  assert.match(says, /LEFT ALONE +Learned lessons: 1\n +place-order stops at step 3 click orders\/Save, on another machine\.\n +it was forgotten here, and that stands/);
+  assert.doesNotMatch(says, /STILL HERE|TAKEN BACK/);
+  assert.deepEqual(ownersOn(disk).learn.all(), []);
 });
 
 test("35, 36: a record that stays is named by its id where the plan that knew its words is gone", async () => {

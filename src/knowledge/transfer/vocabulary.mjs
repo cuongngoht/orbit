@@ -71,7 +71,7 @@ const arriving = (ctx) => ({
   recover: () => ctx.know.quiet(),
   images: (ids) => imagesOf(ids, (id) => fileOf(ctx, id)),
   verify: (steps, by) => steps.map((s) => stood(s, fileOf(ctx, s.id), by)),
-  revert: (steps, by) => ctx.know.transact(() => steps.map((s) => leftAlone(fileOf(ctx, s.id), s) ?? putBack(ctx, s)), by.still),
+  revert: (steps, by) => ctx.know.transact(() => steps.map((s) => reverted(ctx, s, fileOf(ctx, s.id))), by.still),
 });
 
 const pathOf = (ctx, id) => join(ctx.know.paths.vocabulary, broughtFile(id));
@@ -146,6 +146,8 @@ function written(ctx, step, by) {
 }
 
 const stood = (step, here, by) => ({ id: step.id, revision: revisionOf(here), stands: revisionOf(here) === revisionOf(landed(step, by)) });
+
+const reverted = (ctx, step, file) => leftAlone(file?.unreadable === undefined ? file : null, step, [], () => file !== null) ?? putBack(ctx, step);
 
 function putBack(ctx, { id, image }) {
   if (image) saved(ctx, id, image);

@@ -18,6 +18,7 @@ import { goesOn, heldUpBy, importedBy, unfinished, unfinishedIn, unknown, unplan
 import { atHome } from "./export.mjs";
 import { refused } from "./guard.mjs";
 import { aboutOf, couldCross, crossingOf, crossingRefusal, projectOf, wayIn } from "./identity.mjs";
+import { insideStore } from "./machine.mjs";
 import { openPackage, packageText } from "./package.mjs";
 import { overfull, planned, strangeTo, talliedBy, toldOf } from "./plan.mjs";
 import { brokenBy, chosenBy } from "./providers.mjs";
@@ -36,11 +37,12 @@ function described(world, doc, bytes) {
 
 // ---- looking at it -----------------------------------------------------------------------------------------------------
 
-const AWAY = [{ run: null, says: "inside a checkout of its project, this also compares every record with what is there" }];
+// With no project here to hold a file to, a look is about the file alone: it says why, and what else it would have said.
+const alone = ({ away, stores }, also) => (away ? { away: insideStore(away, stores).message, next: [{ run: null, says: `once that is put right, this also ${also}` }] } : { away: "no Git checkout can be seen here", next: [{ run: null, says: `inside a checkout of its project, this also ${also}` }] });
 
 export async function inspecting(world, request) {
   const x = received(world, request.word);
-  return world.here ? beside(world, x, request) : { state: "AWAY", ...x.said, next: AWAY };
+  return world.here ? beside(world, x, request) : { state: "AWAY", ...x.said, ...alone(world, "compares every record with what is there") };
 }
 
 // Compared under the strategy an import has when none is named, and with whatever could ever come in: what it needs first
@@ -73,7 +75,7 @@ const lookOf = ({ providers, notes = [] }, doc, { before, plan }) => ({ before, 
 
 export async function verifying(world, request) {
   const x = received(world, request.word);
-  if (!world.here) return { state: "WHOLE", ...x.said, broken: [], unread: [], next: [{ run: null, says: "inside a checkout, this also holds every record to its owner's rules" }] };
+  if (!world.here) return { state: "WHOLE", ...x.said, broken: [], unread: [], ...alone(world, "holds every record to its owner's rules") };
   const { providers } = await world.reads();
   const [broken, unread] = [brokenIn(providers, x.doc), strangeTo(providers, x.doc)];
   return { state: broken.length + unread.length ? "BROKEN" : "HOLDS", ...x.said, broken, unread, next: [] };

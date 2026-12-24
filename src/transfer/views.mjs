@@ -178,7 +178,7 @@ const UNWRITTEN = [
 ];
 
 const LOOKS = {
-  AWAY: () => "no Git checkout can be seen here, so this is about the file alone",
+  AWAY: (x) => `${x.away}, so this is about the file alone`,
   LOOKED_AT: () => "nothing was written, and nothing was asked of anybody",
   PREVIEW: (x) => `nothing is written yet — this is ${x.plan}`,
   UNCHANGED: (x) => UNWRITTEN.find((u) => u.when(x)).says(x),
@@ -200,13 +200,13 @@ export const sayLook = (x) => told([
 ]);
 
 const CHECKS = {
-  WHOLE: "the file is whole; whether its records hold is for a checkout to say",
-  HOLDS: "the file is whole, and every record in it holds to its owner's rules here",
-  BROKEN: "the file is whole, and not everything in it could come in here",
+  WHOLE: (x) => `the file is whole; ${x.away}, so whether its records hold was not asked`,
+  HOLDS: () => "the file is whole, and every record in it holds to its owner's rules here",
+  BROKEN: () => "the file is whole, and not everything in it could come in here",
 };
 
 export const sayVerify = (x) => told([
-  line(x.state, CHECKS[x.state]),
+  line(x.state, CHECKS[x.state](x)),
   packageLines(x.package),
   aboutLines(x.about),
   strangeLines(x.unread),

@@ -491,6 +491,7 @@ A refusal says what is wrong, writes nothing, and where there is a way on it end
 | It says | Because | Do |
 | --- | --- | --- |
 | *no Git checkout of one can be seen here* | the command was run outside the project, or `git` is not to be found: a desktop client may bring one of its own and keep it to itself | run it inside the project's checkout, with git installed |
+| *invalid store configuration at …* · *invalid checkout binding at …* | one of the two small files by which Orbit knows this project's room is damaged. Nothing it learned is in them | move that file out of Orbit's store (`~/.orbit/projects`): the next command that writes makes it again. Where somebody declared an id for the project, say it again before anything else: `node <plugin-root>/cli/init.mjs . --project-id=<id>` |
 | *this package is not about this project, as far as anything here can tell* | it is a fork's, a repository with another address, or another project's: the sentence goes on to say which | run the line it prints, and read [whose project is it](#whose-project-is-it) |
 | *only a person can say that it is* · *only a person decides that* | an identity, or `--strategy=replace` | a person runs the printed line in a terminal of their own |
 | *--human needs a terminal a person is typing in* | an agent's shell has none, and neither has a pipe | the same |

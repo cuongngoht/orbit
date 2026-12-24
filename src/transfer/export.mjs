@@ -22,8 +22,9 @@ import { blockedBy } from "./machine.mjs";
 import { openPackage, opened, packageText, sealed, unsaid } from "./package.mjs";
 import { EXTENSION, LIMITS, NEVER, PLAINLY, TRANSFER } from "./vocab.mjs";
 
+// `away` is what whoever looked for the project ran into in a checkout that is there, and is said as it was found.
 export function atHome(world) {
-  if (!world.here) throw refused("NO_CHECKOUT", "a transfer moves what ONE project knows, and no Git checkout of one can be seen here — run it inside the project's checkout, on a machine where `git` can be run");
+  if (!world.here) throw world.away ?? refused("NO_CHECKOUT", "a transfer moves what ONE project knows, and no Git checkout of one can be seen here — run it inside the project's checkout, on a machine where `git` can be run");
   return world.here;
 }
 

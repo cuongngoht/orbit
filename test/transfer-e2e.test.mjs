@@ -338,6 +338,32 @@ test("a screen map nobody can read stops no transfer: what Orbit learned is not 
   assert.equal(answered(w.b, "import", path, "--apply").transfer.stage, "IMPORTED");
 });
 
+// What is wrong with a store is said by whoever finds it, and a transfer passes that on: told that there is no checkout,
+// somebody standing in one looks for the fault where it is not.
+test("a checkout whose store is damaged, or was put where none may be, is no missing checkout: every command says what is wrong, and a package can still be looked at", async (t) => {
+  const w = twoMachines();
+  t.after(w.remove);
+  await worked(w.a);
+  const { path } = answered(w.a, "export", "--all", `--output=${w.room}`, "--apply");
+  const bindings = join(w.a.store, "state", "checkouts");
+  const spoilt = [
+    [join(roomIn(w.a), "store.json"), /^invalid store configuration at repo-[0-9a-f]{64}\/store\.json$/],
+    [join(bindings, readdirSync(bindings)[0]), /^invalid checkout binding at state\/checkouts\/[0-9a-f]{64}\.json$/],
+  ];
+  const holds = (says) => {
+    for (const args of [["list"], ["export", "--all"], ["import", path], ["history"]]) ((r) => (assert.deepEqual([r.status, r.stdout], [2, ""]), assert.match(r.stderr.trim(), says)))(transfer(w.a, ...args));
+    for (const [name, state] of [["inspect", "AWAY"], ["verify", "WHOLE"]]) ((x) => (assert.equal(x.state, state), assert.match(x.away, says), assert.match(x.next[0].says, /^once that is put right, /)))(answered(w.a, name, path));
+  };
+  for (const [file, says] of spoilt) {
+    const kept = readFileSync(file);
+    writeFileSync(file, "{ half a record");
+    holds(says);
+    writeFileSync(file, kept);
+  }
+  w.a.env.ORBIT_STORE_DIR = join(w.a.checkout, "store");
+  holds(/ is inside the repository at .* — the store never goes in a working tree/);
+});
+
 // How a room of the store is closed to whoever runs this, for as long as something is done. A folder without the right to
 // enter it stops everybody but `root`, and one whose name leads back to itself stops `root` as well. In life it is one that
 // a run under `sudo` made, or a backup that came back as somebody else's.
@@ -354,23 +380,35 @@ function ring(at, aside, does) {
   finally { (rmSync(at), renameSync(aside, at)); }
 }
 
-const whileClosed = (machine, room, does) => (process.getuid() === 0 ? ring : barred)(join(roomIn(machine), room), join(machine.home, room), does);
+const whileClosed = (machine, room, does) => (process.getuid() === 0 ? ring : barred)(join(roomIn(machine), room), join(machine.home, "aside"), does);
+
+const refusedThere = (machine, ...args) => ((r) => assert.deepEqual([r.status > 1, r.stdout, /\((EACCES|ELOOP), at [\w.-]+\)$|^broken symlink at /m.test(r.stderr)], [true, "", true], `${args.join(" ")}: ${r.stdout}${r.stderr}`))(transfer(machine, ...args));
 
 test("a room of the store that may not be entered is said, and never taken for an empty one: nothing is left behind without a word", { skip: posix ? false : "every folder there may be entered" }, async (t) => {
   const w = twoMachines();
   t.after(w.remove);
   await worked(w.a);
   const { path } = answered(w.a, "export", "--all", `--output=${w.room}`, "--apply");
-  const refused = (machine, ...args) => ((r) => assert.deepEqual([r.status > 1, r.stdout, /\((EACCES|ELOOP), at [\w.-]+\)$|^broken symlink at /m.test(r.stderr)], [true, "", true], `${args.join(" ")}: ${r.stdout}${r.stderr}`))(transfer(machine, ...args));
-  for (const room of ["architecture", "knowledge", "engineering", "generated-skills", "memory"]) whileClosed(w.a, room, () => refused(w.a, "export", "--all"));
-  whileClosed(w.a, "transfers", () => refused(w.a, "history"));
+  for (const room of ["architecture", "knowledge", "engineering", "generated-skills", "memory"]) whileClosed(w.a, room, () => refusedThere(w.a, "export", "--all"));
+  whileClosed(w.a, "transfers", () => refusedThere(w.a, "history"));
   answered(w.b, "import", path, "--only=lessons", "--apply");
   const before = keptBy(w.b);
-  whileClosed(w.b, "memory", () => refused(w.b, "import", path, "--apply"));
+  whileClosed(w.b, "memory", () => refusedThere(w.b, "import", path, "--apply"));
   assert.deepEqual(keptBy(w.b), before);
   const { id } = answered(w.b, "import", path, "--apply").transfer;
-  for (const room of ["engineering", "knowledge", "architecture"]) whileClosed(w.b, room, () => refused(w.b, "rollback", id));
+  for (const room of ["engineering", "knowledge", "architecture"]) whileClosed(w.b, room, () => refusedThere(w.b, "rollback", id));
   assert.equal(answered(w.b, "rollback", id).stage, "ROLLED_BACK");
+});
+
+test("a project somebody declared an id for is known by its binding alone: where that may not be looked at, no other store is taken for its own", { skip: posix ? false : "every folder there may be entered" }, async (t) => {
+  const w = twoMachines();
+  t.after(w.remove);
+  said(w.a, "init", [".", "--project-id=the-shop"]);
+  await worked(w.a);
+  const kept = () => answered(w.a, "list").categories.reduce((n, c) => n + c.leaves, 0);
+  assert.ok(kept() > 5);
+  for (const args of [["list"], ["export", "--all"], ["history"]]) whileClosed(w.a, join("..", "state", "checkouts"), () => refusedThere(w.a, ...args));
+  assert.ok(kept() > 5);
 });
 
 // What makes two claims rivals is a word of the vocabulary that ships with Orbit: nobody here has declared one.

@@ -9,6 +9,7 @@ import { test } from "node:test";
 import { makeFact } from "../src/architecture/model.mjs";
 import { ingest as practised } from "../src/engineering/ingest.mjs";
 import { factId } from "../src/engineering/model.mjs";
+import { Refused } from "../src/errors.mjs";
 import { ingest } from "../src/knowledge/ingest.mjs";
 import { claimId } from "../src/knowledge/model.mjs";
 import { decided, opportunityId } from "../src/knowledge/opportunities.mjs";
@@ -402,6 +403,17 @@ test("outside a checkout there is no project to move anything in or out of", asy
   given(disk);
   const nowhere = commandWorld(disk, { here: null });
   for (const words of [["list"], ["export", "--all"], ["import", FILE], ["history"], ["status", "trf-000000000000"], ["rollback", "trf-000000000000"]]) assert.equal((await refusal(nowhere, ...words)).code, "NO_CHECKOUT", words[0]);
+});
+
+test("in a checkout whose store cannot be used, what was found wrong with it is said, and a look at a file says why it is about the file alone", async () => {
+  const disk = diskOf();
+  given(disk);
+  const damaged = () => ((world) => Object.assign(world, { away: new Refused(`invalid store configuration at ${world.stores[0]}/store.json`) }))(commandWorld(disk, { here: null }));
+  for (const words of [["list"], ["export", "--all"], ["import", FILE], ["history"], ["status", "trf-000000000000"], ["rollback", "trf-000000000000"]]) assert.equal((await refusal(damaged(), ...words)).says, "invalid store configuration at store.json", words[0]);
+  assert.match((await asked(damaged(), "inspect", FILE)).says, /^AWAY +invalid store configuration at store\.json, so this is about the file alone\n[^]*\nNEXT +once that is put right, this also compares every record with what is there$/);
+  assert.match((await asked(damaged(), "verify", FILE)).says, /^WHOLE +the file is whole; invalid store configuration at store\.json, so whether its records hold was not asked\n[^]*\nNEXT +once that is put right, this also holds every record to its owner's rules$/);
+  const outside = commandWorld(disk, { here: null });
+  assert.match((await asked(outside, "verify", FILE)).says, /^WHOLE +the file is whole; no Git checkout can be seen here, so whether its records hold was not asked\n[^]*\nNEXT +inside a checkout of its project, this also holds every record/);
 });
 
 // ---- bringing it in -----------------------------------------------------------------------------------------------------

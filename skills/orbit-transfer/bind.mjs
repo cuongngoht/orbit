@@ -14,7 +14,7 @@ import { trackedSet } from "../../src/architecture/record.mjs";
 import { architectureTransfer } from "../../src/architecture/transfer.mjs";
 import { engineeringContext } from "../../src/engineering/context.mjs";
 import { engineeringTransfer } from "../../src/engineering/transfer.mjs";
-import { Refused } from "../../src/errors.mjs";
+import { Blocked, Refused } from "../../src/errors.mjs";
 import { withExtensions } from "../../src/extensions/index.mjs";
 import { createSourceTree } from "../../src/frontend/composite.mjs";
 import { asRead } from "../../src/frontend/reading.mjs";
@@ -37,6 +37,7 @@ import { playbookTransfer } from "../../src/skill-factory/transfer.mjs";
 import { readOnlyIo } from "../../src/store/guard.mjs";
 import { realIo } from "../../src/store/io.mjs";
 import { namesThisMachine } from "../../src/transfer/guard.mjs";
+import { blockedBy } from "../../src/transfer/machine.mjs";
 import { providersOf } from "../../src/transfer/providers.mjs";
 import { createTransfers } from "../../src/transfer/room.mjs";
 import { engineVersion } from "../../src/version.mjs";
@@ -55,19 +56,35 @@ const lazy = (make) => {
 const diskOf = (deps = {}) => realIo({ ...deps, strict: true });
 
 export function transferWorld(env, opts) {
-  const paths = checkoutAt(env, opts.cwd);
+  const { paths, away } = checkoutAt(env, opts.cwd);
   const c = { env, opts, paths, exec: offline(env), readable: readOnlyIo(diskOf()) };
   Object.assign(c, { project: lazy(() => loaded(c)), shipped: lazy(() => contractOf(c, null).shipped.provides) });
-  return { here: paths && hereOf(paths, (root, args) => gitValue(root, args, c.exec)), reads: () => bound(c, true), writes: () => bound(c, false), files: diskOf(), at: (path) => resolve(opts.cwd, fromHome(path)), stores: paths ? [paths.storeRoot, paths.storeBase] : [], ships: (capability) => c.shipped().has(capability), door: opts.door, actor: opts.actor, now, engine: engineVersion() };
+  return { here: paths && hereOf(paths, (root, args) => gitValue(root, args, c.exec)), away, reads: () => bound(c, true), writes: () => bound(c, false), files: diskOf(), at: (path) => resolve(opts.cwd, fromHome(path)), stores: storesOf(env, paths), ships: (capability) => c.shipped().has(capability), door: opts.door, actor: opts.actor, now, engine: engineVersion() };
 }
 
 // A shell reads `~` where a word begins, and leaves it alone behind `--output=`.
 const fromHome = (path) => path.replace(/^~(?=$|[\\/])/, () => homedir());
 
-// Null where there is no checkout: a package can still be looked at there, and nothing else.
+// No paths where there is no checkout: a package can still be looked at there, and nothing else. `away` is why there are
+// none in one that is there: its store is damaged, may not be entered, or was put where none may be. A project known by an
+// id somebody declared is known by its binding alone, so one that may not be looked at is said too: the store its remote
+// names is another, and empty.
 function checkoutAt(env, cwd) {
-  try { return ((paths) => (paths.layout === 3 && paths.checkoutId ? paths : null))(runtimeProject(env, cwd).paths); }
-  catch (e) { if (e instanceof Refused) return null; throw e; }
+  try { return { paths: seen(runtimeProject(env, cwd).paths), away: null }; }
+  catch (e) { return { paths: null, away: awayOf(blockedBy(e), cwd) }; }
+}
+
+const seen = (paths) => (diskOf().exists(paths.bindingFile), paths);
+
+function awayOf(e, cwd) {
+  if (!(e instanceof Refused || e instanceof Blocked)) throw e;
+  return gitValue(cwd, ["rev-parse", "--show-toplevel"]) ? e : null;
+}
+
+// The folders no line names by their whole path. One that is refused as the place for a store is named, as it was typed.
+function storesOf(env, paths) {
+  try { return paths ? [paths.storeRoot, paths.storeBase] : [storeBase(env)]; }
+  catch { return []; }
 }
 
 const hereOf = (paths, git) => ({ name: basename(paths.root), key: paths.storeKey, identity: projectIdentity(paths, git), relationTo: (commit) => revisionRelation(paths.root, commit, git) });

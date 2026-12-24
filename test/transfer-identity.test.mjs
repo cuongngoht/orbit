@@ -117,6 +117,8 @@ test("without a remote or an id, a checkout has no identity another machine coul
 test("a shallow clone under another remote is unknown, never declared a stranger", () => {
   const { a, b } = pair({ b: { clone: ["--depth", "1"], remote: "https://git.example.test/fork/product.git" } });
   assert.deepEqual([match(a, b), match(b, a)], ["UNKNOWN", "UNKNOWN"], "whichever of the two it came from");
+  const why = (here, there) => matchOf(identityOf(here), identityOf(there)).because.split(" is a shallow clone")[0];
+  assert.deepEqual([why(b, a), why(a, b)], ["this checkout", "the checkout it came from"]);
 });
 
 test("a project nothing names is still named to a person by the package it came in", () => {

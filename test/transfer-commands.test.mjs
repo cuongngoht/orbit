@@ -76,7 +76,7 @@ test("`list` says what could leave, what stays and why, and names each record of
   assert.deepEqual(answer.categories.map((c) => c.category), ["vocabulary", "architecture", "knowledge", "gaps", "skills", "engineering", "lessons"]);
   assert.deepEqual(answer.categories.slice(1).map((c) => [c.leaves, c.stays.length]), [[1, 1], [1, 0], [0, 0], [0, 0], [0, 0], [0, 0]]);
   assert.match(says, /STAYS [^]* Architecture facts: 1, and each names a machine it was learned on, a folder there or its user\n/);
-  assert.match(says, /NEVER +in a package, whatever is asked for:\n +credentials, tokens and sign-ins · approvals, decisions and policies/);
+  assert.match(says, /NEVER +in a package, whatever is asked for:\n +credentials, tokens and sign-ins · approvals, decisions and policies · sessions, confirmations and journals · registrations and activations · installed tools, running processes and sandboxes\n/);
   assert.doesNotMatch(says, /RECORDS/);
   const one = await asked(world, "list", "--only=architecture");
   assert.match(one.says, /RECORDS +Architecture facts:\n +arch-module-[0-9a-f]+ {2}Orders are placed here\n +arch-module-[0-9a-f]+ {2}stays: it names a machine it was learned on, a folder there or its user/);
@@ -321,6 +321,11 @@ test("`inspect` says what a file is, whose it is and how it compares, and outsid
   const away = await asked(commandWorld(disk, { here: null }), "inspect", FILE);
   assert.deepEqual([away.answer.state, away.answer.project, away.answer.package.counts], ["AWAY", null, doc.manifest.counts]);
   assert.match(away.says, /AWAY +there is no Git checkout here[^]*HOLDS[^]*architecture +2/);
+  given(disk, EVERYTHING, { file: "/in/again.orbit", at: "2026-12-22T09:00:00.000Z" });
+  await asked(commandWorld(disk), "import", "/in/again.orbit", "--only=gaps,skills", "--apply");
+  const { path } = (await asked(commandWorld(disk), "export", "--all", "--drafts", "--apply")).answer;
+  const carried = await asked(commandWorld(disk, { here: null }), "inspect", path);
+  assert.match(carried.says, /\nNEEDS +the machine it goes to has to bring, by itself:\n +project\.context — 1 record\(s\) of skills need it\n +stock\.view\.read — 1 record\(s\) of gaps need it\n/, "and what Orbit brings everywhere is none of it");
 });
 
 test("`verify` holds every record to its owner's rules, exits 1 when one breaks one, and prints no word of it", async () => {

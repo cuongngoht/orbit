@@ -320,18 +320,35 @@ test("the classifier is deterministic, its cues fit in a gram, and a pasted file
 
 test("a verb acts on a thing that comes after it, at most six words on, whichever of its many places it is said in", () => {
   const moves = (text) => classify(text).requirements.includes("intelligence.transfer");
-  const apart = (n) => `export ${Array(n).fill("the").join(" ")} lessons learned`;
+  const apart = (n) => `export ${Array(n).fill("the").join(" ")} knowledge gaps`;
   assert.deepEqual([0, 5, 6].map((n) => moves(apart(n))), [true, true, false]);
-  assert.equal(moves("lessons learned about the export"), false);
+  assert.equal(moves("knowledge gaps about the export"), false);
   const pasted = Array.from({ length: 300 }, (_, i) => `import { a${i} } from "./b${i}.mjs";`).join("\n");
-  assert.equal(moves(`lessons learned\n${pasted}`), false, "three hundred imports, and none of them of what was learned");
-  assert.equal(moves(`lessons learned\n${pasted}\nexport our lessons learned`), true);
+  assert.equal(moves(`knowledge gaps\n${pasted}`), false, "three hundred imports, and none of them of what is not known");
+  assert.equal(moves(`knowledge gaps\n${pasted}\nexport our knowledge gaps`), true);
+});
+
+test("a refinement that names a word beside its cue AND a verb that acts on it asks for both, and one that `leads` is asked for first", () => {
+  const row = { within: ["*"], cues: ["crate", "haul line"], verbs: ["haul"], with: ["harbour"], requires: ["goods.move"] };
+  const asks = (text, extra = {}) => classify(text, INTENTS, [{ within: ["*"], cues: ["crate"], requires: ["goods.look"] }, { ...row, ...extra }]);
+  const moved = (text) => asks(text).requirements.includes("goods.move");
+  assert.deepEqual(["haul the crate to the harbour", "haul the crate", "the crate in the harbour", "the crate we haul to the harbour"].map(moved), [true, false, false, false]);
+  assert.equal(moved("the haul line at the harbour"), false, "a verb in the thing's own name moves nothing");
+  assert.deepEqual(asks("haul the crate to the harbour").focus, ["goods.look", "goods.move"]);
+  assert.deepEqual(asks("haul the crate to the harbour").cues, ["crate"], "a word two rows matched is said once");
+  assert.deepEqual(asks("haul the crate to the harbour", { leads: true }).focus, ["goods.move", "goods.look"]);
 });
 
 test("a cue may name a KIND of file, whatever each one is called, and a host's last label is not one", () => {
-  for (const text of ["load ./handover.orbit here", "what is in this .orbit file?", "nhập C:\\Users\\An\\Dự-án.ORBIT, rồi xem", "is `project.orbit` whole?"]) assert.ok(mentions(gramsOf(text), "*.orbit"), text);
-  for (const text of ["which files did orbit read?", "orbit.config.json", "an orbit. A file."]) assert.ok(!mentions(gramsOf(text), "*.orbit"), text);
+  for (const text of ["load ./handover.orbit here", "nhập C:\\Users\\An\\Dự-án.ORBIT, rồi xem", "is `project.orbit` whole?", "~/.orbit/projects/x/transfers/packages/x.orbit"]) assert.ok(mentions(gramsOf(text), "*.orbit"), text);
+  for (const text of ["which files did orbit read?", "orbit.config.json", "an orbit. A file.", "why is ~/.orbit so large?", "C:\\Users\\An\\.orbit\\projects", "the .orbit folder"]) assert.ok(!mentions(gramsOf(text), "*.orbit"), text);
   assert.ok(!mentions(gramsOf("call https://api.example.net/v1"), ".net"), "a signal without the star is the word it always was");
+});
+
+test("a hidden name inside a path is a place: no phrase runs over it, and on its own it stays the word it is", () => {
+  assert.ok(mentions(gramsOf("put the file .orbit on the share"), "file .orbit"));
+  for (const text of ["open the file ~/.orbit/projects/x/a.html", "xem file C:\\Users\\An\\.orbit\\x.json"]) assert.ok(!mentions(gramsOf(text), "file .orbit"), text);
+  assert.ok(mentions(gramsOf("a C#/.NET service"), ".net"), "a technology named after a slash is named all the same");
 });
 
 // A PO report is its own kind of help: more of its words than code review's in

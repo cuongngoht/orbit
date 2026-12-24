@@ -100,7 +100,9 @@ node <plugin-root>/cli/transfer.mjs rollback <trf-…>
 
 ## Asking for it
 
-In a host, ask in English or Vietnamese; the skill picks the command, runs it, and says what it answered.
+In a host, ask in English or Vietnamese; the skill picks the command, runs it, and says what it answered. Say what is to be
+moved and that it moves, or to which computer. A request in other words reaches the skill when the host's model picks it
+by its description; starting with `/orbit-transfer` always does.
 
 | English | Tiếng Việt |
 | --- | --- |
@@ -109,8 +111,8 @@ In a host, ask in English or Vietnamese; the skill picks the command, runs it, a
 | Export the architecture and the knowledge gaps | Export architecture và knowledge gaps |
 | Only export the skills Orbit generated | Chỉ export những skill Orbit đã tự tạo |
 | Check this backup file before importing it | Kiểm tra file backup này trước khi import |
-| Import what my old machine knew | Import kiến thức từ máy cũ |
-| Bring in whatever is missing here from this file | Đồng bộ những kiến thức còn thiếu từ file này |
+| Import the knowledge from my old machine | Import kiến thức từ máy cũ |
+| Sync the knowledge that is missing here from this file | Đồng bộ những kiến thức còn thiếu từ file này |
 | Import this skill but do not activate it | Import skill này nhưng chưa kích hoạt |
 | Undo that import | Hoàn tác lần import vừa rồi |
 

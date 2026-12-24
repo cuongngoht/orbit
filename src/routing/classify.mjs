@@ -30,7 +30,7 @@ export function classify(prompt, intents = INTENTS, refinements = REFINEMENTS) {
 
 function decided(best, scored, refined, read) {
   const id = best?.row.id ?? GENERAL;
-  return { intent: { id, confidence: confidenceOf(best) }, cues: [...(best?.hits ?? []), ...refined.flatMap((x) => x.hits)], requirements: unique([...(best?.row.requires ?? []), ...refined.flatMap((x) => x.r.requires)]), asked: askedOf(best, refined), matched: scored.filter((x) => x.weight > 0).map((x) => x.row.id), grams: read.grams, marks: marksOf(read), shape: read.shape, focus: focusOf(best, refined) };
+  return { intent: { id, confidence: confidenceOf(best) }, cues: [...(best?.hits ?? []), ...unique(refined.flatMap((x) => x.hits))], requirements: unique([...(best?.row.requires ?? []), ...refined.flatMap((x) => x.r.requires)]), asked: askedOf(best, refined), matched: scored.filter((x) => x.weight > 0).map((x) => x.row.id), grams: read.grams, marks: marksOf(read), shape: read.shape, focus: focusOf(best, refined) };
 }
 
 // A cue the head carries weighs WEIGHTS.head; one only the pasted tail carries, WEIGHTS.tail.
@@ -47,11 +47,11 @@ export const marksIn = (prompt) => marksOf({ head: headGramsOf(prompt), opening:
 
 // The requirements in the order the request is ABOUT them: a refinement that adds a word of its own first -- "why
 // did" in a test question asks for a classification, "plan" for a plan -- then the intent's own, then a refinement
-// whose words were all the intent's ("explore" in an exploration is the investigation itself). Of those that lead, one
-// it took two words to recognise (`with`) says the most: "export the lessons of these tests" is about moving them.
+// whose words were all the intent's ("explore" in an exploration is the investigation itself). Of those that add one, a
+// row that `leads` is first: "export what Orbit learned of these tests" is about moving it.
 function focusOf(best, refined) {
   const own = new Set((best?.hits ?? []).map(keyOf));
-  const leads = refined.filter((x) => x.hits.some((c) => !own.has(keyOf(c)))).sort((a, b) => Number(Boolean(b.r.with)) - Number(Boolean(a.r.with)));
+  const leads = refined.filter((x) => x.hits.some((c) => !own.has(keyOf(c)))).sort((a, b) => Number(b.r.leads === true) - Number(a.r.leads === true));
   return unique([...leads.flatMap((x) => x.r.requires), ...(best?.row.requires ?? []), ...refined.flatMap((x) => x.r.requires)]);
 }
 
@@ -64,18 +64,20 @@ const refinedOf = (refinements, id, grams) => refinements.filter((r) => applies(
 const hitsOf = (cues, grams) => cues.filter((c) => grams.has(keyOf(c)));
 
 // A refinement whose cues name a THING may say what it has to stand beside (0.7.0), and without it asks for nothing: a
-// word anywhere in the prompt (`with`), or a verb that acts on the thing (`verbs`) -- one that comes before it, and near.
-// "Export what we learned" moves it; "what we learned about the export" does not.
-const beside = (r, grams) => !r.with || hitsOf(r.with, grams).length > 0 || actedOn(r, grams);
+// word anywhere in the prompt (`with`), a verb that acts on the thing (`verbs`) -- one that comes before it, and near --
+// or, where the row names both, both. "Export what we learned" moves it; "what we learned about the export" does not.
+const beside = (r, grams) => (!r.with || hitsOf(r.with, grams).length > 0) && (!r.verbs || actedOn(r, grams));
 
 const NEAR = 6;
 
-const REACHED = Array.from({ length: NEAR + 1 }, (_, n) => n);
+// How far on from the verb the thing may begin. Never where the verb does: a cue that holds its own verb would be moved by
+// being named.
+const REACHED = Array.from({ length: NEAR }, (_, n) => n + 1);
 
 const allPlaces = (phrases, grams) => phrases.flatMap((p) => placesOf(grams, p));
 
 // Every phrase is looked up once: a pasted file says "import" two thousand times.
-const actedOn = (r, grams) => ((things) => allPlaces(r.verbs ?? [], grams).some((at) => REACHED.some((n) => things.has(at + n))))(new Set(allPlaces(r.cues, grams)));
+const actedOn = (r, grams) => ((things) => allPlaces(r.verbs, grams).some((at) => REACHED.some((n) => things.has(at + n))))(new Set(allPlaces(r.cues, grams)));
 
 const inside = (a, b) => keyOf(a) !== keyOf(b) && ` ${keyOf(b)} `.includes(` ${keyOf(a)} `);
 

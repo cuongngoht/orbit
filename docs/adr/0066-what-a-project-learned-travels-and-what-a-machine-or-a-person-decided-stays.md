@@ -225,11 +225,27 @@ the last seconds and the text of new files, in no order. So:
 The same test cuts the power at every write of an import and of a rollback, with a disk that has kept of each file whatever
 it pleased.
 
-### It is asked for in two words
+### Asking for it takes more than one word, and the router would rather miss it
 
 "Add the export endpoint" and "what are our knowledge gaps?" are both ordinary requests. Only *what is moved* and *that it
-moves*, together, ask for a transfer, so a refinement of the prompt router may name the words it has to stand beside
-(`with`, `src/routing/intents.mjs`; `test/routing-corpus.test.mjs`).
+moves*, together, ask for a transfer, so a refinement of the prompt router may name a word it has to stand beside
+(`with`) and a verb that has to act on it (`verbs`, `src/routing/intents.mjs`); each is a condition of its own.
+
+The two mistakes do not cost the same. A request the router misses still meets the skill's description, which the host's
+model reads, or `/orbit-transfer`. A prompt it takes for a transfer that is none loses the specialist it needed: the first
+table counted `.orbit` both as the thing and as its movement, so "why did this UI test fail? `~/.orbit/projects/…`" went
+to this skill and not to the failure analyst. A review found that, not the 120 prompts the table had been measured on:
+none of their ordinary ones named the folder. Three rules came of it:
+
+- no word says both *what* and *that it moves*, and the folder `.orbit` is no file of that kind;
+- the more people use a word for something else, the more has to stand beside it: a word of Orbit's own needs a movement;
+  "kiến thức", "architecture" or "lessons learned" needs the other computer, or the file, as well;
+- a prompt at work on something else -- a change, a test, a review -- is about that, unless it says all three.
+
+Measured on 320 prompts written without sight of the table, a part of them set aside until it was finished: 72 of 120
+requests are heard (14 of the 26 set aside), and one of 200 ordinary prompts is taken for one (none of the 64 set aside):
+a ground station whose own files end in `.orbit`. A test holds both numbers, and holds that every other prompt is answered
+as if the table had no such rows (`test/routing-corpus.test.mjs`).
 
 ## Consequences
 

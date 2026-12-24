@@ -1,120 +1,320 @@
-{"prompt": "Cho hỏi file Orbit xuất ra có dính mật khẩu, token hay đường dẫn máy mình không? Định gửi cho bên outsource.", "lang": "vi", "transfer": true}
-{"prompt": "undo my last two comits but keep the changes", "lang": "en", "transfer": false}
-{"prompt": "How does payments.orbit differ from what I already have here? I'd like to know what would change before I load it.", "lang": "en", "transfer": true}
-{"prompt": "import ~/Downloads/billing-api.orbit", "lang": "en", "transfer": true}
-{"prompt": "app học tiếng Anh của mình muốn cho tải bài học về máy để học offline, nên lưu kiểu gì?", "lang": "vi", "transfer": false}
-{"prompt": "Add an Export button to the invoices table that downloads the filtered rows as xlsx", "lang": "en", "transfer": false}
-{"prompt": "skill tao-phieu-nhap Orbit viết cho project này dùng ngon quá, export riêng nó ra cho team bên kia xài với", "lang": "vi", "transfer": true}
-{"prompt": "đổi hết default export sang named export trong folder components", "lang": "vi", "transfer": false}
-{"prompt": "we're moving CI to a bigger self-hosted runner, update the workflow labels", "lang": "en", "transfer": false}
-{"prompt": "If I export Orbit's project memory on one system, can a colleague load it on his own box?", "lang": "en", "transfer": true}
-{"prompt": "kiến thức orbit ghi về module kho có còn đúng với code hiện tại ko?", "lang": "vi", "transfer": false}
-{"prompt": "Mình nhận dự án từ anh Phúc, ảnh đưa cái file có đuôi .orbit mà không nói gì thêm. Dùng cái này sao vậy?", "lang": "vi", "transfer": true}
-{"prompt": "The CSV import on the customers page chokes on files over 10 MB. Find out why and fix it.", "lang": "en", "transfer": false}
-{"prompt": "Chuyển app từ VPS cũ sang VPS mới cần làm những bước gì, có phải dừng hệ thống không ạ?", "lang": "vi", "transfer": false}
-{"prompt": "Friday is my last day. Orbit has been running on this project for a year and everything it picked up sits on a laptop that goes back to IT. How do I leave that behind for whoever comes next?", "lang": "en", "transfer": true}
-{"prompt": "Ổ cứng máy mình kêu lạch cạch mấy hôm nay. Sao lưu gấp toàn bộ những gì bạn đã học về dự án này sang ổ E giùm.", "lang": "vi", "transfer": true}
-{"prompt": "minh lam 2 may, o nha voi tren cty, muon orbit 2 ben biet nhu nhau thi chep qua lai kieu gi", "lang": "vi", "transfer": true}
-{"prompt": "ModuleNotFoundError: No module named 'utils' when I run the tests, but the same import works on my colleague's laptop", "lang": "en", "transfer": false}
-{"prompt": "how big would a full export of Orbit's data for this repo be? need to know if it fits in an emial", "lang": "en", "transfer": true}
-{"prompt": "file đính kèm đang lưu trên ổ đĩa server, giờ muốn chuyển hết lên kho lưu trữ ngoài, sửa code giúp", "lang": "vi", "transfer": false}
-{"prompt": "what has Orbit learned about the payment module so far?", "lang": "en", "transfer": false}
-{"prompt": "Ever since I pulled in what Tom exported from his Orbit, our playbooks are a mess. Can you roll that back?", "lang": "en", "transfer": true}
-{"prompt": "import danh sách nhân viên từ file bảng tính bị lỗi font tiếng việt, xem giúp mình", "lang": "vi", "transfer": false}
-{"prompt": "lần import từ máy anh Khoa hôm 18/12 đã thêm những gì vào kiến thức dự án vậy?", "lang": "vi", "transfer": true}
-{"prompt": "After a bulk product import an admin should be able to undo it within 24 hours. Implement that.", "lang": "en", "transfer": false}
-{"prompt": "copy C:\\work\\old-api\\Helpers into this solution, we only need the two date classes", "lang": "en", "transfer": false}
-{"prompt": "have to wipe this laptop tonight. before that put a safety copy of what Orbit knows about this codebase on D:\\backup\\orbit pls", "lang": "en", "transfer": true}
-{"prompt": "chép các UI test case của Orbit đang nằm ở máy mình vào repo để commit cho cả team chạy chung", "lang": "vi", "transfer": false}
-{"prompt": "backup-t11.orbit với những gì Orbit đang lưu trên máy này, bên nào mới hơn?", "lang": "vi", "transfer": true}
-{"prompt": "from team-b.orbit I only need the db-migration skill, install just that one", "lang": "en", "transfer": true}
-{"prompt": "Em chuẩn bị bàn giao dự án cho anh Tuấn. Làm sao để Orbit bên máy anh ấy biết sẵn những gì Orbit máy em đang biết ạ?", "lang": "vi", "transfer": true}
-{"prompt": "chuyển hết import tương đối sang alias @/ giúp mình", "lang": "vi", "transfer": false}
-{"prompt": "Bản 2.3.1 lên production từ tối qua, sáng nay khách báo lỗi thanh toán. Làm sao quay về 2.3.0 nhanh nhất?", "lang": "vi", "transfer": false}
-{"prompt": "IT is swapping my laptop for another one on Monday. Can you pack up everything Orbit has figured out about this project so I can take it with me?", "lang": "en", "transfer": true}
-{"prompt": "export the checkout test cases we run with Orbit to a spreadsheet for our QA lead", "lang": "en", "transfer": false}
-{"prompt": "máy mới chưa clone repo thì có nạp kiến thức dự án từ Orbit máy cũ sang đựoc không?", "lang": "vi", "transfer": true}
-{"prompt": "Somebody in the team chat dropped from-linh.orbit on me and I have no idea which project it belongs to. Can you tell?", "lang": "en", "transfer": true}
-{"prompt": "skill doi-soat-cong-no mà Orbit sinh ra gồm những bước nào vậy?", "lang": "vi", "transfer": false}
-{"prompt": "Just got a new laptop, yay. Which runtime and database versions do I need on it to run this repo?", "lang": "en", "transfer": false}
-{"prompt": "nếu nạp ~/Downloads/khach-hang-v2.orbit thì kiến thức đang có ở đây có bị ghi đè ko?", "lang": "vi", "transfer": true}
-{"prompt": "only the architecture please, saved as arch-only.orbit. leave everything else out", "lang": "en", "transfer": true}
-{"prompt": "the knowledge base page needs an 'import from a wiki' option", "lang": "en", "transfer": false}
-{"prompt": "sáng mai mình phải gửi laptop đi bảo hành, xuất sẵn toàn bộ những gì Orbit đã học về project này ra một file giúp mình với", "lang": "vi", "transfer": true}
-{"prompt": "màn hình quản trị cần nút sao lưu và phục hồi dữ liệu, backup ra file .bak rồi cho tải về", "lang": "vi", "transfer": false}
-{"prompt": "roll back the last deploy on staging, login is broken", "lang": "en", "transfer": false}
-{"prompt": "New machine, same repo, and you act like you've never seen this code. The old one is still running right next to me, so what's the quickest way to get everything you remembered over there across to here?", "lang": "en", "transfer": true}
-{"prompt": "di chuyen het anh trong public/old qua assets/images, cho nao dang dung thi sua lai link", "lang": "vi", "transfer": false}
-{"prompt": "I loaded three .orbit files last week. Which one did the deploy-staging playbook come from?", "lang": "en", "transfer": true}
-{"prompt": "team mình 5 người ai cũng bắt Orbit phân tích lại từ đầu, tốn thời gian quá. Có cách nào một người làm rồi chia file cho mấy người còn lại không?", "lang": "vi", "transfer": true}
-{"prompt": "write a nightly job that backs up our database to off-site storage and keeps 14 days", "lang": "en", "transfer": false}
-{"prompt": "báo cáo tháng 12 cho PO: số PR đã merge, thời gian review trung bình, xuất ra file để mình đính kèm mail", "lang": "vi", "transfer": false}
-{"prompt": "file thanhtoan.orbit nay luu tu thang 9, gio con nap duoc khong hay phai xuat lai", "lang": "vi", "transfer": true}
-{"prompt": "What's inside C:\\Users\\mai\\Desktop\\warehouse.orbit? Just show me, don't bring anything in yet.", "lang": "en", "transfer": true}
-{"prompt": "I'm new here. Walk me through the architecture of this service using what you already know, no need to rescan the whole repo.", "lang": "en", "transfer": false}
-{"prompt": "rollback lan import orbit gan nhat di", "lang": "vi", "transfer": true}
-{"prompt": "thêm bảng lịch sử import sản phẩm: ai import, lúc nào, bao nhiêu dòng lỗi", "lang": "vi", "transfer": false}
-{"prompt": "there's a circular import between auth.service.ts and user.service.ts, get rid of it", "lang": "en", "transfer": false}
-{"prompt": "thue them 1 may ao de chay worker, huong dan minh cai dat tu dau voi", "lang": "vi", "transfer": false}
-{"prompt": "import D:\\Download\\kho-hang.orbit vào đây", "lang": "vi", "transfer": true}
-{"prompt": "Give me only the knowledge gaps as a file. Our BA will load them on her own machine and go through them there.", "lang": "en", "transfer": true}
-{"prompt": "Customers want to move their account to another region: export to a zip on one side, import on the other. Which tables are involved?", "lang": "en", "transfer": false}
-{"prompt": "lo tay git reset --hard, co khoi phuc lai duoc code khong", "lang": "vi", "transfer": false}
-{"prompt": "load handoff.orbit, everything except the playbooks", "lang": "en", "transfer": true}
-{"prompt": "Two devs join us Thursday. I'd like them to start with the same playbooks and project knowledge I have on my machine, how do I package that up for them?", "lang": "en", "transfer": true}
-{"prompt": "trong file banhang.orbit có bao nhiêu playbook, tên gì, liệt kê tui coi", "lang": "vi", "transfer": true}
-{"prompt": "Everything is fine on my laptop, but as soon as the same build runs on the production machine it crashes on startup. What else could be different besides the env files?", "lang": "en", "transfer": false}
-{"prompt": "hồi trước orbit có ghi lại quy tắc làm tròn thuế không, tìm lại giúp mình", "lang": "vi", "transfer": false}
-{"prompt": "my local config/app.yml is out of sync with main, restore it", "lang": "en", "transfer": false}
-{"prompt": "the Orbit import I did this morning was the wrong file, undo it", "lang": "en", "transfer": true}
-{"prompt": "từ đầu tháng tới giờ mình đã nạp bao nhiêu file .orbit vào project này rồi nhỉ?", "lang": "vi", "transfer": true}
-{"prompt": "bên QC muốn có mấy bài học rút ra từ các buổi test trên máy mình, xuất ra để các bạn ấy nạp vào máy QC", "lang": "vi", "transfer": true}
-{"prompt": "my old laptop died but I still have last month's Orbit export on a shared drive. can I get my projcet knowledge back from that?", "lang": "en", "transfer": true}
-{"prompt": "Khách yêu cầu cho người dùng tải hết dữ liệu cá nhân về máy thành một file. Thiết kế giúp mình phần backend.", "lang": "vi", "transfer": false}
-{"prompt": "list the knowledge gaps you've found in this project", "lang": "en", "transfer": false}
-{"prompt": "hoàn tác dùm mình cái rebase vừa rồi, mất mấy commit của Hùng", "lang": "vi", "transfer": false}
-{"prompt": "gỡ hết những thứ đã nạp vào project từ file partner.orbit", "lang": "vi", "transfer": true}
-{"prompt": "Before I hand inventory-2026-12.orbit to the contractor, make sure it's complete and nobody has tampered with it.", "lang": "en", "transfer": true}
-{"prompt": "gom mấy hàm format ngày nằm rải rác khắp project về một file dùng chung", "lang": "vi", "transfer": false}
-{"prompt": "teachers want to download all lessons of a course as one PDF, add that export to the course builder", "lang": "en", "transfer": false}
-{"prompt": "mình đang dual boot, muốn đưa hết kiến thức dự án của Orbit bên hệ điều hành này sang bên kia", "lang": "vi", "transfer": true}
-{"prompt": "export all orbit data for this repo to one file", "lang": "en", "transfer": true}
-{"prompt": "Theo kiến trúc Orbit đã phân tích thì hệ thống này gồm mấy service, cái nào gọi cái nào?", "lang": "vi", "transfer": false}
-{"prompt": "move everything in src/helpers to packages/shared and fix the paths", "lang": "en", "transfer": false}
-{"prompt": "nạp dat-ve.orbit, chỗ nào mâu thuẫn với cái đang có thì lấy theo file", "lang": "vi", "transfer": true}
-{"prompt": "make a backup of all the stuff you've learned about this project, single file, I'll drop it on our shared drive", "lang": "en", "transfer": true}
-{"prompt": "Restoring a backup from our admin panel fails with 'checksum mismatch' since the last release. Support is getting calls about it, can you have a look at RestoreService?", "lang": "en", "transfer": false}
-{"prompt": "revert the merge of feature/bulk-import, it broke the build", "lang": "en", "transfer": false}
-{"prompt": "làm chức năng xuất hoá đơn ra PDF có mã QR ở trang chi tiết đơn hàng", "lang": "vi", "transfer": false}
-{"prompt": "mình muốn đem mấy cái knowledge gap về máy ở nhà xử lý tiếp, export riêng phần đó đc ko?", "lang": "vi", "transfer": true}
-{"prompt": "show me every import that has gone into this project's Orbit data, with dates", "lang": "en", "transfer": true}
-{"prompt": "clone project về máy mới chạy lên báo thiếu biến môi trường, file .env cần có những gì?", "lang": "vi", "transfer": false}
-{"prompt": "write down the steps to migrate the staging VM from the old OS release to the new one", "lang": "en", "transfer": false}
-{"prompt": "hôm qua nạp dữ liệu Orbit từ máy của 2 người, giờ muốn bỏ phần của Long, giữ phần của Vy thì làm thế nào?", "lang": "vi", "transfer": true}
-{"prompt": "đưa commit fix lỗi thuế từ nhánh develop sang release/3.2", "lang": "vi", "transfer": false}
-{"prompt": "sao luu het playbook voi kien thuc nghiep vu ve du an nay ra 1 file, de ngoai desktop", "lang": "vi", "transfer": true}
-{"prompt": "bring in C:\\temp\\orders-service.orbit, and wherever it disagrees with what's already here keep mine", "lang": "en", "transfer": true}
-{"prompt": "viết script chuyển dữ liệu khách hàng từ hệ thống cũ sang DB mới, chạy lại nhiều lần không bị trùng", "lang": "vi", "transfer": false}
-{"prompt": "Should I re-export this helper from index.ts or import it straight from its own file?", "lang": "en", "transfer": false}
-{"prompt": "I'm the tester on this team. Can the lessons from our test sessions come along to my new pc? Only the lessons, nothing else.", "lang": "en", "transfer": true}
-{"prompt": "trong tu-team-a.orbit mình chỉ cần phần cách build code thôi, nạp đúng phần đó", "lang": "vi", "transfer": true}
-{"prompt": "Which skills did Orbit generate for this repo, and what does each of them do?", "lang": "en", "transfer": false}
-{"prompt": "Is /mnt/usb/shop-backend-dec.orbit still good? It's been on a flaky stick for a month and I don't want to load something corrupted.", "lang": "en", "transfer": true}
-{"prompt": "file Orbit export ra hôm qua có thiếu phần nào không, sao nhẹ hều vậy", "lang": "vi", "transfer": true}
-{"prompt": "Terminal closed on me halfway through importing mobile-app.orbit. Did it finish, or am I stuck with half of it?", "lang": "en", "transfer": true}
-{"prompt": "may lan test truoc o man checkout co rut ra bai hoc gi khong", "lang": "vi", "transfer": false}
-{"prompt": "load dump_2026-12-01.sql into my local database so I can reproduce the bug", "lang": "en", "transfer": false}
-{"prompt": "export riêng phần architecture Orbit phân tích được ra 1 file, em gửi anh SA nạp bên máy anh ấy", "lang": "vi", "transfer": true}
-{"prompt": "Take the release-checklist skill you generated for us and pack it up so I can use it on my other computer.", "lang": "en", "transfer": true}
-{"prompt": "The client wants a copy of yesterday's UI test report. Can you turn it into a PDF I can attach?", "lang": "en", "transfer": false}
-{"prompt": "sao import thư viện chart vào là build báo Cannot find module vậy, cài rồi mà", "lang": "vi", "transfer": false}
-{"prompt": "cài lại máy xong rồi, khôi phục từ E:\\luu\\truoc-khi-cai-win.orbit giúp mình", "lang": "vi", "transfer": true}
-{"prompt": "gộp kết quả chạy regression tuần này thành 1 file báo cáo có kèm ảnh chụp lỗi", "lang": "vi", "transfer": false}
-{"prompt": "orders have to be transferred from the legacy service to the new one over the queue, can you write the consumer", "lang": "en", "transfer": false}
-{"prompt": "dry run loading ../handover/crm.orbit, dont write anything", "lang": "en", "transfer": true}
-{"prompt": "hôm qua import dữ liệu Orbit từ máy cũ báo lỗi giữa chừng, chạy lại có bị trùng không?", "lang": "vi", "transfer": true}
-{"prompt": "đồng bộ tồn kho giữa service kho và service bán hàng đang bị trễ 10 phút, tìm nguyên nhân giúp", "lang": "vi", "transfer": false}
-{"prompt": "anh Nam gửi mình file kh-doanh-nghiep.orbit qua chat, xem có nguyên vẹn không rồi hãy nạp", "lang": "vi", "transfer": true}
-{"prompt": "I'd like Sam to have what you know about how this project builds code. One file he can load into the same plugin on his computer would be perfect.", "lang": "en", "transfer": true}
-{"prompt": "đưa mấy file cấu hình container từ gốc repo vào thư mục deploy/ cho gọn", "lang": "vi", "transfer": false}
-{"prompt": "rename the architecture folder to docs/design and move the diagrams in there", "lang": "en", "transfer": false}
+{"prompt": "Cho hỏi file Orbit xuất ra có dính mật khẩu, token hay đường dẫn máy mình không? Định gửi cho bên outsource.", "lang": "vi", "transfer": true, "set": "first"}
+{"prompt": "undo my last two comits but keep the changes", "lang": "en", "transfer": false, "set": "first"}
+{"prompt": "How does payments.orbit differ from what I already have here? I'd like to know what would change before I load it.", "lang": "en", "transfer": true, "set": "first"}
+{"prompt": "import ~/Downloads/billing-api.orbit", "lang": "en", "transfer": true, "set": "first"}
+{"prompt": "app học tiếng Anh của mình muốn cho tải bài học về máy để học offline, nên lưu kiểu gì?", "lang": "vi", "transfer": false, "set": "first"}
+{"prompt": "Add an Export button to the invoices table that downloads the filtered rows as xlsx", "lang": "en", "transfer": false, "set": "first"}
+{"prompt": "skill tao-phieu-nhap Orbit viết cho project này dùng ngon quá, export riêng nó ra cho team bên kia xài với", "lang": "vi", "transfer": true, "set": "first"}
+{"prompt": "đổi hết default export sang named export trong folder components", "lang": "vi", "transfer": false, "set": "first"}
+{"prompt": "we're moving CI to a bigger self-hosted runner, update the workflow labels", "lang": "en", "transfer": false, "set": "first"}
+{"prompt": "If I export Orbit's project memory on one system, can a colleague load it on his own box?", "lang": "en", "transfer": true, "set": "first"}
+{"prompt": "kiến thức orbit ghi về module kho có còn đúng với code hiện tại ko?", "lang": "vi", "transfer": false, "set": "first"}
+{"prompt": "Mình nhận dự án từ anh Phúc, ảnh đưa cái file có đuôi .orbit mà không nói gì thêm. Dùng cái này sao vậy?", "lang": "vi", "transfer": true, "set": "first"}
+{"prompt": "The CSV import on the customers page chokes on files over 10 MB. Find out why and fix it.", "lang": "en", "transfer": false, "set": "first"}
+{"prompt": "Chuyển app từ VPS cũ sang VPS mới cần làm những bước gì, có phải dừng hệ thống không ạ?", "lang": "vi", "transfer": false, "set": "first"}
+{"prompt": "Friday is my last day. Orbit has been running on this project for a year and everything it picked up sits on a laptop that goes back to IT. How do I leave that behind for whoever comes next?", "lang": "en", "transfer": true, "set": "first"}
+{"prompt": "Ổ cứng máy mình kêu lạch cạch mấy hôm nay. Sao lưu gấp toàn bộ những gì bạn đã học về dự án này sang ổ E giùm.", "lang": "vi", "transfer": true, "set": "first"}
+{"prompt": "minh lam 2 may, o nha voi tren cty, muon orbit 2 ben biet nhu nhau thi chep qua lai kieu gi", "lang": "vi", "transfer": true, "set": "first"}
+{"prompt": "ModuleNotFoundError: No module named 'utils' when I run the tests, but the same import works on my colleague's laptop", "lang": "en", "transfer": false, "set": "first"}
+{"prompt": "how big would a full export of Orbit's data for this repo be? need to know if it fits in an emial", "lang": "en", "transfer": true, "set": "first"}
+{"prompt": "file đính kèm đang lưu trên ổ đĩa server, giờ muốn chuyển hết lên kho lưu trữ ngoài, sửa code giúp", "lang": "vi", "transfer": false, "set": "first"}
+{"prompt": "what has Orbit learned about the payment module so far?", "lang": "en", "transfer": false, "set": "first"}
+{"prompt": "Ever since I pulled in what Tom exported from his Orbit, our playbooks are a mess. Can you roll that back?", "lang": "en", "transfer": true, "set": "first"}
+{"prompt": "import danh sách nhân viên từ file bảng tính bị lỗi font tiếng việt, xem giúp mình", "lang": "vi", "transfer": false, "set": "first"}
+{"prompt": "lần import từ máy anh Khoa hôm 18/12 đã thêm những gì vào kiến thức dự án vậy?", "lang": "vi", "transfer": true, "set": "first"}
+{"prompt": "After a bulk product import an admin should be able to undo it within 24 hours. Implement that.", "lang": "en", "transfer": false, "set": "first"}
+{"prompt": "copy C:\\work\\old-api\\Helpers into this solution, we only need the two date classes", "lang": "en", "transfer": false, "set": "first"}
+{"prompt": "have to wipe this laptop tonight. before that put a safety copy of what Orbit knows about this codebase on D:\\backup\\orbit pls", "lang": "en", "transfer": true, "set": "first"}
+{"prompt": "chép các UI test case của Orbit đang nằm ở máy mình vào repo để commit cho cả team chạy chung", "lang": "vi", "transfer": false, "set": "first"}
+{"prompt": "backup-t11.orbit với những gì Orbit đang lưu trên máy này, bên nào mới hơn?", "lang": "vi", "transfer": true, "set": "first"}
+{"prompt": "from team-b.orbit I only need the db-migration skill, install just that one", "lang": "en", "transfer": true, "set": "first"}
+{"prompt": "Em chuẩn bị bàn giao dự án cho anh Tuấn. Làm sao để Orbit bên máy anh ấy biết sẵn những gì Orbit máy em đang biết ạ?", "lang": "vi", "transfer": true, "set": "first"}
+{"prompt": "chuyển hết import tương đối sang alias @/ giúp mình", "lang": "vi", "transfer": false, "set": "first"}
+{"prompt": "Bản 2.3.1 lên production từ tối qua, sáng nay khách báo lỗi thanh toán. Làm sao quay về 2.3.0 nhanh nhất?", "lang": "vi", "transfer": false, "set": "first"}
+{"prompt": "IT is swapping my laptop for another one on Monday. Can you pack up everything Orbit has figured out about this project so I can take it with me?", "lang": "en", "transfer": true, "set": "first"}
+{"prompt": "export the checkout test cases we run with Orbit to a spreadsheet for our QA lead", "lang": "en", "transfer": false, "set": "first"}
+{"prompt": "máy mới chưa clone repo thì có nạp kiến thức dự án từ Orbit máy cũ sang đựoc không?", "lang": "vi", "transfer": true, "set": "first"}
+{"prompt": "Somebody in the team chat dropped from-linh.orbit on me and I have no idea which project it belongs to. Can you tell?", "lang": "en", "transfer": true, "set": "first"}
+{"prompt": "skill doi-soat-cong-no mà Orbit sinh ra gồm những bước nào vậy?", "lang": "vi", "transfer": false, "set": "first"}
+{"prompt": "Just got a new laptop, yay. Which runtime and database versions do I need on it to run this repo?", "lang": "en", "transfer": false, "set": "first"}
+{"prompt": "nếu nạp ~/Downloads/khach-hang-v2.orbit thì kiến thức đang có ở đây có bị ghi đè ko?", "lang": "vi", "transfer": true, "set": "first"}
+{"prompt": "only the architecture please, saved as arch-only.orbit. leave everything else out", "lang": "en", "transfer": true, "set": "first"}
+{"prompt": "the knowledge base page needs an 'import from a wiki' option", "lang": "en", "transfer": false, "set": "first"}
+{"prompt": "sáng mai mình phải gửi laptop đi bảo hành, xuất sẵn toàn bộ những gì Orbit đã học về project này ra một file giúp mình với", "lang": "vi", "transfer": true, "set": "first"}
+{"prompt": "màn hình quản trị cần nút sao lưu và phục hồi dữ liệu, backup ra file .bak rồi cho tải về", "lang": "vi", "transfer": false, "set": "first"}
+{"prompt": "roll back the last deploy on staging, login is broken", "lang": "en", "transfer": false, "set": "first"}
+{"prompt": "New machine, same repo, and you act like you've never seen this code. The old one is still running right next to me, so what's the quickest way to get everything you remembered over there across to here?", "lang": "en", "transfer": true, "set": "first"}
+{"prompt": "di chuyen het anh trong public/old qua assets/images, cho nao dang dung thi sua lai link", "lang": "vi", "transfer": false, "set": "first"}
+{"prompt": "I loaded three .orbit files last week. Which one did the deploy-staging playbook come from?", "lang": "en", "transfer": true, "set": "first"}
+{"prompt": "team mình 5 người ai cũng bắt Orbit phân tích lại từ đầu, tốn thời gian quá. Có cách nào một người làm rồi chia file cho mấy người còn lại không?", "lang": "vi", "transfer": true, "set": "first"}
+{"prompt": "write a nightly job that backs up our database to off-site storage and keeps 14 days", "lang": "en", "transfer": false, "set": "first"}
+{"prompt": "báo cáo tháng 12 cho PO: số PR đã merge, thời gian review trung bình, xuất ra file để mình đính kèm mail", "lang": "vi", "transfer": false, "set": "first"}
+{"prompt": "file thanhtoan.orbit nay luu tu thang 9, gio con nap duoc khong hay phai xuat lai", "lang": "vi", "transfer": true, "set": "first"}
+{"prompt": "What's inside C:\\Users\\mai\\Desktop\\warehouse.orbit? Just show me, don't bring anything in yet.", "lang": "en", "transfer": true, "set": "first"}
+{"prompt": "I'm new here. Walk me through the architecture of this service using what you already know, no need to rescan the whole repo.", "lang": "en", "transfer": false, "set": "first"}
+{"prompt": "rollback lan import orbit gan nhat di", "lang": "vi", "transfer": true, "set": "first"}
+{"prompt": "thêm bảng lịch sử import sản phẩm: ai import, lúc nào, bao nhiêu dòng lỗi", "lang": "vi", "transfer": false, "set": "first"}
+{"prompt": "there's a circular import between auth.service.ts and user.service.ts, get rid of it", "lang": "en", "transfer": false, "set": "first"}
+{"prompt": "thue them 1 may ao de chay worker, huong dan minh cai dat tu dau voi", "lang": "vi", "transfer": false, "set": "first"}
+{"prompt": "import D:\\Download\\kho-hang.orbit vào đây", "lang": "vi", "transfer": true, "set": "first"}
+{"prompt": "Give me only the knowledge gaps as a file. Our BA will load them on her own machine and go through them there.", "lang": "en", "transfer": true, "set": "first"}
+{"prompt": "Customers want to move their account to another region: export to a zip on one side, import on the other. Which tables are involved?", "lang": "en", "transfer": false, "set": "first"}
+{"prompt": "lo tay git reset --hard, co khoi phuc lai duoc code khong", "lang": "vi", "transfer": false, "set": "first"}
+{"prompt": "load handoff.orbit, everything except the playbooks", "lang": "en", "transfer": true, "set": "first"}
+{"prompt": "Two devs join us Thursday. I'd like them to start with the same playbooks and project knowledge I have on my machine, how do I package that up for them?", "lang": "en", "transfer": true, "set": "first"}
+{"prompt": "trong file banhang.orbit có bao nhiêu playbook, tên gì, liệt kê tui coi", "lang": "vi", "transfer": true, "set": "first"}
+{"prompt": "Everything is fine on my laptop, but as soon as the same build runs on the production machine it crashes on startup. What else could be different besides the env files?", "lang": "en", "transfer": false, "set": "first"}
+{"prompt": "hồi trước orbit có ghi lại quy tắc làm tròn thuế không, tìm lại giúp mình", "lang": "vi", "transfer": false, "set": "first"}
+{"prompt": "my local config/app.yml is out of sync with main, restore it", "lang": "en", "transfer": false, "set": "first"}
+{"prompt": "the Orbit import I did this morning was the wrong file, undo it", "lang": "en", "transfer": true, "set": "first"}
+{"prompt": "từ đầu tháng tới giờ mình đã nạp bao nhiêu file .orbit vào project này rồi nhỉ?", "lang": "vi", "transfer": true, "set": "first"}
+{"prompt": "bên QC muốn có mấy bài học rút ra từ các buổi test trên máy mình, xuất ra để các bạn ấy nạp vào máy QC", "lang": "vi", "transfer": true, "set": "first"}
+{"prompt": "my old laptop died but I still have last month's Orbit export on a shared drive. can I get my projcet knowledge back from that?", "lang": "en", "transfer": true, "set": "first"}
+{"prompt": "Khách yêu cầu cho người dùng tải hết dữ liệu cá nhân về máy thành một file. Thiết kế giúp mình phần backend.", "lang": "vi", "transfer": false, "set": "first"}
+{"prompt": "list the knowledge gaps you've found in this project", "lang": "en", "transfer": false, "set": "first"}
+{"prompt": "hoàn tác dùm mình cái rebase vừa rồi, mất mấy commit của Hùng", "lang": "vi", "transfer": false, "set": "first"}
+{"prompt": "gỡ hết những thứ đã nạp vào project từ file partner.orbit", "lang": "vi", "transfer": true, "set": "first"}
+{"prompt": "Before I hand inventory-2026-12.orbit to the contractor, make sure it's complete and nobody has tampered with it.", "lang": "en", "transfer": true, "set": "first"}
+{"prompt": "gom mấy hàm format ngày nằm rải rác khắp project về một file dùng chung", "lang": "vi", "transfer": false, "set": "first"}
+{"prompt": "teachers want to download all lessons of a course as one PDF, add that export to the course builder", "lang": "en", "transfer": false, "set": "first"}
+{"prompt": "mình đang dual boot, muốn đưa hết kiến thức dự án của Orbit bên hệ điều hành này sang bên kia", "lang": "vi", "transfer": true, "set": "first"}
+{"prompt": "export all orbit data for this repo to one file", "lang": "en", "transfer": true, "set": "first"}
+{"prompt": "Theo kiến trúc Orbit đã phân tích thì hệ thống này gồm mấy service, cái nào gọi cái nào?", "lang": "vi", "transfer": false, "set": "first"}
+{"prompt": "move everything in src/helpers to packages/shared and fix the paths", "lang": "en", "transfer": false, "set": "first"}
+{"prompt": "nạp dat-ve.orbit, chỗ nào mâu thuẫn với cái đang có thì lấy theo file", "lang": "vi", "transfer": true, "set": "first"}
+{"prompt": "make a backup of all the stuff you've learned about this project, single file, I'll drop it on our shared drive", "lang": "en", "transfer": true, "set": "first"}
+{"prompt": "Restoring a backup from our admin panel fails with 'checksum mismatch' since the last release. Support is getting calls about it, can you have a look at RestoreService?", "lang": "en", "transfer": false, "set": "first"}
+{"prompt": "revert the merge of feature/bulk-import, it broke the build", "lang": "en", "transfer": false, "set": "first"}
+{"prompt": "làm chức năng xuất hoá đơn ra PDF có mã QR ở trang chi tiết đơn hàng", "lang": "vi", "transfer": false, "set": "first"}
+{"prompt": "mình muốn đem mấy cái knowledge gap về máy ở nhà xử lý tiếp, export riêng phần đó đc ko?", "lang": "vi", "transfer": true, "set": "first"}
+{"prompt": "show me every import that has gone into this project's Orbit data, with dates", "lang": "en", "transfer": true, "set": "first"}
+{"prompt": "clone project về máy mới chạy lên báo thiếu biến môi trường, file .env cần có những gì?", "lang": "vi", "transfer": false, "set": "first"}
+{"prompt": "write down the steps to migrate the staging VM from the old OS release to the new one", "lang": "en", "transfer": false, "set": "first"}
+{"prompt": "hôm qua nạp dữ liệu Orbit từ máy của 2 người, giờ muốn bỏ phần của Long, giữ phần của Vy thì làm thế nào?", "lang": "vi", "transfer": true, "set": "first"}
+{"prompt": "đưa commit fix lỗi thuế từ nhánh develop sang release/3.2", "lang": "vi", "transfer": false, "set": "first"}
+{"prompt": "sao luu het playbook voi kien thuc nghiep vu ve du an nay ra 1 file, de ngoai desktop", "lang": "vi", "transfer": true, "set": "first"}
+{"prompt": "bring in C:\\temp\\orders-service.orbit, and wherever it disagrees with what's already here keep mine", "lang": "en", "transfer": true, "set": "first"}
+{"prompt": "viết script chuyển dữ liệu khách hàng từ hệ thống cũ sang DB mới, chạy lại nhiều lần không bị trùng", "lang": "vi", "transfer": false, "set": "first"}
+{"prompt": "Should I re-export this helper from index.ts or import it straight from its own file?", "lang": "en", "transfer": false, "set": "first"}
+{"prompt": "I'm the tester on this team. Can the lessons from our test sessions come along to my new pc? Only the lessons, nothing else.", "lang": "en", "transfer": true, "set": "first"}
+{"prompt": "trong tu-team-a.orbit mình chỉ cần phần cách build code thôi, nạp đúng phần đó", "lang": "vi", "transfer": true, "set": "first"}
+{"prompt": "Which skills did Orbit generate for this repo, and what does each of them do?", "lang": "en", "transfer": false, "set": "first"}
+{"prompt": "Is /mnt/usb/shop-backend-dec.orbit still good? It's been on a flaky stick for a month and I don't want to load something corrupted.", "lang": "en", "transfer": true, "set": "first"}
+{"prompt": "file Orbit export ra hôm qua có thiếu phần nào không, sao nhẹ hều vậy", "lang": "vi", "transfer": true, "set": "first"}
+{"prompt": "Terminal closed on me halfway through importing mobile-app.orbit. Did it finish, or am I stuck with half of it?", "lang": "en", "transfer": true, "set": "first"}
+{"prompt": "may lan test truoc o man checkout co rut ra bai hoc gi khong", "lang": "vi", "transfer": false, "set": "first"}
+{"prompt": "load dump_2026-12-01.sql into my local database so I can reproduce the bug", "lang": "en", "transfer": false, "set": "first"}
+{"prompt": "export riêng phần architecture Orbit phân tích được ra 1 file, em gửi anh SA nạp bên máy anh ấy", "lang": "vi", "transfer": true, "set": "first"}
+{"prompt": "Take the release-checklist skill you generated for us and pack it up so I can use it on my other computer.", "lang": "en", "transfer": true, "set": "first"}
+{"prompt": "The client wants a copy of yesterday's UI test report. Can you turn it into a PDF I can attach?", "lang": "en", "transfer": false, "set": "first"}
+{"prompt": "sao import thư viện chart vào là build báo Cannot find module vậy, cài rồi mà", "lang": "vi", "transfer": false, "set": "first"}
+{"prompt": "cài lại máy xong rồi, khôi phục từ E:\\luu\\truoc-khi-cai-win.orbit giúp mình", "lang": "vi", "transfer": true, "set": "first"}
+{"prompt": "gộp kết quả chạy regression tuần này thành 1 file báo cáo có kèm ảnh chụp lỗi", "lang": "vi", "transfer": false, "set": "first"}
+{"prompt": "orders have to be transferred from the legacy service to the new one over the queue, can you write the consumer", "lang": "en", "transfer": false, "set": "first"}
+{"prompt": "dry run loading ../handover/crm.orbit, dont write anything", "lang": "en", "transfer": true, "set": "first"}
+{"prompt": "hôm qua import dữ liệu Orbit từ máy cũ báo lỗi giữa chừng, chạy lại có bị trùng không?", "lang": "vi", "transfer": true, "set": "first"}
+{"prompt": "đồng bộ tồn kho giữa service kho và service bán hàng đang bị trễ 10 phút, tìm nguyên nhân giúp", "lang": "vi", "transfer": false, "set": "first"}
+{"prompt": "anh Nam gửi mình file kh-doanh-nghiep.orbit qua chat, xem có nguyên vẹn không rồi hãy nạp", "lang": "vi", "transfer": true, "set": "first"}
+{"prompt": "I'd like Sam to have what you know about how this project builds code. One file he can load into the same plugin on his computer would be perfect.", "lang": "en", "transfer": true, "set": "first"}
+{"prompt": "đưa mấy file cấu hình container từ gốc repo vào thư mục deploy/ cho gọn", "lang": "vi", "transfer": false, "set": "first"}
+{"prompt": "rename the architecture folder to docs/design and move the diagrams in there", "lang": "en", "transfer": false, "set": "first"}
+{"prompt": "why did this UI test fail? ~/.orbit/projects/repo-4c1d/reports/orders/refund/refund-20261224.html", "lang": "en", "transfer": false, "set": "review"}
+{"prompt": "run the test case from /home/bob/.orbit/projects/repo-4c1d/reports/orders/refund/refund-1.html again", "lang": "en", "transfer": false, "set": "review"}
+{"prompt": "fix the bug: the app does not start when ~/.orbit is missing", "lang": "en", "transfer": false, "set": "review"}
+{"prompt": "review this pull request, the evidence is in ~/.orbit/projects/repo-4c1d/reports/_sessions/today.html", "lang": "en", "transfer": false, "set": "review"}
+{"prompt": "open ~/.orbit/projects/repo-4c1d/reports/orders/refund/refund-1.html and tell me why it failed", "lang": "en", "transfer": false, "set": "review"}
+{"prompt": "delete the old reports under ~/.orbit to free some disk space", "lang": "en", "transfer": false, "set": "review"}
+{"prompt": "where does Orbit keep its data, is it ~/.orbit?", "lang": "en", "transfer": false, "set": "review"}
+{"prompt": "why is ~/.orbit so large?", "lang": "en", "transfer": false, "set": "review"}
+{"prompt": "add ~/.orbit to the backup exclude list in our ansible role", "lang": "en", "transfer": false, "set": "review"}
+{"prompt": "what is in /home/me/.orbit/projects?", "lang": "en", "transfer": false, "set": "review"}
+{"prompt": "kiểm tra lỗi trong ~/.orbit/projects/repo-1/reports/login/login-1.html", "lang": "vi", "transfer": false, "set": "review"}
+{"prompt": "the case login-ok is BLOCKED, its log is in ~/.orbit/projects/repo-1/runs/run-log.jsonl", "lang": "en", "transfer": false, "set": "review"}
+{"prompt": "you know about the new laptop policy page: add a field for the serial number", "lang": "en", "transfer": false, "set": "review"}
+{"prompt": "what do you know about setting up a new machine?", "lang": "en", "transfer": false, "set": "review"}
+{"prompt": "import orbit from '../orbit.js' fails with ERR_MODULE_NOT_FOUND, fix it", "lang": "en", "transfer": false, "set": "review"}
+{"prompt": "implement export of lessons learned to CSV in the retrospective module", "lang": "en", "transfer": false, "set": "review"}
+{"prompt": "sửa lỗi xuất kho: kiến thức khách hàng không hiện", "lang": "vi", "transfer": false, "set": "review"}
+{"prompt": "The orbit package in our monorepo fails to build", "lang": "en", "transfer": false, "set": "review"}
+{"prompt": "parse the TLE orbit file and draw the ground track", "lang": "en", "transfer": false, "set": "review"}
+{"prompt": "rename satellite.orbit to satellite.tle in the space tracker", "lang": "en", "transfer": false, "set": "review"}
+{"prompt": "lần nào thêm loại chứng từ mới cũng quên file phân quyền. viết thành 1 skill cho project này đi, lần sau cứ thế mà làm", "lang": "vi", "transfer": false, "set": "second"}
+{"prompt": "orbit cứ bảo project này xài RabbitMQ trong khi bọn mình bỏ từ năm ngoái rồi. nó moi đâu ra vậy, sữa lại đi", "lang": "vi", "transfer": false, "set": "second"}
+{"prompt": "thư mục orbit của project này nặng bao nhiêu rồi, cái gì trong đó phình to nhất", "lang": "vi", "transfer": false, "set": "second"}
+{"prompt": "giải thích giúp em đoạn này, sao phải trừ 1 ngày\n\nwhere ngay_ct >= :tu_ngay\n  and ngay_ct <= dateadd(day, -1, :den_ngay)", "lang": "vi", "transfer": false, "set": "second"}
+{"prompt": "Tuần sau em nghỉ sinh. Viết giúp em tài liệu bàn giao module tính lương: luồng chính, mấy cái cron, chỗ hay lỗi, để trong docs/ cho chị Thảo đọc.", "lang": "vi", "transfer": false, "set": "second"}
+{"prompt": "packages/orbit/lib/orbit.dart đang có:\n\nexport 'src/orbit_button.dart';\nexport 'src/orbit_theme.dart' hide OrbitColors;\n\nmà bên app vẫn báo \"The name 'OrbitColors' is defined in the libraries 'package:app/theme.dart' and 'package:orbit/src/colors.dart (via package:orbit/orbit.dart)'\". hide rồi sao vẫn trùng?", "lang": "vi", "transfer": false, "set": "second"}
+{"prompt": "A contractor mailed me ~/Downloads/billing-api.orbit. Before anything on my side is touched: is it what it says it is, and is there something in it that shouldn't be?", "lang": "en", "transfer": true, "set": "second"}
+{"prompt": "new hire starts monday. write ONBOARDING.md: what to install, how to run it, where the bodies are buried, who to ask", "lang": "en", "transfer": false, "set": "second"}
+{"prompt": "còn gap nào chưa xử lý ko, chọn cái dễ nhất làm trước đi", "lang": "vi", "transfer": false, "set": "second"}
+{"prompt": "which .orbit files have i brought into this project so far, when, and whose were they", "lang": "en", "transfer": true, "set": "second"}
+{"prompt": "cho 1 phần mang về =)) gói hết những gì bạn biết về codebase này, tối về nhà mình mở trên máy bàn làm tiếp", "lang": "vi", "transfer": true, "set": "second"}
+{"prompt": "deployment orbit trên k8s chuyển qua namespace mới thì secret với configmap có tự đi theo ko, hay phải tạo tay lại hết", "lang": "vi", "transfer": false, "set": "second"}
+{"prompt": "form đề nghị cấp laptop mới bên nhân sự thiếu ô lý do. thêm vào, bắt buộc nhập, máy trên 30 triệu thì phải qua giám đốc duyệt nữa", "lang": "vi", "transfer": false, "set": "second"}
+{"prompt": "```diff\n-const lessons = require('./lessons.json')\n+import lessons from './lessons.json' assert { type: 'json' }\n```\nnode 22 báo SyntaxError ngay chỗ assert, đổi thành `with` là xong phải ko? trên server còn đang chạy node 18 nữa", "lang": "vi", "transfer": false, "set": "second"}
+{"prompt": "only the playbooks out of team-b.orbit please, leave the rest", "lang": "en", "transfer": true, "set": "second"}
+{"prompt": "is there a playbook for adding a carrier or am i the first idiot to do this", "lang": "en", "transfer": false, "set": "second"}
+{"prompt": "we want packages/orbit out of the monorepo and in a repository of its own, history included. filter-repo or subtree split? about 9k commits", "lang": "en", "transfer": false, "set": "second"}
+{"prompt": "Error: Element type is invalid: expected a string (for built-in components) or a class/function (for composite components) but got: undefined. You likely forgot to export your component from the file it's defined in, or you might have mixed up default and named imports.\n\nCheck the render method of `LessonPlayer`.\n\nLessonPlayer.tsx does have `export default LessonPlayer`, so what else can it be", "lang": "en", "transfer": false, "set": "second"}
+{"prompt": "nhân viên nghỉ việc phải trả laptop cũ. module tài sản cần thêm biên bản bàn giao: người trả, người nhận, tình trạng máy, ký luôn trên app", "lang": "vi", "transfer": false, "set": "second"}
+{"prompt": "khách muốn chuyển hết bài viết kiến thức từ Zendesk về hệ thống của mình, tầm 1.200 bài. viết script import qua API, giữ category với ảnh trong bài, chạy đi chạy lại ko bị trùng", "lang": "vi", "transfer": false, "set": "second"}
+{"prompt": "which skills did orbit come up with on its own in this project, and has a human ever looked at them", "lang": "en", "transfer": false, "set": "second"}
+{"prompt": "npm pack packages/orbit and tell me how to install the tgz on the customer's server, they have no registry access there", "lang": "en", "transfer": false, "set": "second"}
+{"prompt": "since the runner image went non-root every pipeline dies with\n\nEACCES: permission denied, mkdir '/home/ci/.orbit/projects'\n\nfix the Dockerfile pls, not the pipeline", "lang": "en", "transfer": false, "set": "second"}
+{"prompt": "Trang mới gửi file orbit của bạn ấy. chạy thử thôi, cho mình xem nó sẽ thêm gì, đè gì trên máy này, khoan ghi nhé", "lang": "vi", "transfer": true, "set": "second"}
+{"prompt": "orbit có đọc file .env ko? lỡ nó chép password vào chỗ nó lưu thì sao", "lang": "vi", "transfer": false, "set": "second"}
+{"prompt": "we're all moving to cloud workspaces in january. does what you've learned about this repo come along or do I start from scratch there? if it doesnt, what do i do before the switch", "lang": "en", "transfer": true, "set": "second"}
+{"prompt": "We're moving postgres from the old box (ubuntu 18.04, pg 11) to a new server on saturday night.\n\n- about 240 GB, two databases: app and reporting\n- reporting has a handful of materialized views nobody dares to touch\n- the old box stays up read-only for a week\n- 30 minutes downtime max, the shops open at 6\n\nWrite me a runbook: dump, copy, restore, compare row counts and sequences, switch dns, and the way back if it goes wrong. Put a time next to each step so I know when to give up.", "lang": "en", "transfer": false, "set": "second"}
+{"prompt": "restore db production về máy local để debug đơn 88213, nhớ che sđt với email của khách trước", "lang": "vi", "transfer": false, "set": "second"}
+{"prompt": "hi, HR wants to upload skills as csv (employee_id;skill;level). Skills we don't know must be reported back and not silently created. endpoint + validation pls", "lang": "en", "transfer": false, "set": "second"}
+{"prompt": "TLE cũ quá 14 ngày thì quỹ đạo vẽ trên bản đồ lệch mấy chục km. hiện cảnh báo cho người trực, đừng chặn", "lang": "vi", "transfer": false, "set": "second"}
+{"prompt": "đang chạy orbit bản mấy v, bản mới có j hay k", "lang": "vi", "transfer": false, "set": "second"}
+{"prompt": "đang ngồi ở máy mới rồi nè, file để ngoài Desktop: quanlykho.orbit. làm gì tiếp để nó nhớ lại như bên máy cũ", "lang": "vi", "transfer": true, "set": "second"}
+{"prompt": "First one green, second one red, and nobody touched the code in between:\n\n~/.orbit/projects/tms-5a0c/reports/dispatch/assign-driver/assign-driver-20261221.html\n~/.orbit/projects/tms-5a0c/reports/dispatch/assign-driver/assign-driver-20261222.html\n\nWhat's different? My money is on the seed data.", "lang": "en", "transfer": false, "set": "second"}
+{"prompt": "orbit trên máy anh Dũng gõ gì cũng ko thấy nó phản ứng, máy em thì bình thường, cùng 1 bản. xem log ở đâu để biết", "lang": "vi", "transfer": false, "set": "second"}
+{"prompt": "support says people lose their saved routes when they get a new phone. can we do it with a QR code, old phone shows it, new phone scans it? what would the backend need", "lang": "en", "transfer": false, "set": "second"}
+{"prompt": "priyanka mailed me seed_2026.sql.gz, how do i load that into my local db? compose is up", "lang": "en", "transfer": false, "set": "second"}
+{"prompt": "Year-end: opening balances for 2027 have to carry over from the 2026 closing, except P&L accounts, those start at zero and the result goes to retained earnings. Is that what closeYear() does? I don't think it is.", "lang": "en", "transfer": false, "set": "second"}
+{"prompt": "orbit blew up on start, worked yesterday. is that a bug or did i delete something i shouldnt have? all i did last night was free some disk space, node_modules mostly\n\n[orbit] session start failed (exit 1)\nnode:fs:573\n  return binding.open(\n                 ^\n\nError: ENOENT: no such file or directory, open '/Users/sam/.orbit/projects/crm-88f1/lessons.jsonl'\n    at Object.openSync (node:fs:573:18)\n    at Object.readFileSync (node:fs:452:35)\n    at loadLessons (file:///Users/sam/.claude/plugins/orbit/lib/lessons.js:41:16)\n    at main (file:///Users/sam/.claude/plugins/orbit/lib/start.js:19:22) {\n  errno: -2,\n  code: 'ENOENT',\n  syscall: 'open',\n  path: '/Users/sam/.orbit/projects/crm-88f1/lessons.jsonl'\n}\n\nNode.js v22.11.0", "lang": "en", "transfer": false, "set": "second"}
+{"prompt": "orbit bên máy Khoa tìm ra nhiều gap mà bên mình ko thấy. Khoa bỏ hết vào ~/tmp/khoa.orbit rồi, lấy mỗi phần gap thôi", "lang": "vi", "transfer": true, "set": "second"}
+{"prompt": "import * as THREE from 'three';\nimport { OrbitControls } from 'three/addons/controls/OrbitControls.js';\n\nconst controls = new OrbitControls(camera, renderer.domElement);\ncontrols.enableDamping = true;\ncontrols.dampingFactor = 0.05;\n\nwhy do i get no damping? the camera stops dead the moment i let go of the mouse", "lang": "en", "transfer": false, "set": "second"}
+{"prompt": "take back everything we loaded from Karim's orbit file yesterday, half of it is about the old branch", "lang": "en", "transfer": true, "set": "second"}
+{"prompt": "Every dev here starts with a blank orbit, mine has been running for 6 months. Can the others just get what mine has?", "lang": "en", "transfer": true, "set": "second"}
+{"prompt": "thêm nút xuất Excel cho báo cáo xuất nhập tồn, lọc theo kho với theo kỳ, đúng mẫu thông tư 200", "lang": "vi", "transfer": false, "set": "second"}
+{"prompt": "job test trên GitLab chết từ hôm qua:\n\nEROFS: read-only file system, mkdir '/root/.orbit'\n\nsửa .gitlab-ci.yml cho nó ghi ra chỗ khác giúp em", "lang": "vi", "transfer": false, "set": "second"}
+{"prompt": "load /media/usb/wms.orbit", "lang": "en", "transfer": true, "set": "second"}
+{"prompt": "gửi gói orbit này cho đối tác thì có lộ tên khách hàng hay đường dẫn trên máy em ko? liệt kê hết những gì sẽ ra ngoài", "lang": "vi", "transfer": true, "set": "second"}
+{"prompt": "forget whatever you picked up about the checkout page, it was rebuilt last week", "lang": "en", "transfer": false, "set": "second"}
+{"prompt": "the release-notes playbook forgets the mobile changelog every single time. improve it", "lang": "en", "transfer": false, "set": "second"}
+{"prompt": "report ở ~/.orbit/projects/crm-9f02/reports/khach-hang/gop-trung/ hiện giờ UTC, sếp mở ra cứ tưởng team chạy test lúc 3h sáng =)) đổi sang giờ VN được ko", "lang": "vi", "transfer": false, "set": "second"}
+{"prompt": "trước khi nhập kho bằng file excel phải soát file đã: thiếu mã hàng, sai đơn vị tính thì bôi đỏ rồi cho tải file lỗi về. sai 1 dòng là ko ghi gì hết", "lang": "vi", "transfer": false, "set": "second"}
+{"prompt": "export const dynamic = 'force-dynamic'\n\nexport default async function BaoCaoPage() {\n  const rows = await layDoanhThu()\n  ...\n\nđể vậy thì F5 cái nào cũng chọc xuống DB đúng ko? muốn cache 5 phút thì viết sao", "lang": "vi", "transfer": false, "set": "second"}
+{"prompt": "chết rồi, nạp nhằm file .orbit của project khác vào đây, gỡ ra giúp với", "lang": "vi", "transfer": true, "set": "second"}
+{"prompt": "This is a customer's codebase and I'm not allowed to have notes taken about it. How do I switch orbit off, for this repo only?", "lang": "en", "transfer": false, "set": "second"}
+{"prompt": "Retro board, lessons learned tab: add \"Download as PDF\". One page per team, newest sprint first, reuse the invoice pdf styles if thats not horrible", "lang": "en", "transfer": false, "set": "second"}
+{"prompt": "before i hand what you know about this repo to someone else: which parts stay behind on my machine no matter what?", "lang": "en", "transfer": true, "set": "second"}
+{"prompt": "sum up what you learned this week in 5 bullets, i'll paste it into the standup channel", "lang": "en", "transfer": false, "set": "second"}
+{"prompt": "Bên mình tách team. Từ tháng 2 nhóm mới 4 người ở Đà Nẵng làm tiếp repo này trên máy của họ, team cũ tụi mình chuyển qua app tài xế.\n\nCon trợ lý trên máy mình chạy 8 tháng nay nên gần như cái gì cũng biết: vì sao bỏ Kafka, test nào hay chập chờn, quy trình khóa sổ, mấy chỗ còn thiếu. Muốn cả 4 người đó vô là có sẵn như vậy, khỏi mất 2-3 tháng mò lại.\n\nLàm sao cho gọn? Có phải làm từng máy một ko, với có gì trong đó nên bỏ ra trước khi đưa ko?", "lang": "vi", "transfer": true, "set": "second"}
+{"prompt": "```diff\n--- a/crm/import.js\n+++ b/crm/import.js\n@@ -210,1 +210,2 @@\n-module.exports = { syncContacts, importCsv };\n+export { syncContacts };\n+export default importCsv;\n```\nafter this change jobs/nightly.js says \"importCsv is not a function\". it still does `const { importCsv } = require('../crm/import')`. convert the job too, or go back to cjs? what would you do", "lang": "en", "transfer": false, "set": "second"}
+{"prompt": "trạm mặt đất mỗi lượt bay thả 1 file kiểu SAT3_20261224.orbit vào /incoming, từ hôm qua job import đọc tới dòng header là chết. xem giúp bên họ đổi format chỗ nào", "lang": "vi", "transfer": false, "set": "second"}
+{"prompt": "got an m4 macbook today, has brew and node and thats it. how do i get this repo running on it, the readme is from 2023", "lang": "en", "transfer": false, "set": "second"}
+{"prompt": "fyi the tax service rounds per line, not per document. cost me a day. remember that", "lang": "en", "transfer": false, "set": "second"}
+{"prompt": "Knowledge gaps dashboard: searches of the last 30 days that returned nothing, grouped by language, with a \"write article\" button next to each one", "lang": "en", "transfer": false, "set": "second"}
+{"prompt": "pack the architecture and the engineering facts for Rob, he picks up this service on monday. lessons stay here", "lang": "en", "transfer": true, "set": "second"}
+{"prompt": "review my branch, mostly the migration. the reviewer on friday is picky", "lang": "en", "transfer": false, "set": "second"}
+{"prompt": "hung.orbit ghi timeout cổng thanh toán là 30s, bên mình đang ghi 60s. nạp vào thì cái nào thắng?", "lang": "vi", "transfer": true, "set": "second"}
+{"prompt": "Customer \"Orbit GmbH\" gets a 422 when importing their price list, everybody else is fine. Their file is in /tmp/orbit_prices_2027.csv", "lang": "en", "transfer": false, "set": "second"}
+{"prompt": "terminal died while it was reading in handover.orbit. is half of it in now? finish it or roll it back, whatever is safer", "lang": "en", "transfer": true, "set": "second"}
+{"prompt": "Broken DAG: [/usr/local/airflow/dags/dong_bo_ton.py]\nImportError: cannot import name 'MisaHook' from 'plugins.sync_misa' (/usr/local/airflow/plugins/sync_misa.py)\n\nhôm qua còn chạy, sáng nay DAG biến mất khỏi UI. file trong plugins ko ai sửa hết", "lang": "vi", "transfer": false, "set": "second"}
+{"prompt": "máy công ty thì nó rành code lắm rồi, về nhà mở laptop ra nó lại hỏi từ đầu. có cách nào cho 2 máy biết như nhau ko", "lang": "vi", "transfer": true, "set": "second"}
+{"prompt": "open the newest report under ~/.orbit/projects/lms-web-0b7e/reports/quiz/timed-quiz/ and tell me which screenshot has the timer stuck at 00:00", "lang": "en", "transfer": false, "set": "second"}
+{"prompt": "anything known to be missing around payments? asking before i start on the refund ticket", "lang": "en", "transfer": false, "set": "second"}
+{"prompt": "eslint puts `import orbit from 'orbit'` above react, prettier moves it back down, eslint complains again. make them agree", "lang": "en", "transfer": false, "set": "second"}
+{"prompt": "we're offboarding Stefan on friday and his laptop is the only place with everything the tool learned about payroll. how do we get that off there before IT collects it", "lang": "en", "transfer": true, "set": "second"}
+{"prompt": "đổi tên package orbit trong monorepo thành @sao/orbit-ui, sửa hết chỗ import với paths trong tsconfig", "lang": "vi", "transfer": false, "set": "second"}
+{"prompt": "trước khi đụng vào phần tính giá vốn, có ghi lại bài học nào ko? nghe nói lần trước sửa xong lệch cả báo cáo quý", "lang": "vi", "transfer": false, "set": "second"}
+{"prompt": "from #checkout-devs:\n\nnadia 17:02\n> hey! before my leave i saved what my assistant knows about checkout-service\n> its on the share: \\\\nas01\\team\\checkout-service.orbit\n> should save you a week or two\nnadia 17:04\n> dont bother opening it in an editor, just let your own assistant read it. and have it checked first, i did not go through everything\n\nso how do i get that into my setup", "lang": "en", "transfer": true, "set": "second"}
+{"prompt": "java.lang.NullPointerException: Cannot invoke \"java.math.BigDecimal.multiply(java.math.BigDecimal)\" because \"donGia\" is null\n\tat vn.abc.wms.nhapkho.NhapKhoExcelService.docDong(NhapKhoExcelService.java:142)\n\tat vn.abc.wms.nhapkho.NhapKhoExcelService.importFile(NhapKhoExcelService.java:88)\n\nkhách import file excel có mấy dòng trống ở cuối là nổ, bỏ qua dòng trống giúp mình", "lang": "vi", "transfer": false, "set": "second"}
+{"prompt": "đóng gói hiểu biết về module thanh toán thôi, ko phải cả repo, để đưa cho bên đối tác tích hợp nạp vào máy họ", "lang": "vi", "transfer": true, "set": "second"}
+{"prompt": "hqua chạy hơn 40 case xong orbit có rút ra đc gì k hay toàn rác", "lang": "vi", "transfer": false, "set": "second"}
+{"prompt": "disk is at 97% and this is what i found\n\n$ du -h -d2 ~/.orbit | sort -h | tail -3\n312M\t/home/priya/.orbit/cache\n1.1G\t/home/priya/.orbit/projects/ledger-7d20\n9.4G\t/home/priya/.orbit/projects/storefront-e1aa\n\nwhat of that can i delete without breaking anything", "lang": "en", "transfer": false, "set": "second"}
+{"prompt": "If I hand this project's orbit package to a client, what would they see exactly? Customer names, paths on my disk, who said what?", "lang": "en", "transfer": true, "set": "second"}
+{"prompt": "ổ C còn 3GB mà C:\\Users\\hoang.le\\.orbit chiếm gần 8GB. report cũ xóa bớt được ko, hay xóa là nó quên hết luôn?", "lang": "vi", "transfer": false, "set": "second"}
+{"prompt": "checklist bàn giao của anh Phúc:\n[x] quyền repo\n[x] vault\n[x] server staging\n[ ] thanh-toan.orbit (tất cả những gì con AI của anh biết về cổng thanh toán)\n\ncòn mỗi mục cuối, em có file rồi, giờ làm gì với nó", "lang": "vi", "transfer": true, "set": "second"}
+{"prompt": "reinstaled ubuntu and forgot about ~/.orbit so its all gone. i do have ledger-backup.orbit on the nas, put it back pls", "lang": "en", "transfer": true, "set": "second"}
+{"prompt": "em nghỉ cuối tháng này, chị Hạnh nhận lại repo. gom hết mấy thứ bạn đã học được ở đây thành 1 file để em đưa chị ấy, khỏi phải dạy lại từ đầu", "lang": "vi", "transfer": true, "set": "second"}
+{"prompt": "Traceback (most recent call last):\n  File \"/opt/airflow/dags/sap_export.py\", line 12, in <module>\n    from include.transfer import S3ToRedshift\nModuleNotFoundError: No module named 'include'\n\nfine on my laptop, dies in the scheduler container", "lang": "en", "transfer": false, "set": "second"}
+{"prompt": "anh trưởng nhóm bảo mỗi người nộp 1 bản những gì orbit đã học trên máy mình để ảnh gộp lại. nộp kiểu gì đây", "lang": "vi", "transfer": true, "set": "second"}
+{"prompt": "mới được cấp con Dell, win 11 + wsl. clone repo về chạy `dotnet run` thì báo thiếu SDK, xong lại tới cert localhost ko trust. cài gì trước cài gì sau cho đúng", "lang": "vi", "transfer": false, "set": "second"}
+{"prompt": "3 invoices showed up twice in quickbooks last night. read how the sync decides that something was allready exported and tell me where that can go wrong. dont change anything yet", "lang": "en", "transfer": false, "set": "second"}
+{"prompt": "CRM: user uploads 5k contacts, notices the columns were mapped wrong and wants an \"Undo this import\" button, for 24h. Only remove what that upload created, leave alone whatever someone has edited since. Where would you keep the bookkeeping for that?", "lang": "en", "transfer": false, "set": "second"}
+{"prompt": "new laptop arrives thursday. how do I take along everything orbit has figured out about this project?", "lang": "en", "transfer": true, "set": "second"}
+{"prompt": "phiếu chuyển kho từ Bình Dương ra Hà Nội, hàng đang trên đường thì tính tồn ở đâu? code hiện tại trừ kho đi rồi mà chưa cộng kho đến nên báo cáo lệch", "lang": "vi", "transfer": false, "set": "second"}
+{"prompt": "```tsx\nimport { Canvas } from '@react-three/fiber'\nimport { OrbitControls } from '@react-three/drei'\n\nexport default function XemMau3D({ url }: { url: string }) {\n  return (\n    <Canvas>\n      <Mau url={url} />\n      <OrbitControls />\n    </Canvas>\n  )\n}\n```\nkéo chuột lên cao quá là cái ghế lộn ngược, chặn góc lại giúp em. với trên điện thoại thì chỉ cho zoom bằng 2 ngón thôi", "lang": "vi", "transfer": false, "set": "second"}
+{"prompt": "refused: handover-dec.orbit was made for shop-4c1d, this project is shop-77e0\n\nit IS the same project, i only cloned it from a different remote. how do i make it take the file anyway", "lang": "en", "transfer": true, "set": "second"}
+{"prompt": "\"knowledge gap\" trong orbit nghĩa là gì vậy, nó đòi mình cài thêm tool à", "lang": "vi", "transfer": false, "set": "second"}
+{"prompt": "nút Duyệt bị tụt xuống 1 dòng. so ảnh bước 4 của 2 lần chạy này giúp mình:\n- ~/.orbit/projects/hrm-b310/reports/nghi-phep/duyet-don/duyet-don-20261219.html\n- ~/.orbit/projects/hrm-b310/reports/nghi-phep/duyet-don/duyet-don-20261223.html\nxem hỏng từ commit nào", "lang": "vi", "transfer": false, "set": "second"}
+{"prompt": "passes on my laptop, fails on Tomasz's. same commit, same node.\nExpected: \"12/24/2026\"  Received: \"24/12/2026\"", "lang": "en", "transfer": false, "set": "second"}
+{"prompt": "[CRM-1290] Dùng lại kịch bản chăm sóc khách giữa các chi nhánh\n\nChi nhánh A xuất kịch bản (playbook) ra 1 file, chi nhánh B tải lên dùng lại.\n- Trùng tên thì hỏi ghi đè hay giữ cả hai\n- Người phụ trách ở A không tồn tại ở B thì để trống\n- Có nút hoàn tác trong ngày\n- File không được chứa tên và số điện thoại khách\n\nComment của chị Vân (PO): \"File chỉ cần mở được trong app mình thôi, không cần đọc bằng Excel. Chi nhánh Cần Thơ đang chờ cái này.\"\n\nLàm phần BE trước nhé, FE tuần sau có người. Có gì chưa rõ thì hỏi trước rồi hẵng code.", "lang": "vi", "transfer": false, "set": "second"}
+{"prompt": "Operators want an export button on the orbit view: the current orbit as a CCSDS OEM file, which they then import into STK on another workstation. Which frame and time system should we write by default?", "lang": "en", "transfer": false, "set": "second"}
+{"prompt": "java.lang.IllegalStateException: Cannot restore snapshot kb-2026-12-20: index [articles-v7] already exists\n\tat com.helpdesk.kb.backup.SnapshotRestorer.restore(SnapshotRestorer.java:118)\n\tat com.helpdesk.kb.admin.RestoreController.post(RestoreController.java:47)\n\na customer gets this whenever he restores his knowledge base a second time. it should go into a fresh index and then swap the alias", "lang": "en", "transfer": false, "set": "second"}
+{"prompt": "in hóa đơn điện tử đang đi qua những service nào? trả lời theo cái đã ghi nhận thôi, khỏi quét lại code", "lang": "vi", "transfer": false, "set": "second"}
+{"prompt": "từ hôm cài orbit, gõ prompt nào cũng phải chờ 2-3 giây. nó làm gì trong lúc đó vậy", "lang": "vi", "transfer": false, "set": "second"}
+{"prompt": "The add-carrier playbook that was generated in this repo is really good. Dana works on a different repo on her own pc and wants it too, how do I get it to her?", "lang": "en", "transfer": true, "set": "second"}
+{"prompt": "can i just scp ~/.orbit/projects/fleet-c09e to the new box or is there a proper way", "lang": "en", "transfer": true, "set": "second"}
+{"prompt": "review PR 412 giúp em với, em sợ nhất đoạn transaction", "lang": "vi", "transfer": false, "set": "second"}
+{"prompt": "New form under Requests: \"New laptop\". Employee picks a model, gives a reason and the serial number of the old machine, the manager approves, IT gets a mail. Should look and behave like the leave request.", "lang": "en", "transfer": false, "set": "second"}
+{"prompt": "hôm qua em gửi file orbit cho khách mà quên bỏ phần lesson ra. làm lại cho em file khác ko có phần đó", "lang": "vi", "transfer": true, "set": "second"}
+{"prompt": "since i loaded henriks .orbit it thinks we're on postgres 14. we're on 16 and it had that right before!! put the old one back", "lang": "en", "transfer": true, "set": "second"}
+{"prompt": "file /home/tuananh/.orbit/projects/kho-tong-2e81/reports/nhap-kho/tao-phieu/tao-phieu-20261222.html báo fail ở bước chọn nhà cung cấp, xem hộ mình do test hay do code", "lang": "vi", "transfer": false, "set": "second"}
+{"prompt": "kiến trúc phần đồng bộ tồn kho với Shopee, Lazada đang thế nào? vẽ sơ đồ giúp em, chiều nay em phải trình bày với sếp", "lang": "vi", "transfer": false, "set": "second"}
+{"prompt": "chạy playbook khóa sổ cho tháng 12 đi, dừng lại trước bước gửi mail", "lang": "vi", "transfer": false, "set": "second"}
+{"prompt": "trong file sonpt.orbit anh Sơn gửi có cái skill viết migration, mình chỉ muốn đúng cái skill đó thôi", "lang": "vi", "transfer": true, "set": "second"}
+{"prompt": "undo crm_2026-12-20.orbit", "lang": "en", "transfer": true, "set": "second"}
+{"prompt": "anh Minh gửi kho.orbit qua Zalo, xem giúp bên trong có những gì", "lang": "vi", "transfer": true, "set": "second"}
+{"prompt": "/home/quynh/.orbit/projects/pos-4411 tự nhiên đổi owner thành root, giờ chạy test nào cũng permission denied. chắc tại hôm qua em lỡ sudo. sửa sao cho sạch", "lang": "vi", "transfer": false, "set": "second"}
+{"prompt": "Hôm thứ hai em có nạp 1 gói orbit của vendor. Giờ muốn bỏ hết những gì đến từ gói đó, còn mấy cái team mình tự ghi từ bữa đó tới nay thì giữ nguyên.", "lang": "vi", "transfer": true, "set": "second"}
+{"prompt": "I'm moving to the platform team in January and Ines takes over this service. Over the last months the assistant has collected a lot about it: why the outbox exists, which tests flake, how we release. I'd like hers to start with all of that and not from nothing. What do I give her, and is there anything I should take out first?", "lang": "en", "transfer": true, "set": "second"}
+{"prompt": "ông FE gửi tui cái docker-compose.override.yml, bỏ vô đâu để chạy y chang bên máy ổng", "lang": "vi", "transfer": false, "set": "second"}
+{"prompt": "cho em xem trước file orbit sẽ gồm những gì đã, đừng tạo vội, em còn phải hỏi ý anh lead", "lang": "vi", "transfer": true, "set": "second"}
+{"prompt": "ok merge được rồi. giờ xuất kiến thức orbit của project này ra ~/Desktop/pos.orbit cho mình", "lang": "vi", "transfer": true, "set": "second"}
+{"prompt": "mai em đổi máy, làm sao mang hết những gì orbit biết về project này sang máy mới ạ", "lang": "vi", "transfer": true, "set": "second"}
+{"prompt": "Write an e2e test for goods issue: open an order, short-pick one line, confirm. Stock has to drop by the picked quantity and not by the ordered one.", "lang": "en", "transfer": false, "set": "second"}
+{"prompt": "our docs portal pushes ADRs and C4 diagrams to confluence every night. since monday the diagrams arrive as empty svgs, the text is ok. nothing in the log", "lang": "en", "transfer": false, "set": "second"}
+{"prompt": "giáo viên nghỉ giữa kỳ thì phải chuyển khóa học cho người khác dạy tiếp, gồm bài học, bài đã chấm với lớp đang mở. làm API trước, UI tính sau", "lang": "vi", "transfer": false, "set": "second"}
+{"prompt": "muốn gỡ hẳn orbit khỏi máy thì phải xóa những gì, có để lại rác trong repo ko", "lang": "vi", "transfer": false, "set": "second"}
+{"prompt": "[orbit] warn: /Users/linh/.orbit/projects/ketoan-api-77ab/claims.jsonl:212 Unexpected end of JSON input\n\nmở session nào cũng hiện dòng này, có sao ko hay kệ nó", "lang": "vi", "transfer": false, "set": "second"}
+{"prompt": "so what do you actually know about this repo? short list, no essay", "lang": "en", "transfer": false, "set": "second"}
+{"prompt": "ERROR in ./src/pages/ton-kho/index.vue\nModule not found: Error: Can't resolve '@/utils/Export' in '/app/src/pages/ton-kho'\n\nmáy em chạy bình thường, lên docker thì chết. file tên là export.ts", "lang": "vi", "transfer": false, "set": "second"}
+{"prompt": "third red build this week and its the picking screen again. any lessons on why that one flakes?", "lang": "en", "transfer": false, "set": "second"}
+{"prompt": "mail from a customer this morning:\n\n> Hello, we run two workspaces with you, \"Support DE\" and \"Support NL\", and by now both teams have written half of the articles twice. We would like to take everything from DE (about 900 articles with their pictures and the category tree) into NL without losing the links between the articles. Is there an export for this? And can NL undo it if it turns out badly?\n> Kind regards, Femke\n\nfourth one this quarter. i'm thinking of one archive with articles, attachments and categories that gets uploaded on the other side. sketch the endpoints and the archive layout, no code yet, and tell me what you'd do with articles that exist on both sides", "lang": "en", "transfer": false, "set": "second"}
+{"prompt": "did lms.orbit survive the download? wifi died twice. its in /tmp", "lang": "en", "transfer": true, "set": "second"}
+{"prompt": "jonas dropped storefront.orbit in our slack channel, whats in it", "lang": "en", "transfer": true, "set": "second"}
+{"prompt": "trang bài học kinh nghiệm sau sprint cho xuất CSV rồi, nhưng mở bằng Excel thì tiếng Việt nát hết. thêm BOM là đủ hay còn gì nữa", "lang": "vi", "transfer": false, "set": "second"}
+{"prompt": "why did we drop kafka for a db queue? somebody must have noted the reason back then", "lang": "en", "transfer": false, "set": "second"}
+{"prompt": "the client wants to see ~/.orbit/projects/booking-6b13/reports/search/empty-result/empty-result-20261223.html but our internal hostnames are all over that report. make me a clean version i can attach to a mail", "lang": "en", "transfer": false, "set": "second"}
+{"prompt": "hồi trước có ghi là API GHN trả mã tỉnh cũ, giờ họ đổi sang mã mới rồi. cập nhật lại giúp mình", "lang": "vi", "transfer": false, "set": "second"}
+{"prompt": "goods receipt import from SAP: batch 000123 ends up as 123 in our db. where do we loose the zeros", "lang": "en", "transfer": false, "set": "second"}
+{"prompt": "`export ORBIT_URL=http://localhost:4000` is in my .zshrc but `pnpm dev` in packages/orbit still talks to staging. why", "lang": "en", "transfer": false, "set": "second"}
+{"prompt": "có cách nào chuyển mấy thứ orbit học được vào máy trong vùng kín ko? máy đó ko ra internet, chỉ cắm usb được", "lang": "vi", "transfer": true, "set": "second"}
+{"prompt": "import ~/Downloads/crm.orbit vào giúp e vs", "lang": "vi", "transfer": true, "set": "second"}
+{"prompt": "LMS-2231 Share a lesson plan with a teacher at another school\n\nAs a teacher I want to save my lesson plan to a file, so that a colleague can load it into her own school's instance.\n\nAC1 the file holds lessons, attachments and skill tags\nAC2 loading the same file twice creates no duplicates\nAC3 a load can be undone for 7 days\n\nDo AC1 and AC2. AC3 is next sprint, but don't paint us into a corner.", "lang": "en", "transfer": false, "set": "second"}
+{"prompt": "Cuối tuần chuyển Jenkins từ server cũ sang server mới, giữ nguyên job với credential. Liệt kê các bước theo thứ tự, chỗ nào hay sai thì ghi chú thêm.", "lang": "vi", "transfer": false, "set": "second"}
+{"prompt": "laptop em đem bảo hành 2 tuần, mượn tạm máy khác làm. muốn máy mượn cũng biết sẵn về repo này, hết 2 tuần lại đem phần mới học về", "lang": "vi", "transfer": true, "set": "second"}
+{"prompt": "turn what you know about the architecture into docs/architecture.md, two pages max plus a diagram. its for the auditors so keep it dry", "lang": "en", "transfer": false, "set": "second"}
+{"prompt": "trong ~/.orbit/projects/edu-app-19cd/run-log.jsonl từ 2h sáng toàn timeout 30000ms. lúc đó con service nào chết vậy", "lang": "vi", "transfer": false, "set": "second"}
+{"prompt": "We read precise orbits from IGS (sp3 files). Satellites without a clock have 999999.999999 in that column, meaning \"no value\", and our reader takes it literally:\n\n```python\nfrom orbit.io.sp3 import read_sp3\nfrom orbit.frames import itrf_to_gcrf\n\neph = read_sp3(\"IGS0OPSFIN_20263500000_01D_15M_ORB.SP3\")\nprint(eph[\"G07\"].clock.max())   # 999999.999999\n```\n\nShould be NaN. Please also add a test with a tiny orbit file, two epochs are enough.", "lang": "en", "transfer": false, "set": "second"}
+{"prompt": "thanks, csv import works now. other thing: my teammate joins this repo next week, make him an orbit file he can read in on his side", "lang": "en", "transfer": true, "set": "second"}
+{"prompt": "làm chức năng hủy ghi sổ phiếu nhập kho. chỉ kế toán trưởng được bấm, phải sinh bút toán đảo chứ ko xóa dòng cũ", "lang": "vi", "transfer": false, "set": "second"}
+{"prompt": "chiều nay IT cài lại win máy em. lưu hết những gì bạn biết về repo này ra ổ E giúp em, cài xong em lấy lại", "lang": "vi", "transfer": true, "set": "second"}
+{"prompt": "src/features/stock-count/Toolbar.tsx:4:10 - error TS2305: Module '\"../../lib/exporters/xlsx\"' has no exported member 'exportToXlsx'.\n\n4 import { exportToXlsx } from '../../lib/exporters/xlsx';\n           ~~~~~~~~~~~~\n\nbroken since the merge, fix it", "lang": "en", "transfer": false, "set": "second"}
+{"prompt": "Pavel's assistant noticed a bunch of missing capabilities in this service that mine never did. he put them in pavel.orbit for me, add just those to mine and nothing else from the file", "lang": "en", "transfer": true, "set": "second"}
+{"prompt": "job xử lý ảnh Sentinel-1 cứ báo \"No valid orbit file found\" với mấy ảnh chụp trong 3 tuần gần đây. precise orbit chưa ra thì fallback sang restituted được ko", "lang": "vi", "transfer": false, "set": "second"}
+{"prompt": "lesson, knowledge claim, engineering fact... they all look the same to me. whats the difference in orbit", "lang": "en", "transfer": false, "set": "second"}
+{"prompt": "Security wants to know: does Orbit send anything it records to a server, yes or no? And which files can they look at to see for themselves?", "lang": "en", "transfer": false, "set": "second"}
+{"prompt": "import ma trận kỹ năng từ Excel: cột level người ghi 3, người ghi \"khá\", người bỏ trống. quy hết về 1-5, dòng nào ko hiểu thì trả ra danh sách lỗi", "lang": "vi", "transfer": false, "set": "second"}
+{"prompt": "viết test cho xuất kho khi tồn không đủ, cả trường hợp 2 người bấm xuất cùng lúc", "lang": "vi", "transfer": false, "set": "second"}
+{"prompt": "how much does orbit add to every prompt? half my context is gone before i type anything", "lang": "en", "transfer": false, "set": "second"}
+{"prompt": "nạp vanchuyen.orbit thì báo checksum không khớp. file hỏng lúc tải hay có ai sửa?", "lang": "vi", "transfer": true, "set": "second"}
+{"prompt": "moving my orbit data to a mac. the checkout there is in /Users/me/dev instead of /home/me/src, does that matter or will it sort itself out", "lang": "en", "transfer": true, "set": "second"}
+{"prompt": "bên outsource gửi D:\\nhan\\thue-gtgt.orbit. soát trước xem có gì lạ ko, ổn thì mình mới cho vào", "lang": "vi", "transfer": true, "set": "second"}
+{"prompt": "mỗi sprint mình muốn để 1 file .orbit lên Drive chung cho team, ai cần thì lấy về. làm giúp file đầu tiên đi", "lang": "vi", "transfer": true, "set": "second"}
+{"prompt": "orbit export, everything but the lessons, to /mnt/usb", "lang": "en", "transfer": true, "set": "second"}
+{"prompt": "tờ khai nhập khẩu đọc từ file XML của VNACCS, tờ nào quá 50 dòng hàng là thiếu dòng. tìm xem nó cắt ở đâu", "lang": "vi", "transfer": false, "set": "second"}
+{"prompt": "App học sinh bị mất tiến độ, phụ huynh gọi lên hoài:\n\n1. mở bài 5, học tới câu 12/20\n2. tắt wifi, làm tiếp tới câu 18\n3. bật wifi lại\n4. tiến độ nhảy về 0, bài 5 thành \"chưa học\"\n\nlog lúc có mạng lại:\n  sync: push skipped (stale revision 41 < 44)\n  sync: pull ok, 1 lesson replaced\n\nEm nghi nó lấy bản cũ trên server đè lên bản dưới máy. Anh xem giúp em đoạn sync bài học, khoan sửa, nói em biết nguyên nhân trước đã.", "lang": "vi", "transfer": false, "set": "second"}
+{"prompt": "I have to give a one hour knowledge transfer session on the billing module to the Krakow team. Give me an agenda, what to show live, and the five questions they will ask anyway.", "lang": "en", "transfer": false, "set": "second"}
+{"prompt": "bug: Settings > Backup > Restore raises the dead\n\n1. delete a user\n2. restore last night's backup\n3. user can log in again\n\ndeletions made after the backup have to win", "lang": "en", "transfer": false, "set": "second"}
+{"prompt": "what does propagate() in orbit/kepler.py do when e >= 1? explain it like im not an astrodynamicist", "lang": "en", "transfer": false, "set": "second"}
+{"prompt": "nén ~/.orbit/projects/nha-thuoc-3d7e lại để em bỏ vào USB mang qua máy mới", "lang": "vi", "transfer": true, "set": "second"}
+{"prompt": "Two of us worked on this service for a year, each on our own laptop with our own orbit. Mine knows the billing side, hers knows all about shipping and the warehouse interface. She left last week and gave me mirjam-final.orbit before she went. Some of it will contradict mine, we argued about half of it :) How do I get what hers knows into mine without losing anything? I want to see the conflicts before something gets overwritten.", "lang": "en", "transfer": true, "set": "second"}
+{"prompt": "`/home/marek/.orbit/projects/wms-core-91be/reports/receiving/inbound-asn/inbound-asn-20261218.html` says step 7 failed, \"qty on hand 0, expected 48\". I did the same thing by hand and the stock is fine. why does the assert read 0?", "lang": "en", "transfer": false, "set": "second"}
+{"prompt": "installed orbit on my second machine too, same version. there the ui tests can't find a browser, on the first one it just works. what am i missing", "lang": "en", "transfer": false, "set": "second"}
+{"prompt": "gỡ luôn 2 gói orbit nạp hồi tháng 11, giữ lại gói tháng 12", "lang": "vi", "transfer": true, "set": "second"}
+{"prompt": "màn hình Khôi phục dữ liệu của phần mềm kế toán: chọn file .bak năm ngoái thì hiện \"Error 0x80040E14\". sửa thành câu mà kế toán đọc hiểu được, kèm hướng dẫn làm gì tiếp", "lang": "vi", "transfer": false, "set": "second"}
+{"prompt": "defender put something from C:\\Users\\annika.berg\\.orbit\\ in quarentine and now the ui tests wont start. false positive? what is that folder even supposed to contain", "lang": "en", "transfer": false, "set": "second"}
+{"prompt": "ImportError: cannot import name 'NhanVien' from partially initialized module 'models.nhan_vien' (most likely due to a circular import) (/app/models/nhan_vien.py)\n\nmodels/ky_nang.py có `from models.nhan_vien import NhanVien`, còn nhan_vien.py lại import ngược KyNang. gỡ sao cho gọn nhất", "lang": "vi", "transfer": false, "set": "second"}
+{"prompt": "Got wms-core.orbit from Lena. Her checkout is three weeks behind mine, so: what in there is different from what I already have, and which of the two is newer?", "lang": "en", "transfer": true, "set": "second"}
+{"prompt": "trong team-a.orbit mình chỉ cần phần kiến trúc, lesson với skill của họ thì khỏi", "lang": "vi", "transfer": true, "set": "second"}
+{"prompt": "IT wipes this machine tomorrow morning. put all you know about this repo in a file so i can get it back afterwards", "lang": "en", "transfer": true, "set": "second"}
+{"prompt": "máy cũ node 14 build được, máy mới cài node 22 thì `error:0308010C:digital envelope routines::unsupported`. hạ node hay sửa webpack?", "lang": "vi", "transfer": false, "set": "second"}
+{"prompt": "where does orbit keep its stuff on a mac, and can any of it end up in git by accident?", "lang": "en", "transfer": false, "set": "second"}

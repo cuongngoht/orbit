@@ -18,6 +18,7 @@ import { router } from "../src/lifecycle/subscribers/router.mjs";
 import { pluginBuiltins, pluginComponents } from "../src/resources/plugin.mjs";
 import { PROVIDERS } from "../src/resources/providers/index.mjs";
 import { everyResource, getEffectiveResources } from "../src/resources/registry.mjs";
+import { classify } from "../src/routing/classify.mjs";
 import { INTENTS, GENERAL, REFINEMENTS } from "../src/routing/intents.mjs";
 import { ACTIVATION_PATHS, STRATEGY_WORDS } from "../src/routing/strategy.mjs";
 import { realIo } from "../src/store/io.mjs";
@@ -127,8 +128,8 @@ test("a research request brings orbit-research in, in both languages, and a prom
   for (const r of near) assert.equal([...r.decision.selected, ...r.decision.approval].some((e) => e.id === "orbit-research"), false, r.row.prompt);
 });
 
-// 0.7.0 (ADR 0066): it takes two words to ask for a transfer -- what Orbit keeps, and that it is to be moved -- so a
-// product's own export or import, and a question about what is known, bring nothing in.
+// 0.7.0 (ADR 0066): it takes what Orbit keeps AND that it is to be moved to ask for a transfer, so a product's own export
+// or import, and a question about what is known, bring nothing in.
 test("moving what Orbit knows brings orbit-transfer in, in both languages, and an export, an import or a gap on its own never does", () => {
   const moved = RESULTS.filter((r) => r.row.kind === "transfer");
   assert.ok(moved.filter((r) => r.row.lang === "en").length >= 5 && moved.filter((r) => r.row.lang === "vi").length >= 5);
@@ -140,16 +141,36 @@ test("moving what Orbit knows brings orbit-transfer in, in both languages, and a
 
 const bringsTransfer = (r) => [...r.decision.selected, ...r.decision.approval].some((e) => e.id === "orbit-transfer");
 
-// The corpus was written beside the table, so it flatters it. These 120 were not: somebody who had never seen a cue wrote
-// sixty requests for a transfer and sixty that only sound like one. Half were measured before anybody read them, and 19 of
-// its 28 requests came through, against 2 with the table as it was. A request that is missed still meets the skill's own
-// description; one sent there wrongly interrupts other work -- so the second number is none.
-test("prompts nobody shaped to the table: at least 42 of 60 requests for a transfer reach it, and none of 60 that only sound like one", () => {
-  const strangers = readFileSync(join(REPO, "test", "fixtures", "routing", "transfer.jsonl"), "utf8").trim().split("\n").map((l) => JSON.parse(l)).map((row) => ({ row, ...routed(row) }));
-  const [asked, others] = [true, false].map((want) => strangers.filter((r) => r.row.transfer === want));
-  assert.deepEqual([asked.length, others.length], [60, 60]);
-  assert.deepEqual(others.filter(bringsTransfer).map((r) => r.row.prompt), []);
-  assert.ok(asked.filter(bringsTransfer).length >= 42, `${asked.filter(bringsTransfer).length} of 60; missed: ${asked.filter((r) => !bringsTransfer(r)).map((r) => r.row.prompt.slice(0, 60)).join(" | ")}`);
+// The corpus was written beside the table, so it flatters it. These 320 were written without sight of a cue: 120 requests
+// for a transfer among 200 prompts that only sound like one, twenty of which (`review`) an earlier table did take for one
+// -- "why did this UI test fail? ~/.orbit/projects/…" went to orbit-transfer and not to the failure analyst. A request
+// that is missed still meets the skill's own description; one sent there wrongly interrupts other work, so this is the
+// number that counts. The one it still gets wrong is a project whose own files end in `.orbit`.
+const UNSHAPED = readFileSync(join(REPO, "test", "fixtures", "routing", "transfer.jsonl"), "utf8").trim().split("\n").map((l) => JSON.parse(l)).map((row) => ({ row, ...routed(row) }));
+
+test("prompts nobody shaped to the table: of 200 that only sound like a transfer one is taken for one, and at least 72 of 120 requests are heard", () => {
+  const [asked, others] = [true, false].map((want) => UNSHAPED.filter((r) => r.row.transfer === want));
+  assert.deepEqual([asked.length, others.length], [120, 200]);
+  assert.deepEqual(others.filter(bringsTransfer).map((r) => r.row.prompt.match(/\S+\.orbit\b/)?.[0] ?? r.row.prompt), ["SAT3_20261224.orbit"]);
+  assert.ok(asked.filter(bringsTransfer).length >= 72, `${asked.filter(bringsTransfer).length} of 120`);
+});
+
+// 0.6.0 knew no transfer. What it answered a prompt that asks for none, it still answers: the same intent, the same
+// requirements, the same provider, whatever this table grows into.
+test("a prompt that asks for no transfer is answered as if the table had no such rows", () => {
+  const without = REFINEMENTS.filter((r) => !r.requires.includes("intelligence.transfer"));
+  const said = (c) => JSON.stringify([c.intent, c.cues, c.requirements, c.asked, c.matched, c.marks, c.focus]);
+  const prompts = [...UNSHAPED, ...RESULTS].filter((r) => !bringsTransfer(r)).map((r) => r.row.prompt);
+  assert.ok(prompts.length > 400, `${prompts.length}`);
+  for (const p of prompts) assert.equal(said(classify(p)), said(classify(p, INTENTS, without)), p);
+});
+
+// The sentences the guide offers are the ones people copy. Two of its rows speak of what was said before them.
+test("every sentence the guide gives for asking reaches the skill", () => {
+  const rows = readFileSync(join(REPO, "docs", "transfer.md"), "utf8").split("## Asking for it")[1].split("## Commands")[0].split("\n").filter((l) => l.startsWith("| ")).slice(2);
+  const said = rows.flatMap((l) => l.split("|").slice(1, 3).map((cell) => cell.trim())).filter((s) => !s.startsWith("`/orbit-transfer") && !/^(Undo that|Hoàn tác lần)/.test(s));
+  assert.ok(said.length >= 14, `${said.length}`);
+  for (const prompt of said) assert.equal(bringsTransfer(routed({ prompt })), true, prompt);
 });
 
 // A verb says it of what comes AFTER it (`verbs`): the same words the other way round ask what is known about somebody's
@@ -157,12 +178,24 @@ test("prompts nobody shaped to the table: at least 42 of 60 requests for a trans
 test("what is known ABOUT an export or an import moves nothing; the same words with the verb in front do", () => {
   const asks = ["what has Orbit learned about our import job?", "using what Orbit knows about this repo, implement the CSV export", "what are the lessons learned about the export job?", "are there knowledge gaps in the backup module?", "Orbit có kiến thức gì về phiếu nhập kho chưa?", "kiến thức về quy trình xuất hóa đơn nằm ở đâu?", "bài học đã rút ra ở màn hình nhập hàng là gì?"];
   for (const prompt of asks) assert.equal(bringsTransfer(routed({ prompt })), false, prompt);
-  for (const prompt of ["export what Orbit has learned", "import the lessons learned", "back up the knowledge gaps", "nhập kiến thức", "xuất những bài học đã rút ra"]) assert.equal(bringsTransfer(routed({ prompt })), true, prompt);
+  for (const prompt of ["export what Orbit has learned", "import the generated skills", "back up the knowledge gaps", "nhập kiến thức từ máy cũ", "xuất những bài học đã rút ra"]) assert.equal(bringsTransfer(routed({ prompt })), true, prompt);
+});
+
+// The more people use a word for something else, the more has to stand beside it.
+test("an everyday word, and a prompt at work on something else, ask for a transfer only when they name the other computer too", () => {
+  const silent = [
+    ...["nạp kiến thức sản phẩm vào chatbot", "export architecture diagram as SVG", "export the lessons learned register to Excel", "the knowledge import job is slow", "restore the backup file from yesterday", "does this skill import anything from src?"],
+    ...["fix the export of the knowledge gaps table", "write a test that imports lessons learned from a CSV", "review the pull request that exports orbit data", "move the orbit import code to its own class", "install orbit on the new machine", "import orbit from '../orbit.js' fails, fix it"],
+  ];
+  const heard = ["nạp kiến thức vào máy mới", "export the architecture to my new laptop", "move Orbit to another computer", "fix nothing, just export the knowledge gaps to my other laptop", "test xong rồi, xuất bài học rút ra sang máy khác"];
+  for (const prompt of silent) assert.equal(bringsTransfer(routed({ prompt })), false, prompt);
+  for (const prompt of heard) assert.equal(bringsTransfer(routed({ prompt })), true, prompt);
 });
 
 // The skill is recommended on its own words alone (`requiresSignal`), so a word the table hears and the catalog does not
 // list would be a request recognised and then dropped.
 test("every word a transfer is recognised by is a signal of the skill that does it, and nothing else is", () => {
-  const heard = REFINEMENTS.filter((r) => r.requires.includes("intelligence.transfer")).flatMap((r) => [...(r.verbs ?? []), ...(r.with ?? [])]);
+  const movement = (r) => [...(r.verbs ?? []), ...(r.with ?? [])];
+  const heard = REFINEMENTS.filter((r) => r.requires.includes("intelligence.transfer")).flatMap((r) => (movement(r).length ? movement(r) : r.cues));
   assert.deepEqual([...everyResource(REGISTRY).find((r) => r.id === "orbit-transfer").routing.signals].sort(), [...new Set(heard)].sort());
 });

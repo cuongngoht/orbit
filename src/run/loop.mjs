@@ -2,7 +2,7 @@
 // BLOCKED precondition or a FAILED step -- which captures its own evidence.
 import { captureOf } from "./capture.mjs";
 import { captureEvidence, captureScreen, pagelessEvidence } from "./evidence.mjs";
-import { Blocked, Refused, trunc } from "./errors.mjs";
+import { Blocked, Refused, outcomeOf, trunc } from "./errors.mjs";
 import { runStep } from "./step.mjs";
 
 
@@ -90,7 +90,10 @@ function bindInto(ctx, run, s, r) {
 // expression happened to return "SKIP" can no longer end the case at exit 0.
 const stops = (ctx, s, r) => Boolean(ctx.executors.resolve(s.do).stops?.(r.result));
 
-function stopped(ctx, run, s, err) {
+// A disk with no room for the run's own log or picture is no news about the product either: it is typed here, before a
+// step that did what it was asked is written down as one that failed.
+function stopped(ctx, run, s, thrown) {
+  const err = outcomeOf(thrown);
   if (err instanceof Refused) return refused(ctx, run, s, err);
   if (err instanceof Blocked) return blocked(ctx, run, s, err);
   if (!(err instanceof Error) || err instanceof TypeError) throw err;

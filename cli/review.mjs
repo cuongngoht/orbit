@@ -18,6 +18,7 @@ import { existsSync, mkdirSync } from "node:fs";
 import { dirname, join, relative } from "node:path";
 import { loadCases } from "../src/dsl/index.mjs";
 import { dayOf } from "../src/memory/session.mjs";
+import { command } from "../src/project/command.mjs";
 import { writeReview } from "../src/report/review.mjs";
 import { REPORT_ROOMS } from "../src/tests-tree.mjs";
 import { createContext } from "../src/run/context.mjs";
@@ -68,4 +69,4 @@ function nothing(ctx) {
   process.exit(2);
 }
 
-main();
+command(main);

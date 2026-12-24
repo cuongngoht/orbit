@@ -78,7 +78,8 @@ function created(ctx, target, spec) {
     ctx.works.create(createdRow(ctx, target, spec));
     return true;
   } catch (e) {
-    return ctx.works.exists(target.id) ? false : refuse(e.message);
+    if (ctx.works.exists(target.id)) return false;
+    throw e;
   }
 }
 

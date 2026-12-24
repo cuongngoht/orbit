@@ -3,7 +3,7 @@
 // code that says something failed its check. Real commands on a real checkout; only the disk is made to be full.
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -27,7 +27,11 @@ const COMMANDS = {
   "learn remember case:place-order it-stops-at-step-3": () => "",
   "draft write": (n) => lines({ id: "place-order", name: `Place an order (${n})`, steps: [] }),
   "task create an-objective": () => "",
+  "note machine a-title a-body": () => "",
 };
+
+// These do what they do once, so they meet the full disk first: what it stopped them in is in nobody's way afterwards.
+const ONCE = ["track track an-objective --ref=PBI-1", "qa-plan new orders --no-screen --feature=orders", "init . --in-checkout"];
 
 function checkoutIn(room) {
   const dir = join(room, "checkout");
@@ -43,25 +47,45 @@ function ran(room, line, n, preload = []) {
   depending(room, n);
   const [name, ...args] = line.split(" ");
   const env = sealed({ HOME: room, USERPROFILE: room, ORBIT_STORE_DIR: join(room, "store") });
-  return spawnSync(process.execPath, [...preload, join(ENGINE, "cli", `${name}.mjs`), ...args], { cwd: join(room, "checkout"), encoding: "utf8", input: COMMANDS[line](n), env });
+  return spawnSync(process.execPath, [...preload, join(ENGINE, "cli", `${name}.mjs`), ...args], { cwd: join(room, "checkout"), encoding: "utf8", input: COMMANDS[line]?.(n) ?? "", env });
+}
+
+const goesWell = (room, line, n) => ((r) => assert.equal(r.status, 0, `${line}, with room for it: ${r.stderr}`))(ran(room, line, n));
+
+function isBlocked(room, line, n, disk) {
+  const { status, stderr } = ran(room, line, n, ["--import", disk]);
+  assert.equal(status, 3, `${line}: ${stderr}`);
+  assert.match(stderr, /ENOSPC/, line);
+  assert.equal(stderr.trimEnd().split("\n").length, 1, `${line}: ${stderr}`);
 }
 
 test("a disk that fills up while a command writes ends it as BLOCKED, in one line, whichever command it is and wherever it was", (t) => {
   const room = mkdtempSync(join(tmpdir(), "orbit-full-"));
   t.after(() => rmSync(room, { recursive: true, force: true }));
   checkoutIn(room);
-  for (const line of Object.keys(COMMANDS)) {
-    const well = ran(room, line, 1);
-    assert.equal(well.status, 0, `${line}: ${well.stderr}`);
-    for (const disk of DISKS) {
-      const { status, stderr } = ran(room, line, 2, ["--import", disk]);
-      assert.equal(status, 3, `${line}: ${stderr}`);
-      assert.match(stderr, /ENOSPC/, line);
-      assert.equal(stderr.trimEnd().split("\n").length, 1, `${line}: ${stderr}`);
-    }
-    const again = ran(room, line, 2);
-    assert.equal(again.status, 0, `${line}, once there is room: ${again.stderr}`);
+  for (const line of [...Object.keys(COMMANDS), ...ONCE]) {
+    if (!ONCE.includes(line)) goesWell(room, line, 1);
+    for (const disk of DISKS) isBlocked(room, line, 2, disk);
+    goesWell(room, line, 2);
   }
+});
+
+// The commands that end in a way of their own, and why a full disk is no trace there either.
+const SPEAKS_FOR_ITSELF = {
+  "check-five-lines.mjs": "it writes nothing",
+  "follow-hook.mjs": "a hook never fails the session it runs in",
+  "learn-hook.mjs": "a hook never fails the session it runs in",
+  "report.mjs": "whatever is no refusal is BLOCKED there",
+  "resources.mjs": "what it could not keep it says beside what it saw",
+  "router-hook.mjs": "a hook never fails the session it runs in",
+  "sandbox-worker.mjs": "what became of it is an envelope its supervisor reads",
+};
+
+test("a command that ends in a way of its own is one of those that say why", () => {
+  const read = (name) => readFileSync(join(ENGINE, "cli", name), "utf8");
+  const commands = readdirSync(join(ENGINE, "cli")).filter((name) => read(name).startsWith("#!"));
+  assert.ok(commands.length > 40, `${commands.length} commands were looked at`);
+  assert.deepEqual(commands.filter((name) => !/\bcommand\(|\boutcomeOf\(/.test(read(name))).sort(), Object.keys(SPEAKS_FOR_ITSELF).sort());
 });
 
 test("only a disk with no room is said to be one: whatever else was thrown is what it was", () => {

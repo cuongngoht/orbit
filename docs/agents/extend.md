@@ -40,6 +40,7 @@ generated schema) is the kind the enforced rules in [AGENTS.md](../../AGENTS.md)
 | what the report LOOKS like | `src/report/report.html` (markup) or `report.css` (theme) — no JavaScript involved. `{{x}}` escapes, `{{{x}}}` does not; never widen the raw form to dodge an escape | `test/template.test.mjs`; render it and LOOK at it |
 | what a step writes to run-log.jsonl | nothing — every declared field of the resolved step is logged already (`loop.mjs` `asked()`); a verb adds only its ANSWER, via `logged` | `test/runner.test.mjs` |
 | an adapter method | the real adapter and `test/fakes/` together | runner tests |
+| a command under `cli/` | its usage header, and its `main` handed to `command()` (`src/project/command.mjs`), which says what each stop is; an ending of its own begins with `outcomeOf` (`src/errors.mjs`), so a disk with no room left is BLOCKED there too | `test/full-disk.test.mjs` — one that does neither has to say why in `SPEAKS_FOR_ITSELF` |
 | an optional tool (a database, a launcher) | `skills/<name>/` — a pure module plus a thin CLI, its own `ORBIT_*` variables | a test over the pure half; the lint covers `skills/` |
 | a `project.json` key | `src/project/config.mjs` DEFAULTS + `schemas/project.schema.json` + `templates/` | `test/adapters.test.mjs` config case |
 | an analysis family | `src/learn/families/<name>.mjs` as a pure `(evidence, opts) => finding[]`, one line in `families/index.mjs`; every finding MUST list what it could not compute | `test/learn-families.test.mjs` asserts each family's `missing` contract |

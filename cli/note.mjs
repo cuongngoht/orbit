@@ -15,6 +15,7 @@
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { makeNote } from "../src/memory/note.mjs";
+import { command } from "../src/project/command.mjs";
 import { createContext } from "../src/run/context.mjs";
 
 const argv = process.argv.slice(2);
@@ -33,4 +34,4 @@ function usage() {
   process.exit(2);
 }
 
-main();
+command(main);

@@ -22,7 +22,7 @@ import { initialize } from "../src/store/scaffold.mjs";
 import { createContext } from "../src/run/context.mjs";
 import { ensureProject } from "../src/seat.mjs";
 import { CASE_SCHEMA, PLAN_SCHEMA, SCHEMA_DIR } from "../src/tests-tree.mjs";
-import { Blocked, Refused } from "../src/errors.mjs";
+import { Blocked, Refused, outcomeOf } from "../src/errors.mjs";
 import { engined } from "../src/engined.mjs";
 import { pluginRoot } from "../src/version.mjs";
 
@@ -68,5 +68,10 @@ function options() {
   return { templates, origin: flag("origin") ?? "https://CHANGE-ME.example.com", projectId: flag("project-id"), generated: { [join(SCHEMA_DIR, CASE_SCHEMA)]: json(caseSchema()), [join(SCHEMA_DIR, PLAN_SCHEMA)]: json(planSchema()) } };
 }
 
+function stopped(e) {
+  console.error(e.message);
+  process.exitCode = e instanceof Blocked ? 3 : 2;
+}
+
 try { main(); }
-catch (e) { console.error(e.message); process.exitCode = e instanceof Blocked ? 3 : 2; }
+catch (e) { stopped(outcomeOf(e)); }

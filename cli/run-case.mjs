@@ -40,7 +40,7 @@ import { shownPath } from "../src/shown-path.mjs";
 import { publishRun } from "../src/report/publish.mjs";
 import { createContext } from "../src/run/context.mjs";
 import { withExtensions } from "../src/extensions/index.mjs";
-import { Blocked, EXIT, Refused } from "../src/run/errors.mjs";
+import { Blocked, EXIT, Refused, outcomeOf } from "../src/run/errors.mjs";
 import { exitCode, resultJson, resultLine } from "../src/run/result.mjs";
 import { runCase } from "../src/run/run-case.mjs";
 
@@ -82,7 +82,8 @@ function reported(ctx, outcome) {
   if (file && !JSON_OUT) console.log(`report: ${shownPath(file)}`);
 }
 
-function stopped(e, ctx) {
+function stopped(error, ctx) {
+  const e = outcomeOf(error);
   if (e instanceof Refused) return refuse("REFUSED", e.message, ctx);
   if (e instanceof Blocked) return refuse("BLOCKED", e.message, ctx);
   throw e;

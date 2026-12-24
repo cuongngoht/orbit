@@ -44,7 +44,7 @@ export const aboutOf = (here, doc) => ({ project: projectIdOf(doc.project, doc.p
 
 // What may be imported, given the match and what was asked for. -> { person, reuse, allows(provider) } or null
 //   mapped    the project's id a person typed after --map
-//   reuse     whether playbooks were asked for by name for ANOTHER project
+//   reuse     whether ANOTHER project's playbooks were asked for (`--reuse-skills`)
 const CROSSINGS = [
   { when: (match) => match.allows === "all", person: false, reuse: false, allows: () => true },
   { when: (match, asked) => match.allows === "mapped" && asked.mapped === asked.project, person: true, reuse: false, allows: () => true },

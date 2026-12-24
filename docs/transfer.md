@@ -356,9 +356,10 @@ record; [the decision](adr/0066-what-a-project-learned-travels-and-what-a-machin
 says why no more can be promised.)
 
 Until one of the two is done, no other import starts, and `list`, `export` and `inspect` say UNFINISHED beside what they
-count: some of its records may be among these and some not, so a file made then may hold half of what it brought. Importing
-the very same file again finishes it too, and is the way where the import's own copy of the package is gone. **Taking it back takes its journal and nothing else**: so where its
-plan or its copy is damaged, `rollback` is still a way out, and the file can then be imported again.
+count: some of its records may be among these and some not, so a file made then may hold half of what it brought.
+Importing the very same file again finishes it too, and is the way where the import's own copy of the package is gone.
+**Taking it back takes its journal and nothing else**: so where its plan or its copy is damaged, `rollback` is still a
+way out, and the file can then be imported again.
 
 **A power cut** takes more than a closed terminal does: the last things written, in no order. So what an import announces
 is on the disk for certain before a record of it is written, what takes the place of a record you have is there before the
@@ -469,15 +470,18 @@ repository. Run it on your own machine with
 | gaps · playbooks | 10 · 5 | 50 · 50 | 200 · 300 |
 | engineering facts · lessons | 20 · 10 | 200 · 100 | 1,000 · 500 |
 | the file | 0.4 MiB | 3.8 MiB | 37 MiB |
-| `export --all --apply` | 0.3 s | 1.2 s | 9.6 s |
-| `inspect`, or a preview of the import | 0.3 s | 1.0 s | 6.9 s |
-| `import --apply` | 0.7 s | 4.1 s | 37 s |
-| the same import again | 0.3 s | 1.1 s | 7.9 s |
-| `rollback` | 0.3 s | 1.6 s | 17 s |
-| the longest another session was kept waiting | 0.1 s | 0.3 s | 2.6 s |
+| `export --all --apply` | 0.4 s | 1.6 s | 12 s |
+| `inspect`, or a preview of the import | 0.4 s | 1.2 s | 8.2 s |
+| `import --apply` | 0.8 s | 4.6 s | 39 s |
+| the same import again | 0.4 s | 1.3 s | 9.0 s |
+| `rollback` | 0.4 s | 1.8 s | 18 s |
+| an import over an earlier one, with every fact and claim changed since | 1.5 s | 10 s | 101 s |
+| `rollback` of both, the earlier one first | 0.8 s | 3.5 s | 32 s |
+| the longest another session was kept waiting | 0.3 s | 0.4 s | 2.1 s |
 
-- **Memory.** Each command of the large project was also run with its heap held to 512 MiB, and finished. The file is read
-  whole, which is why its size is limited before a byte of it is read.
+- **Memory.** Each command of the large project was also run with its heap held to 384 MiB, and finished; an import that
+  writes over all of an earlier one, and taking either of the two back, needed 768. The file is read whole, which is why
+  its size is limited before a byte of it is read.
 - **Another session goes on working meanwhile.** An import holds the project's store for one batch of 200 records at a
   time, never for all of them.
 - **What a room holds is bounded as well**: 65,536 claims and 256 gaps a project. An import that would not fit is refused

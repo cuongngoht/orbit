@@ -337,8 +337,12 @@ never by what the router made of it, and so is the rest of its answer: as if the
 - Bringing a record in costs one journal line and one file, and nothing that grows with the project. Four things did: every
   scope was hashed by listing the tree for it, every batch read the whole journal and listed the claims' folder, and every
   write took the lock all projects of the machine share. For 62,000 records that was 168 seconds in and 129 back out;
-  asked once each, it is 37 and 17. All four are in shared code, so `architecture ensure` and a question of the knowledge
+  asked once each, it is 39 and 18. All four are in shared code, so `architecture ensure` and a question of the knowledge
   room are quicker on a large project whether or not anything was ever imported.
+- Taking an import back asks of every record whether another import lies beneath it or above, so it reads the journals of
+  the others: once each, whatever the number of its batches, and its own not at all for that. Read again for every batch,
+  an import of 62,000 records could not be taken back: it ran out of memory. What is asked once a batch may cost what a
+  batch is, and never what the whole is.
 - A project's room holds 65,536 claims, where it held 4,096: a project's knowledge could not be carried whole otherwise. A
   question still reads the whole room, which at fifty thousand claims takes under a second, and no hook asks one. A
   project that needs more than this needs an index, not a larger number.

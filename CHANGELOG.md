@@ -69,7 +69,7 @@ who approved it, registrations, policies, credentials, sessions, absolute paths.
   or by `/orbit-transfer`.
 
 **Large projects.** Measured between two simulated computers (`test/perf/transfer.bench.mjs`): 62,000 records, 50,000 of
-them claims, are exported in 10 seconds, imported in 37 and taken back in 17. Four things were asked again for every
+them claims, are exported in 12 seconds, imported in 39 and taken back in 18. Four things were asked again for every
 batch or every record, and are asked once now: what a scope hashes to, a journal, the claims' folder, and the lock that
 all projects of a machine share. `architecture ensure` and a question of the knowledge room are quicker on a large
 project for it, whether or not anything was imported.

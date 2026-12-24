@@ -23,7 +23,7 @@ import { openPackage, opened, packageText, sealed, unsaid } from "./package.mjs"
 import { EXTENSION, LIMITS, NEVER, PLAINLY, TRANSFER } from "./vocab.mjs";
 
 export function atHome(world) {
-  if (!world.here) throw refused("NO_CHECKOUT", "a transfer moves what ONE project knows, and there is no Git checkout of one here — run it inside the project's checkout");
+  if (!world.here) throw refused("NO_CHECKOUT", "a transfer moves what ONE project knows, and no Git checkout of one can be seen here — run it inside the project's checkout, on a machine where `git` can be run");
   return world.here;
 }
 

@@ -490,7 +490,7 @@ A refusal says what is wrong, writes nothing, and where there is a way on it end
 
 | It says | Because | Do |
 | --- | --- | --- |
-| *there is no Git checkout of one here* | the command was run outside the project | run it inside its checkout |
+| *no Git checkout of one can be seen here* | the command was run outside the project, or `git` is not to be found: a desktop client may bring one of its own and keep it to itself | run it inside the project's checkout, with git installed |
 | *this package is not about this project, as far as anything here can tell* | it is a fork's, a repository with another address, or another project's: the sentence goes on to say which | run the line it prints, and read [whose project is it](#whose-project-is-it) |
 | *only a person can say that it is* · *only a person decides that* | an identity, or `--strategy=replace` | a person runs the printed line in a terminal of their own |
 | *--human needs a terminal a person is typing in* | an agent's shell has none, and neither has a pipe | the same |
@@ -528,7 +528,8 @@ the two match again.
 
 The feature ships with the plugin, from 0.7.0, on every host Orbit supports: Claude Code, Codex, Antigravity CLI and Grok
 Build all find the same skill and run the same command. A package made in one host opens in any other. Node.js 20 or
-newer; Windows, macOS and Linux. Paths in a package are repository paths with forward slashes, whichever system wrote it.
+newer, and `git`; Windows, macOS and Linux. Paths in a package are repository paths with forward slashes, whichever system
+wrote it.
 
 A package is read by the engine that has its format and its owners' schemas. A newer one is refused by its version, and
 never half-read. There is no conversion of older packages: Orbit reads the current format alone.

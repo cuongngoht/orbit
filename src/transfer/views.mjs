@@ -178,7 +178,7 @@ const UNWRITTEN = [
 ];
 
 const LOOKS = {
-  AWAY: () => "there is no Git checkout here, so this is about the file alone",
+  AWAY: () => "no Git checkout can be seen here, so this is about the file alone",
   LOOKED_AT: () => "nothing was written, and nothing was asked of anybody",
   PREVIEW: (x) => `nothing is written yet — this is ${x.plan}`,
   UNCHANGED: (x) => UNWRITTEN.find((u) => u.when(x)).says(x),

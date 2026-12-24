@@ -335,7 +335,7 @@ test("`inspect` says what a file is, whose it is and how it compares, and outsid
   assert.match(says, /NEXT +node <engine>\/cli\/transfer\.mjs import \/in\/project\.orbit\n/);
   const away = await asked(commandWorld(disk, { here: null }), "inspect", FILE);
   assert.deepEqual([away.answer.state, away.answer.project, away.answer.package.counts], ["AWAY", null, doc.manifest.counts]);
-  assert.match(away.says, /AWAY +there is no Git checkout here[^]*HOLDS[^]*architecture +2/);
+  assert.match(away.says, /AWAY +no Git checkout can be seen here[^]*HOLDS[^]*architecture +2/);
   given(disk, EVERYTHING, { file: "/in/again.orbit", at: "2026-12-22T09:00:00.000Z" });
   await asked(commandWorld(disk), "import", "/in/again.orbit", "--only=gaps,skills", "--apply");
   const { path } = (await asked(commandWorld(disk), "export", "--all", "--drafts", "--apply")).answer;

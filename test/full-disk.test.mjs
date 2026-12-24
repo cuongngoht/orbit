@@ -9,6 +9,7 @@ import { join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { Blocked, Refused, outcomeOf } from "../src/errors.mjs";
+import { sealed } from "./home.mjs";
 
 const ENGINE = fileURLToPath(new URL("..", import.meta.url));
 const FAKE = pathToFileURL(join(ENGINE, "test", "fakes", "full-disk.mjs")).href;
@@ -33,7 +34,7 @@ function checkoutIn(room) {
   mkdirSync(join(dir, "src"), { recursive: true });
   writeFileSync(join(dir, "src", "place.mjs"), "export const place = 1;\n");
   depending(room, 0);
-  for (const words of [["init", "-q"], ["add", "."], ["commit", "-q", "-m", "first"]]) execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@example.test", ...words], { cwd: dir, stdio: "ignore" });
+  for (const words of [["init", "-q"], ["add", "."], ["commit", "-q", "-m", "first"]]) execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@example.test", ...words], { cwd: dir, stdio: "ignore", env: sealed() });
 }
 
 const depending = (room, n) => writeFileSync(join(room, "checkout", "package.json"), JSON.stringify({ name: "orders", dependencies: { ledger: `1.0.${n}` } }));
@@ -41,7 +42,7 @@ const depending = (room, n) => writeFileSync(join(room, "checkout", "package.jso
 function ran(room, line, n, preload = []) {
   depending(room, n);
   const [name, ...args] = line.split(" ");
-  const env = { ...process.env, HOME: room, USERPROFILE: room, ORBIT_STORE_DIR: join(room, "store"), ORBIT_UI_TESTS: "" };
+  const env = sealed({ HOME: room, USERPROFILE: room, ORBIT_STORE_DIR: join(room, "store") });
   return spawnSync(process.execPath, [...preload, join(ENGINE, "cli", `${name}.mjs`), ...args], { cwd: join(room, "checkout"), encoding: "utf8", input: COMMANDS[line](n), env });
 }
 

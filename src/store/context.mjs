@@ -41,6 +41,10 @@ function writableContext(store, io, sink) {
 // The writers that make a file, each of which labels the store first.
 const preparedWriters = (target, prepare) => Object.fromEntries(["write", "append", "writePrivate"].map((name) => [name, (...args) => (prepare(), target[name](...args))]));
 
+// For a room whose writers take a turn before they write (src/store/lock.mjs): a turn begins by making the room's folder,
+// so the store is asked there, as before any file, whether it can be written to at all, and says so in its own words.
+export const askedFirst = ({ io, prepare }) => ({ ...io, ensureDir: (dir) => (prepare(), io.ensureDir(dir)) });
+
 function prepareStore(store, raw, target) {
   prepareRepository(store, raw);
   return stampStore(store, target);

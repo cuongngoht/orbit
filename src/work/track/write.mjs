@@ -16,7 +16,7 @@
 //   ctx.checkout      the checkout id · ctx.host the host's name
 //   ctx.requirementOf(ref)   { root, identity } when a requirement is kept for the item, else null (optional)
 //   ctx.observe(id)          { files, checks } as observed now, for a report's snapshot (optional)
-import { Refused } from "../../errors.mjs";
+import { Refused, outcomeOf } from "../../errors.mjs";
 import { quote } from "../../quote.mjs";
 import { PREFIX } from "../vocab.mjs";
 import { continuedWork, digestOf, itemWork, refOf, requestWork } from "./ids.mjs";
@@ -73,15 +73,20 @@ const targetOf = (ctx, spec) => REQUESTED.find((r) => r.when(ctx, spec)).run(ctx
 
 const createdRow = (ctx, target, spec) => ({ id: target.id, objective: objectiveOf(spec), root: target.requirement?.identity, by: "session", session: ctx.session ?? undefined, checkout: ctx.checkout, ref: spec.ref ? refOf(spec.ref) : undefined, mode: spec.mode === undefined ? "developer" : oneOf("--mode", MODES, spec.mode), at: ctx.now() });
 
+// Another session may have begun the same work in this very moment, and then it is there.
 function created(ctx, target, spec) {
   try {
     ctx.works.create(createdRow(ctx, target, spec));
     return true;
   } catch (e) {
     if (ctx.works.exists(target.id)) return false;
-    throw e;
+    throw inOneLine(e);
   }
 }
+
+// What the system keeps from being written holds nobody up from the request itself, and is one line. A full disk is said
+// as that where the command ends, and what is no answer of the system's is a defect and keeps its trace.
+const inOneLine = (e) => (e.syscall && outcomeOf(e) === e ? new Refused(e.message) : e);
 
 const ensured = (ctx, target, spec) => (ctx.works.exists(target.id) ? false : created(ctx, target, spec));
 

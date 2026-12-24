@@ -50,8 +50,9 @@ const readers = ({ there, unseen }, whenThere = readIf(there)) => ({
 });
 
 // What is not there is null, or an empty list -- and so is what went away between the look and the read: another session
-// let go of its lock, forgot a lesson, took an import back. Anything else the system says is said.
-const GONE = ["ENOENT", "ENOTDIR"];
+// let go of its lock, forgot a lesson, took an import back; and nothing goes by a name longer than one may be. Anything
+// else the system says is said.
+const GONE = ["ENOENT", "ENOTDIR", "ENAMETOOLONG"];
 
 const readIf = (there) => (path, look, none = null) => {
   try { return there(path) ? look() : none; }

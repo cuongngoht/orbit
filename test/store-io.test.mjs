@@ -64,13 +64,13 @@ test("a look the system refuses is nothing to most, and is said to whoever asked
   const room = mkdtempSync(join(tmpdir(), "orbit-io-"));
   t.after(() => rmSync(room, { recursive: true, force: true }));
   writeFileSync(join(room, "a-file"), "a record");
-  const [closed, nowhere, beneath] = [closedIn(room), ...["nowhere", "a-file"].map((name) => ({ file: join(room, name, "k-1.json"), folder: join(room, name, "facts") }))];
+  const [closed, nowhere, beneath, unnameable] = [closedIn(room), ...["nowhere", "a-file", "n".repeat(300)].map((name) => ({ file: join(room, name, "k-1.json"), folder: join(room, name, "facts") }))];
   for (const [name, look] of Object.entries(EVERY_LOOK)) {
     const nothing = look(realIo(), nowhere);
     assert.ok([null, false, 0].includes(nothing), name);
     assert.equal(look(realIo(), closed), nothing, name);
     assert.throws(() => look(realIo({ strict: true }), closed), { code: "ELOOP" }, name);
-    for (const missing of [nowhere, beneath]) assert.equal(look(realIo({ strict: true }), missing), nothing, name);
+    for (const missing of [nowhere, beneath, unnameable]) assert.equal(look(realIo({ strict: true }), missing), nothing, name);
   }
 });
 

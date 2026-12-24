@@ -347,6 +347,9 @@ for (const strategy of ["merge", "replace"]) {
       const status = await asked(commandWorld(disk), "status", id);
       assert.doesNotMatch(status.says, /not written(?!, as far as its journal says)/, `${kept} lines left`);
       assert.match(status.says, /importing the very same file again, with --apply, finishes it/);
+      const begun = copyOf(disk);
+      ownersOn(begun).t.append(id, "rollback-started", { door: "terminal" });
+      assert.doesNotMatch((await asked(commandWorld(begun), "status", id)).says, /not written(?!, as far as its journal says)/, `${kept} lines left, and a rollback that has looked at nothing yet`);
       const alone = copyOf(disk);
       bring(disk);
       assert.deepEqual([stands(disk), stagesIn(disk).length], [wanted, 2], `${kept} lines left, finished`);

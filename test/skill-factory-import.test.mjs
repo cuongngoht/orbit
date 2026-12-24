@@ -10,6 +10,7 @@ import { effectiveOf } from "../src/automation/settings.mjs";
 import { revisionOf } from "../src/portable.mjs";
 import { COMMANDS } from "../src/skill-factory/index.mjs";
 import { arrivingDraft, draftOf, importDraft, putBackDraft, registeredAt } from "../src/skill-factory/lifecycle.mjs";
+import { arrivedIn } from "../src/skill-factory/manifest.mjs";
 import { skillRows } from "../src/skill-factory/register.mjs";
 import { digestOf, filesIn } from "../src/skill-factory/store.mjs";
 import { realIo } from "../src/store/io.mjs";
@@ -164,6 +165,11 @@ test("a successor of it is this machine's own: a campaign evaluates it, so it ca
   f.status(PLAYBOOK_ID, "active");
   f.scaffoldSuccessor({ id: PLAYBOOK_ID, of: registered.pin, campaign: "imp-0123456789ab" });
   assert.equal(f.draftRows()[0].importedFrom, null);
+});
+
+test("which package it came in is repeated only in the words the door writes", () => {
+  assert.equal(arrivedIn({ importedFrom: PKG }), PKG);
+  for (const word of [[PKG], { toString: () => PKG }, `${PKG} and more`, undefined]) assert.equal(arrivedIn({ importedFrom: word }), null);
 });
 
 test("its text is there to be judged, as text and marked as another machine's", (t) => {

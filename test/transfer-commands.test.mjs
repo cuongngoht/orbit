@@ -135,6 +135,7 @@ test("what leaves and still names a record that was kept back is said, on the pr
   const both = await asked(world, "export", "--all", `--except=${back},${from}`, "--apply");
   assert.deepEqual([both.answer.named, /STILL NAMED/.test(both.says), disk.read(both.answer.path).includes(back)], [[], false, false]);
   assert.deepEqual((await asked(world, "export", "--all")).answer.named, []);
+  assert.deepEqual((await asked(world, "export", "--all", `--except=${PLAYBOOK_ID}`)).answer.named, [], "and never of one that leaves with what names it");
 });
 
 test("every record `list` names can be left out by that name, and a name that is nobody's is refused before anything is written", async () => {

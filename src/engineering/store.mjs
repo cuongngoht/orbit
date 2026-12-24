@@ -8,10 +8,11 @@
 // fact so two writers never meet and an unreadable one costs exactly one fact.
 import { Refused } from "../errors.mjs";
 import { join } from "node:path";
+import { inTurn } from "../memory/journal.mjs";
 import { blank, writeAtomic } from "../store/atomic.mjs";
 import { factFiles } from "../store/fact-room.mjs";
 import { appendLine, bytesIn } from "../store/lines.mjs";
-import { withLock } from "../store/lock.mjs";
+import { turnsIn } from "../store/lock.mjs";
 import { emptyModel, usableModel } from "./model.mjs";
 
 export const DIR = "engineering";
@@ -25,18 +26,17 @@ export const engineeringPaths = (root) => ({
   observations: join(root, DIR, "observations"),
 });
 
-export function createEngineering(root, io) {
-  const paths = engineeringPaths(root);
-  const c = { paths, io };
-  return { root, paths, host: io.host, ...factApi(c), ...stateApi(c), ...logApi(c), transact: (fn) => transact(c, fn) };
-}
+const BUSY = "another session is writing how this project builds code — try again in a moment";
 
 // Reconciliation reads a fact and writes it back, so two sessions reconciling
-// at once must take turns. The lock lives in `state/`, beside the model it
-// already guards; a store nobody has written yet has nothing to lock around.
-function transact(c, fn) {
-  c.io.ensureDir(c.paths.state);
-  return withLock(c.paths.state, fn, c.io);
+// at once must take turns, and one that lost its own writes nothing after it
+// (src/store/lock.mjs `turnsIn`). The lock lives in `state/`, beside the model it
+// already guards.
+export function createEngineering(root, io) {
+  const paths = engineeringPaths(root);
+  const { io: turning, transact, quiet } = turnsIn(paths.state, io, BUSY);
+  const c = { paths, io: turning, transact };
+  return { root, paths, host: io.host, transact, quiet, ...factApi(c), ...stateApi(c), ...logApi(c) };
 }
 
 function factApi(c) {
@@ -76,7 +76,7 @@ function saveModel(c, m) {
   readModel(c);
   const text = `${JSON.stringify(m, null, 2)}\n`;
   if (!c.io.exists(c.paths.model)) return writeAtomic(c.paths.model, text, c.io);
-  return withLock(c.paths.state, () => writeAtomic(c.paths.model, text, c.io), c.io);
+  return c.transact(() => writeAtomic(c.paths.model, text, c.io));
 }
 
 // `observations/` is the JOURNAL: one line per candidate reconciliation ever
@@ -86,19 +86,19 @@ function saveModel(c, m) {
 // to prove the two still agree. Sharded per host like the findings, so a
 // shared store never has two machines appending to one file.
 const logApi = (c) => ({
-  observations: () => readLines(c, c.paths.observations),
+  observations: () => readLines(c, c.paths.observations, inTurn),
   journal: (line) => journaled(c, line),
   journalBytes: () => bytesIn(c.io, c.paths.observations),
-  findings: () => readLines(c, c.paths.findings),
+  findings: () => readLines(c, c.paths.findings, (lines) => lines),
   addFinding: (f) => appendLine(c.io, join(c.paths.findings, `${c.io.host}.jsonl`), { at: c.io.now(), host: c.io.host, ...f }),
 });
 
 // A machine-written line, torn: dropped, and the file survives -- the opposite
 // rule from a fact, and opposite on purpose: what is safe to lose differs
-// because the data differs.
-function readLines(c, dir) {
+// because the data differs. `counted` is what of a whole file counts.
+function readLines(c, dir, counted) {
   const files = c.io.list(dir).filter((n) => n.endsWith(".jsonl"));
-  return files.flatMap((n) => String(c.io.read(join(dir, n)) ?? "").split("\n").filter(Boolean).map(parsed).filter(Boolean));
+  return files.flatMap((n) => counted(String(c.io.read(join(dir, n)) ?? "").split("\n").filter(Boolean).map(parsed).filter(Boolean)));
 }
 
 function parsed(text) {

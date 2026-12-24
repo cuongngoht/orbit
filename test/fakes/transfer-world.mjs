@@ -6,6 +6,8 @@
 //                                 every one after that: a dead process releases no lock and tidies nothing. Every process
 //                                 has a pid of its own
 //   sleepyOn(disk, { at, run })   one that sleeps right before its `at`-th write, while `run` happens
+//   dozingOn(disk, { at, run })   one that sleeps right before its `at`-th look at whose turn it is -> { io, life }, with how
+//                                 often it looked
 //   fullOn(disk, { at, lasts })   one whose disk has no room left at its `at`-th write, for `lasts` of them: what takes no
 //                                 room still works, and of what did take some, the part that fitted is there
 //   ownersOn(io, opts)            { providers, t, stands() }: every provider and the transfers room, built the way a new
@@ -30,6 +32,7 @@ import { byId } from "../../src/portable.mjs";
 import { readOnlyIo } from "../../src/store/guard.mjs";
 import { blank } from "../../src/store/atomic.mjs";
 import { realIo } from "../../src/store/io.mjs";
+import { OWNER } from "../../src/store/lock.mjs";
 import { COMMANDS } from "../../src/transfer/index.mjs";
 import { entryOf, opened, packageText, sealed } from "../../src/transfer/package.mjs";
 import { providersOf } from "../../src/transfer/providers.mjs";
@@ -87,6 +90,16 @@ export function sleepyOn(disk, { at, run }) {
     return io[name](...args);
   };
   return { ...io, ...Object.fromEntries(WRITES.map((name) => [name, waits(name)])) };
+}
+
+// Between such a look and the one call it is for there is nothing left to find out by: `sleepyOn` is that moment.
+export function dozingOn(disk, { at, run }) {
+  const life = { looks: 0 };
+  const read = (path) => {
+    if (path.endsWith(OWNER) && (life.looks += 1) === at) run();
+    return disk.read(path);
+  };
+  return { life, io: { ...processOn(disk).io, read } };
 }
 
 // What needs room on a disk, and what is there of it when there was not enough. A full disk still renames and removes, and

@@ -158,7 +158,7 @@ const landing = (step, by) => candidateOf({ ...step.value, evidence: theirs(step
 const wroteBy = (by) => ({ operation: by.operation, made: (step) => makeClaim(carriedIn(landing(step, by), step.image ?? null), { now: () => by.now }) });
 
 function written(ctx, steps, by) {
-  const decided = ingest(ctx, steps.map((s) => landing(s, by)), { operation: by.operation, expected: new Map(steps.map((s) => [s.id, s.before])) });
+  const decided = ingest(ctx, steps.map((s) => landing(s, by)), { operation: by.operation, still: by.still, expected: new Map(steps.map((s) => [s.id, s.before])) });
   return accounted(memoryOf(ctx.know), steps, decided.map((d) => d.claim), wroteBy(by));
 }
 
@@ -167,8 +167,8 @@ function written(ctx, steps, by) {
 // The gaps a package told of went before its claims did. One a run HERE has since read off those claims was no part of the
 // import, and rests on nothing once they are gone, so whoever keeps the gaps is told which are.
 function takenBack(ctx, steps, by) {
-  const done = withdraw(ctx, steps, { operation: by.operation });
+  const done = withdraw(ctx, steps, { operation: by.operation, still: by.still });
   const gone = done.filter((d) => d.reverted && !ctx.know.has(d.id)).map((d) => d.id);
-  if (gone.length) unfounded(ctx, gone, { at: ctx.now(), reason: by.package });
+  if (gone.length) unfounded(ctx, gone, { at: ctx.now(), reason: by.package, still: by.still });
   return done;
 }

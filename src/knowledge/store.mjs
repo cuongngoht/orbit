@@ -23,10 +23,11 @@
 // only ever READ here. Nothing in this file writes into a repository.
 import { Refused } from "../errors.mjs";
 import { join } from "node:path";
+import { inTurn } from "../memory/journal.mjs";
 import { blank, writeAtomic } from "../store/atomic.mjs";
 import { readState, writeState } from "../store/control.mjs";
 import { appendLine, bytesIn } from "../store/lines.mjs";
-import { withLock } from "../store/lock.mjs";
+import { turnsIn } from "../store/lock.mjs";
 import { CLAIM_VERSION, emptyModel, usableModel } from "./model.mjs";
 
 export const DIR = "knowledge";
@@ -49,17 +50,18 @@ export const organizationPaths = (storeBase) => ({
   claims: join(storeBase, "organization", "knowledge", "claims"),
 });
 
-export function createKnowledge(root, io) {
-  const paths = knowledgePaths(root);
-  const c = { paths, io };
-  return { root, paths, host: io.host, ...claimApi(c), ...stateApi(c), ...logApi(c), ...opportunityApi(c), transact: (fn) => transact(c, fn) };
-}
+const BUSY = "another session is writing what is known of this project — try again in a moment";
 
 // Reconciliation reads a claim and writes it back, so two sessions recording at
-// once take turns. The lock lives in state/, beside the model it guards.
-function transact(c, fn) {
-  c.io.ensureDir(c.paths.state);
-  return withLock(c.paths.state, fn, c.io);
+// once take turns, and one that lost its own writes nothing after it
+// (src/store/lock.mjs `turnsIn`). The lock lives in state/, beside the model it
+// guards. `io` is what a turn is asked for through: a transfer keeps the words of
+// another machine in vocabulary/ in the same turns.
+export function createKnowledge(root, io) {
+  const paths = knowledgePaths(root);
+  const { io: turning, transact, quiet } = turnsIn(paths.state, io, BUSY);
+  const c = { paths, io: turning };
+  return { root, paths, io: turning, host: io.host, transact, quiet, ...claimApi(c), ...stateApi(c), ...logApi(c), ...opportunityApi(c) };
 }
 
 const claimFile = (c, id) => join(c.paths.claims, `${id}.json`);
@@ -111,22 +113,22 @@ function readModel(c) {
 
 // The journal and the findings: appended, sharded per host so a shared store
 // never has two machines writing one file, and read back as one list -- a torn
-// line dropped, the file kept.
+// line dropped, the file kept, and of a journal only the lines written in turn.
 const logApi = (c) => ({
   journal: (line) => journaled(c, line),
-  journalLines: () => readLines(c, c.paths.journal),
+  journalLines: () => readLines(c, c.paths.journal, inTurn),
   journalBytes: () => bytesIn(c.io, c.paths.journal),
   addFinding: (f) => appendLine(c.io, join(c.paths.findings, `${hostFile(c)}.jsonl`), { at: c.io.now(), host: c.io.host, ...f }),
-  findings: () => readLines(c, c.paths.findings),
+  findings: () => readLines(c, c.paths.findings, (lines) => lines),
 });
 
 const hostFile = (c) => String(c.io.host ?? "host").replace(/[^A-Za-z0-9._-]/g, "_");
 
 const journaled = (c, line) => appendLine(c.io, join(c.paths.journal, `${hostFile(c)}.jsonl`), line);
 
-function readLines(c, dir) {
+function readLines(c, dir, counted) {
   const files = c.io.list(dir).filter((n) => n.endsWith(".jsonl")).sort();
-  return files.flatMap((n) => String(c.io.read(join(dir, n)) ?? "").split("\n").filter(Boolean).map(parsed).filter(Boolean));
+  return files.flatMap((n) => counted(String(c.io.read(join(dir, n)) ?? "").split("\n").filter(Boolean).map(parsed).filter(Boolean)));
 }
 
 const opportunityFile = (c, id) => join(c.paths.opportunities, `${id}.json`);

@@ -74,7 +74,7 @@ const arriving = (ctx) => ({
   recover: (ids) => recover(ctx, ids),
   images: (ids) => imagesOf(ids, ctx.eng.find, revision),
   verify: (steps, by) => standing(memoryOf(ctx.eng), steps, wroteBy(by)),
-  revert: (steps, by) => withdraw(ctx, steps, { operation: by.operation }),
+  revert: (steps, by) => withdraw(ctx, steps, { operation: by.operation, still: by.still }),
 });
 
 // The candidate contract as the engine's own door holds it: a strength only a person or a gate buys is what the OTHER
@@ -139,4 +139,4 @@ function written(ctx, steps, by) {
   return accounted(memoryOf(ctx.eng), steps, steps.map((s) => facts.get(s.id) ?? null), wroteBy(by));
 }
 
-const brought = (ctx, steps, by, opts) => (steps.length ? ingest(ctx, steps.map((s) => landing(s, by)), { operation: by.operation, ...opts }).map((d, i) => [steps[i].id, d.fact]) : []);
+const brought = (ctx, steps, by, opts) => (steps.length ? ingest(ctx, steps.map((s) => landing(s, by)), { operation: by.operation, still: by.still, ...opts }).map((d, i) => [steps[i].id, d.fact]) : []);

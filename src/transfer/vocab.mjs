@@ -4,6 +4,9 @@ export const FORMAT = "orbit-transfer";
 export const FORMAT_VERSION = 1;
 export const EXTENSION = ".orbit";
 
+// What the name of a file ends in that is being written, and is no package yet.
+export const UNDONE = ".new";
+
 // Explicit, and checked before anything is read, parsed or walked. Generous for a real project -- ten thousand facts
 // and fifty thousand claims fit with room to spare -- and finite, because the file is somebody else's.
 export const LIMITS = Object.freeze({ packageBytes: 128 * 1024 * 1024, entryBytes: 256 * 1024, entries: 200000, categories: 64, depth: 16, pathLength: 1024, batch: 200 });

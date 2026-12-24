@@ -220,8 +220,11 @@ const DONE = { add: "added", refresh: "refreshed", unite: "kept beside the local
 
 const wroteOf = (c) => Object.entries(c.wrote).map(([action, n]) => `${many(n)} ${DONE[action]}`).join(", ");
 
-// How many were read back is what an import ended with, and says nothing any more once something of it was taken back.
-const readBack = (c) => (c.stood && !c.undone && !c.stayed.length ? ` — ${many(c.stood)} read back` : "");
+// How many were read back is what an import ended with, and says nothing any more once something of it was taken back. One
+// that was finished a day after it had stopped may find that somebody here has changed, or forgotten, what it had brought.
+const readBack = (c) => (c.stood === null || c.undone || c.stayed.length ? "" : ` — ${many(c.stood)} read back${c.stood < total(c.wrote) ? ", and the rest was changed or taken away here since" : ""}`);
+
+const total = (counts) => Object.values(counts).reduce((n, count) => n + count, 0);
 
 const wroteLines = (came) => block("WROTE", came.filter((c) => Object.keys(c.wrote).length).map((c) => `${c.title}: ${wroteOf(c)}${readBack(c)}`));
 

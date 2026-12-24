@@ -50,6 +50,12 @@ test("a draft is scaffolded under the policy, written only by put, and never off
   assert.throws(() => f.put({ id: "nobody-drafted", name: "SKILL.md", text: GOOD }), (e) => e.code === "SF_NO_DRAFT");
 });
 
+test("text for a draft where no playbook was ever drafted is refused, and makes no room for one", (t) => {
+  const { root, f } = world(t);
+  assert.throws(() => f.put({ id: PLAYBOOK_ID, name: "SKILL.md", text: GOOD }), (e) => e.code === "SF_NO_DRAFT");
+  assert.equal(existsSync(join(root, "generated-skills")), false);
+});
+
 test("register: verified, stamped by the engine, pinned, the draft gone; the same files again are REUSED", async (t) => {
   const { root, f } = world(t, { reuseFirst: false });
   const d = await drafted(f);

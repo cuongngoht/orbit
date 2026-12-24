@@ -221,6 +221,43 @@ test("a package that cannot be written whole, or listed as written, is not writt
   }
 });
 
+// What another session does between an export's look at the place it writes to and its turn to write there.
+const meanwhile = (world, does) => ((met) => ({ met, world: { ...world, writes: async () => ((met.answer ??= await does(world)), world.writes()) } }))({});
+
+const everyFileOf = (disk) => [...disk.files.keys()].filter((f) => /^\/out\/|\/transfers\//.test(f) && !f.endsWith("/journal.jsonl"));
+
+test("34: the same exported twice at once is one file and one line of the history: whoever comes second finds it there, and says so", async () => {
+  for (const words of [["export", "--all", "--apply"], ["export", "--all", "--output=/out/mine.orbit", "--apply"]]) {
+    const disk = taught();
+    disk.ensureDir("/out");
+    const { met, world } = meanwhile(commandWorld(disk), (w) => run(w, ...words).then((r) => r.answer));
+    const { answer } = await asked(world, ...words);
+    assert.deepEqual([met.answer.state, answer.state, answer.path], ["WRITTEN", "UNCHANGED", met.answer.path]);
+    assert.deepEqual(everyFileOf(disk), [met.answer.path]);
+    assert.equal(ownersOn(disk).t.list().length, 1);
+  }
+});
+
+test("34: what has been put in an export's place since it looked is never written over: somebody's file, or another package", async () => {
+  const put = { "somebody's file": (w) => w.files.write("/out/mine.orbit", "somebody's own"), "another package": (w) => run(w, "export", "--only=knowledge", "--output=/out/mine.orbit", "--apply") };
+  for (const [what, does] of Object.entries(put)) {
+    const disk = taught();
+    disk.ensureDir("/out");
+    const { met, world } = meanwhile(commandWorld(disk), async (w) => (await does(w), w.files.read("/out/mine.orbit")));
+    assert.equal((await refusal(world, "export", "--all", "--output=/out/mine.orbit", "--apply")).code, "OUTPUT_EXISTS", what);
+    assert.deepEqual([disk.read("/out/mine.orbit"), everyFileOf(disk)], [met.answer, ["/out/mine.orbit"]], what);
+  }
+});
+
+test("33: what a killed export was still writing is no package, is listed nowhere, and is swept away by the next import", async () => {
+  const cut = await stoppedWhere(taught(), ["export", "--all", "--apply"], (w) => w.files.list("/store/transfers/packages").some((name) => name.endsWith(".new")));
+  assert.equal(cut.list("/store/transfers/packages").length, 1);
+  assert.match((await asked(commandWorld(cut), "history")).says, /none yet/);
+  given(cut);
+  await asked(commandWorld(cut), "import", FILE, "--apply");
+  assert.deepEqual(cut.list("/store/transfers/packages"), []);
+});
+
 test("40: a branch somebody named after themselves stays, and the commit says which tree this was", async () => {
   const branched = (branch) => commandWorld(taught(), { here: { identity: { bound: REMOTE, remote: REMOTE, lineage: [], commit: "abcdef1".padEnd(40, "0"), branch } }, names: (value) => JSON.stringify(value ?? "").includes("alice") });
   const sentFrom = async (branch) => ((world) => run(world, "export", "--all", "--apply").then(({ answer }) => JSON.parse(world.files.read(answer.path)).project))(branched(branch));

@@ -22,7 +22,9 @@
 // earlier. A writer whose word is worth LESS than what may be there -- what
 // another machine read (0.7.0, ADR 0066) -- has to look first and write only over
 // what it saw, so it does both in one turn (`transact`), and whoever writes a
-// fact it might look at takes a turn as well (`saveAll`).
+// fact it might look at takes a turn as well (`saveAll`). A turn can be lost, and
+// a writer that slept through its own writes nothing after it (src/store/lock.mjs
+// `turnsIn`).
 //
 // `facts/` is what a person opens. `state/` is bookkeeping -- which commit the
 // last scan saw, what each scope hashed to then -- and is never projected
@@ -31,31 +33,23 @@ import { Refused } from "../errors.mjs";
 import { inPieces } from "../grouped.mjs";
 import { join } from "node:path";
 import { blank, writeAtomic } from "./atomic.mjs";
-import { withLock } from "./lock.mjs";
+import { turnsIn } from "./lock.mjs";
+
+const BUSY = "another session is writing what is known about this project — try again in a moment";
 
 // `paths` is { facts, state, model, findings }; `empty(now)` is a fresh state and
 // `usable(raw)` says { model, why } of one read from disk.
 export function createFactRoom({ paths, io, empty, usable }) {
-  const c = { paths, io, empty, usable };
-  return { paths, host: io.host, ...factFiles(c), ...turnsOf(c), ...stateApi(c), ...logApi(c) };
+  const { io: turning, transact, quiet } = turnsIn(paths.state, io, BUSY);
+  const c = { paths, io: turning, transact, empty, usable };
+  return { paths, host: io.host, transact, quiet, ...factFiles(c), saveAll: (facts) => savedAll(c, facts), ...stateApi(c), ...logApi(c) };
 }
-
-const BUSY = "another session is writing what is known about this project — try again in a moment";
 
 // A first scan of a large project finds thousands. Written in one turn they would hold everybody else up for seconds; in
 // this many a turn they take no longer, and nobody waits for more than a tenth of one.
 const IN_ONE_TURN = 200;
 
-const turnsOf = (c) => ({
-  transact: (fn) => transact(c, fn),
-  saveAll: (facts) => inPieces(facts, IN_ONE_TURN).forEach((piece) => transact(c, () => piece.forEach((fact) => saveFact(c, fact)))),
-});
-
-// Never around `setModel`, which takes this same turn for itself.
-function transact(c, fn) {
-  c.io.ensureDir(c.paths.state);
-  return withLock(c.paths.state, fn, c.io, BUSY);
-}
+const savedAll = (c, facts) => inPieces(facts, IN_ONE_TURN).forEach((piece) => c.transact(() => piece.forEach((fact) => saveFact(c, fact))));
 
 // `c` is { paths: { facts }, io }.
 export const factFiles = (c) => ({
@@ -135,12 +129,13 @@ function judged(c, raw) {
 // The first write has nothing to coordinate with -- there is no store yet, so
 // there is no other writer inside it and no directory for a lock to live in.
 // Every write after that takes the lock, because the model is read-modify-write:
-// two scans that both read before either wrote would lose one scan's scopes.
+// two scans that both read before either wrote would lose one scan's scopes. So
+// it is never asked for inside a turn somebody has already taken.
 function saveModel(c, model) {
   readModel(c);
   const text = `${JSON.stringify(model, null, 2)}\n`;
   if (!c.io.exists(c.paths.model)) return writeAtomic(c.paths.model, text, c.io);
-  return withLock(c.paths.state, () => writeAtomic(c.paths.model, text, c.io), c.io, BUSY);
+  return c.transact(() => writeAtomic(c.paths.model, text, c.io));
 }
 
 const logApi = (c) => ({

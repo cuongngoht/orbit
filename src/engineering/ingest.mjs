@@ -42,11 +42,12 @@ import { evidenceOf } from "../memory/evidence.mjs";
 export const memoryOf = (eng) => ({ find: eng.find, has: eng.has, revision, reading: () => readOnce(eng, "observations", "factId") });
 
 // opts: { seenBy, human, operation } and, from a transfer, `expected` (a map from fact id to the revision a plan saw,
-// null where nothing stood): a fact that is no longer what the plan saw is left alone.
+// null where nothing stood: a fact that is no longer what the plan saw is left alone) and `still`, asked once the room's
+// turn is taken (src/store/lock.mjs).
 export function ingest(ctx, candidates, opts = {}) {
   const seenBy = opts.seenBy ?? ctx.seenBy ?? { host: ctx.eng.host, at: ctx.now() };
   const stamps = stampsFor(ctx, candidates);
-  return ctx.eng.transact(() => batch(ctx, candidates.map(worded), seenBy, stamps, opts));
+  return ctx.eng.transact(() => batch(ctx, candidates.map(worded), seenBy, stamps, opts), opts.still);
 }
 
 // Returns the fact AS SAVED -- id, stamps and masking applied -- so what a
@@ -182,7 +183,7 @@ export const recover = (ctx, ids) => ctx.eng.transact(() => ((locked) => ids.for
 // steps: [{ id, after (the revision the import left), image (what stood before, or null) }]
 export function withdraw(ctx, steps, opts = {}) {
   const at = ctx.now();
-  return ctx.eng.transact(() => ((locked) => steps.map((s) => withdrawn(locked, s, { ...opts, at })))(reading(ctx)));
+  return ctx.eng.transact(() => ((locked) => steps.map((s) => withdrawn(locked, s, { ...opts, at })))(reading(ctx)), opts.still);
 }
 
 function withdrawn(ctx, step, opts) {

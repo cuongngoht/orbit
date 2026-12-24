@@ -3,10 +3,12 @@ import { test } from 'node:test';
 import { reconcile } from '../src/engineering/reconcile.mjs';
 import { evidenceOf } from '../src/memory/evidence.mjs';
 import { hostSession } from '../src/memory/session.mjs';
-import { replayed } from '../src/engineering/replay.mjs';
+import { compared, replayed } from '../src/engineering/replay.mjs';
 import { ingest } from '../src/engineering/ingest.mjs';
 import { createEngineering } from '../src/engineering/store.mjs';
+import { createKnowledge } from '../src/knowledge/store.mjs';
 import { readOnce } from '../src/memory/journal.mjs';
+import { STALE_MS, TurnLost } from '../src/store/lock.mjs';
 import { fakeIo } from './fakes/io.mjs';
 const candidate = { kind: 'pattern', key: 'port-boundary', statement: 'Use a port', strength: 'observed', scope: ['src/ports'], evidence: ['src/ports/index.mjs'], source: 'source' };
 const seen = (domain, id) => ({ host: 'machine', at: '2026-09-27T00:00:00Z', session: hostSession(domain, id) });
@@ -127,4 +129,34 @@ test('a line nobody here can read is refused each time it is met, and never only
   const before = [...disk.files];
   for (const _ of [1, 2, 3]) assert.throws(() => here.practise('b'), /Unsupported memory journal version/);
   assert.deepEqual([...disk.files], before, 'and nothing is written beside it');
+});
+// A LINE WRITTEN OUT OF TURN (0.7.0). Every line takes the next number while its session holds the lock, so down the file of
+// one machine they only grow -- and one that does not was added by a session that had been held up until the lock was
+// another's. What another MACHINE wrote is in a file of its own, and its numbers say nothing about this one's.
+test('of the file of one machine only the lines written in turn count, and what another machine wrote is measured by its own', () => {
+  for (const [room, field, make, read] of [['engineering/observations', 'factId', createEngineering, 'observations'], ['knowledge/journal', 'claimId', createKnowledge, 'journalLines']]) {
+    const io = fakeIo();
+    const kept = (name, lines) => io.write(`/store/${room}/${name}.jsonl`, lines.map(([sequence, outcome]) => `${JSON.stringify({ v: 3, [field]: 'a', outcome, sequence })}\n`).join(''));
+    kept('laptop-a', [[1, 'new'], [4, 'confirm'], [3, 'late'], [4, 'late'], [5, 'confirm']]);
+    kept('laptop-b', [[2, 'confirm'], [3, 'confirm']]);
+    assert.deepEqual(make('/store', io)[read]().map((l) => [l.sequence, l.outcome]), [[1, 'new'], [4, 'confirm'], [5, 'confirm'], [2, 'confirm'], [3, 'confirm']], room);
+  }
+});
+test('a session held up as it adds its line loses that line with its turn: the store and the journal end where the others left them, and it can say it again', () => {
+  const disk = fakeIo({ nowMs: 1_000_000 });
+  const asleep = { yet: false };
+  const source = { commit: () => 'commit', fingerprints: (scopes) => Object.fromEntries(scopes.map((s) => [s, { hash: 'same', dirty: 0 }])) };
+  const session = (id, io = disk) => ((eng) => ({ eng, practise: () => ingest({ eng, now: disk.now, source }, [candidate], { seenBy: seen('codex', id) }) }))(createEngineering('/store', { ...io, pid: id }));
+  const heldUp = (path, text) => {
+    if (!asleep.yet) (asleep.yet = true, disk.state.nowMs += STALE_MS + 1, session('c').practise());
+    return disk.append(path, text);
+  };
+  const { eng } = session('a');
+  const sessions = () => [eng.all()[0].support.sessions, compared(eng.all(), eng.observations()).map((r) => r.state)];
+  session('a').practise();
+  const late = session('b', { ...disk, append: heldUp });
+  assert.throws(() => late.practise(), TurnLost);
+  assert.deepEqual(sessions(), [2, ['same']], 'what the first and the third said');
+  late.practise();
+  assert.deepEqual(sessions(), [3, ['same']]);
 });

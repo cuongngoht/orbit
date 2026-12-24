@@ -15,6 +15,7 @@ import { join } from "node:path";
 import { Refused } from "../errors.mjs";
 import { canonicalJson, sha } from "../hash.mjs";
 import { contained } from "../project/boundary.mjs";
+import { turnsIn } from "../store/lock.mjs";
 import { CANDIDATES_DIR, DIR, ID, MANIFEST, SIDECAR, SUCCESSION } from "./vocab.mjs";
 
 export const REGISTRY_SCHEMA = 2;
@@ -43,11 +44,16 @@ const contentOf = (f) => (f.name === MANIFEST ? canonicalJson(Object.fromEntries
 
 export const digestOf = (files) => sha(files.filter((f) => f.kind === "file").map((f) => `${f.name}\n${contentOf(f)}`).join("\n----\n"));
 
-export function createGeneratedSkills(storeRoot, io) {
+const BUSY = "another session is registering a playbook for this project — try again in a moment";
+
+// `io` is what everything here is written through, and `transact` what every write is made in: one that lost its turn to
+// another session writes nothing after it (src/store/lock.mjs `turnsIn`).
+export function createGeneratedSkills(storeRoot, disk) {
   const room = join(storeRoot, DIR);
   const inRoom = (...parts) => contained(room, join(room, ...parts));
+  const { io, transact } = turnsIn(room, disk, BUSY);
   const paths = { room, registry: join(room, "registry.json"), drafts: join(room, "drafts"), versions: join(room, ".versions"), archived: join(room, "archived"), candidates: join(room, CANDIDATES_DIR) };
-  return { io, paths, inRoom, draftDir: (id) => inRoom("drafts", checkedId(id)), dirOf: (id) => inRoom(checkedId(id)), versionDir: (id, version, digest) => inRoom(".versions", checkedId(id), `${version}-${digest.slice(0, 8)}`), archivedDir: (id, version, digest) => inRoom("archived", checkedId(id), `${version}-${digest.slice(0, 8)}`), candidatesOf: (id) => inRoom(CANDIDATES_DIR, checkedId(id)), candidateDir: (id, version, digest) => inRoom(CANDIDATES_DIR, checkedId(id), `${version}-${digest.slice(0, 8)}`), registry: () => registryRows(io, paths.registry), saveRegistry: (rows) => io.write(paths.registry, `${JSON.stringify({ schema: REGISTRY_SCHEMA, skills: rows }, null, 2)}\n`), sidecar: (id) => parsed(io.read(join(inRoom(checkedId(id)), SIDECAR))), drafts: () => io.list(paths.drafts).filter((n) => ID.test(n)) };
+  return { io, transact, paths, inRoom, draftDir: (id) => inRoom("drafts", checkedId(id)), dirOf: (id) => inRoom(checkedId(id)), versionDir: (id, version, digest) => inRoom(".versions", checkedId(id), `${version}-${digest.slice(0, 8)}`), archivedDir: (id, version, digest) => inRoom("archived", checkedId(id), `${version}-${digest.slice(0, 8)}`), candidatesOf: (id) => inRoom(CANDIDATES_DIR, checkedId(id)), candidateDir: (id, version, digest) => inRoom(CANDIDATES_DIR, checkedId(id), `${version}-${digest.slice(0, 8)}`), registry: () => registryRows(io, paths.registry), saveRegistry: (rows) => io.write(paths.registry, `${JSON.stringify({ schema: REGISTRY_SCHEMA, skills: rows }, null, 2)}\n`), sidecar: (id) => parsed(io.read(join(inRoom(checkedId(id)), SIDECAR))), drafts: () => io.list(paths.drafts).filter((n) => ID.test(n)) };
 }
 
 function registryRows(io, file) {

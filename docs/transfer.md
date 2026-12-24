@@ -344,7 +344,16 @@ node <plugin-root>/cli/transfer.mjs rollback <trf-…>              # or take ba
 ```
 
 What the machine itself refuses, such as a full disk or a folder a sandbox keeps closed, ends as BLOCKED (3) in one line,
-and under it are the same two ways on: make room, then run one of them. An export that cannot be finished leaves no file.
+and under it are the same two ways on: make room, then run one of them. An export that cannot be finished leaves no file,
+and one that was killed at most a half-written one, whose name ends in `.new` and which nothing reads as a package: in
+Orbit's own folder the next import clears it away, beside an `--output` of yours you may delete it.
+
+**Other sessions may go on working here** while an import or a rollback runs. What one of them records in the meantime
+stands: it is left alone, and named. That holds for a computer that was closed in the middle and opened an hour later as
+well. The import finds out that others have had their turn before it writes anything more, and goes on from what is there
+by then. (Stopped for a minute or longer in the very instant between asking and writing, it can still write that one
+record; [the decision](adr/0066-what-a-project-learned-travels-and-what-a-machine-or-a-person-decided-stays.md#one-order-lets-it-be-finished-or-taken-back)
+says why no more can be promised.)
 
 Until one of the two is done, no other import starts. Importing the very same file again finishes it too, and is the way
 where the import's own copy of the package is gone. **Taking it back takes its journal and nothing else**: so where its

@@ -16,6 +16,8 @@ const api = (kept, buried, state) => ({
   has: (id) => kept.has(id),
   save: (l) => saved(kept, l),
   remove: (id) => kept.delete(id),
+  transact: (fn, still) => (still?.(), fn()),
+  quiet: () => null,
   tombstones: () => buried,
   addTombstone: (t) => buried.push({ at: "2026-09-20T00:00:00.000Z", ...t }),
   ...control(state),

@@ -15,7 +15,8 @@ import { indexText, recall as recalled } from "../src/learn/recall.mjs";
 import { recommendationsFor } from "../src/learn/recommend.mjs";
 import { lessonsTransfer, machinesOf } from "../src/learn/transfer.mjs";
 import { lessons, recall, why } from "../src/learn/views/lessons.mjs";
-import { remember } from "../src/learn/views/write.mjs";
+import { accept } from "../src/learn/views/decide.mjs";
+import { forget, remember } from "../src/learn/views/write.mjs";
 import { hostNames } from "../src/portable.mjs";
 import { suggestionsFrom } from "../src/qa/suggest.mjs";
 import { namesThisMachine } from "../src/transfer/guard.mjs";
@@ -294,6 +295,57 @@ test("35, 36: taken back, each stands as it did before -- and one a person or a 
   const undone = Object.fromEntries(second.undo().map((r) => [r.id, r.reverted ?? r.kept]));
   assert.deepEqual([undone[said().id], /^it was changed here after the import/.test(undone[saw().id])], [true, true]);
   assert.equal(b.learn.find(saw().id).state, "validated");
+});
+
+// ---- while another session has its say ---------------------------------------------------------------------------------------
+
+// Every way a lesson is written here but by an import: what somebody asks for, and the port they ask it of.
+const WRITERS = {
+  remember: (ctx) => remember(ctx, ["case:place-order", "Seed the ledger, then wait"]),
+  forget: (ctx) => forget(ctx, [saw().id]),
+  accept: (ctx) => accept(ctx, [recommendationsFor(saw())[0].id]),
+  analyse: (ctx) => promote(ctx.learn, [seenHere()], { head: HEAD }),
+};
+
+// Another session does something in the moment between this one's look and its turn.
+const meanwhile = (b, does) => ({ ...b.ctx, learn: { ...b.learn, transact: (fn, still) => (does(), b.learn.transact(fn, still)) } });
+
+const quietly = (run) => ((met) => (printed(() => { met.answer = run(); }), met.answer))({});
+
+test("34: whoever writes a lesson waits for the session that is writing them, and is told of it", () => {
+  for (const [name, writes] of Object.entries(WRITERS)) {
+    const b = computer({ host: "laptop-b", kept: [saw()] });
+    b.io.mkdir(join(b.learn.paths.state, ".lock"));
+    const before = contents(b);
+    assert.throws(() => quietly(() => writes(b.ctx)), /another session is writing this project's lessons/, name);
+    assert.equal(contents(b), before, name);
+  }
+});
+
+test("34, 36: what is decided about a lesson is decided on what stands there when its turn has come", () => {
+  const newer = saw({ statement: "place-order stops at step 3 since the ledger moved" });
+  const changed = (writes) => ((b) => (quietly(() => writes(meanwhile(b, () => b.learn.save(newer)))), b.learn))(computer({ host: "laptop-b", kept: [saw()] }));
+  assert.equal(changed(WRITERS.forget).tombstones()[0].fp, tombstoneFor(newer).fp, "what is forgotten is what was there to be forgotten");
+  assert.deepEqual(((l) => [l.statement, l.decisions.length])(changed(WRITERS.accept).find(saw().id)), [newer.statement, 1], "a decision takes nothing back");
+});
+
+test("34, 36: a lesson that is gone by then is not brought back by a word about it, nor by an analysis that had begun", () => {
+  for (const name of ["forget", "accept"]) {
+    const b = computer({ host: "laptop-b", kept: [saw()] });
+    assert.throws(() => quietly(() => WRITERS[name](meanwhile(b, () => b.learn.remove(saw().id)))), /no (lesson|recommendation) "/, name);
+    assert.deepEqual([b.learn.has(saw().id), b.learn.tombstones()], [false, []], name);
+  }
+  const b = computer({ host: "laptop-b", kept: [saw()] });
+  const { written, suppressed } = WRITERS.analyse(meanwhile(b, () => quietly(() => forget(b.ctx, [saw().id, "--forever"]))));
+  assert.deepEqual([written, suppressed.map((s) => s.id), b.learn.has(saw().id)], [[], [saw().id], false]);
+});
+
+test("whoever has nothing to write takes no turn, and leaves no room where there was none", () => {
+  const b = computer({ host: "laptop-b" });
+  promote(b.learn, [seenHere({ for: 1, sessions: ["run:a"] })], { head: HEAD });
+  promote(b.learn, [seenHere()], { head: HEAD, dry: true });
+  for (const name of ["forget", "accept"]) assert.throws(() => WRITERS[name](b.ctx), /no (lesson|recommendation) "/, name);
+  assert.deepEqual([...b.io.files.keys(), ...b.io.dirs], [], "one session is no lesson, a dry run writes none, and what is not there is neither forgotten nor accepted");
 });
 
 // ---- what a package may not say -------------------------------------------------------------------------------------------

@@ -166,16 +166,18 @@ Registering a playbook that arrived never activates it, even where the machine a
 A preview is the whole of an import but its writes, decided by the same code, under an id over the file, the project, the
 request and the revision of every local record it stands on. `--apply --plan=<id>` refuses when any of it moved
 (`STALE_PLAN`). An apply without one makes its own. Either way each record is written only while what stands there is
-still what the plan saw: one that moved in between is left as it is, and named.
+still what the plan saw: one that moved in between is left as it is, and named. A session that was held up between that
+look and its write is told before it writes ([below](#one-order-lets-it-be-finished-or-taken-back)).
 
 ### One order lets it be finished, or taken back
 
 An import is a journal in `<store>/transfers/<trf-id>/`. Each batch is: *intent*, naming every record of it with what
 stood there before; the writes, each through its owner's door and only while its record is still what the plan saw;
 *done*, with what each was left as. A process that dies anywhere leaves a journal that says which batch was open, and the
-records say which of it was written: running it again reads those back and writes the rest. Two sessions share one import,
-and one that slept through its own lock finds out from the journal's length (`test/transfer-transaction.test.mjs`, which
-kills an import after every single write it makes, and half-way through each line it appends).
+records say which of it was written: running it again reads those back and writes the rest. Two sessions may share one
+import: whichever has its turn reads the lines the other has added since, and goes on from there
+(`test/transfer-transaction.test.mjs`, which kills an import after every single write it makes, and half-way through each
+line it appends).
 
 Knowledge and engineering keep a journal of their own, written before the record is. So an owner may be asked to finish
 what its journal already says (`recover`) before anything is read back or withdrawn: otherwise a process that died
@@ -184,7 +186,7 @@ between the two, and was then rolled back, would leave a decision the next sessi
 A rollback is the same order backwards, and touches only a record that is still exactly as the import left it. It
 withdraws records from use; it does not erase the owners' append-only history.
 
-Four things about it were wrong at first, and an independent reading found all four:
+Several things about it were wrong at first, and independent readings found them:
 
 - **Going back needs no file but the journal.** It used to need the plan too, so one damaged file kept an unfinished import
   from being finished *and* from being taken back, and with it every later import from beginning. Going on still needs the
@@ -205,6 +207,21 @@ Four things about it were wrong at first, and an independent reading found all f
   it again (`origin` on a gap means that its reasons are, word for word, what a package said). And a need that rests on a
   claim which is gone goes too, so the gap closes by the engine's own existing move, `stale`, unless something else
   implies it or a person has decided about it.
+- **Whoever was held up is told before it writes.** A lock here is a lease: nobody can ask a session whether it is alive,
+  so a lock older than a minute is taken for a dead one's and goes to the next. But a laptop that was closed goes on where
+  it was, and so does a program that was stopped. An import that woke up had compared its records before it slept, and
+  wrote over what a person had recorded in the meantime; a rollback took away all that a later import had brought. So a
+  turn can be lost, and whoever has one asks for it right before each thing it writes, and once more as it ends
+  (`turnsIn`, `src/store/lock.mjs`). A transfer that lost one lets the owner's journal be put right, and does that batch
+  again on what is true by then. The same turn is what every other writer of these rooms takes, the lessons' among them,
+  which had none: `learn forget` and an import could write one file at the same moment, and a lesson somebody forgot
+  between the two halves of an import came back with the second.
+  What is left is the instant between that look and the one call it is for. No file system writes *if* something else is
+  still so, and a process held up for a minute exactly there writes, or takes away, one record. Knowledge and engineering
+  lose not even that: a line of theirs that was written out of turn is known by its number, says nothing, and the next
+  writer puts the record back (`inTurn`, `src/memory/journal.mjs`). Held by putting a session to sleep before every look
+  at the lock, and in the instant after each, while others record, forget, finish, take back and import again
+  (`test/transfer-turns.test.mjs`).
 - **What the machine refuses is said, never thrown.** A full disk ended an import in a stack trace, left half a package on
   the very disk that had no room for it, and a lock nobody had signed: the next session waited ten seconds and was told of
   another one that did not exist. It is BLOCKED now, in one line that names no folder, with the way on under it; what could
@@ -228,10 +245,10 @@ Four things about it were wrong at first, and an independent reading found all f
   short. Held by letting another session finish its import between any two reads of every command, and comparing what is
   said with what was true at each of its writes (`test/transfer-commands.test.mjs`).
 
-A second reading found the fifth, which is what the other four had taken for granted: **a journal was believed for what it
-did not say.** One that had lost its last lines said of records that stood that they were not written, and a rollback then
-left them for good. A process that dies leaves every line it wrote; a power cut takes the end of a file, whole records of
-the last seconds and the text of new files, in no order. So:
+One of them is what the others had taken for granted: **a journal was believed for what it did not say.** One that had
+lost its last lines said of records that stood that they were not written, and a rollback then left them for good. A
+process that dies leaves every line it wrote; a power cut takes the end of a file, whole records of the last seconds and
+the text of new files, in no order. So:
 
 - what is written ahead is flushed ahead: the plan and the package before there is a transfer, each batch's *intent* before
   its first record, the line that says an import is over before its copy of the package goes. A file is found by its name,

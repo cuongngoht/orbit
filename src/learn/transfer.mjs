@@ -102,10 +102,11 @@ const arriving = (c) => ({
   has: (id) => c.learn.has(id),
   compare: (entries) => compared(c, entries),
   plan: (row, action) => DECLINES[action]?.(row) ?? null,
-  apply: (steps, by) => steps.map((s) => written(c, s, by)),
+  apply: (steps, by) => c.learn.transact(() => ((forgotten) => steps.map((s) => written(c, s, by, forgotten)))(c.learn.tombstones()), by.still),
+  recover: () => c.learn.quiet(),
   images: (ids) => imagesOf(ids, (id) => here(c, id)),
   verify: (steps, by) => steps.map((s) => stood(s, here(c, s.id), by)),
-  revert: (steps) => steps.map((s) => leftAlone(here(c, s.id), s) ?? putBack(c, s)),
+  revert: (steps, by) => c.learn.transact(() => steps.map((s) => leftAlone(here(c, s.id), s) ?? putBack(c, s)), by.still),
 });
 
 // The file a lesson came from is where it is kept, and no part of it.
@@ -179,7 +180,11 @@ const SAYS = {
 };
 
 // Forgetting is a person's, and a package carries no run that could bring the lesson back.
-const forgottenHere = (found, e, w) => (!found.held && !found.damaged && suppressed({ ...e.value, id: e.id }, w.forgotten).yes ? { state: "LOCAL_NEWER", says: "it was forgotten here, and that stands" } : null);
+const isForgotten = ({ id, value }, tombstones) => suppressed({ ...value, id }, tombstones).yes;
+
+const STAYS_FORGOTTEN = "it was forgotten here, and that stands";
+
+const forgottenHere = (found, e, w) => (!found.held && !found.damaged && isForgotten(e, w.forgotten) ? { state: "LOCAL_NEWER", says: STAYS_FORGOTTEN } : null);
 
 // What this room will not do about a lesson, and why; an action it takes says nothing.
 const DECLINES = {
@@ -195,10 +200,20 @@ const UNSEEN = "whether it holds here, and why it happened there — what showed
 
 const landed = (step, by) => makeLesson({ ...Object.fromEntries(Object.keys(LESSON).map((k) => [k, step.value[k]])), id: step.id, because: BROUGHT, evidence: { sessions: [], runs: [], notes: [], missing: [UNSEEN] }, fe_commit: step.origin.commit ?? null, at: by.now, origin: originOf(step.origin, by.package) });
 
-// A file under its name that nothing here can read is somebody's to look at, and stood there for nobody's plan.
-function written(c, step, by) {
+// Why one is left alone that the plan meant to write, in order. A file under its name that nothing here can read is
+// somebody's to look at, and stood there for nobody's plan. And that nothing stands there is no leave to write where
+// somebody has forgotten it since: an import that was cut short may have brought it before, and finishing that one is no
+// second word on it.
+const LEFT = [
+  { when: (local, step) => revisionOf(local) !== step.before, says: MOVED },
+  { when: (local, step, c) => local === null && c.learn.has(step.id), says: MOVED },
+  { when: (local, step, c, forgotten) => local === null && isForgotten(step, forgotten), says: STAYS_FORGOTTEN },
+];
+
+function written(c, step, by, forgotten) {
   const local = here(c, step.id);
-  if (revisionOf(local) !== step.before || (local === null && c.learn.has(step.id))) return { id: step.id, kept: MOVED };
+  const left = LEFT.find((l) => l.when(local, step, c, forgotten));
+  if (left) return { id: step.id, kept: left.says };
   c.learn.save(landed(step, by));
   return { id: step.id, after: revisionOf(here(c, step.id)) };
 }

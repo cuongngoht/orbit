@@ -13,6 +13,12 @@
 // RECORDED with whose it was. A lock that silently disappears teaches nobody
 // anything the next time it happens.
 //
+// Its age is all that says so, and a process that is only held up -- stopped, on a
+// closed laptop, waiting for a disk -- looks dead by it too. It goes on where it
+// was when it wakes, over whatever has been written since, unless it asks. So a
+// room whose writers look before they write takes its turns through `turnsIn`,
+// which asks for them: is this turn still mine, right before each thing written.
+//
 // What this cannot do: a store on a synced folder (OneDrive, Dropbox, iCloud) is
 // eventually consistent, so two machines can both see no lock and both take it.
 // Saying so is the honest answer; store.mjs points ORBIT_LEARN_DIR at a local disk
@@ -20,6 +26,7 @@
 import { randomUUID } from "node:crypto";
 import { dirname, join } from "node:path";
 import { Blocked } from "../errors.mjs";
+import { isTemporary } from "./atomic.mjs";
 
 export const LOCK = ".lock";
 export const OWNER = "owner.json";
@@ -52,6 +59,64 @@ export async function withLockAsync(dir, fn, io, busy) {
     release(lock, io, token);
   }
 }
+
+// ---- a turn somebody can lose (0.7.0, ADR 0066) -------------------------------------------------------------------------
+//
+//   turnsIn(dir, io, busy) -> { io, through(disk), transact(fn, still), mine(), quiet() }
+//
+// `io` is what a room writes through: while one of its turns is being taken, everything it changes that anybody else could
+// come upon is asked for first, and a turn that has gone to another session ends there, in TurnLost, with nothing more
+// written. What stays possible is a process held up in the very instant between that look and the one call it was for. So
+// it is asked once more when the turn ends, and where such a call fails, because the other session has cleared away what it
+// was to be done to: whoever lost a turn is told, even at its last word. `through` makes the same of another io, for what is
+// written in such a turn somewhere else than in its room.
+//
+// `still` is asked once the turn is taken: it is the `mine` of another turn, which this one is taken inside of and rests
+// on. From there on nobody else can write in this room, whatever becomes of the other.
+//
+// `quiet` is for whoever is about to go by what stands in a room: when it returns, every turn that was being taken there
+// is over, or will write nothing more. Where there is no room there is nobody to wait for, and none is made.
+export class TurnLost extends Blocked {}
+
+const LOST = "this was held up for so long that another session took its turn, so nothing more was written — try again";
+
+export function turnsIn(dir, io, busy) {
+  const turn = { lock: join(dir, LOCK), token: null };
+  const mine = () => stillHeld(turn, io);
+  const transact = (fn, still) => taken(turn, { dir, io, busy }, () => (still?.(), ((answer) => (mine(), answer))(fn())));
+  const through = (disk) => ({ ...disk, ...asking(disk, mine) });
+  return { io: through(io), through, mine, transact, quiet: () => (io.exists(dir) ? transact(() => null) : null) };
+}
+
+function taken(turn, { dir, io, busy }, fn) {
+  io.ensureDir(dir);
+  turn.token = acquire(turn.lock, io, busy);
+  try { return fn(); }
+  finally { ended(turn, io); }
+}
+
+function ended(turn, io) {
+  release(turn.lock, io, turn.token);
+  turn.token = null;
+}
+
+function stillHeld({ lock, token }, io) {
+  if (token !== null && ownerOf(lock, io)?.token !== token) throw new TurnLost(LOST);
+}
+
+// What changes something others see, or makes sure of it, and which of its arguments says where. A name only this process
+// ever uses is nobody else's to come upon.
+const ASKED_FOR = { write: 0, writePrivate: 0, append: 0, flush: 0, copy: 1, rename: 1, remove: 0, removeFile: 0 };
+
+const asking = (io, mine) => Object.fromEntries(Object.entries(ASKED_FOR).filter(([name]) => io[name]).map(([name, at]) => [name, (...args) => (isTemporary(args[at], io) ? io[name](...args) : whileMine(mine, () => io[name](...args)))]));
+
+function whileMine(mine, does) {
+  mine();
+  try { return does(); }
+  catch (e) { throw (mine(), e); }
+}
+
+// ---- the lock itself ------------------------------------------------------------------------------------------------------
 
 function acquire(lock, io, busy) {
   for (const [attempt, wait] of (io.backoff ?? BACKOFF).entries()) {

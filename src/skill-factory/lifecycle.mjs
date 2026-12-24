@@ -45,11 +45,10 @@
 // -- and never stored: a phase that could disagree with its files would be a second truth.
 import { randomUUID } from "node:crypto";
 import { join } from "node:path";
-import { Blocked, Refused } from "../errors.mjs";
+import { Refused } from "../errors.mjs";
 import { canonicalJson, sha } from "../hash.mjs";
 import { MOVED, leastFirst, leftAlone, revisionOf } from "../portable.mjs";
 import { moveRetried } from "../store/atomic.mjs";
-import { withLock } from "../store/lock.mjs";
 import { shapeOf, shapeRow } from "./gap.mjs";
 import { STAMPED, arrivedIn } from "./manifest.mjs";
 import { allowed, activationOf } from "./policy.mjs";
@@ -60,7 +59,7 @@ import { parsedWorkflow, workflowFindings } from "./workflow.mjs";
 
 const refused = (code, say) => Object.assign(new Refused(`${code}: ${say}`), { code });
 
-const locked = (store, fn) => (store.io.ensureDir(store.paths.room), withLock(store.paths.room, () => (mended(store), fn()), store.io, "another session is registering a playbook for this project — try again in a moment"));
+const locked = (store, fn, still) => store.transact(() => (mended(store), fn()), still);
 
 const parsed = (text) => {
   try { return JSON.parse(text); }
@@ -116,11 +115,18 @@ const NAME = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}\.md$/;
 // A playbook file a host may put: its .md text, or -- since 0.0.4 -- the one workflow.json the engine runs.
 export const puttable = (name) => NAME.test(name) || name === WORKFLOW_FILE;
 
-// p: { id, name, text, needs? } -- the playbook's text, and the needs it declares when the host knows them.
+// p: { id, name, text, needs? } -- the playbook's text, and the needs it declares when the host knows them. Whether there
+// is a draft is asked once this has its turn: one that an import had moved aside is in its place again by then.
 export function put(store, p) {
   if (!puttable(p.name)) throw refused("SF_FILE_NAME", `${p.name} is not a playbook file: a .md name or ${WORKFLOW_FILE}, no directory`);
-  if (!store.io.exists(join(store.draftDir(p.id), MANIFEST))) throw refused("SF_NO_DRAFT", `${p.id} has no draft — a coordinated workflow's propose-skill step scaffolds one`);
-  return locked(store, () => written(store, p));
+  if (!store.io.exists(store.paths.room)) throw undrafted(p.id);
+  return locked(store, () => (drafting(store, p.id), written(store, p)));
+}
+
+const undrafted = (id) => refused("SF_NO_DRAFT", `${id} has no draft — a coordinated workflow's propose-skill step scaffolds one`);
+
+function drafting(store, id) {
+  if (!hasDraft(store, id)) throw undrafted(id);
 }
 
 // New text is not what the last refusal was about: its findings go (the attempts it spent stay counted), and the
@@ -671,8 +677,9 @@ function mended(store) {
   for (const { mark, id } of left.filter((x) => ID.test(x.id.replace(ONE_SWAP, "")))) SETTLES[mark](store, id);
 }
 
-// The same for whoever has to LOOK before it writes: a draft that is aside stands nowhere, and is not gone.
-export const settleDrafts = (store) => (store.io.exists(store.paths.drafts) ? locked(store, () => null) : null);
+// The same for whoever has to LOOK before it writes: a draft that is aside stands nowhere, and is not gone. Whoever was
+// writing one is through with it by then, or writes nothing more of it.
+export const settleDrafts = (store) => (store.io.exists(store.paths.room) ? locked(store, () => null) : null);
 
 // What a draft holds, to the letter, or null when there is none: what a swap is made against, and what taking an import
 // back puts there again. Reads only.
@@ -693,10 +700,11 @@ export function draftTextOf(store, id, printable) {
 export const registeredAt = (store, id) => revisionOf(entryOf(store, id));
 
 // d: { manifest, files: [{ name, text }], from: <pkg-…>, before: the revision of the draft the caller read, registered: what
-// registeredAt answered it } -> { id, after } | { id, kept }
-export function importDraft(store, id, d) {
+// registeredAt answered it } -> { id, after } | { id, kept }. `still` is asked once the turn is this one's: what the caller
+// decided this under (src/store/lock.mjs).
+export function importDraft(store, id, d, still) {
   if (d.files.some((f) => !puttable(f.name))) throw refused("SF_FILE_NAME", `${id} brings a file that is no playbook file: a .md name or ${WORKFLOW_FILE}, no directory`);
-  return locked(store, () => (registeredAt(store, id) === d.registered ? swapped(store, id, d.before, arrivingDraft(d).files) : { id, kept: MOVED }));
+  return locked(store, () => (registeredAt(store, id) === d.registered ? swapped(store, id, d.before, arrivingDraft(d).files) : { id, kept: MOVED }), still);
 }
 
 // What `importDraft` writes, in the shape `draftOf` reads it back: whether an import still stands is one comparison, and
@@ -704,7 +712,7 @@ export function importDraft(store, id, d) {
 export const arrivingDraft = (d) => ({ files: [{ name: MANIFEST, text: json({ ...d.manifest, importedFrom: d.from }) }, ...d.files].map((f) => ({ name: f.name, kind: "file", text: f.text })).sort(leastFirst((f) => f.name)) });
 
 // s: { image: what draftOf answered before the import, after: the revision the import left } -> { id, reverted } | { id, kept }
-export const putBackDraft = (store, id, s) => locked(store, () => leftAlone(draftOf(store, id), { id, ...s }) ?? putBack(store, id, s));
+export const putBackDraft = (store, id, s, still) => locked(store, () => leftAlone(draftOf(store, id), { id, ...s }) ?? putBack(store, id, s), still);
 
 const putBack = (store, id, { image, after }) => ((went) => (went.kept ? went : { id, reverted: true }))(swapped(store, id, after, image?.files ?? null));
 
@@ -742,8 +750,7 @@ function cleared(store, dir, id) {
   store.io.remove(out);
 }
 
-// What stepped aside comes back at once when what was to replace it cannot be put there: another program holds it open,
-// or this session slept through its own lock and the next one has cleared what it had staged.
+// What stepped aside comes back at once when what was to replace it cannot be put there: another program holds it open.
 function landed(store, id, staged) {
   try { return moveRetried(staged, store.draftDir(id), store.io); }
   catch (e) {
@@ -753,24 +760,15 @@ function landed(store, id, staged) {
 }
 
 // The attempts a draft spent stay counted whatever its text becomes, and what its last refusal said was about other text:
-// the rule a `put` keeps. Read back before anything steps aside for it: of what a session was staging when it fell asleep,
-// the next one leaves nothing, and what it writes after waking is only the rest. And each file is on the disk itself, and
-// so is its name, before the folder of them takes its place: a playbook is several, and a power cut would leave some.
+// the rule a `put` keeps. And each file is on the disk itself, and so is its name, before the folder of them takes its
+// place: a playbook is several, and a power cut would leave some.
 function stagedAt(store, id, dir, files) {
   const spent = attemptsOf(store, id).n ?? 0;
-  try { laidDown(store.io, dir, files, spent); }
-  catch (e) { throw e.code === "ENOENT" ? overtaken() : e; }
-  if (revisionOf(heldIn(store, dir)) !== revisionOf({ files })) throw overtaken();
+  for (const f of files) store.io.write(join(dir, f.name), f.text);
+  if (spent) store.io.write(join(dir, ATTEMPTS), json({ n: spent }));
+  for (const name of store.io.list(dir)) store.io.flush(join(dir, name));
+  store.io.flush(dir);
 }
-
-function laidDown(io, dir, files, spent) {
-  for (const f of files) io.write(join(dir, f.name), f.text);
-  if (spent) io.write(join(dir, ATTEMPTS), json({ n: spent }));
-  for (const name of io.list(dir)) io.flush(join(dir, name));
-  io.flush(dir);
-}
-
-const overtaken = () => new Blocked("another session went on with this project's playbook drafts while this one was held up — try again");
 
 // Every version of a playbook kept beside the one in place -- set aside, archived, or waiting to be evaluated -- with the
 // digest it was registered under and the package it came in, when it came in one. Reads only.

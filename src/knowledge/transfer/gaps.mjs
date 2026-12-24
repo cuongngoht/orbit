@@ -106,9 +106,10 @@ const arriving = (ctx) => ({
   compare: (entries) => ((answers) => entries.map((e) => rowOf(e, ctx.know.opportunity(e.id), answers.get(e.value.capability))))(answeredHere(ctx, entries)),
   plan: (row, action) => DECLINES[action]?.(row) ?? null,
   apply: (steps, by) => bringIn(ctx, steps.map((s) => landing(s, by)), runOf(by)),
+  recover: () => ctx.know.quiet(),
   images: (ids) => imagesOf(ids, ctx.know.opportunity, revision),
   verify: (steps, by) => steps.map((s) => stood(s, ctx.know.opportunity(s.id), by)),
-  revert: (steps) => takeBack(ctx, steps),
+  revert: (steps, by) => takeBack(ctx, steps, by.still),
 });
 
 // What this machine's own resolver says about each capability, asked once whatever their number. It answers so many at a
@@ -147,6 +148,6 @@ const DECLINES = {
 
 const landing = (step, by) => ({ ...step, origin: originOf(step.origin, by.package) });
 
-const runOf = (by) => ({ at: by.now, reason: by.package });
+const runOf = (by) => ({ at: by.now, reason: by.package, still: by.still });
 
 const stood = (step, here, by) => ({ id: step.id, revision: revision(here), stands: revision(here) === revision(broughtOver(step.image, landing(step, by), runOf(by))) });

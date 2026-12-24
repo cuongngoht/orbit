@@ -180,7 +180,7 @@ export const revision = (doc) => revisionOf(doc, VOLATILE);
 // steps: [{ id, action, value: { capability, needs }, remedy (this machine's own answer to it), origin (as it is kept
 // here), before }] -> { id, after } or { id, kept }
 export function bringIn(ctx, steps, run) {
-  return ctx.know.transact(() => broughtIn(ctx, steps.map((s) => ({ step: s, here: ctx.know.opportunity(s.id) })), run));
+  return ctx.know.transact(() => broughtIn(ctx, steps.map((s) => ({ step: s, here: ctx.know.opportunity(s.id) })), run), run.still);
 }
 
 function broughtIn(ctx, found, run) {
@@ -190,8 +190,8 @@ function broughtIn(ctx, found, run) {
 }
 
 // And taken back, only while it is what that import left (src/portable.mjs).
-export function takeBack(ctx, steps) {
-  return ctx.know.transact(() => steps.map((s) => leftAlone(ctx.know.opportunity(s.id), s, VOLATILE) ?? putBack(ctx, s)));
+export function takeBack(ctx, steps, still) {
+  return ctx.know.transact(() => steps.map((s) => leftAlone(ctx.know.opportunity(s.id), s, VOLATILE) ?? putBack(ctx, s)), still);
 }
 
 function putBack(ctx, { id, image }) {
@@ -207,7 +207,7 @@ export function unfounded(ctx, gone, run) {
   const lost = new Set(gone);
   const restsOnOne = (need) => (need.because ?? []).some((id) => lost.has(id));
   const open = () => ctx.know.opportunities().filter((d) => UNSETTLED.includes(d.state) && !isImported(d));
-  return ctx.know.transact(() => settle(ctx, open().map((d) => without(d, restsOnOne, entry(run, "stale", "transfer", run.reason))).filter(Boolean)));
+  return ctx.know.transact(() => settle(ctx, open().map((d) => without(d, restsOnOne, entry(run, "stale", "transfer", run.reason))).filter(Boolean)), run.still);
 }
 
 // Every gap that is found, decided or brought is written here, and only this

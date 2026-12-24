@@ -249,7 +249,7 @@ const arriving = (c) => ({
   has: (id) => c.store.drafts().includes(id) || listOf(c.store).some((r) => r.id === id && !r.archived),
   compare: (entries, doc) => ((w) => entries.map((e) => rowOf(c, e, w)))(worldOf(c, entries, doc)),
   plan: (r, action, asked = {}) => (asked.reuse && !r.holds ? "another project's playbook comes in only when it holds to the whole contract here, and everything it needs is provided" : DECLINES[action]?.(r) ?? null),
-  apply: (steps, by) => steps.map((s) => importDraft(c.store, s.id, { manifest: s.value.manifest, files: s.value.files, from: by.package, before: s.before, registered: s.registered })),
+  apply: (steps, by) => steps.map((s) => importDraft(c.store, s.id, { manifest: s.value.manifest, files: s.value.files, from: by.package, before: s.before, registered: s.registered }, by.still)),
   recover: () => settleDrafts(c.store),
   images: (ids) => (settleDrafts(c.store), imagesOf(ids, (id) => draftOf(c.store, id))),
   verify: (steps, by) => steps.map((s) => ((now) => ({ id: s.id, revision: now, stands: now === revisionOf(arrived(s.value, by.package)) }))(revisionOf(draftOf(c.store, s.id)))),
@@ -326,7 +326,7 @@ const tookIt = (c, id, pkg) => [...c.store.registry().filter((r) => r.id === id)
 
 function reverted(c, step, by) {
   if (tookIt(c, step.id, by.package)) return { id: step.id, kept: "it was registered here since, so what becomes of it is a person's to say in Orbit Control" };
-  return putBackDraft(c.store, step.id, { image: step.image, after: step.after });
+  return putBackDraft(c.store, step.id, { image: step.image, after: step.after }, by.still);
 }
 
 // The draft as it LANDED, held to the whole contract here once more, and what it waits for.

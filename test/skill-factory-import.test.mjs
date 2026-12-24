@@ -7,6 +7,7 @@ import { mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync } from "nod
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { effectiveOf } from "../src/automation/settings.mjs";
+import { Blocked } from "../src/errors.mjs";
 import { revisionOf } from "../src/portable.mjs";
 import { COMMANDS } from "../src/skill-factory/index.mjs";
 import { arrivingDraft, draftOf, importDraft, putBackDraft, registeredAt, settleDrafts } from "../src/skill-factory/lifecycle.mjs";
@@ -246,19 +247,18 @@ function dyingAt(n) {
 }
 
 // The next session, minutes later: the lock the dead one left is stale by then, and is broken as any other.
-function nextSession(w) {
-  rmSync(join(w.root, "generated-skills", ".lock"), { recursive: true, force: true });
-  importDraft(w.f.store, "another-playbook", { ...arriving(w.f.store), before: "nothing-like-it", registered: null });
-}
+const next = (does) => (w) => (rmSync(join(w.root, "generated-skills", ".lock"), { recursive: true, force: true }), does(w));
+
+const nextSession = next((w) => importDraft(w.f.store, "another-playbook", { ...arriving(w.f.store), before: "nothing-like-it", registered: null }));
 
 // Every moment a session could die at, each in a world of its own, until one is reached that it survives.
-async function atEveryDeath(t, arranged, act, check) {
+async function atEveryDeath(t, arranged, act, check, goesOn = nextSession) {
   for (let n = 0; ; n += 1) {
     const w = world(t);
     const before = await arranged(w);
     const { io, at } = dyingAt(n);
     const died = await Promise.resolve().then(() => act(w.opened(io), before)).then(() => false, (e) => (at.left === 0 ? true : Promise.reject(e)));
-    nextSession(w);
+    goesOn(w);
     check(w, before, n);
     if (!died) return n;
   }
@@ -275,6 +275,15 @@ test("33: whenever a session dies while a draft is swapped, one whole draft stan
   });
   assert.ok(deaths > 6, `only ${deaths} moments were tried`);
   assert.equal(seen.size, 2, "both the draft that was there and the one that came were seen to survive");
+});
+
+test("33: whenever a session dies while a draft is swapped, a host that goes on writing its text finds the draft: one that had stepped aside is not gone", async (t) => {
+  const writes = next(({ f }) => f.put({ id: PLAYBOOK_ID, name: "notes.md", text: "# Notes\n" }));
+  await atEveryDeath(t, async ({ f }) => (await written(f), arriving(f.store)), (f, d) => importDraft(f.store, PLAYBOOK_ID, d), ({ f, root }, d, n) => {
+    assert.ok([GOOD, THEIRS].includes(textOf(f.store)), `after ${n} write(s)`);
+    assert.deepEqual(draftOf(f.store, PLAYBOOK_ID).files.map((x) => x.name), ["SKILL.md", "manifest.json", "notes.md"]);
+    assert.deepEqual(drafts(root), [PLAYBOOK_ID], `after ${n} write(s)`);
+  }, writes);
 });
 
 test("33: whenever a session dies while a first draft lands, the whole of it is there afterwards, or none of it", async (t) => {
@@ -327,7 +336,7 @@ test("34: a session that wakes after another has gone on without it puts nothing
     const [asked, others] = [arriving(w.f.store, mine), arriving(w.f.store)];
     const { io, at } = asleepAt(n, () => (rmSync(join(w.root, "generated-skills", ".lock"), { recursive: true, force: true }), importDraft(w.f.store, PLAYBOOK_ID, others)));
     try { importDraft(w.opened(io).store, PLAYBOOK_ID, asked); }
-    catch (e) { assert.equal(e.constructor.name, "Blocked", e.stack); }
+    catch (e) { assert.ok(e instanceof Blocked, e.stack); }
     slept = at.left < 0;
     nextSession(w);
     const stands = [asked, others].findIndex((d) => revisionOf(arrivingDraft(d)) === revisionOf(draftOf(w.f.store, PLAYBOOK_ID)));

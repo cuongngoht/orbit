@@ -62,6 +62,17 @@ function appended(port, x, line) {
   indexed(x, line);
 }
 
+// One machine's file as it counts. Every line takes the next number while its session holds the lock, so down a file they only
+// grow -- and one that does not was added by a session that had been held up until its turn was another's (src/store/lock.mjs).
+// It was decided without what stands above it, so it says nothing: to whoever writes next, or to a replay.
+export const inTurn = (lines) => lines.filter(grows({ top: 0 }));
+
+const grows = (seen) => (line) => {
+  const late = line.sequence <= seen.top;
+  if (!late) seen.top = line.sequence ?? seen.top;
+  return !late;
+};
+
 const JOURNAL_FIELDS = ["v", "at", "factId", "claimId", "candidate", "seenBy", "human", "commit", "outcome", "evidence", "sequence", "result", "operation", "stamp"];
 
 export function currentJournal(lines) {

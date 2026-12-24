@@ -67,10 +67,11 @@ const arriving = (ctx) => ({
   has: (id) => ctx.parts.relation(id) !== null,
   compare: (entries) => compared(ctx, entries, () => ctx.know.all()),
   plan: (row, action) => DECLINES[action]?.(row) ?? null,
-  apply: (steps, by) => ctx.know.transact(() => steps.map((s) => written(ctx, s, by))),
+  apply: (steps, by) => ctx.know.transact(() => steps.map((s) => written(ctx, s, by)), by.still),
+  recover: () => ctx.know.quiet(),
   images: (ids) => imagesOf(ids, (id) => fileOf(ctx, id)),
   verify: (steps, by) => steps.map((s) => stood(s, fileOf(ctx, s.id), by)),
-  revert: (steps) => ctx.know.transact(() => steps.map((s) => leftAlone(fileOf(ctx, s.id), s) ?? putBack(ctx, s))),
+  revert: (steps, by) => ctx.know.transact(() => steps.map((s) => leftAlone(fileOf(ctx, s.id), s) ?? putBack(ctx, s)), by.still),
 });
 
 const pathOf = (ctx, id) => join(ctx.know.paths.vocabulary, broughtFile(id));
@@ -135,7 +136,8 @@ const DOC = "Declared on another machine and brought here by a transfer. A file 
 
 const landed = (step, by) => ({ schema: VOCABULARY_SCHEMA, doc: DOC, origin: originOf(step.origin, by.package), relations: [step.value] });
 
-const saved = (ctx, id, doc) => writeAtomic(pathOf(ctx, id), `${JSON.stringify(doc, null, 2)}\n`, ctx.io, false);
+// Through the room's own turns, like every other thing that is written there.
+const saved = (ctx, id, doc) => writeAtomic(pathOf(ctx, id), `${JSON.stringify(doc, null, 2)}\n`, ctx.know.io, false);
 
 function written(ctx, step, by) {
   if (revisionOf(fileOf(ctx, step.id)) !== step.before) return { id: step.id, kept: MOVED };
@@ -147,6 +149,6 @@ const stood = (step, here, by) => ({ id: step.id, revision: revisionOf(here), st
 
 function putBack(ctx, { id, image }) {
   if (image) saved(ctx, id, image);
-  if (!image) ctx.io.removeFile(pathOf(ctx, id));
+  if (!image) ctx.know.io.removeFile(pathOf(ctx, id));
   return { id, reverted: true };
 }

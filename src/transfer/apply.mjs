@@ -28,13 +28,16 @@
 // file of a transfer, damaged, is ever what keeps somebody from being rid of it: where one is, a record nothing left can
 // tell for the import's own is kept, and named.
 //
-// Two sessions that run the same import share it: each batch is one session's, whichever comes to it first. A session
-// that slept through its own lock is the hard case, because it goes on writing when it wakes. How long the journal is
-// says so: longer than what this session read of it and wrote to it, it is read again before anything more is said, and
-// what was written into a transfer that has meanwhile been taken back is taken out by whoever wrote it.
+// Two sessions that run the same import share it: each batch is one session's, whichever comes to it first. One that was
+// held up for so long that its lock was taken for a dead one's writes nothing more in the turn it had (src/store/lock.mjs):
+// what it decided there was about a store that is another session's by now. An owner asks for THIS turn too, once it has
+// its own, and lets whoever is still writing in its room come to an end before what stands there is gone by. So a turn that
+// was lost is begun again, on what the journal and the store say by then -- and what was written in the very instant it was
+// lost, into a transfer that has meanwhile been taken back, is taken out by whoever wrote it.
 import { randomUUID } from "node:crypto";
 import { Blocked } from "../errors.mjs";
 import { inPieces } from "../grouped.mjs";
+import { TurnLost } from "../store/lock.mjs";
 import { beneath, sayingSo } from "./beneath.mjs";
 import { refused } from "./guard.mjs";
 import { categoryOf, folded, stageOf, writtenBy } from "./journal.mjs";
@@ -47,7 +50,7 @@ import { HOLDS_UP, LIMITS, TRANSFER } from "./vocab.mjs";
 
 // What its owners are told of the import a record belongs to is the same whoever finishes it and whenever, the moment it
 // was opened at included: a record read back is compared with what THIS import writes, to the letter.
-const runOf = (t, providers, id, fold, { batches = [], resumed = false } = {}) => ({ t, providers, id, fold, batches, resumed, beneath: beneath(t, { id, fold }), by: { package: fold.first.package, operation: id, now: fold.first.now } });
+const runOf = (t, providers, id, fold, { batches = [], resumed = false } = {}) => ({ t, providers, id, fold, batches, resumed, slept: false, beneath: beneath(t, { id, fold }), by: { package: fold.first.package, operation: id, now: fold.first.now, still: t.mine } });
 
 // How many records a batch holds is what the transfer was opened with, whatever this engine would cut one into now: the
 // journal names its batches, and a name has to mean the same records to whoever finishes it.
@@ -69,7 +72,22 @@ function stepsFor(provider, rows, doc) {
 }
 
 // One thing at a time, on the journal as it is NOW: another session may have gone on with this very transfer.
-const inTurn = (run, fn) => run.t.transact(() => (caughtUp(run), fn()));
+function inTurn(run, fn, again = BEGUN_AGAIN) {
+  try { return run.t.transact(() => (caughtUp(run), fn())); }
+  catch (e) { if (!(e instanceof TurnLost) || again === 0) throw e; }
+  run.slept = true;
+  return inTurn(run, fn, again - 1);
+}
+
+// A machine that loses a turn this often has something else to see to.
+const BEGUN_AGAIN = 3;
+
+// A batch's turn. One that was lost may have ended in a write that nobody asked for any more, over another session's: an
+// owner that keeps a journal of its own puts back what that says first, whatever there is left to do about the batch.
+const aboutOne = (run, batch, does) => inTurn(run, () => (run.slept && batch.provider.recover(batch.steps.map((s) => s.id)), does(run, batch)));
+
+// Whether what the journal says of a batch is all there is to know of it, or what stands there has to be looked at.
+const looksAgain = (run) => run.resumed || run.slept;
 
 function caughtUp(run) {
   if (run.t.size(run.id) !== run.fold.size) run.fold = run.t.fold(run.id);
@@ -179,7 +197,7 @@ function leftOf(run) {
 // ---- forward ---------------------------------------------------------------------------------------------------------
 
 function finished(run) {
-  for (const batch of run.batches) inTurn(run, () => brought(run, batch));
+  for (const batch of run.batches) aboutOne(run, batch, brought);
   inTurn(run, () => concluded(run));
   return run;
 }
@@ -189,19 +207,15 @@ function goingOn(run) {
 }
 
 function brought(run, batch) {
+  if (run.slept && !stageOf(run.fold).forward) leftBehind(run, batch);
   goingOn(run);
-  if (batchIn(run, batch).results && !run.resumed) return;
-  const there = foundIn(run, batch);
-  if (!batchIn(run, batch).steps) intended(run, batch, there);
-  wrote(run, batch, resultsOf(run, batch, there));
+  if (!batchIn(run, batch).results || looksAgain(run)) wrote(run, batch, foundIn(run, batch));
 }
 
-function wrote(run, batch, results) {
-  caughtUp(run);
+function wrote(run, batch, there) {
+  if (!batchIn(run, batch).steps) intended(run, batch, there);
+  const results = resultsOf(run, batch, there);
   if (saysMore(results, batchIn(run, batch).results)) said(run, "done", { batch: batch.name, results });
-  if (stageOf(run.fold).forward) return;
-  takenOut(run, batch);
-  goingOn(run);
 }
 
 // Of a batch that was done already, that a record is as it was left is no news.
@@ -222,7 +236,7 @@ const announced = (step, found) => [step.id, step.action, ...(step.before === nu
 // The records of a batch that are already as this import writes them. In one that begins there are none, unless another
 // session has gone on with it.
 function foundIn(run, batch) {
-  if (!run.resumed && !batchIn(run, batch).steps) return new Map();
+  if (!looksAgain(run) && !batchIn(run, batch).steps) return new Map();
   return new Map(lookedAt(run, batch).filter((s) => s.stands).map((s) => [s.id, { id: s.id, after: s.revision }]));
 }
 
@@ -231,7 +245,7 @@ function foundIn(run, batch) {
 // what stands is that, and `stands` is null.
 function lookedAt(run, batch) {
   const steps = stepsOf(run, batch);
-  batch.provider.recover?.(steps.map((s) => s.id));
+  batch.provider.recover(steps.map((s) => s.id));
   const [asked, rest] = [steps.filter(isTold), steps.filter((s) => !isTold(s))];
   const seen = new Map([...(asked.length ? batch.provider.verify(asked, run.by) : []), ...(rest.length ? batch.provider.images(rest.map((s) => s.id)) : [])].map((v) => [v.id, v]));
   return steps.map(({ id, before }) => ({ id, before, revision: seen.get(id).revision, stands: seen.get(id).stands ?? null }));
@@ -251,18 +265,12 @@ function resultsOf(run, batch, there) {
 // there.
 function concluded(run) {
   goingOn(run);
-  if (!run.fold.lines.has("finished")) ended(run, { stood: Object.fromEntries(partsOf(run).map(({ provider, steps }) => [provider.category, provider.verify(steps, run.by).filter((v) => v.stands).length])) });
+  closed(run, "finished", () => ({ stood: Object.fromEntries(partsOf(run).map(({ provider, steps }) => [provider.category, provider.verify(steps, run.by).filter((v) => v.stands).length])) }));
 }
 
-// Reading them back takes its time too, and another session may have begun to take it back meanwhile.
-function ended(run, record) {
-  caughtUp(run);
-  goingOn(run);
-  closed(run, "finished", record);
-}
-
-function closed(run, kind, record) {
-  said(run, kind, record);
+// Said once. A turn that was lost right after leaves only the package to do away with.
+function closed(run, kind, recordOf) {
+  if (!run.fold.lines.has(kind)) said(run, kind, recordOf());
   run.t.unstage(run.id);
 }
 
@@ -293,8 +301,8 @@ function reopened(t, providers, id) {
 function undone(run, door) {
   inTurn(run, () => turned(run, door));
   const batches = batchesLeft(run);
-  for (const batch of batches.filter((b) => run.resumed || !batchIn(run, b).results)) inTurn(run, () => settled(run, batch));
-  for (const batch of batches.reverse()) inTurn(run, () => reverted(run, batch));
+  for (const batch of batches.filter((b) => looksAgain(run) || !batchIn(run, b).results)) aboutOne(run, batch, settled);
+  for (const batch of batches.reverse()) aboutOne(run, batch, reverted);
   return inTurn(run, () => over(run));
 }
 
@@ -331,7 +339,6 @@ const SETTLED = [
 // A batch whose end the journal does tell is looked at too when it is taken back once more: a power cut brings back what
 // had been put right.
 function settled(run, batch) {
-  if (batchIn(run, batch).results && !run.resumed) return;
   const news = lookedAt(run, batch).map((s) => SETTLED.find((row) => row.when(s)).as(s)).filter(isNewOf(batchIn(run, batch)));
   if (news.length) said(run, "done", { batch: batch.name, results: news });
 }
@@ -341,6 +348,12 @@ function settled(run, batch) {
 function isNewOf({ steps, results }) {
   const wrote = new Set((results ?? []).filter((r) => r.after).map((r) => r.id));
   return results ? (r) => r.after && !wrote.has(r.id) : (r) => steps?.has(r.id) || r.kept !== NEVER_WRITTEN;
+}
+
+// What was written in the instant a turn was lost, into an import that another session has taken back since.
+function leftBehind(run, batch) {
+  settled(run, batch);
+  takenOut(run, batch);
 }
 
 function reverted(run, batch) {
@@ -373,6 +386,6 @@ const BROUGHT_AGAIN = "a later import brought the very same again, and it is tha
 const becameOf = ({ id, gone, again }, result = { id, kept: again ? BROUGHT_AGAIN : UNSAID }) => (result.reverted && gone.length ? { ...result, past: gone.map((g) => g.transfer) } : result);
 
 function over(run) {
-  if (!run.fold.lines.has("rolled-back")) closed(run, "rolled-back", {});
+  closed(run, "rolled-back", () => ({}));
   return run;
 }

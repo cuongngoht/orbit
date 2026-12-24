@@ -32,12 +32,13 @@ export { JOURNAL_VERSION };
 // "How much, and how long"). It was 4,096 before a project's knowledge could be carried here whole (0.7.0).
 export const MAX_CLAIMS = 65536;
 
-// opts: { seenBy, human } and, from a transfer, `operation` (whose lines these are) and `expected` (a map from claim id
-// to the revision a plan saw, null where nothing stood): a claim that is no longer what the plan saw is left alone.
+// opts: { seenBy, human } and, from a transfer, `operation` (whose lines these are), `expected` (a map from claim id to
+// the revision a plan saw, null where nothing stood: a claim that is no longer what the plan saw is left alone) and
+// `still`, asked once the room's turn is taken (src/store/lock.mjs).
 export function ingest(ctx, candidates, opts = {}) {
   const seen = candidates.map((c) => ({ ...worded(c), seenBy: opts.seenBy ?? ctx.seenBy ?? { host: ctx.know.host, at: ctx.now() } }));
   const stamps = stampsFor(ctx, seen);
-  return ctx.know.transact(() => settled(ctx, seen, stamps, opts));
+  return ctx.know.transact(() => settled(ctx, seen, stamps, opts), opts.still);
 }
 
 // The claims AND the baseline under one lock: the model is read-modify-write
@@ -166,7 +167,7 @@ export const recover = (ctx, ids) => ctx.know.transact(() => ((locked) => ids.fo
 // steps: [{ id, after (the revision the import left), image (what stood before, or null) }]
 export function withdraw(ctx, steps, opts = {}) {
   const at = ctx.now();
-  return ctx.know.transact(() => ((locked) => steps.map((s) => withdrawn(locked, s, { ...opts, at })))(reading(ctx)));
+  return ctx.know.transact(() => ((locked) => steps.map((s) => withdrawn(locked, s, { ...opts, at })))(reading(ctx)), opts.still);
 }
 
 function withdrawn(ctx, step, opts) {

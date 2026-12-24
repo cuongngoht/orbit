@@ -43,8 +43,13 @@ export function writeSurely(file, text, io) {
   return file;
 }
 
+// The name a text has before it has its file's. Nobody but this process ever writes, reads or removes it.
+const temporaryOf = (file, io) => `${file}.tmp-${io.pid}`;
+
+export const isTemporary = (path, io) => path.endsWith(temporaryOf("", io));
+
 function published(file, text, io, { keepBackup, surely }) {
-  const tmp = `${file}.tmp-${io.pid}`;
+  const tmp = temporaryOf(file, io);
   try { return replaced(file, tmp, text, io, { keepBackup, surely }); }
   finally { discardTemporary(tmp, io); }
 }
@@ -83,10 +88,13 @@ function renamed(tmp, file, io) {
   return lost(tmp, file, io);
 }
 
+// What the store itself says -- the turn this was written in is another session's by now (src/store/lock.mjs) -- is no
+// program holding a file open, and no waiting mends it.
 function moved(tmp, file, io) {
   try {
     io.rename(tmp, file);
-  } catch {
+  } catch (e) {
+    if (e instanceof Blocked) throw e;
     return false;
   }
   return true;

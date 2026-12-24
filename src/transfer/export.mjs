@@ -4,8 +4,8 @@
 //   exporting(world, request)  the same sealed into one file: a preview of it, or -- applied -- the file
 //
 // A file is written whole or not at all: under another name first, read back, and only then given its own. Nothing is ever
-// written over, and nothing is written inside a repository: what a project's machines learned would then be one commit
-// away from everybody who may read the code.
+// written over, which is looked at again right before that. And nothing is written inside a repository: what a project's
+// machines learned would then be one commit away from everybody who may read the code.
 //
 // `world` is what the composition root binds (skills/orbit-transfer/bind.mjs).
 import { dirname, join } from "node:path";
@@ -20,7 +20,7 @@ import { refused, textOf } from "./guard.mjs";
 import { projectOf } from "./identity.mjs";
 import { blockedBy } from "./machine.mjs";
 import { openPackage, opened, packageText, sealed, unsaid } from "./package.mjs";
-import { EXTENSION, LIMITS, NEVER, PLAINLY, TRANSFER } from "./vocab.mjs";
+import { EXTENSION, LIMITS, NEVER, PLAINLY, TRANSFER, UNDONE } from "./vocab.mjs";
 
 // `away` is what whoever looked for the project ran into in a checkout that is there, and is said as it was found.
 export function atHome(world) {
@@ -59,10 +59,12 @@ const recordsOf = (provider, entries, stayed) => ({ records: [...entries.map((e)
 
 // ---- one package of it -------------------------------------------------------------------------------------------------
 
+// One that another session was quicker with is asked for again from the start: what it would have written is there by now.
 export async function exporting(world, request) {
   const x = await packed(world, request);
-  const { state, does, next } = OUTCOMES.find((o) => o.when(x));
-  return { state, ...answerOf(world, x), transfer: await does(world, x), next: next(x) };
+  const { state, writes, does, next } = OUTCOMES.find((o) => o.when(x));
+  const transfer = await does(world, x);
+  return writes && transfer === null ? exporting(world, request) : { state, ...answerOf(world, x), transfer, next: next(x) };
 }
 
 async function packed(world, request) {
@@ -98,7 +100,7 @@ const OUTCOMES = [
   { state: "NOTHING", when: (x) => x.records === 0, does: (world, x) => nothing(x), next: () => [] },
   { state: "UNCHANGED", when: (x) => x.place.same, does: () => null, next: () => CARRIED },
   { state: "PREVIEW", when: (x) => !x.request.apply, does: () => null, next: (x) => [{ ...x.request.again("--apply"), says: "writes it" }] },
-  { state: "WRITTEN", when: () => true, does: (world, x) => put(world, x), next: () => CARRIED },
+  { state: "WRITTEN", writes: true, when: () => true, does: (world, x) => put(world, x), next: () => CARRIED },
 ];
 
 function nothing(x) {
@@ -157,24 +159,36 @@ function holds(io, path, doc) {
 
 // ---- and putting it there ----------------------------------------------------------------------------------------------
 
-// The file first and the line about it after, both while nobody else moves anything in or out of this project.
+// The file first and the line about it after, both while nobody else moves anything in or out of this project. Answers the
+// id of what it did, or null where the very same has been put there since it was looked at.
 async function put(world, x) {
-  const [{ t }, id] = [await world.writes(), newId()];
-  const io = x.request.output ? world.files : t.io;
-  t.transact(() => {
-    written(io, x.place.path, x.text);
-    orNoFile(io, x.place.path, () => t.begin(id, "exported", { package: x.doc.packageId, digest: x.doc.integrity.fileDigest, path: x.place.path, bytes: x.bytes, counts: x.doc.manifest.counts, selection: x.asked }));
-  });
+  const { t } = await world.writes();
+  const at = { path: x.place.path, making: `${x.place.path}.${newId()}${UNDONE}`, io: x.request.output ? t.through(world.files) : t.io, files: world.files };
+  return t.transact(() => (written(world, x, at) ? noted(t, x, at) : null));
+}
+
+function noted(t, x, { io, path }) {
+  const id = newId();
+  orNoFile(io, path, () => t.begin(id, "exported", { package: x.doc.packageId, digest: x.doc.integrity.fileDigest, path, bytes: x.bytes, counts: x.doc.manifest.counts, selection: x.asked }));
   return id;
 }
 
 // Whatever stops it, nothing half written is left where somebody would take it for a package, and no package nothing here
 // knows of. And it is on the disk itself, under its name, before anybody is told that it is there: a stick is pulled out
-// right after.
-function written(io, path, text) {
-  const making = `${path}.${newId()}.new`;
-  orNoFile(io, making, () => (io.writePrivate(making, text), readBack(io, making, text), moveRetried(making, path, io)));
-  orNoFile(io, path, () => (io.flush(path), io.flush(dirname(path))));
+// right after. The name it is made under is its own to do away with, whoever's turn it is by then.
+function written(world, x, { io, files, making, path }) {
+  const went = orNoFile(files, making, () => moved(world, x, { io, making, path }));
+  if (went) orNoFile(io, path, () => (io.flush(path), io.flush(dirname(path))));
+  if (!went) files.removeFile(making);
+  return went !== null;
+}
+
+// Its place was looked at before this had its turn, and may be taken by now: by another export of this project a moment
+// ago, or by anything else. Two projects that give one name to two files in the same instant is what is left.
+function moved(world, x, { io, making, path }) {
+  io.writePrivate(making, x.text);
+  readBack(io, making, x.text);
+  return placeOf(world, x).same ? null : moveRetried(making, path, io);
 }
 
 function orNoFile(io, path, does) {

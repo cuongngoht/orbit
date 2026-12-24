@@ -92,10 +92,11 @@ const arriving = (c) => ({
   has: (id) => c.arch.find(id) !== null,
   compare: (entries) => compared(c, entries),
   plan: (row, action) => DECLINES[action]?.(row) ?? null,
-  apply: (steps, by) => c.arch.transact(() => steps.map((s) => written(c, s, by))),
+  apply: (steps, by) => c.arch.transact(() => steps.map((s) => written(c, s, by)), by.still),
+  recover: () => c.arch.quiet(),
   images: (ids) => imagesOf(ids, c.arch.find, revision),
   verify: (steps, by) => steps.map((s) => stood(s, c.arch.find(s.id), by)),
-  revert: (steps) => c.arch.transact(() => steps.map((s) => reverted(c, s))),
+  revert: (steps, by) => c.arch.transact(() => steps.map((s) => reverted(c, s)), by.still),
 });
 
 // A record made for the store carries what only a store may say; one that arrives saying it is not a fact's content.

@@ -2,7 +2,8 @@
 // never in a repository.
 //
 //   <storeRoot>/transfers/
-//     packages/<name>.orbit      what was exported here, unless a person named another place for it
+//     packages/<name>.orbit      what was exported here, unless a person named another place for it; one that is being
+//                                written ends in `.new`, and in nobody's hands is swept away
 //     <trf-id>/journal.jsonl     append-only, and the transfer's ONLY state (src/transfer/journal.mjs)
 //     <trf-id>/plan.json         an import's decisions as they were made: every record's row, and no record's value. What
 //                                an import that stopped is finished by, and nothing else is read off it but words to show
@@ -15,17 +16,18 @@
 // before anything is written that only the journal could take back. The package an import is bringing is private to this
 // machine's user and is gone once the import is over: what it said is then in the owners' rooms, or was taken back out.
 //
-// Nothing here is created by reading, every id is checked, and every path is kept in the room.
+// Nothing here is created by reading, every id is checked, and every path is kept in the room. What is written is written in
+// a turn, by a session that is asked right before each thing whether the turn is still its own (src/store/lock.mjs): what it
+// decided in one that has gone to another session, nobody else may ever have to live with.
 import { dirname, join } from "node:path";
-import { Blocked } from "../errors.mjs";
 import { contained } from "../project/boundary.mjs";
 import { moveRetried } from "../store/atomic.mjs";
 import { checkedId } from "../store/id.mjs";
 import { appendLine } from "../store/lines.mjs";
-import { withLock } from "../store/lock.mjs";
+import { turnsIn } from "../store/lock.mjs";
 import { foldOf, isLine, nthOf, stageOf } from "./journal.mjs";
 import { openPackage } from "./package.mjs";
-import { EXTENSION, FLUSHED, JOURNAL_SCHEMA, LINES } from "./vocab.mjs";
+import { EXTENSION, FLUSHED, JOURNAL_SCHEMA, LINES, UNDONE } from "./vocab.mjs";
 
 export const DIR = "transfers";
 
@@ -48,15 +50,16 @@ const parsed = (text) => {
 
 export function createTransfers(root, io) {
   const room = join(root, DIR);
-  const at = (...parts) => contained(room, join(room, ...parts));
-  const of = (name) => (id) => at(checkedId(id, TRANSFER_ID), FILES[name]);
-  const c = { io, room, packages: at("packages"), folder: (id) => at(checkedId(id, TRANSFER_ID)), making: (id) => at(`${MAKING}${checkedId(id, TRANSFER_ID)}`), journal: of("journal"), plan: of("plan"), staged: of("staged") };
-  return { room, packages: c.packages, io, ...reading(c), ...writing(c), transact: (fn) => locked(c, fn) };
+  const { through, transact, mine, ...turns } = turnsIn(room, io, BUSY);
+  const c = { io: turns.io, disk: io, ...placesIn(room) };
+  return { room, packages: c.packages, io: c.io, through, transact, mine, ...reading(c), ...writing(c) };
 }
 
-function locked(c, fn) {
-  c.io.ensureDir(c.room);
-  return withLock(c.room, fn, c.io, BUSY);
+function placesIn(room) {
+  const at = (...parts) => contained(room, join(room, ...parts));
+  const known = (id) => checkedId(id, TRANSFER_ID);
+  const of = (name) => (id) => at(known(id), FILES[name]);
+  return { room, packages: at("packages"), folder: (id) => at(known(id)), making: (id) => at(`${MAKING}${known(id)}`), journal: of("journal"), plan: of("plan"), staged: of("staged") };
 }
 
 // ---- reading -----------------------------------------------------------------------------------------------------
@@ -112,11 +115,11 @@ const writing = (c) => ({
   sweep: () => swept(c),
 });
 
-// One that cannot be begun leaves nothing: a package half staged is what a full disk has least room for. And a session that
-// slept through its own lock wakes to find that the next one has cleared its folder away, in part or whole.
+// One that cannot be begun leaves nothing: a package half staged is what a full disk has least room for. What it was making
+// is its own to clear away, whoever's turn it is by now.
 function begun(c, id, what) {
   try { return made(c, id, what); }
-  catch (e) { throw (quietly(() => c.io.remove(c.making(id))), e.code === "ENOENT" ? new Blocked(BUSY) : e); }
+  catch (e) { throw (quietly(() => c.disk.remove(c.making(id))), e); }
 }
 
 function quietly(clears) {
@@ -128,9 +131,9 @@ function quietly(clears) {
 // by the time it says so
 function made(c, id, { kind, record, files }) {
   const dir = c.making(id);
-  const held = Object.entries(files).map(([name, content]) => staged(c, join(dir, FILES[name]), TEXT[name](content)));
+  for (const [name, content] of Object.entries(files)) staged(c, join(dir, FILES[name]), TEXT[name](content));
   const { line, bytes } = appended(c, join(dir, FILES.journal), kind, { schema: JOURNAL_SCHEMA, nth: nextIn(c), ...record });
-  placed(c, id, { held, size: bytes });
+  placed(c, id);
   return readOf([line], { lost: 0, size: bytes });
 }
 
@@ -149,23 +152,21 @@ const TEXT = { staged: (text) => text, plan: (rows) => `${JSON.stringify({ schem
 function staged(c, file, text) {
   c.io.writePrivate(file, text);
   c.io.flush(file);
-  return file;
 }
 
 // A name is on the disk once the folder it is in is, so each of the three is asked for: what the transfer holds, and then
 // the transfer, and the room, which the first one made.
-function placed(c, id, { held, size }) {
-  const dir = c.making(id);
-  if (!held.every((file) => c.io.exists(file))) throw new Blocked(BUSY);
-  try { (c.io.flush(dir), moveRetried(dir, c.folder(id), c.io)); }
-  catch (e) { throw c.io.exists(dir) ? e : new Blocked(BUSY); }
-  named(c, id, size);
+function placed(c, id) {
+  c.io.flush(c.making(id));
+  moveRetried(c.making(id), c.folder(id), c.io);
+  named(c, id);
 }
 
-// One whose name cannot be made sure of gives it back, unless another session has gone on with it meanwhile.
-function named(c, id, size) {
+// One whose name cannot be made sure of gives it back -- while the turn is still this one's: once it is not, another
+// session may have gone on with it.
+function named(c, id) {
   try { for (const folder of [c.room, dirname(c.room)]) c.io.flush(folder); }
-  catch (e) { throw (quietly(() => c.io.size(c.journal(id)) === size && c.io.rename(c.folder(id), c.making(id))), e); }
+  catch (e) { throw (quietly(() => c.io.rename(c.folder(id), c.making(id))), e); }
 }
 
 function appended(c, file, kind, record) {
@@ -175,10 +176,11 @@ function appended(c, file, kind, record) {
   return { bytes, line: JSON.parse(JSON.stringify(line)) };
 }
 
-// What a process that died left and nobody needs: a transfer that was never made, and the package of one that is over. One
-// whose journal nobody can read is somebody's to look at, and is left as it is.
+// What a process that died left and nobody needs: a transfer that was never made, an export that was never finished, and the
+// package of an import that is over. One whose journal nobody can read is somebody's to look at, and is left as it is.
 function swept(c) {
   for (const name of c.io.list(c.room).filter((n) => n.startsWith(MAKING))) c.io.remove(join(c.room, name));
+  for (const name of c.io.list(c.packages).filter((n) => n.endsWith(UNDONE))) c.io.removeFile(join(c.packages, name));
   for (const id of idsIn(c).filter((x) => c.io.exists(c.staged(x)) && isOver(c, x))) c.io.removeFile(c.staged(id));
 }
 

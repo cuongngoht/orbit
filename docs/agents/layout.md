@@ -122,7 +122,8 @@ src/memory/    the run ledger + the notes + a run's EVIDENCE: three rooms in the
                independent sessions, nothing against = certain; contested stays possible).
                0.7.0: carried.mjs, what those two owe a record ANOTHER MACHINE made (no session behind it,
                taken over by the first one here that sees the same) · journal.mjs `readOnce`, a journal
-               read once a process and again only when it has grown
+               read once a process and again only when it has grown, and `inTurn`, those lines of one
+               machine's file that were written in turn: any other says nothing to anybody
 src/portable.mjs  a LEAF (0.7.0, ADR 0066): what a record carries when it came from another machine -- its `origin`,
                its revision -- the eleven STATES one that arrives may be in, and whether a text says one of a list
                of names (`namesOneOf`: a machine's, its user's). Read by the owners that say
@@ -146,7 +147,9 @@ src/store/     WHERE everything this plugin keeps lives -- OUTSIDE every repo (~
                STATES SAME·CREATE·MODIFY·CONFLICT, AUTHORIZE -- Control's door or a person typing at a
                terminal -- re-planned under the authoring lock, records in imports/ and exports/, written last) ·
                repository.mjs `restamp` (the one rewrite of store.json: a person's `dataHome`) ·
-               lines.mjs (0.7.0) a line added to a journal, a torn tail ended first
+               lines.mjs (0.7.0) a line added to a journal, a torn tail ended first · lock.mjs `turnsIn` (0.7.0)
+               a room's turns, each of which can be LOST: what is written through it asks first whether the turn
+               is still its own, and one that has gone to another session ends in TurnLost, nothing more written
 src/learn/     LESSONS across sessions. store.mjs is their room · lessons.mjs is the port ·
                families/ one analysis per file · confidence.mjs the ladder as a table ·
                projection.mjs is their SECTION of the shared region ·

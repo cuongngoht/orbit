@@ -87,16 +87,18 @@ const STANDS = ["written", "stayed"];
 function becameOf(providers, fold, planned) {
   const outcomes = outcomesOf(fold);
   const fates = (planned?.filter((r) => r.action) ?? everyOutcome(fold)).map((r) => fateOf(r, outcomes.get(r.category)?.get(r.id)));
-  return [...groupedBy(fates, (f) => f.category)].map(([category, rows]) => summed(titleIn(providers, category), category, rows, fold.lines.get("finished")?.stood ?? {}));
+  const stood = fold.lines.get("finished")?.stood ?? null;
+  return [...groupedBy(fates, (f) => f.category)].map(([category, rows]) => summed(titleIn(providers, category), category, rows, stood && (stood[category] ?? 0)));
 }
 
 const fateOf = ({ category, id, label = null, action }, o) => ((f) => ({ category, id, label, action, fate: f.fate, why: f.why?.(o) ?? null }))(FATES.find((f) => f.when(o)));
 
+// `stood`: how many of them were read back once all of them were written, and null of an import that never came so far.
 function summed(title, category, rows, stood) {
   const by = groupedBy(rows, (r) => r.fate);
   const count = (fate) => by.get(fate)?.length ?? 0;
   const named = (fate) => (by.get(fate) ?? []).map(({ id, label, why }) => ({ id, label, why }));
-  return { category, title, planned: rows.length, wrote: wroteBy(by.get("written") ?? []), stood: stood[category] ?? 0, stands: rows.filter((r) => STANDS.includes(r.fate)).map((r) => r.id), undone: count("undone"), unreached: count("unreached"), unsettled: count("unsettled"), left: named("left"), stayed: named("stayed") };
+  return { category, title, planned: rows.length, wrote: wroteBy(by.get("written") ?? []), stood, stands: rows.filter((r) => STANDS.includes(r.fate)).map((r) => r.id), undone: count("undone"), unreached: count("unreached"), unsettled: count("unsettled"), left: named("left"), stayed: named("stayed") };
 }
 
 const wroteBy = (written) => ((by) => Object.fromEntries(Object.keys(ACTIONS).filter((action) => by.has(action)).map((action) => [action, by.get(action).length])))(groupedBy(written, (r) => r.action));

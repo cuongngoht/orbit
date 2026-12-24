@@ -115,13 +115,13 @@ const ROOMS = {
 
 for (const [room, [create, folder, name]] of Object.entries(ROOMS)) {
   test(`${room}: a record that went away since it was listed is not there, and only one that is there and cannot be read is said to be damaged`, () => {
-    const io = fakeIo();
-    const store = create("/store", io);
+    const [io, gone] = [fakeIo(), new Set()];
+    const store = create("/store", { ...io, read: (path) => (gone.has(path) ? null : io.read(path)) });
     const file = join(store.paths[folder], name);
     io.write(file, "torn");
     assert.deepEqual([store.all(), io.notes.length], [[], 1]);
     assert.match(io.notes[0].say, new RegExp(`${name.replaceAll(".", "\\.")} is not .* it is left exactly as it is`));
-    io.read = (path) => (path === file ? null : io.files.get(path) ?? null);
+    gone.add(file);
     assert.deepEqual([store.all(), io.notes.length], [[], 1]);
   });
 }

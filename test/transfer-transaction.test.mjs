@@ -9,6 +9,7 @@ import { makeFact } from "../src/architecture/model.mjs";
 import { Blocked } from "../src/errors.mjs";
 import { ingest } from "../src/knowledge/ingest.mjs";
 import { discovered, opportunityId, settle } from "../src/knowledge/opportunities.mjs";
+import { TurnLost } from "../src/store/lock.mjs";
 import { importedBy, takenBackBy, unfinishedIn } from "../src/transfer/apply.mjs";
 import { outcomesOf, stageOf } from "../src/transfer/journal.mjs";
 import { GOOD, PLAYBOOK_ID } from "./fakes/playbook.mjs";
@@ -167,7 +168,7 @@ test("34: an import whose name on the disk cannot be made sure of is as if it ha
   const [alone, shared] = [copyOf(before), copyOf(before)];
   assert.equal(survived(() => carriedOut(fails(alone, () => {}), doc, "merge")).error.code, "ENOSPC");
   assert.deepEqual([...alone.files].sort(), [...before.files].sort());
-  assert.equal(survived(() => carriedOut(fails(shared, () => (later(shared), carriedOut(processOn(shared).io, doc, "merge"))), doc, "merge")).error.code, "ENOSPC");
+  assert.ok(survived(() => carriedOut(fails(shared, () => (later(shared), carriedOut(processOn(shared).io, doc, "merge"))), doc, "merge")).error instanceof TurnLost);
   assert.deepEqual(stagesIn(shared), ["IMPORTED", "IMPORTED"]);
   takenBack(shared, newestOf(shared, before));
   assert.deepEqual(stands(shared), stands(before));

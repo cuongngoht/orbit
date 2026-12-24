@@ -47,9 +47,11 @@ who approved it, registrations, policies, credentials, sessions, absolute paths.
   asking again; `rollback` takes back what nobody has changed since, and names what it leaves. It needs the journal and no
   other file, and two imports of the same records can be taken back in either order, whatever the clock did between them.
   A gap that was read here off a claim which goes closes with it. What the journal says is on the disk before a record is
-  written, what takes a record's place is there before the old one goes, and what no journal says is looked at. Held at
-  every single write of an import and of a rollback: the process is killed, the disk is full, and the power goes, that one
-  on a disk in memory which keeps no more than a real one promises.
+  written, what takes a record's place is there before the old one goes, and what no journal says is looked at. Other
+  sessions may record meanwhile, and an import that wakes up on a laptop which was closed finds out before it writes
+  anything more. Held at every single write of an import and of a rollback: the process is killed, or put to sleep while
+  others go on, the disk is full, and the power goes, that one on a disk in memory which keeps no more than a real one
+  promises.
 - **A package is untrusted input.** Its size, depth, spelling, fields, paths and digests are checked before a word of it
   is believed. A record holding something shaped like a credential neither leaves nor lands, one whose text could pass for
   a line of Orbit's own is refused, and so is a playbook that looks like it is trying to take its reader over. The file is
@@ -79,6 +81,10 @@ project for it, whether or not anything was imported.
   product failed. Whichever command cannot write what it was asked for ends as BLOCKED (3) now, says at once that the disk
   is full, and leaves no lock in the way. A record another session removes while it is being read is one that is not there;
   it was an error.
+- A command that was held up for more than a minute while it wrote -- a closed laptop, a program stopped at a terminal --
+  went on afterwards over what another session had recorded since. Among facts, claims, gaps, playbook drafts and lessons
+  it finds out now, before it writes, and ends as BLOCKED (3): run it again. Lessons are written in turn, which they were
+  not, so `learn analyse` no longer brings back what `learn forget` took out while it ran.
 - One empty file among the knowledge gaps, as a power cut can leave, made every command that reads them refuse. A file
   with nothing in it is no record now, and is reported as no damage, among facts, claims, gaps and lessons alike.
 - A power cut soon after a checkout's first command could leave the two small files its store is found by with nothing in

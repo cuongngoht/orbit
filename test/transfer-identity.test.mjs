@@ -111,12 +111,12 @@ test("without a remote or an id, a checkout has no identity another machine coul
   assert.equal(identityOf(folder.a).remote, null, "a remote that is a folder is one disk's");
   const cut = pair({ remote: null, b: { clone: ["--depth", "1"], remote: null } });
   assert.equal(identityOf(cut.b).lineage, null);
-  assert.equal(match(cut.a, cut.b), "UNKNOWN");
+  assert.deepEqual([match(cut.a, cut.b), match(cut.b, cut.a)], ["UNKNOWN", "UNKNOWN"]);
 });
 
 test("a shallow clone under another remote is unknown, never declared a stranger", () => {
   const { a, b } = pair({ b: { clone: ["--depth", "1"], remote: "https://git.example.test/fork/product.git" } });
-  assert.equal(match(a, b), "UNKNOWN");
+  assert.deepEqual([match(a, b), match(b, a)], ["UNKNOWN", "UNKNOWN"], "whichever of the two it came from");
 });
 
 test("a project nothing names is still named to a person by the package it came in", () => {

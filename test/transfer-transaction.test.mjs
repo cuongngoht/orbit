@@ -169,6 +169,25 @@ const newestOf = (io, before) => ownersOn(io).t.list().find((id) => !ownersOn(be
 
 // ---- 33: killed at every write -----------------------------------------------------------------------------------------
 
+// Hidden names are what a room keeps things under while it makes them; a package stays with an import until it is over.
+const scraps = (disk) => [...disk.files.keys(), ...disk.dirs].filter((path) => /\/\.|\/package\.orbit$/.test(path)).sort();
+
+test("33: what a killed process was still making, or had not cleared away, is gone once another import has begun", () => {
+  const before = destination();
+  const bring = (io, records = LATER) => carriedOut(io, packageOf(ownersOn(before), records), "replace");
+  const undisturbed = copyOf(before);
+  const life = lifeOf(before, bring);
+  assert.ok([LATER, LATEST].every((records) => bring(undisturbed, records)?.id), "each of the two brings something");
+  const left = [];
+  for (const death of [...deaths(life)].filter(({ dies }) => dies <= 10 || dies > life.writes - 10)) {
+    const { disk } = cutShort(before, bring, death);
+    left.push(...scraps(disk).map((path) => path.match(/\.new-|package|lock/)?.[0]));
+    for (const records of [LATER, LATEST]) bring(disk, records);
+    assert.deepEqual(scraps(disk), scraps(undisturbed), death.at);
+  }
+  assert.deepEqual([...new Set(left)].filter(Boolean).sort(), [".new-", "lock", "package"], "and there was something to clear");
+});
+
 for (const strategy of ["preserve-local", "merge", "replace"]) {
   const before = destination();
   const doc = packageOf(ownersOn(before), LATER);

@@ -767,6 +767,12 @@ test("a checkout on no branch, or with nothing committed yet, is said for what i
   assert.equal(await project({ branch: null, commit: null }), "PROJECT       product · no commit yet");
 });
 
+test("whether another checkout of this project would be recognised is said before anything is carried anywhere", async () => {
+  const identity = async (over) => (await asked(commandWorld(taught(), { here: { identity: { lineage: [], branch: "main", commit: "0123456789abcdef0123456789abcdef01234567", ...over } } }), "list")).says.split("\n")[1];
+  assert.match(await identity({ bound: REMOTE, remote: REMOTE }), /^IDENTITY +confirmed \(prj-[0-9a-f]{12}\) — another checkout of it is recognised by itself$/);
+  assert.match(await identity({ bound: null, remote: null }), /^IDENTITY +not confirmed \(prj-[0-9a-z]+\) — it has no remote and no declared id, so on another machine a person has to say it is this one, or both declare one: node \S+\/cli\/init\.mjs \. --project-id=your-id$/);
+});
+
 // ---- what one came to -----------------------------------------------------------------------------------------------------
 
 test("35, 36: taking an import back says what went, and what stays because somebody here has touched it since", async () => {

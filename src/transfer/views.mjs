@@ -46,7 +46,7 @@ const placed = ({ branch, commit }) => [branch && quote(branch, 80), commit && c
 
 const projectLines = (p) => [
   line("PROJECT", `${quote(p.name, 80)} · ${placed(p)}`),
-  line("IDENTITY", p.confirmed ? `confirmed (${p.id}) — another checkout of it is recognised by itself` : `not confirmed (${p.id}) — it has no remote and no declared id, so on another machine a person has to say it is this one, or both declare one: cli/init.mjs . --project-id=your-id`),
+  line("IDENTITY", p.confirmed ? `confirmed (${p.id}) — another checkout of it is recognised by itself` : `not confirmed (${p.id}) — it has no remote and no declared id, so on another machine a person has to say it is this one, or both declare one: node <engine>/cli/init.mjs . --project-id=your-id`),
 ];
 
 const packageLines = (p) => [

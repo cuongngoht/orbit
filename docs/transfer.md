@@ -428,8 +428,8 @@ stays in it as history, and a `.bak` beside a file may hold its previous version
 
 ## The package
 
-One JSON document, written one way: keys sorted, no spaces, records in id order. The same knowledge gives the same file
-on every machine, but for when it was made.
+One JSON document, written one way: keys sorted, no spaces, records in id order. The same records give the same file on
+every machine, but for when it was made.
 
 ```text
 format · formatVersion        "orbit-transfer", 1

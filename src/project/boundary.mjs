@@ -29,8 +29,9 @@ export function physical(path) {
   return join(physical(dirname(full)), relative(dirname(full), full));
 }
 
+// Asked of every folder on the way to something new, so that nothing is there is an answer and not an exception.
 function isLink(path) {
-  try { return lstatSync(path).isSymbolicLink(); }
+  try { return lstatSync(path, { throwIfNoEntry: false })?.isSymbolicLink() ?? false; }
   catch { return false; }
 }
 

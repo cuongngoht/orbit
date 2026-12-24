@@ -152,6 +152,20 @@ test('modern evidence and runtime reject paths outside their rooms and child sym
   assert.throws(() => contained(p.storeRoot, join(p.storeRoot, '../bad')), Refused);
 });
 
+test('a new place is inside a room by where its folders really are, and never through a link to nowhere', () => {
+  const room = join(temp, 'room');
+  mkdirSync(join(room, 'here'), { recursive: true });
+  mkdirSync(join(temp, 'room-beside'));
+  for (const [name, to] of [['out', '../room-beside'], ['nowhere', '../not-made-yet'], ['itself', 'itself'], ['inner', 'here']]) symlinkSync(to, join(room, name), 'dir');
+  const inside = (...parts) => contained(room, join(room, ...parts));
+  assert.equal(inside('here', 'a', 'b', 'c.json'), join(room, 'here', 'a', 'b', 'c.json'), 'nothing of it has to be there yet');
+  assert.equal(inside('inner', 'new.json'), join(room, 'inner', 'new.json'), 'a link that stays inside is a folder like any other');
+  for (const link of ['out', 'nowhere', 'itself']) {
+    assert.throws(() => inside(link), Refused, link);
+    assert.throws(() => inside(link, 'a', 'new.json'), Refused, `${link}, and what would be made below it`);
+  }
+});
+
 // The lock beside a checkout's binding is the whole MACHINE's, so while one project holds it no session of any other can
 // write. A checkout is bound once: its first write takes that lock, and none after it does (0.7.0).
 test('only the first write of a checkout takes the lock every project on the machine shares', () => {

@@ -714,6 +714,11 @@ const EVERY_FILE = "PACKAGE · INTEGRITY · PUBLISHER · ENCRYPTION · PROJECT";
 
 const partsOf = (says) => says.split("\n").map((l) => l.slice(0, 14).trim()).filter(Boolean).join(" · ");
 
+// What stands over the numbers of each table: a number under another's name is worse than none.
+const HEADS = { HERE: "kept · can leave · stay", LEAVES: "records · stay", HOLDS: "records", "LEFT WITH": "records", TRANSFERS: "records", COMPARED: ["incoming", ...COLUMNS.map((c) => c.name)].join(" · ") };
+
+const headsOf = (says) => Object.fromEntries(says.split("\n").filter((l) => Object.hasOwn(HEADS, l.slice(0, 14).trim()) && !/^HOLDS {9}the file/.test(l)).map((l) => [l.slice(0, 14).trim(), l.slice(14).trim().split(/ {2,}/).join(" · ")]));
+
 // Whoever reads an answer decides on it: whose project this is, what leaves, what stays, what the file is worth. So what
 // each answer is made of, and in which order, is held here whole -- a part that goes missing is noticed by nobody else.
 test("each answer is made of these parts, in this order, and of no other", async () => {
@@ -724,7 +729,13 @@ test("each answer is made of these parts, in this order, and of no other", async
   const [world, away, stopped] = [commandWorld(disk, { names: (value) => JSON.stringify(value).includes("/home/alice") }), commandWorld(disk, { here: null }), commandWorld(cut)];
   await assert.rejects(run(commandWorld(cut, { io: processOn(cut, { dies: 60 }).io }), "import", FILE, "--apply"));
   later(cut);
-  const holds = async (on, words, parts) => ((r) => (assert.equal(partsOf(r.says), parts, words.join(" ")), r.answer))(await asked(on, ...words));
+  const holds = async (on, words, parts) => {
+    const { says, answer } = await asked(on, ...words);
+    const heads = headsOf(says);
+    assert.equal(partsOf(says), parts, words.join(" "));
+    assert.deepEqual(heads, Object.fromEntries(Object.keys(heads).map((name) => [name, HEADS[name]])), words.join(" "));
+    return answer;
+  };
   await holds(world, ["list"], "PROJECT · IDENTITY · HERE · STAYS · NEVER · NEXT");
   await holds(world, ["list", "--only=architecture"], "PROJECT · IDENTITY · HERE · STAYS · RECORDS · NEVER · NEXT");
   await holds(world, ["export", "--all"], "PREVIEW · PROJECT · IDENTITY · LEAVES · STAYS · NEVER · PACKAGE · FILE · NEXT");

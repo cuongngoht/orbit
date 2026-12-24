@@ -7,6 +7,9 @@
 //   sleepyOn(disk, { at, run })   one that sleeps right before its `at`-th write, while `run` happens
 //   fullOn(disk, { at, lasts })   one whose disk has no room left at its `at`-th write, for `lasts` of them: what takes no
 //                                 room still works, and of what did take some, the part that fitted is there
+//   settledOn(disk)               the disk, with everything on it written long ago
+//   powerCut(disk, seed)          what is on it when the power comes back: what was flushed, and of what was written since
+//                                 whatever it had got to, file by file and in no order -- another of them for every seed
 //   ownersOn(io, opts)            { providers, t, stands() }: every provider and the transfers room, built the way a new
 //                                 command builds them -- nothing remembered from the last one
 //   packageHolding(records, at)   a package holding exactly these values, as another machine would have sealed it
@@ -24,7 +27,9 @@ import { createLessons } from "../../src/learn/lessons.mjs";
 import { lessonsTransfer } from "../../src/learn/transfer.mjs";
 import { createGeneratedSkills } from "../../src/skill-factory/store.mjs";
 import { playbookTransfer } from "../../src/skill-factory/transfer.mjs";
+import { byId } from "../../src/portable.mjs";
 import { readOnlyIo } from "../../src/store/guard.mjs";
+import { blank } from "../../src/store/atomic.mjs";
 import { realIo } from "../../src/store/io.mjs";
 import { COMMANDS } from "../../src/transfer/index.mjs";
 import { entryOf, opened, packageText, sealed } from "../../src/transfer/package.mjs";
@@ -82,6 +87,8 @@ const FITTED = {
   mkdir: () => {},
   ensureDir: () => {},
   ensurePrivateDir: () => {},
+  // a system that says a write is done before it has looked for room finds out here
+  flush: () => {},
 };
 
 // A folder that is there already is made again for nothing.
@@ -97,6 +104,41 @@ export function fullOn(disk, { at, lasts = Infinity }) {
     throw systemError("ENOSPC", "write");
   };
   return { life, io: { ...disk, pid: (pids.next += 1), ...Object.fromEntries(Object.keys(FITTED).map((name) => [name, written(name)])) } };
+}
+
+export function settledOn(disk) {
+  disk.state.flushed.clear();
+  for (const path of disk.files.keys()) disk.flush(path);
+  return disk;
+}
+
+// What may be there of a file, by what of it was on the disk for certain and what a program would have read there. A new
+// one may be nothing but a name. In order, and the last always holds.
+const HALF_WRITTEN = [
+  { when: (sure, now) => sure === now, as: (sure) => [sure] },
+  { when: (sure) => sure === undefined, as: (_, now) => [null, "", now] },
+  { when: (_, now) => now === undefined, as: (sure) => [sure, null] },
+  { when: (sure, now) => now.startsWith(sure), as: (sure, now) => [sure, sure + half(now.slice(sure.length)), now] },
+  { when: () => true, as: (sure, now) => [sure, now] },
+];
+
+export function powerCut(disk, seed) {
+  const [left, next] = [diskOf({ nowMs: disk.state.nowMs }), numbersFrom(seed)];
+  disk.dirs.forEach((path) => left.dirs.add(path));
+  disk.state.mtimes.forEach((at, path) => left.state.mtimes.set(path, at));
+  for (const path of new Set([...disk.state.flushed.keys(), ...disk.files.keys()])) {
+    const [sure, now] = [disk.state.flushed.get(path), disk.files.get(path)];
+    const found = HALF_WRITTEN.find((h) => h.when(sure, now)).as(sure, now);
+    const text = found[Math.floor(next() * found.length)];
+    if (text !== null) left.files.set(path, text);
+  }
+  return left;
+}
+
+// The same ones for the same seed, so a cut that went wrong can be looked at again.
+function numbersFrom(seed) {
+  const at = { now: seed * 7919 };
+  return () => (at.now = (at.now * 1103515245 + 12345) % 2147483648) / 2147483648;
 }
 
 // Long enough for the lock a dead process left to be known for what it is.
@@ -121,18 +163,19 @@ export function ownersOn(io, opts = {}) {
   return { arch, know: world.know, world, eng: building.eng, building, learn, store, source, providers, t: createTransfers(ROOT, io), stands: () => standing(io, { arch, know: world.know, store, eng: building.eng, learn }) };
 }
 
-// What each owner would answer about everything it keeps -- never how its files happen to be spelled, nor what a process
-// that died in the middle of writing one left beside it under a name nobody reads.
+// What each owner would answer about everything it keeps -- never how its files happen to be spelled or in which order a
+// disk lists them, nor what a process that died in the middle of writing one left beside it under a name nobody reads, nor
+// a file with nothing in it.
 const standing = (io, { arch, know, store, eng, learn }) => ({
-  facts: arch.all(),
+  facts: arch.all().sort(byId),
   baselines: arch.model().model?.scopes ?? null,
-  claims: know.all(),
+  claims: know.all().sort(byId),
   gaps: know.opportunities(),
-  words: io.list(know.paths.vocabulary).filter((name) => name.endsWith(".json")).sort().map((name) => [name, io.read(`${know.paths.vocabulary}/${name}`)]),
+  words: io.list(know.paths.vocabulary).filter((name) => name.endsWith(".json")).sort().map((name) => [name, io.read(`${know.paths.vocabulary}/${name}`)]).filter(([, text]) => !blank(text)),
   drafts: store.drafts().sort().map((id) => [id, io.list(store.draftDir(id)).sort().map((name) => [name, io.read(`${store.draftDir(id)}/${name}`)])]),
   registry: store.registry(),
-  building: eng.all(),
-  lessons: learn.all().sort((a, b) => (a.id < b.id ? -1 : 1)),
+  building: eng.all().sort(byId),
+  lessons: learn.all().sort(byId),
 });
 
 export const REMOTE = `repo-${"b".repeat(64)}`;

@@ -741,13 +741,16 @@ function landed(store, id, staged) {
 
 // The attempts a draft spent stay counted whatever its text becomes, and what its last refusal said was about other text:
 // the rule a `put` keeps. Read back before anything steps aside for it: of what a session was staging when it fell asleep,
-// the next one leaves nothing, and what it writes after waking is only the rest.
+// the next one leaves nothing, and what it writes after waking is only the rest. And each file is on the disk itself
+// before the one that names them all takes its place: a playbook is several, and a power cut would leave some of them.
 function stagedAt(store, id, dir, files) {
   const spent = attemptsOf(store, id).n ?? 0;
-  for (const f of files) store.io.write(join(dir, f.name), f.text);
+  for (const f of files) laidDown(store.io, join(dir, f.name), f.text);
   if (spent) store.io.write(join(dir, ATTEMPTS), json({ n: spent }));
   if (revisionOf(heldIn(store, dir)) !== revisionOf({ files })) throw new Blocked("another session went on with this project's playbook drafts while this one was held up — try again");
 }
+
+const laidDown = (io, file, text) => (io.write(file, text), io.flush(file));
 
 // Every version of a playbook kept beside the one in place -- set aside, archived, or waiting to be evaluated -- with the
 // digest it was registered under and the package it came in, when it came in one. Reads only.

@@ -23,7 +23,7 @@
 // only ever READ here. Nothing in this file writes into a repository.
 import { Refused } from "../errors.mjs";
 import { join } from "node:path";
-import { writeAtomic } from "../store/atomic.mjs";
+import { blank, writeAtomic } from "../store/atomic.mjs";
 import { readState, writeState } from "../store/control.mjs";
 import { appendLine, bytesIn } from "../store/lines.mjs";
 import { withLock } from "../store/lock.mjs";
@@ -67,7 +67,7 @@ const claimFile = (c, id) => join(c.paths.claims, `${id}.json`);
 const claimApi = (c) => ({
   all: () => allClaims(c),
   find: (id) => oneClaim(c, `${id}.json`, false),
-  has: (id) => c.io.exists(claimFile(c, id)),
+  has: (id) => !blank(c.io.read(claimFile(c, id))),
   count: () => claimNames(c).length,
   save: (claim) => writeAtomic(claimFile(c, claim.id), `${JSON.stringify(claim, null, 2)}\n`, c.io),
   // Only an import that is taken back removes a claim (src/knowledge/ingest.mjs `withdraw`): what a session here saw is
@@ -82,12 +82,13 @@ const allClaims = (c) => claimNames(c).map((n) => oneClaim(c, n, true)).filter(B
 
 // A claim this tool cannot read -- torn, or written in a format it does not
 // know -- is REPORTED and left exactly as it is, never rewritten or deleted. One
-// that went away since it was listed is neither: an import was taken back.
+// that went away since it was listed is neither, an import was taken back; nor is
+// one with nothing in it (src/store/atomic.mjs).
 function oneClaim(c, name, report) {
   const text = c.io.read(join(c.paths.claims, name));
   const claim = parsed(text);
   const usable = claim && claim.v === CLAIM_VERSION ? claim : null;
-  if (!usable && report && text !== null) c.io.note({ kind: "unreadable-claim", say: `${name} is not a claim this engine can read — it is left exactly as it is` });
+  if (!usable && report && !blank(text)) c.io.note({ kind: "unreadable-claim", say: `${name} is not a claim this engine can read — it is left exactly as it is` });
   return usable;
 }
 
@@ -128,16 +129,24 @@ function readLines(c, dir) {
 const opportunityFile = (c, id) => join(c.paths.opportunities, `${id}.json`);
 
 const opportunityApi = (c) => ({
-  opportunities: () => c.io.list(c.paths.opportunities).filter((n) => n.endsWith(".json")).sort().map((n) => readState(c.io, join(c.paths.opportunities, n), {}, OPPORTUNITY_SCHEMA)).filter((d) => d.id && !d.unreadable),
-  opportunity: (id) => opportunityOf(c, id),
-  saveOpportunity: (doc) => writeState(c.io, opportunityFile(c, doc.id), doc, OPPORTUNITY_SCHEMA),
+  opportunities: () => c.io.list(c.paths.opportunities).filter((n) => n.endsWith(".json")).sort().map((n) => opportunityIn(c, join(c.paths.opportunities, n))).filter(Boolean),
+  opportunity: (id) => opportunityIn(c, opportunityFile(c, id)),
+  saveOpportunity: (doc) => savedOpportunity(c, opportunityFile(c, doc.id), doc),
   removeOpportunity: (id) => c.io.removeFile(opportunityFile(c, id)),
   vocabularyDir: () => c.paths.vocabulary,
 });
 
-function opportunityOf(c, id) {
-  const doc = readState(c.io, opportunityFile(c, id), {}, OPPORTUNITY_SCHEMA);
+// One this engine cannot read is refused, and never written over; one with nothing in it (src/store/atomic.mjs) is no gap,
+// and nothing that could be written over.
+function opportunityIn(c, file) {
+  if (blank(c.io.read(file))) return null;
+  const doc = readState(c.io, file, {}, OPPORTUNITY_SCHEMA);
   return doc.id && !doc.unreadable ? doc : null;
+}
+
+function savedOpportunity(c, file, doc) {
+  if (c.io.exists(file) && blank(c.io.read(file))) c.io.removeFile(file);
+  return writeState(c.io, file, doc, OPPORTUNITY_SCHEMA);
 }
 
 function parsed(text) {

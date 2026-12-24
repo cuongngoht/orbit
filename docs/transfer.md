@@ -252,7 +252,7 @@ names the two, and the claims come in without it. A vocabulary file of your own 
 | `review` | nothing | no | lists every record that is not simply here already, and why |
 | `replace` | as the default | yes | the package's record replaces the local one |
 
-`replace` is a person's decision: it has to be typed at a terminal of their own, where they read the plan and type its id
+`replace` is a person's decision: it is asked for at a terminal of their own, where they read the plan and type its id
 back. It works on architecture facts, engineering facts, lessons and drafts. It never replaces a claim, a gap somebody
 decided about, or a registered playbook, and it never brings back a lesson somebody here forgot.
 
@@ -343,9 +343,15 @@ node <plugin-root>/cli/transfer.mjs rollback <trf-…>              # or take ba
 What the machine itself refuses, such as a full disk or a folder a sandbox keeps closed, ends as BLOCKED (3) in one line,
 and under it are the same two ways on: make room, then run one of them. An export that cannot be finished leaves no file.
 
-Until one of the two is done, no other import starts. Importing the same file again finishes it too. Finishing it takes
-its plan and its copy of the package; **taking it back takes its journal and nothing else**. So where one of the other two
-is damaged, `rollback` is still a way out, and the file can then be imported again.
+Until one of the two is done, no other import starts. Importing the very same file again finishes it too, and is the way
+where the import's own copy of the package is gone. **Taking it back takes its journal and nothing else**: so where its
+plan or its copy is damaged, `rollback` is still a way out, and the file can then be imported again.
+
+**A power cut** takes more than a closed terminal does: the last things written, in no order. So what an import announces
+is on the disk for certain before a record of it is written, and finishing it or taking it back looks at what is really in
+the store, whatever the journal has kept. The records are not waited for one by one, because sixty thousand of them would
+take minutes: where the power goes within the first half-minute after an import said it was done, some of the last may be
+missing. Import the same file again, and it adds what is not there.
 
 **Importing the same file twice** changes nothing: every record is already here, no session is counted, no playbook gets
 another version, and no second transfer is begun.
@@ -494,8 +500,9 @@ A refusal says what is wrong, writes nothing, and where there is a way on it end
 | *that place is inside a repository* · *something else is already there* · *no place to write a package* | `--output` | name a folder outside every repository |
 | *there is no room left on the disk* · *a sandbox or the file's permissions refuse it* · *cannot be written here* | the machine refused it, not Orbit (exit 3) | see to that, and run the line it prints if it prints one: without one, nothing was begun |
 | *there is not room for all of it* | the project would hold more claims or gaps than one project may | import part of it with `--only` |
-| *is missing or damaged, so it cannot be finished* · *is gone from here, or damaged* | the plan of an unfinished import, or its copy of the package, was changed or lost | `rollback <trf-…>` takes back what came of it, and then the file can be imported again |
-| *what was planned, or the package itself, is gone or damaged, so nothing here shows whether the import wrote it* | the same, for the records it was writing when it stopped | they are left as they are: at most one batch of 200. Importing the file again shows which of them are here |
+| *is missing or damaged, so it cannot be finished* | the plan of an unfinished import was changed or lost | `rollback <trf-…>` takes back what came of it, and then the file can be imported again |
+| *the package it was bringing in is gone from here* | its copy of the package was removed, or its journal was restored from a copy that was cut short | import the very same file again: that finishes it, and a rollback then takes back all of it. Without the file, a rollback takes back what can still be told for the import's |
+| *nothing left of this import shows whether it wrote what stands there* | a rollback without its plan or its copy of the package, for records its journal does not account for | they are left as they are, marked as the other machine's word |
 | *its journal is not one this engine reads* | the journal of that transfer was changed or lost, or a newer Orbit wrote it | it is left as it is, and holds up no other import. What it wrote stays, marked as the other machine's word |
 
 **"The import says STALE for everything."** The checkout is on another commit than the machine that exported. The facts

@@ -15,15 +15,16 @@
 //              plan(row, action, asked)  -> null when the owner takes the action, else why it does not
 //              apply(steps, by)      -> { id, after } or { id, kept }: writes one only while it is still at `before`
 //              verify(steps, by)     -> { id, revision, stands }: is what stands there now what this import writes
-//   and back   images(ids)           what stands there before it is written over
+//   and back   images(ids)           -> { id, image, revision }: what stands there before it is written over
 //              revert(steps, by)     -> { id, reverted } or { id, kept }: only while it is still at `after`
 //   about one  idOf(value) · label(value) · paths(value) · needs(value) · has(id)
 //
 // Optional: `recover(ids)` (an owner whose write is more than one step settles one that was cut short between two of
-// them, before a batch that was cut short is read back; its `revert` settles its own), `bound` (-> { most, held }: how many records its room takes,
-// so an import that would not fit is refused before any of it is written), `reasons` (its own words for what stays
-// behind), `under` (the category it is asked for with), `projectFree` (its records belong to no project, so one asked
-// for by name may cross), `offers(value)` (what a record is good for to another, in the words of src/transfer/graph.mjs),
+// them, before a batch that was cut short is read back; its `revert` settles its own), `bound` (-> { most, held }: how
+// many records its room takes, so an import that would not fit is refused before any of it is written), `reasons` (its own
+// words for what stays behind), `under` (the category it is asked for with), `projectFree` (its records belong to no
+// project, so one asked for by name may cross), `offers(value)` (what a record is good for to another, in the words of
+// src/transfer/graph.mjs),
 // `lines(value)` (what of a record is shown a line at a time, for an owner whose records hold whole documents too),
 // `report(ids)` (what each record that landed still waits for: a reading, after everything is written) and `next(ids)`
 // (-> { run, says }: the line that shows what the records that landed came to -- shown, and never run).

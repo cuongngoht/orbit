@@ -66,6 +66,20 @@ test("nothing is made by looking, and a name under a file is not there either", 
   rmSync(room, { recursive: true, force: true });
 });
 
+test("a flush leaves a file as it is, says when there is none, and asks nothing of what has no such thing", () => {
+  const room = mkdtempSync(join(tmpdir(), "orbit-io-"));
+  const [io, file] = [realIo(), join(room, "journal.jsonl")];
+  io.append(file, "one line\n");
+  io.flush(file);
+  assert.equal(io.read(file), "one line\n");
+  assert.throws(() => io.flush(join(room, "none")), { code: "ENOENT" });
+  rmSync(room, { recursive: true, force: true });
+});
+
+test("where a file system knows nothing of flushing, what was written counts as written", { skip: process.platform === "win32" && "it has no such device to ask" }, () => {
+  realIo().flush("/dev/null");
+});
+
 // Each store that keeps a file per record, and a name such a file has there.
 const ROOMS = {
   architecture: [createArchitecture, "facts", "arch-module-00000000.json"],
@@ -85,5 +99,21 @@ for (const [room, [create, folder, name]] of Object.entries(ROOMS)) {
     assert.match(io.notes[0].say, new RegExp(`${name.replaceAll(".", "\\.")} is not .* it is left exactly as it is`));
     io.read = (path) => (path === file ? null : io.files.get(path) ?? null);
     assert.deepEqual([store.all(), io.notes.length], [[], 1]);
+  });
+}
+
+// What a power cut can leave of a file that was new: its name, and none of its bytes or as many zeros.
+const BROUGHT_ROOMS = ["architecture", "engineering", "knowledge", "lessons"];
+
+for (const room of BROUGHT_ROOMS) {
+  test(`${room}: a record's file with nothing in it is no record and no damaged one: nothing is said of it, and nothing under its name is in anybody's way`, () => {
+    const [create, folder, name] = ROOMS[room];
+    for (const text of ["", "\0\0\0\0", "\n"]) {
+      const io = fakeIo();
+      const store = create("/store", io);
+      io.write(join(store.paths[folder], name), text);
+      const id = name.slice(0, name.lastIndexOf("."));
+      assert.deepEqual([store.all(), io.notes, (store.has ?? store.lessons?.has)(id)], [[], [], false], JSON.stringify(text));
+    }
   });
 }

@@ -15,7 +15,7 @@ import { printable } from "../printable.mjs";
 import { quote } from "../quote.mjs";
 import { refused } from "./guard.mjs";
 import { isTransferId } from "./room.mjs";
-import { DEFAULT_STRATEGY, STRATEGY_NAMES, TRANSFER } from "./vocab.mjs";
+import { DEFAULT_STRATEGY, STRATEGY_NAMES, TRANSFER, onlyLooks } from "./vocab.mjs";
 
 // The flags that pick records by name: the field each fills, and the category it is a word about. Naming a playbook asks
 // for the playbooks, whatever else `--only` asks for beside them.
@@ -86,9 +86,11 @@ function askedOf(args) {
   return present({ only: wider, ...Object.fromEntries(picked.map((p) => [p.field, p.value])), except: listIn(args, "except"), dependencies: orNothing(has(args, "with-dependencies")), drafts: orNothing(has(args, "drafts")) });
 }
 
+// `apply` under a strategy that writes nothing is a look like any other: it does not finish an import that stopped, either.
 export function requestOf(command, args) {
   heldTo(command, args);
-  return { word: words(args)[0] ?? null, asked: askedOf(args), strategy: flag(args, "strategy") ?? DEFAULT_STRATEGY, plan: flag(args, "plan") ?? null, mapped: flag(args, "map") ?? null, output: flag(args, "output") ?? null, reuse: has(args, "reuse-skills"), apply: has(args, "apply"), again: (...more) => lineOf(command, args, more), instead: (other, ...more) => lineOf(other, args, more) };
+  const strategy = flag(args, "strategy") ?? DEFAULT_STRATEGY;
+  return { word: words(args)[0] ?? null, asked: askedOf(args), strategy, plan: flag(args, "plan") ?? null, mapped: flag(args, "map") ?? null, output: flag(args, "output") ?? null, reuse: has(args, "reuse-skills"), apply: has(args, "apply") && !onlyLooks(strategy), again: (...more) => lineOf(command, args, more), instead: (other, ...more) => lineOf(other, args, more) };
 }
 
 // ---- said again ------------------------------------------------------------------------------------------------------

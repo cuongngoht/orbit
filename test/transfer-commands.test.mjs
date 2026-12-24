@@ -277,10 +277,22 @@ test("37: every look leaves every byte where it was: inspect, verify, a preview 
   const disk = taught();
   given(disk);
   const [before, world] = [bytes(disk), commandWorld(disk)];
-  for (const words of [["inspect", FILE], ["verify", FILE], ["import", FILE], ["import", FILE, "--dry-run"], ["import", FILE, "--strategy=merge"], ["import", FILE, "--strategy=replace"], ["import", FILE, "--strategy=review"], ["history"], ["list"], ["export", "--all"]]) {
+  for (const words of [["inspect", FILE], ["verify", FILE], ["import", FILE], ["import", FILE, "--dry-run"], ["import", FILE, "--strategy=merge"], ["import", FILE, "--strategy=replace"], ["import", FILE, "--strategy=review"], ["import", FILE, "--strategy=review", "--apply"], ["history"], ["list"], ["export", "--all"]]) {
     await asked(world, ...words);
     assert.equal(bytes(disk), before, words.join(" "));
   }
+});
+
+test("13, 37: `--strategy=review` writes nothing whatever stands beside it: an import of the same file that stopped is shown, and not finished", async () => {
+  const disk = diskOf();
+  given(disk);
+  await assert.rejects(run(commandWorld(disk, { io: processOn(disk, { dies: 60 }).io }), "import", FILE, "--apply"));
+  later(disk);
+  const before = bytes(disk);
+  const { answer, says } = await asked(commandWorld(disk), "import", FILE, "--strategy=review", "--apply");
+  assert.deepEqual([bytes(disk) === before, answer.state], [true, "UNFINISHED"]);
+  assert.match(says, new RegExp(`NEXT +node <engine>/cli/transfer\\.mjs import ${answer.transfer.id} --apply\\n +finishes it, as it was planned then`));
+  assert.equal((await asked(commandWorld(disk), "import", FILE, "--apply")).answer.state, "IMPORTED", "without it, the same line does");
 });
 
 test("`inspect` says what a file is, whose it is and how it compares, and outside a checkout what it holds", async () => {
@@ -707,7 +719,8 @@ test("33: an import that was cut short says how far it came: what is written, wh
 
 test("33, 35: an import that stopped and whose own files were damaged since holds nothing up: it is taken back, and the next one begins", async () => {
   const other = "/in/other.orbit";
-  for (const [name, refused] of [["plan.json", "TRANSFER_UNREADABLE"], ["package.orbit", "PACKAGE_MISSING"]]) {
+  // without its plan nothing goes on with it; without its package, the very same file does
+  for (const [name, refused, onward] of [["plan.json", "TRANSFER_UNREADABLE", []], ["package.orbit", "PACKAGE_MISSING", ["the package it was bringing in is gone from here: importing the very same file again, with --apply, finishes it"]]]) {
     const disk = diskOf();
     given(disk);
     await assert.rejects(run(commandWorld(disk, { io: processOn(disk, { dies: 60 }).io }), "import", FILE, "--apply"));
@@ -717,9 +730,12 @@ test("33, 35: an import that stopped and whose own files were damaged since hold
     const [{ id }] = (await asked(world, "history")).answer.transfers;
     disk.write(`/store/transfers/${id}/${name}`, "{ torn");
     const held = await refusal(world, "import", other, "--apply");
-    assert.deepEqual([held.code, held.says.includes("finishes it"), held.says.includes(`rollback ${id} takes it back`)], ["TRANSFER_UNFINISHED", false, true], held.says);
+    const back = { run: `node <engine>/cli/transfer.mjs rollback ${id}`, says: "takes back what can still be told for its own" };
+    assert.deepEqual([held.code, held.says.split("until it is over: ")[1]], ["TRANSFER_UNFINISHED", [...onward, `${back.run} ${back.says}`].join(", ")]);
     assert.equal((await refusal(world, "import", id)).code, refused);
-    assert.deepEqual((await asked(world, "status", id)).answer.next.map((n) => n.run), [`node <engine>/cli/transfer.mjs rollback ${id}`], "nothing is offered that cannot be done");
+    const { answer, says } = await asked(world, "status", id);
+    assert.deepEqual(answer.next, [...onward.map((said) => ({ run: null, says: said })), back], "nothing is offered that cannot be done");
+    for (const { says: said } of answer.next) assert.ok(says.includes(said), says);
     assert.equal((await asked(world, "rollback", id)).answer.stage, "ROLLED_BACK");
     assert.equal((await asked(world, "import", other, "--apply")).answer.state, "IMPORTED");
   }

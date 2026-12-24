@@ -45,6 +45,9 @@ const BY_STRATEGY = index(STRATEGIES);
 
 export const strategyRow = (name) => BY_STRATEGY[name] ?? null;
 
+// Whether a strategy is asked for to be read: nothing is written under it, whatever stands beside it on the line.
+export const onlyLooks = (name) => Object.keys(strategyRow(name).does).length === 0;
+
 // What an owner may be asked to do with a record. `says` is the preview's word for it.
 export const ACTIONS = Object.freeze({
   add: { says: "will be added" },
@@ -83,24 +86,30 @@ export const LINES = Object.freeze({
   "rolled-back": [],
 });
 
+// The lines something else is done on the strength of, and could not be told of without: that a package is about to leave,
+// what is about to be written, and that the package it came from is not needed any more. Each is on the disk itself
+// before that is done. No other line is, nor is any record: sixty thousand of them would take minutes, and what a power
+// cut takes of them is looked for (src/transfer/apply.mjs).
+export const FLUSHED = Object.freeze(["exported", "opened", "intent", "finished", "rolled-back"]);
+
 // Where a transfer stands, read off the lines it has: the first row whose line is there.
 //
 //   open      it is not over, and nothing else is brought in until it is -- finished, or taken back
 //   forward   a session that is bringing records in may still go on
-//   undoes    what taking it back comes to: something to do, nothing left to do, or a sentence about why it is not done
+//   nothing   why there is nothing to take back, where there is not
 export const STAGES = Object.freeze([
-  { name: "EXPORTED", on: "exported", open: false, forward: false, undoes: "an export changed nothing here, so there is nothing to take back — delete its file if nobody needs it", says: "written to a file" },
-  { name: "ROLLED_BACK", on: "rolled-back", open: false, forward: false, undoes: false, says: "taken back" },
-  { name: "ROLLING_BACK", on: "rollback-started", open: true, forward: false, undoes: true, says: "being taken back, and not finished" },
-  { name: "IMPORTED", on: "finished", open: false, forward: true, undoes: true, says: "imported" },
-  { name: "IMPORTING", on: "opened", open: true, forward: true, undoes: true, says: "an import that did not finish" },
+  { name: "EXPORTED", on: "exported", open: false, forward: false, nothing: "an export changed nothing here, so there is nothing to take back — delete its file if nobody needs it", says: "written to a file" },
+  { name: "ROLLED_BACK", on: "rolled-back", open: false, forward: false, nothing: null, says: "taken back" },
+  { name: "ROLLING_BACK", on: "rollback-started", open: true, forward: false, nothing: null, says: "being taken back, and not finished" },
+  { name: "IMPORTED", on: "finished", open: false, forward: true, nothing: null, says: "imported" },
+  { name: "IMPORTING", on: "opened", open: true, forward: true, nothing: null, says: "an import that did not finish" },
 ]);
 
 // How a line names a command of this feature; whoever prints it reads the plugin's own path there (src/engined.mjs).
 export const TRANSFER = "node <engine>/cli/transfer.mjs";
 
 // A journal whose first line this engine does not read: another shape of one, or a damaged file. Said, and never touched.
-export const UNREADABLE = Object.freeze({ name: "UNREADABLE", on: null, open: false, forward: false, undoes: "its journal is not one this engine reads, so nothing of it can be taken back, and its files are left as they are", says: "its journal is not one this engine reads" });
+export const UNREADABLE = Object.freeze({ name: "UNREADABLE", on: null, open: false, forward: false, nothing: "its journal is not one this engine reads, so nothing of it can be taken back, and its files are left as they are", says: "its journal is not one this engine reads" });
 
 // What a package is NOT, said wherever one is described: a digest tells whether a file is whole, and nothing here tells who
 // made it or keeps anybody who holds it from reading it.

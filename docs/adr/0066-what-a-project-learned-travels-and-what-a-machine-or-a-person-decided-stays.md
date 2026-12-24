@@ -171,10 +171,10 @@ still what the plan saw: one that moved in between is left as it is, and named.
 
 An import is a journal in `<store>/transfers/<trf-id>/`. Each batch is: *intent*, naming every record of it with what
 stood there before; the writes, each through its owner's door and only while its record is still what the plan saw;
-*done*, with what each was left as. A process that dies anywhere leaves a journal that says which batch was open, and the records say which of it was
-written: running it again reads those back and writes the rest. Two sessions share one import, and one that slept through
-its own lock finds out from the journal's length (`test/transfer-transaction.test.mjs`, which kills an import after every
-single write it makes, and half-way through each line it appends).
+*done*, with what each was left as. A process that dies anywhere leaves a journal that says which batch was open, and the
+records say which of it was written: running it again reads those back and writes the rest. Two sessions share one import,
+and one that slept through its own lock finds out from the journal's length (`test/transfer-transaction.test.mjs`, which
+kills an import after every single write it makes, and half-way through each line it appends).
 
 Knowledge and engineering keep a journal of their own, written before the record is. So an owner may be asked to finish
 what its journal already says (`recover`) before anything is read back or withdrawn: otherwise a process that died
@@ -185,9 +185,10 @@ withdraws records from use; it does not erase the owners' append-only history.
 
 Four things about it were wrong at first, and an independent reading found all four:
 
-- **Going back needs the journal alone.** It used to need the plan too, so one damaged file kept an unfinished import from
-  being finished *and* from being taken back, and with it every later import from beginning. Going on still needs the plan
-  and the package, because both say what is to be written; going back needs only what was, and the journal is what says it.
+- **Going back needs no file but the journal.** It used to need the plan too, so one damaged file kept an unfinished import
+  from being finished *and* from being taken back, and with it every later import from beginning. Going on still needs the
+  plan and the package, because both say what is to be written; going back needs only what was, and the journal is what
+  says it.
 - **What is put back is what stood before every import that is gone** (`src/transfer/beneath.mjs`). Two packages from one
   project hold much the same records, so a later import writes over what an earlier one left. The earlier one, taken back
   first, has to leave those. Putting them back when the later one goes too would strand them for good, and with them
@@ -205,6 +206,24 @@ Four things about it were wrong at first, and an independent reading found all f
   not be begun leaves nothing; and a lock that cannot be signed is given back (`src/transfer/machine.mjs`,
   `src/store/lock.mjs`). The same test fills the disk at every write of an import and of a rollback, for that one write and
   for good.
+
+A second reading found the fifth, which is what the other four had taken for granted: **a journal was believed for what it
+did not say.** One that had lost its last lines said of records that stood that they were not written, and a rollback then
+left them for good. A process that dies leaves every line it wrote; a power cut takes the end of a file, whole records of
+the last seconds and the text of new files, in no order. So:
+
+- what is written ahead is flushed ahead: the plan and the package before there is a transfer, each batch's *intent* before
+  its first record, the line that says an import is over before its copy of the package goes, and each file of a draft
+  before the draft is swapped in. No record is flushed, nor any other line: that would be a wait per record, and it is
+  what the next point is for;
+- whoever goes on with an import, or takes one back, looks at what stands under every record it had planned: a record is
+  known for the import's by what it says, where no line says so. What stood before one is known by its line alone, and
+  never guessed at: an import's own record is not taken for what it wrote over;
+- a record's file with nothing in it is no record, in every room where a record is one file, and nothing to refuse over
+  (`blank`, `src/store/atomic.mjs`).
+
+The same test cuts the power at every write of an import and of a rollback, with a disk that has kept of each file whatever
+it pleased.
 
 ### It is asked for in two words
 

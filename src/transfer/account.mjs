@@ -48,10 +48,12 @@ const ABOUT = {
 
 const NO_PLAN = "what it was going to do can no longer be read, so this is its journal's word alone: the records it began to write, by their ids";
 
+// `looked`: whether a record its journal never speaks of was looked for in the store, and not there. Taking an import back
+// does that; until then the journal's word is all there is, and the end of a journal is what a power cut takes.
 function imported(ports, x, rows) {
   const { first } = x.fold;
   const came = becameOf(ports.providers, x.fold, rows);
-  return { kind: "import", package: first.package, source: first.source ?? {}, match: first.match, strategy: first.strategy, damaged: rows ? null : NO_PLAN, compared: titled(ports.providers, first.counts), came, along: takenAlong(x.fold), drafts: waitingIn(ports.providers, came), ...leftBy(x.stage.forward ? rows ?? [] : []), next: nextOf(ports, x, came) };
+  return { kind: "import", package: first.package, source: first.source ?? {}, match: first.match, strategy: first.strategy, damaged: rows ? null : NO_PLAN, looked: !x.stage.open && !x.stage.forward, compared: titled(ports.providers, first.counts), came, along: takenAlong(x.fold), drafts: waitingIn(ports.providers, came), ...leftBy(x.stage.forward ? rows ?? [] : []), next: nextOf(ports, x, came) };
 }
 
 // What it wrote nothing of, though nothing here said it: once it is taken back, that is no news of it any more.

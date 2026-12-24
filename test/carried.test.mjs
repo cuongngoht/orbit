@@ -73,7 +73,7 @@ test("a reader is told where an imported record came from, and of a local one no
 
 function memoryWith(records, lines = [], damaged = []) {
   const byId = new Map(records.map((r) => [r.id, r]));
-  return { field: "factId", lines: () => lines, find: (id) => byId.get(id) ?? null, has: (id) => byId.has(id) || damaged.includes(id), revision: revisionOf };
+  return { reading: () => ({ latest: (id) => lines.findLast((l) => l.factId === id) }), find: (id) => byId.get(id) ?? null, has: (id) => byId.has(id) || damaged.includes(id), revision: revisionOf };
 }
 
 const asked = (memory, id, expected) => movedFrom(memory, id, memory.find(id), new Map([[id, expected]]));
@@ -88,9 +88,16 @@ test("an import knows its own records by the lines it left, and one a session ha
   const lines = [{ operation: "trf-1", factId: "r1", result: imported() }, { operation: "trf-1", factId: "r2", result: imported({ id: "r2" }) }, { operation: "other", factId: "r3", result: local({ id: "r3" }) }];
   const memory = memoryWith([imported(), local({ id: "r2" }), local({ id: "r3" })], lines);
   const steps = ["r1", "r2", "r3", "r4"].map((id) => ({ id }));
-  assert.deepEqual(standing(memory, steps, "trf-1").map((s) => s.stands), [true, false, false, false]);
+  const wrote = { operation: "trf-1", made: ({ id }) => imported({ id }) };
+  assert.deepEqual(standing(memory, steps, wrote).map((s) => s.stands), [true, false, false, false]);
   const written = [null, null, local({ id: "r3" }), null];
-  assert.deepEqual(accounted(memory, steps, written, "trf-1"), [{ id: "r1", after: revisionOf(imported()) }, { id: "r2", kept: MOVED }, { id: "r3", after: revisionOf(local({ id: "r3" })) }, { id: "r4", kept: MOVED }], "one it wrote before it was cut short is written, whoever asks");
+  assert.deepEqual(accounted(memory, steps, written, wrote), [{ id: "r1", after: revisionOf(imported()) }, { id: "r2", kept: MOVED }, { id: "r3", after: revisionOf(local({ id: "r3" })) }, { id: "r4", kept: MOVED }], "one it wrote before it was cut short is written, whoever asks");
+});
+
+test("where the lines it left are gone, as the end of a journal is after a power cut, it knows them by what they say", () => {
+  const memory = memoryWith([imported(), local({ id: "r2" }), imported({ id: "r3", statement: "said otherwise" })], [{ operation: "other", factId: "r3", result: imported({ id: "r3" }) }]);
+  const wrote = { operation: "trf-1", made: ({ id }) => imported({ id }) };
+  assert.deepEqual(standing(memory, ["r1", "r2", "r3", "r4"].map((id) => ({ id })), wrote).map((s) => [s.id, s.stands]), [["r1", true], ["r2", false], ["r3", false], ["r4", false]]);
 });
 
 test("a line that takes an import back puts back what stood before it, or nothing, and is no one's observation", () => {

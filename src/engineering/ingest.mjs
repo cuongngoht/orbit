@@ -39,7 +39,7 @@ export { JOURNAL_VERSION };
 import { evidenceOf } from "../memory/evidence.mjs";
 
 // This memory, in the words src/memory/carried.mjs asks for one.
-export const memoryOf = (eng) => ({ field: "factId", lines: eng.observations, find: eng.find, has: eng.has, revision });
+export const memoryOf = (eng) => ({ find: eng.find, has: eng.has, revision, reading: () => readOnce(eng, "observations", "factId") });
 
 // opts: { seenBy, human, operation } and, from a transfer, `expected` (a map from fact id to the revision a plan saw,
 // null where nothing stood): a fact that is no longer what the plan saw is left alone.

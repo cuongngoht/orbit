@@ -71,6 +71,10 @@ export const markOf = (record) => (isImported(record) ? `  [${UNCONFIRMED}]` : "
 // plan names the revision it was made against, and a rollback undoes a record only while it is still the one it left.
 export const revisionOf = (record, volatile = []) => (record ? short(canonicalJson(Object.fromEntries(Object.entries(record).filter(([k]) => !volatile.includes(k)))), 16) : null);
 
+// What stands under each of `ids`, and the revision its owner knows it by: what a rollback would put back, and what tells
+// whether anything has been done about it yet.
+export const imagesOf = (ids, find, revision = (record) => revisionOf(record)) => ids.map((id) => ((image) => ({ id, image, revision: revision(image) }))(find(id)));
+
 // Which of its owner's rules a record from a package broke, as the names of the FIELDS they are about. Never the owner's
 // own sentence: that one quotes what it was given, and this one was given somebody else's file.
 const brokenFields = (findings, table) => Object.keys(table).filter((field) => findings.some((f) => new RegExp(`\\b${field}\\b`).test(f)));

@@ -5,11 +5,12 @@
 //
 //   HERE     such a record is no session's: nothing stands behind it, and against it only what sessions here have said
 //   THERE    what each path it watches hashed to when it was read, as far as the store that sends it can tell
-//   WRITTEN  an import journals what it writes before it writes it, and is known for its own by that line ever after
+//   WRITTEN  an import journals what it writes before it writes it, and is known for its own by that line ever after -- or
+//            by what it says, where a power cut took the line and left the record
 //   BACK     one taken back is journaled like any other decision, so a replay ends where the store does
 //
 // A memory is told apart by the few words that differ, handed in as `memory`:
-//   { field (the name its journal gives a record's id), lines(), find(id), has(id), revision(record) }
+//   { find(id), has(id), revision(record), reading() -> its journal, as src/memory/journal.mjs `readOnce` answers it }
 import { FRESH } from "../freshness.mjs";
 import { sha } from "../hash.mjs";
 import { MOVED, isImported } from "../portable.mjs";
@@ -69,16 +70,18 @@ const day = (at) => String(at ?? "").slice(0, 10) || "an unknown date";
 export const movedFrom = (memory, id, existing, expected) => memory.revision(existing) !== expected.get(id) || (existing === null && memory.has(id));
 
 // Whether what is there now is what THIS import wrote: a record it left just before it was cut short is known for its
-// own, and one a session has touched since is not.
-export function standing(memory, steps, operation) {
-  const wrote = new Map(memory.lines().filter((l) => l.operation === operation).map((l) => [l[memory.field], memory.revision(l.result)]));
-  return steps.map(({ id }) => ((revision) => ({ id, revision, stands: revision !== null && revision === wrote.get(id) }))(memory.revision(memory.find(id))));
+// own, and one a session has touched since is not. `wrote` is { operation, made(step) }: whose lines to go by, and what
+// the import writes for a step -- worked out only for a record whose last line is not this import's.
+export function standing(memory, steps, wrote) {
+  const { latest } = memory.reading();
+  const left = (step) => ((last) => (last?.operation === wrote.operation ? last.result : wrote.made(step)))(latest(step.id));
+  return steps.map((step) => ((revision) => ({ id: step.id, revision, stands: revision !== null && revision === memory.revision(left(step)) }))(memory.revision(memory.find(step.id))));
 }
 
 // What became of each step, `written` being the record its memory's door wrote for it, or null.
-export function accounted(memory, steps, written, operation) {
+export function accounted(memory, steps, written, wrote) {
   const passed = steps.filter((_, i) => !written[i]);
-  const mine = new Map((passed.length ? standing(memory, passed, operation) : []).filter((s) => s.stands).map((s) => [s.id, s.revision]));
+  const mine = new Map((passed.length ? standing(memory, passed, wrote) : []).filter((s) => s.stands).map((s) => [s.id, s.revision]));
   return steps.map(({ id }, i) => ((after) => (after ? { id, after } : { id, kept: MOVED }))(memory.revision(written[i]) ?? mine.get(id)));
 }
 

@@ -13,7 +13,7 @@ export function fakeIo(opts = {}) {
   const files = new Map();
   const dirs = new Set();
   const notes = [];
-  const state = { mkdirFails: opts.mkdirFails ?? 0, renameFails: opts.renameFails ?? 0, slept: 0, nowMs: opts.nowMs ?? 0, mtimes: new Map() };
+  const state = { mkdirFails: opts.mkdirFails ?? 0, renameFails: opts.renameFails ?? 0, slept: 0, nowMs: opts.nowMs ?? 0, mtimes: new Map(), flushed: new Map() };
   return { files, dirs, notes, state, ...api(files, dirs, notes, state, opts) };
 }
 
@@ -76,6 +76,8 @@ function writtenPrivate(files, state, write, p, text) {
 
 const mutating = (files, dirs, state, write) => ({
   append: (p, text) => write(p, `${files.get(p) ?? ""}${text}`),
+  // `state.flushed`: what of each file is on the disk itself, whatever a power cut takes of the rest.
+  flush: (p) => void state.flushed.set(p, files.get(p)),
   mkdir: (p) => made(dirs, state, p),
   ensureDir: (p) => dirs.add(p),
   // What src/store/io.mjs ensurePrivateDir does: the directory exists, and a test can see it was made private.
@@ -106,7 +108,13 @@ function moved(files, dirs, state, a, b) {
   if (dirs.has(a) && dirs.has(b)) throw Object.assign(new Error("ENOTEMPTY"), { code: "ENOTEMPTY" });
   for (const d of [...dirs].filter((k) => under(k, a))) movedDir(dirs, d, b + d.slice(a.length));
   for (const f of [...files.keys()].filter((k) => under(k, a))) files.set(b + f.slice(a.length), files.get(f));
+  for (const f of [...state.flushed.keys()].filter((k) => under(k, a))) movedMark(state.flushed, f, b + f.slice(a.length));
   for (const f of [...files.keys()].filter((k) => under(k, a))) files.delete(f);
+}
+
+function movedMark(flushed, from, to) {
+  flushed.set(to, flushed.get(from));
+  flushed.delete(from);
 }
 
 function movedDir(dirs, from, to) {

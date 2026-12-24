@@ -14,7 +14,7 @@
 // nobody. A workflow that needs it registers it, through the contract again, and then it waits for a person
 // (lifecycle.mjs importDraft, policy.mjs activationOf).
 import { Refused } from "../errors.mjs";
-import { MANY, breaks, listed, present, remembered, revisionOf } from "../portable.mjs";
+import { MANY, breaks, imagesOf, listed, present, remembered, revisionOf } from "../portable.mjs";
 import { arrivingDraft, draftOf, idFor, importDraft, keptOf, listOf, pinned, putBackDraft, puttable, registeredAt, settleDrafts } from "./lifecycle.mjs";
 import { CAPABILITY, FIELDS, STAMPED, arrivedIn, manifestFindings } from "./manifest.mjs";
 import { readinessOf, unmetOf } from "./readiness.mjs";
@@ -243,7 +243,7 @@ const arriving = (c) => ({
   plan: (r, action, asked = {}) => (asked.reuse && !r.holds ? "another project's playbook comes in only when it holds to the whole contract here, and everything it needs is provided" : DECLINES[action]?.(r) ?? null),
   apply: (steps, by) => steps.map((s) => importDraft(c.store, s.id, { manifest: s.value.manifest, files: s.value.files, from: by.package, before: s.before, registered: s.registered })),
   recover: () => settleDrafts(c.store),
-  images: (ids) => (settleDrafts(c.store), ids.map((id) => ({ id, image: draftOf(c.store, id) }))),
+  images: (ids) => (settleDrafts(c.store), imagesOf(ids, (id) => draftOf(c.store, id))),
   verify: (steps, by) => steps.map((s) => ((now) => ({ id: s.id, revision: now, stands: now === revisionOf(arrived(s.value, by.package)) }))(revisionOf(draftOf(c.store, s.id)))),
   revert: (steps, by) => steps.map((s) => reverted(c, s, by)),
   report: (ids) => ids.map((id) => reported(c, id)).filter(Boolean),

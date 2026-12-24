@@ -6,8 +6,9 @@
 // ever take it out again, nor bring back what a person had it replace. So what is put back is what stood before the
 // EARLIER one, and so on down for as long as what lies beneath is an import that had to leave it.
 //
-//   beneath(t, run)            -> (category, outcomes) -> the same, each with what is to be put back as its `image`, and as
-//                                 `gone` the imports it had to look beneath: [{ transfer, batch }]
+//   beneath(t, run)            -> (category, outcomes) -> the same, each with what is to be put back as its `image`, as
+//                                 `gone` the imports it had to look beneath: [{ transfer, batch }], and as `again` whether
+//                                 a later import brought the very same once more, and can take it back itself
 //   sayingSo(t, run, went)     tells each of those that what it had to leave has gone with this one
 //
 // It is read off the journals alone. What an import left and what the next one found are one revision, and each owner says
@@ -26,9 +27,17 @@ function readIn(t, id) {
 
 export function beneath(t, run) {
   const read = remembered((key) => readIn(t, key.split(" ")[0]));
-  const earlier = () => t.list().map((id) => read(`${id} ${t.size(id)}`)).filter((e) => e.begun < begunAt(run.id, run.fold)).sort(leastFirst((e) => e.begun)).reverse();
-  return (category, outcomes) => ((below) => outcomes.map((o) => lookedBeneath({ ...o, gone: [] }, { run, category, below })))(outcomes.some((o) => o.before) ? earlier() : []);
+  const own = begunAt(run.id, run.fold);
+  const others = () => t.list().map((id) => read(`${id} ${t.size(id)}`)).sort(leastFirst((e) => e.begun)).reverse();
+  return (category, outcomes) => ((all) => lookedAround(outcomes, { run, category, above: all.filter((e) => e.begun > own), below: all.filter((e) => e.begun < own) }))(outcomes.length ? others() : []);
 }
+
+const lookedAround = (outcomes, x) => outcomes.map((o) => ({ ...lookedBeneath({ ...o, gone: [] }, x), again: x.above.some((e) => broughtBy(e, x.category, o)) }));
+
+// Some of what an import writes says nothing of when, so what an earlier one wrote and is gone, and a later one wrote again,
+// is told apart by nothing but their journals. One that only FOUND it there, having begun on a plan made before, cannot
+// say what stood there first: left to that one, nobody would ever take it out.
+const broughtBy = (e, category, o) => ((left) => left?.after === o.after && !left.reverted && !left.untold)(theirs(e, category, o));
 
 // The last import before this one that left exactly what was found, and only when it had to leave it to this one.
 function lookedBeneath(o, { run, category, below }) {

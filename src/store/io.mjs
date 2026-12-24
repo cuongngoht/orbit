@@ -10,7 +10,7 @@
 // and a promise here would turn every caller async for nothing. Atomics.wait on a
 // SharedArrayBuffer is the only zero-dependency way to block for a fixed time;
 // tests inject a clock tick instead, so the suite never actually waits.
-import { appendFileSync, chmodSync, closeSync, copyFileSync, existsSync, fstatSync, lstatSync, mkdirSync, openSync, readFileSync, readSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { appendFileSync, chmodSync, closeSync, copyFileSync, existsSync, fstatSync, fsyncSync, lstatSync, mkdirSync, openSync, readFileSync, readSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
 import { hostname } from "node:os";
 import { contained } from "../project/boundary.mjs";
@@ -89,6 +89,9 @@ const writers = () => ({
   // somebody planted there is never followed. For what must not sit readable on a disk even for one call.
   writePrivate: (p, text) => wrotePrivate(p, text),
   append: (p, text) => added(p, text),
+  // What was written to a file is on the disk itself when this returns, and no longer only in a memory that a power cut
+  // empties. Slow beside a write, so it is asked for only where something else is about to rest on what the file says.
+  flush: (p) => flushed(p),
   mkdir: (p) => mkdirSync(p),
   ensureDir: (p) => mkdirSync(p, { recursive: true }),
   // A directory only this machine's user may enter: what a tool keeps its sign-in state in. Modes mean nothing on
@@ -124,4 +127,15 @@ function added(path, text) {
   mkdirSync(dirname(path), { recursive: true });
   appendFileSync(contained(dirname(path), path), text);
   return path;
+}
+
+// What a file system that has no such thing answers: it never promised more than the write did.
+const NOT_HAD = ["EINVAL", "ENOSYS", "ENOTSUP", "EOPNOTSUPP", "EISDIR"];
+
+// Opened for writing though nothing is written: Windows flushes only what may be written to.
+function flushed(path) {
+  const fd = openSync(path, "r+");
+  try { fsyncSync(fd); }
+  catch (e) { if (!NOT_HAD.includes(e.code)) throw e; }
+  finally { closeSync(fd); }
 }

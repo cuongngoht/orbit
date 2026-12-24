@@ -236,7 +236,7 @@ const cameFrom = (t) => [line("PACKAGE", `${t.package}${t.source.commit ? ` · f
 
 const ACCOUNTS = {
   export: (t) => [line("PACKAGE", `${t.package} · ${sizeOf(t.bytes)}`), line("FILE", `${t.path}${t.there ? "" : " — it is not there any more"}`), table("LEFT WITH", ["", "records"], Object.entries(t.counts))],
-  import: (t) => [cameFrom(t), t.damaged ? line("DAMAGED", t.damaged) : null, wroteLines(t.came), countLines("TAKEN BACK", t.came, "undone", "as before the import"), alongLines(t.along), countLines("CUT SHORT", t.came, "unsettled", "being written when it stopped: some of them may be here"), countLines("NOT REACHED", t.came, "unreached", "not written"), aloneLines("LEFT ALONE", t.came, "left"), aloneLines("STILL HERE", t.came, "stayed"), draftLines(t.drafts), standLines(t.stands, titlesIn(t)), reviewLines(t.review, titlesIn(t))],
+  import: (t) => [cameFrom(t), t.damaged ? line("DAMAGED", t.damaged) : null, wroteLines(t.came), countLines("TAKEN BACK", t.came, "undone", "as before the import"), alongLines(t.along), countLines("CUT SHORT", t.came, "unsettled", "being written when it stopped: some of them may be here"), countLines("NOT REACHED", t.came, "unreached", t.looked ? "not written" : "not written, as far as its journal says"), aloneLines("LEFT ALONE", t.came, "left"), aloneLines("STILL HERE", t.came, "stayed"), draftLines(t.drafts), standLines(t.stands, titlesIn(t)), reviewLines(t.review, titlesIn(t))],
 };
 
 const begunAt = (at) => (at ? ` · begun ${at.slice(0, 16).replace("T", " ")} UTC` : "");

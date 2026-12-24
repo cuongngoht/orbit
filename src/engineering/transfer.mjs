@@ -13,13 +13,13 @@
 // Where two claims may stand side by side, ONE SUBJECT HAS ONE FACT here. So of two wordings one gives way: what a session
 // here established always stands, and only a person, asked for by name (`--strategy=replace`), puts the other in its place.
 import { factState, measure } from "../freshness.mjs";
-import { accounted, readingOf, standing } from "../memory/carried.mjs";
+import { accounted, carriedIn, readingOf, standing } from "../memory/carried.mjs";
 import { ownWords } from "../memory/support.mjs";
-import { IMPORTED, breaks, carriedOf, isImported, originOf, present, weighed } from "../portable.mjs";
+import { IMPORTED, breaks, carriedOf, imagesOf, isImported, originOf, present, weighed } from "../portable.mjs";
 import { ENVELOPE_FIELDS, candidateFindings, candidateOf } from "./candidate.mjs";
 import { FACT_FIELDS, STAMPED } from "./fields.mjs";
 import { ingest, memoryOf, recover, withdraw } from "./ingest.mjs";
-import { factId, isObject, revision, watched, worded } from "./model.mjs";
+import { factId, isObject, makeFact, revision, watched, worded } from "./model.mjs";
 import { trackedSet } from "./record.mjs";
 import { carriedAs, claimableByObserver, sourceRow } from "./vocab.mjs";
 
@@ -72,8 +72,8 @@ const arriving = (ctx) => ({
   plan: (row, action) => DECLINES[action]?.(row) ?? null,
   apply: (steps, by) => written({ ...ctx, now: () => by.now }, steps, by),
   recover: (ids) => recover(ctx, ids),
-  images: (ids) => ids.map((id) => ({ id, image: ctx.eng.find(id) })),
-  verify: (steps, by) => standing(memoryOf(ctx.eng), steps, by.operation),
+  images: (ids) => imagesOf(ids, ctx.eng.find, revision),
+  verify: (steps, by) => standing(memoryOf(ctx.eng), steps, wroteBy(by)),
   revert: (steps, by) => withdraw(ctx, steps, { operation: by.operation }),
 });
 
@@ -128,12 +128,15 @@ const DECLINES = {
 
 const landing = (step, by) => candidateOf({ ...step.value, source: IMPORTED, strength: carriedAs(step.value.strength), origin: originOf(step.origin, by.package, { source: step.value.source, strength: step.value.strength }) });
 
+// What this import writes for a step, as the room keeps it: for where the line that said so is lost.
+const wroteBy = (by) => ({ operation: by.operation, made: (step) => makeFact(carriedIn(landing(step, by), step.image ?? null), { now: () => by.now }) });
+
 // What a person asked for by name is written as a person's: it is the one thing that may stand where a session here saw
 // otherwise, and the journal says whose word that was.
 function written(ctx, steps, by) {
   const expected = new Map(steps.map((s) => [s.id, s.before]));
   const facts = new Map([false, true].flatMap((human) => brought(ctx, steps.filter((s) => (s.action === "replace") === human), by, { human, expected })));
-  return accounted(memoryOf(ctx.eng), steps, steps.map((s) => facts.get(s.id) ?? null), by.operation);
+  return accounted(memoryOf(ctx.eng), steps, steps.map((s) => facts.get(s.id) ?? null), wroteBy(by));
 }
 
 const brought = (ctx, steps, by, opts) => (steps.length ? ingest(ctx, steps.map((s) => landing(s, by)), { operation: by.operation, ...opts }).map((d, i) => [steps[i].id, d.fact]) : []);

@@ -15,8 +15,7 @@
 // Same principle both times: lose the smallest thing it is safe to lose. What is
 // safe to lose differs because the data differs.
 import { join } from "node:path";
-import { writeAtomic } from "../store/atomic.mjs";
-import { BAK } from "../store/atomic.mjs";
+import { BAK, blank, writeAtomic } from "../store/atomic.mjs";
 import { appendLine } from "../store/lines.mjs";
 import { formatLesson, parseLesson } from "./lesson.mjs";
 import { storePaths } from "./store.mjs";
@@ -33,7 +32,7 @@ const lessonApi = (c) => ({
   // One lesson by the name of its file, which is its id as this tool writes one: for a caller with a thousand ids to ask
   // about. A file nothing can read is THERE and reads as nothing, and the two answers together say so.
   read: (id) => (c.io.exists(lessonFile(c, id)) ? oneLesson(c, `${id}.md`) : null),
-  has: (id) => c.io.exists(lessonFile(c, id)),
+  has: (id) => !blank(c.io.read(lessonFile(c, id))),
   save: (lesson) => writeAtomic(lessonFile(c, lesson.id), formatLesson(lesson), c.io),
   remove: (id) => removeLesson(c, id),
 });
@@ -45,12 +44,13 @@ function allLessons(c) {
   return files.map((n) => oneLesson(c, n)).filter(Boolean);
 }
 
-// One that went away since it was listed was forgotten, or its import was taken back: it is not damaged.
+// One that went away since it was listed was forgotten, or its import was taken back: it is not damaged. Nor is one with
+// nothing in it (src/store/atomic.mjs).
 function oneLesson(c, name) {
   const file = join(c.paths.lessons, name);
   const text = c.io.read(file);
   const lesson = parseLesson(text, file);
-  if (!lesson && text !== null) c.io.note({ kind: "unreadable-lesson", say: `${name} is not in the shape this tool writes — it is left exactly as it is, and will not be updated` });
+  if (!lesson && !blank(text)) c.io.note({ kind: "unreadable-lesson", say: `${name} is not in the shape this tool writes — it is left exactly as it is, and will not be updated` });
   return lesson;
 }
 

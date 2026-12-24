@@ -23,7 +23,7 @@ import { openPackage, packageText } from "./package.mjs";
 import { overfull, planned, strangeTo, talliedBy, toldOf } from "./plan.mjs";
 import { brokenBy, chosenBy } from "./providers.mjs";
 import { isTransferId } from "./room.mjs";
-import { DEFAULT_STRATEGY, PLAINLY, TRANSFER, strategyRow } from "./vocab.mjs";
+import { DEFAULT_STRATEGY, PLAINLY, TRANSFER, onlyLooks, strategyRow } from "./vocab.mjs";
 
 // ---- the file ----------------------------------------------------------------------------------------------------------
 
@@ -63,7 +63,7 @@ function comparable(providers, { doc, about }, only = null) {
 }
 
 // `whole`: a strategy that writes nothing was asked for to be read, so a reader is shown every row of it.
-const lookOf = ({ providers, t, notes = [] }, doc, plan) => ({ before: transfersOf(t, doc.packageId), plan: plan.id, strategy: plan.strategy, whole: !Object.keys(strategyRow(plan.strategy).does).length, compared: titled(providers, talliedBy(plan.rows)), unread: strangeTo(providers, doc), full: overfull(providers, plan), circles: plan.circles, unreadable: [...new Set(notes)], rows: toldOf(plan.rows).map(shownRow) });
+const lookOf = ({ providers, t, notes = [] }, doc, plan) => ({ before: transfersOf(t, doc.packageId), plan: plan.id, strategy: plan.strategy, whole: onlyLooks(plan.strategy), compared: titled(providers, talliedBy(plan.rows)), unread: strangeTo(providers, doc), full: overfull(providers, plan), circles: plan.circles, unreadable: [...new Set(notes)], rows: toldOf(plan.rows).map(shownRow) });
 
 // ---- holding it to its owners' rules -------------------------------------------------------------------------------------
 
@@ -94,7 +94,7 @@ const OVER = [
   { code: "TRANSFER_OVER", when: ({ stage }) => !stage.open, says: ({ id, stage }) => `${id} is ${stage.says}, so there is nothing of it left to import` },
   { code: "TRANSFER_TAKEN_BACK", when: ({ stage }) => !stage.forward, says: ({ id, stage }) => `${id} is ${stage.says}, and an import that is being taken back never goes forward again: ${TRANSFER} rollback ${id} sees it through` },
   { code: "TRANSFER_UNREADABLE", when: ({ rows }) => rows === null, says: ({ id }) => unplanned(id).message },
-  { code: "PACKAGE_MISSING", when: ({ doc }) => doc === null, says: ({ id }) => `the package ${id} was bringing in is gone from here, or damaged: import the file itself again, or take back what came of it with ${TRANSFER} rollback ${id}` },
+  { code: "PACKAGE_MISSING", when: ({ doc }) => doc === null, says: ({ id }) => `the package ${id} was bringing in is gone from here, or damaged: importing the very same file again, with --apply, finishes it, and ${TRANSFER} rollback ${id} takes back what can still be told for its own` },
 ];
 
 function stopped(world, t, id) {

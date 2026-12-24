@@ -18,8 +18,14 @@
 // was: that batch is READ BACK first, and only what is not there is written. A transfer is taken back the same way, last
 // batch first, and only what still stands exactly as the import left it. One already being taken back never goes forward.
 //
+// What a journal does NOT say is looked at, and never taken for something that did not happen: a power cut takes the end
+// of a file, and of the last seconds whole records, in no order. So an import that is gone on with looks at every batch
+// again, those called done too, and writes what stands as it did before; one that is taken back looks at every batch it
+// had planned and says nothing of; and taking it back once more, begun or over, puts back what still stands as it left it.
+//
 // Going ON takes what was planned and the package it came from. Going BACK takes the journal and nothing else, so no other
-// file of a transfer, damaged, is ever what keeps somebody from being rid of it.
+// file of a transfer, damaged, is ever what keeps somebody from being rid of it: where one is, a record nothing left can
+// tell for the import's own is kept, and named.
 //
 // Two sessions that run the same import share it: each batch is one session's, whichever comes to it first. A session
 // that slept through its own lock is the hard case, because it goes on writing when it wakes. How long the journal is
@@ -27,7 +33,6 @@
 // into a transfer that has meanwhile been taken back is taken out by whoever wrote it.
 import { randomUUID } from "node:crypto";
 import { inPieces } from "../grouped.mjs";
-import { revisionOf } from "../portable.mjs";
 import { beneath, sayingSo } from "./beneath.mjs";
 import { refused } from "./guard.mjs";
 import { categoryOf, foldOf, folded, stageOf, writtenBy } from "./journal.mjs";
@@ -115,10 +120,19 @@ function goneOnWith(t, providers, { doc }, { id, fold }) {
 }
 
 // What can be done about a transfer that is not over, as lines to run: only what would do it, so what going on takes is
-// looked at first.
-export const waysOut = (t, open) => [...(open.stage.forward && t.plan(open.id) && t.staged(open.id) ? [{ run: `${TRANSFER} import ${open.id} --apply`, says: "finishes it, as it was planned then" }] : []), { run: `${TRANSFER} rollback ${open.id}`, says: "takes it back" }];
+// looked at first. Without it a rollback cannot be sure of everything either, and says so before it is chosen.
+const PARTLY = "takes back what can still be told for its own";
 
-const inWords = (ways) => ways.map((w) => `${w.run} ${w.says}`).join(", ");
+const WAYS = [
+  { when: (t, { stage }) => !stage.forward, onward: () => [], back: "takes it back" },
+  { when: (t, { id }) => t.plan(id) === null, onward: () => [], back: PARTLY },
+  { when: (t, { id }) => t.staged(id) === null, onward: () => [{ run: null, says: "the package it was bringing in is gone from here: importing the very same file again, with --apply, finishes it" }], back: PARTLY },
+  { when: () => true, onward: ({ id }) => [{ run: `${TRANSFER} import ${id} --apply`, says: "finishes it, as it was planned then" }], back: "takes it back" },
+];
+
+export const waysOut = (t, open) => ((way) => [...way.onward(open), { run: `${TRANSFER} rollback ${open.id}`, says: way.back }])(WAYS.find((w) => w.when(t, open)));
+
+const inWords = (ways) => ways.map((w) => [w.run, w.says].filter(Boolean).join(" ")).join(", ");
 
 export const unfinished = (t, open) => refused("TRANSFER_UNFINISHED", `${open.id} is ${open.stage.says}, and nothing else is brought in until it is over: ${inWords(waysOut(t, open))}`);
 
@@ -170,36 +184,56 @@ function goingOn(run) {
 
 function brought(run, batch) {
   goingOn(run);
-  const was = batchIn(run, batch);
-  if (was.results) return;
-  const there = was.steps ? foundIn(run, batch) : intended(run, batch);
+  if (batchIn(run, batch).results && !run.resumed) return;
+  const there = foundIn(run, batch);
+  if (!batchIn(run, batch).steps) intended(run, batch, there);
   wrote(run, batch, resultsOf(run, batch, there));
 }
 
 function wrote(run, batch, results) {
   caughtUp(run);
-  said(run, "done", { batch: batch.name, results });
+  if (saysMore(results, batchIn(run, batch).results)) said(run, "done", { batch: batch.name, results });
   if (stageOf(run.fold).forward) return;
   takenOut(run, batch);
   goingOn(run);
 }
 
-// Where nothing stood there is nothing to say of it: `[id, action]`.
-function intended(run, batch) {
-  const over = batch.steps.filter((s) => s.before !== null).map((s) => s.id);
-  const images = new Map((over.length ? batch.provider.images(over) : []).map((i) => [i.id, i.image]));
-  said(run, "intent", { batch: batch.name, steps: batch.steps.map((s) => (images.has(s.id) ? [s.id, s.action, s.before, images.get(s.id)] : [s.id, s.action])) });
-  return new Map();
+// Of a batch that was done already, that a record is as it was left is no news.
+const saysMore = (results, had) => !had || ((left) => results.some((r) => r.after && left.get(r.id) !== r.after))(new Map(had.map((r) => [r.id, r.after])));
+
+// Of one that already stands as this import writes it there is nothing to announce.
+function intended(run, batch, there) {
+  const steps = batch.steps.filter((s) => !there.has(s.id));
+  const over = steps.filter((s) => s.before !== null).map((s) => s.id);
+  const stood = new Map((over.length ? batch.provider.images(over) : []).map((i) => [i.id, i]));
+  said(run, "intent", { batch: batch.name, steps: steps.map((s) => announced(s, stood.get(s.id))) });
 }
 
-// The records of an unfinished batch that are already what this import writes: a session died after writing them and
-// before it could say so.
+// `[id, action]` where nothing stood, and else what did and its revision -- but only while it is what the plan saw: an
+// import whose first lines about it are lost may have written over it already, and its own record is not what stood there.
+const announced = (step, found) => [step.id, step.action, ...(step.before === null ? [] : [step.before]), ...(found?.revision === step.before ? [found.image] : [])];
+
+// The records of a batch that are already as this import writes them. In one that begins there are none, unless another
+// session has gone on with it.
 function foundIn(run, batch) {
-  const begun = batchIn(run, batch).steps;
-  batch.provider.recover?.([...begun.keys()]);
-  const steps = batch.steps.map((s) => ({ ...s, image: begun.get(s.id)?.image ?? null }));
-  return new Map(batch.provider.verify(steps, run.by).filter((v) => v.stands).map((v) => [v.id, { id: v.id, after: v.revision }]));
+  if (!run.resumed && !batchIn(run, batch).steps) return new Map();
+  return new Map(lookedAt(run, batch).filter((s) => s.stands).map((s) => [s.id, { id: s.id, after: s.revision }]));
 }
+
+// What stands under each record of a batch now, whatever the journal says of it: { id, before, revision, stands }. What an
+// import writes is made of what the package says and of what stood there before; without either, nobody can tell whether
+// what stands is that, and `stands` is null.
+function lookedAt(run, batch) {
+  const steps = stepsOf(run, batch);
+  batch.provider.recover?.(steps.map((s) => s.id));
+  const [asked, rest] = [steps.filter(isTold), steps.filter((s) => !isTold(s))];
+  const seen = new Map([...(asked.length ? batch.provider.verify(asked, run.by) : []), ...(rest.length ? batch.provider.images(rest.map((s) => s.id)) : [])].map((v) => [v.id, v]));
+  return steps.map(({ id, before }) => ({ id, before, revision: seen.get(id).revision, stands: seen.get(id).stands ?? null }));
+}
+
+const stepsOf = (run, batch) => ((begun) => batch.steps.map((s) => ({ ...s, image: begun?.get(s.id)?.image ?? null })))(batchIn(run, batch).steps);
+
+const isTold = (step) => step.value !== undefined && (step.before === null || step.image !== null);
 
 function resultsOf(run, batch, there) {
   const rest = batch.steps.filter((s) => !there.has(s.id));
@@ -229,7 +263,7 @@ function closed(run, kind, record) {
 // What the import wrote, one owner at a time.
 const partsOf = (run) => [...new Set(run.batches.map((b) => b.provider))].map((provider) => ({ provider, steps: run.batches.filter((b) => b.provider === provider).flatMap((b) => stepsWritten(run, b)) })).filter((p) => p.steps.length);
 
-const stepsWritten = (run, batch) => ((wrote) => batch.steps.filter((s) => wrote.has(s.id)).map((s) => ({ ...s, ...wrote.get(s.id) })))(new Map(writtenBy(run.fold, batch.name).map((o) => [o.id, o])));
+const stepsWritten = (run, batch) => ((wrote) => stepsOf(run, batch).filter((s) => wrote.has(s.id) && isTold(s)))(new Set(writtenBy(run.fold, batch.name).map((o) => o.id)));
 
 // ---- and back --------------------------------------------------------------------------------------------------------
 
@@ -239,83 +273,92 @@ export const unknown = (id) => {
 
 export function takenBackBy(t, providers, id, door) {
   const run = t.transact(() => reopened(t, providers, id));
-  return stageOf(run.fold).undoes ? carried(run, "rollback of", () => undone(run, door)) : run;
+  return carried(run, "rollback of", () => undone(run, door));
 }
 
 function reopened(t, providers, id) {
   const fold = t.exists(id) ? t.fold(id) : unknown(id);
-  const { undoes } = stageOf(fold);
-  if (typeof undoes === "string") throw refused("TRANSFER_NOT_UNDONE", `${id}: ${undoes}`);
+  const { nothing } = stageOf(fold);
+  if (nothing) throw refused("TRANSFER_NOT_UNDONE", `${id}: ${nothing}`);
   served(providers, [...fold.batches.keys()].map(categoryOf));
-  return runOf(t, providers, id, fold);
+  return runOf(t, providers, id, fold, { resumed: fold.lines.has("rollback-started") });
 }
-
-// What there is to take back is what the journal says was begun.
-const begunIn = (run) => [...run.fold.batches.keys()].map((name) => ({ name, provider: run.providers.find((p) => p.category === categoryOf(name)) }));
 
 function undone(run, door) {
   inTurn(run, () => turned(run, door));
-  for (const batch of begunIn(run).reverse()) inTurn(run, () => reverted(run, batch));
-  inTurn(run, () => over(run));
-  return run;
+  const batches = batchesLeft(run);
+  for (const batch of batches.filter((b) => !batchIn(run, b).results)) inTurn(run, () => settled(run, batch));
+  for (const batch of batches.reverse()) inTurn(run, () => reverted(run, batch));
+  return inTurn(run, () => over(run));
 }
 
-// From here it only goes back. The batch that was being written when it stopped is settled now, by what is there.
+// From here it only goes back.
 function turned(run, door) {
   if (!run.fold.lines.has("rollback-started")) said(run, "rollback-started", { door });
-  for (const batch of begunIn(run).filter((b) => !batchIn(run, b).results)) said(run, "done", { batch: batch.name, results: settledNow(run, batch) });
 }
 
-const CANNOT_TELL = "what was planned, or the package itself, is gone or damaged, so nothing here shows whether the import wrote it";
+// Every batch the import had planned, begun or not as far as its journal says; and where the plan is gone, those the
+// journal began.
+function batchesLeft(run) {
+  const planned = batchesOf(run.providers, run.t.plan(run.id) ?? [], run.t.staged(run.id) ?? NO_PACKAGE, run.fold.first.batch);
+  const names = new Set(planned.map((b) => b.name));
+  return [...planned, ...[...run.fold.batches.keys()].filter((name) => !names.has(name)).map((name) => begunIn(run, name))];
+}
+
+const NO_PACKAGE = Object.freeze({ categories: {} });
+
+const begunIn = (run, name) => ({ name, provider: run.providers.find((p) => p.category === categoryOf(name)), steps: [...(batchIn(run, { name }).steps ?? [])].map(([id, step]) => ({ id, ...step })) });
+
+const CANNOT_TELL = "nothing left of this import shows whether it wrote what stands there: its plan, its package or its journal is damaged or gone";
 const NEVER_WRITTEN = "the import stopped before it wrote this one";
+const NOT_ITS_OWN = "what stands there is not as this import writes it: it was changed here since, or was never the import's";
 
-// Only what was planned for a record and what the package says of it tell whether one that stands here is this import's.
-// Without them it is still certain of one that is as it was before: that was never written.
-function settledNow(run, batch) {
-  const steps = stepsKnown(run, batch);
-  const there = foundIn(run, { ...batch, steps });
-  const known = new Set([...steps.map((s) => s.id), ...unmovedIn(run, batch)]);
-  return [...batchIn(run, batch).steps.keys()].map((id) => there.get(id) ?? { id, kept: known.has(id) ? NEVER_WRITTEN : CANNOT_TELL });
-}
+// What a batch came to whose end the journal does not tell, by what is there now. In order, and the last always holds.
+const SETTLED = [
+  { when: (s) => s.stands, as: (s) => ({ id: s.id, after: s.revision }) },
+  { when: (s) => s.revision === s.before, as: (s) => ({ id: s.id, kept: NEVER_WRITTEN }) },
+  { when: (s) => s.stands === null, as: (s) => ({ id: s.id, kept: CANNOT_TELL }) },
+  { when: () => true, as: (s) => ({ id: s.id, kept: NOT_ITS_OWN }) },
+];
 
-function stepsKnown(run, batch) {
-  const [rows, doc, begun] = [run.t.plan(run.id), run.t.staged(run.id), batchIn(run, batch).steps];
-  return rows && doc ? stepsFor(batch.provider, rows.filter((r) => begun.has(r.id)), doc) : [];
-}
-
-function unmovedIn(run, batch) {
-  const begun = batchIn(run, batch).steps;
-  return batch.provider.images([...begun.keys()]).filter(({ id, image }) => revisionOf(image) === revisionOf(begun.get(id).image)).map((i) => i.id);
+// Of a batch the journal never speaks of, a record that is as it was before is nothing to speak of now.
+function settled(run, batch) {
+  const { steps, results } = batchIn(run, batch);
+  if (results) return;
+  const became = lookedAt(run, batch).map((s) => SETTLED.find((row) => row.when(s)).as(s)).filter((r) => steps?.has(r.id) || r.kept !== NEVER_WRITTEN);
+  if (became.length) said(run, "done", { batch: batch.name, results: became });
 }
 
 function reverted(run, batch) {
   const was = batchIn(run, batch);
-  if (was.results && !was.reverted) takenOut(run, batch);
+  if (was.results && (run.resumed || !was.reverted)) takenOut(run, batch);
 }
 
 // Each is put back as what stood there before this import: or before another, when what stood there is one's that is gone
-// (src/transfer/beneath.mjs).
+// (src/transfer/beneath.mjs). Only what no line says yet is said.
 function takenOut(run, batch) {
-  const wrote = run.beneath(categoryOf(batch.name), toldAnew(run, batch, writtenBy(run.fold, batch.name)));
-  const back = putBackBy(batch.provider, wrote.filter((o) => !o.untold), run.by);
-  sayingSo(run.t, run, wrote.filter((o) => back.get(o.id)?.reverted));
-  said(run, "reverted", { batch: batch.name, results: wrote.map((o) => becameOf(o, back.get(o.id))) });
+  const wrote = run.beneath(categoryOf(batch.name), toldAnew(batch, writtenBy(run.fold, batch.name)));
+  const back = putBackBy(batch.provider, wrote.filter((o) => !o.untold && !o.again), run.by);
+  const news = wrote.filter((o) => !o.reverted && (back.get(o.id)?.reverted || o.stayed === null));
+  sayingSo(run.t, run, news.filter((o) => back.get(o.id)?.reverted));
+  if (news.length) said(run, "reverted", { batch: batch.name, results: news.map((o) => becameOf(o, back.get(o.id))) });
 }
 
 // Where the line that said so is lost, the plan may still show that NOTHING stood there, and then the record just goes.
 // What did stand there is nowhere else.
-function toldAnew(run, batch, wrote) {
-  if (!wrote.some((o) => o.untold)) return wrote;
-  const added = new Set((run.t.plan(run.id) ?? []).filter((r) => r.category === categoryOf(batch.name) && r.before === null).map((r) => r.id));
-  return wrote.map((o) => (added.has(o.id) ? { ...o, untold: false } : o));
+function toldAnew(batch, wrote) {
+  const added = new Set(batch.steps.filter((s) => s.before === null).map((s) => s.id));
+  return wrote.map((o) => (o.untold && added.has(o.id) ? { ...o, untold: false } : o));
 }
 
 const putBackBy = (provider, steps, by) => new Map((steps.length ? provider.revert(steps, by) : []).map((r) => [r.id, r]));
 
 const UNSAID = "the journal no longer says what stood there before, and nothing is put back that nobody knows";
+const BROUGHT_AGAIN = "a later import brought the very same again, and it is that one's to take back";
 
-const becameOf = ({ id, gone }, result = { id, kept: UNSAID }) => (result.reverted && gone.length ? { ...result, past: gone.map((g) => g.transfer) } : result);
+const becameOf = ({ id, gone, again }, result = { id, kept: again ? BROUGHT_AGAIN : UNSAID }) => (result.reverted && gone.length ? { ...result, past: gone.map((g) => g.transfer) } : result);
 
 function over(run) {
   if (!run.fold.lines.has("rolled-back")) closed(run, "rolled-back", {});
+  return run;
 }

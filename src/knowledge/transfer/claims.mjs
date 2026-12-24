@@ -14,13 +14,13 @@
 // ranks them on every read, as it does any two (src/knowledge/query.mjs).
 import { FRESH, factState, measure } from "../../freshness.mjs";
 import { groupedBy } from "../../grouped.mjs";
-import { accounted, readingOf, standing } from "../../memory/carried.mjs";
+import { accounted, carriedIn, readingOf, standing } from "../../memory/carried.mjs";
 import { ownWords } from "../../memory/support.mjs";
-import { IMPORTED, breaks, carriedOf, isImported, listed, originOf, present, remembered, revisionOf, weighed } from "../../portable.mjs";
+import { IMPORTED, breaks, carriedOf, imagesOf, isImported, listed, originOf, present, remembered, weighed } from "../../portable.mjs";
 import { candidateFindings, candidateOf } from "../candidate.mjs";
 import { CLAIM_FIELDS, ENVELOPE_FIELDS, STAMPED } from "../fields.mjs";
 import { MAX_CLAIMS, ingest, memoryOf, recover, withdraw } from "../ingest.mjs";
-import { aboutOf, claimId, isReference, pathsIn, said, watched, worded } from "../model.mjs";
+import { aboutOf, claimId, isReference, makeClaim, pathsIn, revision, said, watched, worded } from "../model.mjs";
 import { unfounded } from "../opportunities.mjs";
 import { carriedAs, claimableByObserver, competes, roleRow, sourceRow, storedAt } from "../vocab.mjs";
 import { relationOf } from "../vocabulary.mjs";
@@ -82,8 +82,8 @@ const arriving = (ctx) => ({
   plan: (row, action) => DECLINES[action]?.(row) ?? null,
   apply: (steps, by) => written({ ...ctx, now: () => by.now }, steps, by),
   recover: (ids) => recover(ctx, ids),
-  images: (ids) => ids.map((id) => ({ id, image: ctx.know.find(id) })),
-  verify: (steps, by) => standing(memoryOf(ctx.know), steps, by.operation),
+  images: (ids) => imagesOf(ids, ctx.know.find, revision),
+  verify: (steps, by) => standing(memoryOf(ctx.know), steps, wroteBy(by)),
   revert: (steps, by) => takenBack(ctx, steps, by),
 });
 
@@ -129,7 +129,7 @@ function rowOf(e, w) {
   const here = w.here.get(e.id) ?? null;
   const { shown, ...facing } = here ? facingOf([here], w.scopes) : rivalsOf(e.value, w);
   const found = { ...facing, damaged: here === null && w.has(e.id), missing: cites(e.value).filter((p) => p !== "." && !w.tracked.has(p)), same: here !== null, there: factState(carried(e), w.scopes) };
-  return { id: e.id, ...weighed(found), before: revisionOf(here), status: found.there, imported: found.imported, here: shown };
+  return { id: e.id, ...weighed(found), before: revision(here), status: found.there, imported: found.imported, here: shown };
 }
 
 // What a claim that is not here faces: every one here about the same thing, where the relation holds one. They all name
@@ -154,9 +154,12 @@ const DECLINES = {
 
 const landing = (step, by) => candidateOf({ ...step.value, evidence: theirs(step.value.evidence, by.package), source: IMPORTED, strength: carriedAs(step.value.strength), origin: originOf(step.origin, by.package, { source: step.value.source, strength: step.value.strength }) });
 
+// What this import writes for a step, as the room keeps it: for where the line that said so is lost.
+const wroteBy = (by) => ({ operation: by.operation, made: (step) => makeClaim(carriedIn(landing(step, by), step.image ?? null), { now: () => by.now }) });
+
 function written(ctx, steps, by) {
   const decided = ingest(ctx, steps.map((s) => landing(s, by)), { operation: by.operation, expected: new Map(steps.map((s) => [s.id, s.before])) });
-  return accounted(memoryOf(ctx.know), steps, decided.map((d) => d.claim), by.operation);
+  return accounted(memoryOf(ctx.know), steps, decided.map((d) => d.claim), wroteBy(by));
 }
 
 // ---- and taken back --------------------------------------------------------------------------------------------------

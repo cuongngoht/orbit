@@ -30,7 +30,7 @@
 import { Refused } from "../errors.mjs";
 import { inPieces } from "../grouped.mjs";
 import { join } from "node:path";
-import { writeAtomic } from "./atomic.mjs";
+import { blank, writeAtomic } from "./atomic.mjs";
 import { withLock } from "./lock.mjs";
 
 // `paths` is { facts, state, model, findings }; `empty(now)` is a fresh state and
@@ -62,7 +62,7 @@ export const factFiles = (c) => ({
   all: () => allFacts(c),
   find: (id) => factNamed(c, id),
   // Whether anything is kept under this name, readable or not: what nobody may write over unread.
-  has: (id) => isKept(c, id),
+  has: (id) => isPlain(id) && !blank(c.io.read(factFile(c, id))),
   save: (fact) => saveFact(c, fact),
   remove: (id) => removeFact(c, id),
 });
@@ -75,10 +75,10 @@ const saveFact = (c, fact) => writeAtomic(factFile(c, fact.id), `${JSON.stringif
 // nobody's -- it arrives from a command line, and a path in it would read a file outside the room.
 const PLAIN = /^[A-Za-z0-9][A-Za-z0-9_-]*$/;
 
-const isKept = (c, id) => PLAIN.test(String(id ?? "")) && c.io.exists(factFile(c, id));
+const isPlain = (id) => PLAIN.test(String(id ?? ""));
 
 function factNamed(c, id) {
-  if (!isKept(c, id)) return null;
+  if (!isPlain(id)) return null;
   const fact = oneFact(c, `${id}.json`);
   return fact?.id === id ? fact : null;
 }
@@ -92,11 +92,12 @@ function allFacts(c) {
 // A fact this tool cannot read is REPORTED and left exactly as it is, never
 // rewritten and never deleted: somebody working out what happened needs the
 // broken file more than the store needs the space. One that went away since it was
-// listed is not broken: it was removed.
+// listed is not broken, it was removed; and one with nothing in it has nothing to
+// tell anybody (src/store/atomic.mjs).
 function oneFact(c, name) {
   const text = c.io.read(join(c.paths.facts, name));
   const fact = parsed(text);
-  if (!fact && text !== null) c.io.note({ kind: "unreadable-fact", say: `${name} is not in the shape this tool writes — it is left exactly as it is, and nothing here reads it` });
+  if (!fact && !blank(text)) c.io.note({ kind: "unreadable-fact", say: `${name} is not in the shape this tool writes — it is left exactly as it is, and nothing here reads it` });
   return fact;
 }
 

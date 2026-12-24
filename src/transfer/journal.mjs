@@ -8,7 +8,7 @@
 //   outcomesOf(x)        every record it began to act on, and what became of it: Map(category -> Map(id -> outcome))
 //
 //   an outcome           { id, batch, action, before, image    what was to be done, and what stood there: its revision and it
-//                          untold                              the line that said so is lost, and nobody may guess at it
+//                          untold                              no line says what stood there, and nobody may guess at it
 //                          settled, after | kept               whether its batch is over, and what it was left as, or why not
 //                          reverted | stayed, with, past }     what became of it when the import was taken back
 //                                                              (`with` and `past`: src/transfer/beneath.mjs)
@@ -64,17 +64,19 @@ export const stageOf = (x) => (readable(x) ? STAGES.find((s) => x.lines.has(s.on
 // A batch is named for its category: `knowledge/3`.
 export const categoryOf = (batch) => batch.slice(0, batch.lastIndexOf("/"));
 
-const LOST = Object.freeze({ action: null, before: null, image: null, untold: true });
+const LOST = Object.freeze({ action: null, before: null, image: null });
+
+const isUntold = (step) => step === LOST || (step.before !== null && step.image === null);
 
 const byItsId = (rows) => new Map((rows ?? []).map((r) => [r.id, r]));
 
 function outcomesIn(x, name) {
   const { steps, results, reverted } = x.batches.get(name) ?? NOTHING;
   const [done, back] = [byItsId(results), byItsId(reverted)];
-  return [...new Set([...(steps?.keys() ?? []), ...done.keys()])].map((id) => outcomeOf({ id, batch: name, ...(steps?.get(id) ?? LOST) }, done.get(id), back.get(id)));
+  return [...new Set([...(steps?.keys() ?? []), ...done.keys()])].map((id) => ({ id, batch: name, ...outcomeOf(steps?.get(id) ?? LOST, done.get(id), back.get(id)) }));
 }
 
-const outcomeOf = (step, done, back) => ({ ...step, settled: done !== undefined, after: done?.after ?? null, kept: done?.kept ?? null, reverted: back?.reverted === true, stayed: back?.kept ?? null, with: back?.with ?? null, past: back?.past ?? [] });
+const outcomeOf = (step, done, back) => ({ ...step, untold: isUntold(step), settled: done !== undefined, after: done?.after ?? null, kept: done?.kept ?? null, reverted: back?.reverted === true, stayed: back?.kept ?? null, with: back?.with ?? null, past: back?.past ?? [] });
 
 export const writtenBy = (x, name) => outcomesIn(x, name).filter((o) => o.after);
 

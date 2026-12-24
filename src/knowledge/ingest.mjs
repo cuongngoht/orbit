@@ -20,9 +20,9 @@ import { JOURNAL_VERSION, pendingResult, readOnce } from "../memory/journal.mjs"
 import { Refused } from "../errors.mjs";
 import { factState, scopeState } from "../freshness.mjs";
 import { sha } from "../hash.mjs";
-import { isImported, leftAlone, revisionOf } from "../portable.mjs";
+import { isImported, leftAlone } from "../portable.mjs";
 import { scrubKnowledge } from "../scrub.mjs";
-import { claimId, makeClaim, watched, worded } from "./model.mjs";
+import { VOLATILE, claimId, makeClaim, revision, watched, worded } from "./model.mjs";
 import { reconcile } from "./reconcile.mjs";
 
 export { JOURNAL_VERSION };
@@ -83,7 +83,7 @@ function one(ctx, candidate, stamps, opts) {
 }
 
 // This memory, in the words src/memory/carried.mjs asks for one.
-export const memoryOf = (know) => ({ field: "claimId", lines: know.journalLines, find: know.find, has: know.has, revision: (claim) => revisionOf(claim) });
+export const memoryOf = (know) => ({ find: know.find, has: know.has, revision, reading: () => readOnce(know, "journalLines", "claimId") });
 
 function reconciled(ctx, candidate, existing, stamps, opts) {
   const evidence = isImported(candidate) ? null : evidenceOf(candidate, stamped(candidate, stamps), candidate.seenBy, established(existing));
@@ -171,7 +171,7 @@ export function withdraw(ctx, steps, opts = {}) {
 
 function withdrawn(ctx, step, opts) {
   recoverPending(ctx, step.id);
-  return leftAlone(ctx.know.find(step.id), step) ?? putBack(ctx, step, opts);
+  return leftAlone(ctx.know.find(step.id), step, VOLATILE) ?? putBack(ctx, step, opts);
 }
 
 function putBack(ctx, { id, image }, opts) {

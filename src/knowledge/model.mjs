@@ -9,6 +9,7 @@
 // stamped here, never asked for.
 import { constraintFindings, missingFindings } from "../constraints.mjs";
 import { short } from "../hash.mjs";
+import { revisionOf } from "../portable.mjs";
 import { inOneLine } from "../printable.mjs";
 import { scrub, scrubKnowledge } from "../scrub.mjs";
 import { CLAIM_FIELDS, DIMENSION, MAX_DIMS, PROSE, REQUIRED, VALUE } from "./fields.mjs";
@@ -66,6 +67,11 @@ export function makeClaim(raw, deps = {}) {
 }
 
 export const worded = (raw) => inOneLine(raw, PROSE);
+
+// How fresh a claim measures is asked again on every read, and is no part of what it says.
+export const VOLATILE = ["status"];
+
+export const revision = (claim) => revisionOf(claim, VOLATILE);
 
 // Dropped when absent rather than written as null: a null would be a value
 // nobody declared, sitting in a record that claims to have been validated.

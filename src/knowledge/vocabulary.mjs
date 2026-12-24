@@ -19,6 +19,7 @@
 // no role and cardinality `many` -- kept, shown, deriving nothing.
 import { join } from "node:path";
 import { catalogFile, readCatalog } from "../catalog.mjs";
+import { blank } from "../store/atomic.mjs";
 
 export const VOCABULARY_SCHEMA = 1;
 
@@ -37,10 +38,11 @@ export function catalogLayer(pluginRoot, io) {
 // each -- as layers, sorted, so two machines offer them in the same order. The
 // files a transfer left (src/knowledge/transfer/vocabulary.mjs) are offered
 // after every one a person wrote: whoever declares a relation first is who says
-// what it means.
+// what it means. One of those with nothing in it (src/store/atomic.mjs) was lost
+// to a power cut, and nobody here can mend it.
 export function roomLayers(io, dir, layer) {
-  const files = io.list(dir).filter((n) => n.endsWith(".json")).sort(byAuthor);
-  return files.map((name) => fileLayer(io.read(join(dir, name)), nameOf(layer, name), layer));
+  const files = io.list(dir).filter((n) => n.endsWith(".json")).sort(byAuthor).map((name) => ({ name, text: io.read(join(dir, name)) }));
+  return files.filter((f) => !(f.name.startsWith(BROUGHT) && blank(f.text))).map((f) => fileLayer(f.text, nameOf(layer, f.name), layer));
 }
 
 const byAuthor = (a, b) => Number(a.startsWith(BROUGHT)) - Number(b.startsWith(BROUGHT)) || (a < b ? -1 : 1);

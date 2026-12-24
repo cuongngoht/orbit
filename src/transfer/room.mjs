@@ -25,7 +25,7 @@ import { appendLine } from "../store/lines.mjs";
 import { withLock } from "../store/lock.mjs";
 import { foldOf, isLine, stageOf } from "./journal.mjs";
 import { openPackage } from "./package.mjs";
-import { EXTENSION, JOURNAL_SCHEMA, LINES } from "./vocab.mjs";
+import { EXTENSION, FLUSHED, JOURNAL_SCHEMA, LINES } from "./vocab.mjs";
 
 export const DIR = "transfers";
 
@@ -109,10 +109,16 @@ function cleared(c, dir) {
 // files: { staged: the package's text, plan: the rows of the plan }
 function made(c, id, { kind, record, files }) {
   const [dir, held] = [c.making(id), Object.entries(files)];
-  for (const [name, content] of held) c.io.writePrivate(join(dir, FILES[name]), name === "plan" ? `${JSON.stringify({ schema: PLAN_SCHEMA, rows: content })}\n` : content);
+  for (const [name, content] of held) staged(c, join(dir, FILES[name]), name === "plan" ? `${JSON.stringify({ schema: PLAN_SCHEMA, rows: content })}\n` : content);
   const { line } = appended(c, join(dir, FILES.journal), kind, { schema: JOURNAL_SCHEMA, ...record });
   placed(c, dir, { to: c.folder(id), names: held.map(([name]) => FILES[name]) });
   return line;
+}
+
+// Whatever is gone on with rests on these, so they are on the disk itself before there is a transfer.
+function staged(c, file, text) {
+  c.io.writePrivate(file, text);
+  c.io.flush(file);
 }
 
 // A session that slept through its own lock finds that the next one has cleared its folder away, in part or whole.
@@ -124,7 +130,9 @@ function placed(c, dir, { to, names }) {
 
 function appended(c, file, kind, record) {
   const line = { at: c.io.now(), kind, ...Object.fromEntries(LINES[kind].filter((k) => record[k] !== undefined).map((k) => [k, record[k]])) };
-  return { bytes: appendLine(c.io, file, line), line: JSON.parse(JSON.stringify(line)) };
+  const bytes = appendLine(c.io, file, line);
+  if (FLUSHED.includes(kind)) c.io.flush(file);
+  return { bytes, line: JSON.parse(JSON.stringify(line)) };
 }
 
 // What a process that died left and nobody needs: a transfer that was never made, and the package of one that is over. One

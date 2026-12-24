@@ -18,7 +18,7 @@ import { outcomesOf, stageOf } from "../src/transfer/journal.mjs";
 import { blockedBy } from "../src/transfer/machine.mjs";
 import { GOOD, PLAYBOOK_ID, manifestFor } from "./fakes/playbook.mjs";
 import { bringing } from "./fakes/transfer.mjs";
-import { Died, diskOf, fullOn, later, ownersOn, packageHolding, processOn, sleepyOn } from "./fakes/transfer-world.mjs";
+import { Died, asked, commandWorld, diskOf, fullOn, later, ownersOn, packageHolding, powerCut, processOn, settledOn, sleepyOn } from "./fakes/transfer-world.mjs";
 
 const HASH = "a".repeat(64);
 
@@ -247,6 +247,99 @@ for (const strategy of ["preserve-local", "merge", "replace"]) {
   });
 }
 
+// ---- 33: the power goes ------------------------------------------------------------------------------------------------
+//
+// A killed process leaves everything it wrote. A power cut takes what the disk had not got to, in no order: a journal has
+// lost its end, or a record its line was written for; a new file is nothing but a name; one that was removed is back. So a
+// journal is where to begin, and what stands there is looked at.
+
+const NEW_GAP = ["gaps", { ...gap([claimId(claim())]), capability: "mail.box.read" }];
+
+// At every write, and once it is all over: a disk may still be writing what a program has long finished.
+function* cuts(start, run) {
+  const { writes } = lifeOf(start, run);
+  for (let dies = 2; dies <= writes + 1; dies += 1) {
+    const disk = settledOn(copyOf(start));
+    survived(() => run(processOn(disk, { dies }).io));
+    const left = powerCut(disk, 1000 + dies);
+    later(left);
+    yield { left, over: dies > writes, says: `the power went at write ${dies} of ${writes}` };
+  }
+}
+
+for (const strategy of ["merge", "replace"]) {
+  const before = destination();
+  const doc = packageOf(ownersOn(before), [...LATER, NEW_GAP]);
+  const bring = (io) => carriedOut(io, doc, strategy);
+  const whole = copyOf(before);
+  bring(whole);
+  const [was, wanted, id] = [stands(before), stands(whole), newestOf(whole, before)];
+
+  test(`33, 35: \`${strategy}\`, the power goes at any write at all, or right after the last: run again it ends where an import that was never cut short does, and taken back it leaves every room as it was found`, () => {
+    for (const { left, over, says } of cuts(before, bring)) {
+      if (over) assert.deepEqual(stagesIn(left), ["IMPORTED", "IMPORTED"], `${says}: what was said to be over is`);
+      const back = copyOf(left);
+      const { error } = survived(() => bring(left));
+      assert.equal(error, undefined, `${says}: ${error?.stack}`);
+      assert.deepEqual(stands(left), wanted, says);
+      const begun = newestOf(back, before);
+      if (begun) takenBack(back, begun);
+      assert.deepEqual(stands(back), was, `${says}, taken back`);
+    }
+  });
+
+  test(`33, 35: \`${strategy}\`, the power goes at any write at all of taking it back, or right after the last: taken back again, it leaves every room as it was found`, () => {
+    const halfWay = cutShort(before, bring, { dies: Math.floor(lifeOf(before, bring).writes / 2), torn: false }).disk;
+    for (const [start, of] of [[whole, "a finished import"], [halfWay, "one that stopped half way"]]) {
+      const begun = newestOf(start, before);
+      for (const { left, over, says } of cuts(start, (io) => takenBack(io, begun))) {
+        if (over) assert.deepEqual(stagesIn(left).sort(), ["IMPORTED", "ROLLED_BACK"], `${of}, ${says}: what was said to be over is`);
+        const { error } = survived(() => takenBack(left, begun));
+        assert.equal(error, undefined, `${of}, ${says}: ${error?.stack}`);
+        assert.deepEqual(stands(left), was, `${of}, ${says}`);
+      }
+    }
+  });
+
+  test(`35: \`${strategy}\`, taken back and brought again is two imports, and taking the first back once more takes nothing of the second`, () => {
+    const disk = copyOf(whole);
+    takenBack(disk, id);
+    bring({ ...disk, now: () => "2026-12-23T09:05:00.000Z" });
+    const [second, standing] = [ownersOn(disk).t.list().find((x) => x !== id && !ownersOn(before).t.exists(x)), stands(disk)];
+    takenBack(disk, id);
+    assert.deepEqual(stands(disk), standing, "what stands is the second one's, and some of it word for word what the first had written");
+    takenBack(disk, second);
+    assert.deepEqual(stands(disk), was);
+  });
+
+  // What a rollback left otherwise than it was found, and of which records it said so.
+  const otherwise = (disk) => ((now, then) => [...new Set([...now.keys(), ...then.keys()])].filter((key) => now.get(key) !== then.get(key)))(everyRecord(stands(disk)), everyRecord(was));
+  const spokenOf = (disk) => new Set([...outcomesOf(ownersOn(disk).t.fold(id)).values()].flatMap((m) => [...m.values()]).filter((o) => o.kept || o.stayed).map((o) => o.id));
+
+  // The journal of a finished import is on the disk whole. One restored from a copy that was cut short is not: and what
+  // stood before a record was nowhere but in it.
+  test(`33, 35: \`${strategy}\`, of an import whose journal has lost its end nothing says that a record that stands was not written; the same file finishes it, and then what was new goes, and of the rest it is said`, async () => {
+    const [journal, stood] = [fileOf(whole, id, "journal.jsonl"), everyRecord(was)];
+    const lines = whole.read(journal).split("\n").slice(0, -1);
+    assert.ok(lines.length > 15, `${lines.length} lines`);
+    for (let kept = 1; kept < lines.length; kept += 1) {
+      const disk = copyOf(whole);
+      disk.write(journal, `${lines.slice(0, kept).join("\n")}\n`);
+      const status = await asked(commandWorld(disk), "status", id);
+      assert.doesNotMatch(status.says, /not written(?!, as far as its journal says)/, `${kept} lines left`);
+      assert.match(status.says, /importing the very same file again, with --apply, finishes it/);
+      const alone = copyOf(disk);
+      bring(disk);
+      assert.deepEqual([stands(disk), stagesIn(disk).length], [wanted, 2], `${kept} lines left, finished`);
+      takenBack(disk, id);
+      assert.deepEqual(otherwise(disk).filter((key) => !stood.has(key) || !everyRecord(stands(disk)).has(key) || !spokenOf(disk).has(key)), [], `${kept} lines left, finished and taken back`);
+      const { says } = await asked(commandWorld(alone), "rollback", id);
+      assert.deepEqual(otherwise(alone).filter((key) => !everyRecord(stands(alone)).has(key) || !spokenOf(alone).has(key)), [], `${kept} lines left, taken back without the file`);
+      assert.doesNotMatch(says, /NOT REACHED/, `${kept} lines left: everything it had planned was looked at`);
+    }
+  });
+}
+
 // ---- 33: a disk that fills ---------------------------------------------------------------------------------------------
 //
 // It is no process's death: whoever was writing goes on running, lets go of what it holds, and has to say what happened.
@@ -424,7 +517,7 @@ test("35: a finished import is taken back by its journal alone, whatever became 
 // Every record by what it is known by, with all that is said of it.
 const everyRecord = (s) => new Map([...["facts", "claims", "gaps", "building", "lessons"].flatMap((room) => s[room].map((r) => [r.id, JSON.stringify(r)])), ...s.drafts.map(([id, files]) => [id, JSON.stringify(files)]), ...s.words.map(([, text]) => [JSON.parse(text).relations[0].id, text])]);
 
-const CANNOT_TELL = /nothing here shows whether the import wrote it/;
+const CANNOT_TELL = /nothing left of this import shows whether it wrote what stands there/;
 
 test("33, 35: an import cut short with its plan or its package damaged is taken back at any point of it, says of which records it cannot tell, and leaves the way free", () => {
   const before = destination();

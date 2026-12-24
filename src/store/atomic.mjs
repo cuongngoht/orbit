@@ -12,13 +12,18 @@
 // There is no fsync. A power cut losing the last lesson written is acceptable --
 // the evidence it was derived from is still in the store, and the next
 // `analyse` derives it again. Paying for durability the data does not need would
-// be cost with no matching risk.
+// be cost with no matching risk. What such a cut can leave is the NAME of a file
+// that is new, with nothing in it: `blank` says so of its text, and every room an
+// import writes to reads such a record as not there.
 import { Blocked, Refused } from "../errors.mjs";
 
 // About two seconds in all (0.0.2): three sessions seating one project at once on a busy Windows runner held one
 // another's files open longer than the first 210 ms, and a seat that could have finished was BLOCKED.
 export const RENAME_BACKOFF = [10, 40, 160, 640, 1280];
 export const BAK = ".bak";
+
+// No bytes at all, or as many zeros as it was to have: which of the two is the file system's.
+export const blank = (text) => !/[^\0\s]/.test(text ?? "");
 
 export function writeAtomic(file, text, io, keepBackup = true) {
   const tmp = `${file}.tmp-${io.pid}`;

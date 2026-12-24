@@ -13,8 +13,8 @@
 import { join } from "node:path";
 import { RELATION_FIELDS, relationProblems, sameMeaning } from "../../extensions/knowledge-v1.mjs";
 import { groupedBy } from "../../grouped.mjs";
-import { MOVED, breaks, carriedOf, isImported, leftAlone, listed, originOf, remembered, revisionOf } from "../../portable.mjs";
-import { writeAtomic } from "../../store/atomic.mjs";
+import { MOVED, breaks, carriedOf, imagesOf, isImported, leftAlone, listed, originOf, remembered, revisionOf } from "../../portable.mjs";
+import { blank, writeAtomic } from "../../store/atomic.mjs";
 import { said } from "../model.mjs";
 import { sideBySide } from "../query.mjs";
 import { competes } from "../vocab.mjs";
@@ -68,7 +68,7 @@ const arriving = (ctx) => ({
   compare: (entries) => compared(ctx, entries, () => ctx.know.all()),
   plan: (row, action) => DECLINES[action]?.(row) ?? null,
   apply: (steps, by) => ctx.know.transact(() => steps.map((s) => written(ctx, s, by))),
-  images: (ids) => ids.map((id) => ({ id, image: fileOf(ctx, id) })),
+  images: (ids) => imagesOf(ids, (id) => fileOf(ctx, id)),
   verify: (steps, by) => steps.map((s) => stood(s, fileOf(ctx, s.id), by)),
   revert: (steps) => ctx.know.transact(() => steps.map((s) => leftAlone(fileOf(ctx, s.id), s) ?? putBack(ctx, s))),
 });
@@ -76,10 +76,10 @@ const arriving = (ctx) => ({
 const pathOf = (ctx, id) => join(ctx.know.paths.vocabulary, broughtFile(id));
 
 // The file of one relation as it stands. One nobody can read is still somebody's: it has a revision, and is written over
-// by nothing.
+// by nothing -- but one with nothing in it (src/store/atomic.mjs).
 function fileOf(ctx, id) {
   const text = ctx.io.read(pathOf(ctx, id));
-  return text === null ? null : parsed(text);
+  return blank(text) ? null : parsed(text);
 }
 
 function parsed(text) {

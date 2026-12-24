@@ -13,7 +13,7 @@ import { CAPABILITY_ID } from "../../capability/contract-v1.mjs";
 import { constraintFindings, missingFindings } from "../../constraints.mjs";
 import { ID, ROLES } from "../../extensions/knowledge-v1.mjs";
 import { inPieces } from "../../grouped.mjs";
-import { breaks, carriedOf, isImported, leastFirst, listed, originOf } from "../../portable.mjs";
+import { breaks, carriedOf, imagesOf, isImported, leastFirst, listed, originOf } from "../../portable.mjs";
 import { contextFindings, isObject, whenOf } from "../model.mjs";
 import { MAX_NEEDS, MAX_OPPORTUNITIES, UNSETTLED, bringIn, broughtOver, needKey, opportunityId, revision, takeBack, unmetBy } from "../opportunities.mjs";
 import { MAX_CAPABILITIES, resolved } from "../verify.mjs";
@@ -106,7 +106,7 @@ const arriving = (ctx) => ({
   compare: (entries) => ((answers) => entries.map((e) => rowOf(e, ctx.know.opportunity(e.id), answers.get(e.value.capability))))(answeredHere(ctx, entries)),
   plan: (row, action) => DECLINES[action]?.(row) ?? null,
   apply: (steps, by) => bringIn(ctx, steps.map((s) => landing(s, by)), runOf(by)),
-  images: (ids) => ids.map((id) => ({ id, image: ctx.know.opportunity(id) })),
+  images: (ids) => imagesOf(ids, ctx.know.opportunity, revision),
   verify: (steps, by) => steps.map((s) => stood(s, ctx.know.opportunity(s.id), by)),
   revert: (steps) => takeBack(ctx, steps),
 });

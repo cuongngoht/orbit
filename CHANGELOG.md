@@ -43,7 +43,9 @@ who approved it, registrations, policies, credentials, sessions, absolute paths.
 - **Finished or taken back, never half.** An import keeps a journal and writes in batches. One cut short is finished by
   asking again; `rollback` takes back what nobody has changed since, and names what it leaves. It needs the journal and no
   other file, and two imports of the same records can be taken back in either order. A gap that was read here off a claim
-  which goes closes with it. Held by killing a process at every single write of an import and of a rollback.
+  which goes closes with it. What the journal says is on the disk before a record is written, and what it does not say is
+  looked at. Held by killing a process, filling the disk and cutting the power at every single write of an import and of a
+  rollback.
 - **A package is untrusted input.** Its size, depth, spelling, fields, paths and digests are checked before a word of it
   is believed. A record holding something shaped like a credential neither leaves nor lands, one whose text could pass for
   a line of Orbit's own is refused, and so is a playbook that looks like it is trying to take its reader over. The file is
@@ -67,6 +69,10 @@ project for it, whether or not anything was imported.
 - On a disk with no room left, whatever writes to the store waited ten seconds and then blamed another session. It says at
   once that the disk is full, and leaves no lock in the way. A record another session removes while it is being read is
   one that is not there; it was an error.
+- One empty file among the knowledge gaps, as a power cut can leave, made every command that reads them refuse. A file
+  with nothing in it is no record now, and is reported as no damage, among facts, claims, gaps and lessons alike.
+- `knowledge claims` left out what holds only under a condition wherever nothing could settle which of the other claims is
+  right. It is named there too, as it is beside every other answer.
 - A tool called `constructor.mjs` in a playbook, a comparison called `toString` in a declared workflow and an
   architecture fact of the kind `constructor` each ended in an error of the engine's own.
 - A sentence recorded over several lines -- an architecture or engineering fact's, a claim's reason -- is kept on one. Its

@@ -15,7 +15,7 @@ import { constraintFindings, missingFindings } from "../constraints.mjs";
 import { FRESH, STALE, UNKNOWN } from "../freshness.mjs";
 import { canonicalJson } from "../hash.mjs";
 import { isStale } from "../memory/note.mjs";
-import { MOVED, breaks, byId, carriedOf, isImported, leftAlone, originOf, revisionOf, weighed } from "../portable.mjs";
+import { MOVED, breaks, byId, carriedOf, imagesOf, isImported, leftAlone, originOf, revisionOf, weighed } from "../portable.mjs";
 import { scrubbed } from "../scrub.mjs";
 import { BLOCKED_IS } from "./families/failures.mjs";
 import { FAMILY_NAMES } from "./families/index.mjs";
@@ -103,7 +103,7 @@ const arriving = (c) => ({
   compare: (entries) => compared(c, entries),
   plan: (row, action) => DECLINES[action]?.(row) ?? null,
   apply: (steps, by) => steps.map((s) => written(c, s, by)),
-  images: (ids) => ids.map((id) => ({ id, image: here(c, id) })),
+  images: (ids) => imagesOf(ids, (id) => here(c, id)),
   verify: (steps, by) => steps.map((s) => stood(s, here(c, s.id), by)),
   revert: (steps) => steps.map((s) => leftAlone(here(c, s.id), s) ?? putBack(c, s)),
 });

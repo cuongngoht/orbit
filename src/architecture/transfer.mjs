@@ -18,7 +18,7 @@
 // engine can verify is read off THIS machine's stored project.json, and the destination reads its own.
 import { factState, measure } from "../freshness.mjs";
 import { canonicalJson } from "../hash.mjs";
-import { IMPORTED, MOVED, breaks, carriedOf, isImported, leftAlone, originOf, revisionOf, weighed } from "../portable.mjs";
+import { IMPORTED, MOVED, breaks, carriedOf, imagesOf, isImported, leftAlone, originOf, revisionOf, weighed } from "../portable.mjs";
 import { FACT_FIELDS, KIND_FIELDS, STAMPED } from "./fields.mjs";
 import { factFindings, factId, makeFact, worded } from "./model.mjs";
 import { trackedSet } from "./record.mjs";
@@ -93,7 +93,7 @@ const arriving = (c) => ({
   compare: (entries) => compared(c, entries),
   plan: (row, action) => DECLINES[action]?.(row) ?? null,
   apply: (steps, by) => c.arch.transact(() => steps.map((s) => written(c, s, by))),
-  images: (ids) => ids.map((id) => ({ id, image: c.arch.find(id) })),
+  images: (ids) => imagesOf(ids, c.arch.find, revision),
   verify: (steps, by) => steps.map((s) => stood(s, c.arch.find(s.id), by)),
   revert: (steps) => c.arch.transact(() => steps.map((s) => reverted(c, s))),
 });

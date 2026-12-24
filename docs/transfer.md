@@ -195,11 +195,12 @@ its words may be what is wrong with it.
 | was contradicted since · gave way to a newer one · is about a machine · is about records only this store keeps | lessons |
 
 **Which names those are is known, not guessed**: this computer's, and every machine's that a test run or a lesson here says
-it happened on; your account's, and your home folder's; and your home, the store and the checkout as paths, however they
-are spelled (`~/work/product`, `C:\Users\you`, `/mnt/c/Users/you`, `%2Fhome%2Fyou`). A record that says one of them
-stays, and a branch called after one is not named in the file. The exception is a name the repository says itself: whoever
-has the repository has read it there. Any other name -- a customer's, a colleague's, a server's -- is a word like any
-other to Orbit, so look at what leaves before you send it to somebody (`list --only=…`).
+it happened on; your account's, and your home folder's; and your home, the store and the checkout as paths, in the
+spellings systems and shells have for one (`~/work/product`, `C:\Users\you`, `C:\Users\YOURNA~1`, `/mnt/c/Users/you`,
+`%2Fhome%2Fyou`). A record that says one of them stays, and a branch called after one is not named in the file. The
+exception is a name the repository says itself: whoever has the repository has read it there. Any other name -- a
+customer's, a colleague's, a server's, or your own spelled another way than your account is -- is a word like any other to
+Orbit, so look at what leaves before you send it to somebody (`list --only=…`).
 
 A lesson learned from runs says on which machines it was seen. Those names are taken out before it leaves (*stops at step 3,
 on another machine*). A sentence a **person** typed is never rewritten, so one that names a machine does not leave.

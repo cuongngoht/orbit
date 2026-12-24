@@ -3,9 +3,11 @@
 // afterwards that `--dryrun` was no preview.
 //
 //   requestOf(command, args)  -> { word, asked, strategy, plan, mapped, output, reuse, apply, again, instead }
-//     again(...more)             the same request as a line to run, with `more` after it
+//     again(...more)             the same request once more, with `more` after it
 //     instead(command, ...more)  the same words given to another command
-//                                -- null, both of them, when a word of it cannot be printed as one
+//   typedAs({ run, typed })   -> what somebody types to go on: `run`, a line to copy, or -- where a word of it cannot be
+//                                printed inside a command -- `typed`, which says the same in words. Both of the above
+//                                answer so, and there is always one of the two
 //
 // `asked` says WHICH records, in the one form everything after this reads -- absent when it was not said, and in one order
 // however it was typed, so one request has one plan.
@@ -90,10 +92,14 @@ function askedOf(args) {
 export function requestOf(command, args) {
   heldTo(command, args);
   const strategy = flag(args, "strategy") ?? DEFAULT_STRATEGY;
-  return { word: words(args)[0] ?? null, asked: askedOf(args), strategy, plan: flag(args, "plan") ?? null, mapped: flag(args, "map") ?? null, output: flag(args, "output") ?? null, reuse: has(args, "reuse-skills"), apply: has(args, "apply") && !onlyLooks(strategy), again: (...more) => lineOf(command, args, more), instead: (other, ...more) => lineOf(other, args, more) };
+  return { word: words(args)[0] ?? null, asked: askedOf(args), strategy, plan: flag(args, "plan") ?? null, mapped: flag(args, "map") ?? null, output: flag(args, "output") ?? null, reuse: has(args, "reuse-skills"), apply: has(args, "apply") && !onlyLooks(strategy), again: (...more) => wayOn(lineOf(command, args, more), [more]), instead: (other, ...more) => wayOn(lineOf(other, args, more), [[`\`${other}\` in the place of \`${command}\``], more]) };
 }
 
 // ---- said again ------------------------------------------------------------------------------------------------------
+
+const wayOn = (run, withs) => (run ? { run } : { run, typed: ["the same command again", withs.filter((w) => w.length).map((w) => w.join(" ")).join(", and ")].filter(Boolean).join(", with ") });
+
+export const typedAs = (way) => way.run ?? way.typed;
 
 // What belongs to one run and not to the request.
 const ONCE = new Set(["json", "dry-run", "apply", "plan", "human"]);

@@ -65,8 +65,8 @@ const WAYS = {
 
 export const wayIn = (match, project) => ((way) => ({ flags: way.flags(project), says: way.says, how: way.how }))(WAYS[match.allows]);
 
-// `line(flags)` says the same request with more after it, or null when it cannot be said on one.
+// `line(flags)` says the same request with more after it, as somebody types it.
 export function crossingRefusal(match, { project, line }) {
   const { flags, how } = wayIn(match, project);
-  return refused(`PROJECT_${match.name}`, `this package is not about this project, as far as anything here can tell: ${match.because}. ${how}:\n  ${line(flags) ?? `the same command again, with ${flags.join(" ")}`}`);
+  return refused(`PROJECT_${match.name}`, `this package is not about this project, as far as anything here can tell: ${match.because}. ${how}:\n  ${line(flags)}`);
 }

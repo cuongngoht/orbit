@@ -22,6 +22,7 @@ import { stageOf } from "./journal.mjs";
 import { openPackage, packageText } from "./package.mjs";
 import { overfull, planned, strangeTo, talliedBy, toldOf } from "./plan.mjs";
 import { brokenBy, chosenBy } from "./providers.mjs";
+import { typedAs } from "./request.mjs";
 import { isTransferId } from "./room.mjs";
 import { DEFAULT_STRATEGY, PLAINLY, TRANSFER, onlyLooks, strategyRow } from "./vocab.mjs";
 
@@ -50,7 +51,7 @@ async function beside(world, x, request) {
   const { providers } = ports;
   const plan = planned(providers, x.doc, { strategy: DEFAULT_STRATEGY, only: comparable(providers, x, request.asked.only) }, world.here.key);
   const way = wayIn(x.about.match, x.about.project);
-  return { state: "LOOKED_AT", ...x.said, unlocks: way.says, ...lookOf(ports, x.doc, plan), next: [{ run: request.instead("import", ...way.flags), more: way.flags.join(" "), says: "shows exactly what an import would do, under a plan it can be held to" }] };
+  return { state: "LOOKED_AT", ...x.said, unlocks: way.says, ...lookOf(ports, x.doc, plan), next: [{ ...request.instead("import", ...way.flags), says: "shows exactly what an import would do, under a plan it can be held to" }] };
 }
 
 const named = (provider) => provider.under ?? provider.category;
@@ -126,7 +127,7 @@ function crossed(providers, x) {
   const said = claimed(x);
   const crossing = crossingOf(x.about.match, said);
   const only = x.request.asked.only ?? (crossing?.reuse ? providers.filter(crossing.allows).map(named) : null);
-  if (!crossing || !chosenBy(providers, only).every(crossing.allows)) throw crossingRefusal(x.about.match, { project: x.about.project, line: (flags) => x.request.again(...flags) });
+  if (!crossing || !chosenBy(providers, only).every(crossing.allows)) throw crossingRefusal(x.about.match, { project: x.about.project, line: (flags) => typedAs(x.request.again(...flags)) });
   return { crossing, asked: { ...x.request.asked, ...(only ? { only } : {}), strategy: x.request.strategy, ...(crossing.reuse ? { reuse: true } : {}), ...(crossing.person ? { mapped: x.about.project } : {}) } };
 }
 
@@ -162,7 +163,7 @@ const PERSONS = [
 
 const flagsOf = (x) => [...(PERSONS.some((p) => p.when(x)) ? ["--human"] : []), "--apply", `--plan=${x.plan.id}`];
 
-const applying = (x) => (x.look.full.length ? [] : [{ run: x.request.again(...flagsOf(x)), more: flagsOf(x).join(" "), says: `writes what is ready and nothing else${PERSONS.some((p) => p.when(x)) ? " — a person runs it, in a terminal of their own" : ""}` }]);
+const applying = (x) => (x.look.full.length ? [] : [{ ...x.request.again(...flagsOf(x)), says: `writes what is ready and nothing else${PERSONS.some((p) => p.when(x)) ? " — a person runs it, in a terminal of their own" : ""}` }]);
 
 async function applied(world, x) {
   await authorised(world, x);
@@ -175,7 +176,6 @@ async function applied(world, x) {
 async function authorised(world, x) {
   const theirs = PERSONS.filter((p) => p.when(x));
   if (!theirs.length) return;
-  const command = x.request.again(...flagsOf(x)) ?? `the same command again, with ${flagsOf(x).join(" ")}`;
-  const act = personAct(await world.actor(x.plan.id, { state: "PREVIEW", ...x.look, next: [] }), x.plan.id, { lead: theirs.map((p) => p.says(x)).join(" "), what: "the import", command });
+  const act = personAct(await world.actor(x.plan.id, { state: "PREVIEW", ...x.look, next: [] }), x.plan.id, { lead: theirs.map((p) => p.says(x)).join(" "), what: "the import", command: typedAs(x.request.again(...flagsOf(x))) });
   if (!act.allowed) throw refused(`PERSON_${act.by}`, act.says);
 }

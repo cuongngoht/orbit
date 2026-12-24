@@ -3,7 +3,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { COMMAND_NAMES } from "../src/transfer/index.mjs";
-import { requestOf, TAKES } from "../src/transfer/request.mjs";
+import { requestOf, TAKES, typedAs } from "../src/transfer/request.mjs";
 import { STRATEGY_NAMES, TRANSFER } from "../src/transfer/vocab.mjs";
 
 const STOPPED = "trf-0123456789ab";
@@ -72,24 +72,31 @@ test("an import that stopped goes on as it was planned: there is nothing left to
 
 test("a request said again keeps what it asked for and drops what belonged to one run of it", () => {
   const r = requestOf("import", ["my package.orbit", "--only=gaps", "--strategy=merge", "--plan=pln-0123456789ab", "--dry-run", "--json"]);
-  assert.equal(r.again("--apply"), `${TRANSFER} import "my package.orbit" --only=gaps --strategy=merge --apply`);
-  assert.equal(requestOf("inspect", ["../gói-tri-thức.orbit"]).instead("import"), `${TRANSFER} import ../gói-tri-thức.orbit`);
+  assert.deepEqual(r.again("--apply"), { run: `${TRANSFER} import "my package.orbit" --only=gaps --strategy=merge --apply` });
+  assert.deepEqual(requestOf("inspect", ["../gói-tri-thức.orbit"]).instead("import"), { run: `${TRANSFER} import ../gói-tri-thức.orbit` });
 });
 
 // Held against dash, bash, zsh and PowerShell when it was written: a bare word is one word to all four, and between double
 // quotes nothing in the second list means anything to any of them.
 test("a word is printed bare only where no shell sees more in it, and in quotes where quotes settle it", () => {
-  const said = (word) => requestOf("inspect", [word]).again().slice(`${TRANSFER} inspect `.length);
+  const said = (word) => requestOf("inspect", [word]).again().run.slice(`${TRANSFER} inspect `.length);
   for (const word of ["project.orbit", "../gói-tri-thức.orbit", "/in/project.orbit", "C:/in/project.orbit", "a@b.orbit", "a=b.orbit", "a,b.orbit", "_.orbit"]) assert.equal(said(word), word);
   for (const word of ["C:\\Users\\bob\\project.orbit", ".\\project.orbit", "C:\\Users\\Bob Smith\\project.orbit", "my package.orbit", "a (1).orbit", "~/project.orbit", "~bob/project.orbit", "a=~/b.orbit", "=ls", "@x.orbit", "-x.orbit", "a,,b.orbit", "a,"]) assert.equal(said(word), `"${word}"`);
-  assert.equal(requestOf("export", ["--only=knowledge,gaps", "--output=C:\\out"]).again("--apply"), `${TRANSFER} export --only=knowledge,gaps "--output=C:\\out" --apply`);
+  assert.equal(requestOf("export", ["--only=knowledge,gaps", "--output=C:\\out"]).again("--apply").run, `${TRANSFER} export --only=knowledge,gaps "--output=C:\\out" --apply`);
 });
 
 test("a word a shell would read as more than a word is never printed inside a command", () => {
   for (const name of ["$(touch owned).orbit", "a;b.orbit", "a`b`.orbit", 'a"b.orbit', "a'b.orbit", "a|b.orbit", "a&b.orbit", "a>b.orbit", "a\nb.orbit", "a$HOME.orbit", "a!b.orbit", "a%PATH%.orbit", "folder\\", "folder with space\\", "\\\\server\\share\\project.orbit", "*.orbit", "a\u202eb.orbit"]) {
     const r = requestOf("inspect", [name]);
-    assert.deepEqual([r.again(), r.instead("import")], [null, null], JSON.stringify(name));
+    assert.deepEqual([r.again().run, r.instead("import").run], [null, null], JSON.stringify(name));
   }
+});
+
+test("where no line can be printed, what to type is said in words, and there is always one of the two", () => {
+  const r = requestOf("inspect", ["Pat O'Brien.orbit"]);
+  const words = [r.again(), r.again("--apply", "--human"), r.instead("import"), r.instead("import", "--map=prj-1", "--human")].map(typedAs);
+  assert.deepEqual(words, ["the same command again", "the same command again, with --apply --human", "the same command again, with `import` in the place of `inspect`", "the same command again, with `import` in the place of `inspect`, and --map=prj-1 --human"]);
+  assert.equal(typedAs(requestOf("inspect", ["a.orbit"]).again("--apply")), `${TRANSFER} inspect a.orbit --apply`);
 });
 
 test("what was typed is quoted in a refusal as one short line, whatever it was", () => {

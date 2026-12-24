@@ -351,11 +351,31 @@ test("40: the same folder as a string of code, an address, another shell and the
     "written twice over, as in a string of code": ["C:\\\\Users\\\\alice\\\\x", "/home//alice/x"],
     "as an address": ["file:///C:/Users/alice/x", "?at=%2Fhome%2Falice%2Fx", "C%3A%5CUsers%5Calice", "?back=%252Fhome%252Falice", "?at=%E4%20%2Fhome%2Falice"],
     "as Git's shell and as Linux on Windows mount a drive": ["/c/Users/alice/x", "/mnt/c/Users/alice/x", "/cygdrive/c/users/alice"],
-    "the checkout, from the home it is under": ["cd ~/work/product", "$HOME/work/product/src", "${HOME}/work/product", "%USERPROFILE%\\src\\sản phẩm", "$env:USERPROFILE\\src\\sản phẩm\\x"],
+    "the checkout, from the home it is under": ["cd ~/work/product", "$HOME/work/product/src", "${HOME}/work/product", "%USERPROFILE%\\src\\sản phẩm", "$env:USERPROFILE\\src\\sản phẩm\\x", "%HOME%/work/product", "$env:HOME/work/product", "${env:HOME}/work/product", "%HOMEDRIVE%%HOMEPATH%\\src\\sản phẩm"],
     "with its accents apart": ["~/src/sản phẩm".normalize("NFD")],
+    "with its blanks escaped, for a shell": ["~/src/sản\\ phẩm/x", "C:/Users/alice/src/sản\\ phẩm"],
   };
   for (const [how, texts] of Object.entries(spelled)) for (const text of texts) assert.equal(names({ text }), true, `${how}: ${text}`);
   assert.equal(namesThisMachine({ folders: ["/mnt/c/Users/alice"] })({ text: "C:\\Users\\alice\\x" }), true, "and the other way round");
+});
+
+// Windows' own %TEMP% names a home so whenever its name is a long one, and so does every message that names a file there.
+test("40: a folder is found by the short names Windows gives long ones, and nobody else's folder is taken for it", () => {
+  const under = (home, checkout) => namesThisMachine({ folders: [home], homes: [home], checkouts: [`${home}\\${checkout}`] });
+  const HOMES = {
+    "C:\\Users\\Anh Nguyễn": ["C:\\Users\\ANHNGU~1\\AppData\\Local\\Temp\\x", "C:/Users/ANHNGU~2", "/mnt/c/Users/anhngu~1/x", "C:\\Users\\AN3F2A~1\\x"],
+    "C:\\Users\\Nguyễn Anh": ["C:\\Users\\NGUYNA~1\\x", "C:\\Users\\NGUY_N~1\\x"],
+    "C:\\Users\\alice.smith": ["C:\\Users\\ALICE~1.SMI\\AppData\\Local\\Temp", "C:\\Users\\ALICE~1.SMI", "C:\\Users\\AL0B1C~1.SMI\\x"],
+    "C:\\Users\\김철수": ["C:\\Users\\A4F2~1\\x"],
+  };
+  const OTHERS = ["C:\\Users\\Public\\x", "C:\\Users\\PUBLIC~1.\\x", "C:\\PROGRA~1\\Git\\bin", "C:\\Users\\ANDREW~1\\x", "C:\\Users\\ALICEB~1\\x", "D:\\Users\\ANHNGU~1\\x", "ANHNGU~1", "~1 second", "about ~5/6 of them"];
+  for (const [home, texts] of Object.entries(HOMES)) for (const text of texts) assert.equal(under(home, "src\\shop")({ text }), true, `${home}: ${text}`);
+  for (const home of Object.keys(HOMES).slice(0, 3)) for (const text of OTHERS) assert.equal(under(home, "src\\shop")({ text }), false, `${home}: ${text}`);
+  const names = under("C:\\Users\\Anh Nguyễn", "src\\product catalogue");
+  for (const text of ["%USERPROFILE%\\src\\PRODUC~1\\a.mjs", "~/src/PRODUC~1"]) assert.equal(names({ text }), true, text);
+  assert.equal(namesThisMachine({ checkouts: ["C:\\our.projects\\shop"] })({ text: "C:\\OUR~1.PRO\\shop\\x" }), true, "the ending of a name is kept, on the way as at its end");
+  assert.equal(namesThisMachine({ folders: ["C:\\product"] })({ text: "C:\\PRODUC~1\\x" }), false, "a name that is short already has no other");
+  assert.equal(namesThisMachine({ folders: ["C:\\project-x"] })({ text: "C:\\PROGRA~1\\Git" }), false);
 });
 
 test("40: this machine's own name and its user's are found as words, unless the project says them itself", () => {

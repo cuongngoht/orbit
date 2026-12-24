@@ -7,6 +7,7 @@ import { groupedBy } from "../grouped.mjs";
 import { listed } from "../portable.mjs";
 import { quote } from "../quote.mjs";
 import { forReview, passedOver } from "./plan.mjs";
+import { typedAs } from "./request.mjs";
 import { ACTIONS, COLUMNS } from "./vocab.mjs";
 
 const NAME = 14;
@@ -37,7 +38,7 @@ function table(name, head, rows) {
 // At most `most` of a list, each as its own lines, and how many more there are.
 const some = (items, most, sayOne, rest) => [...items.slice(0, most).flatMap(sayOne), ...(items.length > most ? [rest(items.length - most)] : [])];
 
-const nextLines = (next) => block("NEXT", next.flatMap((n) => ((run) => (run ? [run, `  ${n.says}`] : [n.says]))(n.run ?? (n.more ? `the same command again, with ${n.more}` : null))));
+const nextLines = (next) => block("NEXT", next.flatMap((n) => ((typed) => (typed ? [typed, `  ${n.says}`] : [n.says]))(typedAs(n))));
 
 // ---- whose it is, and what a file is -------------------------------------------------------------------------------------
 

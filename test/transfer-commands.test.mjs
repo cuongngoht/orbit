@@ -328,6 +328,25 @@ test("the guide and the skill explain each column a comparison prints, by the na
   assert.deepEqual(unsaid, []);
 });
 
+// A file is called whatever whoever sent it called it, and some names cannot stand inside a command any shell would read
+// the same way. What is left then is an instruction, and a whole one.
+test("where no line can hold a file's name, every way on is still said in full: which command, and with what", async () => {
+  const NAMES = ["Pat O'Brien", "R&D", "50%", "[old] #2", "$HOME", "wow!", "a`b", "plain"];
+  const onward = (said) => said.split("\nNEXT")[1].split("\n")[0].trim();
+  for (const name of NAMES) {
+    const [disk, file] = [taught(), `/in/${name}/project.orbit`];
+    given(disk, EVERYTHING, { file });
+    disk.ensureDir(`/out/${name}`);
+    const line = (command, more) => (name === "plain" ? `node <engine>/cli/transfer.mjs ${command} ${file}${more}` : null);
+    const looked = await asked(commandWorld(disk), "inspect", file);
+    assert.equal(onward(looked.says), line("import", "") ?? "the same command again, with `import` in the place of `inspect`", name);
+    const preview = await asked(commandWorld(disk), "import", file);
+    assert.match(onward(preview.says), name === "plain" ? /^node <engine>\/cli\/transfer\.mjs import \/in\/plain\/project\.orbit --apply --plan=pln-/ : /^the same command again, with --apply --plan=pln-[0-9a-f]+$/, name);
+    const leaving = await asked(commandWorld(disk), "export", "--all", `--output=/out/${name}/project.orbit`);
+    assert.equal(onward(leaving.says), name === "plain" ? "node <engine>/cli/transfer.mjs export --all --output=/out/plain/project.orbit --apply" : "the same command again, with --apply", name);
+  }
+});
+
 test("a category this engine does not read is said, and never keeps the rest from being looked at", async () => {
   const disk = taught();
   const doc = structuredClone(given(disk));

@@ -34,8 +34,9 @@ who approved it, registrations, policies, credentials, sessions, absolute paths.
   rivals of two claims held here stays out, and says which two. Nor does a package take up the room of what is learned
   here next: what a session records is counted beside what sessions here recorded, and nothing else.
 - **What leaves is said, and what must not is looked for.** A record that names a machine it was learned on, a folder there
-  or its user stays, whichever way the path is spelled, unless the repository says the name itself. So does one that holds
-  something shaped like a credential, a token nobody named included. `docs/transfer.md` says what that search cannot see.
+  or its user stays, the folder in any spelling a system or a shell has for it, unless the repository says the name itself.
+  So does one that holds something shaped like a credential, a token nobody named included. `docs/transfer.md` says what
+  that search cannot see.
 - **Whose project it is comes first.** The same remote or the same declared id is the same project, whatever the branch,
   the commit or the folder. Another project is refused. A fork, or a checkout with no remote, is asked about at a
   terminal, where a person reads the plan and types its id: a step meant for a person, and no proof of one, so nothing is

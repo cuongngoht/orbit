@@ -223,23 +223,40 @@ function decodedOr(bytes) {
   catch { return bytes.replace(/%[0-7][0-9a-f]/gi, (byte) => decodeURIComponent(byte)); }
 }
 
-const slashed = (text) => text.replace(/[\\/]+/g, "/").toLowerCase();
+// However many slashes stand between two names and whichever way they lean; one before a blank only keeps it for a shell.
+const slashed = (text) => text.replace(/\\(?= )/g, "").replace(/[\\/]+/g, "/").toLowerCase();
+
+// What follows writes a folder as a PATTERN: every way a system or a shell of one machine has to spell it.
+
+// Windows gives a folder whose name is long, or holds a blank, a short one beside it: the first six letters of it, or two
+// and a sum of the rest, then a number. What becomes there of a letter outside ASCII differs, so anything may stand for it.
+function shortOf(name) {
+  const letters = name.replace(/(?<=.)\.[^.]*$/, "").replace(/[ .]/g, "").slice(0, 6);
+  const plainly = /^[\x21-\x7e]*/.exec(letters)[0];
+  const others = plainly === letters ? "" : `[^/~]{0,${6 - plainly.length}}`;
+  return `(?:${literally(plainly)}${others}|${literally(plainly.slice(0, 2))}[0-9a-f]{4})~\\d+(?:\\.[^/.]{1,3})?`;
+}
+
+const SHORT_ALREADY = /^[\x21-\x2d\x2f-\x7e]{0,8}(?:\.[\x21-\x2d\x2f-\x7e]{1,3})?$/;
+
+const eitherWay = (name) => (SHORT_ALREADY.test(name) ? literally(name) : `(?:${literally(name)}|${shortOf(name)})`);
+
+const steps = (path) => path.split("/").map(eitherWay).join("/");
 
 // A drive by its letter, and as Git's shell, Linux on Windows and Cygwin each mount it.
-const DRIVES = [(d) => `${d}:/`, (d) => `/${d}/`, (d) => `/mnt/${d}/`, (d) => `/cygdrive/${d}/`];
+const ON_A_DRIVE = /^(?:([a-z]):|\/(?:mnt\/|cygdrive\/)?([a-z]))(\/.+)$/;
 
-const ON_A_DRIVE = /^(?:([a-z]):|\/(?:mnt\/|cygdrive\/)?([a-z]))\/(.+)$/;
+const wayTo = (folder) => ((m) => (m ? `(?:${m[1] ?? m[2]}:|/(?:mnt/|cygdrive/)?${m[1] ?? m[2]})${steps(m[3])}` : steps(folder)))(ON_A_DRIVE.exec(folder));
 
-const onDrives = (folder) => ((m) => (m ? DRIVES.map((on) => on(m[1] ?? m[2]) + m[3]) : [folder]))(ON_A_DRIVE.exec(folder));
+// The word each shell has for the home of whoever is at it.
+const HOME = "(?:~|\\$\\{?(?:env:)?(?:home|userprofile)\\}?|%(?:home|userprofile|homedrive%%homepath)%)";
 
-const HOMES = ["~", "$home", "${home}", "%userprofile%", "$env:userprofile"];
+const underHomes = (checkout, homes) => homes.filter((home) => checkout.startsWith(`${home}/`)).map((home) => HOME + steps(checkout.slice(home.length)));
 
-const underHomes = (checkout, homes) => homes.filter((home) => checkout.startsWith(`${home}/`)).flatMap((home) => HOMES.map((word) => word + checkout.slice(home.length)));
-
-const spelled = (folders, checkouts, homes) => [...new Set([...folders.filter((f) => f.length > 3).flatMap(onDrives), ...checkouts.flatMap((c) => underHomes(c, homes))])];
+const spelled = (folders, checkouts, homes) => [...new Set([...folders.filter((f) => f.length > 3).map(wayTo), ...checkouts.flatMap((c) => underHomes(c, homes))])];
 
 // Only as a path that STARTS there: `src/home/alice.ts` is a file of the repository, whoever is signed in.
 function startsInOneOf(folders) {
-  const mine = new RegExp(`(?<![a-z0-9_.-])(?:${folders.map(literally).join("|")})(?![a-z0-9_-])`);
+  const mine = new RegExp(`(?<![a-z0-9_.-])(?:${folders.join("|")})(?![a-z0-9_-])`);
   return (text) => folders.length > 0 && /[\\/]/.test(text) && mine.test(slashed(text));
 }

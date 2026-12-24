@@ -93,7 +93,7 @@ const CARRIED = [{ run: null, says: "carry the file to the other machine, and im
 const OUTCOMES = [
   { state: "NOTHING", when: (x) => x.records === 0, does: (world, x) => nothing(x), next: () => [] },
   { state: "UNCHANGED", when: (x) => x.place.same, does: () => null, next: () => CARRIED },
-  { state: "PREVIEW", when: (x) => !x.request.apply, does: () => null, next: (x) => [{ run: x.request.again("--apply"), more: "--apply", says: "writes it" }] },
+  { state: "PREVIEW", when: (x) => !x.request.apply, does: () => null, next: (x) => [{ ...x.request.again("--apply"), says: "writes it" }] },
   { state: "WRITTEN", when: () => true, does: (world, x) => put(world, x), next: () => CARRIED },
 ];
 

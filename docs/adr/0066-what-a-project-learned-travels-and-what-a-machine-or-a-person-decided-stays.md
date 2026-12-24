@@ -53,14 +53,15 @@ seen on, and that name is taken out before it leaves; one that is about a machin
 rewritten, so a record of any kind whose own words name a machine, a folder on it or its user stays as well.
 
 **A name is compared, a secret is recognised, and the two are not equally sure.** What this machine, the ones it tested on,
-its folders and its user are called is known here to the letter, so those are looked for by value, in every spelling a
-path has (`namesThisMachine`, `src/transfer/guard.mjs`); a name the repository says itself is not one of them, since the
-repository is where the file is going. Nobody hands Orbit a list of its secrets, so those are looked for by shape: every
-shape its logs are masked by, a few more that only a file which is carried away is held to, and the look of something
-drawn at random, which names no issuer. Measured over seven million words of documentation that last one takes about a
-hundred for a token, nearly all of them opaque ids, and it finds 88 to 100 in 100 of the usual kinds of 22 characters or
-more. It cannot tell a token in hexadecimal from a commit, nor a password that is a word from a word, and the guide says
-so where a person decides what to send.
+its folders and its user are called is known here to the letter, so those are looked for by value, a path in each spelling
+that systems and shells have for one -- Windows' short names too, which are made by a rule (`namesThisMachine`,
+`src/transfer/guard.mjs`); a name the repository says itself is not one of them, since the repository is where the file is
+going. Nobody hands Orbit a list of its secrets, so those are looked for by shape: every shape its logs are masked by, a
+few more that only a file which is carried away is held to, and the look of something drawn at random, which names no
+issuer. Measured over seven million words of documentation that last one takes about a hundred for a token, nearly all of
+them opaque ids, and it finds 88 to 100 in 100 of the usual kinds of 22 characters or more. It cannot tell a token in
+hexadecimal from a commit, nor a password that is a word from a word, and the guide says so where a person decides what to
+send.
 
 **Where a subject has room for one record, the local one stands.** Two claims may contradict each other side by side and
 be settled when they are read. An architecture fact, an engineering fact and a lesson are one per subject, so the

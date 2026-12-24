@@ -8,7 +8,7 @@ import { listed } from "../portable.mjs";
 import { quote } from "../quote.mjs";
 import { forReview, passedOver } from "./plan.mjs";
 import { typedAs } from "./request.mjs";
-import { ACTIONS, COLUMNS } from "./vocab.mjs";
+import { ACTIONS, COLUMNS, HOLDS_UP } from "./vocab.mjs";
 
 const NAME = 14;
 
@@ -182,7 +182,7 @@ const LOOKS = {
   LOOKED_AT: () => "nothing was written, and nothing was asked of anybody",
   PREVIEW: (x) => `nothing is written yet — this is ${x.plan}`,
   UNCHANGED: (x) => UNWRITTEN.find((u) => u.when(x)).says(x),
-  HELD_UP: (x) => `${x.held.id} is ${x.held.says}, and nothing else is brought in until it is over`,
+  HELD_UP: (x) => `${x.held.id} is ${x.held.says}, ${HOLDS_UP}`,
 };
 
 const comparison = (x) => [comparedLines(x.compared), strangeLines(x.unread), fullLines(x.full), readyLines(x), draftLines(comingDrafts(x.rows)), circleLines(x.circles), unreadableLines(x.unreadable), ...untouched(x, titlesIn(x))].flat();

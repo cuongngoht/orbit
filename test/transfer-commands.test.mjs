@@ -13,9 +13,11 @@ import { ingest } from "../src/knowledge/ingest.mjs";
 import { claimId } from "../src/knowledge/model.mjs";
 import { decided, opportunityId } from "../src/knowledge/opportunities.mjs";
 import { tombstoneFor } from "../src/learn/forget.mjs";
+import { importedBy } from "../src/transfer/apply.mjs";
 import { packageText, sealed } from "../src/transfer/package.mjs";
 import { COLUMNS } from "../src/transfer/vocab.mjs";
 import { GOOD, PLAYBOOK_ID, manifestFor } from "./fakes/playbook.mjs";
+import { cutShort, deaths, lifeOf } from "./fakes/transfer-rounds.mjs";
 import { Died, REMOTE, asked as run, commandWorld, copyOf, diskOf, fullOn, later, ownersOn, packageHolding, processOn, systemError } from "./fakes/transfer-world.mjs";
 
 const module = (name, statement, over = {}) => ({ kind: "module", key: `src/${name}`, statement, scope: [`src/${name}`], evidence: [{ orders: "src/orders/place.mjs", stock: "src/stock/reserve.mjs", billing: "src/billing/invoice.mjs" }[name]], source: "repository", confidence: "certain", ...over });
@@ -594,7 +596,7 @@ test("33: an import that was cut short is finished by its id or by its file, exa
     const before = bytes(disk);
     const look = await asked(commandWorld(disk), "import", word);
     assert.deepEqual([look.answer.state, look.answer.resumed, look.answer.transfer.open], ["UNFINISHED", true, true], by);
-    assert.match(look.says, new RegExp(`^IMPORTING +${id} · begun 2026-12-23 09:00 UTC — an import that did not finish\\n`));
+    assert.match(look.says, new RegExp(`^IMPORTING +${id} · begun 2026-12-23 09:00 UTC — an import that is not finished\\n`));
     assert.deepEqual(look.answer.next.map((n) => n.run), [`node <engine>/cli/transfer.mjs import ${id} --apply`, `node <engine>/cli/transfer.mjs rollback ${id}`]);
     assert.equal(bytes(disk), before, "looking at it goes on with nothing");
     const done = await asked(commandWorld(disk), "import", word, "--apply");
@@ -616,11 +618,61 @@ test("while one import is not over, another is looked at and not begun; taking t
   const { answer, says } = await asked(world, "import", other);
   const [{ id }] = (await asked(world, "history")).answer.transfers;
   assert.deepEqual([answer.state, answer.held.id, answer.compared.length], ["HELD_UP", id, 1]);
-  assert.match(says, new RegExp(`HELD UP +${id} is an import that did not finish, and nothing else is brought in until it is over`));
+  assert.match(says, new RegExp(`HELD UP +${id} is an import that is not finished, and nothing else is brought in until it is over. It was cut short, unless another session is at it now\\n`));
   assert.equal((await refusal(world, "import", other, "--apply")).code, "TRANSFER_UNFINISHED");
   assert.equal((await asked(world, "rollback", id)).answer.stage, "ROLLED_BACK");
   assert.equal((await asked(world, "import", other, "--apply")).answer.state, "IMPORTED");
 });
+
+// A look is many reads, and another session's import may go on and end between any two of them. What is said is then what
+// was so at one moment or another, and never something of each: with its journal read before and its package looked for
+// after, a sound import was one that had lost its package, to be taken back.
+const LOOKS = ["exists", "read", "bytes", "readFrom", "size", "list", "mtime", "kind"];
+
+function lookedAtWhile(disk, at, meanwhile) {
+  const seen = { looks: 0 };
+  const looks = (does) => (path, ...rest) => {
+    if ((seen.looks += 1) === at) meanwhile();
+    return does(path, ...rest);
+  };
+  return { io: { ...disk, ...Object.fromEntries(LOOKS.map((name) => [name, looks(disk[name])])) }, seen };
+}
+
+// The package that is on its way in holds one record, and the other one holds the same and one more.
+for (const arriving of EVERYTHING.filter(([category], n) => EVERYTHING.findIndex(([other]) => other === category) === n)) {
+  test(`34: an import another session goes on with and ends while a command looks is said to be what it was at some moment of that, and nothing else, where it brings ${arriving[0]}`, async () => {
+    const [begun, other] = [diskOf(), "/in/other.orbit"];
+    const doc = given(begun, [arriving]);
+    given(begun, [["architecture", module("stock", "Stock is reserved here")], arriving], { file: other });
+    const goesOn = (io) => ((o) => importedBy(o.t, o.providers, { doc, plan: { rows: [] } }))(ownersOn(io));
+    const first = await stoppedWhere(begun, ["import", FILE, "--apply"], async (world) => (await asked(world, "history")).answer.transfers.length === 1);
+    const over = copyOf(first);
+    goesOn(over);
+    const moments = [first, ...[...deaths(lifeOf(first, goesOn))].map((death) => cutShort(first, goesOn, death).disk), over];
+    const [{ id }] = (await asked(commandWorld(over), "history")).answer.transfers;
+    const answered = async (words, disk, io = disk) => {
+      const said = await run(commandWorld(disk, { io }), ...words).then((r) => r.answer, (e) => ({ code: e.code, says: e.message }));
+      return JSON.stringify(said).replace(/trf-[0-9a-f]{12}/g, (named) => (named === id ? "ITS-ID" : "ANOTHER"));
+    };
+    const met = { ended: 0 };
+    const ends = (disk) => {
+      try { met.ended += Number(goesOn(disk) !== null); }
+      catch (e) { assert.match(e.message, /^another session is moving/, "where this command holds the lock the other one waits, and is not done by then"); }
+    };
+    for (const words of [["history"], ["status", id], ["inspect", FILE], ["inspect", other], ...[id, FILE, other].flatMap((word) => [["import", word], ["import", word, "--apply"]])]) {
+      const answers = await Promise.all(moments.map((disk) => answered(words, copyOf(disk))));
+      met.ended = 0;
+      for (let at = 1, more = true; more; at += 1) {
+        const disk = copyOf(first);
+        const { io, seen } = lookedAtWhile(disk, at, () => ends(disk));
+        const said = await answered(words, disk, io);
+        more = seen.looks >= at;
+        assert.ok(answers.includes(said), `${words.join(" ")}, over right before its look ${at}: ${said}`);
+      }
+      assert.ok(met.ended > 1, `${words.join(" ")} was looking ${met.ended} times when it was`);
+    }
+  });
+}
 
 // Nothing here reads these back. They are for whoever asks, one day, what was let in, on which look at it and by what way.
 test("a transfer's journal says what was asked for, which plan was carried out, and through which door", async () => {
@@ -948,7 +1000,7 @@ test("33, 35: an import that stopped and whose own files were damaged since hold
     disk.write(`/store/transfers/${id}/${name}`, "{ torn");
     const held = await refusal(world, "import", other, "--apply");
     const back = { run: `node <engine>/cli/transfer.mjs rollback ${id}`, says: "takes back what can still be told for its own" };
-    assert.deepEqual([held.code, held.says.split("until it is over: ")[1]], ["TRANSFER_UNFINISHED", [...onward, `${back.run} ${back.says}`].join(", ")]);
+    assert.deepEqual([held.code, held.says.split("is at it now: ")[1]], ["TRANSFER_UNFINISHED", [...onward, `${back.run} ${back.says}`].join(", ")]);
     assert.equal((await refusal(world, "import", id)).code, refused);
     const { answer, says } = await asked(world, "status", id);
     assert.deepEqual(answer.next, [...onward.map((said) => ({ run: null, says: said })), back], "nothing is offered that cannot be done");

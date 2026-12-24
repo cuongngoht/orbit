@@ -35,7 +35,7 @@ export const TAKES = Object.freeze({
   export: { word: null, flags: ["all", ...PICKED, "except", "drafts", "output", "dry-run", "apply"] },
   inspect: { word: PACKAGE, flags: ["only"] },
   verify: { word: PACKAGE, flags: [] },
-  import: { word: `${PACKAGE}, or the id of an import that did not finish`, flags: [...PICKED, "strategy", "plan", "map", "human", "reuse-skills", "dry-run", "apply"], resumed: ["dry-run", "apply"] },
+  import: { word: `${PACKAGE}, or the id of an import that is not finished`, flags: [...PICKED, "strategy", "plan", "map", "human", "reuse-skills", "dry-run", "apply"], resumed: ["dry-run", "apply"] },
   history: { word: null, flags: [] },
   status: { word: TRANSFER_WORD, flags: [] },
   rollback: { word: TRANSFER_WORD, flags: [] },

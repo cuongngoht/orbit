@@ -495,7 +495,7 @@ A refusal says what is wrong, writes nothing, and where there is a way on it end
 | *only a person can say that it is* · *only a person decides that* | an identity, or `--strategy=replace` | a person runs the printed line in a terminal of their own |
 | *--human needs a terminal a person is typing in* | an agent's shell has none, and neither has a pipe | the same |
 | *what an import would do here is not what that preview said* | something moved between the preview and the apply | preview again, and read what changed |
-| *an import that did not finish, and nothing else is brought in until it is over* | an earlier import stopped half-way | finish it or take it back: both lines are printed |
+| *an import that is not finished, and nothing else is brought in until it is over* | an earlier import was cut short, or another session is at it now | look at it twice with `status <trf-…>`: where what it WROTE grows, wait. Otherwise finish it or take it back: both lines are printed |
 | *the package is not whole* · *not written the way Orbit writes one* | the file changed after it was made: a hand, an editor, a bad copy | copy it again, or export again. A package cannot be repaired by hand |
 | *not valid JSON* · *not valid UTF-8 text* · *not an Orbit transfer package* | it is something else, or half of one | check that the copy finished |
 | *this engine cannot read this package* · *does not read what the package holds* | a newer Orbit made it | update Orbit here, or ask for the categories it can read with `--only` |

@@ -103,8 +103,12 @@ export const STAGES = Object.freeze([
   { name: "ROLLED_BACK", on: "rolled-back", open: false, forward: false, nothing: null, says: "taken back" },
   { name: "ROLLING_BACK", on: "rollback-started", open: true, forward: false, nothing: null, says: "being taken back, and not finished" },
   { name: "IMPORTED", on: "finished", open: false, forward: true, nothing: null, says: "imported" },
-  { name: "IMPORTING", on: "opened", open: true, forward: true, nothing: null, says: "an import that did not finish" },
+  { name: "IMPORTING", on: "opened", open: true, forward: true, nothing: null, says: "an import that is not finished" },
 ]);
+
+// What is said beside one that is open, whose session nobody here can see: one that was cut short, and one that another
+// session is at this very moment, have written the same lines.
+export const HOLDS_UP = "and nothing else is brought in until it is over. It was cut short, unless another session is at it now";
 
 // How a line names a command of this feature; whoever prints it reads the plugin's own path there (src/engined.mjs).
 export const TRANSFER = "node <engine>/cli/transfer.mjs";

@@ -38,23 +38,23 @@ const RECORDS = {
 export const transfersOf = (t, packageId) => historyOf(t).transfers.filter((r) => r.package === packageId).reverse();
 
 export function accountOf(ports, id) {
-  const fold = ports.t.exists(id) ? ports.t.fold(id) : unknown(id);
-  const stage = stageOf(fold);
-  const about = readable(stage) ? ABOUT[fold.first.kind](ports, { id, fold, stage }) : { next: [] };
+  const x = ports.t.exists(id) ? ports.t.whole(id) : unknown(id);
+  const { fold, stage } = x;
+  const about = readable(stage) ? ABOUT[fold.first.kind](ports, x) : { next: [] };
   return { id, stage: stage.name, says: stage.says, open: stage.open, at: fold.first?.at ?? null, lost: fold.lost, ...about };
 }
 
 const ABOUT = {
   exported: ({ files }, { fold: { first } }) => ({ kind: "export", package: first.package, path: first.path, there: files.kind(first.path) === "file", bytes: first.bytes, counts: first.counts, next: [] }),
-  opened: (ports, x) => imported(ports, x, ports.t.plan(x.id)),
+  opened: (ports, x) => imported(ports, x),
 };
 
 const NO_PLAN = "what it was going to do can no longer be read, so this is its journal's word alone: the records it began to write, by their ids";
 
 // `looked`: whether a record its journal never speaks of was looked for in the store, and not there. Taking an import back
 // does that; until then the journal's word is all there is, and the end of a journal is what a power cut takes.
-function imported(ports, x, rows) {
-  const { first } = x.fold;
+function imported(ports, x) {
+  const [{ first }, rows] = [x.fold, x.rows];
   const came = becameOf(ports.providers, x.fold, rows);
   return { kind: "import", package: first.package, source: first.source ?? {}, match: first.match, strategy: first.strategy, damaged: rows ? null : NO_PLAN, looked: !x.stage.open && !x.stage.forward, compared: titled(ports.providers, first.counts), came, along: takenAlong(x.fold), drafts: waitingIn(ports.providers, came), ...leftBy(x.stage.forward ? rows ?? [] : []), next: nextOf(ports, x, came) };
 }
@@ -111,7 +111,7 @@ const waitingIn = (providers, came) => providers.filter((p) => p.report).flatMap
 
 // Lines to read and choose from. Nothing here runs one.
 const NEXT = [
-  { when: ({ stage }) => stage.open, lines: ({ t }, { id, stage }) => waysOut(t, { id, stage }) },
+  { when: ({ stage }) => stage.open, lines: (ports, x) => waysOut(x) },
   { when: ({ stage }, came) => stage.forward && came.some((c) => c.stands.length), lines: ({ providers }, { id }, came) => [...providers.flatMap((p) => shownBy(p, came)), { run: `${TRANSFER} rollback ${id}`, says: "takes back what still stands as this import left it" }] },
   { when: () => true, lines: () => [] },
 ];

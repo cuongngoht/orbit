@@ -115,7 +115,7 @@ function worldOf(ctx, entries, doc) {
   const about = groupedBy(claims, aboutOf);
   const near = [...new Set(entries.map((e) => aboutOf(e.value)))].flatMap((key) => about.get(key) ?? []);
   const scopes = measure([...entries.map(carried), ...near.map(held)], ctx.know.model().model, ctx.source);
-  return { scopes, has: ctx.know.has, here: new Map(claims.map((c) => [c.id, c])), parts: withTheirWords(ctx, doc, claims), tracked: ctx.tracked(), facing: remembered((key) => facingOf(about.get(key) ?? [], scopes)) };
+  return { scopes, damaged: ctx.know.damaged, here: new Map(claims.map((c) => [c.id, c])), parts: withTheirWords(ctx, doc, claims), tracked: ctx.tracked(), facing: remembered((key) => facingOf(about.get(key) ?? [], scopes)) };
 }
 
 // Whether two objects of one relation compete is the relation's own row, and a package brings the rows its project
@@ -128,7 +128,7 @@ function withTheirWords({ parts, ...ctx }, doc, claims) {
 function rowOf(e, w) {
   const here = w.here.get(e.id) ?? null;
   const { shown, ...facing } = here ? facingOf([here], w.scopes) : rivalsOf(e.value, w);
-  const found = { ...facing, damaged: here === null && w.has(e.id), missing: cites(e.value).filter((p) => p !== "." && !w.tracked.has(p)), same: here !== null, there: factState(carried(e), w.scopes) };
+  const found = { ...facing, damaged: here === null && w.damaged(e.id), missing: cites(e.value).filter((p) => p !== "." && !w.tracked.has(p)), same: here !== null, there: factState(carried(e), w.scopes) };
   return { id: e.id, ...weighed(found), before: revision(here), status: found.there, imported: found.imported, here: shown };
 }
 

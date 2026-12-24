@@ -143,14 +143,14 @@ const ELSEWHERE = {
 
 // One read of the room, whatever the number of lessons.
 function compared(c, entries) {
-  const world = { kept: new Map(c.learn.all().map((l) => [l.id, bare(l)])), forgotten: c.learn.tombstones(), head: c.head(), has: c.learn.has };
+  const world = { kept: new Map(c.learn.all().map((l) => [l.id, bare(l)])), forgotten: c.learn.tombstones(), head: c.head(), damaged: c.learn.damaged };
   return entries.map((e) => rowOf(e, world));
 }
 
 function rowOf(e, w) {
   const local = w.kept.get(e.id) ?? null;
-  const found = { damaged: local === null && w.has(e.id), missing: [], there: builtAt(e.origin.commit, w.head), ...against(local, e.value, w) };
-  const row = forgottenHere(local, e, w) ?? worded(weighed(found), found);
+  const found = { damaged: local === null && w.damaged(e.id), missing: [], there: builtAt(e.origin.commit, w.head), ...against(local, e.value, w) };
+  const row = forgottenHere(found, e, w) ?? worded(weighed(found), found);
   return { id: e.id, state: row.state, says: row.says, before: revisionOf(local), status: found.there, imported: found.imported, here: local?.statement ?? null };
 }
 
@@ -179,7 +179,7 @@ const SAYS = {
 };
 
 // Forgetting is a person's, and a package carries no run that could bring the lesson back.
-const forgottenHere = (local, e, w) => (local === null && !w.has(e.id) && suppressed({ ...e.value, id: e.id }, w.forgotten).yes ? { state: "LOCAL_NEWER", says: "it was forgotten here, and that stands" } : null);
+const forgottenHere = (found, e, w) => (!found.held && !found.damaged && suppressed({ ...e.value, id: e.id }, w.forgotten).yes ? { state: "LOCAL_NEWER", says: "it was forgotten here, and that stands" } : null);
 
 // What this room will not do about a lesson, and why; an action it takes says nothing.
 const DECLINES = {

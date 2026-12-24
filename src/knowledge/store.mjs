@@ -68,6 +68,8 @@ const claimApi = (c) => ({
   all: () => allClaims(c),
   find: (id) => oneClaim(c, `${id}.json`, false),
   has: (id) => !blank(c.io.read(claimFile(c, id))),
+  // Of one look, as src/store/fact-room.mjs says why.
+  damaged: (id) => ((text) => !blank(text) && readable(text) === null)(c.io.read(claimFile(c, id))),
   count: () => claimNames(c).length,
   save: (claim) => writeAtomic(claimFile(c, claim.id), `${JSON.stringify(claim, null, 2)}\n`, c.io),
   // Only an import that is taken back removes a claim (src/knowledge/ingest.mjs `withdraw`): what a session here saw is
@@ -86,11 +88,12 @@ const allClaims = (c) => claimNames(c).map((n) => oneClaim(c, n, true)).filter(B
 // one with nothing in it (src/store/atomic.mjs).
 function oneClaim(c, name, report) {
   const text = c.io.read(join(c.paths.claims, name));
-  const claim = parsed(text);
-  const usable = claim && claim.v === CLAIM_VERSION ? claim : null;
-  if (!usable && report && !blank(text)) c.io.note({ kind: "unreadable-claim", say: `${name} is not a claim this engine can read — it is left exactly as it is` });
-  return usable;
+  const claim = readable(text);
+  if (!claim && report && !blank(text)) c.io.note({ kind: "unreadable-claim", say: `${name} is not a claim this engine can read — it is left exactly as it is` });
+  return claim;
 }
+
+const readable = (text) => ((claim) => (claim && claim.v === CLAIM_VERSION ? claim : null))(parsed(text));
 
 // Written only inside `transact` (src/knowledge/ingest.mjs), which already holds
 // the lock this would otherwise need.

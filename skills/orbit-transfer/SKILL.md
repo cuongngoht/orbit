@@ -126,8 +126,10 @@ What the columns of COMPARED count, and what happens to such a record:
   getting past it would not make it their decision.
 - **It is another project altogether**: the refusal offers `--reuse-skills` and no `--map`. Its architecture and its
   knowledge do not come in, by any flag. Its playbooks may, only when they asked to reuse a skill here.
-- **An import that did not finish** holds up every other. `import <trf-…> --apply` finishes it as it was planned;
-  `rollback <trf-…>` takes it back. Say both and let them choose, unless it was yours from a moment ago: then finish it.
+- **An import that is not finished** holds up every other. Look at it twice with `status <trf-…>`: where what it WROTE
+  grows, another session is at it now, so wait until that is done. One that was cut short: `import <trf-…> --apply`
+  finishes it as it was planned; `rollback <trf-…>` takes it back. Say both and let them choose, unless it was yours from
+  a moment ago: then finish it.
   Where NEXT asks for the very same file again, the import has lost its own copy of it: with the file at hand that is the
   way, because a rollback without it takes back only what can still be told for the import's. Where NEXT names only
   `rollback`, its plan is damaged: that is the one way out, and the file can be imported again after it.

@@ -63,6 +63,9 @@ export const factFiles = (c) => ({
   find: (id) => factNamed(c, id),
   // Whether anything is kept under this name, readable or not: what nobody may write over unread.
   has: (id) => isPlain(id) && !blank(c.io.read(factFile(c, id))),
+  // Whether what is kept under it is something nobody can read: told from ONE look at it. Where nothing was there at one
+  // look and something is at the next, another session has just written it.
+  damaged: (id) => isPlain(id) && ((text) => !blank(text) && parsed(text)?.id !== id)(c.io.read(factFile(c, id))),
   save: (fact) => saveFact(c, fact),
   remove: (id) => removeFact(c, id),
 });

@@ -33,7 +33,7 @@ const TRANSFER_ID = { type: "string", pattern: "^trf-[0-9a-f]{12}$" };
 
 export const isTransferId = (id) => new RegExp(TRANSFER_ID.pattern).test(String(id ?? ""));
 
-const BUSY = "another session is moving project intelligence in or out of this project — try again in a moment";
+export const BUSY = "another session is moving project intelligence in or out of this project — try again in a moment";
 
 const PLAN_SCHEMA = 1;
 
@@ -70,8 +70,8 @@ const reading = (c) => ({
   // What only going ON with an import takes: the rows it was planned with, and the package it was bringing. Null for one that
   // is gone or damaged, which is no error here: taking an import back needs neither.
   plan: (id) => planOf(c, id),
-  stagedAt: (id) => (c.io.exists(c.staged(id)) ? c.staged(id) : null),
   staged: (id) => stagedIn(c, id),
+  whole: (id) => wholeOf(c, id),
 });
 
 const idsIn = (c) => c.io.list(c.room).filter(isTransferId);
@@ -86,6 +86,15 @@ function foldIn(c, id) {
 }
 
 const readOf = (lines, about) => Object.assign(foldOf(lines), about);
+
+// All there is of one transfer, in the one order that no other session can make untrue: an import says that it is over
+// before its package goes, so what is found without one, and is still not over when its journal is read AFTER that, has
+// lost it. The other way round, a sound import that ended in between was one that had lost its package.
+function wholeOf(c, id) {
+  const [rows, doc, bytes] = [planOf(c, id), stagedIn(c, id), c.io.size(c.staged(id))];
+  const fold = foldIn(c, id);
+  return { id, rows, doc, bytes, fold, stage: stageOf(fold) };
+}
 
 const planOf = (c, id) => ((plan) => (plan?.schema === PLAN_SCHEMA && Array.isArray(plan.rows) ? plan.rows : null))(parsed(c.io.read(c.plan(id))));
 

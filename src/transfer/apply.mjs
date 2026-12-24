@@ -5,6 +5,7 @@
 //     x          { doc, text, plan, asked, match, door, source, batch? }
 //   takenBackBy(t, providers, id, door)  -> run
 //   unfinishedIn(t)                      -> { id, stage, fold } of the transfer that is not over, or null
+//   heldUpBy(t)                          -> the same with all there is of it (src/transfer/room.mjs whole), or null
 //     a run      { id, resumed, fold, batches }: what a journal says it came to (src/transfer/journal.mjs)
 //
 // Every record is written by its owner, through its owner's door. The rest is this module's: a transfer goes a BATCH at a
@@ -32,14 +33,15 @@
 // says so: longer than what this session read of it and wrote to it, it is read again before anything more is said, and
 // what was written into a transfer that has meanwhile been taken back is taken out by whoever wrote it.
 import { randomUUID } from "node:crypto";
+import { Blocked } from "../errors.mjs";
 import { inPieces } from "../grouped.mjs";
 import { beneath, sayingSo } from "./beneath.mjs";
 import { refused } from "./guard.mjs";
 import { categoryOf, folded, stageOf, writtenBy } from "./journal.mjs";
 import { blockedBy } from "./machine.mjs";
 import { overfull, talliedBy, toldOf } from "./plan.mjs";
-import { isTransferId } from "./room.mjs";
-import { LIMITS, TRANSFER } from "./vocab.mjs";
+import { BUSY, isTransferId } from "./room.mjs";
+import { HOLDS_UP, LIMITS, TRANSFER } from "./vocab.mjs";
 
 // ---- one transfer, as a session works on it --------------------------------------------------------------------------
 
@@ -83,6 +85,9 @@ const batchIn = (run, batch) => run.fold.batches.get(batch.name) ?? {};
 
 // ---- beginning, or going on ------------------------------------------------------------------------------------------
 
+// What holds another import up now, with all that says what can be done about it.
+export const heldUpBy = (t) => ((open) => ((x) => (x?.stage.open ? x : null))(open && t.whole(open.id)))(unfinishedIn(t));
+
 export const unfinishedIn = (t) => t.list().map((id) => ((fold) => ({ id, fold, stage: stageOf(fold) }))(t.fold(id))).find((x) => x.stage.open) ?? null;
 
 const nothingTo = (open, x) => open === null && !x.plan.rows.some((r) => r.action);
@@ -103,7 +108,7 @@ const ENTRIES = [
   { when: nothingTo, enter: () => null },
   { when: (open) => open === null, enter: (t, providers, x) => begun(t, providers, x) },
   { when: (open, x) => goesOn(open, x.doc), enter: (t, providers, x, open) => goneOnWith(t, providers, x, open) },
-  { when: () => true, enter: (t, providers, x, open) => { throw unfinished(t, open); } },
+  { when: () => true, enter: (t) => { throw unfinished(heldUpBy(t)); } },
 ];
 
 const entered = (t, providers, x, open) => ENTRIES.find((e) => e.when(open, x)).enter(t, providers, x, open);
@@ -124,17 +129,17 @@ function goneOnWith(t, providers, { doc }, { id, fold }) {
 const PARTLY = "takes back what can still be told for its own";
 
 const WAYS = [
-  { when: (t, { stage }) => !stage.forward, onward: () => [], back: "takes it back" },
-  { when: (t, { id }) => t.plan(id) === null, onward: () => [], back: PARTLY },
-  { when: (t, { id }) => t.staged(id) === null, onward: () => [{ run: null, says: "the package it was bringing in is gone from here: importing the very same file again, with --apply, finishes it" }], back: PARTLY },
+  { when: ({ stage }) => !stage.forward, onward: () => [], back: "takes it back" },
+  { when: ({ rows }) => rows === null, onward: () => [], back: PARTLY },
+  { when: ({ doc }) => doc === null, onward: () => [{ run: null, says: "the package it was bringing in is gone from here: importing the very same file again, with --apply, finishes it" }], back: PARTLY },
   { when: () => true, onward: ({ id }) => [{ run: `${TRANSFER} import ${id} --apply`, says: "finishes it, as it was planned then" }], back: "takes it back" },
 ];
 
-export const waysOut = (t, open) => ((way) => [...way.onward(open), { run: `${TRANSFER} rollback ${open.id}`, says: way.back }])(WAYS.find((w) => w.when(t, open)));
+export const waysOut = (open) => ((way) => [...way.onward(open), { run: `${TRANSFER} rollback ${open.id}`, says: way.back }])(WAYS.find((w) => w.when(open)));
 
 const inWords = (ways) => ways.map((w) => [w.run, w.says].filter(Boolean).join(" ")).join(", ");
 
-export const unfinished = (t, open) => refused("TRANSFER_UNFINISHED", `${open.id} is ${open.stage.says}, and nothing else is brought in until it is over: ${inWords(waysOut(t, open))}`);
+export const unfinished = (open) => (open ? refused("TRANSFER_UNFINISHED", `${open.id} is ${open.stage.says}, ${HOLDS_UP}: ${inWords(waysOut(open))}`) : new Blocked(BUSY));
 
 function begun(t, providers, { doc, text, plan, asked, match, door, source, batch = LIMITS.batch }) {
   roomFor(providers, plan);
@@ -161,13 +166,14 @@ function carried(run, word, fn) {
   catch (e) { throw leaving(run, word, blockedBy(e)); }
 }
 
-const leaving = (run, word, e) => Object.assign(e, { transfer: run.id, message: `${e.message}\n  ${leftAs(run, word, stageNow(run))}` });
+const leaving = (run, word, e) => Object.assign(e, { transfer: run.id, message: `${e.message}\n  ${leftAs(run, word, leftOf(run))}` });
 
-const leftAs = (run, word, stage) => (stage.open ? `the ${word} ${run.id} stopped part-way, and what it did stands: ${inWords(waysOut(run.t, { id: run.id, stage }))}` : `${run.id} is ${stage.says}`);
+const leftAs = (run, word, x) => (x.stage.open ? `the ${word} ${run.id} stopped part-way, and what it did stands: ${inWords(waysOut(x))}` : `${run.id} is ${x.stage.says}`);
 
-function stageNow(run) {
-  try { return stageOf(run.t.fold(run.id)); }
-  catch { return stageOf(run.fold); }
+// Of one this machine will not read back now, what this session itself had of it a moment ago.
+function leftOf(run) {
+  try { return run.t.whole(run.id); }
+  catch { return { id: run.id, rows: [], doc: {}, stage: stageOf(run.fold) }; }
 }
 
 // ---- forward ---------------------------------------------------------------------------------------------------------

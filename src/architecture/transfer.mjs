@@ -116,7 +116,7 @@ const theirs = (e) => ({ scope: e.value.scope, origin: { scopes: e.origin.scopes
 function worldOf(c, entries) {
   const here = new Map(c.arch.all().map((f) => [f.id, f]));
   const rivals = entries.map((e) => here.get(e.id)).filter(Boolean);
-  return { here, has: c.arch.has, tracked: trackedSet(c.source.files() ?? []), scopes: measure([...entries.map(theirs), ...rivals], c.arch.model().model, c.source) };
+  return { here, damaged: c.arch.damaged, tracked: trackedSet(c.source.files() ?? []), scopes: measure([...entries.map(theirs), ...rivals], c.arch.model().model, c.source) };
 }
 
 // `.` is the whole tree, and the stored configuration is a scope every project answers for.
@@ -129,7 +129,7 @@ const says = (value) => canonicalJson(SAYS.map((k) => value[k] ?? null));
 function rowOf(e, w) {
   const here = w.here.get(e.id) ?? null;
   const fresh = { here: here && factState(here, w.scopes), there: factState(theirs(e), w.scopes) };
-  const found = { damaged: here === null && w.has(e.id), missing: [...new Set([...e.value.scope, ...e.value.evidence])].filter((p) => !held(w, p)), held: here !== null, same: here !== null && says(worded(here)) === says(e.value), imported: isImported(here), ...fresh };
+  const found = { damaged: here === null && w.damaged(e.id), missing: [...new Set([...e.value.scope, ...e.value.evidence])].filter((p) => !held(w, p)), held: here !== null, same: here !== null && says(worded(here)) === says(e.value), imported: isImported(here), ...fresh };
   return { id: e.id, ...weighed(found), before: revision(here), status: fresh.there, imported: found.imported, here: here?.statement ?? null };
 }
 

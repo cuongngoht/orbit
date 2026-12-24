@@ -6,6 +6,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { makeFact } from "../src/architecture/model.mjs";
+import { Blocked } from "../src/errors.mjs";
 import { ingest } from "../src/knowledge/ingest.mjs";
 import { discovered, opportunityId, settle } from "../src/knowledge/opportunities.mjs";
 import { importedBy, takenBackBy, unfinishedIn } from "../src/transfer/apply.mjs";
@@ -350,6 +351,10 @@ test("33: while an import is unfinished no other one begins, and what is said na
   const was = stands(disk);
   assert.throws(() => carriedOut(disk, other, "preserve-local"), (e) => e.code === "TRANSFER_UNFINISHED" && e.message.includes(`import ${id} --apply finishes it`) && e.message.includes(`rollback ${id} takes it back`));
   assert.deepEqual(stands(disk), was, "and nothing moved for having been asked");
+  // A session that slept through its lock wakes, and ends that import at the very moment this one has found it.
+  const { t, providers } = ownersOn(copyOf(disk));
+  const waking = { ...t, whole: (open) => (t.append(open, "finished", { stood: {} }), t.unstage(open), t.whole(open)) };
+  assert.throws(() => importedBy(waking, providers, bringing(providers, other)), (e) => e instanceof Blocked && /^another session is moving .* try again in a moment$/.test(e.message));
   takenBack(disk, id);
   assert.equal(carriedOut(disk, other, "preserve-local").resumed, false, "once it is over, the other one begins");
 });
@@ -384,6 +389,11 @@ test("33: an error half-way says which import it stopped and how to go on, and h
   const { error } = survived(() => carriedOut(processOn(disk, { dies: 60 }).io, doc, "preserve-local"));
   assert.ok(error instanceof Died);
   assert.match(error.message, /^the process died at write \d+ \(\w+\)\n {2}the import trf-[0-9a-f]{12} stopped part-way, and what it did stands: /);
+  // What makes it stop may be what keeps its journal from being read back: nothing of it is then said to be lost.
+  const [again, gone] = [destination(), { yet: false }];
+  const unreadable = { ...again, append: (path, text) => { if (gone.yet ||= text.includes('"kind":"done"')) throw systemError("EIO", "write", path); again.append(path, text); }, bytes: (path) => { if (gone.yet) throw systemError("EIO", "read", path); return again.bytes(path); } };
+  const { error: worse } = survived(() => carriedOut(unreadable, doc, "preserve-local"));
+  assert.match(worse.message, /\n {2}the import (trf-[0-9a-f]{12}) stopped part-way, and what it did stands: [^\n]* import \1 --apply finishes it, as it was planned then, [^\n]* rollback \1 takes it back$/);
   assert.equal(error.transfer, unfinishedIn(ownersOn(disk).t).id);
 });
 
@@ -448,11 +458,11 @@ test("the package an import brings is private to this machine's user while it is
   const doc = packageOf(ownersOn(before), LATER);
   const disk = midway(before, doc);
   const id = newestOf(disk, before);
-  const at = ownersOn(disk).t.stagedAt(id);
-  assert.equal(at, `${ownersOn(disk).t.room}/${id}/package.orbit`);
+  const at = fileOf(disk, id, "package.orbit");
+  assert.equal(disk.exists(at), true);
   assert.deepEqual(ownersOn(disk).t.staged(id), doc, "and it is the package itself, held to every rule of one again");
   carriedOut(disk, doc, "preserve-local");
-  assert.equal(ownersOn(disk).t.stagedAt(id), null);
+  assert.equal(disk.exists(at), false);
   assert.deepEqual([...disk.files.keys()].filter((p) => p.endsWith(".orbit") || p.includes(".new-") || p.includes("/.lock")), []);
 });
 
@@ -461,7 +471,7 @@ test("an import whose staged package is gone can still be taken back, and says w
   const doc = packageOf(ownersOn(before), LATER);
   const disk = midway(before, doc);
   const id = newestOf(disk, before);
-  disk.removeFile(ownersOn(disk).t.stagedAt(id));
+  damaged(disk, fileOf(disk, id, "package.orbit"), null);
   const back = takenBack(disk, id);
   assert.equal(stageOf(back.fold).name, "ROLLED_BACK");
   assert.equal(unfinishedIn(ownersOn(disk).t), null);

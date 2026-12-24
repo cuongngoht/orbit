@@ -105,12 +105,12 @@ const carried = (e) => ({ scope: watched(e.value), origin: { scopes: e.origin.sc
 function worldOf(ctx, entries) {
   const here = new Map(ctx.eng.all().map((f) => [f.id, f]));
   const rivals = entries.map((e) => here.get(e.id)).filter(Boolean);
-  return { here, has: ctx.eng.has, tracked: trackedSet(ctx.source.files() ?? []), scopes: measure([...entries.map(carried), ...rivals.map(held)], ctx.eng.model().model, ctx.source) };
+  return { here, damaged: ctx.eng.damaged, tracked: trackedSet(ctx.source.files() ?? []), scopes: measure([...entries.map(carried), ...rivals.map(held)], ctx.eng.model().model, ctx.source) };
 }
 
 function rowOf(e, w) {
   const here = w.here.get(e.id) ?? null;
-  const found = { damaged: here === null && w.has(e.id), missing: cites(e.value).filter((p) => p !== "." && !w.tracked.has(p)), there: factState(carried(e), w.scopes), ...against(here, e.value, w) };
+  const found = { damaged: here === null && w.damaged(e.id), missing: cites(e.value).filter((p) => p !== "." && !w.tracked.has(p)), there: factState(carried(e), w.scopes), ...against(here, e.value, w) };
   return { id: e.id, ...weighed(found), before: revision(here), status: found.there, imported: found.imported, here: here?.statement ?? null };
 }
 

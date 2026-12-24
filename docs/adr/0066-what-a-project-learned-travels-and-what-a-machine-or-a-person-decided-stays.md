@@ -211,6 +211,14 @@ Four things about it were wrong at first, and an independent reading found all f
   not be begun leaves nothing; and a lock that cannot be signed is given back (`src/transfer/machine.mjs`,
   `src/store/lock.mjs`). A test fills the disk at every write of an import and of a rollback, for that one write and for
   good (`test/transfer-disk.test.mjs`).
+- **A look takes no lock, and what it says was so at one moment of it.** Two reads with another session's writes between
+  them made a sound import one that had lost its package, and offered to take it back; and a record written that very
+  moment one that nobody can read. So what one session writes in an order is read in the opposite one: the package, which
+  goes last, before the journal that says its import is over, and that journal before the records it speaks of. Whether a
+  record can be read is one look at it. What was open when a command began and is over by then is asked again from the
+  start. Nobody here can see the other session, so an import that is open is said to be unfinished, never to have been cut
+  short. Held by letting another session finish its import between any two reads of every command, and comparing what is
+  said with what was true at each of its writes (`test/transfer-commands.test.mjs`).
 
 A second reading found the fifth, which is what the other four had taken for granted: **a journal was believed for what it
 did not say.** One that had lost its last lines said of records that stood that they were not written, and a rollback then

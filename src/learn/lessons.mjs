@@ -33,6 +33,8 @@ const lessonApi = (c) => ({
   // about. A file nothing can read is THERE and reads as nothing, and the two answers together say so.
   read: (id) => (c.io.exists(lessonFile(c, id)) ? oneLesson(c, `${id}.md`) : null),
   has: (id) => !blank(c.io.read(lessonFile(c, id))),
+  // Of one look, as src/store/fact-room.mjs says why.
+  damaged: (id) => ((text) => !blank(text) && parseLesson(text) === null)(c.io.read(lessonFile(c, id))),
   save: (lesson) => writeAtomic(lessonFile(c, lesson.id), formatLesson(lesson), c.io),
   remove: (id) => removeLesson(c, id),
 });

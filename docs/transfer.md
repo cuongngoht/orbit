@@ -70,6 +70,9 @@ node <plugin-root>/cli/transfer.mjs import <file>           # exactly what an im
 node <plugin-root>/cli/transfer.mjs import <file> --apply --plan=<pln-…>
 ```
 
+Write a Windows path in double quotes, `"C:\Users\An\project.orbit"`: Git Bash drops a backslash that stands bare. A line that
+Orbit prints is quoted already.
+
 ```text
 PREVIEW       nothing is written yet — this is pln-2752752b61b7
 INTEGRITY     VALID — it is whole, just as it was made
@@ -487,7 +490,7 @@ A refusal says what is wrong, writes nothing, and where there is a way on it end
 | *this engine cannot read this package* · *does not read what the package holds* | a newer Orbit made it | update Orbit here, or ask for the categories it can read with `--only` |
 | *larger than … MiB* · *more than the … MiB one package may be* | it is past [the limits](#the-package) | export part of it with `--only` |
 | *a key no document of Orbit's may have* · *names a path outside the repository* · *not in the shape this format has* | it holds what no export of Orbit's writes | do not use it, and ask where it came from |
-| *is a symbolic link* · *is not a regular file* · *there is no such package* | the name is not the file's | name the file itself |
+| *is a symbolic link* · *is not a regular file* · *there is no such package* | the name is not the file's, or a shell took the `\` out of its path | name the file itself, and put a path with a space or a `\` in double quotes |
 | *that place is inside a repository* · *something else is already there* · *no place to write a package* | `--output` | name a folder outside every repository |
 | *there is no room left on the disk* · *a sandbox or the file's permissions refuse it* · *cannot be written here* | the machine refused it, not Orbit (exit 3) | see to that, and run the line it prints if it prints one: without one, nothing was begun |
 | *there is not room for all of it* | the project would hold more claims or gaps than one project may | import part of it with `--only` |

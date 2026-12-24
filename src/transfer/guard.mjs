@@ -23,7 +23,7 @@ export const refused = (code, says) => Object.assign(new Refused(says), { code }
 
 // ---- the file ----------------------------------------------------------------------------------------------------
 
-const MISSING = { code: "PACKAGE_MISSING", when: (io, file) => io.kind(file) === null, says: () => "there is no such package" };
+const MISSING = { code: "PACKAGE_MISSING", when: (io, file) => io.kind(file) === null, says: () => "there is no such package — a path that holds a space or a backslash goes in double quotes" };
 
 const FILE_RULES = [
   MISSING,

@@ -96,14 +96,17 @@ export function requestOf(command, args) {
 // What belongs to one run and not to the request.
 const ONCE = new Set(["json", "dry-run", "apply", "plan", "human"]);
 
-const BARE = /^[\p{L}\p{N}_./\\:~+@=,-]+$/u;
-const QUOTED = /^[\p{L}\p{N}_./\\:~+@=, ()-]+$/u;
+// A file is called whatever whoever sent it called it, and a line is read by whichever shell somebody has: sh, bash, zsh,
+// PowerShell. So a word stands bare only where none of them sees more in it. A backslash does not -- a POSIX shell drops it,
+// and on Windows every path has one -- nor does what begins with `~`, `=`, `@` or one dash, nor a comma with nothing after it.
+const BARE = /^(?:--)?[\p{L}\p{N}_./][\p{L}\p{N}_./:+@=-]*(?:,[\p{L}\p{N}_./:+@=-]+)*$/u;
+// Double quotes settle all of those for every one of them, but for a backslash before another or at the end.
+const QUOTED = /^(?!.*\\(?:\\|$))[\p{L}\p{N}_./\\:~+@=, ()-]+$/u;
 
-// A word another shell would read as more than a word is never printed inside a command: a file is called whatever whoever
-// sent it called it.
+// What is left is never printed inside a command.
 const SPELLINGS = [
   { when: (word) => BARE.test(word), as: (word) => word },
-  { when: (word) => QUOTED.test(word) && !word.endsWith("\\"), as: (word) => `"${word}"` },
+  { when: (word) => QUOTED.test(word), as: (word) => `"${word}"` },
   { when: () => true, as: () => null },
 ];
 

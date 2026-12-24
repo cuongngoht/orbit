@@ -181,7 +181,7 @@ test("21: a package that is a link, or not a file at all, is refused without bei
   symlinkSync(real, link);
   assert.throws(() => openPackage(realIo(), link), (e) => e.code === "PACKAGE_LINK" && !e.message.includes(temp));
   assert.throws(() => openPackage(realIo(), temp), (e) => e.code === "PACKAGE_NOT_A_FILE");
-  assert.throws(() => openPackage(realIo(), join(temp, "nothing")), (e) => e.code === "PACKAGE_MISSING");
+  assert.throws(() => openPackage(realIo(), join(temp, "nothing")), (e) => e.code === "PACKAGE_MISSING" && /a space or a backslash goes in double quotes/.test(e.message));
 });
 
 test("24: a package, or a record, larger than its limit is refused — and the file without being read", () => {

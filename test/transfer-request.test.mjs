@@ -76,8 +76,17 @@ test("a request said again keeps what it asked for and drops what belonged to on
   assert.equal(requestOf("inspect", ["../gói-tri-thức.orbit"]).instead("import"), `${TRANSFER} import ../gói-tri-thức.orbit`);
 });
 
+// Held against dash, bash, zsh and PowerShell when it was written: a bare word is one word to all four, and between double
+// quotes nothing in the second list means anything to any of them.
+test("a word is printed bare only where no shell sees more in it, and in quotes where quotes settle it", () => {
+  const said = (word) => requestOf("inspect", [word]).again().slice(`${TRANSFER} inspect `.length);
+  for (const word of ["project.orbit", "../gói-tri-thức.orbit", "/in/project.orbit", "C:/in/project.orbit", "a@b.orbit", "a=b.orbit", "a,b.orbit", "_.orbit"]) assert.equal(said(word), word);
+  for (const word of ["C:\\Users\\bob\\project.orbit", ".\\project.orbit", "C:\\Users\\Bob Smith\\project.orbit", "my package.orbit", "a (1).orbit", "~/project.orbit", "~bob/project.orbit", "a=~/b.orbit", "=ls", "@x.orbit", "-x.orbit", "a,,b.orbit", "a,"]) assert.equal(said(word), `"${word}"`);
+  assert.equal(requestOf("export", ["--only=knowledge,gaps", "--output=C:\\out"]).again("--apply"), `${TRANSFER} export --only=knowledge,gaps "--output=C:\\out" --apply`);
+});
+
 test("a word a shell would read as more than a word is never printed inside a command", () => {
-  for (const name of ["$(touch owned).orbit", "a;b.orbit", "a`b`.orbit", 'a"b.orbit', "a'b.orbit", "a|b.orbit", "a&b.orbit", "a>b.orbit", "a\nb.orbit", "a$HOME.orbit", "a!b.orbit", "a%PATH%.orbit", "folder with space\\", "*.orbit", "a\u202eb.orbit"]) {
+  for (const name of ["$(touch owned).orbit", "a;b.orbit", "a`b`.orbit", 'a"b.orbit', "a'b.orbit", "a|b.orbit", "a&b.orbit", "a>b.orbit", "a\nb.orbit", "a$HOME.orbit", "a!b.orbit", "a%PATH%.orbit", "folder\\", "folder with space\\", "\\\\server\\share\\project.orbit", "*.orbit", "a\u202eb.orbit"]) {
     const r = requestOf("inspect", [name]);
     assert.deepEqual([r.again(), r.instead("import")], [null, null], JSON.stringify(name));
   }

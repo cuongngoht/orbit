@@ -90,6 +90,8 @@ node ${CLAUDE_PLUGIN_ROOT}/cli/transfer.mjs import <file>
 node ${CLAUDE_PLUGIN_ROOT}/cli/transfer.mjs import <file> --apply --plan=<pln-…>
 ```
 
+Put `<file>` in double quotes, `"C:\Users\An\project.orbit"`: a shell drops a backslash that stands bare.
+
 They asked to **check** it: stop after `inspect`. They asked to **import** it: run the preview, say in a few lines whose
 project it is, whether the file is whole, what is ready and what is not, and then:
 

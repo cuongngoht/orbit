@@ -70,7 +70,12 @@ const beside = (r, grams) => !r.with || hitsOf(r.with, grams).length > 0 || acte
 
 const NEAR = 6;
 
-const actedOn = (r, grams) => (r.verbs ?? []).flatMap((v) => placesOf(grams, v)).some((at) => r.cues.some((c) => placesOf(grams, c).some((to) => to >= at && to - at <= NEAR)));
+const REACHED = Array.from({ length: NEAR + 1 }, (_, n) => n);
+
+const allPlaces = (phrases, grams) => phrases.flatMap((p) => placesOf(grams, p));
+
+// Every phrase is looked up once: a pasted file says "import" two thousand times.
+const actedOn = (r, grams) => ((things) => allPlaces(r.verbs ?? [], grams).some((at) => REACHED.some((n) => things.has(at + n))))(new Set(allPlaces(r.cues, grams)));
 
 const inside = (a, b) => keyOf(a) !== keyOf(b) && ` ${keyOf(b)} `.includes(` ${keyOf(a)} `);
 

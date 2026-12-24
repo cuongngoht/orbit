@@ -144,6 +144,7 @@ function unmoved(plan, read) {
 // In order: what becomes of it.
 const OUTCOMES = [
   { state: "HELD_UP", when: (x) => x.open !== null, does: (world, x) => heldUp(x) },
+  { state: "LOOKED_AT", when: (x) => onlyLooks(x.plan.strategy) && x.plan.rows.length > 0, does: () => ({ next: [] }) },
   { state: "UNCHANGED", when: (x) => !x.plan.rows.some((r) => r.action), does: () => ({ next: [] }) },
   { state: "PREVIEW", when: (x) => !x.request.apply, does: (world, x) => ({ next: applying(x) }) },
   { state: "IMPORTED", when: () => true, does: (world, x) => applied(world, x) },

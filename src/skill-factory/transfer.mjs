@@ -218,6 +218,14 @@ const MEANS = {
   SF_PROVIDES_SHIPPED: "it would provide what Orbit itself provides",
 };
 
+// Every rule about a step of a workflow, and what it says of a playbook that held to all the others before it came.
+const OF_A_STEP = /^WF_/;
+const amiss = (ids) => `a step of its workflow asks a capability that something here provides, and in a way no workflow may use (${listed([...new Set(ids)])})`;
+
+// What keeps a draft from holding here, in words, or null. That nothing here meets a need of its is no such thing: where
+// each need stands is said of each, and what a person does about it (./readiness.mjs).
+const brokenBy = (found, ids = found.filter((id) => id !== "SF_NEED_UNPROVIDED")) => (ids.length ? (ids.every((id) => OF_A_STEP.test(id)) ? amiss : meant)(ids) : null);
+
 const meant = (ids) => ((all) => `${MEANS[Object.keys(MEANS).find((id) => all.includes(id))] ?? "it does not hold to the contract every playbook is held to"} (${listed(all, 5)})`)([...new Set(ids)]);
 
 // Broken by what THIS engine is, whatever machine it runs on.
@@ -291,7 +299,7 @@ const WEIGHED = [
   { state: "CONFLICT", when: (x) => x.standing?.quarantined === true && !x.draft, says: () => "its files here changed after they were verified, so nothing here can be compared with it" },
   { state: "CONFLICT", when: (x) => x.here, says: (x) => (x.draft ? "another draft of it stands here" : "another version of it is registered here, and neither came from the other") },
   { state: "MISSING_DEPENDENCY", when: (x) => unmetOf(x.readiness.dependencies).length > 0, says: (x) => `it needs ${listed(unmetOf(x.readiness.dependencies).map((d) => `${d.capability} (${d.stands})`))}` },
-  { state: "MISSING_DEPENDENCY", when: (x) => x.found.length > 0, says: (x) => `a step of its workflow asks a capability that something here provides, and in a way no workflow may use (${listed([...new Set(x.found)])})` },
+  { state: "MISSING_DEPENDENCY", when: (x) => x.found.length > 0, says: (x) => amiss(x.found) },
   { state: "NEW", when: () => true, says: () => "nothing like it is here, and it holds to the contract here" },
 ];
 
@@ -327,5 +335,5 @@ function reported(c, id) {
   const m = draft && manifestIn(draft.files);
   if (!m || manifestFindings(m).length) return null;
   const found = validateSkill({ id, files: filesIn(c.store.io, c.store.draftDir(id)) }, c.here()).findings.map((f) => f.id);
-  return { id, holds: found.length === 0, found: [...new Set(found)], ...readinessOf(m, { answer: c.here().resolve, offered: () => null, registered: listOf(c.store).some((r) => r.id === id && !r.archived) }) };
+  return { id, broken: brokenBy(found), ...readinessOf(m, { answer: c.here().resolve, offered: () => null, registered: listOf(c.store).some((r) => r.id === id && !r.archived) }) };
 }

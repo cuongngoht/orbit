@@ -169,7 +169,7 @@ test("15, 38: it lands as a draft, held to the contract here, and nothing is reg
   assert.deepEqual([here.f.list(), existsSync(here.store.paths.registry)], [[], false]);
   assert.deepEqual([here.f.draftRows()[0].importedFrom, here.f.draftRows()[0].sourceTask], [doc.packageId, null]);
   assert.deepEqual(run.fold.lines.get("finished").stood, { skills: 1 }, "read back from where it landed");
-  assert.deepEqual(here.providers[0].report([PLAYBOOK_ID])[0].holds, true);
+  assert.equal(here.providers[0].report([PLAYBOOK_ID])[0].broken, null);
   assert.equal((await here.f.register(PLAYBOOK_ID)).status, "verified", "registered by a workflow, it still waits for a person");
 });
 
@@ -222,7 +222,7 @@ test("17: a need nothing here meets is no reason to leave it out: it arrives, an
   assert.match(row.readiness.dependencies[0].says, /a person allows each use/);
   assert.match(row.readiness.then, /a person first sees to .*, and then the next workflow that needs it .* activates it in Orbit Control/);
   brought(here.providers, doc);
-  assert.deepEqual(here.providers[0].report([PLAYBOOK_ID])[0].dependencies, row.readiness.dependencies, "what it waits for is said again of what landed");
+  assert.deepEqual(here.providers[0].report([PLAYBOOK_ID]), [{ id: PLAYBOOK_ID, broken: null, ...row.readiness }], "what it waits for, and what to do about it, is said again of what landed");
   await assert.rejects(async () => { const r = await here.f.register(PLAYBOOK_ID); assert.equal(r.ok, true); }, "and the factory registers nothing on it");
 });
 
@@ -479,16 +479,19 @@ test("05, 15: a playbook the engine runs travels with the workflow it declares, 
   assert.deepEqual(doc.categories.skills.entries[0].value.files.map((f) => f.name), ["SKILL.md", "workflow.json"]);
   const here = machine(t, { provides: STEPS });
   brought(here.providers, doc);
-  assert.equal(here.providers[0].report([SKILL_ID])[0].holds, true);
+  assert.equal(here.providers[0].report([SKILL_ID])[0].broken, null);
   const r = await here.f.register(SKILL_ID);
   assert.deepEqual([r.status, here.f.list()[0].runs, here.f.workflow(r.pin).workflow.steps.length], ["verified", "declared", 2]);
 });
 
 test("17: a step served here by what no workflow may run is said, and the playbook arrives all the same", async (t) => {
   const here = machine(t, { provides: { ...STEPS, "release.evidence.read": { ...PROVIDED, provider: { kind: "skill", id: "another-playbook", key: "project:another-playbook", ownership: "project" } } } });
-  const row = only(planFor(here.providers, await declaring(t)));
+  const doc = await declaring(t);
+  const row = only(planFor(here.providers, doc));
   assert.deepEqual([row.state, row.action], ["MISSING_DEPENDENCY", "add"]);
   assert.match(row.says, /in a way no workflow may use \(WF_RECURSION\)/);
+  brought(here.providers, doc);
+  assert.equal(here.providers[0].report([SKILL_ID])[0].broken, row.says, "and it is said again, in the same words, of the draft that landed");
 });
 
 test("22: a workflow that hides an instruction in the spelling of its text is invalid", async (t) => {

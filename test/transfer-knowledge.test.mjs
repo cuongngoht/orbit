@@ -441,6 +441,22 @@ test("a relation that means something else here is a conflict, and the meaning h
   assert.equal(contents(c), was);
 });
 
+// What an earlier import left is a package's to renew -- until a person declares the relation themselves. Then that is what
+// it means here, and the file beside it is nobody's reason to write.
+test("what an import said a relation means is renewed by `replace`, and by nothing once a person here has declared it", () => {
+  const other = () => sent(packed(withWords([{ id: "guards", role: "observation" }], []).providers));
+  const b = computer({ host: "laptop-z" });
+  brought(b.providers, sent(packed(withWords([GUARDS], []).providers)));
+  const [renewed] = rowsOf(planFor(later(b).providers, other(), { strategy: "replace" }), "vocabulary");
+  assert.deepEqual([renewed.state, renewed.action], ["CONFLICT", "replace"]);
+  words(b, "ours.json", [{ id: "guards", cardinality: "many" }]);
+  const was = contents(b);
+  const [declared] = rowsOf(brought(later(b).providers, other(), { strategy: "replace" }).plan, "vocabulary");
+  assert.deepEqual([declared.state, declared.action], ["CONFLICT", null]);
+  assert.match(declared.why, /a person's to declare, in a file a package never edits/);
+  assert.equal(contents(b), was);
+});
+
 test("whether two claims disagree is asked of the package's own words where nothing here says", () => {
   const b = computer({ host: "laptop-z", claims: [claim({ relation: "guards", object: "auth.check" })] });
   const plan = planFor(b.providers, sent(packed(withWords().providers)));

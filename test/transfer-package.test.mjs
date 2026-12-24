@@ -37,6 +37,7 @@ test("a package opens to exactly what was sealed, and one content has one id whe
   assert.equal(later.integrity.contentDigest, made.integrity.contentDigest);
   assert.notEqual(later.integrity.fileDigest, made.integrity.fileDigest, "and two files stay two files");
   assert.notEqual(doc({ categories: { architecture: { schemaVersion: 1, entries: [fact(1, "otherwise"), fact(2)] } } }).packageId, made.packageId);
+  assert.notEqual(doc({ categories: { architecture: { schemaVersion: 1, entries: [{ ...fact(1), id: "arch-module-00000009" }, fact(2)] } } }).packageId, made.packageId, "the same words under another id are another content");
 });
 
 test("when a record was read is not part of what it says: the content id ignores it, the file digest does not", () => {

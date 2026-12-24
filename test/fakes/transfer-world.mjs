@@ -11,7 +11,8 @@
 //   powerCut(disk, seed)          what is on it when the power comes back: what was flushed, and of what was written since
 //                                 whatever it had got to, file by file and in no order -- another of them for every seed
 //   ownersOn(io, opts)            { providers, t, stands() }: every provider and the transfers room, built the way a new
-//                                 command builds them -- nothing remembered from the last one
+//                                 command builds them -- nothing remembered from the last one. opts: { source, files,
+//                                 resolve(capability) for a machine where not everything is provided }
 //   packageHolding(records, at)   a package holding exactly these values, as another machine would have sealed it
 //   commandWorld(disk, opts)      the `world` src/transfer/index.mjs runs its commands in, over that machine: what the real
 //                                 one binds (skills/orbit-transfer/bind.mjs), and every owner built again per command
@@ -146,7 +147,9 @@ export const later = (disk) => void (disk.state.nowMs += 10 * 60 * 1000);
 
 const PROVIDED = (capability) => ({ capability, outcome: "provided", met: true, status: "selected", provider: { kind: "capability", id: "x", key: "project:x", ownership: "project" } });
 
-const SHIPPED = depsOf(new URL("../..", import.meta.url).pathname, realIo(), PROVIDED);
+const shippedWith = (resolve) => depsOf(new URL("../..", import.meta.url).pathname, realIo(), resolve);
+
+const SHIPPED = shippedWith(PROVIDED);
 
 const SETTINGS = effectiveOf([{ by: "machine", content: { skillFactory: { reuseFirst: false } } }]).values;
 
@@ -159,7 +162,7 @@ export function ownersOn(io, opts = {}) {
   const store = createGeneratedSkills(ROOT, io);
   const building = { eng: createEngineering(ROOT, io), io, source, now: io.now };
   const learn = createLessons(ROOT, io);
-  const providers = providersOf([...knowledgeTransfers(world).slice(0, 1), architectureTransfer({ arch, source }), ...knowledgeTransfers(world).slice(1), playbookTransfer({ store, deps: () => SHIPPED, values: () => SETTINGS }), engineeringTransfer(building), lessonsTransfer({ learn, head: () => HEAD })]);
+  const providers = providersOf([...knowledgeTransfers(world).slice(0, 1), architectureTransfer({ arch, source }), ...knowledgeTransfers(world).slice(1), playbookTransfer({ store, deps: () => (opts.resolve ? shippedWith(opts.resolve) : SHIPPED), values: () => SETTINGS }), engineeringTransfer(building), lessonsTransfer({ learn, head: () => HEAD })]);
   return { arch, know: world.know, world, eng: building.eng, building, learn, store, source, providers, t: createTransfers(ROOT, io), stands: () => standing(io, { arch, know: world.know, store, eng: building.eng, learn }) };
 }
 

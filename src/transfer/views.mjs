@@ -144,7 +144,7 @@ const perAction = (rows) => Object.entries(ACTIONS).map(([action, a]) => ({ says
 
 const byCategory = (rows, titles) => [...titles].map(([category, title]) => ({ title, rows: rows.filter((r) => r.category === category) })).filter((c) => c.rows.length);
 
-const readyLines = (x) => ((each) => block("READY", each.length || x.state === "UNCHANGED" ? each.map((c) => `${c.title}: ${perAction(c.rows)}${staleIn(c.rows)}`) : ["nothing: no record of it would be written"]))(byCategory(x.rows.filter((r) => r.action), titlesIn(x)));
+const readyLines = (x) => ((each) => block("READY", each.length || x.whole || x.state === "UNCHANGED" ? each.map((c) => `${c.title}: ${perAction(c.rows)}${staleIn(c.rows)}`) : ["nothing: no record of it would be written"]))(byCategory(x.rows.filter((r) => r.action), titlesIn(x)));
 
 const REVIEWED = 3;
 
@@ -162,7 +162,7 @@ const DRAFTS_SHOWN = 10;
 
 const standLine = (d) => `    ${d.capability}  ${d.stands}${d.optional ? " (optional)" : ""} — ${d.says}`;
 
-const draftOf = (d) => [`  ${d.id}  ${d.status}`, ...d.dependencies.map(standLine), `    ${d.holds === false ? `it does not hold to the contract here yet (${listed(d.found, 5)})` : d.then}`];
+const draftOf = (d) => [`  ${d.id}  ${d.status}`, ...d.dependencies.map(standLine), `    ${d.broken ? `no workflow would register it as it stands: ${d.broken}` : d.then}`];
 
 const draftLines = (drafts) => block("DRAFTS", drafts.length ? [`${many(drafts.length)} playbook(s), each a draft that nothing offers and nothing runs`, ...some(drafts, DRAFTS_SHOWN, draftOf, (n) => `  … and ${many(n)} more`)] : []);
 

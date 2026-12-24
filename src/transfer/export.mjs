@@ -168,11 +168,12 @@ async function put(world, x) {
 }
 
 // Whatever stops it, nothing half written is left where somebody would take it for a package, and no package nothing here
-// knows of. And it is on the disk itself before anybody is told that it is there: a stick is pulled out right after.
+// knows of. And it is on the disk itself, under its name, before anybody is told that it is there: a stick is pulled out
+// right after.
 function written(io, path, text) {
   const making = `${path}.${newId()}.new`;
   orNoFile(io, making, () => (io.writePrivate(making, text), readBack(io, making, text), moveRetried(making, path, io)));
-  orNoFile(io, path, () => io.flush(path));
+  orNoFile(io, path, () => (io.flush(path), io.flush(dirname(path))));
 }
 
 function orNoFile(io, path, does) {

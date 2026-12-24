@@ -66,12 +66,12 @@ test("nothing is made by looking, and a name under a file is not there either", 
   rmSync(room, { recursive: true, force: true });
 });
 
-test("a flush leaves a file as it is, says when there is none, and asks nothing of what has no such thing", () => {
+test("a flush leaves a file, or a folder and what is in it, as it is, and says when there is none", () => {
   const room = mkdtempSync(join(tmpdir(), "orbit-io-"));
   const [io, file] = [realIo(), join(room, "journal.jsonl")];
   io.append(file, "one line\n");
-  io.flush(file);
-  assert.equal(io.read(file), "one line\n");
+  for (const path of [file, room]) io.flush(path);
+  assert.deepEqual([io.read(file), io.list(room)], ["one line\n", ["journal.jsonl"]]);
   assert.throws(() => io.flush(join(room, "none")), { code: "ENOENT" });
   rmSync(room, { recursive: true, force: true });
 });

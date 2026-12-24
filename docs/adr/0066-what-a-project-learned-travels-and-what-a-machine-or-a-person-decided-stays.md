@@ -209,8 +209,8 @@ Four things about it were wrong at first, and an independent reading found all f
   the very disk that had no room for it, and a lock nobody had signed: the next session waited ten seconds and was told of
   another one that did not exist. It is BLOCKED now, in one line that names no folder, with the way on under it; what could
   not be begun leaves nothing; and a lock that cannot be signed is given back (`src/transfer/machine.mjs`,
-  `src/store/lock.mjs`). The same test fills the disk at every write of an import and of a rollback, for that one write and
-  for good.
+  `src/store/lock.mjs`). A test fills the disk at every write of an import and of a rollback, for that one write and for
+  good (`test/transfer-disk.test.mjs`).
 
 A second reading found the fifth, which is what the other four had taken for granted: **a journal was believed for what it
 did not say.** One that had lost its last lines said of records that stood that they were not written, and a rollback then
@@ -218,17 +218,23 @@ left them for good. A process that dies leaves every line it wrote; a power cut 
 the last seconds and the text of new files, in no order. So:
 
 - what is written ahead is flushed ahead: the plan and the package before there is a transfer, each batch's *intent* before
-  its first record, the line that says an import is over before its copy of the package goes, and each file of a draft
-  before the draft is swapped in. No record is flushed, nor any other line: that would be a wait per record, and it is
-  what the next point is for;
+  its first record, the line that says an import is over before its copy of the package goes. A file is found by its name,
+  and the name is in its folder, so that is flushed with it;
+- what takes the place of something is on the disk before it has that name, and what it replaces goes after: a record
+  written over another, a playbook draft put where one was. The old text is then nowhere but in a journal, and nobody
+  looks at an import again that is over (`src/store/atomic.mjs`). A record that is *new* is not waited for, nor is any
+  other line: a wait for each of sixty thousand took half a minute where it was measured, what its loss leaves is what
+  stood before, and the next point is for it;
 - whoever goes on with an import, or takes one back, looks at what stands under every record it had planned: a record is
   known for the import's by what it says, where no line says so. What stood before one is known by its line alone, and
   never guessed at: an import's own record is not taken for what it wrote over;
 - a record's file with nothing in it is no record, in every room where a record is one file, and nothing to refuse over
   (`blank`, `src/store/atomic.mjs`).
 
-The same test cuts the power at every write of an import and of a rollback, with a disk that has kept of each file whatever
-it pleased.
+That test also cuts the power, at every write and every flush of an import and of a rollback, and once more after that. Its
+disk keeps what it was asked to keep and draws the rest by lot: how much of a file, and which of the names that were given
+since their folder was last flushed (`test/fakes/power.mjs`). The disk it had at first kept every name, and so hid all of
+the second point. That the commands do ask a real disk for as much is a test of its own (`test/transfer-e2e.test.mjs`).
 
 ### Asking for it takes more than one word, and the router would rather miss it
 

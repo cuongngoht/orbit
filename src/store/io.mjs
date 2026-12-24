@@ -22,7 +22,7 @@ export function sleepSync(ms) {
 
 export function realIo(deps = {}) {
   const note = deps.note ?? (() => {});
-  const who = { host: deps.host ?? hostname(), pid: deps.pid ?? process.pid, sleep: deps.sleep ?? sleepSync, note };
+  const who = { host: deps.host ?? hostname(), pid: deps.pid ?? process.pid, sleep: deps.sleep ?? sleepSync, note, durable: deps.durable ?? false };
   return { ...clock(deps), ...readers(), ...writers(), ...who };
 }
 
@@ -90,7 +90,8 @@ const writers = () => ({
   writePrivate: (p, text) => wrotePrivate(p, text),
   append: (p, text) => added(p, text),
   // What was written to a file is on the disk itself when this returns, and no longer only in a memory that a power cut
-  // empties. Slow beside a write, so it is asked for only where something else is about to rest on what the file says.
+  // empties -- and of a folder, which names it holds: a file has its name for certain only once its folder was flushed.
+  // Slow beside a write, so it is asked for only where something else is about to rest on it.
   flush: (p) => flushed(p),
   mkdir: (p) => mkdirSync(p),
   ensureDir: (p) => mkdirSync(p, { recursive: true }),
@@ -132,10 +133,18 @@ function added(path, text) {
 // What a file system that has no such thing answers: it never promised more than the write did.
 const NOT_HAD = ["EINVAL", "ENOSYS", "ENOTSUP", "EOPNOTSUPP", "EISDIR"];
 
-// Opened for writing though nothing is written: Windows flushes only what may be written to.
+// A file is opened for writing though nothing is written: Windows flushes only what may be written to. That a folder never
+// may be, and what it holds by which name is kept in order there by the system itself.
+const FLUSHED_AS = { dir: { flags: "r", passed: [...NOT_HAD, "EPERM", "EACCES"] }, file: { flags: "r+", passed: NOT_HAD } };
+
 function flushed(path) {
-  const fd = openSync(path, "r+");
+  const { flags, passed } = FLUSHED_AS[entryKind(path)] ?? FLUSHED_AS.file;
+  try { synced(path, flags); }
+  catch (e) { if (!passed.includes(e.code)) throw e; }
+}
+
+function synced(path, flags) {
+  const fd = openSync(path, flags);
   try { fsyncSync(fd); }
-  catch (e) { if (!NOT_HAD.includes(e.code)) throw e; }
   finally { closeSync(fd); }
 }

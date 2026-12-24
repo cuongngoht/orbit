@@ -7,6 +7,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { makeFact } from "../src/architecture/model.mjs";
+import { ingest as practised } from "../src/engineering/ingest.mjs";
+import { factId } from "../src/engineering/model.mjs";
 import { ingest } from "../src/knowledge/ingest.mjs";
 import { claimId } from "../src/knowledge/model.mjs";
 import { decided, opportunityId } from "../src/knowledge/opportunities.mjs";
@@ -14,7 +16,7 @@ import { tombstoneFor } from "../src/learn/forget.mjs";
 import { packageText, sealed } from "../src/transfer/package.mjs";
 import { COLUMNS } from "../src/transfer/vocab.mjs";
 import { GOOD, PLAYBOOK_ID, manifestFor } from "./fakes/playbook.mjs";
-import { REMOTE, asked as run, commandWorld, Died, diskOf, fullOn, later, ownersOn, packageHolding, processOn, systemError } from "./fakes/transfer-world.mjs";
+import { Died, REMOTE, asked as run, commandWorld, copyOf, diskOf, fullOn, later, ownersOn, packageHolding, processOn, systemError } from "./fakes/transfer-world.mjs";
 
 const module = (name, statement, over = {}) => ({ kind: "module", key: `src/${name}`, statement, scope: [`src/${name}`], evidence: [{ orders: "src/orders/place.mjs", stock: "src/stock/reserve.mjs", billing: "src/billing/invoice.mjs" }[name]], source: "repository", confidence: "certain", ...over });
 
@@ -64,6 +66,17 @@ async function refusal(world, ...words) {
   try { await run(world, ...words); }
   catch (e) { return { code: e.code, says: e.message, kind: e.constructor.name }; }
   throw new Error(`${words.join(" ")} was not refused`);
+}
+
+// The same command on a copy, killed at the first write that leaves what `is` looks for: which one that is, is the engine's
+// to change.
+async function stoppedWhere(disk, words, is) {
+  for (let dies = 1; ; dies += 1) {
+    const cut = copyOf(disk);
+    await assert.rejects(run(commandWorld(cut, { io: processOn(cut, { dies }).io }), ...words), `no write of \`${words[0]}\` leaves that`);
+    later(cut);
+    if (await is(commandWorld(cut))) return cut;
+  }
 }
 
 // ---- what there is, and one file of it ---------------------------------------------------------------------------------
@@ -541,8 +554,7 @@ test("33: what the machine refuses ends as BLOCKED, in words that name no folder
   given(disk);
   const seen = new Set();
   for (let at = 1; at <= 40; at += 1) {
-    const stopped = diskOf();
-    for (const [path, text] of disk.files) stopped.files.set(path, text);
+    const stopped = copyOf(disk);
     const { code, kind, says } = await refusal(commandWorld(stopped, { io: fullOn(stopped, { at }).io }), "import", FILE, "--apply");
     const [what, way, ...more] = says.split("\n");
     assert.deepEqual([kind, code, more], ["Blocked", undefined, []], says);
@@ -645,12 +657,9 @@ test("a transfer named by its id is only ever gone on with while there is someth
   const [{ id: open }] = (await asked(commandWorld(cut), "history")).answer.transfers;
   cut.removeFile(`/store/transfers/${open}/package.orbit`);
   assert.equal((await refusal(commandWorld(cut), "import", open)).code, "PACKAGE_MISSING");
-  await assert.rejects(run(commandWorld(cut, { io: processOn(cut, { dies: 12 }).io }), "rollback", open));
-  later(cut);
-  const [{ stage }] = (await asked(commandWorld(cut), "history")).answer.transfers;
-  assert.equal(stage, "ROLLING_BACK");
-  assert.equal((await refusal(commandWorld(cut), "import", open)).code, "TRANSFER_TAKEN_BACK");
-  assert.equal((await asked(commandWorld(cut), "rollback", open)).answer.stage, "ROLLED_BACK");
+  const back = await stoppedWhere(cut, ["rollback", open], async (world) => (await asked(world, "status", open)).answer.stage === "ROLLING_BACK");
+  assert.equal((await refusal(commandWorld(back), "import", open)).code, "TRANSFER_TAKEN_BACK");
+  assert.equal((await asked(commandWorld(back), "rollback", open)).answer.stage, "ROLLED_BACK");
 });
 
 // ---- whose decision it is -----------------------------------------------------------------------------------------------
@@ -746,13 +755,15 @@ const headsOf = (says) => Object.fromEntries(says.split("\n").filter((l) => Obje
 // Whoever reads an answer decides on it: whose project this is, what leaves, what stays, what the file is worth. So what
 // each answer is made of, and in which order, is held here whole -- a part that goes missing is noticed by nobody else.
 test("each answer is made of these parts, in this order, and of no other", async () => {
-  const [disk, cut] = [taught(), diskOf()];
+  const [disk, begun] = [taught(), diskOf()];
   given(disk);
-  given(cut);
+  given(begun);
+  const cut = await stoppedWhere(begun, ["import", FILE, "--apply"], async (world) => {
+    const [{ id } = {}] = (await asked(world, "history")).answer.transfers;
+    return id && /WROTE [^]*CUT SHORT [^]*NOT REACHED /.test((await asked(world, "status", id)).says);
+  });
   ownersOn(disk).arch.save(makeFact(module("billing", "it lives under /home/alice/work"), { now: () => "2026-12-01T00:00:00.000Z", status: "fresh" }));
   const [world, away, stopped] = [commandWorld(disk, { names: (value) => JSON.stringify(value).includes("/home/alice") }), commandWorld(disk, { here: null }), commandWorld(cut)];
-  await assert.rejects(run(commandWorld(cut, { io: processOn(cut, { dies: 60 }).io }), "import", FILE, "--apply"));
-  later(cut);
   const holds = async (on, words, parts) => {
     const { says, answer } = await asked(on, ...words);
     const heads = headsOf(says);
@@ -899,6 +910,28 @@ test("33: an import that was cut short says how far it came: what is written, wh
   assert.match(says, /CUT SHORT +Architecture facts: 50, being written when it stopped: some of them may be here/);
   await asked(world, "import", row.id, "--apply");
   assert.deepEqual((await asked(world, "history")).answer.transfers.map((t) => [t.stage, t.open, t.records]), [["IMPORTED", false, 450]]);
+});
+
+// Taking it back once more goes by what the journal speaks of: the plan of what was never begun is no reason to look at a
+// record, least of all at one a session here has written since.
+test("35: taken back once more, an import that was cut short says nothing of a record it never came to, though a session here has recorded it since", async () => {
+  const [begun, own] = [diskOf(), practice({ statement: "Each operation is a file here too" })];
+  given(begun);
+  const reached = async (world, id) => (await asked(world, "status", id)).answer.came.find((c) => c.category === "engineering");
+  const cut = await stoppedWhere(begun, ["import", FILE, "--apply"], async (world) => {
+    const [{ id } = {}] = (await asked(world, "history")).answer.transfers;
+    return id && (await reached(world, id)).unreached === 1 && ownersOn(world.files).arch.all().length > 0;
+  });
+  const [{ id }] = (await asked(commandWorld(cut), "history")).answer.transfers;
+  const first = await asked(commandWorld(cut), "rollback", id);
+  assert.equal(first.answer.stage, "ROLLED_BACK");
+  assert.doesNotMatch(first.says, /STAYS|KEPT/);
+  practised(ownersOn(cut).building, [own], { seenBy: { host: "laptop-b", at: "2026-12-23T10:00:00.000Z" } });
+  const stood = ownersOn(cut).stands();
+  const again = await asked(commandWorld(cut), "rollback", id);
+  assert.deepEqual(ownersOn(cut).stands(), stood);
+  assert.equal(again.says.includes(factId(own)), false, again.says);
+  assert.doesNotMatch(again.says, /damaged or gone/);
 });
 
 test("33, 35: an import that stopped and whose own files were damaged since holds nothing up: it is taken back, and the next one begins", async () => {

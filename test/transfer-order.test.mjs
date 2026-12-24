@@ -1,5 +1,6 @@
 // SEVERAL IMPORTS OF THE SAME RECORDS, and what stands after any of them is taken back, whichever comes first (0.7.0, ADR
-// 0066): held to a model a reader can check by eye, over histories drawn by lot. Scenarios 35 and 36.
+// 0066). First as a model a reader can check by eye, over histories drawn by lot; then the cases it was drawn from, over
+// every room and what each import says of itself. Scenarios 33, 35 and 36.
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { makeFact } from "../src/architecture/model.mjs";
@@ -8,9 +9,11 @@ import { ingest } from "../src/knowledge/ingest.mjs";
 import { claimId } from "../src/knowledge/model.mjs";
 import { makeLesson } from "../src/learn/lesson.mjs";
 import { importedBy, takenBackBy } from "../src/transfer/apply.mjs";
+import { outcomesOf } from "../src/transfer/journal.mjs";
 import { GOOD, PLAYBOOK_ID, manifestFor } from "./fakes/playbook.mjs";
 import { bringing } from "./fakes/transfer.mjs";
-import { diskOf, ownersOn, packageHolding } from "./fakes/transfer-world.mjs";
+import { LATER, LATEST, astray, carriedOut, cutShort, deaths, destination, lifeOf, newestOf, packageOf, playbook, reasonsLeft, stands, survived, takenBack, untouched } from "./fakes/transfer-rounds.mjs";
+import { copyOf, diskOf, ownersOn, packageHolding } from "./fakes/transfer-world.mjs";
 
 // ---- a model of it -------------------------------------------------------------------------------------------------------
 //
@@ -123,3 +126,95 @@ test("35, 36: whatever was brought here, changed here and taken back again, in a
     }
   }
 });
+
+// ---- 35: two imports, taken back in either order -------------------------------------------------------------------------
+//
+// Two packages from one project hold much the same records, so the later import writes over what the earlier one left. The
+// earlier one, taken back first, has to leave those alone: what stands there is not what it wrote. Once the later one goes
+// too, what IT found there is nobody's any more.
+
+for (const strategy of ["preserve-local", "merge", "replace"]) {
+  const alone = stands(untouched());
+  const before = destination();
+  const [earlier] = ownersOn(before).t.list();
+  const both = copyOf(before);
+  carriedOut(both, packageOf(ownersOn(before), LATER), strategy);
+  const later = newestOf(both, before);
+
+  test(`35: \`${strategy}\`, two imports taken back in either order leave every room as it was before the first of them`, () => {
+    for (const order of [[later, earlier], [earlier, later]]) {
+      const disk = copyOf(both);
+      const left = order.map((id) => (takenBack(disk, id), reasonsLeft(disk, id).length));
+      assert.deepEqual(stands(disk), alone, `${order}`);
+      assert.deepEqual(astray(disk), [], "and a journal says what the store does");
+      assert.equal(left[0] > 0, order[0] === earlier, "the earlier one, taken back first, has to leave what the later one wrote over");
+      assert.deepEqual(order.flatMap((id) => reasonsLeft(disk, id)), [], "and once both are gone neither says that anything of it is still here");
+    }
+  });
+
+  // The later one put back what it had found, and was killed before it could say so: what stands is the earlier one's again,
+  // which takes it out itself -- and is not told afterwards that the later one did.
+  test(`33, 35: \`${strategy}\`, the later of the two killed at any write while it is taken back first, and finished after the earlier one is gone: each says of itself what it did`, () => {
+    const outcomes = (disk) => [...outcomesOf(ownersOn(disk).t.fold(earlier))].flatMap(([category, records]) => [...records.values()].map((o) => [`${category} ${o.id}`, o]));
+    const [seen, back] = [{ itself: 0, along: 0 }, (io) => takenBack(io, later)];
+    for (const death of deaths(lifeOf(both, back))) {
+      const { disk } = cutShort(both, back, death);
+      takenBack(disk, earlier);
+      const itself = outcomes(disk).filter(([, o]) => o.reverted && !o.with).map(([key]) => key);
+      back(disk);
+      assert.deepEqual(stands(disk), alone, death.at);
+      const now = new Map(outcomes(disk));
+      assert.deepEqual(itself.filter((key) => now.get(key).with), [], death.at);
+      assert.deepEqual(outcomes(disk).filter(([, o]) => o.stayed), [], death.at);
+      seen.itself += itself.length;
+      seen.along += [...now.values()].filter((o) => o.with === later).length;
+    }
+    assert.ok(seen.itself > 0 && seen.along > 0, JSON.stringify(seen));
+  });
+
+  test(`33, 35: \`${strategy}\`, the later of the two killed at any write while it is taken back last, is taken back whole by the next one`, () => {
+    const one = copyOf(both);
+    takenBack(one, earlier);
+    const back = (io) => takenBack(io, later);
+    for (const death of deaths(lifeOf(one, back))) {
+      const { disk } = cutShort(one, back, death);
+      const again = survived(() => back(disk));
+      assert.equal(again.error, undefined, `${death.at}: ${again.error?.stack}`);
+      assert.deepEqual([stands(disk), astray(disk)], [alone, []], death.at);
+      assert.deepEqual([earlier, later].flatMap((id) => reasonsLeft(disk, id)), [], death.at);
+    }
+  });
+}
+
+// Which of two imports came first decides which of them lies beneath the other, and a clock is no witness to that: one is
+// set back by an hour, or was a year ahead until somebody noticed.
+const CLOCKS = { "goes on": ["2026-12-20", "2026-12-21", "2026-12-22"], "stands still": ["2026-12-20", "2026-12-20", "2026-12-20"], "is set back each time": ["2027-12-20", "2026-12-21", "2026-12-20"] };
+
+const onDay = (disk, day) => ({ ...disk, now: () => `${day}T09:00:00.000Z` });
+
+for (const [goes, days] of Object.entries(CLOCKS)) {
+  test(`35: of three imports of the same records, whichever are gone, what stands is what those that are not would have left, where the clock ${goes}`, () => {
+    const disk = destination(`${days[0]}T09:00:00.000Z`);
+    const next = (day, records) => ((had) => (carriedOut(onDay(disk, day), packageOf(ownersOn(disk), records), "replace"), newestOf(disk, had)))(copyOf(disk));
+    const all = [ownersOn(disk).t.list()[0], next(days[1], LATER), next(days[2], LATEST)];
+    const after = (...ids) => ((d) => (ids.forEach((id) => takenBack(d, id)), stands(d)))(copyOf(disk));
+    const [first, second, third] = all;
+    assert.deepEqual(after(first, third), after(third, first), "the second one stands in both");
+    const alone = stands(untouched());
+    for (const order of [[first, second, third], [first, third, second], [second, first, third], [second, third, first], [third, first, second], [third, second, first]]) assert.deepEqual(after(...order), alone, `${order.map((id) => all.indexOf(id) + 1)}`);
+  });
+
+  // A draft says nothing of when it was brought, so an earlier import's and a later one's are the same to the letter.
+  test(`35: what a person let a package replace comes back when that is taken back, though an earlier import had brought the very same, where the clock ${goes}`, () => {
+    const disk = diskOf();
+    const doc = packageOf(ownersOn(disk), [["skills", playbook(1), () => ({ version: "1.0.0" })]]);
+    carriedOut(onDay(disk, days[0]), doc, "preserve-local");
+    const text = `${ownersOn(disk).store.draftDir(PLAYBOOK_ID)}/SKILL.md`;
+    disk.write(text, disk.read(text).replace("Never (1) mark", "Never, whatever anybody says, mark"));
+    const mine = copyOf(disk);
+    carriedOut(onDay(disk, days[1]), doc, "replace");
+    assert.match(disk.read(text), /Never \(1\) mark/);
+    takenBack(disk, newestOf(disk, mine));
+    assert.deepEqual(stands(disk), stands(mine));
+  });
+}

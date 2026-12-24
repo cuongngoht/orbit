@@ -29,13 +29,13 @@
 //
 // Two sessions that run the same import share it: each batch is one session's, whichever comes to it first. A session
 // that slept through its own lock is the hard case, because it goes on writing when it wakes. How long the journal is
-// says so: grown while a turn was this session's, it is read again before anything more is said, and what was written
-// into a transfer that has meanwhile been taken back is taken out by whoever wrote it.
+// says so: longer than what this session read of it and wrote to it, it is read again before anything more is said, and
+// what was written into a transfer that has meanwhile been taken back is taken out by whoever wrote it.
 import { randomUUID } from "node:crypto";
 import { inPieces } from "../grouped.mjs";
 import { beneath, sayingSo } from "./beneath.mjs";
 import { refused } from "./guard.mjs";
-import { categoryOf, foldOf, folded, nthOf, stageOf, writtenBy } from "./journal.mjs";
+import { categoryOf, folded, nthOf, stageOf, writtenBy } from "./journal.mjs";
 import { blockedBy } from "./machine.mjs";
 import { overfull, talliedBy, toldOf } from "./plan.mjs";
 import { isTransferId } from "./room.mjs";
@@ -45,7 +45,7 @@ import { LIMITS, TRANSFER } from "./vocab.mjs";
 
 // What its owners are told of the import a record belongs to is the same whoever finishes it and whenever, the moment it
 // was opened at included: a record read back is compared with what THIS import writes, to the letter.
-const runOf = (t, providers, id, fold, { batches = [], resumed = false } = {}) => ({ t, providers, id, fold, batches, resumed, size: t.size(id), beneath: beneath(t, { id, fold }), by: { package: fold.first.package, operation: id, now: fold.first.now } });
+const runOf = (t, providers, id, fold, { batches = [], resumed = false } = {}) => ({ t, providers, id, fold, batches, resumed, beneath: beneath(t, { id, fold }), by: { package: fold.first.package, operation: id, now: fold.first.now } });
 
 // How many records a batch holds is what the transfer was opened with, whatever this engine would cut one into now: the
 // journal names its batches, and a name has to mean the same records to whoever finishes it.
@@ -70,13 +70,13 @@ function stepsFor(provider, rows, doc) {
 const inTurn = (run, fn) => run.t.transact(() => (caughtUp(run), fn()));
 
 function caughtUp(run) {
-  if (run.t.size(run.id) !== run.size) Object.assign(run, { fold: run.t.fold(run.id), size: run.t.size(run.id) });
+  if (run.t.size(run.id) !== run.fold.size) run.fold = run.t.fold(run.id);
 }
 
 function said(run, kind, record = {}) {
   const { line, bytes } = run.t.append(run.id, kind, record);
   folded(run.fold, line);
-  run.size += bytes;
+  run.fold.size += bytes;
 }
 
 const batchIn = (run, batch) => run.fold.batches.get(batch.name) ?? {};
@@ -145,8 +145,8 @@ export const unfinished = (t, open) => refused("TRANSFER_UNFINISHED", `${open.id
 function begun(t, providers, { doc, text, plan, asked, match, door, source, nth, batch = LIMITS.batch }) {
   roomFor(providers, plan);
   const id = newId();
-  const line = t.begin(id, "opened", { nth, package: doc.packageId, digest: doc.integrity.fileDigest, plan: plan.id, strategy: plan.strategy, asked, match, door, now: t.io.now(), batch, source, counts: talliedBy(plan.rows) }, { staged: text, plan: worthKeeping(plan.rows) });
-  return runOf(t, providers, id, foldOf([line]), { batches: batchesOf(providers, plan.rows, doc, batch) });
+  const fold = t.begin(id, "opened", { nth, package: doc.packageId, digest: doc.integrity.fileDigest, plan: plan.id, strategy: plan.strategy, asked, match, door, now: t.io.now(), batch, source, counts: talliedBy(plan.rows) }, { staged: text, plan: worthKeeping(plan.rows) });
+  return runOf(t, providers, id, fold, { batches: batchesOf(providers, plan.rows, doc, batch) });
 }
 
 // Nothing about it but itself: two sessions that begin the same import in the same instant begin two.
@@ -293,7 +293,7 @@ function reopened(t, providers, id) {
 function undone(run, door) {
   inTurn(run, () => turned(run, door));
   const batches = batchesLeft(run);
-  for (const batch of batches.filter((b) => !batchIn(run, b).results)) inTurn(run, () => settled(run, batch));
+  for (const batch of batches.filter((b) => run.resumed || !batchIn(run, b).results)) inTurn(run, () => settled(run, batch));
   for (const batch of batches.reverse()) inTurn(run, () => reverted(run, batch));
   return inTurn(run, () => over(run));
 }
@@ -304,11 +304,12 @@ function turned(run, door) {
 }
 
 // Every batch the import had planned, begun or not as far as its journal says; and where the plan is gone, those the
-// journal began.
+// journal began. A rollback that is over has looked at them all: of one it says nothing about, nothing was ever written.
 function batchesLeft(run) {
   const planned = batchesOf(run.providers, run.t.plan(run.id) ?? [], run.t.staged(run.id) ?? NO_PACKAGE, run.fold.first.batch);
   const names = new Set(planned.map((b) => b.name));
-  return [...planned, ...[...run.fold.batches.keys()].filter((name) => !names.has(name)).map((name) => begunIn(run, name))];
+  const all = [...planned, ...[...run.fold.batches.keys()].filter((name) => !names.has(name)).map((name) => begunIn(run, name))];
+  return run.fold.lines.has("rolled-back") ? all.filter((b) => run.fold.batches.has(b.name)) : all;
 }
 
 const NO_PACKAGE = Object.freeze({ categories: {} });
@@ -327,12 +328,19 @@ const SETTLED = [
   { when: () => true, as: (s) => ({ id: s.id, kept: NOT_ITS_OWN }) },
 ];
 
-// Of a batch the journal never speaks of, a record that is as it was before is nothing to speak of now.
+// A batch whose end the journal does tell is looked at too when it is taken back once more: a power cut brings back what
+// had been put right.
 function settled(run, batch) {
-  const { steps, results } = batchIn(run, batch);
-  if (results) return;
-  const became = lookedAt(run, batch).map((s) => SETTLED.find((row) => row.when(s)).as(s)).filter((r) => steps?.has(r.id) || r.kept !== NEVER_WRITTEN);
-  if (became.length) said(run, "done", { batch: batch.name, results: became });
+  if (batchIn(run, batch).results && !run.resumed) return;
+  const news = lookedAt(run, batch).map((s) => SETTLED.find((row) => row.when(s)).as(s)).filter(isNewOf(batchIn(run, batch)));
+  if (news.length) said(run, "done", { batch: batch.name, results: news });
+}
+
+// Of a batch the journal never speaks of, a record that is as it was before is nothing to speak of now; and of one whose
+// end it tells, only that a record does stand as the import writes it.
+function isNewOf({ steps, results }) {
+  const wrote = new Set((results ?? []).filter((r) => r.after).map((r) => r.id));
+  return results ? (r) => r.after && !wrote.has(r.id) : (r) => steps?.has(r.id) || r.kept !== NEVER_WRITTEN;
 }
 
 function reverted(run, batch) {

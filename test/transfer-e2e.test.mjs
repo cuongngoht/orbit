@@ -7,12 +7,12 @@ import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
 import { chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { hostname, userInfo } from "node:os";
-import { join } from "node:path";
+import { join, relative } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { MAX_BATCH } from "../src/knowledge/record.mjs";
 import { PLAYBOOK_ID } from "./fakes/playbook.mjs";
-import { PRODUCT, RUNNERS, committed, keptBy, machineAt, repositoryAt, roomIn, twoMachines, worked, written } from "./fakes/two-machines.mjs";
+import { PRODUCT, RUNNERS, committed, keptBy, learned, machineAt, repositoryAt, roomIn, said, twoMachines, worked, written } from "./fakes/two-machines.mjs";
 
 const ENGINE = fileURLToPath(new URL("..", import.meta.url));
 
@@ -228,6 +228,71 @@ test("33, 35: a write the system itself refuses stops an import and its rollback
   assert.equal(answered(w.b, "rollback", id).stage, "ROLLED_BACK");
   const records = (kept) => kept.filter(([file]) => /\/(facts|claims|opportunities|drafts|lessons)\//.test(file) && !file.endsWith(".bak"));
   assert.deepEqual(records(keptBy(w.b)).filter(([file]) => !file.endsWith("/")), records(before).filter(([file]) => !file.endsWith("/")), "and every record of this machine's own is as it was");
+});
+
+// ---- what a power cut finds ----------------------------------------------------------------------------------------------
+
+// The very same command, and in their order the writes, the names and the flushes it asked of the disk.
+function watched(machine, room, ...args) {
+  const log = join(room, "asked-of-the-disk.jsonl");
+  writeFileSync(log, "");
+  const preload = `${pathToFileURL(join(ENGINE, "test", "fakes", "watched-disk.mjs")).href}?log=${encodeURIComponent(log)}`;
+  const said = legible(spawnSync(process.execPath, ["--import", preload, join(ENGINE, "cli", "transfer.mjs"), ...args], { cwd: machine.checkout, env: { ...machine.env, ORBIT_FRONTEND_ROOT: machine.checkout }, encoding: "utf8" }), args);
+  assert.equal(said.status, 0, said.stderr || said.stdout);
+  const under = (path) => path && relative(roomIn(machine), path);
+  return readFileSync(log, "utf8").split("\n").filter(Boolean).map((line) => JSON.parse(line)).map((e) => ({ ...e, path: under(e.path), from: under(e.from) }));
+}
+
+// The project goes on by one commit, which both machines have, and one of them reads there anew what it knows.
+function goneOn(machine, other) {
+  written(machine.checkout, { "src/orders/create.mjs": "export const create = () => 11;\n" });
+  committed(machine.checkout, "orders are created anew");
+  other.git("pull", "-q", machine.checkout, "main");
+  said(machine, "architecture", ["ensure"]);
+  for (const name of ["knowledge", "engineering"]) said(machine, name, ["record", join(machine.home, SAID_IN[name])]);
+  learned(machine, [5, 6]);
+}
+
+// What it was taught the first time (`worked`), to be read and recorded again.
+const SAID_IN = { knowledge: "claims.jsonl", engineering: "practices.jsonl" };
+
+const importsOf = (machine) => readdirSync(join(roomIn(machine), "transfers")).filter((name) => name.startsWith("trf-"));
+
+// Flushed since it was last written or named: whatever was asked of it by then, a power cut leaves it.
+const certain = (events, path) => ((at) => at(true) > at(false))((flushed) => events.findLastIndex((e) => e.path === path && (e.does === "flush") === flushed));
+
+// Lessons are kept with what else is remembered.
+const RECORDS = /^(architecture|knowledge|engineering|memory|generated-skills)\//;
+
+// Each record whose place was taken by another, and whether that one was on the disk itself by then.
+const replacedIn = (events) => events.flatMap((e, i) => (e.over && RECORDS.test(e.path) ? [{ room: e.path.split("/")[0], sure: certain(events.slice(0, i), e.from) }] : []));
+
+// What an import can be taken back by, before it writes the first record of anybody's.
+function restsOn(events) {
+  const [begun, first] = [events.findIndex((e) => /^transfers\/trf-/.test(e.path)), events.findIndex((e) => RECORDS.test(e.path))];
+  const { from } = events[begun];
+  const held = ["", "/journal.jsonl", "/plan.json", "/package.orbit"].map((name) => certain(events.slice(0, begun), `${from}${name}`));
+  return { held, named: ["transfers", ""].map((folder) => events.slice(begun, first).some((e) => e.does === "flush" && e.path === folder)) };
+}
+
+test("33: the real commands ask the disk itself for whatever no power cut may take: what a transfer rests on, what takes a record's place, and a file that is said to have been made", { skip: posix ? false : "a folder is not flushed there: the system keeps its names in order itself" }, async (t) => {
+  const { a, b, room, remove } = twoMachines();
+  t.after(remove);
+  await worked(a);
+  const [first, second] = [join(room, "first.orbit"), join(room, "second.orbit")];
+  const makes = watched(a, room, "export", "--all", `--output=${first}`, "--apply");
+  for (const path of [first, room]) assert.ok(certain(makes, relative(roomIn(a), path)), path);
+  const brings = watched(b, room, "import", first, "--apply");
+  const earlier = importsOf(b);
+  goneOn(a, b);
+  watched(a, room, "export", "--all", `--output=${second}`, "--apply");
+  const refreshes = watched(b, room, "import", second, "--apply");
+  const goesBack = watched(b, room, "rollback", importsOf(b).find((id) => !earlier.includes(id)));
+  for (const events of [brings, refreshes]) assert.deepEqual(restsOn(events), { held: [true, true, true, true], named: [true, true] });
+  for (const events of [refreshes, goesBack]) {
+    assert.deepEqual([...new Set(replacedIn(events).map((r) => r.room))].sort(), ["architecture", "engineering", "knowledge", "memory"]);
+    assert.deepEqual(replacedIn(events).filter((r) => !r.sure), []);
+  }
 });
 
 test("09, 11, 13, 27 to 30: on a machine that has worked on another branch, what is there stays and what moved is said", async (t) => {

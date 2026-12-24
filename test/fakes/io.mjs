@@ -13,9 +13,27 @@ export function fakeIo(opts = {}) {
   const files = new Map();
   const dirs = new Set();
   const notes = [];
-  const state = { mkdirFails: opts.mkdirFails ?? 0, renameFails: opts.renameFails ?? 0, slept: 0, nowMs: opts.nowMs ?? 0, mtimes: new Map(), flushed: new Map(), encoded: new Map() };
-  return { files, dirs, notes, state, ...api(files, dirs, notes, state, opts) };
+  const state = { mkdirFails: opts.mkdirFails ?? 0, renameFails: opts.renameFails ?? 0, slept: 0, nowMs: opts.nowMs ?? 0, mtimes: new Map(), log: null, encoded: new Map() };
+  return { files, dirs, notes, state, ...remembered(state, api(files, dirs, notes, state, opts), files) };
 }
+
+// What is done to a disk, in order, for whoever asks what a power cut would have left of it (test/fakes/power.mjs): nothing
+// is written down before that.
+const SAID = {
+  write: (p, text) => ["write", p, text],
+  writePrivate: (p, text) => ["write", p, text],
+  append: (p, text) => ["append", p, text],
+  flush: (p) => ["flush", p],
+  mkdir: (p) => ["folder", p],
+  ensureDir: (p) => ["folder", p],
+  ensurePrivateDir: (p) => ["folder", p],
+  copy: (_, b, files) => ["write", b, files.get(b)],
+  rename: (a, b) => ["rename", a, b],
+  remove: (p) => ["gone", p],
+  removeFile: (p) => ["gone", p],
+};
+
+const remembered = (state, io, files) => ({ ...io, ...Object.fromEntries(Object.entries(SAID).map(([name, says]) => [name, (...args) => ((answer) => (state.log?.push(says(...args, files)), answer))(io[name](...args))])) });
 
 const api = (files, dirs, notes, state, opts) => ({
   ...reading(files, dirs, state, opts),
@@ -101,8 +119,8 @@ function writtenPrivate(files, state, write, p, text) {
 
 const mutating = (files, dirs, state, write) => ({
   append: (p, text) => appended(files, state, write, p, text),
-  // `state.flushed`: what of each file is on the disk itself, whatever a power cut takes of the rest.
-  flush: (p) => void state.flushed.set(p, files.get(p)),
+  // Nothing a program can see: what it is good for is in what a power cut leaves.
+  flush: (p) => there(files, dirs, p),
   mkdir: (p) => made(dirs, state, p),
   ensureDir: (p) => dirs.add(p),
   // What src/store/io.mjs ensurePrivateDir does: the directory exists, and a test can see it was made private.
@@ -112,6 +130,10 @@ const mutating = (files, dirs, state, write) => ({
   remove: (p) => dropped(files, dirs, p),
   removeFile: (p) => files.delete(p),
 });
+
+function there(files, dirs, p) {
+  if (!files.has(p) && !dirs.has(p) && !holds(files, p)) throw Object.assign(new Error("ENOENT"), { code: "ENOENT" });
+}
 
 function made(dirs, state, p) {
   if (state.mkdirFails-- > 0) throw Object.assign(new Error("EEXIST"), { code: "EEXIST" });
@@ -134,7 +156,6 @@ function moved(files, dirs, state, a, b) {
   if (dirs.has(a) && dirs.has(b)) throw Object.assign(new Error("ENOTEMPTY"), { code: "ENOTEMPTY" });
   for (const d of names) movedDir(dirs, d, b + d.slice(a.length));
   for (const f of inside) movedKey(files, f, b + f.slice(a.length));
-  for (const f of [...state.flushed.keys()].filter((k) => under(k, a))) movedKey(state.flushed, f, b + f.slice(a.length));
 }
 
 function movedKey(map, from, to) {

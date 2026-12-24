@@ -13,7 +13,7 @@ import { playbookTransfer } from "../src/skill-factory/transfer.mjs";
 import { realIo } from "../src/store/io.mjs";
 import { providersOf } from "../src/transfer/providers.mjs";
 import { depsOf, factoryPort } from "../skills/orbit-help/factory.mjs";
-import { GOOD, PLAYBOOK_ID, manifestFor } from "./fakes/playbook.mjs";
+import { GOOD, PLAYBOOK_ID } from "./fakes/playbook.mjs";
 import { PROVIDES as DECLARED, SKILL_ID, SKILL_MD, workflowOf } from "./fakes/skill-run.mjs";
 import { brought, packed, planFor, sent } from "./fakes/transfer.mjs";
 

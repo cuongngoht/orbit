@@ -74,7 +74,7 @@ export const movedFrom = (memory, id, existing, expected) => memory.revision(exi
 // the import writes for a step -- worked out only for a record whose last line is not this import's.
 export function standing(memory, steps, wrote) {
   const { latest } = memory.reading();
-  const left = (step) => ((last) => (last?.operation === wrote.operation ? last.result : wrote.made(step)))(latest(step.id));
+  const left = (step) => ((last) => (last?.operation === wrote.operation && last.outcome !== WITHDRAWN ? last.result : wrote.made(step)))(latest(step.id));
   return steps.map((step) => ((revision) => ({ id: step.id, revision, stands: revision !== null && revision === memory.revision(left(step)) }))(memory.revision(memory.find(step.id))));
 }
 

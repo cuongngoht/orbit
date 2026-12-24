@@ -647,14 +647,14 @@ const stagedAs = (id) => `${randomUUID().slice(0, 8)}.${id}`;
 // A draft that stepped aside waits under one of two marks, and the mark says what becomes of it: one that is being
 // REPLACED is gone once what replaces it stands, and one that is KEPT comes back whatever stands in its place. Every hold
 // of the lock settles what a session cut short left aside, before anything else is written -- and what it had only staged
-// never stood anywhere, so it goes.
+// never stood anywhere, so it goes, like whatever was on its way out under the same mark.
 const REPLACED = ".was-";
 
 const KEPT = ".kept-";
 
 const SETTLES = {
   [STAGED]: (store, id) => store.io.remove(beside(store, STAGED, id)),
-  [REPLACED]: (store, id) => (store.io.exists(store.draftDir(id)) ? store.io.remove(beside(store, REPLACED, id)) : broughtBack(store, REPLACED, id)),
+  [REPLACED]: (store, id) => (store.io.exists(store.draftDir(id)) ? cleared(store, beside(store, REPLACED, id), id) : broughtBack(store, REPLACED, id)),
   [KEPT]: (store, id) => (store.io.remove(store.draftDir(id)), broughtBack(store, KEPT, id)),
 };
 
@@ -721,12 +721,25 @@ function swapped(store, id, before, files) {
   return { id, after: revisionOf(draftOf(store, id)) };
 }
 
-function tookPlace(store, id, files) {
-  const staged = beside(store, STAGED, stagedAs(id));
-  if (files) stagedAt(store, id, staged, files);
+const tookPlace = (store, id, files) => (files ? putInPlace(store, id, files) : cleared(store, store.draftDir(id), id));
+
+function putInPlace(store, id, files) {
+  const [staged, aside] = [beside(store, STAGED, stagedAs(id)), beside(store, REPLACED, id)];
+  stagedAt(store, id, staged, files);
   setAside(store, REPLACED, id);
-  if (files) landed(store, id, staged);
-  store.io.remove(beside(store, REPLACED, id));
+  landed(store, id, staged);
+  if (store.io.exists(aside)) cleared(store, aside, id);
+}
+
+// A draft that goes is first called what is only ever cleared away, and only then emptied: a session cut short half way
+// through leaves part of a folder, and under any other name somebody would take that for all the draft there was. What
+// stands instead of it, and that it is on its way out, are each on the disk itself before what rests on them is done.
+function cleared(store, dir, id) {
+  const out = beside(store, STAGED, stagedAs(id));
+  store.io.flush(store.paths.drafts);
+  moveRetried(dir, out, store.io);
+  store.io.flush(store.paths.drafts);
+  store.io.remove(out);
 }
 
 // What stepped aside comes back at once when what was to replace it cannot be put there: another program holds it open,
@@ -741,16 +754,23 @@ function landed(store, id, staged) {
 
 // The attempts a draft spent stay counted whatever its text becomes, and what its last refusal said was about other text:
 // the rule a `put` keeps. Read back before anything steps aside for it: of what a session was staging when it fell asleep,
-// the next one leaves nothing, and what it writes after waking is only the rest. And each file is on the disk itself
-// before the one that names them all takes its place: a playbook is several, and a power cut would leave some of them.
+// the next one leaves nothing, and what it writes after waking is only the rest. And each file is on the disk itself, and
+// so is its name, before the folder of them takes its place: a playbook is several, and a power cut would leave some.
 function stagedAt(store, id, dir, files) {
   const spent = attemptsOf(store, id).n ?? 0;
-  for (const f of files) laidDown(store.io, join(dir, f.name), f.text);
-  if (spent) store.io.write(join(dir, ATTEMPTS), json({ n: spent }));
-  if (revisionOf(heldIn(store, dir)) !== revisionOf({ files })) throw new Blocked("another session went on with this project's playbook drafts while this one was held up — try again");
+  try { laidDown(store.io, dir, files, spent); }
+  catch (e) { throw e.code === "ENOENT" ? overtaken() : e; }
+  if (revisionOf(heldIn(store, dir)) !== revisionOf({ files })) throw overtaken();
 }
 
-const laidDown = (io, file, text) => (io.write(file, text), io.flush(file));
+function laidDown(io, dir, files, spent) {
+  for (const f of files) io.write(join(dir, f.name), f.text);
+  if (spent) io.write(join(dir, ATTEMPTS), json({ n: spent }));
+  for (const name of io.list(dir)) io.flush(join(dir, name));
+  io.flush(dir);
+}
+
+const overtaken = () => new Blocked("another session went on with this project's playbook drafts while this one was held up — try again");
 
 // Every version of a playbook kept beside the one in place -- set aside, archived, or waiting to be evaluated -- with the
 // digest it was registered under and the package it came in, when it came in one. Reads only.

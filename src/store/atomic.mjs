@@ -9,12 +9,17 @@
 // leave a window with no file at the target at all, and a reader landing in that
 // window sees a store that lost a lesson.
 //
-// There is no fsync. A power cut losing the last lesson written is acceptable --
-// the evidence it was derived from is still in the store, and the next
-// `analyse` derives it again. Paying for durability the data does not need would
-// be cost with no matching risk. What such a cut can leave is the NAME of a file
-// that is new, with nothing in it: `blank` says so of its text, and every room an
-// import writes to reads such a record as not there.
+// There is no fsync, unless the io says `durable`. A power cut losing the last
+// lesson written is acceptable -- the evidence it was derived from is still in the
+// store, and the next `analyse` derives it again. Paying for durability the data
+// does not need would be cost with no matching risk. What such a cut can leave is
+// the NAME of a file that is new, with nothing in it: `blank` says so of its text,
+// and every room an import writes to reads such a record as not there.
+//
+// What an import takes the place of, nothing derives again (ADR 0066). There the new
+// text is on the disk itself before it has the old one's name, so whenever the power
+// goes one of the two is there whole. A record nothing stood under takes nobody's
+// place, and waits for nothing.
 import { Blocked, Refused } from "../errors.mjs";
 
 // About two seconds in all (0.0.2): three sessions seating one project at once on a busy Windows runner held one
@@ -32,7 +37,7 @@ export function writeAtomic(file, text, io, keepBackup = true) {
 }
 
 function replaced(file, tmp, text, io, keepBackup) {
-  written(tmp, text, io);
+  written(tmp, text, io, io.durable && io.exists(file));
   if (keepBackup) backup(file, io);
   return renamed(tmp, file, io);
 }
@@ -42,9 +47,10 @@ function discardTemporary(tmp, io) {
   catch { /* Cleanup must not hide the original publication error. */ }
 }
 
-function written(tmp, text, io) {
+function written(tmp, text, io, surely) {
   try {
     io.write(tmp, text);
+    if (surely) io.flush(tmp);
   } catch (e) {
     if (e instanceof Refused) throw e;
     throw new Blocked(`${tmp} could not be written — ${e.message}`);

@@ -104,17 +104,17 @@ const PRACTICES = [
   { kind: "convention", key: "one-operation-one-file", statement: "Each operation of orders is a file of its own — mỗi thao tác một tệp", scope: ["src/orders"], evidence: ["src/orders/create.mjs", "src/orders/refund.mjs"], source: "repository", strength: "observed", because: "create and refund are each one file" },
 ];
 
-// The runs two of this project's machines recorded, on two days: what a lesson is made of. Each names its machine, as a run
-// does -- and nothing that leaves may.
+// The runs two of this project's machines recorded, on a day each: what a lesson is made of. Each names its machine, as a
+// run does -- and nothing that leaves may.
 export const RUNNERS = ["kiosk-berlin", "laptop-hanoi"];
 
-const RUNS = [1, 2].map((day) => ({ at: `2026-12-0${day}T09:00:00.000Z`, host: RUNNERS[day - 1], case: "refund-order", status: "FAIL", done: 2, of: 5, failedStep: { i: 3, do: "click", on: "orders/Refund" } }));
+const runsOn = (days) => days.map((day, i) => ({ at: `2026-12-0${day}T09:00:00.000Z`, host: RUNNERS[i], case: "refund-order", status: "FAIL", done: 2, of: 5, failedStep: { i: 3, do: "click", on: "orders/Refund" } }));
 
 const PROVIDED = (capability) => ({ capability, outcome: "provided", met: true, status: "selected", provider: { kind: "builtin", id: "orbit", key: "orbit:x", ownership: "plugin" }, why: "Orbit provides it" });
 
 const lines = (machine, name, rows) => ((file) => (writeFileSync(file, rows.map((r) => JSON.stringify(r)).join("\n")), file))(join(machine.home, name));
 
-const said = (machine, name, args) => ((r) => {
+export const said = (machine, name, args) => ((r) => {
   if (r.status !== 0) throw new Error(`${name} ${args.join(" ")} exited ${r.status}\n${r.stdout}\n${r.stderr}`);
   return r;
 })(machine.cli(name, args));
@@ -133,9 +133,9 @@ export async function worked(machine) {
 
 export const roomIn = (machine) => join(machine.store, readdirSync(machine.store).find((name) => name.startsWith("repo-") || name.startsWith("prj-") || !["control", "state"].includes(name)));
 
-function learned(machine) {
+export function learned(machine, days = [1, 2]) {
   const at = machine.git("rev-parse", "--short", "HEAD");
-  for (const run of RUNS) put(join(roomIn(machine), "runs", `${run.host}.jsonl`), `${JSON.stringify({ ...run, fe_commit: at })}\n`);
+  for (const run of runsOn(days)) put(join(roomIn(machine), "runs", `${run.host}.jsonl`), `${JSON.stringify({ ...run, fe_commit: at })}\n`);
   said(machine, "learn", ["analyse"]);
   said(machine, "learn", ["remember", "case:refund-order", "Seed the ledger first — nạp sổ cái trước", "--not=on a fresh database"]);
 }

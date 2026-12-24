@@ -26,7 +26,7 @@ import { providersOf } from "../src/transfer/providers.mjs";
 import { depsOf } from "../skills/orbit-help/factory.mjs";
 import { knowledgeWorld } from "./fakes/knowledge.mjs";
 import { fakeIo } from "./fakes/io.mjs";
-import { GOOD, PLAYBOOK_ID, manifestFor } from "./fakes/playbook.mjs";
+import { GOOD, manifestFor } from "./fakes/playbook.mjs";
 import { PROVIDES, SKILL_ID, SKILL_MD, workflowOf } from "./fakes/skill-run.mjs";
 import { memorySource } from "./fakes/source.mjs";
 import { planFor } from "./fakes/transfer.mjs";

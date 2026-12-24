@@ -113,7 +113,7 @@ async function loaded(c) {
 
 async function bound(c, preview) {
   const [p, notes] = [await c.project(), []];
-  const deps = { source: p.source, ...(preview ? { io: readOnlyIo(realIo(), (n) => notes.push(n.say)) } : {}) };
+  const deps = { source: p.source, ...(preview ? { io: readOnlyIo(realIo(), (n) => notes.push(n.say)) } : { durable: true }) };
   const ctx = knowledgeContext(p.base, c.env, deps);
   const others = { arch: architectureContext(p.base, c.env, deps), eng: engineeringContext(p.base, c.env, deps), learn: learnContext(p.base, c.env, deps).learn };
   return { providers: ownersOf(c, p, { ctx, ...others }), t: createTransfers(ctx.store.root, ctx.io), notes, names: namesOf(c, p, others.learn) };

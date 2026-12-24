@@ -2,14 +2,12 @@
 // asked by killing one at a write of its own and letting the next one find the disk as it was left.
 //
 //   diskOf()                      the disk, and a clock that moves only when something waits or a test says so
-//   processOn(disk, { dies })     an io over it that throws at its `dies`-th write, and at every write after that: a dead
-//                                 process releases no lock and tidies nothing. Every process has a pid of its own
+//   processOn(disk, { dies })     an io over it that throws at its `dies`-th write, or where it was to flush one, and at
+//                                 every one after that: a dead process releases no lock and tidies nothing. Every process
+//                                 has a pid of its own
 //   sleepyOn(disk, { at, run })   one that sleeps right before its `at`-th write, while `run` happens
 //   fullOn(disk, { at, lasts })   one whose disk has no room left at its `at`-th write, for `lasts` of them: what takes no
 //                                 room still works, and of what did take some, the part that fitted is there
-//   settledOn(disk)               the disk, with everything on it written long ago
-//   powerCut(disk, seed)          what is on it when the power comes back: what was flushed, and of what was written since
-//                                 whatever it had got to, file by file and in no order -- another of them for every seed
 //   ownersOn(io, opts)            { providers, t, stands() }: every provider and the transfers room, built the way a new
 //                                 command builds them -- nothing remembered from the last one. opts: { source, files,
 //                                 resolve(capability) for a machine where not everything is provided }
@@ -47,7 +45,16 @@ export const TREE = { "src/orders/place.mjs": "place", "src/stock/reserve.mjs": 
 
 export const diskOf = (opts = {}) => fakeIo({ now: () => "2026-12-23T09:00:00.000Z", nowMs: Date.parse("2026-12-23T09:00:00.000Z"), ...opts });
 
-const WRITES = ["write", "writePrivate", "append", "mkdir", "ensureDir", "ensurePrivateDir", "copy", "rename", "remove", "removeFile"];
+// The same disk again, with the time each thing on it was made: a dead session's lock is as old on the copy as it was.
+export function copyOf(disk) {
+  const copy = diskOf({ nowMs: disk.state.nowMs });
+  disk.files.forEach((text, path) => copy.files.set(path, text));
+  disk.dirs.forEach((path) => copy.dirs.add(path));
+  disk.state.mtimes.forEach((at, path) => copy.state.mtimes.set(path, at));
+  return copy;
+}
+
+const WRITES = ["write", "writePrivate", "append", "flush", "mkdir", "ensureDir", "ensurePrivateDir", "copy", "rename", "remove", "removeFile"];
 
 export class Died extends Error {}
 
@@ -55,16 +62,22 @@ export class Died extends Error {}
 const pids = { next: 5000 };
 
 export function processOn(disk, { dies = Infinity, torn = false } = {}) {
-  const life = { writes: 0, appends: [] };
+  const life = { writes: 0, appends: [], renames: [] };
+  const noted = { append: life.appends, rename: life.renames };
   const written = (name) => (...args) => {
     life.writes += 1;
-    if (name === "append") life.appends.push(life.writes);
+    noted[name]?.push(life.writes);
     if (life.writes < dies) return disk[name](...args);
     if (life.writes === dies && torn && name === "append") disk.append(args[0], args[1].slice(0, Math.floor(args[1].length / 2)));
     throw new Died(`the process died at write ${life.writes} (${name})`);
   };
-  return { life, io: { ...disk, pid: (pids.next += 1), ...Object.fromEntries(WRITES.map((name) => [name, written(name)])) } };
+  const io = { ...disk, pid: (pids.next += 1), ...Object.fromEntries(WRITES.map((name) => [name, written(name)])) };
+  return { life, io: { ...io, remove: (path) => (filesIn(disk, path).forEach(io.removeFile), io.remove(path)) } };
 }
+
+// A folder goes file by file, and whoever empties it may die between two of them. What is left of a lock is the lock's own
+// to know (test/store-lock.test.mjs), and there is one at every step of the way.
+const filesIn = (disk, path) => (path.endsWith(".lock") ? [] : [...disk.files.keys()].filter((file) => file.startsWith(`${path}/`)));
 
 export function sleepyOn(disk, { at, run }) {
   const { io, life } = processOn(disk);
@@ -107,41 +120,6 @@ export function fullOn(disk, { at, lasts = Infinity }) {
   return { life, io: { ...disk, pid: (pids.next += 1), ...Object.fromEntries(Object.keys(FITTED).map((name) => [name, written(name)])) } };
 }
 
-export function settledOn(disk) {
-  disk.state.flushed.clear();
-  for (const path of disk.files.keys()) disk.flush(path);
-  return disk;
-}
-
-// What may be there of a file, by what of it was on the disk for certain and what a program would have read there. A new
-// one may be nothing but a name. In order, and the last always holds.
-const HALF_WRITTEN = [
-  { when: (sure, now) => sure === now, as: (sure) => [sure] },
-  { when: (sure) => sure === undefined, as: (_, now) => [null, "", now] },
-  { when: (_, now) => now === undefined, as: (sure) => [sure, null] },
-  { when: (sure, now) => now.startsWith(sure), as: (sure, now) => [sure, sure + half(now.slice(sure.length)), now] },
-  { when: () => true, as: (sure, now) => [sure, now] },
-];
-
-export function powerCut(disk, seed) {
-  const [left, next] = [diskOf({ nowMs: disk.state.nowMs }), numbersFrom(seed)];
-  disk.dirs.forEach((path) => left.dirs.add(path));
-  disk.state.mtimes.forEach((at, path) => left.state.mtimes.set(path, at));
-  for (const path of new Set([...disk.state.flushed.keys(), ...disk.files.keys()])) {
-    const [sure, now] = [disk.state.flushed.get(path), disk.files.get(path)];
-    const found = HALF_WRITTEN.find((h) => h.when(sure, now)).as(sure, now);
-    const text = found[Math.floor(next() * found.length)];
-    if (text !== null) left.files.set(path, text);
-  }
-  return left;
-}
-
-// The same ones for the same seed, so a cut that went wrong can be looked at again.
-function numbersFrom(seed) {
-  const at = { now: seed * 7919 };
-  return () => (at.now = (at.now * 1103515245 + 12345) % 2147483648) / 2147483648;
-}
-
 // Long enough for the lock a dead process left to be known for what it is.
 export const later = (disk) => void (disk.state.nowMs += 10 * 60 * 1000);
 
@@ -153,8 +131,9 @@ const SHIPPED = shippedWith(PROVIDED);
 
 const SETTINGS = effectiveOf([{ by: "machine", content: { skillFactory: { reuseFirst: false } } }]).values;
 
-export function ownersOn(io, opts = {}) {
-  const source = opts.source ?? memorySource(opts.files ?? TREE);
+// `durable`, as skills/orbit-transfer/bind.mjs asks a disk to be for every owner a transfer writes to.
+export function ownersOn(disk, opts = {}) {
+  const [io, source] = [{ ...disk, durable: true }, opts.source ?? memorySource(opts.files ?? TREE)];
   const parts = createKnowledgeParts();
   const world = knowledgeWorld({ io, source, parts, relations: [{ id: "causes", role: "consequence" }, { id: "made-with", role: "implementation", cardinality: "one" }] });
   offerLayers(parts, roomLayers(io, world.know.paths.vocabulary, "project"));

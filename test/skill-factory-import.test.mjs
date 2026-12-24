@@ -3,19 +3,21 @@
 // session that dies half way leaves one whole draft or the other -- never a mixture, and never none.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { effectiveOf } from "../src/automation/settings.mjs";
 import { revisionOf } from "../src/portable.mjs";
 import { COMMANDS } from "../src/skill-factory/index.mjs";
-import { arrivingDraft, draftOf, importDraft, putBackDraft, registeredAt } from "../src/skill-factory/lifecycle.mjs";
+import { arrivingDraft, draftOf, importDraft, putBackDraft, registeredAt, settleDrafts } from "../src/skill-factory/lifecycle.mjs";
 import { arrivedIn } from "../src/skill-factory/manifest.mjs";
 import { skillRows } from "../src/skill-factory/register.mjs";
-import { digestOf, filesIn } from "../src/skill-factory/store.mjs";
+import { createGeneratedSkills, digestOf, filesIn } from "../src/skill-factory/store.mjs";
 import { realIo } from "../src/store/io.mjs";
 import { factoryPort } from "../skills/orbit-help/factory.mjs";
 import { GOOD, PLAYBOOK_ID, manifestFor } from "./fakes/playbook.mjs";
+import { powerCut, rememberedFrom } from "./fakes/power.mjs";
+import { ROOT, diskOf, later, processOn } from "./fakes/transfer-world.mjs";
 
 const PROVIDES = "release.checklist.verification";
 
@@ -227,9 +229,10 @@ test("35: taken back, the draft that stood there stands there again to the lette
 
 // ---- a session that dies half way ------------------------------------------------------------------------------------
 
-const WRITES = ["write", "append", "copy", "rename", "remove", "removeFile", "ensureDir", "mkdir", "writePrivate", "ensurePrivateDir"];
+const WRITES = ["write", "append", "flush", "copy", "rename", "remove", "removeFile", "ensureDir", "mkdir", "writePrivate", "ensurePrivateDir"];
 
 // The process is gone at its n-th write: what it did stands, and nothing after it happens -- not even giving the lock back.
+// A folder goes file by file, and it may be gone between two of them.
 function dyingAt(n) {
   const [io, at] = [realIo(), { left: n }];
   const once = (name) => (...args) => {
@@ -237,7 +240,9 @@ function dyingAt(n) {
     at.left -= 1;
     return io[name](...args);
   };
-  return { io: { ...io, sleep: () => {}, backoff: [0], ...Object.fromEntries(WRITES.map((name) => [name, once(name)])) }, at };
+  const [each, removed] = [Object.fromEntries(WRITES.map((name) => [name, once(name)])), once("remove")];
+  const remove = (path) => (io.list(path).forEach((name) => each.removeFile(join(path, name))), removed(path));
+  return { io: { ...io, sleep: () => {}, backoff: [0], ...each, remove }, at };
 }
 
 // The next session, minutes later: the lock the dead one left is stale by then, and is broken as any other.
@@ -282,22 +287,24 @@ test("33: whenever a session dies while a first draft lands, the whole of it is 
   assert.equal(seen.size, 2);
 });
 
-test("33, 35: a draft that a dying session was putting back is put back by the next one, and never taken for one somebody changed", async (t) => {
-  let n = 0;
-  for (let died = true; died; n += 1) {
-    const w = world(t);
-    await written(w.f);
-    const image = draftOf(w.f.store, PLAYBOOK_ID);
-    const { after } = arrive(w.f);
-    const { io, at } = dyingAt(n);
-    try { died = !putBackDraft(w.opened(io).store, PLAYBOOK_ID, { image, after }); }
-    catch { assert.equal(at.left, 0); }
-    rmSync(join(w.root, "generated-skills", ".lock"), { recursive: true, force: true });
-    assert.deepEqual(putBackDraft(w.f.store, PLAYBOOK_ID, { image, after }), { id: PLAYBOOK_ID, reverted: true }, `after ${n} write(s)`);
-    assert.deepEqual([draftOf(w.f.store, PLAYBOOK_ID), drafts(w.root)], [image, [PLAYBOOK_ID]], `after ${n} write(s)`);
-  }
-  assert.ok(n > 6, `only ${n} moments were tried`);
-});
+for (const [what, there] of [["that stood there before", true], ["where none stood before", false]]) {
+  test(`33, 35: a dying session was taking an import back to the draft ${what}: the next one does it, and never takes what is left for one somebody changed`, async (t) => {
+    let n = 0;
+    for (let died = true; died; n += 1) {
+      const w = world(t);
+      if (there) await written(w.f);
+      const image = draftOf(w.f.store, PLAYBOOK_ID);
+      const { after } = arrive(w.f);
+      const { io, at } = dyingAt(n);
+      try { died = !putBackDraft(w.opened(io).store, PLAYBOOK_ID, { image, after }); }
+      catch { assert.equal(at.left, 0); }
+      rmSync(join(w.root, "generated-skills", ".lock"), { recursive: true, force: true });
+      assert.deepEqual(putBackDraft(w.f.store, PLAYBOOK_ID, { image, after }), { id: PLAYBOOK_ID, reverted: true }, `after ${n} write(s)`);
+      assert.deepEqual([draftOf(w.f.store, PLAYBOOK_ID), drafts(w.root)], [image, there ? [PLAYBOOK_ID] : []], `after ${n} write(s)`);
+    }
+    assert.ok(n > 6, `only ${n} moments were tried`);
+  });
+}
 
 // A session that sleeps through its own lock: just before its n-th write another one takes the lock for a dead one's, and
 // does all it came to do.
@@ -330,6 +337,64 @@ test("34: a session that wakes after another has gone on without it puts nothing
   }
   assert.ok(n > 8 && seen.size === 2, `${n} moments, ${seen.size} outcome(s)`);
 });
+
+// ---- the power goes ------------------------------------------------------------------------------------------------------
+//
+// A draft is several files, and which of them reached the disk, and by which names, is nobody's to choose. At every moment
+// of a swap, and for many ways to lose what nobody flushed.
+
+const heldOf = (files) => ({ files: files.map(([name, text]) => ({ name, kind: "file", text })) });
+
+const STOOD = heldOf([["SKILL.md", GOOD], ["manifest.json", `${JSON.stringify({ ...MANIFEST, note: "ours" }, null, 2)}\n`], ["notes.md", "# Notes\n"]]);
+
+// what is done, over which draft, and the drafts one of which has to be there afterwards, whole
+const brought = (store, there) => importDraft(store, PLAYBOOK_ID, { ...arriving(store), before: revisionOf(there) });
+
+const ARRIVED = arrivingDraft({ manifest: MANIFEST, files: [{ name: "SKILL.md", text: THEIRS }], from: PKG });
+
+const SWAPS = [
+  { says: "is put in the place of another", there: STOOD, does: (store) => brought(store, STOOD), then: ARRIVED },
+  { says: "is put where none was", there: null, does: (store) => brought(store, null), then: ARRIVED },
+  { says: "gives its place back", there: ARRIVED, does: (store) => putBackDraft(store, PLAYBOOK_ID, { image: STOOD, after: revisionOf(ARRIVED) }), then: STOOD },
+  { says: "goes again", there: ARRIVED, does: (store) => putBackDraft(store, PLAYBOOK_ID, { image: null, after: revisionOf(ARRIVED) }), then: null },
+];
+
+function diskWith(draft) {
+  const disk = diskOf();
+  const store = createGeneratedSkills(ROOT, disk);
+  for (const f of draft?.files ?? []) disk.write(join(store.draftDir(PLAYBOOK_ID), f.name), f.text);
+  disk.ensureDir(store.draftDir("another-playbook"));
+  return disk;
+}
+
+// Whether it did: a dead process's last error is whatever the call it died in makes of it.
+function diedAt(dies, disk, run) {
+  const { io, life } = processOn(disk, { dies });
+  try { run(createGeneratedSkills(ROOT, io)); }
+  catch (e) { if (life.writes < dies) throw e; }
+  return life.writes >= dies;
+}
+
+for (const swap of SWAPS) {
+  test(`33: whenever the power goes while a draft ${swap.says}, one whole draft stands there afterwards, or none where none did, and it can be done again`, () => {
+    const seen = new Set();
+    for (let dies = 1, going = true; going; dies += 1) {
+      for (let seed = 1; seed <= 24; seed += 1) {
+        const disk = rememberedFrom(diskWith(swap.there));
+        going = diedAt(dies, disk, swap.does);
+        const left = powerCut(disk, seed);
+        later(left);
+        const store = createGeneratedSkills(ROOT, left);
+        settleDrafts(store);
+        const now = revisionOf(draftOf(store, PLAYBOOK_ID));
+        assert.ok([swap.there, swap.then].map((d) => revisionOf(d)).includes(now), `the power went at write ${dies}, seed ${seed}: ${JSON.stringify(draftOf(store, PLAYBOOK_ID)?.files.map((f) => [f.name, f.text.length]))}`);
+        assert.deepEqual(left.list(store.paths.drafts).filter((name) => name !== "another-playbook"), now === null ? [] : [PLAYBOOK_ID], `write ${dies}, seed ${seed}`);
+        seen.add(now);
+      }
+    }
+    assert.equal(seen.size, 2, "both what stood there and what was to come were seen");
+  });
+}
 
 const putBackOverADraft = async ({ f }) => {
   await written(f, GOOD);

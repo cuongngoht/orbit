@@ -11,12 +11,12 @@
 //     .lock                      one writer at a time
 //
 // A transfer comes to exist by ONE RENAME, with its first line already in its journal: a process that dies earlier leaves
-// a folder nobody reads, which the next writer clears away, and never half a transfer. The package an import is bringing
-// is private to this machine's user and is gone once the import is over: what it said is then in the owners' rooms, or
-// was taken back out.
+// a folder nobody reads, which the next writer clears away, and never half a transfer. That name is on the disk itself
+// before anything is written that only the journal could take back. The package an import is bringing is private to this
+// machine's user and is gone once the import is over: what it said is then in the owners' rooms, or was taken back out.
 //
 // Nothing here is created by reading, every id is checked, and every path is kept in the room.
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { Blocked } from "../errors.mjs";
 import { contained } from "../project/boundary.mjs";
 import { moveRetried } from "../store/atomic.mjs";
@@ -64,9 +64,9 @@ function locked(c, fn) {
 const reading = (c) => ({
   list: () => idsIn(c).sort(),
   exists: (id) => isTransferId(id) && c.io.exists(c.journal(id)),
-  // How long a journal is. Only ever longer: a writer that knows its own last length knows whether anybody else wrote.
+  // How long a journal is. Only ever longer: whoever knows how long it was when it was read knows whether anybody wrote since.
   size: (id) => c.io.size(c.journal(id)) ?? 0,
-  fold: (id) => ((lines) => Object.assign(foldOf(lines.filter(isLine)), { lost: lines.filter((l) => !isLine(l)).length }))(linesOf(c, id)),
+  fold: (id) => foldIn(c, id),
   // What only going ON with an import takes: the rows it was planned with, and the package it was bringing. Null for one that
   // is gone or damaged, which is no error here: taking an import back needs neither.
   plan: (id) => planOf(c, id),
@@ -76,8 +76,16 @@ const reading = (c) => ({
 
 const idsIn = (c) => c.io.list(c.room).filter(isTransferId);
 
-// A line torn by a process that died writing it is dropped, and counted: what it would have said is asked again.
-const linesOf = (c, id) => String(c.io.read(c.journal(id)) ?? "").split("\n").filter(Boolean).map(parsed);
+// A line torn by a process that died writing it is dropped, and counted: what it would have said is asked again. How long
+// the journal was is what was read, and is never asked for afterwards: another session may have written in between, and that
+// it did would then be counted and never read.
+function foldIn(c, id) {
+  const held = c.io.bytes(c.journal(id)) ?? Buffer.alloc(0);
+  const lines = held.toString("utf8").split("\n").filter(Boolean).map(parsed);
+  return readOf(lines.filter(isLine), { lost: lines.filter((l) => !isLine(l)).length, size: held.length });
+}
+
+const readOf = (lines, about) => Object.assign(foldOf(lines), about);
 
 const planOf = (c, id) => ((plan) => (plan?.schema === PLAN_SCHEMA && Array.isArray(plan.rows) ? plan.rows : null))(parsed(c.io.read(c.plan(id))));
 
@@ -95,37 +103,51 @@ const writing = (c) => ({
   sweep: () => swept(c),
 });
 
-// One that cannot be begun leaves nothing: a package half staged is what a full disk has least room for.
+// One that cannot be begun leaves nothing: a package half staged is what a full disk has least room for. And a session that
+// slept through its own lock wakes to find that the next one has cleared its folder away, in part or whole.
 function begun(c, id, what) {
   try { return made(c, id, what); }
-  catch (e) { throw (cleared(c, c.making(id)), e); }
+  catch (e) { throw (quietly(() => c.io.remove(c.making(id))), e.code === "ENOENT" ? new Blocked(BUSY) : e); }
 }
 
-function cleared(c, dir) {
-  try { c.io.remove(dir); }
+function quietly(clears) {
+  try { clears(); }
   catch { /* the next import sweeps it away, and why this one was not begun is what has to be said */ }
 }
 
-// files: { staged: the package's text, plan: the rows of the plan }
+// files: { staged: the package's text, plan: the rows of the plan } -> the fold of what it wrote, and not of what is there
+// by the time it says so
 function made(c, id, { kind, record, files }) {
-  const [dir, held] = [c.making(id), Object.entries(files)];
-  for (const [name, content] of held) staged(c, join(dir, FILES[name]), name === "plan" ? `${JSON.stringify({ schema: PLAN_SCHEMA, rows: content })}\n` : content);
-  const { line } = appended(c, join(dir, FILES.journal), kind, { schema: JOURNAL_SCHEMA, ...record });
-  placed(c, dir, { to: c.folder(id), names: held.map(([name]) => FILES[name]) });
-  return line;
+  const dir = c.making(id);
+  const held = Object.entries(files).map(([name, content]) => staged(c, join(dir, FILES[name]), TEXT[name](content)));
+  const { line, bytes } = appended(c, join(dir, FILES.journal), kind, { schema: JOURNAL_SCHEMA, ...record });
+  placed(c, id, { held, size: bytes });
+  return readOf([line], { lost: 0, size: bytes });
 }
+
+const TEXT = { staged: (text) => text, plan: (rows) => `${JSON.stringify({ schema: PLAN_SCHEMA, rows })}\n` };
 
 // Whatever is gone on with rests on these, so they are on the disk itself before there is a transfer.
 function staged(c, file, text) {
   c.io.writePrivate(file, text);
   c.io.flush(file);
+  return file;
 }
 
-// A session that slept through its own lock finds that the next one has cleared its folder away, in part or whole.
-function placed(c, dir, { to, names }) {
-  if (!names.every((name) => c.io.exists(join(dir, name)))) throw new Blocked(BUSY);
-  try { moveRetried(dir, to, c.io); }
+// A name is on the disk once the folder it is in is, so each of the three is asked for: what the transfer holds, and then
+// the transfer, and the room, which the first one made.
+function placed(c, id, { held, size }) {
+  const dir = c.making(id);
+  if (!held.every((file) => c.io.exists(file))) throw new Blocked(BUSY);
+  try { (c.io.flush(dir), moveRetried(dir, c.folder(id), c.io)); }
   catch (e) { throw c.io.exists(dir) ? e : new Blocked(BUSY); }
+  named(c, id, size);
+}
+
+// One whose name cannot be made sure of gives it back, unless another session has gone on with it meanwhile.
+function named(c, id, size) {
+  try { for (const folder of [c.room, dirname(c.room)]) c.io.flush(folder); }
+  catch (e) { throw (quietly(() => c.io.size(c.journal(id)) === size && c.io.rename(c.folder(id), c.making(id))), e); }
 }
 
 function appended(c, file, kind, record) {
@@ -142,4 +164,4 @@ function swept(c) {
   for (const id of idsIn(c).filter((x) => c.io.exists(c.staged(x)) && isOver(c, x))) c.io.removeFile(c.staged(id));
 }
 
-const isOver = (c, id) => ((stage) => stage.on !== null && !stage.open)(stageOf(foldOf(linesOf(c, id).filter(isLine))));
+const isOver = (c, id) => ((stage) => stage.on !== null && !stage.open)(stageOf(foldIn(c, id)));

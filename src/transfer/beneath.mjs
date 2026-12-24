@@ -15,21 +15,22 @@
 // both the same way; so an owner is asked nothing, and a record somebody here has touched in between is nobody's to take.
 import { groupedBy } from "../grouped.mjs";
 import { leastFirst, remembered } from "../portable.mjs";
-import { outcomesOf, stageOf } from "./journal.mjs";
+import { nthOf, outcomesOf, stageOf } from "./journal.mjs";
 
-const begunAt = (id, fold) => `${fold.first?.at ?? ""} ${id}`;
+// Where an import stands among the others. Two sessions of which one slept through its lock may be counted alike.
+const placeOf = (id, fold) => `${String(nthOf(fold)).padStart(16, "0")} ${id}`;
 
 // A journal in another engine's shape says nothing here.
 function readIn(t, id) {
   const fold = t.fold(id);
-  return { id, begun: begunAt(id, fold), outcomes: remembered(() => (stageOf(fold).on === null ? new Map() : outcomesOf(fold))) };
+  return { id, place: placeOf(id, fold), outcomes: remembered(() => (stageOf(fold).on === null ? new Map() : outcomesOf(fold))) };
 }
 
 export function beneath(t, run) {
   const read = remembered((key) => readIn(t, key.split(" ")[0]));
-  const own = begunAt(run.id, run.fold);
-  const others = () => t.list().map((id) => read(`${id} ${t.size(id)}`)).sort(leastFirst((e) => e.begun)).reverse();
-  return (category, outcomes) => ((all) => lookedAround(outcomes, { run, category, above: all.filter((e) => e.begun > own), below: all.filter((e) => e.begun < own) }))(outcomes.length ? others() : []);
+  const own = placeOf(run.id, run.fold);
+  const others = () => t.list().map((id) => read(`${id} ${t.size(id)}`)).sort(leastFirst((e) => e.place)).reverse();
+  return (category, outcomes) => ((all) => lookedAround(outcomes, { run, category, above: all.filter((e) => e.place > own), below: all.filter((e) => e.place < own) }))(outcomes.length ? others() : []);
 }
 
 const lookedAround = (outcomes, x) => outcomes.map((o) => ({ ...lookedBeneath({ ...o, gone: [] }, x), again: x.above.some((e) => broughtBy(e, x.category, o)) }));

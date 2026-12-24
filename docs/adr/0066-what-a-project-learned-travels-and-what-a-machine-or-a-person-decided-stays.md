@@ -194,7 +194,9 @@ Four things about it were wrong at first, and an independent reading found all f
   project hold much the same records, so a later import writes over what an earlier one left. The earlier one, taken back
   first, has to leave those. Putting them back when the later one goes too would strand them for good, and with them
   whatever a person had let the earlier one replace. So a rollback looks beneath: where what it would put back is the
-  record of an import that is gone, it puts back what stood before that one.
+  record of an import that is gone, it puts back what stood before that one. Which of two came first is a number each is
+  given under the lock when it begins, and not a time: a clock is set back between two imports, and then a playbook
+  somebody had edited here, and let a package replace, was not put back.
 - **What was read off an import goes with it.** Asking a question here writes down the gaps it finds, and one found off a
   package's claims stayed when they were taken back: open for good, for a reason nobody could look up, about subjects no
   claim was left to name. Two rules answer it. A gap a package told of is still the package's when a run here only finds

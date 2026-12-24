@@ -35,7 +35,7 @@ import { randomUUID } from "node:crypto";
 import { inPieces } from "../grouped.mjs";
 import { beneath, sayingSo } from "./beneath.mjs";
 import { refused } from "./guard.mjs";
-import { categoryOf, foldOf, folded, stageOf, writtenBy } from "./journal.mjs";
+import { categoryOf, foldOf, folded, nthOf, stageOf, writtenBy } from "./journal.mjs";
 import { blockedBy } from "./machine.mjs";
 import { overfull, talliedBy, toldOf } from "./plan.mjs";
 import { isTransferId } from "./room.mjs";
@@ -83,7 +83,13 @@ const batchIn = (run, batch) => run.fold.batches.get(batch.name) ?? {};
 
 // ---- beginning, or going on ------------------------------------------------------------------------------------------
 
-export const unfinishedIn = (t) => t.list().map((id) => ((fold) => ({ id, fold, stage: stageOf(fold) }))(t.fold(id))).find((x) => x.stage.open) ?? null;
+const everyOne = (t) => t.list().map((id) => ((fold) => ({ id, fold, stage: stageOf(fold) }))(t.fold(id)));
+
+const openIn = (all) => all.find((x) => x.stage.open) ?? null;
+
+export const unfinishedIn = (t) => openIn(everyOne(t));
+
+const nextIn = (all) => 1 + all.reduce((most, x) => Math.max(most, nthOf(x.fold)), 0);
 
 const nothingTo = (open, x) => open === null && !x.plan.rows.some((r) => r.action);
 
@@ -93,7 +99,7 @@ export function importedBy(t, providers, x) {
   const open = unfinishedIn(t);
   if (nothingTo(open, x)) return null;
   if (open === null) roomFor(providers, x.plan);
-  const run = t.transact(() => (t.sweep(), entered(t, providers, x, unfinishedIn(t))));
+  const run = t.transact(() => (t.sweep(), entered(t, providers, x, everyOne(t))));
   return run && carried(run, "import", () => finished(run));
 }
 
@@ -106,7 +112,7 @@ const ENTRIES = [
   { when: () => true, enter: (t, providers, x, open) => { throw unfinished(t, open); } },
 ];
 
-const entered = (t, providers, x, open) => ENTRIES.find((e) => e.when(open, x)).enter(t, providers, x, open);
+const entered = (t, providers, x, all, open = openIn(all)) => ENTRIES.find((e) => e.when(open, x)).enter(t, providers, { ...x, nth: nextIn(all) }, open);
 
 // Whether applying this package goes on with that transfer rather than beginning another.
 export const goesOn = (open, doc) => open !== null && open.stage.forward && open.fold.first.digest === doc.integrity.fileDigest;
@@ -136,10 +142,10 @@ const inWords = (ways) => ways.map((w) => [w.run, w.says].filter(Boolean).join("
 
 export const unfinished = (t, open) => refused("TRANSFER_UNFINISHED", `${open.id} is ${open.stage.says}, and nothing else is brought in until it is over: ${inWords(waysOut(t, open))}`);
 
-function begun(t, providers, { doc, text, plan, asked, match, door, source, batch = LIMITS.batch }) {
+function begun(t, providers, { doc, text, plan, asked, match, door, source, nth, batch = LIMITS.batch }) {
   roomFor(providers, plan);
   const id = newId();
-  const line = t.begin(id, "opened", { package: doc.packageId, digest: doc.integrity.fileDigest, plan: plan.id, strategy: plan.strategy, asked, match, door, now: t.io.now(), batch, source, counts: talliedBy(plan.rows) }, { staged: text, plan: worthKeeping(plan.rows) });
+  const line = t.begin(id, "opened", { nth, package: doc.packageId, digest: doc.integrity.fileDigest, plan: plan.id, strategy: plan.strategy, asked, match, door, now: t.io.now(), batch, source, counts: talliedBy(plan.rows) }, { staged: text, plan: worthKeeping(plan.rows) });
   return runOf(t, providers, id, foldOf([line]), { batches: batchesOf(providers, plan.rows, doc, batch) });
 }
 

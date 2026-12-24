@@ -4,6 +4,7 @@
 //   foldOf(lines)        -> { first, lines: Map(kind -> the last of it), batches: Map(name -> { steps, results, reverted }) }
 //   folded(x, line)      one line more, for a writer that knows its own
 //   stageOf(x)           the row of STAGES it is at
+//   nthOf(x)             the how-manieth import of this project it is
 //   writtenBy(x, name)   the records of a batch the import wrote
 //   outcomesOf(x)        every record it began to act on, and what became of it: Map(category -> Map(id -> outcome))
 //
@@ -58,6 +59,10 @@ export const isLine = (line) => typeof line === "object" && line !== null && Obj
 const readable = (x) => ["exported", "opened"].includes(x.first?.kind) && x.first.schema === JOURNAL_SCHEMA;
 
 export const stageOf = (x) => (readable(x) ? STAGES.find((s) => x.lines.has(s.on)) : UNREADABLE);
+
+// Counted when it began, under the lock, and it is what says which of two imports came first: a clock is set back between
+// them, or was a year ahead until somebody noticed. Nothing counts one whose first line is lost.
+export const nthOf = (x) => (Number.isSafeInteger(x.first?.nth) ? x.first.nth : 0);
 
 // ---- one record of it --------------------------------------------------------------------------------------------------
 

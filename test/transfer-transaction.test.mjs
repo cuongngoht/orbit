@@ -96,9 +96,9 @@ function untouched() {
 }
 
 // The machine an import arrives at: an earlier import in every room, and words of its own beside it.
-function destination() {
+function destination(at = "2026-12-20T09:00:00.000Z") {
   const disk = untouched();
-  carriedOut({ ...disk, now: () => "2026-12-20T09:00:00.000Z" }, packageOf(ownersOn(disk), EARLIER), "preserve-local");
+  carriedOut({ ...disk, now: () => at }, packageOf(ownersOn(disk), EARLIER), "preserve-local");
   return disk;
 }
 
@@ -446,20 +446,38 @@ for (const strategy of ["preserve-local", "merge", "replace"]) {
   });
 }
 
-// The ids of the imports on a disk, in the order they were begun.
-const inOrder = (io) => ((t) => t.list().sort((a, b) => (t.fold(a).first.at < t.fold(b).first.at ? -1 : 1)))(ownersOn(io).t);
+// Which of two imports came first decides which of them lies beneath the other, and a clock is no witness to that: one is
+// set back by an hour, or was a year ahead until somebody noticed.
+const CLOCKS = { "goes on": ["2026-12-20", "2026-12-21", "2026-12-22"], "stands still": ["2026-12-20", "2026-12-20", "2026-12-20"], "is set back each time": ["2027-12-20", "2026-12-21", "2026-12-20"] };
 
-test("35: of three imports of the same records, whichever are gone, what stands is what those that are not would have left", () => {
-  const disk = destination();
-  const next = (day, records) => carriedOut({ ...disk, now: () => `2026-12-${day}T09:00:00.000Z` }, packageOf(ownersOn(disk), records), "replace");
-  next(21, LATER);
-  next(22, LATEST);
-  const [first, second, third] = inOrder(disk);
-  const after = (...ids) => ((d) => (ids.forEach((id) => takenBack(d, id)), stands(d)))(copyOf(disk));
-  assert.deepEqual(after(first, third), after(third, first), "the second one stands in both");
-  const alone = stands(untouched());
-  for (const order of [[first, second, third], [first, third, second], [second, first, third], [second, third, first], [third, first, second], [third, second, first]]) assert.deepEqual(after(...order), alone, `${order.map((id) => [first, second, third].indexOf(id) + 1)}`);
-});
+const onDay = (disk, day) => ({ ...disk, now: () => `${day}T09:00:00.000Z` });
+
+for (const [goes, days] of Object.entries(CLOCKS)) {
+  test(`35: of three imports of the same records, whichever are gone, what stands is what those that are not would have left, where the clock ${goes}`, () => {
+    const disk = destination(`${days[0]}T09:00:00.000Z`);
+    const next = (day, records) => ((had) => (carriedOut(onDay(disk, day), packageOf(ownersOn(disk), records), "replace"), newestOf(disk, had)))(copyOf(disk));
+    const all = [ownersOn(disk).t.list()[0], next(days[1], LATER), next(days[2], LATEST)];
+    const after = (...ids) => ((d) => (ids.forEach((id) => takenBack(d, id)), stands(d)))(copyOf(disk));
+    const [first, second, third] = all;
+    assert.deepEqual(after(first, third), after(third, first), "the second one stands in both");
+    const alone = stands(untouched());
+    for (const order of [[first, second, third], [first, third, second], [second, first, third], [second, third, first], [third, first, second], [third, second, first]]) assert.deepEqual(after(...order), alone, `${order.map((id) => all.indexOf(id) + 1)}`);
+  });
+
+  // A draft says nothing of when it was brought, so an earlier import's and a later one's are the same to the letter.
+  test(`35: what a person let a package replace comes back when that is taken back, though an earlier import had brought the very same, where the clock ${goes}`, () => {
+    const disk = diskOf();
+    const doc = packageOf(ownersOn(disk), [["skills", playbook(1), () => ({ version: "1.0.0" })]]);
+    carriedOut(onDay(disk, days[0]), doc, "preserve-local");
+    const text = `${ownersOn(disk).store.draftDir(PLAYBOOK_ID)}/SKILL.md`;
+    disk.write(text, disk.read(text).replace("Never (1) mark", "Never, whatever anybody says, mark"));
+    const mine = copyOf(disk);
+    carriedOut(onDay(disk, days[1]), doc, "replace");
+    assert.match(disk.read(text), /Never \(1\) mark/);
+    takenBack(disk, newestOf(disk, mine));
+    assert.deepEqual(stands(disk), stands(mine));
+  });
+}
 
 // ---- 35: what a session here made of what an import brought ------------------------------------------------------------------
 

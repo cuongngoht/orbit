@@ -77,7 +77,7 @@ export const JOURNAL_SCHEMA = 1;
 
 export const LINES = Object.freeze({
   exported: ["schema", "package", "digest", "path", "bytes", "counts", "selection"],
-  opened: ["schema", "package", "digest", "plan", "strategy", "asked", "match", "door", "now", "batch", "source", "counts"],
+  opened: ["schema", "nth", "package", "digest", "plan", "strategy", "asked", "match", "door", "now", "batch", "source", "counts"],
   intent: ["batch", "steps"],
   done: ["batch", "results"],
   finished: ["stood"],

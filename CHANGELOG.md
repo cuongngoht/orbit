@@ -37,7 +37,8 @@ who approved it, registrations, policies, credentials, sessions, absolute paths.
 - **What leaves is said, and what must not is looked for.** A record that names a machine it was learned on, a folder there
   or its user stays, the folder in any spelling a system or a shell has for it, unless the repository says the name itself.
   So does one that holds something shaped like a credential, a token nobody named included. `docs/transfer.md` says what
-  that search cannot see.
+  that search cannot see. A room of the store that this user may not look into ends the command: it is never taken for an
+  empty one.
 - **Whose project it is comes first.** The same remote or the same declared id is the same project, whatever the branch,
   the commit or the folder. Another project is refused. A fork, or a checkout with no remote, is asked about at a
   terminal, where a person reads the plan and types its id: a step meant for a person, and no proof of one, so nothing is

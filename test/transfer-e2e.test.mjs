@@ -5,9 +5,9 @@
 // What each command answers in every state is test/transfer-commands.test.mjs.
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
-import { chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { hostname, userInfo } from "node:os";
-import { join, relative } from "node:path";
+import { basename, join, relative } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { MAX_BATCH } from "../src/knowledge/record.mjs";
@@ -327,6 +327,50 @@ test("asked for nothing, or for something it does not do, the command says how i
   const said = (...args) => ((r) => [r.status, r.stderr, r.stdout.split("\n")[0].slice(0, 36), r.stdout.includes("transfer.mjs rollback <")])(w.a.cli("transfer", args));
   for (const args of [[], ["send"], ["constructor"], ["--json"]]) assert.deepEqual(said(...args), [0, "", "// MOVE WHAT THIS PROJECT LEARNED to", true], args.join(" "));
   assert.equal(existsSync(w.a.store), false);
+});
+
+test("a screen map nobody can read stops no transfer: what Orbit learned is not in it", async (t) => {
+  const w = twoMachines();
+  t.after(w.remove);
+  await worked(w.a);
+  for (const machine of [w.a, w.b]) written(join(machine.store, basename(roomIn(w.a))), { "ui-tests/graph/screens.json": "[{ half a record" });
+  const { path } = answered(w.a, "export", "--all", `--output=${w.room}`, "--apply");
+  assert.equal(answered(w.b, "import", path, "--apply").transfer.stage, "IMPORTED");
+});
+
+// How a room of the store is closed to whoever runs this, for as long as something is done. A folder without the right to
+// enter it stops everybody but `root`, and one whose name leads back to itself stops `root` as well. In life it is one that
+// a run under `sudo` made, or a backup that came back as somebody else's.
+function barred(at, _, does) {
+  chmodSync(at, 0o000);
+  try { return does(); }
+  finally { chmodSync(at, 0o755); }
+}
+
+function ring(at, aside, does) {
+  renameSync(at, aside);
+  symlinkSync(at, at);
+  try { return does(); }
+  finally { (rmSync(at), renameSync(aside, at)); }
+}
+
+const whileClosed = (machine, room, does) => (process.getuid() === 0 ? ring : barred)(join(roomIn(machine), room), join(machine.home, room), does);
+
+test("a room of the store that may not be entered is said, and never taken for an empty one: nothing is left behind without a word", { skip: posix ? false : "every folder there may be entered" }, async (t) => {
+  const w = twoMachines();
+  t.after(w.remove);
+  await worked(w.a);
+  const { path } = answered(w.a, "export", "--all", `--output=${w.room}`, "--apply");
+  const refused = (machine, ...args) => ((r) => assert.deepEqual([r.status > 1, r.stdout, /\((EACCES|ELOOP), at [\w.-]+\)$|^broken symlink at /m.test(r.stderr)], [true, "", true], `${args.join(" ")}: ${r.stdout}${r.stderr}`))(transfer(machine, ...args));
+  for (const room of ["architecture", "knowledge", "engineering", "generated-skills", "memory"]) whileClosed(w.a, room, () => refused(w.a, "export", "--all"));
+  whileClosed(w.a, "transfers", () => refused(w.a, "history"));
+  answered(w.b, "import", path, "--only=lessons", "--apply");
+  const before = keptBy(w.b);
+  whileClosed(w.b, "memory", () => refused(w.b, "import", path, "--apply"));
+  assert.deepEqual(keptBy(w.b), before);
+  const { id } = answered(w.b, "import", path, "--apply").transfer;
+  for (const room of ["engineering", "knowledge", "architecture"]) whileClosed(w.b, room, () => refused(w.b, "rollback", id));
+  assert.equal(answered(w.b, "rollback", id).stage, "ROLLED_BACK");
 });
 
 // What makes two claims rivals is a word of the vocabulary that ships with Orbit: nobody here has declared one.

@@ -211,6 +211,12 @@ Four things about it were wrong at first, and an independent reading found all f
   not be begun leaves nothing; and a lock that cannot be signed is given back (`src/transfer/machine.mjs`,
   `src/store/lock.mjs`). A test fills the disk at every write of an import and of a rollback, for that one write and for
   good (`test/transfer-disk.test.mjs`).
+- **What may not be looked at is no empty room.** A folder this user may not enter, after a run under `sudo` or a backup
+  that came back as somebody else's, answered every look as if nothing were in it. So an export left that room's records
+  behind and ended well, on the computer somebody was about to give away, and `history` said nothing had ever been
+  exported. A transfer asks for looks that say so (`strict`, `src/store/io.mjs`) and ends as BLOCKED. Every other command
+  reads a store as it did. And no transfer opens the screen map any more, since nothing of it travels: a damaged one
+  stopped them all.
 - **A look takes no lock, and what it says was so at one moment of it.** Two reads with another session's writes between
   them made a sound import one that had lost its package, and offered to take it back; and a record written that very
   moment one that nobody can read. So what one session writes in an order is read in the opposite one: the package, which

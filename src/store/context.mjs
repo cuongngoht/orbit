@@ -25,7 +25,7 @@ import { prepareRepository, repositoryStore } from "./repository.mjs";
 
 export function machineContext(ctx, env = process.env, deps = {}) {
   const sink = { note: () => {} };
-  const io = deps.io ?? realIo({ note: (f) => sink.note(f), durable: deps.durable });
+  const io = deps.io ?? realIo({ note: (f) => sink.note(f), durable: deps.durable, strict: deps.strict });
   const found = repositoryStore(ctx.project);
   return writableContext(found, io, sink);
 }

@@ -4,7 +4,7 @@
 // to a disk without them.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Worker } from "node:worker_threads";
@@ -50,6 +50,28 @@ test("what goes away between the look and the read is not there, whichever way i
   await other.terminate();
   assert.deepEqual([...seen.list], [0]);
   for (const name of ["bytes", "size", "mtime", "readFrom"]) assert.ok(seen[name].has(null), `${name} never saw it gone`);
+});
+
+// A folder nobody may enter, whoever runs this (`root` enters every other kind): its name leads back to itself.
+function closedIn(room) {
+  symlinkSync(join(room, "closed"), join(room, "closed"));
+  return { file: join(room, "closed", "k-1.json"), folder: join(room, "closed", "facts") };
+}
+
+const EVERY_LOOK = { ...LOOKS, exists: (io, { file }) => io.exists(file), kind: (io, { file }) => io.kind(file) };
+
+test("a look the system refuses is nothing to most, and is said to whoever asked for strict looks -- to whom what is not there is still not there", { skip: process.platform === "win32" && "no folder leads back to itself there" }, (t) => {
+  const room = mkdtempSync(join(tmpdir(), "orbit-io-"));
+  t.after(() => rmSync(room, { recursive: true, force: true }));
+  writeFileSync(join(room, "a-file"), "a record");
+  const [closed, nowhere, beneath] = [closedIn(room), ...["nowhere", "a-file"].map((name) => ({ file: join(room, name, "k-1.json"), folder: join(room, name, "facts") }))];
+  for (const [name, look] of Object.entries(EVERY_LOOK)) {
+    const nothing = look(realIo(), nowhere);
+    assert.ok([null, false, 0].includes(nothing), name);
+    assert.equal(look(realIo(), closed), nothing, name);
+    assert.throws(() => look(realIo({ strict: true }), closed), { code: "ELOOP" }, name);
+    for (const missing of [nowhere, beneath]) assert.equal(look(realIo({ strict: true }), missing), nothing, name);
+  }
 });
 
 test("a file that is there and cannot be read is no missing one: the system's own refusal is what a caller gets", () => {

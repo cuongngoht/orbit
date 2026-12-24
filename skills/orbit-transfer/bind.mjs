@@ -51,11 +51,14 @@ const lazy = (make) => {
   return () => (made ??= make());
 };
 
+// What a transfer may not look at is said, and never taken for what is not there.
+const diskOf = (deps = {}) => realIo({ ...deps, strict: true });
+
 export function transferWorld(env, opts) {
   const paths = checkoutAt(env, opts.cwd);
-  const c = { env, opts, paths, exec: offline(env), readable: readOnlyIo(realIo()) };
+  const c = { env, opts, paths, exec: offline(env), readable: readOnlyIo(diskOf()) };
   Object.assign(c, { project: lazy(() => loaded(c)), shipped: lazy(() => contractOf(c, null).shipped.provides) });
-  return { here: paths && hereOf(paths, (root, args) => gitValue(root, args, c.exec)), reads: () => bound(c, true), writes: () => bound(c, false), files: realIo(), at: (path) => resolve(opts.cwd, fromHome(path)), stores: paths ? [paths.storeRoot, paths.storeBase] : [], ships: (capability) => c.shipped().has(capability), door: opts.door, actor: opts.actor, now, engine: engineVersion() };
+  return { here: paths && hereOf(paths, (root, args) => gitValue(root, args, c.exec)), reads: () => bound(c, true), writes: () => bound(c, false), files: diskOf(), at: (path) => resolve(opts.cwd, fromHome(path)), stores: paths ? [paths.storeRoot, paths.storeBase] : [], ships: (capability) => c.shipped().has(capability), door: opts.door, actor: opts.actor, now, engine: engineVersion() };
 }
 
 // A shell reads `~` where a word begins, and leaves it alone behind `--output=`.
@@ -101,8 +104,11 @@ const contractOf = (c, resolve) => depsOf(c.opts.pluginRoot, c.readable, resolve
 
 // ---- what this project and its people declared, read once however many times its owners are bound ---------------------
 
+// What Orbit learned is not in the screen map, and no owner here asks for it: one that nobody can read stops no transfer.
+const NO_MAP = { graph: {} };
+
 async function loaded(c) {
-  const base = await withExtensions(createContext({}, c.env, c.opts.cwd));
+  const base = await withExtensions(createContext(NO_MAP, c.env, c.opts.cwd));
   const x = { base, source: asRead(createSourceTree(scanRoots(base), c.exec)), organization: organizationPaths(storeBase(c.env)) };
   const { know } = knowledgeContext(base, c.env, { io: c.readable, source: x.source });
   offerLayers(base.knowledge, [catalogLayer(c.opts.pluginRoot, c.readable), ...roomLayers(c.readable, x.organization.vocabulary, "organization"), ...roomLayers(c.readable, know.paths.vocabulary, "project")]);
@@ -113,7 +119,7 @@ async function loaded(c) {
 
 async function bound(c, preview) {
   const [p, notes] = [await c.project(), []];
-  const deps = { source: p.source, ...(preview ? { io: readOnlyIo(realIo(), (n) => notes.push(n.say)) } : { durable: true }) };
+  const deps = { source: p.source, ...(preview ? { io: readOnlyIo(diskOf(), (n) => notes.push(n.say)) } : { durable: true, strict: true }) };
   const ctx = knowledgeContext(p.base, c.env, deps);
   const others = { arch: architectureContext(p.base, c.env, deps), eng: engineeringContext(p.base, c.env, deps), learn: learnContext(p.base, c.env, deps).learn };
   return { providers: ownersOf(c, p, { ctx, ...others }), t: createTransfers(ctx.store.root, ctx.io), notes, names: namesOf(c, p, others.learn) };

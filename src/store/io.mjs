@@ -23,15 +23,15 @@ export function sleepSync(ms) {
 export function realIo(deps = {}) {
   const note = deps.note ?? (() => {});
   const who = { host: deps.host ?? hostname(), pid: deps.pid ?? process.pid, sleep: deps.sleep ?? sleepSync, note, durable: deps.durable ?? false };
-  return { ...clock(deps), ...readers(), ...writers(), ...who };
+  return { ...clock(deps), ...readers(deps.strict ? SAID : TAKEN_FOR_NOTHING), ...writers(), ...who };
 }
 
 const clock = (deps) => ({ now: deps.now ?? (() => new Date().toISOString()), nowMs: deps.nowMs ?? Date.now });
 
 // Reading never creates. A project nobody has analysed leaves nothing behind --
 // the rule src/memory/index.mjs already follows.
-const readers = () => ({
-  exists: (p) => existsSync(p),
+const readers = ({ there, unseen }, whenThere = readIf(there)) => ({
+  exists: (p) => there(p),
   read: (p) => whenThere(p, () => readFileSync(p, "utf8")),
   mtime: (p) => whenThere(p, () => statSync(p).mtimeMs),
   // How big a file is, without reading it: an append-only log checks its cap on
@@ -41,7 +41,7 @@ const readers = () => ({
   // The bytes as they are, for a hash or a copy that must not pass through a
   // text decoding; and what an entry IS, without following a link.
   bytes: (p) => whenThere(p, () => readFileSync(p)),
-  kind: (p) => entryKind(p),
+  kind: (p) => entryKind(p, unseen),
   // Bytes from `offset` on, at most `maxBytes`, without reading what came before: a follower
   // (src/store/follow.mjs) reads only what is new. Bytes, not text: a multibyte character can
   // straddle the window, and only whole lines are ever decoded. `size` is the file's size at the
@@ -53,14 +53,25 @@ const readers = () => ({
 // let go of its lock, forgot a lesson, took an import back. Anything else the system says is said.
 const GONE = ["ENOENT", "ENOTDIR"];
 
-function whenThere(path, look, none = null) {
-  try { return existsSync(path) ? look() : none; }
+const readIf = (there) => (path, look, none = null) => {
+  try { return there(path) ? look() : none; }
   catch (e) { return goneOr(e, none); }
-}
+};
 
 function goneOr(e, none) {
   if (!GONE.includes(e?.code)) throw e;
   return none;
+}
+
+// What a folder this user may not enter holds is no more to be seen than what is not there, and most who ask are well
+// served by that one answer. A transfer is not: what it did not see it would leave behind without a word, on a computer
+// somebody is about to give away (ADR 0066). It asks for `strict` looks, and the system's own refusal is what it gets.
+const TAKEN_FOR_NOTHING = { there: existsSync, unseen: (e, none) => none };
+const SAID = { there: seen, unseen: goneOr };
+
+function seen(path) {
+  try { return statSync(path, { throwIfNoEntry: false }) !== undefined; }
+  catch (e) { return goneOr(e, false); }
 }
 
 function rangeOf(path, offset, maxBytes) {
@@ -78,9 +89,9 @@ function ranged(fd, size, offset, maxBytes) {
 
 const KINDS = [["symlink", (s) => s.isSymbolicLink()], ["dir", (s) => s.isDirectory()], ["file", (s) => s.isFile()], ["other", () => true]];
 
-function entryKind(path) {
+function entryKind(path, unseen = TAKEN_FOR_NOTHING.unseen) {
   try { return ((s) => KINDS.find(([, is]) => is(s))[0])(lstatSync(path)); }
-  catch { return null; }
+  catch (e) { return unseen(e, null); }
 }
 
 const writers = () => ({

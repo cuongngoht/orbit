@@ -34,7 +34,8 @@ const api = (files, dirs, notes, state, opts) => ({
 });
 
 const reading = (files, dirs, state, opts) => ({
-  exists: (p) => files.has(p) || dirs.has(p),
+  // A directory is there once anything is in it, whether or not anybody made it by name: writing a file makes its own.
+  exists: (p) => files.has(p) || dirs.has(p) || holds(files, p),
   read: (p) => files.get(p) ?? null,
   // When it was last written on this clock -- or now, for one a test put there by hand and gave no time.
   mtime: (p) => (dirs.has(p) || files.has(p) ? (opts.mtimes?.[p] ?? state.mtimes.get(p) ?? state.nowMs) : null),
@@ -46,6 +47,11 @@ const reading = (files, dirs, state, opts) => ({
   readFrom: (p, offset, max) => (files.has(p) ? sliced(Buffer.from(files.get(p)), offset, max) : null),
   kind: (p) => ((opts.symlinks ?? []).includes(p) ? "symlink" : files.has(p) ? "file" : dirs.has(p) ? "dir" : null),
 });
+
+function holds(files, p) {
+  for (const f of files.keys()) if (under(f, p)) return true;
+  return false;
+}
 
 // What src/store/io.mjs readFrom answers: the bytes in the window, where the next read starts, and
 // how big the file was when it was read.

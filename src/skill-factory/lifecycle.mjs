@@ -43,10 +43,11 @@
 //
 // A playbook's PHASE (vocab.mjs PHASES) is read off what is kept here every time -- listOf and draftsOf say it
 // -- and never stored: a phase that could disagree with its files would be a second truth.
+import { randomUUID } from "node:crypto";
 import { join } from "node:path";
-import { Refused } from "../errors.mjs";
+import { Blocked, Refused } from "../errors.mjs";
 import { canonicalJson, sha } from "../hash.mjs";
-import { MOVED, leastFirst, revisionOf } from "../portable.mjs";
+import { MOVED, leastFirst, leftAlone, revisionOf } from "../portable.mjs";
 import { moveRetried } from "../store/atomic.mjs";
 import { withLock } from "../store/lock.mjs";
 import { shapeOf, shapeRow } from "./gap.mjs";
@@ -635,8 +636,13 @@ const selectedRow = (store, c, m) => ({ ...c.row, version: m.version, digest: m.
 // in. A draft is offered to nobody and run by nobody, and it is held to the whole contract here before it is anything more.
 //
 // A draft is swapped WHOLE, and only while it is still what the caller read: what takes its place is staged beside it, the
-// draft that stood there steps aside, and one rename puts the new one in.
+// draft that stood there steps aside, and one rename puts the new one in. It is staged under a name of that one swap's
+// own: a session that slept through its lock never puts in place what another is still writing.
 const STAGED = ".incoming-";
+
+const ONE_SWAP = /^[0-9a-f]{8}\./;
+
+const stagedAs = (id) => `${randomUUID().slice(0, 8)}.${id}`;
 
 // A draft that stepped aside waits under one of two marks, and the mark says what becomes of it: one that is being
 // REPLACED is gone once what replaces it stands, and one that is KEPT comes back whatever stands in its place. Every hold
@@ -662,15 +668,17 @@ function setAside(store, mark, id) {
 
 function mended(store) {
   const left = store.io.list(store.paths.drafts).flatMap((name) => Object.keys(SETTLES).filter((mark) => name.startsWith(mark)).map((mark) => ({ mark, id: name.slice(mark.length) })));
-  for (const { mark, id } of left.filter((x) => ID.test(x.id))) SETTLES[mark](store, id);
+  for (const { mark, id } of left.filter((x) => ID.test(x.id.replace(ONE_SWAP, "")))) SETTLES[mark](store, id);
 }
+
+// The same for whoever has to LOOK before it writes: a draft that is aside stands nowhere, and is not gone.
+export const settleDrafts = (store) => (store.io.exists(store.paths.drafts) ? locked(store, () => null) : null);
 
 // What a draft holds, to the letter, or null when there is none: what a swap is made against, and what taking an import
 // back puts there again. Reads only.
-export function draftOf(store, id) {
-  const files = filesIn(store.io, store.draftDir(id)).map(({ name, kind, text }) => ({ name, kind, text }));
-  return files.length ? { files } : null;
-}
+export const draftOf = (store, id) => heldIn(store, store.draftDir(id));
+
+const heldIn = (store, dir) => ((files) => (files.length ? { files } : null))(filesIn(store.io, dir).map(({ name, kind, text }) => ({ name, kind, text })));
 
 // A draft's text for somebody to JUDGE, and never to follow: nothing has held it to the contract yet, and it may have been
 // written on another machine. Reads only.
@@ -695,8 +703,10 @@ export function importDraft(store, id, d) {
 // what is held to the contract before it lands is what lands.
 export const arrivingDraft = (d) => ({ files: [{ name: MANIFEST, text: json({ ...d.manifest, importedFrom: d.from }) }, ...d.files].map((f) => ({ name: f.name, kind: "file", text: f.text })).sort(leastFirst((f) => f.name)) });
 
-// s: { image: what draftOf answered before the import, after: the revision the import left } -> { id, after } | { id, kept }
-export const putBackDraft = (store, id, s) => locked(store, () => swapped(store, id, s.after, s.image?.files ?? null));
+// s: { image: what draftOf answered before the import, after: the revision the import left } -> { id, reverted } | { id, kept }
+export const putBackDraft = (store, id, s) => locked(store, () => leftAlone(draftOf(store, id), { id, ...s }) ?? putBack(store, id, s));
+
+const putBack = (store, id, { image, after }) => ((went) => (went.kept ? went : { id, reverted: true }))(swapped(store, id, after, image?.files ?? null));
 
 const UNSWAPPABLE = [
   { when: (here, before) => revisionOf(here) !== before, says: MOVED },
@@ -712,16 +722,17 @@ function swapped(store, id, before, files) {
 }
 
 function tookPlace(store, id, files) {
-  stagedAt(store, id, beside(store, STAGED, id), files);
+  const staged = beside(store, STAGED, stagedAs(id));
+  if (files) stagedAt(store, id, staged, files);
   setAside(store, REPLACED, id);
-  if (files) landed(store, id);
+  if (files) landed(store, id, staged);
   store.io.remove(beside(store, REPLACED, id));
 }
 
 // What stepped aside comes back at once when what was to replace it cannot be put there: another program holds it open,
 // or this session slept through its own lock and the next one has cleared what it had staged.
-function landed(store, id) {
-  try { return broughtBack(store, STAGED, id); }
+function landed(store, id, staged) {
+  try { return moveRetried(staged, store.draftDir(id), store.io); }
   catch (e) {
     mended(store);
     throw e;
@@ -729,12 +740,13 @@ function landed(store, id) {
 }
 
 // The attempts a draft spent stay counted whatever its text becomes, and what its last refusal said was about other text:
-// the rule a `put` keeps.
+// the rule a `put` keeps. Read back before anything steps aside for it: of what a session was staging when it fell asleep,
+// the next one leaves nothing, and what it writes after waking is only the rest.
 function stagedAt(store, id, dir, files) {
   const spent = attemptsOf(store, id).n ?? 0;
-  store.io.remove(dir);
-  for (const f of files ?? []) store.io.write(join(dir, f.name), f.text);
-  if (files && spent) store.io.write(join(dir, ATTEMPTS), json({ n: spent }));
+  for (const f of files) store.io.write(join(dir, f.name), f.text);
+  if (spent) store.io.write(join(dir, ATTEMPTS), json({ n: spent }));
+  if (revisionOf(heldIn(store, dir)) !== revisionOf({ files })) throw new Blocked("another session went on with this project's playbook drafts while this one was held up — try again");
 }
 
 // Every version of a playbook kept beside the one in place -- set aside, archived, or waiting to be evaluated -- with the

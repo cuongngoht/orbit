@@ -14,8 +14,8 @@
 // nobody. A workflow that needs it registers it, through the contract again, and then it waits for a person
 // (lifecycle.mjs importDraft, policy.mjs activationOf).
 import { Refused } from "../errors.mjs";
-import { breaks, leftAlone, listed, present, remembered, revisionOf } from "../portable.mjs";
-import { arrivingDraft, draftOf, idFor, importDraft, keptOf, listOf, pinned, putBackDraft, puttable, registeredAt } from "./lifecycle.mjs";
+import { breaks, listed, present, remembered, revisionOf } from "../portable.mjs";
+import { arrivingDraft, draftOf, idFor, importDraft, keptOf, listOf, pinned, putBackDraft, puttable, registeredAt, settleDrafts } from "./lifecycle.mjs";
 import { CAPABILITY, FIELDS, STAMPED, arrivedIn, manifestFindings } from "./manifest.mjs";
 import { readinessOf, unmetOf } from "./readiness.mjs";
 import { digestOf, filesIn } from "./store.mjs";
@@ -234,7 +234,8 @@ const arriving = (c) => ({
   compare: (entries, doc) => ((w) => entries.map((e) => rowOf(c, e, w)))(worldOf(c, entries, doc)),
   plan: (r, action, asked = {}) => (asked.reuse && !r.holds ? "another project's playbook comes in only when it holds to the whole contract here, and everything it needs is provided" : DECLINES[action]?.(r) ?? null),
   apply: (steps, by) => steps.map((s) => importDraft(c.store, s.id, { manifest: s.value.manifest, files: s.value.files, from: by.package, before: s.before, registered: s.registered })),
-  images: (ids) => ids.map((id) => ({ id, image: draftOf(c.store, id) })),
+  recover: () => settleDrafts(c.store),
+  images: (ids) => (settleDrafts(c.store), ids.map((id) => ({ id, image: draftOf(c.store, id) }))),
   verify: (steps, by) => steps.map((s) => ((now) => ({ id: s.id, revision: now, stands: now === revisionOf(arrived(s.value, by.package)) }))(revisionOf(draftOf(c.store, s.id)))),
   revert: (steps, by) => steps.map((s) => reverted(c, s, by)),
   report: (ids) => ids.map((id) => reported(c, id)).filter(Boolean),
@@ -309,10 +310,8 @@ const tookIt = (c, id, pkg) => [...c.store.registry().filter((r) => r.id === id)
 
 function reverted(c, step, by) {
   if (tookIt(c, step.id, by.package)) return { id: step.id, kept: "it was registered here since, so what becomes of it is a person's to say in Orbit Control" };
-  return leftAlone(draftOf(c.store, step.id), step) ?? putBack(c, step);
+  return putBackDraft(c.store, step.id, { image: step.image, after: step.after });
 }
-
-const putBack = (c, step) => ((back) => (back.kept ? back : { id: step.id, reverted: true }))(putBackDraft(c.store, step.id, { image: step.image, after: step.after }));
 
 // The draft as it LANDED, held to the whole contract here once more, and what it waits for.
 function reported(c, id) {

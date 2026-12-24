@@ -32,7 +32,7 @@ test("instruction-only and project-scoped: no machine scope, statuses in an exte
   assert.deepEqual(STATUSES.filter((s) => s.offered).map((s) => s.id), ["active"]);
 });
 
-const LEAVES = ["../errors.mjs", "../hash.mjs", "../scrub.mjs", "../printable.mjs", "../portable.mjs", "../learn/args.mjs", "../store/atomic.mjs", "../store/lock.mjs", "../project/boundary.mjs", "node:path"];
+const LEAVES = ["../errors.mjs", "../hash.mjs", "../scrub.mjs", "../printable.mjs", "../portable.mjs", "../learn/args.mjs", "../store/atomic.mjs", "../store/lock.mjs", "../project/boundary.mjs", "node:crypto", "node:path"];
 
 test("src/skill-factory imports only leaves and itself; it decides no opportunity and names no product", () => {
   for (const file of walk("src/skill-factory")) {

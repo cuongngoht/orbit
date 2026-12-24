@@ -210,7 +210,7 @@ test("the attempts a draft spent stay counted whatever becomes of its text; what
 test("35: taken back, the draft that stood there stands there again to the letter — or none does", async (t) => {
   const { root, f } = world(t);
   const first = arrive(f);
-  assert.equal(putBackDraft(f.store, PLAYBOOK_ID, { image: null, after: first.after }).after, null);
+  assert.deepEqual(putBackDraft(f.store, PLAYBOOK_ID, { image: null, after: first.after }), { id: PLAYBOOK_ID, reverted: true });
   assert.deepEqual([draftOf(f.store, PLAYBOOK_ID), drafts(root)], [null, []]);
   await written(f);
   const image = draftOf(f.store, PLAYBOOK_ID);
@@ -274,6 +274,55 @@ test("33: whenever a session dies while a first draft lands, the whole of it is 
     assert.deepEqual(drafts(root), textOf(f.store) === null ? [] : [PLAYBOOK_ID], `after ${n} write(s)`);
   });
   assert.equal(seen.size, 2);
+});
+
+test("33, 35: a draft that a dying session was putting back is put back by the next one, and never taken for one somebody changed", async (t) => {
+  let n = 0;
+  for (let died = true; died; n += 1) {
+    const w = world(t);
+    await written(w.f);
+    const image = draftOf(w.f.store, PLAYBOOK_ID);
+    const { after } = arrive(w.f);
+    const { io, at } = dyingAt(n);
+    try { died = !putBackDraft(w.opened(io).store, PLAYBOOK_ID, { image, after }); }
+    catch { assert.equal(at.left, 0); }
+    rmSync(join(w.root, "generated-skills", ".lock"), { recursive: true, force: true });
+    assert.deepEqual(putBackDraft(w.f.store, PLAYBOOK_ID, { image, after }), { id: PLAYBOOK_ID, reverted: true }, `after ${n} write(s)`);
+    assert.deepEqual([draftOf(w.f.store, PLAYBOOK_ID), drafts(w.root)], [image, [PLAYBOOK_ID]], `after ${n} write(s)`);
+  }
+  assert.ok(n > 6, `only ${n} moments were tried`);
+});
+
+// A session that sleeps through its own lock: just before its n-th write another one takes the lock for a dead one's, and
+// does all it came to do.
+function asleepAt(n, another) {
+  const [io, at] = [realIo(), { left: n }];
+  const once = (name) => (...args) => {
+    at.left -= 1;
+    if (at.left === -1) another();
+    return io[name](...args);
+  };
+  return { io: { ...io, sleep: () => {}, backoff: [0], ...Object.fromEntries(WRITES.map((name) => [name, once(name)])) }, at };
+}
+
+test("34: a session that wakes after another has gone on without it puts nothing in place that is not whole", (t) => {
+  const mine = { files: ["SKILL.md", "notes.md", "terms.md"].map((name) => ({ name, text: name === "SKILL.md" ? THEIRS : `# ${name}\n` })) };
+  const seen = new Set();
+  let n = 0;
+  for (let slept = true; slept; n += 1) {
+    const w = world(t);
+    const [asked, others] = [arriving(w.f.store, mine), arriving(w.f.store)];
+    const { io, at } = asleepAt(n, () => (rmSync(join(w.root, "generated-skills", ".lock"), { recursive: true, force: true }), importDraft(w.f.store, PLAYBOOK_ID, others)));
+    try { importDraft(w.opened(io).store, PLAYBOOK_ID, asked); }
+    catch (e) { assert.equal(e.constructor.name, "Blocked", e.stack); }
+    slept = at.left < 0;
+    nextSession(w);
+    const stands = [asked, others].findIndex((d) => revisionOf(arrivingDraft(d)) === revisionOf(draftOf(w.f.store, PLAYBOOK_ID)));
+    assert.notEqual(stands, -1, `asleep before write ${n + 1}: ${draftOf(w.f.store, PLAYBOOK_ID)?.files.map((x) => x.name)}`);
+    assert.deepEqual(drafts(w.root), [PLAYBOOK_ID], `asleep before write ${n + 1}`);
+    seen.add(stands);
+  }
+  assert.ok(n > 8 && seen.size === 2, `${n} moments, ${seen.size} outcome(s)`);
 });
 
 const putBackOverADraft = async ({ f }) => {

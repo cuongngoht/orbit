@@ -19,8 +19,8 @@
 //              revert(steps, by)     -> { id, reverted } or { id, kept }: only while it is still at `after`
 //   about one  idOf(value) · label(value) · paths(value) · needs(value) · has(id)
 //
-// Optional: `recover(ids)` (an owner that journals a write before it makes it finishes one that was cut short between
-// the two, before a batch that was cut short is read back), `bound` (-> { most, held }: how many records its room takes,
+// Optional: `recover(ids)` (an owner whose write is more than one step settles one that was cut short between two of
+// them, before a batch that was cut short is read back; its `revert` settles its own), `bound` (-> { most, held }: how many records its room takes,
 // so an import that would not fit is refused before any of it is written), `reasons` (its own words for what stays
 // behind), `under` (the category it is asked for with), `projectFree` (its records belong to no project, so one asked
 // for by name may cross), `offers(value)` (what a record is good for to another, in the words of src/transfer/graph.mjs),

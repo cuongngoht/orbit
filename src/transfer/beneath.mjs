@@ -16,10 +16,7 @@
 // both the same way; so an owner is asked nothing, and a record somebody here has touched in between is nobody's to take.
 import { groupedBy } from "../grouped.mjs";
 import { leastFirst, remembered } from "../portable.mjs";
-import { nthOf, outcomesOf, stageOf } from "./journal.mjs";
-
-// Where an import stands among the others. Two sessions of which one slept through its lock may be counted alike.
-const placeOf = (id, fold) => `${String(nthOf(fold)).padStart(16, "0")} ${id}`;
+import { outcomesOf, placeOf, stageOf } from "./journal.mjs";
 
 // A journal in another engine's shape says nothing here.
 function readIn(t, id) {

@@ -9,7 +9,7 @@
 import { leastFirst } from "../portable.mjs";
 import { groupedBy } from "../grouped.mjs";
 import { unknown, waysOut } from "./apply.mjs";
-import { outcomesOf, stageOf } from "./journal.mjs";
+import { outcomesOf, placeOf, stageOf } from "./journal.mjs";
 import { forReview, passedOver } from "./plan.mjs";
 import { ACTIONS, TRANSFER } from "./vocab.mjs";
 
@@ -19,7 +19,10 @@ const total = (counts) => Object.values(counts ?? {}).reduce((n, count) => n + c
 // only somebody's guess.
 const readable = (stage) => stage.on !== null;
 
-export const historyOf = (t) => ({ transfers: t.list().map((id) => ((fold) => rowOf(id, fold, stageOf(fold)))(t.fold(id))).sort(leastFirst((r) => `${r.at ?? ""} ${r.id}`)) });
+export function historyOf(t) {
+  const all = t.list().map((id) => ({ id, fold: t.fold(id) })).sort(leastFirst((x) => placeOf(x.id, x.fold)));
+  return { transfers: all.map(({ id, fold }) => rowOf(id, fold, stageOf(fold))) };
+}
 
 const rowOf = (id, fold, stage) => ({ id, stage: stage.name, says: stage.says, at: fold.first?.at ?? null, ...(readable(stage) ? { package: fold.first.package, open: stage.open, records: RECORDS[fold.first.kind](fold) } : {}) });
 

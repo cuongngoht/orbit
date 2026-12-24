@@ -23,7 +23,7 @@ import { moveRetried } from "../store/atomic.mjs";
 import { checkedId } from "../store/id.mjs";
 import { appendLine } from "../store/lines.mjs";
 import { withLock } from "../store/lock.mjs";
-import { foldOf, isLine, stageOf } from "./journal.mjs";
+import { foldOf, isLine, nthOf, stageOf } from "./journal.mjs";
 import { openPackage } from "./package.mjs";
 import { EXTENSION, FLUSHED, JOURNAL_SCHEMA, LINES } from "./vocab.mjs";
 
@@ -120,10 +120,19 @@ function quietly(clears) {
 function made(c, id, { kind, record, files }) {
   const dir = c.making(id);
   const held = Object.entries(files).map(([name, content]) => staged(c, join(dir, FILES[name]), TEXT[name](content)));
-  const { line, bytes } = appended(c, join(dir, FILES.journal), kind, { schema: JOURNAL_SCHEMA, ...record });
+  const { line, bytes } = appended(c, join(dir, FILES.journal), kind, { schema: JOURNAL_SCHEMA, nth: nextIn(c), ...record });
   placed(c, id, { held, size: bytes });
   return readOf([line], { lost: 0, size: bytes });
 }
+
+// The how-manieth transfer of this project it is, counted while nobody else begins one. Which one another was is in its
+// journal's first line, and that is all that is read for this: an import's journal is as long as what it brought, and its
+// first line is as long as what was asked for.
+const nextIn = (c) => 1 + idsIn(c).reduce((most, id) => Math.max(most, nthOf({ first: firstIn(c, id) })), 0);
+
+const LONGEST = 1024 * 1024;
+
+const firstIn = (c, id) => parsed((c.io.readFrom(c.journal(id), 0, LONGEST)?.buffer ?? "").toString("utf8").split("\n")[0]);
 
 const TEXT = { staged: (text) => text, plan: (rows) => `${JSON.stringify({ schema: PLAN_SCHEMA, rows })}\n` };
 

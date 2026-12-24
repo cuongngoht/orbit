@@ -974,17 +974,21 @@ test("whoever has only the file is told which transfers it was already part of, 
   assert.match(says, new RegExp(`BEFORE +${second} · begun 2026-12-23 12:00 UTC · imported\\n +${first} · begun 2026-12-23 09:00 UTC · taken back`));
 });
 
-test("`history` is every transfer in the order they were begun, and says when there is none", async () => {
-  const disk = diskOf();
-  assert.match((await asked(commandWorld(disk), "history")).says, /none yet: nothing was exported from this project, or imported into it/);
-  given(disk);
-  const at = (now) => ({ ...disk, now: () => now });
-  await asked(commandWorld(disk, { io: at("2026-12-23T09:00:00.000Z") }), "import", FILE, "--apply");
-  await asked(commandWorld(disk, { io: at("2026-12-24T09:00:00.000Z") }), "export", "--all", "--drafts", "--apply");
-  const { answer, says } = await asked(commandWorld(disk), "history");
-  assert.deepEqual(answer.transfers.map((t) => [t.stage, t.at.slice(0, 10), t.records]), [["IMPORTED", "2026-12-23", 7], ["EXPORTED", "2026-12-24", 7]]);
-  assert.match(says, /IMPORTED +pkg-[0-9a-f]{12} +7\n +trf-[0-9a-f]{12} {2}2026-12-24 09:00 +EXPORTED/);
-});
+// Whoever says "undo that last import" is answered with the last of this list. So what a clock said is shown and orders
+// nothing: it is set back between two of them, or was a day ahead until somebody noticed.
+for (const [first, then] of [["2026-12-23", "2026-12-24"], ["2026-12-24", "2026-12-23"]]) {
+  test(`\`history\` is every transfer in the order they were begun, one on ${first} and the next on ${then}, and says when there is none`, async () => {
+    const disk = diskOf();
+    assert.match((await asked(commandWorld(disk), "history")).says, /none yet: nothing was exported from this project, or imported into it/);
+    given(disk);
+    const on = (day) => commandWorld(disk, { io: { ...disk, now: () => `${day}T09:00:00.000Z` } });
+    await asked(on(first), "import", FILE, "--apply");
+    await asked(on(then), "export", "--all", "--drafts", "--apply");
+    const { answer, says } = await asked(commandWorld(disk), "history");
+    assert.deepEqual(answer.transfers.map((t) => [t.stage, t.at.slice(0, 10), t.records]), [["IMPORTED", first, 7], ["EXPORTED", then, 7]]);
+    assert.match(says, new RegExp(`IMPORTED +pkg-[0-9a-f]{12} +7\\n +trf-[0-9a-f]{12} {2}${then} 09:00 +EXPORTED`));
+  });
+}
 
 test("40: nothing of what a machine or a person is ever leaves: its registry, its journals, its decisions, its settings", async () => {
   const disk = taught();

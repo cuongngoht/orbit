@@ -4,7 +4,11 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { circlesOf, graphOf, requiresOf, widened } from "../src/transfer/graph.mjs";
 import { CONTRACT, providersOf } from "../src/transfer/providers.mjs";
+import { factId } from "../src/architecture/model.mjs";
+import { claimId } from "../src/knowledge/model.mjs";
+import { GOOD, manifestFor } from "./fakes/playbook.mjs";
 import { packed, planFor, sent } from "./fakes/transfer.mjs";
+import { diskOf, ownersOn } from "./fakes/transfer-world.mjs";
 
 const cap = (id, more = {}) => ({ kind: "capability", id, ...more });
 
@@ -53,6 +57,21 @@ test("a version somebody named is the one that goes, whatever else of the whole 
   const whole = [part("skills", [{ id: "s-1", version: "0.2.0" }, { id: "s-2" }])];
   const [skills] = widened([{ provider: whole[0].provider, entries: [pinned] }], whole);
   assert.deepEqual(skills.entries, [pinned]);
+});
+
+// The relations a transfer knows, said by the owners themselves: a fact and a claim stand on evidence, a claim is about
+// something, a gap and a playbook need a capability, a gap has its reasons, and a playbook is what another's need may meet.
+test("07: each owner says what its record stands on and what it is good for, in the words that join them", () => {
+  const { providers } = ownersOn(diskOf());
+  const said = (category, value) => ((p) => [p.needs(value).map((n) => `${n.optional ? "optional " : ""}${n.kind} ${n.id}`), (p.offers?.(value) ?? []).map((o) => `${o.kind} ${o.id}`)])(providers.find((p) => p.category === category));
+  const about = { subject: "order.place", relation: "causes", object: "stock.reserved", context: {}, evidence: ["src/orders/place.mjs"], source: "repository", strength: "observed" };
+  const node = (key) => `record ${factId({ kind: "node", key })}`;
+  assert.deepEqual(said("architecture", { kind: "module", key: "src/orders", statement: "Orders", scope: ["src/orders"], evidence: ["src/orders/place.mjs"] }), [["evidence src/orders/place.mjs"], ["subject orders"]]);
+  assert.deepEqual(said("architecture", { kind: "edge", key: "x", from: "orders", to: "stock", evidence: ["src/orders/place.mjs"] }), [["evidence src/orders/place.mjs", node("orders"), node("stock")], []]);
+  assert.deepEqual(said("knowledge", about), [["subject order.place", "evidence src/orders/place.mjs"], []]);
+  assert.deepEqual(said("gaps", { capability: "stock.view.read", needs: [{ subject: "order.place", because: [claimId(about)] }] }), [["capability stock.view.read", `record ${claimId(about)}`], []]);
+  assert.deepEqual(said("skills", { manifest: { ...manifestFor(), needs: ["project.context"], optional: ["mail.send"] }, files: [{ name: "SKILL.md", text: GOOD }] }), [["capability project.context", "optional capability mail.send"], ["capability release.checklist.verification"]]);
+  assert.deepEqual(said("engineering", { evidence: ["src/orders/place.mjs"], scope: ["src/orders"] }), [["evidence src/orders", "evidence src/orders/place.mjs"], []]);
 });
 
 // ---- what the other machine brings ------------------------------------------------------------------------------------------

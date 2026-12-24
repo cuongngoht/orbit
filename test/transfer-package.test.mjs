@@ -151,7 +151,8 @@ test("malformed JSON, bytes that are not text, and a nest too deep to walk are r
 });
 
 test("brackets inside a string are text, not nesting, however its quotes are escaped", () => {
-  const quoted = doc({ categories: { architecture: { schemaVersion: 1, entries: [fact(1, `${"[".repeat(500)} \\" \\\\ "`)] } } });
+  const nest = "[".repeat(500);
+  const quoted = doc({ categories: { architecture: { schemaVersion: 1, entries: [fact(1, `${nest} \\" ${nest} \\\\ " ${nest}`), fact(2, `${nest} " ${nest}`)] } } });
   assert.equal(opened(packageText(quoted)).packageId, quoted.packageId);
 });
 

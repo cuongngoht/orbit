@@ -37,9 +37,12 @@ async function leaving(world, { asked }) {
 
 // ---- what there is -----------------------------------------------------------------------------------------------------
 
+const WHOLE = [{ run: `${TRANSFER} export --all`, says: "shows what one package of all of it would be, and writes nothing" }];
+
 export async function listing(world, request) {
   const x = await leaving(world, request);
-  return { project: projectOf(x.here), categories: partsOf(x, request.asked.only ? recordsOf : () => ({})), unreadable: x.unreadable, never: NEVER, next: [{ run: `${TRANSFER} export --all`, says: "shows what one package of all of it would be, and writes nothing" }] };
+  const categories = partsOf(x, request.asked.only ? recordsOf : () => ({}));
+  return { project: projectOf(x.here), categories, unreadable: x.unreadable, never: NEVER, next: categories.some((c) => c.leaves) ? WHOLE : [] };
 }
 
 const partsOf = (x, more = () => ({})) => x.providers.filter((p) => Object.hasOwn(x.found.categories, p.category)).map((provider) => partOf(provider, x.found, more));

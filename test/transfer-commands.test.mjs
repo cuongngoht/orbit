@@ -754,6 +754,9 @@ test("each answer is made of these parts, in this order, and of no other", async
   const [{ id }] = (await asked(stopped, "history")).answer.transfers;
   await holds(stopped, ["status", id], "IMPORTING · PACKAGE · STRATEGY · WROTE · CUT SHORT · NOT REACHED · NEXT");
   await holds(stopped, ["import", FILE, "--apply"], "IMPORTED · PACKAGE · STRATEGY · WROTE · DRAFTS · RESUMED · NEXT");
+  const bare = commandWorld(diskOf());
+  await holds(bare, ["list"], "PROJECT · IDENTITY · HERE · NEVER");
+  await holds(bare, ["export", "--all"], "NOTHING · PROJECT · IDENTITY · LEAVES · NEVER");
 });
 
 test("a checkout on no branch, or with nothing committed yet, is said for what it is", async () => {
@@ -785,6 +788,17 @@ test("35, 36: taking an import back says what went, and what stays because someb
   assert.equal(bytes(disk), before);
   assert.equal((await refusal(world, "rollback", "trf-000000000000")).code, "TRANSFER_UNKNOWN");
   assert.doesNotMatch((await refusal(world, "status", "not an id; rm -rf ~")).says, /rm -rf/);
+});
+
+test("35, 36: a record that stays is named by its id where the plan that knew its words is gone", async () => {
+  const disk = diskOf();
+  given(disk);
+  const world = commandWorld(disk);
+  const { id } = (await asked(world, "import", FILE, "--apply")).answer.transfer;
+  ownersOn(disk).arch.save(makeFact(module("orders", "read here since"), { now: () => "2026-12-23T10:00:00.000Z", status: "fresh" }));
+  disk.write(`/store/transfers/${id}/plan.json`, "{ torn");
+  const { says } = await asked(world, "rollback", id);
+  assert.match(says, new RegExp(`STILL HERE +Architecture facts: 1\\n +${makeFact(module("orders", ""), {}).id}\\n +it was changed here after the import`));
 });
 
 // Somebody who takes the first of two back is told what stays, and somebody who takes the second back too has a right to

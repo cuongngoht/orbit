@@ -11,6 +11,8 @@ import { documented, headerOf } from "../src/trace/commands.mjs";
 import { COMMANDS, COMMAND_NAMES } from "../src/transfer/index.mjs";
 import { CONTRACT } from "../src/transfer/providers.mjs";
 import { TAKES } from "../src/transfer/request.mjs";
+import { STATES } from "../src/portable.mjs";
+import { COLUMNS } from "../src/transfer/vocab.mjs";
 
 const walk = (dir) => (existsSync(dir) ? readdirSync(dir) : []).flatMap((n) => (statSync(join(dir, n)).isDirectory() ? (n === "node_modules" ? [] : walk(join(dir, n))) : n.endsWith(".mjs") ? [join(dir, n)] : []));
 const code = (file) => readFileSync(file, "utf8").split("\n").filter((l) => !l.trim().startsWith("//")).join("\n");
@@ -64,6 +66,10 @@ test("every command is documented, takes exactly the words it says it takes, and
 test("every member of the contract is said where a new category's author will look", () => {
   const header = readFileSync("src/transfer/providers.mjs", "utf8").split("\nexport")[0];
   for (const member of CONTRACT) assert.match(header, new RegExp(`\\b${member}\\b`), member);
+});
+
+test("every state a record can be in is counted in one column of a comparison and in no other, so a row adds up", () => {
+  assert.deepEqual(COLUMNS.flatMap((c) => c.states).sort(), STATES.map((s) => s.name).sort());
 });
 
 test("what the engine asks of an owner outright is in the contract, so an owner without it is refused before anything begins", () => {

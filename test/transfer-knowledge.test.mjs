@@ -570,10 +570,10 @@ test("whether it is a gap HERE is this machine's to say: provided, it no longer 
 
 test("14: what a person here decided about a gap stands, whatever the package adds and whichever way it is asked", () => {
   const more = sent(packed(withGap({ claims: [PLACED] }, [gapOf([need(), need({ proves: { subject: "order.cancel" } })])]).providers));
-  for (const action of ["defer", "accept", "ignore"]) {
+  for (const [action, state] of [["defer", "deferred"], ["accept", "accepted"], ["ignore", "ignored"]]) {
     const b = withGap({ host: "laptop-z", claims: [PLACED] }, [gapOf()], (d) => decided(d, action, { at: day("21"), reason: "ours to say" }));
     const was = contents(b);
-    for (const strategy of ["preserve-local", "skip", "merge", "replace"]) assert.deepEqual(rowsOf(brought(b.providers, more, { strategy }).plan, "gaps").map((r) => [r.state, r.action]), [["LOCAL_NEWER", null]], `${action} ${strategy}`);
+    for (const strategy of ["preserve-local", "skip", "merge", "replace"]) assert.deepEqual(rowsOf(brought(b.providers, more, { strategy }).plan, "gaps").map((r) => [r.state, r.action, r.here]), [["LOCAL_NEWER", null, state]], `${action} ${strategy}`);
     assert.equal(contents(b), was, action);
   }
 });

@@ -91,6 +91,8 @@ test("records that wait for each other are said together, and a chain that ends 
   assert.deepEqual(circles([{ id: "a", needs: [cap("a.x")], offers: [cap("a.x")] }]), [["a"]], "one that waits for itself is one too");
   assert.deepEqual(circles([{ id: "a", needs: [cap("b.x")], offers: [cap("a.x")] }, { id: "b", needs: [cap("a.x", {})], offers: [cap("b.x")] }, { id: "d", needs: [cap("e.x")], offers: [cap("d.x")] }, { id: "e", needs: [cap("d.x")], offers: [cap("e.x")] }]).sort(), [["a", "b"], ["d", "e"]]);
   assert.deepEqual(circlesOf(graphOf([part("architecture", [{ id: "n-1", needs: [rec("architecture", "n-2")] }, { id: "n-2", needs: [rec("architecture", "n-1")] }])])), [[{ category: "architecture", id: "n-1" }, { category: "architecture", id: "n-2" }]]);
+  const about = [part("architecture", [{ id: "a-ledger", needs: [rec("knowledge", "k-1")], offers: [{ kind: "subject", id: "ledger" }] }]), part("knowledge", [{ id: "k-1", needs: [{ kind: "subject", id: "ledger" }] }])];
+  assert.deepEqual(circlesOf(graphOf(about)), [], "what only describes the thing a record is about is nothing it waits for");
 });
 
 test("a record called what a need is called is still a record, and is asked for as nothing else", () => {

@@ -244,6 +244,29 @@ test("09, 11, 13, 27 to 30: on a machine that has worked on another branch, what
   assert.equal(facts(w.b), before, "nothing the package says of the same thing took its place");
 });
 
+// What makes two claims rivals is a word of the vocabulary that ships with Orbit: nobody here has declared one.
+test("13: two machines that name different things for one part are told so, and both stand only where a person asks for both", async (t) => {
+  const w = twoMachines();
+  t.after(w.remove);
+  const says = (machine, object) => {
+    const file = join(machine.home, "claim.jsonl");
+    writeFileSync(file, JSON.stringify({ subject: "invoice", relation: "implemented-by", object, because: "read where it is written", source: "repository", strength: "observed", evidence: ["src/billing/invoice.mjs"], scope: ["src/billing"] }));
+    assert.equal(machine.cli("knowledge", ["record", file]).status, 0);
+  };
+  says(w.a, "billing.invoice");
+  says(w.b, "orders.create");
+  const { path } = answered(w.a, "export", "--only=knowledge", `--output=${w.room}`, "--apply");
+  const [row, ...others] = answered(w.b, "import", path).rows;
+  assert.deepEqual([others, row.state, row.action, row.here], [[], "CONFLICT", null, "invoice implemented-by orders.create (everywhere)"]);
+  const asked = () => w.b.cli("knowledge", ["claims", "--subject=invoice"]).stdout;
+  const mine = asked();
+  assert.match(mine, /orders\.create/);
+  assert.equal(answered(w.b, "import", path, "--apply").state, "UNCHANGED");
+  assert.equal(asked(), mine);
+  assert.equal(answered(w.b, "import", path, "--strategy=merge", "--apply").state, "IMPORTED");
+  assert.match(asked(), /orders\.create[^]*billing\.invoice/, "what this machine says comes first, and the other is named beside it");
+});
+
 test("26 and forks: whose project a file is about is asked of the repositories themselves", async (t) => {
   const w = twoMachines();
   t.after(w.remove);

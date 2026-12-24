@@ -144,7 +144,9 @@ test("a record listed twice, or out of order, is refused: one content has one or
 test("malformed JSON, bytes that are not text, and a nest too deep to walk are refused before anything reads them", () => {
   refusedWith("PACKAGE_NOT_JSON", "{ truncated");
   refusedWith("PACKAGE_TOO_DEEP", "[".repeat(5_000_000));
-  refusedWith("PACKAGE_TOO_DEEP", `{"a":${"[".repeat(LIMITS.depth + 1)}${"]".repeat(LIMITS.depth + 1)}}`);
+  const nested = (deep) => `${"[".repeat(deep)}${"]".repeat(deep)}`;
+  refusedWith("PACKAGE_TOO_DEEP", nested(LIMITS.depth + 1));
+  assert.throws(() => opened(nested(LIMITS.depth)), (e) => e.code !== "PACKAGE_TOO_DEEP", "at the limit it is read, and refused for what it is");
   const file = join(temp, "bytes.orbit");
   writeFileSync(file, Buffer.from([0x7b, 0xff, 0xfe, 0x7d]));
   assert.throws(() => openPackage(realIo(), file), (e) => e instanceof Refused && e.code === "PACKAGE_NOT_TEXT");

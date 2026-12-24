@@ -119,7 +119,7 @@ test("06: one is asked for by its id, by a version somebody pinned, or by what i
   const [older] = ask({ skills: [first.pin] });
   assert.deepEqual([older.id, older.origin.version, older.value.files[0].text.includes("Never mark a row")], [PLAYBOOK_ID, first.version, true]);
   assert.deepEqual(ask({ skills: [PLAYBOOK_ID, "two-other-check"] }).length, 2);
-  assert.throws(() => ask({ skills: ["nobody-wrote-this"] }), (e) => e.code === "SKILL_UNKNOWN" && /nobody-wrote-this/.test(e.message));
+  for (const nobodys of ["nobody-wrote-this", `${PLAYBOOK_ID}:9.9.9:deadbeef`]) assert.throws(() => ask({ skills: [nobodys] }), (e) => e.code === "SKILL_UNKNOWN" && e.message.includes(nobodys));
   assert.throws(() => ask({ skills: ["\u001b[2J../etc"] }), (e) => e.code === "SKILL_UNKNOWN" && !e.message.includes("\u001b") && !e.message.includes("etc"));
 });
 

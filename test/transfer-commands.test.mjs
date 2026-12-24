@@ -2,7 +2,7 @@
 // it refuses, and that a look -- whatever it is a look at -- leaves every byte where it was. What a terminal and real
 // repositories add to that is test/transfer-e2e.test.mjs.
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -181,7 +181,8 @@ test("exporting the same again writes nothing, whenever it is done and whichever
 });
 
 test("a file goes only where a person could mean, never into a repository and never over anything", async (t) => {
-  const [disk, dir] = [taught(), mkdtempSync(join(tmpdir(), "orbit-transfer-"))];
+  // By its real name: a Mac's temporary folder is reached through a link, and the disk in memory knows of none.
+  const [disk, dir] = [taught(), realpathSync(mkdtempSync(join(tmpdir(), "orbit-transfer-")))];
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   mkdirSync(join(dir, "checkout", ".git"), { recursive: true });
   for (const d of ["/out", dir, join(dir, "checkout"), join(dir, "checkout", "docs")]) disk.ensureDir(d);

@@ -4,6 +4,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { createKnowledgeParts } from "../src/extensions/knowledge-parts.mjs";
 import { MAX_NEEDS, MAX_SUBJECTS, MAX_VISITS, derive } from "../src/knowledge/derive.mjs";
+import { targets } from "../src/knowledge/host-memory.mjs";
 import { ingest, MAX_CLAIMS } from "../src/knowledge/ingest.mjs";
 import { interpreted, MAX_INTERPRETED_NEEDS } from "../src/knowledge/interpreters.mjs";
 import { MAX_NEEDS as KEPT_NEEDS, MAX_OPPORTUNITIES, discovered, opportunityId, settle } from "../src/knowledge/opportunities.mjs";
@@ -107,6 +108,19 @@ test("a task starts from what this machine knows it names, or changed, before wh
 test("one thing needed for two reasons is as strong as the better of them, whichever was found last", () => {
   const twice = [own({ relation: "proved-by", object: "order.read" }), theirs({ relation: "proved-by", object: "order.read" })];
   for (const claims of [twice, [...twice].reverse()]) assert.deepEqual(derive(claims, asking("order"), PARTS).needs.map((n) => [n.capability, n.tier]), [["order.read", "source"]]);
+});
+
+test("what nothing can observe is laid to this machine's own claim where one leads to it, whichever was walked first", () => {
+  const [mine, brought] = [own({ relation: "causes", object: "mail" }), theirs({ subject: "invoice", relation: "causes", object: "mail" })];
+  const ask = asking("order invoice");
+  for (const claims of [[mine, brought], [brought, mine]]) assert.deepEqual(derive(claims, ask, PARTS).unobservable, [{ consequence: "mail", subject: "order", because: [mine.id] }]);
+  assert.deepEqual(derive([brought], ask, PARTS).unobservable.map((u) => u.subject), ["invoice"], "and to the package's where only that one does");
+});
+
+test("what a host's hint points at is what this machine knows of before what a package does", () => {
+  const brought = Array.from({ length: 60 }, (_, i) => theirs({ subject: `far${i}`, object: `far${i}` }));
+  const hint = { tokens: tokens(`order ledger ${brought.map((c) => c.subject).join(" ")}`), paths: [] };
+  assert.deepEqual(targets([hint], [...brought, own({})]).subjects.slice(0, 2), ["order", "ledger"]);
 });
 
 test("what an extension reads out of a package's claims is cut before what it reads out of ours", () => {

@@ -49,6 +49,7 @@
 import { carriedIn, disputed, established } from "../memory/carried.mjs";
 import { NO_SUPPORT, counted, settled, supportOf } from "../memory/support.mjs";
 import { isImported } from "../portable.mjs";
+import { worded } from "./model.mjs";
 import { claimableByObserver } from "./vocab.mjs";
 import { credited } from "../memory/evidence.mjs";
 
@@ -84,7 +85,7 @@ const RULES = [
     outcome: "localize",
     credits: true,
     when: (c, existing) => isImported(existing),
-    result: (c, existing) => fresh("localize", { ...c, unknowns: [...(c.unknowns ?? []), ...worded(c, existing)] }, disputed(existing)),
+    result: (c, existing) => fresh("localize", { ...c, unknowns: [...(c.unknowns ?? []), ...saidThere(c, existing)] }, disputed(existing)),
   },
   {
     outcome: "adopt",
@@ -124,9 +125,12 @@ function fresh(outcome, c, standing) {
   return { outcome, fact, finding: null };
 }
 
+// The sentence, in the words it comes to today: one an earlier release kept over several lines is that sentence still.
+const says = (fact) => worded(fact).statement;
+
 // One subject has one fact, so what the other machine had said of it in other words is not kept as one: it is said on
 // the fact that takes its place, as what nothing here has settled.
-const worded = (c, existing) => (c.statement === existing.statement ? [] : [`on the machine it was first imported from this read "${existing.statement}" (${existing.origin.strength} there) — nothing here has settled which wording holds`]);
+const saidThere = (c, existing) => (says(c) === says(existing) ? [] : [`on the machine it was first imported from this read "${existing.statement}" (${existing.origin.strength} there) — nothing here has settled which wording holds`]);
 
 // A strength only a person may set is dated to that person's record.
 const adoption = (fact, seenBy) => (claimableByObserver(fact.strength) ? {} : { adoptedBy: seenBy });
@@ -154,7 +158,7 @@ function adopted(c, existing) {
   return { ...base, fact: { ...base.fact, strength: c.strength, adoptedBy: c.seenBy, ...gate } };
 }
 
-const restated = (existing, c) => (c.statement && c.statement !== existing.statement ? { kind: "engineering-restated", factId: existing.id, candidateKey: c.key, say: `an observation about "${c.key}" words it differently from ${existing.id} — the recorded statement is kept; a person decides whether the new wording is better` } : null);
+const restated = (existing, c) => (c.statement && says(c) !== says(existing) ? { kind: "engineering-restated", factId: existing.id, candidateKey: c.key, say: `an observation about "${c.key}" words it differently from ${existing.id} — the recorded statement is kept; a person decides whether the new wording is better` } : null);
 
 const sameEvidence = (a, b) => (a ?? []).length === (b ?? []).length && union(a, b).length === (a ?? []).length;
 

@@ -92,9 +92,10 @@ test("the sentence this machine makes of its own counts stays here; what somebod
   assert.deepEqual(said, { "stock.reserved": undefined, "mail.sent": "read in the handler" });
 });
 
-test("why a claim holds is said on one line from now on, and one kept from before over several still leaves", () => {
+test("why a claim holds is said on one line from now on, in the store and in its journal, and one kept from before over several still leaves", () => {
   const a = computer({ claims: [claim({ because: "read in\n  the handler", unknowns: ["what of\r\na refund"] })] });
   assert.deepEqual([here(a, PLACED).because, here(a, PLACED).unknowns], ["read in the handler", ["what of a refund"]]);
+  assert.deepEqual(a.know.journalLines().map((l) => [l.candidate.because, l.result.because]), [["read in the handler", "read in the handler"]], "its journal says it as the store does");
   a.know.save({ ...here(a, PLACED), because: "read in\nthe handler" });
   const doc = packed(a.providers);
   assert.deepEqual([doc.left, doc.categories.knowledge.entries[0].value.because], [[], "read in the handler"]);

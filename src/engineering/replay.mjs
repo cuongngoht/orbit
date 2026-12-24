@@ -13,6 +13,7 @@ import { JOURNAL_VERSION } from "../memory/journal.mjs";
 // never the stamps (`at`, `commit`, `fingerprint`, `status`), which belong to the
 // moment of recording and to freshness, not to the evidence.
 import { Refused } from "../errors.mjs";
+import { worded } from "./model.mjs";
 import { reconcile } from "./reconcile.mjs";
 
 export const JUDGED = ["kind", "key", "statement", "scope", "evidence", "strength", "confidence", "enforcedBy"];
@@ -31,7 +32,8 @@ function applied(facts, line) {
 }
 
 // One row per fact on either side: same, differs (and in what), not journaled,
-// or journaled but missing from the store.
+// or journaled but missing from the store. In the words each comes to today: a
+// sentence an earlier release kept over several lines is that sentence still.
 export function compared(stored, lines) {
   const derived = replayed(lines);
   const ids = [...new Set([...stored.map((f) => f.id), ...derived.keys()])];
@@ -51,7 +53,9 @@ function verdict(id, stored, derived) {
   return { id, state: row.state, say: row.say(stored, derived) };
 }
 
-const differences = (stored, derived) => [...JUDGED.filter((k) => JSON.stringify(stored[k]) !== JSON.stringify(derived[k])), ...supportDiff(stored, derived)];
+const differences = (stored, derived) => [...judgedApart(worded(stored), worded(derived)), ...supportDiff(stored, derived)];
+
+const judgedApart = (stored, derived) => JUDGED.filter((k) => JSON.stringify(stored[k]) !== JSON.stringify(derived[k]));
 
 const supportDiff = (stored, derived) => ["sessions", "against"].filter((k) => stored.support?.[k] !== derived.support?.[k]).map((k) => `support.${k}`);
 

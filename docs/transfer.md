@@ -276,8 +276,13 @@ node <plugin-root>/cli/transfer.mjs import <file> --map=<prj-…>
 node <plugin-root>/cli/transfer.mjs import <file> --map=<prj-…> --human --apply --plan=<pln-…>
 ```
 
-The second shows the plan again and asks for its id. An agent cannot do this, with or without the flag: it can read an id,
-and it cannot be a person at a terminal.
+The second shows the plan again and asks for its id. An agent's shell has no terminal, so the line is refused there, and
+the skill has the agent stop and hand it to you.
+
+**That step is meant for you. It is no proof that it was you.** A program that runs under your account, and sets out to,
+can make itself a terminal and type the id it was shown. It can also change the remote your checkout names, and `MATCH` is
+decided by that. So the step keeps this from happening by accident or without a word to you, and what comes in is no more
+trusted for having passed it: it is marked as another machine's word, it starts nothing, and one `rollback` takes it back.
 
 A repository that has no remote on purpose can be recognised by itself all the same. Give it the same id on each machine,
 **before Orbit is first used there** -- a checkout keeps the identity it was first bound to:
@@ -386,9 +391,11 @@ stays in it as history, and a `.bak` beside a file may hold its previous version
   - So it is no reason to skip looking at `list --only=…` before sending a file to somebody. `export --except=<id>` keeps
     back what you find there, and says (STILL NAMED) when something that leaves still speaks of it, as a gap does of the
     claims it came from.
-- **Two things take a person**, at a terminal, reading the plan and typing its id: another identity for the same project,
-  and `--strategy=replace`. Everything else an agent may do, because nothing an import writes is believed, offered or run
-  for having been imported.
+- **Two things ask for a person**, at a terminal, reading the plan and typing its id: another identity for the same project,
+  and `--strategy=replace`. A terminal cannot prove who types ([what that means](#whose-project-is-it)), so nothing here
+  rests on it. Everything else an agent may do. The reason is the same for both: nothing an import writes is believed,
+  offered or run for having been imported. What has to be proved a person's, such as activating a playbook, is done in
+  Orbit Control.
 
 ## The package
 
@@ -472,7 +479,7 @@ A refusal says what is wrong, writes nothing, and where there is a way on it end
 | *there is no Git checkout of one here* | the command was run outside the project | run it inside its checkout |
 | *this package is not about this project, as far as anything here can tell* | it is a fork's, a repository with another address, or another project's: the sentence goes on to say which | run the line it prints, and read [whose project is it](#whose-project-is-it) |
 | *only a person can say that it is* · *only a person decides that* | an identity, or `--strategy=replace` | a person runs the printed line in a terminal of their own |
-| *--human needs a terminal a person is typing in* | an agent's shell is not one, and neither is a pipe | the same |
+| *--human needs a terminal a person is typing in* | an agent's shell has none, and neither has a pipe | the same |
 | *what an import would do here is not what that preview said* | something moved between the preview and the apply | preview again, and read what changed |
 | *an import that did not finish, and nothing else is brought in until it is over* | an earlier import stopped half-way | finish it or take it back: both lines are printed |
 | *the package is not whole* · *not written the way Orbit writes one* | the file changed after it was made: a hand, an editor, a bad copy | copy it again, or export again. A package cannot be repaired by hand |

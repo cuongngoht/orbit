@@ -37,8 +37,9 @@ who approved it, registrations, policies, credentials, sessions, absolute paths.
   or its user stays, whichever way the path is spelled, unless the repository says the name itself. So does one that holds
   something shaped like a credential, a token nobody named included. `docs/transfer.md` says what that search cannot see.
 - **Whose project it is comes first.** The same remote or the same declared id is the same project, whatever the branch,
-  the commit or the folder. Another project is refused. A fork, or a checkout with no remote, takes a person at a
-  terminal who types the plan's id. Playbooks alone may cross, with `--reuse-skills`.
+  the commit or the folder. Another project is refused. A fork, or a checkout with no remote, is asked about at a
+  terminal, where a person reads the plan and types its id: a step meant for a person, and no proof of one, so nothing is
+  trusted for having passed it. Playbooks alone may cross, with `--reuse-skills`.
 - **Finished or taken back, never half.** An import keeps a journal and writes in batches. One cut short is finished by
   asking again; `rollback` takes back what nobody has changed since, and names what it leaves. It needs the journal and no
   other file, and two imports of the same records can be taken back in either order. A gap that was read here off a claim

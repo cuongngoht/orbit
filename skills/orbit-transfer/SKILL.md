@@ -119,8 +119,9 @@ What the columns of COMPARED count, and what happens to such a record:
   the two are one project.
 - **`--strategy=replace`**: the same. Show the preview; the line it ends with is theirs.
 - Their line goes to them whole, to run in a terminal of their own, where it shows the plan and asks them to type its id.
-  Never run a line with `--human`, never add it, and never ask them to paste an id to you: you cannot be the person, and
-  it is refused.
+  Never run a line with `--human`, never add it, never make a terminal to run it in, never point the checkout at another
+  remote so that nobody is asked, and never ask them to paste an id to you. The step is there so that they decide;
+  getting past it would not make it their decision.
 - **It is another project altogether**: the refusal offers `--reuse-skills` and no `--map`. Its architecture and its
   knowledge do not come in, by any flag. Its playbooks may, only when they asked to reuse a skill here.
 - **An import that did not finish** holds up every other. `import <trf-…> --apply` finishes it as it was planned;

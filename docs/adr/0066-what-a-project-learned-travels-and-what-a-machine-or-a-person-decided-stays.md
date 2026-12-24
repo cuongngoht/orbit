@@ -148,6 +148,15 @@ That a project known by another identity is this one, and that the package's wor
 Everything else is autonomous, because a transfer writes only the machine store, and nothing it writes is believed,
 offered or run for having been written. None of the five protected boundaries is crossed.
 
+**A terminal asks for a person; it proves none.** An agent can make a pseudo-terminal and type the id it was shown, and an
+independent review did. It also gave a fork the team's address in that checkout's own Git configuration, and the two
+matched with nobody asked. Neither is closed here, because neither opens anything. Whatever runs as this user already has
+stronger ways in: `architecture record` puts a reading of its own over the same fact, as `certain`, and asks nobody, where
+this leaves another machine's word, as `possible`, that one `rollback` takes back byte for byte. So the two steps keep an
+agent that does as it is told from deciding, and anybody from doing it by accident; nothing is trusted for having passed
+them. What has to be *proved* a person's goes through Orbit Control's door alone: an approval, a protected boundary,
+activating a playbook. `personAct` takes that door already, for the day Control has a page for this.
+
 Registering a playbook that arrived never activates it, even where the machine activates its own by policy
 (`src/skill-factory/policy.mjs`): what a policy trusts is what was drafted here.
 

@@ -602,6 +602,23 @@ test("only a person lets the package's word win over what is here", async () => 
   assert.equal(ownersOn(disk).arch.all()[0].statement, "Orders are placed here", "and what was here comes back when it is taken back");
 });
 
+// A terminal asks for a person and cannot prove one, so nothing may rest on somebody having been there.
+test("what came in through a person's step is no more trusted for it, and a rollback that asks for nobody leaves every room as it was", async () => {
+  const disk = taught();
+  forkedFrom(disk);
+  const world = (opts = {}) => commandWorld(disk, { here: FORK, ...opts });
+  const was = ownersOn(disk).stands();
+  const { answer } = await asked(world({ actor: person((planId) => planId) }), "import", FILE, "--map=prj-bbbbbbbbbbbb", "--strategy=replace", "--human", "--apply");
+  const now = ownersOn(disk).stands();
+  const brought = (room, trusted) => now[room].filter((r) => r.origin).map(trusted);
+  assert.deepEqual([...new Set(brought("facts", (f) => `${f.source} ${f.confidence}`))], ["imported possible"]);
+  assert.deepEqual([...new Set([...brought("claims", (c) => c), ...brought("building", (c) => c)].map((c) => `${c.source} ${c.strength} ${c.support.sessions}`))], ["imported observed 0"]);
+  assert.deepEqual([...new Set([...brought("gaps", (g) => g.state), ...brought("lessons", (l) => l.state)])], ["candidate"]);
+  assert.deepEqual([now.drafts.length, now.registry], [1, was.registry], "a playbook is a draft, and nothing registered it");
+  await asked(world(), "rollback", answer.transfer.id);
+  assert.deepEqual(ownersOn(disk).stands(), was);
+});
+
 test("26: another project's knowledge never comes in, by any flag; its playbooks do, when they are asked for", async () => {
   const disk = diskOf();
   forkedFrom(disk);

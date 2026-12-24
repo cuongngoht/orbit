@@ -7,10 +7,11 @@
 // Whose project it is about is asked before anything else (src/transfer/identity.mjs), and a preview is the whole of an
 // import but its writes: the same rows, decided by the same code, under an id an apply can be held to.
 //
-// Two things only a person decides, and a person proves it by typing the plan's id at a terminal of their own: that a
-// project known by another identity is this one, and that the package's word goes over what is here
-// (src/protected/authorize.mjs personAct). Everything else is anybody's, because nothing an import writes is believed,
-// offered or run for having been imported.
+// Two things are a person's to decide, and are asked for at a terminal, where the plan is shown and its id typed back: that
+// a project known by another identity is this one, and that the package's word goes over what is here
+// (src/protected/authorize.mjs personAct). That asks for a person and proves none -- an agent can make itself a terminal --
+// so nothing rests on it: what it lets in is as unverified as the rest, and one rollback takes it back. Everything else is
+// anybody's, because nothing an import writes is believed, offered or run for having been imported.
 import { personAct } from "../protected/authorize.mjs";
 import { accountOf, shownRow, titled, transfersOf } from "./account.mjs";
 import { goesOn, importedBy, unfinished, unfinishedIn, unknown, unplanned, waysOut } from "./apply.mjs";

@@ -252,7 +252,9 @@ Grouped by subject; every rule binds every change, whichever group it sits in.
   owner's own door: unverified, no session behind it, its `origin` saying where it came from. It never writes over what
   this machine established (`replace` is a person's, `personAct`), and a playbook lands as a draft no path of the engine
   activates (`activationOf`, `src/skill-factory/policy.mjs`). Another project's knowledge never comes in; one that is
-  not certainly this project needs a person to say it is; playbooks alone may cross, asked for by name. A package is
+  not certainly this project needs a person to say it is; playbooks alone may cross, asked for by name. Both of a
+  person's steps are asked for at a terminal, which cannot prove one, so nothing is trusted for having passed them and
+  one rollback takes back what they let in. What a package brought never crowds out what a session here records. A package is
   untrusted input, refused whole for its shape and record by record for its content, the value never printed. A preview
   writes nothing; the same import twice writes nothing; one cut short is finished or taken back; a rollback leaves what
   changed here since (`test/transfer-*.test.mjs`).

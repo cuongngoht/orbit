@@ -34,10 +34,10 @@
 //
 // Strategies: preserve-local (the default) adds what is missing and refreshes only what an earlier import brought · skip
 // adds only what is missing and fresh · merge also keeps what the two sides disagree about, beside each other · review
-// writes nothing and shows every row · replace lets the package's word win, and only a person may ask for it.
+// writes nothing and shows every row · replace lets the package's word win, and is a person's to ask for.
 //
-// Two things need a person at a terminal of their own (--human, who types the plan's id back): an import from a project
-// this one cannot be recognised as (--map), and --strategy=replace.
+// Two things are asked of a person at a terminal of their own (--human, who types the plan's id back): an import from a
+// project this one cannot be recognised as (--map), and --strategy=replace.
 //
 // A package is neither encrypted nor signed: whoever holds the file can read it, and nothing in it is believed for having
 // been imported. Nothing here reaches a network, runs anything out of a package, or registers or activates a playbook.
@@ -77,7 +77,8 @@ async function worldHere() {
   return transferWorld(env, { cwd: process.cwd(), pluginRoot: PLUGIN_ROOT, nativeFactory: await resourceFactory(env), door: "terminal", actor: actorAt });
 }
 
-// What this terminal can establish: only a person at one is shown the plan and types its id back.
+// What this terminal can establish: that it is one, and that what was typed back is the plan's id. Who typed it, it cannot
+// tell (src/transfer/import.mjs).
 async function actorAt(planId, preview) {
   const tty = Boolean(process.stdin.isTTY && process.stdout.isTTY);
   const human = args.includes("--human");

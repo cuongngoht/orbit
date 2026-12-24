@@ -4,7 +4,8 @@
 // The earlier one, taken back first, has to leave such a record alone: what stands there is not what it wrote. When the
 // later one goes too, what IT found there is an import's that is gone, and putting that back would strand it: nothing would
 // ever take it out again, nor bring back what a person had it replace. So what is put back is what stood before the
-// EARLIER one, and so on down for as long as what lies beneath is an import that had to leave it.
+// EARLIER one, and so on down for as long as what lies beneath is an import that is gone. What an import writes carries
+// its mark, so no session here ever wrote the very same: what one that is gone left is never this machine's to have back.
 //
 //   beneath(t, run)            -> (category, outcomes) -> the same, each with what is to be put back as its `image`, as
 //                                 `gone` the imports it had to look beneath: [{ transfer, batch }], and as `again` whether
@@ -40,12 +41,14 @@ const lookedAround = (outcomes, x) => outcomes.map((o) => ({ ...lookedBeneath({ 
 // say what stood there first: left to that one, nobody would ever take it out.
 const broughtBy = (e, category, o) => ((left) => left?.after === o.after && !left.reverted && !left.untold)(theirs(e, category, o));
 
-// The last import before this one that left exactly what was found, and only when it had to leave it to this one.
+// The last import before this one that left exactly what was found, and only when that one is gone: it had to leave the
+// record to this one, or had put back what stood before it -- and a third had brought the very same again, or a power cut.
 function lookedBeneath(o, { run, category, below }) {
   const at = o.before ? below.findIndex((e) => theirs(e, category, o)?.after === o.before) : -1;
   const left = at < 0 ? null : theirs(below[at], category, o);
-  if (!left || left.untold || !(left.stayed || left.with === run.id)) return o;
-  return lookedBeneath({ ...o, before: left.before, image: left.image, gone: [...o.gone, { transfer: below[at].id, batch: left.batch }] }, { run, category, below: below.slice(at + 1) });
+  if (!left || left.untold || !(left.stayed || left.reverted)) return o;
+  const told = left.stayed || left.with === run.id ? [{ transfer: below[at].id, batch: left.batch }] : [];
+  return lookedBeneath({ ...o, before: left.before, image: left.image, gone: [...o.gone, ...told] }, { run, category, below: below.slice(at + 1) });
 }
 
 const theirs = (earlier, category, { id }) => earlier.outcomes().get(category)?.get(id);

@@ -196,7 +196,9 @@ Four things about it were wrong at first, and an independent reading found all f
   whatever a person had let the earlier one replace. So a rollback looks beneath: where what it would put back is the
   record of an import that is gone, it puts back what stood before that one. Which of two came first is a number each is
   given under the lock when it begins, and not a time: a clock is set back between two imports, and then a playbook
-  somebody had edited here, and let a package replace, was not put back.
+  somebody had edited here, and let a package replace, was not put back. It is held to a model anybody can check, in which
+  a record is a pile of what was written there and a rollback takes its own layer out of it, over histories drawn by lot
+  (`test/transfer-order.test.mjs`).
 - **What was read off an import goes with it.** Asking a question here writes down the gaps it finds, and one found off a
   package's claims stayed when they were taken back: open for good, for a reason nobody could look up, about subjects no
   claim was left to name. Two rules answer it. A gap a package told of is still the package's when a run here only finds

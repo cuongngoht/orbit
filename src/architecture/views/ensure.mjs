@@ -16,7 +16,7 @@ import { decide } from "../ensure.mjs";
 import { ensureFacts } from "../facts.mjs";
 import { layerFacts, look } from "../capability.mjs";
 import { verifiedAgainstSource } from "../model.mjs";
-import { MANY, listed } from "../../portable.mjs";
+import { MANY, listed, ownFirst } from "../../portable.mjs";
 import { CONFIG_FILE } from "../../project/config.mjs";
 import { basename } from "node:path";
 import { out } from "../../query/format.mjs";
@@ -39,9 +39,10 @@ function carried(ctx, facts, decision, args) {
 }
 
 // What is already known that bears on the question, before any scanning. This is
-// the answer in the common case, and it is printed first for that reason.
+// the answer in the common case, and it is printed first for that reason -- what
+// was read here before what a package brought, since only so much is shown.
 function known(ctx, facts, decision) {
-  const relevant = facts.facts.filter((f) => f.kind === "capability").slice(0, 8);
+  const relevant = ownFirst(facts.facts.filter((f) => f.kind === "capability")).slice(0, 8);
   if (!relevant.length) return;
   out("relevant knowledge:");
   for (const f of relevant) out(`  ${marked(f)}${f.statement}`);
@@ -113,7 +114,7 @@ function written(ctx, decision, done, extra) {
   out(`\n${done.facts.length + extra.length} fact(s) recorded · \`architecture facts\` lists them`);
 }
 
-const saved = (ctx, facts) => facts.forEach((f) => ctx.arch.save(f));
+const saved = (ctx, facts) => ctx.arch.saveAll(facts);
 
 function stateInto(ctx, done) {
   const was = ctx.arch.model().model ?? ctx.arch.emptyModel(ctx.now?.() ?? new Date().toISOString());

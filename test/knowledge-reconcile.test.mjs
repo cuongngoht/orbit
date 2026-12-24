@@ -65,7 +65,7 @@ test("freshness is stamped from the scope at recording: clean is fresh, uncommit
 
 test("the room is bounded, and a batch past the bound writes nothing at all", () => {
   const ctx = knowledgeWorld();
-  ctx.know.count = () => MAX_CLAIMS;
+  Object.assign(ctx.know, { count: () => MAX_CLAIMS, all: () => Array(MAX_CLAIMS).fill({ ...candidate(), id: "k-000000000000" }) });
   assert.throws(() => ingest(ctx, [candidate()], { seenBy: seenBy() }), /would hold more than 65536 claims/);
   assert.equal(ctx.know.journalLines().length, 0);
 });
@@ -74,8 +74,9 @@ test("the room is bounded, and a batch past the bound writes nothing at all", ()
 // counts for itself (0.7.0) -- and before it refuses anything it looks again, because what it let in need not have stayed.
 test("the room is listed once for as long as nobody else writes there, and again before anything is refused", () => {
   const ctx = knowledgeWorld();
-  const [real, room] = [ctx.know.count, { others: MAX_CLAIMS - 2, listed: 0 }];
+  const [real, read, room] = [ctx.know.count, ctx.know.all, { others: MAX_CLAIMS - 2, listed: 0 }];
   ctx.know.count = () => ((room.listed += 1), real() + room.others);
+  ctx.know.all = () => [...read(), ...Array(room.others).fill({ ...candidate(), id: "k-000000000000" })];
   const record = (object) => ingest(ctx, [candidate({ object })], { seenBy: seenBy() });
   record("group.created");
   record("audit.written");

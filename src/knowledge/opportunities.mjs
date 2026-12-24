@@ -19,10 +19,10 @@
 // host's memory said this session never enters the store at all.
 import { ROLES } from "../extensions/knowledge-v1.mjs";
 import { Refused } from "../errors.mjs";
-import { short } from "../hash.mjs";
+import { canonicalJson, short } from "../hash.mjs";
 import { KEEP_SESSIONS } from "../memory/support.mjs";
 import { sessionMarks } from "../memory/session.mjs";
-import { MOVED, leftAlone, ownFirst, revisionOf } from "../portable.mjs";
+import { MOVED, isImported, leftAlone, ownFirst, revisionOf } from "../portable.mjs";
 import { quote } from "../quote.mjs";
 import { scrub } from "../scrub.mjs";
 import { applies } from "./applies.mjs";
@@ -65,14 +65,17 @@ const historyOf = (doc, line) => [...(doc.history ?? []), line].slice(-MAX_HISTO
 // the staling of any it examined the subjects of and no longer derived.
 export function discovered(docs, results, run) {
   const byId = new Map(docs.map((d) => [d.id, d]));
-  const touched = results.map((r) => ENGINE.find((e) => e.when(byId.get(opportunityId(r.capability)) ?? null, r)).apply(byId.get(opportunityId(r.capability)) ?? null, r, run)).filter(Boolean);
+  const touched = results.map((r) => movedBy(byId.get(opportunityId(r.capability)) ?? null, r, run)).filter(Boolean);
   const unmentioned = docs.filter((d) => !results.some((r) => opportunityId(r.capability) === d.id)).map((d) => unexamined(d, run)).filter(Boolean);
   return [...touched, ...unmentioned];
 }
 
+const movedBy = (doc, r, run) => ENGINE.find((e) => e.when(doc, r, run)).apply(doc, r, run);
+
 const ENGINE = [
   { name: "create", when: (doc, r) => !doc && r.gap && persistable(r).length > 0, apply: (doc, r, run) => created(r, run) },
   { name: "raise", when: (doc, r) => Boolean(doc) && r.gap && allowed(doc.state, "raise") && persistable(r).length > 0, apply: (doc, r, run) => ({ ...merged(doc, r, run), state: "candidate", history: historyOf(doc, entry(run, "raise", "engine")) }) },
+  { name: "told", when: (doc, r, run) => isImported(doc) && r.gap && persistable(r).length > 0 && isImported(merged(doc, r, run)), apply: (doc, r) => (doc.remedy === r.remedy ? null : { ...doc, remedy: r.remedy }) },
   { name: "merge", when: (doc, r) => Boolean(doc) && r.gap && persistable(r).length > 0, apply: (doc, r, run) => merged(doc, r, run) },
   { name: "resolve", when: (doc, r) => Boolean(doc) && r.outcome === "provided" && allowed(doc.state, "resolve"), apply: (doc, r, run) => ({ ...doc, state: "resolved", resolvedBy: r.provider?.key ?? null, last: run.at, history: historyOf(doc, entry(run, "resolve", "engine")) }) },
   { name: "none", when: () => true, apply: () => null },
@@ -84,21 +87,31 @@ function created(r, run) {
 }
 
 // The needs a run did NOT examine are kept as they were; the ones it examined
-// are replaced by what it derived now. A gap derived HERE is no longer only
-// another machine's word, whoever told it first -- and past the bound, the
-// needs that go are the ones that rest on one.
-function merged({ origin: _told, ...doc }, r, run) {
+// are replaced by what it derived now -- and past the bound, the needs that go
+// are the ones that rest on another machine's word.
+function merged(doc, r, run) {
   const kept = (doc.needs ?? []).filter((n) => !examined(n, run));
-  return { ...doc, remedy: r.remedy, needs: ownFirst([...persistable(r).map(needOf), ...kept], isCarried).slice(0, MAX_NEEDS), last: run.at };
+  const needs = ownFirst([...persistable(r).map(needOf), ...kept], isCarried).slice(0, MAX_NEEDS);
+  return { ...reasoned(doc, needs), remedy: r.remedy, last: run.at };
 }
+
+// An `origin` says whose a gap's REASONS are (0.7.0): word for word a package's, whatever has since become of the gap.
+// The first one a run here adds, drops or finds for itself makes them this machine's. Found again as they were told, off
+// claims nobody here has looked at, they are still the package's, and nobody here has said anything about it.
+const reasoned = ({ origin, ...doc }, needs) => ({ ...doc, needs, ...(origin && reasonsOf(doc.needs ?? []) === reasonsOf(needs) ? { origin } : {}) });
+
+const reasonsOf = (needs) => needs.map((n) => canonicalJson(n)).sort().join("\n");
 
 const examined = (need, run) => (run.subjects ?? []).includes(need.subject) && applies(need.context, run.context ?? {}) !== "excluded";
 
-function unexamined(doc, run) {
-  const kept = (doc.needs ?? []).filter((n) => !examined(n, run));
-  if (kept.length === (doc.needs ?? []).length) return null;
-  if (kept.length || !allowed(doc.state, "stale")) return { ...doc, needs: kept, last: run.at };
-  return { ...doc, needs: [], state: "stale", last: run.at, history: historyOf(doc, entry(run, "stale", "engine")) };
+const unexamined = (doc, run) => without(doc, (n) => examined(n, run), entry(run, "stale", "engine"));
+
+// One whose needs have gone, or some of them: with none left nothing implies it, and `line` says so in its history.
+function without(doc, goes, line) {
+  const needs = (doc.needs ?? []).filter((n) => !goes(n));
+  if (needs.length === (doc.needs ?? []).length) return null;
+  const left = { ...reasoned(doc, needs), last: line.at };
+  return needs.length || !allowed(doc.state, "stale") ? left : { ...left, state: "stale", history: historyOf(doc, line) };
 }
 
 // A PERSON's decision, and nothing but: the engine's moves are refused here.
@@ -158,8 +171,9 @@ const BROUGHT = {
 
 export const broughtOver = (doc, step, run) => BROUGHT[step.action](doc, step, run);
 
-// A re-read stamps the schema it was read as; nothing else about one changes by reading it.
-const VOLATILE = ["schema"];
+// A re-read stamps the schema it was read as, and a run what this machine would do about it today: neither says that
+// anybody touched the gap.
+const VOLATILE = ["schema", "remedy"];
 
 export const revision = (doc) => revisionOf(doc, VOLATILE);
 
@@ -186,13 +200,33 @@ function putBack(ctx, { id, image }) {
   return { id, reverted: true };
 }
 
+// The claims a package brought are taken back after its gaps, and a run HERE may have read a gap off them meanwhile: a
+// need that rests on a claim which is gone is implied by nothing, and goes the way any other does. One a person decided
+// about is theirs, and one whose reasons are another package's goes when that does.
+export function unfounded(ctx, gone, run) {
+  const lost = new Set(gone);
+  const restsOnOne = (need) => (need.because ?? []).some((id) => lost.has(id));
+  const open = () => ctx.know.opportunities().filter((d) => UNSETTLED.includes(d.state) && !isImported(d));
+  return ctx.know.transact(() => settle(ctx, open().map((d) => without(d, restsOnOne, entry(run, "stale", "transfer", run.reason))).filter(Boolean)));
+}
+
 // Every gap that is found, decided or brought is written here, and only this
 // file calls `know.saveOpportunity` -- a test greps for it. A new opportunity
 // past the bound is refused and said; a decision is never pruned.
 export function settle(ctx, docs) {
-  const existing = new Set(ctx.know.opportunities().map((d) => d.id));
-  const room = MAX_OPPORTUNITIES - existing.size;
-  const fresh = docs.filter((d) => !existing.has(d.id));
-  const kept = [...docs.filter((d) => existing.has(d.id)), ...fresh.slice(0, Math.max(0, room))];
-  return { written: kept.map((d) => (ctx.know.saveOpportunity(d), d.id)), refused: fresh.slice(Math.max(0, room)).map((d) => d.id) };
+  const here = ctx.know.opportunities();
+  const known = new Set(here.map((d) => d.id));
+  const refused = new Set(crowdedOut(here, docs.filter((d) => !known.has(d.id))));
+  return { written: docs.filter((d) => !refused.has(d)).map((d) => (ctx.know.saveOpportunity(d), d.id)), refused: [...refused].map((d) => d.id) };
 }
+
+// The new ones there is no room for. What a package brings is counted beside everything there is, and what is found here
+// beside what was found here and nothing else: however many gaps another machine sent, they never keep this one from
+// writing down its own.
+function crowdedOut(here, fresh) {
+  const [ours, theirs] = [fresh.filter((d) => !isImported(d)), fresh.filter(isImported)];
+  const found = here.filter((d) => !isImported(d)).length;
+  return [...ours.slice(roomBeside(found)), ...theirs.slice(roomBeside(here.length + ours.length))];
+}
+
+const roomBeside = (held) => Math.max(0, MAX_OPPORTUNITIES - held);

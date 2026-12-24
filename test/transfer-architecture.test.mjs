@@ -12,6 +12,7 @@ import { architectureTransfer } from "../src/architecture/transfer.mjs";
 import { ensure } from "../src/architecture/views/ensure.mjs";
 import { facts, why } from "../src/architecture/views/facts.mjs";
 import { graph } from "../src/architecture/views/graph.mjs";
+import { record } from "../src/architecture/views/record.mjs";
 import { capabilities, diff } from "../src/architecture/views/store.mjs";
 import { factState, measure } from "../src/freshness.mjs";
 import { excludedCounts } from "../src/transfer/gather.mjs";
@@ -431,4 +432,52 @@ test("one damaged after the look is not written over either", () => {
   const [left] = provider.apply([{ ...row, value: ORDERS, origin: { scopes: {} } }], { package: doc.packageId, operation: "trf-000000000000", now: "2026-12-23T00:00:00.000Z" });
   assert.match(left.kept, /changed/);
   assert.equal(b.io.read(file), "{ torn");
+});
+
+// ---- one at a time ------------------------------------------------------------------------------------------------------
+
+// What touches a fact's file while nobody holds the room's turn.
+function outOfTurn(c, run) {
+  const seen = [];
+  const watched = (name, path) => /\/facts\/[^/]+\.json$/.test(path) && !c.io.exists("/store/product/architecture/state/.lock") && seen.push(`${name} ${path}`);
+  const [rename, removeFile] = [c.io.rename, c.io.removeFile];
+  Object.assign(c.io, { rename: (a, b) => (watched("write", b), rename(a, b)), removeFile: (path) => (watched("remove", path), removeFile(path)) });
+  try { run(); } finally { Object.assign(c.io, { rename, removeFile }); }
+  return seen;
+}
+
+// An import looks at what is there and writes only over what its plan saw. Written between the two, a reading of this
+// machine's own would be lost under another machine's word, so whoever writes a fact takes the same turn.
+test("11, 34: a scan, a recorded fact, an import and its rollback each write their facts in the room's own turn", () => {
+  const b = computer();
+  const doc = sent(packed(computer(TREE, [ORDERS, BILLING]).providers));
+  const x = {};
+  assert.deepEqual(outOfTurn(b, () => Object.assign(x, brought(b.providers, doc))), []);
+  assert.equal(b.arch.all().length, 2);
+  assert.deepEqual(outOfTurn(b, () => x.undo()), []);
+  assert.equal(b.arch.all().length, 0);
+  assert.deepEqual(outOfTurn(b, () => printed(() => ensure(b, []))), []);
+  assert.ok(b.arch.all().length > 0, "the scan wrote what it read");
+  assert.deepEqual(outOfTurn(b, () => printed(() => record({ ...b, read: () => JSON.stringify(ORDERS) }, []))), []);
+  assert.equal(b.arch.find(idOf(ORDERS)).statement, ORDERS.statement);
+  assert.equal(b.io.exists("/store/product/architecture/state/.lock"), false);
+});
+
+test("however much a scan found, it is written so many facts to a turn, and whoever waits is let in between", () => {
+  const b = computer();
+  const [turns, lock] = [[], "/store/product/architecture/state/.lock"];
+  const [mkdir, rename] = [b.io.mkdir, b.io.rename];
+  Object.assign(b.io, { mkdir: (path) => (path === lock && turns.push(0), mkdir(path)), rename: (from, to) => (to.includes("/facts/") && (turns[turns.length - 1] += 1), rename(from, to)) });
+  const many = Array.from({ length: 450 }, (_, i) => makeFact({ ...ORDERS, kind: "convention", key: `rule-${i}` }, { now: () => "2026-12-01T00:00:00.000Z", status: "fresh" }));
+  b.arch.saveAll(many);
+  assert.deepEqual([turns, b.arch.all().length], [[200, 200, 50], 450]);
+});
+
+test("what is known is shown with this machine's own reading first, however much a package brought", () => {
+  const can = (n, over = {}) => makeFact({ kind: "capability", key: `cap-${n}`, statement: `it can do ${n}`, scope: ["src/orders"], evidence: ["src/orders/create.mjs"], source: "repository", confidence: "certain", ...over }, { now: () => "2026-12-01T00:00:00.000Z", status: "fresh" });
+  const b = computer(TREE, [ORDERS]);
+  for (let i = 0; i < 40; i += 1) b.arch.save(can(`theirs-${i}`, { source: "imported", confidence: "possible", origin: { package: "pkg-000000000000", scopes: {} } }));
+  b.arch.save(can("ours"));
+  const says = printed(() => ensure(b, ["--dry"]));
+  assert.match(says.split("relevant knowledge:\n")[1].split("\n")[0], /it can do ours/);
 });

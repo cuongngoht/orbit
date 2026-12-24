@@ -19,7 +19,7 @@ import { excludedCounts, gathered, reasonSays } from "./gather.mjs";
 import { refused, textOf } from "./guard.mjs";
 import { projectOf } from "./identity.mjs";
 import { blockedBy } from "./machine.mjs";
-import { openPackage, opened, packageText, sealed } from "./package.mjs";
+import { openPackage, opened, packageText, sealed, unsaid } from "./package.mjs";
 import { EXTENSION, LIMITS, NEVER, PLAINLY, TRANSFER } from "./vocab.mjs";
 
 export function atHome(world) {
@@ -69,8 +69,8 @@ async function packed(world, request) {
 }
 
 // A branch is called whatever whoever made it called it, and often after themselves: one that says whose machine this is
-// stays, and the commit says as well which tree this was read from.
-const projectSaid = ({ here, names }) => ({ ...here.identity, branch: names(here.identity.branch) ? null : here.identity.branch });
+// stays, like one no package may say, and the commit says as well which tree this was read from.
+const projectSaid = ({ here, names }) => ((branch) => ({ ...here.identity, branch: names(branch) || unsaid(branch) ? null : branch }))(here.identity.branch);
 
 // What was asked for is said in the file, for what of it is there. What stayed is only counted, whether it was asked to
 // stay or could not leave: a name that was left out and written down beside it is not left out.

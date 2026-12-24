@@ -16,6 +16,7 @@
 // finds them -- and none of it is the task's text.
 import { Refused } from "../../errors.mjs";
 import { flag, words } from "../../learn/args.mjs";
+import { ownFirst } from "../../portable.mjs";
 import { out } from "../../query/format.mjs";
 import { derive } from "../derive.mjs";
 import { askOf, gathered } from "../gather.mjs";
@@ -99,7 +100,7 @@ const count = (plan, outcome) => plan.resolution.results.filter((r) => r.outcome
 const jsonOf = (plan, kept) => ({ version: 1, purpose: plan.run.purpose, workflow: plan.run.workflow, context: plan.run.context, subjects: plan.found.subjects, needs: plan.found.needs, results: plan.resolution.results.map((r) => ({ capability: r.capability, outcome: r.outcome, remedy: r.remedy, status: r.status, provider: r.provider, why: r.why, needs: r.needs.length })), opportunities: plan.judged.map((j) => ({ id: j.doc.id, capability: j.doc.capability, state: j.doc.state, surface: j.verdict })), unobservable: plan.found.unobservable, uninterpreted: plan.found.uninterpreted, unresolvable: plan.found.unresolvable, cycles: plan.found.cycles, truncated: plan.found.truncated, problems: plan.found.problems, notes: plan.found.notes, written: kept.written });
 
 export function opportunities(ctx, args) {
-  const all = ctx.know.opportunities().filter((o) => args.includes("--all") || OPEN.includes(o.state));
+  const all = ownFirst(ctx.know.opportunities().filter((o) => args.includes("--all") || OPEN.includes(o.state)));
   const world = { purpose: "development", workflow: "cli", seenBy: { host: ctx.know.host, at: ctx.now() }, derived: new Map(), demanded: ctx.demanded?.() ?? new Map() };
   if (args.includes("--json")) return out(JSON.stringify(all.map((o) => ({ ...o, surface: surfaced(o, world) })), null, 2));
   if (!all.length) return out(args.includes("--all") ? "no capability opportunity has been recorded here" : "no open capability opportunity — `--all` shows resolved, ignored and stale ones too");

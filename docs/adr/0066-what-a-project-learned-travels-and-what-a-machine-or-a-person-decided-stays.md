@@ -76,6 +76,11 @@ speaks against what sessions here saw is a conflict and stays out (`src/knowledg
 `test/knowledge-carried.test.mjs` holds it over two thousand drawn worlds: the answers from before come first, in their
 order, saying what they said.
 
+**Nor does it take the place of what is learned here next.** A room is bounded, and a bound that counts everybody lets
+whoever comes first keep the others out: one package with 256 gaps in it, and this machine could not have written down
+one of its own. So what a package brings is counted beside everything there is, and what a session here records beside
+what sessions here recorded (`src/knowledge/ingest.mjs`, `opportunities.mjs`). At worst a room holds twice its number.
+
 ### Freshness is measured against what the record itself was read from
 
 `origin.scopes` carries what each cited path hashed to when the record was read, and `src/freshness.mjs` holds an imported
@@ -169,7 +174,7 @@ between the two, and was then rolled back, would leave a decision the next sessi
 A rollback is the same order backwards, and touches only a record that is still exactly as the import left it. It
 withdraws records from use; it does not erase the owners' append-only history.
 
-Three things about it were wrong at first, and an independent reading found all three:
+Four things about it were wrong at first, and an independent reading found all four:
 
 - **Going back needs the journal alone.** It used to need the plan too, so one damaged file kept an unfinished import from
   being finished *and* from being taken back, and with it every later import from beginning. Going on still needs the plan
@@ -179,6 +184,12 @@ Three things about it were wrong at first, and an independent reading found all 
   first, has to leave those. Putting them back when the later one goes too would strand them for good, and with them
   whatever a person had let the earlier one replace. So a rollback looks beneath: where what it would put back is the
   record of an import that is gone, it puts back what stood before that one.
+- **What was read off an import goes with it.** Asking a question here writes down the gaps it finds, and one found off a
+  package's claims stayed when they were taken back: open for good, for a reason nobody could look up, about subjects no
+  claim was left to name. Two rules answer it. A gap a package told of is still the package's when a run here only finds
+  it again (`origin` on a gap means that its reasons are, word for word, what a package said). And a need that rests on a
+  claim which is gone goes too, so the gap closes by the engine's own existing move, `stale`, unless something else
+  implies it or a person has decided about it.
 - **What the machine refuses is said, never thrown.** A full disk ended an import in a stack trace, left half a package on
   the very disk that had no room for it, and a lock nobody had signed: the next session waited ten seconds and was told of
   another one that did not exist. It is BLOCKED now, in one line that names no folder, with the way on under it; what could

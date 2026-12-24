@@ -53,6 +53,11 @@ test("a package says it is neither encrypted nor signed, and one that claims oth
   refusedWith("PACKAGE_SHAPE", packageText({ ...signed, integrity: { ...signed.integrity, signature: "a-trusted-key" } }));
 });
 
+test("a branch is called anything a person can read, and one with characters nobody sees does not open", () => {
+  for (const branch of ["feature/đơn-hàng", "fix/🙂", "release-0.8.2"]) assert.equal(opened(packageText(doc({ project: { branch } }))).project.branch, branch);
+  for (const branch of ["main\u009b31m", "main\u202egnp", "main\u{e0041}\u{e0042}", "main\u2028Orbit says"]) refusedWith("PACKAGE_SHAPE", packageText(doc({ project: { branch } })));
+});
+
 // ---- 19: nothing in it can be changed -----------------------------------------------------------------------------
 
 const CHANGES = {

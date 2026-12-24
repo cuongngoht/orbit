@@ -18,7 +18,7 @@
 import { constraintFindings, missingFindings } from "../constraints.mjs";
 import { canonicalJson, sha } from "../hash.mjs";
 import { PACKAGE_ID, byId, present } from "../portable.mjs";
-import { asWritten, documentOf, refused, textOf, unsafePath, written } from "./guard.mjs";
+import { asWritten, documentOf, refused, speaksAsOrbit, textOf, unprintable, unsafePath, written } from "./guard.mjs";
 import { FORMAT, FORMAT_VERSION, LIMITS } from "./vocab.mjs";
 
 const HEX64 = "^[0-9a-f]{64}$";
@@ -129,7 +129,10 @@ const categoriesOf = (doc) => Object.entries(isObject(doc.categories) ? doc.cate
 
 const entriesOf = (doc) => categoriesOf(doc).flatMap(([name, c]) => (Array.isArray(c?.entries) ? c.entries : []).map((e, i) => ({ e, where: `${name} entry ${i + 1}` })));
 
-const envelopeFindings = (doc) => [...tableFindings("package", doc, "the package"), ...["project", "selection", "manifest", "integrity"].flatMap((part) => tableFindings(part, doc[part], part))];
+const envelopeFindings = (doc) => [...tableFindings("package", doc, "the package"), ...["project", "selection", "manifest", "integrity"].flatMap((part) => tableFindings(part, doc[part], part)), ...(unsaid(doc.project?.branch) ? ["project: its branch holds what a reader would not see, or see as something else"] : [])];
+
+// A branch is called whatever somebody called it, and is shown as anything a record says is, so it is held to the same.
+export const unsaid = (branch) => unprintable(branch) || speaksAsOrbit(branch);
 
 const rowFindings = (doc) => ["requires", "excluded"].flatMap((part) => doc.manifest[part].flatMap((row, i) => tableFindings(part, row, `manifest.${part} ${i + 1}`)));
 

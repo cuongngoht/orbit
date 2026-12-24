@@ -12,6 +12,7 @@
 import { CAPABILITY_ID } from "../../capability/contract-v1.mjs";
 import { constraintFindings, missingFindings } from "../../constraints.mjs";
 import { ID, ROLES } from "../../extensions/knowledge-v1.mjs";
+import { inPieces } from "../../grouped.mjs";
 import { breaks, carriedOf, isImported, leastFirst, listed, originOf } from "../../portable.mjs";
 import { contextFindings, isObject, whenOf } from "../model.mjs";
 import { MAX_NEEDS, MAX_OPPORTUNITIES, UNSETTLED, bringIn, broughtOver, needKey, opportunityId, revision, takeBack, unmetBy } from "../opportunities.mjs";
@@ -115,8 +116,7 @@ const arriving = (ctx) => ({
 function answeredHere(ctx, entries) {
   const needs = entries.map((e) => ({ capability: e.value.capability, proves: { subject: e.value.needs[0].subject } }));
   const effective = needs.length ? ctx.effective() : null;
-  const pieces = Array.from({ length: Math.ceil(needs.length / MAX_CAPABILITIES) }, (_, i) => needs.slice(i * MAX_CAPABILITIES, (i + 1) * MAX_CAPABILITIES));
-  return new Map(pieces.flatMap((piece) => resolved(piece, effective).results).map((r) => [r.capability, r]));
+  return new Map(inPieces(needs, MAX_CAPABILITIES).flatMap((piece) => resolved(piece, effective).results).map((r) => [r.capability, r]));
 }
 
 // In order: whether it is a gap HERE, then whether it is already settled here -- by a person, or by this engine's own look

@@ -6,6 +6,7 @@ import { test } from "node:test";
 import { ingest as practised } from "../src/engineering/ingest.mjs";
 import { compared } from "../src/engineering/replay.mjs";
 import { claimId } from "../src/knowledge/model.mjs";
+import { discovered, opportunityId, settle } from "../src/knowledge/opportunities.mjs";
 import { ingest } from "../src/knowledge/ingest.mjs";
 import { replayed } from "../src/knowledge/replay.mjs";
 import { makeFact } from "../src/architecture/model.mjs";
@@ -367,6 +368,38 @@ test("35: of three imports of the same records, whichever are gone, what stands 
   for (const order of [[first, second, third], [first, third, second], [second, first, third], [second, third, first], [third, first, second], [third, second, first]]) assert.deepEqual(after(...order), alone, `${order.map((id) => [first, second, third].indexOf(id) + 1)}`);
 });
 
+// ---- 35: what a session here made of what an import brought ------------------------------------------------------------------
+
+const LEDGER = "ledger.table.read";
+
+// `knowledge verify`, over claims that came in a package and one that did not: a gap nobody told this machine about.
+function readOff(io, because) {
+  const { world } = ownersOn(io);
+  const need = (id) => ({ proves: { subject: "stock.reserved", observation: `ledger.${id}` }, context: {}, conditional: false, tier: "carried", because: [id], session: false, by: "vocabulary" });
+  settle(world, discovered([], [{ capability: LEDGER, outcome: "gap", gap: true, remedy: "prepare", needs: because.map(need) }], { at: "2026-12-23T10:00:00.000Z", workflow: "cli", purpose: "development", subjects: ["stock.reserved"], context: {} }));
+}
+
+test("33, 35: a gap read here off an import's claims closes when they are taken back, wherever that was cut short", () => {
+  const [alone, before] = [untouched(), destination()];
+  const whole = copyOf(before);
+  carriedOut(whole, packageOf(ownersOn(before), LATER), "preserve-local");
+  const claims = (io) => ownersOn(io).know.all().map((c) => c.id);
+  const [first, second] = [[before, alone], [whole, before]].map(([after, was]) => claims(after).filter((id) => !claims(was).includes(id)));
+  assert.deepEqual([first.length, second.length], [1, 2], "each import brought claims of its own");
+  readOff(whole, [...second, ...first]);
+  const back = (io) => takenBack(io, newestOf(whole, before));
+  const left = (io) => ((doc) => [doc.state, doc.needs.flatMap((n) => n.because)])(ownersOn(io).know.opportunity(opportunityId(LEDGER)));
+  assert.deepEqual(left(whole), ["candidate", [...second, ...first]]);
+  for (const death of deaths(lifeOf(whole, back))) {
+    const { disk } = cutShort(whole, back, death);
+    back(disk);
+    assert.deepEqual(left(disk), ["candidate", first], `${death.at}: what the import before this one brought still implies it`);
+  }
+  back(whole);
+  takenBack(whole, newestOf(before, alone));
+  assert.deepEqual(left(whole), ["stale", []], "and with that gone nothing does");
+});
+
 // ---- 33, 35: its own files are damaged ---------------------------------------------------------------------------------------
 //
 // Going on needs what was planned and what was to be written; going back needs neither. So damage to either is no dead end.
@@ -505,7 +538,7 @@ test("a limit an owner has is known before the first write: nothing of an import
   const full = owners.providers.map((p) => (p.category === "knowledge" ? { ...p, bound: () => ({ most: 3, held: 1 }) } : p));
   const dying = processOn(disk);
   assert.throws(() => importedBy(ownersOn(dying.io).t, full, bringing(full, doc)), (e) => e.code === "NO_ROOM" && /holds 1 of at most 3, and this adds 4/.test(e.message));
-  assert.deepEqual([[...disk.files.keys()], ownersOn(disk).t.list()], [[], []]);
+  assert.deepEqual([[...disk.files.keys()], [...disk.dirs], ownersOn(disk).t.list()], [[], [], []], "not so much as a folder is made to find that out");
 });
 
 // ---- one at a time ---------------------------------------------------------------------------------------------------------

@@ -37,6 +37,6 @@ function decided(ctx, verdict, args) {
 }
 
 function saved(ctx, accepted) {
-  for (const f of accepted) ctx.arch.save(f);
+  ctx.arch.saveAll(accepted);
   out(`\n${accepted.length} fact(s) recorded · \`architecture why <id>\` for any of them`);
 }

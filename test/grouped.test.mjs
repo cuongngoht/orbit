@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
-import { groupedBy, uniqueBy } from "../src/grouped.mjs";
+import { groupedBy, inPieces, uniqueBy } from "../src/grouped.mjs";
 
 test("a group keeps the order its members came in, and the groups the order their first member did", () => {
   const byLetter = groupedBy(["b1", "a1", "b2", "c1", "a2"], (x) => x[0]);
@@ -20,6 +20,11 @@ test("two hundred thousand that share one key cost one pass", () => {
   const list = Array.from({ length: 200000 }, (_, i) => i);
   assert.deepEqual([groupedBy(list, () => "one").get("one").length, uniqueBy(list, () => "one")], [200000, [0]]);
   assert.ok(performance.now() - began < 2000);
+});
+
+test("a list in pieces is every one of it, in order, so many at a time", () => {
+  assert.deepEqual(inPieces([1, 2, 3, 4, 5], 2), [[1, 2], [3, 4], [5]]);
+  assert.deepEqual([inPieces([1, 2], 2), inPieces([1], 200), inPieces([], 200)], [[[1, 2]], [[1]], []]);
 });
 
 test("it is a leaf: it imports nothing, so any side may ask it", () => {

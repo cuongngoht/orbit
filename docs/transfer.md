@@ -344,7 +344,8 @@ another version, and no second transfer is begun.
 
 **A rollback** takes back each record that is still exactly as the import left it. A record that somebody changed, a claim
 that a session here has since confirmed and a playbook that was registered since are **kept, and named**. It puts back what
-a `replace` or a refresh had replaced.
+a `replace` or a refresh had replaced. And where a session here has since read a gap off a claim that goes, that gap
+closes with it (`stale`), unless a claim of yours implies it too or a person has decided about it.
 
 Two imports can be taken back in **either order**. The later one wrote over some of what the earlier one brought, so the
 earlier one, taken back first, has to leave those. They go when the later one does (its account says so under ALONG), and
@@ -399,7 +400,7 @@ format · formatVersion        "orbit-transfer", 1
 packageId                     pkg- and the first 12 characters of the content digest
 createdAt · engine            when, and by which version of Orbit
 project                       who it is about: a digest of the remote or the declared id, the first commits, the branch (unless it
-                              is called after its author), the commit
+                              is called after its author, or in characters that do not show), the commit
 selection                     what was asked for, of what is there
 categories.<name>             { schemaVersion, entries: [{ id, digest, value, origin }] }
 manifest                      counts · what the destination has to bring itself · what stayed behind, by reason
@@ -445,7 +446,8 @@ repository. Run it on your own machine with
 - **Another session goes on working meanwhile.** An import holds the project's store for one batch of 200 records at a
   time, never for all of them.
 - **What a room holds is bounded as well**: 65,536 claims and 256 gaps a project. An import that would not fit is refused
-  (`NO_ROOM`) before any of it is written.
+  (`NO_ROOM`) and leaves nothing behind, not even a folder. What a session here records is held to the same numbers but
+  counted beside what sessions here recorded alone: a package that filled the room does not stop this machine learning.
 - **After it.** No hook reads the claims, so a prompt takes as long as it did. A question reads them all: over fifty
   thousand, `knowledge claims` and `knowledge verify` answer in under a second and `context` in about three.
 

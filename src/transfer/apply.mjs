@@ -26,6 +26,7 @@
 // says so: grown while a turn was this session's, it is read again before anything more is said, and what was written
 // into a transfer that has meanwhile been taken back is taken out by whoever wrote it.
 import { randomUUID } from "node:crypto";
+import { inPieces } from "../grouped.mjs";
 import { revisionOf } from "../portable.mjs";
 import { beneath, sayingSo } from "./beneath.mjs";
 import { refused } from "./guard.mjs";
@@ -46,7 +47,7 @@ const runOf = (t, providers, id, fold, { batches = [], resumed = false } = {}) =
 function batchesOf(providers, rows, doc, size) {
   const acted = rows.filter((r) => r.action);
   served(providers, acted.map((r) => r.category));
-  return providers.flatMap((provider) => cut(stepsFor(provider, acted, doc), size).map((steps, i) => ({ name: `${provider.category}/${i + 1}`, provider, steps })));
+  return providers.flatMap((provider) => inPieces(stepsFor(provider, acted, doc), size).map((steps, i) => ({ name: `${provider.category}/${i + 1}`, provider, steps })));
 }
 
 function served(providers, categories) {
@@ -59,8 +60,6 @@ function stepsFor(provider, rows, doc) {
   const held = new Map((doc.categories[provider.category]?.entries ?? []).map((e) => [e.id, e]));
   return rows.filter((r) => r.category === provider.category).map(({ entry, ...r }) => ({ ...r, value: held.get(r.id)?.value, origin: held.get(r.id)?.origin }));
 }
-
-const cut = (steps, size) => Array.from({ length: Math.ceil(steps.length / size) }, (_, i) => steps.slice(i * size, (i + 1) * size));
 
 // One thing at a time, on the journal as it is NOW: another session may have gone on with this very transfer.
 const inTurn = (run, fn) => run.t.transact(() => (caughtUp(run), fn()));
@@ -83,10 +82,12 @@ export const unfinishedIn = (t) => t.list().map((id) => ((fold) => ({ id, fold, 
 
 const nothingTo = (open, x) => open === null && !x.plan.rows.some((r) => r.action);
 
-// Asked once before the lock, so a look that finds nothing to do takes none and leaves no room behind -- and once more
-// under it, because the transfer it was going to finish may be over by then.
+// Asked once before the lock, so a look that finds nothing to do, or no room to do it in, takes none and leaves nothing
+// behind -- and once more under it, because the transfer it was going to finish may be over by then.
 export function importedBy(t, providers, x) {
-  if (nothingTo(unfinishedIn(t), x)) return null;
+  const open = unfinishedIn(t);
+  if (nothingTo(open, x)) return null;
+  if (open === null) roomFor(providers, x.plan);
   const run = t.transact(() => (t.sweep(), entered(t, providers, x, unfinishedIn(t))));
   return run && carried(run, "import", () => finished(run));
 }

@@ -207,7 +207,7 @@ test("40: a branch somebody named after themselves stays, and the commit says wh
   const branched = (branch) => commandWorld(taught(), { here: { identity: { bound: REMOTE, remote: REMOTE, lineage: [], commit: "abcdef1".padEnd(40, "0"), branch } }, names: (value) => JSON.stringify(value ?? "").includes("alice") });
   const sentFrom = async (branch) => ((world) => run(world, "export", "--all", "--apply").then(({ answer }) => JSON.parse(world.files.read(answer.path)).project))(branched(branch));
   assert.deepEqual(await sentFrom("release/2"), { bound: REMOTE, remote: REMOTE, lineage: [], commit: "abcdef1".padEnd(40, "0"), branch: "release/2" });
-  assert.deepEqual(Object.keys(await sentFrom("alice/refund-fix")).sort(), ["bound", "commit", "lineage", "remote"]);
+  for (const branch of ["alice/refund-fix", "main\u202egnp"]) assert.deepEqual(Object.keys(await sentFrom(branch)).sort(), ["bound", "commit", "lineage", "remote"], "and so does one no other machine would open");
 });
 
 test("40: a playbook asked for by name that stays is not named in the file as having been asked for", async () => {

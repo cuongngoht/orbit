@@ -586,6 +586,67 @@ test("a gap found here too is no longer only another machine's word, and is not 
   assert.equal(c.know.opportunity(STOCK), null);
 });
 
+const CARRIED_NEED = need({ tier: "carried" });
+
+test("a gap found again from nothing but what the package brought is still the package's, and goes with it", () => {
+  const b = computer({ host: "laptop-z" });
+  const { undo } = brought(b.providers, sent(packed(withGap({ claims: [PLACED] }).providers)));
+  const was = contents(b);
+  settle(b, discovered(b.know.opportunities(), [gapOf([CARRIED_NEED])], { ...RUN, at: day("23") }));
+  assert.equal(contents(b), was, "nothing here has said more about it than the package did");
+  assert.equal(undo().every((r) => r.reverted), true);
+  assert.equal(b.know.opportunity(STOCK), null);
+});
+
+test("what this machine would do about a gap is its own answer, asked again by every run, and no change to the gap", () => {
+  const b = computer({ host: "laptop-z" });
+  const { undo } = brought(b.providers, sent(packed(withGap({ claims: [PLACED] }).providers)));
+  settle(b, discovered(b.know.opportunities(), [{ ...gapOf([CARRIED_NEED]), remedy: "enable" }], { ...RUN, at: day("23") }));
+  assert.equal(b.know.opportunity(STOCK).remedy, "enable", "something here could provide it by now");
+  assert.equal(undo().every((r) => r.reverted), true);
+  assert.equal(b.know.opportunity(STOCK), null);
+});
+
+test("one a session here changed is this machine's, whatever it changed", () => {
+  const theirs = [need(), need({ proves: { subject: "order.cancel", consequence: "stock.released" } })];
+  const b = computer({ host: "laptop-z" });
+  brought(b.providers, sent(packed(withGap({ claims: [PLACED] }, [gapOf(theirs)]).providers)));
+  settle(b, discovered(b.know.opportunities(), [], { ...RUN, at: day("23") }));
+  assert.deepEqual([b.know.opportunity(STOCK).origin, b.know.opportunity(STOCK).needs.map((n) => n.subject)], [undefined, ["order.cancel"]]);
+});
+
+// What this engine reads off a package's claims rests on them: with the claims gone, nothing implies it any more.
+test("35: a gap read here off a package's claims closes when they are taken back, and a reason of this machine's own keeps one open", () => {
+  const OURS = claim({ subject: "order.cancel", object: "stock.released" });
+  const after = (needs, change = (d) => d) => {
+    const b = computer({ host: "laptop-z", claims: [OURS] });
+    const { undo } = brought(b.providers, sent(packed(computer({ claims: [PLACED] }).providers)));
+    settle(b, discovered([], [gapOf(needs)], RUN).map(change));
+    assert.equal(undo().every((r) => r.reverted), true);
+    return b.know.opportunity(STOCK);
+  };
+  const closed = after([CARRIED_NEED]);
+  assert.deepEqual([closed.state, closed.needs, closed.history.at(-1).action], ["stale", [], "stale"]);
+  const mixed = after([need({ proves: { subject: "order.cancel" }, because: [claimId(OURS)] }), CARRIED_NEED]);
+  assert.deepEqual([mixed.state, mixed.needs.map((n) => n.subject)], ["candidate", ["order.cancel"]]);
+  for (const action of ["accept", "defer", "ignore"]) {
+    const settledHere = after([CARRIED_NEED], (d) => decided(d, action, { at: day("21") }));
+    assert.deepEqual([settledHere.decided.action, settledHere.needs.length], [action, 1], "what a person decided about is left as it is");
+  }
+});
+
+test("35: and a gap another import told of is left to that import", () => {
+  const a = withGap({ claims: [PLACED] });
+  const b = computer({ host: "laptop-z" });
+  const gaps = brought(b.providers, sent(packed(a.providers, { only: ["gaps"] })));
+  const claims = brought(b.providers, sent(packed(a.providers, { only: ["knowledge"] })), { only: ["knowledge"] });
+  const was = b.know.opportunity(STOCK);
+  assert.equal(claims.undo().every((r) => r.reverted), true);
+  assert.deepEqual(b.know.opportunity(STOCK), was);
+  assert.equal(gaps.undo().every((r) => r.reverted), true);
+  assert.equal(b.know.opportunity(STOCK), null);
+});
+
 test("every gap is asked about, past the number the resolver answers at a time", () => {
   const gaps = Array.from({ length: 30 }, (_, i) => gapOf([need({ capability: `stock.n${i}.read` })]));
   const doc = sent(packed(withGap({ claims: [PLACED] }, gaps).providers));

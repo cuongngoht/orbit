@@ -21,6 +21,7 @@ import { candidateFindings, candidateOf } from "../candidate.mjs";
 import { CLAIM_FIELDS, ENVELOPE_FIELDS, STAMPED } from "../fields.mjs";
 import { MAX_CLAIMS, ingest, memoryOf, recover, withdraw } from "../ingest.mjs";
 import { aboutOf, claimId, isReference, pathsIn, said, watched, worded } from "../model.mjs";
+import { unfounded } from "../opportunities.mjs";
 import { carriedAs, claimableByObserver, competes, roleRow, sourceRow, storedAt } from "../vocab.mjs";
 import { relationOf } from "../vocabulary.mjs";
 import { wordsBrought } from "./vocabulary.mjs";
@@ -83,7 +84,7 @@ const arriving = (ctx) => ({
   recover: (ids) => recover(ctx, ids),
   images: (ids) => ids.map((id) => ({ id, image: ctx.know.find(id) })),
   verify: (steps, by) => standing(memoryOf(ctx.know), steps, by.operation),
-  revert: (steps, by) => withdraw(ctx, steps, { operation: by.operation }),
+  revert: (steps, by) => takenBack(ctx, steps, by),
 });
 
 // The candidate contract as the engine's own door holds it: a source only the engine stamps and a strength only a person
@@ -156,4 +157,15 @@ const landing = (step, by) => candidateOf({ ...step.value, evidence: theirs(step
 function written(ctx, steps, by) {
   const decided = ingest(ctx, steps.map((s) => landing(s, by)), { operation: by.operation, expected: new Map(steps.map((s) => [s.id, s.before])) });
   return accounted(memoryOf(ctx.know), steps, decided.map((d) => d.claim), by.operation);
+}
+
+// ---- and taken back --------------------------------------------------------------------------------------------------
+
+// The gaps a package told of went before its claims did. One a run HERE has since read off those claims was no part of the
+// import, and rests on nothing once they are gone, so whoever keeps the gaps is told which are.
+function takenBack(ctx, steps, by) {
+  const done = withdraw(ctx, steps, { operation: by.operation });
+  const gone = done.filter((d) => d.reverted && !ctx.know.has(d.id)).map((d) => d.id);
+  if (gone.length) unfounded(ctx, gone, { at: ctx.now(), reason: by.package });
+  return done;
 }

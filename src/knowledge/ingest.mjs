@@ -50,7 +50,7 @@ function settled(ctx, candidates, stamps, opts) {
 
 function batch(ctx, candidates, stamps, opts) {
   const locked = reading(ctx);
-  admitted(locked.know, new Set(candidates.map(claimId).filter((id) => !ctx.know.has(id))).size);
+  admitted(locked.know, new Set(candidates.map(claimId).filter((id) => !ctx.know.has(id))).size, candidates.some(isImported));
   return candidates.map((c) => one(locked, c, stamps, opts));
 }
 
@@ -58,11 +58,18 @@ function batch(ctx, candidates, stamps, opts) {
 // (`readOnce`): brought in two hundred at a time, fifty thousand claims otherwise had it listed two hundred and fifty
 // times. What was let in need not have stayed, so it is listed again before anything is refused for it -- and one that
 // was never listed is no number, and fits nothing.
-function admitted({ room, count }, fresh) {
+//
+// What a package brings is counted beside every claim there is, and what a session here records beside what sessions here
+// recorded: a room another machine's claims have filled can still be taught. Only a full one is read through to tell the
+// two apart.
+function admitted({ room, count, all }, fresh, brought) {
   const held = room.held + fresh <= MAX_CLAIMS ? room.held : count();
-  if (held + fresh > MAX_CLAIMS) throw new Refused(`the knowledge room would hold more than ${MAX_CLAIMS} claims — the bound; nothing of this batch was written`);
+  const over = held + fresh > MAX_CLAIMS && (brought || recordedHere(all()) + fresh > MAX_CLAIMS);
+  if (over) throw new Refused(`the knowledge room would hold more than ${MAX_CLAIMS} claims — the bound; nothing of this batch was written`);
   room.held = held + fresh;
 }
+
+const recordedHere = (claims) => claims.filter((c) => !isImported(c)).length;
 
 const reading = (ctx) => ({ ...ctx, know: readOnce(ctx.know, "journalLines", "claimId") });
 

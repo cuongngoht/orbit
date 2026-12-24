@@ -4,12 +4,15 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { createKnowledgeParts } from "../src/extensions/knowledge-parts.mjs";
 import { MAX_NEEDS, MAX_SUBJECTS, MAX_VISITS, derive } from "../src/knowledge/derive.mjs";
+import { ingest, MAX_CLAIMS } from "../src/knowledge/ingest.mjs";
 import { interpreted, MAX_INTERPRETED_NEEDS } from "../src/knowledge/interpreters.mjs";
-import { MAX_NEEDS as KEPT_NEEDS, discovered, opportunityId } from "../src/knowledge/opportunities.mjs";
+import { MAX_NEEDS as KEPT_NEEDS, MAX_OPPORTUNITIES, discovered, opportunityId, settle } from "../src/knowledge/opportunities.mjs";
 import { LIMIT, MAX_HOPS, query } from "../src/knowledge/query.mjs";
 import { surfaced, tierOf } from "../src/knowledge/surface.mjs";
 import { AUTHORITY, CARRIED, TIERS, authorityOf } from "../src/knowledge/vocab.mjs";
+import { opportunities } from "../src/knowledge/views/verify.mjs";
 import { tokens } from "../src/tokens.mjs";
+import { candidate, knowledgeWorld, seenBy } from "./fakes/knowledge.mjs";
 
 const RELATIONS = [
   { id: "causes", role: "consequence" },
@@ -126,6 +129,51 @@ test("a gap keeps this machine's reasons when a package's would fill it, and one
   const verdict = surfaced(weak, { purpose: "verification", workflow: "orbit-qa", derived: new Map([["stock.view.read", [need("order", CARRIED)]]]) });
   assert.deepEqual([weak.id, verdict.row, verdict.asks], [opportunityId("stock.view.read"), "WEAK", false]);
   assert.equal(tierOf({ needs: [] }), "inference", "one with no reason left was not brought by anybody");
+});
+
+// ---- and the rooms they are kept in -------------------------------------------------------------------------------------
+
+const FROM = { package: "pkg-000000000000", scopes: {} };
+
+const gapOn = (capability, over = {}) => ({ id: opportunityId(capability), capability, state: "candidate", remedy: "prepare", needs: [], first: "2026-12-20T10:00:00.000Z", last: "2026-12-20T10:00:00.000Z", resolvedBy: null, decided: null, offered: null, asked: {}, history: [], ...over });
+
+test("a room of gaps a package filled takes in as many found here as it ever did, and nothing more from a package", () => {
+  const ctx = knowledgeWorld();
+  const lots = (word, over) => Array.from({ length: MAX_OPPORTUNITIES }, (_, i) => gapOn(`${word}.n${i}`, over));
+  assert.equal(settle(ctx, lots("their", { origin: FROM })).refused.length, 0);
+  const mine = settle(ctx, [...lots("our"), gapOn("our.last")]);
+  assert.deepEqual([mine.written.length, mine.refused], [MAX_OPPORTUNITIES, [opportunityId("our.last")]]);
+  assert.deepEqual(settle(ctx, [gapOn("their.last", { origin: FROM })]).refused, [opportunityId("their.last")]);
+  assert.equal(ctx.know.opportunities().length, 2 * MAX_OPPORTUNITIES);
+});
+
+test("the list of gaps begins with what was found here", () => {
+  const ctx = knowledgeWorld();
+  settle(ctx, [...Array.from({ length: 12 }, (_, i) => gapOn(`their.n${i}`, { origin: FROM })), gapOn("our.only")]);
+  const [was, lines] = [console.log, []];
+  console.log = (line) => lines.push(line);
+  try { opportunities(ctx, []); } finally { console.log = was; }
+  assert.match(lines[0], /our\.only/);
+});
+
+// Filled in memory: what the room lists, and what it holds when it is read.
+function filled(ctx, held) {
+  const [count, all] = [ctx.know.count, ctx.know.all];
+  Object.assign(ctx.know, { count: () => count() + held.length, all: () => [...all(), ...held] });
+  return ctx;
+}
+
+test("a room of claims a package filled still takes in what a session here records", () => {
+  const recording = (held) => ingest(filled(knowledgeWorld(), held), [candidate()], { seenBy: seenBy() });
+  assert.equal(recording(Array(MAX_CLAIMS).fill(theirs({})))[0].outcome, "new");
+  assert.equal(recording([...Array(MAX_CLAIMS - 1).fill(own({})), ...Array(9).fill(theirs({}))])[0].outcome, "new");
+  assert.throws(() => recording([...Array(MAX_CLAIMS).fill(own({})), theirs({})]), /would hold more than 65536 claims/);
+});
+
+test("and a package is counted against every claim there is, whoever made it", () => {
+  const ctx = filled(knowledgeWorld(), Array(MAX_CLAIMS).fill(own({})));
+  assert.throws(() => ingest(ctx, [candidate({ source: "imported", origin: FROM })], { trusted: true }), /would hold more than 65536 claims/);
+  assert.equal(ctx.know.journalLines().length, 0);
 });
 
 // ---- all of it at once ---------------------------------------------------------------------------------------------------

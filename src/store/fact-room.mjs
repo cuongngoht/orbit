@@ -18,10 +18,17 @@
 // writers never meet, an unreadable one costs exactly one fact, and the rest of
 // the snapshot survives to say so.
 //
+// Two readings of one tree may meet on one fact, and the later is as good as the
+// earlier. A writer whose word is worth LESS than what may be there -- what
+// another machine read (0.7.0, ADR 0066) -- has to look first and write only over
+// what it saw, so it does both in one turn (`transact`), and whoever writes a
+// fact it might look at takes a turn as well (`saveAll`).
+//
 // `facts/` is what a person opens. `state/` is bookkeeping -- which commit the
 // last scan saw, what each scope hashed to then -- and is never projected
 // anywhere.
 import { Refused } from "../errors.mjs";
+import { inPieces } from "../grouped.mjs";
 import { join } from "node:path";
 import { writeAtomic } from "./atomic.mjs";
 import { withLock } from "./lock.mjs";
@@ -30,7 +37,24 @@ import { withLock } from "./lock.mjs";
 // `usable(raw)` says { model, why } of one read from disk.
 export function createFactRoom({ paths, io, empty, usable }) {
   const c = { paths, io, empty, usable };
-  return { paths, host: io.host, ...factFiles(c), ...stateApi(c), ...logApi(c) };
+  return { paths, host: io.host, ...factFiles(c), ...turnsOf(c), ...stateApi(c), ...logApi(c) };
+}
+
+const BUSY = "another session is writing what is known about this project — try again in a moment";
+
+// A first scan of a large project finds thousands. Written in one turn they would hold everybody else up for seconds; in
+// this many a turn they take no longer, and nobody waits for more than a tenth of one.
+const IN_ONE_TURN = 200;
+
+const turnsOf = (c) => ({
+  transact: (fn) => transact(c, fn),
+  saveAll: (facts) => inPieces(facts, IN_ONE_TURN).forEach((piece) => transact(c, () => piece.forEach((fact) => saveFact(c, fact)))),
+});
+
+// Never around `setModel`, which takes this same turn for itself.
+function transact(c, fn) {
+  c.io.ensureDir(c.paths.state);
+  return withLock(c.paths.state, fn, c.io, BUSY);
 }
 
 // `c` is { paths: { facts }, io }.
@@ -39,11 +63,13 @@ export const factFiles = (c) => ({
   find: (id) => factNamed(c, id),
   // Whether anything is kept under this name, readable or not: what nobody may write over unread.
   has: (id) => isKept(c, id),
-  save: (fact) => writeAtomic(factFile(c, fact.id), `${JSON.stringify(fact, null, 2)}\n`, c.io),
+  save: (fact) => saveFact(c, fact),
   remove: (id) => removeFact(c, id),
 });
 
 const factFile = (c, id) => join(c.paths.facts, `${id}.json`);
+
+const saveFact = (c, fact) => writeAtomic(factFile(c, fact.id), `${JSON.stringify(fact, null, 2)}\n`, c.io);
 
 // One fact is one file, named by its id: read by itself, never by reading every other. An id is a plain name or it is
 // nobody's -- it arrives from a command line, and a path in it would read a file outside the room.
@@ -110,7 +136,7 @@ function saveModel(c, model) {
   readModel(c);
   const text = `${JSON.stringify(model, null, 2)}\n`;
   if (!c.io.exists(c.paths.model)) return writeAtomic(c.paths.model, text, c.io);
-  return withLock(c.paths.state, () => writeAtomic(c.paths.model, text, c.io), c.io);
+  return withLock(c.paths.state, () => writeAtomic(c.paths.model, text, c.io), c.io, BUSY);
 }
 
 const logApi = (c) => ({

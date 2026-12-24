@@ -126,7 +126,7 @@ src/portable.mjs  a LEAF (0.7.0, ADR 0066): what a record carries when it came f
                its revision -- the eleven STATES one that arrives may be in, and whether a text says one of a list
                of names (`namesOneOf`: a machine's, its user's). Read by the owners that say
                them and by src/transfer/, which carries their records; it imports hash and errors
-src/grouped.mjs   a LEAF (0.7.0): a list in groups, and a list without its repeats, each looked through once -- one
+src/grouped.mjs   a LEAF (0.7.0): a list in groups, without its repeats, or in pieces, each looked through once -- one
                file or one question may have tens of thousands of records about it, and a group copied
                for every member it gains costs their square
 src/hash.mjs · src/quote.mjs · src/freshness.mjs · src/tokens.mjs   four more LEAVES: the one
@@ -874,7 +874,8 @@ src/engined.mjs  a LEAF (0.6.0, Q3): `<engine>` and `<plugin>` read as the plugi
                against a budget reads it before measuring (test/no-placeholder.test.mjs)
 src/store/registry.mjs  the PROJECT REGISTRY: membership is the binding files (state/checkouts), a one-line summary
                per checkout beside them (state/projects) -- never a scan; a person forgets one whose directory is gone · fact-room.mjs one file per fact, a model
-               and findings, which architecture's store and runtime's are two uses of · revisioned.mjs the
+               and findings, which architecture's store and runtime's are two uses of, and the room's own turn
+               (`transact`; `saveAll`, so many facts to a turn) for whoever looks before it writes · revisioned.mjs the
                compare-and-refuse line every revision-protected settings document shares
 src/frontend/worktree.mjs  the working-tree reader: contained, symlink-refusing, bounded. Design and adopt read through
                it because an environment file is edited uncommitted during a review

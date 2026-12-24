@@ -31,7 +31,8 @@ who approved it, registrations, policies, credentials, sessions, absolute paths.
   package can say it had one.
 - **No answer changes for having imported.** A claim from a package stands under every claim made here, so it answers
   where nothing did and is named beside yours where the two differ. A word of the package's vocabulary that would make
-  rivals of two claims held here stays out, and says which two.
+  rivals of two claims held here stays out, and says which two. Nor does a package take up the room of what is learned
+  here next: what a session records is counted beside what sessions here recorded, and nothing else.
 - **What leaves is said, and what must not is looked for.** A record that names a machine it was learned on, a folder there
   or its user stays, whichever way the path is spelled, unless the repository says the name itself. So does one that holds
   something shaped like a credential, a token nobody named included. `docs/transfer.md` says what that search cannot see.
@@ -40,8 +41,8 @@ who approved it, registrations, policies, credentials, sessions, absolute paths.
   terminal who types the plan's id. Playbooks alone may cross, with `--reuse-skills`.
 - **Finished or taken back, never half.** An import keeps a journal and writes in batches. One cut short is finished by
   asking again; `rollback` takes back what nobody has changed since, and names what it leaves. It needs the journal and no
-  other file, and two imports of the same records can be taken back in either order. Held by killing a process at every
-  single write of an import and of a rollback.
+  other file, and two imports of the same records can be taken back in either order. A gap that was read here off a claim
+  which goes closes with it. Held by killing a process at every single write of an import and of a rollback.
 - **A package is untrusted input.** Its size, depth, spelling, fields, paths and digests are checked before a word of it
   is believed. A record holding something shaped like a credential neither leaves nor lands, one whose text could pass for
   a line of Orbit's own is refused, and so is a playbook that looks like it is trying to take its reader over. The file is

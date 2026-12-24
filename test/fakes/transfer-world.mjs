@@ -33,6 +33,7 @@ import { readOnlyIo } from "../../src/store/guard.mjs";
 import { blank } from "../../src/store/atomic.mjs";
 import { realIo } from "../../src/store/io.mjs";
 import { OWNER } from "../../src/store/lock.mjs";
+import { watched } from "../../src/transfer/apply.mjs";
 import { COMMANDS } from "../../src/transfer/index.mjs";
 import { entryOf, opened, packageText, sealed } from "../../src/transfer/package.mjs";
 import { providersOf } from "../../src/transfer/providers.mjs";
@@ -193,12 +194,12 @@ const HERE = { name: "product", key: REMOTE, identity: { bound: REMOTE, remote: 
 // opts: { here (null outside a checkout), io (a process's own), actor(planId, preview), names, ships, ...what ownersOn takes }
 export function commandWorld(disk, opts = {}) {
   const io = opts.io ?? disk;
-  const notes = [];
-  const preview = () => ownersOn(readOnlyIo(io, (n) => notes.push(n.say)), opts);
+  const names = opts.names ?? (() => false);
+  const bound = (on, notes) => ({ meanwhile: watched(createTransfers(ROOT, on)), ...ownersOn(on, opts), notes, names });
   return {
     here: opts.here === undefined ? HERE : opts.here && { ...HERE, ...opts.here },
-    reads: () => ({ ...preview(), notes, names: opts.names ?? (() => false) }),
-    writes: () => ownersOn(io, opts),
+    reads: () => ((notes) => bound(readOnlyIo(io, (n) => notes.push(n.say)), notes))([]),
+    writes: () => bound(io, []),
     files: io,
     at: (path) => path,
     stores: [ROOT],

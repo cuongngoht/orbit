@@ -14,6 +14,7 @@ import { canonicalJson, short } from "../hash.mjs";
 import { physical, repositoryAt } from "../project/boundary.mjs";
 import { present } from "../portable.mjs";
 import { moveRetried } from "../store/atomic.mjs";
+import { namedOpen } from "./account.mjs";
 import { newId } from "./apply.mjs";
 import { excludedCounts, gathered, reasonSays } from "./gather.mjs";
 import { refused, textOf } from "./guard.mjs";
@@ -28,12 +29,20 @@ export function atHome(world) {
   return world.here;
 }
 
-// What is here, judged. `unreadable` is what an owner could not read as it was asked: no record of it can leave, and
-// somebody who carries the file away should know that there was more.
-async function leaving(world, { asked }) {
-  const here = atHome(world);
-  const { providers, t, notes, names } = await world.reads();
-  return { here, providers, packages: t.packages, asked, names, found: gathered(providers, asked, names), unreadable: [...new Set(notes)] };
+// What is here, judged. Where an import has come or gone while it was looked at, all of it is asked again, by owners bound
+// anew: one may keep what it has read.
+async function leaving(world, request) {
+  const { again, ...x } = await lookedOver(world, request.asked);
+  return again ? leaving(world, request) : x;
+}
+
+// `unreadable` is what an owner could not read as it was asked: no record of it can leave, and somebody who carries the
+// file away should know that there was more. Of an import that is not over (`open`) they should know that this may be a
+// part of what it brings.
+async function lookedOver(world, asked) {
+  const [here, { providers, t, notes, names, meanwhile }] = [atHome(world), await world.reads()];
+  const found = gathered(providers, asked, names);
+  return { here, providers, packages: t.packages, asked, names, found, unreadable: [...new Set(notes)], ...meanwhile() };
 }
 
 // ---- what there is -----------------------------------------------------------------------------------------------------
@@ -43,7 +52,7 @@ const WHOLE = [{ run: `${TRANSFER} export --all`, says: "shows what one package 
 export async function listing(world, request) {
   const x = await leaving(world, request);
   const categories = partsOf(x, request.asked.only ? recordsOf : () => ({}));
-  return { project: projectOf(x.here), categories, unreadable: x.unreadable, never: NEVER, next: categories.some((c) => c.leaves) ? WHOLE : [] };
+  return { project: projectOf(x.here), categories, unfinished: namedOpen(x.open), unreadable: x.unreadable, never: NEVER, next: categories.some((c) => c.leaves) ? WHOLE : [] };
 }
 
 const partsOf = (x, more = () => ({})) => x.providers.filter((p) => Object.hasOwn(x.found.categories, p.category)).map((provider) => partOf(provider, x.found, more));
@@ -109,7 +118,7 @@ function nothing(x) {
   return null;
 }
 
-const answerOf = (world, x) => ({ project: projectOf(x.here), categories: partsOf(x), records: x.records, package: { id: x.doc.packageId, bytes: x.bytes, ...PLAINLY }, path: x.place.path, needs: needsOf(world, x.found), circles: x.found.circles, named: namedIn(x), unreadable: x.unreadable, never: NEVER });
+const answerOf = (world, x) => ({ project: projectOf(x.here), categories: partsOf(x), records: x.records, package: { id: x.doc.packageId, bytes: x.bytes, ...PLAINLY }, path: x.place.path, needs: needsOf(world, x.found), circles: x.found.circles, named: namedIn(x), unfinished: namedOpen(x.open), unreadable: x.unreadable, never: NEVER });
 
 // What the other machine has to provide itself, and what provides it here and cannot leave.
 const needsOf = (world, found) => found.requires.map((r) => ({ ...r, shipped: world.ships(r.capability), held: found.heldBack.filter((h) => h.capability === r.capability).map(({ category, id, reason }) => ({ category, id, reason })) }));

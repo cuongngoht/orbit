@@ -124,7 +124,7 @@ export function weighed(x) {
 }
 
 // What a record is kept for when it moved between the look and the write.
-export const MOVED = "it changed here while this was running";
+export const MOVED = "what stands here is no longer what this was planned on";
 
 // TAKING ONE BACK, the rule every owner follows: the answer when there is nothing for the owner to do -- the record
 // already stands as it did before the import (a rollback that was cut short had reached it), or something here changed

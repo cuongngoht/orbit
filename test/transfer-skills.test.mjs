@@ -490,7 +490,7 @@ test("34: one that was registered, or drafted, between the look and the write is
   const [row] = planFor(here.providers, doc).rows;
   await registered(here, { text: reworded(textFor(PLAYBOOK_ID, PROVIDES)) });
   const [kept] = here.providers[0].apply([{ ...row, value: row.entry.value }], { package: doc.packageId, now: "2026-12-23T09:00:00.000Z", operation: "trf-000000000001" });
-  assert.match(kept.kept, /changed here while this was running/);
+  assert.match(kept.kept, /no longer what this was planned on/);
   assert.deepEqual([here.store.drafts(), here.f.list()[0].status], [[], "active"]);
 });
 

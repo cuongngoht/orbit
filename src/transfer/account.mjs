@@ -5,6 +5,7 @@
 //
 //   historyOf(t)               every transfer of this project, in the order they were begun
 //   transfersOf(t, packageId)  those of one very package, the latest first
+//   namedOpen(open)            how one that is not over is spoken of beside what else is said
 //   accountOf(ports, id)       one of them -- `ports` is { t, providers, files }
 import { leastFirst } from "../portable.mjs";
 import { groupedBy } from "../grouped.mjs";
@@ -37,12 +38,18 @@ const RECORDS = {
 // Whoever has the file in hand knows neither its id nor the id of what brought it in.
 export const transfersOf = (t, packageId) => historyOf(t).transfers.filter((r) => r.package === packageId).reverse();
 
+export const namedOpen = (open) => open && { id: open.id, says: open.stage.says };
+
 export function accountOf(ports, id) {
   const x = ports.t.exists(id) ? ports.t.whole(id) : unknown(id);
   const { fold, stage } = x;
   const about = readable(stage) ? ABOUT[fold.first.kind](ports, x) : { next: [] };
-  return { id, stage: stage.name, says: stage.says, open: stage.open, at: fold.first?.at ?? null, lost: fold.lost, ...about };
+  return isFurther(ports.t, x) ? accountOf(ports, id) : { id, stage: stage.name, says: stage.says, open: stage.open, at: fold.first?.at ?? null, lost: fold.lost, ...about };
 }
+
+// Its owners are asked about its records after its journal was read, so one that has come to another stage since is read
+// again: another session has finished it, or taken it back. There are four of them, and none goes back to an earlier one.
+const isFurther = (t, { id, fold, stage }) => t.size(id) !== fold.size && stageOf(t.fold(id)) !== stage;
 
 const ABOUT = {
   exported: ({ files }, { fold: { first } }) => ({ kind: "export", package: first.package, path: first.path, there: files.kind(first.path) === "file", bytes: first.bytes, counts: first.counts, next: [] }),
@@ -56,11 +63,14 @@ const NO_PLAN = "what it was going to do can no longer be read, so this is its j
 function imported(ports, x) {
   const [{ first }, rows] = [x.fold, x.rows];
   const came = becameOf(ports.providers, x.fold, rows);
-  return { kind: "import", package: first.package, source: first.source ?? {}, match: first.match, strategy: first.strategy, damaged: rows ? null : NO_PLAN, looked: !x.stage.open && !x.stage.forward, compared: titled(ports.providers, first.counts), came, along: takenAlong(x.fold), drafts: waitingIn(ports.providers, came), ...leftBy(x.stage.forward ? rows ?? [] : []), next: nextOf(ports, x, came) };
+  return { kind: "import", package: first.package, source: first.source ?? {}, match: first.match, strategy: first.strategy, damaged: rows ? null : NO_PLAN, looked: !x.stage.open && !x.stage.forward, compared: titled(ports.providers, first.counts), came, along: takenAlong(x.fold), ...(x.stage.forward ? newsOf(ports.providers, came, rows ?? []) : NO_NEWS), next: nextOf(ports, x, came) };
 }
 
-// What it wrote nothing of, though nothing here said it: once it is taken back, that is no news of it any more.
-const leftBy = (rows) => ({ review: forReview(rows).map(shownRow), stands: passedOver(rows).map(shownRow) });
+// What its drafts still wait for, and what it wrote nothing of though nothing here said it: once it is taken back, or is
+// being, none of that is news of it any more.
+const newsOf = (providers, came, rows) => ({ drafts: waitingIn(providers, came), review: forReview(rows).map(shownRow), stands: passedOver(rows).map(shownRow) });
+
+const NO_NEWS = Object.freeze({ drafts: [], review: [], stands: [] });
 
 const titleIn = (providers, category) => providers.find((p) => p.category === category)?.title ?? category;
 
@@ -118,6 +128,6 @@ const NEXT = [
   { when: () => true, lines: () => [] },
 ];
 
-const shownBy = (provider, came) => ((ids) => (ids.length && provider.next ? [provider.next(ids)] : []))(came.find((c) => c.category === provider.category)?.stands ?? []);
+const shownBy = (provider, came) => ((ids) => (ids.length && provider.next ? [provider.next(ids)].filter(Boolean) : []))(came.find((c) => c.category === provider.category)?.stands ?? []);
 
 const nextOf = (ports, x, came) => NEXT.find((n) => n.when(x, came)).lines(ports, x, came);

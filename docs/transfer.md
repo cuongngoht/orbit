@@ -355,8 +355,9 @@ by then. (Stopped for a minute or longer in the very instant between asking and 
 record; [the decision](adr/0066-what-a-project-learned-travels-and-what-a-machine-or-a-person-decided-stays.md#one-order-lets-it-be-finished-or-taken-back)
 says why no more can be promised.)
 
-Until one of the two is done, no other import starts. Importing the very same file again finishes it too, and is the way
-where the import's own copy of the package is gone. **Taking it back takes its journal and nothing else**: so where its
+Until one of the two is done, no other import starts, and `list`, `export` and `inspect` say UNFINISHED beside what they
+count: some of its records may be among these and some not, so a file made then may hold half of what it brought. Importing
+the very same file again finishes it too, and is the way where the import's own copy of the package is gone. **Taking it back takes its journal and nothing else**: so where its
 plan or its copy is damaged, `rollback` is still a way out, and the file can then be imported again.
 
 **A power cut** takes more than a closed terminal does: the last things written, in no order. So what an import announces
@@ -368,8 +369,9 @@ of an import that said it was done, the new ones written in that time may be mis
 them: import the same file again, and it adds what is not there. Where it goes as soon after a rollback, some may be back:
 run that rollback again, and it takes them out.
 
-**Importing the same file twice** changes nothing: every record is already here, no session is counted, no playbook gets
-another version, and no second transfer is begun.
+**Importing the same file twice** changes nothing: what it brought is already here, what somebody here has changed or
+forgotten since stays as they left it, no session is counted, no playbook gets another version, and no second transfer is
+begun.
 
 **A rollback** takes back each record that is still exactly as the import left it. A record that somebody changed, a claim
 that a session here has since confirmed and a playbook that was registered since are **kept, and named**. It puts back what

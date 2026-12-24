@@ -36,6 +36,7 @@ import { createGeneratedSkills } from "../../src/skill-factory/store.mjs";
 import { playbookTransfer } from "../../src/skill-factory/transfer.mjs";
 import { readOnlyIo } from "../../src/store/guard.mjs";
 import { realIo } from "../../src/store/io.mjs";
+import { watched } from "../../src/transfer/apply.mjs";
 import { namesThisMachine } from "../../src/transfer/guard.mjs";
 import { blockedBy } from "../../src/transfer/machine.mjs";
 import { providersOf } from "../../src/transfer/providers.mjs";
@@ -58,7 +59,7 @@ const diskOf = (deps = {}) => realIo({ ...deps, strict: true });
 export function transferWorld(env, opts) {
   const { paths, away } = checkoutAt(env, opts.cwd);
   const c = { env, opts, paths, exec: offline(env), readable: readOnlyIo(diskOf()) };
-  Object.assign(c, { project: lazy(() => loaded(c)), shipped: lazy(() => contractOf(c, null).shipped.provides) });
+  c.shipped = lazy(() => contractOf(c, null).shipped.provides);
   return { here: paths && hereOf(paths, (root, args) => gitValue(root, args, c.exec)), away, reads: () => bound(c, true), writes: () => bound(c, false), files: diskOf(), at: (path) => resolve(opts.cwd, fromHome(path)), stores: storesOf(env, paths), ships: (capability) => c.shipped().has(capability), door: opts.door, actor: opts.actor, now, engine: engineVersion() };
 }
 
@@ -119,7 +120,7 @@ const namesOf = (...own) => ((asked) => (value) => asked()(value))(lazy(() => ow
 
 const contractOf = (c, resolve) => depsOf(c.opts.pluginRoot, c.readable, resolve);
 
-// ---- what this project and its people declared, read once however many times its owners are bound ---------------------
+// ---- what this project and its people declared -------------------------------------------------------------------------
 
 // What Orbit learned is not in the screen map, and no owner here asks for it: one that nobody can read stops no transfer.
 const NO_MAP = { graph: {} };
@@ -134,12 +135,14 @@ async function loaded(c) {
 
 // ---- every owner, over one store -------------------------------------------------------------------------------------
 
+// The watch begins before anything of the store is read, and what was declared is read each time: an import brings words
+// for relations too, and a claim means what they say.
 async function bound(c, preview) {
-  const [p, notes] = [await c.project(), []];
+  const [meanwhile, p, notes] = [watched(createTransfers(c.paths.storeRoot, c.readable)), await loaded(c), []];
   const deps = { source: p.source, ...(preview ? { io: readOnlyIo(diskOf(), (n) => notes.push(n.say)) } : { durable: true, strict: true }) };
   const ctx = knowledgeContext(p.base, c.env, deps);
   const others = { arch: architectureContext(p.base, c.env, deps), eng: engineeringContext(p.base, c.env, deps), learn: learnContext(p.base, c.env, deps).learn };
-  return { providers: ownersOf(c, p, { ctx, ...others }), t: createTransfers(ctx.store.root, ctx.io), notes, names: namesOf(c, p, others.learn) };
+  return { providers: ownersOf(c, p, { ctx, ...others }), t: createTransfers(ctx.store.root, ctx.io), meanwhile, notes, names: namesOf(c, p, others.learn) };
 }
 
 // In the order one needs the next: they are written in it, and taken back in its reverse.

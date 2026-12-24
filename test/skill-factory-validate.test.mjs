@@ -25,6 +25,14 @@ test("no SKILL.md, or no frontmatter, stops the table: every later rule would on
   assert.deepEqual(ids(draft({ skill: "just text" })), ["SF_INSTRUCTION"]);
 });
 
+// A link has no text of its own, and `null` is JSON: neither is a manifest, and neither is a reason to end in a stack trace.
+test("a manifest that is not there, a link, no JSON or the word null is one that is missing", () => {
+  const skill = file("SKILL.md", GOOD);
+  for (const files of [[skill], [skill, file("manifest.json", "{")], [skill, file("manifest.json", "null")]]) assert.deepEqual(ids(draft({ files })), ["SF_MANIFEST_MISSING"]);
+  assert.deepEqual(ids(draft({ files: [skill, file("manifest.json", null, "link")] })), ["SF_MANIFEST_MISSING", "SF_FILE_LINK"]);
+  for (const text of ["5", "[]", '"x"']) assert.ok(ids(draft({ files: [skill, file("manifest.json", text)] })).includes("SF_MANIFEST_SHAPE"), text);
+});
+
 test("the shipped-skill rules hold: a name that is not its directory, a description with angle brackets", () => {
   assert.ok(ids(draft({ skill: GOOD.replace(`name: ${PLAYBOOK_ID}`, "name: other") })).includes("SF_INSTRUCTION"));
   assert.ok(ids(draft({ skill: GOOD.replace("description: Verify", "description: <b>Verify</b>") })).includes("SF_INSTRUCTION"));

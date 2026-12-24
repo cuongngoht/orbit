@@ -66,7 +66,9 @@ function placesIn(room) {
 
 const reading = (c) => ({
   list: () => idsIn(c).sort(),
-  exists: (id) => isTransferId(id) && c.io.exists(c.journal(id)),
+  // One whose journal is gone is there all the same, and nobody can read it: `list` names it, so whoever asks about it is
+  // told that, and not that there is none.
+  exists: (id) => isTransferId(id) && c.io.exists(c.folder(id)),
   // How long a journal is. Only ever longer: whoever knows how long it was when it was read knows whether anybody wrote since.
   size: (id) => c.io.size(c.journal(id)) ?? 0,
   fold: (id) => foldIn(c, id),

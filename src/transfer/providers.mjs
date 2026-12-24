@@ -31,7 +31,7 @@
 // good for to another, in the words of src/transfer/graph.mjs), `lines(value)` (what of a record is shown a line at a time,
 // for an owner whose records hold whole documents too), `report(ids)` (what each record that landed still waits for: a
 // reading, after everything is written) and `next(ids)` (-> { run, says }: the line that shows what the records that landed
-// came to -- shown, and never run).
+// came to -- shown, and never run -- or null, where none of them is there to be shown any more).
 //
 // RECORDS ARE ALL THERE IS: an owner writes what a package holds and says nothing else because of it -- not that this
 // machine has read, scanned or decided anything. What it keeps about itself is its own.

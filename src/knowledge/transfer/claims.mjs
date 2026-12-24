@@ -31,8 +31,11 @@ export function claimsTransfer(ctx) {
   return { category: "knowledge", title: "Knowledge claims", schemaVersion: 1, next: (ids) => askingAbout(ctx, ids), reasons: REASONS, idOf: claimId, ...leaving(ctx), ...arriving(ctx), list: () => listOf(ctx), bound: () => ({ most: MAX_CLAIMS, held: ctx.know.count() }) };
 }
 
-// `knowledge claims` answers about a subject, so the line asks about one or two of the ones that came.
-const askingAbout = (ctx, ids) => ((subjects) => ({ run: `node <engine>/cli/knowledge.mjs claims --subject=${subjects.join(",")}`, says: "shows what is known of that here now, each answer with how far to trust it" }))([...new Set(ids.slice(0, 2).map((id) => ctx.know.find(id)?.subject).filter(Boolean))]);
+// `knowledge claims` answers about a subject, so the line asks about one or two of the ones that came and are still here.
+function askingAbout(ctx, ids) {
+  const subjects = [...new Set(ids.slice(0, 2).map((id) => ctx.know.find(id)?.subject).filter(Boolean))];
+  return subjects.length ? { run: `node <engine>/cli/knowledge.mjs claims --subject=${subjects.join(",")}`, says: "shows what is known of that here now, each answer with how far to trust it" } : null;
+}
 
 // ---- leaving -----------------------------------------------------------------------------------------------------
 

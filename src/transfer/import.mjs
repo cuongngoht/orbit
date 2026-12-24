@@ -13,7 +13,7 @@
 // so nothing rests on it: what it lets in is as unverified as the rest, and one rollback takes it back. Everything else is
 // anybody's, because nothing an import writes is believed, offered or run for having been imported.
 import { personAct } from "../protected/authorize.mjs";
-import { accountOf, shownRow, titled, transfersOf } from "./account.mjs";
+import { accountOf, namedOpen, shownRow, titled, transfersOf } from "./account.mjs";
 import { goesOn, heldUpBy, importedBy, unfinished, unfinishedIn, unknown, unplanned, waysOut } from "./apply.mjs";
 import { atHome } from "./export.mjs";
 import { refused } from "./guard.mjs";
@@ -51,7 +51,7 @@ async function beside(world, x, request) {
   const ports = await world.reads();
   const made = madeOver(ports, x.doc, { strategy: DEFAULT_STRATEGY, only: comparable(ports.providers, x, request.asked.only) }, world.here.key);
   const way = wayIn(x.about.match, x.about.project);
-  return { state: "LOOKED_AT", ...x.said, unlocks: way.says, ...lookOf(ports, x.doc, made), next: [{ ...request.instead("import", ...way.flags), says: "shows exactly what an import would do, under a plan it can be held to" }] };
+  return made.again ? beside(world, x, request) : { state: "LOOKED_AT", ...x.said, unlocks: way.says, ...lookOf(ports, x.doc, made), unfinished: namedOpen(made.open), next: [{ ...request.instead("import", ...way.flags), says: "shows exactly what an import would do, under a plan it can be held to" }] };
 }
 
 const named = (provider) => provider.under ?? provider.category;
@@ -66,7 +66,7 @@ function comparable(providers, { doc, about }, only = null) {
 // What this file brought here before is read first, and what stands here after that, which is the order an import has too: a
 // record is in its room before its import is said to be over. Else one that ended in between is over, and what it brought
 // still to come.
-const madeOver = ({ providers, t }, doc, asked, key) => ({ before: transfersOf(t, doc.packageId), plan: planned(providers, doc, asked, key) });
+const madeOver = ({ providers, t, meanwhile }, doc, asked, key) => ({ before: transfersOf(t, doc.packageId), plan: planned(providers, doc, asked, key), ...meanwhile() });
 
 // `whole`: a strategy that writes nothing was asked for to be read, so a reader is shown every row of it.
 const lookOf = ({ providers, notes = [] }, doc, { before, plan }) => ({ before, plan: plan.id, strategy: plan.strategy, whole: onlyLooks(plan.strategy), compared: titled(providers, talliedBy(plan.rows)), unread: strangeTo(providers, doc), full: overfull(providers, plan), circles: plan.circles, unreadable: [...new Set(notes)], rows: toldOf(plan.rows).map(shownRow) });
@@ -88,8 +88,8 @@ const brokenIn = (providers, doc) => providers.filter(readIn(doc)).flatMap((p) =
 // ---- bringing it in ----------------------------------------------------------------------------------------------------
 
 // An import that stopped comes before anything else that was asked for: by its id, or by its very package again. Either way
-// answers null where the import it found open is over by then: another session has ended it, and what that one brought is
-// now here to be compared with, so all of it is asked again.
+// answers null where another session has been through here meanwhile: the import that was open is over by now, finished or
+// taken back, or one came and went. What is asked for is then asked of what is here by now, all of it.
 export async function importing(world, request) {
   atHome(world);
   const ports = { ...(await (request.apply ? world.writes() : world.reads())), files: world.files };
@@ -115,15 +115,18 @@ function stopped(world, t, id) {
 // It is finished as it was planned when it began, whatever is asked for now: nobody is asked twice for one decision, and
 // whoever wants more asks again once it is over.
 function goneOn({ doc, ports, open, said, request }) {
-  if (request.apply) importedBy(ports.t, ports.providers, { doc, plan: { rows: [] } });
-  const transfer = accountOf(ports, open.id);
-  if (!request.apply && !transfer.open) return null;
-  return { state: request.apply ? "IMPORTED" : "UNFINISHED", resumed: true, ...said, transfer, next: transfer.next };
+  const run = request.apply ? importedBy(ports.t, ports.providers, { doc, plan: { rows: [] } }) : open;
+  const transfer = run && accountOf(ports, run.id);
+  if (!transfer || !(request.apply || transfer.open)) return null;
+  return { state: request.apply ? transfer.stage : "UNFINISHED", resumed: true, ...said, transfer, next: [...transfer.next, ...moreOf(request, transfer)] };
 }
+
+// Whoever named the file may have asked for more of it than that import was begun with. By its id there is nothing to ask for.
+const moreOf = (request, { stage }) => (stage === "IMPORTED" && !isTransferId(request.word) ? [{ ...request.again(), says: "shows what else of the file would come in, where you asked for more now than that import was begun with" }] : []);
 
 async function begun(world, x) {
   const now = lookedOver(world, x);
-  if (x.open && !now.open) return null;
+  if (now.again) return null;
   const outcome = OUTCOMES.find((o) => o.when(now));
   return { state: outcome.state, ...now.look, ...(await outcome.does(world, now)) };
 }
@@ -132,8 +135,9 @@ async function begun(world, x) {
 function lookedOver(world, x) {
   const cross = crossed(x.ports.providers, x);
   const made = madeOver(x.ports, x.doc, cross.asked, world.here.key);
-  const plan = unmoved(made.plan, x.request.plan);
-  return { ...x, ...cross, plan, look: { ...x.said, ...lookOf(x.ports, x.doc, made) }, open: heldUpBy(x.ports.t) };
+  const open = made.open && heldUpBy(x.ports.t);
+  const again = made.again || (made.open !== null && open === null);
+  return { ...x, ...cross, plan: again ? made.plan : unmoved(made.plan, x.request.plan), look: { ...x.said, ...lookOf(x.ports, x.doc, made) }, open, again };
 }
 
 // Which records may cross into this project at all, and what the plan is then asked for.
@@ -185,7 +189,7 @@ async function applied(world, x) {
   const { doc, plan, asked, about, ports } = x;
   const run = importedBy(ports.t, ports.providers, { doc, text: packageText(doc), plan, asked, match: about.match.name, door: world.door, source: { commit: doc.project.commit, branch: doc.project.branch, at: doc.createdAt, engine: doc.engine } });
   const transfer = accountOf(ports, run.id);
-  return { resumed: run.resumed, transfer, next: transfer.next };
+  return { state: transfer.stage, resumed: run.resumed, transfer, next: transfer.next };
 }
 
 async function authorised(world, x) {

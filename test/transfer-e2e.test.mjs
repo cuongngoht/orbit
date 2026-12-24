@@ -438,6 +438,36 @@ test("13: two machines that name different things for one part are told so, and 
   assert.match(asked(), /orders\.create[^]*billing\.invoice/, "what this machine says comes first, and the other is named beside it");
 });
 
+// What a claim means hangs on the words the project declares, and those are read before any claim is. So the watch over other
+// sessions begins before the first of anything is read, and whoever looks once more reads the words once more as well.
+test("34: what another session brings in while the real command looks is looked at from the start, the words its claims are read by included", async (t) => {
+  const w = twoMachines();
+  t.after(w.remove);
+  const says = (machine, object) => {
+    const file = join(machine.home, "claim.jsonl");
+    writeFileSync(file, JSON.stringify({ subject: "invoice", relation: "kept-by", object, because: "read where it is written", source: "repository", strength: "observed", evidence: ["src/billing/invoice.mjs"], scope: ["src/billing"] }));
+    said(machine, "knowledge", ["record", file]);
+  };
+  const leaves = (name) => answered(w.a, "export", "--only=knowledge", `--output=${join(w.room, name)}`, "--apply").path;
+  said(w.a, "architecture", ["ensure"]);
+  const words = join(roomIn(w.a), "knowledge", "vocabulary");
+  mkdirSync(words, { recursive: true });
+  writeFileSync(join(words, "ours.json"), JSON.stringify({ schema: 1, relations: [{ id: "kept-by", role: "implementation", cardinality: "one", doc: "the one part that keeps it" }] }));
+  const word = leaves("the-word.orbit");
+  says(w.a, "billing.invoice");
+  const both = leaves("the-word-and-a-claim.orbit");
+  says(w.b, "orders.create");
+  const states = (answer) => answer.rows.map((r) => [r.category, r.state]);
+  const cli = join(ENGINE, "cli", "transfer.mjs");
+  const preload = new URL("fakes/meanwhile.mjs", import.meta.url);
+  preload.search = new URLSearchParams({ at: join(roomIn(w.b), "knowledge", "vocabulary"), runs: JSON.stringify([cli, "import", word, "--apply"]) });
+  assert.deepEqual(states(answered(w.b, "import", both)), [["vocabulary", "NEW"], ["knowledge", "CONFLICT"]]);
+  const beside = legible(spawnSync(process.execPath, ["--import", preload.href, cli, "import", both, "--json"], { cwd: w.b.checkout, env: w.b.env, encoding: "utf8" }), ["import", both]);
+  assert.equal(beside.status, 0, beside.stderr);
+  assert.equal(answered(w.b, "history").transfers.length, 1, "the other session has been here, and is done");
+  assert.deepEqual(states(JSON.parse(beside.stdout)), [["knowledge", "CONFLICT"]], "the word is here by now, and still says that a part is kept by one");
+});
+
 test("26 and forks: whose project a file is about is asked of the repositories themselves", async (t) => {
   const w = twoMachines();
   t.after(w.remove);

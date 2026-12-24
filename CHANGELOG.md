@@ -59,8 +59,10 @@ who approved it, registrations, policies, credentials, sessions, absolute paths.
 - **Asked for in English or Vietnamese.** The router needs two things to hear a transfer: what Orbit keeps, and that it
   is to be moved. "Export what we learned" is one; "what we learned about the export" and "add the export endpoint" are
   not. A `.orbit` file named by its name is enough alone. A prompt at work on something else, or one that names what is
-  moved by an everyday word ("nạp kiến thức vào chatbot"), has to name the other computer as well. It is built to stay
-  silent rather than to interrupt: of 200 prompts that only sound like a transfer it takes one for one, and it hears 72 of
+  moved by an everyday word ("nạp kiến thức vào chatbot"), has to name the other computer as well. Three sentences are
+  heard without it: what is missing is to be synced from this file, this skill is not to be active yet, this backup is to
+  be checked before it is imported -- a database's too, which the router cannot tell apart. It is built to stay silent
+  rather than to interrupt: of 200 prompts that only sound like a transfer it takes one for one, and it hears 72 of
   120 real requests, all 320 written without sight of its words. Of 118 more, written by somebody who had read them to be
   taken wrongly, 22 are: most in a project that is itself about orbits, or whose own files end in `.orbit`. Any other
   prompt is routed as in 0.6.0. A request it misses reaches the skill by its description, when the host's model picks it,
@@ -78,9 +80,9 @@ project for it, whether or not anything was imported.
   and the engineering memory alike. A process killed in the middle of a journal line took the next line with it.
 - On a disk with no room left, a command waited ten seconds and then blamed another session, or, where there was just
   enough for its lock, ended in a stack trace and exit 1 -- which says, of a test case whose every check held, that the
-  product failed. Whichever command cannot write what it was asked for ends as BLOCKED (3) now, says at once that the disk
-  is full, and leaves no lock in the way. A record another session removes while it is being read is one that is not there;
-  it was an error.
+  product failed. A command that cannot write what it was asked for ends as BLOCKED (3) now, says at once that the disk is
+  full, and leaves no lock in the way. (`resources observe` still goes on, and says of each part that it was not kept.) A
+  record another session removes while it is being read is one that is not there; it was an error.
 - A command that was held up for more than a minute while it wrote -- a closed laptop, a program stopped at a terminal --
   went on afterwards over what another session had recorded since. Among facts, claims, gaps, playbook drafts and lessons
   it finds out now, before it writes, and ends as BLOCKED (3): run it again. Lessons are written in turn, which they were
@@ -91,8 +93,9 @@ project for it, whether or not anything was imported.
   them, and every command then refused that store. They are on the disk itself before they have their names now.
 - `knowledge claims` left out what holds only under a condition wherever nothing could settle which of the other claims is
   right. It is named there too, as it is beside every other answer.
-- A tool called `constructor.mjs` in a playbook, a comparison called `toString` in a declared workflow and an
-  architecture fact of the kind `constructor` each ended in an error of the engine's own.
+- A tool called `constructor.mjs` in a playbook, a comparison called `toString` in a declared workflow, an architecture
+  fact of the kind `constructor` and a playbook whose manifest is a link, or the word `null`, each ended in an error of the
+  engine's own.
 - A sentence recorded over several lines -- an architecture or engineering fact's, a claim's reason -- is kept on one. Its
   later lines were printed wherever it was read as if they were Orbit's own.
 - `client_secret=…` and `db_password: …` are masked in a sentence, as they already were as a field: a secret's word at the

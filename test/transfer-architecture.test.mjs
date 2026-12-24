@@ -389,7 +389,7 @@ test("34: a fact that changed between the look and the write is kept, and never 
   const plan = planFor(b.providers, sent(packed(a.providers)));
   read(b, [{ ...ORDERS, statement: "somebody here got there first" }]);
   const [result] = b.providers[0].apply(plan.rows.map((r) => ({ ...r, value: r.entry.value, origin: r.entry.origin })), { package: plan.package, now: "2026-12-23T00:00:00.000Z" });
-  assert.match(result.kept, /changed here while this was running/);
+  assert.match(result.kept, /no longer what this was planned on/);
   assert.equal(b.arch.find(idOf(ORDERS)).statement, "somebody here got there first");
 });
 
@@ -430,7 +430,7 @@ test("one damaged after the look is not written over either", () => {
   b.io.write(file, "{ torn");
   const [provider] = b.providers;
   const [left] = provider.apply([{ ...row, value: ORDERS, origin: { scopes: {} } }], { package: doc.packageId, operation: "trf-000000000000", now: "2026-12-23T00:00:00.000Z" });
-  assert.match(left.kept, /changed/);
+  assert.match(left.kept, /no longer what this was planned on/);
   assert.equal(b.io.read(file), "{ torn");
 });
 

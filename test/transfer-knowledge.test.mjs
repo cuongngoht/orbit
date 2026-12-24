@@ -285,7 +285,7 @@ test("34: a claim somebody here got to first is kept, and nothing is journaled a
   const lines = b.know.journalLines().length;
   const knowledge = b.providers.find((p) => p.category === "knowledge");
   const [result] = knowledge.apply(plan.rows.map((r) => ({ ...r, value: r.entry.value, origin: r.entry.origin })), { package: plan.package, now: NOW, operation: "trf-000000000001" });
-  assert.match(result.kept, /changed here while this was running/);
+  assert.match(result.kept, /no longer what this was planned on/);
   assert.equal(b.know.journalLines().length, lines);
 });
 

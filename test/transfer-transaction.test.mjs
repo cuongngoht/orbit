@@ -410,7 +410,7 @@ test("34: a record that changes between the plan and the write is left as it is,
   const run = importedBy(owners.t, owners.providers, x);
   const kept = [...outcomesOf(run.fold)].flatMap(([category, m]) => [...m].filter(([, o]) => o.kept).map(([, o]) => [category, o.kept]));
   assert.deepEqual(kept.map(([category]) => category).sort(), ["architecture", "gaps", "knowledge", "skills"]);
-  assert.equal(kept.every(([, says]) => /changed here while this was running/.test(says)), true);
+  assert.equal(kept.every(([, says]) => /no longer what this was planned on/.test(says)), true);
   assert.deepEqual(mine(stands(disk)), mine(here));
 });
 

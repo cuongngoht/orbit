@@ -5,6 +5,7 @@
 //     x          { doc, text, plan, asked, match, door, source, batch? }
 //   takenBackBy(t, providers, id, door)  -> run
 //   unfinishedIn(t)                      -> { id, stage, fold } of the transfer that is not over, or null
+//   watched(t)                           -> what is asked once a look is through: () -> { open, again }
 //   heldUpBy(t)                          -> the same with all there is of it (src/transfer/room.mjs whole), or null
 //     a run      { id, resumed, fold, batches }: what a journal says it came to (src/transfer/journal.mjs)
 //
@@ -106,7 +107,21 @@ const batchIn = (run, batch) => run.fold.batches.get(batch.name) ?? {};
 // What holds another import up now, with all that says what can be done about it.
 export const heldUpBy = (t) => ((open) => ((x) => (x?.stage.open ? x : null))(open && t.whole(open.id)))(unfinishedIn(t));
 
-export const unfinishedIn = (t) => t.list().map((id) => ((fold) => ({ id, fold, stage: stageOf(fold) }))(t.fold(id))).find((x) => x.stage.open) ?? null;
+const eachOf = (t) => t.list().map((id) => ((fold) => ({ id, fold, stage: stageOf(fold) }))(t.fold(id)));
+
+const theOpen = (all) => all.find((x) => x.stage.open) ?? null;
+
+export const unfinishedIn = (t) => theOpen(eachOf(t));
+
+// A look goes from one owner's room to the next, and so does an import: of one that another session was at meanwhile, what
+// was found may hold a part. The journals tell, since a line of its own comes before anything a transfer writes, and none
+// is ever taken out of one. So whoever begins this before the first look, and asks once the last is through, knows which
+// have ended in between, and looks once more (`again`), and which one is not over, and says so (`open`).
+export function watched(t) {
+  const before = new Map(t.list().map((id) => [id, t.size(id)]));
+  const endedSince = ({ id, fold, stage }) => !stage.open && stage.nothing === null && fold.size !== before.get(id);
+  return () => ((all) => ({ open: theOpen(all), again: all.some(endedSince) }))(eachOf(t));
+}
 
 const nothingTo = (open, x) => open === null && !x.plan.rows.some((r) => r.action);
 
@@ -285,13 +300,15 @@ export const unknown = (id) => {
   throw refused("TRANSFER_UNKNOWN", `there is no transfer ${isTransferId(id) ? id : "called that"} here — \`${TRANSFER} history\` lists the ones there are`);
 };
 
+// Asked for by a name that is no transfer's, it is refused before there is so much as a room.
 export function takenBackBy(t, providers, id, door) {
+  if (!t.exists(id)) unknown(id);
   const run = t.transact(() => reopened(t, providers, id));
   return carried(run, "rollback of", () => undone(run, door));
 }
 
 function reopened(t, providers, id) {
-  const fold = t.exists(id) ? t.fold(id) : unknown(id);
+  const fold = t.fold(id);
   const { nothing } = stageOf(fold);
   if (nothing) throw refused("TRANSFER_NOT_UNDONE", `${id}: ${nothing}`);
   served(providers, [...fold.batches.keys()].map(categoryOf));

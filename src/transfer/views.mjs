@@ -8,7 +8,7 @@ import { listed } from "../portable.mjs";
 import { quote } from "../quote.mjs";
 import { forReview, passedOver } from "./plan.mjs";
 import { typedAs } from "./request.mjs";
-import { ACTIONS, COLUMNS, HOLDS_UP } from "./vocab.mjs";
+import { ACTIONS, COLUMNS, HOLDS_UP, TRANSFER } from "./vocab.mjs";
 
 const NAME = 14;
 
@@ -68,6 +68,10 @@ const aboutLines = (a) => (a.match ? [line("PROJECT", `${a.match.word} — ${a.m
 
 const beforeLines = (before) => block("BEFORE", some(before, 3, (t) => [`${t.id}${begunAt(t.at)} · ${t.says}`], (n) => `… and ${many(n)} earlier`));
 
+// An import goes from room to room, and so does whoever looks: beside one that is not over, nothing promises that all of what
+// it brought was there to be seen, or none.
+const unfinishedLines = (open) => (open ? [line("UNFINISHED", `${open.id} is ${open.says}, so some of its records may be among these and some not: ${TRANSFER} status ${open.id} says how far it is`)] : []);
+
 // ---- what leaves -----------------------------------------------------------------------------------------------------------
 
 const staysLines = (categories) => block("STAYS", categories.flatMap((c) => c.stays.map((s) => `${c.title}: ${many(s.count)}, and each ${s.says}`)));
@@ -88,6 +92,7 @@ const recordLines = (categories) => block("RECORDS", categories.filter((c) => c.
 export const sayList = (x) => told([
   projectLines(x.project),
   table("HERE", ["", "kept", "can leave", "stay"], x.categories.map((c) => [c.title, c.leaves + staying(c), c.leaves, staying(c)])),
+  unfinishedLines(x.unfinished),
   staysLines(x.categories),
   unreadableLines(x.unreadable),
   recordLines(x.categories),
@@ -116,6 +121,7 @@ export const sayExport = (x) => told([
   line(x.state, EXPORTS[x.state]),
   projectLines(x.project),
   table("LEAVES", ["", "records", "stay"], x.categories.map((c) => [c.title, c.leaves, staying(c)])),
+  unfinishedLines(x.unfinished),
   staysLines(x.categories),
   unreadableLines(x.unreadable),
   neverLines(x.never),
@@ -195,6 +201,7 @@ export const sayLook = (x) => told([
   aboutLines(x.about),
   x.unlocks ? line("", x.unlocks) : null,
   beforeLines(x.before ?? []),
+  unfinishedLines(x.unfinished),
   ...(x.compared ? comparison(x) : [table("HOLDS", ["", "records"], Object.entries(x.package.counts)), neededLines(x.needs)]),
   nextLines(x.next),
 ]);
@@ -240,19 +247,23 @@ const cameFrom = (t) => [line("PACKAGE", `${t.package}${t.source.commit ? ` · f
 
 const ACCOUNTS = {
   export: (t) => [line("PACKAGE", `${t.package} · ${sizeOf(t.bytes)}`), line("FILE", `${t.path}${t.there ? "" : " — it is not there any more"}`), table("LEFT WITH", ["", "records"], Object.entries(t.counts))],
-  import: (t) => [cameFrom(t), t.damaged ? line("DAMAGED", t.damaged) : null, wroteLines(t.came), countLines("TAKEN BACK", t.came, "undone", "as before the import"), alongLines(t.along), countLines("CUT SHORT", t.came, "unsettled", "being written when it stopped: some of them may be here"), countLines("NOT REACHED", t.came, "unreached", t.looked ? "not written" : "not written, as far as its journal says"), aloneLines("LEFT ALONE", t.came, "left"), aloneLines("STILL HERE", t.came, "stayed"), draftLines(t.drafts), standLines(t.stands, titlesIn(t)), reviewLines(t.review, titlesIn(t))],
+  import: (t) => [cameFrom(t), t.damaged ? line("DAMAGED", t.damaged) : null, wroteLines(t.came), countLines("TAKEN BACK", t.came, "undone", "as before the import"), alongLines(t.along), countLines("UNSETTLED", t.came, "unsettled", "begun and not said to be done: some of them may be here"), countLines("NOT REACHED", t.came, "unreached", t.looked ? "not written" : "not written, as far as its journal says"), aloneLines("LEFT ALONE", t.came, "left"), aloneLines("STILL HERE", t.came, "stayed"), draftLines(t.drafts), standLines(t.stands, titlesIn(t)), reviewLines(t.review, titlesIn(t))],
 };
 
 const begunAt = (at) => (at ? ` · begun ${at.slice(0, 16).replace("T", " ")} UTC` : "");
 
-const accountLines = (t) => [line(t.stage.replace("_", " "), `${t.id}${begunAt(t.at)}${t.open || !t.kind ? ` — ${t.says}` : ""}`), ...(t.lost ? [line("DAMAGED", `${many(t.lost)} line(s) of its journal could not be read, and were left as they are`)] : []), ...(t.kind ? ACCOUNTS[t.kind](t) : [])];
+// Nobody here sees another session, and what one has written by now is all there is to tell it by.
+const AT_IT = "cut short, or another session is at it now: look again in a moment, and if it has got further by then, let it go on";
+
+const accountLines = (t) => [line(t.stage.replace("_", " "), `${t.id}${begunAt(t.at)}${t.open || !t.kind ? ` — ${t.says}` : ""}`), ...(t.open ? [line("", AT_IT)] : []), ...(t.lost ? [line("DAMAGED", `${many(t.lost)} line(s) of its journal could not be read, and were left as they are`)] : []), ...(t.kind ? ACCOUNTS[t.kind](t) : [])];
 
 export const sayAccount = (t) => told([...accountLines(t), nextLines(t.next)]);
 
-const RESUMED = "this finished an import that had stopped, as it was planned then — run it again if you asked for more now";
+const RESUMED = "this finished an import that had stopped, as it was planned then";
 
 export const sayImport = (x) => (x.transfer ? told([...accountLines(x.transfer), ...(x.resumed && x.state === "IMPORTED" ? [line("RESUMED", RESUMED)] : []), nextLines(x.next)]) : sayLook(x));
 
-const written = (t) => (t.records === undefined ? "—" : `${many(t.records)}${t.open ? " so far" : ""}`);
+// Those an import has brought: so far, of one that is still bringing them, and in all of one that is being taken back.
+const written = (t) => (t.records === undefined ? "—" : `${many(t.records)}${t.stage === "IMPORTING" ? " so far" : ""}`);
 
 export const sayHistory = (x) => told([x.transfers.length ? table("TRANSFERS", ["", "", "", "records"], x.transfers.map((t) => [`${t.id}  ${(t.at ?? "").slice(0, 16).replace("T", " ")}`, t.stage, t.package ?? "", written(t)])) : line("TRANSFERS", "none yet: nothing was exported from this project, or imported into it")]);

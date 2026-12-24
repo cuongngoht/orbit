@@ -50,7 +50,7 @@ Answer in the language you were asked in. Vietnamese and English ask for the sam
 | "import what my old machine knew" · "import kiến thức từ máy cũ" | `import <file>` |
 | "bring in whatever is missing here" · "đồng bộ những kiến thức còn thiếu từ file này" | `import <file>` (that is what it does by default) |
 | "import this skill but do not activate it" · "import skill này nhưng chưa kích hoạt" | `import <file> --only=skills` (nothing it brings is ever active) |
-| "let the file win over what is here" · "lấy theo file, ghi đè cái đang có" | `import <file> --strategy=replace`: a preview, and a person's to apply (section 4). UNCHANGED means that nothing differs, and nobody has to do anything |
+| "let the file win over what is here" · "lấy theo file, ghi đè cái đang có" | `import <file> --strategy=replace`: a preview, and a person's to apply (section 4). UNCHANGED means that even so there is nothing to write, and nobody has to do anything; what still differs is under STANDS, with why |
 | "undo that import" · "hoàn tác lần import vừa rồi" | `history`, then `rollback <trf-…>` |
 | "take back what came from this file" · "gỡ những gì đã nhập từ file này" | `inspect <file>`: BEFORE names the import; then `rollback <trf-…>` |
 
@@ -129,7 +129,8 @@ What the columns of COMPARED count, and what happens to such a record:
 - **An import that is not finished** holds up every other. Look at it twice with `status <trf-…>`: where what it WROTE
   grows, another session is at it now, so wait until that is done. One that was cut short: `import <trf-…> --apply`
   finishes it as it was planned; `rollback <trf-…>` takes it back. Say both and let them choose, unless it was yours from
-  a moment ago: then finish it.
+  a moment ago: then finish it. While it is open, `list`, `export` and `inspect` say UNFINISHED beside what they count: a
+  file made now may hold some of its records and not the others, so see to it first.
   Where NEXT asks for the very same file again, the import has lost its own copy of it: with the file at hand that is the
   way, because a rollback without it takes back only what can still be told for the import's. Where NEXT names only
   `rollback`, its plan is damaged: that is the one way out, and the file can be imported again after it.

@@ -191,11 +191,11 @@ test("34: it lands only while the draft and what is registered are what the plan
   const { f } = world(t);
   const planned = arriving(f.store);
   await written(f);
-  assert.match(importDraft(f.store, PLAYBOOK_ID, planned).kept, /changed here/);
+  assert.match(importDraft(f.store, PLAYBOOK_ID, planned).kept, /no longer what this was planned on/);
   assert.equal(textOf(f.store), GOOD, "a draft a host wrote meanwhile is not written over");
   const again = arriving(f.store);
   await f.register(PLAYBOOK_ID);
-  assert.match(importDraft(f.store, PLAYBOOK_ID, { ...again, before: null }).kept, /changed here/);
+  assert.match(importDraft(f.store, PLAYBOOK_ID, { ...again, before: null }).kept, /no longer what this was planned on/);
   assert.equal(draftOf(f.store, PLAYBOOK_ID), null, "nor is one put beside what was registered meanwhile");
 });
 

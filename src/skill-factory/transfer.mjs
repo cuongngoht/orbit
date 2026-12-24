@@ -329,11 +329,12 @@ function reverted(c, step, by) {
   return putBackDraft(c.store, step.id, { image: step.image, after: step.after }, by.still);
 }
 
-// The draft as it LANDED, held to the whole contract here once more, and what it waits for.
+// The draft as it LANDED, held to the whole contract here once more, and what it waits for. It is one look at it: between
+// two, another session may have taken it back.
 function reported(c, id) {
-  const draft = draftOf(c.store, id);
-  const m = draft && manifestIn(draft.files);
+  const files = filesIn(c.store.io, c.store.draftDir(id));
+  const m = manifestIn(files);
   if (!m || manifestFindings(m).length) return null;
-  const found = validateSkill({ id, files: filesIn(c.store.io, c.store.draftDir(id)) }, c.here()).findings.map((f) => f.id);
+  const found = validateSkill({ id, files }, c.here()).findings.map((f) => f.id);
   return { id, broken: brokenBy(found), ...readinessOf(m, { answer: c.here().resolve, offered: () => null, registered: listOf(c.store).some((r) => r.id === id && !r.archived) }) };
 }

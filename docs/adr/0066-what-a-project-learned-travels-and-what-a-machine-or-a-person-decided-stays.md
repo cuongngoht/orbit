@@ -236,14 +236,19 @@ Several things about it were wrong at first, and independent readings found them
   not there: whoever stood in one was told to go and find it. What was found wrong is said now, and a package can still be
   looked at beside it. And no transfer opens the screen map any more, since nothing of it travels: a damaged one stopped
   them all.
-- **A look takes no lock, and what it says was so at one moment of it.** Two reads with another session's writes between
+- **A look takes no lock, so it finds out whether it was overtaken.** Two reads with another session's writes between
   them made a sound import one that had lost its package, and offered to take it back; and a record written that very
   moment one that nobody can read. So what one session writes in an order is read in the opposite one: the package, which
   goes last, before the journal that says its import is over, and that journal before the records it speaks of. Whether a
-  record can be read is one look at it. What was open when a command began and is over by then is asked again from the
-  start. Nobody here can see the other session, so an import that is open is said to be unfinished, never to have been cut
-  short. Held by letting another session finish its import between any two reads of every command, and comparing what is
-  said with what was true at each of its writes (`test/transfer-commands.test.mjs`).
+  record can be read is one look at it.
+  An answer about every room takes many looks, and a whole import can come in, or go, between two of them. Nothing of one
+  is written before a line in its journal says so, and a journal only grows. So how long each of them is, before the first
+  look, and what they say after the last, tell whether one has come or gone meanwhile: then everything is looked at again
+  (`watched`, `src/transfer/apply.mjs`). One that is still at it is not waited for. It is named beside the counts, as not
+  finished: nobody here can see the other session, so never as cut short. What a session records by itself meanwhile is
+  counted or it is not, one record at a time; nothing rests on it, because an import asks again under the lock.
+  Held by letting another session bring one in, finish it or take it back between any two reads of every command, and
+  comparing what is said with what was true at some moment of that (`test/transfer-looks.test.mjs`).
 
 One of them is what the others had taken for granted: **a journal was believed for what it did not say.** One that had
 lost its last lines said of records that stood that they were not written, and a rollback then left them for good. A
@@ -299,8 +304,9 @@ Another review read the table and wrote 118 prompts to be taken wrongly; 47 were
 for the other computer, so "roll back the knowledge changes in this file" came here -- and those two words had not earned
 one of the requests. "This file", "this skill" and "this backup" are whatever somebody has in front of them. They count in
 three sentences now, each for what it says besides: what is missing is synced *from* the file, the skill is *not* to be
-active, the backup is looked at *before* it is imported. 22 of the 118 are still taken: about an orbit, a file that ends
-so, or something named the way Orbit names what it keeps. The numbers are held by what each prompt is labelled as, and
+active, the backup is looked at *before* it is imported -- which is as often said of a database's, and taken for ours all
+the same. 22 of the 118 are still taken: about an orbit, a file that ends so, or something named the way Orbit names what
+it keeps. The numbers are held by what each prompt is labelled as, and
 never by what the router made of it, and so is the rest of its answer: as if the table had no such rows
 (`test/routing-corpus.test.mjs`).
 

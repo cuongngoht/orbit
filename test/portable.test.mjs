@@ -84,6 +84,7 @@ test("two records that disagree are settled by which was read from the tree as i
 test("the states a transfer may say are the eleven, once each, and every one explains itself", () => {
   assert.deepEqual(STATES.map((s) => s.name), ["NEW", "IDENTICAL", "LOCAL_NEWER", "INCOMING_NEWER", "CONFLICT", "STALE", "MISSING_EVIDENCE", "MISSING_DEPENDENCY", "INCOMPATIBLE", "POLICY_BLOCKED", "INVALID"]);
   assert.ok(STATES.every((s) => s.doc && !(s.settled && s.writes)));
+  assert.deepEqual(STATES.filter((s) => !s.differs).map((s) => s.name), ["IDENTICAL"], "of every other a reader is told, whatever is done about it");
   assert.equal(stateRow("APPROVED"), null);
 });
 

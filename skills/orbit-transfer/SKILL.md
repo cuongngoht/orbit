@@ -104,7 +104,8 @@ What the columns of COMPARED count, and what happens to such a record:
 |---|---|---|
 | new · stale | NEW · STALE | comes in, as unverified; a stale one was read from a file that has changed here, and reads as stale |
 | same | IDENTICAL | nothing: it is here already |
-| newer | LOCAL_NEWER · INCOMING_NEWER | nothing: what is here stands, unless it came from an earlier import and the package's is the newer |
+| older | LOCAL_NEWER | nothing: what is here stands, because it was read from the files as they are now or somebody here decided it. It is counted under STANDS, and `import <file> --strategy=review` says why for each |
+| newer | INCOMING_NEWER | refreshes what an earlier import brought; of what this machine read itself, nothing: it is listed to look at |
 | conflict | CONFLICT | nothing: both sides are shown. `--strategy=merge` keeps a rival **claim** beside the local one, and which is right is settled when it is read; of a fact or a lesson there is one per subject, and the local one stands |
 | waits | MISSING_DEPENDENCY | comes in, and says what it waits for: something it needs is not provided here yet |
 | blocked | MISSING_EVIDENCE | nothing: it cites a file this checkout does not track |

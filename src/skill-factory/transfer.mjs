@@ -14,7 +14,7 @@
 // nobody. A workflow that needs it registers it, through the contract again, and then it waits for a person
 // (lifecycle.mjs importDraft, policy.mjs activationOf).
 import { Refused } from "../errors.mjs";
-import { breaks, listed, present, remembered, revisionOf } from "../portable.mjs";
+import { MANY, breaks, listed, present, remembered, revisionOf } from "../portable.mjs";
 import { arrivingDraft, draftOf, idFor, importDraft, keptOf, listOf, pinned, putBackDraft, puttable, registeredAt, settleDrafts } from "./lifecycle.mjs";
 import { CAPABILITY, FIELDS, STAMPED, arrivedIn, manifestFindings } from "./manifest.mjs";
 import { readinessOf, unmetOf } from "./readiness.mjs";
@@ -126,7 +126,7 @@ function lineageOf(c, id, of) {
 const capability = (id) => ({ kind: "capability", id });
 
 const leaving = {
-  select: (rows, asked = {}) => chosen(rows, { ids: asked.skills ?? null, provides: asked.provides ?? null }),
+  select: (rows, asked = {}) => chosen(rows, asked),
   serialize: ({ id, value, origin }) => ({ id, value, origin }),
   label: ({ manifest: m }) => `${m.id} — provides ${listed(m.provides)}`,
   paths: () => [],
@@ -153,18 +153,26 @@ const called = (x, ref) => x.id === ref || (ref.includes(":") && quietly(() => p
 
 const REF = /^[a-z0-9][a-z0-9-]{1,47}(:\d+\.\d+\.\d+:[0-9a-f]{8})?$/;
 
-// A name nobody here goes by is refused rather than answered with nothing: somebody asked for a playbook, and would
-// carry away a file without it.
-function chosen(rows, by) {
-  if (!by.ids && !by.provides) return rows;
-  allKnown("called", REF, (by.ids ?? []).filter((ref) => !rows.some((x) => called(x, ref))));
-  allKnown("that provides", CAPABILITY, (by.provides ?? []).filter((cap) => !rows.some((x) => provided(x).includes(cap))));
-  return rows.filter((x) => (by.ids ?? []).some((ref) => called(x, ref)) || provided(x).some((cap) => (by.provides ?? []).includes(cap)));
+const ASKED_BY = [
+  { field: "skills", says: "called", shape: REF, meets: called, has: (x) => [x.id], there: "the ones there are" },
+  { field: "provides", says: "that provides", shape: CAPABILITY, meets: (x, cap) => provided(x).includes(cap), has: provided, there: "what the ones there are provide" },
+];
+
+function chosen(rows, asked) {
+  const ways = ASKED_BY.filter((way) => asked[way.field]);
+  if (!ways.length) return rows;
+  ways.forEach((way) => allKnown(rows, way, asked[way.field]));
+  return rows.filter((x) => ways.some((way) => asked[way.field].some((word) => way.meets(x, word))));
 }
 
-function allKnown(how, shape, unknown) {
-  if (unknown.length) throw Object.assign(new Refused(`there is no playbook ${how} ${listed(unknown.map((word) => (shape.test(word) ? word : "that")))} — list the ones there are first`), { code: "SKILL_UNKNOWN" });
+// A name nobody here goes by is refused rather than answered with nothing: somebody asked for a playbook, and would
+// carry away a file without it. What there is, is said with it: a package's playbooks are in no list of this project's.
+function allKnown(rows, way, words) {
+  const unknown = words.filter((word) => !rows.some((x) => way.meets(x, word)));
+  if (unknown.length) throw Object.assign(new Refused(`there is no playbook ${way.says} ${listed(unknown.map((word) => (way.shape.test(word) ? word : "that")))} — ${thereIs(rows, way)}`), { code: "SKILL_UNKNOWN" });
 }
+
+const thereIs = (rows, way) => ((known) => (known.length ? `${way.there}: ${listed(known, MANY)}` : "there is none at all"))([...new Set(rows.flatMap(way.has))].filter((word) => way.shape.test(word)));
 
 // ---- what a package may say about one --------------------------------------------------------------------------------
 

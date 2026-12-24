@@ -77,13 +77,13 @@ PUBLISHER     UNSIGNED — nothing says who made it, so nothing in it is verifie
 ENCRYPTION    NONE — whoever holds the file can read it
 PROJECT       MATCH — both checkouts are bound to one project (prj-1c8cf64a5ca4)
 REVISION      main at 61b81ec9a659 — this checkout has moved on since
-COMPARED                           incoming  new  same  newer  conflict  stale  waits  blocked
-              Architecture facts          4    3     0      0         0      1      0        0
-              Knowledge claims            2    2     0      0         0      0      0        0
-              Knowledge gaps              1    1     0      0         0      0      0        0
-              Generated playbooks         1    1     0      0         0      0      0        0
-              Engineering facts           1    1     0      0         0      0      0        0
-              Learned lessons             2    2     0      0         0      0      0        0
+COMPARED                           incoming  new  same  older  newer  conflict  stale  waits  blocked
+              Architecture facts          4    3     0      0      0         0      1      0        0
+              Knowledge claims            2    2     0      0      0         0      0      0        0
+              Knowledge gaps              1    1     0      0      0         0      0      0        0
+              Generated playbooks         1    1     0      0      0         0      0      0        0
+              Engineering facts           1    1     0      0      0         0      0      0        0
+              Learned lessons             2    2     0      0      0         0      0      0        0
 READY         Architecture facts: 4 will be added — 1 of them as stale: what it was read from has changed here
 ```
 
@@ -209,8 +209,11 @@ record's own sentence is another matter, and is looked for ([below](#trust-and-s
 ## Reading a comparison
 
 Each record of a package is in exactly one state. It is decided by what the two sides say and by what the files they were
-read from hash to **now, here** -- never by which has the later date. The table a preview prints counts them in seven
-columns; what is left for you to look at is listed below it, each under its state's own name.
+read from hash to **now, here** -- never by which has the later date. The table a preview prints counts them in eight
+columns, each a word about the package's record. Below it, what is left for you to look at is listed under REVIEW, each
+under its state's own name; STANDS says how many gave way to what is here, and why: what this computer read later, what
+somebody here decided, a gap that something here already closes. `--strategy=review` lists every one of both, and writes
+nothing.
 
 | State | Counted under | Means | By default |
 | --- | --- | --- | --- |
@@ -218,7 +221,7 @@ columns; what is left for you to look at is listed below it, each under its stat
 | `STALE` | stale | nothing here says it, and what it was read from has changed here | added, and reads as stale: *read it again*, never *false* |
 | `MISSING_DEPENDENCY` | waits | it needs something nothing here provides yet | added, and says what it waits for |
 | `IDENTICAL` | same | it is already here | left |
-| `LOCAL_NEWER` | newer | what is here was read from this tree as it is now and the package's was not, or a person here already decided | left |
+| `LOCAL_NEWER` | older | what is here was read from this tree as it is now and the package's was not, or a person here already decided | left, and counted under STANDS |
 | `INCOMING_NEWER` | newer | the other way round | refreshed only when what is here came from an earlier import |
 | `CONFLICT` | conflict | both speak about one thing, they disagree, and nothing here settles which is right | left; both sides are shown |
 | `MISSING_EVIDENCE` | blocked | it cites a file this repository does not track | left |
@@ -243,7 +246,7 @@ names the two, and the claims come in without it. A vocabulary file of your own 
 | `preserve-local` (default) | what is missing, stale or waiting | yes | keeps the local record |
 | `skip` | only what is missing and unchanged here | no | keeps the local record |
 | `merge` | as the default | yes | keeps the package's word **beside** the local one, where its owner can hold both |
-| `review` | nothing | no | shows every row |
+| `review` | nothing | no | lists every record that is not simply here already, and why |
 | `replace` | as the default | yes | the package's record replaces the local one |
 
 `replace` is a person's decision: it has to be typed at a terminal of their own, where they read the plan and type its id

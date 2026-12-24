@@ -31,7 +31,7 @@ import { beneath, sayingSo } from "./beneath.mjs";
 import { refused } from "./guard.mjs";
 import { categoryOf, foldOf, folded, stageOf, writtenBy } from "./journal.mjs";
 import { blockedBy } from "./machine.mjs";
-import { forReview, overfull, talliedBy } from "./plan.mjs";
+import { overfull, talliedBy, toldOf } from "./plan.mjs";
 import { isTransferId } from "./room.mjs";
 import { LIMITS, TRANSFER } from "./vocab.mjs";
 
@@ -131,9 +131,8 @@ function begun(t, providers, { doc, text, plan, asked, match, door, source, batc
 // Nothing about it but itself: two sessions that begin the same import in the same instant begin two.
 export const newId = () => `trf-${randomUUID().replaceAll("-", "").slice(0, 12)}`;
 
-// What the disk remembers of a plan: every row something was to be done about or somebody was to look at, and of a record
-// nothing but its row. One that was simply here already is a number.
-const worthKeeping = (rows) => [...rows.filter((r) => r.action), ...forReview(rows)].map(({ entry, ...row }) => row);
+// What the disk remembers of a plan: every row a reader was told of, and of a record nothing but its row.
+const worthKeeping = (rows) => toldOf(rows).map(({ entry, ...row }) => row);
 
 function roomFor(providers, plan) {
   const over = overfull(providers, plan);

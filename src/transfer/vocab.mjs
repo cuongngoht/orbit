@@ -53,12 +53,13 @@ export const ACTIONS = Object.freeze({
   replace: { says: "will replace the local one" },
 });
 
-// The columns of a comparison. Every state a record can be in (src/portable.mjs STATES) is in exactly one of them, so a
-// row of it adds up to what the package brought.
+// The columns of a comparison, each a word about the package's record. Every state one can be in (src/portable.mjs STATES)
+// is in exactly one of them, so a row of it adds up to what the package brought.
 export const COLUMNS = Object.freeze([
   { name: "new", states: ["NEW"] },
   { name: "same", states: ["IDENTICAL"] },
-  { name: "newer", states: ["LOCAL_NEWER", "INCOMING_NEWER"] },
+  { name: "older", states: ["LOCAL_NEWER"] },
+  { name: "newer", states: ["INCOMING_NEWER"] },
   { name: "conflict", states: ["CONFLICT"] },
   { name: "stale", states: ["STALE"] },
   { name: "waits", states: ["MISSING_DEPENDENCY"] },

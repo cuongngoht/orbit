@@ -3,8 +3,10 @@
 //
 // A label comes out of a record, and a record may have come out of somebody else's file: it is shown as one quoted line,
 // never as more. A long list is shown in part, and says how long it is.
+import { groupedBy } from "../grouped.mjs";
 import { listed } from "../portable.mjs";
 import { quote } from "../quote.mjs";
+import { forReview, passedOver } from "./plan.mjs";
 import { ACTIONS, COLUMNS } from "./vocab.mjs";
 
 const NAME = 14;
@@ -127,7 +129,7 @@ export const sayExport = (x) => told([
 
 const inColumns = (c) => COLUMNS.map((column) => column.states.reduce((n, state) => n + (c.states[state] ?? 0), 0));
 
-const comparedLines = (compared) => table("COMPARED", ["", "incoming", ...COLUMNS.map((c) => c.name)], compared.map((c) => [c.title, c.incoming, ...inColumns(c)]));
+const comparedLines = (compared) => (compared.length ? table("COMPARED", ["", "incoming", ...COLUMNS.map((c) => c.name)], compared.map((c) => [c.title, c.incoming, ...inColumns(c)])) : []);
 
 const strangeLines = (unread) => block("UNREAD", unread.map((u) => `${quote(u.category, 40)}: ${u.reads === null ? "this engine has no such category" : `written in schema ${u.schemaVersion}, and this engine reads ${u.reads}`}`));
 
@@ -147,8 +149,13 @@ const REVIEWED = 3;
 
 const reviewOf = (r) => [`  ${r.state}  ${r.label ? quote(r.label, 160) : r.id}`, `    ${r.says}`, ...(r.here ? [`    here: ${quote(r.here, 160)}`] : []), ...(r.why ? [`    ${r.why}`] : [])];
 
+// What gave way to what is here. That is settled, so nobody is asked about it: how many, and for which reasons.
+const standLines = (rows, titles) => block("STANDS", rows.length ? [...byCategory(rows, titles).flatMap((c) => [`${c.title}: ${many(c.rows.length)} not brought in, because of what is here:`, ...some(reasonsOf(c.rows), REVIEWED, ([says, same]) => [`  ${many(same.length)}: ${says}`], (n) => `  … and ${many(n)} more reason(s)`)]), "--strategy=review shows every one of them, and writes nothing"] : []);
+
+const reasonsOf = (rows) => [...groupedBy(rows, (r) => r.says)].sort(([, a], [, b]) => b.length - a.length);
+
 // Every row for whoever asked for them all, and a few of each kind for everybody else.
-const reviewLines = (rows, titles, all = false) => block("REVIEW", byCategory(rows.filter((r) => !r.action), titles).flatMap((c) => [`${c.title}: ${many(c.rows.length)} for somebody to look at, and nothing is done about any of them`, ...some(c.rows, all ? Infinity : REVIEWED, reviewOf, (n) => `  … and ${many(n)} more — --strategy=review shows every one, and writes nothing`)]));
+const reviewLines = (rows, titles, all = false) => block("REVIEW", byCategory(rows, titles).flatMap((c) => [`${c.title}: ${many(c.rows.length)} for somebody to look at, and nothing is done about any of them`, ...some(c.rows, all ? Infinity : REVIEWED, reviewOf, (n) => `  … and ${many(n)} more — --strategy=review shows every one, and writes nothing`)]));
 
 const DRAFTS_SHOWN = 10;
 
@@ -160,15 +167,26 @@ const draftLines = (drafts) => block("DRAFTS", drafts.length ? [`${many(drafts.l
 
 const comingDrafts = (rows) => rows.filter((r) => r.action && r.readiness).map((r) => ({ id: r.id, ...r.readiness }));
 
+const heldBy = (counts) => ((held) => (held.length ? `: what it holds is ${listed(held.map(([category, n]) => `${many(n)} ${category}`), 8)}` : ""))(Object.entries(counts).filter(([, n]) => n));
+
+// In order. "Already here" is what somebody reads before they delete the file, so it is said only where it is true of all.
+const UNWRITTEN = [
+  { when: (x) => !x.compared.length, says: (x) => `it holds nothing of what was asked for${heldBy(x.package.counts)}` },
+  { when: (x) => !x.rows.length, says: () => "there is nothing in it to write here: everything asked for is already here" },
+  { when: () => true, says: () => "there is nothing in it to write here" },
+];
+
 const LOOKS = {
   AWAY: () => "there is no Git checkout here, so this is about the file alone",
   LOOKED_AT: () => "nothing was written, and nothing was asked of anybody",
   PREVIEW: (x) => `nothing is written yet — this is ${x.plan}`,
-  UNCHANGED: (x) => `there is nothing in it to write here${x.rows.length ? "" : ": everything it says is already here"}`,
+  UNCHANGED: (x) => UNWRITTEN.find((u) => u.when(x)).says(x),
   HELD_UP: (x) => `${x.held.id} is ${x.held.says}, and nothing else is brought in until it is over`,
 };
 
-const comparison = (x) => [comparedLines(x.compared), strangeLines(x.unread), fullLines(x.full), readyLines(x), draftLines(comingDrafts(x.rows)), circleLines(x.circles), unreadableLines(x.unreadable), reviewLines(x.rows, titlesIn(x), x.whole)].flat();
+const comparison = (x) => [comparedLines(x.compared), strangeLines(x.unread), fullLines(x.full), readyLines(x), draftLines(comingDrafts(x.rows)), circleLines(x.circles), unreadableLines(x.unreadable), ...untouched(x, titlesIn(x))].flat();
+
+const untouched = (x, titles) => (x.whole ? [reviewLines(x.rows, titles, true)] : [standLines(passedOver(x.rows), titles), reviewLines(forReview(x.rows), titles)]);
 
 export const sayLook = (x) => told([
   line(x.state.replace("_", " "), LOOKS[x.state](x)),
@@ -218,7 +236,7 @@ const cameFrom = (t) => [line("PACKAGE", `${t.package}${t.source.commit ? ` · f
 
 const ACCOUNTS = {
   export: (t) => [line("PACKAGE", `${t.package} · ${sizeOf(t.bytes)}`), line("FILE", `${t.path}${t.there ? "" : " — it is not there any more"}`), table("LEFT WITH", ["", "records"], Object.entries(t.counts))],
-  import: (t) => [cameFrom(t), t.damaged ? line("DAMAGED", t.damaged) : null, wroteLines(t.came), countLines("TAKEN BACK", t.came, "undone", "as before the import"), alongLines(t.along), countLines("CUT SHORT", t.came, "unsettled", "being written when it stopped: some of them may be here"), countLines("NOT REACHED", t.came, "unreached", "not written"), aloneLines("LEFT ALONE", t.came, "left"), aloneLines("STILL HERE", t.came, "stayed"), draftLines(t.drafts), reviewLines(t.review, titlesIn(t))],
+  import: (t) => [cameFrom(t), t.damaged ? line("DAMAGED", t.damaged) : null, wroteLines(t.came), countLines("TAKEN BACK", t.came, "undone", "as before the import"), alongLines(t.along), countLines("CUT SHORT", t.came, "unsettled", "being written when it stopped: some of them may be here"), countLines("NOT REACHED", t.came, "unreached", "not written"), aloneLines("LEFT ALONE", t.came, "left"), aloneLines("STILL HERE", t.came, "stayed"), draftLines(t.drafts), standLines(t.stands, titlesIn(t)), reviewLines(t.review, titlesIn(t))],
 };
 
 const begunAt = (at) => (at ? ` · begun ${at.slice(0, 16).replace("T", " ")} UTC` : "");

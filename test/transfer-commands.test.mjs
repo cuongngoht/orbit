@@ -9,7 +9,8 @@ import { test } from "node:test";
 import { makeFact } from "../src/architecture/model.mjs";
 import { ingest } from "../src/knowledge/ingest.mjs";
 import { claimId } from "../src/knowledge/model.mjs";
-import { opportunityId } from "../src/knowledge/opportunities.mjs";
+import { decided, opportunityId } from "../src/knowledge/opportunities.mjs";
+import { tombstoneFor } from "../src/learn/forget.mjs";
 import { packageText, sealed } from "../src/transfer/package.mjs";
 import { COLUMNS } from "../src/transfer/vocab.mjs";
 import { GOOD, PLAYBOOK_ID, manifestFor } from "./fakes/playbook.mjs";
@@ -261,8 +262,13 @@ test("what nobody could read is said on every look, because no file of it can le
 test("a category or a playbook nobody has is refused, and never answered with an empty file", async () => {
   const world = commandWorld(taught());
   assert.equal((await refusal(world, "export", "--only=secrets")).code, "CATEGORY_UNKNOWN");
-  assert.equal((await refusal(world, "export", "--skill=pricing-review")).code, "SKILL_UNKNOWN");
-  assert.equal((await refusal(world, "export", "--provides=report.generate")).code, "SKILL_UNKNOWN");
+  for (const [flag, there] of Object.entries({ "--skill=pricing-review": `the ones there are: ${PLAYBOOK_ID}`, "--provides=report.generate": `what the ones there are provide: ${manifestFor().provides.join(", ")}` })) {
+    assert.deepEqual([(await refusal(world, "export", flag)).code, (await refusal(world, "export", flag)).says.split(" — ")[1]], ["SKILL_UNKNOWN", "there is none at all"], flag);
+    const incoming = taught();
+    given(incoming);
+    const refused = await refusal(commandWorld(incoming), "import", FILE, flag);
+    assert.deepEqual([refused.code, refused.says.split(" — ")[1]], ["SKILL_UNKNOWN", there], "and of a package it says what the package holds");
+  }
 });
 
 // ---- looking at one that arrived ----------------------------------------------------------------------------------------
@@ -354,8 +360,60 @@ test("08, 10: applied, an import says what it wrote and what each draft waits fo
   const before = bytes(disk);
   const again = await asked(world, "import", FILE, "--apply");
   assert.deepEqual([again.answer.state, again.answer.transfer], ["UNCHANGED", undefined]);
-  assert.match(again.says, /UNCHANGED +there is nothing in it to write here: everything it says is already here/);
+  assert.match(again.says, /UNCHANGED +there is nothing in it to write here: everything asked for is already here/);
   assert.equal(bytes(disk), before);
+});
+
+// "It is already here" is what somebody reads before they delete the file, so it is said of a record that is, and of no
+// other: one that was passed over is counted, and there to be read with the reason.
+test("what is here stands over a record that says something else, and nobody is told that it was here already", async () => {
+  const disk = taught();
+  const { learn } = ownersOn(disk);
+  const older = { scopes: { "src/orders": "what it hashed to before it moved" } };
+  given(disk, [["architecture", module("orders", "Orders are placed somewhere else"), older], ["lessons", seen()]]);
+  const [world, { answer: first }] = [commandWorld(disk), await asked(commandWorld(disk), "import", FILE, "--only=lessons", "--apply")];
+  const [lesson] = learn.all();
+  learn.addTombstone(tombstoneFor(lesson));
+  learn.remove(lesson.id);
+  const { answer, says } = await asked(world, "import", FILE);
+  assert.deepEqual([first.state, answer.state], ["IMPORTED", "UNCHANGED"]);
+  assert.deepEqual(answer.rows.map((r) => [r.category, r.state, r.action]), [["architecture", "LOCAL_NEWER", null], ["lessons", "LOCAL_NEWER", null]], "--json names each of them");
+  assert.match(says, /UNCHANGED +there is nothing in it to write here\n/);
+  assert.match(says, /STANDS +Architecture facts: 1 not brought in, because of what is here:\n +1: what is here was read from this tree as it is now, and the package's was not\n +Learned lessons: 1 [^\n]*\n +1: it was forgotten here, and that stands\n +--strategy=review shows every one/);
+  assert.doesNotMatch(says, /already here|REVIEW/);
+  const review = await asked(world, "import", FILE, "--strategy=review");
+  assert.match(review.says, /LOCAL_NEWER {2}Orders are placed somewhere else\n +what is here was read from this tree as it is now, and the package's was not\n +here: Orders are placed here\n/);
+  assert.match(review.says, /LOCAL_NEWER {2}place-order stops at step 3[^\n]*\n +it was forgotten here, and that stands/);
+  assert.doesNotMatch(review.says, /STANDS/, "somebody who sees each of them needs no number");
+});
+
+test("an import that wrote some of a package says afterwards what it passed over, and `status` says the same", async () => {
+  const disk = taught();
+  const older = { scopes: { "src/orders": "what it hashed to before it moved" } };
+  given(disk, [["architecture", module("orders", "Orders are placed somewhere else"), older], ["architecture", module("billing", "Invoices are made here")], ["knowledge", claim()], ["gaps", gap()]]);
+  const [world, { know }] = [commandWorld(disk), ownersOn(disk)];
+  await asked(world, "import", FILE, "--only=gaps", "--apply");
+  know.saveOpportunity(decided(know.opportunity(opportunityId("stock.view.read")), "ignore", { at: "2026-12-23T00:00:00.000Z", reason: "ours to say" }));
+  const { answer, says } = await asked(world, "import", FILE, "--apply");
+  assert.deepEqual([answer.transfer.stands.map((r) => [r.category, r.state, r.label]), answer.transfer.review], [[["architecture", "LOCAL_NEWER", "Orders are placed somewhere else"], ["gaps", "LOCAL_NEWER", "stock.view.read — would prove stock.reserved"]], []]);
+  assert.match(says, /WROTE +Architecture facts: 1 added[^]*STANDS +Architecture facts: 1 [^]* +Knowledge gaps: 1 [^\n]*\n +1: it is already settled here \(ignored\), and that stands\n/);
+  assert.deepEqual((await asked(world, "status", answer.transfer.id)).answer, answer.transfer);
+  await asked(world, "rollback", answer.transfer.id);
+  const back = await asked(world, "status", answer.transfer.id);
+  assert.deepEqual([back.answer.stage, back.answer.stands, /STANDS/.test(back.says)], ["ROLLED_BACK", [], false], "and an import that is gone passed nothing over");
+});
+
+test("a package that holds nothing of what was asked for says so, and what it holds instead", async () => {
+  const disk = taught();
+  given(disk, [["knowledge", claim()], ["skills", playbook(), { version: "1.0.0" }]]);
+  const world = commandWorld(disk);
+  for (const words of [["--only=architecture"], ["--only=lessons", "--strategy=review"], ["--only=gaps,engineering", "--with-dependencies"]]) {
+    const { answer, says } = await asked(world, "import", FILE, ...words, "--apply");
+    assert.deepEqual([answer.state, answer.compared, answer.rows], ["UNCHANGED", [], []], words.join(" "));
+    assert.match(says, /UNCHANGED +it holds nothing of what was asked for: what it holds is 1 knowledge, 1 skills\n/);
+    assert.doesNotMatch(says, /already here|COMPARED/);
+  }
+  assert.doesNotMatch((await asked(world, "inspect", FILE, "--only=architecture")).says, /COMPARED/);
 });
 
 test("a plan somebody read is the plan that is applied: whatever moved since, nothing is written", async () => {

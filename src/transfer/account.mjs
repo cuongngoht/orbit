@@ -10,6 +10,7 @@ import { leastFirst } from "../portable.mjs";
 import { groupedBy } from "../grouped.mjs";
 import { unknown, waysOut } from "./apply.mjs";
 import { outcomesOf, stageOf } from "./journal.mjs";
+import { forReview, passedOver } from "./plan.mjs";
 import { ACTIONS, TRANSFER } from "./vocab.mjs";
 
 const total = (counts) => Object.values(counts ?? {}).reduce((n, count) => n + count, 0);
@@ -50,8 +51,11 @@ const NO_PLAN = "what it was going to do can no longer be read, so this is its j
 function imported(ports, x, rows) {
   const { first } = x.fold;
   const came = becameOf(ports.providers, x.fold, rows);
-  return { kind: "import", package: first.package, source: first.source ?? {}, match: first.match, strategy: first.strategy, damaged: rows ? null : NO_PLAN, compared: titled(ports.providers, first.counts), came, along: takenAlong(x.fold), drafts: waitingIn(ports.providers, came), review: x.stage.forward ? (rows ?? []).filter((r) => !r.action).map(shownRow) : [], next: nextOf(ports, x, came) };
+  return { kind: "import", package: first.package, source: first.source ?? {}, match: first.match, strategy: first.strategy, damaged: rows ? null : NO_PLAN, compared: titled(ports.providers, first.counts), came, along: takenAlong(x.fold), drafts: waitingIn(ports.providers, came), ...leftBy(x.stage.forward ? rows ?? [] : []), next: nextOf(ports, x, came) };
 }
+
+// What it wrote nothing of, though nothing here said it: once it is taken back, that is no news of it any more.
+const leftBy = (rows) => ({ review: forReview(rows).map(shownRow), stands: passedOver(rows).map(shownRow) });
 
 const titleIn = (providers, category) => providers.find((p) => p.category === category)?.title ?? category;
 

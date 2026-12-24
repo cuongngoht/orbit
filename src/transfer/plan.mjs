@@ -120,5 +120,13 @@ export const talliedBy = (rows) => [...new Set(rows.map((r) => r.category))].map
 
 const statesIn = (rows) => rows.reduce((counts, r) => ({ ...counts, [r.state]: (counts[r.state] ?? 0) + 1 }), {});
 
-// What a plan leaves for somebody to look at: nothing is done about it, and it is not simply here already.
-export const forReview = (rows) => rows.filter((r) => !r.action && !stateRow(r.state).settled);
+// WHAT A READER IS TOLD OF, record by record: what is to be written, and then what is not, although nothing here says it.
+// One that is simply here already is a number. Of those nothing is done about, some are for somebody to look at, and the
+// others were passed over because what is here stands -- which is said, or it would look as if they were here.
+export const toldOf = (rows) => [...rows.filter((r) => r.action), ...left(rows).filter((r) => stateRow(r.state).differs)];
+
+const left = (rows) => rows.filter((r) => !r.action);
+
+export const forReview = (rows) => left(rows).filter((r) => !stateRow(r.state).settled);
+
+export const passedOver = (rows) => left(rows).filter((r) => ((state) => state.settled && state.differs)(stateRow(r.state)));

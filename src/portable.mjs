@@ -11,19 +11,20 @@
 import { canonicalJson, short } from "./hash.mjs";
 
 // What a transfer may say about one incoming record, against what is here. `settled` is a record with nothing left to
-// do; `writes` is one the default strategy may write as it is; everything else is a person's to look at.
+// do; `writes` is one the default strategy may write as it is; everything else is a person's to look at. `differs` is one
+// that says something nothing here says: whatever is done about it, whoever asked is told of it.
 export const STATES = Object.freeze([
-  { name: "NEW", settled: false, writes: true, doc: "nothing here says it yet" },
-  { name: "IDENTICAL", settled: true, writes: false, doc: "it is already here, saying the same thing" },
-  { name: "LOCAL_NEWER", settled: true, writes: false, doc: "what is here was read from this tree as it is now, and the package's was not — or a person here already decided" },
-  { name: "INCOMING_NEWER", settled: false, writes: false, doc: "the package's was read from this tree as it is now, and what is here was not" },
-  { name: "CONFLICT", settled: false, writes: false, doc: "both speak about one thing, they disagree, and nothing here settles which is right" },
-  { name: "STALE", settled: false, writes: true, doc: "the files it was read from have changed here since — it reads as stale, which means re-read it and never means false" },
-  { name: "MISSING_EVIDENCE", settled: false, writes: false, doc: "it cites a file this repository does not track" },
-  { name: "MISSING_DEPENDENCY", settled: false, writes: true, doc: "it needs something nothing here provides yet" },
-  { name: "INCOMPATIBLE", settled: false, writes: false, doc: "this engine cannot set it beside what is here: it was made for another one, or what is kept under its name cannot be read" },
-  { name: "POLICY_BLOCKED", settled: false, writes: false, doc: "a policy on this machine does not allow what it needs" },
-  { name: "INVALID", settled: false, writes: false, doc: "it does not hold to its owner's own rules" },
+  { name: "NEW", settled: false, writes: true, differs: true, doc: "nothing here says it yet" },
+  { name: "IDENTICAL", settled: true, writes: false, differs: false, doc: "it is already here, saying the same thing" },
+  { name: "LOCAL_NEWER", settled: true, writes: false, differs: true, doc: "what is here was read from this tree as it is now, and the package's was not — or a person here already decided" },
+  { name: "INCOMING_NEWER", settled: false, writes: false, differs: true, doc: "the package's was read from this tree as it is now, and what is here was not" },
+  { name: "CONFLICT", settled: false, writes: false, differs: true, doc: "both speak about one thing, they disagree, and nothing here settles which is right" },
+  { name: "STALE", settled: false, writes: true, differs: true, doc: "the files it was read from have changed here since — it reads as stale, which means re-read it and never means false" },
+  { name: "MISSING_EVIDENCE", settled: false, writes: false, differs: true, doc: "it cites a file this repository does not track" },
+  { name: "MISSING_DEPENDENCY", settled: false, writes: true, differs: true, doc: "it needs something nothing here provides yet" },
+  { name: "INCOMPATIBLE", settled: false, writes: false, differs: true, doc: "this engine cannot set it beside what is here: it was made for another one, or what is kept under its name cannot be read" },
+  { name: "POLICY_BLOCKED", settled: false, writes: false, differs: true, doc: "a policy on this machine does not allow what it needs" },
+  { name: "INVALID", settled: false, writes: false, differs: true, doc: "it does not hold to its owner's own rules" },
 ]);
 
 export const STATE_NAMES = STATES.map((s) => s.name);

@@ -19,7 +19,7 @@ import { refused } from "./guard.mjs";
 import { aboutOf, couldCross, crossingOf, crossingRefusal, projectOf, wayIn } from "./identity.mjs";
 import { stageOf } from "./journal.mjs";
 import { openPackage, packageText } from "./package.mjs";
-import { forReview, overfull, planned, strangeTo, talliedBy } from "./plan.mjs";
+import { overfull, planned, strangeTo, talliedBy, toldOf } from "./plan.mjs";
 import { brokenBy, chosenBy } from "./providers.mjs";
 import { isTransferId } from "./room.mjs";
 import { DEFAULT_STRATEGY, PLAINLY, TRANSFER, strategyRow } from "./vocab.mjs";
@@ -62,7 +62,7 @@ function comparable(providers, { doc, about }, only = null) {
 }
 
 // `whole`: a strategy that writes nothing was asked for to be read, so a reader is shown every row of it.
-const lookOf = ({ providers, t, notes = [] }, doc, plan) => ({ before: transfersOf(t, doc.packageId), plan: plan.id, strategy: plan.strategy, whole: !Object.keys(strategyRow(plan.strategy).does).length, compared: titled(providers, talliedBy(plan.rows)), unread: strangeTo(providers, doc), full: overfull(providers, plan), circles: plan.circles, unreadable: [...new Set(notes)], rows: [...plan.rows.filter((r) => r.action), ...forReview(plan.rows)].map(shownRow) });
+const lookOf = ({ providers, t, notes = [] }, doc, plan) => ({ before: transfersOf(t, doc.packageId), plan: plan.id, strategy: plan.strategy, whole: !Object.keys(strategyRow(plan.strategy).does).length, compared: titled(providers, talliedBy(plan.rows)), unread: strangeTo(providers, doc), full: overfull(providers, plan), circles: plan.circles, unreadable: [...new Set(notes)], rows: toldOf(plan.rows).map(shownRow) });
 
 // ---- holding it to its owners' rules -------------------------------------------------------------------------------------
 

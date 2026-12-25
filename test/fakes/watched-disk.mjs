@@ -6,9 +6,10 @@ import { syncBuiltinESMExports } from "node:module";
 
 const { copyFileSync, existsSync, fsyncSync, openSync, renameSync, writeFileSync, writeSync } = fs;
 
-const [log, opened] = [openSync(new URL(import.meta.url).searchParams.get("log"), "a"), new Map()];
+const [log, opened] = [{ fd: null }, new Map()];
 
-const noted = (line) => writeSync(log, `${JSON.stringify(line)}\n`);
+// Opened with the first line there is to write down: the suite runs every file below its folder, this one too, and names none.
+const noted = (line) => writeSync((log.fd ??= openSync(new URL(import.meta.url).searchParams.get("log"), "a")), `${JSON.stringify(line)}\n`);
 
 // `appendFileSync` is not here: Node's own hands what it has to `writeFileSync`.
 Object.assign(fs, {

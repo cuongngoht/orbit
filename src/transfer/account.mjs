@@ -6,7 +6,8 @@
 //   historyOf(t)               every transfer of this project, in the order they were begun
 //   transfersOf(t, packageId)  those of one very package, the latest first
 //   namedOpen(open)            how one that is not over is spoken of beside what else is said
-//   accountOf(ports, id)       one of them -- `ports` is { t, providers, files, notes }
+//   accountOf(ports, id)       one of them -- `ports` is { t, providers, files, notes }: what the room and the owners are
+//                              asked through, and what none of them can read here by now
 import { leastFirst, remembered } from "../portable.mjs";
 import { groupedBy } from "../grouped.mjs";
 import { unknown, waysOut } from "./apply.mjs";
@@ -64,18 +65,38 @@ const isTakenBack = ({ stage }) => !stage.open && !stage.forward;
 // does that; until then the journal's word is all there is, and the end of a journal is what a power cut takes.
 function imported(ports, x) {
   const [{ first }, rows] = [x.fold, x.rows];
-  const [came, since] = [becameOf(ports, x.fold, rows), isTakenBack(x) ? foundSince(ports.providers, x.fold) : []];
-  return { kind: "import", package: first.package, source: first.source, match: first.match, strategy: first.strategy, damaged: rows ? null : NO_PLAN, looked: isTakenBack(x), compared: titled(ports.providers, first.counts), came, along: takenAlong(x.fold), foundSince: since.map(({ next: _next, ...s }) => s), ...(x.stage.forward ? newsOf(ports.providers, came, rows ?? []) : NO_NEWS), next: [...nextOf(ports, x, came), ...since.map((s) => s.next)], ...unreadIn(ports) };
+  const came = becameOf(ports, x.fold, rows);
+  const { since, silent } = isTakenBack(x) ? besideOne(ports, x, came) : NOTHING_BESIDE;
+  return { kind: "import", package: first.package, source: first.source, match: first.match, strategy: first.strategy, damaged: rows ? null : NO_PLAN, looked: isTakenBack(x), compared: titled(ports.providers, first.counts), came, along: takenAlong(x.fold), foundSince: since.map(({ next: _next, ...s }) => s), ...(x.stage.forward ? newsOf(ports.providers, came, rows ?? []) : NO_NEWS), next: [...nextOf(ports, x, came), ...since.map((s) => s.next)], unreadable: [...silent, ...unreadIn(ports)] };
+}
+
+// Whether another import had brought a record too, or had found it here, only its own journal tells. Where that is damaged,
+// a record it had a part in was taken out all the same, and nobody knows to look for it.
+const SILENT = [
+  { when: (stage) => !readable(stage), because: (stage) => stage.says },
+  { when: (stage, fold) => stage.forward && fold.lost > 0, because: (_stage, fold) => `${fold.lost} line(s) of its journal are lost` },
+];
+
+const silentOf = (fold, stage = stageOf(fold)) => SILENT.find((s) => s.when(stage, fold))?.because(stage, fold);
+
+function silentBeside(t, id) {
+  const others = t.list().filter((other) => other !== id).sort().map((other) => [other, silentOf(t.fold(other))]);
+  return others.filter(([, because]) => because).map(([other, because]) => `${other} may have brought some of what was taken back as well, and nobody can tell: ${because}. Import its file again, and what is missing of it comes back`);
 }
 
 // What its owners could not read as they were asked: said last, when each of them has been.
-const unreadIn = ({ notes = [] }) => ({ unreadable: [...new Set(notes)] });
+const unreadIn = ({ notes = () => [] }) => notes();
 
 // What its drafts still wait for, and what it wrote nothing of though nothing here said it: once it is taken back, or is
 // being, none of that is news of it any more.
 const newsOf = (providers, came, rows) => ({ drafts: waitingIn(providers, came), review: forReview(rows).map(shownRow), stands: passedOver(rows).map(shownRow) });
 
 const NO_NEWS = Object.freeze({ drafts: [], review: [], stands: [] });
+
+// What there is to say beside one that was taken back, of records and of imports that are none of its own.
+const besideOne = ({ t, providers }, { id, fold }, came) => ({ since: foundSince(providers, fold), silent: came.some((c) => c.undone) ? silentBeside(t, id) : [] });
+
+const NOTHING_BESIDE = Object.freeze({ since: [], silent: [] });
 
 // What a run here has found by what is gone now. That is this machine's own and no part of what the import wrote: its owner
 // names it, with the line that settles it, for as long as nobody has run that.

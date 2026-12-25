@@ -235,7 +235,16 @@ Several things about it were wrong at first, and independent readings found most
   named, and it stops nothing that is not about it. The commands about gaps refuse a room one damaged file is in, and so
   every transfer did, a rollback that had never touched a gap among them; now a transfer reads what can be read
   (`legible`, `src/knowledge/store.mjs`). Knowledge and engineering are the exception to the first half: their rooms put
-  such a file right from their own journal before anything else is done with that record, whoever is about to do it.
+  such a file right from their own journal before anything else is done with that record, whoever is about to do it. So a
+  file is named by a command that still finds it damaged as it ends: a rollback had put one right, taken it out, and said
+  that it was left exactly as it is (`damageHeard`, `src/store/guard.mjs`).
+  Of a transfer's own journal the same holds, with one thing more. What an import found here already stands there and
+  nowhere else, because no transfer writes into another's journal. Where that is damaged, taking another import back takes
+  out what both had brought, and nobody could know. So the account of that one names the import that can no longer say what
+  it had a part in, and what to do about it: its file, imported again, brings what is missing.
+- **An account is of its day.** What an import had left out was told by `status` as it had been weighed, in words that say
+  how things are: "here: orders are only placed here", of a fact that had been gone for a month. The words are of that
+  day now. How a file compares with what is here is what `inspect` says.
 - **What a run here found, a run here settles.** Asking a question here writes down the gaps it finds, and one may be found
   off a package's claims, or by following a claim of this machine's own through a relation only a package explained. With
   those taken back it is implied by nothing, or by something else. At first the rollback decided which, and closed it. Each
@@ -270,7 +279,9 @@ Several things about it were wrong at first, and independent readings found most
   another one that did not exist. It is BLOCKED now, in one line that names no folder, with the way on under it; what could
   not be begun leaves nothing; and a lock that cannot be signed is given back (`src/transfer/machine.mjs`,
   `src/store/lock.mjs`). A test fills the disk at every write of an import and of a rollback, for that one write and for
-  good (`test/transfer-disk.test.mjs`).
+  good (`test/transfer-disk.test.mjs`). A disk that can only be read was said to have lost a folder, because Node says no
+  more than that of several folders it could not make in one go; the first of them is asked for alone then
+  (`madeWhole`, `src/store/io.mjs`).
 - **What may not be looked at is no empty room.** A folder this user may not enter, after a run under `sudo` or a backup
   that came back as somebody else's, answered every look as if nothing were in it. So an export left that room's records
   behind and ended well, on the computer somebody was about to give away, and `history` said nothing had ever been

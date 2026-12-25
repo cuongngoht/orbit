@@ -106,7 +106,7 @@ const writers = () => ({
   // Slow beside a write, so it is asked for only where something else is about to rest on it.
   flush: (p) => flushed(p),
   mkdir: (p) => mkdirSync(p),
-  ensureDir: (p) => mkdirSync(p, { recursive: true }),
+  ensureDir: (p) => madeWhole(p),
   // A directory only this machine's user may enter: what a tool keeps its sign-in state in. Modes mean nothing on
   // Windows, where the store sits under the person's own profile and inherits its access list.
   ensurePrivateDir: (p) => madePrivate(p),
@@ -116,20 +116,37 @@ const writers = () => ({
   removeFile: (p) => rmSync(p, { force: true }),
 });
 
+// A folder, and those above it that are missing. Asked for all of them at once, Node says why the system refused only where
+// that is one of the few reasons it knows: on a disk that can only be read, it says the folder it was to make is not there.
+// So where that fails, the first one missing is asked for by itself, and what the system says to it is what is said.
+function madeWhole(dir, mode = {}) {
+  try { return mkdirSync(dir, { ...mode, recursive: true }); }
+  catch { madeAlone(firstMissing(dir), mode); }
+  return mkdirSync(dir, { ...mode, recursive: true });
+}
+
+const firstMissing = (dir, above = dirname(dir)) => (above === dir || existsSync(above) ? dir : firstMissing(above));
+
+// Another session may have made it in between.
+function madeAlone(dir, mode) {
+  try { mkdirSync(dir, mode); }
+  catch (e) { if (e.code !== "EEXIST") throw e; }
+}
+
 function wrote(path, text) {
-  mkdirSync(dirname(path), { recursive: true });
+  madeWhole(dirname(path));
   writeFileSync(contained(dirname(path), path), text);
   return path;
 }
 
 function madePrivate(dir) {
-  mkdirSync(dir, { recursive: true, mode: 0o700 });
+  madeWhole(dir, { mode: 0o700 });
   chmodSync(dir, 0o700);
   return dir;
 }
 
 function wrotePrivate(path, text) {
-  mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
+  madeWhole(dirname(path), { mode: 0o700 });
   writeFileSync(contained(dirname(path), path), text, { mode: 0o600, flag: "wx" });
   return path;
 }
@@ -137,7 +154,7 @@ function wrotePrivate(path, text) {
 // One file per machine, appended -- the ledger's trick, for the same reason: two
 // testers never write the same line, and reading merges every machine's file.
 function added(path, text) {
-  mkdirSync(dirname(path), { recursive: true });
+  madeWhole(dirname(path));
   appendFileSync(contained(dirname(path), path), text);
   return path;
 }

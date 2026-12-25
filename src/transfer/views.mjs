@@ -154,15 +154,20 @@ const readyLines = (x) => ((each) => block("READY", each.length || x.whole || x.
 
 const REVIEWED = 3;
 
-const reviewOf = (r) => [`  ${r.state}  ${r.label ? quote(r.label, 160) : r.id}`, `    ${r.says}`, ...(r.here ? [`    here: ${quote(r.here, 160)}`] : []), ...(r.why ? [`    ${r.why}`] : [])];
+// Beside a package in hand all of it is as it is now. An account says what an import came to, whenever it is asked for: what
+// it was compared with then may be gone by now, or say something else.
+const NOW = { stands: "because of what is here", review: "for somebody to look at, and nothing is done about any of them", here: "here" };
+const THEN = { stands: "because of what was here when it was imported", review: "for somebody to look at, each as it stood when it was imported, and nothing was done about any of them", here: "here then" };
+
+const reviewOf = (r, when) => [`  ${r.state}  ${r.label ? quote(r.label, 160) : r.id}`, `    ${r.says}`, ...(r.here ? [`    ${when.here}: ${quote(r.here, 160)}`] : []), ...(r.why ? [`    ${r.why}`] : [])];
 
 // What gave way to what is here. That is settled, so nobody is asked about it: how many, and for which reasons.
-const standLines = (rows, titles) => block("STANDS", rows.length ? [...byCategory(rows, titles).flatMap((c) => [`${c.title}: ${many(c.rows.length)} not brought in, because of what is here:`, ...some(reasonsOf(c.rows), REVIEWED, ([says, same]) => [`  ${many(same.length)}: ${says}`], (n) => `  … and ${many(n)} more reason(s)`)]), "--strategy=review shows every one of them, and writes nothing"] : []);
+const standLines = (rows, titles, when) => block("STANDS", rows.length ? [...byCategory(rows, titles).flatMap((c) => [`${c.title}: ${many(c.rows.length)} not brought in, ${when.stands}:`, ...some(reasonsOf(c.rows), REVIEWED, ([says, same]) => [`  ${many(same.length)}: ${says}`], (n) => `  … and ${many(n)} more reason(s)`)]), "--strategy=review shows every one of them, and writes nothing"] : []);
 
 const reasonsOf = (rows) => [...groupedBy(rows, (r) => r.says)].sort(([, a], [, b]) => b.length - a.length);
 
 // Every row for whoever asked for them all, and a few of each kind for everybody else.
-const reviewLines = (rows, titles, all = false) => block("REVIEW", byCategory(rows, titles).flatMap((c) => [`${c.title}: ${many(c.rows.length)} for somebody to look at, and nothing is done about any of them`, ...some(c.rows, all ? Infinity : REVIEWED, reviewOf, (n) => `  … and ${many(n)} more — --strategy=review shows every one, and writes nothing`)]));
+const reviewLines = (rows, titles, when, all = false) => block("REVIEW", byCategory(rows, titles).flatMap((c) => [`${c.title}: ${many(c.rows.length)} ${when.review}`, ...some(c.rows, all ? Infinity : REVIEWED, (r) => reviewOf(r, when), (n) => `  … and ${many(n)} more — --strategy=review shows every one, and writes nothing`)]));
 
 const DRAFTS_SHOWN = 10;
 
@@ -193,7 +198,7 @@ const LOOKS = {
 
 const comparison = (x) => [comparedLines(x.compared), strangeLines(x.unread), fullLines(x.full), readyLines(x), draftLines(comingDrafts(x.rows)), circleLines(x.circles), unreadableLines(x.unreadable), ...untouched(x, titlesIn(x))].flat();
 
-const untouched = (x, titles) => (x.whole ? [reviewLines(x.rows, titles, true)] : [standLines(passedOver(x.rows), titles), reviewLines(forReview(x.rows), titles)]);
+const untouched = (x, titles) => (x.whole ? [reviewLines(x.rows, titles, NOW, true)] : [standLines(passedOver(x.rows), titles, NOW), reviewLines(forReview(x.rows), titles, NOW)]);
 
 export const sayLook = (x) => told([
   line(x.state.replace("_", " "), LOOKS[x.state](x)),
@@ -250,7 +255,7 @@ const cameFrom = (t) => [line("PACKAGE", `${t.package}${t.source.commit ? ` · f
 
 const ACCOUNTS = {
   export: (t) => [line("PACKAGE", `${t.package} · ${sizeOf(t.bytes)}`), line("FILE", `${t.path}${t.there ? "" : " — it is not there any more"}`), table("LEFT WITH", ["", "records"], Object.entries(t.counts))],
-  import: (t) => [cameFrom(t), t.damaged ? line("DAMAGED", t.damaged) : null, wroteLines(t.came), countLines("TAKEN BACK", t.came, "undone", "as before the import"), alongLines(t.along), countLines("UNSETTLED", t.came, "unsettled", "begun and not said to be done: some of them may be here"), countLines("NOT REACHED", t.came, "unreached", t.looked ? "not written" : "not written, as far as its journal says"), aloneLines("LEFT ALONE", t.came, "left"), aloneLines("PASSED ON", t.came, "passed"), aloneLines("STILL HERE", t.came, "stayed"), sinceLines(t.foundSince), draftLines(t.drafts), unreadableLines(t.unreadable), standLines(t.stands, titlesIn(t)), reviewLines(t.review, titlesIn(t))],
+  import: (t) => [cameFrom(t), t.damaged ? line("DAMAGED", t.damaged) : null, wroteLines(t.came), countLines("TAKEN BACK", t.came, "undone", "as before the import"), alongLines(t.along), countLines("UNSETTLED", t.came, "unsettled", "begun and not said to be done: some of them may be here"), countLines("NOT REACHED", t.came, "unreached", t.looked ? "not written" : "not written, as far as its journal says"), aloneLines("LEFT ALONE", t.came, "left"), aloneLines("PASSED ON", t.came, "passed"), aloneLines("STAYED", t.came, "stayed"), sinceLines(t.foundSince), draftLines(t.drafts), unreadableLines(t.unreadable), standLines(t.stands, titlesIn(t), THEN), reviewLines(t.review, titlesIn(t), THEN)],
 };
 
 const begunAt = (at) => (at ? ` · begun ${at.slice(0, 16).replace("T", " ")} UTC` : "");

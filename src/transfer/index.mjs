@@ -8,7 +8,7 @@
 //
 //   here              the checkout it was asked in: { name, key, identity, relationTo(commit) } -- null outside one
 //   reads()           -> { providers, t, notes, names, meanwhile }: every owner and the room, on a disk nothing can write
-//                     to; `notes` is what an owner could not read as it was asked, `names(value)` whether a value names a
+//                     to; `notes()` is what no owner can read here by now, `names(value)` whether a value names a
 //                     machine known here, a folder of this one or its user (src/transfer/guard.mjs namesThisMachine), and
 //                     `meanwhile()` what other sessions brought in or took back since the first look at any of it was
 //                     about to be taken (src/transfer/apply.mjs watched)

@@ -146,7 +146,7 @@ export const standsAs = (revision, unread) => revision ?? (unread() ? UNREAD : n
 // that somebody here did away with it: an owner that knows a way for one to be decided about says how often it was, and
 // asks that first (src/transfer/providers.mjs `decided`).
 const ALONE = [
-  { when: (x) => x.is === UNREAD, then: { kept: "what is kept here under its name cannot be read, so it is left exactly as it is" } },
+  { when: (x) => x.is === UNREAD, then: { kept: "what was kept here under its name could not be read, so it was left exactly as it was" } },
   { when: (x) => x.is === x.was, then: { reverted: true } },
   { when: (x) => x.is !== null && !x.left.includes(x.is), then: { kept: CHANGED } },
 ];

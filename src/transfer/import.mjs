@@ -69,7 +69,7 @@ function comparable(providers, { doc, about }, only = null) {
 const madeOver = ({ providers, t, meanwhile }, doc, asked, key) => ({ before: transfersOf(t, doc.packageId), plan: planned(providers, doc, asked, key), ...meanwhile() });
 
 // `whole`: a strategy that writes nothing was asked for to be read, so a reader is shown every row of it.
-const lookOf = ({ providers, notes = [] }, doc, { before, plan }) => ({ before, plan: plan.id, strategy: plan.strategy, whole: onlyLooks(plan.strategy), compared: titled(providers, talliedBy(plan.rows)), unread: strangeTo(providers, doc), full: overfull(providers, plan), circles: plan.circles, unreadable: [...new Set(notes)], rows: toldOf(plan.rows).map(shownRow) });
+const lookOf = ({ providers, notes = () => [] }, doc, { before, plan }) => ({ before, plan: plan.id, strategy: plan.strategy, whole: onlyLooks(plan.strategy), compared: titled(providers, talliedBy(plan.rows)), unread: strangeTo(providers, doc), full: overfull(providers, plan), circles: plan.circles, unreadable: notes(), rows: toldOf(plan.rows).map(shownRow) });
 
 // ---- holding it to its owners' rules -------------------------------------------------------------------------------------
 

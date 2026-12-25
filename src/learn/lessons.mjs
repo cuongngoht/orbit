@@ -20,7 +20,7 @@
 // the look and the write are one turn (`transact`), and one that lost its turn
 // writes nothing after it (src/store/lock.mjs `turnsIn`).
 import { join } from "node:path";
-import { BAK, blank, madeSure, writeAtomic } from "../store/atomic.mjs";
+import { BAK, blank, madeSure, unreadable, writeAtomic } from "../store/atomic.mjs";
 import { appendLine } from "../store/lines.mjs";
 import { turnsIn } from "../store/lock.mjs";
 import { formatLesson, parseLesson } from "./lesson.mjs";
@@ -62,7 +62,7 @@ function oneLesson(c, name) {
   const file = join(c.paths.lessons, name);
   const text = c.io.read(file);
   const lesson = parseLesson(text, file);
-  if (!lesson && !blank(text)) c.io.note({ kind: "unreadable-lesson", say: `${name} is not in the shape this tool writes — it is left exactly as it is, and will not be updated` });
+  if (!lesson && !blank(text)) unreadable(c.io, file, text, { kind: "lesson", say: `${name} is not in the shape this tool writes — it is left exactly as it is, and will not be updated` });
   return lesson;
 }
 

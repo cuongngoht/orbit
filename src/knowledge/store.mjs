@@ -24,7 +24,7 @@
 import { Refused } from "../errors.mjs";
 import { basename, join } from "node:path";
 import { inTurn } from "../memory/journal.mjs";
-import { blank, madeSure, writeAtomic } from "../store/atomic.mjs";
+import { blank, madeSure, unreadable, writeAtomic } from "../store/atomic.mjs";
 import { readState, writeState } from "../store/control.mjs";
 import { appendLine, bytesIn } from "../store/lines.mjs";
 import { turnsIn } from "../store/lock.mjs";
@@ -92,9 +92,10 @@ const allClaims = (c) => claimNames(c).map((n) => oneClaim(c, n, true)).filter(B
 // that went away since it was listed is neither, an import was taken back; nor is
 // one with nothing in it (src/store/atomic.mjs).
 function oneClaim(c, name, report) {
-  const text = c.io.read(join(c.paths.claims, name));
+  const file = join(c.paths.claims, name);
+  const text = c.io.read(file);
   const claim = readable(text);
-  if (!claim && report && !blank(text)) c.io.note({ kind: "unreadable-claim", say: `${name} is not a claim this engine can read — it is left exactly as it is` });
+  if (!claim && report && !blank(text)) unreadable(c.io, file, text, { kind: "claim", say: `${name} is not a claim this engine can read — it is left exactly as it is` });
   return claim;
 }
 
@@ -162,9 +163,10 @@ function opportunityIn(c, file) {
 // The same room (`legible`) for whoever is about much else than its gaps, and whom one damaged file may not stop: a
 // transfer. There one is what every other record of this store is that nobody can read -- said, and left as it is.
 function legibleIn(c, name) {
-  const text = c.io.read(join(c.paths.opportunities, name));
+  const file = join(c.paths.opportunities, name);
+  const text = c.io.read(file);
   const gap = gapIn(text, basename(name, ".json"));
-  if (!gap && !blank(text)) c.io.note({ kind: "unreadable-gap", say: `${name} is not a gap this engine can read — it is left exactly as it is` });
+  if (!gap && !blank(text)) unreadable(c.io, file, text, { kind: "gap", say: `${name} is not a gap this engine can read — it is left exactly as it is` });
   return gap;
 }
 

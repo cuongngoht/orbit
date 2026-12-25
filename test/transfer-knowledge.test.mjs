@@ -664,6 +664,7 @@ test("35: a gap found here off a package's claims is no part of the import: it s
   assert.deepEqual(after([CARRIED_NEED]), [["stock.view.read"], "order.place"]);
   assert.deepEqual(after([own, CARRIED_NEED]), [["stock.view.read"], "order.place"], "and only what that one reason was about is asked again");
   assert.deepEqual(after([own]), [[], null], "what was found by nothing the import had brought has nothing to do with it");
+  assert.deepEqual(after([need({ because: ["know-declared-by-the-organisation"] })]), [[], null], "nor by a claim no store keeps, which was never the package's to take along");
   for (const action of ["accept", "defer"]) assert.deepEqual(after([CARRIED_NEED], byPerson(action)), [["stock.view.read"], "order.place"], action);
   assert.deepEqual(after([CARRIED_NEED], (d) => byPerson("reopen")(byPerson("defer")(d))), [["stock.view.read"], "order.place"], "a person who wants it open has said so");
   assert.deepEqual(after([CARRIED_NEED], byPerson("ignore")), [[], null], "and no run touches one a person dismissed");
@@ -792,7 +793,7 @@ test("a gap damaged since the look is written over by no import, and by no rollb
     b.io.removeFile(gapFile(b));
     const { undo } = brought(b.providers, doc);
     b.io.write(gapFile(b), text);
-    assert.match(undo().find((r) => r.id === STOCK).kept, /cannot be read, so it is left exactly as it is/);
+    assert.match(undo().find((r) => r.id === STOCK).kept, /could not be read, so it was left exactly as it was/);
     assert.equal(b.io.read(gapFile(b)), text);
   }
 });

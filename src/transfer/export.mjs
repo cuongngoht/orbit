@@ -42,7 +42,7 @@ async function leaving(world, request) {
 async function lookedOver(world, asked) {
   const [here, { providers, t, notes, names, meanwhile }] = [atHome(world), await world.reads()];
   const found = gathered(providers, asked, names);
-  return { here, providers, packages: t.packages, asked, names, found, unreadable: [...new Set(notes)], ...meanwhile() };
+  return { here, providers, packages: t.packages, asked, names, found, unreadable: notes(), ...meanwhile() };
 }
 
 // ---- what there is -----------------------------------------------------------------------------------------------------

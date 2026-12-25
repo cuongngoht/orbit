@@ -33,6 +33,10 @@ export const BAK = ".bak";
 // No bytes at all, or as many zeros as it was to have: which of the two is the file system's.
 export const blank = (text) => !/[^\0\s]/.test(text ?? "");
 
+// A store tells its port of a file it cannot read as it comes by one. `stands` asks once more whether that is still what the
+// file holds: whoever says it at the end of a command, and not at once, has to know (src/store/guard.mjs damageHeard).
+export const unreadable = (io, file, text, { kind, say }) => io.note({ kind: `unreadable-${kind}`, say, stands: () => io.read(file) === text });
+
 export const ALWAYS = "always";
 
 export const writeAtomic = (file, text, io, keepBackup = true) => published(file, text, io, { keepBackup, surely: io.durable === ALWAYS || (io.durable && io.exists(file)) });

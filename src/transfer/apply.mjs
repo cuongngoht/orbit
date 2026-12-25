@@ -380,9 +380,9 @@ const NO_PACKAGE = Object.freeze({ categories: {} });
 
 const begunIn = (run, name) => ({ name, provider: run.providers.find((p) => p.category === categoryOf(name)), steps: [...(batchIn(run, { name }).steps ?? [])].map(([id, step]) => ({ id, ...step })) });
 
-const CANNOT_TELL = "nothing left of this import shows whether it wrote what stands there: its plan, its package or its journal is damaged or gone";
+const CANNOT_TELL = "nothing left of this import showed whether it wrote what stood there: its plan, its package or its journal is damaged or gone";
 const NEVER_WRITTEN = "the import stopped before it wrote this one";
-const NOT_ITS_OWN = "what stands there is not as this import writes it: it was changed here since, or was never the import's";
+const NOT_ITS_OWN = "what stood there was not as this import writes it: it had been changed here since, or was never the import's";
 const UNSAID = "the journal no longer says what stood there before, and nothing is put back that nobody knows";
 
 // What a record was left as of which nothing is left: no revision is written so.

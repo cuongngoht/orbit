@@ -86,6 +86,8 @@ project for it, whether or not anything was imported.
   product failed. A command that cannot write what it was asked for ends as BLOCKED (3) now, says at once that the disk is
   full, and leaves no lock in the way. (`resources observe` still goes on, and says of each part that it was not kept.) A
   record another session removes while it is being read is one that is not there; it was an error.
+- On a disk that can only be read, a command that had to make a folder said that the folder was not there (`ENOENT`). It
+  gives the system's own reason now (`EROFS`).
 - A command that was held up for more than a minute while it wrote -- a closed laptop, a program stopped at a terminal --
   went on afterwards over what another session had recorded since. Among facts, claims, gaps, playbook drafts and lessons
   it finds out now, before it writes, and ends as BLOCKED (3): run it again. Lessons are written in turn, which they were

@@ -119,7 +119,9 @@ by its description; starting with `/orbit-transfer` always does.
 ## Commands
 
 Every command is run inside the project's checkout, and takes `--json`. `inspect` and `verify` also work anywhere, and
-then say what the file is without comparing it.
+then say what the file is without comparing it. What `status` says of records that an import had left out (STANDS and
+REVIEW, `compared`, `stands` and `review` in the JSON) is as they stood on the day it was done; how a file compares with
+what is here now, `inspect` says.
 
 | Command | What it does | Writes |
 | --- | --- | --- |
@@ -391,15 +393,20 @@ naming them.
 What the import had left out, because something else stood here, does not come in by itself when that goes: import the file
 again.
 
-A file nobody can read is left as it is, and named. Of a claim or an engineering fact, though, its room keeps a journal,
+A file that is damaged is left as it is, and named. Of a claim or an engineering fact, though, its room keeps a journal,
 and puts such a file right from that before the rollback comes to it, as it does whenever something is recorded about
-it. What the file held is then in the `.bak` beside it.
+it. What the file held is then in the `.bak` beside it. One that you may not open at all, because it belongs to somebody
+else, stops the rollback instead (BLOCKED, 3) and is named by that: see to it, and run the rollback again.
 
 Imports can be taken back in **any order**, and end the same. Two files of one project hold much the same records, so two
 imports often have a part in one: the later one wrote over it, or found it here already, word for word. Such a record
 goes **with the last of them**. The earlier one, taken back first, says which one it was left to (PASSED ON); the later
 one says how many went along with it (ALONG); and what stands then is what stood before either. A gap two files gave
 reasons for keeps the reasons of both as long.
+
+What an import found here already is written in its own journal alone. Where that is damaged, taking back another one takes
+out what both had brought. It then names the damaged one (DAMAGED): import that one's file again, and what is missing of it
+comes back.
 
 You have only the file, and not the `trf-…`? `inspect <file>` says under BEFORE which imports brought it in here, when,
 and whether they still stand.
@@ -546,8 +553,8 @@ A refusal says what is wrong, writes nothing, and where there is a way on it end
 | *state file is not a JSON object* · *state was written by schema …* · *Unsupported generated-playbook registry schema* | the file a room keeps its own account in is damaged, or a newer Orbit wrote it | leave that room out with `--only=`, or put the `.bak` beside the file in its place |
 | *is missing or damaged, so it cannot be finished* | the plan of an unfinished import was changed or lost | `rollback <trf-…>` takes back what came of it, and then the file can be imported again |
 | *the package it was bringing in is gone from here* | its copy of the package was removed, or its journal was restored from a copy that was cut short | import the very same file again: that finishes it, and a rollback then takes back all of it. Without the file, a rollback takes back what can still be told for the import's |
-| *nothing left of this import shows whether it wrote what stands there* | a rollback without its plan or its copy of the package, for records its journal does not account for | they are left as they are, marked as the other machine's word |
-| *its journal is not one this engine reads* | the journal of that transfer was changed or lost, or a newer Orbit wrote it | it is left as it is, and holds up no other import. What it wrote stays, marked as the other machine's word |
+| *nothing left of this import showed whether it wrote what stood there* | a rollback without its plan or its copy of the package, for records its journal does not account for | they are left as they are, marked as the other machine's word |
+| *its journal is not one this engine reads* · *may have brought some of what was taken back as well* | the journal of that transfer was changed or lost, or a newer Orbit wrote it | it is left as it is, and holds up no other import. What it alone wrote stays, marked as the other machine's word; what another import had brought too goes with that one. Import its file again, and what is missing comes back |
 
 **"The import says STALE for everything."** The checkout is on another commit than the machine that exported. The facts
 are in, and marked. `node cli/architecture.mjs ensure` reads this checkout for itself: all of it, once, where nothing here

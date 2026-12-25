@@ -122,7 +122,7 @@ test("36: a record is taken back only while it is what the import left, and one 
   assert.match(leftAlone(touched, step).kept, /changed here after the import/);
   assert.equal(leftAlone(null, step), null, "where nothing stands nothing is written over, and what stood there before is nowhere but in the step");
   assert.deepEqual(leftAlone(null, { ...step, image: null }), { id: "x", reverted: true }, "one that was not here before is not removed twice");
-  for (const image of [before, null]) assert.match(leftAlone(null, { ...step, image }, [], () => true).kept, /cannot be read, so it is left exactly as it is/, "what nobody can read is not nothing");
+  for (const image of [before, null]) assert.match(leftAlone(null, { ...step, image }, [], () => true).kept, /could not be read, so it was left exactly as it was/, "what nobody can read is not nothing");
   assert.equal(leftAlone(left, step, [], () => assert.fail("it was read")), null, "and is asked about only where nothing was read");
   assert.equal(leftAlone({ ...left, status: "stale" }, step, ["status"]), null, "what its owner re-stamps is not a change");
 });
@@ -146,10 +146,13 @@ test("37: a preview's io reads, and refuses every other thing the real one can d
   assert.equal(io.read(file), "as it was");
 });
 
-test("what nobody could read is heard once, however often somebody came by it, and a lock's own news is none of it", () => {
-  const { says, note } = damageHeard();
-  for (const kind of ["unreadable-gap", "lock-broken", "unreadable-gap", "unreadable-fact", "lock-stuck"]) note({ kind, say: `of ${kind}` });
-  assert.deepEqual([...says], ["of unreadable-gap", "of unreadable-fact"]);
+test("what nobody can read is heard once, however often somebody came by it, and said while it stands so; a lock's own news is none of it", () => {
+  const [{ says, note }, torn] = [damageHeard(), new Set(["unreadable-gap", "unreadable-fact", "unreadable-claim"])];
+  for (const kind of ["unreadable-gap", "lock-broken", "unreadable-gap", "unreadable-fact", "unreadable-claim", "lock-stuck"]) note({ kind, say: `of ${kind}`, stands: () => torn.has(kind) });
+  assert.deepEqual(says(), ["of unreadable-gap", "of unreadable-fact", "of unreadable-claim"]);
+  torn.delete("unreadable-fact");
+  note({ kind: "unreadable-draft", say: "of one nobody says how to ask about again" });
+  assert.deepEqual(says(), ["of unreadable-gap", "of unreadable-claim", "of one nobody says how to ask about again"], "one that was put right since, or is gone, is none any more");
 });
 
 // ---- the names of a machine and of whoever uses it -------------------------------------------------------------------

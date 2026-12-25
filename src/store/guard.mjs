@@ -26,9 +26,10 @@ const writesNothing = () => {
 
 export const readOnlyIo = (io, note = () => {}) => ({ ...Object.fromEntries(Object.entries(io).map(([name, does]) => [name, typeof does !== "function" || READS.has(name) ? does : writesNothing])), note });
 
-// What nobody here can read, every file of it once, for whoever ends by saying so: `note` is what a port is handed. A lock
-// tells its own news the same way, and that is no damage.
+// What nobody here can read, every file of it once, for whoever ends by saying so: `note` is what a port is handed. A file
+// that was mended since, or taken out, is none of it by then: whoever told of it says how to ask (`stands`, by `unreadable`
+// in src/store/atomic.mjs). A lock tells its own news the same way, and that is no damage.
 export function damageHeard() {
-  const says = new Set();
-  return { says, note: (n) => void (n.kind.startsWith("unreadable") && says.add(n.say)) };
+  const heard = new Map();
+  return { note: (n) => void (n.kind.startsWith("unreadable") && heard.set(n.say, n)), says: () => [...heard.values()].filter((n) => n.stands?.() ?? true).map((n) => n.say) };
 }

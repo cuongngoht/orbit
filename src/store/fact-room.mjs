@@ -32,7 +32,7 @@
 import { Refused } from "../errors.mjs";
 import { inPieces } from "../grouped.mjs";
 import { join } from "node:path";
-import { blank, madeSure, writeAtomic } from "./atomic.mjs";
+import { blank, madeSure, unreadable, writeAtomic } from "./atomic.mjs";
 import { turnsIn } from "./lock.mjs";
 
 const BUSY = "another session is writing what is known about this project — try again in a moment";
@@ -93,9 +93,10 @@ function allFacts(c) {
 // listed is not broken, it was removed; and one with nothing in it has nothing to
 // tell anybody (src/store/atomic.mjs).
 function oneFact(c, name) {
-  const text = c.io.read(join(c.paths.facts, name));
+  const file = join(c.paths.facts, name);
+  const text = c.io.read(file);
   const fact = parsed(text);
-  if (!fact && !blank(text)) c.io.note({ kind: "unreadable-fact", say: `${name} is not in the shape this tool writes — it is left exactly as it is, and nothing here reads it` });
+  if (!fact && !blank(text)) unreadable(c.io, file, text, { kind: "fact", say: `${name} is not in the shape this tool writes — it is left exactly as it is, and nothing here reads it` });
   return fact;
 }
 

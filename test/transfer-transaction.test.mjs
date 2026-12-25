@@ -203,11 +203,14 @@ test("33, 35: a gap found here off what imports had brought stays as it was foun
   const [earlier, later] = [newestOf(before, alone), newestOf(whole, before)];
   const back = (io) => takenBack(io, later);
   const found = (io) => [LEDGER, VIEW].map((capability) => ownersOn(io).know.opportunity(opportunityId(capability)));
-  const named = (io, id) => ((o) => accountOf({ ...o, files: io }, id).foundSince.flatMap((c) => c.records.map((r) => r.label)).sort())(ownersOn(io));
+  const told = (io, id) => accountOf({ ...ownersOn(io), files: io }, id);
+  const named = (io, id) => told(io, id).foundSince.flatMap((c) => c.records.map((r) => r.label)).sort();
+  const stageOn = (io, id) => told(io, id).stage;
   const was = found(whole);
   assert.deepEqual([was.map((d) => d.state), named(whole, later)], [["candidate", "candidate"], []], "of what is in force nothing is gone");
   for (const death of deaths(lifeOf(whole, back))) {
     const { disk } = cutShort(whole, back, death);
+    assert.deepEqual(named(disk, later), stageOn(disk, later) === "ROLLED_BACK" ? [LEDGER, VIEW] : [], `${death.at}: it has to be over first`);
     back(disk);
     assert.deepEqual([found(disk), named(disk, later), named(disk, earlier)], [was, [LEDGER, VIEW], []], death.at);
   }
@@ -233,7 +236,7 @@ test("35: a finished import is taken back by its journal alone, whatever became 
   }
 });
 
-const CANNOT_TELL = /nothing left of this import shows whether it wrote what stands there/;
+const CANNOT_TELL = /nothing left of this import showed whether it wrote what stood there/;
 
 test("33, 35: an import cut short with its plan or its package damaged is taken back at any point of it, says of which records it cannot tell, and leaves the way free", () => {
   const before = destination();
@@ -549,13 +552,13 @@ test("36: a record nobody can read is left to the last byte when the import is t
     const { error } = survived(() => takenBack(x, id));
     const [room, why] = [file.match(A_RECORD)[1], reasonsLeft(x, id)];
     if (MENDS.includes(room)) assert.deepEqual([error, stands(x), why], [undefined, stands(before), []], file);
-    else assert.deepEqual([error, x.read(file), why.length, /cannot be read, so it is left exactly as it is/.test(why[0])], [undefined, "{ not json", 1, true], `${file}: ${why}`);
+    else assert.deepEqual([error, x.read(file), why.length, /could not be read, so it was left exactly as it was/.test(why[0])], [undefined, "{ not json", 1, true], `${file}: ${why}`);
     if (!MENDS.includes(room)) continue;
     const bare = copyOf(disk);
     bare.write(file, "{ not json");
     [...bare.files.keys()].filter((path) => /\/(knowledge|engineering)\/.+\.jsonl$/.test(path)).forEach((path) => bare.removeFile(path));
     takenBack(bare, id);
-    assert.deepEqual([bare.read(file), reasonsLeft(bare, id).filter((says) => /cannot be read/.test(says)).length], ["{ not json", 1], `${file}, and no journal to put it right from`);
+    assert.deepEqual([bare.read(file), reasonsLeft(bare, id).filter((says) => /could not be read/.test(says)).length], ["{ not json", 1], `${file}, and no journal to put it right from`);
   }
 });
 
@@ -588,7 +591,7 @@ test("33, 36: a new record that nobody can read, in a batch the process died in,
       const x = copyOf(disk);
       x.write(file, "{ not json");
       const { kept } = [...outcomesOf(takenBack(x, id).fold).values()].flatMap((m) => [...m.values()]).find((o) => file.includes(o.id));
-      assert.match(kept, /what stands there is not as this import writes it/, `${death.at}: ${file}`);
+      assert.match(kept, /what stood there was not as this import writes it/, `${death.at}: ${file}`);
       assert.equal(x.read(file), "{ not json");
       said.push(file.split("/").at(-2));
     }

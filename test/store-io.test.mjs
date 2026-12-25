@@ -105,10 +105,14 @@ test("where a file system knows nothing of flushing, what was written counts as 
   realIo().flush("/dev/null");
 });
 
-function whileRefused(call, code, does) {
+const refusedBy = (call, code) => Object.assign(new Error(`${code}: as the system says it, ${call}`), { code });
+
+const whileRefused = (call, code, does) => whileIts(call, () => { throw refusedBy(call, code); }, does);
+
+function whileIts(call, instead, does) {
   const own = fs[call];
   const put = (it) => (Object.assign(fs, { [call]: it }), syncBuiltinESMExports());
-  put(() => { throw Object.assign(new Error(`${code}: as the system says it, ${call}`), { code }); });
+  put((...args) => instead(own, ...args));
   try { return does(); }
   finally { put(own); }
 }
@@ -125,6 +129,46 @@ test("a folder that nobody may flush is no reason to stop, and a file that could
     assert.throws(() => whileRefused(call, code, () => io.flush(file)), { code }, `${call}, ${code}`);
     assert.throws(() => whileRefused(call, "EIO", () => io.flush(room)), { code: "EIO" }, "what is no matter of being allowed is said of a folder too");
   }
+});
+
+// A disk that can only be read refuses every folder. Asked for one and those above it together, Node says of that no more
+// than that it is not there, which is no reason at all: whoever is told goes looking for a file somebody has lost.
+const readOnlyDisk = (_make, _dir, { recursive = false } = {}) => { throw refusedBy("mkdir", recursive ? "ENOENT" : "EROFS"); };
+
+const MAKES_A_FOLDER = {
+  ensureDir: (io, at) => io.ensureDir(at),
+  ensurePrivateDir: (io, at) => io.ensurePrivateDir(at),
+  write: (io, at) => io.write(join(at, "k-1.json"), "a record"),
+  writePrivate: (io, at) => io.writePrivate(join(at, "k-1.json"), "a record"),
+  append: (io, at) => io.append(join(at, "journal.jsonl"), "one line\n"),
+};
+
+test("where no folder can be made, the system's own reason is what a caller gets, whichever writer had to make one", (t) => {
+  const room = mkdtempSync(join(tmpdir(), "orbit-io-"));
+  t.after(() => rmSync(room, { recursive: true, force: true }));
+  const [io, deep] = [realIo(), join(room, "projects", "p-1", "transfers")];
+  for (const [name, write] of Object.entries(MAKES_A_FOLDER)) {
+    assert.throws(() => whileIts("mkdirSync", readOnlyDisk, () => write(io, deep)), { code: "EROFS" }, name);
+    for (const code of ["ENOSPC", "EACCES"]) assert.throws(() => whileRefused("mkdirSync", code, () => write(io, deep)), { code }, name);
+  }
+  assert.deepEqual(io.list(room), []);
+  const noDrive = () => whileRefused("mkdirSync", "ENOENT", () => io.ensureDir(deep));
+  assert.throws(() => whileIts("existsSync", () => false, noDrive), { code: "ENOENT" }, "and above a drive that is not there is nothing to ask for");
+});
+
+// Another session makes the first missing folder in the very moment it is asked for by itself.
+test("a folder another session made meanwhile is made, and those below it with it", (t) => {
+  const room = mkdtempSync(join(tmpdir(), "orbit-io-"));
+  t.after(() => rmSync(room, { recursive: true, force: true }));
+  const [io, deep, told] = [realIo(), join(room, "projects", "p-1", "transfers"), []];
+  const late = (make, dir, options = {}) => {
+    told.push([dir === deep ? "all of it" : dir, options.recursive === true]);
+    if (told.length === 1) throw refusedBy("mkdir", "ENOENT");
+    if (!options.recursive) make(dir);
+    return make(dir, options);
+  };
+  whileIts("mkdirSync", late, () => io.ensureDir(deep));
+  assert.deepEqual([io.kind(deep), told], ["dir", [["all of it", true], [join(room, "projects"), false], ["all of it", true]]]);
 });
 
 // Each store that keeps a file per record, and a name such a file has there.

@@ -34,6 +34,7 @@ const seen = () => ({ kind: "saw", family: "failures", topic: "orbit-ui-failures
 const EVERYTHING = [["architecture", module("orders", "Orders are placed here")], ["architecture", module("billing", "Invoices are made here")], ["knowledge", claim()], ["gaps", gap()], ["skills", playbook(), { version: "1.0.0" }], ["engineering", practice()], ["lessons", seen()]];
 
 const FILE = "/in/project.orbit";
+const OTHER = "/in/other.orbit";
 
 // What somebody carried over from another machine of this project.
 function given(disk, records = EVERYTHING, { file = FILE, at } = {}) {
@@ -54,6 +55,8 @@ function taught(disk = diskOf()) {
 }
 
 const bytes = (disk) => JSON.stringify([[...disk.files].sort(), [...disk.dirs].sort()]);
+
+const idsOn = (disk) => ownersOn(disk).providers.flatMap((p) => p.list().filter((r) => r.reason !== "declared-elsewhere").map((r) => `${p.category} ${r.id}`)).sort();
 
 // Whatever a command answers can be printed whole, and what it says holds nothing nobody wrote.
 async function asked(world, ...words) {
@@ -554,6 +557,26 @@ test("an import that wrote some of a package says afterwards what it passed over
   assert.deepEqual([back.answer.stage, back.answer.stands, /STANDS/.test(back.says)], ["ROLLED_BACK", [], false], "and an import that is gone passed nothing over");
 });
 
+// Whoever reads an account a month later stands before another store: what the import had been compared with is gone, or says
+// something else. A look at a file speaks of what is here, and an account of what was.
+test("what an import passed over, or left for somebody to look at, is said afterwards as it stood then, and by a look as it stands", async () => {
+  const disk = taught();
+  const { arch, source } = ownersOn(disk);
+  const read = source.fingerprints(["src/orders", "src/billing"]);
+  arch.save(makeFact(module("billing", "Invoices are made here"), { now: () => "2026-12-01T00:00:00.000Z", status: "fresh" }));
+  arch.setModel({ ...arch.emptyModel("2026-12-01T00:00:00.000Z"), commit: "abcdef1", scopes: Object.fromEntries(Object.entries(read).map(([scope, { hash }]) => [scope, { hash }])) });
+  given(disk, [["architecture", module("orders", "Orders are placed somewhere else")], ["architecture", module("billing", "Invoices are made somewhere else"), { scopes: { "src/billing": "what it hashed to before it moved" } }], ["lessons", seen()]]);
+  const [world, spoken] = [commandWorld(disk), (says) => [/STANDS +Architecture facts: 1 not brought in, ([^:]+):/, /REVIEW +Architecture facts: 1 for somebody to look at, (.+)/, /CONFLICT {2}Orders are placed somewhere else\n.+\n +([^:]+): Orders are placed here\n/].map((part) => says.match(part)?.[1])];
+  const now = ["because of what is here", "and nothing is done about any of them", "here"];
+  const then = ["because of what was here when it was imported", "each as it stood when it was imported, and nothing was done about any of them", "here then"];
+  assert.deepEqual(spoken((await asked(world, "import", FILE)).says), now);
+  const { answer: { transfer }, says } = await asked(world, "import", FILE, "--apply");
+  assert.deepEqual(spoken(says), then);
+  for (const fact of arch.all()) arch.remove(fact.id);
+  const later = await asked(world, "status", transfer.id);
+  assert.deepEqual([spoken(later.says), later.answer], [then, transfer], "though nothing of that is here any more");
+});
+
 test("a package that holds nothing of what was asked for says so, and what it holds instead", async () => {
   const disk = taught();
   given(disk, [["knowledge", claim()], ["skills", playbook(), { version: "1.0.0" }]]);
@@ -902,7 +925,7 @@ test("35, 36: taking an import back says what went, and what stays because someb
   const { answer, says } = await asked(world, "rollback", id);
   assert.deepEqual([answer.stage, answer.came.map((c) => [c.category, c.undone, c.stayed.length])], ["ROLLED_BACK", [["architecture", 1, 1], ["knowledge", 1, 0], ["gaps", 1, 0], ["skills", 1, 0], ["engineering", 1, 0], ["lessons", 1, 0]]]);
   assert.match(says, /TAKEN BACK +Architecture facts: 1, as before the import/);
-  assert.match(says, /STILL HERE +Architecture facts: 1\n +Orders are placed here\n +it was changed here after the import/);
+  assert.match(says, /STAYED +Architecture facts: 1\n +Orders are placed here\n +it was changed here after the import/);
   assert.doesNotMatch(says, /WROTE|read back/, "what it once wrote is not what it came to");
   assert.equal(ownersOn(disk).arch.find(mine.id).statement, "read here since");
   const before = bytes(disk);
@@ -912,6 +935,13 @@ test("35, 36: taking an import back says what went, and what stays because someb
   assert.doesNotMatch((await refusal(world, "status", "not an id; rm -rf ~")).says, /rm -rf/);
 });
 
+// A run here about the subject of the package's claim, which finds that these are needed and that nothing here provides them.
+function foundHere(disk, ...capabilities) {
+  const needed = (capability) => ({ capability, outcome: "gap", gap: true, remedy: "prepare", needs: [{ capability, proves: { subject: "order.place" }, context: {}, conditional: false, tier: "carried", because: [claimId(claim())], session: false, by: "vocabulary" }] });
+  const { know, world } = ownersOn(disk);
+  settle(world, discovered(know.opportunities(), capabilities.map(needed), { at: "2026-12-23T10:00:00.000Z", workflow: "cli", purpose: "development", subjects: ["order.place"], context: {} }));
+}
+
 // Somebody who takes an import back is told what became of all it had brought -- and a gap found here meanwhile by a
 // reason that is gone with it is nothing they could see in that. It stays until a run looks again, so the account names
 // it, and the run: read off the gaps each time, so one that was looked at since is not named any more.
@@ -920,8 +950,7 @@ test("35: what was found here for a reason the import had brought is named when 
   given(disk, [["knowledge", claim()]]);
   const world = commandWorld(disk);
   const { id } = (await asked(world, "import", FILE, "--apply")).answer.transfer;
-  const needed = (capability) => ({ capability, outcome: "gap", gap: true, remedy: "prepare", needs: [{ capability, proves: { subject: "order.place" }, context: {}, conditional: false, tier: "carried", because: [claimId(claim())], session: false, by: "vocabulary" }] });
-  const looked = (...capabilities) => ((o) => settle(o.world, discovered(o.know.opportunities(), capabilities.map(needed), { at: "2026-12-23T10:00:00.000Z", workflow: "cli", purpose: "development", subjects: ["order.place"], context: {} })))(ownersOn(disk));
+  const looked = (...capabilities) => foundHere(disk, ...capabilities);
   const since = async (transfer) => ((said) => [said.answer.foundSince.flatMap((c) => c.records.map((r) => r.label)).sort(), /FOUND SINCE/.test(said.says)])(await asked(world, "status", transfer));
   looked("stock.view.read", "ledger.inspect");
   assert.deepEqual(await since(id), [[], false], "while it is in force nothing is gone");
@@ -935,6 +964,20 @@ test("35: what was found here for a reason the import had brought is named when 
   for (const one of [id, again.id]) assert.deepEqual(await since(one), [["ledger.inspect", "stock.view.read"], true]);
   looked();
   for (const one of [id, again.id]) assert.deepEqual(await since(one), [[], false]);
+});
+
+test("35: what was found here by a record two imports had brought is named by the one it went with, and not by the one that had to leave it", async () => {
+  const disk = diskOf();
+  given(disk, [["knowledge", claim()]]);
+  given(disk, [["knowledge", claim()], ["knowledge", claim({ object: "mail.sent" })]], { file: OTHER });
+  const world = commandWorld(disk);
+  const [first, second] = [(await asked(world, "import", FILE, "--apply")).answer.transfer.id, (await asked(world, "import", OTHER, "--apply")).answer.transfer.id];
+  foundHere(disk, "stock.view.read");
+  const since = async () => [(await asked(world, "status", first)).answer, (await asked(world, "status", second)).answer].map((a) => a.foundSince.flatMap((c) => c.records.map((r) => r.label)));
+  await asked(world, "rollback", first);
+  assert.deepEqual(await since(), [[], []], "the later one has brought it as well, and it stands");
+  await asked(world, "rollback", second);
+  assert.deepEqual(await since(), [[], ["stock.view.read"]]);
 });
 
 test("35, 36: what somebody here forgot after the import is named as left alone when that is taken back, and not as still here", async () => {
@@ -952,8 +995,92 @@ test("35, 36: what somebody here forgot after the import is named as left alone 
   const { answer, says } = await asked(world, "rollback", transfer.id);
   assert.deepEqual([answer.stage, answer.came.map((c) => [c.undone, c.stayed, c.left.map((r) => r.id)])], ["ROLLED_BACK", [[0, [], [lesson.id]]]]);
   assert.match(says, /LEFT ALONE +Learned lessons: 1\n +place-order stops at step 3 click orders\/Save, on another machine\.\n +it was forgotten here, and that stands/);
-  assert.doesNotMatch(says, /STILL HERE|TAKEN BACK/);
+  assert.doesNotMatch(says, /STAYED|TAKEN BACK/);
   assert.deepEqual(ownersOn(disk).learn.all(), []);
+});
+
+// Two owners keep a journal of their records, so a rollback puts a torn one right and takes it out; the others leave it. A
+// command speaks at its end of what it came by on its way, and by then the file may be gone.
+test("35: a damaged file is said to be left as it is by the rollback that leaves it, and not by the one that has taken it out", async () => {
+  const left = { architecture: true, knowledge: false, gaps: true, engineering: false, lessons: true };
+  for (const [category, isLeft] of Object.entries(left)) {
+    const disk = diskOf();
+    given(disk);
+    const { transfer } = (await asked(commandWorld(disk), "import", FILE, "--apply")).answer;
+    const [id] = transfer.came.find((c) => c.category === category).stands;
+    const file = [...disk.files.keys()].find((path) => path.includes(id) && !path.startsWith("/store/transfers/"));
+    disk.write(file, "{ torn");
+    const [torn, { answer, says }] = [await asked(commandWorld(disk), "status", transfer.id), await asked(commandWorld(disk), "rollback", transfer.id)];
+    const said = (text) => [...text.matchAll(/^DAMAGED +(\S+) /gm)].map(([, name]) => name);
+    assert.deepEqual([answer.stage, disk.read(file), answer.unreadable.length, said(says)], ["ROLLED_BACK", ...(isLeft ? ["{ torn", 1, [file.split("/").at(-1)]] : [null, 0, []])], category);
+    assert.ok(torn.answer.unreadable.length <= 1, category);
+  }
+});
+
+test("35: nor is one that is whole again by then, with what the import had written over", async () => {
+  for (const [category, value] of [["knowledge", claim()], ["engineering", practice()]]) {
+    const disk = diskOf();
+    given(disk, [[category, value, { scopes: { [(value.scope ?? value.evidence)[0]]: "what it hashed to before it moved" } }]]);
+    given(disk, [[category, value]], { file: OTHER });
+    const [id] = (await asked(commandWorld(disk), "import", FILE, "--apply")).answer.transfer.came[0].stands;
+    const file = [...disk.files.keys()].find((path) => path.includes(id) && !path.startsWith("/store/transfers/"));
+    const was = disk.read(file);
+    const { transfer } = (await asked(commandWorld(disk), "import", OTHER, "--apply")).answer;
+    assert.deepEqual(transfer.came[0].wrote, { refresh: 1 });
+    disk.write(file, "{ torn");
+    const { answer } = await asked(commandWorld(disk), "rollback", transfer.id);
+    assert.deepEqual([answer.stage, disk.read(file), answer.unreadable], ["ROLLED_BACK", was, []], category);
+  }
+});
+
+// That an import had brought a record too, or found it here, stands in its own journal and nowhere else. Once that is
+// damaged, what both have brought goes with the other one: whoever takes that back is the last who can be told.
+const HURT = {
+  "every line of it": () => "",
+  "its first line": (text) => text.slice(text.indexOf("\n") + 1),
+  "what it had found here": (text) => text.split("\n").map((line) => (line.includes('"kind":"found"') ? line.slice(0, line.length / 2) : line)).join("\n"),
+};
+
+for (const [what, hurt] of Object.entries(HURT)) {
+  test(`35: an import whose journal has lost ${what} is named by the rollback of another, which may have taken out what both had brought`, async () => {
+    const disk = diskOf();
+    given(disk);
+    given(disk, [...EVERYTHING, ["knowledge", claim({ object: "mail.sent" })]], { file: OTHER });
+    const [earlier, later] = [(await asked(commandWorld(disk), "import", FILE, "--apply")).answer.transfer.id, (await asked(commandWorld(disk), "import", OTHER, "--apply")).answer.transfer.id];
+    const [world, all, journal] = [commandWorld(disk), idsOn(disk), `/store/transfers/${later}/journal.jsonl`];
+    disk.write(journal, hurt(disk.read(journal)));
+    assert.deepEqual((await asked(world, "status", earlier)).answer.unreadable, [], "nothing of it was taken out yet");
+    const { answer, says } = await asked(world, "rollback", earlier);
+    assert.deepEqual([answer.stage, idsOn(disk).length, answer.unreadable.length], ["ROLLED_BACK", 1, 1], "all but the one the later import wrote itself");
+    assert.match(answer.unreadable[0], new RegExp(`^${later} may have brought some of what was taken back as well, and nobody can tell: (its journal is not one this engine reads|\\d line\\(s\\) of its journal are lost)\\. Import its file again, and what is missing of it comes back$`));
+    assert.ok(says.includes(`\nDAMAGED       ${answer.unreadable[0]}`), says);
+    assert.deepEqual((await asked(world, "status", earlier)).answer.unreadable, answer.unreadable);
+    await asked(world, "import", OTHER, "--apply");
+    assert.deepEqual(idsOn(disk), all, "and what it says to do about it does it");
+  });
+}
+
+// An export has brought nothing, an import that was taken back has no part in anything any more, and where nothing was taken
+// out nothing of anybody's is missing.
+test("35: a damaged journal is no news of a rollback that nothing can be missing after", async () => {
+  const disk = diskOf();
+  given(disk, [["architecture", module("orders", "Orders are placed here")]]);
+  given(disk, [["architecture", module("billing", "Invoices are made here")]], { file: OTHER });
+  const world = commandWorld(disk);
+  const brought = async (file) => (await asked(world, "import", file, "--apply")).answer.transfer.id;
+  const torn = (id) => disk.append(`/store/transfers/${id}/journal.jsonl`, "{ torn by a crash\n");
+  const [gone, first] = [await brought(OTHER), await brought(FILE)];
+  await asked(world, "rollback", gone);
+  await asked(world, "export", "--all", "--apply");
+  const others = (await asked(world, "history")).answer.transfers.filter((t) => t.id !== first);
+  assert.deepEqual(others.map((t) => t.stage), ["ROLLED_BACK", "EXPORTED"]);
+  others.forEach((t) => torn(t.id));
+  assert.deepEqual((await asked(world, "rollback", first)).answer.unreadable, []);
+  const [second, beside] = [await brought(FILE), await brought(OTHER)];
+  torn(beside);
+  ownersOn(disk).arch.save(makeFact(module("orders", "read here since"), { now: () => "2026-12-23T10:00:00.000Z", status: "fresh" }));
+  const { answer } = await asked(world, "rollback", second);
+  assert.deepEqual([answer.came[0].undone, answer.came[0].stayed.length, answer.unreadable], [0, 1, []]);
 });
 
 test("35, 36: a record that stays is named by its id where the plan that knew its words is gone", async () => {
@@ -964,7 +1091,7 @@ test("35, 36: a record that stays is named by its id where the plan that knew it
   ownersOn(disk).arch.save(makeFact(module("orders", "read here since"), { now: () => "2026-12-23T10:00:00.000Z", status: "fresh" }));
   disk.write(`/store/transfers/${id}/plan.json`, "{ torn");
   const { says } = await asked(world, "rollback", id);
-  assert.match(says, new RegExp(`STILL HERE +Architecture facts: 1\\n +${makeFact(module("orders", ""), {}).id}\\n +it was changed here after the import`));
+  assert.match(says, new RegExp(`STAYED +Architecture facts: 1\\n +${makeFact(module("orders", ""), {}).id}\\n +it was changed here after the import`));
 });
 
 // Somebody who takes the first of two back is told what stays, and somebody who takes the second back too has a right to
@@ -982,20 +1109,16 @@ test("35, 36: what an import had to leave to a later one goes with that one, and
   assert.deepEqual([two.answer.came[0].undone, two.answer.along], [1, [{ transfer: first, records: 1 }]]);
   assert.match(two.says, new RegExp(`ALONG +1 that ${first} had to leave here when it was taken back, because this import had brought them too, or written over them`));
   const after = await asked(world, "status", first);
-  assert.deepEqual([after.answer.came[0].undone, after.answer.came[0].passed, /PASSED ON|STILL HERE/.test(after.says)], [2, [], false]);
+  assert.deepEqual([after.answer.came[0].undone, after.answer.came[0].passed, /PASSED ON|STAYED/.test(after.says)], [2, [], false]);
   assert.equal(ownersOn(disk).arch.all().length, 0);
 });
 
 // Somebody carries the project over on Monday and again on Friday, and nearly all of it is the same; or takes the knowledge
 // of a file first and the whole of it an hour later. What both have brought is not Monday's alone.
-const OTHER = "/in/other.orbit";
-
 const TWICE = {
   "two files of one project, the later with more in it": { first: ["import", FILE], second: ["import", OTHER], also: 1 },
   "a part of one file, and then all of it": { first: ["import", FILE, "--only=knowledge"], second: ["import", FILE], also: 0 },
 };
-
-const idsOn = (disk) => ownersOn(disk).providers.flatMap((p) => p.list().filter((r) => r.reason !== "declared-elsewhere").map((r) => `${p.category} ${r.id}`)).sort();
 
 for (const [what, { first, second, also }] of Object.entries(TWICE)) {
   const carried = async (...imports) => {
@@ -1015,19 +1138,19 @@ for (const [what, { first, second, also }] of Object.entries(TWICE)) {
     assert.deepEqual([idsOn(disk), all], [all, idsOn((await carried(second)).disk)], "all the later one brought is here");
     assert.equal(one.answer.came.reduce((n, c) => n + c.passed.length, 0), brought);
     assert.match(one.says, new RegExp(`\\nPASSED ON +[A-Z][a-z]+ [a-z]+: \\d+\\n(.*\\n)*? +it was left to ${later}, another import that had brought it too`));
-    assert.doesNotMatch(one.says, /TAKEN BACK|STILL HERE|LEFT ALONE/);
+    assert.doesNotMatch(one.says, /TAKEN BACK|STAYED|LEFT ALONE/);
     const two = await asked(world, "rollback", later);
     assert.deepEqual([idsOn(disk), two.answer.along], [[], [{ transfer: earlier, records: brought }]]);
     assert.match(two.says, new RegExp(`\\nALONG +${brought} that ${earlier} had to leave here when it was taken back, because this import had brought them too, or written over them`));
     const after = await asked(world, "status", earlier);
-    assert.deepEqual([after.answer.came.reduce((n, c) => n + c.undone, 0), /PASSED ON|STILL HERE|LEFT ALONE/.test(after.says)], [brought, false], after.says);
+    assert.deepEqual([after.answer.came.reduce((n, c) => n + c.undone, 0), /PASSED ON|STAYED|LEFT ALONE/.test(after.says)], [brought, false], after.says);
   });
 
   test(`35: ${what}: taken back first, the later import takes what it wrote itself and nothing else`, async () => {
     const { disk, ids: [earlier, later] } = await carried(first, second);
     const [world, before] = [commandWorld(disk), idsOn((await carried(first)).disk)];
     const { answer, says } = await asked(world, "rollback", later);
-    assert.deepEqual([idsOn(disk), answer.along, /PASSED ON|STILL HERE|LEFT ALONE/.test(says)], [before, [], false], says);
+    assert.deepEqual([idsOn(disk), answer.along, /PASSED ON|STAYED|LEFT ALONE/.test(says)], [before, [], false], says);
     assert.ok(answer.came.reduce((n, c) => n + c.undone, 0) >= also);
     await asked(world, "rollback", earlier);
     assert.deepEqual(idsOn(disk), []);

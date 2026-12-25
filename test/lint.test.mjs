@@ -49,6 +49,16 @@ test("every line the plugin ships holds to Five Lines, strictly", () => {
   assert.deepEqual(findings, []);
 });
 
+// A comment is a stretch of blanks once it is masked, and what stands before a brace used to be read from the first line
+// on for every brace: ten seconds for a file like this one, and over a minute for the plugin.
+test("a file of many functions, each with its reason above it, is read in no time", () => {
+  const why = `// ${"why it is so ".repeat(8)}\n`.repeat(5);
+  const text = Array.from({ length: 200 }, (_, i) => `${why}export function step${i}(input) {\n  return input + ${i};\n}\n`).join("\n");
+  const began = performance.now();
+  assert.equal(lintText(text, "x.mjs", 0).length, 200);
+  assert.ok(performance.now() - began < 2000, `${Math.round(performance.now() - began)} ms`);
+});
+
 // The same schema exists three times: the one the engine documents, the one a
 // new project copies, and the one the fixture validates against. Three copies
 // with no check is three copies that drift, and the drift shows up as a project

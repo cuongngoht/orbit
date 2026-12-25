@@ -121,6 +121,8 @@ project for it, whether or not anything was imported.
 - Satellite served a generated playbook nobody had activated, and would have generated another around one that was
   waiting for a person or switched off.
 - A person's rollback to an earlier version of a playbook mixed the files of a waiting draft into it.
+- The check of Five Lines of Code over the whole plugin took over a minute and takes about a second, and finds what it
+  found: at every brace it had looked through all of the file above it for the blanks at its end.
 - `learn lessons --state=` lists what it selects, where it only ever listed validated lessons. One commit abbreviated at
   two lengths is one build, so no note or lesson is stale for its spelling.
 

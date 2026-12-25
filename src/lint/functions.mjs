@@ -25,8 +25,10 @@ function open(masked, i, bodies) {
 
 const close = (body, i) => { if (body) body.end = i; };
 
+// What stands before a brace is the file up to it, so the space at its end is taken off from the end: asked for as a
+// pattern, it was looked for from the first character on, at every brace of every file.
 function kindOf(masked, i) {
-  const before = masked.slice(0, i).replace(/\s+$/, "");
+  const before = masked.slice(0, i).trimEnd();
   if (before.endsWith("=>")) return { kind: "function", name: arrowName(before) };
   if (before.endsWith(")")) return afterParens(before);
   return { kind: "block" };
@@ -34,7 +36,7 @@ function kindOf(masked, i) {
 
 function afterParens(before) {
   const open = matchingParen(before, before.length - 1);
-  const head = before.slice(0, open).replace(/\s+$/, "");
+  const head = before.slice(0, open).trimEnd();
   const word = WORD_BEFORE.exec(head)?.[1] ?? "";
   if (BLOCK_WORDS.has(word)) return { kind: "block" };
   return { kind: "function", name: word === "function" ? functionName(head) : word || "(anonymous)" };
@@ -49,13 +51,13 @@ function matchingParen(text, closeAt) {
   return 0;
 }
 
-const functionName = (head) => WORD_BEFORE.exec(head.replace(/function\s*\*?\s*$/, "").replace(/\s+$/, ""))?.[1] ?? "(anonymous)";
+const functionName = (head) => WORD_BEFORE.exec(head.replace(/function\s*\*?\s*$/, "").trimEnd())?.[1] ?? "(anonymous)";
 
 // `const label = (s) =>` / `x: () =>` / `.map((v) =>` -- take the identifier
 // the arrow is assigned to, if any.
 function arrowName(before) {
-  const head = before.slice(0, -2).replace(/\s+$/, "");
+  const head = before.slice(0, -2).trimEnd();
   const params = head.endsWith(")") ? head.slice(0, matchingParen(head, head.length - 1)) : head.replace(/[\w$]+$/, "");
-  const m = /([A-Za-z_$][\w$]*)\s*[=:]\s*(?:async\s*)?$/.exec(params.replace(/\s+$/, ""));
+  const m = /([A-Za-z_$][\w$]*)\s*[=:]\s*(?:async\s*)?$/.exec(params.trimEnd());
   return m?.[1] ?? "(arrow)";
 }

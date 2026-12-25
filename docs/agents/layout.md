@@ -864,10 +864,10 @@ src/transfer/  (0.7.0, ADR 0066) WHAT A PROJECT LEARNED, on another machine. It 
                it has its name) · graph.mjs (what needs what, circles, what the destination provides) · plan.mjs (states
                into actions under a strategy; the plan's id) · room.mjs (<storeRoot>/transfers/: packages/ and one journal
                a transfer) · journal.mjs (the ONE fold) · apply.mjs (batches: intent, writes, done; recovery; rollback, by
-               the journal alone) · beneath.mjs (what is put back where one import had written over another) · machine.mjs (what
-               the machine itself refused, as BLOCKED and in words that name no folder) · account.mjs (what it came to) ·
-               import.mjs · views.mjs · index.mjs (COMMANDS). The owners' side is a `transfer.mjs`
-               inside each owner; skills/orbit-transfer/bind.mjs is the one place the two meet
+               the journal alone) · beneath.mjs (whose part of a record is whose where several imports brought it, and what
+               is put back) · machine.mjs (what the machine itself refused, as BLOCKED and in words that name no folder) ·
+               account.mjs (what it came to) · import.mjs · views.mjs · index.mjs (COMMANDS). The owners' side is a
+               `transfer.mjs` inside each owner; skills/orbit-transfer/bind.mjs is the one place the two meet
 src/printable.mjs  a LEAF: text a terminal may be handed -- control characters and reordering marks removed, so a
                manifest's text cannot drive the terminal it is printed to; and a record's sentence kept on ONE line
                (`oneLine`, 0.7.0), so what somebody wrote cannot start a line among Orbit's own

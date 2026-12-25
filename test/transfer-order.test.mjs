@@ -525,16 +525,44 @@ const CLOCKS = { "goes on": ["2026-12-20", "2026-12-21", "2026-12-22"], "stands 
 
 const onDay = (disk, day) => ({ ...disk, now: () => `${day}T09:00:00.000Z` });
 
+// The first of them on the first of these days, the second and the third on the others: those that `came`, and no more.
+function broughtOn(days, came) {
+  const disk = came.includes(1) ? destination(`${days[0]}T09:00:00.000Z`) : untouched();
+  const next = (day, records) => ((had) => (carriedOut(onDay(disk, day), packageOf(ownersOn(disk), records), "replace"), newestOf(disk, had)))(copyOf(disk));
+  return { disk, ids: came.map((n) => (n === 1 ? ownersOn(disk).t.list()[0] : next(days[n - 1], n === 2 ? LATER : LATEST))) };
+}
+
+const EVERY_ORDER = [[1], [2], [3], [1, 2], [2, 1], [1, 3], [3, 1], [2, 3], [3, 2], [1, 2, 3], [1, 3, 2], [2, 1, 3], [2, 3, 1], [3, 1, 2], [3, 2, 1]];
+
+// What the records SAY. Who had brought one, and when, is the first one's word for as long as any of them has a part in
+// it, and so is the sentence a claim is explained with, which is no part of what it claims.
+const WHOSE = ["origin", "importedFrom", "at", "first", "last", "history"];
+
+const inWords = (key, v) => {
+  if (WHOSE.includes(key) || (key === "because" && typeof v === "string")) return undefined;
+  return typeof v === "string" && v.startsWith("{") ? JSON.parse(v, inWords) : v;
+};
+
+const saying = (records) => JSON.parse(JSON.stringify(records), inWords);
+
+// A gap is the one record two imports add to: the reasons of both are its reasons, and are until the last of them goes.
+const reasonsIn = (s) => s.gaps.flatMap((g) => g.needs.map((n) => `${g.capability}: ${n.consequence}`));
+
 for (const [goes, days] of Object.entries(CLOCKS)) {
-  test(`35: of three imports of the same records, whichever are gone, what stands is what those that are not would have left, where the clock ${goes}`, () => {
-    const disk = destination(`${days[0]}T09:00:00.000Z`);
-    const next = (day, records) => ((had) => (carriedOut(onDay(disk, day), packageOf(ownersOn(disk), records), "replace"), newestOf(disk, had)))(copyOf(disk));
-    const all = [ownersOn(disk).t.list()[0], next(days[1], LATER), next(days[2], LATEST)];
-    const after = (...ids) => ((d) => (ids.forEach((id) => takenBack(d, id)), stands(d)))(copyOf(disk));
-    const [first, second, third] = all;
-    assert.deepEqual(after(first, third), after(third, first), "the second one stands in both");
-    const alone = stands(untouched());
-    for (const order of [[first, second, third], [first, third, second], [second, first, third], [second, third, first], [third, first, second], [third, second, first]]) assert.deepEqual(after(...order), alone, `${order.map((id) => all.indexOf(id) + 1)}`);
+  test(`35: of three imports of the same records, whichever are gone, what stands says what the others alone would have brought, and a gap no less, where the clock ${goes}`, () => {
+    const { disk, ids } = broughtOn(days, [1, 2, 3]);
+    const after = (order) => ((d) => (order.forEach((n) => takenBack(d, ids[n - 1])), stands(d)))(copyOf(disk));
+    const ends = new Map();
+    for (const order of EVERY_ORDER) {
+      const [left, now] = [[1, 2, 3].filter((n) => !order.includes(n)), after(order)];
+      const others = stands(broughtOn(days, left).disk);
+      assert.deepEqual({ ...saying(now), gaps: [] }, { ...saying(others), gaps: [] }, `without ${order}`);
+      assert.deepEqual(reasonsIn(now).filter((r) => !reasonsIn(others).includes(r)), left.includes(2) && order.includes(1) ? ["stock.view.read: stock.reserved"] : [], `without ${order}`);
+      assert.deepEqual(reasonsIn(others).filter((r) => !reasonsIn(now).includes(r)), [], `without ${order}`);
+      assert.deepEqual(now, ends.get(String(left)) ?? now, `without ${order}: and in whichever order they went, it is the same to the letter`);
+      ends.set(String(left), now);
+    }
+    assert.deepEqual(ends.get(""), stands(untouched()), "and with none of them left it is what it was");
   });
 
   // A draft says nothing of when it was brought, so an earlier import's and a later one's are the same to the letter.

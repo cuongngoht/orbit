@@ -192,19 +192,28 @@ Several things about it were wrong at first, and independent readings found most
   from being finished *and* from being taken back, and with it every later import from beginning. Going on still needs the
   plan and the package, because both say what is to be written; going back needs only what was, and the journal is what
   says it.
-- **What stands after a rollback is what would stand had that import never come** (`src/transfer/beneath.mjs`). Two
-  packages from one project hold much the same records, so a later import writes over what an earlier one left, and
-  somebody here may write between the two. Think of a record as a pile. An import lays a layer on it; what is written
-  here takes the place of what was written here right below it; a rollback takes out its own import's layer, wherever in
-  the pile that lies; and what stands is the top of it. All that is asked of a rollback follows. Imported and taken back
-  at once is as before. Several imports may be taken back in any order, and end the same: an earlier one, taken back
-  first, leaves what a later one has written over it, and goes along when that one goes. What was written here and
-  stands is never touched, and what an import had taken the place of comes back, though never the record of an import
-  that is gone. It was a chain of cases at first, one for each order somebody had met, and every reading of it found
-  another that none was written for: an older draft came back in the place of a newer one, and a word of this machine's
-  was lost for good. Now it is read off the journals, which say who wrote over what, and it is held to that very pile,
-  over histories drawn by lot in which people import, write, delete, register, forget and take back, the last of these
-  cut short as well (`test/transfer-order.test.mjs`).
+- **A rollback takes out one import's part, and what several had brought goes with the last** (`src/transfer/beneath.mjs`).
+  Two packages from one project hold much the same records, so a later import writes over what an earlier one left, or
+  finds the very same there and writes nothing; and somebody here may write between the two. Think of a record as a pile.
+  An import that writes lays a layer on it, and one that finds its own word on top has a part in that layer from then on;
+  what is written here takes the place of what was written here right below it; a rollback takes out its own import's
+  part, wherever in the pile that lies, and a layer goes when nobody has a part in it; and what stands is the top of it.
+  All that is asked of a rollback follows. Imported and taken back at once is as before. Several imports may be taken
+  back in any order, and end the same, in what stands and in what is said of it: an earlier one, taken back first, leaves
+  what a later one has a part in, and goes along when that one goes. What was written here and stands is never touched,
+  and what an import had taken the place of comes back, though never the record of an import that is gone.
+  It was a chain of cases at first, one for each order somebody had met, and every reading of it found another that none
+  was written for: an older draft came back in the place of a newer one, a word of this machine's was lost for good, and
+  whoever carried a project over on Monday and again on Friday, and took Monday's back, lost what Friday's file held as
+  well, because that one had found it here and so had written nothing. Now it is read off the journals, which say who
+  wrote over what and who found what (`found`), and it is held to that very pile, over histories drawn by lot in which
+  people import, write, delete, register, forget and take back, the last of these cut short as well
+  (`test/transfer-order.test.mjs`).
+  It is not quite what would stand had that import never come. A later one might have written then what it left out,
+  because something else stood here; and where it found its own word here, put there over one of this machine's by the
+  earlier one, it might have left this machine's standing. To work that out would need its whole package again, and would
+  decide once more what somebody has seen decided. So what the others did stands. Nothing of this machine's is lost by
+  that, because it comes back with the last of them, and a file can be imported again.
 - **An order is counted, never timed and never guessed.** Which of two imports came first is a number each is given
   under the lock when it begins. A clock is set back between two of them, and then a playbook somebody had edited here,
   and let a package replace, was not put back. When a rollback begins it writes down how many had begun by then, so
@@ -231,8 +240,13 @@ Several things about it were wrong at first, and independent readings found most
   package's claims stayed when they were taken back: open for good, for a reason nobody could look up, about subjects no
   claim was left to name. Two rules answer it. A gap a package told of is still the package's when a run here only finds
   it again (`origin` on a gap means that its reasons are, word for word, what a package said). And a need that rests on a
-  claim which is gone goes too, so the gap closes by the engine's own existing move, `stale`, unless something else
-  implies it or a person has decided about it.
+  claim which is gone goes too, and so does one that was found by following a claim through a relation nobody here
+  explains any more. With its last reason gone a gap closes by the engine's own existing move, `stale`, unless a person
+  has decided about it, and the account of the rollback names it: it was this machine's own, so nothing else would have.
+  Whether something else here implies it is not asked then, and `knowledge verify` opens it again where that is so.
+  One that closed for this alone was settled by nobody, so a package may bring it again, where one this machine has
+  looked at and found met stays closed (`isUnfounded`, `src/knowledge/opportunities.mjs`). Reasons two packages gave for
+  one gap are kept until the later one is taken back too, though the claims of the earlier are gone by then.
 - **Whoever was held up is told before it writes.** A lock here is a lease: nobody can ask a session whether it is alive,
   so a lock older than a minute is taken for a dead one's and goes to the next. But a laptop that was closed goes on where
   it was, and so does a program that was stopped. An import that woke up had compared its records before it slept, and

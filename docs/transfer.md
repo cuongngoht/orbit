@@ -373,22 +373,30 @@ run that rollback again, and it takes them out.
 
 **Importing the same file twice** changes nothing: what it brought is already here, what somebody here has changed or
 forgotten since stays as they left it, no session is counted, no playbook gets another version, and no second transfer is
-begun.
+begun. So it is with any file that brings nothing new. Nothing is remembered of it, and taking back the import that did
+bring its records takes them away: import the file again, and they are here again.
 
-**A rollback** leaves each record as it would be if that import had never come. What is still as the import left it
-goes, and what a `replace` or a refresh had taken the place of comes back, also where nothing stands there any more.
-What somebody here has written or decided since is **kept, and named**: a record that was changed, a claim that a
-session here has since confirmed. A playbook that was registered since stays registered and a lesson that was forgotten
-since stays forgotten: nothing is put back beside them. And where a session here has since read a gap off a claim that
-goes, that gap closes with it (`stale`), unless a claim of yours implies it too or a person has decided about it.
+**A rollback** takes out what that import brought. What is still as the import left it goes, and what a `replace` or a
+refresh had taken the place of comes back, also where nothing stands there any more. What somebody here has written or
+decided since is **kept, and named**: a record that was changed, a claim that a session here has since confirmed. A
+playbook that was registered since stays registered and a lesson that was forgotten since stays forgotten: nothing is put
+back beside them.
+
+A gap that a session here has since found by what the import brought, by one of its claims or by what it said a relation
+means, closes with that (`stale`), and is named under CLOSED. It stays where it was found for another reason as well, and
+where a person has decided about it. Whether something else here implies it by now, the next `knowledge verify` about its
+subject says, and opens it again. And what the import had left out, because something else stood here, does not come in by
+itself when that goes: import the file again.
 
 A file nobody can read is left as it is, and named. Of a claim or an engineering fact, though, its room keeps a journal,
 and puts such a file right from that before the rollback comes to it, as it does whenever something is recorded about
 it. What the file held is then in the `.bak` beside it.
 
-Imports can be taken back in **any order**. Where a later one has written over what an earlier one brought, the earlier
-one, taken back first, leaves that to it, and says so (WRITTEN OVER). It goes when the later one does (whose account
-says so under ALONG), and what stands then is what stood before the earlier one.
+Imports can be taken back in **any order**, and end the same. Two files of one project hold much the same records, so two
+imports often have a part in one: the later one wrote over it, or found it here already, word for word. Such a record
+goes **with the last of them**. The earlier one, taken back first, says which one it was left to (PASSED ON); the later
+one says how many went along with it (ALONG); and what stands then is what stood before either. A gap two files gave
+reasons for keeps the reasons of both as long.
 
 You have only the file, and not the `trf-…`? `inspect <file>` says under BEFORE which imports brought it in here, when,
 and whether they still stand.

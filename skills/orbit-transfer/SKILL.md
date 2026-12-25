@@ -148,6 +148,9 @@ registers it, and a person activates it in Orbit Control (`/orbit-control` opens
 
 Do not call anything that came in verified, confirmed, approved or active. It is what another machine said.
 
+One was taken back: say what went, and whatever the answer names beside it. STILL HERE is what somebody here has changed
+since, PASSED ON what another import brought too and still answers for, and CLOSED the gaps found here that rested on it.
+
 ## 6. What never happens here
 
 - **Opening, editing or building a package yourself.** No reading the `.orbit` file into the conversation, no copying a

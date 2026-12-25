@@ -8,6 +8,7 @@ import { test } from "node:test";
 import { makeFact } from "../src/architecture/model.mjs";
 import { Blocked } from "../src/errors.mjs";
 import { ingest } from "../src/knowledge/ingest.mjs";
+import { claimId } from "../src/knowledge/model.mjs";
 import { discovered, opportunityId, settle } from "../src/knowledge/opportunities.mjs";
 import { TurnLost } from "../src/store/lock.mjs";
 import { importedBy, takenBackBy, unfinishedIn } from "../src/transfer/apply.mjs";
@@ -176,30 +177,36 @@ test("34: an import whose name on the disk cannot be made sure of is as if it ha
 
 // ---- 35: what a session here made of what an import brought ------------------------------------------------------------------
 
-const LEDGER = "ledger.table.read";
+const [LEDGER, VIEW] = ["ledger.table.read", "stock.view.watch"];
 
 // `knowledge verify`, over claims that came in a package and one that did not: a gap nobody told this machine about.
-function readOff(io, because) {
+function readOff(io, capability, because) {
   const { world } = ownersOn(io);
   const need = (id) => ({ proves: { subject: "stock.reserved", observation: `ledger.${id}` }, context: {}, conditional: false, tier: "carried", because: [id], session: false, by: "vocabulary" });
-  settle(world, discovered([], [{ capability: LEDGER, outcome: "gap", gap: true, remedy: "prepare", needs: because.map(need) }], { at: "2026-12-23T10:00:00.000Z", workflow: "cli", purpose: "development", subjects: ["stock.reserved"], context: {} }));
+  settle(world, discovered([], [{ capability, outcome: "gap", gap: true, remedy: "prepare", needs: because.map(need) }], { at: "2026-12-23T10:00:00.000Z", workflow: "cli", purpose: "development", subjects: ["stock.reserved"], context: {} }));
 }
 
-test("33, 35: a gap read here off an import's claims closes when they are taken back, wherever that was cut short", () => {
+// One rests on claims of two imports, and the other on what the later of them said `watches` means, for a claim of this
+// machine's own.
+test("33, 35: a gap read here off what imports had brought closes with the last of it that it rests on, wherever a rollback was cut short", () => {
   const [alone, before] = [untouched(), destination()];
+  const ours = claim({ subject: "stock.reserved", relation: "watches", object: "stock.view", evidence: ["src/stock/reserve.mjs"] });
+  ingest(ownersOn(before).world, [ours], { seenBy: { host: "laptop-b", at: "2026-12-21T00:00:00.000Z" } });
   const whole = copyOf(before);
   carriedOut(whole, packageOf(ownersOn(before), LATER), "preserve-local");
-  const claims = (io) => ownersOn(io).know.all().map((c) => c.id);
+  const claims = (io) => ownersOn(io).know.all().map((c) => c.id).filter((id) => id !== claimId(ours));
   const [first, second] = [[before, alone], [whole, before]].map(([after, was]) => claims(after).filter((id) => !claims(was).includes(id)));
   assert.deepEqual([first.length, second.length], [2, 2], "each import brought claims of its own");
-  readOff(whole, [...second, ...first]);
+  readOff(whole, LEDGER, [...second, ...first]);
+  readOff(whole, VIEW, [claimId(ours)]);
   const back = (io) => takenBack(io, newestOf(whole, before));
-  const left = (io) => ((doc) => [doc.state, doc.needs.flatMap((n) => n.because)])(ownersOn(io).know.opportunity(opportunityId(LEDGER)));
-  assert.deepEqual(left(whole), ["candidate", [...second, ...first]]);
+  const left = (io, capability = LEDGER) => ((doc) => [doc.state, doc.needs.flatMap((n) => n.because)])(ownersOn(io).know.opportunity(opportunityId(capability)));
+  assert.deepEqual([left(whole), left(whole, VIEW)], [["candidate", [...second, ...first]], ["candidate", [claimId(ours)]]]);
   for (const death of deaths(lifeOf(whole, back))) {
     const { disk } = cutShort(whole, back, death);
     back(disk);
     assert.deepEqual(left(disk), ["candidate", first], `${death.at}: what the import before this one brought still implies it`);
+    assert.deepEqual(left(disk, VIEW), ["stale", []], `${death.at}: and nothing here says any more what the other was read through`);
   }
   back(whole);
   takenBack(whole, newestOf(before, alone));

@@ -21,7 +21,7 @@ import { candidateFindings, candidateOf } from "../candidate.mjs";
 import { CLAIM_FIELDS, ENVELOPE_FIELDS, STAMPED } from "../fields.mjs";
 import { MAX_CLAIMS, ingest, memoryOf, recover, withdraw } from "../ingest.mjs";
 import { aboutOf, claimId, isReference, makeClaim, pathsIn, revision, said, watched, worded } from "../model.mjs";
-import { unfounded } from "../opportunities.mjs";
+import { restsOn, unfounded } from "../opportunities.mjs";
 import { carriedAs, claimableByObserver, competes, roleRow, sourceRow, storedAt } from "../vocab.mjs";
 import { relationOf } from "../vocabulary.mjs";
 import { wordsBrought } from "./vocabulary.mjs";
@@ -172,6 +172,6 @@ function written(ctx, steps, by) {
 function takenBack(ctx, steps, by) {
   const done = withdraw(ctx, steps, { operation: by.operation, still: by.still });
   const gone = done.filter((d) => d.reverted && !ctx.know.has(d.id)).map((d) => d.id);
-  if (gone.length) unfounded(ctx, gone, { at: ctx.now(), reason: by.package, still: by.still });
+  if (gone.length) unfounded(ctx, restsOn(gone), { at: ctx.now(), reason: by.package, still: by.still });
   return done;
 }

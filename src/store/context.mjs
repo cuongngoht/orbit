@@ -23,9 +23,10 @@ import { STORE_LAYOUT, STORE_FILE } from "../project/paths.mjs";
 import { guardedIo } from "./guard.mjs";
 import { prepareRepository, repositoryStore } from "./repository.mjs";
 
+// `sink` is where a store's own room writes down what it could not read, and `deps.heard` whoever is to say it as well.
 export function machineContext(ctx, env = process.env, deps = {}) {
   const sink = { note: () => {} };
-  const io = deps.io ?? realIo({ note: (f) => sink.note(f), durable: deps.durable, strict: deps.strict });
+  const io = deps.io ?? realIo({ note: (f) => (deps.heard?.(f), sink.note(f)), durable: deps.durable, strict: deps.strict });
   const found = repositoryStore(ctx.project);
   return writableContext(found, io, sink);
 }

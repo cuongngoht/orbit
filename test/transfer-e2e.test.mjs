@@ -333,6 +333,32 @@ test("asked for nothing, or for something it does not do, the command says how i
   assert.equal(existsSync(w.a.store), false);
 });
 
+// What `knowledge verify` works out rests on every word it was worked out by. Here each claim is this machine's own, and
+// the one thing the other machine told it is what a relation of theirs means.
+test("35: a gap this machine could only see through what was brought closes with it, and a damaged one is named by every command that looks through them", (t) => {
+  const w = twoMachines();
+  t.after(w.remove);
+  const knows = (machine, ...claims) => said(machine, "knowledge", ["record", ((file) => (writeFileSync(file, claims.map(([subject, relation, object]) => JSON.stringify({ ...calls(0), subject, relation, object })).join("\n")), file))(join(machine.home, "knows.jsonl"))]);
+  knows(w.a, ["orders", "watched-by", "order.view"]);
+  written(roomIn(w.a), { "knowledge/vocabulary/ours.json": JSON.stringify({ schema: 1, relations: [{ id: "watched-by", role: "observation", doc: "what looks at it" }] }) });
+  const { path } = answered(w.a, "export", "--only=knowledge", `--output=${w.room}`, "--apply");
+  knows(w.b, ["refund", "results-in", "ledger.entry"], ["ledger.entry", "watched-by", "ledger.view"], ["ledger.view", "requires-capability", "ledger.inspect"]);
+  const gaps = () => (said(w.b, "knowledge", ["verify", "--subject=refund", "--purpose=verification"]), said(w.b, "knowledge", ["opportunities"]).stdout);
+  assert.match(gaps(), /no open capability opportunity/, "nobody here knows what `watched-by` means");
+  const torn = join(roomIn(w.b), "knowledge", "opportunities", "opp-0123456789ab.json");
+  const { id } = answered(w.b, "import", path, "--apply").transfer;
+  assert.match(gaps(), /ledger\.inspect/);
+  writeFileSync(torn, '{"schema":1,"id":"opp-0123');
+  const named = (r) => assert.match(r.stdout, /^DAMAGED {7}opp-0123456789ab\.json is not a gap this engine can read — it is left exactly as it is$/m, r.stderr);
+  for (const words of [["list"], ["import", path], ["import", path, "--apply"]]) named(transfer(w.b, ...words));
+  const back = transfer(w.b, "rollback", id);
+  named(back);
+  assert.match(back.stdout, /^CLOSED {8}Knowledge gaps: 1, found here for reasons that are gone now: ledger\.inspect$/m);
+  assert.equal(readFileSync(torn, "utf8"), '{"schema":1,"id":"opp-0123');
+  rmSync(torn);
+  assert.match(gaps(), /no open capability opportunity/, "and asked again, it is no gap this machine can see");
+});
+
 test("a screen map nobody can read stops no transfer: what Orbit learned is not in it", async (t) => {
   const w = twoMachines();
   t.after(w.remove);

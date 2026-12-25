@@ -25,12 +25,13 @@ export const planFor = (providers, doc, asked = {}) => planned(providers, doc, {
 // What `import --apply` hands the engine once a plan stands.
 export const bringing = (providers, doc, asked = {}, plan = planFor(providers, doc, asked)) => ({ doc, text: packageText(doc), plan, asked: { strategy: DEFAULT_STRATEGY, ...asked }, match: "SAME", door: "terminal", source: {} });
 
-// { plan, run, undo() }: `run` is null for a plan that writes nothing, and `undo` says what became of each record.
+// { plan, run, undo(by) }: `run` is null for a plan that writes nothing, and `undo` says what became of each record -- taken
+// back through the very same owners, or through `by`: those a command of its own would have, later on.
 export function brought(providers, doc, asked = {}, now = NOW) {
   const x = bringing(providers, doc, asked);
   const t = createTransfers("/transfers", fakeIo({ now: () => now }));
   const run = x.plan.rows.some((r) => r.action) ? importedBy(t, providers, x) : null;
-  return { plan: x.plan, run, undo: () => (run ? resultsOf(takenBackBy(t, providers, run.id, "terminal")) : []) };
+  return { plan: x.plan, run, undo: (by = providers) => (run ? resultsOf(takenBackBy(t, by, run.id, "terminal")) : []) };
 }
 
 const resultsOf = (run) => [...run.fold.batches.values()].flatMap((b) => b.reverted ?? []);

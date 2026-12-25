@@ -16,8 +16,9 @@ import { groupedBy } from "../../grouped.mjs";
 import { MOVED, breaks, carriedOf, imagesOf, isImported, leftAlone, listed, originOf, remembered, revisionOf } from "../../portable.mjs";
 import { blank, writeAtomic } from "../../store/atomic.mjs";
 import { said } from "../model.mjs";
+import { restsOn, unfounded } from "../opportunities.mjs";
 import { sideBySide } from "../query.mjs";
-import { competes } from "../vocab.mjs";
+import { FOLLOWED, competes } from "../vocab.mjs";
 import { VOCABULARY_SCHEMA, broughtFile, broughtFrom, roomLayers } from "../vocabulary.mjs";
 
 export function vocabularyTransfer(ctx) {
@@ -71,7 +72,7 @@ const arriving = (ctx) => ({
   recover: () => ctx.know.quiet(),
   images: (ids) => imagesOf(ids, (id) => fileOf(ctx, id)),
   verify: (steps, by) => steps.map((s) => stood(s, fileOf(ctx, s.id), by)),
-  revert: (steps, by) => ctx.know.transact(() => steps.map((s) => reverted(ctx, s, fileOf(ctx, s.id))), by.still),
+  revert: (steps, by) => takenBack(ctx, steps, by),
 });
 
 const pathOf = (ctx, id) => join(ctx.know.paths.vocabulary, broughtFile(id));
@@ -151,6 +152,19 @@ function written(ctx, step, by) {
 }
 
 const stood = (step, here, by) => ({ id: step.id, revision: revisionOf(here), stands: revisionOf(here) === revisionOf(landed(step, by)) });
+
+// A gap a run here has read through what an import had said a relation means rests on that no less than on its claims: with
+// nothing left that says so, nobody follows a claim that uses it any further, this machine's own ones included.
+function takenBack(ctx, steps, by) {
+  const done = ctx.know.transact(() => steps.map((s) => reverted(ctx, s, fileOf(ctx, s.id))), by.still);
+  const mute = new Set(done.filter((d) => d.reverted && isMute(ctx, d.id)).map((d) => d.id));
+  const lost = mute.size ? restsOn(ctx.know.all().filter((c) => mute.has(c.relation)).map((c) => c.id)) : null;
+  if (lost) unfounded(ctx, (need) => need.by === FOLLOWED && lost(need), { at: ctx.now(), reason: by.package, still: by.still });
+  return done;
+}
+
+// `parts` is what was declared when this command began, the very file that is gone by now among it.
+const isMute = (ctx, id) => [undefined, broughtFrom(id)].includes(ctx.parts.relation(id)?.from) && !broughtRow(fileOf(ctx, id), id);
 
 const reverted = (ctx, step, file) => leftAlone(file?.unreadable === undefined ? file : null, step, [], () => file !== null) ?? putBack(ctx, step);
 

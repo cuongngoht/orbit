@@ -156,15 +156,19 @@ export const needKey = (n) => JSON.stringify([...PROVES.map((k) => n[k] ?? null)
 // The needs one that stands here has not met, as many as it still has room for.
 export const unmetBy = (doc, needs) => ((known) => needs.filter((n) => !known.has(needKey(n))).slice(0, MAX_NEEDS - known.size))(new Set(doc.needs.map(needKey)));
 
-const landed = (s, run) => ({ id: s.id, capability: s.value.capability, state: "candidate", remedy: s.remedy, needs: s.value.needs.map(told), first: run.at, last: run.at, resolvedBy: null, decided: null, offered: null, asked: {}, history: [entry(run, "imported", "transfer", run.reason)], origin: s.origin });
+const unknownYet = (s, run) => ({ id: s.id, capability: s.value.capability, first: run.at, resolvedBy: null, decided: null, offered: null, asked: {} });
+
+// Over one that is here and unfounded, what was known of it stays known: since when, and who was asked about it.
+const landed = (doc, s, run) => ({ ...(doc ?? unknownYet(s, run)), state: "candidate", remedy: s.remedy, needs: s.value.needs.map(told), last: run.at, history: historyOf(doc ?? {}, entry(run, "imported", "transfer", run.reason)), origin: s.origin });
 
 const united = (doc, s, run) => ({ ...doc, needs: [...doc.needs, ...unmetBy(doc, s.value.needs).map(told)], last: run.at, history: historyOf(doc, entry(run, "united", "transfer", run.reason)) });
 
 // What each action a plan may hold makes of the one that stands here: a new
-// one, an earlier import brought up to date, or this machine's own with the
-// needs it had not met -- its state, its decision and its history untouched.
+// one -- or one that was unfounded, and has its reasons again -- an earlier
+// import brought up to date, or this machine's own with the needs it had not
+// met: its state, its decision and its history untouched.
 const BROUGHT = {
-  add: (_doc, s, run) => landed(s, run),
+  add: (doc, s, run) => landed(doc, s, run),
   refresh: (doc, s, run) => ({ ...united(doc, s, run), origin: s.origin }),
   unite: (doc, s, run) => united(doc, s, run),
 };
@@ -203,15 +207,21 @@ function putBack(ctx, { id, image }) {
   return { id, reverted: true };
 }
 
-// The claims a package brought are taken back after its gaps, and a run HERE may have read a gap off them meanwhile: a
-// need that rests on a claim which is gone is implied by nothing, and goes the way any other does. One a person decided
-// about is theirs, and one whose reasons are another package's goes when that does.
-export function unfounded(ctx, gone, run) {
-  const lost = new Set(gone);
-  const restsOnOne = (need) => (need.because ?? []).some((id) => lost.has(id));
+// The claims a package brought are taken back after its gaps, and what its relations mean after those; and a run HERE may
+// have read a gap off either meanwhile. A need that rests on what is gone (`lost`) is implied by nothing, and goes the way
+// any other does. One a person decided about is theirs, and one whose reasons are another package's goes when that does.
+export function unfounded(ctx, lost, run) {
   const open = () => ctx.know.opportunities().filter((d) => UNSETTLED.includes(d.state) && !isImported(d));
-  return ctx.know.transact(() => settle(ctx, open().map((d) => without(d, restsOnOne, entry(run, "stale", "transfer", run.reason))).filter(Boolean)), run.still);
+  return ctx.know.transact(() => settle(ctx, open().map((d) => without(d, lost, entry(run, "stale", "transfer", run.reason))).filter(Boolean)), run.still);
 }
+
+export const restsOn = (ids) => ((known) => (need) => (need.because ?? []).some((id) => known.has(id)))(new Set(ids));
+
+// One that nothing has closed but that: nobody looked at this project and found it met, or implied by nothing here. So it
+// is no word against a package that brings its reasons again.
+export const isUnfounded = (doc) => doc.state === "stale" && doc.history?.at(-1)?.by === "transfer";
+
+export const unfoundedWith = (docs, reason) => docs.filter((d) => isUnfounded(d) && d.history.at(-1).reason === reason);
 
 // Every gap that is found, decided or brought is written here, and only this
 // file calls `know.saveOpportunity` -- a test greps for it. A new opportunity

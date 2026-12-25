@@ -22,6 +22,10 @@ import { IMPORTED } from "../portable.mjs";
 
 export { CARDINALITY, ROLES };
 
+// Whom a proof need is `by`: this, where it was found by following what the relations are declared to mean
+// (src/knowledge/derive.mjs), or the interpreter that says it (src/knowledge/interpreters.mjs), by its id.
+export const FOLLOWED = "vocabulary";
+
 // WHERE a claim came from. `host`: a coding host's own memory -- context, never
 // truth. `recordable`: may a candidate from it enter the store at all (a host's
 // memory never does: it is read for one invocation and forgotten).

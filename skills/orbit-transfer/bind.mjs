@@ -34,7 +34,7 @@ import { createContext } from "../../src/run/context.mjs";
 import { runtimeProject } from "../../src/runtime/context.mjs";
 import { createGeneratedSkills } from "../../src/skill-factory/store.mjs";
 import { playbookTransfer } from "../../src/skill-factory/transfer.mjs";
-import { readOnlyIo } from "../../src/store/guard.mjs";
+import { damageHeard, readOnlyIo } from "../../src/store/guard.mjs";
 import { realIo } from "../../src/store/io.mjs";
 import { watched } from "../../src/transfer/apply.mjs";
 import { namesThisMachine } from "../../src/transfer/guard.mjs";
@@ -138,11 +138,11 @@ async function loaded(c) {
 // The watch begins before anything of the store is read, and what was declared is read each time: an import brings words
 // for relations too, and a claim means what they say.
 async function bound(c, preview) {
-  const [meanwhile, p, notes] = [watched(createTransfers(c.paths.storeRoot, c.readable)), await loaded(c), []];
-  const deps = { source: p.source, ...(preview ? { io: readOnlyIo(diskOf(), (n) => notes.push(n.say)) } : { durable: true, strict: true }) };
+  const [meanwhile, p, damage] = [watched(createTransfers(c.paths.storeRoot, c.readable)), await loaded(c), damageHeard()];
+  const deps = { source: p.source, ...(preview ? { io: readOnlyIo(diskOf(), damage.note) } : { durable: true, strict: true, heard: damage.note }) };
   const ctx = knowledgeContext(p.base, c.env, deps);
   const others = { arch: architectureContext(p.base, c.env, deps), eng: engineeringContext(p.base, c.env, deps), learn: learnContext(p.base, c.env, deps).learn };
-  return { providers: ownersOf(c, p, { ctx, ...others }), t: createTransfers(ctx.store.root, ctx.io), meanwhile, notes, names: namesOf(c, p, others.learn) };
+  return { providers: ownersOf(c, p, { ctx, ...others }), t: createTransfers(ctx.store.root, ctx.io), meanwhile, notes: damage.says, names: namesOf(c, p, others.learn) };
 }
 
 // In the order one needs the next: they are written in it, and taken back in its reverse.

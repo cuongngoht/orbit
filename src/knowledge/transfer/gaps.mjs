@@ -15,7 +15,7 @@ import { ID, ROLES } from "../../extensions/knowledge-v1.mjs";
 import { inPieces } from "../../grouped.mjs";
 import { UNREADABLE_HERE, breaks, carriedOf, imagesOf, isImported, leastFirst, listed, originOf, standsAs } from "../../portable.mjs";
 import { contextFindings, isObject, whenOf } from "../model.mjs";
-import { MAX_NEEDS, MAX_OPPORTUNITIES, UNSETTLED, bringIn, broughtOver, needKey, opportunityId, revision, takeBack, unmetBy } from "../opportunities.mjs";
+import { MAX_NEEDS, MAX_OPPORTUNITIES, UNSETTLED, bringIn, broughtOver, isUnfounded, needKey, opportunityId, revision, takeBack, unfoundedWith, unmetBy } from "../opportunities.mjs";
 import { MAX_CAPABILITIES, resolved } from "../verify.mjs";
 
 export function gapsTransfer(ctx) {
@@ -110,6 +110,7 @@ const arriving = (ctx) => ({
   images: (ids) => imagesOf(ids, ctx.know.opportunity, revision),
   verify: (steps, by) => steps.map((s) => stood(s, ctx.know, by)),
   revert: (steps, by) => takeBack(ctx, steps, by.still),
+  closed: (name) => unfoundedWith(ctx.know.opportunities(), name).map((d) => ({ id: d.id, label: d.capability })),
 });
 
 // What this machine's own resolver says about each capability, asked once whatever their number. It answers so many at a
@@ -121,13 +122,14 @@ function answeredHere(ctx, entries) {
 }
 
 // In order: whether what is kept here can be read at all, whether it is a gap HERE, then whether it is already settled here
-// -- by a person, or by this engine's own look at this project -- and only then what the two machines say differently.
+// -- by a person, or by this engine's own look at this project -- and only then what the two machines say differently. One
+// that is closed only because an import was taken back is settled by nobody, and is no more here than one nobody knows.
 const WEIGHED = [
   { state: "INCOMPATIBLE", when: (x) => x.damaged, says: () => UNREADABLE_HERE },
   { state: "POLICY_BLOCKED", when: (x) => x.answer.outcome === "decision", says: () => "a policy on this machine blocks what could provide it, and that is a person's to change" },
   { state: "LOCAL_NEWER", when: (x) => x.answer.met, says: (x) => `it no longer applies: ${x.answer.provider.id} provides it here` },
-  { state: "LOCAL_NEWER", when: (x) => x.here && !UNSETTLED.includes(x.here.state), says: (x) => `it is already settled here (${x.here.state}), and that stands` },
-  { state: "NEW", when: (x) => !x.here, says: (x) => (x.answer.gap ? "nothing usable here provides it either" : "whether something here provides it could not be settled") },
+  { state: "LOCAL_NEWER", when: (x) => x.here && !UNSETTLED.includes(x.here.state) && !isUnfounded(x.here), says: (x) => `it is already settled here (${x.here.state}), and that stands` },
+  { state: "NEW", when: (x) => !x.here || isUnfounded(x.here), says: (x) => (x.answer.gap ? "nothing usable here provides it either" : "whether something here provides it could not be settled") },
   { state: "IDENTICAL", when: (x) => !x.extra, says: () => "already known here, for the same reasons" },
   { state: "INCOMING_NEWER", when: () => true, says: (x) => `already known here, and the package gives ${x.extra} reason(s) more` },
 ];

@@ -32,7 +32,7 @@ import { interpreted } from "./interpreters.mjs";
 import { watched } from "./model.mjs";
 import { graded, namedBy, settle } from "./query.mjs";
 import { interpretersOf } from "./vocabulary.mjs";
-import { isCarried, rankOf, roleRow, weaker } from "./vocab.mjs";
+import { FOLLOWED, isCarried, rankOf, roleRow, weaker } from "./vocab.mjs";
 
 export const MAX_SUBJECTS = 8;
 export const MAX_DEPTH = 4;
@@ -113,7 +113,7 @@ function needed(state, item, r) {
   const context = merged(item.context, r.claim.context);
   if (!CAPABILITY.test(capability)) return void state.unresolvable.push({ claim: r.claim.id, object: r.claim.object, why: "the object is not a capability id" });
   if (!context) return void state.dropped.push({ claim: r.claim.id, why: "its context disagrees with the path that reached it" });
-  state.needs.push({ capability, proves: item.proves, context, conditional: item.conditional || r.grade === "conditional", tier: weaker(item.tier, r.tier), because: [...item.path, r.claim.id], session: item.session || r.claim.layer === "session", by: "vocabulary" });
+  state.needs.push({ capability, proves: item.proves, context, conditional: item.conditional || r.grade === "conditional", tier: weaker(item.tier, r.tier), because: [...item.path, r.claim.id], session: item.session || r.claim.layer === "session", by: FOLLOWED });
 }
 
 function finished(state, interp) {

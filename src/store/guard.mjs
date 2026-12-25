@@ -25,3 +25,10 @@ const writesNothing = () => {
 };
 
 export const readOnlyIo = (io, note = () => {}) => ({ ...Object.fromEntries(Object.entries(io).map(([name, does]) => [name, typeof does !== "function" || READS.has(name) ? does : writesNothing])), note });
+
+// What nobody here can read, every file of it once, for whoever ends by saying so: `note` is what a port is handed. A lock
+// tells its own news the same way, and that is no damage.
+export function damageHeard() {
+  const says = new Set();
+  return { says, note: (n) => void (n.kind.startsWith("unreadable") && says.add(n.say)) };
+}

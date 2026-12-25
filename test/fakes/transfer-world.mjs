@@ -30,7 +30,7 @@ import { keptOf, register, rollback } from "../../src/skill-factory/lifecycle.mj
 import { createGeneratedSkills } from "../../src/skill-factory/store.mjs";
 import { playbookTransfer } from "../../src/skill-factory/transfer.mjs";
 import { byId } from "../../src/portable.mjs";
-import { readOnlyIo } from "../../src/store/guard.mjs";
+import { damageHeard, readOnlyIo } from "../../src/store/guard.mjs";
 import { blank } from "../../src/store/atomic.mjs";
 import { realIo } from "../../src/store/io.mjs";
 import { OWNER } from "../../src/store/lock.mjs";
@@ -204,11 +204,11 @@ const HERE = { name: "product", key: REMOTE, identity: { bound: REMOTE, remote: 
 export function commandWorld(disk, opts = {}) {
   const io = opts.io ?? disk;
   const names = opts.names ?? (() => false);
-  const bound = (on, notes) => ({ meanwhile: watched(createTransfers(ROOT, on)), ...ownersOn(on, opts), notes, names });
+  const bound = (over) => (({ says, note }) => ((on) => ({ meanwhile: watched(createTransfers(ROOT, on)), ...ownersOn(on, opts), notes: says, names }))(over(note)))(damageHeard());
   return {
     here: opts.here === undefined ? HERE : opts.here && { ...HERE, ...opts.here },
-    reads: () => ((notes) => bound(readOnlyIo(io, (n) => notes.push(n.say)), notes))([]),
-    writes: () => bound(io, []),
+    reads: () => bound((note) => readOnlyIo(io, note)),
+    writes: () => bound((note) => ({ ...io, note: (n) => (note(n), io.note(n)) })),
     files: io,
     at: (path) => path,
     stores: [ROOT],

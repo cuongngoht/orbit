@@ -38,8 +38,10 @@
 // `projectFree` (its records belong to no project, so one asked for by name may cross), `offers(value)` (what a record is
 // good for to another, in the words of src/transfer/graph.mjs), `lines(value)` (what of a record is shown a line at a time,
 // for an owner whose records hold whole documents too), `report(ids)` (what each record that landed still waits for: a
-// reading, after everything is written) and `next(ids)` (-> { run, says }: the line that shows what the records that landed
-// came to -- shown, and never run -- or null, where none of them is there to be shown any more).
+// reading, after everything is written), `next(ids)` (-> { run, says }: the line that shows what the records that landed
+// came to -- shown, and never run -- or null, where none of them is there to be shown any more) and `closed(name)`
+// (-> [{ id, label }]: what was found HERE, and closed when what a package of that name had brought was taken back, because
+// the last reason it had been found for went with that -- and is closed still).
 //
 // RECORDS ARE ALL THERE IS: an owner writes what a package holds and says nothing else because of it -- not that this
 // machine has read, scanned or decided anything. What it keeps about itself is its own.

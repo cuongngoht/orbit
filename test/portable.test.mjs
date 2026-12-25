@@ -8,7 +8,7 @@ import { after, test } from "node:test";
 import { Refused } from "../src/errors.mjs";
 import { factState, measure, scopeState } from "../src/freshness.mjs";
 import { STATES, breaks, byId, carriedOf, hostNames, isImported, leftAlone, listed, namesOneOf, originOf, revisionOf, rivalOf, stateRow, weighed } from "../src/portable.mjs";
-import { readOnlyIo } from "../src/store/guard.mjs";
+import { damageHeard, readOnlyIo } from "../src/store/guard.mjs";
 import { realIo } from "../src/store/io.mjs";
 import { memorySource } from "./fakes/source.mjs";
 
@@ -144,6 +144,12 @@ test("37: a preview's io reads, and refuses every other thing the real one can d
   assert.deepEqual(noted, [{ kind: "seen" }]);
   assert.deepEqual(readdirSync(temp), ["kept.txt"]);
   assert.equal(io.read(file), "as it was");
+});
+
+test("what nobody could read is heard once, however often somebody came by it, and a lock's own news is none of it", () => {
+  const { says, note } = damageHeard();
+  for (const kind of ["unreadable-gap", "lock-broken", "unreadable-gap", "unreadable-fact", "lock-stuck"]) note({ kind, say: `of ${kind}` });
+  assert.deepEqual([...says], ["of unreadable-gap", "of unreadable-fact"]);
 });
 
 // ---- the names of a machine and of whoever uses it -------------------------------------------------------------------

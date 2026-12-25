@@ -6,7 +6,7 @@
 //   historyOf(t)               every transfer of this project, in the order they were begun
 //   transfersOf(t, packageId)  those of one very package, the latest first
 //   namedOpen(open)            how one that is not over is spoken of beside what else is said
-//   accountOf(ports, id)       one of them -- `ports` is { t, providers, files }
+//   accountOf(ports, id)       one of them -- `ports` is { t, providers, files, notes }
 import { leastFirst, remembered } from "../portable.mjs";
 import { groupedBy } from "../grouped.mjs";
 import { unknown, waysOut } from "./apply.mjs";
@@ -63,14 +63,18 @@ const NO_PLAN = "what it was going to do can no longer be read, so this is its j
 function imported(ports, x) {
   const [{ first }, rows] = [x.fold, x.rows];
   const came = becameOf(ports, x.fold, rows);
-  return { kind: "import", package: first.package, source: first.source, match: first.match, strategy: first.strategy, damaged: rows ? null : NO_PLAN, looked: !x.stage.open && !x.stage.forward, compared: titled(ports.providers, first.counts), came, along: takenAlong(x.fold), ...(x.stage.forward ? newsOf(ports.providers, came, rows ?? []) : NO_NEWS), next: nextOf(ports, x, came) };
+  return { kind: "import", package: first.package, source: first.source, match: first.match, strategy: first.strategy, damaged: rows ? null : NO_PLAN, looked: !x.stage.open && !x.stage.forward, compared: titled(ports.providers, first.counts), came, along: takenAlong(x.fold), ...(x.stage.forward ? newsOf(ports.providers, came, rows ?? []) : goneWith(ports.providers, first.package)), next: nextOf(ports, x, came), ...unreadIn(ports) };
 }
+
+// What its owners could not read as they were asked: said last, when each of them has been.
+const unreadIn = ({ notes = [] }) => ({ unreadable: [...new Set(notes)] });
 
 // What its drafts still wait for, and what it wrote nothing of though nothing here said it: once it is taken back, or is
 // being, none of that is news of it any more.
-const newsOf = (providers, came, rows) => ({ drafts: waitingIn(providers, came), review: forReview(rows).map(shownRow), stands: passedOver(rows).map(shownRow) });
+const newsOf = (providers, came, rows) => ({ drafts: waitingIn(providers, came), review: forReview(rows).map(shownRow), stands: passedOver(rows).map(shownRow), closed: [] });
 
-const NO_NEWS = Object.freeze({ drafts: [], review: [], stands: [] });
+// What was found here and rested on it is news then, where its owner has closed that too.
+const goneWith = (providers, name) => ({ drafts: [], review: [], stands: [], closed: providers.filter((p) => p.closed).map((p) => ({ category: p.category, title: p.title, records: p.closed(name) })).filter((c) => c.records.length) });
 
 const titleIn = (providers, category) => providers.find((p) => p.category === category)?.title ?? category;
 

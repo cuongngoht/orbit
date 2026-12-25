@@ -12,7 +12,7 @@ import { factId } from "../src/engineering/model.mjs";
 import { Refused } from "../src/errors.mjs";
 import { ingest } from "../src/knowledge/ingest.mjs";
 import { claimId } from "../src/knowledge/model.mjs";
-import { decided, opportunityId } from "../src/knowledge/opportunities.mjs";
+import { decided, discovered, opportunityId, settle } from "../src/knowledge/opportunities.mjs";
 import { tombstoneFor } from "../src/learn/forget.mjs";
 import { packageText, sealed } from "../src/transfer/package.mjs";
 import { COLUMNS } from "../src/transfer/vocab.mjs";
@@ -300,20 +300,19 @@ test("24: more than one package may hold is not written, and the refusal says ho
   assert.equal(bytes(disk), was);
 });
 
-test("what nobody could read is said on every look, because no file of it can leave, and one of it in any room stops nothing", async () => {
+test("what nobody could read is said by whatever has looked through its room, once, and one of it in any room stops nothing", async () => {
   const [arch, know, eng, learn] = ((o) => [o.arch.paths.facts, o.know.paths, o.eng.paths.facts, o.learn.paths.lessons])(ownersOn(diskOf()));
   for (const file of [`${arch}/arch-module-00000000.json`, `${know.claims}/k-000000000000.json`, `${know.opportunities}/opp-000000000000.json`, `${eng}/eng-convention-00000000.json`, `${learn}/saw-000000.md`]) {
     const [disk, name] = [taught(), file.split("/").at(-1)];
     disk.write(file, "{ torn");
     given(disk);
-    const said = new RegExp(`DAMAGED +${name.replace(".", "\\.")} is not `);
-    for (const words of [["list"], ["export", "--all"], ["import", FILE]]) {
-      const { answer, says } = await asked(commandWorld(disk), ...words);
-      assert.equal(answer.unreadable?.length ?? 1, 1, `${name}: ${words[0]}`);
-      assert.match(says, said, `${name}: ${words[0]}`);
-    }
-    const { answer: { transfer } } = await asked(commandWorld(disk), "import", FILE, "--apply");
-    assert.equal((await asked(commandWorld(disk), "rollback", transfer.id)).answer.stage, "ROLLED_BACK", name);
+    const damageSaid = (says) => says.match(/DAMAGED .*/g)?.map((line) => line.split(/ +/)[1]) ?? [];
+    const answers = async (...words) => ((r) => (assert.deepEqual([r.answer.unreadable?.length ?? r.answer.transfer.unreadable.length, damageSaid(r.says)], [1, [name]], `${name}: ${words.join(" ")}`), r.answer))(await asked(commandWorld(disk), ...words));
+    for (const words of [["list"], ["export", "--all"], ["import", FILE], ["import", FILE, "--strategy=review"]]) await answers(...words);
+    const { transfer } = await answers("import", FILE, "--apply");
+    const { answer, says } = await asked(commandWorld(disk), "rollback", transfer.id);
+    const looksThrough = file.startsWith(know.opportunities);
+    assert.deepEqual([answer.stage, answer.unreadable.length, damageSaid(says)], ["ROLLED_BACK", ...(looksThrough ? [1, [name]] : [0, []])], `${name}: every gap is asked whether what goes was a reason for it, and of any other room only what goes itself`);
     assert.equal(disk.read(file), "{ torn", name);
   }
 });
@@ -911,6 +910,32 @@ test("35, 36: taking an import back says what went, and what stays because someb
   assert.equal(bytes(disk), before);
   assert.equal((await refusal(world, "rollback", "trf-000000000000")).code, "TRANSFER_UNKNOWN");
   assert.doesNotMatch((await refusal(world, "status", "not an id; rm -rf ~")).says, /rm -rf/);
+});
+
+// Somebody who takes an import back is told of everything that is gone with it -- and that a gap found here meanwhile is
+// closed by that is nothing they could see in what the import wrote. It is asked of the gaps each time, so an account read
+// later names no gap that has been found again.
+test("35: what was found here for a reason the import had brought is named when that is taken back, for as long as it is closed", async () => {
+  const disk = diskOf();
+  given(disk, [["knowledge", claim()]]);
+  const world = commandWorld(disk);
+  const { id } = (await asked(world, "import", FILE, "--apply")).answer.transfer;
+  const needed = (capability) => ({ capability, outcome: "gap", gap: true, remedy: "prepare", needs: [{ capability, proves: { subject: "order.place" }, context: {}, conditional: false, tier: "carried", because: [claimId(claim())], session: false, by: "vocabulary" }] });
+  const found = (...capabilities) => ((o) => settle(o.world, discovered(o.know.opportunities(), capabilities.map(needed), { at: "2026-12-23T10:00:00.000Z", workflow: "cli", purpose: "development", subjects: [], context: {} })))(ownersOn(disk));
+  found("stock.view.read", "ledger.inspect");
+  assert.deepEqual((await asked(world, "status", id)).answer.closed, [], "while it is in force nothing is closed");
+  const { answer, says } = await asked(world, "rollback", id);
+  const [view, ledger] = ["stock.view.read", "ledger.inspect"].map((label) => ({ id: opportunityId(label), label }));
+  assert.deepEqual(answer.closed, [{ category: "gaps", title: "Knowledge gaps", records: [view, ledger].sort((a, b) => (a.id < b.id ? -1 : 1)) }]);
+  assert.match(says, /TAKEN BACK +Knowledge claims: 1, as before the import\nCLOSED +Knowledge gaps: 2, found here for reasons that are gone now: (stock\.view\.read, ledger\.inspect|ledger\.inspect, stock\.view\.read)$/);
+  const again = (await asked(world, "import", FILE, "--apply")).answer.transfer;
+  assert.deepEqual([again.closed, (await asked(world, "status", again.id)).answer.closed], [[], []], "and one that is in force took nothing with it, whatever its package once did");
+  await asked(world, "rollback", again.id);
+  found("ledger.inspect");
+  assert.deepEqual((await asked(world, "status", id)).answer.closed.map((c) => c.records), [[view]]);
+  found("stock.view.read");
+  const { answer: open, says: nothing } = await asked(world, "status", id);
+  assert.deepEqual([open.closed, /CLOSED/.test(nothing)], [[], false]);
 });
 
 test("35, 36: what somebody here forgot after the import is named as left alone when that is taken back, and not as still here", async () => {

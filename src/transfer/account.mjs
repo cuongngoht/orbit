@@ -63,7 +63,7 @@ const NO_PLAN = "what it was going to do can no longer be read, so this is its j
 function imported(ports, x) {
   const [{ first }, rows] = [x.fold, x.rows];
   const came = becameOf(ports.providers, x.fold, rows);
-  return { kind: "import", package: first.package, source: first.source ?? {}, match: first.match, strategy: first.strategy, damaged: rows ? null : NO_PLAN, looked: !x.stage.open && !x.stage.forward, compared: titled(ports.providers, first.counts), came, along: takenAlong(x.fold), ...(x.stage.forward ? newsOf(ports.providers, came, rows ?? []) : NO_NEWS), next: nextOf(ports, x, came) };
+  return { kind: "import", package: first.package, source: first.source, match: first.match, strategy: first.strategy, damaged: rows ? null : NO_PLAN, looked: !x.stage.open && !x.stage.forward, compared: titled(ports.providers, first.counts), came, along: takenAlong(x.fold), ...(x.stage.forward ? newsOf(ports.providers, came, rows ?? []) : NO_NEWS), next: nextOf(ports, x, came) };
 }
 
 // What its drafts still wait for, and what it wrote nothing of though nothing here said it: once it is taken back, or is
@@ -88,6 +88,7 @@ const FATES = [
   { fate: "left", when: (o) => o.after === null, why: (o) => o.kept },
   { fate: "undone", when: (o) => o.reverted },
   { fate: "left", when: (o) => o.away, why: (o) => o.stayed },
+  { fate: "passed", when: (o) => o.to !== null, why: (o) => o.stayed },
   { fate: "stayed", when: (o) => o.stayed !== null, why: (o) => o.stayed },
   { fate: "written", when: () => true },
 ];
@@ -109,7 +110,7 @@ function summed(title, category, rows, stood) {
   const by = groupedBy(rows, (r) => r.fate);
   const count = (fate) => by.get(fate)?.length ?? 0;
   const named = (fate) => (by.get(fate) ?? []).map(({ id, label, why }) => ({ id, label, why }));
-  return { category, title, planned: rows.length, wrote: wroteBy(by.get("written") ?? []), stood, stands: rows.filter((r) => STANDS.includes(r.fate)).map((r) => r.id), undone: count("undone"), unreached: count("unreached"), unsettled: count("unsettled"), left: named("left"), stayed: named("stayed") };
+  return { category, title, planned: rows.length, wrote: wroteBy(by.get("written") ?? []), stood, stands: rows.filter((r) => STANDS.includes(r.fate)).map((r) => r.id), undone: count("undone"), unreached: count("unreached"), unsettled: count("unsettled"), left: named("left"), passed: named("passed"), stayed: named("stayed") };
 }
 
 const wroteBy = (written) => ((by) => Object.fromEntries(Object.keys(ACTIONS).filter((action) => by.has(action)).map((action) => [action, by.get(action).length])))(groupedBy(written, (r) => r.action));

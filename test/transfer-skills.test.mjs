@@ -490,6 +490,21 @@ test("35, 36: a draft of this machine's own that was put back, and has been regi
   assert.deepEqual([here.store.drafts(), here.f.list().length], [[], 1]);
 });
 
+// A version that is put back is given out anew, beside a draft that is there as it was: which says nothing of the draft.
+test("35: a version a person has put back since keeps no draft of this machine's own from coming back", async (t) => {
+  const here = machine(t, { factory: { maxSkillsPerTask: 10 } });
+  const text = (n) => ({ text: reworded(textFor(PLAYBOOK_ID, PROVIDES), n) });
+  for (const n of [1, 2]) await registered(here, text(n));
+  await drafted(here, text(3));
+  const own = draftOf(here.store, PLAYBOOK_ID);
+  const { undo } = brought(here.providers, await theirs(t, text(4)), { strategy: "replace" });
+  const arrived = draftOf(here.store, PLAYBOOK_ID);
+  assert.equal(here.f.rollback(PLAYBOOK_ID, "0.1.0").status, "active");
+  assert.notDeepEqual(arrived, own);
+  assert.deepEqual(draftOf(here.store, PLAYBOOK_ID), arrived);
+  assert.deepEqual([undo(), draftOf(here.store, PLAYBOOK_ID)], [[{ id: PLAYBOOK_ID, reverted: true }], own]);
+});
+
 test("36: a draft a host has written on since is kept", async (t) => {
   const here = machine(t);
   const { undo } = brought(here.providers, await theirs(t));

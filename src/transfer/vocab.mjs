@@ -84,7 +84,7 @@ export const LINES = Object.freeze({
   intent: ["batch", "steps"],
   done: ["batch", "results"],
   finished: ["stood"],
-  "rollback-started": ["door"],
+  "rollback-started": ["door", "begun"],
   reverted: ["batch", "results"],
   "rolled-back": [],
 });
@@ -98,7 +98,7 @@ export const FLUSHED = Object.freeze(["exported", "opened", "intent", "finished"
 
 // Where a transfer stands, read off the lines it has: the first row whose line is there.
 //
-//   open      it is not over, and nothing else is brought in until it is -- finished, or taken back
+//   open      it is not over, and nothing else is brought in or taken back until it is -- finished, or taken back
 //   forward   a session that is bringing records in may still go on
 //   nothing   why there is nothing to take back, where there is not
 export const STAGES = Object.freeze([
@@ -111,7 +111,7 @@ export const STAGES = Object.freeze([
 
 // What is said beside one that is open, whose session nobody here can see: one that was cut short, and one that another
 // session is at this very moment, have written the same lines.
-export const HOLDS_UP = "and nothing else is brought in until it is over. It was cut short, unless another session is at it now";
+export const HOLDS_UP = "and nothing else is brought in or taken back until it is over. It was cut short, unless another session is at it now";
 
 // How a line names a command of this feature; whoever prints it reads the plugin's own path there (src/engined.mjs).
 export const TRANSFER = "node <engine>/cli/transfer.mjs";

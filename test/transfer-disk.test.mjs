@@ -4,7 +4,8 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { Blocked } from "../src/errors.mjs";
 import { claimId } from "../src/knowledge/model.mjs";
-import { outcomesOf } from "../src/transfer/journal.mjs";
+import { leastFirst } from "../src/portable.mjs";
+import { outcomesOf, placeOf } from "../src/transfer/journal.mjs";
 import { blockedBy } from "../src/transfer/machine.mjs";
 import { powerCut, rememberedFrom } from "./fakes/power.mjs";
 import { LATER, LATEST, astray, carriedOut, claim, cutShort, damaged, destination, everyRecord, fileOf, gap, lifeOf, newestOf, packageOf, stagesIn, stands, survived, takenBack, untouched } from "./fakes/transfer-rounds.mjs";
@@ -71,6 +72,13 @@ for (const { strategy, at, before } of ARRIVES) {
   });
 }
 
+// The imports that are new there, in the order they were begun -- or the other way round, for every other seed.
+function inTurn(io, before, seed = 1) {
+  const { t } = ownersOn(io);
+  const came = t.list().filter((id) => !ownersOn(before).t.exists(id)).sort(leastFirst((id) => placeOf(id, t.fold(id))));
+  return seed % 2 ? came : came.reverse();
+}
+
 // A process that is killed leaves all it wrote, sure of it or not, and the next one goes on from there: on the strength of a
 // line, or of the very name of the transfer, that would be gone with the power, while what it wrote itself stands. So the
 // first is killed at each thing it was about to make sure of.
@@ -78,7 +86,7 @@ for (const { strategy, at, before } of ARRIVES) {
   const doc = packageOf(ownersOn(before), [...LATER, NEW_GAP]);
   const other = packageOf(ownersOn(before), LATEST);
   const bring = (io) => carriedOut(io, doc, strategy);
-  const back = (io) => ownersOn(io).t.list().filter((id) => !ownersOn(before).t.exists(id)).forEach((id) => takenBack(io, id));
+  const back = (io, seed) => inTurn(io, before, seed).forEach((id) => takenBack(io, id));
   const whole = copyOf(before);
   bring(whole);
   const [was, wanted] = [stands(before), stands(whole)];
@@ -93,7 +101,7 @@ for (const { strategy, at, before } of ARRIVES) {
     for (let seed = 1; seed <= 6; seed += 1) for (const [does, ends] of then) {
       const left = powerCut(disk, seed);
       later(left);
-      does(left);
+      does(left, seed);
       assert.deepEqual(stands(left), ends, `${says}, seed ${seed}`);
     }
   };

@@ -669,10 +669,30 @@ test("while one import is not over, another is looked at and not begun; taking t
   const { answer, says } = await asked(world, "import", other);
   const [{ id }] = (await asked(world, "history")).answer.transfers;
   assert.deepEqual([answer.state, answer.held.id, answer.compared.length], ["HELD_UP", id, 1]);
-  assert.match(says, new RegExp(`HELD UP +${id} is an import that is not finished, and nothing else is brought in until it is over. It was cut short, unless another session is at it now\\n`));
+  assert.match(says, new RegExp(`HELD UP +${id} is an import that is not finished, and nothing else is brought in or taken back until it is over. It was cut short, unless another session is at it now\\n`));
   assert.equal((await refusal(world, "import", other, "--apply")).code, "TRANSFER_UNFINISHED");
   assert.equal((await asked(world, "rollback", id)).answer.stage, "ROLLED_BACK");
   assert.equal((await asked(world, "import", other, "--apply")).answer.state, "IMPORTED");
+});
+
+test("33, 35: while one import is not over, another is not taken back either, and what can be done about the first is said; after that both go", async () => {
+  const disk = diskOf();
+  const other = "/in/other.orbit";
+  given(disk, [["architecture", module("stock", "Stock is reserved here")]], { file: other });
+  const over = (await asked(commandWorld(disk), "import", other, "--apply")).answer.transfer.id;
+  const before = ownersOn(disk).stands();
+  given(disk);
+  await assert.rejects(run(commandWorld(disk, { io: processOn(disk, { dies: 60 }).io }), "import", FILE, "--apply"));
+  later(disk);
+  const world = commandWorld(disk);
+  const open = (await asked(world, "history")).answer.transfers.at(-1).id;
+  const { code, says } = await refusal(world, "rollback", over);
+  assert.deepEqual([code, open === over], ["TRANSFER_UNFINISHED", false]);
+  assert.match(says, new RegExp(`^${open} is an import that is not finished, and nothing else is brought in or taken back until it is over.*transfer.mjs import ${open} --apply finishes it, as it was planned then, .*transfer.mjs rollback ${open} takes it back$`));
+  assert.equal((await asked(world, "rollback", open)).answer.stage, "ROLLED_BACK");
+  assert.deepEqual(ownersOn(disk).stands(), before);
+  assert.equal((await asked(world, "rollback", over)).answer.stage, "ROLLED_BACK");
+  assert.equal(ownersOn(disk).arch.all().length, 0);
 });
 
 // Nothing here reads these back. They are for whoever asks, one day, what was let in, on which look at it and by what way.
@@ -926,13 +946,13 @@ test("35, 36: what an import had to leave to a later one goes with that one, and
   given(disk, [["architecture", module("orders", "Orders are placed here")]], { file: other });
   const [first, second] = [(await asked(world, "import", FILE, "--apply")).answer.transfer.id, (await asked(world, "import", other, "--apply")).answer.transfer.id];
   const one = await asked(world, "rollback", first);
-  assert.deepEqual([one.answer.came[0].undone, one.answer.came[0].stayed.length, one.answer.along], [1, 1, []]);
-  assert.match(one.says, /TAKEN BACK +Architecture facts: 1, as before the import\nSTILL HERE +Architecture facts: 1\n +Orders were placed here\n +it was changed here after the import: by somebody here, or by a later import that can be taken back too/);
+  assert.deepEqual([one.answer.came[0].undone, one.answer.came[0].passed.map((r) => r.label), one.answer.came[0].stayed, one.answer.along], [1, ["Orders were placed here"], [], []]);
+  assert.match(one.says, new RegExp(`TAKEN BACK +Architecture facts: 1, as before the import\\nWRITTEN OVER +Architecture facts: 1\\n +Orders were placed here\\n +it was left to ${second}, a later import that had written it since$`));
   const two = await asked(world, "rollback", second);
   assert.deepEqual([two.answer.came[0].undone, two.answer.along], [1, [{ transfer: first, records: 1 }]]);
   assert.match(two.says, new RegExp(`ALONG +1 that ${first} had to leave here when it was taken back, because this import had written over them`));
   const after = await asked(world, "status", first);
-  assert.deepEqual([after.answer.came[0].undone, after.answer.came[0].stayed, /STILL HERE/.test(after.says)], [2, [], false]);
+  assert.deepEqual([after.answer.came[0].undone, after.answer.came[0].passed, /WRITTEN OVER|STILL HERE/.test(after.says)], [2, [], false]);
   assert.equal(ownersOn(disk).arch.all().length, 0);
 });
 
@@ -948,12 +968,15 @@ test("an account is what the journal says, and says so where the journal or the 
   assert.deepEqual([torn.answer.stage, torn.answer.lost], ["IMPORTED", 3]);
   assert.match(torn.says, /DAMAGED +3 line\(s\) of its journal could not be read/);
   const kept = disk.read(plan);
-  disk.write(plan, "{ torn");
-  const { answer, says } = await asked(world, "status", id);
   const counted = (t) => t.came.map(({ category, wrote, stood, stands }) => [category, wrote, stood, stands]);
-  assert.deepEqual([answer.stage, counted(answer), answer.compared.length], ["IMPORTED", counted(whole), 6], "what it wrote is still known");
-  assert.match(says, /DAMAGED +what it was going to do can no longer be read, so this is its journal's word alone/);
-  assert.equal(disk.read(plan), "{ torn", "and it is left as it is");
+  const strangeRow = ((doc) => JSON.stringify({ ...doc, rows: [{ ...doc.rows[0], state: "NEV", action: null }, ...doc.rows.slice(1)] }))(JSON.parse(kept));
+  for (const text of ["{ torn", strangeRow]) {
+    disk.write(plan, text);
+    const { answer, says } = await asked(world, "status", id);
+    assert.deepEqual([answer.stage, counted(answer), answer.compared.length], ["IMPORTED", counted(whole), 6], "what it wrote is still known");
+    assert.match(says, /DAMAGED +what it was going to do can no longer be read, so this is its journal's word alone/);
+    assert.equal(disk.read(plan), text, "and it is left as it is");
+  }
   disk.write(plan, kept);
   for (const unreadable of [() => disk.write(journal, disk.read(journal).replace('"schema":1', '"schema":9')), () => disk.removeFile(journal)]) {
     unreadable();
@@ -962,6 +985,30 @@ test("an account is what the journal says, and says so where the journal or the 
     assert.deepEqual((await asked(world, "history")).answer.transfers.map((t) => [t.id, t.stage, t.package]), [[id, "UNREADABLE", undefined]]);
     assert.equal((await refusal(world, "rollback", id)).code, "TRANSFER_NOT_UNDONE");
     assert.equal((await refusal(world, "import", id)).code, "TRANSFER_UNREADABLE");
+  }
+});
+
+// A bit that a disk loses may cost a word of a line, and what is left of that is a line all the same. Two of them say what
+// kind of a line it is at all, and by one it is told which import came first.
+test("35: a word of its journal's first line that is lost costs that word: what a transfer came to is still told, and an import still goes", async () => {
+  const disk = taught();
+  given(disk);
+  const before = ownersOn(disk).stands();
+  await asked(commandWorld(disk), "export", "--all", "--apply");
+  await asked(commandWorld(disk), "import", FILE, "--apply");
+  const { transfers } = (await asked(commandWorld(disk), "history")).answer;
+  assert.deepEqual(transfers.map((t) => t.stage), ["EXPORTED", "IMPORTED"]);
+  for (const { id, stage } of transfers) {
+    const journal = `/store/transfers/${id}/journal.jsonl`;
+    const words = Object.keys(JSON.parse(disk.read(journal).split("\n")[0])).filter((word) => !["kind", "schema", "nth"].includes(word));
+    assert.ok(words.length >= 7);
+    for (const word of words) {
+      const world = ((hurt) => (hurt.write(journal, disk.read(journal).replace(`"${word}":`, `"${word}~":`)), commandWorld(hurt)))(copyOf(disk));
+      assert.deepEqual([(await asked(world, "history")).answer.transfers.map((t) => t.stage), (await asked(world, "status", id)).answer.stage], [["EXPORTED", "IMPORTED"], stage], word);
+      if (stage === "EXPORTED") continue;
+      assert.equal((await asked(world, "rollback", id)).answer.stage, "ROLLED_BACK", word);
+      assert.deepEqual(ownersOn(world.files).stands(), before, word);
+    }
   }
 });
 

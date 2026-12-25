@@ -13,6 +13,7 @@
 // And one that was forgotten here stays forgotten, however often it is carried back.
 import { constraintFindings, missingFindings } from "../constraints.mjs";
 import { FRESH, STALE, UNKNOWN } from "../freshness.mjs";
+import { groupedBy } from "../grouped.mjs";
 import { canonicalJson } from "../hash.mjs";
 import { isStale } from "../memory/note.mjs";
 import { MOVED, breaks, byId, carriedOf, imagesOf, isImported, leftAlone, originOf, revisionOf, standsAs, weighed } from "../portable.mjs";
@@ -106,7 +107,8 @@ const arriving = (c) => ({
   recover: () => c.learn.quiet(),
   images: (ids) => imagesOf(ids, (id) => here(c, id)),
   verify: (steps, by) => steps.map((s) => stood(s, standsAs(revisionOf(here(c, s.id)), () => c.learn.damaged(s.id)), by)),
-  revert: (steps, by) => c.learn.transact(() => ((forgotten) => steps.map((s) => reverted(c, s, forgotten)))(forgottenSince(c, by.now)), by.still),
+  decided: (ids) => ((times) => ids.map((id) => ({ id, mark: times(id) })))(forgottenBy(c)),
+  revert: (steps, by) => c.learn.transact(() => ((times) => steps.map((s) => reverted(c, s, times(s.id))))(forgottenBy(c)), by.still),
 });
 
 // The file a lesson came from is where it is kept, and no part of it.
@@ -220,17 +222,19 @@ function written(c, step, by, forgotten) {
 
 const stood = (step, local, by) => ({ id: step.id, revision: local, stands: local === revisionOf(landed(step, by)) });
 
-// The one way a lesson goes is that somebody forgets it, and that is kept a note of. What the import had put it in the
-// place of is the same lesson, and stays as forgotten as it is: whatever showed it, nothing has since. A note from
-// before the import is of a lesson that was learned again after it.
-const forgottenSince = (c, at) => new Set(c.learn.tombstones().filter((t) => t.at >= at).map((t) => t.id));
+// The one way a lesson goes is that somebody forgets it, and that is kept a note of. How many there are of one tells
+// whether it was since the import came: a note from before it is of a lesson that was learned again after that. Which is
+// also what a clock would say, until it is set back.
+const forgottenBy = (c) => ((notes) => (id) => notes.get(id)?.length ?? null)(groupedBy(c.learn.tombstones(), (t) => t.id));
 
-function reverted(c, step, forgotten) {
-  const local = here(c, step.id);
-  const left = leftAlone(local, step, [], () => c.learn.damaged(step.id));
-  if (!left && local === null && forgotten.has(step.id)) return { id: step.id, kept: STAYS_FORGOTTEN, gone: true };
-  return left ?? putBack(c, step);
+function reverted(c, step, times) {
+  const left = leftAlone(here(c, step.id), step, [], () => c.learn.damaged(step.id));
+  return left ?? (step.image && step.mark !== times ? staysForgotten(c, step) : putBack(c, step));
 }
+
+// What the import had put it in the place of is the same lesson, and as forgotten as it is: whatever showed it, nothing has
+// since. The note comes before the lesson goes, so where the two were cut apart the import's own may still stand.
+const staysForgotten = (c, { id }) => (c.learn.remove(id), { id, kept: STAYS_FORGOTTEN, gone: true });
 
 function putBack(c, { id, image }) {
   if (image) c.learn.save(image);

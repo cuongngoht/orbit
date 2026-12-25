@@ -460,9 +460,13 @@ const knownVersions = (store, id) => [entryOf(store, id)?.version, ...keptRooms(
 
 const newest = (versions) => [...versions].sort((a, b) => a.localeCompare(b, undefined, { numeric: true })).at(-1) ?? null;
 
+// The newest version this project has ever given out under an id, or null: another one after each time a draft of it was
+// registered, or staged as a candidate. A version is moved, and never deleted.
+export const givenOut = (store, id) => newest(knownVersions(store, id));
+
 // The next version of a playbook: past EVERY version it keeps -- in place, kept aside, archived or waiting as a
 // candidate -- so two versions never share a number.
-const nextVersion = (store, id) => bumped(newest(knownVersions(store, id)));
+const nextVersion = (store, id) => bumped(givenOut(store, id));
 
 const judgedBy = (rules, c) => {
   const failed = rules.find((r) => r.fails(c));
@@ -711,13 +715,17 @@ export function importDraft(store, id, d, still) {
 // what is held to the contract before it lands is what lands.
 export const arrivingDraft = (d) => ({ files: [{ name: MANIFEST, text: json({ ...d.manifest, importedFrom: d.from }) }, ...d.files].map((f) => ({ name: f.name, kind: "file", text: f.text })).sort(leastFirst((f) => f.name)) });
 
-// s: { image: what draftOf answered before the import, after: the revision the import left, reverted: whether it was
-// put back before } -> { id, reverted } | { id, kept }
+// s: { image: the draft that is to stand here again, or null, after: the revision the import left, remains: those others had
+// left beneath it, mark: what `givenOut` answered before it } -> { id, reverted } | { id, kept }
 export const putBackDraft = (store, id, s, still) => locked(store, () => takenBack(store, draftOf(store, id), { id, ...s }), still);
 
-// A draft goes by being registered, or staged as the next version. One that was put back once, and is gone, went so.
+const REGISTERED_SINCE = "it was registered here since, so what becomes of it is a person's to say in Orbit Control";
+
+// A draft goes by being registered, or staged as the next version, and by nothing else Orbit does. So where none stands and
+// another version has been given out since, that is what became of it, or of the one it stood in the place of. One that
+// does stand is still the import's, whatever was given out: a person may have put an earlier version back beside it.
 function takenBack(store, here, step) {
-  if (here === null && step.reverted) return { id: step.id, reverted: true };
+  if (here === null && step.mark !== undefined && step.mark !== givenOut(store, step.id)) return { id: step.id, kept: REGISTERED_SINCE };
   return leftAlone(here, step) ?? putBack(store, here, step);
 }
 

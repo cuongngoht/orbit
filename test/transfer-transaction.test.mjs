@@ -14,7 +14,7 @@ import { importedBy, takenBackBy, unfinishedIn } from "../src/transfer/apply.mjs
 import { outcomesOf, stageOf } from "../src/transfer/journal.mjs";
 import { GOOD, PLAYBOOK_ID } from "./fakes/playbook.mjs";
 import { bringing } from "./fakes/transfer.mjs";
-import { BATCH, LATER, LATEST, astray, by, carriedOut, claim, cutAtItsEnd, cutShort, damaged, deaths, destination, everyRecord, fileOf, lifeOf, module, newestOf, packageOf, practice, reasonsLeft, recordedHere, seen, stagesIn, stands, survived, takenBack, untouched } from "./fakes/transfer-rounds.mjs";
+import { BATCH, LATER, LATEST, astray, by, carriedOut, claim, cutAtItsEnd, cutShort, damaged, deaths, destination, everyRecord, fileOf, lifeOf, module, newestOf, packageOf, practice, reasonsLeft, recordedHere, seen, stagesIn, stands, survived, takenBack, untouched, unsaid } from "./fakes/transfer-rounds.mjs";
 import { Died, asked, copyOf, diskOf, later, ownersOn, packageHolding, processOn, sleepyOn, systemError } from "./fakes/transfer-world.mjs";
 
 // ---- 33: killed at every write -----------------------------------------------------------------------------------------
@@ -215,7 +215,7 @@ test("35: a finished import is taken back by its journal alone, whatever became 
   const whole = copyOf(before);
   carriedOut(whole, packageOf(ownersOn(before), LATER), "replace");
   const id = newestOf(whole, before);
-  for (const text of ['{"schema":1,"rows":[', "{}", null]) {
+  for (const text of ['{"schema":1,"rows":[', "{}", '{"schema":1,"rows":[null]}', null]) {
     const disk = copyOf(whole);
     damaged(disk, fileOf(disk, id, "plan.json"), text);
     takenBack(disk, id);
@@ -254,8 +254,7 @@ test("35: where the journal no longer says what stood there before, nothing that
   const disk = copyOf(before);
   carriedOut(disk, packageOf(ownersOn(before), LATER), "replace");
   const [id, was, here] = [newestOf(disk, before), everyRecord(stands(before)), stands(disk)];
-  const journal = fileOf(disk, id, "journal.jsonl");
-  disk.write(journal, disk.read(journal).split("\n").filter((l) => !l.includes('"kind":"intent"')).join("\n"));
+  unsaid(disk, id, "intent");
   const blind = copyOf(disk);
   takenBack(disk, id);
   assert.deepEqual([...everyRecord(stands(disk)).keys()].sort(), [...was.keys()].sort());
@@ -456,7 +455,7 @@ test("35: where nothing stands any more, what the import had replaced comes back
   assert.deepEqual([stands(x), reasonsLeft(x, id)], [stands(before), []], "and a playbook's draft, which nobody registered");
 });
 
-test("35: taken back once more, what had been put back and is gone since comes back again -- but a draft, which goes no way but somebody's", () => {
+test("35: taken back once more, what had been put back and is gone since comes back again, a playbook's draft that nobody registered with the rest", () => {
   const { before, disk, id, over } = replacedWhole();
   takenBack(disk, id);
   for (const file of over) {
@@ -467,7 +466,7 @@ test("35: taken back once more, what had been put back and is gone since comes b
   }
   disk.remove(ownersOn(disk).store.draftDir(PLAYBOOK_ID));
   takenBack(disk, id);
-  assert.deepEqual(stands(disk), { ...stands(before), drafts: [] });
+  assert.deepEqual(stands(disk), stands(before));
 });
 
 // The process dies in the middle of a batch, and before anybody takes the import back what stood there before it is

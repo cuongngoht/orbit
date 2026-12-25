@@ -6,14 +6,18 @@
 //   stageOf(x)           the row of STAGES it is at
 //   nthOf(x)             the how-manieth transfer of this project it is
 //   placeOf(id, x)       where it stands among the others, as text that sorts
+//   begunBy(x)           how many of them had been begun when it was taken back
 //   writtenBy(x, name)   the records of a batch the import wrote
 //   outcomesOf(x)        every record it began to act on, and what became of it: Map(category -> Map(id -> outcome))
 //
 //   an outcome           { id, batch, action, before, image    what was to be done, and what stood there: its revision and it
+//                          mark                                what its owner had decided about it by then, as one word
+//                                                              (src/transfer/providers.mjs `decided`)
 //                          untold                              no line says what stood there, and nobody may guess at it
 //                          settled, after | kept               whether its batch is over, and what it was left as, or why not
-//                          reverted | stayed, away             what became of it when the import was taken back, and
-//                                                              `away` where it is gone and was not put back either
+//                          reverted | stayed                   what became of it when the import was taken back: `to` names
+//                          to, away                            the later import it was left to, and it is `away` where it is
+//                                                              gone and was not put back either
 //                          with, past }                        src/transfer/beneath.mjs
 import { JOURNAL_SCHEMA, LINES, STAGES, UNREADABLE } from "./vocab.mjs";
 
@@ -31,16 +35,25 @@ function togetherOf(had, more, done) {
 // What stood there before is what the FIRST line said, which was written before anything of the batch was: a session that
 // woke up in the middle of saying it again may have read what the import itself had put there meanwhile.
 const ABOUT_A_BATCH = {
-  intent: (line, was) => ({ steps: was.steps ?? new Map(line.steps.map(([id, action, before = null, image = null]) => [id, { action, before, image }])) }),
+  intent: (line, was) => ({ steps: was.steps ?? new Map(line.steps.map(([id, action, before = null, image = null, mark = null]) => [id, { action, before, image, mark }])) }),
   done: (line, was) => ({ results: togetherOf(was.results, line.results, "after") }),
   reverted: (line, was) => ({ reverted: togetherOf(was.reverted, line.results, "reverted") }),
 };
+
+// One bit that a disk loses may cost a line one word, and what is left of it is a line all the same. The first one is what
+// every command tells a transfer by, so what it does not say any more is said to be lost.
+const NO_WORD = "(its journal has lost it)";
+
+const UNSAID = Object.freeze({
+  exported: { package: NO_WORD, path: NO_WORD, bytes: 0, counts: {} },
+  opened: { package: NO_WORD, strategy: NO_WORD, source: {}, counts: [] },
+});
 
 const emptyFold = () => ({ first: null, lines: new Map(), batches: new Map() });
 
 function folded(x, line) {
   const was = x.batches.get(line.batch) ?? NOTHING;
-  x.first ??= line;
+  x.first ??= { ...UNSAID[line.kind], ...line };
   x.lines.set(line.kind, line);
   if (Object.hasOwn(ABOUT_A_BATCH, line.kind)) x.batches.set(line.batch, { ...was, ...ABOUT_A_BATCH[line.kind](line, was) });
   return x;
@@ -71,6 +84,9 @@ export const nthOf = (x) => (Number.isSafeInteger(x.first?.nth) ? x.first.nth : 
 // Two sessions of which one slept through its lock may be counted alike.
 export const placeOf = (id, x) => `${String(nthOf(x)).padStart(16, "0")} ${id}`;
 
+// Said once, before anything is taken back, so it tells which imports came while this one was still in force.
+export const begunBy = (x) => ((n) => (Number.isSafeInteger(n) ? n : 0))(x.lines.get("rollback-started")?.begun);
+
 // ---- one record of it --------------------------------------------------------------------------------------------------
 
 // A batch is named for its category: `knowledge/3`.
@@ -88,7 +104,7 @@ function outcomesIn(x, name) {
   return [...new Set([...(steps?.keys() ?? []), ...done.keys()])].map((id) => ({ id, batch: name, ...outcomeOf(steps?.get(id) ?? LOST, done.get(id), back.get(id)) }));
 }
 
-const outcomeOf = (step, done, back) => ({ ...step, untold: isUntold(step), settled: done !== undefined, after: done?.after ?? null, kept: done?.kept ?? null, reverted: back?.reverted === true, stayed: back?.kept ?? null, away: back?.gone === true, with: back?.with ?? null, past: back?.past ?? [] });
+const outcomeOf = (step, done, back) => ({ ...step, untold: isUntold(step), settled: done !== undefined, after: done?.after ?? null, kept: done?.kept ?? null, reverted: back?.reverted === true, stayed: back?.kept ?? null, to: back?.to ?? null, away: back?.gone === true, with: back?.with ?? null, past: back?.past ?? [] });
 
 export const writtenBy = (x, name) => outcomesIn(x, name).filter((o) => o.after);
 

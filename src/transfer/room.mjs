@@ -20,6 +20,7 @@
 // a turn, by a session that is asked right before each thing whether the turn is still its own (src/store/lock.mjs): what it
 // decided in one that has gone to another session, nobody else may ever have to live with.
 import { dirname, join } from "node:path";
+import { stateRow } from "../portable.mjs";
 import { contained } from "../project/boundary.mjs";
 import { moveRetried } from "../store/atomic.mjs";
 import { checkedId } from "../store/id.mjs";
@@ -77,6 +78,8 @@ const reading = (c) => ({
   plan: (id) => planOf(c, id),
   staged: (id) => stagedIn(c, id),
   whole: (id) => wholeOf(c, id),
+  // How many transfers of this project have been begun by now.
+  begun: () => mostIn(c),
 });
 
 const idsIn = (c) => c.io.list(c.room).filter(isTransferId);
@@ -101,7 +104,9 @@ function wholeOf(c, id) {
   return { id, rows, doc, bytes, fold, stage: stageOf(fold) };
 }
 
-const planOf = (c, id) => ((plan) => (plan?.schema === PLAN_SCHEMA && Array.isArray(plan.rows) ? plan.rows : null))(parsed(c.io.read(c.plan(id))));
+const planOf = (c, id) => ((plan) => (plan?.schema === PLAN_SCHEMA && Array.isArray(plan.rows) && plan.rows.every(isRow) ? plan.rows : null))(parsed(c.io.read(c.plan(id))));
+
+const isRow = (r) => typeof r?.category === "string" && typeof r.id === "string" && stateRow(r.state) !== null;
 
 function stagedIn(c, id) {
   try { return openPackage(c.io, c.staged(id)); }
@@ -143,7 +148,9 @@ function made(c, id, { kind, record, files }) {
 // The how-manieth transfer of this project it is, counted while nobody else begins one. Which one another was is in its
 // journal's first line, and that is all that is read for this: an import's journal is as long as what it brought, and its
 // first line is as long as what was asked for.
-const nextIn = (c) => 1 + idsIn(c).reduce((most, id) => Math.max(most, nthOf({ first: firstIn(c, id) })), 0);
+const nextIn = (c) => 1 + mostIn(c);
+
+const mostIn = (c) => idsIn(c).reduce((most, id) => Math.max(most, nthOf({ first: firstIn(c, id) })), 0);
 
 const LONGEST = 1024 * 1024;
 

@@ -117,6 +117,7 @@ test("36: a record is taken back only while it is what the import left, and one 
   const [left, before, touched] = [{ id: "x", says: "theirs" }, { id: "x", says: "ours" }, { id: "x", says: "theirs, and read again" }];
   const step = { id: "x", after: revisionOf(left), image: before };
   assert.equal(leftAlone(left, step), null, "the owner is to put the image back");
+  assert.equal(leftAlone(touched, { ...step, remains: [revisionOf(touched)] }), null, "and what another import that is gone had left beneath it is no more anybody's");
   assert.deepEqual(leftAlone(before, step), { id: "x", reverted: true }, "a rollback cut short had reached it");
   assert.match(leftAlone(touched, step).kept, /changed here after the import/);
   assert.equal(leftAlone(null, step), null, "where nothing stands nothing is written over, and what stood there before is nowhere but in the step");

@@ -180,7 +180,7 @@ export const recover = (ctx, ids) => ctx.eng.transact(() => ((locked) => ids.for
 // put back as it stood before, only while it is still exactly what that transfer left. Journaled first, like every
 // other decision, so `engineering replay` ends where the store does.
 //
-// steps: [{ id, after (the revision the import left), image (what stood before, or null) }]
+// steps: [{ id, after (the revision the import left), image (what is to stand there again, or null) }]
 export function withdraw(ctx, steps, opts = {}) {
   const at = ctx.now();
   return ctx.eng.transact(() => ((locked) => steps.map((s) => withdrawn(locked, s, { ...opts, at })))(reading(ctx)), opts.still);

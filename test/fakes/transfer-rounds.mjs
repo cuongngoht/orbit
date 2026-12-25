@@ -169,3 +169,6 @@ export const reasonsLeft = (io, id) => ((owners) => [...outcomesOf(owners.t.fold
 // A transfer's own files, and one of them gone (null) or no longer what it was.
 export const fileOf = (io, id, name) => `${ownersOn(io).t.room}/${id}/${name}`;
 export const damaged = (disk, file, text) => (text === null ? disk.removeFile(file) : disk.write(file, text));
+
+// Or its journal without the lines of one kind.
+export const unsaid = (disk, id, kind) => ((file) => disk.write(file, disk.read(file).split("\n").filter((line) => !line.includes(`"kind":"${kind}"`)).join("\n")))(fileOf(disk, id, "journal.jsonl"));

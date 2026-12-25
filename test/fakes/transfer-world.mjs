@@ -26,6 +26,7 @@ import { knowledgeTransfers } from "../../src/knowledge/transfer.mjs";
 import { offerLayers, roomLayers } from "../../src/knowledge/vocabulary.mjs";
 import { createLessons } from "../../src/learn/lessons.mjs";
 import { lessonsTransfer } from "../../src/learn/transfer.mjs";
+import { keptOf, register, rollback } from "../../src/skill-factory/lifecycle.mjs";
 import { createGeneratedSkills } from "../../src/skill-factory/store.mjs";
 import { playbookTransfer } from "../../src/skill-factory/transfer.mjs";
 import { byId } from "../../src/portable.mjs";
@@ -144,6 +145,14 @@ const shippedWith = (resolve) => depsOf(new URL("../..", import.meta.url).pathna
 const SHIPPED = shippedWith(PROVIDED);
 
 const SETTINGS = effectiveOf([{ by: "machine", content: { skillFactory: { reuseFirst: false } } }]).values;
+
+// A draft that stands here, put in place as a workflow does it -> { ok, ... }, or refused; and the oldest version there is,
+// put back as a person does it.
+const PUT_IN_PLACE = { values: SETTINGS, deps: SHIPPED, by: "session", at: "2026-12-23T09:00:00.000Z", engineVersion: SHIPPED.engineVersion };
+
+export const registered = (o, id) => register(o.store, id, PUT_IN_PLACE);
+
+export const restored = (o, id) => rollback(o.store, id, keptOf(o.store, id)[0].version, { ...PUT_IN_PLACE, by: "person" });
 
 // `durable`, as skills/orbit-transfer/bind.mjs asks a disk to be for every owner a transfer writes to.
 export function ownersOn(disk, opts = {}) {

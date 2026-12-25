@@ -18,8 +18,8 @@
 //                                    `revision` is null where nothing stands, and what nobody can read is not nothing
 //   and back   images(ids)           -> { id, image, revision }: what stands there before it is written over
 //              revert(steps, by)     -> { id, reverted } or { id, kept }: puts `image` back only while the record is still
-//                                    at `after`, or where nothing stands -- unless somebody here has done away with it,
-//                                    which is { id, kept, gone: true }
+//                                    at `after`, or at one of `remains`, or where nothing stands -- unless somebody here
+//                                    has done away with it, which is { id, kept, gone: true }
 //              recover(ids)          before a batch is read back: whoever was writing in the owner's room is through, or
 //                                    writes nothing more, and a write that was cut short between two steps is settled
 //   about one  idOf(value) · label(value) · paths(value) · needs(value) · has(id)
@@ -29,7 +29,11 @@
 // a step was decided in the transfer's turn, and is worth nothing once that is another session's.
 //
 // Optional: `bound` (-> { most, held }: how many records its room takes, so an import that would not fit is refused before
-// any of it is written), `reasons` (its own words for what stays behind), `under` (the category it is asked for with),
+// any of it is written), `decided(ids)` (-> { id, mark }, for an owner whose records also go by what somebody decides about
+// them -- a draft that is registered, a lesson that is forgotten: a word that is another after each time, or null. It is
+// asked before a record is written and handed back as `mark` when it is taken back, so nothing that was decided about since
+// is brought back, and nothing else is taken for decided: a file that is gone says nothing of who took it, and a clock
+// nothing of what came first), `reasons` (its own words for what stays behind), `under` (the category it is asked for with),
 // `projectFree` (its records belong to no project, so one asked for by name may cross), `offers(value)` (what a record is
 // good for to another, in the words of src/transfer/graph.mjs), `lines(value)` (what of a record is shown a line at a time,
 // for an owner whose records hold whole documents too), `report(ids)` (what each record that landed still waits for: a

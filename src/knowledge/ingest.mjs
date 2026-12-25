@@ -164,7 +164,7 @@ export const recover = (ctx, ids) => ctx.know.transact(() => ((locked) => ids.fo
 // import, or nothing -- only while it is still exactly what that transfer left. One a session here has since looked at
 // is that session's. Journaled first, like every other decision, so a replay ends where the store does.
 //
-// steps: [{ id, after (the revision the import left), image (what stood before, or null) }]
+// steps: [{ id, after (the revision the import left), image (what is to stand there again, or null) }]
 export function withdraw(ctx, steps, opts = {}) {
   const at = ctx.now();
   return ctx.know.transact(() => ((locked) => steps.map((s) => withdrawn(locked, s, { ...opts, at })))(reading(ctx)), opts.still);

@@ -132,21 +132,22 @@ const UNREAD = "unread";
 
 export const standsAs = (revision, unread) => revision ?? (unread() ? UNREAD : null);
 
-// TAKING ONE BACK, the rule every owner follows, in order: `is` is what stands there, `was` what stood there before the
-// import, and `after` what that left there.
+// TAKING ONE BACK, the rule every owner follows, in order: `is` is what stands there, `was` what is to stand there again,
+// and `left` what the import had left there, or another that is gone by now and lay beneath it (src/transfer/beneath.mjs).
 //
 // What no row holds for is the owner's to do: `step.image` goes back in its place. That is a record still exactly as
 // the import left it -- and a place where nothing stands any more. Nothing is written over there, and what the import
 // had replaced, somebody's own word perhaps, is by then nowhere but in its journal. That a record is gone is not yet
-// that somebody here did away with it: an owner that knows a way for one to go keeps a note of it, and asks that first.
+// that somebody here did away with it: an owner that knows a way for one to be decided about says how often it was, and
+// asks that first (src/transfer/providers.mjs `decided`).
 const ALONE = [
   { when: (x) => x.is === UNREAD, then: { kept: "what is kept here under its name cannot be read, so it is left exactly as it is" } },
   { when: (x) => x.is === x.was, then: { reverted: true } },
-  { when: (x) => x.is !== null && x.is !== x.after, then: { kept: "it was changed here after the import: by somebody here, or by a later import that can be taken back too" } },
+  { when: (x) => x.is !== null && !x.left.includes(x.is), then: { kept: "it was changed here after the import" } },
 ];
 
 export function leftAlone(here, step, volatile = [], unread = () => false) {
-  const x = { is: standsAs(revisionOf(here, volatile), unread), was: revisionOf(step.image ?? null, volatile), after: step.after };
+  const x = { is: standsAs(revisionOf(here, volatile), unread), was: revisionOf(step.image ?? null, volatile), left: [step.after, ...(step.remains ?? [])] };
   const row = ALONE.find((r) => r.when(x));
   return row ? { id: step.id, ...row.then } : null;
 }

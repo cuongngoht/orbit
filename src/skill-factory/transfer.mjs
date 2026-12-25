@@ -15,7 +15,7 @@
 // (lifecycle.mjs importDraft, policy.mjs activationOf).
 import { Refused } from "../errors.mjs";
 import { MANY, breaks, imagesOf, listed, present, remembered, revisionOf } from "../portable.mjs";
-import { arrivingDraft, draftOf, idFor, importDraft, keptOf, listOf, pinned, putBackDraft, puttable, registeredAt, settleDrafts } from "./lifecycle.mjs";
+import { arrivingDraft, draftOf, givenOut, idFor, importDraft, keptOf, listOf, pinned, putBackDraft, puttable, registeredAt, settleDrafts } from "./lifecycle.mjs";
 import { CAPABILITY, FIELDS, STAMPED, arrivedIn, manifestFindings } from "./manifest.mjs";
 import { readinessOf, unmetOf } from "./readiness.mjs";
 import { digestOf, filesIn } from "./store.mjs";
@@ -253,7 +253,8 @@ const arriving = (c) => ({
   recover: () => settleDrafts(c.store),
   images: (ids) => (settleDrafts(c.store), imagesOf(ids, (id) => draftOf(c.store, id))),
   verify: (steps, by) => steps.map((s) => ((now) => ({ id: s.id, revision: now, stands: now === revisionOf(arrived(s.value, by.package)) }))(revisionOf(draftOf(c.store, s.id)))),
-  revert: (steps, by) => steps.map((s) => reverted(c, s, by)),
+  decided: (ids) => ids.map((id) => ({ id, mark: givenOut(c.store, id) })),
+  revert: (steps, by) => steps.map((s) => putBackDraft(c.store, s.id, s, by.still)),
   report: (ids) => ids.map((id) => reported(c, id)).filter(Boolean),
 });
 
@@ -319,15 +320,6 @@ const DECLINES = {
 };
 
 // ---- taking one back, and what stands ----------------------------------------------------------------------------------
-
-// A draft of this package's that has been registered since is this project's now, wherever that version is kept: what is
-// done with it is a person's, in Orbit Control.
-const tookIt = (c, id, pkg) => [...c.store.registry().filter((r) => r.id === id), ...keptOf(c.store, id)].some((v) => v.importedFrom === pkg);
-
-function reverted(c, step, by) {
-  if (tookIt(c, step.id, by.package)) return { id: step.id, kept: "it was registered here since, so what becomes of it is a person's to say in Orbit Control" };
-  return putBackDraft(c.store, step.id, { image: step.image, after: step.after, reverted: step.reverted }, by.still);
-}
 
 // The draft as it LANDED, held to the whole contract here once more, and what it waits for. It is one look at it: between
 // two, another session may have taken it back.

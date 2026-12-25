@@ -316,6 +316,14 @@ test("35, 36: a lesson somebody here forgot after the import stays forgotten whe
   assert.deepEqual(b.learn.all(), []);
 });
 
+// The note of it comes before the lesson goes, and somebody may have been stopped between the two.
+test("33, 36: a lesson whose forgetting was cut short goes with the import, and nothing comes back in its place", () => {
+  const { b, undo } = saidAgain();
+  b.learn.addTombstone(tombstoneFor(b.learn.find(said().id)));
+  assert.deepEqual(undo(), [{ id: said().id, kept: "it was forgotten here, and that stands", gone: true }, { id: saw().id, reverted: true }]);
+  assert.deepEqual(b.learn.all(), []);
+});
+
 test("35: one whose file is only lost comes back as it stood before the import, though somebody had forgotten it once before that, and it was learned again", () => {
   const { b, undo } = saidAgain((here) => here.learn.addTombstone(tombstoneFor(said())));
   b.io.removeFile(join(b.learn.paths.lessons, `${said().id}.md`));

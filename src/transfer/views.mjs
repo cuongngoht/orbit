@@ -229,7 +229,7 @@ const wroteOf = (c) => Object.entries(c.wrote).map(([action, n]) => `${many(n)} 
 
 // How many were read back is what an import ended with, and says nothing any more once something of it was taken back. One
 // that was finished a day after it had stopped may find that somebody here has changed, or forgotten, what it had brought.
-const readBack = (c) => (c.stood === null || c.undone || c.stayed.length ? "" : ` — ${many(c.stood)} read back${c.stood < total(c.wrote) ? ", and the rest was changed or taken away here since" : ""}`);
+const readBack = (c) => (c.stood === null || c.undone || c.passed.length || c.stayed.length ? "" : ` — ${many(c.stood)} read back${c.stood < total(c.wrote) ? ", and the rest was changed or taken away here since" : ""}`);
 
 const total = (counts) => Object.values(counts).reduce((n, count) => n + count, 0);
 
@@ -247,7 +247,7 @@ const cameFrom = (t) => [line("PACKAGE", `${t.package}${t.source.commit ? ` · f
 
 const ACCOUNTS = {
   export: (t) => [line("PACKAGE", `${t.package} · ${sizeOf(t.bytes)}`), line("FILE", `${t.path}${t.there ? "" : " — it is not there any more"}`), table("LEFT WITH", ["", "records"], Object.entries(t.counts))],
-  import: (t) => [cameFrom(t), t.damaged ? line("DAMAGED", t.damaged) : null, wroteLines(t.came), countLines("TAKEN BACK", t.came, "undone", "as before the import"), alongLines(t.along), countLines("UNSETTLED", t.came, "unsettled", "begun and not said to be done: some of them may be here"), countLines("NOT REACHED", t.came, "unreached", t.looked ? "not written" : "not written, as far as its journal says"), aloneLines("LEFT ALONE", t.came, "left"), aloneLines("STILL HERE", t.came, "stayed"), draftLines(t.drafts), standLines(t.stands, titlesIn(t)), reviewLines(t.review, titlesIn(t))],
+  import: (t) => [cameFrom(t), t.damaged ? line("DAMAGED", t.damaged) : null, wroteLines(t.came), countLines("TAKEN BACK", t.came, "undone", "as before the import"), alongLines(t.along), countLines("UNSETTLED", t.came, "unsettled", "begun and not said to be done: some of them may be here"), countLines("NOT REACHED", t.came, "unreached", t.looked ? "not written" : "not written, as far as its journal says"), aloneLines("LEFT ALONE", t.came, "left"), aloneLines("WRITTEN OVER", t.came, "passed"), aloneLines("STILL HERE", t.came, "stayed"), draftLines(t.drafts), standLines(t.stands, titlesIn(t)), reviewLines(t.review, titlesIn(t))],
 };
 
 const begunAt = (at) => (at ? ` · begun ${at.slice(0, 16).replace("T", " ")} UTC` : "");

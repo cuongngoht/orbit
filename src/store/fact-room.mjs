@@ -32,7 +32,7 @@
 import { Refused } from "../errors.mjs";
 import { inPieces } from "../grouped.mjs";
 import { join } from "node:path";
-import { blank, writeAtomic } from "./atomic.mjs";
+import { blank, madeSure, writeAtomic } from "./atomic.mjs";
 import { turnsIn } from "./lock.mjs";
 
 const BUSY = "another session is writing what is known about this project — try again in a moment";
@@ -62,6 +62,7 @@ export const factFiles = (c) => ({
   damaged: (id) => isPlain(id) && ((text) => !blank(text) && parsed(text)?.id !== id)(c.io.read(factFile(c, id))),
   save: (fact) => saveFact(c, fact),
   remove: (id) => removeFact(c, id),
+  madeSure: () => madeSure(c.io, [c.paths.facts]),
 });
 
 const factFile = (c, id) => join(c.paths.facts, `${id}.json`);

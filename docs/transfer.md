@@ -365,11 +365,11 @@ way out, and the file can then be imported again.
 **A power cut** takes more than a closed terminal does: the last things written, in no order. So what an import announces
 is on the disk for certain before a record of it is written, what takes the place of a record you have is there before the
 old one goes, and finishing an import or taking it back looks at what is really in the store, whatever the journal has kept.
-Records that are new here are not waited for one by one: with sixty thousand of them that alone took half a minute where it
-was measured, and a disk that is slower to confirm takes many times that. So where the power goes within half a minute or so
-of an import that said it was done, the new ones written in that time may be missing, which of a small import is all of
-them: import the same file again, and it adds what is not there. Where it goes as soon after a rollback, some may be back:
-run that rollback again, and it takes them out.
+A rollback says that it is over once all it did is on the disk, and nothing it took out comes back.
+An import does not wait for each record it writes: with sixty thousand of them that alone took half a minute where it was
+measured, and a disk that is slower to confirm takes many times that. So where the power goes within half a minute or so of
+an import that said it was done, a record written in that time may be missing, or be as it was before, and of a small import
+that is all of them: import the same file again, and it writes what is not there.
 
 **Importing the same file twice** changes nothing: what it brought is already here, what somebody here has changed or
 forgotten since stays as they left it, no session is counted, no playbook gets another version, and no second transfer is

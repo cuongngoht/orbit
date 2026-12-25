@@ -255,6 +255,7 @@ const arriving = (c) => ({
   verify: (steps, by) => steps.map((s) => ((now) => ({ id: s.id, revision: now, stands: now === revisionOf(arrived(s.value, by.package)) }))(revisionOf(draftOf(c.store, s.id)))),
   decided: (ids) => ids.map((id) => ({ id, mark: givenOut(c.store, id), says: REGISTERED_SINCE })),
   revert: (steps, by) => steps.map((s) => putBackDraft(c.store, s.id, s, by.still)),
+  madeSure: () => c.store.madeSure(),
   report: (ids) => ids.map((id) => reported(c, id)).filter(Boolean),
 });
 

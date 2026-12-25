@@ -110,6 +110,7 @@ const arriving = (ctx) => ({
   images: (ids) => imagesOf(ids, ctx.know.opportunity, revision),
   verify: (steps, by) => steps.map((s) => stood(s, ctx.know, by)),
   revert: (steps, by) => takeBack(ctx, steps, by.still),
+  madeSure: () => ctx.know.madeSure(),
   closed: (name) => unfoundedWith(ctx.know.opportunities(), name).map((d) => ({ id: d.id, label: d.capability })),
 });
 

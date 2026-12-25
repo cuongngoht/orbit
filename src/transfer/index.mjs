@@ -13,6 +13,7 @@
 //                     `meanwhile()` what other sessions brought in or took back since the first look at any of it was
 //                     about to be taken (src/transfer/apply.mjs watched)
 //   writes()          -> the same, writing
+//   undoes()          -> the same, and sure of each record it writes before that has its name (src/store/atomic.mjs)
 //   files, at(path)   the disk a person's own file is on, and where a word of theirs points
 //   stores            the folders the store lies in here, the inner one first: what no message says
 //   ships(capability) whether every machine with Orbit on it has that
@@ -33,7 +34,7 @@ const history = async (world) => historyOf((await portsOf(world, "reads")).t);
 const status = async (world, { word }) => accountOf(await portsOf(world, "reads"), word);
 
 async function rolledBack(world, { word }) {
-  const ports = await portsOf(world, "writes");
+  const ports = await portsOf(world, "undoes");
   return accountOf(ports, takenBackBy(ports.t, ports.providers, word, world.door).id);
 }
 

@@ -1,6 +1,7 @@
 // WHAT A DISK DOES TO AN IMPORT, and to one being taken back (0.7.0, ADR 0066): it loses what it was not asked to keep when
 // the power goes, or has no room left -- at EVERY write there is, one after another. Scenarios 33 and 35.
 import assert from "node:assert/strict";
+import { dirname } from "node:path";
 import { test } from "node:test";
 import { Blocked } from "../src/errors.mjs";
 import { claimId } from "../src/knowledge/model.mjs";
@@ -9,7 +10,7 @@ import { outcomesOf, placeOf } from "../src/transfer/journal.mjs";
 import { blockedBy } from "../src/transfer/machine.mjs";
 import { powerCut, rememberedFrom } from "./fakes/power.mjs";
 import { LATER, LATEST, astray, carriedOut, claim, cutShort, damaged, destination, everyRecord, fileOf, gap, lifeOf, newestOf, packageOf, stagesIn, stands, survived, takenBack, untouched } from "./fakes/transfer-rounds.mjs";
-import { asked, commandWorld, copyOf, fullOn, later, ownersOn, processOn } from "./fakes/transfer-world.mjs";
+import { asked, commandWorld, copyOf, fullOn, later, ownersOn, processOn, sleepyOn } from "./fakes/transfer-world.mjs";
 
 // ---- 33: the power goes ------------------------------------------------------------------------------------------------
 //
@@ -72,6 +73,57 @@ for (const { strategy, at, before } of ARRIVES) {
   });
 }
 
+// That a rollback is over is on the disk for certain once it is said. So what it says is there before it: what the rollback
+// took out, what it put back, and the line some owners keep of either in a journal of their own.
+const isDraft = (path) => path.includes("/generated-skills/drafts/");
+
+const RECORD = /\/(facts|claims|opportunities|vocabulary|lessons|drafts\/[^/]+)\/[^/]+\.(json|md)$/;
+
+for (const { strategy, at, before } of ARRIVES) {
+  const doc = packageOf(ownersOn(before), [...LATER, NEW_GAP]);
+  const bring = (io) => carriedOut(io, doc, strategy);
+  const was = stands(before);
+  const whole = copyOf(before);
+  bring(whole);
+
+  // Both of them just now: of neither is anything on the disk for its age alone.
+  const over = rememberedFrom(copyOf(before));
+  bring(over);
+  takenBack(over, newestOf(over, before));
+
+  test(`35: \`${strategy}\`, ${at}: taken back, and the power goes right after: every room is as it was found, and nobody has to take it back once more`, () => {
+    for (let seed = 1; seed <= 60; seed += 1) {
+      const left = powerCut(over, seed);
+      assert.deepEqual([stagesIn(left).filter((s) => s === "ROLLED_BACK").length, stands(left)], [1, was], `seed ${seed}`);
+    }
+  });
+
+  test(`33, 35: \`${strategy}\`, ${at}: taken back, and the very same file brought in again as the power goes: whoever takes back that second import, which is all there is to take back, finds every room as it was`, () => {
+    const { writes } = lifeOf(over, bring);
+    for (let dies = 2; dies <= writes + 1; dies += 3) {
+      const disk = copyOf(over);
+      survived(() => bring(processOn(disk, { dies }).io));
+      const left = powerCut(disk, 2000 + dies);
+      later(left);
+      const [first, ...others] = inTurn(left, before);
+      assert.equal(ownersOn(left).t.whole(first).stage.name, "ROLLED_BACK");
+      others.forEach((id) => takenBack(left, id));
+      assert.deepEqual(stands(left), was, `the power went at write ${dies} of ${writes}`);
+    }
+  });
+
+  // What the import had taken the place of is in its own journal, and nobody reads it there once that is taken back.
+  test(`35: \`${strategy}\`, ${at}: what a rollback puts back where somebody had taken the file away is there whole when the power goes right after`, () => {
+    const disk = copyOf(whole);
+    const replaced = [...before.files].filter(([path, text]) => RECORD.test(path) && whole.read(path) !== text).map(([path]) => path);
+    assert.ok(replaced.length > 1, `${replaced.length} of them`);
+    replaced.forEach((path) => (isDraft(path) ? disk.remove(dirname(path)) : disk.removeFile(path)));
+    takenBack(rememberedFrom(disk), newestOf(disk, before));
+    assert.deepEqual(stands(disk), was);
+    for (let seed = 1; seed <= 60; seed += 1) assert.deepEqual(stands(powerCut(disk, seed)), was, `seed ${seed}`);
+  });
+}
+
 // The imports that are new there, in the order they were begun -- or the other way round, for every other seed.
 function inTurn(io, before, seed = 1) {
   const { t } = ownersOn(io);
@@ -90,11 +142,12 @@ for (const { strategy, at, before } of ARRIVES) {
   const whole = copyOf(before);
   bring(whole);
   const [was, wanted] = [stands(before), stands(whole)];
+  const asItIs = () => {};
   const PAIRS = [
     { says: "an import, and another session finishes it", start: before, killed: bring, goesOn: bring, then: [[bring, wanted], [back, was]] },
-    { says: "an import, and another session takes it back", start: before, killed: bring, goesOn: back, then: [[back, was]] },
+    { says: "an import, and another session takes it back", start: before, killed: bring, goesOn: back, then: [[asItIs, was], [back, was]] },
     { says: "an import, and another session brings in another package once it is over", start: before, killed: bring, goesOn: (io) => survived(() => carriedOut(io, other, strategy)), then: [[back, was]] },
-    { says: "a rollback, and another session finishes it", start: whole, killed: back, goesOn: back, then: [[back, was]] },
+    { says: "a rollback, and another session finishes it", start: whole, killed: back, goesOn: back, then: [[asItIs, was], [back, was]] },
   ];
 
   const outcomes = (disk, then, says) => {
@@ -153,6 +206,17 @@ for (const strategy of ["merge", "replace"]) {
     assert.deepEqual(stands(disk), was);
   });
 
+  // It writes one record more in the instant its turn is lost, sees that all is over, and takes that one out.
+  test(`33, 34, 35: \`${strategy}\`, asleep while another session finishes the import and takes it back: what it puts in its place when it wakes, and takes out again, does not come back with the power either`, () => {
+    for (const n of lifeOf(before, bring).renames) {
+      const disk = rememberedFrom(copyOf(before));
+      survived(() => bring(sleepyOn(disk, { at: n, run: () => (later(disk), survived(() => bring(processOn(disk).io)), takenBack(disk, newestOf(disk, before))) })));
+      // Asleep before it had begun anything, it began an import of its own when it woke.
+      if (stagesIn(disk).filter((s) => s === "IMPORTED").length > 1) continue;
+      for (let seed = 1; seed <= 6; seed += 1) assert.deepEqual(stands(powerCut(disk, seed * 100 + n)), was, `asleep at write ${n}, seed ${seed * 100 + n}`);
+    }
+  });
+
   // What a rollback left otherwise than it was found, and of which records it said so.
   const otherwise = (disk) => ((now, then) => [...new Set([...now.keys(), ...then.keys()])].filter((key) => now.get(key) !== then.get(key)))(everyRecord(stands(disk)), everyRecord(was));
   const spokenOf = (disk) => new Set([...outcomesOf(ownersOn(disk).t.fold(id)).values()].flatMap((m) => [...m.values()]).filter((o) => o.kept || o.stayed).map((o) => o.id));
@@ -185,34 +249,29 @@ for (const strategy of ["merge", "replace"]) {
 
   // Where an owner's own journal has lost the line for a record, the owner takes the line before it for a write still to be
   // done and does it: the rollback finds what stood there before, and says the import never wrote that one. Then the power
-  // goes again, and what the owner had just done is lost with it.
-  test(`33, 35: \`${strategy}\`, the power goes during the import and once more after it was taken back: what comes back is taken out again, whatever was said of it meanwhile`, () => {
-    const never = new Set();
-    for (let dies = 2; dies <= lifeOf(before, bring).writes; dies += 1) {
-      const { disk } = cutShort(before, bring, { dies, torn: false });
-      const begun = newestOf(disk, before);
-      if (!begun) continue;
-      lostTheirEnds(disk, before);
-      const left = copyOf(disk);
-      takenBack(disk, begun);
-      outcomesOf(ownersOn(disk).t.fold(begun)).forEach((records) => records.forEach((o) => o.kept && never.add(o.kept)));
-      cameBack(disk, left);
-      takenBack(disk, begun);
-      assert.deepEqual(stands(disk), was, `the power went at write ${dies}, and again`);
+  // goes again before that rollback is over, and what the owner had just done is lost with it.
+  test(`33, 35: \`${strategy}\`, the power goes during the import, and again while it is taken back: what comes back is taken out again, whatever was said of it meanwhile`, () => {
+    const theirs = everyRecord(wanted);
+    // Those that stand there as the import writes them, though its journal says it never came to them.
+    const denied = (disk, said, begun) => ((here) => [...outcomesOf(ownersOn(said).t.fold(begun)).values()].flatMap((m) => [...m.values()]).filter((o) => o.kept === "the import stopped before it wrote this one" && here.get(o.id) === theirs.get(o.id)))(everyRecord(stands(disk)));
+    const came = [];
+    for (const { left, says } of cuts(before, bring)) {
+      const begun = newestOf(left, before);
+      const back = (io) => takenBack(io, begun);
+      const over = copyOf(left);
+      if (!begun || (back(over), denied(left, over, begun).length === 0)) continue;
+      for (let dies = 2; dies <= lifeOf(left, back).writes; dies += 7) {
+        const disk = rememberedFrom(copyOf(left));
+        survived(() => back(processOn(disk, { dies }).io));
+        const again = powerCut(disk, 3000 + dies);
+        later(again);
+        came.push(...denied(again, again, begun));
+        back(again);
+        assert.deepEqual(stands(again), was, `${says}, and at write ${dies} of taking it back`);
+      }
     }
-    assert.ok(never.has("the import stopped before it wrote this one"), "of some of them that had been said");
+    assert.ok(came.length > 0, "and some of them stood there again of which that had been said");
   });
-}
-
-// What the owners' own journals gained is gone, and the records those lines were written for stand.
-function lostTheirEnds(disk, before) {
-  for (const path of [...disk.files.keys()].filter((p) => /\/(journal|observations)\/[^/]+\.jsonl$/.test(p))) damaged(disk, path, before.read(path) ?? null);
-}
-
-// Every record is as it was at the cut before this one. The place of a draft is flushed where one is swapped, and what a
-// transfer's own journal says of its end is too.
-function cameBack(disk, left) {
-  for (const [path, text] of left.files) if (path.endsWith(".json") && !/\/(transfers|generated-skills)\//.test(path)) disk.write(path, text);
 }
 
 // ---- 33: a disk that fills ---------------------------------------------------------------------------------------------

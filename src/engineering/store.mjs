@@ -9,7 +9,7 @@
 import { Refused } from "../errors.mjs";
 import { join } from "node:path";
 import { inTurn } from "../memory/journal.mjs";
-import { blank, writeAtomic } from "../store/atomic.mjs";
+import { blank, madeSure, writeAtomic } from "../store/atomic.mjs";
 import { factFiles } from "../store/fact-room.mjs";
 import { appendLine, bytesIn } from "../store/lines.mjs";
 import { turnsIn } from "../store/lock.mjs";
@@ -44,7 +44,7 @@ function factApi(c) {
   // The one write that is NOT reconciliation: freshness re-measured, and only
   // `status` moves. Everything a person or an observer decided stays byte for
   // byte what it was -- src/engineering/freshen.mjs is its only caller.
-  return { ...files, restamp: (fact, status) => files.save({ ...fact, status }) };
+  return { ...files, restamp: (fact, status) => files.save({ ...fact, status }), madeSure: () => madeSure(c.io, [c.paths.facts, journalOf(c)]) };
 }
 
 const stateApi = (c) => ({
@@ -109,7 +109,9 @@ function parsed(text) {
   }
 }
 
-const journaled = (c, line) => appendLine(c.io, join(c.paths.observations, `${c.io.host}.jsonl`), line);
+const journalOf = (c) => join(c.paths.observations, `${c.io.host}.jsonl`);
+
+const journaled = (c, line) => appendLine(c.io, journalOf(c), line);
 
 function checkedWrite(c, model) {
   readModel(c);

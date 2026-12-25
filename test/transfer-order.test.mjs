@@ -180,8 +180,8 @@ function backCutShort(m, by, dies) {
 
 const writesOf = (m, by) => lifeOf(m.disk, (io) => ((o) => takenBackBy(o.t, o.providers, by.id, "terminal"))(ownersOn(io))).writes;
 
-// And drawn by lot. One that is over is taken back once more now and then -- not where a file was deleted by hand since: it
-// looks as if the power had gone before what was put back was on the disk, which is what going back once more is there for.
+// And drawn by lot. One that is over is taken back once more now and then -- not where a file was deleted by hand since:
+// what a rollback had put back it puts back again.
 const some = (m, list) => list.filter(() => m.random() < 0.8);
 
 const canGo = (m) => m.imports.filter((by) => !by.gone || by.over >= m.emptied);
@@ -346,9 +346,10 @@ test("33, 35, 36: a draft that was put back by a rollback which was then killed,
   assert.ok(seen.back > 0 && seen.still > 0, JSON.stringify(seen));
 });
 
-// What a rollback puts back is not on the disk for certain, so a power cut may bring back what it had taken out. An
-// earlier import of the same package had left the very same words, and is in force: that is no reason to leave them.
-test("33, 35, 36: a rollback that is over, and was undone by a power cut, puts this machine's own draft back once more, though another import had brought the very same", () => {
+// Nothing comes back by itself once a rollback is over. But a session that had lost its turn may write one record more, in
+// that very instant. An earlier import of the same package had left the very same words, and is in force: that is no
+// reason to leave them.
+test("33, 35, 36: a rollback that is over, run once more where what it had taken out stands again, puts this machine's own draft back, though another import had brought the very same", () => {
   const m = machine(1);
   brings(m, 1, "replace", ["skills"]);
   writes(m, "skills");
@@ -364,9 +365,8 @@ test("33, 35, 36: a rollback that is over, and was undone by a power cut, puts t
   assert.equal(standing(m).skills, mine);
 });
 
-// The removal of a new record is not on the disk for certain either. What stands then is of an import that is over, and the
-// next one finds it there.
-test("33, 35, 36: a record of an import that is over, which a power cut brought back, goes with the next import that wrote over it; and nobody says it had been left to that one", async () => {
+// What stands then is of an import that is over, and the next one finds it there.
+test("33, 35, 36: a record of an import that is over, which stands there again, goes with the next import that wrote over it; and nobody says it had been left to that one", async () => {
   const m = machine(1);
   brings(m, 0, "replace", ["architecture"]);
   const file = lies.architecture(ownersOn(m.disk), m.ids.architecture);
@@ -380,7 +380,7 @@ test("33, 35, 36: a record of an import that is over, which a power cut brought 
   assert.deepEqual([answer.stage, answer.came[0].undone, answer.along], ["ROLLED_BACK", 1, []]);
 });
 
-// Nor is a record gone for certain by the time an import says it has taken its place.
+// That a record is gone is not certain yet by the time an import says it has taken its place, and a power cut undoes it.
 for (const order of [[0, 1, 2], [1, 0, 2], [2, 1, 0]]) {
   test(`33, 35, 36: the record of an earlier import that a power cut brought back from under later ones goes with the last of them (taken back: ${order.map((n) => n + 1).join(", ")})`, () => {
     for (const own of [false, true]) for (const brought of [0, 1]) {

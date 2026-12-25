@@ -7,7 +7,7 @@ import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
 import { chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { hostname, userInfo } from "node:os";
-import { basename, join, relative } from "node:path";
+import { basename, dirname, join, relative } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { MAX_BATCH } from "../src/knowledge/record.mjs";
@@ -264,8 +264,9 @@ const certain = (events, path) => ((at) => at(true) > at(false))((flushed) => ev
 // Lessons are kept with what else is remembered.
 const RECORDS = /^(architecture|knowledge|engineering|memory|generated-skills)\//;
 
-// Each record whose place was taken by another, and whether that one was on the disk itself by then.
-const replacedIn = (events) => events.flatMap((e, i) => (e.over && RECORDS.test(e.path) ? [{ room: e.path.split("/")[0], sure: certain(events.slice(0, i), e.from) }] : []));
+// Each record that was given its name, and whether what it holds was on the disk itself by then: one that took the place of
+// another (`over`), and one that found none.
+const namedIn = (events) => events.flatMap((e, i) => (e.does === "name" && RECORDS.test(e.path) ? [{ room: e.path.split("/")[0], over: e.over, sure: certain(events.slice(0, i), e.from) }] : []));
 
 // What an import can be taken back by, before it writes the first record of anybody's.
 function restsOn(events) {
@@ -274,6 +275,19 @@ function restsOn(events) {
   const held = ["", "/journal.jsonl", "/plan.json", "/package.orbit"].map((name) => certain(events.slice(0, begun), `${from}${name}`));
   return { held, named: ["transfers", ""].map((folder) => events.slice(begun, first).some((e) => e.does === "flush" && e.path === folder)) };
 }
+
+// What a rollback did in anybody's room before it said that it was over, and which of it was on the disk itself by then: a
+// name that came or went once its folder was flushed, a line in an owner's own journal once that was.
+function takenOutIn(events) {
+  const says = events.findLastIndex((e) => e.does === "write" && /^transfers\/trf-[0-9a-f]+\/journal\.jsonl$/.test(e.path));
+  const done = events.slice(0, says).flatMap((e, at) => (RECORDS.test(e.path) && !TURN.test(e.path) && KEPT_BY[e.does] ? [{ at, does: e.does, path: KEPT_BY[e.does](e.path) }] : []));
+  return done.map(({ at, does, path }) => ({ does, path, sure: events.slice(at, says).some((e) => e.does === "flush" && e.path === path) }));
+}
+
+// Whose turn it is lasts as long as the session does, and is nothing a power cut may leave.
+const TURN = /\/\.lock(\/|$)/;
+
+const KEPT_BY = { name: dirname, gone: dirname, write: (path) => (path.endsWith(".jsonl") ? path : dirname(path)) };
 
 // What the whole store is found by, which the first command there makes: on the disk itself before it has its name.
 const foundBy = (events) => events.flatMap((e, i) => (/^(store|\.\.\/state\/checkouts\/[0-9a-f]+)\.json$/.test(e.path) && e.does === "name" ? [{ path: basename(e.path) === "store.json" ? "store" : "binding", sure: certain(events.slice(0, i), e.from) }] : []));
@@ -291,12 +305,19 @@ test("33: the real commands ask the disk itself for whatever no power cut may ta
   goneOn(a, b);
   watched(a, room, "export", "--all", `--output=${second}`, "--apply");
   const refreshes = watched(b, room, "import", second, "--apply");
+  // One that the second had replaced is deleted by hand, so that what goes back there takes nobody's place.
+  rmSync(join(roomIn(b), refreshes.find((e) => e.over && /^architecture\/facts\/[^/]+\.json$/.test(e.path)).path));
   const goesBack = watched(b, room, "rollback", importsOf(b).find((id) => !earlier.includes(id)));
   for (const events of [brings, refreshes]) assert.deepEqual(restsOn(events), { held: [true, true, true, true], named: [true, true] });
-  for (const events of [refreshes, goesBack]) {
-    assert.deepEqual([...new Set(replacedIn(events).map((r) => r.room))].sort(), ["architecture", "engineering", "knowledge", "memory"]);
-    assert.deepEqual(replacedIn(events).filter((r) => !r.sure), []);
+  for (const named of [namedIn(refreshes).filter((r) => r.over), namedIn(goesBack)]) {
+    assert.deepEqual([...new Set(named.map((r) => r.room))].sort(), ["architecture", "engineering", "knowledge", "memory"]);
+    assert.deepEqual(named.filter((r) => !r.sure), []);
   }
+  assert.deepEqual(namedIn(goesBack).filter((r) => !r.over).map((r) => r.room), ["architecture"]);
+  const theRest = watched(b, room, "rollback", earlier[0]);
+  const [putBack, takenOut] = [goesBack, theRest].map(takenOutIn);
+  assert.deepEqual([...new Set(takenOut.filter((d) => d.does === "gone").map((d) => d.path.split("/")[0]))].sort(), ["architecture", "engineering", "generated-skills", "knowledge", "memory"]);
+  assert.deepEqual([...putBack, ...takenOut].filter((d) => !d.sure), []);
 });
 
 test("09, 11, 13, 27 to 30: on a machine that has worked on another branch, what is there stays and what moved is said", async (t) => {

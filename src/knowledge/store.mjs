@@ -24,7 +24,7 @@
 import { Refused } from "../errors.mjs";
 import { basename, join } from "node:path";
 import { inTurn } from "../memory/journal.mjs";
-import { blank, writeAtomic } from "../store/atomic.mjs";
+import { blank, madeSure, writeAtomic } from "../store/atomic.mjs";
 import { readState, writeState } from "../store/control.mjs";
 import { appendLine, bytesIn } from "../store/lines.mjs";
 import { turnsIn } from "../store/lock.mjs";
@@ -61,8 +61,11 @@ export function createKnowledge(root, io) {
   const paths = knowledgePaths(root);
   const { io: turning, transact, quiet } = turnsIn(paths.state, io, BUSY);
   const c = { paths, io: turning };
-  return { root, paths, io: turning, host: io.host, transact, quiet, ...claimApi(c), ...stateApi(c), ...logApi(c), ...opportunityApi(c) };
+  return { root, paths, io: turning, host: io.host, transact, quiet, madeSure: () => madeSure(turning, [...RECORDS.map((room) => paths[room]), journalOf(c)]), ...claimApi(c), ...stateApi(c), ...logApi(c), ...opportunityApi(c) };
 }
+
+// Each a folder of files that come and go. What one of them loses may close a gap in another, so all are made sure of.
+const RECORDS = ["claims", "opportunities", "vocabulary"];
 
 const claimFile = (c, id) => join(c.paths.claims, `${id}.json`);
 
@@ -124,7 +127,9 @@ const logApi = (c) => ({
 
 const hostFile = (c) => String(c.io.host ?? "host").replace(/[^A-Za-z0-9._-]/g, "_");
 
-const journaled = (c, line) => appendLine(c.io, join(c.paths.journal, `${hostFile(c)}.jsonl`), line);
+const journalOf = (c) => join(c.paths.journal, `${hostFile(c)}.jsonl`);
+
+const journaled = (c, line) => appendLine(c.io, journalOf(c), line);
 
 function readLines(c, dir, counted) {
   const files = c.io.list(dir).filter((n) => n.endsWith(".jsonl")).sort();

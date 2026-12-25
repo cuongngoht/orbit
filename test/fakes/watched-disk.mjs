@@ -1,10 +1,10 @@
 // PRELOADED INTO A COMMAND (`node --import`): all it asks of the disk goes on as it would, and what it wrote, what it gave
-// a name and what it made sure of is written down in that order, a line each, in the file `?log=` names. That a flush was
-// asked for shows nowhere else: only a power cut would tell.
+// a name, what it removed and what it made sure of is written down in that order, a line each, in the file `?log=` names.
+// That a flush was asked for shows nowhere else: only a power cut would tell.
 import fs from "node:fs";
 import { syncBuiltinESMExports } from "node:module";
 
-const { copyFileSync, existsSync, fsyncSync, openSync, renameSync, writeFileSync, writeSync } = fs;
+const { copyFileSync, existsSync, fsyncSync, openSync, renameSync, rmSync, writeFileSync, writeSync } = fs;
 
 const [log, opened] = [{ fd: null }, new Map()];
 
@@ -17,6 +17,7 @@ Object.assign(fs, {
   fsyncSync: (fd) => (fsyncSync(fd), noted({ does: "flush", path: opened.get(fd) })),
   writeFileSync: (path, ...rest) => (writeFileSync(path, ...rest), noted({ does: "write", path: String(path) })),
   copyFileSync: (from, to, ...rest) => (copyFileSync(from, to, ...rest), noted({ does: "write", path: String(to) })),
+  rmSync: (path, ...rest) => ((was) => (rmSync(path, ...rest), was && noted({ does: "gone", path: String(path) })))(existsSync(path)),
   renameSync: (from, path) => ((over) => (renameSync(from, path), noted({ does: "name", from: String(from), path: String(path), over })))(existsSync(path)),
 });
 

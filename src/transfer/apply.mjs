@@ -25,6 +25,7 @@
 // of a file, and of the last seconds whole records, in no order. So an import that is gone on with looks at every batch
 // again, those called done too, and writes what stands as it did before; one that is taken back looks at every batch it
 // had planned and says nothing of; and taking it back once more, begun or over, puts back what still stands as it left it.
+// That a rollback is over is said once all it did is on the disk itself, so nothing of that ever comes back.
 //
 // Going ON takes what was planned and the package it came from. Going BACK takes the journal and nothing else, so no other
 // file of a transfer, damaged, is ever what keeps somebody from being rid of it: where one is, a record nothing left can
@@ -362,7 +363,7 @@ function undone(run) {
   const batches = batchesLeft(run);
   for (const batch of batches.filter((b) => looksAgain(run) || !batchIn(run, b).results)) aboutOne(run, batch, settled);
   for (const batch of batches.reverse()) aboutOne(run, batch, reverted);
-  return inTurn(run, () => over(run));
+  return inTurn(run, () => over(run, batches));
 }
 
 // Every batch the import had planned, begun or not as far as its journal says; what it had found here; and where the plan is
@@ -401,8 +402,8 @@ const SETTLED = [
   { when: () => true, as: (s) => ({ id: s.id, kept: NOT_ITS_OWN }) },
 ];
 
-// A batch whose end the journal does tell is looked at too when it is taken back once more: a power cut brings back what
-// had been put right.
+// A batch whose end the journal does tell is looked at too when it is taken back once more: until that is over a power cut
+// brings back what had been put right, and afterwards one may stand there that was written in the instant a turn was lost.
 function settled(run, batch) {
   const news = lookedAt(run, batch).map((s) => SETTLED.find((row) => row.when(s)).as(s)).filter(isNewOf(batchIn(run, batch)));
   if (news.length) said(run, "done", { batch: batch.name, results: news });
@@ -415,10 +416,12 @@ function isNewOf({ steps, results }) {
   return results ? (r) => r.after && r.after !== NOTHING && !wrote.has(r.id) : (r) => steps?.has(r.id) || r.kept !== NEVER_WRITTEN;
 }
 
-// What was written in the instant a turn was lost, into an import that another session has taken back since.
+// What was written in the instant a turn was lost, into an import that another session has taken back since. That one is
+// over, so of this too nothing may come back.
 function leftBehind(run, batch) {
   settled(run, batch);
   takenOut(run, batch);
+  batch.provider.madeSure();
 }
 
 function reverted(run, batch) {
@@ -455,7 +458,10 @@ const LEFT = {
 
 const becameOf = (provider, { id, left, past }, result = left ? LEFT[left.way](id, left, provider) : { id, kept: UNSAID }) => (result.reverted && past.length ? { ...result, past } : result);
 
-function over(run) {
+// That it is over is on the disk itself once it is said, and nobody has a reason to take it back again. So what it says is
+// there before it, whoever did it: a record that was taken out and came back with the power would be nobody's.
+function over(run, batches) {
+  for (const provider of new Set(batches.map((b) => b.provider))) provider.madeSure();
   closed(run, "rolled-back", () => ({}));
   return run;
 }

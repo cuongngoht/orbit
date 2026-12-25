@@ -88,6 +88,7 @@ const arriving = (ctx) => ({
   images: (ids) => imagesOf(ids, ctx.know.find, revision),
   verify: (steps, by) => standing(memoryOf(ctx.know), steps, wroteBy(by)),
   revert: (steps, by) => takenBack(ctx, steps, by),
+  madeSure: () => ctx.know.madeSure(),
 });
 
 // The candidate contract as the engine's own door holds it: a source only the engine stamps and a strength only a person

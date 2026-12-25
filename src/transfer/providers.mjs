@@ -23,6 +23,8 @@
 //                                    has done away with it, which is { id, kept, gone: true }
 //              recover(ids)          before a batch is read back: whoever was writing in the owner's room is through, or
 //                                    writes nothing more, and a write that was cut short between two steps is settled
+//              madeSure()            whatever was taken out of the owner's room or put back there, by this session or one
+//                                    that is gone, is on the disk itself, and so is what the owner keeps a journal of
 //   about one  idOf(value) · label(value) · paths(value) · needs(value) · has(id)
 //
 // `by` is { package, operation, now, still }: the package, the transfer, when that was opened, and the question whose turn
@@ -49,7 +51,7 @@ import { refused, secretShaped, speaksAsOrbit, unprintable, unsafePath } from ".
 import { entryFindings, oversized } from "./package.mjs";
 import { EXCLUSIONS } from "./vocab.mjs";
 
-export const CONTRACT = Object.freeze(["list", "select", "serialize", "validate", "compare", "plan", "apply", "verify", "images", "revert", "recover", "idOf", "label", "paths", "needs", "has"]);
+export const CONTRACT = Object.freeze(["list", "select", "serialize", "validate", "compare", "plan", "apply", "verify", "images", "revert", "recover", "madeSure", "idOf", "label", "paths", "needs", "has"]);
 
 export function providersOf(list) {
   const broken = list.flatMap((p) => CONTRACT.filter((name) => typeof p[name] !== "function").map((name) => `${p.category}.${name}`));

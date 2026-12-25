@@ -75,6 +75,7 @@ const arriving = (ctx) => ({
   images: (ids) => imagesOf(ids, ctx.eng.find, revision),
   verify: (steps, by) => standing(memoryOf(ctx.eng), steps, wroteBy(by)),
   revert: (steps, by) => withdraw(ctx, steps, { operation: by.operation, still: by.still }),
+  madeSure: () => ctx.eng.madeSure(),
 });
 
 // The candidate contract as the engine's own door holds it: a strength only a person or a gate buys is what the OTHER

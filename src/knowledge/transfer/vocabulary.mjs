@@ -73,6 +73,7 @@ const arriving = (ctx) => ({
   images: (ids) => imagesOf(ids, (id) => fileOf(ctx, id)),
   verify: (steps, by) => steps.map((s) => stood(s, fileOf(ctx, s.id), by)),
   revert: (steps, by) => takenBack(ctx, steps, by),
+  madeSure: () => ctx.know.madeSure(),
 });
 
 const pathOf = (ctx, id) => join(ctx.know.paths.vocabulary, broughtFile(id));

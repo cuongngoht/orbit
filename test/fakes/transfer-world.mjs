@@ -12,7 +12,7 @@
 //                                 room still works, and of what did take some, the part that fitted is there
 //   ownersOn(io, opts)            { providers, t, stands() }: every provider and the transfers room, built the way a new
 //                                 command builds them -- nothing remembered from the last one. opts: { source, files,
-//                                 resolve(capability) for a machine where not everything is provided }
+//                                 resolve(capability) for a machine where not everything is provided, durable }
 //   packageHolding(records, at)   a package holding exactly these values, as another machine would have sealed it
 //   commandWorld(disk, opts)      the `world` src/transfer/index.mjs runs its commands in, over that machine: what the real
 //                                 one binds (skills/orbit-transfer/bind.mjs), and every owner built again per command
@@ -31,7 +31,7 @@ import { createGeneratedSkills } from "../../src/skill-factory/store.mjs";
 import { playbookTransfer } from "../../src/skill-factory/transfer.mjs";
 import { byId } from "../../src/portable.mjs";
 import { damageHeard, readOnlyIo } from "../../src/store/guard.mjs";
-import { blank } from "../../src/store/atomic.mjs";
+import { ALWAYS, blank } from "../../src/store/atomic.mjs";
 import { realIo } from "../../src/store/io.mjs";
 import { OWNER } from "../../src/store/lock.mjs";
 import { watched } from "../../src/transfer/apply.mjs";
@@ -50,12 +50,14 @@ export const TREE = { "src/orders/place.mjs": "place", "src/stock/reserve.mjs": 
 
 export const diskOf = (opts = {}) => fakeIo({ now: () => "2026-12-23T09:00:00.000Z", nowMs: Date.parse("2026-12-23T09:00:00.000Z"), ...opts });
 
-// The same disk again, with the time each thing on it was made: a dead session's lock is as old on the copy as it was.
+// The same disk again, with the time each thing on it was made: a dead session's lock is as old on the copy as it was. And
+// with what was done to it, where that is written down.
 export function copyOf(disk) {
   const copy = diskOf({ nowMs: disk.state.nowMs });
   disk.files.forEach((text, path) => copy.files.set(path, text));
   disk.dirs.forEach((path) => copy.dirs.add(path));
   disk.state.mtimes.forEach((at, path) => copy.state.mtimes.set(path, at));
+  if (disk.state.log) Object.assign(copy.state, { log: [...disk.state.log], began: disk.state.began });
   return copy;
 }
 
@@ -154,9 +156,10 @@ export const registered = (o, id) => register(o.store, id, PUT_IN_PLACE);
 
 export const restored = (o, id) => rollback(o.store, id, keptOf(o.store, id)[0].version, { ...PUT_IN_PLACE, by: "person" });
 
-// `durable`, as skills/orbit-transfer/bind.mjs asks a disk to be for every owner a transfer writes to.
+// `durable`, as skills/orbit-transfer/bind.mjs asks a disk to be for every owner a transfer writes to: so for one that is
+// taken back, and otherwise as for an import.
 export function ownersOn(disk, opts = {}) {
-  const [io, source] = [{ ...disk, durable: true }, opts.source ?? memorySource(opts.files ?? TREE)];
+  const [io, source] = [{ ...disk, durable: opts.durable ?? true }, opts.source ?? memorySource(opts.files ?? TREE)];
   const parts = createKnowledgeParts();
   const world = knowledgeWorld({ io, source, parts, relations: [{ id: "causes", role: "consequence" }, { id: "made-with", role: "implementation", cardinality: "one" }] });
   offerLayers(parts, roomLayers(io, world.know.paths.vocabulary, "project"));
@@ -204,11 +207,13 @@ const HERE = { name: "product", key: REMOTE, identity: { bound: REMOTE, remote: 
 export function commandWorld(disk, opts = {}) {
   const io = opts.io ?? disk;
   const names = opts.names ?? (() => false);
-  const bound = (over) => (({ says, note }) => ((on) => ({ meanwhile: watched(createTransfers(ROOT, on)), ...ownersOn(on, opts), notes: says, names }))(over(note)))(damageHeard());
+  const bound = (over, durable = true) => (({ says, note }) => ((on) => ({ meanwhile: watched(createTransfers(ROOT, on)), ...ownersOn(on, { ...opts, durable }), notes: says, names }))(over(note)))(damageHeard());
+  const writing = (note) => ({ ...io, note: (n) => (note(n), io.note(n)) });
   return {
     here: opts.here === undefined ? HERE : opts.here && { ...HERE, ...opts.here },
     reads: () => bound((note) => readOnlyIo(io, note)),
-    writes: () => bound((note) => ({ ...io, note: (n) => (note(n), io.note(n)) })),
+    writes: () => bound(writing),
+    undoes: () => bound(writing, ALWAYS),
     files: io,
     at: (path) => path,
     stores: [ROOT],

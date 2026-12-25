@@ -97,6 +97,7 @@ const arriving = (c) => ({
   images: (ids) => imagesOf(ids, c.arch.find, revision),
   verify: (steps, by) => steps.map((s) => stood(s, standsAs(revision(c.arch.find(s.id)), () => c.arch.damaged(s.id)), by)),
   revert: (steps, by) => c.arch.transact(() => steps.map((s) => reverted(c, s)), by.still),
+  madeSure: () => c.arch.madeSure(),
 });
 
 // A record made for the store carries what only a store may say; one that arrives saying it is not a fact's content.

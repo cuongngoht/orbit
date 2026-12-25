@@ -75,8 +75,8 @@ const under = (layer, pile) => pile.slice(0, pile.indexOf(layer));
 const since = (layer, e) => layer.by.filter((x) => x.place < e.place);
 
 // The layer that lay on top when `e` came: the last one that was in force then, of those that say what it found there -- or
-// of all, where it found nothing. Where none that says so was in force, one had come back that was gone: that a file was
-// removed is not on the disk for certain, and a power cut undoes it.
+// of all, where it found nothing. Where none that says so was in force, one stood there all the same that was gone: it had
+// been left to a later import, and what that one had written over it went with the power.
 function layerUnder(e, below) {
   const same = e.before === null ? below : below.filter((l) => l.after === e.before);
   return same.findLast((l) => since(l, e).some((x) => !x.gone || x.begun >= e.nth)) ?? (e.before === null ? undefined : same.at(-1));

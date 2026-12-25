@@ -20,7 +20,7 @@
 // the look and the write are one turn (`transact`), and one that lost its turn
 // writes nothing after it (src/store/lock.mjs `turnsIn`).
 import { join } from "node:path";
-import { BAK, blank, writeAtomic } from "../store/atomic.mjs";
+import { BAK, blank, madeSure, writeAtomic } from "../store/atomic.mjs";
 import { appendLine } from "../store/lines.mjs";
 import { turnsIn } from "../store/lock.mjs";
 import { formatLesson, parseLesson } from "./lesson.mjs";
@@ -46,6 +46,7 @@ const lessonApi = (c) => ({
   damaged: (id) => ((text) => !blank(text) && parseLesson(text) === null)(c.io.read(lessonFile(c, id))),
   save: (lesson) => writeAtomic(lessonFile(c, lesson.id), formatLesson(lesson), c.io),
   remove: (id) => removeLesson(c, id),
+  madeSure: () => madeSure(c.io, [c.paths.lessons]),
 });
 
 const lessonFile = (c, id) => join(c.paths.lessons, `${id}.md`);

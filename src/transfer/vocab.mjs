@@ -91,9 +91,10 @@ export const LINES = Object.freeze({
 });
 
 // The lines something else is done on the strength of, and could not be told of without: that a package is about to leave,
-// what is about to be written, and that the package it came from is not needed any more. Each is on the disk itself
-// before that is done. No other line is, nor a record that is new here: waiting for each of sixty thousand took half a
-// minute where it was measured, and what a power cut takes of them is looked for (src/transfer/apply.mjs). A record that
+// what is about to be written, that the package it came from is not needed any more, and that nobody has to look again at
+// what was taken back. Each is on the disk itself before that is done -- and so is whatever was taken back, before the last
+// of them says so (src/transfer/apply.mjs `over`). No other line is, nor a record that is new here: waiting for each of
+// sixty thousand took half a minute where it was measured, and what a power cut takes of them is looked for. A record that
 // takes the place of another is waited for (src/store/atomic.mjs).
 export const FLUSHED = Object.freeze(["exported", "opened", "intent", "finished", "rolled-back"]);
 

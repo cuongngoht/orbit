@@ -14,7 +14,7 @@ import { createEngineering } from "../src/engineering/store.mjs";
 import { createIntelligence } from "../src/intelligence/store.mjs";
 import { createKnowledge } from "../src/knowledge/store.mjs";
 import { createLessons } from "../src/learn/lessons.mjs";
-import { writeAtomic, writeSurely } from "../src/store/atomic.mjs";
+import { ALWAYS, madeSure, writeAtomic, writeSurely } from "../src/store/atomic.mjs";
 import { realIo } from "../src/store/io.mjs";
 import { fakeIo } from "./fakes/io.mjs";
 import { powerCut, rememberedFrom } from "./fakes/power.mjs";
@@ -185,17 +185,34 @@ for (const room of ["architecture", "engineering", "knowledge"]) {
 
 // ---- what a store is found by ------------------------------------------------------------------------------------------
 
-test("what a whole store is found by is there with all it holds, or not at all, whenever the power goes; a new record is not waited for, not even by whoever asks for what is lasting", () => {
-  const found = { surely: new Set(), record: new Set() };
+test("what a whole store is found by is there with all it holds, or not at all, whenever the power goes; a new record is not waited for, not even by whoever asks for what is lasting -- unless that is always", () => {
+  const found = { surely: new Set(), record: new Set(), always: new Set() };
   for (let seed = 1; seed <= 90; seed += 1) {
     const disk = rememberedFrom(fakeIo());
     writeAtomic("/store/room/a-record.json", "a record", { ...disk, durable: true }, false);
+    writeAtomic("/store/room/another.json", "another", { ...disk, durable: ALWAYS }, false);
     writeSurely("/store/store.json", "what it is", disk);
     const left = powerCut(disk, seed);
     found.surely.add(left.read("/store/store.json"));
     found.record.add(left.read("/store/room/a-record.json"));
+    found.always.add(left.read("/store/room/another.json"));
   }
-  assert.deepEqual([found.surely, found.record], [new Set([null, "what it is"]), new Set([null, "", "\0".repeat(8), "a record"])]);
+  assert.deepEqual(found, { surely: new Set([null, "what it is"]), record: new Set([null, "", "\0".repeat(8), "a record"]), always: new Set([null, "another"]) });
+});
+
+test("whoever makes sure of what was done has it, whenever the power goes: what a file holds, what was put in a folder and what was taken out of it; of what is not there it asks nothing", () => {
+  for (let seed = 1; seed <= 90; seed += 1) {
+    const disk = fakeIo();
+    disk.write("/room/records/old.json", "a record that goes");
+    disk.write("/room/journal/laptop.jsonl", "{}\n");
+    rememberedFrom(disk);
+    disk.removeFile("/room/records/old.json");
+    disk.append("/room/journal/laptop.jsonl", "it went\n");
+    writeAtomic("/room/records/new.json", "a record that comes", { ...disk, durable: ALWAYS }, false);
+    madeSure(disk, ["/room/records", "/room/journal/laptop.jsonl", "/room/never-made"]);
+    const left = powerCut(disk, seed);
+    assert.deepEqual([left.list("/room/records"), left.read("/room/records/new.json"), left.read("/room/journal/laptop.jsonl")], [["new.json"], "a record that comes", "{}\nit went\n"], `seed ${seed}`);
+  }
 });
 
 test("one that takes the place of another is whole whenever the power goes, the old one or the new", () => {

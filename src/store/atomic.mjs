@@ -20,7 +20,8 @@
 // What an import takes the place of, nothing derives again (ADR 0066). There the new
 // text is on the disk itself before it has the old one's name, so whenever the power
 // goes one of the two is there whole. A record nothing stood under takes nobody's
-// place, and waits for nothing.
+// place, and waits for nothing -- unless the io is durable `ALWAYS`, as whoever takes
+// an import back asks: of what it puts back there is no other.
 import { dirname } from "node:path";
 import { Blocked, Refused } from "../errors.mjs";
 
@@ -32,7 +33,9 @@ export const BAK = ".bak";
 // No bytes at all, or as many zeros as it was to have: which of the two is the file system's.
 export const blank = (text) => !/[^\0\s]/.test(text ?? "");
 
-export const writeAtomic = (file, text, io, keepBackup = true) => published(file, text, io, { keepBackup, surely: io.durable && io.exists(file) });
+export const ALWAYS = "always";
+
+export const writeAtomic = (file, text, io, keepBackup = true) => published(file, text, io, { keepBackup, surely: io.durable === ALWAYS || (io.durable && io.exists(file)) });
 
 // What a whole store is found by: which project a checkout is, and what the store says it is. Whatever else is written
 // rests on these two and none of it can say them again, and with nothing in one of them every command refuses the store.
@@ -42,6 +45,10 @@ export function writeSurely(file, text, io) {
   io.flush(dirname(file));
   return file;
 }
+
+// Whatever was done to these is on the disk itself when this returns, whoever did it: what a file holds, and which names a
+// folder does. So a record that was removed is gone for certain once its folder is made sure of.
+export const madeSure = (io, paths) => paths.filter((p) => io.exists(p)).forEach((p) => io.flush(p));
 
 // The name a text has before it has its file's. Nobody but this process ever writes, reads or removes it.
 const temporaryOf = (file, io) => `${file}.tmp-${io.pid}`;

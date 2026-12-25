@@ -225,9 +225,9 @@ Several things about it were wrong at first, and independent readings found most
   lesson that has been forgotten since, leave an empty place too, and there nothing comes back. Which of the two it is
   was inferred at first, from a time and from whose package a version had come out of, and both were wrong in some
   order. So an import notes beside each record how far such decisions had come, the number of versions a playbook has
-  been given and how often a lesson was forgotten, and nothing is put back where that has moved. What nobody can tell
-  apart is a file deleted by hand after a rollback was over from one the power took with it: that rollback, run once
-  more, puts the record back.
+  been given and how often a lesson was forgotten, and nothing is put back where that has moved. A rollback that is over
+  and is run once more still makes what it says so, because a session that had lost its turn may have written one record
+  after it was: so one it had put back, and somebody has deleted by hand since, is put back again.
 - **One at a time.** While an import or a rollback is not over, no other begins: with two of them half done nothing can
   say which had left a record the way it is, as a database recovers what was cut short before it takes the next. Seeing
   that and beginning are one turn under the lock, because somebody else began between them when they were two.
@@ -310,6 +310,12 @@ the text of new files, in no order. So:
   before it did: its line, or the very name of the transfer, is there to be read, and would be gone with the power, while
   what was written on the strength of it stands, and is no transfer's (`madeSure`, `src/transfer/room.mjs`; `emptied`,
   `src/skill-factory/lifecycle.mjs`);
+- that an import was *taken back* is said once that is so on the disk: the folders its records went out of, what an owner
+  keeps a journal of, and each record that was put back, whichever session did it (`madeSure`, `src/transfer/providers.mjs`).
+  Those are a dozen or two flushes however many records went. For a while that line was flushed and what it says was not:
+  a power cut brought a record back, nobody looks again at what is over, and whoever then imported the same file and took
+  that back was told of the record that somebody here had changed it. Found by drawing histories by lot, once in a hundred
+  of them; cut on purpose right after a rollback, in more than half;
 - a record's file with nothing in it is no record, in every room where a record is one file, and nothing to refuse over
   (`blank`, `src/store/atomic.mjs`). Nor is what a room keeps of its last scan;
 - what a whole store is found by is there with all it holds or not at all: the small file that says which project a

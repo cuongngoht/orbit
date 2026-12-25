@@ -11,6 +11,7 @@ import { replayed } from "../../src/knowledge/replay.mjs";
 import { makeLesson } from "../../src/learn/lesson.mjs";
 import { promote } from "../../src/learn/promote.mjs";
 import { accountOf } from "../../src/transfer/account.mjs";
+import { ALWAYS } from "../../src/store/atomic.mjs";
 import { importedBy, takenBackBy } from "../../src/transfer/apply.mjs";
 import { outcomesOf, stageOf } from "../../src/transfer/journal.mjs";
 import { GOOD, manifestFor } from "./playbook.mjs";
@@ -159,7 +160,7 @@ export function cutAtItsEnd(disk, run) {
 
 export const stagesIn = (io) => ((t) => t.list().map((id) => stageOf(t.fold(id)).name))(ownersOn(io).t);
 
-export const takenBack = (io, id) => ((owners) => takenBackBy(owners.t, owners.providers, id, "terminal"))(ownersOn(io));
+export const takenBack = (io, id) => ((owners) => takenBackBy(owners.t, owners.providers, id, "terminal"))(ownersOn(io, { durable: ALWAYS }));
 
 // Where a journal, played again from its first line, does not end where its store does: the ids it is about.
 export function astray(io) {

@@ -1,4 +1,4 @@
-import { sep } from "node:path";
+import { dirname, sep } from "node:path";
 // The filesystem the lesson store talks through, in memory -- and able to fail
 // on demand.
 //
@@ -53,7 +53,8 @@ const api = (files, dirs, notes, state, opts) => ({
 
 const reading = (files, dirs, state, opts) => ({
   // A directory is there once anything is in it, whether or not anybody made it by name: writing a file makes its own.
-  exists: (p) => files.has(p) || dirs.has(p) || holds(files, p),
+  // And it stays when the last thing in it has gone (`emptied`).
+  exists: (p) => isThere(files, dirs, p),
   read: (p) => files.get(p) ?? null,
   // When it was last written on this clock -- or now, for one a test put there by hand and gave no time.
   mtime: (p) => (dirs.has(p) || files.has(p) ? (opts.mtimes?.[p] ?? state.mtimes.get(p) ?? state.nowMs) : null),
@@ -66,8 +67,10 @@ const reading = (files, dirs, state, opts) => ({
   kind: (p) => ((opts.symlinks ?? []).includes(p) ? "symlink" : files.has(p) ? "file" : dirs.has(p) ? "dir" : null),
 });
 
-function holds(files, p) {
-  for (const f of files.keys()) if (under(f, p)) return true;
+const isThere = (files, dirs, p) => files.has(p) || dirs.has(p) || holds(files, p) || holds(dirs, p);
+
+function holds(names, p) {
+  for (const f of names.keys()) if (under(f, p)) return true;
   return false;
 }
 
@@ -128,11 +131,13 @@ const mutating = (files, dirs, state, write) => ({
   copy: (a, b) => write(b, files.get(a) ?? ""),
   rename: (a, b) => moved(files, dirs, state, a, b),
   remove: (p) => dropped(files, dirs, p),
-  removeFile: (p) => files.delete(p),
+  removeFile: (p) => void (files.delete(p) && emptied(dirs, p)),
 });
 
+const emptied = (dirs, p) => dirs.add(dirname(p));
+
 function there(files, dirs, p) {
-  if (!files.has(p) && !dirs.has(p) && !holds(files, p)) throw Object.assign(new Error("ENOENT"), { code: "ENOENT" });
+  if (!isThere(files, dirs, p)) throw Object.assign(new Error("ENOENT"), { code: "ENOENT" });
 }
 
 function made(dirs, state, p) {
@@ -156,6 +161,7 @@ function moved(files, dirs, state, a, b) {
   if (dirs.has(a) && dirs.has(b)) throw Object.assign(new Error("ENOTEMPTY"), { code: "ENOTEMPTY" });
   for (const d of names) movedDir(dirs, d, b + d.slice(a.length));
   for (const f of inside) movedKey(files, f, b + f.slice(a.length));
+  emptied(dirs, a);
 }
 
 function movedKey(map, from, to) {
@@ -169,6 +175,7 @@ function movedDir(dirs, from, to) {
 }
 
 function dropped(files, dirs, p) {
-  dirs.delete(p);
-  for (const f of [...files.keys()]) if (under(f, p)) files.delete(f);
+  if (!isThere(files, dirs, p)) return;
+  for (const names of [files, dirs]) for (const name of [...names.keys()]) if (under(name, p)) names.delete(name);
+  emptied(dirs, p);
 }

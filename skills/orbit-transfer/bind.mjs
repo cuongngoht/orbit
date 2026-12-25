@@ -4,8 +4,10 @@
 //
 //   transferWorld(env, { cwd, pluginRoot, nativeFactory, door, actor }) -> the `world` src/transfer/index.mjs names
 //
-// Two bindings, and a preview gets the one that cannot write: reading a damaged record otherwise logs that it was read.
-// Neither gets a git that can reach a network (`offline`): a package names commits this checkout may not have.
+// Three bindings. A preview gets the one that cannot write: reading a damaged record otherwise logs that it was read. And a
+// rollback the one that waits for the disk with every record it writes, where an import waits only with those that take the
+// place of another (src/store/atomic.mjs).
+// None gets a git that can reach a network (`offline`): a package names commits this checkout may not have.
 // Whatever a command does not ask for is not built -- `history` loads no extension, and `export` no registry.
 import { homedir, hostname, userInfo } from "node:os";
 import { basename, resolve } from "node:path";
@@ -34,6 +36,7 @@ import { createContext } from "../../src/run/context.mjs";
 import { runtimeProject } from "../../src/runtime/context.mjs";
 import { createGeneratedSkills } from "../../src/skill-factory/store.mjs";
 import { playbookTransfer } from "../../src/skill-factory/transfer.mjs";
+import { ALWAYS } from "../../src/store/atomic.mjs";
 import { damageHeard, readOnlyIo } from "../../src/store/guard.mjs";
 import { realIo } from "../../src/store/io.mjs";
 import { watched } from "../../src/transfer/apply.mjs";
@@ -60,7 +63,7 @@ export function transferWorld(env, opts) {
   const { paths, away } = checkoutAt(env, opts.cwd);
   const c = { env, opts, paths, exec: offline(env), readable: readOnlyIo(diskOf()) };
   c.shipped = lazy(() => contractOf(c, null).shipped.provides);
-  return { here: paths && hereOf(paths, (root, args) => gitValue(root, args, c.exec)), away, reads: () => bound(c, true), writes: () => bound(c, false), files: diskOf(), at: (path) => resolve(opts.cwd, fromHome(path)), stores: storesOf(env, paths), ships: (capability) => c.shipped().has(capability), door: opts.door, actor: opts.actor, now, engine: engineVersion() };
+  return { here: paths && hereOf(paths, (root, args) => gitValue(root, args, c.exec)), away, reads: () => bound(c, false), writes: () => bound(c, true), undoes: () => bound(c, ALWAYS), files: diskOf(), at: (path) => resolve(opts.cwd, fromHome(path)), stores: storesOf(env, paths), ships: (capability) => c.shipped().has(capability), door: opts.door, actor: opts.actor, now, engine: engineVersion() };
 }
 
 // A shell reads `~` where a word begins, and leaves it alone behind `--output=`.
@@ -137,9 +140,9 @@ async function loaded(c) {
 
 // The watch begins before anything of the store is read, and what was declared is read each time: an import brings words
 // for relations too, and a claim means what they say.
-async function bound(c, preview) {
+async function bound(c, durable) {
   const [meanwhile, p, damage] = [watched(createTransfers(c.paths.storeRoot, c.readable)), await loaded(c), damageHeard()];
-  const deps = { source: p.source, ...(preview ? { io: readOnlyIo(diskOf(), damage.note) } : { durable: true, strict: true, heard: damage.note }) };
+  const deps = { source: p.source, ...(durable ? { durable, strict: true, heard: damage.note } : { io: readOnlyIo(diskOf(), damage.note) }) };
   const ctx = knowledgeContext(p.base, c.env, deps);
   const others = { arch: architectureContext(p.base, c.env, deps), eng: engineeringContext(p.base, c.env, deps), learn: learnContext(p.base, c.env, deps).learn };
   return { providers: ownersOf(c, p, { ctx, ...others }), t: createTransfers(ctx.store.root, ctx.io), meanwhile, notes: damage.says, names: namesOf(c, p, others.learn) };

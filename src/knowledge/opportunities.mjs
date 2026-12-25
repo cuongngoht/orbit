@@ -184,14 +184,17 @@ export function bringIn(ctx, steps, run) {
 }
 
 function broughtIn(ctx, found, run) {
-  const still = found.filter((x) => revision(x.here) === x.step.before);
+  const still = found.filter((x) => revision(x.here) === x.step.before && !unreadIn(ctx, x));
   const written = new Set(settle(ctx, still.map((x) => broughtOver(x.here, x.step, run))).written);
   return found.map(({ step }) => (written.has(step.id) ? { id: step.id, after: revision(ctx.know.opportunity(step.id)) } : { id: step.id, kept: MOVED }));
 }
 
+// Where one nobody can read stands there is no gap, and no place for one either.
+const unreadIn = (ctx, { here, step }) => here === null && ctx.know.damagedOpportunity(step.id);
+
 // And taken back, only while it is what that import left (src/portable.mjs).
 export function takeBack(ctx, steps, still) {
-  return ctx.know.transact(() => steps.map((s) => leftAlone(ctx.know.opportunity(s.id), s, VOLATILE) ?? putBack(ctx, s)), still);
+  return ctx.know.transact(() => steps.map((s) => leftAlone(ctx.know.opportunity(s.id), s, VOLATILE, () => ctx.know.damagedOpportunity(s.id)) ?? putBack(ctx, s)), still);
 }
 
 function putBack(ctx, { id, image }) {

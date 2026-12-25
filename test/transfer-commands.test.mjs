@@ -300,16 +300,22 @@ test("24: more than one package may hold is not written, and the refusal says ho
   assert.equal(bytes(disk), was);
 });
 
-test("what nobody could read is said on every look, because no file of it can leave", async () => {
-  const disk = taught();
-  disk.write(`${ownersOn(disk).arch.paths.facts}/arch-module-00000000.json`, "{ torn");
-  for (const words of [["list"], ["export", "--all"]]) {
-    const { answer, says } = await asked(commandWorld(disk), ...words);
-    assert.equal(answer.unreadable.length, 1, words[0]);
-    assert.match(says, /DAMAGED +arch-module-00000000\.json is not in the shape this tool writes/);
+test("what nobody could read is said on every look, because no file of it can leave, and one of it in any room stops nothing", async () => {
+  const [arch, know, eng, learn] = ((o) => [o.arch.paths.facts, o.know.paths, o.eng.paths.facts, o.learn.paths.lessons])(ownersOn(diskOf()));
+  for (const file of [`${arch}/arch-module-00000000.json`, `${know.claims}/k-000000000000.json`, `${know.opportunities}/opp-000000000000.json`, `${eng}/eng-convention-00000000.json`, `${learn}/saw-000000.md`]) {
+    const [disk, name] = [taught(), file.split("/").at(-1)];
+    disk.write(file, "{ torn");
+    given(disk);
+    const said = new RegExp(`DAMAGED +${name.replace(".", "\\.")} is not `);
+    for (const words of [["list"], ["export", "--all"], ["import", FILE]]) {
+      const { answer, says } = await asked(commandWorld(disk), ...words);
+      assert.equal(answer.unreadable?.length ?? 1, 1, `${name}: ${words[0]}`);
+      assert.match(says, said, `${name}: ${words[0]}`);
+    }
+    const { answer: { transfer } } = await asked(commandWorld(disk), "import", FILE, "--apply");
+    assert.equal((await asked(commandWorld(disk), "rollback", transfer.id)).answer.stage, "ROLLED_BACK", name);
+    assert.equal(disk.read(file), "{ torn", name);
   }
-  given(disk);
-  assert.match((await asked(commandWorld(disk), "import", FILE)).says, /DAMAGED +arch-module-00000000/);
 });
 
 test("a category or a playbook nobody has is refused, and never answered with an empty file", async () => {

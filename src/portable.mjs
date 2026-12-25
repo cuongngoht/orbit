@@ -102,13 +102,15 @@ const RIVALS = [
 
 export const rivalOf = (here, there) => RIVALS.find((r) => r.when(here, there));
 
+export const UNREADABLE_HERE = "what is kept here under its name cannot be read, so it is left exactly as it is and nothing is written over it";
+
 // One incoming record against what is here, in the one order every owner of facts asks it. `x` is
 //   { damaged: what is kept here under its name cannot be read · missing: the paths it cites that this repository does
 //     not track · held: something here is about the same thing ·
 //     same: and says the same · imported: and is itself an import nobody confirmed · decided: and is what a person here
 //     decided · here, there: how fresh each reads }
 const WEIGHED = [
-  { state: "INCOMPATIBLE", when: (x) => x.damaged === true, says: () => "what is kept here under its name cannot be read, so it is left exactly as it is and nothing is written over it" },
+  { state: "INCOMPATIBLE", when: (x) => x.damaged === true, says: () => UNREADABLE_HERE },
   { state: "MISSING_EVIDENCE", when: (x) => x.missing.length > 0, says: (x) => `it cites ${listed(x.missing)}, which this repository does not track` },
   { state: "STALE", when: (x) => !x.held && x.there === "stale", says: () => "what it was read from has changed here since, so it will read as stale until something re-reads it" },
   { state: "NEW", when: (x) => !x.held && x.there === "fresh", says: () => "the files it was read from are the same here" },

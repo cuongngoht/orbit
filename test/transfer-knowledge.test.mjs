@@ -401,12 +401,9 @@ test("a preview reads the room, the tree and the resolver once each, however man
 test("a room that would not hold them all says so before the first is written", () => {
   const b = computer({ host: "laptop-z" });
   const plan = planFor(b.providers, sent(packed(computer({ claims: [PLACED, MADE] }).providers)));
-  for (const held of [0, MAX_CLAIMS - 2]) {
-    b.know.count = () => held;
-    assert.deepEqual(overfull(b.providers, plan), [], "and one they just fill holds them");
-  }
-  b.know.count = () => MAX_CLAIMS - 1;
-  assert.deepEqual(overfull(b.providers, plan).map((x) => [x.category, x.held, x.adds, x.most]), [["knowledge", MAX_CLAIMS - 1, 2, MAX_CLAIMS]]);
+  const holding = (held) => overfull(providersOf(knowledgeTransfers({ ...b, know: { ...b.know, count: () => held } })), plan);
+  for (const held of [0, MAX_CLAIMS - 2]) assert.deepEqual(holding(held), [], "and one they just fill holds them");
+  assert.deepEqual(holding(MAX_CLAIMS - 1).map((x) => [x.category, x.held, x.adds, x.most]), [["knowledge", MAX_CLAIMS - 1, 2, MAX_CLAIMS]]);
 });
 
 // ---- what a relation means ---------------------------------------------------------------------------------------------
@@ -665,6 +662,60 @@ test("35: and a gap another import told of is left to that import", () => {
   assert.deepEqual(b.know.opportunity(STOCK), was);
   assert.equal(gaps.undo().every((r) => r.reverted), true);
   assert.equal(b.know.opportunity(STOCK), null);
+});
+
+// What a gap's file may hold that no gap is: cut short, of another shape or another schema, nameless, somebody else's, with
+// no needs or with one that is none.
+const NO_GAP = ["{ torn", "null", "[]", ...[{ schema: 9, id: STOCK, needs: [] }, { schema: 1, needs: [] }, { schema: 1, id: opportunityId("order.view.read"), needs: [] }, { schema: 1, id: STOCK }, { schema: 1, id: STOCK, needs: [null] }].map((doc) => JSON.stringify(doc))];
+
+const gapFile = (c) => join(c.know.paths.opportunities, `${STOCK}.json`);
+
+test("a damaged gap stops nothing that is not about it: every other record leaves and arrives, and taking an import back that never touched it ends", () => {
+  const doc = sent(packed(withGap({ claims: [PLACED] }, [gapOf(), gapOf([need({ capability: "order.view.read" })])]).providers));
+  for (const text of NO_GAP) {
+    const b = withGap({ host: "laptop-z" }, [gapOf([need({ capability: "till.view.read" })])]);
+    b.io.write(gapFile(b), text);
+    assert.deepEqual(packed(b.providers).categories.gaps.entries.map((e) => e.value.capability), ["till.view.read"], text);
+    assert.deepEqual([...new Set(b.io.notes.map((n) => n.say))], [`${STOCK}.json is not a gap this engine can read — it is left exactly as it is`], text);
+    for (const strategy of ["preserve-local", "merge", "replace"]) {
+      const { plan, undo } = brought(b.providers, doc, { strategy });
+      assert.deepEqual(rowsOf(plan, "gaps").map((r) => [r.id, r.state, r.action]).sort(), [[STOCK, "INCOMPATIBLE", null], [opportunityId("order.view.read"), "NEW", "add"]].sort(), `${strategy}: ${text}`);
+      assert.match(rowsOf(plan, "gaps").find((r) => r.id === STOCK).says, /cannot be read, so it is left exactly as it is/);
+      assert.equal(b.know.all().length, 1);
+      assert.equal(undo().every((r) => r.reverted), true, `${strategy}: ${text}`);
+      assert.deepEqual([b.io.read(gapFile(b)), b.know.all()], [text, []], strategy);
+    }
+  }
+  const b = withGap({ host: "laptop-z" }, [gapOf([need({ capability: "till.view.read" })])]);
+  b.io.write(gapFile(b), "");
+  assert.deepEqual([packed(b.providers).categories.gaps.entries.length, b.io.notes], [1, []], "one with nothing in it is no gap, and nothing to tell anybody of");
+});
+
+test("a gap damaged since the look is written over by no import, and by no rollback either", () => {
+  const doc = sent(packed(withGap({ claims: [PLACED] }).providers));
+  const steps = (c) => rowsOf(planFor(c.providers, doc), "gaps").map((r) => ({ ...r, ...doc.categories.gaps.entries.find((e) => e.id === r.id) }));
+  const by = { package: doc.packageId, operation: "trf-000000000000", now: NOW };
+  for (const text of NO_GAP) {
+    const b = computer({ host: "laptop-z" });
+    const gaps = b.providers.find((p) => p.category === "gaps");
+    const planned = steps(b);
+    b.io.write(gapFile(b), text);
+    assert.deepEqual([gaps.apply(planned, by), b.io.read(gapFile(b))], [[{ id: STOCK, kept: "what stands here is no longer what this was planned on" }], text]);
+    const [now] = gaps.verify(planned, by);
+    assert.deepEqual([now.stands, now.revision === null], [false, false], "and what stands there is neither the package's nor nothing");
+    b.io.removeFile(gapFile(b));
+    const { undo } = brought(b.providers, doc);
+    b.io.write(gapFile(b), text);
+    assert.match(undo().find((r) => r.id === STOCK).kept, /cannot be read, so it is left exactly as it is/);
+    assert.equal(b.io.read(gapFile(b)), text);
+  }
+});
+
+test("a command that is about the gaps refuses the room a damaged one is in, as it always has", () => {
+  const b = withGap({ host: "laptop-z" });
+  b.io.write(gapFile(b), "{ torn");
+  assert.throws(() => b.know.opportunities(), /corrupt Orbit state/);
+  assert.throws(() => b.know.opportunity(STOCK), /corrupt Orbit state/);
 });
 
 test("every gap is asked about, past the number the resolver answers at a time", () => {

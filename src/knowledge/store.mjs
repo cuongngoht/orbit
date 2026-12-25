@@ -22,13 +22,13 @@
 // The organisation's room sits beside the projects under the store base and is
 // only ever READ here. Nothing in this file writes into a repository.
 import { Refused } from "../errors.mjs";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import { inTurn } from "../memory/journal.mjs";
 import { blank, writeAtomic } from "../store/atomic.mjs";
 import { readState, writeState } from "../store/control.mjs";
 import { appendLine, bytesIn } from "../store/lines.mjs";
 import { turnsIn } from "../store/lock.mjs";
-import { CLAIM_VERSION, emptyModel, usableModel } from "./model.mjs";
+import { CLAIM_VERSION, emptyModel, isObject, usableModel } from "./model.mjs";
 
 export const DIR = "knowledge";
 export const OPPORTUNITY_SCHEMA = 1;
@@ -133,9 +133,14 @@ function readLines(c, dir, counted) {
 
 const opportunityFile = (c, id) => join(c.paths.opportunities, `${id}.json`);
 
+const opportunityNames = (c) => c.io.list(c.paths.opportunities).filter((n) => n.endsWith(".json")).sort();
+
 const opportunityApi = (c) => ({
-  opportunities: () => c.io.list(c.paths.opportunities).filter((n) => n.endsWith(".json")).sort().map((n) => opportunityIn(c, join(c.paths.opportunities, n))).filter(Boolean),
+  opportunities: () => opportunityNames(c).map((n) => opportunityIn(c, join(c.paths.opportunities, n))).filter(Boolean),
   opportunity: (id) => opportunityIn(c, opportunityFile(c, id)),
+  // Of one look, as src/store/fact-room.mjs says why.
+  damagedOpportunity: (id) => ((text) => !blank(text) && gapIn(text, id) === null)(c.io.read(opportunityFile(c, id))),
+  legible: { opportunities: () => opportunityNames(c).map((n) => legibleIn(c, n)).filter(Boolean), opportunity: (id) => legibleIn(c, `${id}.json`) },
   saveOpportunity: (doc) => savedOpportunity(c, opportunityFile(c, doc.id), doc),
   removeOpportunity: (id) => c.io.removeFile(opportunityFile(c, id)),
   vocabularyDir: () => c.paths.vocabulary,
@@ -148,6 +153,17 @@ function opportunityIn(c, file) {
   const doc = readState(c.io, file, {}, OPPORTUNITY_SCHEMA);
   return doc.id && !doc.unreadable ? doc : null;
 }
+
+// The same room (`legible`) for whoever is about much else than its gaps, and whom one damaged file may not stop: a
+// transfer. There one is what every other record of this store is that nobody can read -- said, and left as it is.
+function legibleIn(c, name) {
+  const text = c.io.read(join(c.paths.opportunities, name));
+  const gap = gapIn(text, basename(name, ".json"));
+  if (!gap && !blank(text)) c.io.note({ kind: "unreadable-gap", say: `${name} is not a gap this engine can read — it is left exactly as it is` });
+  return gap;
+}
+
+const gapIn = (text, id) => ((doc) => (doc?.schema === OPPORTUNITY_SCHEMA && doc.id === id && Array.isArray(doc.needs) && doc.needs.every(isObject) ? doc : null))(parsed(text));
 
 function savedOpportunity(c, file, doc) {
   if (c.io.exists(file) && blank(c.io.read(file))) c.io.removeFile(file);

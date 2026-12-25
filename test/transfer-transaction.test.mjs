@@ -527,11 +527,11 @@ test("36: a record the import had left alone, and that is gone since, is no matt
   assert.ok(met.length > 0 && met.every((fact) => fact === null), JSON.stringify(met));
 });
 
-// A room that keeps a journal of its own puts such a record right from that, and one that will answer nothing while a
-// file in it is damaged answers a rollback nothing either.
+// A room that keeps a journal of its own puts such a record right from that before anything else is done in it, as it
+// does whenever something is recorded here.
 const MENDS = ["claims", "engineering/facts"];
 
-test("36: a record nobody can read is left to the last byte when the import is taken back, and said to be, whether anything stood there before or not", () => {
+test("36: a record nobody can read is left to the last byte when the import is taken back, and said to be, whether anything stood there before or not -- where no journal of its owner's says what it was", () => {
   const { before, disk, id, files } = replacedWhole();
   for (const file of files) {
     const x = copyOf(disk);
@@ -539,9 +539,7 @@ test("36: a record nobody can read is left to the last byte when the import is t
     const { error } = survived(() => takenBack(x, id));
     const [room, why] = [file.match(A_RECORD)[1], reasonsLeft(x, id)];
     if (MENDS.includes(room)) assert.deepEqual([error, stands(x), why], [undefined, stands(before), []], file);
-    else assert.equal(x.read(file), "{ not json", file);
-    if (room === "opportunities") assert.match(error.message, /corrupt Orbit state/, file);
-    if (!MENDS.includes(room) && room !== "opportunities") assert.deepEqual([error, why.length, /cannot be read, so it is left exactly as it is/.test(why[0])], [undefined, 1, true], `${file}: ${why}`);
+    else assert.deepEqual([error, x.read(file), why.length, /cannot be read, so it is left exactly as it is/.test(why[0])], [undefined, "{ not json", 1, true], `${file}: ${why}`);
     if (!MENDS.includes(room)) continue;
     const bare = copyOf(disk);
     bare.write(file, "{ not json");
@@ -562,8 +560,8 @@ test("36: what nobody can read is told from what is not there by every owner tha
     lost.removeFile(file);
     hurt.write(file, "{ not json");
     assert.deepEqual(told(lost, one).value, { id: one.step.id, revision: null, stands: false }, file);
-    const { value, error } = told(hurt, one);
-    assert.ok(error ? /corrupt Orbit state/.test(error.message) : value.revision !== null && value.stands === false, `${file}: ${JSON.stringify(value)}`);
+    const { value } = told(hurt, one);
+    assert.ok(value.revision !== null && value.stands === false, `${file}: ${JSON.stringify(value)}`);
   }
 });
 

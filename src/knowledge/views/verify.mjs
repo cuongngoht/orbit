@@ -43,8 +43,12 @@ export function verify(ctx, args) {
   const run = runOf(ctx, args, g.ask);
   const found = derive(g.claims, g.ask, ctx.parts, measured(ctx, g.stored));
   const resolution = resolved(found.needs, ctx.effective());
-  return ctx.know.transact(() => reported(ctx, planned(ctx, { ...run, subjects: found.subjects }, found, resolution), args));
+  return ctx.know.transact(() => reported(ctx, planned(ctx, { ...run, ...lookedAt(found, resolution) }, found, resolution), args));
 }
+
+// What a run may speak of: the subjects it started from, whether it came to the end of them, and what it derived and asked
+// nobody about.
+const lookedAt = (found, { skipped }) => ({ subjects: found.subjects, cut: found.cut, unasked: [...found.unasked, ...skipped] });
 
 // Every opportunity this run touched, then the verdict on each one it derived a
 // need for -- and the ones worth asking, marked as asked in this session.

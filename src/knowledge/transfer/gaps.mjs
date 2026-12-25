@@ -15,8 +15,11 @@ import { ID, ROLES } from "../../extensions/knowledge-v1.mjs";
 import { inPieces } from "../../grouped.mjs";
 import { UNREADABLE_HERE, breaks, carriedOf, imagesOf, isImported, leastFirst, listed, originOf, standsAs } from "../../portable.mjs";
 import { contextFindings, isObject, whenOf } from "../model.mjs";
-import { MAX_NEEDS, MAX_OPPORTUNITIES, UNSETTLED, bringIn, broughtOver, isUnfounded, needKey, opportunityId, revision, takeBack, unfoundedWith, unmetBy } from "../opportunities.mjs";
+import { MAX_SUBJECTS, isRead } from "../derive.mjs";
+import { MAX_NEEDS, MAX_OPPORTUNITIES, UNSETTLED, bringIn, broughtOver, mayClose, needKey, opportunityId, revision, takeBack, unmetBy } from "../opportunities.mjs";
 import { MAX_CAPABILITIES, resolved } from "../verify.mjs";
+import { FOLLOWED } from "../vocab.mjs";
+import { meaningNow } from "./vocabulary.mjs";
 
 export function gapsTransfer(ctx) {
   return { category: "gaps", title: "Knowledge gaps", schemaVersion: 1, next: () => NEXT, reasons: REASONS, idOf: (value) => opportunityId(value.capability), ...leaving, ...arriving(ctx), list: () => ctx.know.opportunities().map(judged), bound: () => ({ most: MAX_OPPORTUNITIES, held: ctx.know.opportunities().length }) };
@@ -111,7 +114,7 @@ const arriving = (ctx) => ({
   verify: (steps, by) => steps.map((s) => stood(s, ctx.know, by)),
   revert: (steps, by) => takeBack(ctx, steps, by.still),
   madeSure: () => ctx.know.madeSure(),
-  closed: (name) => unfoundedWith(ctx.know.opportunities(), name).map((d) => ({ id: d.id, label: d.capability })),
+  foundSince: (gone) => foundSince(ctx, gone),
 });
 
 // What this machine's own resolver says about each capability, asked once whatever their number. It answers so many at a
@@ -123,16 +126,15 @@ function answeredHere(ctx, entries) {
 }
 
 // In order: whether what is kept here can be read at all, whether it is a gap HERE, then whether it is already settled here
-// -- by a person, or by this engine's own look at this project -- and only then what the two machines say differently. One
-// that is closed only because an import was taken back is settled by nobody, and is no more here than one nobody knows.
+// -- by a person, or by this engine's own look at this project -- and only then what the two machines say differently.
 const WEIGHED = [
   { state: "INCOMPATIBLE", when: (x) => x.damaged, says: () => UNREADABLE_HERE },
   { state: "POLICY_BLOCKED", when: (x) => x.answer.outcome === "decision", says: () => "a policy on this machine blocks what could provide it, and that is a person's to change" },
   { state: "LOCAL_NEWER", when: (x) => x.answer.met, says: (x) => `it no longer applies: ${x.answer.provider.id} provides it here` },
-  { state: "LOCAL_NEWER", when: (x) => x.here && !UNSETTLED.includes(x.here.state) && !isUnfounded(x.here), says: (x) => `it is already settled here (${x.here.state}), and that stands` },
-  { state: "NEW", when: (x) => !x.here || isUnfounded(x.here), says: (x) => (x.answer.gap ? "nothing usable here provides it either" : "whether something here provides it could not be settled") },
-  { state: "IDENTICAL", when: (x) => !x.extra, says: () => "already known here, for the same reasons" },
-  { state: "INCOMING_NEWER", when: () => true, says: (x) => `already known here, and the package gives ${x.extra} reason(s) more` },
+  { state: "LOCAL_NEWER", when: (x) => x.here && !UNSETTLED.includes(x.here.state), says: (x) => `it is already settled here (${x.here.state}), and that stands` },
+  { state: "NEW", when: (x) => !x.here, says: (x) => (x.answer.gap ? "nothing usable here provides it either" : "whether something here provides it could not be settled") },
+  { state: "IDENTICAL", when: (x) => !x.extra, says: () => "already known here, and it would prove the same" },
+  { state: "INCOMING_NEWER", when: () => true, says: (x) => `already known here, and the package says ${x.extra} thing(s) more that it would prove` },
 ];
 
 function rowOf(e, know, answer) {
@@ -156,3 +158,25 @@ const landing = (step, by) => ({ ...step, origin: originOf(step.origin, by.packa
 const runOf = (by) => ({ at: by.now, reason: by.package, still: by.still });
 
 const stood = (step, know, by) => ((now) => ({ id: step.id, revision: now, stands: now === revision(broughtOver(step.image, landing(step, by), runOf(by))) }))(standsAs(revision(know.opportunity(step.id)), () => know.damagedOpportunity(step.id)));
+
+// ---- found here, by what is gone since ---------------------------------------------------------------------------------
+
+// A gap a run HERE has found is this machine's own record, whatever it was found by, and only a run settles one: it looks at
+// all there is (src/knowledge/opportunities.mjs `discovered`), and whoever takes something away sees no more than that. So a
+// rollback touches none of them, and names those that were found by what it took out, until a run has looked again.
+// `isGone(category, id)` answers what that was.
+function foundSince(ctx, isGone) {
+  const open = ctx.know.opportunities().filter((d) => mayClose(d) && !isImported(d));
+  const lost = open.map((d) => ({ ...d, needs: d.needs.filter((n) => n.because.some((id, i) => isLost(ctx, isGone, n, i))) })).filter((d) => d.needs.length);
+  return { records: lost.map((d) => ({ id: d.id, label: d.capability })), next: lost.length ? lookingAgain(lost) : null };
+}
+
+// The claim at one place of a need's way: it went, or whoever follows them reads its relation otherwise than it was read then.
+function isLost(ctx, isGone, need, i) {
+  const claim = ctx.know.find(need.because[i]);
+  if (!claim) return isGone("knowledge", need.because[i]);
+  return need.by === FOLLOWED && isGone("vocabulary", claim.relation) && !isRead(meaningNow(ctx, claim.relation)?.role, i === need.because.length - 1);
+}
+
+// As many subjects as one run starts from. Where there are more, this is asked again once it has looked at these.
+const lookingAgain = (lost) => ({ run: `node <engine>/cli/knowledge.mjs verify --subject=${[...new Set(lost.flatMap((d) => d.needs.map((n) => n.subject)))].slice(0, MAX_SUBJECTS).join(",")}`, says: "looks at them again, and closes what nothing here implies any more" });

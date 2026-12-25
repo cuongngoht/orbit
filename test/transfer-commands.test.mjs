@@ -912,30 +912,29 @@ test("35, 36: taking an import back says what went, and what stays because someb
   assert.doesNotMatch((await refusal(world, "status", "not an id; rm -rf ~")).says, /rm -rf/);
 });
 
-// Somebody who takes an import back is told of everything that is gone with it -- and that a gap found here meanwhile is
-// closed by that is nothing they could see in what the import wrote. It is asked of the gaps each time, so an account read
-// later names no gap that has been found again.
-test("35: what was found here for a reason the import had brought is named when that is taken back, for as long as it is closed", async () => {
+// Somebody who takes an import back is told what became of all it had brought -- and a gap found here meanwhile by a
+// reason that is gone with it is nothing they could see in that. It stays until a run looks again, so the account names
+// it, and the run: read off the gaps each time, so one that was looked at since is not named any more.
+test("35: what was found here for a reason the import had brought is named when that is taken back, until a run has looked again", async () => {
   const disk = diskOf();
   given(disk, [["knowledge", claim()]]);
   const world = commandWorld(disk);
   const { id } = (await asked(world, "import", FILE, "--apply")).answer.transfer;
   const needed = (capability) => ({ capability, outcome: "gap", gap: true, remedy: "prepare", needs: [{ capability, proves: { subject: "order.place" }, context: {}, conditional: false, tier: "carried", because: [claimId(claim())], session: false, by: "vocabulary" }] });
-  const found = (...capabilities) => ((o) => settle(o.world, discovered(o.know.opportunities(), capabilities.map(needed), { at: "2026-12-23T10:00:00.000Z", workflow: "cli", purpose: "development", subjects: [], context: {} })))(ownersOn(disk));
-  found("stock.view.read", "ledger.inspect");
-  assert.deepEqual((await asked(world, "status", id)).answer.closed, [], "while it is in force nothing is closed");
+  const looked = (...capabilities) => ((o) => settle(o.world, discovered(o.know.opportunities(), capabilities.map(needed), { at: "2026-12-23T10:00:00.000Z", workflow: "cli", purpose: "development", subjects: ["order.place"], context: {} })))(ownersOn(disk));
+  const since = async (transfer) => ((said) => [said.answer.foundSince.flatMap((c) => c.records.map((r) => r.label)).sort(), /FOUND SINCE/.test(said.says)])(await asked(world, "status", transfer));
+  looked("stock.view.read", "ledger.inspect");
+  assert.deepEqual(await since(id), [[], false], "while it is in force nothing is gone");
   const { answer, says } = await asked(world, "rollback", id);
   const [view, ledger] = ["stock.view.read", "ledger.inspect"].map((label) => ({ id: opportunityId(label), label }));
-  assert.deepEqual(answer.closed, [{ category: "gaps", title: "Knowledge gaps", records: [view, ledger].sort((a, b) => (a.id < b.id ? -1 : 1)) }]);
-  assert.match(says, /TAKEN BACK +Knowledge claims: 1, as before the import\nCLOSED +Knowledge gaps: 2, found here for reasons that are gone now: (stock\.view\.read, ledger\.inspect|ledger\.inspect, stock\.view\.read)$/);
+  assert.deepEqual(answer.foundSince, [{ category: "gaps", title: "Knowledge gaps", records: [view, ledger].sort((a, b) => (a.id < b.id ? -1 : 1)) }]);
+  assert.match(says, /TAKEN BACK +Knowledge claims: 1, as before the import\nFOUND SINCE +Knowledge gaps: 2, found here by what is gone now, and here until a run looks again: (stock\.view\.read, ledger\.inspect|ledger\.inspect, stock\.view\.read)\nNEXT +node <engine>\/cli\/knowledge\.mjs verify --subject=order\.place\n +looks at them again, and closes what nothing here implies any more$/);
   const again = (await asked(world, "import", FILE, "--apply")).answer.transfer;
-  assert.deepEqual([again.closed, (await asked(world, "status", again.id)).answer.closed], [[], []], "and one that is in force took nothing with it, whatever its package once did");
+  assert.deepEqual([again.foundSince, await since(again.id), await since(id)], [[], [[], false], [[], false]], "brought again, the reason stands again");
   await asked(world, "rollback", again.id);
-  found("ledger.inspect");
-  assert.deepEqual((await asked(world, "status", id)).answer.closed.map((c) => c.records), [[view]]);
-  found("stock.view.read");
-  const { answer: open, says: nothing } = await asked(world, "status", id);
-  assert.deepEqual([open.closed, /CLOSED/.test(nothing)], [[], false]);
+  for (const one of [id, again.id]) assert.deepEqual(await since(one), [["ledger.inspect", "stock.view.read"], true]);
+  looked();
+  for (const one of [id, again.id]) assert.deepEqual(await since(one), [[], false]);
 });
 
 test("35, 36: what somebody here forgot after the import is named as left alone when that is taken back, and not as still here", async () => {

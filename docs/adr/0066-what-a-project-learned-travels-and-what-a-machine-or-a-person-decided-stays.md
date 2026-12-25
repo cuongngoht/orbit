@@ -236,17 +236,20 @@ Several things about it were wrong at first, and independent readings found most
   every transfer did, a rollback that had never touched a gap among them; now a transfer reads what can be read
   (`legible`, `src/knowledge/store.mjs`). Knowledge and engineering are the exception to the first half: their rooms put
   such a file right from their own journal before anything else is done with that record, whoever is about to do it.
-- **What was read off an import goes with it.** Asking a question here writes down the gaps it finds, and one found off a
-  package's claims stayed when they were taken back: open for good, for a reason nobody could look up, about subjects no
-  claim was left to name. Two rules answer it. A gap a package told of is still the package's when a run here only finds
-  it again (`origin` on a gap means that its reasons are, word for word, what a package said). And a need that rests on a
-  claim which is gone goes too, and so does one that was found by following a claim through a relation nobody here
-  explains any more. With its last reason gone a gap closes by the engine's own existing move, `stale`, unless a person
-  has decided about it, and the account of the rollback names it: it was this machine's own, so nothing else would have.
-  Whether something else here implies it is not asked then, and `knowledge verify` opens it again where that is so.
-  One that closed for this alone was settled by nobody, so a package may bring it again, where one this machine has
-  looked at and found met stays closed (`isUnfounded`, `src/knowledge/opportunities.mjs`). Reasons two packages gave for
-  one gap are kept until the later one is taken back too, though the claims of the earlier are gone by then.
+- **What a run here found, a run here settles.** Asking a question here writes down the gaps it finds, and one may be found
+  off a package's claims, or by following a claim of this machine's own through a relation only a package explained. With
+  those taken back it is implied by nothing, or by something else. At first the rollback decided which, and closed it. Each
+  way of deciding was wrong somewhere: a need keeps one of the ways that lead to it, so a gap that another way still
+  implied was closed as implied by nothing; one that a person had opened again was closed over their word; one that was
+  found by what a REPLACED word had meant stayed open, and nobody said so. What implies a gap is worked out in one place
+  (`derive`, `src/knowledge/derive.mjs`), and what moves one is a run that has examined its subject (`discovered`,
+  `src/knowledge/opportunities.mjs`). Whoever takes something away has examined nothing. So a rollback leaves such a gap as
+  it is, and its account names it with the run that settles it, until one has looked again (`foundSince`,
+  `src/knowledge/transfer/gaps.mjs`). That run has to know where it did not look: past the bounds of its walk, of its needs
+  or of what it asks about, it closed gaps it had never come to, and leaves them now.
+  A gap a package told of is still the package's when a run here only finds it again (`origin` on a gap means that its
+  reasons are, word for word, what a package said), and goes with it. Reasons two packages gave for one gap are kept until
+  the later one is taken back too, though the claims of the earlier are gone by then.
 - **Whoever was held up is told before it writes.** A lock here is a lease: nobody can ask a session whether it is alive,
   so a lock older than a minute is taken for a dead one's and goes to the next. But a laptop that was closed goes on where
   it was, and so does a program that was stopped. An import that woke up had compared its records before it slept, and

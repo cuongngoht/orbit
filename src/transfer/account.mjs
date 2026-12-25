@@ -58,12 +58,14 @@ const ABOUT = {
 
 const NO_PLAN = "what it was going to do can no longer be read, so this is its journal's word alone: the records it began to write, by their ids";
 
+const isTakenBack = ({ stage }) => !stage.open && !stage.forward;
+
 // `looked`: whether a record its journal never speaks of was looked for in the store, and not there. Taking an import back
 // does that; until then the journal's word is all there is, and the end of a journal is what a power cut takes.
 function imported(ports, x) {
   const [{ first }, rows] = [x.fold, x.rows];
-  const came = becameOf(ports, x.fold, rows);
-  return { kind: "import", package: first.package, source: first.source, match: first.match, strategy: first.strategy, damaged: rows ? null : NO_PLAN, looked: !x.stage.open && !x.stage.forward, compared: titled(ports.providers, first.counts), came, along: takenAlong(x.fold), ...(x.stage.forward ? newsOf(ports.providers, came, rows ?? []) : goneWith(ports.providers, first.package)), next: nextOf(ports, x, came), ...unreadIn(ports) };
+  const [came, since] = [becameOf(ports, x.fold, rows), isTakenBack(x) ? foundSince(ports.providers, x.fold) : []];
+  return { kind: "import", package: first.package, source: first.source, match: first.match, strategy: first.strategy, damaged: rows ? null : NO_PLAN, looked: isTakenBack(x), compared: titled(ports.providers, first.counts), came, along: takenAlong(x.fold), foundSince: since.map(({ next: _next, ...s }) => s), ...(x.stage.forward ? newsOf(ports.providers, came, rows ?? []) : NO_NEWS), next: [...nextOf(ports, x, came), ...since.map((s) => s.next)], ...unreadIn(ports) };
 }
 
 // What its owners could not read as they were asked: said last, when each of them has been.
@@ -71,10 +73,17 @@ const unreadIn = ({ notes = [] }) => ({ unreadable: [...new Set(notes)] });
 
 // What its drafts still wait for, and what it wrote nothing of though nothing here said it: once it is taken back, or is
 // being, none of that is news of it any more.
-const newsOf = (providers, came, rows) => ({ drafts: waitingIn(providers, came), review: forReview(rows).map(shownRow), stands: passedOver(rows).map(shownRow), closed: [] });
+const newsOf = (providers, came, rows) => ({ drafts: waitingIn(providers, came), review: forReview(rows).map(shownRow), stands: passedOver(rows).map(shownRow) });
 
-// What was found here and rested on it is news then, where its owner has closed that too.
-const goneWith = (providers, name) => ({ drafts: [], review: [], stands: [], closed: providers.filter((p) => p.closed).map((p) => ({ category: p.category, title: p.title, records: p.closed(name) })).filter((c) => c.records.length) });
+const NO_NEWS = Object.freeze({ drafts: [], review: [], stands: [] });
+
+// What a run here has found by what is gone now. That is this machine's own and no part of what the import wrote: its owner
+// names it, with the line that settles it, for as long as nobody has run that.
+function foundSince(providers, fold) {
+  const outcomes = outcomesOf(fold);
+  const isGone = (category, id) => outcomes.get(category)?.get(id)?.reverted === true;
+  return providers.filter((p) => p.foundSince).map((p) => ({ category: p.category, title: p.title, ...p.foundSince(isGone) })).filter((s) => s.records.length);
+}
 
 const titleIn = (providers, category) => providers.find((p) => p.category === category)?.title ?? category;
 

@@ -52,6 +52,9 @@ export const opportunityId = (capability) => `opp-${short(String(capability), 12
 
 const allowed = (state, action) => TRANSITIONS.some((t) => t.action === action && t.from.includes(state));
 
+// One a run may still close, for want of anything that implies it.
+export const mayClose = (doc) => allowed(doc.state, "stale");
+
 // Only what does not rest on a host's hint may ever be kept.
 const persistable = (result) => result.needs.filter((n) => !n.session);
 
@@ -62,11 +65,15 @@ const entry = (run, action, by, reason) => ({ at: run.at, action, by, ...(run.wo
 const historyOf = (doc, line) => [...(doc.history ?? []), line].slice(-MAX_HISTORY);
 
 // What this run did to each opportunity: one row per capability it resolved, and
-// the staling of any it examined the subjects of and no longer derived.
+// the staling of any it examined the subjects of and no longer derived. One that
+// hit a bound has not examined all there is: what it derived and asked nobody
+// about (`unasked`) is implied still, and a walk that was `cut` short proves
+// nothing gone.
 export function discovered(docs, results, run) {
   const byId = new Map(docs.map((d) => [d.id, d]));
   const touched = results.map((r) => movedBy(byId.get(opportunityId(r.capability)) ?? null, r, run)).filter(Boolean);
-  const unmentioned = docs.filter((d) => !results.some((r) => opportunityId(r.capability) === d.id)).map((d) => unexamined(d, run)).filter(Boolean);
+  const named = new Set([...results.map((r) => r.capability), ...(run.unasked ?? [])].map(opportunityId));
+  const unmentioned = run.cut ? [] : docs.filter((d) => !named.has(d.id)).map((d) => unexamined(d, run)).filter(Boolean);
   return [...touched, ...unmentioned];
 }
 
@@ -104,14 +111,12 @@ const reasonsOf = (needs) => needs.map((n) => canonicalJson(n)).sort().join("\n"
 
 const examined = (need, run) => (run.subjects ?? []).includes(need.subject) && applies(need.context, run.context ?? {}) !== "excluded";
 
-const unexamined = (doc, run) => without(doc, (n) => examined(n, run), entry(run, "stale", "engine"));
-
-// One whose needs have gone, or some of them: with none left nothing implies it, and `line` says so in its history.
-function without(doc, goes, line) {
-  const needs = (doc.needs ?? []).filter((n) => !goes(n));
+// One whose needs a run has examined and not derived again loses them, and with none left nothing implies it.
+function unexamined(doc, run) {
+  const needs = (doc.needs ?? []).filter((n) => !examined(n, run));
   if (needs.length === (doc.needs ?? []).length) return null;
-  const left = { ...reasoned(doc, needs), last: line.at };
-  return needs.length || !allowed(doc.state, "stale") ? left : { ...left, state: "stale", history: historyOf(doc, line) };
+  const left = { ...reasoned(doc, needs), last: run.at };
+  return needs.length || !mayClose(doc) ? left : { ...left, state: "stale", history: historyOf(doc, entry(run, "stale", "engine")) };
 }
 
 // A PERSON's decision, and nothing but: the engine's moves are refused here.
@@ -156,19 +161,15 @@ export const needKey = (n) => JSON.stringify([...PROVES.map((k) => n[k] ?? null)
 // The needs one that stands here has not met, as many as it still has room for.
 export const unmetBy = (doc, needs) => ((known) => needs.filter((n) => !known.has(needKey(n))).slice(0, MAX_NEEDS - known.size))(new Set(doc.needs.map(needKey)));
 
-const unknownYet = (s, run) => ({ id: s.id, capability: s.value.capability, first: run.at, resolvedBy: null, decided: null, offered: null, asked: {} });
-
-// Over one that is here and unfounded, what was known of it stays known: since when, and who was asked about it.
-const landed = (doc, s, run) => ({ ...(doc ?? unknownYet(s, run)), state: "candidate", remedy: s.remedy, needs: s.value.needs.map(told), last: run.at, history: historyOf(doc ?? {}, entry(run, "imported", "transfer", run.reason)), origin: s.origin });
+const landed = (s, run) => ({ id: s.id, capability: s.value.capability, state: "candidate", remedy: s.remedy, needs: s.value.needs.map(told), first: run.at, last: run.at, resolvedBy: null, decided: null, offered: null, asked: {}, history: [entry(run, "imported", "transfer", run.reason)], origin: s.origin });
 
 const united = (doc, s, run) => ({ ...doc, needs: [...doc.needs, ...unmetBy(doc, s.value.needs).map(told)], last: run.at, history: historyOf(doc, entry(run, "united", "transfer", run.reason)) });
 
 // What each action a plan may hold makes of the one that stands here: a new
-// one -- or one that was unfounded, and has its reasons again -- an earlier
-// import brought up to date, or this machine's own with the needs it had not
-// met: its state, its decision and its history untouched.
+// one, an earlier import brought up to date, or this machine's own with the
+// needs it had not met -- its state, its decision and its history untouched.
 const BROUGHT = {
-  add: (doc, s, run) => landed(doc, s, run),
+  add: (_doc, s, run) => landed(s, run),
   refresh: (doc, s, run) => ({ ...united(doc, s, run), origin: s.origin }),
   unite: (doc, s, run) => united(doc, s, run),
 };
@@ -206,22 +207,6 @@ function putBack(ctx, { id, image }) {
   if (!image) ctx.know.removeOpportunity(id);
   return { id, reverted: true };
 }
-
-// The claims a package brought are taken back after its gaps, and what its relations mean after those; and a run HERE may
-// have read a gap off either meanwhile. A need that rests on what is gone (`lost`) is implied by nothing, and goes the way
-// any other does. One a person decided about is theirs, and one whose reasons are another package's goes when that does.
-export function unfounded(ctx, lost, run) {
-  const open = () => ctx.know.opportunities().filter((d) => UNSETTLED.includes(d.state) && !isImported(d));
-  return ctx.know.transact(() => settle(ctx, open().map((d) => without(d, lost, entry(run, "stale", "transfer", run.reason))).filter(Boolean)), run.still);
-}
-
-export const restsOn = (ids) => ((known) => (need) => (need.because ?? []).some((id) => known.has(id)))(new Set(ids));
-
-// One that nothing has closed but that: nobody looked at this project and found it met, or implied by nothing here. So it
-// is no word against a package that brings its reasons again.
-export const isUnfounded = (doc) => doc.state === "stale" && doc.history?.at(-1)?.by === "transfer";
-
-export const unfoundedWith = (docs, reason) => docs.filter((d) => isUnfounded(d) && d.history.at(-1).reason === reason);
 
 // Every gap that is found, decided or brought is written here, and only this
 // file calls `know.saveOpportunity` -- a test greps for it. A new opportunity

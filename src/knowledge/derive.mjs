@@ -93,6 +93,10 @@ const STEPS = [
   { when: () => true, apply: (state, item, r) => void state.uninterpreted.add(r.claim.relation) },
 ];
 
+// Whether a claim whose relation means this is read where one stood in the way a need was found by: the last claim of such a
+// way names the capability, and each one before it leads on to the next.
+export const isRead = (role, last) => roleRow(role)?.[last ? "needs" : "follows"] === true;
+
 function followed(state, item, r) {
   const next = nextItem(item, r);
   if (!next.context) return void state.dropped.push({ claim: r.claim.id, why: "its context disagrees with the path that reached it" });
@@ -116,11 +120,14 @@ function needed(state, item, r) {
   state.needs.push({ capability, proves: item.proves, context, conditional: item.conditional || r.grade === "conditional", tier: weaker(item.tier, r.tier), because: [...item.path, r.claim.id], session: item.session || r.claim.layer === "session", by: FOLLOWED });
 }
 
+// `cut`: the walk was stopped at a bound with somewhere left to go. `unasked`: what was derived all the same, past as many
+// needs as are asked about.
 function finished(state, interp) {
-  const needs = distinct(ownFirst([...state.needs, ...interp.needs], isCarried)).slice(0, MAX_NEEDS);
+  const all = distinct(ownFirst([...state.needs, ...interp.needs], isCarried));
+  const needs = all.slice(0, MAX_NEEDS);
   const proved = new Set(needs.map((n) => n.proves.consequence).filter(Boolean));
   const unobservable = [...state.consequences].filter(([c]) => !proved.has(c)).map(([consequence, at]) => ({ consequence, subject: at.subject, because: at.because }));
-  return { subjects: state.subjects, needs, unobservable, uninterpreted: [...state.uninterpreted].filter((id) => !interpretersOf(state.parts, id).length).sort(), unresolvable: state.unresolvable, cycles: state.cycles, dropped: state.dropped, truncated: state.truncated, notes: interp.notes, problems: interp.problems, understood: interp.understood };
+  return { subjects: state.subjects, needs, unobservable, uninterpreted: [...state.uninterpreted].filter((id) => !interpretersOf(state.parts, id).length).sort(), unresolvable: state.unresolvable, cycles: state.cycles, dropped: state.dropped, truncated: state.truncated, cut: state.queue.length > 0, unasked: all.slice(MAX_NEEDS).map((n) => n.capability), notes: interp.notes, problems: interp.problems, understood: interp.understood };
 }
 
 const keyOf = (n) => JSON.stringify([n.capability, n.proves, n.context]);

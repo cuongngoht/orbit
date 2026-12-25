@@ -47,14 +47,14 @@ who approved it, registrations, policies, credentials, sessions, absolute paths.
   asking again; `rollback` takes out what that import brought: what nobody has changed since goes, what stood there
   before comes back, and what somebody here has written or decided since stands, and is named. It needs the journal and
   no other file, and imports of the same records can be taken back in any order, one at a time, whatever the clock did
-  between them: a record several of them brought goes with the last. A gap that was found here by what goes closes with
-  it, and is named. What the journal says is on the disk before a record is written, what takes a record's place is
-  there before the old one goes, all a rollback did is there before it says it is over, and what no journal says is
-  looked at. Other sessions may record meanwhile, and an import that wakes up on a laptop which was closed finds out
-  before it writes anything more. Held at every single write of an import and of a rollback: the process is killed, or
-  put to sleep while others go on, the disk is full, and the power goes, that one on a disk in memory which keeps no
-  more than a real one promises. A record here that nobody can read is named by whatever looks through its room, and
-  stops nothing that is not about it.
+  between them: a record several of them brought goes with the last. A gap that was found here by what goes stays, and
+  is named with the run that settles it. What the journal says is on the disk before a record is written, what takes a
+  record's place is there before the old one goes, all a rollback did is there before it says it is over, and what no
+  journal says is looked at. Other sessions may record meanwhile, and an import that wakes up on a laptop which was
+  closed finds out before it writes anything more. Held at every single write of an import and of a rollback: the
+  process is killed, or put to sleep while others go on, the disk is full, and the power goes, that one on a disk in
+  memory which keeps no more than a real one promises. A record here that nobody can read is named by whatever looks
+  through its room, and stops nothing that is not about it.
 - **A package is untrusted input.** Its size, depth, spelling, fields, paths and digests are checked before a word of it
   is believed. A record holding something shaped like a credential neither leaves nor lands, one whose text could pass for
   a line of Orbit's own is refused, and so is a playbook that looks like it is trying to take its reader over. The file is
@@ -94,6 +94,9 @@ project for it, whether or not anything was imported.
   with nothing in it is no record now, and is reported as no damage, among facts, claims, gaps and lessons alike.
 - A power cut soon after a checkout's first command could leave the two small files its store is found by with nothing in
   them, and every command then refused that store. They are on the disk itself before they have their names now.
+- `knowledge verify` closed gaps it had not looked at: with more than twelve capabilities to ask about, more needs than one
+  question keeps, or more claims to follow than it goes through, whatever lay past the bound counted as implied by nothing
+  here any more. It leaves those as they are now.
 - `knowledge claims` left out what holds only under a condition wherever nothing could settle which of the other claims is
   right. It is named there too, as it is beside every other answer.
 - A tool called `constructor.mjs` in a playbook, a comparison called `toString` in a declared workflow, an architecture

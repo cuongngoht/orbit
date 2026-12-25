@@ -383,10 +383,13 @@ playbook that was registered since stays registered and a lesson that was forgot
 back beside them.
 
 A gap that a session here has since found by what the import brought, by one of its claims or by what it said a relation
-means, closes with that (`stale`), and is named under CLOSED. It stays where it was found for another reason as well, and
-where a person has decided about it. Whether something else here implies it by now, the next `knowledge verify` about its
-subject says, and opens it again. And what the import had left out, because something else stood here, does not come in by
-itself when that goes: import the file again.
+means, is this machine's own record, and stays. Whether something else here implies it, only a run that looks at its
+subject can say. So the rollback names each such gap under FOUND SINCE, and gives the `knowledge verify` that looks again
+under NEXT: it closes a gap that nothing here implies any more (`stale`). Until somebody has run it, `status` goes on
+naming them.
+
+What the import had left out, because something else stood here, does not come in by itself when that goes: import the file
+again.
 
 A file nobody can read is left as it is, and named. Of a claim or an engineering fact, though, its room keeps a journal,
 and puts such a file right from that before the rollback comes to it, as it does whenever something is recorded about
@@ -492,6 +495,8 @@ repository. Run it on your own machine with
 | `rollback` of both, the earlier one first | 0.8 s | 3.5 s | 32 s |
 | the longest another session was kept waiting | 0.3 s | 0.4 s | 2.1 s |
 
+- **The machine decides.** Another one of the same size took 70 seconds for the large import and 38 to take it back. What
+  only reads took about a third longer there.
 - **Memory.** Each command of the large project was also run with its heap held to 384 MiB, and finished; an import that
   writes over all of an earlier one, and taking either of the two back, needed 768. The file is read whole, which is why
   its size is limited before a byte of it is read.

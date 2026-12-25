@@ -11,6 +11,7 @@ import { ingest } from "../src/knowledge/ingest.mjs";
 import { claimId } from "../src/knowledge/model.mjs";
 import { discovered, opportunityId, settle } from "../src/knowledge/opportunities.mjs";
 import { TurnLost } from "../src/store/lock.mjs";
+import { accountOf } from "../src/transfer/account.mjs";
 import { importedBy, takenBackBy, unfinishedIn } from "../src/transfer/apply.mjs";
 import { outcomesOf, stageOf } from "../src/transfer/journal.mjs";
 import { GOOD, PLAYBOOK_ID } from "./fakes/playbook.mjs";
@@ -187,8 +188,8 @@ function readOff(io, capability, because) {
 }
 
 // One rests on claims of two imports, and the other on what the later of them said `watches` means, for a claim of this
-// machine's own.
-test("33, 35: a gap read here off what imports had brought closes with the last of it that it rests on, wherever a rollback was cut short", () => {
+// machine's own. Both are this machine's, so no rollback has any part in them: it says of each that a run has to look again.
+test("33, 35: a gap found here off what imports had brought stays as it was found, and the rollback it lost a reason by names it, wherever that was cut short", () => {
   const [alone, before] = [untouched(), destination()];
   const ours = claim({ subject: "stock.reserved", relation: "watches", object: "stock.view", evidence: ["src/stock/reserve.mjs"] });
   ingest(ownersOn(before).world, [ours], { seenBy: { host: "laptop-b", at: "2026-12-21T00:00:00.000Z" } });
@@ -199,18 +200,20 @@ test("33, 35: a gap read here off what imports had brought closes with the last 
   assert.deepEqual([first.length, second.length], [2, 2], "each import brought claims of its own");
   readOff(whole, LEDGER, [...second, ...first]);
   readOff(whole, VIEW, [claimId(ours)]);
-  const back = (io) => takenBack(io, newestOf(whole, before));
-  const left = (io, capability = LEDGER) => ((doc) => [doc.state, doc.needs.flatMap((n) => n.because)])(ownersOn(io).know.opportunity(opportunityId(capability)));
-  assert.deepEqual([left(whole), left(whole, VIEW)], [["candidate", [...second, ...first]], ["candidate", [claimId(ours)]]]);
+  const [earlier, later] = [newestOf(before, alone), newestOf(whole, before)];
+  const back = (io) => takenBack(io, later);
+  const found = (io) => [LEDGER, VIEW].map((capability) => ownersOn(io).know.opportunity(opportunityId(capability)));
+  const named = (io, id) => ((o) => accountOf({ ...o, files: io }, id).foundSince.flatMap((c) => c.records.map((r) => r.label)).sort())(ownersOn(io));
+  const was = found(whole);
+  assert.deepEqual([was.map((d) => d.state), named(whole, later)], [["candidate", "candidate"], []], "of what is in force nothing is gone");
   for (const death of deaths(lifeOf(whole, back))) {
     const { disk } = cutShort(whole, back, death);
     back(disk);
-    assert.deepEqual(left(disk), ["candidate", first], `${death.at}: what the import before this one brought still implies it`);
-    assert.deepEqual(left(disk, VIEW), ["stale", []], `${death.at}: and nothing here says any more what the other was read through`);
+    assert.deepEqual([found(disk), named(disk, later), named(disk, earlier)], [was, [LEDGER, VIEW], []], death.at);
   }
   back(whole);
-  takenBack(whole, newestOf(before, alone));
-  assert.deepEqual(left(whole), ["stale", []], "and with that gone nothing does");
+  takenBack(whole, earlier);
+  assert.deepEqual([found(whole), named(whole, later), named(whole, earlier)], [was, [LEDGER, VIEW], [LEDGER]], "each of the two took a reason of the one with it");
 });
 
 // ---- 33, 35: its own files are damaged ---------------------------------------------------------------------------------------

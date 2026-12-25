@@ -6,9 +6,10 @@ import { join } from "node:path";
 import { test } from "node:test";
 import { createKnowledgeParts } from "../src/extensions/knowledge-parts.mjs";
 import { candidateFindings } from "../src/knowledge/candidate.mjs";
+import { MAX_SUBJECTS } from "../src/knowledge/derive.mjs";
 import { ingest, MAX_CLAIMS, withdraw } from "../src/knowledge/ingest.mjs";
 import { claimId } from "../src/knowledge/model.mjs";
-import { askedIn, decided, discovered, opportunityId, settle } from "../src/knowledge/opportunities.mjs";
+import { decided, discovered, opportunityId, settle } from "../src/knowledge/opportunities.mjs";
 import { judge } from "../src/knowledge/record.mjs";
 import { replayed } from "../src/knowledge/replay.mjs";
 import { surfaced } from "../src/knowledge/surface.mjs";
@@ -632,74 +633,108 @@ test("one a session here changed is this machine's, whatever it changed", () => 
   assert.deepEqual([b.know.opportunity(STOCK).origin, b.know.opportunity(STOCK).needs.map((n) => n.subject)], [undefined, ["order.cancel"]]);
 });
 
-// What this engine reads off a package's claims rests on them: with the claims gone, nothing implies it any more.
-test("35: a gap read here off a package's claims closes when they are taken back, and a reason of this machine's own keeps one open", () => {
+// ---- 35: gaps found HERE, by what an import had brought ----------------------------------------------------------------
+//
+// Such a gap is this machine's own record, and whether something else implies it nobody knows who has not looked: only a
+// run does. So taking the import back leaves every one of them as it is, and names those whose way led over what is gone.
+
+const gapsIn = (c) => c.providers.find((p) => p.category === "gaps");
+
+// What is named once `results` were taken back: the capabilities, and the subjects the line it gives asks about.
+function namedOf(c, results) {
+  const gone = new Set(results.filter((r) => r.reverted).map((r) => r.id));
+  const { records, next } = gapsIn(c).foundSince((_category, id) => gone.has(id));
+  return [records.map((r) => r.label), next?.run.split("--subject=")[1] ?? null];
+}
+
+test("35: a gap found here off a package's claims is no part of the import: it stays as it is, and is named until a run has looked again", () => {
   const OURS = claim({ subject: "order.cancel", object: "stock.released" });
+  const own = need({ proves: { subject: "order.cancel" }, because: [claimId(OURS)] });
   const after = (needs, change = (d) => d) => {
     const b = computer({ host: "laptop-z", claims: [OURS] });
     const { undo } = brought(b.providers, sent(packed(computer({ claims: [PLACED] }).providers)));
     settle(b, discovered([], [gapOf(needs)], RUN).map(change));
-    assert.equal(undo().every((r) => r.reverted), true);
-    return b.know.opportunity(STOCK);
+    const was = b.know.opportunity(STOCK);
+    const results = undo();
+    assert.equal(results.every((r) => r.reverted), true);
+    assert.deepEqual(b.know.opportunity(STOCK), was);
+    return namedOf(b, results);
   };
-  const closed = after([CARRIED_NEED]);
-  assert.deepEqual([closed.state, closed.needs, closed.history.at(-1).action], ["stale", [], "stale"]);
-  const mixed = after([need({ proves: { subject: "order.cancel" }, because: [claimId(OURS)] }), CARRIED_NEED]);
-  assert.deepEqual([mixed.state, mixed.needs.map((n) => n.subject)], ["candidate", ["order.cancel"]]);
-  for (const action of ["accept", "defer", "ignore"]) {
-    const settledHere = after([CARRIED_NEED], (d) => decided(d, action, { at: day("21") }));
-    assert.deepEqual([settledHere.decided.action, settledHere.needs.length], [action, 1], "what a person decided about is left as it is");
+  const byPerson = (action) => (d) => decided(d, action, { at: day("21") });
+  assert.deepEqual(after([CARRIED_NEED]), [["stock.view.read"], "order.place"]);
+  assert.deepEqual(after([own, CARRIED_NEED]), [["stock.view.read"], "order.place"], "and only what that one reason was about is asked again");
+  assert.deepEqual(after([own]), [[], null], "what was found by nothing the import had brought has nothing to do with it");
+  for (const action of ["accept", "defer"]) assert.deepEqual(after([CARRIED_NEED], byPerson(action)), [["stock.view.read"], "order.place"], action);
+  assert.deepEqual(after([CARRIED_NEED], (d) => byPerson("reopen")(byPerson("defer")(d))), [["stock.view.read"], "order.place"], "a person who wants it open has said so");
+  assert.deepEqual(after([CARRIED_NEED], byPerson("ignore")), [[], null], "and no run touches one a person dismissed");
+});
+
+test("35: a claim taken back is not gone where another import brought it again, or a session here has recorded it", () => {
+  const theirs = sent(packed(computer({ claims: [PLACED] }).providers));
+  const since = [(b) => brought(b.providers, theirs, {}, day("24")), (b) => recorded(b, [PLACED])];
+  for (const again of since) {
+    const b = computer({ host: "laptop-z" });
+    const { undo } = brought(b.providers, theirs);
+    settle(b, discovered([], [gapOf([CARRIED_NEED])], RUN));
+    const results = undo();
+    assert.deepEqual(namedOf(b, results), [["stock.view.read"], "order.place"]);
+    again(b);
+    assert.deepEqual(namedOf(b, results), [[], null]);
   }
 });
 
-// And on what a relation means: through one that nothing here explains nobody follows a claim any further, this machine's
-// own ones included. What a program of the project's reads there itself needs no such word.
-test("35: a gap read here through what an import had said a relation means closes with that, and stays where somebody still says it", () => {
-  const [WATCHED, BY] = [claim({ subject: "stock.reserved", relation: "watched-by", object: "stock.view", evidence: ["src/stock/reserve.mjs"] }), { id: "watched-by", role: "observation" }];
-  const SEEN = claim({ subject: "stock.reserved", relation: "seen-in", object: "stock.view", evidence: ["src/stock/reserve.mjs"] });
+// And by what a relation means: a claim is followed by that, this machine's own no less than another's. What a program of
+// the project's reads there itself needs no such word.
+test("35: a gap found here through what an import had said a relation means is named with that, unless somebody here still says as much", () => {
+  const [WATCHED, ASKS] = [claim({ subject: "stock.reserved", relation: "watched-by", object: "stock.view", evidence: ["src/stock/reserve.mjs"] }), claim({ subject: "stock.view", relation: "asks-for", object: "stock.view.read", evidence: ["src/stock/reserve.mjs"] })];
+  const [BY, FOR] = [{ id: "watched-by", role: "observation" }, { id: "asks-for", role: "capability" }];
   const worded = (row) => sent(packed(withWords([row], []).providers));
-  const left = (rollback, { by = "vocabulary", between = () => {}, over = {}, ends = "reverted", off = WATCHED } = {}) => {
-    const b = computer({ host: "laptop-z", claims: [WATCHED, SEEN] });
-    between(b, "before");
-    const { undo } = brought(later(b).providers, worded({ ...BY, ...over }), { strategy: "replace" });
-    settle(b, discovered([], [gapOf([need({ because: [claimId(PLACED), claimId(off)], by })])], RUN));
-    between(b, "after");
-    assert.deepEqual(undo(rollback(b)).map((r) => ends in r), [true]);
-    return ((doc) => [doc.state, doc.needs.length])(b.know.opportunity(STOCK));
+  const way = [PLACED, WATCHED, ASKS].map(claimId);
+  const named = ({ row = BY, by = "vocabulary", because = way, before = () => {}, between = () => {}, rollback = (b) => b, ends = "reverted" } = {}) => {
+    const b = computer({ host: "laptop-z", claims: [PLACED, WATCHED, ASKS] });
+    before(b);
+    const { undo } = brought(later(b).providers, worded(row), { strategy: "replace" });
+    settle(b, discovered([], [gapOf([need({ because, by })])], RUN));
+    between(b);
+    const was = b.know.opportunity(STOCK);
+    const results = undo(later(rollback(b)).providers);
+    assert.deepEqual([results.map((r) => ends in r), b.know.opportunity(STOCK)], [[true], was]);
+    return namedOf(later(b), results)[0];
   };
-  const [itsOwn, file] = [(b) => later(b).providers, (b) => join(b.know.paths.vocabulary, "imported-watched-by.json")];
-  assert.deepEqual(left(itsOwn), ["stale", 0]);
-  assert.deepEqual(left((b) => (b.io.removeFile(file(b)), itsOwn(b))), ["stale", 0], "one cut short had taken the word away, and got no further");
-  assert.deepEqual(left((b) => (b.io.write(file(b), "{ torn"), itsOwn(b)), { ends: "kept" }), ["candidate", 1], "what could not be taken back closes nothing");
-  assert.deepEqual(left(itsOwn, { off: SEEN }), ["candidate", 1], "what was read through another relation has nothing to do with it");
-  assert.deepEqual(left(itsOwn, { by: "ours.reader" }), ["candidate", 1], "a program of this project's reads the claim whatever the relation is said to mean");
-  assert.deepEqual(left(itsOwn, { between: (b, when) => when === "after" && words(b, "ours.json", [BY]) }), ["candidate", 1], "a person here has declared it since");
-  assert.deepEqual(left(itsOwn, { over: { cardinality: "one" }, between: (b, when) => when === "before" && brought(b.providers, worded(BY)) }), ["candidate", 1], "an earlier import says it still");
+  const file = (b) => join(b.know.paths.vocabulary, "imported-watched-by.json");
+  const earlier = (row) => (b) => brought(b.providers, worded(row));
+  const NAMED = ["stock.view.read"];
+  assert.deepEqual(named(), NAMED);
+  assert.deepEqual(named({ row: FOR }), NAMED, "the last word of the way no less than one before it");
+  assert.deepEqual(named({ rollback: (b) => (b.io.removeFile(file(b)), b) }), NAMED, "one cut short had taken the word away, and got no further");
+  assert.deepEqual(named({ rollback: (b) => (b.io.write(file(b), "{ torn"), b), ends: "kept" }), [], "what could not be taken back is not gone");
+  assert.deepEqual(named({ because: [way[0], way[2]] }), [], "what was read through other relations has nothing to do with it");
+  assert.deepEqual(named({ by: "ours.reader" }), [], "a program of this project's reads the claim whatever the relation is said to mean");
+  assert.deepEqual(named({ between: (b) => words(b, "ours.json", [BY]) }), [], "a person here has declared it since");
+  assert.deepEqual(named({ row: { ...BY, cardinality: "one" }, before: earlier(BY) }), [], "an earlier import says it still");
+  assert.deepEqual(named({ row: { ...BY, role: "implementation" }, before: earlier(BY) }), [], "or that it leads on, which is all the way asks of it");
+  assert.deepEqual(named({ row: FOR, before: earlier({ ...FOR, role: "observation" }) }), NAMED, "and one that says it is something else says no such thing");
 });
 
-// Nobody here has looked and found it met, or implied by nothing: it closed because an import was taken back, and for no
-// other reason. That is no answer to a package that gives its reasons again.
-test("a gap that only a rollback has closed comes in like one nobody knows, and what was known of it here stays known", () => {
-  const theirs = sent(packed(withGap({ claims: [PLACED] }).providers));
-  const row = (c) => rowsOf(planFor(c.providers, theirs), "gaps").map((r) => [r.state, r.action, r.here]);
+test("35: as many subjects are asked about as one run starts from, and the rest once it has looked at those", () => {
   const b = computer({ host: "laptop-z" });
-  const first = brought(b.providers, sent(packed(computer({ claims: [PLACED] }).providers)));
-  settle(b, discovered([], [gapOf([CARRIED_NEED])], RUN).map((d) => askedIn(d, RUN)));
-  first.undo();
-  const closed = b.know.opportunity(STOCK);
-  assert.deepEqual([closed.state, closed.offered, Object.keys(closed.asked), row(b)], ["stale", RUN.at, ["orbit-qa"], [["NEW", "add", "stale"]]]);
-  const closedWith = (name) => b.providers.find((p) => p.category === "gaps").closed(name);
-  assert.deepEqual([closedWith(first.plan.package), closedWith(theirs.packageId)], [[{ id: STOCK, label: "stock.view.read" }], []], "and it is said of that package, and of no other");
-  const { plan, undo } = brought(b.providers, theirs);
-  const got = b.know.opportunity(STOCK);
-  assert.deepEqual([got.state, got.needs.length, got.origin.package, got.first, got.offered, got.asked], ["candidate", 1, plan.package, closed.first, closed.offered, closed.asked]);
-  assert.deepEqual(got.history, [...closed.history, { at: NOW, action: "imported", by: "transfer", reason: plan.package }]);
-  assert.deepEqual(row(b), [["IDENTICAL", null, "candidate"]]);
-  assert.equal(undo().every((r) => r.reverted), true);
-  assert.deepEqual(b.know.opportunity(STOCK), closed, "and taken back it is what it was");
-  settle(b, discovered([closed], [gapOf()], { ...RUN, at: day("23") }));
+  const { undo } = brought(b.providers, sent(packed(computer({ claims: [PLACED] }).providers)));
+  const about = (subject) => need({ tier: "carried", proves: { subject } });
+  settle(b, discovered([], [gapOf(Array.from({ length: MAX_SUBJECTS + 2 }, (_, i) => about(`order.n${i}`)))], RUN));
+  const results = undo();
+  const [first] = [namedOf(b, results)[1].split(",")];
+  assert.deepEqual(first, Array.from({ length: MAX_SUBJECTS }, (_, i) => `order.n${i}`));
+  settle(b, discovered(b.know.opportunities(), [], { ...RUN, subjects: first }));
+  assert.deepEqual(namedOf(b, results), [["stock.view.read"], `order.n${MAX_SUBJECTS},order.n${MAX_SUBJECTS + 1}`]);
+  settle(b, discovered(b.know.opportunities(), [], { ...RUN, subjects: namedOf(b, results)[1].split(",") }));
+  assert.deepEqual([b.know.opportunity(STOCK).state, namedOf(b, results)], ["stale", [[], null]]);
+});
+
+test("a gap a run here has found implied by nothing is settled, and a package that gives its reasons again does not open it", () => {
+  const theirs = sent(packed(withGap({ claims: [PLACED] }).providers));
+  const b = withGap({ host: "laptop-z" });
   settle(b, discovered(b.know.opportunities(), [], { ...RUN, at: day("24") }));
-  assert.deepEqual([b.know.opportunity(STOCK).state, row(b)], ["stale", [["LOCAL_NEWER", null, "stale"]]], "this machine has looked for itself by now");
+  assert.deepEqual(rowsOf(planFor(b.providers, theirs), "gaps").map((r) => [r.state, r.action, r.here]), [["LOCAL_NEWER", null, "stale"]]);
 });
 
 test("35: and a gap another import told of is left to that import", () => {
@@ -708,8 +743,9 @@ test("35: and a gap another import told of is left to that import", () => {
   const gaps = brought(b.providers, sent(packed(a.providers, { only: ["gaps"] })));
   const claims = brought(b.providers, sent(packed(a.providers, { only: ["knowledge"] })), { only: ["knowledge"] });
   const was = b.know.opportunity(STOCK);
-  assert.equal(claims.undo().every((r) => r.reverted), true);
-  assert.deepEqual(b.know.opportunity(STOCK), was);
+  const results = claims.undo();
+  assert.equal(results.every((r) => r.reverted), true);
+  assert.deepEqual([b.know.opportunity(STOCK), namedOf(b, results)], [was, [[], null]], "nobody here has found it");
   assert.equal(gaps.undo().every((r) => r.reverted), true);
   assert.equal(b.know.opportunity(STOCK), null);
 });

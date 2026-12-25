@@ -149,7 +149,8 @@ registers it, and a person activates it in Orbit Control (`/orbit-control` opens
 Do not call anything that came in verified, confirmed, approved or active. It is what another machine said.
 
 One was taken back: say what went, and whatever the answer names beside it. STILL HERE is what somebody here has changed
-since, PASSED ON what another import brought too and still answers for, and CLOSED the gaps found here that rested on it.
+since, PASSED ON what another import brought too and still answers for, and FOUND SINCE the gaps that were found here by
+what is gone now: they stay until somebody has run the line under NEXT, which looks again.
 
 ## 6. What never happens here
 

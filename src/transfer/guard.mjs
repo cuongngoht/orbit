@@ -140,7 +140,8 @@ const MASKS = SECRETS.filter((s) => !NOT_CREDENTIALS.has(s.name));
 // next pass would only spell it another way.
 const IS_A_MASK = /\[(redacted|token)\]$/;
 
-const masked = (text) => MASKS.some((m) => [...text.matchAll(m.re)].some(([found]) => !IS_A_MASK.test(found)));
+// Whether a text holds one at all is asked first: most hold none, and that takes half the time of looking for every one.
+const masked = (text) => MASKS.some((m) => text.search(m.re) >= 0 && [...text.matchAll(m.re)].some(([found]) => !IS_A_MASK.test(found)));
 
 // What somebody types to be hard to guess: letters with a digit among them, which is no word of a sentence. Looked for a
 // little way in and no further, so that a text saying `key=` ten thousand times is not read ten thousand times.

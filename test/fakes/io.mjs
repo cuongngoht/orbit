@@ -7,7 +7,7 @@ import { dirname, sep } from "node:path";
 // second writer holding the lock), `rename` can be told to throw EBUSY (Windows,
 // with an indexer holding the file), and `sleep` ticks a fake clock instead of
 // waiting. Nothing in the suite sleeps.
-const slashed = (path) => String(path).replace(/\\/g, "/");
+const slashed = (path) => (String(path).includes("\\") ? String(path).replace(/\\/g, "/") : String(path));
 
 export function fakeIo(opts = {}) {
   const files = new Map();
@@ -61,7 +61,7 @@ const reading = (files, dirs, state, opts) => ({
   size: (p) => (files.has(p) ? encoded(files, state, p).size : null),
   // Every entry of a directory, files and directories alike, as readdir answers. Either separator names the same
   // directory, as it does on a real Windows disk.
-  list: (p) => [...new Set([...files.keys(), ...dirs].filter((f) => slashed(f).startsWith(`${slashed(p)}/`)).map((f) => slashed(f.slice(p.length + 1)).split("/")[0]))],
+  list: (p) => ((room) => [...new Set([...files.keys(), ...dirs].map(slashed).filter((f) => f.startsWith(room)).map((f) => f.slice(room.length).split("/", 1)[0]))])(`${slashed(p)}/`),
   bytes: (p) => (files.has(p) ? Buffer.from(files.get(p)) : null),
   readFrom: (p, offset, max) => (files.has(p) ? sliced(encoded(files, state, p), offset, max) : null),
   kind: (p) => ((opts.symlinks ?? []).includes(p) ? "symlink" : files.has(p) ? "file" : dirs.has(p) ? "dir" : null),

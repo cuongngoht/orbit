@@ -18,14 +18,20 @@
 // the same `verified`. What is new is said as a COLUMN, so no module below
 // ever tests a name.
 import { CARDINALITY, ROLES } from "../extensions/knowledge-v1.mjs";
+import { IMPORTED } from "../portable.mjs";
 
 export { CARDINALITY, ROLES };
+
+// Whom a proof need is `by`: this, where it was found by following what the relations are declared to mean
+// (src/knowledge/derive.mjs), or the interpreter that says it (src/knowledge/interpreters.mjs), by its id.
+export const FOLLOWED = "vocabulary";
 
 // WHERE a claim came from. `host`: a coding host's own memory -- context, never
 // truth. `recordable`: may a candidate from it enter the store at all (a host's
 // memory never does: it is read for one invocation and forgotten).
 // `strengths`: what a candidate from it may claim, when its word is all there
-// is. `null` means whatever the candidate contract otherwise allows.
+// is. `null` means whatever the candidate contract otherwise allows. `carried`:
+// said on another machine, and by nobody on this one.
 export const SOURCES = [
   { name: "repository", verified: true, host: false, recordable: true, strengths: null, doc: "tracked source, read through the source port" },
   { name: "package-manifest", verified: true, host: false, recordable: true, strengths: null, doc: "a dependency manifest this project commits" },
@@ -36,15 +42,18 @@ export const SOURCES = [
   { name: "host-memory", verified: false, host: true, recordable: false, strengths: ["observed", "suggested"], doc: "what a coding host's own memory says, through a host-memory provider — context for one invocation, never stored, never truth" },
   { name: "investigation", verified: false, host: false, recordable: true, stamped: true, strengths: ["observed"], doc: "what an autonomous investigation verified, citing the journal record it rests on — the engine's own claim, never typed in" },
   { name: "work-receipt", verified: false, host: false, recordable: true, stamped: true, strengths: ["observed", "suggested"], doc: "what a piece of work learned from a provider it asked through the gates, citing the receipt it rests on — the engine's own claim, never typed in, and never a requirement" },
+  { name: IMPORTED, verified: false, host: false, recordable: true, stamped: true, carried: true, strengths: ["observed", "suggested"], doc: "brought in from another machine by a transfer package, which says where it was read — context until something here confirms it, and never what a person here decided" },
 ];
 
 // HOW BINDING -- engineering's four words and meanings, asserted equal.
 // `observes`: the claim reports what the cited source demonstrably does.
+// `carriedAs`: what it is worth on ANOTHER machine -- a gate nobody here has seen enforce anything was observed there,
+// and a decision nobody here made is somebody's advice.
 export const STRENGTH = [
-  { name: "enforced", claimableByObserver: false, needsGate: true, observes: false, doc: "a gate, a test or a tool in this repository demonstrably enforces it" },
-  { name: "adopted", claimableByObserver: false, needsGate: false, observes: false, doc: "a person decided this — only an explicit --human record may set it" },
-  { name: "observed", claimableByObserver: true, needsGate: false, observes: true, doc: "the cited source demonstrably does this. Observed is not mandatory" },
-  { name: "suggested", claimableByObserver: true, needsGate: false, observes: false, doc: "an inference or a hint — somebody's reading, never a demonstration" },
+  { name: "enforced", claimableByObserver: false, needsGate: true, observes: false, carriedAs: "observed", doc: "a gate, a test or a tool in this repository demonstrably enforces it" },
+  { name: "adopted", claimableByObserver: false, needsGate: false, observes: false, carriedAs: "suggested", doc: "a person decided this — only an explicit --human record may set it" },
+  { name: "observed", claimableByObserver: true, needsGate: false, observes: true, carriedAs: "observed", doc: "the cited source demonstrably does this. Observed is not mandatory" },
+  { name: "suggested", claimableByObserver: true, needsGate: false, observes: false, carriedAs: "suggested", doc: "an inference or a hint — somebody's reading, never a demonstration" },
 ];
 
 export const CONFIDENCE = [
@@ -99,6 +108,7 @@ const BY_CARDINALITY = index(CARDINALITY);
 export const sourceRow = (name) => BY_SOURCE[name] ?? null;
 export const verifiedBy = (source) => BY_SOURCE[source]?.verified === true;
 export const hostSource = (source) => BY_SOURCE[source]?.host === true;
+const carriedSource = (source) => BY_SOURCE[source]?.carried === true;
 export const recordable = (source) => BY_SOURCE[source]?.recordable === true;
 export const strengthsFor = (source) => BY_SOURCE[source]?.strengths ?? null;
 // A source only the engine's STAMPED door records (src/knowledge/record.mjs
@@ -107,6 +117,7 @@ export const stampedOnly = (source) => BY_SOURCE[source]?.stamped === true;
 export const claimableByObserver = (strength) => BY_STRENGTH[strength]?.claimableByObserver === true;
 export const needsGate = (strength) => BY_STRENGTH[strength]?.needsGate === true;
 export const observes = (strength) => BY_STRENGTH[strength]?.observes === true;
+export const carriedAs = (strength) => BY_STRENGTH[strength]?.carriedAs ?? null;
 export const routes = (confidence) => BY_CONFIDENCE[confidence]?.routes === true;
 export const counts = (status) => BY_STATUS[status]?.counts === true;
 export const storedAt = (layer) => BY_LAYER[layer]?.stored === true;
@@ -123,16 +134,25 @@ export const rolesWhere = (column) => ROLES.filter((r) => r[column]).map((r) => 
 // from the axes a claim already carries rather than stored beside them: an
 // explicit rule, then a person's decision, then what current source shows, then
 // what independent sessions confirmed, then a host's memory, then everything
-// else. First match wins, the last always matches, and every predicate reads a
-// column. `measured` is freshness as measured NOW, never the status stamped at
-// recording -- a moved scope must not keep a claim at `source`.
+// else a session here said. First match wins, the last always matches, and
+// every predicate reads a column. `measured` is freshness as measured NOW,
+// never the status stamped at recording -- a moved scope must not keep a claim
+// at `source`.
+//
+// Under all of them is what another machine said (0.7.0, ADR 0066). It answers
+// where nothing here does, and is outranked by the slightest thing that was
+// seen here, whichever of the two is newer or narrower -- so bringing it in
+// changes no answer this machine already had.
+export const CARRIED = "carried";
+
 export const AUTHORITY = [
   { tier: "rule", binding: true, minScore: 1, when: (c) => (needsGate(c.strength) && routes(c.confidence) && counts(c.measured)) || (rulesAt(c.layer) && !claimableByObserver(c.strength)), says: "a rule — a gate in this repository enforces it, or the organisation declared it" },
   { tier: "adopted", binding: true, minScore: 1, when: (c) => !claimableByObserver(c.strength), says: "a person decided this — follow it unless told otherwise" },
   { tier: "source", binding: false, minScore: 1, when: (c) => verifiedBy(c.source) && counts(c.measured) && observes(c.strength), says: "the current source shows it" },
   { tier: "confirmed", binding: false, minScore: 1, when: (c) => routes(c.confidence) && observes(c.strength) && !hostSource(c.source), says: "two independent sessions, nothing against — the source may have moved since" },
   { tier: "host-memory", binding: false, minScore: 3, when: (c) => hostSource(c.source), says: "the host's memory says so — context for this invocation, never truth" },
-  { tier: "inference", binding: false, minScore: 3, when: () => true, says: "one observation, advice or an inference — never a rule" },
+  { tier: "inference", binding: false, minScore: 3, when: (c) => !carriedSource(c.source), says: "one observation, advice or an inference — never a rule" },
+  { tier: CARRIED, binding: false, minScore: 3, when: () => true, says: "another machine said it — context until a session here has seen it too, and it comes after anything one has" },
 ];
 
 export const TIERS = AUTHORITY.map((a) => a.tier);
@@ -143,3 +163,6 @@ export const rankOf = (tier) => (TIERS.includes(tier) ? TIERS.indexOf(tier) : TI
 
 // The weaker of two tiers: what a chain of claims is worth is its weakest link.
 export const weaker = (a, b) => (rankOf(a) >= rankOf(b) ? a : b);
+
+// A need, a step or an answer that rests on what another machine said.
+export const isCarried = (x) => x.tier === CARRIED;

@@ -19,39 +19,52 @@
 // is the relation's cardinality, vocabulary can change, and a contest baked
 // into `support` could neither be replayed nor undone. Rivals are settled when
 // claims are READ (src/knowledge/query.mjs).
+//
+// Three rows are about another machine's word (0.7.0, ADR 0066). A claim a
+// package brought is no session's: it is kept with NONE behind it, however often
+// it is carried here (`imported`), it never touches what a session here
+// established (`kept`), and the first session here that sees the same thing for
+// itself takes it over from the start (`localize`), so nothing another machine
+// counted is ever added to what this one did.
+import { carriedIn, disputed, established } from "../memory/carried.mjs";
 import { NO_SUPPORT, counted, settled, supportOf } from "../memory/support.mjs";
+import { isImported } from "../portable.mjs";
 import { MAX_EVIDENCE } from "./fields.mjs";
 import { claimId } from "./model.mjs";
 import { claimableByObserver } from "./vocab.mjs";
 import { credited } from "../memory/evidence.mjs";
 
-export const OUTCOMES = ["contradict", "unfounded", "new", "adopt", "confirm", "extend"];
+export const OUTCOMES = ["kept", "imported", "contradict", "unfounded", "new", "localize", "adopt", "confirm", "extend"];
 
+// `credits`: this row counts the candidate's session for the claim.
 const RULES = [
-  { outcome: "contradict", when: (c, existing) => Boolean(c.contradicts) && existing != null, result: contradicted },
-  { outcome: "unfounded", when: (c) => Boolean(c.contradicts), result: unfounded },
-  { outcome: "new", when: (_c, existing) => existing == null, result: fresh },
-  { outcome: "adopt", when: (c, existing, opts) => Boolean(opts.human) && c.strength !== existing.strength, result: adopted },
-  { outcome: "confirm", when: (c, existing) => sameEvidence(c.evidence, existing.evidence), result: (c, existing) => merged("confirm", existing, c, existing.evidence) },
-  { outcome: "extend", when: () => true, result: (c, existing) => merged("extend", existing, c, union(existing.evidence, c.evidence)) },
+  { outcome: "kept", credits: false, when: (c, existing) => isImported(c) && established(existing) !== null, result: () => ({ outcome: "kept", claim: null, finding: null }) },
+  { outcome: "imported", credits: false, when: (c) => isImported(c), result: (c, existing) => ({ outcome: "imported", claim: carriedIn(c, existing), finding: null }) },
+  { outcome: "contradict", credits: false, when: (c, existing) => Boolean(c.contradicts) && existing != null, result: contradicted },
+  { outcome: "unfounded", credits: false, when: (c) => Boolean(c.contradicts), result: unfounded },
+  { outcome: "new", credits: true, when: (_c, existing) => existing == null, result: (c) => fresh("new", c, NO_SUPPORT) },
+  { outcome: "localize", credits: true, when: (_c, existing) => isImported(existing), result: (c, existing) => fresh("localize", c, disputed(existing)) },
+  { outcome: "adopt", credits: true, when: (c, existing, opts) => Boolean(opts.human) && c.strength !== existing.strength, result: adopted },
+  { outcome: "confirm", credits: true, when: (c, existing) => sameEvidence(c.evidence, existing.evidence), result: (c, existing) => merged("confirm", existing, c, existing.evidence) },
+  { outcome: "extend", credits: true, when: () => true, result: (c, existing) => merged("extend", existing, c, union(existing.evidence, c.evidence)) },
 ];
 
 export function reconcile(candidate, existing, opts = {}) {
   const row = RULES.find((r) => r.when(candidate, existing, opts));
-  return evidenceDecision(row.result(candidate, existing, opts), candidate, existing, opts);
+  const decision = row.result(candidate, existing, opts);
+  return row.credits && opts.evidence ? evidenceDecision(decision, candidate, established(existing), opts) : decision;
 }
 
 function evidenceDecision(decision, candidate, existing, opts) {
-  if (!opts.evidence || !decision.claim || decision.outcome === "contradict") return decision;
   const support = credited(existing, decision.claim.support, candidate.seenBy, opts.evidence);
   return { ...decision, claim: settled(decision.claim, support, decision.claim.because) };
 }
 
-function fresh(c) {
+function fresh(outcome, c, standing) {
   const { seenBy, contradicts: _contradicts, ...rest } = c;
-  const support = counted({ ...NO_SUPPORT, examples: (rest.evidence ?? []).length }, seenBy, "seen");
+  const support = counted({ ...standing, examples: (rest.evidence ?? []).length }, seenBy, "seen");
   const claim = settled({ ...rest, lastSeenBy: seenBy, ...adoption(rest, seenBy) }, support, rest.because);
-  return { outcome: "new", claim, finding: null };
+  return { outcome, claim, finding: null };
 }
 
 // A strength only a person may set is dated to that person's record.

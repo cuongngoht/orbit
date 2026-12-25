@@ -335,6 +335,21 @@ export class SecurityRepository {
     return r === null ? null : { id: s(r.id), title: s(r.title) };
   }
 
+  // (0.8.2) Whether an employee is still held is read by one review at a time (until its transaction ends): two reviews at
+  // once of its last two incidents would each find the other's still holding it -- neither committed -- and neither would
+  // say the hold was lifted. A read after this lock sees what the review before it committed.
+  async lockEmployeeHold(accountId: string, employeeId: string): Promise<void> {
+    await this.db.query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))", [`security-hold:${accountId}:${employeeId}`]);
+  }
+
+  // (0.8.2) The incident that holds an employee from automated work: one about it that holds retries and is not resolved
+  // (none: null).
+  async employeeHeld(accountId: string, employeeId: string): Promise<{ id: string; title: string } | null> {
+    if (!isUuid(employeeId)) return null;
+    const r = await this.db.one("SELECT id, title FROM security.incidents WHERE account_id = $1 AND employee_id = $2 AND blocks_retry AND state <> 'RESOLVED' ORDER BY last_seen DESC LIMIT 1", [accountId, employeeId]);
+    return r === null ? null : { id: s(r.id), title: s(r.title) };
+  }
+
   // ---- workloads ----------------------------------------------------------------------------------------------------------
 
   async workloads(accountId: string, q: { employeeId?: string; live?: boolean; limit: number }): Promise<WorkloadProtectionView[]> {

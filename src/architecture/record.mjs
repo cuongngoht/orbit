@@ -15,12 +15,17 @@
 // artefact exists on disk and is exactly the sort of thing that must not count
 // as evidence.
 //
+// And one source is not a candidate's to say: what arrived in a package is
+// stamped so by the transfer that brought it (transfer.mjs), so a line typing
+// that word, or carrying an `origin`, is guessing about its own provenance.
+//
 // A batch is all or nothing. The candidates come from ONE investigation, so
 // accepting the readable half stores half an answer and tells nobody -- the same
 // reasoning that makes a projection all-or-nothing. Every rejection is listed,
 // not just the first: a caller fixing one line at a time through a pipe is a
 // caller who gives up.
 import { factFindings, makeFact } from "./model.mjs";
+import { sourceRow } from "./vocab.mjs";
 
 export function parseCandidates(text) {
   const lines = String(text ?? "").split("\n").map((l) => l.trim()).filter(Boolean);
@@ -44,7 +49,7 @@ export function trackedSet(files) {
   return all;
 }
 
-const dirsOf = (f) => f.split("/").slice(0, -1).map((_, i, parts) => parts.slice(0, i + 1).join("/"));
+export const dirsOf = (f) => f.split("/").slice(0, -1).map((_, i, parts) => parts.slice(0, i + 1).join("/"));
 
 export function judge(candidates, world) {
   const rows = candidates.map((c) => (c.why ? c : weighed(c, world)));
@@ -53,10 +58,12 @@ export function judge(candidates, world) {
 }
 
 function weighed(c, world) {
-  const why = [...factFindings(c.raw, `line ${c.i + 1}`), ...citeFindings(c, world)];
+  const why = [...factFindings(c.raw, `line ${c.i + 1}`), ...originFindings(c), ...citeFindings(c, world)];
   if (why.length) return { ...c, why: why.join("\n      ") };
   return { ...c, fact: makeFact(c.raw, world.stamps ?? {}) };
 }
+
+const originFindings = (c) => (sourceRow(c.raw?.source)?.stamped || c.raw?.origin !== undefined ? [`line ${c.i + 1}: where a fact was imported from is stamped by \`transfer import\`, never typed in`] : []);
 
 function citeFindings(c, world) {
   const at = `line ${c.i + 1}`;

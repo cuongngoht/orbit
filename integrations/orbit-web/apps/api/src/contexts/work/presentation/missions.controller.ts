@@ -11,33 +11,24 @@
 //   POST /api/assignments/:id/cancel | pause                   { reason? }
 //   POST /api/assignments/:id/resume | retry                   {}
 //   POST /api/assignments/:id/answer                           { answer }
-//   GET  /api/inbox?state=open|history&cursor=                 Needs me
+//   GET  /api/inbox?state=open|history&cursor=&category=       Needs me (`all` is every open decision; `notices` apart)
+//   POST /api/inbox/:id/acknowledge                            a notice read
 //   GET  /api/artifacts/:id/content                            an artifact's bytes (verified against its hash)
 //   GET  /api/missions/:id/data-shares                         what each lead shared with its parts (§9)
 //   POST /api/data-shares/:id/revoke                           take a share back: attempts holding it are stopped
 import { Body, Controller, Get, HttpCode, HttpStatus, Inject, Param, Post, Query, Req, Res, StreamableFile } from "@nestjs/common";
-import { INBOX_CATEGORIES, isWorkforceId, type CommandResult, type Inbox, type InboxCategory, type MissionDetail, type MissionList, type MissionMessages, type MissionTarget, type MissionTargetPreview } from "@orbit-web/contracts";
+import { INBOX_CATEGORIES, isWorkforceId, type CommandResult, type Inbox, type InboxCategory, type InboxItem, type MissionDetail, type MissionList, type MissionMessages, type MissionTarget, type MissionTargetPreview } from "@orbit-web/contracts";
 import type { Request, Response } from "express";
 import { ApiError, notFound } from "../../../common/errors.js";
 import { ArtifactStore } from "../../execution/infrastructure/artifact-store.js";
 import { ownerActor } from "../../shared/application/commands.js";
-import { expectedVersion, sendStored } from "../../shared/presentation/http.js";
+import { expectedVersion, sendStored, sendVerifiedFile } from "../../shared/presentation/http.js";
+import { NoticesService } from "../application/notices.service.js";
 import { MissionQueries } from "../application/mission.queries.js";
 import { MissionsService } from "../application/missions.service.js";
 import { TeamService } from "../application/team.service.js";
+import { BY_A_PERSON } from "../domain/origin.js";
 
-// What a browser may show in place (a sandboxed page, never script); everything else downloads.
-const INLINE: Record<string, string> = {
-  "text/markdown": "text/plain; charset=utf-8",
-  "text/plain": "text/plain; charset=utf-8",
-  "text/csv": "text/plain; charset=utf-8",
-  "application/json": "application/json; charset=utf-8",
-  "image/png": "image/png",
-  "image/jpeg": "image/jpeg",
-  "application/pdf": "application/pdf",
-};
-
-const safeName = (name: string): string => name.replace(/[^\w.\- ]/g, "_").slice(0, 120) || "artifact";
 
 @Controller()
 export class MissionsController {
@@ -46,6 +37,7 @@ export class MissionsController {
     @Inject(MissionQueries) private readonly queries: MissionQueries,
     @Inject(ArtifactStore) private readonly artifacts: ArtifactStore,
     @Inject(TeamService) private readonly team: TeamService,
+    @Inject(NoticesService) private readonly notices: NoticesService,
   ) {}
 
   @Get("missions")
@@ -55,7 +47,7 @@ export class MissionsController {
 
   @Post("missions")
   async create(@Body() body: unknown, @Req() req: Request, @Res({ passthrough: true }) res: Response): Promise<unknown> {
-    const answer = await this.missions.create(ownerActor(), body, req.headers["idempotency-key"]);
+    const answer = await this.missions.create(ownerActor(), body, req.headers["idempotency-key"], BY_A_PERSON);
     return sendStored(res, answer);
   }
 
@@ -161,6 +153,13 @@ export class MissionsController {
     return this.queries.inbox(ownerActor().command.orbitId, { open: state !== "history", cursor: cursor !== undefined && isWorkforceId(cursor) ? cursor : null, category: cat });
   }
 
+  // A notice (a report delivered to Needs me) read: it leaves the open items.
+  @Post("inbox/:id/acknowledge")
+  @HttpCode(HttpStatus.OK)
+  acknowledge(@Param("id") id: string): Promise<InboxItem> {
+    return this.notices.acknowledge(ownerActor(), id);
+  }
+
   // The bytes of an artifact of the session's account, verified against their hash before they are sent. Never shown as
   // a page that could run script: a type a browser may show is sent sandboxed; anything else downloads.
   @Get("artifacts/:id/content")
@@ -170,12 +169,6 @@ export class MissionsController {
     if (a === null) throw notFound("The artifact");
     const bytes = this.artifacts.read(orbitId, a.sha256);
     if (bytes === null) throw new ApiError(HttpStatus.CONFLICT, "artifact_unavailable", "The artifact's bytes are missing or do not match their hash: restore them from a backup.");
-    const inline = INLINE[a.mediaType];
-    res.setHeader("X-Content-Type-Options", "nosniff");
-    res.setHeader("Content-Security-Policy", "sandbox; default-src 'none'; img-src 'self' data:; style-src 'unsafe-inline'");
-    res.setHeader("Content-Type", inline ?? "application/octet-stream");
-    res.setHeader("Content-Disposition", `${inline !== undefined ? "inline" : "attachment"}; filename="${safeName(a.name)}"`);
-    res.setHeader("ETag", `"${a.sha256}"`);
-    return new StreamableFile(bytes);
+    return sendVerifiedFile(res, { name: a.name, mediaType: a.mediaType, sha256: a.sha256, bytes });
   }
 }

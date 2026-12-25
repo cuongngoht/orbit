@@ -17,6 +17,7 @@
 // arrives at RUNTIME, as tokens off a task, and is stored as data. The moment
 // a real one appears as a row in this file -- or in a comment in it -- the
 // engine has learned a product and the change is wrong.
+import { IMPORTED } from "../portable.mjs";
 
 // What kind of thing a fact is. `fields` lists the extra fields that kind may
 // carry, the way a verb's row lists its own -- so a capability's `providedBy`
@@ -47,8 +48,9 @@ export const SOURCES = [
   { name: "project-config", verified: true, doc: "ui-tests/project.json — what the project declared about itself" },
   { name: "test-suite", verified: true, doc: "the tests and the gates the project runs on itself" },
   { name: "generated-schema", verified: true, doc: "an artefact this engine generates and can regenerate" },
-  { name: "claude-memory", verified: false, doc: "what the host's own project memory says. Useful context; nobody checked it against the code" },
+  { name: "claude-memory", verified: false, host: true, doc: "what the host's own project memory says. Useful context; nobody checked it against the code" },
   { name: "human-declared-memory", verified: false, doc: "what a person told this tool. An instruction, never an inference, and never evidence for another fact" },
+  { name: IMPORTED, verified: false, stamped: true, doc: "read on ANOTHER machine and carried here in a package (0.7.0). What was true there is in the fact's `origin`; nobody here has checked it" },
 ];
 
 // How sure the tool is that the statement holds -- never how important it is.

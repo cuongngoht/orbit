@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join, resolve } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { loadProject } from '../src/project/index.mjs';
 import { repositoryPaths, remoteIdentity } from '../src/project/repository.mjs';
@@ -12,10 +12,12 @@ import { createContext } from '../src/run/context.mjs';
 import { createDrafts } from '../src/draft/index.mjs';
 import { fakeIo } from './fakes/io.mjs';
 import { fakeContext } from './fakes/context.mjs';
+import { powerCut, rememberedFrom } from './fakes/power.mjs';
 import { runCase } from '../src/run/run-case.mjs';
 import { outDir } from '../src/run/result.mjs';
 import { publishRun } from '../src/report/publish.mjs';
 import { editData } from '../src/store/edit.mjs';
+import { realIo } from '../src/store/io.mjs';
 import { contained } from '../src/project/boundary.mjs';
 import { Refused } from '../src/errors.mjs';
 import { sealed } from './home.mjs';
@@ -148,6 +150,56 @@ test('modern evidence and runtime reject paths outside their rooms and child sym
   assert.throws(() => machine.io.write(join(p.storeRoot, 'evidence', 'leak'), 'bad'), Refused);
   assert.deepEqual(readdirSync(outside), []);
   assert.throws(() => contained(p.storeRoot, join(p.storeRoot, '../bad')), Refused);
+});
+
+test('a new place is inside a room by where its folders really are, and never through a link to nowhere', () => {
+  const room = join(temp, 'room');
+  mkdirSync(join(room, 'here'), { recursive: true });
+  mkdirSync(join(temp, 'room-beside'));
+  for (const [name, to] of [['out', '../room-beside'], ['nowhere', '../not-made-yet'], ['itself', 'itself'], ['inner', 'here']]) symlinkSync(to, join(room, name), 'dir');
+  const inside = (...parts) => contained(room, join(room, ...parts));
+  assert.equal(inside('here', 'a', 'b', 'c.json'), join(room, 'here', 'a', 'b', 'c.json'), 'nothing of it has to be there yet');
+  assert.equal(inside('inner', 'new.json'), join(room, 'inner', 'new.json'), 'a link that stays inside is a folder like any other');
+  for (const link of ['out', 'nowhere', 'itself']) {
+    assert.throws(() => inside(link), Refused, link);
+    assert.throws(() => inside(link, 'a', 'new.json'), Refused, `${link}, and what would be made below it`);
+  }
+});
+
+// The lock beside a checkout's binding is the whole MACHINE's, so while one project holds it no session of any other can
+// write. A checkout is bound once: its first write takes that lock, and none after it does (0.7.0).
+test('only the first write of a checkout takes the lock every project on the machine shares', () => {
+  const p = repositoryPaths(repo('bound-once', 'https://example.test/team/bound-once.git'), env);
+  const [real, made] = [realIo(), []];
+  const io = { ...real, mkdir: (path) => (made.push(path), real.mkdir(path)) };
+  const machineWide = () => made.filter((path) => dirname(path) === dirname(p.bindingFile)).length;
+  const written = (name) => machineContext({ project: p, config: {} }, env, { io }).io.write(join(p.storeRoot, name), name);
+  written('one');
+  assert.equal(machineWide(), 1);
+  assert.deepEqual(JSON.parse(readFileSync(p.bindingFile, 'utf8')), { key: p.storeKey, root: p.root });
+  for (const name of ['two', 'three']) written(name);
+  assert.equal(machineWide(), 1);
+  assert.deepEqual(['one', 'two', 'three'].map((name) => readFileSync(join(p.storeRoot, name), 'utf8')), ['one', 'two', 'three']);
+  rmSync(p.bindingFile);
+  written('four');
+  assert.deepEqual([machineWide(), existsSync(p.bindingFile)], [2, true], 'one that is gone is made again, by whoever writes next');
+});
+
+// Two small files say which project a checkout is and what its store is, and whatever writes first makes them. A power cut
+// that left one of them with nothing in it had every command refuse the whole store from then on (0.7.0).
+test('the power may go the moment a checkout was first written to: the two files its store is found by are whole, or are made again', () => {
+  const p = repositoryPaths(repo('cut-short', 'https://example.test/team/cut-short.git'), env);
+  const files = [p.bindingFile, join(p.storeRoot, 'store.json')];
+  const [found, written] = [new Set(), (io) => machineContext({ project: p, config: {} }, env, { io }).io.write(join(p.storeRoot, 'a-record'), 'anything')];
+  for (let seed = 1; seed <= 90; seed += 1) {
+    const disk = rememberedFrom(fakeIo());
+    written(disk);
+    const left = powerCut(disk, seed);
+    for (const file of files) found.add(left.read(file) === null ? 'not there' : left.read(file) === disk.read(file));
+    written(left);
+    assert.deepEqual(files.map((file) => left.read(file)), files.map((file) => disk.read(file)), `seed ${seed}`);
+  }
+  assert.deepEqual([...found].sort(), ['not there', true]);
 });
 
 test('shared editing refuses stale input rather than overwriting it', () => {

@@ -26,10 +26,13 @@ import {
 import { randomUUID } from "node:crypto";
 import { accepted } from "../../../common/errors.js";
 import { modelAllowed } from "@orbit-web/governance-core";
+import { Db } from "../../../infra/db/db.js";
+import { AccessHooks } from "../../../modules/governance/access-hooks.js";
 import { PolicyService } from "../../../modules/governance/policy.service.js";
 import { GovernedResources } from "../../../modules/governance/resources.service.js";
 import { ResourcesService } from "../../execution/application/resources.service.js";
 import { SANDBOX_PROVIDER, type SandboxProvider } from "../../execution/application/sandbox.port.js";
+import { WorkspacePublisher } from "../../execution/application/workspace-publisher.js";
 import { EMPLOYEE_RUNTIMES } from "../../execution/infrastructure/employee-runtimes.js";
 import { OfficeGovernance, type Actor } from "../../shared/application/commands.js";
 import { conflictWith, DomainError, missing, refused, stale, unprocessable } from "../../shared/domain.js";
@@ -38,7 +41,6 @@ import { Appointment } from "../domain/appointment.js";
 import { Employee, managerCycle, type EmploymentMove } from "../domain/employee.js";
 import { resolveExecution } from "../domain/execution-precedence.js";
 import { AppointmentRepository } from "../infrastructure/appointments.repository.js";
-import { DEFAULT_EMPLOYEE_ACCESS, type DefaultEmployeeAccess } from "./default-access.port.js";
 import { EmployeeEligibility } from "./eligibility.js";
 import { ConnectionsReader, usable, type ConnectionFacts } from "../infrastructure/connections.reader.js";
 import { ConnectionProbe } from "../../../modules/connections/probe.js";
@@ -79,7 +81,6 @@ export interface Engagement {
   readonly expiresAt: string;
   readonly profile: EmployeeProfile;
   readonly resources: ResourceProfile;
-  readonly azureConnected?: boolean;
 }
 
 // A lead's assistants now: its profile's maxAssistants, and how many are engaged and not released or expired.
@@ -113,11 +114,12 @@ export class HiringService {
     @Inject(AppointmentRepository) private readonly appointments: AppointmentRepository,
     @Inject(PolicyService) private readonly policy: PolicyService,
     @Inject(EmployeeEligibility) private readonly eligibility: EmployeeEligibility,
+    @Inject(WorkspacePublisher) private readonly publisher: WorkspacePublisher,
+    @Inject(Db) private readonly db: Db,
+    @Inject(AccessHooks) private readonly hooks: AccessHooks,
     @Optional() @Inject(SANDBOX_PROVIDER) private readonly provider: SandboxProvider | null = null,
     // What says whether an OpenAI Codex model is held to Orbit's tools on the binary installed (observed).
     @Optional() @Inject(ConnectionProbe) private readonly probe: ConnectionProbe | null = null,
-    // Default connector access for newly created employees (read-only Azure DevOps when connected).
-    @Optional() @Inject(DEFAULT_EMPLOYEE_ACCESS) private readonly defaultAccess: DefaultEmployeeAccess | null = null,
   ) {}
 
   useHeldWork(port: HeldWorkPort): void {
@@ -129,7 +131,6 @@ export class HiringService {
     const orbitId = actor.command.orbitId;
     const id = randomUUID();
     const appointCeo = req.appointRole === "ceo";
-    const azureConnected = this.defaultAccess === null ? false : await this.defaultAccess.isAzureConnected();
     return this.governance.command(actor, "employee.hire", id, async () => {
       if ((await this.offices.get(orbitId)) === null) throw conflictWith("office_not_set_up", "Set up the office first.");
       await this.governance.authorize(actor, "employee.hire", id, { employee: id });
@@ -142,7 +143,12 @@ export class HiringService {
       }
       const departmentId = req.departmentId ?? null;
       const managerId = req.managerId ?? null;
-      if (departmentId !== null) await this.liveDepartment(orbitId, departmentId);
+      if (departmentId !== null) {
+        const dept = await this.liveDepartment(orbitId, departmentId);
+        if (dept.systemKind === "SOFTWARE_FACTORY") {
+          throw conflictWith("factory_managed_department", "Software Factory is staffed exclusively through its single-engineer setup.");
+        }
+      }
       const execution = await this.executionFor(orbitId, req.profile.execution, departmentId);
       if (managerId !== null && (await this.employees.get(orbitId, managerId)) === null) throw missing("Manager");
       await this.resources.checkProfile(orbitId, req.resources, execution.runtime);
@@ -152,7 +158,6 @@ export class HiringService {
         { skip: req.skipProbation === true, reason: req.skipReason ?? "" },
       );
       await this.employ(actor, e, { ...req.profile, execution }, req.resources, req.templateId ? `from template ${req.templateId}` : "", at);
-      if (this.defaultAccess !== null) await this.defaultAccess.grantForHire(actor, id, azureConnected);
       await this.governance.recorded(actor, "employee.hire", "employee", id, 1, `${req.name} on ${execution.runtime} ${execution.model}${execution.effort ? ` (${execution.effort})` : ""}`);
       if (appointCeo) {
         const appointmentId = randomUUID();
@@ -219,6 +224,22 @@ export class HiringService {
       throw refused("assistant_quota", `${engaged} of ${quota.max} assistants engaged: ${full} -- give this part to someone you have. Decision ${d?.decisionId ?? ""} (${(d?.reasonCodes ?? []).join(", ")}).`, { ...quota, engaged });
     }
     await this.liveDepartment(orbitId, ask.departmentId);
+    const targetDept = await this.departments.get(orbitId, ask.departmentId);
+    const leadEmp = await this.employees.get(orbitId, ask.leadId);
+    const leadDept = leadEmp?.data.departmentId ? await this.departments.get(orbitId, leadEmp.data.departmentId) : null;
+    if (targetDept?.systemKind === "SOFTWARE_FACTORY" || leadDept?.systemKind === "SOFTWARE_FACTORY") {
+      throw refused("factory_no_assistants", "Software Factory forbids temporary assistants.");
+    }
+    const clash = await this.db.one(
+      "SELECT name FROM workforce.employees WHERE account_id = $1 AND employment NOT IN ('archived', 'deleted') AND lower(trim(name)) = lower(trim($2)) LIMIT 1",
+      [orbitId, ask.hire.name],
+    );
+    if (clash !== null) {
+      throw conflictWith(
+        "assistant_name_collision",
+        `An employee named "${String(clash.name)}" already works here: choose a distinct name for the temporary assistant, or assign the work to an existing teammate instead.`,
+      );
+    }
     const now = Date.now();
     const deadline = ask.deadline === null ? Number.POSITIVE_INFINITY : Date.parse(ask.deadline);
     const ends = Math.min(now + WORKFORCE_LIMITS.assistantDays * DAY_MS, deadline);
@@ -228,8 +249,7 @@ export class HiringService {
     const resources = await this.resources.fit(orbitId, ASSISTANT_RESOURCES.profile, execution.runtime);
     await this.resources.checkProfile(orbitId, resources, execution.runtime, { deskMiB: -ask.before.deskMiB, cacheMiB: -ask.before.cacheMiB });
     const profile: EmployeeProfile = { title: ask.hire.title, duties: ask.hire.duties, instructions: "You are a temporary assistant, engaged for one mission: do the part you are given and hand it in.", skills: ask.hire.skills, languages: ask.hire.languages, knowledge: [], execution, handoffStandard: "", reportingRule: "", canDelegate: false, maxAssistants: 0, canHirePermanent: false };
-    const azureConnected = this.defaultAccess === null ? false : await this.defaultAccess.isAzureConnected();
-    return { id, leadId: ask.leadId, missionId: ask.missionId, departmentId: ask.departmentId, managerId: ask.managerId, name: ask.hire.name, expiresAt: new Date(ends).toISOString(), profile, resources, azureConnected };
+    return { id, leadId: ask.leadId, missionId: ask.missionId, departmentId: ask.departmentId, managerId: ask.managerId, name: ask.hire.name, expiresAt: new Date(ends).toISOString(), profile, resources };
   }
 
   // What an assistant runs on: its department's default for its lead's runtime -- else the company's -- inherited as a
@@ -251,7 +271,6 @@ export class HiringService {
     const at = new Date().toISOString();
     const e = Employee.engage({ id: g.id, orbitId, name: g.name, departmentId: g.departmentId, managerId: g.managerId, connectionId: g.profile.execution.connectionId, missionScope: g.missionId, engagedBy: g.leadId, expiresAt: g.expiresAt, createdBy: actor.command.actor, createdAt: at });
     await this.employ(actor, e, g.profile, g.resources, `engaged by ${g.leadId} for mission ${g.missionId}`, at);
-    if (this.defaultAccess !== null) await this.defaultAccess.grantForAssistant(actor, g.leadId, g.id, g.azureConnected === true);
     await this.outbox.touched(orbitId, ["roster"]);
     await this.governance.recorded(actor, "employee.hire_assistant", "employee", g.id, 1, `${g.name} for mission ${g.missionId}, engaged by ${g.leadId} until ${g.expiresAt}`);
     return g.id;
@@ -261,17 +280,22 @@ export class HiringService {
   // system actor; no person's employment command and no policy to refuse it -- the engagement was decided when it was
   // made, and this only ends what that decision bounded). Its open work is cancelled (each part wakes its lead), it is
   // archived and its desk deleted, so the storage it committed is freed once the provisioner reads the desk back gone.
-  // An assistant already released, or no assistant at all, changes nothing (false).
+  // An assistant already released, or no assistant at all, changes nothing (false). The account's audit chain is held
+  // first: a person's command takes it before the employee (a word on the desk's kept work), and this records on it
+  // after locking the employee -- each would otherwise wait for a lock the other holds. Its sandbox is locked next, before
+  // its work is cancelled: a publish settling takes the sandbox before what the office shows, which a cancel takes.
   async releaseAssistant(actor: Actor, employeeId: string, reason: string): Promise<boolean> {
     const orbitId = actor.command.orbitId;
+    await this.governance.holdChain(actor);
     const e = await this.employees.get(orbitId, employeeId, true);
     if (e === null || e.data.kind !== "assistant" || e.data.employment === "archived" || e.data.employment === "deleted") return false;
+    await this.sandboxes.ofEmployee(orbitId, employeeId, true);
     await this.heldWork?.cancelOpen(actor, employeeId, reason);
     const at = new Date().toISOString();
     const expected = e.data.version;
     e.release(reason, at);
     const v = await this.employees.save(e, expected);
-    await this.deleteDesk(orbitId, employeeId, at, `Released: ${reason}`);
+    await this.deleteDesk(actor, employeeId, at, `Released: ${reason}`);
     await this.outbox.append(actor.command, e.pullEvents().map((x) => ({ ...x, aggregateVersion: v })));
     await this.outbox.touched(orbitId, ["roster"]);
     await this.governance.recorded(actor, "employee.release_assistant", "employee", employeeId, v, reason);
@@ -295,6 +319,12 @@ export class HiringService {
       }
       if (req.profile !== undefined) {
         if (req.basedOn !== undefined && (await this.employees.profile(orbitId, employeeId, req.basedOn)) === null) throw missing("Profile revision");
+        const dept = e.data.departmentId === null ? null : await this.departments.get(orbitId, e.data.departmentId);
+        if (dept?.systemKind === "SOFTWARE_FACTORY") {
+          if (req.profile.maxAssistants !== 0 || req.profile.canDelegate || req.profile.canHirePermanent || req.profile.execution.orbitPlugin) {
+            throw unprocessable("factory_profile_restricted", "Software Factory Engineer must keep maxAssistants=0, canDelegate=false, canHirePermanent=false, and native orbitPlugin=false.");
+          }
+        }
         const execution = await this.executionFor(orbitId, req.profile.execution, e.data.departmentId);
         // Another runtime brings another model plane: its attempts must still be able to start on the resources it has.
         if (execution.runtime !== (await this.runtimeOf(orbitId, employeeId, e.data.profileRevision))) {
@@ -330,7 +360,7 @@ export class HiringService {
       if (before.deskStorageMiB !== req.resources.deskStorageMiB || before.cacheStorageMiB !== req.resources.cacheStorageMiB) {
         const s = await this.sandboxes.ofEmployee(orbitId, employeeId, true);
         if (s !== null && s.state !== "ARCHIVED") {
-          const sv = await this.sandboxes.save({ ...s, state: "PROVISIONING", reason: "Applying new storage quotas." }, at);
+          const sv = await this.sandboxes.save({ ...s, state: "PROVISIONING", reason: "Applying new storage quotas.", provisionAttempts: 0 }, at);
           events.push({ type: "SandboxProvisionRequested", aggregateType: "sandbox", aggregateId: s.id, aggregateVersion: sv, payload: { employeeId, deskMiB: req.resources.deskStorageMiB, cacheMiB: req.resources.cacheStorageMiB } });
         }
       }
@@ -340,14 +370,43 @@ export class HiringService {
     });
   }
 
+  // Re-queues a FAILED personal sandbox so the provisioner retries setting up its areas from scratch.
+  async retrySandbox(actor: Actor, employeeId: string, expectedVersion: number): Promise<void> {
+    const orbitId = actor.command.orbitId;
+    await this.governance.command(actor, "employee.sandbox.retry", employeeId, async () => {
+      await this.governance.authorize(actor, "employee.resources.change", employeeId, { employee: employeeId });
+      const e = await this.employee(orbitId, employeeId, expectedVersion);
+      const s = await this.sandboxes.ofEmployee(orbitId, employeeId, true);
+      if (s === null) throw missing("Sandbox");
+      if (s.state !== "FAILED") throw conflictWith("sandbox_not_failed", "Only a failed sandbox can be retried.");
+      const resources = (await this.employees.resources(orbitId, employeeId, e.data.resourceRevision)) as ResourceProfile;
+      const at = new Date().toISOString();
+      const sv = await this.sandboxes.save({ ...s, state: "PROVISIONING", reason: "Retrying sandbox setup.", provisionAttempts: 0 }, at);
+      await this.outbox.append(actor.command, [
+        { type: "SandboxProvisionRequested", aggregateType: "sandbox", aggregateId: s.id, aggregateVersion: sv, payload: { employeeId, deskMiB: resources.deskStorageMiB, cacheMiB: resources.cacheStorageMiB } },
+      ]);
+      await this.outbox.touched(orbitId, ["roster"]);
+      await this.governance.recorded(actor, "employee.sandbox.retry", "sandbox", s.id, sv, `retried sandbox for employee ${employeeId}`);
+    });
+  }
+
   async move(actor: Actor, employeeId: string, body: unknown, expectedVersion: number): Promise<void> {
     const req = accepted(checkMoveEmployee(body));
     const orbitId = actor.command.orbitId;
     await this.governance.command(actor, "employee.move", employeeId, async () => {
       await this.governance.authorize(actor, "office.roster.manage", employeeId, { employee: employeeId });
       // FOR SHARE: a move into a department waits for an archive of it under way, and then sees it archived.
-      if (req.departmentId !== null) await this.liveDepartment(orbitId, req.departmentId);
+      if (req.departmentId !== null) {
+        const targetDept = await this.liveDepartment(orbitId, req.departmentId);
+        if (targetDept.systemKind === "SOFTWARE_FACTORY") {
+          throw conflictWith("factory_managed_department", "Employees cannot be moved into the Software Factory department.");
+        }
+      }
       const e = await this.employee(orbitId, employeeId, expectedVersion);
+      const currentDept = e.data.departmentId === null ? null : await this.departments.get(orbitId, e.data.departmentId);
+      if (currentDept?.systemKind === "SOFTWARE_FACTORY") {
+        throw conflictWith("factory_managed_department", "The Software Factory Engineer cannot be moved out of the Software Factory department.");
+      }
       const held = await this.appointments.heldBy(orbitId, employeeId);
       if (held !== null && held.data.role === "manager" && held.data.departmentId !== req.departmentId)
         throw conflictWith("appointed_manager", `${e.data.name} manages a department: replace or revoke the appointment before moving them -- a manager is a member of the department it manages.`, { appointmentId: held.id });
@@ -358,17 +417,22 @@ export class HiringService {
       await this.outbox.append(actor.command, e.pullEvents().map((x) => ({ ...x, aggregateVersion: v })));
       await this.outbox.touched(orbitId, ["roster"]);
       await this.governance.recorded(actor, "employee.move", "employee", employeeId, v, req.departmentId ?? "unassigned");
+      // What it holds is its new department's at once (the access resolver reads the department live): what it -- or an
+      // assistant it engaged -- was given under its old one is checked again once this commits.
+      this.db.afterCommit(() => this.hooks.changed(orbitId, { employeeId, cause: "the employee moved to another department" }));
     });
   }
 
   // Employment moves. Suspending or archiving an employee who holds work: the held assignment is paused (kept) or
-  // cancelled, as the owner chose -- never silently dropped.
+  // cancelled, as the owner chose -- never silently dropped. The employee is locked, then its sandbox, before its work is
+  // touched: a publish settling takes the sandbox before what the office shows, which pausing or cancelling work takes.
   async employment(actor: Actor, employeeId: string, body: unknown, expectedVersion: number): Promise<void> {
     const req = accepted(checkEmployment(body));
     const orbitId = actor.command.orbitId;
     await this.governance.command(actor, `employee.${req.command}`, employeeId, async () => {
       await this.governance.authorize(actor, "employee.hire", employeeId, { employee: employeeId });
       const e = await this.employee(orbitId, employeeId, expectedVersion);
+      await this.sandboxes.ofEmployee(orbitId, employeeId, true);
       if (req.command === "archive" || req.command === "reject" || req.command === "delete") {
         const held = await this.appointments.heldBy(orbitId, employeeId);
         if (held !== null) throw conflictWith("employee_appointed", `${e.data.name} holds an appointment (${held.data.role === "ceo" ? "CEO" : "manager"}): replace or revoke it first.`, { appointmentId: held.id });
@@ -388,7 +452,7 @@ export class HiringService {
         if (s !== null && s.state !== "ARCHIVED") await this.sandboxes.save({ ...s, state: "ARCHIVED", reason: "The employee was archived: the desk is kept, read-only." }, at);
         await this.resources.commit(orbitId, "cache", employeeId, 0);
       }
-      if (e.data.employment === "deleted") await this.deleteDesk(orbitId, employeeId, at);
+      if (e.data.employment === "deleted") await this.deleteDesk(actor, employeeId, at);
       await this.outbox.append(actor.command, events);
       await this.outbox.touched(orbitId, ["roster"]);
       await this.governance.recorded(actor, `employee.${req.command}`, "employee", employeeId, v, req.reason ?? "");
@@ -398,8 +462,11 @@ export class HiringService {
   // Its owner deleted an archived employee's desk (Governance → Employee desks): the sandbox goes DELETING, and the
   // provisioner removes it through the provider, tried again until it is read back gone (sandbox-provisioner.ts) -- only
   // then is its storage released. An employee with no sandbox has nothing to remove: its storage is released now.
-  private async deleteDesk(orbitId: string, employeeId: string, at: string, reason = "Its owner deleted the desk: it is being removed."): Promise<void> {
+  // Accepted work kept for the desk goes with it (0.8.2): nothing could ever reach a deleted desk.
+  private async deleteDesk(actor: Actor, employeeId: string, at: string, reason = "Its owner deleted the desk: it is being removed."): Promise<void> {
+    const orbitId = actor.command.orbitId;
     const s = await this.sandboxes.ofEmployee(orbitId, employeeId, true);
+    await this.publisher.letGoAllKept(actor, employeeId);
     if (s !== null && s.state !== "DELETED") {
       if (s.state !== "DELETING") await this.sandboxes.save({ ...s, state: "DELETING", reason, provisionAttempts: 0 }, at);
       return;
@@ -463,9 +530,16 @@ export class HiringService {
     return e;
   }
 
-  private async liveDepartment(orbitId: string, id: string): Promise<void> {
+  // Internal transaction-safe helper used by FactoryProvisioningService inside its own OfficeGovernance.command tx
+  // so hiring, profile/resource revisions, Personal Sandbox provisioning, and storage commit reuse the exact same path.
+  async employInTransaction(actor: Actor, e: Employee, profile: EmployeeProfile, resources: ResourceProfile, note: string, at: string): Promise<void> {
+    await this.employ(actor, e, profile, resources, note, at);
+  }
+
+  private async liveDepartment(orbitId: string, id: string) {
     const d = await this.departments.get(orbitId, id, "share");
     if (d === null) throw missing("Department");
     if (d.archivedAt !== null) throw conflictWith("department_archived", "That department is archived: it takes no new members.");
+    return d;
   }
 }

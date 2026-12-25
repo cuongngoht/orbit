@@ -193,6 +193,9 @@ describe("each attempt reads only what it may: shares, per-department rooms, the
     const finRun = byKey(m, "finance").lastRun?.id as string;
     const manifest = await h.sql("SELECT name, origin FROM workforce.attempt_inputs WHERE account_id = $1 AND run_id = $2 ORDER BY name", [accountId, finRun]);
     assert.ok(manifest.length > 0 && manifest.every((r) => r.origin === "share"), JSON.stringify(manifest));
+    // What it was handed through each share is recorded as used under that share (0.8.2: intelligence.grant_uses).
+    const used = await h.sql("SELECT scope FROM intelligence.grant_uses WHERE account_id = $1 AND run_id = $2 ORDER BY scope", [accountId, finRun]);
+    assert.deepEqual(used.map((u) => u.scope), shares.filter((s) => s.recipientUnit === "finance").map((s) => `share:${s.id}`).sort());
     // The owner accepts the integrated result: the lead is free again, open team rooms freeze, and unused quota returns.
     const root = byKey(m, null);
     const handed = m.handoffs.find((x) => x.assignmentId === root.id);

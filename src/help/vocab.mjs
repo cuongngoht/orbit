@@ -4,8 +4,12 @@
 //
 // The state is what the project already knows, and — when a task was named
 // (`--for`) — what that task is ABOUT, as the prompt router classifies it
-// (`task.intent`, a table word; the task's text is never kept). So:
+// (`task.intent` and `task.asks`, table words; the task's text is never kept). So:
 //
+//   transfer      (0.7.0) moving what Orbit knows about this project between machines
+//                 is one command's job, whatever else its words sound like: "export the
+//                 architecture" asks nothing of the architecture, and no workflow of
+//                 several owners fits it
 //   resources     a task about MCP servers, CLI tools or Orbit Control goes to
 //                 orbit-control, whatever else is missing: managing what Orbit
 //                 may use needs no architecture scan
@@ -50,6 +54,12 @@ export const QA_INTENTS = ["qa", "browser", "investigation"];
 const uiWork = (s) => QA_INTENTS.includes(s.task?.intent) || (s.map?.screens ?? 0) > 0 || (s.qa?.plans ?? 0) > 0;
 
 export const ROUTES = [
+  {
+    id: "transfer",
+    run: "orbit-transfer",
+    when: (s) => (s.task?.asks ?? []).includes("intelligence.transfer"),
+    because: () => "the task moves what Orbit knows about this project between machines: orbit-transfer writes it as one file, or looks at one that arrived, shows what would come in, and can take it back",
+  },
   {
     id: "automation",
     run: "node <engine>/cli/automation.mjs start",

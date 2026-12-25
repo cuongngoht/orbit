@@ -166,6 +166,21 @@ test("a pause returns to the state it left: a lead waiting for its team waits ag
   assert.equal(a.state, "PAUSED");
   assert.equal(a.resume(AT), null);
   assert.equal(a.state, "WAITING_FOR_SUBORDINATES");
+  // It says again why it waits and for whom -- not the pause's words.
+  assert.deepEqual([a.data.reason, a.data.waitingOn], ["1 part(s) given to the team", "team"]);
+});
+
+test("a part paused while it waits for its lead's answer waits for its lead again once resumed -- never for the owner", () => {
+  const a = fresh();
+  a.claim(pinned, AT);
+  a.runStarted(1, AT);
+  a.asked("Which quarter?", "lead", 1, AT);
+  a.pause("a person looks", AT);
+  assert.deepEqual([a.data.reason, a.data.waitingOn], ["a person looks", "owner"]);
+  assert.equal(a.resume(AT), null);
+  assert.deepEqual([a.state, a.data.reason, a.data.waitingOn, a.data.pausedReason, a.data.pausedWaitingOn], ["BLOCKED", "Which quarter?", "lead", null, null]);
+  const fence = a.unblock(AT, { question: "Which quarter?", answer: "The third." });
+  assert.deepEqual([a.state, fence], ["ASSIGNED", a.data.fence]);
 });
 
 test("rework is bounded: the sixth revision of one hand-in is refused", () => {
@@ -179,4 +194,62 @@ test("rework is bounded: the sixth revision of one hand-in is refused", () => {
   a.runStarted(a.data.fence, AT);
   a.handoffSubmitted(6, "d6", a.data.fence, AT);
   assert.throws(() => a.requestRevision("again", "owner", AT), refusedWith("rework_limit"));
+});
+
+test("recovery preserves REVIEWING and ANSWERING across RECOVERING, BLOCKED, PAUSED, runStarted and reattempt", () => {
+  // REVIEWING -> RECOVERING -> recovered -> REVIEWING
+  const rev = fresh();
+  rev.claim(pinned, AT);
+  rev.runStarted(1, AT);
+  rev.delegated(1, 1, AT);
+  const f1 = rev.reviewing(AT);
+  assert.equal(rev.state, "REVIEWING");
+  rev.recovering("allocator unreachable", AT);
+  assert.deepEqual([rev.state, rev.data.recoveredFrom, rev.data.waitingOn], ["RECOVERING", "REVIEWING", "reconciliation"]);
+  const f2 = rev.recovered(AT);
+  assert.deepEqual([rev.state, rev.data.recoveredFrom, f2], ["REVIEWING", null, f1 + 1]);
+
+  // REVIEWING -> RECOVERING -> BLOCKED -> unblock -> REVIEWING (never collapsed to ASSIGNED)
+  rev.recovering("allocator unreachable again", AT);
+  rev.block("interrupted after 3 tries", "owner", AT);
+  assert.deepEqual([rev.state, rev.data.blockedFrom, rev.data.recoveredFrom], ["BLOCKED", "REVIEWING", null]);
+  rev.unblock(AT, null);
+  assert.equal(rev.state, "REVIEWING");
+
+  // ANSWERING -> RECOVERING -> pause -> resume -> ANSWERING
+  const ans = fresh();
+  ans.claim(pinned, AT);
+  ans.runStarted(1, AT);
+  ans.delegated(1, 1, AT);
+  ans.answering(AT);
+  ans.recovering("worker gone", AT);
+  assert.deepEqual([ans.state, ans.data.recoveredFrom], ["RECOVERING", "ANSWERING"]);
+  ans.pause("owner pause", AT);
+  assert.deepEqual([ans.state, ans.data.pausedFrom, ans.data.recoveredFrom], ["PAUSED", "ANSWERING", null]);
+  ans.resume(AT);
+  assert.equal(ans.state, "ANSWERING");
+
+  // ANSWERING -> RECOVERING -> waitForTeam -> WAITING_FOR_SUBORDINATES
+  ans.recovering("worker gone", AT);
+  ans.waitForTeam(AT);
+  assert.deepEqual([ans.state, ans.data.recoveredFrom], ["WAITING_FOR_SUBORDINATES", null]);
+
+  // REVIEWING -> RECOVERING -> runStarted -> stays REVIEWING (never overwritten to RUNNING)
+  const lateStart = fresh();
+  lateStart.claim(pinned, AT);
+  lateStart.runStarted(1, AT);
+  lateStart.delegated(1, 1, AT);
+  const rf = lateStart.reviewing(AT);
+  lateStart.recovering("transient", AT);
+  lateStart.runStarted(rf, AT);
+  assert.deepEqual([lateStart.state, lateStart.data.recoveredFrom], ["REVIEWING", null]);
+
+  // reattempt works from RUNNING (→ ASSIGNED), REVIEWING (→ REVIEWING), ANSWERING (→ ANSWERING), RECOVERING
+  const work = fresh();
+  work.claim(pinned, AT);
+  work.runStarted(1, AT);
+  const wf = work.reattempt(AT);
+  assert.deepEqual([work.state, wf], ["ASSIGNED", 2]);
+  const lf = lateStart.reattempt(AT);
+  assert.deepEqual([lateStart.state, lf], ["REVIEWING", rf + 1]);
 });

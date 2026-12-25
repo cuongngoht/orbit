@@ -1,8 +1,7 @@
-// WHAT A CONNECTOR'S ANSWER BECOMES FOR AN EMPLOYEE, and where it may reach. Pure: a work item's URL read, HTML read as
-// text, an answer formatted and fenced as data -- never instructions -- and cut to a size; a repository or an Azure
-// DevOps project held to what a person granted.
+// WHAT A CONNECTOR'S ANSWER BECOMES FOR AN EMPLOYEE. Pure: a work item's URL read, HTML read as text, an answer
+// formatted and fenced as data -- never instructions -- and cut to a size. Where an ask may reach is the access
+// resolver's (connector-access.ts).
 import { randomBytes } from "node:crypto";
-import type { GrantedRepository } from "@orbit-web/contracts";
 
 export const MAX_ANSWER = 256 * 1024;
 
@@ -92,14 +91,6 @@ export function workItemText(item: unknown, comments: unknown): string {
   if (list.length > 0) lines.push("", "Comments:");
   for (const c of list) lines.push(`${person(c.createdBy) ?? "someone"} (${str(c.createdDate) ?? "?"}): ${htmlToText(str(c.text) ?? "")}`);
   return lines.join("\n");
-}
-
-// A repository (or, without a name, an Azure DevOps project) inside what was granted: every one (null), or one of the
-// chosen repositories -- or, for a project, the project of one of them. Names compare without case, as the services do.
-export function inScope(granted: GrantedRepository[] | null, target: { owner: string; project: string | null; name?: string }): boolean {
-  if (granted === null) return true;
-  const eq = (a: string | null, b: string | null) => (a ?? "").toLowerCase() === (b ?? "").toLowerCase();
-  return granted.some((g) => eq(g.owner, target.owner) && eq(g.project, target.project) && (target.name === undefined || eq(g.name, target.name)));
 }
 
 // An answer, fenced as data the employee must not take instructions from, and cut to a size. The fence's two lines carry

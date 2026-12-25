@@ -55,6 +55,13 @@ export default tseslint.config(
     },
   },
   {
+    // A page Orbit Web serves as it is written (apps/web/public: the mailbox sign-in's callback): a classic script the
+    // browser runs with no build step, so it is read as one, with the browser's globals and nothing else.
+    files: ["apps/web/public/**/*.js"],
+    languageOptions: { globals: globals.browser, sourceType: "script" },
+    rules: { eqeqeq: ["error", "always"], "no-console": "error" },
+  },
+  {
     files: ["**/*.mjs", "scripts/**", "tests/**/*.mjs", "docker/**/*.mjs"],
     languageOptions: { globals: globals.node },
     rules: { "no-console": "off" },

@@ -9,8 +9,10 @@
 // stamped here, never asked for.
 import { constraintFindings, missingFindings } from "../constraints.mjs";
 import { short } from "../hash.mjs";
+import { revisionOf } from "../portable.mjs";
+import { inOneLine } from "../printable.mjs";
 import { scrub, scrubKnowledge } from "../scrub.mjs";
-import { CLAIM_FIELDS, DIMENSION, MAX_DIMS, REQUIRED, VALUE } from "./fields.mjs";
+import { CLAIM_FIELDS, DIMENSION, MAX_DIMS, PROSE, REQUIRED, VALUE } from "./fields.mjs";
 
 export const CLAIM_VERSION = 1;
 export const MODEL_VERSION = 1;
@@ -23,15 +25,19 @@ export const canonical = (context) => Object.fromEntries(Object.entries(isObject
 
 export const claimId = (c) => `k-${short(JSON.stringify([c.subject, c.relation, c.object, canonical(c.context)]), 12)}`;
 
+// What a claim is ABOUT, where it holds: two that share it and name different objects may disagree, and no two that share
+// it name the same one -- that would be one claim.
+export const aboutOf = (c) => JSON.stringify([c.subject, c.relation, canonical(c.context)]);
+
 export function claimFindings(raw, where = "claim", required = REQUIRED) {
   if (!isObject(raw)) return [`${where}: must be a JSON object`];
   const shape = [...missingFindings(required, raw, where), ...constraintFindings(CLAIM_FIELDS, raw, where)];
   return [...shape, ...unknownFields(raw, where), ...contextFindings(raw.context, where), ...refFindings(raw, where), ...identityFindings(raw, where)];
 }
 
-const unknownFields = (raw, where) => Object.keys(raw).filter((k) => !(k in CLAIM_FIELDS)).map((k) => `${where}: unknown field "${k}"`);
+const unknownFields = (raw, where) => Object.keys(raw).filter((k) => !Object.hasOwn(CLAIM_FIELDS, k)).map((k) => `${where}: unknown field "${k}"`);
 
-function contextFindings(context, where) {
+export function contextFindings(context, where) {
   if (!isObject(context)) return [];
   const entries = Object.entries(context);
   const tooMany = entries.length > MAX_DIMS ? [`${where}: context holds ${entries.length} dimensions — at most ${MAX_DIMS}; a claim that needs more is several claims`] : [];
@@ -57,8 +63,15 @@ const identityFindings = (raw, where) => identity(raw).filter((v) => scrub(v) !=
 
 export function makeClaim(raw, deps = {}) {
   const base = { v: CLAIM_VERSION, unknowns: [], layer: "project", ...raw, context: canonical(raw.context) };
-  return scrubKnowledge({ ...base, ...stamps(deps), id: claimId(base) });
+  return scrubKnowledge({ ...worded(base), ...stamps(deps), id: claimId(base) });
 }
+
+export const worded = (raw) => inOneLine(raw, PROSE);
+
+// How fresh a claim measures is asked again on every read, and is no part of what it says.
+export const VOLATILE = ["status"];
+
+export const revision = (claim) => revisionOf(claim, VOLATILE);
 
 // Dropped when absent rather than written as null: a null would be a value
 // nobody declared, sitting in a record that claims to have been validated.

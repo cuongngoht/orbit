@@ -2,9 +2,14 @@
 // authority, ambiguity said out loud -- and the rivals settled at read time.
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { Refused } from "../src/errors.mjs";
+import { narrower } from "../src/knowledge/applies.mjs";
+import { derive } from "../src/knowledge/derive.mjs";
 import { ingest } from "../src/knowledge/ingest.mjs";
-import { measured, query } from "../src/knowledge/query.mjs";
-import { claims } from "../src/knowledge/views/claims.mjs";
+import { interpreted } from "../src/knowledge/interpreters.mjs";
+import { measured, query, sideBySide } from "../src/knowledge/query.mjs";
+import { claims, why } from "../src/knowledge/views/claims.mjs";
+import { record } from "../src/knowledge/views/record.mjs";
 import { tokens } from "../src/tokens.mjs";
 import { candidate, knowledgeWorld, seenBy } from "./fakes/knowledge.mjs";
 
@@ -97,4 +102,97 @@ test("with no task, only what binds is shown; with one, a hint needs a direct hi
   ingest(ctx, [built("mechanism.x", {})], { seenBy: seenBy() });
   assert.equal(query(ctx.know.all(), { tokens: [], subjects: [], context: {}, near: [] }, ctx.parts).answers.length, 0);
   assert.equal(asked(ctx, {}, "something unrelated entirely").answers.length, 0);
+});
+
+test("two claims stand side by side when they name different things and can both hold in one place", () => {
+  const named = (object, context = {}, subject = "group.created") => ({ subject, object, context });
+  const [x, y] = [named("mechanism.x"), named("mechanism.y")];
+  assert.deepEqual(sideBySide([x, named("mechanism.x", { site: "a" }), named("mechanism.y", {}, "group.closed")]), null, "one thing twice, and another subject's");
+  assert.deepEqual(sideBySide([x, y]), [x, y]);
+  assert.deepEqual(sideBySide([named("mechanism.x", { site: "a" }), named("mechanism.y", { site: "b" })]), null, "never in one place");
+  assert.deepEqual(sideBySide([x, named("mechanism.y", { site: "b" })]).map((c) => c.object), ["mechanism.x", "mechanism.y"], "what holds everywhere holds there too");
+  assert.deepEqual(sideBySide([named("mechanism.x", { site: "a" }), named("mechanism.y", { tier: "one" })]).map((c) => c.object), ["mechanism.x", "mechanism.y"], "in site a of tier one both do");
+  const everywhere = Array.from({ length: 40000 }, (_, i) => named(`mechanism.n${i}`, { site: `s${i}`, tier: "one" }));
+  const began = performance.now();
+  assert.equal(sideBySide(everywhere), null);
+  assert.ok(performance.now() - began < 2000, "however many places one subject is described in");
+});
+
+// ---- one question, however many claims speak to it -----------------------------------------------------------------
+
+const PARTS = { relation: (id) => ({ "is-built-with": MECHANISM, "is-seen-in": { id: "is-seen-in", role: "implementation", cardinality: "many" } })[id] ?? null, relations: () => [], interpreters: () => [] };
+
+const crowd = (many, over = () => ({})) => Array.from({ length: many }, (_, i) => ({ id: `k-${i}`, subject: "group.created", relation: "is-built-with", object: `mechanism.n${i}`, context: {}, source: "repository", strength: "observed", layer: "project", status: "fresh", scope: [], evidence: [], ...over(i) }));
+
+const ASKED = { tokens: ["group", "created"], subjects: [], context: { site: "a" }, near: [] };
+
+const quickly = (run, most = 4000) => {
+  const began = performance.now();
+  const out = run();
+  assert.ok(performance.now() - began < most, `${Math.round(performance.now() - began)} ms`);
+  return out;
+};
+
+test("thirty thousand claims on one question are settled as quickly as they are read, whether they compete or not", () => {
+  const ambiguous = quickly(() => query(crowd(30000), ASKED, PARTS).answers[0]);
+  assert.deepEqual([ambiguous.status, ambiguous.rivals.length], ["ambiguous", 30000]);
+  const known = quickly(() => query(crowd(30000, (i) => (i === 7 ? { context: { site: "a" } } : {})), ASKED, PARTS).answers[0]);
+  assert.deepEqual([known.status, known.prevails.map((r) => r.claim.object), known.rivals.length], ["known", ["mechanism.n7"], 29999]);
+  const many = quickly(() => query(crowd(30000, () => ({ relation: "is-seen-in" })), ASKED, PARTS).answers[0]);
+  assert.deepEqual([many.status, many.prevails.length, many.rivals.length], ["many", 30000, 0]);
+});
+
+test("a walk through a subject two hundred thousand claims are about ends, and an extension's needs are read once", () => {
+  const claims = crowd(200000, () => ({ relation: "is-seen-in" }));
+  assert.equal(quickly(() => derive(claims, ASKED, PARTS), 8000).truncated, true, "bounded by the walk, and said");
+  const reader = { id: "reader", from: "ext", understands: ["is-seen-in"], interpret: (h) => ({ needs: h.claims.map((c) => ({ capability: "stock.view.read", because: [c.id], proves: { subject: c.subject } })) }) };
+  const info = new Map(claims.slice(0, 20000).map((c) => [c.id, { tier: "source", grade: "holds" }]));
+  const out = quickly(() => interpreted({ interpreters: () => [reader] }, claims.slice(0, 20000), ASKED, info));
+  assert.deepEqual([out.needs.length, out.needs[0].because, out.problems], [12, ["k-0"], []]);
+});
+
+// Said the slow way, claim by claim: r wins when every other claim names the same object or holds in a context r's nests.
+const winnerOf = (rows) => ((won) => (new Set(won.map((c) => c.object)).size === 1 ? won[0].id : null))(rows.filter((r) => rows.every((o) => o === r || o.object === r.object || narrower(r.context, o.context))));
+
+test("the one that wins by nesting is the one the rule names claim by claim, over two thousand drawn questions", () => {
+  const PLACES = [{}, { site: "a" }, { tier: "one" }, { site: "a", tier: "one" }, { site: "a", tier: "one", mode: "x" }];
+  const ask = { ...ASKED, context: { site: "a", tier: "one", mode: "x" } };
+  let won = 0;
+  for (let seed = 1; seed <= 2000; seed += 1) {
+    const draw = ((x) => (n) => (x = (x * 48271) % 2147483647) % n)(seed * 7919);
+    const drawn = crowd(1 + draw(6), () => ({ object: `mechanism.${"xyz"[draw(3)]}`, context: PLACES[draw(PLACES.length)] })).map((c, i, all) => ({ ...c, kept: all.findIndex((o) => o.object === c.object && JSON.stringify(o.context) === JSON.stringify(c.context)) === i })).filter((c) => c.kept);
+    const answer = query(drawn, ask, PARTS).answers[0];
+    const one = new Set(drawn.map((c) => c.object)).size === 1;
+    assert.deepEqual([answer.status, one ? null : answer.prevails[0]?.claim.id ?? null], [one || winnerOf(drawn) ? "known" : "ambiguous", one ? null : winnerOf(drawn)], `question ${seed}: ${JSON.stringify(drawn)}`);
+    won += one || !winnerOf(drawn) ? 0 : 1;
+  }
+  assert.ok(won > 200, "and it had something to decide");
+});
+
+function printed(run) {
+  const [was, lines] = [console.log, []];
+  console.log = (...a) => lines.push(a.join(" "));
+  try { run(); } finally { console.log = was; }
+  return lines.join("\n");
+}
+
+test("a line names seven of the others and counts the rest, however many disagree", () => {
+  const ctx = world();
+  ingest(ctx, Array.from({ length: 12 }, (_, i) => built(`mechanism.n${i}`, {})), { seenBy: seenBy() });
+  assert.match(printed(() => claims(ctx, ["--subject=group.created"])), /AMBIGUOUS {3}group\.created is-built-with: (mechanism\.n\d+ \(source\) \| ){7}… and 5 more — nothing ranks them/);
+  ingest(ctx, [built("mechanism.decided", {}, { strength: "adopted", source: "human-declared-memory" })], { human: true, seenBy: seenBy() });
+  assert.match(printed(() => claims(ctx, ["--subject=group.created"])), /outranks (mechanism\.n\d+ \(source\), ){6}mechanism\.n\d+ \(source\) and 5 more/);
+  const id = ctx.know.all().find((c) => c.object === "mechanism.decided").id;
+  assert.deepEqual(printed(() => why(ctx, [id])).split("\n").filter((l) => l.startsWith("RIVAL")).map((l) => l.includes("… and 5 more")), [...Array(7).fill(false), true]);
+  const again = printed(() => record({ ...ctx, read: () => JSON.stringify(built("mechanism.new", {})) }, []));
+  assert.deepEqual([again.split("\n").filter((l) => l.includes("rival:")).length, again.includes("rival: … and 6 more")], [8, true]);
+});
+
+test("the answer as JSON holds every row, or as many a side as it was asked for, and counts them all either way", () => {
+  const ctx = world();
+  ingest(ctx, Array.from({ length: 150 }, (_, i) => built(`mechanism.n${i}`, {})), { seenBy: seenBy() });
+  const said = (...args) => JSON.parse(printed(() => claims(ctx, ["--subject=group.created", "--json", ...args]))).answers.map((a) => [a.status, a.rivals.length, a.counts]);
+  const counts = { prevails: 0, rivals: 150, conditional: 0 };
+  assert.deepEqual([said(), said("--rows=50")], [[["ambiguous", 150, counts]], [["ambiguous", 50, counts]]]);
+  for (const wrong of ["--rows=0", "--rows=many", "--rows=-3"]) assert.throws(() => claims(ctx, ["--subject=group.created", "--json", wrong]), (e) => e instanceof Refused && /1 or more/.test(e.message));
 });

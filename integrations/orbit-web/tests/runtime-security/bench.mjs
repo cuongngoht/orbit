@@ -25,7 +25,7 @@ import { attemptPolicy, SENSOR_ARGS, TETRAGON_IMAGE } from "./poc.mjs";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const opt = (name) => process.argv.find((a) => a.startsWith(`--${name}=`))?.slice(name.length + 3) ?? null;
-const WORKSTATION = opt("workstation") ?? "orbit-web-workstation:sandbox-test";
+const WORKSTATION = opt("workstation") ?? "orbit-web:sandbox-test";
 const RUNS = Number(opt("runs") ?? 3);
 const OUT = opt("out") ?? join(HERE, "results", "0.8.1");
 const HELPER = "alpine:latest";
@@ -84,7 +84,7 @@ function volume(name) {
 
 function toolPlane(key) {
   const name = `${P}-${key}`;
-  const r = docker(["run", "-d", "--name", name, ...HARDENED, "--label", `orbit-rs-bench=${suffix}`, "--hostname", "workstation", "--user", "20001:20001", "--tmpfs", "/tmp:rw,nosuid,nodev,size=64m,mode=1777", "--mount", `type=volume,src=${volume(`${key}-team`)},dst=/team,volume-nocopy`, "--mount", `type=volume,src=${volume(`${key}-work`)},dst=/work,volume-nocopy`, "--workdir", "/work", "--cpus", "2", "--memory", "2g", "--pids-limit", "512", WORKSTATION, "sleep", "infinity"]);
+  const r = docker(["run", "-d", "--name", name, ...HARDENED, "--entrypoint", "", "--no-healthcheck", "--label", `orbit-rs-bench=${suffix}`, "--hostname", "workstation", "--user", "20001:20001", "--tmpfs", "/tmp:rw,nosuid,nodev,size=64m,mode=1777", "--mount", `type=volume,src=${volume(`${key}-team`)},dst=/team,volume-nocopy`, "--mount", `type=volume,src=${volume(`${key}-work`)},dst=/work,volume-nocopy`, "--workdir", "/work", "--cpus", "2", "--memory", "2g", "--pids-limit", "512", WORKSTATION, "sleep", "infinity"]);
   if (r.status !== 0) throw new Error(`${key} did not start: ${r.stderr.trim()}`);
   made.push(name);
   for (const [file, text] of [["pkg.json", PKG], ["app.json", APP], ["Makefile.bench", MAKEFILE]]) docker(["exec", "-i", name, "sh", "-c", `cat > /work/${file}`], { input: text });

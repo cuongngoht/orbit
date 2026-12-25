@@ -1,32 +1,23 @@
 # syntax=docker/dockerfile:1.7
 #
-# Orbit Web 0.8.1: one image with the official Claude Code CLI, OpenAI Codex CLI, Google Antigravity CLI (agy), GitHub
-# CLI, the Azure CLI, git, the Orbit plugin (at a pinned commit of this repository), and Orbit Web's NestJS API serving
-# its React app. Built from the REPOSITORY ROOT:
+# Orbit Web 0.8.2: ONE unified image for every Orbit Web role -- the NestJS API and React web app, the allocator,
+# session sandboxes, an AI employee's tool plane (non-root `employee`, uid 20001), an AI employee's model plane
+# (non-root `orbit`, uid 10001), and the allocator's storage helper (`xfsprogs`, `btrfs-progs`, `util-linux`,
+# `e2fsprogs` -- run privileged with no network by the allocator alone, never by an employee).
+# Built from the REPOSITORY ROOT:
 #
-#   docker build -f integrations/orbit-web/docker/Dockerfile -t orbit-web:0.8.1 .
+#   docker build -f integrations/orbit-web/docker/Dockerfile -t orbit-web:0.8.2 .
 #
 # Behind a TLS-inspecting proxy, hand its CA to the build steps that download (never kept in a layer):
 #
-#   docker build --secret id=ca,src=/path/to/ca.pem -f integrations/orbit-web/docker/Dockerfile -t orbit-web:0.8.1 .
+#   docker build --secret id=ca,src=/path/to/ca.pem -f integrations/orbit-web/docker/Dockerfile -t orbit-web:0.8.2 .
 #
 # Every input is pinned: the base image by digest, npm packages by package-lock.json and exact versions, the GitHub
-# CLI, tini and CPython release files by SHA-256 per architecture, the Antigravity CLI's release archive by SHA-512 per
-# architecture, the Azure CLI by the plugin's own hash-checked lock,
-# the plugin by the commit ORBIT_REF names. No credential is
-# needed or kept: a person signs in after the container starts.
-#
-# Three more targets, for AI employees (ADR 0061), built the same way with --target:
-#
-#   workstation     an attempt's TOOL PLANE: the employee's own shell (Python, Node, git, a compiler, jq), non-root
-#   model-plane     an attempt's MODEL PLANE: the AI CLI, Orbit Web's runner and tool bridge -- no /etc/claude-code
-#   storage-helper  the allocator's storage helper: loop devices, XFS and btrfs tools (run privileged by the allocator
-#                   alone, with no network; never by an employee)
-#
-#   docker build -f integrations/orbit-web/docker/Dockerfile --target workstation -t orbit-web-workstation:0.8.1 .
+# CLI, jq, tini and CPython release files by SHA-256 per architecture, the Antigravity CLI's release archive by SHA-512
+# per architecture, the Azure CLI by the plugin's own hash-checked lock, and the Orbit plugin by the commit ORBIT_REF
+# names. No credential is needed or kept: a person signs in after the container starts.
 
 ARG NODE_IMAGE=node:24-bookworm@sha256:9d266751ca3d7fdbe651c878ffd5ad0a42fed49a18c283509267c97f025b7496
-ARG UBUNTU_IMAGE=ubuntu:24.04@sha256:9c7f200c07e3d4a03e7249d2c16bf66a51120fb876aa2242cf31451412543289
 
 # --- the web app and the API, built ---------------------------------------------------------------------------------
 FROM ${NODE_IMAGE} AS build
@@ -69,7 +60,24 @@ COPY .git /repo/.git
 RUN mkdir -p /opt/orbit/plugin \
  && git -C /repo archive --format=tar "${ORBIT_REF}" | tar -x -C /opt/orbit/plugin \
  && git -C /repo rev-parse "${ORBIT_REF}^{commit}" > /opt/orbit/commit \
+ && chmod -R a+rX,go-w /opt/orbit/plugin \
  && node -e 'const p=require("/opt/orbit/plugin/.claude-plugin/plugin.json"); if (p.name !== "orbit") throw new Error("not the Orbit plugin"); console.log("orbit", p.version)'
+
+# --- the read-only Orbit Engine subset for Software Factory workstations (ADR 0065 §9) --------------------------------
+# Contains ONLY verified read-only Engine code, catalogs, skills, schemas and templates, plus manifest.json with
+# per-file SHA-256 hashes, overall subset digest and commit provenance. Explicitly excludes hooks/, hooks.json,
+# control-server/, evaluator/, integrations/ and .mcp.json so generated or native hooks NEVER run in a credential-bearing
+# process and no host control surface reaches an employee workstation.
+FROM ${NODE_IMAGE} AS engine-subset
+COPY --from=plugin /opt/orbit/plugin /src/plugin
+COPY --from=plugin /opt/orbit/commit /src/commit
+COPY integrations/orbit-web/docker/build-engine-subset.mjs /tmp/build-engine-subset.mjs
+RUN node /tmp/build-engine-subset.mjs \
+ && rm -f /tmp/build-engine-subset.mjs \
+ && test ! -e /opt/orbit/engine/hooks \
+ && test ! -e /opt/orbit/engine/hooks.json \
+ && test ! -e /opt/orbit/engine/.mcp.json \
+ && chmod -R a+rX,go-w /opt/orbit/engine
 
 # --- the official CLIs, pinned ---------------------------------------------------------------------------------------
 FROM ${NODE_IMAGE} AS tools
@@ -203,114 +211,63 @@ RUN --mount=type=secret,id=ca,required=false \
     /opt/jq/bin/jq --version; \
     rm -f /tmp/jq
 
-# --- an employee's WORKSTATION: the tool plane of an attempt (ADR 0061) ---------------------------------------------
-# The same pinned Debian base as Orbit Web (git, curl, wget, unzip, gcc, g++, make and ca-certificates come with it),
-# the pinned CPython build above with pip and venv, the base's Node and npm, and jq. One non-root user, `employee`
-# (20001), and no sudo: inside its own container the employee runs any command, and has nothing to raise itself with.
-# The root filesystem is read-only at run time: everything it writes lands in a mounted, quota'd area.
-# The runtime security CANARY (ADR 0063), here and in the model plane: a copy of /bin/true no workload runs, which every
-# enforced attempt's policy refuses -- the probe that proves, before the attempt opens, that the policy binds THIS attempt.
-FROM ${NODE_IMAGE} AS workstation
-COPY --from=python /opt/python /opt/python
-COPY --from=jq /opt/jq/bin/jq /usr/local/bin/jq
-RUN set -eu; \
-    groupadd --system --gid 20001 employee; \
-    useradd --system --uid 20001 --gid employee --home-dir /home/employee --no-create-home --shell /bin/bash employee; \
-    mkdir -p /work /output /input /cache /team /home/employee; \
-    chown employee:employee /work /output /input /cache /team /home/employee; \
-    ln -s /work/toolbox /toolbox; \
-    install -D -m 0755 /bin/true /usr/local/libexec/orbit-web/runtime-canary; \
-    rm -rf /etc/claude-code; \
-    if command -v sudo >/dev/null 2>&1; then echo "sudo must not be in the workstation" >&2; exit 1; fi; \
-    for t in python3 pip3 node npm git gcc g++ make curl wget unzip jq timeout; do \
-      PATH=/opt/python/bin:$PATH command -v "$t" >/dev/null || { echo "the workstation lacks $t" >&2; exit 1; }; \
-    done; \
-    /opt/python/bin/python3 -m venv /tmp/venv-check; \
-    rm -rf /tmp/venv-check
-ENV PATH=/opt/python/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin \
-    HOME=/home/employee \
-    LANG=C.UTF-8
-USER employee
-WORKDIR /work
-CMD ["sleep", "infinity"]
+# --- the unified image -----------------------------------------------------------------------------------------------
+# Serves every Orbit Web role from one pinned Debian Bookworm base; isolation between the control plane, model plane,
+# tool plane, session sandbox and storage helper is enforced by the allocator at container creation time (separate
+# containers, non-root UIDs, read-only rootfs, dropped capabilities, strict mount lists, isolated internal networks,
+# plane-specific PATH/ENV, no /etc/claude-code, and no pre-created /connection mountpoint).
+FROM ${NODE_IMAGE}
+ARG WEB_VERSION=0.8.2
+LABEL org.opencontainers.image.title="Orbit Web" \
+      org.opencontainers.image.description="Self-hosted, governed Orbit Web with unified sandbox runtime and Orbit plugin." \
+      org.opencontainers.image.version="${WEB_VERSION}" \
+      org.opencontainers.image.source="https://github.com/cuongngoht/orbit" \
+      org.opencontainers.image.licenses="MIT"
 
-# --- an attempt's MODEL PLANE (ADR 0061): the AI CLI, Orbit Web's runner and its tool bridge, nothing else ----------
-# Claude Code as Orbit Web pins it, and Orbit Web's built API (the runner the allocator starts: runner/main.js; the
-# bridge: bridge/main.js). NO /etc/claude-code (Claude Code's managed settings: their hooks would run whatever the CLI
-# is told) -- the build fails if anything put one here. Its user is Orbit Web's (10001): a connection's config home,
-# which Orbit Web created, is written by the CLI only.
-FROM ${NODE_IMAGE} AS model-plane
-COPY --from=tools /opt/claude /opt/claude
-COPY --from=tools /opt/codex /opt/codex
-COPY --from=tools /opt/agy /opt/agy
-COPY --from=runtime-deps /opt/orbit-web /opt/orbit-web
-COPY --from=build /src/packages/contracts/dist /opt/orbit-web/packages/contracts/dist
-COPY --from=build /src/packages/governance-core/dist /opt/orbit-web/packages/governance-core/dist
-COPY --from=build /src/apps/api/dist /opt/orbit-web/apps/api/dist
-RUN set -eu; \
-    groupadd --system --gid 10001 orbit; \
-    useradd --system --uid 10001 --gid orbit --home-dir /home/orbit --no-create-home --shell /usr/sbin/nologin orbit; \
-    mkdir -p /connection /workdir /home/orbit; \
-    install -D -m 0755 /bin/true /usr/local/libexec/orbit-web/runtime-canary; \
-    rm -rf /etc/claude-code; \
-    test ! -e /etc/claude-code; \
-    test -f /opt/orbit-web/apps/api/dist/runner/main.js; \
-    /opt/claude/bin/claude --version; \
-    /opt/codex/bin/codex --version; \
-    HOME=/tmp/agy-home /opt/agy/bin/agy --version; \
-    rm -rf /tmp/agy-home
-ENV PATH=/opt/claude/bin:/opt/codex/bin:/opt/agy/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin \
-    NODE_ENV=production \
-    HOME=/home/orbit \
-    NO_COLOR=1 \
-    DISABLE_AUTOUPDATER=1
-USER orbit
-WORKDIR /workdir
-CMD ["node", "--disable-warning=ExperimentalWarning", "/opt/orbit-web/apps/api/dist/runner/main.js"]
-
-# --- the allocator's STORAGE HELPER (ADR 0061): loop devices, filesystems and quotas for the workforce areas ---------
-# Run by the allocator alone, privileged and with no network; never an employee's. xfsprogs and btrfs-progs from the
-# distribution's archive (Ubuntu's: the base above, pinned by digest). Behind a TLS-inspecting proxy, its CA (the `ca`
-# secret) turns the archive to HTTPS for this step; it is never kept in a layer.
-FROM ${UBUNTU_IMAGE} AS storage-helper
+# Filesystem & quota tools used exclusively when the allocator launches its privileged, network-none storage-helper
+# container (xfsprogs, btrfs-progs, util-linux, e2fsprogs). Unprivileged employee/API containers have CapDrop=ALL and
+# no-new-privileges, so these binaries cannot touch block/loop devices or host mounts outside the storage helper.
 RUN --mount=type=secret,id=ca,required=false \
     set -eu; \
     APT=""; \
     if [ -s /run/secrets/ca ]; then \
       install -m 0644 /run/secrets/ca /tmp/build-ca.pem; \
-      sed -i 's|http://|https://|g' /etc/apt/sources.list.d/ubuntu.sources; \
+      for f in /etc/apt/sources.list /etc/apt/sources.list.d/*.sources /etc/apt/sources.list.d/*.list; do \
+        [ -f "$f" ] && sed -i 's|http://|https://|g' "$f"; \
+      done; \
       APT="-o Acquire::https::CaInfo=/tmp/build-ca.pem"; \
     fi; \
     apt-get $APT update; \
     DEBIAN_FRONTEND=noninteractive apt-get $APT install -y --no-install-recommends xfsprogs btrfs-progs util-linux e2fsprogs; \
     rm -rf /var/lib/apt/lists/* /tmp/build-ca.pem; \
     mkfs.xfs -V; \
+    xfs_quota -V; \
     btrfs --version; \
     losetup --version
-CMD ["sleep", "infinity"]
 
-# --- the image -------------------------------------------------------------------------------------------------------
-FROM ${NODE_IMAGE}
-ARG WEB_VERSION=0.8.1
-LABEL org.opencontainers.image.title="Orbit Web" \
-      org.opencontainers.image.description="Self-hosted, browser-based Claude Code with the Orbit plugin." \
-      org.opencontainers.image.version="${WEB_VERSION}" \
-      org.opencontainers.image.source="https://github.com/cuongngoht/orbit" \
-      org.opencontainers.image.licenses="MIT"
-
-# The runtime user, and the persistent directories it owns alone (a named volume is initialised from these).
-# /data/connections holds each AI connection's own config home (/data/connections/<OrbitId>/<connectionId>/), and
-# /data/control/credentials an API-key connection's key (one 0600 file each). /data/claude is no longer Orbit Web's:
-# it is made only because a compose file may still mount it.
-RUN groupadd --system --gid 10001 orbit \
- && useradd --system --uid 10001 --gid orbit --home-dir /data/home --no-create-home --shell /usr/sbin/nologin orbit \
- && mkdir -p /data/app /data/claude /data/connections /data/github /data/azure /data/orbit /data/sessions /data/workspaces \
-    /data/home /data/repos /data/control /data/control/credentials /data/research \
- && chown -R orbit:orbit /data \
- && chmod 0700 /data/app /data/claude /data/connections /data/github /data/azure /data/orbit /data/sessions /data/workspaces \
-    /data/home /data/repos /data/control /data/control/credentials /data/research
+# The two non-root runtime users:
+#   orbit    (10001)  Orbit Web control plane, session sandboxes and employee model planes
+#   employee (20001)  AI employee tool planes, storage workers and probes (no sudo)
+# /connection is intentionally NOT created in the image: tool-plane attestation requires /connection to be absent
+# (ENOENT), while model-plane mounts its connection volume subpath directly onto the read-only rootfs.
+RUN set -eu; \
+    groupadd --system --gid 10001 orbit; \
+    useradd --system --uid 10001 --gid orbit --home-dir /data/home --no-create-home --shell /usr/sbin/nologin orbit; \
+    mkdir -p /data/app /data/claude /data/connections /data/github /data/azure /data/orbit /data/sessions /data/workspaces \
+      /data/home /data/repos /data/control /data/control/credentials /data/research; \
+    chown -R orbit:orbit /data; \
+    chmod 0700 /data/app /data/claude /data/connections /data/github /data/azure /data/orbit /data/sessions /data/workspaces \
+      /data/home /data/repos /data/control /data/control/credentials /data/research; \
+    groupadd --system --gid 20001 employee; \
+    useradd --system --uid 20001 --gid employee --home-dir /home/employee --no-create-home --shell /bin/bash employee; \
+    mkdir -p /work /output /input /cache /team /home/employee; \
+    chown employee:employee /work /output /input /cache /team /home/employee; \
+    chmod 0700 /work /output /input /cache /team /home/employee; \
+    ln -s /work/toolbox /toolbox; \
+    install -D -m 0755 /bin/true /usr/local/libexec/orbit-web/runtime-canary
 
 COPY --from=tools /opt/tini /usr/local/bin/tini
+COPY --from=jq /opt/jq/bin/jq /usr/local/bin/jq
 COPY --from=tools /opt/gh /opt/gh
 COPY --from=tools /opt/claude /opt/claude
 COPY --from=tools /opt/codex /opt/codex
@@ -318,6 +275,7 @@ COPY --from=tools /opt/agy /opt/agy
 COPY --from=azure /opt/azure-cli /opt/azure-cli
 COPY --from=python /opt/python /opt/python
 COPY --from=plugin /opt/orbit /opt/orbit
+COPY --from=engine-subset --chown=root:root /opt/orbit/engine /opt/orbit/engine
 COPY --from=runtime-deps /opt/orbit-web /opt/orbit-web
 COPY --from=build /src/packages/contracts/dist /opt/orbit-web/packages/contracts/dist
 COPY --from=build /src/packages/governance-core/dist /opt/orbit-web/packages/governance-core/dist
@@ -328,6 +286,33 @@ COPY --from=build /src/docker/healthcheck.mjs /src/docker/build-info.mjs /opt/or
 # The git credential helper of an Azure Repos clone (docker/git-credential-azure-cli.mjs): named on that one git
 # command by Orbit Web, never configured anywhere.
 COPY --chmod=0755 integrations/orbit-web/docker/git-credential-azure-cli.mjs /opt/orbit-web/docker/git-credential-azure-cli.mjs
+
+# Build-time security and completeness checks across every role served by this unified image.
+RUN set -eu; \
+    rm -rf /etc/claude-code; \
+    test ! -e /etc/claude-code; \
+    test ! -e /connection; \
+    test -f /opt/orbit/engine/manifest.json; \
+    test ! -e /opt/orbit/engine/hooks; \
+    test ! -e /opt/orbit/engine/hooks.json; \
+    test ! -e /opt/orbit/engine/.mcp.json; \
+    test -x /usr/local/libexec/orbit-web/runtime-canary; \
+    test -f /opt/orbit-web/apps/api/dist/runner/main.js; \
+    test -f /opt/orbit-web/apps/api/dist/bridge/main.js; \
+    test -f /opt/orbit-web/apps/api/dist/allocator/main.js; \
+    if command -v sudo >/dev/null 2>&1; then echo "sudo must not be in the image" >&2; exit 1; fi; \
+    if [ -n "$(find /sbin /usr/sbin /bin /usr/bin -maxdepth 1 \( -name '*xfs*' -o -name '*btrfs*' -o -name 'losetup' -o -name 'chattr' -o -name 'mkfs*' \) -perm /6000 2>/dev/null)" ]; then \
+      echo "storage tools must not carry setuid/setgid bits" >&2; exit 1; \
+    fi; \
+    for t in python3 pip3 node npm git gcc g++ make curl wget unzip jq timeout mkfs.xfs xfs_quota btrfs losetup mkfs.ext4 chattr; do \
+      PATH=/opt/python/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin command -v "$t" >/dev/null || { echo "the image lacks $t" >&2; exit 1; }; \
+    done; \
+    /opt/python/bin/python3 -m venv /tmp/venv-check; \
+    rm -rf /tmp/venv-check; \
+    /opt/claude/bin/claude --version; \
+    /opt/codex/bin/codex --version; \
+    HOME=/tmp/agy-home /opt/agy/bin/agy --version; \
+    rm -rf /tmp/agy-home
 
 # No CLAUDE_CONFIG_DIR here: every Claude process Orbit Web starts is one AI connection's, and is given that
 # connection's own config home (Settings → AI Connections); a subscription connection is signed in from its card (the
@@ -341,6 +326,7 @@ ENV PATH=/opt/claude/bin:/opt/codex/bin:/opt/agy/bin:/opt/gh/bin:/opt/azure-cli/
     ORBIT_WEB_PORT=3000 \
     ORBIT_WEB_DATA_DIR=/data \
     ORBIT_PLUGIN_DIR=/opt/orbit/plugin \
+    ORBIT_ENGINE_SUBSET_DIR=/opt/orbit/engine \
     ORBIT_WEB_STATIC_DIR=/opt/orbit-web/apps/web/dist \
     ORBIT_WEB_BUILD_INFO=/opt/orbit-web/build-info.json
 

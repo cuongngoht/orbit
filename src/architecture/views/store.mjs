@@ -6,10 +6,12 @@
 // that will not say where it keeps things, or quietly writes somewhere other
 // than you expect, is one nobody can audit.
 import { capabilitiesOf } from "../../qa/capability.mjs";
-import { factState, measure } from "../../freshness.mjs";
+import { factState } from "../../freshness.mjs";
 import { layerFacts } from "../capability.mjs";
+import { ensureFacts } from "../facts.mjs";
 import { out } from "../../query/format.mjs";
 import { verifiedAgainstSource } from "../model.mjs";
+import { isImported, markOf } from "../../portable.mjs";
 
 export function where(ctx) {
   const found = ctx.store;
@@ -39,7 +41,7 @@ export function capabilities(ctx) {
   const stored = ctx.arch.all().filter((f) => f.kind === "capability");
   const layers = layerFacts(capabilitiesOf(ctx.config), "ui-tests/project.json");
   out("capabilities — what this project can be held to\n");
-  for (const f of merged(stored, layers)) out(`  ${verdictOf(f).padEnd(10)} ${String(f.capability).padEnd(22)} ${f.statement}`);
+  for (const f of merged(stored, layers)) out(`  ${verdictOf(f).padEnd(10)} ${String(f.capability).padEnd(22)} ${f.statement}${markOf(f)}`);
   gaps(merged(stored, layers));
 }
 
@@ -59,11 +61,10 @@ function gaps(all) {
 // What has moved under the snapshot, without changing it. The read-only form of
 // what `ensure` would act on.
 export function diff(ctx) {
-  const all = ctx.arch.all();
-  if (!all.length) return out("nothing has scanned this project yet — `architecture ensure` builds a snapshot");
-  const scopes = measure(all, ctx.arch.model().model, ctx.source);
-  out(`snapshot at ${ctx.arch.model().model?.commit ?? "an unrecorded commit"} · source now at ${ctx.source.commit() ?? "unknown"}\n`);
-  listed(all, scopes);
+  const { facts, scopes, model } = ensureFacts(ctx);
+  if (!facts.length) return out("nothing has scanned this project yet — `architecture ensure` builds a snapshot");
+  out(`${model ? `snapshot at ${model.commit ?? "an unrecorded commit"}` : "nothing here has scanned this project yet"} · source now at ${ctx.source.commit() ?? "unknown"}\n`);
+  listed(facts, scopes);
 }
 
 function listed(all, scopes) {
@@ -77,6 +78,7 @@ function listed(all, scopes) {
 // Said out loud rather than filtered: a fact nobody checked against the code is
 // still worth having, and hiding it guarantees nobody ever checks it.
 function unverified(all) {
-  const memory = all.filter((f) => !verifiedAgainstSource(f));
+  const [imported, memory] = [all.filter(isImported), all.filter((f) => !verifiedAgainstSource(f) && !isImported(f))];
   if (memory.length) out(`  ${memory.length} of them came from memory and were never checked against the code`);
+  if (imported.length) out(`  ${imported.length} of them were read on another machine and imported; nothing here has checked them — \`architecture ensure --rescan\` reads this tree itself`);
 }

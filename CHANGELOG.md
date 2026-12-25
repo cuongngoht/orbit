@@ -1,5 +1,360 @@
 # Changelog
 
+## 0.7.0
+
+A minor release of the Orbit plugin. **What Orbit learned about a project moves to another computer as one file.** A new
+skill, `orbit-transfer`, and its command, `cli/transfer.mjs`, export a project's architecture, knowledge, knowledge gaps,
+generated playbooks, engineering facts and lessons, and bring them in there beside what that computer already knows. The
+guide is `docs/transfer.md`; the decision is ADR 0066.
+
+All contract changes are additive: `cli/transfer.mjs` (`list`, `export`, `inspect`, `verify`, `import`, `history`,
+`status`, `rollback`) and the `.orbit` package, format 1; the room `<store>/transfers/`; the source `imported` on an
+architecture fact, a claim and an engineering fact; `origin` on every record a package brought (`importedFrom` on a
+playbook's draft); the journal outcomes `imported`, `localize` and `withdrawn`; `imported` on a node or a relation of
+`architecture graph --json`; `knowledge claims --json --rows=<n>`; `cli/skill-factory.mjs draft <id>`; the option
+`skill_transfer`; and a 27th skill. A project's knowledge room holds 65,536 claims, where it held 4,096.
+
+**Portable project intelligence (ADR 0066).** What is true because of the repository's content is true wherever the
+repository is, so it travels. What is true because of one machine or one person stays: how often something was confirmed,
+who approved it, registrations, policies, credentials, sessions, absolute paths.
+
+- **An import is a set of candidates.** Each record goes through the door its owner already has, and lands unverified,
+  with no session behind it, held to the hashes of the files it was read from, and marked as another machine's word, a
+  mark nobody can type in. A session here that sees the same thing takes it over from zero, and the same package imported
+  twice changes nothing. Imported playbooks are drafts: nothing registers one but a workflow that needs it, and a person
+  activates it in Orbit Control.
+- **Shown first, and decided by what is here.** `export` and `import` write nothing without `--apply`. Every record is
+  one of eleven states (`NEW` to `INVALID`), by content and evidence, never by a date. By default what is here stands;
+  `skip`, `merge` and `review` are there to choose, and `replace` is a person's. `export --except=<id>` keeps back a
+  record that `list` showed.
+- **An import is no scan.** Imported architecture is there to read at once, each fact marked for whether what it was read
+  from is what is here. A checkout nothing here has scanned still gets its first scan, 0.6 seconds for 10,000 files; no
+  package can say it had one.
+- **No answer changes for having imported.** A claim from a package stands under every claim made here, so it answers
+  where nothing did and is named beside yours where the two differ. A word of the package's vocabulary that would make
+  rivals of two claims held here stays out, and says which two. Nor does a package take up the room of what is learned
+  here next: what a session records is counted beside what sessions here recorded, and nothing else.
+- **What leaves is said, and what must not is looked for.** A record that names a machine it was learned on, a folder there
+  or its user stays, the folder in any spelling a system or a shell has for it, unless the repository says the name itself.
+  So does one that holds something shaped like a credential, a token nobody named included. `docs/transfer.md` says what
+  that search cannot see. A room of the store that this user may not look into ends the command: it is never taken for an
+  empty one.
+- **Whose project it is comes first.** The same remote or the same declared id is the same project, whatever the branch,
+  the commit or the folder. Another project is refused. A fork, or a checkout with no remote, is asked about at a
+  terminal, where a person reads the plan and types its id: a step meant for a person, and no proof of one, so nothing is
+  trusted for having passed it. Playbooks alone may cross, with `--reuse-skills`.
+- **Finished or taken back, never half.** An import keeps a journal and writes in batches. One cut short is finished by
+  asking again; `rollback` takes out what that import brought: what nobody has changed since goes, what stood there
+  before comes back, and what somebody here has written or decided since stands, and is named. It needs the journal and
+  no other file, and imports of the same records can be taken back in any order, one at a time, whatever the clock did
+  between them: a record several of them brought goes with the last. A gap that was found here by what goes stays, and
+  is named with the run that settles it. What the journal says is on the disk before a record is written, what takes a
+  record's place is there before the old one goes, all a rollback did is there before it says it is over, and what no
+  journal says is looked at. Other sessions may record meanwhile, and an import that wakes up on a laptop which was
+  closed finds out before it writes anything more. Held at every single write of an import and of a rollback: the
+  process is killed, or put to sleep while others go on, the disk is full, and the power goes, that one on a disk in
+  memory which keeps no more than a real one promises. A record here that nobody can read is named by whatever looks
+  through its room, and stops nothing that is not about it.
+- **A package is untrusted input.** Its size, depth, spelling, fields, paths and digests are checked before a word of it
+  is believed. A record holding something shaped like a credential neither leaves nor lands, one whose text could pass for
+  a line of Orbit's own is refused, and so is a playbook that looks like it is trying to take its reader over. The file is
+  plain text, unsigned, and says so. Nothing in one runs, and nothing opens a network connection.
+- **Asked for in English or Vietnamese.** The router needs two things to hear a transfer: what Orbit keeps, and that it
+  is to be moved. "Export what we learned" is one; "what we learned about the export" and "add the export endpoint" are
+  not. A `.orbit` file named by its name is enough alone. A prompt at work on something else, or one that names what is
+  moved by an everyday word ("nạp kiến thức vào chatbot"), has to name the other computer as well. Three sentences are
+  heard without it: what is missing is to be synced from this file, this skill is not to be active yet, this backup is to
+  be checked before it is imported -- a database's too, which the router cannot tell apart. It is built to stay silent
+  rather than to interrupt: of 200 prompts that only sound like a transfer it takes one for one, and it hears 72 of
+  120 real requests, all 320 written without sight of its words. Of 118 more, written by somebody who had read them to be
+  taken wrongly, 22 are: most in a project that is itself about orbits, or whose own files end in `.orbit`. Any other
+  prompt is routed as in 0.6.0. A request it misses reaches the skill by its description, when the host's model picks it,
+  or by `/orbit-transfer`.
+
+**Large projects.** Measured between two simulated computers (`test/perf/transfer.bench.mjs`): 62,000 records, 50,000 of
+them claims, are exported in 12 seconds, imported in 39 and taken back in 18. Four things were asked again for every
+batch or every record, and are asked once now: what a scope hashes to, a journal, the claims' folder, and the lock that
+all projects of a machine share. `architecture ensure` and a question of the knowledge room are quicker on a large
+project for it, whether or not anything was imported.
+
+**Fixed on the way**, each with its test:
+
+- A write that died after its journal line was finished only when one of a few named fields had changed, in the knowledge
+  and the engineering memory alike. A process killed in the middle of a journal line took the next line with it.
+- On a disk with no room left, a command waited ten seconds and then blamed another session, or, where there was just
+  enough for its lock, ended in a stack trace and exit 1 -- which says, of a test case whose every check held, that the
+  product failed. A command that cannot write what it was asked for ends as BLOCKED (3) now, says at once that the disk is
+  full, and leaves no lock in the way. (`resources observe` still goes on, and says of each part that it was not kept.) A
+  record another session removes while it is being read is one that is not there; it was an error.
+- On a disk that can only be read, a command that had to make a folder said that the folder was not there (`ENOENT`). It
+  gives the system's own reason now (`EROFS`).
+- A command that was held up for more than a minute while it wrote -- a closed laptop, a program stopped at a terminal --
+  went on afterwards over what another session had recorded since. Among facts, claims, gaps, playbook drafts and lessons
+  it finds out now, before it writes, and ends as BLOCKED (3): run it again. Lessons are written in turn, which they were
+  not, so `learn analyse` no longer brings back what `learn forget` took out while it ran.
+- One empty file among the knowledge gaps, as a power cut can leave, made every command that reads them refuse. A file
+  with nothing in it is no record now, and is reported as no damage, among facts, claims, gaps and lessons alike.
+- A power cut soon after a checkout's first command could leave the two small files its store is found by with nothing in
+  them, and every command then refused that store. They are on the disk itself before they have their names now.
+- `knowledge verify` closed gaps it had not looked at: with more than twelve capabilities to ask about, more needs than one
+  question keeps, or more claims to follow than it goes through, whatever lay past the bound counted as implied by nothing
+  here any more. It leaves those as they are now.
+- `knowledge claims` left out what holds only under a condition wherever nothing could settle which of the other claims is
+  right. It is named there too, as it is beside every other answer.
+- A tool called `constructor.mjs` in a playbook, a comparison called `toString` in a declared workflow, an architecture
+  fact of the kind `constructor` and a playbook whose manifest is a link, or the word `null`, each ended in an error of the
+  engine's own.
+- A sentence recorded over several lines -- an architecture or engineering fact's, a claim's reason -- is kept on one. Its
+  later lines were printed wherever it was read as if they were Orbit's own.
+- `client_secret=…` and `db_password: …` are masked in a sentence, as they already were as a field: a secret's word at the
+  end of a longer name is still one. A password's Vietnamese word is one too. This holds wherever Orbit masks text.
+- A dozen patterns that read a playbook, a manifest or an identifier cost the square of a text's length; each is linear.
+- `context --for` took minutes in a project where a thousand claims cite one file, and a question that thousands of claims
+  answer cost the square of their number. Each is read through once now (`src/grouped.mjs`): 1,500 claims took 173
+  seconds and take one. A line that lists rivals names seven and counts the rest.
+- Past some three thousand claims on one question, `context` left out everything knowledge had answered, without a word:
+  the answer outgrew the pipe between the two commands. It asks for as many rows as it can use (`knowledge claims --json
+  --rows=<n>`; `counts` says how many there are).
+- Characters that show as nothing (Unicode tags, zero-width, soft hyphens) are refused in a playbook, because they hide
+  an instruction from whoever reviews it. Words written as JSON escapes in `workflow.json` are held to the rules on
+  instructions, hidden characters and secrets.
+- Satellite served a generated playbook nobody had activated, and would have generated another around one that was
+  waiting for a person or switched off.
+- A person's rollback to an earlier version of a playbook mixed the files of a waiting draft into it.
+- The check of Five Lines of Code over the whole plugin took over a minute and takes about a second, and finds what it
+  found: at every brace it had looked through all of the file above it for the blanks at its end.
+- `learn lessons --state=` lists what it selects, where it only ever listed validated lessons. One commit abbreviated at
+  two lengths is one build, so no note or lesson is stale for its spelling.
+
+Not in this release: Orbit Control has no page for transfers, and a package is neither encrypted nor signed.
+
+## Orbit Web 0.8.2
+
+Orbit Web **0.8.2** turns the virtual office into a **governed autonomous operations** platform: durable background
+execution, an Enterprise API for external systems, event-driven automation, governed Microsoft and Google mailbox
+integration, external result delivery, desk-stored employee intelligence, live employee and department performance
+measures, and company/department Objectives (OKRs).
+
+0.8.2 then hardens all of it for operation (ADR 0064):
+
+- company records and a CEO Desk;
+- review-first scheduling;
+- company → department → employee access;
+- persistent employee repositories;
+- a CEO that answers from records and delegates selectively;
+- runtime security off by default.
+
+0.8.2 further adds the **Governed Autonomous Software Factory** and **unified single-image packaging** (ADR 0065):
+
+- built-in, routing-isolated `SOFTWARE_FACTORY` department and single engineer position (`SETUP_REQUIRED` until explicit owner setup) with guided setup, governance hub, and unified multi-runtime (Claude Code, OpenAI Codex, Google Antigravity) connector support;
+- frozen SHA-256 requirements, project bindings with managed repository picker, and transactional exactly-once transfers (separate from business acceptance);
+- `MAX_AUTHORIZED` resource allocation preserving review holds, DRF fairness, and joint storage accounting;
+- full default **Orbit Plugin** access (`/opt/orbit/plugin`: 62 CLIs, 30 skills, 20 agents) across Claude Code, Codex, and Antigravity for Software Factory work orders (preserving explicit owner revocation, digest checks, dual-plane isolation, and unchanged Chat/ordinary-department defaults);
+- independent control-plane sandbox verification (`factory_verify_candidate`), hard server-side PR tree gate (`reconstructedTree === verifiedCandidateTree`), automatic feature-branch PR creation after Control-Plane `PASS` (while keeping `main`/protected branches, `deny`, `LOCAL_VERIFIED`, merges, and production boundaries protected), governed PostgreSQL read/write intelligence (`db_intelligence.*`), autonomous capability development/conformance, durable 6-step external-effect reconciliation, and redacted operational metrics;
+- **one unified Docker image** (`ghcr.io/cuongngoht/orbit-web:0.8.2`) serving the API/web app, allocator, session sandboxes, employee tool/model planes, and storage helper.
+
+The Orbit plugin it bundles is 0.7.0, above. **0.8.2 starts from an empty PostgreSQL database** (migrations 1
+through 20). A database made by 0.8.1 or earlier, or by an earlier build of 0.8.2, is refused at start with the
+`db.js reset --confirm=<database name> --with-data` command.
+
+### Operational floor & durable operations (P0–P1)
+
+- **Operational Office & live counts:** the Office floor, roster and Overview show what each employee is doing and who
+  it is waiting on, derived from records in a single snapshot; UI acceptance can be captured across viewports and themes
+  on seeded organizations (`tests/ui/capture.mjs`).
+- **External principals, approvals & sealed secrets:** external service accounts are first-class principals with their
+  own governance ceiling (`NOT_EXTERNAL` / `PEOPLE_ONLY`); approved actions are verified and executed under their
+  approval; credentials are envelope-encrypted with a key kept outside PostgreSQL, and outbound HTTP calls go through
+  one pinned client.
+- **Durable jobs, retention & engine liveness:** background jobs (`workforce.jobs`) survive restarts with leasing,
+  retries, dead-letter inspection/requeue, and retention sweeps (`Maintenance`); audit chains verify from checkpoints;
+  a failing schedule never stalls another, resumed waits wake on missed events, and automated work holds when a security
+  incident requires a person's review.
+
+### Enterprise API & mission templates (P2)
+
+- **Mission origins & versioned templates:** every mission records where it came from (`person`, `schedule`, `ceo_chat`,
+  `enterprise`, `trigger`, `objective`); versioned mission templates validate typed scalar inputs strictly as data.
+- **Scoped service accounts:** owners issue department-scoped keys (`api_access`) so external systems submit and read
+  missions for that department without deciding on results, with secret masking across logs and responses.
+
+### Event-driven automation (P3)
+
+- **Sources, rules, grants & history (`#/office/automation`):** ingest signed webhook events (verified before reading
+  payloads, deduplicated per sender event id) and internal completion events; match them against owner-defined trigger
+  rules under explicit automation grants (`automation.trigger`), with full execution history and causal depth limits.
+
+### Governed email (P4)
+
+- **Microsoft & Google mailbox connections:** owners connect mailboxes via OAuth (tokens kept sealed), grant employees
+  read access to specific folders (`email_search`, `email_read`), watch folders to trigger automation without loops, and
+  allow employees to propose outbound mail (`email.send`) that Orbit Web sends only within allowed recipients and policy
+  (with owner approval inspection and uncertain-outcome reconciliation).
+
+### External delivery (P5)
+
+- **Immutable destination revisions & governed sending:** owners configure delivery destinations (account recipients,
+  signed webhooks, connected mailboxes) and attach them to mission templates; accepted mission results are delivered
+  once via durable jobs under policy, with owner reconciliation and exact approval previews.
+
+### Employee intelligence (P6)
+
+- **Governed desk knowledge:** employees write structured experience notes (`/work/.orbit/experience/<name>.md`) with
+  hand-ins; notes are validated against strict schema/UTF-8/control-char rules, accepted when a person accepts the work,
+  published with SHA-256 verification onto the employee's desk, and recalled by that employee alone (`experience_search`).
+- **Lifecycle, wake & owner moderation:** revoking a grant or archiving an employee immediately quarantines or retires
+  dependent notes and removes desk files; `SandboxReady` wakes deferred publications; a periodic sweep enforces grant
+  expirations; owners inspect notes, evidence, live grant status, and immutable history on the employee's *Experience*
+  tab and quarantine, restore, or retire notes with `If-Match`.
+
+### Employee & department performance (P7)
+
+- **Single-snapshot live measures (`#/office/performance`, Employee → *Performance*):** company, department and employee
+  completion rate, first-pass acceptance rate, mean revisions, on-time rate, median turnaround, run counts,
+  clarifications, and active experience notes over closed windows (`7d`, `30d`, `90d`, `all`), governed by
+  `performance.read`. Zero denominators render honestly as `null` / `—`.
+
+### Company & department objectives / OKRs (P8)
+
+- **OKRs & key results (`#/objectives`):** migration 17 (`objectives`) adds company and department objectives with
+  manual or live-performance key results (`missions_completed`, `completion_rate`, `first_pass_rate`, `on_time_rate`,
+  `active_experiences`), weighted progress, schedule-aware status, and immutable append-only evaluation history.
+- **Periodic evaluation & work proposals:** active daily/weekly objectives are evaluated on schedule via durable
+  `objective.evaluate` jobs or on demand; work proposals (`objective.propose`) accepted by the owner (`objective.manage`)
+  create real missions with `origin.kind = "objective"`, linked directly back to the objective.
+
+### Enterprise operational hardening (P10–P17, ADR 0064)
+
+The second half of 0.8.2 hardens the office for operation, with the version unchanged. The schema is edited in place:
+migration 1 changes and migrations 18 (`records`) and 19 (`employee_repositories`) are added. A database made by an
+earlier build of 0.8.2 is therefore refused at start with the reset command (see *Upgrade* below).
+
+- **Corporate & department records, CEO Desk (P10, migration 18):**
+  - **Records.** Accepted work becomes durable, company-owned records (`records.documents`, `records.files`).
+    - The owner's final acceptance of a mission makes a **company** record, whatever the mission's origin, and a
+      **department** record too when its producer belongs to a department.
+    - A department's manager accepting a member's part, or the CEO accepting a manager's integrated result, makes a
+      **department** record.
+    - A part accepted by any other lead is intermediate and makes no record.
+    - Duplicate events make nothing new. Records never read an employee's desk, and a record's blob cannot be deleted
+      from under it (`ON DELETE RESTRICT`).
+  - **Publication.** Acceptance (`acceptedAt`) and publication (`publishedAt`) are separate facts.
+    - Publication is a durable job (`records.publish`): it reads each file back and verifies its SHA-256 and size.
+    - A failure is retried with backoff and becomes a *Needs me* item when it dies, and the accepted record stays.
+  - **Reads.** The owner reads records through `GET /api/records`, `/api/records/:id` and the file content, governed by
+    `records.read` and audited, with full-text search.
+  - **CEO Desk** (`#/ceo/desk`): records with search, filters, preview/download, provenance, versions and publication
+    state; mission history, objectives and business decisions. Replacing the CEO, releasing an assistant or deleting a
+    desk leaves every record as it was.
+- **Review-first scheduling (P11):**
+  - **Readiness.** A lead reviews a part's hand-in as soon as it arrives. An unrelated sibling still being worked on no
+    longer holds the review back (`readyToReview`).
+  - **Scheduling classes.** Every run carries a typed `purpose`, and admission orders runs by scheduling class before
+    priority: `SECURITY_RECOVERY`, `REVIEW`, `REVISION_UNBLOCK`, `FINALIZATION_PUBLICATION`,
+    `EXISTING_WORK_CONTINUATION`, `NEW_WORK`, `BACKGROUND`.
+  - **Reservation.** Each admission pass holds back the CPU, memory, concurrency and host room of every actionable
+    review from new work of the same account; that work waits with `reserved_for_reviews`.
+    - Reviews a person must do hold nothing, and neither do reviews blocked on a paused, busy or unschedulable lead.
+    - No running attempt is preempted.
+  - **Barrier.** Hand-ins and a lead's decisions take the admission fence first, so a pass sees a review whole or not at
+    all.
+  - **Recovery.** A start-up and periodic sweep wakes leads whose wake was lost. The pending window is ordered by class
+    before age, and one aging setting (`ORBIT_WEB_AGING_MINUTES`) serves claiming and admission.
+- **Hierarchical access (P12):**
+  - **One resolver** decides what an employee holds of each registered repository, MCP server and mailbox. It reads, in
+    order: the company's mandatory restrictions, ceiling and default; the department's mode (`INHERIT` by default); and
+    the employee's own restriction or exception (up to the ceiling). It is read live at every use and never copied into
+    employee rows.
+  - **Hires and assistants.** The automatic Azure DevOps read grant at hire is removed: a hire holds nothing until the
+    company or its department says so. A temporary assistant never holds more than its lead.
+  - **Repository catalog.** The company registers repositories in a catalog (`/api/company/repositories`), and
+    registering one grants nobody anything.
+  - **Read & write** lets an employee propose writes only: push, merge and deploy stay with a person's approval.
+  - **Changes stop what they withdraw.** Access changes, department transfers, employment changes and an assistant's end
+    fire the access hooks. A live attempt holding what is no longer its own is stopped, and experience notes resting on
+    it are quarantined.
+  - **Settings pages.** Company settings (`#/office/company`) and Department settings (`#/office/department/<id>`) edit
+    the rules. An employee's *Access* tab shows each layer's provenance. Every change requires `access.manage`, a
+    people-only action.
+- **Admission and audit lock order (D):**
+  - **Defect.** P12's full integration run hit a deadlock once in 822 tests (`engine-liveness`). PostgreSQL's log showed
+    three more in earlier, passing runs. A person's command held the account's audit chain and waited for a run row,
+    while the admission pass held that row and waited for the chain.
+  - **Fix.** The pass now takes the capacity row, then the free audit chains of the accounts with work waiting
+    (`FOR UPDATE SKIP LOCKED`, never waiting on one), and only then those accounts' rows. `release()`,
+    `releaseConversation()` and `governance.js budget set` take the chain before the budget.
+  - **Regression tests.** A static lock-order rule and `admission-lock-order.spec.ts` hold the order.
+- **Persistent employee repositories (P13, migration 19):**
+  - **Copies.** Each employee keeps its own copy of every registered repository its work brings in, across missions.
+    Copies live on its workforce volume (`repos/<id>/repo.git`, quota `ORBIT_WEB_EMPLOYEE_REPOSITORIES_MIB`) and hold the
+    upstream's real commits. They replace the per-attempt synthetic bundle.
+  - **Sync.** The control plane fetches into a mirror of its own (depth `ORBIT_WEB_REPOSITORY_DEPTH`) through the
+    source's sign-in, and hands over only the objects a copy lacks (nothing when the upstream did not move).
+    - A storage worker, with no network and as the employee, indexes them strictly.
+    - The credential never leaves the control plane.
+  - **Attempts.** A copy is mounted read-only at `/repos/<name>.git` and cloned with alternates into
+    `/work/repos/<name>`.
+  - **Promotion.** Only accepted, committed work is promoted. The previous line is kept as a version. A line that does
+    not merge is `CONFLICTED` and nothing is overwritten, and nothing is ever pushed.
+  - **Revocation.** A revoked copy is `ACCESS_REVOKED`: never synced, mounted or cloned again, live attempts holding it
+    are stopped, and its bytes are quarantined until a person removes them.
+  - **API and UI.** `GET /api/employees/:id/repositories`, `POST …/:repoId/sync`, `DELETE …/:repoId` (people only),
+    and the employee's *Repositories* tab.
+- **CEO intelligence & selective delegation (P14):**
+  - **Context.** Before each turn, the CEO is given the accepted records the owner's words find (`R#`), the open and
+    recent missions (`M#`), each department's responsibilities, manager, access, workload, reviews, performance and
+    objectives (`D#`) and the registered repositories (`G#`). Each is bounded and fenced as untrusted data under a
+    per-turn nonce; the turn stays tool-less and the model sees no id.
+  - **Intents.** Each answer says its intent: `DIRECT_ANSWER`, `RETRIEVE_EXISTING_RECORD`,
+    `FOLLOW_UP_EXISTING_MISSION`, `CLARIFICATION_REQUIRED`, `SINGLE_DEPARTMENT_MISSION`, `MULTI_DEPARTMENT_MISSION` or
+    `OPERATIONAL_ACTION_PROPOSAL`. An operational action only links to the page where a person makes the change.
+  - **Plan checks.** Plans are checked against the company as it stands: a missing department, a missing or suspended
+    manager and an unreadable repository block a plan; a duplicate needs confirmation.
+  - **Routing by plan.** A single-department plan goes to that department's manager, with no CEO attempt. A
+    multi-department plan goes to the CEO, whose delegation is held to the confirmed departments.
+  - **Defect fixed.** A proposal already given could be given again under a new Idempotency-Key, making a second
+    mission. It is now refused with `409 proposal_given`.
+- **Runtime security off by default (P15):**
+  - **Off is off.** Without `docker/compose.runtime-security.yaml`, the allocator does no runtime-security work: no
+    sensor, no privileged container, no eBPF policy, no reserve, no loop and no state file.
+  - **Turning it off contains enforced attempts.** It still contains any attempt held to enforce, so turning runtime
+    security off never leaves an enforced attempt running unprotected.
+  - **Defects fixed.**
+    - A floor above `disabled` with the backend `off` was accepted and ran attempts unobserved (a silent downgrade). It
+      is now refused at start.
+    - Orbit Web and the allocator disagreeing on the backend now refuses protected attempts with
+      `runtime_security_mismatch`.
+    - A second sensor on a host makes it `DEGRADED`.
+    - The override raises only the allocator's control-plane limits (`ORBIT_WEB_CONTROL_PLANE_LIMITS_OVERRIDE`).
+  - **Docs.** The README gains a six-step "Turn it off, safely".
+- **Operational office & settings UX (P16):**
+  - **Pending reviews.** A pending-review read model (`GET /api/reviews/pending`) feeds *Needs me*, *Work → Reviews* and
+    the quick review sheet: reviewer, revision, waiting time and why a review or queued work waits.
+  - **Employee workspace.** A *Repositories* tab in the employee workspace.
+  - **Settings pages.** Sectioned Company and Department settings pages; access tables say what `INHERIT` resolves to.
+  - **Runtime Security wording.** The page says plainly that runtime security is optional and not enabled on this host.
+- **Acceptance (P17):**
+  - **Fresh-install acceptance spec.** `fresh-install-operations.spec.ts` covers an empty PostgreSQL and a clean data
+    directory → setup → departments → hires → access → review-first missions → records → repository reuse → restart and
+    recovery.
+  - **Regression tests.** An admission-barrier concurrency test, and CEO tests for selective activation and for a
+    retrieved record that tries to instruct the CEO.
+  - **Real-container repository scenario** for the sandbox tier: the employee sandbox suite passed 22/22 in real
+    containers.
+  - **Browser acceptance.** `tests/ui/capture.mjs` takes the hardening's six new pages: reviews, CEO Desk, company
+    and department settings, an employee's repositories and access. It now fails on a layout a person cannot use: a
+    header control covered or out of reach, a squeezed title, or a region wider than it shows. Its seed expects
+    review-first order. On the final tree it passes: 108 shots, no console error, no layout problem. On the way it
+    found three defects, all fixed:
+    - the Office header covered its Back button and squeezed the title at tablet widths;
+    - the CEO Desk's tiles were named without their unit;
+    - on a phone, the CEO Desk's page tabs ran past the screen's edge and its search button was pushed off it.
+  - **Report.** What ran, and what did not, is in `integrations/orbit-web/docs/0.8.2-acceptance.md`.
+
+**Upgrade (experimental series).** Nothing is migrated from an earlier release or an earlier build of 0.8.2. Back up what
+you need, stop Orbit Web, then run `node dist/cli/db.js reset --confirm=<database name> --with-data` (or remove the
+volumes), and start again; the README's *A fresh start* gives every step.
+
 ## Orbit Web 0.8.1
 
 Orbit Web gains **runtime security** (ADR 0063): an independent security plane that records what an AI employee's

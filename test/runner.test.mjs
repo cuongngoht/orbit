@@ -88,6 +88,17 @@ test("an unreachable database is BLOCKED, never FAIL", () => {
   assert.match(logOf(o).find((r) => r.blocked).blocked, /VPN is down/);
 });
 
+test("a disk with no room for the run's own evidence is BLOCKED, and no step that held is written down as one that failed", () => {
+  const full = Object.assign(new Error("ENOSPC: no space left on device, write"), { code: "ENOSPC", syscall: "write" });
+  const ctx = fakeContext();
+  const o = runCase({ ...ctx, browser: { ...ctx.browser, screenshot: () => { throw full; } } }, ["create-thing", "NAME=TC-1", outFlag("full")]);
+  assert.equal(o.status, "BLOCKED");
+  assert.equal(exitCode(o.status), EXIT.BLOCKED);
+  assert.equal(resultJson(o).failure.kind, "blocked");
+  assert.match(resultJson(o).failure.message, /^there is no room left on the disk \(ENOSPC\)/);
+  assert.deepEqual(logOf(o).filter((r) => r.ok === false).map((r) => [Boolean(r.blocked), r.error]), [[true, undefined]]);
+});
+
 test("an unfilled placeholder fails the step loudly instead of asking a different question", () => {
   const ctx = fakeContext();
   const run = { c: { id: "x" }, out: OUT, log: { record() {} }, identities: [], print: { say() {} } };

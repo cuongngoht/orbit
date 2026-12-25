@@ -1,5 +1,5 @@
 // TEAMMATE SPOTLIGHT: floating quick-inspect & control bar anchored inside the Virtual Workplace floor.
-// Lets the owner preview live spatial status, cycle teammates (Prev/Next or ArrowLeft/ArrowRight), send a 1-line
+// Lets the owner read what the records say an employee does (never where a figure happens to stand), cycle teammates (Prev/Next or ArrowLeft/ArrowRight), send a 1-line
 // quick brief, move an employee between departments, customize their floor avatar look, or jump straight into review,
 // profile, CEO Chat, or desk files.
 import { Badge, Button, Input, Link, Select, Text, makeStyles, shorthands, tokens } from "@fluentui/react-components";
@@ -13,7 +13,6 @@ import {
   Dismiss16Regular,
   Flash16Regular,
   FolderOpen16Regular,
-  Location16Regular,
   Person16Regular,
   Send16Regular,
   Sparkle16Regular,
@@ -27,8 +26,8 @@ import { errorText, newIdempotencyKey } from "../../services/api";
 import { office } from "./api";
 import { AvatarCustomizer } from "./AvatarCustomizer";
 import { formatElapsed, type AvatarCustomization } from "./floorPrefs";
-import type { WalkerState } from "./officeSim";
-import { WorkLabelBadge, useOfficeStyles } from "./parts";
+import { PresenceBadge, useOfficeStyles } from "./parts";
+import { deskPoseOf, presenceOf, presenceSentence } from "./presence";
 import { EmployeeDeskScene } from "./VirtualDesk";
 
 function runtimeSummaryOf(e: EmployeeCard, defaultWord: string): string {
@@ -198,7 +197,6 @@ const useStyles = makeStyles({
 
 export function TeammateSpotlight({
   employee: e,
-  walker: w,
   departmentLabel,
   departments,
   isCeo,
@@ -217,7 +215,6 @@ export function TeammateSpotlight({
   onRosterChanged,
 }: {
   employee: EmployeeCard;
-  walker: WalkerState | undefined;
   departmentLabel: string;
   departments: Department[];
   isCeo: boolean;
@@ -244,17 +241,12 @@ export function TeammateSpotlight({
   const [showLook, setShowLook] = useState(false);
   const [feedback, setFeedback] = useState<{ kind: "ok" | "err"; text: string; missionId?: string } | null>(null);
 
-  const locationText =
-    w?.walking || w?.zone === "hallway" || (w && w.path.length > 0)
-      ? t("office.floor.locWalking")
-      : w?.zone === "pantry"
-        ? t("office.floor.locInPantry")
-        : w?.zone === "director"
-          ? t("office.floor.locAtDirector")
-          : t("office.floor.locAtDesk");
-
-  const elapsed = e.holding ? formatElapsed(e.holding.since, nowMs) : null;
-  const waitingForYou = e.workLabel === "waiting_review" || e.workLabel === "waiting_info";
+  // What the records say, and for how long: a run since it started, a wait since the engine recorded it -- never a
+  // place on the floor, and never "running" for work that waits.
+  const presence = presenceOf(e);
+  const elapsed = presence.since !== null ? formatElapsed(presence.since, nowMs) : null;
+  const elapsedText = elapsed === null ? null : presence.kind === "executing" ? t("office.floor.executingFor", { time: elapsed }) : t("office.floor.waitingFor", { time: elapsed });
+  const waitingForYou = presence.ownerActs && presence.tone !== "subtle";
   const deskHref = hrefOf({ view: { view: "governance", page: "desks", item: e.id }, settings: null });
   const ceoHref = hrefOf({ view: { view: "ceo", conversationId: null }, settings: null });
   const liveDepts = departments.filter((d) => !d.archived);
@@ -314,7 +306,7 @@ export function TeammateSpotlight({
       <div className={s.topRow}>
         <div className={s.main}>
           <div className={s.scene} aria-hidden>
-            <EmployeeDeskScene name={e.name} workLabel={e.workLabel} compact avatarStyle={avatarStyle} seed={e.id} executive={isCeo} />
+            <EmployeeDeskScene name={e.name} pose={deskPoseOf(presence)} compact avatarStyle={avatarStyle} seed={e.id} executive={isCeo} />
           </div>
           <div className={s.info}>
             <div className={o.row} style={{ gap: "6px" }}>
@@ -336,7 +328,7 @@ export function TeammateSpotlight({
                   {t("office.floor.roleAssistant")}
                 </Badge>
               )}
-              <WorkLabelBadge label={e.workLabel} />
+              <PresenceBadge presence={presence} />
             </div>
             <div className={o.row} style={{ gap: "6px" }}>
               <Text size={200} className={s.muted}>
@@ -346,7 +338,7 @@ export function TeammateSpotlight({
                 <button
                   type="button"
                   className={s.modelChipBtn}
-                  aria-label={t("office.floor.changeModelFor", { name: e.name })}
+                  aria-label={t("office.floor.changeModelNamed", { model: runtimeSummaryOf(e, t("office.floor.defaultModelShort")), name: e.name })}
                   title={t("office.floor.changeModelFor", { name: e.name })}
                   onClick={() => onChangeModel(e)}
                 >
@@ -362,13 +354,12 @@ export function TeammateSpotlight({
             </div>
             <div className={s.meta}>
               <span className={s.metaItem}>
-                <Location16Regular />
-                <span>{locationText}</span>
+                <span>{presenceSentence(presence)}</span>
               </span>
-              {elapsed && (
+              {elapsedText !== null && (
                 <span className={s.metaItem}>
                   <Clock16Regular />
-                  <span>{t("office.floor.elapsedPrefix", { time: elapsed })}</span>
+                  <span>{elapsedText}</span>
                 </span>
               )}
               {e.holding ? (

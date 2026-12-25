@@ -1,13 +1,15 @@
 // A restart of Orbit Web (the container restarting) keeps history, workspaces and the Claude conversation, and
 // reports a run it cut short as interrupted -- never as still running, never as completed, never started again.
 import assert from "node:assert/strict";
-import { existsSync, rmSync } from "node:fs";
+import { randomBytes } from "node:crypto";
+import { existsSync, rmSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 import type { SessionDetail, SessionSummary } from "@orbit-web/contracts";
 import { Db } from "../../src/infra/db/db.js";
 import { FakeProcessPort, type Call, type FakeChild } from "../../src/testing/fake-process.js";
 import { NodeProcessPort } from "../../src/infra/process/node-process.js";
+import { keyIdOf, SecretBox } from "../../src/infra/security/secret-box.js";
 import { claudeRun, eventually, REPOSITORY, signedIn, startHarness } from "../../src/testing/harness.js";
 
 const sessionIdIn = (args: string[]) => args[args.indexOf(args.includes("--resume") ? "--resume" : "--session-id") + 1];
@@ -80,5 +82,35 @@ test("after a crash (the record still says running), the next start marks it int
     assert.deepEqual((await second.sql("SELECT status FROM runs WHERE id = 'r-crash'")).map((r) => r.status), ["interrupted"]);
   } finally {
     await second.close();
+  }
+});
+
+// (0.8.2) What Orbit Web keeps of a credential is sealed with the key the operator set -- or, with none set, with a key it
+// generates in its control room at the first start, for its owner alone, and reads back at every start after: what it
+// sealed before a restart opens after it.
+test("the secret box opens after a restart what it sealed before; a key the operator set is used and nothing is generated", async () => {
+  const binding = { purpose: "test.restart", accountId: "account", recordId: "record" };
+  const first = await startHarness({ signIn: false });
+  let sealed: string;
+  try {
+    sealed = first.app.get(SecretBox).seal("kept across a restart", binding);
+    assert.equal(statSync(join(first.config.data.control, "secret-box.key")).mode & 0o777, 0o600);
+  } finally {
+    await first.close(true);
+  }
+  const second = await startHarness({ signIn: false, dataDir: first.dataDir, database: first.database });
+  try {
+    assert.equal(second.app.get(SecretBox).open(sealed, binding), "kept across a restart");
+  } finally {
+    await second.close();
+  }
+
+  const key = randomBytes(32);
+  const set = await startHarness({ signIn: false, env: { ORBIT_WEB_SECRETS_KEY: key.toString("base64") } });
+  try {
+    assert.equal(set.app.get(SecretBox).keyId, keyIdOf(key));
+    assert.equal(existsSync(join(set.config.data.control, "secret-box.key")), false);
+  } finally {
+    await set.close();
   }
 });

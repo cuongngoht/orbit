@@ -232,7 +232,7 @@ describe("responsive mobile-first layout", () => {
     expect(await screen.findByRole("complementary", { name: "Changes and Orbit" })).toBeInTheDocument();
   });
 
-  test("governance overview KPI cards jump straight to the right page and use pill navigation on mobile", async () => {
+  test("governance overview KPI cards jump straight to the right page and use a compact section switcher on mobile", async () => {
     mobileViewport();
     const overview = governanceOverview({ counts: { workspaces: 2, researchWorkspaces: 1, runningRuns: 1, pendingApprovals: 3, openFindings: 0, draftRevisions: 1, overrides: 0 } });
     fakeApi().on("GET", "/api/governance/overview", () => overview);
@@ -246,7 +246,10 @@ describe("responsive mobile-first layout", () => {
     expect(go).toHaveBeenCalledWith("approvals");
 
     const nav = screen.getByRole("navigation", { name: "Governance" });
-    expect(within(nav).getByRole("button", { name: "Overview" })).toHaveAttribute("aria-current", "page");
+    const picker = within(nav).getByRole("combobox", { name: "Governance" }) as HTMLSelectElement;
+    expect(picker.value).toBe("overview");
+    await userEvent.selectOptions(picker, "audit");
+    expect(go).toHaveBeenCalledWith("audit");
     // On a phone the account governed is said under the title.
     expect(screen.getByText("octo@example.com")).toBeInTheDocument();
   });
@@ -258,7 +261,7 @@ describe("responsive mobile-first layout", () => {
 
     expect(screen.queryByRole("table", { name: "What may happen" })).toBeNull();
     const webAllowed = screen.getByRole("checkbox", { name: "Allowed: tool.web" }) as HTMLInputElement;
-    expect(webAllowed.checked).toBe(false);
+    expect(webAllowed.checked).toBe(true);
     expect(screen.getByRole("checkbox", { name: "You approve first: repository.push" })).toBeInTheDocument();
 
     await userEvent.click(webAllowed);
@@ -310,8 +313,12 @@ describe("responsive mobile-first layout", () => {
     const view = render(<App />);
     expect(await screen.findByRole("heading", { name: "What should Orbit work on?" })).toBeInTheDocument();
     const rootStyle = document.documentElement.style;
-    expect(document.documentElement.dataset.orbitShell).toBe("fixed");
-    expect(rootStyle.getPropertyValue("--orbit-app-height")).toBe("874px");
+    // The shell's flag and the viewport's variables are set by the Workspace's effects, which may run after its heading is
+    // drawn (they did, under the whole suite's load): wait for them, then hold the rest as it was.
+    await waitFor(() => {
+      expect(document.documentElement.dataset.orbitShell).toBe("fixed");
+      expect(rootStyle.getPropertyValue("--orbit-app-height")).toBe("874px");
+    });
     expect(rootStyle.getPropertyValue("--orbit-app-top")).toBe("0px");
     expect(rootStyle.getPropertyValue("--orbit-safe-bottom")).toBe("");
 
@@ -384,7 +391,7 @@ describe("responsive mobile-first layout", () => {
       .on("GET", "/api/connections", () => connectionsView())
       .on("GET", `/api/employees/${EMP_ANA}`, () => employeeDetail());
     const go = vi.fn();
-    const view = renderLive(<OfficeView page="overview" item={null} tab={null} go={go} account={authAccount()} />);
+    const view = renderLive(<OfficeView page="workforce" item={null} tab={null} go={go} account={authAccount()} />);
     expect(await screen.findByRole("region", { name: "Accounting" })).toBeInTheDocument();
     expect(screen.getByRole("navigation", { name: "Office" })).toBeInTheDocument();
     // The pickers wait in a sheet behind one button, beside the search.
@@ -397,10 +404,14 @@ describe("responsive mobile-first layout", () => {
     view.unmount();
     renderLive(<OfficeView page="employee" item={EMP_ANA} tab={null} go={go} account={authAccount()} />);
     await userEvent.click(await screen.findByRole("button", { name: "Back" }));
-    expect(go).toHaveBeenCalledWith("overview");
-    // On a phone a detail screen gives the office's tabs' room to the record.
+    // Opened straight (no origin), Back is the Workforce with no filters.
+    expect(go).toHaveBeenCalledWith("workforce", null, null, null);
+    // On a phone a detail screen gives the office's tabs' room to the record and uses a compact section picker.
     expect(screen.queryByRole("navigation", { name: "Office" })).toBeNull();
-    expect(screen.getByRole("tablist", { name: "Employee" })).toBeInTheDocument();
+    const empSections = screen.getByRole("combobox", { name: "Employee" }) as HTMLSelectElement;
+    expect(empSections.value).toBe("profile");
+    await userEvent.selectOptions(empSections, "resources");
+    expect(go).toHaveBeenCalledWith("employee", EMP_ANA, "resources");
     // The rules a phone needs and jsdom cannot lay out: 44 px targets on a coarse pointer, fields that shrink to the screen.
     const css = readFileSync([resolve(process.cwd(), "src/themes/global.css"), resolve(process.cwd(), "apps/web/src/themes/global.css"), resolve(process.cwd(), "integrations/orbit-web/apps/web/src/themes/global.css")].find((p) => existsSync(p)) as string, "utf8");
     expect(css).toMatch(/@media \(pointer: coarse\) \{\s*\.orbit-touch \.fui-Button,/);

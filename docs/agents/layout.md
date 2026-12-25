@@ -30,13 +30,19 @@ cli/governed.mjs · cli/resources-here.mjs  (0.5.0) composition HELPERS, never e
 cli/session-facts.mjs  (0.6.0, P2) a composition HELPER: the facts about a session's work src/routing/facts.mjs
                derives -- its own working set and the needs of the work it tracks -- read ONE way for a
                failed call's advice (learn-hook) and the next prompt's decision (router-hook)
-src/errors.mjs the three typed stops, as a LEAF -- the ports throw them too
+cli/transfer.mjs  (0.7.0, ADR 0066) what Orbit learned about a project, moved to another machine as one file: list,
+               export, inspect, verify, import, history, status, rollback. The binding is skills/orbit-transfer/bind.mjs,
+               the engine src/transfer/
+src/errors.mjs the three typed stops, as a LEAF -- the ports throw them too · `outcomeOf`: a disk with no room left, typed
+               where a command ends (cli/, project/command.mjs) and nowhere before
 src/constraints.mjs  a field table's JSON-Schema fragment, ENFORCED (dsl and project both use it)
 src/scrub.mjs  masking by SHAPE, as a LEAF -- the committed corpus and the lessons both pass
                through it, and neither may import the other
 src/project/   resolve repoRoot, dataRoot and storeRoot; Git identity + checkout bindings; explicitly named data directories.
                data-home.mjs: one explicit home stamp, else the store; read, never written; `knownCheckout` in
                repository.mjs is what the hooks ask before they observe a checkout
+               identity.mjs (0.7.0): who a project is to ANOTHER machine -- the key it would have there, never one
+               made from a path; the root commits its history starts from; how two commits relate, by git's own answer
 src/tests-tree.mjs  a LEAF: where a case, a plan and a report sit -- one folder per SCREEN, the
                two-level scan, `folderOf` (a case's `start`, `_no-screen`, never an unsafe id)
 src/seat.mjs   (1.8.9) a project's SEAT in the store: `ensureProject` -- bind the checkout, and write if absent
@@ -107,11 +113,24 @@ src/browser/ database/ identity/ frontend/ process/ memory/   PORTS with one rea
                composite.mjs puts SEVERAL checkouts behind the same six methods -- and, for
                runtime only (`submodules: true`), a checkout's initialised git submodules under
                their own paths, because that is where a start launches what they hold: the primary
-               keeps plain paths, every other declared checkout is namespaced `<alias>::`
+               keeps plain paths, every other declared checkout is namespaced `<alias>::`.
+               reading.mjs (0.7.0): the same port asked ONCE -- the listing, the commit, what each scope hashes
+               to -- for a command that goes on for longer than a look (an import)
 src/memory/    the run ledger + the notes + a run's EVIDENCE: three rooms in the machine store
                (store.mjs names them). None of them ever lives in a consuming repo.
                support.mjs is the confidence rule engineering and knowledge SHARE (two
-               independent sessions, nothing against = certain; contested stays possible)
+               independent sessions, nothing against = certain; contested stays possible).
+               0.7.0: carried.mjs, what those two owe a record ANOTHER MACHINE made (no session behind it,
+               taken over by the first one here that sees the same) · journal.mjs `readOnce`, a journal
+               read once a process and again only when it has grown, and `inTurn`, those lines of one
+               machine's file that were written in turn: any other says nothing to anybody
+src/portable.mjs  a LEAF (0.7.0, ADR 0066): what a record carries when it came from another machine -- its `origin`,
+               its revision -- the eleven STATES one that arrives may be in, and whether a text says one of a list
+               of names (`namesOneOf`: a machine's, its user's). Read by the owners that say
+               them and by src/transfer/, which carries their records; it imports hash and errors
+src/grouped.mjs   a LEAF (0.7.0): a list in groups, without its repeats, or in pieces, each looked through once -- one
+               file or one question may have tens of thousands of records about it, and a group copied
+               for every member it gains costs their square
 src/hash.mjs · src/quote.mjs · src/freshness.mjs · src/tokens.mjs   four more LEAVES: the one
                hash, the one door free text comes through, the one answer to "has the tree moved
                under this fact" (fresh · stale · unknown, scoped), and the one reduction of a task
@@ -127,10 +146,15 @@ src/store/     WHERE everything this plugin keeps lives -- OUTSIDE every repo (~
                lock) · publish.mjs (a PERSON's import and export between the store and a checkout: SELECTIONS,
                STATES SAME·CREATE·MODIFY·CONFLICT, AUTHORIZE -- Control's door or a person typing at a
                terminal -- re-planned under the authoring lock, records in imports/ and exports/, written last) ·
-               repository.mjs `restamp` (the one rewrite of store.json: a person's `dataHome`)
+               repository.mjs `restamp` (the one rewrite of store.json: a person's `dataHome`) ·
+               lines.mjs (0.7.0) a line added to a journal, a torn tail ended first · lock.mjs `turnsIn` (0.7.0)
+               a room's turns, each of which can be LOST: what is written through it asks first whether the turn
+               is still its own, and one that has gone to another session ends in TurnLost, nothing more written
 src/learn/     LESSONS across sessions. store.mjs is their room · lessons.mjs is the port ·
                families/ one analysis per file · confidence.mjs the ladder as a table ·
-               projection.mjs is their SECTION of the shared region
+               projection.mjs is their SECTION of the shared region ·
+               transfer.mjs (0.7.0) the lessons' side of a transfer: one that arrives is a CANDIDATE
+               with no session behind it, and one forgotten here stays forgotten
 src/architecture/  what this project IS, as evidence-backed facts kept beside the lessons.
                MEMORY FIRST: ensure.mjs is an ordered table deciding whether the repository has to
                be read AT ALL -- the normal answer is CURRENT and costs a few git calls. vocab +
@@ -146,7 +170,10 @@ src/architecture/  what this project IS, as evidence-backed facts kept beside th
                the YAML reader handed in, an image kept and never read for what it suggests; graph-view.mjs the
                SYSTEM GRAPH as a projection with a digest over what it means (freshness shown, never digested),
                roles read off src/topology/vocabulary.mjs, other subjects joined by id at the composition root
-               -- never a second store; views/graph.mjs is `architecture graph [--json]`
+               -- never a second store; views/graph.mjs is `architecture graph [--json]`.
+               transfer.mjs (0.7.0) the facts' side of a transfer: one that arrives lands `imported` and
+               `possible`, held to the hashes it was read from; it writes no baseline, so a checkout nothing here has
+               scanned still gets its first scan, and a path only such facts cite is read again only when it moves
 src/topology/  (0.1.0, ADR 0033) a LEAF architecture and qa both read: vocab.mjs the STRUCTURAL roles (node
                roles, relation roles, MEANINGS, BOUNDARIES) · vocabulary.mjs the NAMES, layered plugin
                (catalog/topology.json, catalog/semantics.json) → organisation → project; an id nobody declared
@@ -176,7 +203,8 @@ src/engineering/  how this project TENDS or is REQUIRED to build code, evidence-
                observe/task.mjs turns a FINISHED task's view (handed in by cli/, never imported) into the
                observer's input -- a completed task's changed places and the declared checks a succeeded
                receipt satisfies -- with analyzers/verified.mjs proposing from them; views/doctor.mjs is
-               `engineering doctor`, the first reader of the observer's findings
+               `engineering doctor`, the first reader of the observer's findings. 0.7.0: transfer.mjs the facts'
+               side of a transfer -- an imported one steers nothing until this machine learns it by itself
 src/ecosystems/  a LEAF: what a manifest FORMAT is. contract.mjs the canonical manifest record
                and RELATIONSHIPS (direct · imported · managed · transitive -- only a row that
                `declares` is a dependency, so a centrally managed version never is) · registry.mjs
@@ -208,7 +236,8 @@ src/knowledge/ PROJECT KNOWLEDGE: what this project's concepts have to do with o
                {subject, relation, object, context}; the id hashes the canonical context, so two
                contexts are two claims and nothing collapses into a global rule. vocab.mjs the
                tables (SOURCES + host-memory, LAYERS orbit·organization·project·session, PURPOSES,
-               AUTHORITY -- rule · adopted · source · confirmed · host-memory · inference, DERIVED
+               AUTHORITY -- rule · adopted · source · confirmed · host-memory · inference ·
+               carried (what a package brought, under everything said here), DERIVED
                on every read and never stored) · model.mjs + fields.mjs + candidate.mjs what a
                claim and a candidate may say · applies.mjs excluded · holds · conditional, and
                specificity is NESTING only · vocabulary.mjs relation rows offered layer by layer
@@ -225,7 +254,9 @@ src/knowledge/ PROJECT KNOWLEDGE: what this project's concepts have to do with o
                surface.mjs whether to interrupt anybody, as an ordered table with a sentence per
                row · host-memory.mjs the provider contract, and a hint is a SESSION claim, never
                stored · declared.mjs an organisation's claims, read live · summary.mjs Control's
-               read. cli/knowledge.mjs is the one composition root
+               read. cli/knowledge.mjs is the one composition root. 0.7.0: transfer.mjs + transfer/ the
+               three rooms' side of a transfer, in the order one needs the next (vocabulary · claims ·
+               gaps); a claim that arrives goes through ingest like any other, and rivals the way a rival does
 src/trace/     the SESSION TRAIL, event-driven: events.mjs every event type as a row with an
                ALLOW-LIST of fields (a field nobody declared never reaches the disk) · log.mjs the
                append-only port (a shard per day and host, 4 MB cap then one `trace.dropped`, 90
@@ -798,6 +829,10 @@ src/skill-factory/  instruction-only PLAYBOOKS a coordinated workflow may draft 
                and validatePinned (one pin read back and held to the contract again) · selectVersion and SELECT_RULES, the
                ONE door that changes which version runs for new work (doors improvement and control, the policy, a person's
                withholding, a stale `expect`, a quarantined or archived target), the version it replaced kept whole.
+               0.7.0 (ADR 0066): transfer.mjs, the playbooks' side of a transfer -- text and manifest leave, a stamp, a
+               status or an approval never does, and one that arrives is a DRAFT `importDraft` (lifecycle.mjs) puts in
+               place whole or not at all · readiness.mjs, what that draft still waits for HERE, by this machine's own
+               resolver. Registered, it stays `verified` until a person activates it (policy.mjs `activationOf`)
                skills/orbit-help/factory.mjs is the one real binding (`improvementSubject`, what a campaign may ask of it)
 src/improvement/  (0.3.0, ADR 0045) AUTONOMOUS SELF-IMPROVEMENT of a project's reusable definitions: a playbook the
                skill factory keeps, a role Satellite keeps. Imports only leaves, `learn/args`, `memory/session`,
@@ -817,8 +852,25 @@ src/improvement/  (0.3.0, ADR 0045) AUTONOMOUS SELF-IMPROVEMENT of a project's r
                phase, CHEAP, advance, analyseNow, reconcile, `person`: Control's promote, revert and reject) · views.mjs ·
                live.mjs (IMPROVEMENT_SOURCE) · governance.mjs (NOT_IMPROVE) · index.mjs (COMMANDS). cli/improve.mjs is the
                composition root; cli/live.mjs and control-server/src/core.mjs hand IMPROVEMENT_SOURCE to Live
+src/transfer/  (0.7.0, ADR 0066) WHAT A PROJECT LEARNED, on another machine. It carries records and knows what none of
+               them means: imports only leaves, `learn/args`, `project/boundary`, `protected/authorize` and
+               `store/{atomic,lines,id,lock}` (test/transfer-boundary.test.mjs). vocab.mjs (the FORMAT, LIMITS, MATCHES,
+               STRATEGIES, the journal's LINES and STAGES) · providers.mjs (the CONTRACT a category is served through, and
+               HELD, what a record is held to on BOTH sides) · guard.mjs (a file as somebody else's: size before reading,
+               depth before parsing, the one canonical spelling, paths; and what a value may not hold: a credential by its
+               shape, Orbit's own voice, the name of a machine, its folders or its user) · package.mjs (the `.orbit` document, its digests) ·
+               identity.mjs (is this package about this project, and who has to say so when that is not certain) · request.mjs
+               (a command's flags; one nobody declared is refused) · gather.mjs + export.mjs (what leaves; read back before
+               it has its name) · graph.mjs (what needs what, circles, what the destination provides) · plan.mjs (states
+               into actions under a strategy; the plan's id) · room.mjs (<storeRoot>/transfers/: packages/ and one journal
+               a transfer) · journal.mjs (the ONE fold) · apply.mjs (batches: intent, writes, done; recovery; rollback, by
+               the journal alone) · beneath.mjs (whose part of a record is whose where several imports brought it, and what
+               is put back) · machine.mjs (what the machine itself refused, as BLOCKED and in words that name no folder) ·
+               account.mjs (what it came to) · import.mjs · views.mjs · index.mjs (COMMANDS). The owners' side is a
+               `transfer.mjs` inside each owner; skills/orbit-transfer/bind.mjs is the one place the two meet
 src/printable.mjs  a LEAF: text a terminal may be handed -- control characters and reordering marks removed, so a
-               manifest's text cannot drive the terminal it is printed to
+               manifest's text cannot drive the terminal it is printed to; and a record's sentence kept on ONE line
+               (`oneLine`, 0.7.0), so what somebody wrote cannot start a line among Orbit's own
 src/engined.mjs  a LEAF (0.6.0, Q3): `<engine>` and `<plugin>` read as the plugin's own root (one `/` separator), in a
                line (`engined`) or in every string of a value (`enginedDeep`). A module names a command with the
                placeholder; each writer a host reads -- the three hooks' payloads, a CLI's printed()/--json, the query
@@ -826,7 +878,8 @@ src/engined.mjs  a LEAF (0.6.0, Q3): `<engine>` and `<plugin>` read as the plugi
                against a budget reads it before measuring (test/no-placeholder.test.mjs)
 src/store/registry.mjs  the PROJECT REGISTRY: membership is the binding files (state/checkouts), a one-line summary
                per checkout beside them (state/projects) -- never a scan; a person forgets one whose directory is gone · fact-room.mjs one file per fact, a model
-               and findings, which architecture's store and runtime's are two uses of · revisioned.mjs the
+               and findings, which architecture's store and runtime's are two uses of, and the room's own turn
+               (`transact`; `saveAll`, so many facts to a turn) for whoever looks before it writes · revisioned.mjs the
                compare-and-refuse line every revision-protected settings document shares
 src/frontend/worktree.mjs  the working-tree reader: contained, symlink-refusing, bounded. Design and adopt read through
                it because an environment file is edited uncommitted during a review
@@ -969,6 +1022,11 @@ skills/orbit-improve/      (0.3.0, ADR 0045) the SELF-IMPROVEMENT playbook: stat
                           successor's text into its draft, propose a role's successor, link the missions a
                           role's evaluation ran, evaluate again from another session. Never promotes,
                           reverts or rejects, never `--human`
+skills/orbit-transfer/     (0.7.0, ADR 0066) the TRANSFER playbook: what Orbit learned, exported to one file and
+                          imported on another machine -- a preview first, the numbers as the command says
+                          them; it never rewrites a record by hand, types `--human`, or registers or
+                          activates a playbook. bind.mjs is the one real binding: each owner's store as its
+                          own CLI builds it, stores that refuse every write for a look, one provider a category
 skills/orbit-develop/    the DEVELOPER playbook: provides `development.implementation`, needs
                           `project.context` + `repository.read` (capabilities, never a server);
                           project context first, resources as the resolver decides, the smallest

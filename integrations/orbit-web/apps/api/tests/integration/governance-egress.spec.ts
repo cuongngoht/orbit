@@ -98,7 +98,7 @@ describe("an employee's connections, decided, logged and recorded", () => {
     await db.query("INSERT INTO workforce.employees (id, account_id, name, kind, employment, profile_revision, resource_revision, created_by, created_at, updated_at) VALUES ($1, $2, 'Ada', 'permanent', 'active', 1, 1, 'test', $3, $3)", [employeeId, accountId, at]);
     await db.query("INSERT INTO workforce.missions (id, account_id, title, goal, state, created_by, acceptance_mode, acceptance_criteria, deliverables, source_revision_ids, created_at, updated_at) VALUES ($1, $2, 'Read', 'Read the docs', 'open', 'test', 'owner_review', '[]', '[]', '[]', $3, $3)", [missionId, accountId, at]);
     await db.query("INSERT INTO workforce.assignments (id, account_id, mission_id, employee_id, state, brief, eligible_at, created_by, created_at, updated_at) VALUES ($1, $2, $3, $4, 'QUEUED', '{}', $5, 'test', $5, $5)", [assignmentId, accountId, missionId, employeeId, at]);
-    await db.query("INSERT INTO workforce.runs (id, account_id, assignment_id, employee_id, attempt_no, state, dispatch_key, fence, requested, created_at, updated_at) VALUES ($1, $2, $3, $4, 1, 'running', $5, 1, '{}', $6, $6)", [runId, accountId, assignmentId, employeeId, `dispatch-${runId}`, at]);
+    await db.query("INSERT INTO workforce.runs (id, account_id, assignment_id, employee_id, attempt_no, state, dispatch_key, fence, requested, created_at, updated_at, purpose, scheduling_class) VALUES ($1, $2, $3, $4, 1, 'running', $5, 1, '{}', $6, $6, 'work', 'NEW_WORK')", [runId, accountId, assignmentId, employeeId, `dispatch-${runId}`, at]);
     await db.query("INSERT INTO governance.account_resources (account_id, kind, id, title, created_at) VALUES ($1, 'employee', $2, 'Ada', $3), ($1, 'workspace', $4, 'A chat', $3)", [accountId, employeeId, at, `ws-${accountId}`]);
     const revision = await publish(accountId, policyWith(accountId, { mode: "AUTONOMOUS", allow: [] }));
     const bindings = new RunBindingStore(db);
@@ -117,7 +117,7 @@ describe("an employee's connections, decided, logged and recorded", () => {
     audit = new AuditStore(db);
     const auditService = new AuditService(audit, new EventBus(db, new EventStore(db)));
     const policy = new PolicyService(new RevisionStore(db), new DepartmentRevisionStore(db), new OverrideStore(db), auditService);
-    const config = { governance: { deployment: "governed", proxyPort: null, agentNetworks: [], egressPrivateAllow: [] } } as unknown as AppConfig;
+    const config = { allowedHosts: ["localhost", "127.0.0.1", "::1", "orbit.example.com"], governance: { deployment: "governed", proxyPort: null, agentNetworks: [], egressPrivateAllow: [] } } as unknown as AppConfig;
     egress = new EgressService(config, {} as ProcessPort, {} as IsolationService, policy, new RunBindingStore(db), auditService, db);
     log = new RunConnectionLog(db);
     w = await world();
@@ -207,6 +207,24 @@ describe("an employee's connections, decided, logged and recorded", () => {
     const decisions = (await audit.all(r.accountId)).filter((e) => e.eventType === "policy.decision" && e.runId === r.runId);
     assert.deepEqual(decisions.map((e) => e.outcome), ["allow", "allow", "allow"], "a connection refused for its protection is never recorded as allowed");
     assert.equal((await ask("api.anthropic.com", 443, r.chatToken)).allow, true, "a chat is not an attempt");
+  });
+
+  // 0.8.2: Orbit Web's own names (the hosts an operator lets it answer by -- the Enterprise API's among them) are never a
+  // run's to reach through its way out, whatever its policy allows: an employee is no external system.
+  test("a run never reaches Orbit Web by a name it answers to, whatever its policy allows -- and no decision is asked", async () => {
+    const r = await world();
+    const before = (await audit.all(r.accountId)).filter((e) => e.eventType === "policy.decision").length;
+    for (const host of ["orbit.example.com", "ORBIT.Example.COM", "orbit.example.com."]) {
+      const own = await ask(host, 443, r.token);
+      assert.deepEqual([own.allow, own.run], [false, { id: r.runId, accountId: r.accountId, employee: true, limits: null }], host);
+      assert.match(own.reason, /Orbit Web's own address/);
+    }
+    const chat = await ask("orbit.example.com", 443, r.chatToken);
+    assert.deepEqual([chat.allow, chat.run?.employee], [false, false]);
+    assert.match(chat.reason, /Orbit Web's own address/);
+    assert.equal((await ask("example.com", 443, r.token)).allow, true, "any other public host is the policy's to decide");
+    const after = (await audit.all(r.accountId)).filter((e) => e.eventType === "policy.decision").length;
+    assert.equal(after - before, 1, "only the other host was decided");
   });
 
   describe("through the proxy", () => {

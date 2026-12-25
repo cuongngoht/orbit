@@ -8,13 +8,13 @@
 // account recorded anything that day. Its text is generated from the counts and the ids -- no model writes a word of it.
 // Nothing here reads another account's records: a report of account A is A's chain, its findings and its resolutions.
 import { Inject, Injectable, Logger, type OnApplicationBootstrap, type OnApplicationShutdown } from "@nestjs/common";
-import { dailyReport, findingsOf, renderReport, verifyChain, type DailyReport, type Finding } from "@orbit-web/governance-core";
+import { dailyReport, findingsOf, renderReport, type DailyReport, type Finding } from "@orbit-web/governance-core";
 import { checkGenerateReport, checkResolveFinding, type ChainVerification, type FindingList, type FindingView, type ReportSummary, type ReportView } from "@orbit-web/contracts";
 import { randomUUID } from "node:crypto";
 import { accountAudience, EventBus } from "../../core/events/event-bus.js";
 import { accepted, ApiError, notFound } from "../../common/errors.js";
 import { Db } from "../../infra/db/db.js";
-import { AuditStore, FindingStore, ReportStore, sha256, type ReportRecord } from "../../infra/governance/stores.js";
+import { AuditStore, FindingStore, ReportStore, type ReportRecord } from "../../infra/governance/stores.js";
 import { labelOf, systemContext, type GovernanceContext } from "../auth/principal.js";
 import { AuditService } from "./audit.service.js";
 import { PolicyService } from "./policy.service.js";
@@ -56,9 +56,10 @@ export class FindingsService implements OnApplicationBootstrap, OnApplicationShu
 
   // ---- findings ------------------------------------------------------------------------------------------------------
 
+  // (0.8.2) The chain is checked from its checkpoint: what the last check held is not hashed again on every read.
   async current(accountId: string): Promise<FindingList> {
     const events = await this.auditStore.all(accountId);
-    const check = verifyChain(events, sha256);
+    const check = await this.audit.checkLoaded(accountId, events);
     const checkedAt = new Date().toISOString();
     const chain: ChainVerification = check.ok
       ? { ok: true, count: check.count, head: check.head, brokenAt: null, eventId: null, problem: null, checkedAt }
@@ -112,7 +113,8 @@ export class FindingsService implements OnApplicationBootstrap, OnApplicationShu
 
   private async generateFor(ctx: GovernanceContext, accountId: string, day: string): Promise<ReportView> {
     const all = await this.auditStore.all(accountId);
-    const chain = verifyChain(all, sha256);
+    // A report says whether the chain holds from its first record, and to its checkpoint.
+    const chain = await this.audit.checkLoaded(accountId, all, true);
     const ofDay = all.filter((e) => dayOf(e.occurredAt) === day);
     const ids = new Set(ofDay.map((e) => e.eventId));
     const findings: Finding[] = findingsOf({ events: all, chain, complete: true }).filter((f) => f.evidenceIds.some((id) => ids.has(id)) || f.kind === "AUDIT_INTEGRITY_FAILURE");

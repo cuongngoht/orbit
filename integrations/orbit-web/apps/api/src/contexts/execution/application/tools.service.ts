@@ -9,8 +9,8 @@
 //
 // The account's connectors (GitHub, Azure DevOps) the employee was let use add their tools (CONNECTOR_TOOLS): Orbit Web
 // asks them with its own sign-in, never the sandbox.
-import { Inject, Injectable, Optional } from "@nestjs/common";
-import { checkHireAssistant, CLARIFICATION_KINDS, isDeliverableName, type HireAssistantRequest } from "@orbit-web/contracts";
+import { Inject, Injectable, Logger, Optional } from "@nestjs/common";
+import { checkHireAssistant, CLARIFICATION_KINDS, EXPERIENCE_DIR, EXPERIENCE_KINDS, EXPERIENCE_LIMITS, experienceNameOf, isDeliverableName, type HireAssistantRequest } from "@orbit-web/contracts";
 import { createHash } from "node:crypto";
 import { conflictWith, invalid, refused } from "../../shared/domain.js";
 import { employeeActor, OfficeGovernance, systemActor, type Actor } from "../../shared/application/commands.js";
@@ -18,11 +18,13 @@ import { Db } from "../../../infra/db/db.js";
 import { DepartmentPoliciesService } from "../../../modules/governance/department-policies.service.js";
 import { RevisionsService } from "../../../modules/governance/revisions.service.js";
 import { ArtifactStore } from "../infrastructure/artifact-store.js";
-import { areaWords, FILE_AREAS, readOnlyAreaOf, TOOLBOX } from "../infrastructure/sandbox/allocator-protocol.js";
+import { AllocatorError, areaWords, FILE_AREAS, readOnlyAreaOf, TOOLBOX } from "../infrastructure/sandbox/allocator-protocol.js";
 import { RunRepository, type RunRecord } from "../infrastructure/runs.repository.js";
 import type { GovernanceContext } from "../../../modules/auth/principal.js";
-import { CONNECTOR_TOOLS, type ConnectorTools } from "./connector-tools.port.js";
+import { CONNECTOR_TOOLS, type ConnectorTools, type RunToolScope } from "./connector-tools.port.js";
 import { validateDocx } from "./docx-validate.js";
+import { EXPERIENCE_INTAKE, type AttemptRef, type ExperienceIntake } from "./experience-intake.port.js";
+import { GRANT_USES, type GrantUses } from "./grant-uses.port.js";
 import { ResearchInputs, type ClaimInput } from "./research-inputs.js";
 import { RUN_OUTCOMES, type AttemptContext, type RunOutcomes, type StagedArtifact } from "./run-outcomes.port.js";
 import { SANDBOX_PROVIDER, type AttemptHandle, type SandboxProvider } from "./sandbox.port.js";
@@ -80,6 +82,10 @@ const TOOLS: ToolSpec[] = [
             ["part", "name"],
           ),
         },
+        diagnostic_only: {
+          type: "boolean",
+          description: "Software Factory only: set true to submit an incomplete diagnostic report without claiming verified completion (owner acceptance stays blocked until independent verification passes).",
+        },
       },
       ["summary"],
     ),
@@ -117,7 +123,7 @@ const DELEGATE: ToolSpec = {
             criteria: { type: "array", items: { type: "string" } },
             waits_for: { type: "array", items: { type: "string" } },
             share_sources: { type: "array", items: { type: "string" }, description: "Labels of the sources you were given that this part may read (S1, S2 ...), or [\"all\"]. Nothing is shared unless you say." },
-            share_repositories: { type: "boolean", description: "Set true to pass the mission's attached repositories to this part so the department or engineer receives their git bundles (each recipient still only receives repositories enabled on its Access tab)." },
+            share_repositories: { type: "boolean", description: "Set true to pass the mission's attached repositories to this part, so the department or engineer works in its own managed copy of each (each recipient still only receives repositories its own access lets it read)." },
             receives: { type: "array", items: obj({ from: str("The key of a part this one waits for"), as: { type: "string", enum: ["summary", "full"] } }, ["from", "as"]), description: "The accepted hand-in of a part it waits for: its summary alone, or in full (its files too)." },
           },
           ["key", "title", "goal"],
@@ -166,6 +172,25 @@ const PROPOSE_POLICY: ToolSpec = {
   ),
 };
 
+// Offered while what an employee's work teaches it is kept (Employee intelligence, 0.8.2): what Orbit Web would make of
+// one note if the employee handed its work in now.
+const EXPERIENCE_VALIDATE: ToolSpec = {
+  name: "experience_validate",
+  description: `Check a note of what this work taught you (${EXPERIENCE_DIR}/<name>.md): whether Orbit Web would take it as it is when you hand your work in, naming each problem. A note is a JSON header {"kind" (${EXPERIENCE_KINDS.join(", ")}), "title", "summary", "tags", "evidence"}, a line ---, then Markdown. It is kept only once a person accepts your mission's result.`,
+  inputSchema: obj({ path: str(`The note, e.g. ${EXPERIENCE_DIR}/check-the-quota-first.md`) }, ["path"]),
+};
+
+const BUILTIN_TOOL_NAMES: ReadonlySet<string> = new Set([
+  ...TOOLS.map((t) => t.name),
+  "ask_question",
+  "delegate",
+  "review_unit",
+  "answer_question",
+  "escalate_question",
+  "propose_policy",
+  "experience_validate",
+]);
+
 const MEDIA: Record<string, string> = { ".md": "text/markdown", ".txt": "text/plain", ".csv": "text/csv", ".json": "application/json", ".html": "text/html", ".pdf": "application/pdf", ".xlsx": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", ".docx": "application/vnd.openxmlformats-officedocument.wordprocessingml.document", ".py": "text/x-python", ".png": "image/png", ".jpg": "image/jpeg" };
 const mediaOf = (name: string): string => MEDIA[name.slice(name.lastIndexOf(".")).toLowerCase()] ?? "application/octet-stream";
 
@@ -192,9 +217,15 @@ const text = (v: unknown, name: string, max = MAX_WRITE): string => {
   return v;
 };
 
+const attemptOf = (run: RunRecord): AttemptRef => ({ id: run.id, employeeId: run.employeeId, assignmentId: run.assignmentId });
+const refusedNote = (problems: readonly string[]): ToolAnswer => ({ text: `It would be refused:\n${problems.map((x) => `- ${x}`).join("\n")}`, isError: true });
+
 export interface ToolAnswer {
   text: string;
   isError: boolean;
+  // The grants its provider was asked under (Employee intelligence, 0.8.2; intelligence.grant_uses' scopes): set by a
+  // connector, recorded by the door as this attempt's, and never part of what the model is answered.
+  uses?: string[];
 }
 
 @Injectable()
@@ -210,7 +241,12 @@ export class ToolsService {
     @Inject(DepartmentPoliciesService) private readonly departmentPolicies: DepartmentPoliciesService,
     @Inject(Db) private readonly db: Db,
     @Optional() @Inject(CONNECTOR_TOOLS) private readonly connectors: ConnectorTools | null = null,
+    // What an attempt's work taught its employee, and the grants it used (Employee intelligence, 0.8.2).
+    @Optional() @Inject(EXPERIENCE_INTAKE) private readonly experience: ExperienceIntake | null = null,
+    @Optional() @Inject(GRANT_USES) private readonly grantUses: GrantUses | null = null,
   ) {}
+
+  private readonly logger = new Logger("Tools");
 
   // A run's door, which the worker holds while its runtime said a step Orbit Web is still judging (execution.worker.ts): a
   // call waits for that judgement, and once the run is refused the door is shut -- nothing the model asks lands while a
@@ -225,16 +261,41 @@ export class ToolsService {
     this.doors.delete(runId);
   }
 
+  // Whether a connector's tool reads only what the employee itself keeps (no company system).
+  private ownOnly(name: string): boolean {
+    return this.connectors?.ownOnly?.(name) === true;
+  }
+
+  private scopeOf(run: RunRecord, ctx: AttemptContext): RunToolScope {
+    return {
+      runId: run.id,
+      assignmentId: run.assignmentId,
+      missionId: ctx.missionId,
+      fence: run.fence,
+      employeeId: run.employeeId,
+      departmentId: ctx.employee.departmentId,
+      runtime: run.requested.runtime ?? null,
+      handle: run.handle,
+      sandboxShell: run.sandbox?.shell === true,
+    };
+  }
+
   // The tools of this run: everyone's, a team's where it applies, and the connectors' the employee was let use.
+  // Rejects any duplicate tool name or connector name colliding with a built-in tool before advertising.
   async list(runId: string): Promise<ToolSpec[]> {
     const run = await this.runs.byId(runId);
     if (run === null) return [...TOOLS, askOf(null)];
     const ctx = await this.outcomes.current(run.orbitId, run.assignmentId, run.fence);
     if (ctx === null) return [...TOOLS, askOf(null)];
     const team = ctx.team;
-    // What its role withholds (Work's roles): never offered -- and refused at the door below.
-    const connectors = this.connectors === null || team.connectorsDenied !== null ? [] : await this.connectors.tools(run.orbitId, run.employeeId);
-    const offered = [...TOOLS, askOf(team.lead), ...(team.canDelegate ? [DELEGATE] : []), ...(team.units.length > 0 ? [REVIEW_UNIT] : []), ...(team.questions.length > 0 ? [ANSWER_QUESTION, ESCALATE_QUESTION] : []), ...(ctx.employee.appointment?.active === true ? [PROPOSE_POLICY] : []), ...connectors];
+    const scope = this.scopeOf(run, ctx);
+    // What its role withholds (Work's roles): never offered -- and refused at the door below. A tool that reads only what
+    // the employee itself keeps reads no company system: it is offered to every role.
+    const rawConnectors = this.connectors === null ? [] : (await this.connectors.tools(run.orbitId, run.employeeId, scope)).filter((t) => team.connectorsDenied === null || this.ownOnly(t.name));
+    const counts = new Map<string, number>();
+    for (const t of rawConnectors) counts.set(t.name, (counts.get(t.name) ?? 0) + 1);
+    const connectors = rawConnectors.filter((t) => !BUILTIN_TOOL_NAMES.has(t.name) && (counts.get(t.name) ?? 0) === 1);
+    const offered = [...TOOLS, askOf(team.lead), ...(team.canDelegate ? [DELEGATE] : []), ...(team.units.length > 0 ? [REVIEW_UNIT] : []), ...(team.questions.length > 0 ? [ANSWER_QUESTION, ESCALATE_QUESTION] : []), ...(ctx.employee.appointment?.active === true ? [PROPOSE_POLICY] : []), ...(this.experience === null ? [] : [EXPERIENCE_VALIDATE]), ...connectors];
     return offered.filter((t) => !team.denied.some((d) => d.name === t.name));
   }
 
@@ -247,14 +308,21 @@ export class ToolsService {
     const cur = await this.outcomes.current(run.orbitId, run.assignmentId, run.fence);
     if (cur === null || !cur.current) throw refused("attempt_replaced", "This attempt was replaced or stopped: its tools are closed.");
     const h = run.handle;
-    // A tool its role withholds is refused here too, saying why (it was never offered: a model may still name it).
+    const scope = this.scopeOf(run, cur);
+    // Reject duplicate tool name collisions before dispatch: a connector or generated capability may never shadow a built-in tool.
     const isConnector = this.connectors?.owns(name) === true;
-    const withheld = cur.team.denied.find((d) => d.name === name)?.why ?? (isConnector ? cur.team.connectorsDenied : null);
+    if (isConnector && BUILTIN_TOOL_NAMES.has(name)) {
+      return { text: `Tool name collision detected for "${name}": a connector or capability cannot shadow a built-in tool.`, isError: true };
+    }
+    // A tool its role withholds is refused here too, saying why (it was never offered: a model may still name it).
+    const withheld = cur.team.denied.find((d) => d.name === name)?.why ?? (isConnector && !this.ownOnly(name) ? cur.team.connectorsDenied : null);
     if (withheld !== null) return { text: withheld, isError: true };
     if (isConnector) {
       if (this.connectors === null) throw refused("no_connectors", "No connector is bound.");
       if (governance === null) throw refused("no_context", "A connector's tool is asked only through the tool door.");
-      return this.connectors.call(governance, run.orbitId, run.employeeId, name, args);
+      const answer = await this.connectors.call(governance, run.orbitId, run.employeeId, name, args, scope);
+      await this.used(run, answer.uses ?? []);
+      return { text: answer.text, isError: answer.isError };
     }
     // /team exists only in a mission that has a team room.
     for (const k of ["path", "cwd"]) {
@@ -276,6 +344,8 @@ export class ToolsService {
         await this.provider.writeFile(h, p, Buffer.from(text(args.content, "content")));
         return { text: `Wrote ${p}.`, isError: false };
       }
+      case "experience_validate":
+        return this.validateNote(run, h, args.path);
       case "edit_file": {
         const p = pathOf(args.path, true);
         const bytes = await this.provider.readFile(h, p, MAX_WRITE);
@@ -288,7 +358,7 @@ export class ToolsService {
         return { text: `Edited ${p}.`, isError: false };
       }
       case "shell":
-        return this.shell(run, h, args);
+        return this.shell(run, h, args, scope);
       case "submit_handoff":
         return this.submit(run, h, args, this.actorOf(run, governance));
       case "delegate":
@@ -332,6 +402,32 @@ export class ToolsService {
   // context (an in-process test) stands in as the run.
   private actorOf(run: RunRecord, governance: GovernanceContext | null): Actor {
     return governance !== null ? employeeActor(governance, run.id) : systemActor(run.orbitId, `run:${run.id}`, `tool:${run.id}`);
+  }
+
+  // The grants a connector's provider was asked under, recorded as this attempt's: what the notes its work leaves rest
+  // on. A record that fails is said, never the employee's problem.
+  private async used(run: RunRecord, scopes: readonly string[]): Promise<void> {
+    if (this.grantUses === null || scopes.length === 0) return;
+    await this.grantUses.used(run.orbitId, attemptOf(run), scopes).catch((err: unknown) => this.logger.warn(`What ${run.id} used under a grant could not be recorded: ${err instanceof Error ? err.message : String(err)}`));
+  }
+
+  // What taking one note of the work tree would make of it if the work were handed in now, each problem named.
+  private async validateNote(run: RunRecord, h: AttemptHandle, path: unknown): Promise<ToolAnswer> {
+    if (this.experience === null) return { text: "Notes of what your work taught you are not kept here.", isError: true };
+    const fileName = typeof path === "string" && path.startsWith(`${EXPERIENCE_DIR}/`) ? path.slice(EXPERIENCE_DIR.length + 1) : "";
+    if (experienceNameOf(fileName) === null) return { text: `A note is a file ${EXPERIENCE_DIR}/<name>.md, its name lowercase letters, digits and hyphens.`, isError: true };
+    let bytes: Buffer | null;
+    try {
+      bytes = await this.provider!.readFile(h, `${EXPERIENCE_DIR}/${fileName}`, EXPERIENCE_LIMITS.fileBytes);
+    } catch (err) {
+      if (err instanceof AllocatorError && err.code === "file_too_large") return refusedNote([`the note is larger than ${EXPERIENCE_LIMITS.fileBytes / 1024} KiB`]);
+      throw err;
+    }
+    if (bytes === null) return { text: `There is no note ${EXPERIENCE_DIR}/${fileName}.`, isError: true };
+    const c = await this.experience.check(run.orbitId, attemptOf(run), bytes);
+    if (!c.ok) return refusedNote(c.problems);
+    const upcoming = c.upcoming === null ? "" : ` Hand-in ${c.upcoming}, which it names, is not made yet: it holds only if it is taken with that hand-in.`;
+    return { text: `It holds: a ${c.kind} titled "${c.title}", resting on ${c.evidence} piece(s) of evidence.${upcoming} It is taken when you hand your work in, and kept only once a person accepts your mission's result.`, isError: false };
   }
 
   private async delegate(run: RunRecord, args: Record<string, unknown>, actor: Actor): Promise<ToolAnswer> {
@@ -402,13 +498,20 @@ export class ToolsService {
     return r === null ? null : String(r.id);
   }
 
-  private async shell(run: RunRecord, h: AttemptHandle, args: Record<string, unknown>): Promise<ToolAnswer> {
+  private async shell(run: RunRecord, h: AttemptHandle, args: Record<string, unknown>, scope: RunToolScope): Promise<ToolAnswer> {
     if (run.sandbox?.shell !== true) return { text: `The shell is not available in this attempt: ${run.sandbox?.detail ?? "the sandbox was not attested for it"}. Use the file tools.`, isError: true };
     const command = text(args.command, "command", 64 * 1024);
     const cwd = args.cwd === undefined ? "/work" : pathOf(args.cwd, false);
     if (!(cwd === "/work" || cwd.startsWith("/work/"))) throw invalid("bad_path", "The shell runs in /work or a directory under it.");
     const timeout = typeof args.timeout_seconds === "number" ? Math.min(3600, Math.max(1, Math.floor(args.timeout_seconds))) : 600;
-    const r = await this.provider!.exec(h, { argv: ["bash", "-lc", command], cwd: cwd === "/work" ? "." : cwd.slice("/work/".length), timeoutMs: timeout * 1000, maxOutputBytes: MAX_OUTPUT });
+    const extraEnv = this.connectors?.shellEnv ? await this.connectors.shellEnv(run.orbitId, run.employeeId, scope) : null;
+    const r = await this.provider!.exec(h, {
+      argv: ["bash", "-lc", command],
+      cwd: cwd === "/work" ? "." : cwd.slice("/work/".length),
+      ...(extraEnv !== null ? { env: extraEnv } : {}),
+      timeoutMs: timeout * 1000,
+      maxOutputBytes: MAX_OUTPUT,
+    });
     const status = r.timedOut ? "timed out" : r.signal !== null ? `stopped by ${r.signal}` : `exit code ${r.code}`;
     return { text: `${status}${r.truncated ? " (output cut)" : ""}\n--- stdout ---\n${r.stdout}\n--- stderr ---\n${r.stderr}`, isError: r.code !== 0 };
   }
@@ -495,9 +598,10 @@ export class ToolsService {
         ? ""
         : [ctx.brief.goal, ...ctx.brief.acceptanceCriteria, ...ctx.brief.answers.map((a) => a.answer)].filter((s) => s.length > 0).join("\n");
     const claims = await this.research.verify(run.orbitId, ctx?.sources ?? [], asked, briefText);
-    const submissionKey = `${run.id}:${createHash("sha256").update(JSON.stringify({ summary, staged, claims: claims.map((c) => c.text) })).digest("hex").slice(0, 32)}`;
+    const diagnosticOnly = args.diagnostic_only === true;
+    const submissionKey = `${run.id}:${createHash("sha256").update(JSON.stringify({ summary, staged, claims: claims.map((c) => c.text), diagnosticOnly })).digest("hex").slice(0, 32)}`;
     try {
-      const r = await this.outcomes.handoff(actor, run.assignmentId, run.fence, { runId: run.id, summary, artifacts: staged, claims, submissionKey });
+      const r = await this.outcomes.handoff(actor, run.assignmentId, run.fence, { runId: run.id, summary, artifacts: staged, claims, submissionKey, diagnosticOnly });
       const missingNote = r.missing.length > 0 ? ` The required ${r.missing.join(", ")} ${r.missing.length === 1 ? "is" : "are"} missing from your hand-in -- the reviewer will see that.` : "";
       return { text: `Handed in as revision ${r.revision} (${staged.length} file(s)).${missingNote} Stop here: the reviewer decides next.`, isError: false };
     } catch (err) {

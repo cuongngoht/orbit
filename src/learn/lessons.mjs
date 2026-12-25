@@ -14,23 +14,39 @@
 //     is dropped and the file survives, which is what src/memory/index.mjs does.
 // Same principle both times: lose the smallest thing it is safe to lose. What is
 // safe to lose differs because the data differs.
+//
+// Whoever writes a lesson over one, or takes one away, has looked first at what is
+// there or was forgotten -- a person's word, an analysis, an import (0.7.0) -- so
+// the look and the write are one turn (`transact`), and one that lost its turn
+// writes nothing after it (src/store/lock.mjs `turnsIn`).
 import { join } from "node:path";
-import { writeAtomic } from "../store/atomic.mjs";
-import { BAK } from "../store/atomic.mjs";
+import { BAK, blank, madeSure, unreadable, writeAtomic } from "../store/atomic.mjs";
+import { appendLine } from "../store/lines.mjs";
+import { turnsIn } from "../store/lock.mjs";
 import { formatLesson, parseLesson } from "./lesson.mjs";
 import { storePaths } from "./store.mjs";
 
+const BUSY = "another session is writing this project's lessons — try again in a moment";
+
 export function createLessons(root, io, opts = {}) {
   const paths = storePaths(root);
-  const ctx = { paths, io, envOff: opts.envOff ?? null };
-  return { root, paths, host: io.host, ...lessonApi(ctx), ...switchApi(ctx), ...stateApi(ctx), ...logApi(ctx) };
+  const { io: turning, transact, quiet } = turnsIn(paths.state, io, BUSY);
+  const ctx = { paths, io: turning, envOff: opts.envOff ?? null };
+  return { root, paths, host: io.host, transact, quiet, ...lessonApi(ctx), ...switchApi(ctx), ...stateApi(ctx), ...logApi(ctx) };
 }
 
 const lessonApi = (c) => ({
   all: () => allLessons(c),
   find: (id) => allLessons(c).find((l) => l.id === id) ?? null,
+  // One lesson by the name of its file, which is its id as this tool writes one: for a caller with a thousand ids to ask
+  // about. A file nothing can read is THERE and reads as nothing, and the two answers together say so.
+  read: (id) => (c.io.exists(lessonFile(c, id)) ? oneLesson(c, `${id}.md`) : null),
+  has: (id) => !blank(c.io.read(lessonFile(c, id))),
+  // Of one look, as src/store/fact-room.mjs says why.
+  damaged: (id) => ((text) => !blank(text) && parseLesson(text) === null)(c.io.read(lessonFile(c, id))),
   save: (lesson) => writeAtomic(lessonFile(c, lesson.id), formatLesson(lesson), c.io),
   remove: (id) => removeLesson(c, id),
+  madeSure: () => madeSure(c.io, [c.paths.lessons]),
 });
 
 const lessonFile = (c, id) => join(c.paths.lessons, `${id}.md`);
@@ -40,10 +56,13 @@ function allLessons(c) {
   return files.map((n) => oneLesson(c, n)).filter(Boolean);
 }
 
+// One that went away since it was listed was forgotten, or its import was taken back: it is not damaged. Nor is one with
+// nothing in it (src/store/atomic.mjs).
 function oneLesson(c, name) {
   const file = join(c.paths.lessons, name);
-  const lesson = parseLesson(c.io.read(file), file);
-  if (!lesson) c.io.note({ kind: "unreadable-lesson", say: `${name} is not in the shape this tool writes — it is left exactly as it is, and will not be updated` });
+  const text = c.io.read(file);
+  const lesson = parseLesson(text, file);
+  if (!lesson && !blank(text)) unreadable(c.io, file, text, { kind: "lesson", say: `${name} is not in the shape this tool writes — it is left exactly as it is, and will not be updated` });
   return lesson;
 }
 
@@ -95,7 +114,7 @@ const readJson = (c, file, fallback) => jsonOr(c.io.read(file), fallback);
 
 const writeJson = (c, file, value) => writeAtomic(file, `${JSON.stringify(value, null, 2)}\n`, c.io);
 
-const addLine = (c, dir, record) => c.io.append(hostFile(dir, c.io.host, "jsonl"), `${JSON.stringify({ at: c.io.now(), host: c.io.host, ...record })}\n`);
+const addLine = (c, dir, record) => appendLine(c.io, hostFile(dir, c.io.host, "jsonl"), { at: c.io.now(), host: c.io.host, ...record });
 
 function readLines(c, dir) {
   const files = c.io.list(dir).filter((n) => n.endsWith(".jsonl"));

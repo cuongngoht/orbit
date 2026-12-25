@@ -16,7 +16,7 @@
 // nobody can read · 3 = BLOCKED, a precondition this machine could not establish.
 //
 // It does not change the meaning of plan.mjs, which emits a click-path script.
-import { Blocked, EXIT as CODE, Refused } from "../src/run/errors.mjs";
+import { Blocked, EXIT as CODE, Refused, outcomeOf } from "../src/run/errors.mjs";
 import { checkPlans, EXIT, exitOf, lines } from "../src/qa/check.mjs";
 import { loadPlans, planFor, plansDir } from "../src/qa/load.mjs";
 import { createContext } from "../src/run/context.mjs";
@@ -48,7 +48,8 @@ async function checked() {
 // A typed stop keeps its own code: a broken project.json is bad usage (2), and
 // something this machine could not establish is BLOCKED (3). Neither is 1 --
 // exit 1 means a plan said something that is not true.
-function stopped(e) {
+function stopped(error) {
+  const e = outcomeOf(error);
   if (e instanceof Refused) return exitWith(CODE.REFUSED, e.message);
   if (e instanceof Blocked) return exitWith(CODE.BLOCKED, `BLOCKED: ${e.message}`);
   throw e;

@@ -10,10 +10,12 @@
 //   ORBIT_WEB_ALLOCATOR_BIND / _PORT      where the allocator listens (0.0.0.0, 7171): a private network, never published
 //   ORBIT_WEB_DOCKER_SOCKET               the container runtime's socket (the allocator's alone)
 //   ORBIT_WEB_ALLOCATOR_STATE_DIR         the allocator's own records (its last probe)
-//   ORBIT_WEB_SANDBOX_IMAGE_WORKSTATION   the tool plane's image (Dockerfile target `workstation`)
-//   ORBIT_WEB_SANDBOX_IMAGE_MODEL_PLANE   the model plane's image (target `model-plane`)
-//   ORBIT_WEB_SANDBOX_IMAGE_STORAGE_HELPER the storage helper's image (target `storage-helper`)
-//   ORBIT_WEB_SANDBOX_IMAGE_SESSION       a chat's or research run's own sandbox (the Orbit Web image itself)
+//   ORBIT_WEB_SANDBOX_IMAGE               the unified Orbit Web image used for every sandbox role (default
+//                                         ghcr.io/cuongngoht/orbit-web:0.8.2); optional per-role overrides below:
+//   ORBIT_WEB_SANDBOX_IMAGE_WORKSTATION   optional override for the tool plane
+//   ORBIT_WEB_SANDBOX_IMAGE_MODEL_PLANE   optional override for the model plane
+//   ORBIT_WEB_SANDBOX_IMAGE_STORAGE_HELPER optional override for the storage helper
+//   ORBIT_WEB_SANDBOX_IMAGE_SESSION       optional override for chat/research session sandboxes
 //   ORBIT_WEB_SESSION_SANDBOX_CPU / _MEMORY / _PIDS  one such sandbox's limits (default 1 vCPU, 2g, 1024)
 //   ORBIT_WEB_SESSION_SANDBOX_MAX         how many run at once (default 4): a run beyond waits for one to end
 //   ORBIT_WEB_SANDBOX_PREFIX              the prefix of every container and volume the allocator names
@@ -33,6 +35,9 @@
 //   ORBIT_WEB_CAPACITY_CPU / _MEMORY / _STORAGE          what employee containers may use, instead of what is detected
 //   ORBIT_WEB_CONTROL_PLANE_LIMITS        the control plane's fixed limits, "name:cpus:memory,..." (the compose files
 //                                         pass their own knobs here)
+//   ORBIT_WEB_CONTROL_PLANE_LIMITS_OVERRIDE  entries that replace the same-named ones above: what an override file that
+//                                         raises a service's limits says, whichever compose file it is laid over (each
+//                                         lists its own services); a name the list does not hold is refused
 //   ORBIT_WEB_CAPACITY_RESERVE_CPU / _MEMORY / _STORAGE  the OS and container runtime's reserve: an amount ("1",
 //                                         "2g") or a share of the total ("10%", the default)
 //   ORBIT_WEB_MODEL_PLANE_<RUNTIME>_CPU / _MEMORY        what one attempt's model plane reserves beside the employee's
@@ -42,7 +47,9 @@
 // floor into every account's requirement, and the allocator applies it again itself:
 //   ORBIT_WEB_RUNTIME_SECURITY            off | tetragon (default off: Orbit Web 0.8.0's behaviour)
 //   ORBIT_WEB_RUNTIME_SECURITY_FLOOR      disabled | observe | enforce: the least every employee attempt is held to,
-//                                         whatever an account says (with no backend, an attempt it covers is refused)
+//                                         whatever an account says (default disabled). A floor above disabled needs
+//                                         the backend: with ORBIT_WEB_RUNTIME_SECURITY=off it is refused at start,
+//                                         never quietly held lower
 //   ORBIT_WEB_RUNTIME_SECURITY_SENSOR     the sensor's container (default orbit-tetragon), reached by the allocator alone
 //   ORBIT_WEB_RUNTIME_SECURITY_EVENTS_DIR where the sensor's export file is mounted, read-only, in the allocator
 //   ORBIT_WEB_RUNTIME_SECURITY_CONTAIN_AFTER_MS  how long an enforced attempt may run with its protection unproven
@@ -116,11 +123,13 @@ export const MODEL_PLANE_DEFAULTS: Record<RuntimeKind, Amount> = {
 // The default reserve for the OS and the container runtime: a share of the host, never a sample machine's numbers.
 export const DEFAULT_RESERVE_PERCENT = 10;
 
+export const DEFAULT_IMAGE = "ghcr.io/cuongngoht/orbit-web:0.8.2";
+
 export const DEFAULT_IMAGES = {
-  workstation: "ghcr.io/cuongngoht/orbit-web-workstation:0.8.1",
-  modelPlane: "ghcr.io/cuongngoht/orbit-web-model-plane:0.8.1",
-  storageHelper: "ghcr.io/cuongngoht/orbit-web-storage-helper:0.8.1",
-  session: "ghcr.io/cuongngoht/orbit-web:0.8.1",
+  workstation: DEFAULT_IMAGE,
+  modelPlane: DEFAULT_IMAGE,
+  storageHelper: DEFAULT_IMAGE,
+  session: DEFAULT_IMAGE,
 } as const;
 
 export const SESSION_DEFAULTS = { cpuMillis: 1000, memoryMiB: 2048, pids: 1024, max: 4 } as const;
@@ -161,15 +170,29 @@ function parseReserve(raw: string | undefined, name: string, amount: (v: string,
 }
 
 // "orbit-web:1.0:2g,postgres:0.5:768m,allocator:0.25:256m"
-export function parseControlPlane(raw: string | undefined): { name: string; cpuMillis: number; memoryMiB: number }[] {
+export function parseControlPlane(raw: string | undefined, variable = "ORBIT_WEB_CONTROL_PLANE_LIMITS"): { name: string; cpuMillis: number; memoryMiB: number }[] {
   if (!given(raw)) return [];
   return raw.split(",").map((part) => {
     const [name, cpu, memory, ...rest] = part.trim().split(":");
     if (!name || !/^[a-z0-9][a-z0-9-]{0,40}$/.test(name) || cpu === undefined || memory === undefined || rest.length > 0) {
-      throw new SandboxConfigError("ORBIT_WEB_CONTROL_PLANE_LIMITS must be name:cpus:memory entries, separated by commas");
+      throw new SandboxConfigError(`${variable} must be name:cpus:memory entries, separated by commas`);
     }
-    return { name, cpuMillis: parseCpuMillis(cpu, `ORBIT_WEB_CONTROL_PLANE_LIMITS (${name} cpus)`), memoryMiB: parseMiB(memory, `ORBIT_WEB_CONTROL_PLANE_LIMITS (${name} memory)`) };
+    return { name, cpuMillis: parseCpuMillis(cpu, `${variable} (${name} cpus)`), memoryMiB: parseMiB(memory, `${variable} (${name} memory)`) };
   });
+}
+
+// The control plane as the deployment runs it: the compose file's own list, with what an override file raises put in
+// place by name. An override cannot say the whole list again -- the file it is laid over decides which services there
+// are (the governed deployment has an agent the others do not) -- so it names only what it changes, and a name the list
+// does not hold is refused rather than counted as nothing: the limits it meant to raise would be under-counted in silence.
+export function controlPlaneOf(env: Env): { name: string; cpuMillis: number; memoryMiB: number }[] {
+  const listed = parseControlPlane(env.ORBIT_WEB_CONTROL_PLANE_LIMITS);
+  const raised = parseControlPlane(env.ORBIT_WEB_CONTROL_PLANE_LIMITS_OVERRIDE, "ORBIT_WEB_CONTROL_PLANE_LIMITS_OVERRIDE");
+  const unknown = raised.filter((r) => !listed.some((l) => l.name === r.name)).map((r) => r.name);
+  if (unknown.length > 0) {
+    throw new SandboxConfigError(`ORBIT_WEB_CONTROL_PLANE_LIMITS_OVERRIDE names ${unknown.join(", ")}, which ORBIT_WEB_CONTROL_PLANE_LIMITS does not list: an override replaces a listed service's limits, and never adds one`);
+  }
+  return listed.map((l) => raised.find((r) => r.name === l.name) ?? l);
 }
 
 const absolute = (raw: string | undefined, fallback: string, name: string): string => {
@@ -261,6 +284,7 @@ export function loadSandboxConfig(env: Env): SandboxConfig {
   const cpu = env.ORBIT_WEB_CAPACITY_CPU;
   const memory = env.ORBIT_WEB_CAPACITY_MEMORY;
   const storage = env.ORBIT_WEB_CAPACITY_STORAGE;
+  const unified = image(env.ORBIT_WEB_SANDBOX_IMAGE, DEFAULT_IMAGE, "ORBIT_WEB_SANDBOX_IMAGE");
   return {
     provider,
     allocator: provider === "container" && given(env.ORBIT_WEB_ALLOCATOR_URL) ? { url: allocatorUrl(env.ORBIT_WEB_ALLOCATOR_URL), secretFile } : null,
@@ -272,10 +296,10 @@ export function loadSandboxConfig(env: Env): SandboxConfig {
       stateDir: absolute(env.ORBIT_WEB_ALLOCATOR_STATE_DIR, "/var/lib/orbit-allocator", "ORBIT_WEB_ALLOCATOR_STATE_DIR"),
     },
     images: {
-      workstation: image(env.ORBIT_WEB_SANDBOX_IMAGE_WORKSTATION, DEFAULT_IMAGES.workstation, "ORBIT_WEB_SANDBOX_IMAGE_WORKSTATION"),
-      modelPlane: image(env.ORBIT_WEB_SANDBOX_IMAGE_MODEL_PLANE, DEFAULT_IMAGES.modelPlane, "ORBIT_WEB_SANDBOX_IMAGE_MODEL_PLANE"),
-      storageHelper: image(env.ORBIT_WEB_SANDBOX_IMAGE_STORAGE_HELPER, DEFAULT_IMAGES.storageHelper, "ORBIT_WEB_SANDBOX_IMAGE_STORAGE_HELPER"),
-      session: image(env.ORBIT_WEB_SANDBOX_IMAGE_SESSION, DEFAULT_IMAGES.session, "ORBIT_WEB_SANDBOX_IMAGE_SESSION"),
+      workstation: image(env.ORBIT_WEB_SANDBOX_IMAGE_WORKSTATION, unified, "ORBIT_WEB_SANDBOX_IMAGE_WORKSTATION"),
+      modelPlane: image(env.ORBIT_WEB_SANDBOX_IMAGE_MODEL_PLANE, unified, "ORBIT_WEB_SANDBOX_IMAGE_MODEL_PLANE"),
+      storageHelper: image(env.ORBIT_WEB_SANDBOX_IMAGE_STORAGE_HELPER, unified, "ORBIT_WEB_SANDBOX_IMAGE_STORAGE_HELPER"),
+      session: image(env.ORBIT_WEB_SANDBOX_IMAGE_SESSION, unified, "ORBIT_WEB_SANDBOX_IMAGE_SESSION"),
     },
     names: {
       prefix,
@@ -299,7 +323,7 @@ export function loadSandboxConfig(env: Env): SandboxConfig {
       storageMiB: given(storage) ? parseMiB(storage, "ORBIT_WEB_CAPACITY_STORAGE") : null,
     },
     headroom: {
-      controlPlane: parseControlPlane(env.ORBIT_WEB_CONTROL_PLANE_LIMITS),
+      controlPlane: controlPlaneOf(env),
       reserve: {
         cpu: parseReserve(env.ORBIT_WEB_CAPACITY_RESERVE_CPU, "ORBIT_WEB_CAPACITY_RESERVE_CPU", parseCpuMillis),
         memory: parseReserve(env.ORBIT_WEB_CAPACITY_RESERVE_MEMORY, "ORBIT_WEB_CAPACITY_RESERVE_MEMORY", parseMiB),
@@ -317,6 +341,10 @@ function runtimeSecurityOf(env: Env): RuntimeSecurityConfig {
   if (backend !== "off" && backend !== "tetragon") throw new SandboxConfigError("ORBIT_WEB_RUNTIME_SECURITY must be off or tetragon");
   const floor = given(env.ORBIT_WEB_RUNTIME_SECURITY_FLOOR) ? env.ORBIT_WEB_RUNTIME_SECURITY_FLOOR.trim() : "disabled";
   if (!isRuntimeMode(floor)) throw new SandboxConfigError("ORBIT_WEB_RUNTIME_SECURITY_FLOOR must be disabled, observe or enforce");
+  // (0.8.2) A floor is a requirement this host must hold: with no backend nothing could observe or prevent, so an observed
+  // attempt would run unobserved -- a requirement weakened in silence. Refused here, where both sides read it: the
+  // allocator does not start and Orbit Web makes no sandbox, so no employee runs until the deployment says one thing.
+  if (backend === "off" && floor !== "disabled") throw new SandboxConfigError(`ORBIT_WEB_RUNTIME_SECURITY_FLOOR=${floor} needs a runtime security backend, and ORBIT_WEB_RUNTIME_SECURITY is off: add docker/compose.runtime-security.yaml (it runs the sensor and turns the backend on in both services), or set the floor to disabled to run without runtime security`);
   return {
     backend,
     floor,

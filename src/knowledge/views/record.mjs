@@ -19,6 +19,7 @@ import { ingest } from "../ingest.mjs";
 import { said } from "../model.mjs";
 import { rivalsOf } from "../query.mjs";
 import { judge, parseCandidates } from "../record.mjs";
+import { firstOf } from "./claims.mjs";
 
 export function record(ctx, args) {
   const candidates = parseCandidates(ctx.read(words(args)[0]));
@@ -52,7 +53,7 @@ function line(d, all, parts) {
   out(`  ${d.outcome.padEnd(10)} ${d.claim?.id ?? d.finding?.claimId ?? ""}  ${d.claim ? `${d.claim.confidence.padEnd(8)} ${said(d.claim)}` : ""}`);
   if (d.finding) out(`  ! ${d.finding.say}`);
   if (d.claim && !Object.keys(d.claim.context).length) out("             holds EVERYWHERE — record it with a context if it only holds somewhere");
-  for (const r of d.claim ? rivalsOf(all, d.claim, parts) : []) out(`             rival: ${said(r)} (${r.id}) — which prevails is decided when read`);
+  for (const r of firstOf((d.claim ? rivalsOf(all, d.claim, parts) : []).map((r) => `${said(r)} (${r.id}) — which prevails is decided when read`))) out(`             rival: ${r}`);
 }
 
 const tally = (decisions) => [...new Set(decisions.map((d) => d.outcome))].map((o) => `${decisions.filter((d) => d.outcome === o).length} ${o}`).join(" · ");

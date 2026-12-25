@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, test } from "vitest";
 import { employeeCard } from "../../testing/officeFixtures";
-import { DEFAULT_FLOOR_PREFS, ROOM_ACCENTS, accentForDepartment, formatElapsed, needsAttention, readFloorPrefs } from "./floorPrefs";
+import { DEFAULT_FLOOR_PREFS, ROOM_ACCENTS, accentForDepartment, formatElapsed, readFloorPrefs } from "./floorPrefs";
+import { needsAttention } from "./presence";
 import { personaFor } from "./VirtualDesk";
 
 afterEach(() => {
@@ -26,14 +27,18 @@ describe("floorPrefs utilities", () => {
     expect(formatElapsed("2026-11-24T07:00:00.000Z", base)).toBe("1d 3h");
   });
 
-  test("needsAttention flags waiting_review, waiting_info, waiting_resources, not_ready, or connectionWarning", () => {
+  test("needsAttention flags what is the owner's to act on, an unschedulable or failed attempt, not ready, or a connection warning", () => {
     expect(needsAttention(employeeCard({ workLabel: "ready", connectionWarning: null }))).toBe(false);
     expect(needsAttention(employeeCard({ workLabel: "working", connectionWarning: null }))).toBe(false);
     expect(needsAttention(employeeCard({ workLabel: "waiting_review" }))).toBe(true);
     expect(needsAttention(employeeCard({ workLabel: "waiting_info" }))).toBe(true);
-    expect(needsAttention(employeeCard({ workLabel: "waiting_resources" }))).toBe(true);
     expect(needsAttention(employeeCard({ workLabel: "not_ready" }))).toBe(true);
     expect(needsAttention(employeeCard({ workLabel: "ready", connectionWarning: "Token expired" }))).toBe(true);
+    // Capacity, a team still working, Orbit's own recovery and the owner's own pause are not new things to act on.
+    expect(needsAttention(employeeCard({ workLabel: "waiting_resources" }))).toBe(false);
+    expect(needsAttention(employeeCard({ workLabel: "waiting_team" }))).toBe(false);
+    expect(needsAttention(employeeCard({ workLabel: "reconciling" }))).toBe(false);
+    expect(needsAttention(employeeCard({ workLabel: "paused" }))).toBe(false);
   });
 
   test("readFloorPrefs safely falls back to defaults on corrupt storage", () => {

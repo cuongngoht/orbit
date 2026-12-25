@@ -24,14 +24,21 @@ const NOT_OBJECT: Checked<never> = { ok: false, errors: ["the body must be a JSO
 export const ENFORCEMENT_LEVELS = ["HARD_ENFORCED", "SOFT_MONITORED", "UNSUPPORTED"] as const;
 export type EnforcementLevel = (typeof ENFORCEMENT_LEVELS)[number];
 
-export const STORAGE_AREAS = ["desk", "cache", "scratch", "team", "tmp"] as const;
+// (0.8.2) repositories: an employee's managed repositories, kept across its missions (its own quota).
+export const STORAGE_AREAS = ["desk", "cache", "scratch", "team", "tmp", "repositories"] as const;
 export type StorageArea = (typeof STORAGE_AREAS)[number];
 
 export const STORAGE_MECHANISMS = ["xfs-project", "xfs-loop-pool", "btrfs-qgroup", "loop-per-volume", "measured", "none"] as const;
 export type StorageMechanism = (typeof STORAGE_MECHANISMS)[number];
 
+export const RESOURCE_ALLOCATION_STRATEGIES = ["FIXED", "MAX_AUTHORIZED"] as const;
+export type ResourceAllocationStrategy = (typeof RESOURCE_ALLOCATION_STRATEGIES)[number];
+
 export interface ResourceProfile {
   presetId: string | null;
+  // Allocation strategy: FIXED (default) uses cpuMillis/memoryMiB directly; MAX_AUTHORIZED computes the maximum
+  // authorized tool-plane target per admission pass without shrinking opportunistically or clamping impossible ceilings.
+  strategy?: ResourceAllocationStrategy;
   // Millicores (1000 = one vCPU).
   cpuMillis: number;
   memoryMiB: number;
@@ -136,7 +143,7 @@ export interface AccountResourceBudget {
   updatedAt: string;
 }
 
-export const STORAGE_CATEGORIES = ["desk", "cache", "team", "scratch", "artifacts", "research", "logs"] as const;
+export const STORAGE_CATEGORIES = ["desk", "cache", "team", "scratch", "artifacts", "research", "logs", "repositories"] as const;
 export type StorageCategory = (typeof STORAGE_CATEGORIES)[number];
 
 export interface StorageAccount {
@@ -159,6 +166,9 @@ export interface ResourceSummary {
   running: number;
   waiting: number;
   unschedulable: number;
+  // Answers in CEO Chat of the account (0.8.2): starting or running, and waiting to be admitted. They hold the account's
+  // concurrency like attempts do: `running + conversations.running` runs at once.
+  conversations?: { running: number; waiting: number };
   // The model-plane overhead each runtime's attempt reserves beside the employee's own limits.
   modelPlane: { runtime: string; cpuMillis: number; memoryMiB: number }[];
   // What the running attempts were last MEASURED using -- never what they reserved. Null: nothing sampled lately.
@@ -227,17 +237,27 @@ export interface ResourceRevisionView {
 
 const int = (v: unknown): v is number => typeof v === "number" && Number.isInteger(v);
 
+// What holds the account's concurrency now, and what waits for it: its attempts and its CEO Chat answers alike, as
+// admission charges them (0.8.2). Every page that says "N of M at once" says this.
+export function concurrencyOf(s: Pick<ResourceSummary, "running" | "waiting" | "conversations">): { running: number; waiting: number } {
+  return { running: s.running + (s.conversations?.running ?? 0), waiting: s.waiting + (s.conversations?.waiting ?? 0) };
+}
+
 export function checkResourceProfile(v: unknown): Checked<ResourceProfile> {
   if (!isRecord(v)) return { ok: false, errors: ["resources must be an object"] };
   const keys = Object.keys(RESOURCE_BOUNDS) as (keyof typeof RESOURCE_BOUNDS)[];
-  const errors = unknownFields(v, ["presetId", ...keys]).map((e) => `resources.${e}`);
+  const errors = unknownFields(v, ["presetId", "strategy", ...keys]).map((e) => `resources.${e}`);
   if (v.presetId !== undefined && v.presetId !== null && (typeof v.presetId !== "string" || !/^[a-z0-9-]{1,40}$/.test(v.presetId))) errors.push("resources.presetId must be a preset's id or null");
+  if (v.strategy !== undefined && (typeof v.strategy !== "string" || !(RESOURCE_ALLOCATION_STRATEGIES as readonly string[]).includes(v.strategy))) {
+    errors.push(`resources.strategy must be one of ${RESOURCE_ALLOCATION_STRATEGIES.join(", ")}`);
+  }
   for (const k of keys) {
     const b = RESOURCE_BOUNDS[k];
     if (!int(v[k]) || (v[k] as number) < b.min || (v[k] as number) > b.max) errors.push(`resources.${k} must be a whole number from ${b.min} to ${b.max}`);
   }
   return checked(errors, () => ({
     presetId: (v.presetId as string | null | undefined) ?? null,
+    ...(v.strategy !== undefined ? { strategy: v.strategy as ResourceAllocationStrategy } : {}),
     cpuMillis: v.cpuMillis as number,
     memoryMiB: v.memoryMiB as number,
     deskStorageMiB: v.deskStorageMiB as number,
@@ -257,6 +277,151 @@ export function ceilingProblems(p: ResourceProfile, c: PerEmployeeCeiling): stri
   if (p.scratchStorageMiB > c.scratchStorageMiB) out.push(`scratch storage ${p.scratchStorageMiB} MiB is above the per-employee limit of ${c.scratchStorageMiB} MiB`);
   if (p.cacheStorageMiB > c.cacheStorageMiB) out.push(`cache ${p.cacheStorageMiB} MiB is above the per-employee limit of ${c.cacheStorageMiB} MiB`);
   return out;
+}
+
+export interface FactoryResourceFitInput {
+  perEmployee: PerEmployeeCeiling;
+  storageBudgetMiB: number;
+  committedStorageMiB: number;
+  /** Persistent desk + cache already committed by this employee when editing (0 at initial setup). */
+  alreadyCommittedMiB?: number;
+  /** Optional compute room after subtracting model-plane overhead. */
+  cpuRoomMillis?: number;
+  memoryRoomMiB?: number;
+}
+
+export interface FactoryResourceFitResult {
+  profile: ResourceProfile;
+  /** True when the full standard Developer preset fits without storage reduction. */
+  isFullDeveloper: boolean;
+  /** True when the host only fits Lightweight or smaller storage. */
+  isLightweightOrSmaller: boolean;
+  /** True when the profile satisfies per-employee ceilings and joint committed + scratch storage room. */
+  fits: boolean;
+}
+
+export interface PresetEligibility {
+  fits: boolean;
+  reason: string | null;
+  profile: ResourceProfile;
+}
+
+const fmtMiB = (mib: number): string => (mib >= GiB ? `${(mib / GiB).toFixed(mib % GiB === 0 ? 0 : 1)} GiB` : `${mib} MiB`);
+
+const snapStorageMiB = (value: number, min: number): number => {
+  const clamped = Math.max(min, Math.floor(value));
+  if (clamped >= 2 * GiB) return Math.max(min, Math.floor(clamped / GiB) * GiB);
+  if (clamped >= 512) return Math.max(min, Math.floor(clamped / 256) * 256);
+  return clamped;
+};
+
+// Checks whether a resource profile (with compute fitted to runtime room) fits this account's per-employee ceilings
+// and remaining storage budget (including joint committed + scratch room so attempts can actually be admitted).
+export function presetEligibility(base: ResourceProfile, input: FactoryResourceFitInput): PresetEligibility {
+  const remaining = Math.max(0, input.storageBudgetMiB - Math.max(0, input.committedStorageMiB - (input.alreadyCommittedMiB ?? 0)));
+  const cpuMax = Math.min(input.perEmployee.cpuMillis, input.cpuRoomMillis ?? input.perEmployee.cpuMillis);
+  const memMax = Math.min(input.perEmployee.memoryMiB, input.memoryRoomMiB ?? input.perEmployee.memoryMiB);
+  const profile: ResourceProfile = {
+    ...base,
+    cpuMillis: Math.max(RESOURCE_BOUNDS.cpuMillis.min, Math.min(base.cpuMillis, cpuMax)),
+    memoryMiB: Math.max(RESOURCE_BOUNDS.memoryMiB.min, Math.min(base.memoryMiB, memMax)),
+  };
+  if (cpuMax < RESOURCE_BOUNDS.cpuMillis.min) {
+    return { fits: false, reason: `Needs ≥ ${RESOURCE_BOUNDS.cpuMillis.min / 1000} vCPU compute room`, profile };
+  }
+  if (memMax < RESOURCE_BOUNDS.memoryMiB.min) {
+    return { fits: false, reason: `Needs ≥ ${fmtMiB(RESOURCE_BOUNDS.memoryMiB.min)} RAM room`, profile };
+  }
+  if (profile.deskStorageMiB > input.perEmployee.deskStorageMiB) {
+    return { fits: false, reason: `Needs ${fmtMiB(profile.deskStorageMiB)} desk (limit ${fmtMiB(input.perEmployee.deskStorageMiB)})`, profile };
+  }
+  if (profile.scratchStorageMiB > input.perEmployee.scratchStorageMiB) {
+    return { fits: false, reason: `Needs ${fmtMiB(profile.scratchStorageMiB)} scratch (limit ${fmtMiB(input.perEmployee.scratchStorageMiB)})`, profile };
+  }
+  if (profile.cacheStorageMiB > input.perEmployee.cacheStorageMiB) {
+    return { fits: false, reason: `Needs ${fmtMiB(profile.cacheStorageMiB)} cache (limit ${fmtMiB(input.perEmployee.cacheStorageMiB)})`, profile };
+  }
+  if (profile.scratchStorageMiB > input.storageBudgetMiB) {
+    return { fits: false, reason: `Needs ${fmtMiB(profile.scratchStorageMiB)} scratch (budget ${fmtMiB(input.storageBudgetMiB)})`, profile };
+  }
+  const committedNeed = profile.deskStorageMiB + profile.cacheStorageMiB;
+  if (committedNeed > remaining) {
+    return { fits: false, reason: `Needs ${fmtMiB(committedNeed)} storage (${fmtMiB(remaining)} available)`, profile };
+  }
+  const jointNeed = committedNeed + profile.scratchStorageMiB;
+  if (jointNeed > remaining) {
+    return { fits: false, reason: `Needs ${fmtMiB(jointNeed)} total disk with scratch (${fmtMiB(remaining)} available)`, profile };
+  }
+  return { fits: true, reason: null, profile };
+}
+
+// Computes the best capacity-aware Software Factory default profile for the current host & account budget:
+//   1. Full Developer preset when ceilings and remaining storage allow it (leaving room for scratch at runtime);
+//   2. Host-fitted engineering profile (75% of remaining storage split ~35% desk / 45% scratch / 20% cache, snapped to
+//      clean GiB/256 MiB boundaries) when the host sits between Lightweight and Developer (e.g. 20 GiB XFS pool);
+//   3. Lightweight preset when the host is tight;
+//   4. Minimum RESOURCE_BOUNDS (256 MiB desk + 256 MiB scratch) when ultra-tight — or `fits: false` when impossible.
+export function fitFactoryResourceProfile(input: FactoryResourceFitInput): FactoryResourceFitResult {
+  const dev = (DEFAULT_PRESETS.find((p) => p.id === "developer") ?? DEFAULT_PRESETS[0])!.profile;
+  const light = (DEFAULT_PRESETS.find((p) => p.id === "lightweight") ?? DEFAULT_PRESETS[0])!.profile;
+
+  const devCheck = presetEligibility(dev, input);
+  if (devCheck.fits) {
+    return { profile: { ...devCheck.profile, presetId: "developer" }, isFullDeveloper: true, isLightweightOrSmaller: false, fits: true };
+  }
+
+  const remaining = Math.max(0, input.storageBudgetMiB - Math.max(0, input.committedStorageMiB - (input.alreadyCommittedMiB ?? 0)));
+  const pool = Math.min(dev.deskStorageMiB + dev.scratchStorageMiB + dev.cacheStorageMiB, Math.floor(remaining * 0.75));
+  let scratch = snapStorageMiB(Math.min(dev.scratchStorageMiB, input.perEmployee.scratchStorageMiB, input.storageBudgetMiB, Math.floor(pool * 0.45)), RESOURCE_BOUNDS.scratchStorageMiB.min);
+  let desk = snapStorageMiB(Math.min(dev.deskStorageMiB, input.perEmployee.deskStorageMiB, Math.floor(pool * 0.35)), RESOURCE_BOUNDS.deskStorageMiB.min);
+  let cache = snapStorageMiB(Math.min(dev.cacheStorageMiB, input.perEmployee.cacheStorageMiB, Math.floor(pool * 0.2)), 0);
+
+  // Enforce joint committed + scratch <= remaining by trimming cache -> desk -> scratch down to minimums.
+  let over = desk + cache + scratch - remaining;
+  if (over > 0 && cache > 0) {
+    const cut = Math.min(cache, over);
+    cache -= cut;
+    over -= cut;
+  }
+  if (over > 0 && desk > RESOURCE_BOUNDS.deskStorageMiB.min) {
+    const cut = Math.min(desk - RESOURCE_BOUNDS.deskStorageMiB.min, over);
+    desk -= cut;
+    over -= cut;
+  }
+  if (over > 0 && scratch > RESOURCE_BOUNDS.scratchStorageMiB.min) {
+    const cut = Math.min(scratch - RESOURCE_BOUNDS.scratchStorageMiB.min, over);
+    scratch -= cut;
+  }
+
+  const lightTotal = light.deskStorageMiB + light.scratchStorageMiB + light.cacheStorageMiB;
+  if (desk + cache + scratch > lightTotal) {
+    const fittedCandidate: ResourceProfile = {
+      ...devCheck.profile,
+      presetId: null,
+      deskStorageMiB: desk,
+      scratchStorageMiB: scratch,
+      cacheStorageMiB: cache,
+    };
+    const fittedCheck = presetEligibility(fittedCandidate, input);
+    if (fittedCheck.fits) {
+      return { profile: fittedCheck.profile, isFullDeveloper: false, isLightweightOrSmaller: false, fits: true };
+    }
+  }
+
+  const lightCheck = presetEligibility(light, input);
+  if (lightCheck.fits) {
+    return { profile: { ...lightCheck.profile, presetId: "lightweight" }, isFullDeveloper: false, isLightweightOrSmaller: true, fits: true };
+  }
+
+  const minimalCandidate: ResourceProfile = {
+    ...lightCheck.profile,
+    presetId: null,
+    deskStorageMiB: RESOURCE_BOUNDS.deskStorageMiB.min,
+    scratchStorageMiB: RESOURCE_BOUNDS.scratchStorageMiB.min,
+    cacheStorageMiB: 0,
+  };
+  const minimalCheck = presetEligibility(minimalCandidate, input);
+  return { profile: minimalCheck.profile, isFullDeveloper: false, isLightweightOrSmaller: true, fits: minimalCheck.fits };
 }
 
 export function checkUpdateBudget(body: unknown): Checked<UpdateBudgetRequest> {

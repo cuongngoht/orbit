@@ -1,0 +1,25 @@
+[
+  {
+    "id": "aria-hidden-focus",
+    "impact": "serious",
+    "help": "ARIA hidden element must not be focusable or contain focusable elements",
+    "nodes": 2,
+    "targets": [
+      "i:nth-child(1)",
+      "i:nth-child(3)"
+    ]
+  },
+  {
+    "id": "label-content-name-mismatch",
+    "impact": "serious",
+    "help": "Elements must have their visible text as part of their accessible name",
+    "nodes": 7,
+    "targets": [
+      "button[aria-label=\"Open Needs me (0)\"]",
+      "a",
+      "button[aria-label=\"Change AI model for An\"]",
+      ".___14y0g4w[aria-label=\"Quick preview Minh\"][title=\"Quick preview Minh\"]",
+      ".___14y0g4w[aria-label=\"Quick preview Oanh\"][title=\"Quick preview Oanh\"]"
+    ]
+  }
+]

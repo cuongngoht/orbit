@@ -11,7 +11,7 @@
 // fact is dated against its own scope rather than against HEAD, and producing it
 // for real would mean making commits inside the suite.
 export function fakeFrontend(opts = {}) {
-  const calls = { commit: 0, files: 0, read: 0, fingerprints: 0, search: 0, changed: 0, paths: [], scopes: [] };
+  const calls = { commit: 0, files: 0, read: 0, fingerprints: 0, search: 0, says: 0, changed: 0, paths: [], scopes: [] };
   const state = { branch: opts.branch ?? "main", commit: opts.commit ?? "abc1234", files: opts.files ?? [], sources: opts.sources ?? {}, prints: opts.fingerprints ?? {}, hits: opts.search ?? [], changed: opts.changed ?? [] };
   return { root: opts.root ?? "/repo", calls, state, ...api(calls, state) };
 }
@@ -23,6 +23,7 @@ const api = (calls, state) => ({
   read: (rel) => read(calls, state, rel),
   fingerprints: (scopes) => prints(calls, state, scopes),
   search: () => (calls.search++, state.hits),
+  says: (word) => (calls.says++, Object.values(state.sources).some((text) => text.includes(word))),
   changed: (from) => (calls.changed++, from ? state.changed : null),
 });
 

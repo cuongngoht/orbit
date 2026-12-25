@@ -19,7 +19,7 @@
 // which strength needs a gate.
 import { factFindings, factId, isObject } from "./model.mjs";
 import { REQUIRED } from "./fields.mjs";
-import { claimableByObserver, kindRow, needsGate } from "./vocab.mjs";
+import { claimableByObserver, kindRow, needsGate, stampedOnly } from "./vocab.mjs";
 import { constraintFindings } from "../constraints.mjs";
 
 export const IGNORED = ["confidence"];
@@ -41,6 +41,10 @@ const SOURCE_STRENGTHS = {
 };
 
 const SPECS = [
+  {
+    broken: (c) => stampedOnly(c.source),
+    say: (c) => `an ${c.source} fact is what \`transfer import\` brings, stamped with where it was read — it is never typed in`,
+  },
   {
     broken: (c, w) => !w.trusted && !claimableByObserver(c.strength),
     say: (c) => `strength "${c.strength}" may not be claimed by a candidate — only an explicit --human record may set enforced or adopted`,

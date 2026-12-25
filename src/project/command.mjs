@@ -1,5 +1,5 @@
 // Thin CLI boundary for commands that can refuse a destination before writing.
-import { Blocked, Refused } from "../errors.mjs";
+import { Blocked, Refused, outcomeOf } from "../errors.mjs";
 import { engined } from "../engined.mjs";
 import { printable } from "../printable.mjs";
 import { pluginRoot } from "../version.mjs";
@@ -16,7 +16,11 @@ export function command(main) {
 const settled = (result) => (result && typeof result.then === "function" ? result.catch(stopped) : result);
 
 function stopped(error) {
-  if (!(error instanceof Refused) && !(error instanceof Blocked)) throw error;
-  console.error(printable(engined(error.message, pluginRoot())));
-  process.exitCode = error instanceof Refused ? 2 : 3;
+  const e = outcomeOf(error);
+  if (!(e instanceof Refused) && !(e instanceof Blocked)) throw legible(e);
+  console.error(printable(engined(e.message, pluginRoot())));
+  process.exitCode = e instanceof Refused ? 2 : 3;
 }
+
+// A defect keeps its trace, which is how somebody finds it; the commands it names are read like those of any other line.
+const legible = (error) => (error instanceof Error ? Object.assign(error, { message: engined(error.message, pluginRoot()) }) : error);

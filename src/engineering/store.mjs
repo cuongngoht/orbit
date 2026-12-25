@@ -8,8 +8,11 @@
 // fact so two writers never meet and an unreadable one costs exactly one fact.
 import { Refused } from "../errors.mjs";
 import { join } from "node:path";
-import { writeAtomic } from "../store/atomic.mjs";
-import { withLock } from "../store/lock.mjs";
+import { inTurn } from "../memory/journal.mjs";
+import { blank, madeSure, writeAtomic } from "../store/atomic.mjs";
+import { factFiles } from "../store/fact-room.mjs";
+import { appendLine, bytesIn } from "../store/lines.mjs";
+import { turnsIn } from "../store/lock.mjs";
 import { emptyModel, usableModel } from "./model.mjs";
 
 export const DIR = "engineering";
@@ -23,53 +26,25 @@ export const engineeringPaths = (root) => ({
   observations: join(root, DIR, "observations"),
 });
 
-export function createEngineering(root, io) {
-  const paths = engineeringPaths(root);
-  const c = { paths, io };
-  return { root, paths, host: io.host, ...factApi(c), ...stateApi(c), ...logApi(c), transact: (fn) => transact(c, fn) };
-}
+const BUSY = "another session is writing how this project builds code — try again in a moment";
 
 // Reconciliation reads a fact and writes it back, so two sessions reconciling
-// at once must take turns. The lock lives in `state/`, beside the model it
-// already guards; a store nobody has written yet has nothing to lock around.
-function transact(c, fn) {
-  c.io.ensureDir(c.paths.state);
-  return withLock(c.paths.state, fn, c.io);
+// at once must take turns, and one that lost its own writes nothing after it
+// (src/store/lock.mjs `turnsIn`). The lock lives in `state/`, beside the model it
+// already guards.
+export function createEngineering(root, io) {
+  const paths = engineeringPaths(root);
+  const { io: turning, transact, quiet } = turnsIn(paths.state, io, BUSY);
+  const c = { paths, io: turning, transact };
+  return { root, paths, host: io.host, transact, quiet, ...factApi(c), ...stateApi(c), ...logApi(c) };
 }
 
-const factApi = (c) => ({
-  all: () => allFacts(c),
-  find: (id) => allFacts(c).find((f) => f.id === id) ?? null,
-  save: (fact) => writeAtomic(factFile(c, fact.id), `${JSON.stringify(fact, null, 2)}\n`, c.io),
+function factApi(c) {
+  const files = factFiles(c);
   // The one write that is NOT reconciliation: freshness re-measured, and only
   // `status` moves. Everything a person or an observer decided stays byte for
   // byte what it was -- src/engineering/freshen.mjs is its only caller.
-  restamp: (fact, status) => writeAtomic(factFile(c, fact.id), `${JSON.stringify({ ...fact, status }, null, 2)}\n`, c.io),
-  remove: (id) => removeFact(c, id),
-});
-
-const factFile = (c, id) => join(c.paths.facts, `${id}.json`);
-
-// Reading never creates. A project nobody has analysed yet leaves nothing
-// behind.
-function allFacts(c) {
-  const files = c.io.list(c.paths.facts).filter((n) => n.endsWith(".json"));
-  return files.map((n) => oneFact(c, n)).filter(Boolean);
-}
-
-// A fact this tool cannot read is REPORTED and left exactly as it is, never
-// rewritten and never deleted -- src/architecture/store.mjs's same rule.
-function oneFact(c, name) {
-  const fact = parsed(c.io.read(join(c.paths.facts, name)));
-  if (!fact) c.io.note({ kind: "unreadable-fact", say: `${name} is not in the shape this tool writes — it is left exactly as it is, and nothing here reads it` });
-  return fact;
-}
-
-function removeFact(c, id) {
-  const file = factFile(c, id);
-  if (!c.io.exists(file)) return false;
-  c.io.removeFile(file);
-  return true;
+  return { ...files, restamp: (fact, status) => files.save({ ...fact, status }), madeSure: () => madeSure(c.io, [c.paths.facts, journalOf(c)]) };
 }
 
 const stateApi = (c) => ({
@@ -84,7 +59,7 @@ const stateApi = (c) => ({
 // somewhere completely different.
 function readModel(c) {
   const text = c.io.read(c.paths.model);
-  if (text === null) return { model: null, why: "nothing has analysed this project's engineering yet" };
+  if (blank(text)) return { model: null, why: "nothing has analysed this project's engineering yet" };
   return judged(c, parsed(text));
 }
 
@@ -101,7 +76,7 @@ function saveModel(c, m) {
   readModel(c);
   const text = `${JSON.stringify(m, null, 2)}\n`;
   if (!c.io.exists(c.paths.model)) return writeAtomic(c.paths.model, text, c.io);
-  return withLock(c.paths.state, () => writeAtomic(c.paths.model, text, c.io), c.io);
+  return c.transact(() => writeAtomic(c.paths.model, text, c.io));
 }
 
 // `observations/` is the JOURNAL: one line per candidate reconciliation ever
@@ -111,18 +86,19 @@ function saveModel(c, m) {
 // to prove the two still agree. Sharded per host like the findings, so a
 // shared store never has two machines appending to one file.
 const logApi = (c) => ({
-  observations: () => readLines(c, c.paths.observations),
+  observations: () => readLines(c, c.paths.observations, inTurn),
   journal: (line) => journaled(c, line),
-  findings: () => readLines(c, c.paths.findings),
-  addFinding: (f) => c.io.append(join(c.paths.findings, `${c.io.host}.jsonl`), `${JSON.stringify({ at: c.io.now(), host: c.io.host, ...f })}\n`),
+  journalBytes: () => bytesIn(c.io, c.paths.observations),
+  findings: () => readLines(c, c.paths.findings, (lines) => lines),
+  addFinding: (f) => appendLine(c.io, join(c.paths.findings, `${c.io.host}.jsonl`), { at: c.io.now(), host: c.io.host, ...f }),
 });
 
 // A machine-written line, torn: dropped, and the file survives -- the opposite
 // rule from a fact, and opposite on purpose: what is safe to lose differs
-// because the data differs.
-function readLines(c, dir) {
+// because the data differs. `counted` is what of a whole file counts.
+function readLines(c, dir, counted) {
   const files = c.io.list(dir).filter((n) => n.endsWith(".jsonl"));
-  return files.flatMap((n) => String(c.io.read(join(dir, n)) ?? "").split("\n").filter(Boolean).map(parsed).filter(Boolean));
+  return files.flatMap((n) => counted(String(c.io.read(join(dir, n)) ?? "").split("\n").filter(Boolean).map(parsed).filter(Boolean)));
 }
 
 function parsed(text) {
@@ -133,9 +109,9 @@ function parsed(text) {
   }
 }
 
-function journaled(c, line) {
-  c.io.append(join(c.paths.observations, `${c.io.host}.jsonl`), `${JSON.stringify(line)}\n`);
-}
+const journalOf = (c) => join(c.paths.observations, `${c.io.host}.jsonl`);
+
+const journaled = (c, line) => appendLine(c.io, journalOf(c), line);
 
 function checkedWrite(c, model) {
   readModel(c);

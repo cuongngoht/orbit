@@ -1,0 +1,58 @@
+[
+  {
+    "id": "aria-hidden-focus",
+    "impact": "serious",
+    "help": "ARIA hidden element must not be focusable or contain focusable elements",
+    "nodes": 4,
+    "targets": [
+      "body > i:nth-child(1)",
+      ".fui-TabList > i:nth-child(1)",
+      "i:nth-child(5)",
+      "i:nth-child(3)"
+    ],
+    "details": [
+      {
+        "target": "body > i:nth-child(1)",
+        "html": "<i tabindex=\"0\" role=\"none\" data-tabster-dummy=\"\" aria-hidden=\"true\" style=\"position: fixed; height: 1px; width: 1px; opacity: 0.001; z-index: -1; content-visibility: hidden; top: 0px; left: 0px;\"></i>",
+        "summary": "Fix all of the following:\n  Focusable content should have tabindex=\"-1\", be removed from the DOM, or not be hidden with aria-hidden"
+      },
+      {
+        "target": ".fui-TabList > i:nth-child(1)",
+        "html": "<i tabindex=\"0\" role=\"none\" data-tabster-dummy=\"\" aria-hidden=\"true\" style=\"position: fixed; height: 1px; width: 1px; opacity: 0.001; z-index: -1; content-visibility: hidden; top: 0px; left: 0px;\"></i>",
+        "summary": "Fix all of the following:\n  Focusable content should have tabindex=\"-1\", be removed from the DOM, or not be hidden with aria-hidden"
+      },
+      {
+        "target": "i:nth-child(5)",
+        "html": "<i tabindex=\"0\" role=\"none\" data-tabster-dummy=\"\" aria-hidden=\"true\" style=\"position: fixed; height: 1px; width: 1px; opacity: 0.001; z-index: -1; content-visibility: hidden; top: 0px; left: 0px;\"></i>",
+        "summary": "Fix all of the following:\n  Focusable content should have tabindex=\"-1\", be removed from the DOM, or not be hidden with aria-hidden"
+      },
+      {
+        "target": "i:nth-child(3)",
+        "html": "<i tabindex=\"0\" role=\"none\" data-tabster-dummy=\"\" aria-hidden=\"true\" style=\"position: fixed; height: 1px; width: 1px; opacity: 0.001; z-index: -1; content-visibility: hidden; top: 0px; left: 0px;\"></i>",
+        "summary": "Fix all of the following:\n  Focusable content should have tabindex=\"-1\", be removed from the DOM, or not be hidden with aria-hidden"
+      }
+    ]
+  },
+  {
+    "id": "label-content-name-mismatch",
+    "impact": "serious",
+    "help": "Elements must have their visible text as part of their accessible name",
+    "nodes": 2,
+    "targets": [
+      ".___m9vgzs0",
+      ".___8tjeef0"
+    ],
+    "details": [
+      {
+        "target": ".___m9vgzs0",
+        "html": "<li role=\"treeitem\" aria-expanded=\"true\" aria-level=\"1\" aria-label=\"Market summary\" class=\"___m9vgzs0 f10pi13n fy77jfu\">",
+        "summary": "Fix any of the following:\n  Text inside the element is not included in the accessible name"
+      },
+      {
+        "target": ".___8tjeef0",
+        "html": "<li role=\"treeitem\" aria-level=\"2\" aria-label=\"Market draft\" class=\"___8tjeef0 f10pi13n fy77jfu f1wl9k8s f1j7ml58 fp5jp8n f1ttacmf fwijzfu felpb30 f1geu1dz f10xrlo1 f1s6pr6w fbasqls f1ylg9pw\">",
+        "summary": "Fix any of the following:\n  Text inside the element is not included in the accessible name"
+      }
+    ]
+  }
+]

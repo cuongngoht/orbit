@@ -20,7 +20,7 @@
 //     assistant for this mission, within its quota. The hires and the plan are decided together, as the lead: a plan
 //     with any problem -- a hire refused included -- gives nothing and engages nobody, and its decisions stay on record.
 import { Inject, Injectable, type OnModuleInit } from "@nestjs/common";
-import { isWorkforceId, WORKFORCE_LIMITS, type AssignmentState, type DataShareView, type Deliverable, type HireAssistantRequest, type TeamRoomChange } from "@orbit-web/contracts";
+import { isWorkforceId, WORKFORCE_LIMITS, type AssignmentState, type DataShareView, type Deliverable, type HireAssistantRequest, type RunPurpose, type TeamRoomChange } from "@orbit-web/contracts";
 import { randomUUID } from "node:crypto";
 import { Db } from "../../../infra/db/db.js";
 import { RunRequests } from "../../execution/application/run-requests.js";
@@ -33,7 +33,7 @@ import type { TeamRoom } from "../../execution/application/run-outcomes.port.js"
 import { HiringService, type Engagement } from "../../workforce/application/hiring.service.js";
 import { Assignment, type AssignmentTargetData } from "../domain/assignment.js";
 import { placeHire, type Quota } from "../domain/assistants.js";
-import { delegationScope, resolveTarget, scopeIsEmpty, type AuthorityFacts, type DelegationScope } from "../domain/authority.js";
+import { delegationScope, resolveTarget, scopeIsEmpty, type AuthorityFacts, type ConfirmedDepartment, type DelegationScope } from "../domain/authority.js";
 import { roleFrom, type WorkRole } from "../domain/roles.js";
 import { allEnded, DONE, leadNext, planProblems } from "../domain/team.js";
 import { ClarificationRepository } from "../infrastructure/clarifications.repository.js";
@@ -86,7 +86,13 @@ export interface UnitView {
 const NOT_YET = "9999-12-31T00:00:00.000Z";
 // A team room's data domain: one department's, or the company's (the employees of no department).
 const roomKeyOf = (departmentId: string | null): string => (departmentId === null ? "company" : `department:${departmentId}`);
-const TEAM_ROOM_MIB = 1024;
+const DEFAULT_TEAM_ROOM_MIB = 256;
+function teamRoomMiB(): number {
+  const raw = process.env.ORBIT_WEB_TEAM_ROOM_MIB;
+  if (raw === undefined || raw.trim() === "") return DEFAULT_TEAM_ROOM_MIB;
+  const n = Number(raw);
+  return Number.isInteger(n) && n >= 64 && n <= 4096 ? n : DEFAULT_TEAM_ROOM_MIB;
+}
 
 // The plan's rules and what a lead does next are pure (domain/team.ts); kept importable from here.
 export { orderOf, planProblems, readyToReview } from "../domain/team.js";
@@ -112,12 +118,12 @@ export class TeamService implements OnModuleInit {
   ) {}
 
   onModuleInit(): void {
-    // When a part hands in or ends, its lead may have everything it waited for; when a part asks (or a question comes up
-    // a level), its lead is woken to answer. A wake is a compare-and-set on the lead's waiting state: a duplicate event,
-    // or a lead already awake, changes nothing.
+    // When a part hands in, ends or is resumed (a paused part no longer holds its lead), its lead may have everything it
+    // waited for; when a part asks (or a question comes up a level), its lead is woken to answer. A wake is a
+    // compare-and-set on the lead's waiting state: a duplicate event, or a lead already awake, changes nothing.
     this.dispatcher.register({
       id: "work.team",
-      types: ["HandoffSubmitted", "AssignmentCancelled", "AssignmentFailed", "ClarificationRequested", "ClarificationEscalated"],
+      types: ["HandoffSubmitted", "AssignmentCancelled", "AssignmentFailed", "AssignmentResumed", "ClarificationRequested", "ClarificationEscalated"],
       handle: async (e) => {
         const lead = e.aggregateType === "clarification" ? (typeof e.payload.addresseeAssignmentId === "string" ? e.payload.addresseeAssignmentId : null) : await this.leadOf(e.accountId, e.aggregateId);
         if (lead !== null) await this.wake(e.accountId, lead, e.correlationId, e.id);
@@ -138,9 +144,16 @@ export class TeamService implements OnModuleInit {
   // domain/roles.ts), and -- an appointee in force -- its quota of temporary assistants.
   async standing(orbitId: string, a: Assignment): Promise<{ scope: DelegationScope; role: WorkRole; facts: AuthorityFacts; assistants: Quota | null }> {
     const chain = await this.org.chainOf(orbitId, a.id);
-    const facts = await this.org.authority(orbitId, a.data.employeeId, chain, a.data.missionId);
+    const facts: AuthorityFacts = { ...(await this.org.authority(orbitId, a.data.employeeId, chain, a.data.missionId)), confirmed: await this.confirmedPlan(orbitId, a) };
     const assistants = facts.appointment === null ? null : await this.hiring.assistantQuota(orbitId, a.data.employeeId);
     return { scope: delegationScope(facts), role: roleFrom(facts), facts, assistants };
+  }
+
+  // (0.8.2) The departments the owner confirmed for this mission (a CEO's plan of several), when this assignment is its
+  // root: a part is held by its own lead's authority, never by the plan.
+  private async confirmedPlan(orbitId: string, a: Assignment): Promise<ConfirmedDepartment[] | null> {
+    if (a.data.parentId !== null) return null;
+    return (await this.missions.get(orbitId, a.data.missionId))?.data.delegation?.departments ?? null;
   }
 
   // The questions its team asked this lead, still open.
@@ -311,11 +324,12 @@ export class TeamService implements OnModuleInit {
 
   // One room per mission and data domain; its storage is committed by the room (owner_ref = the room's id).
   private async openRoom(orbitId: string, missionId: string, departmentId: string | null, at: string): Promise<void> {
+    const quotaMiB = teamRoomMiB();
     const made = await this.db.one(
       "INSERT INTO workforce.team_rooms (id, account_id, mission_id, room_key, department_id, quota_mib, state, created_at) VALUES ($1, $2, $3, $4, $5, $6, 'open', $7) ON CONFLICT (account_id, mission_id, room_key) DO NOTHING RETURNING id",
-      [randomUUID(), orbitId, missionId, roomKeyOf(departmentId), departmentId, TEAM_ROOM_MIB, at],
+      [randomUUID(), orbitId, missionId, roomKeyOf(departmentId), departmentId, quotaMiB, at],
     );
-    if (made !== null) await this.resources.commit(orbitId, "team", String(made.id), TEAM_ROOM_MIB);
+    if (made !== null) await this.resources.commit(orbitId, "team", String(made.id), quotaMiB);
   }
 
   // When a mission ends (completed, cancelled or failed): freeze its open team rooms and release unused quota back into
@@ -459,7 +473,8 @@ export class TeamService implements OnModuleInit {
     const what = leadNext(units, open);
     if (what === "wait") return [];
     const fence = what === "review" ? lead.reviewing(at) : lead.answering(at);
-    return [await this.requestRun(lead, fence, what === "review" ? (allEnded(units) ? "its team finished: integrate and hand in" : "its team handed in: review") : "its team asked: answer")];
+    if (what === "answer") return [await this.requestRun(lead, fence, "answer", "its team asked: answer")];
+    return [await this.requestRun(lead, fence, allEnded(units) ? "integration" : "review", allEnded(units) ? "its team finished: integrate and hand in" : "its team handed in: review")];
   }
 
   // The manager's decision on one part it reviews: accept it (it completes, its employee is free, the parts waiting for it
@@ -492,7 +507,7 @@ export class TeamService implements OnModuleInit {
       if (criteria.trim().length === 0) throw invalid("criteria_required", "Say what has to change.");
       const fence = part.requestRevision(criteria, actor.command.actor, at);
       await this.handoffs.review(orbitId, part.id, h.revision, "revision_requested", { by: actor.command.actor, at, note: criteria });
-      events.push(await this.requestRun(part, fence, "its lead asked for a revision"));
+      events.push(await this.requestRun(part, fence, "revision", "its lead asked for a revision"));
       text = `Asked "${unitKey}" for a revision: its employee works on it again.`;
     }
     await this.assignments.save(part);
@@ -512,8 +527,10 @@ export class TeamService implements OnModuleInit {
     const done = new Set(units.filter((u) => u.state === "COMPLETED").map((u) => u.key));
     const events: RaisedEvent[] = [];
     for (const u of units.filter((x) => x.state === "QUEUED" && x.dependsOn.length > 0 && x.dependsOn.every((d) => done.has(d)))) {
-      await this.db.query("UPDATE workforce.assignments SET eligible_at = $3, updated_at = $3, version = version + 1 WHERE account_id = $1 AND id = $2 AND state = 'QUEUED'", [orbitId, u.assignmentId, at]);
-      events.push({ type: "AssignmentQueued", aggregateType: "assignment", aggregateId: u.assignmentId, aggregateVersion: 1, payload: { employeeId: u.employeeId, priority: 0, released: true } });
+      const r = await this.db.one("UPDATE workforce.assignments SET eligible_at = $3, updated_at = $3, version = version + 1 WHERE account_id = $1 AND id = $2 AND state = 'QUEUED' RETURNING priority, version", [orbitId, u.assignmentId, at]);
+      if (r === null) continue;
+      // The part's own priority (0.8.2: was always 0), as its first queueing said.
+      events.push({ type: "AssignmentQueued", aggregateType: "assignment", aggregateId: u.assignmentId, aggregateVersion: Number(r.version), payload: { employeeId: u.employeeId, priority: Number(r.priority), released: true } });
     }
     return events;
   }
@@ -546,13 +563,13 @@ export class TeamService implements OnModuleInit {
 
   // The lead woken again at once (a result arrived while it reviewed).
   async wakeAgain(manager: Assignment, at: string): Promise<RaisedEvent> {
-    return this.requestRun(manager, manager.reviewing(at), "a result arrived while it reviewed");
+    return this.requestRun(manager, manager.reviewing(at), "review", "a result arrived while it reviewed");
   }
 
-  private requestRun(a: Assignment, fence: number, wake: string): Promise<RaisedEvent> {
+  private requestRun(a: Assignment, fence: number, purpose: RunPurpose, wake: string): Promise<RaisedEvent> {
     const execution = a.data.pinned?.execution;
     if (execution === undefined) throw conflictWith("invalid_transition", "This assignment was never claimed.");
-    return this.runs.request({ orbitId: a.orbitId, assignmentId: a.id, missionId: a.data.missionId, employeeId: a.data.employeeId, fence, priority: a.data.priority, execution, wake });
+    return this.runs.request({ orbitId: a.orbitId, assignmentId: a.id, missionId: a.data.missionId, employeeId: a.data.employeeId, fence, priority: a.data.priority, execution, purpose, wake });
   }
 
   // ---- the team room's history ------------------------------------------------------------------------------------------

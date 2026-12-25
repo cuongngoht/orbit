@@ -3,7 +3,7 @@
 // it, each consumer imports it directly.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { NO_SUPPORT, counted, derive, settled, supportOf } from "../src/memory/support.mjs";
+import { NO_SUPPORT, counted, derive, ownWords, settled, stoodOf, supportOf } from "../src/memory/support.mjs";
 
 const at = (day) => ({ host: "laptop-a", at: `2026-09-${day}T10:00:00.000Z` });
 
@@ -27,4 +27,27 @@ test("unsupported record support is refused without seeding historical observati
 test("settled says why, and never claims more than the support shows", () => {
   const out = settled({ id: "x" }, counted(NO_SUPPORT, at("20"), "seen"), "said once");
   assert.deepEqual([out.confidence, out.because], ["possible", "said once"]);
+});
+
+// ---- a record that leaves, and one that came from another machine (0.7.0, ADR 0066) ----
+
+const standing = (...lists) => lists.reduce((s, [day, list]) => counted(s, at(day), list), NO_SUPPORT);
+
+const EVERY_STANDING = [standing(), standing(["20", "seen"]), standing(["20", "seen"], ["21", "seen"]), standing(["20", "contested"]), standing(["20", "seen"], ["21", "contested"])];
+
+test("a sentence made of this machine's counts is told from one somebody said, however many it counts", () => {
+  for (const support of EVERY_STANDING) assert.equal(ownWords(settled({}, support).because), undefined, JSON.stringify(support));
+  assert.equal(ownWords("12 independent session(s), 0 contradicting"), undefined);
+  assert.equal(ownWords("the handler reserves before it answers"), "the handler reserves before it answers");
+  assert.equal(ownWords(undefined), undefined);
+});
+
+test("a record no session here stands behind says so, unless somebody said why it is so", () => {
+  assert.match(settled({}, NO_SUPPORT).because, /no session here has confirmed it/);
+  assert.equal(settled({}, NO_SUPPORT, "read in the handler").because, "read in the handler");
+  assert.equal(settled({}, NO_SUPPORT).confidence, "possible");
+});
+
+test("how a record stood is one word, and a contradiction is not hidden behind the sessions that agreed", () => {
+  assert.deepEqual(EVERY_STANDING.map(stoodOf), ["possible", "possible", "certain", "contested", "contested"]);
 });

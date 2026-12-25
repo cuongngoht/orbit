@@ -86,9 +86,13 @@ const namespaced = (m, hits) => (hits === null ? null : hits.map((hit) => ({ ...
 const merged = (members) => ({
   files: () => listed(members, (m) => m.port.files()),
   search: (pattern) => listed(members, (m) => namespaced(m, m.port.search(pattern)), true),
+  says: (word) => spoken(members.map((m) => m.port.says(word))),
   read: (rel) => routed(members, rel).port.read(stripped(routed(members, rel), rel)),
   fingerprints: (scopes) => fingerprinted(members, scopes),
 });
+
+// One that says it is enough; and while one could not be asked, nobody knows that none of them does.
+const spoken = (answers) => answers.includes(true) || (answers.includes(null) ? null : false);
 
 // The primary answering null means there is no readable checkout at all; a
 // secondary answering null costs that repository and nothing else.

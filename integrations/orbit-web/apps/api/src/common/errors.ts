@@ -15,6 +15,13 @@ const DOMAIN_STATUS: Record<RefusalKind, number> = {
   stale: 412,
   unprocessable: 422,
   unavailable: 503,
+  limited: 429,
+};
+
+// When a limit the domain refused on fits again, said as Retry-After (whole seconds, at least one).
+const retryAfterOf = (e: DomainError): number | null => {
+  const s = (e.details as { retryAfterSeconds?: unknown } | undefined)?.retryAfterSeconds;
+  return e.kind === "limited" && typeof s === "number" && Number.isFinite(s) ? Math.max(1, Math.ceil(s)) : null;
 };
 
 export class ApiError extends HttpException {
@@ -84,6 +91,8 @@ export class ApiExceptionFilter implements ExceptionFilter {
     }
     // A command the domain refused, in its own words: the kind says the status.
     if (exception instanceof DomainError) {
+      const retryAfter = retryAfterOf(exception);
+      if (retryAfter !== null) res.setHeader("Retry-After", String(retryAfter));
       res.status(DOMAIN_STATUS[exception.kind]).json({ error: { code: exception.code, message: exception.message, ...(exception.details !== undefined ? { details: exception.details } : {}) } } satisfies ApiErrorBody);
       return;
     }

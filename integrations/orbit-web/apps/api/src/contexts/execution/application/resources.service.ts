@@ -25,6 +25,7 @@ import {
   type UsageView,
   ceilingProblems,
   DEFAULT_PRESETS,
+  fitFactoryResourceProfile,
   type AccountResourceBudget,
   type BudgetAuthorization,
   type InfrastructureCapacity,
@@ -34,6 +35,7 @@ import {
   type ResourceSummary,
   RUNTIME_KINDS,
   type RuntimeKind,
+  STORAGE_CATEGORIES,
   type StorageCategory,
   type UpdateBudgetRequest,
 } from "@orbit-web/contracts";
@@ -159,6 +161,22 @@ export class ResourcesService implements OnApplicationBootstrap, OnModuleDestroy
   // Resources Orbit chooses itself (an assistant's), fitted to what one attempt can be given here on that runtime.
   async fit(orbitId: string, profile: ResourceProfile, runtime: string): Promise<ResourceProfile> {
     return fitted(profile, await this.roomOf(orbitId, this.modelPlane(runtime)));
+  }
+
+  // Capacity-aware default profile for the built-in Software Factory Engineer when the caller omits explicit
+  // `resources`: fits BOTH compute (minus model plane) and storage (per-employee ceilings + joint remaining storage)
+  // so default setup never fails with a 422 on smaller workforce pools (e.g. 20 GiB XFS pool).
+  async fitFactoryDefault(orbitId: string, runtime: string): Promise<ResourceProfile> {
+    const b = await this.budget(orbitId, false);
+    const committed = await this.committedStorage(orbitId);
+    const room = await this.roomOf(orbitId, this.modelPlane(runtime));
+    return fitFactoryResourceProfile({
+      perEmployee: b.perEmployee,
+      storageBudgetMiB: b.storageMiB,
+      committedStorageMiB: committed,
+      cpuRoomMillis: room.cpuMillis,
+      memoryRoomMiB: room.memoryMiB,
+    }).profile;
   }
 
   // What an employee's own limits may ask for its attempts ever to start here: admission's room (the least of the
@@ -317,6 +335,13 @@ export class ResourcesService implements OnApplicationBootstrap, OnModuleDestroy
     await this.audit.record(systemContext("runtime-security", null), { type: "runtime_security.capability.probed", outcome: (w["prevent.exec"] ?? "unknown").toLowerCase(), accountId: null, data: { backend: now.backend, version: now.backendVersion, observation: w["observe.process"] ?? null, prevention: w["prevent.exec"] ?? null, scope: w["scope.workload"] ?? null, hostKind: now.hostKind } });
   }
 
+  // The admission fence (0.8.2): the capacity row FOR SHARE, which the admission pass holds FOR UPDATE for its whole
+  // transaction. Taken first by a transaction that makes a review ready (RunRequests.fence), so a pass and that change
+  // never interleave: the pass sees it wholly, or not at all.
+  async admissionFence(): Promise<void> {
+    await this.db.query("SELECT 1 FROM workforce.capacity WHERE account_id = $1 FOR SHARE", [SYSTEM_ACCOUNT]);
+  }
+
   async capacity(lock = false): Promise<InfrastructureCapacity> {
     const row = await this.db.one(`SELECT * FROM workforce.capacity WHERE account_id = $1${lock ? " FOR UPDATE" : ""}`, [SYSTEM_ACCOUNT]);
     if (row === null) {
@@ -427,11 +452,20 @@ export class ResourcesService implements OnApplicationBootstrap, OnModuleDestroy
     return { fit, why: fit > 0 ? null : `the account's storage budget is ${b.storageMiB} MiB, ${committed} MiB of it committed; one hire needs ${each} MiB` };
   }
 
-  // Quotas promised (desks, caches, team rooms) + scratch held by admitted attempts + measured use of what has no quota.
+  // Joint storage accounting (ADR 0065 §8): committed desk, caches, team rooms, scratch, plus measured repositories,
+  // logs, research, and artifacts (never double counting rows that also appear in storage_usage).
   async committedStorage(orbitId: string): Promise<number> {
     const row = await this.db.one(
       `SELECT COALESCE((SELECT SUM(committed_mib) FROM workforce.storage_usage WHERE account_id = $1), 0)
-            + COALESCE((SELECT SUM(used_mib) FROM workforce.storage_usage WHERE account_id = $1 AND category IN ('artifacts', 'research', 'logs')), 0) AS n`,
+            + COALESCE((SELECT SUM(used_mib) FROM workforce.storage_usage WHERE account_id = $1 AND category IN ('logs', 'repositories')), 0)
+            + GREATEST(
+                COALESCE((SELECT SUM(used_mib) FROM workforce.storage_usage WHERE account_id = $1 AND category = 'artifacts'), 0),
+                CEIL(COALESCE((SELECT SUM(size) FROM workforce.blobs WHERE account_id = $1), 0)::numeric / 1048576.0)
+              )
+            + GREATEST(
+                COALESCE((SELECT SUM(used_mib) FROM workforce.storage_usage WHERE account_id = $1 AND category = 'research'), 0),
+                CEIL(COALESCE((SELECT SUM(byte_size) FROM research.research_source_revisions WHERE account_id = $1), 0)::numeric / 1048576.0)
+              ) AS n`,
       [orbitId],
     );
     return Number(row?.n ?? 0);
@@ -475,7 +509,7 @@ export class ResourcesService implements OnApplicationBootstrap, OnModuleDestroy
     const rows = await this.db.query("SELECT category, SUM(committed_mib) AS c, SUM(COALESCE(used_mib, 0)) AS u, MAX(measured_at) AS m FROM workforce.storage_usage WHERE account_id = $1 GROUP BY category", [orbitId]);
     const artifacts = Number((await this.db.one("SELECT COALESCE(SUM(size), 0) AS n FROM workforce.blobs WHERE account_id = $1", [orbitId]))?.n ?? 0);
     const research = Number((await this.db.one("SELECT COALESCE(SUM(byte_size), 0) AS n FROM research.research_source_revisions WHERE account_id = $1", [orbitId]))?.n ?? 0);
-    const byCategory = Object.fromEntries((["desk", "cache", "team", "scratch", "artifacts", "research", "logs"] as const).map((c) => [c, { committedMiB: 0, usedMiB: 0 }])) as ResourceSummary["storage"]["byCategory"];
+    const byCategory = Object.fromEntries(STORAGE_CATEGORIES.map((c) => [c, { committedMiB: 0, usedMiB: 0 }])) as ResourceSummary["storage"]["byCategory"];
     let measuredAt: string | null = null;
     for (const r of rows) {
       const c = String(r.category) as StorageCategory;
@@ -486,6 +520,10 @@ export class ResourcesService implements OnApplicationBootstrap, OnModuleDestroy
     byCategory.research = { committedMiB: 0, usedMiB: Math.ceil(research / MiB) };
     const counts = await this.db.one(
       "SELECT count(*) FILTER (WHERE state IN ('starting', 'running')) AS running, count(*) FILTER (WHERE state IN ('requested', 'waiting_for_resources')) AS waiting, count(*) FILTER (WHERE state = 'unschedulable') AS unschedulable FROM workforce.runs WHERE account_id = $1",
+      [orbitId],
+    );
+    const talks = await this.db.one(
+      "SELECT count(*) FILTER (WHERE state IN ('starting', 'running')) AS running, count(*) FILTER (WHERE state IN ('requested', 'waiting')) AS waiting FROM workforce.conversation_runs WHERE account_id = $1 AND state IN ('requested', 'waiting', 'starting', 'running')",
       [orbitId],
     );
     const committedMiB = Object.values(byCategory).reduce((n, c) => n + c.committedMiB, 0);
@@ -499,6 +537,7 @@ export class ResourcesService implements OnApplicationBootstrap, OnModuleDestroy
       running: Number(counts?.running ?? 0),
       waiting: Number(counts?.waiting ?? 0),
       unschedulable: Number(counts?.unschedulable ?? 0),
+      conversations: { running: Number(talks?.running ?? 0), waiting: Number(talks?.waiting ?? 0) },
       modelPlane: RUNTIME_KINDS.map((runtime) => ({ runtime, ...this.modelPlane(runtime) })),
       observed: await this.observed(orbitId),
       asOf: new Date().toISOString(),

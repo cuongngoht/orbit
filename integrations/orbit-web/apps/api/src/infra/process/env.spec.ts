@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { test } from "node:test";
 import { loadConfig } from "../../config/config.js";
-import { azureEnv, azureGitEnv, claudeEnv, controlEnv, ghEnv, githubGitEnv, gitEnv, orbitEnv, TELEMETRY_DEFAULTS } from "./env.js";
+import { agyEnv, azureEnv, azureGitEnv, claudeEnv, codexEnv, controlEnv, ghEnv, githubGitEnv, gitEnv, orbitEnv, TELEMETRY_DEFAULTS } from "./env.js";
 
 const ENDPOINT = "https://collector.example:4318";
 // A connection's config home: what every Claude Code process Orbit Web starts is given as CLAUDE_CONFIG_DIR.
@@ -64,4 +64,23 @@ test("a Claude Code process is given its connection's own home, and never a Clau
   assert.equal(env.CLAUDE_CONFIG_DIR, DIR, "the connection's own config home, never the server's");
   for (const name of ["CLAUDE_CODE_OAUTH_TOKEN", "ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN"]) assert.equal(env[name], undefined, name);
   assert.equal(JSON.stringify(env).includes("never-passed"), false);
+});
+
+test("Codex and Antigravity omit GitHub/Azure credentials by default and receive them only when explicitly enabled", () => {
+  const c = config();
+  const codexOff = codexEnv(c, DIR);
+  assert.equal(codexOff.GH_CONFIG_DIR, undefined);
+  assert.equal(codexOff.AZURE_CONFIG_DIR, undefined);
+  const codexOn = codexEnv(c, DIR, { github: true, azure: true });
+  assert.equal(codexOn.GH_CONFIG_DIR, c.data.github);
+  assert.equal(codexOn.AZURE_CONFIG_DIR, c.data.azure);
+  assert.equal(codexOn.GIT_CONFIG_KEY_0, "credential.https://github.com.helper");
+
+  const agyOff = agyEnv(c, DIR);
+  assert.equal(agyOff.GH_CONFIG_DIR, undefined);
+  assert.equal(agyOff.AZURE_CONFIG_DIR, undefined);
+  const agyOn = agyEnv(c, DIR, { github: true, azure: true });
+  assert.equal(agyOn.GH_CONFIG_DIR, c.data.github);
+  assert.equal(agyOn.AZURE_CONFIG_DIR, c.data.azure);
+  assert.equal(agyOn.GIT_CONFIG_KEY_0, "credential.https://github.com.helper");
 });

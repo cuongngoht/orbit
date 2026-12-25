@@ -1,7 +1,8 @@
 // SETTINGS → CONNECTORS, in the style of Claude's own: a table of the repository connectors -- GitHub and Azure
 // DevOps -- with their type, authorization and status (✓ and the account, or Connect). A row opens its detail: the
 // CLI's own device sign-in (the URL and the one-time code it printed), the tenant for Azure, Disconnect, and whether
-// Claude Code may use the Azure sign-in. Behaviour is the CLIs' own, as before; only the presentation is new.
+// Claude Code may use the Azure sign-in. Behaviour is the CLIs' own, as before; only the presentation is new. Below them
+// (0.8.2), the account's mailboxes: each connected by a person's own sign-in at Microsoft or Google (EmailConnections).
 import {
   Button,
   Field,
@@ -32,6 +33,7 @@ import { flowActive, useConnectorFlow } from "../../hooks/useLoginFlow";
 import { useViewport } from "../../hooks/useViewport";
 import { useI18n, type MessageKey } from "../../i18n";
 import { errorText, send } from "../../services/api";
+import { EmailConnections } from "./EmailConnections";
 
 const useStyles = makeStyles({
   root: { display: "flex", flexDirection: "column", gap: "16px" },
@@ -385,6 +387,7 @@ export function ConnectorsSection({ status, onChanged, initial }: { status: Setu
           {open === "github" ? <GitHubDetail status={status.github} onChanged={onChanged} /> : <AzureDetail status={status.azure} onChanged={onChanged} />}
         </section>
       )}
+      <EmailConnections />
     </div>
   );
 }

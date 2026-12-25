@@ -1,3 +1,4 @@
+import { WITHDRAWN, takenBack } from "../memory/carried.mjs";
 import { JOURNAL_VERSION } from "../memory/journal.mjs";
 // Re-derive every fact from the journal, and say where the store disagrees.
 //
@@ -12,6 +13,7 @@ import { JOURNAL_VERSION } from "../memory/journal.mjs";
 // never the stamps (`at`, `commit`, `fingerprint`, `status`), which belong to the
 // moment of recording and to freshness, not to the evidence.
 import { Refused } from "../errors.mjs";
+import { worded } from "./model.mjs";
 import { reconcile } from "./reconcile.mjs";
 
 export const JUDGED = ["kind", "key", "statement", "scope", "evidence", "strength", "confidence", "enforcedBy"];
@@ -23,13 +25,15 @@ export function replayed(lines) {
 
 function applied(facts, line) {
   if (line.v !== JOURNAL_VERSION) throw new Refused("unsupported engineering journal version");
+  if (line.outcome === WITHDRAWN) return takenBack(facts, line, "factId");
   const decision = reconcile({ ...line.candidate, seenBy: line.seenBy }, facts.get(line.factId) ?? null, { human: line.human, evidence: line.evidence });
   if (decision.fact) facts.set(line.factId, { ...decision.fact, id: line.factId });
   return facts;
 }
 
 // One row per fact on either side: same, differs (and in what), not journaled,
-// or journaled but missing from the store.
+// or journaled but missing from the store. In the words each comes to today: a
+// sentence an earlier release kept over several lines is that sentence still.
 export function compared(stored, lines) {
   const derived = replayed(lines);
   const ids = [...new Set([...stored.map((f) => f.id), ...derived.keys()])];
@@ -49,7 +53,9 @@ function verdict(id, stored, derived) {
   return { id, state: row.state, say: row.say(stored, derived) };
 }
 
-const differences = (stored, derived) => [...JUDGED.filter((k) => JSON.stringify(stored[k]) !== JSON.stringify(derived[k])), ...supportDiff(stored, derived)];
+const differences = (stored, derived) => [...judgedApart(worded(stored), worded(derived)), ...supportDiff(stored, derived)];
+
+const judgedApart = (stored, derived) => JUDGED.filter((k) => JSON.stringify(stored[k]) !== JSON.stringify(derived[k]));
 
 const supportDiff = (stored, derived) => ["sessions", "against"].filter((k) => stored.support?.[k] !== derived.support?.[k]).map((k) => `support.${k}`);
 

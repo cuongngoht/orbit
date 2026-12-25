@@ -24,6 +24,7 @@
 // words point at, and the tracked scopes worth confirming against source.
 import { dirname } from "node:path/posix";
 import { short } from "../hash.mjs";
+import { ownFirst } from "../portable.mjs";
 import { quote } from "../quote.mjs";
 import { scrub } from "../scrub.mjs";
 import { tokens } from "../tokens.mjs";
@@ -78,10 +79,11 @@ function sessionClaim(raw, hintId) {
 
 // Which KNOWN concepts a hint's words point at -- every token of the concept's
 // id among a hint's tokens -- and which tracked scopes to confirm. Steering,
-// never asserting: nothing here makes a claim.
+// never asserting: nothing here makes a claim. The concepts this machine's own
+// claims know come first, so a package never takes one of them off the list.
 export function targets(hints, claims) {
   const words = new Set(hints.flatMap((h) => h.tokens));
-  const concepts = [...new Set(claims.flatMap((c) => [c.subject, c.object]))].filter((id) => tokens(id).length > 0 && tokens(id).every((t) => words.has(t)));
+  const concepts = [...new Set(ownFirst(claims).flatMap((c) => [c.subject, c.object]))].filter((id) => tokens(id).length > 0 && tokens(id).every((t) => words.has(t)));
   return { subjects: concepts.slice(0, MAX_TARGETS), scopes: [...new Set(hints.flatMap((h) => h.paths.map(scopeOf)))].slice(0, MAX_TARGETS) };
 }
 

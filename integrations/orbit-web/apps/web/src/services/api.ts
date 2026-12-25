@@ -24,8 +24,9 @@ async function parse<T>(res: Response): Promise<T> {
   throw new ApiError(res.status, err?.code ?? "error", err?.message ?? `${res.status} ${res.statusText}`, err?.details ?? null);
 }
 
-export function get<T>(path: string): Promise<T> {
-  return fetch(path, { headers: { accept: "application/json" }, credentials: "same-origin" }).then((r) => parse<T>(r));
+// A read; `signal` lets a page drop a read it no longer wants (a newer one of the same thing replaced it, or it left).
+export function get<T>(path: string, signal?: AbortSignal): Promise<T> {
+  return fetch(path, { headers: { accept: "application/json" }, credentials: "same-origin", ...(signal !== undefined ? { signal } : {}) }).then((r) => parse<T>(r));
 }
 
 export function send<T>(method: "POST" | "PATCH" | "PUT" | "DELETE", path: string, body?: unknown, headers: Record<string, string> = {}): Promise<T> {

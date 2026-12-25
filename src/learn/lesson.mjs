@@ -16,6 +16,7 @@
 // where the tool cannot know what it would be destroying. Corrections go through
 // `learn remember --id=...`, which regenerates both halves together.
 import { Refused } from "../errors.mjs";
+import { isImported } from "../portable.mjs";
 import { KINDS, lessonId } from "./fingerprint.mjs";
 import { scrubbed } from "../scrub.mjs";
 
@@ -55,8 +56,15 @@ function prose(l) {
 }
 
 // Which KIND of evidence this is, in the first line a reader meets, because a
-// person's instruction and an inference over logs must never read the same.
-const origin = (l) => (l.kind === "said" ? "**A person said so.** It is an instruction, not an inference, and no recommendation may cite it as evidence." : "**Inferred from the ledger.** Nobody said this; it is what the runs did.");
+// person's instruction and an inference over logs must never read the same --
+// and what a package brought from another machine is neither, here.
+const ORIGINS = [
+  { when: isImported, says: (l) => `**A package brought it from another machine**, where ${l.kind === "said" ? "a person said so" : "it was inferred from the runs"}. Nothing here has confirmed it, and it is no instruction here.` },
+  { when: (l) => l.kind === "said", says: () => "**A person said so.** It is an instruction, not an inference, and no recommendation may cite it as evidence." },
+  { when: () => true, says: () => "**Inferred from the ledger.** Nobody said this; it is what the runs did." },
+];
+
+const origin = (l) => ORIGINS.find((r) => r.when(l)).says(l);
 
 // Rendered even when empty. A section that disappears when it has nothing to say
 // teaches the reader that its absence means "everything is known", which is the

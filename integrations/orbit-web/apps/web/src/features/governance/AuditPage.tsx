@@ -34,6 +34,7 @@ import { useResource } from "../../hooks/useResource";
 import { t as tr, useI18n, type MessageKey } from "../../i18n";
 import { errorText, get, send } from "../../services/api";
 import { useAppEvent } from "../../services/events/AppEvents";
+import { humanAuditSummary, humanEventTitle, humanOutcome, humanReasonCode } from "./humanize";
 import { Card, EmptyState, ErrorBar, Word, byWhom, hasEmployeeRef, plural, principalOf, resourceOf, short, useGovernanceNames, useParts, when } from "./parts";
 
 const CATEGORY_KEY_OF_PREFIX: Record<string, MessageKey> = {
@@ -67,6 +68,7 @@ const CATEGORY_KEY_ORDER: readonly MessageKey[] = [
 
 interface EventOption {
   value: string;
+  label: string;
   summary: string;
   category: string;
 }
@@ -79,6 +81,7 @@ function categoryFor(eventType: string): string {
 
 const ALL_EVENT_OPTIONS: EventOption[] = (Object.keys(AUDIT_EVENTS) as Array<keyof typeof AUDIT_EVENTS>).map((evType) => ({
   value: evType,
+  label: humanEventTitle(evType),
   summary: AUDIT_EVENTS[evType].summary,
   category: categoryFor(evType),
 }));
@@ -225,7 +228,13 @@ function EventTypePicker({ value, onChange }: { value: string; onChange: (value:
 
   const grouped = useMemo(() => {
     const filtered = needle
-      ? ALL_EVENT_OPTIONS.filter((opt) => opt.value.toLowerCase().includes(needle) || opt.summary.toLowerCase().includes(needle) || opt.category.toLowerCase().includes(needle))
+      ? ALL_EVENT_OPTIONS.filter(
+          (opt) =>
+            opt.label.toLowerCase().includes(needle) ||
+            opt.value.toLowerCase().includes(needle) ||
+            opt.summary.toLowerCase().includes(needle) ||
+            opt.category.toLowerCase().includes(needle),
+        )
       : ALL_EVENT_OPTIONS;
     const byCat = new Map<string, EventOption[]>();
     for (const opt of filtered) {
@@ -265,7 +274,7 @@ function EventTypePicker({ value, onChange }: { value: string; onChange: (value:
         >
           <span className={st.pickerBtnInner}>
             <Filter16Regular aria-hidden style={{ flexShrink: 0 }} />
-            <span className={mergeClasses(st.pickerBtnLabel, value !== "" && s.mono)}>{value || t("governance.audit.everyRecord")}</span>
+            <span className={st.pickerBtnLabel}>{value ? humanEventTitle(value) : t("governance.audit.everyRecord")}</span>
           </span>
         </Button>
       </PopoverTrigger>
@@ -315,12 +324,14 @@ function EventTypePicker({ value, onChange }: { value: string; onChange: (value:
                       onClick={() => pick(opt.value)}
                     >
                       <span className={st.optionTop}>
-                        <Text weight="semibold" size={200} className={s.mono}>
-                          {opt.value}
+                        <Text weight="semibold" size={200}>
+                          {opt.label}
                         </Text>
                         {selected && <Checkmark16Regular className={st.checkIcon} aria-hidden />}
                       </span>
-                      <span className={st.optionSummary}>{opt.summary}</span>
+                      <span className={st.optionSummary}>
+                        {opt.value} · {opt.summary}
+                      </span>
                     </button>
                   );
                 })}
@@ -425,7 +436,8 @@ function Record({
   const [open, setOpen] = useState(initiallyOpen);
   const [copied, setCopied] = useState(false);
   const accent = OK_OUTCOMES.has(event.outcome) ? st.cardOk : DENY_OUTCOMES.has(event.outcome) ? st.cardDeny : st.cardInfo;
-  const summary = Object.hasOwn(AUDIT_EVENTS, event.eventType) ? AUDIT_EVENTS[event.eventType as keyof typeof AUDIT_EVENTS].summary : null;
+  const title = humanEventTitle(event.eventType);
+  const summary = humanAuditSummary(event);
   const copyJson = () => {
     void navigator.clipboard?.writeText(JSON.stringify(event, null, 2)).then(() => {
       setCopied(true);
@@ -442,10 +454,10 @@ function Record({
             <Text size={200} className={s.muted}>
               {when(event.occurredAt)}
             </Text>
-            <Text weight="semibold" className={s.mono}>
-              {event.eventType}
+            <Text weight="semibold" title={event.eventType}>
+              {title}
             </Text>
-            <Word value={event.outcome} label={event.outcome} />
+            <Word value={event.outcome} label={humanOutcome(event.outcome)} />
           </div>
           <Button
             size="small"
@@ -460,27 +472,23 @@ function Record({
           </Button>
         </div>
         <div className={st.reasonRow}>
-          {summary && <Text size={200}>{summary}</Text>}
+          <Text size={200}>{summary}</Text>
           <Text size={200} className={s.muted}>
             {principalOf(event.principalType, event.principalId, event.agentId, employeeNames)}
             {auditWorkspaceOrEmployeeSuffix(event, employeeNames, t)}
           </Text>
           {event.reasonCodes.map((code) => (
-            <span key={code} className={s.codeChip}>
-              {code}
+            <span key={code} className={s.codeChip} title={code}>
+              {humanReasonCode(code)}
             </span>
           ))}
         </div>
         {open && (
           <div className={st.expandedBox}>
             <div className={st.expandedHead}>
-              {summary ? (
-                <Text size={200} className={s.muted}>
-                  {summary}
-                </Text>
-              ) : (
-                <span />
-              )}
+              <Text size={200} className={s.muted}>
+                <span className={s.codeChip}>{event.eventType}</span> {AUDIT_EVENTS[event.eventType as keyof typeof AUDIT_EVENTS]?.summary ?? ""}
+              </Text>
               <Button size="small" appearance="subtle" shape="circular" icon={<Copy16Regular />} onClick={copyJson}>
                 {copied ? t("governance.audit.copied") : t("governance.audit.copyJson")}
               </Button>

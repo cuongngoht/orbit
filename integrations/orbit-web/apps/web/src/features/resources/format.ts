@@ -41,6 +41,7 @@ export const AREA_TEXT: Record<StorageArea, string> = {
   scratch: tr("settings.resources.area.scratch"),
   team: tr("settings.resources.area.team"),
   tmp: tr("settings.resources.area.tmp"),
+  repositories: tr("settings.resources.area.repositories"),
 };
 
 export const CATEGORY_KEYS: Record<StorageCategory, MessageKey> = {
@@ -51,6 +52,7 @@ export const CATEGORY_KEYS: Record<StorageCategory, MessageKey> = {
   artifacts: "settings.resources.category.artifacts",
   research: "settings.resources.category.research",
   logs: "settings.resources.category.logs",
+  repositories: "settings.resources.category.repositories",
 };
 
 export const CATEGORY_TEXT: Record<StorageCategory, string> = {
@@ -61,6 +63,7 @@ export const CATEGORY_TEXT: Record<StorageCategory, string> = {
   artifacts: tr(CATEGORY_KEYS.artifacts),
   research: tr(CATEGORY_KEYS.research),
   logs: tr(CATEGORY_KEYS.logs),
+  repositories: tr(CATEGORY_KEYS.repositories),
 };
 
 export const CAPACITY_SOURCE_KEYS: Record<"detected" | "configured" | "unknown", MessageKey> = {

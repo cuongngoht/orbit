@@ -16,7 +16,7 @@ export async function pdfOf(bytes: Buffer): Promise<Extracted> {
     total = read.totalPages;
   } catch (err) {
     const name = err instanceof Error ? err.name : "";
-    if (name === "PasswordException") throw new ExtractionError("The PDF is protected by a password: research cannot read it.");
+    if (name === "PasswordException") throw new ExtractionError("The PDF is protected by a password: Orbit Web cannot read it.");
     throw new ExtractionError(`The PDF could not be read (${name || "error"}: ${err instanceof Error ? err.message.slice(0, 160) : String(err).slice(0, 160)}).`);
   }
   const blocks: Block[] = pages.flatMap((text, i) => {

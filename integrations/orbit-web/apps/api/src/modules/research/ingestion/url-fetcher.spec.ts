@@ -90,6 +90,14 @@ test("an IPv6 address that carries an IPv4 one (NAT64, 6to4, IPv4-compatible) is
   await assert.rejects(fetchUrl("https://nat64.example/", { ...options, policy, resolve: () => Promise.resolve(["64:ff9b::a9fe:a9fe"]) }), /never fetches it/);
 });
 
+test("a page whose server is not there says so, in the system's own word", async () => {
+  const gone = createTcpServer();
+  await new Promise<void>((r) => gone.listen(0, "127.0.0.1", r));
+  const gonePort = (gone.address() as AddressInfo).port;
+  await new Promise<void>((r) => gone.close(() => r()));
+  await assert.rejects(fetchUrl(`http://127.0.0.1:${gonePort}/`, { ...options, policy: { allows: (a, p) => a === "127.0.0.1" && p === gonePort } }), (e: Error) => e instanceof FetchError && e.message === "The page could not be reached (ECONNREFUSED).");
+});
+
 test("the deadline is absolute: a server that sends its answer's head a byte at a time is cut off when the time is up", async () => {
   const drip = createTcpServer((socket) => {
     socket.write("HTTP/1.1 200 OK\r\n");

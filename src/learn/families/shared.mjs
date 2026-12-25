@@ -31,6 +31,19 @@ export const finding = (fields) => ({ ...FINDING, ...fields });
 // one sitting visibly one session to a reader, not just to the counter.
 export const runRow = (r) => ({ session: sessionId(r), at: r.at, status: verdictOf(r), fe_commit: r.fe_commit ?? null });
 
+// What a family's words say about MACHINES rather than about the product, spelled here and nowhere else: a lesson that
+// leaves this one (src/learn/transfer.mjs) is told without them, and has to know them when it reads them.
+export const onMachines = (names) => `machines ${names.join(", ")}`;
+
+export const passedLater = (n, names) => `${plural(n, "later session")} of this case passed on ${names.join(", ")}`;
+
+export const seenOn = (names) => `, on ${names.join(" and ")}.`;
+
+export const aboutMachines = (line) => /^machines |^\d+ later sessions? of this case passed on /.test(line);
+
+// The same sentence for a reader on another machine, who is told that it was one, and never which.
+export const elsewhere = (statement, names) => (names.length && String(statement).endsWith(seenOn(names)) ? `${statement.slice(0, -seenOn(names).length)}${seenOn(["another machine"])}` : statement);
+
 const verdictOf = (r) => (r.failedStep ? `${r.status} at step ${r.failedStep.i} ${r.failedStep.do} ${r.failedStep.on ?? ""}`.trim() : r.status);
 
 export const plural = (n, one, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;

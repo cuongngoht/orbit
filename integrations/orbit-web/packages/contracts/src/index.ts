@@ -13,9 +13,10 @@ export * from "./ai-connections.js";
 export * from "./identity.js";
 export * from "./resources.js";
 export * from "./workforce.js";
+export * from "./scheduling.js";
 export * from "./executive.js";
 
-export const ORBIT_WEB_VERSION = "0.8.1";
+export const ORBIT_WEB_VERSION = "0.8.2";
 
 // The header every state-changing request carries. A browser cannot add it to a cross-site request without a CORS
 // preflight the API never answers, so its presence is part of the CSRF defence.
@@ -29,7 +30,19 @@ export const CSRF_HEADER = "x-orbit-csrf";
 // connection of the `subscription` method is signed in with (ai-connections.ts).
 export const CLAUDE_ACCOUNT_METHOD = "claude.ai";
 export * from "./updates.js";
+export * from "./access.js";
 export * from "./employee-access.js";
 export * from "./mcp-servers.js";
 export * from "./desks.js";
 export * from "./runtime-security.js";
+export * from "./enterprise.js";
+export * from "./automation.js";
+export * from "./email.js";
+export * from "./delivery.js";
+export * from "./intelligence.js";
+export * from "./performance.js";
+export * from "./objectives.js";
+export * from "./records.js";
+export * from "./repositories.js";
+export * from "./reviews.js";
+export * from "./factory.js";

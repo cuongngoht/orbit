@@ -15,7 +15,7 @@
 //   BLOCKED again and again           -- we are not getting an answer at all,
 //                                        which is a different problem from a bug.
 import { LEDGER_CANNOT } from "../evidence.mjs";
-import { byTime, finding, groupBy, plural, runRow, tally } from "./shared.mjs";
+import { byTime, finding, groupBy, onMachines, plural, runRow, tally } from "./shared.mjs";
 
 const PASSED = new Set(["PASS", "SKIP"]);
 const NO_RETRY = "how many attempts a step took — this engine does not retry, and a failing step records no poll count, so nothing here is attempt data";
@@ -57,7 +57,7 @@ function unfixed(first, group, counted, runs) {
     key: "passes on a retry with nothing changed",
     scope: { hosts: counted.hostNames },
     statement: `${first.caseId} has failed and then passed on the same frontend ${plural(group.length, "time")} — nothing was fixed in between, so a green run of it does not prove much.`,
-    applies: [`case ${first.caseId}`, `machines ${counted.hostNames.join(", ")}`],
+    applies: [`case ${first.caseId}`, onMachines(counted.hostNames)],
     notWhen: ["a run that failed and stayed failed — that one is worth believing"],
     for: counted.for,
     hosts: counted.hosts,

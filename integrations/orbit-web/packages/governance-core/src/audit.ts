@@ -31,7 +31,7 @@ export const AUDIT_EVENTS = {
   "policy.draft.created": row("A draft revision of the account's policy -- or of one department's -- was created.", "revisionId", "digest", "source", "departmentId", "proposedBy"),
   "policy.draft.edited": row("A draft revision was edited.", "revisionId", "digest", "departmentId"),
   "policy.validated": row("A revision was validated.", "revisionId", "digest", "departmentId"),
-  "policy.discarded": row("A draft revision was discarded.", "revisionId", "digest", "departmentId"),
+  "policy.discarded": row("A draft revision was discarded (by its owner; an upgrade draft the policy in effect moved past, by Orbit Web: cause stale_base).", "revisionId", "digest", "departmentId", "cause"),
   "policy.confirmed": row("The account's owner confirmed exactly this content, against exactly that revision in effect (and, for a department, that company policy), at that risk.", "revisionId", "digest", "base", "risk", "departmentId", "companyBase"),
   "policy.published": row("A revision was published and is in effect (the company's, or one department's).", "revisionId", "revision", "digest", "replaces", "risk", "departmentId", "companyBase"),
   "override.set": row("A narrowing override was set for a chat or a research workspace.", "kind", "target", "digest"),
@@ -49,7 +49,7 @@ export const AUDIT_EVENTS = {
   "protected.executing": row("A protected action started.", "approvalId", "action", "fingerprint"),
   "protected.completed": row("A protected action finished.", "approvalId", "action", "fingerprint"),
   "protected.failed": row("A protected action failed.", "approvalId", "action", "fingerprint", "cause"),
-  "settings.privileged.changed": row("A privileged setting was changed.", "setting", "value"),
+  "settings.privileged.changed": row("A privileged setting was changed (an employee's access: the employee it was changed for).", "setting", "value", "employeeId"),
   "settings.privileged.refused": row("A change of a privileged setting was refused.", "setting", "cause"),
   "egress.sign_in": row("A connection of Orbit Web's own Claude sign-in, decided by its fixed channel: the Claude account's hosts, nothing else.", "resource"),
   "isolation.attested": row("The agent runtime's isolation was checked and held.", "runner", "checks"),
@@ -61,16 +61,28 @@ export const AUDIT_EVENTS = {
   "report.generated": row("A daily audit report was generated.", "reportId", "day", "head"),
   "office.command": row("A command of the virtual office changed what an account's office keeps.", "command", "aggregate", "aggregateId", "version", "detail"),
   "office.refused": row("A command of the virtual office was refused.", "command", "aggregateId", "cause"),
+  "office.records.read": row("A person read the company's records: a list, one record, or one of its files (what was read, never what it holds).", "what", "recordId", "fileId", "count", "scope"),
   "office.desk.read": row("A person looked into an employee's desk: a folder's listing or a file (what was looked at, never what it holds).", "employeeId", "path", "kind", "bytes", "deskVersion"),
+  "office.repositories.read": row("A person looked at an employee's managed repositories: where each line stands (never what they hold).", "employeeId", "count"),
+  "office.repository.changed": row("An employee's managed repository line moved: cloned or synced from its upstream, accepted work promoted into it, its access revoked or restored, archived with its employee, or removed by a person (the revisions it holds, never what they hold).", "employeeId", "repositoryId", "branch", "transition", "before", "after", "upstream", "local", "assignmentId", "cause"),
   "office.resources.changed": row("An employee's resources or the account's budget changed (they apply to future attempts).", "scope", "target", "before", "after"),
   "office.run.admitted": row("An employee's attempt was admitted with the resources it reserved.", "runId", "cpuMillis", "memoryMiB", "scratchMiB", "resourceRevision"),
   "office.run.released": row("An attempt's reserved resources were released once its containers were verified gone.", "runId", "reason"),
   "office.conversation.admitted": row("An employee's conversation run (its answer in CEO Chat, with no tool) was admitted with the resources it reserved.", "runId", "employeeId", "cpuMillis", "memoryMiB"),
   "office.conversation.released": row("A conversation run's reserved resources were released once its process was gone.", "runId", "reason"),
   "office.run.inputs": row("What one employee attempt was given to read, and why each (its mission, its lead's share, supervision of its parts, its own grants): the manifest staged before it started.", "runId", "assignmentId", "inputs", "digest"),
+  "office.access.changed": row("A person changed what the company's employees may use: the repository catalog, or the company's, a department's or an employee's access to one resource (its setting before and after).", "scope", "departmentId", "employeeId", "kind", "resourceId", "before", "after"),
   "office.access.revoked": row("An employee attempt was stopped because something it had been given to read is no longer its to read.", "runId", "assignmentId", "cause"),
   "office.data.shared": row("A lead shared data with a part of its team: a source revision or a predecessor's hand-in (summary or full), by revision, recipient and origin.", "missionId", "recipient", "kind", "ref", "mode", "origin"),
   "office.run.network": row("What an employee's attempt reached on the network, summed up from the egress proxy's log of it (its digest seals the log).", "runId", "connections", "allowed", "refused", "limited", "hosts", "bytesIn", "bytesOut", "digest"),
+  // Durable work (0.8.2): what Orbit Web gave up on in the background, and the owner's act of trying it again.
+  "job.dead": row("A background job of Orbit Web failed its last attempt: it is kept, with its reason, until the account's owner has it tried again.", "jobId", "kind", "attempts", "cause"),
+  "job.requeued": row("The account's owner had a dead background job tried again.", "jobId", "kind"),
+  "dispatch.dead": row("A consumer of the office's events failed its last attempt at one event: the event is kept, with the reason, until the account's owner has it tried again.", "consumerId", "eventId", "eventType", "attempts", "cause"),
+  "dispatch.requeued": row("The account's owner had a consumer try an event it had given up on again.", "consumerId", "eventId", "eventType"),
+  "delivery.settled": row("Orbit Web settled a delivery of an accepted result: it reached its receiver (a person's Needs me, a webhook's 2xx), its mailbox's provider took it to send, it was not sent and will not be by itself, or whether it arrived is not known -- or a person called it off.", "deliveryId", "missionId", "destinationId", "route", "state", "attempts", "cause"),
+  "email.outbound.settled": row("Orbit Web settled a mail an employee proposed: its mailbox's provider took it to send, it was not sent, or whether it was sent is not known -- or it was refused before it was handed over (never that anyone received it).", "outboundId", "connectionId", "employeeId", "state", "attempts", "cause"),
+  "maintenance.retention": row("Orbit Web removed what it keeps only for a while -- records of handled events, expired idempotency keys, finished background jobs, past rate windows, what old incoming events said and, long after, their rows, mailbox sign-ins nobody finished, and the text of mail employees proposed once it was long settled -- and ended drafts nobody proposed in time: never an office event and never an audit record.", "inbox", "idempotencyKeys", "jobs", "rateWindows", "eventFields", "events", "signIns", "outboundDrafts", "outboundTexts", "inboxBefore", "jobsBefore"),
   // Runtime security (runtime.ts, ADR 0063): the DECISIONS about an attempt's protection -- never a kernel event, which is
   // telemetry and stays in its own bounded store.
   "runtime_security.protection.verified": row("An employee attempt's runtime protection was installed, read back and proven by a probe before anything it runs started.", "runId", "mode", "policy", "digest", "backend", "controls", "checks"),
@@ -90,7 +102,7 @@ export type AuditEventType = keyof typeof AUDIT_EVENTS;
 export const isAuditEventType = (v: unknown): v is AuditEventType => typeof v === "string" && Object.hasOwn(AUDIT_EVENTS, v);
 
 // Who an event is about. "system" is Orbit Web itself (a start, a scheduled report); it is never a caller.
-export const AUDIT_PRINCIPAL_TYPES = ["human", "agent", "service", "system", "anonymous"] as const;
+export const AUDIT_PRINCIPAL_TYPES = ["human", "agent", "service", "external", "system", "anonymous"] as const;
 export type AuditPrincipalType = (typeof AUDIT_PRINCIPAL_TYPES)[number];
 
 export interface AuditBody {
@@ -143,11 +155,20 @@ export function seal(body: AuditBody, seq: number, previousHash: string | null, 
   return { ...clean, seq, previousHash, hash: hashOf(clean, seq, previousHash, sha256) };
 }
 
-export type ChainProblem = "SEQUENCE_GAP" | "LINK_MISMATCH" | "HASH_MISMATCH";
+// CHECKPOINT_MISMATCH (0.8.2): the record an earlier check held at its CHECKPOINT is gone, or no longer has the hash it
+// had then.
+export type ChainProblem = "SEQUENCE_GAP" | "LINK_MISMATCH" | "HASH_MISMATCH" | "CHECKPOINT_MISMATCH";
 
+// `eventId` null: the record where the chain breaks is no longer there (a chain shorter than its checkpoint).
 export type ChainCheck =
   | { ok: true; count: number; head: string | null }
-  | { ok: false; count: number; brokenAt: number; eventId: string; problem: ChainProblem };
+  | { ok: false; count: number; brokenAt: number; eventId: string | null; problem: ChainProblem };
+
+// (0.8.2) Where an earlier check of a chain held: its record at `seq` had `hash` (seq 0: nothing was checked yet).
+export interface ChainCheckpoint {
+  seq: number;
+  hash: string | null;
+}
 
 function bodyOf(event: AuditEvent): AuditBody {
   const { seq: _seq, previousHash: _previous, hash: _hash, ...body } = event;
@@ -171,4 +192,29 @@ export function verifyChain(events: readonly AuditEvent[], sha256: Sha256, after
     expected += 1;
   }
   return { ok: true, count: events.length, head: previous };
+}
+
+// (0.8.2) A CHECKPOINT is the head of an earlier check that held, and its record must still be there with the hash it
+// had: a record removed, or rewritten and re-sealed so that the chain holds again from its first record, is a break AT
+// the checkpoint -- never a reason to start the count over. `held` is the chain's record at the checkpoint as it is now.
+const checkpointBreak = (held: AuditEvent | undefined, checkpoint: ChainCheckpoint, count: number): ChainCheck | null =>
+  checkpoint.seq === 0 || (held !== undefined && held.seq === checkpoint.seq && held.hash === checkpoint.hash) ? null : { ok: false, count, brokenAt: checkpoint.seq, eventId: held?.eventId ?? null, problem: "CHECKPOINT_MISMATCH" };
+
+// A whole chain, from its first record, held also to its checkpoint (null: none yet). A break of the chain's own comes
+// first: it is where the chain stops holding.
+export function verifyAgainstCheckpoint(events: readonly AuditEvent[], sha256: Sha256, checkpoint: ChainCheckpoint | null): ChainCheck {
+  const whole = verifyChain(events, sha256);
+  if (!whole.ok || checkpoint === null) return whole;
+  return checkpointBreak(events[checkpoint.seq - 1], checkpoint, events.length) ?? whole;
+}
+
+// A chain checked from its checkpoint: `held` is its record at the checkpoint (undefined: there is none any more) and
+// `rest` every record after it -- the only ones hashed. What the checkpoint covers is trusted, so a record rewritten in
+// place before it is found only by a whole check.
+export function verifyFromCheckpoint(held: AuditEvent | undefined, rest: readonly AuditEvent[], sha256: Sha256, checkpoint: ChainCheckpoint): ChainCheck {
+  const count = checkpoint.seq + rest.length;
+  const broken = checkpointBreak(held, checkpoint, count);
+  if (broken !== null) return broken;
+  const check = verifyChain(rest, sha256, checkpoint);
+  return check.ok ? { ok: true, count, head: check.head } : { ...check, count };
 }

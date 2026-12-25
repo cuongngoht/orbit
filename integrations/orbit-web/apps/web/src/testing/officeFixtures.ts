@@ -2,7 +2,9 @@
 // as the contract's validators require them.
 import {
   DEFAULT_PRESETS,
+  NOTICE_KINDS,
   isWaitingWorkLabel,
+  needsOwnerAttention,
   type AiConnectionsView,
   type AppointmentSummary,
   type AppointmentView,
@@ -13,16 +15,25 @@ import {
   type Department,
   type EmployeeCard,
   type EmployeeDetail,
+  type EmployeeRepositories,
   type ExecutionProfile,
   type HandoffView,
+  type HeldNewWork,
   type Inbox,
   type InboxItem,
+  type ManagedRepository,
   type MissionDetail,
   type MissionList,
   type MissionSummary,
   type MissionTargetPreview,
   type OccurrenceView,
   type Office,
+  type OfficeOperations,
+  type OperationalStatus,
+  type OperationsCounts,
+  type WorkLabel,
+  type PendingReview,
+  type PendingReviews,
   type ResourcePreset,
   type ResourceProfile,
   type ResourceSummary,
@@ -49,12 +60,45 @@ export const PLUGIN_DIGEST = "9".repeat(64);
 export const HANDOFF_DIGEST = "ab".repeat(32);
 export const HANDOFF_DIGEST_1 = "cd".repeat(32);
 
-export const department = (over: Partial<Department> = {}): Department => ({ id: DEPT_ACCOUNTING, name: "Accounting", position: 0, archived: false, version: 1, members: 1, manager: null, defaults: {}, ...over });
+export const department = (over: Partial<Department> = {}): Department => ({ id: DEPT_ACCOUNTING, name: "Accounting", position: 0, archived: false, version: 1, systemKind: null, members: 1, manager: null, defaults: {}, responsibilities: "", ...over });
 
 export const execution = (over: Partial<ExecutionProfile> = {}): ExecutionProfile => ({ runtime: "claude", connectionId: CONN_CLAUDE, model: "sonnet", effort: "medium", webSearch: false, orbitPlugin: false, ...over });
 
+export const RUN_ID = "c2000000-0000-4000-8000-000000000001";
+
+// The operational status a 0.8.1-style work label stands for, as the API derives the label from it (a fixture that names
+// only a label gets the status the label is the short word of; one that names `operational` keeps it).
+export function operationalFor(label: WorkLabel, since: string = AS_OF): OperationalStatus {
+  const base = { part: false, queue: { claimable: 0, gated: 0 } };
+  const wait = (reason: NonNullable<OperationalStatus["waiting"]>["reason"], responsible: NonNullable<OperationalStatus["waiting"]>["responsible"]): OperationalStatus => ({ ...base, state: "waiting", activity: null, waiting: { reason, responsible, since, detail: null } });
+  switch (label) {
+    case "working":
+      return { ...base, state: "executing", activity: { kind: "work", runId: RUN_ID, since }, waiting: null };
+    case "ready":
+      return { ...base, state: "available", activity: null, waiting: null };
+    case "not_ready":
+      return { ...base, state: "not_ready", activity: null, waiting: null };
+    case "waiting_review":
+      return wait("owner_acceptance", { kind: "owner", decisionId: null });
+    case "waiting_info":
+      return wait("information_owner", { kind: "owner", decisionId: null });
+    case "waiting_resources":
+      return wait("queued_admission", { kind: "capacity", code: null });
+    case "waiting_team":
+      return wait("subordinates", { kind: "team", employees: [] });
+    case "paused":
+      return wait("paused", { kind: "owner", decisionId: null });
+    case "cancelling":
+      return wait("cancelling", { kind: "orbit" });
+    case "reconciling":
+      return wait("recovering", { kind: "orbit" });
+  }
+}
+
 export function employeeCard(over: Partial<EmployeeCard> = {}): EmployeeCard {
+  const label = over.workLabel ?? "ready";
   return {
+    operational: over.operational ?? { ...operationalFor(label, over.holding?.since ?? AS_OF), queue: { claimable: over.queued ?? 0, gated: 0 } },
     id: EMP_ANA,
     name: "Ana",
     title: "Accountant",
@@ -120,6 +164,42 @@ export function roster(over: Partial<Roster> = {}): Roster {
     version: 7,
     asOf: AS_OF,
     counts: over.counts ?? defaultCounts,
+    ...over,
+  };
+}
+
+// Counts of one scope, as the API counts them from the cards' operational status (each employee in exactly one state).
+export function operationsCountsOf(cards: EmployeeCard[]): OperationsCounts {
+  const by = (state: OperationalStatus["state"]): number => cards.filter((e) => e.operational.state === state).length;
+  const waitingFor = { owner: 0, employee: 0, team: 0, capacity: 0, orbit: 0 };
+  for (const e of cards) if (e.operational.waiting !== null) waitingFor[e.operational.waiting.responsible.kind] += 1;
+  return {
+    employees: cards.length,
+    executing: by("executing"),
+    waiting: by("waiting"),
+    available: by("available"),
+    notReady: by("not_ready"),
+    waitingFor,
+    attention: cards.filter(needsOwnerAttention).length,
+    heldAssignments: cards.filter((e) => e.holding !== null).length,
+    queuedAssignments: cards.reduce((n, e) => n + e.queued, 0),
+    openMissions: new Set(cards.flatMap((e) => (e.holding !== null && !e.operational.part ? [e.holding.missionId] : []))).size,
+  };
+}
+
+// The Overview's one read (GET /api/office/operations): every employee with the company's and each department's counts.
+export function officeOperations(over: Partial<OfficeOperations> = {}): OfficeOperations {
+  const employees = over.employees ?? [employeeCard(), busyBao()];
+  const departments = over.departments ?? [department(), department({ id: DEPT_LEGAL, name: "Legal", position: 1 })].map((d) => ({ ...d, counts: operationsCountsOf(employees.filter((e) => e.departmentId === d.id)) }));
+  return {
+    office: { id: "0ff1ce00-0000-4000-8000-000000000001", name: "Octo office", version: 7, createdAt: "2026-11-20T00:00:00.000Z", defaults: {} },
+    ceo: null,
+    departments,
+    employees,
+    nextCursor: null,
+    counts: { ...operationsCountsOf(employees), decisions: 2, reviews: 1, clarifications: 1, otherDecisions: 0, notices: 0, unassigned: operationsCountsOf(employees.filter((e) => e.departmentId === null)) },
+    version: 7,
+    asOf: AS_OF,
     ...over,
   };
 }
@@ -248,6 +328,7 @@ export function resourceSummary(over: Partial<ResourceSummary> = {}): ResourceSu
         artifacts: { committedMiB: 0, usedMiB: 256 },
         research: { committedMiB: 0, usedMiB: 200 },
         logs: { committedMiB: 0, usedMiB: 56 },
+        repositories: { committedMiB: 0, usedMiB: 0 },
       },
       measuredAt: AS_OF,
     },
@@ -286,6 +367,9 @@ export function runView(over: Partial<RunView> = {}): RunView {
     endedAt: null,
     detail: null,
     wakeReason: "given the work",
+    purpose: "work",
+    schedulingClass: "NEW_WORK",
+    waitingCode: null,
     ...over,
   };
 }
@@ -394,6 +478,7 @@ export function missionDetail(over: Partial<MissionDetail> = {}): MissionDetail 
     createdAt: "2026-11-21T08:00:00.000Z",
     updatedAt: "2026-11-21T08:50:00.000Z",
     createdBy: "Ann Owner",
+    origin: { kind: "person", ref: null, externalRef: null, template: null, causalDepth: 0 },
     target: { kind: "employee", departmentId: null, departmentName: null, appointmentId: null, appointmentRevision: null },
     responsibleNow: [{ assignmentId: a.id, employeeId: null, name: "You", what: "review revision 2", why: "the mission's result was handed in to you" }],
     clarifications: [],
@@ -442,13 +527,16 @@ export function inboxItem(over: Partial<InboxItem> = {}): InboxItem {
 
 export const inbox = (items: InboxItem[], over: Partial<Inbox> = {}): Inbox => {
   const openItems = items.filter((i) => i.state === "open");
+  // A notice (a report delivered to Needs me) is read and acknowledged, never decided: counted apart (0.8.2).
+  const notices = openItems.filter((i) => NOTICE_KINDS.includes(i.kind)).length;
+  const decisions = openItems.length - notices;
   const reviews = openItems.filter((i) => i.kind === "acceptance").length;
   const clarifications = openItems.filter((i) => i.kind === "information").length;
-  const other = openItems.length - reviews - clarifications;
+  const other = decisions - reviews - clarifications;
   return {
     items,
-    open: openItems.length,
-    counts: { total: openItems.length, reviews, clarifications, other },
+    open: decisions,
+    counts: { total: decisions, reviews, clarifications, other, notices },
     nextCursor: null,
     version: 7,
     asOf: AS_OF,
@@ -475,6 +563,9 @@ export function scheduleView(over: Partial<ScheduleView> = {}): ScheduleView {
     version: 3,
     next: [{ dueAt: "2027-01-01T01:00:00.000Z", local: "2027-01-01 08:00", periodKey: "2026-Q4", periodStart: "2026-10-01", periodEnd: "2026-12-31" }],
     lastOccurrence: occurrence(),
+    failures: 0,
+    lastError: null,
+    retryAt: null,
     ...over,
   };
 }
@@ -544,6 +635,7 @@ export function targetPreview(over: Partial<MissionTargetPreview> = {}): Mission
     responsible: { employeeId: EMP_ANA, appointmentId: APPOINTMENT_ID, appointmentRevision: 3, employeeName: "Ana", role: "manager", departmentName: "Accounting" },
     code: null,
     reason: null,
+    repositories: [],
     ...over,
   };
 }
@@ -612,6 +704,114 @@ export function dataShareView(over: Partial<DataShareView> = {}): DataShareView 
     sharedAt: "2026-11-21T08:20:00.000Z",
     revokedBy: null,
     revokedAt: null,
+    ...over,
+  };
+}
+
+// (0.8.2) Pending reviews across the office: a part its lead reviews (held for resources), and new work held back for it.
+export const PART_MISSION_ID = "a1000000-0000-4000-8000-000000000061";
+export const LEAD_ASSIGNMENT_ID = "b1000000-0000-4000-8000-000000000061";
+export const EMP_MAI = "e1000000-0000-4000-8000-000000000061";
+export const EMP_LAN = "e1000000-0000-4000-8000-000000000062";
+
+export function pendingReview(over: Partial<PendingReview> = {}): PendingReview {
+  return {
+    assignmentId: PART_ID,
+    missionId: PART_MISSION_ID,
+    missionTitle: "Quarterly close",
+    title: "Reconcile the ledgers",
+    producer: { employeeId: EMP_LAN, name: "Lan" },
+    handoff: { id: "4a000000-0000-4000-8000-000000000061", revision: 2, submittedAt: "2026-11-21T08:48:00.000Z" },
+    reviewer: { kind: "employee", employeeId: EMP_MAI, name: "Mai", assignmentId: LEAD_ASSIGNMENT_ID },
+    waitingSince: "2026-11-21T08:48:00.000Z",
+    status: { code: "waiting_for_resources", text: "Its review waits for resources: The account's attempts hold 3 of 3.5 vCPU; this needs 2.5 vCPU." },
+    run: { id: RUN_ID, state: "waiting_for_resources", purpose: "review", waitingCode: "budget_cpu", waitingReason: "The account's attempts hold 3 of 3.5 vCPU; this needs 2.5 vCPU.", waitingSince: "2026-11-21T08:50:00.000Z", stopping: false },
+    needsPerson: [],
+    ...over,
+  };
+}
+
+export function heldNewWork(over: Partial<HeldNewWork> = {}): HeldNewWork {
+  return {
+    runId: "c2000000-0000-4000-8000-000000000062",
+    assignmentId: "b1000000-0000-4000-8000-000000000062",
+    missionId: HELD_MISSION_ID,
+    missionTitle: "Vendor onboarding",
+    title: "Vendor onboarding",
+    employeeId: EMP_BAO,
+    employeeName: "Bao",
+    reason: "Capacity is held for 1 review of handed-in work that can start (Mai): new work starts once it has.",
+    since: "2026-11-21T08:55:00.000Z",
+    ...over,
+  };
+}
+
+export function pendingReviews(over: Partial<PendingReviews> = {}): PendingReviews {
+  const reviews = over.reviews ?? [pendingReview()];
+  const heldNew = over.heldNewWork ?? [heldNewWork()];
+  return { reviews, total: reviews.length, heldNewWork: heldNew, heldTotal: heldNew.length, version: 7, asOf: AS_OF, ...over };
+}
+
+// AN EMPLOYEE'S MANAGED REPOSITORIES (0.8.2): Ana's copy of octo/app with two lines -- main holding accepted work, one
+// version promoted and one kept aside -- and her copy of octo/docs, revoked since its last sync failed.
+export const REPO_APP = "c1000000-0000-4000-8000-000000000071";
+export const REPO_DOCS = "c1000000-0000-4000-8000-000000000072";
+const SHA = (c: string): string => c.repeat(40);
+
+export function managedRepository(over: Partial<ManagedRepository> = {}): ManagedRepository {
+  return {
+    id: "d1000000-0000-4000-8000-000000000071",
+    employeeId: EMP_ANA,
+    repositoryId: REPO_APP,
+    source: "github",
+    fullName: "octo/app",
+    branch: "main",
+    state: "LOCAL_CHANGES",
+    upstreamRevision: SHA("a"),
+    localRevision: SHA("b"),
+    ahead: 2,
+    behind: 1,
+    shallow: true,
+    storageBytes: 3 * 1048576,
+    authorization: { mode: "READ_WRITE", branches: ["main,release/*"], at: "2026-11-21T08:30:00.000Z" },
+    lastSyncedAt: "2026-11-21T08:30:00.000Z",
+    lastError: null,
+    provenance: { createdBy: "run:r1000000-0000-4000-8000-000000000071", firstAssignmentId: ASSIGNMENT_ID, createdAt: "2026-11-20T09:00:00.000Z" },
+    versions: [
+      { version: 2, assignmentId: ASSIGNMENT_ID, missionId: MISSION_ID, handoffId: null, commit: SHA("c"), previous: SHA("b"), local: SHA("b"), upstream: SHA("a"), how: "conflicted", settled: false, at: "2026-11-21T08:40:00.000Z" },
+      { version: 1, assignmentId: ASSIGNMENT_ID, missionId: MISSION_ID, handoffId: null, commit: SHA("d"), previous: SHA("a"), local: SHA("b"), upstream: SHA("a"), how: "fast-forward", settled: true, at: "2026-11-20T10:00:00.000Z" },
+    ],
+    version: 4,
+    ...over,
+  };
+}
+
+export function employeeRepositories(over: Partial<EmployeeRepositories> = {}): EmployeeRepositories {
+  return {
+    employeeId: EMP_ANA,
+    quotaMiB: 4096,
+    usedBytes: 4 * 1048576,
+    repositories: [
+      managedRepository(),
+      managedRepository({ id: "d1000000-0000-4000-8000-000000000073", branch: "release/1", state: "READY", localRevision: SHA("a"), ahead: 0, behind: 0, versions: [], storageBytes: 3 * 1048576 }),
+      managedRepository({
+        id: "d1000000-0000-4000-8000-000000000072",
+        repositoryId: REPO_DOCS,
+        fullName: "octo/docs",
+        source: "azure",
+        state: "ACCESS_REVOKED",
+        upstreamRevision: SHA("e"),
+        localRevision: SHA("e"),
+        ahead: 0,
+        behind: 0,
+        shallow: false,
+        storageBytes: 1048576,
+        authorization: { mode: "READ_ONLY", branches: [], at: "2026-11-20T11:00:00.000Z" },
+        lastError: "the upstream could not be fetched: authentication failed",
+        provenance: { createdBy: "run:r1000000-0000-4000-8000-000000000072", firstAssignmentId: null, createdAt: "2026-11-19T09:00:00.000Z" },
+        versions: [],
+      }),
+    ],
     ...over,
   };
 }

@@ -58,6 +58,19 @@ test("a fact written around the door is caught; one from before the journal is o
   assert.equal(states[factId(candidate({ key: "old" }))].state, "not-journaled");
 });
 
+test("a sentence an earlier release kept over several lines is still that sentence: neither saying it again nor replaying it finds another", () => {
+  const { ctx, io } = world();
+  const spread = "Persistence goes\n  through repositories";
+  ingest(ctx, [candidate()], at("a", "2026-09-23T01:00:00Z"));
+  for (const [path, text] of io.files) io.files.set(path, text.replaceAll(candidate().statement, JSON.stringify(spread).slice(1, -1)));
+  assert.deepEqual([ctx.eng.all()[0].statement, ctx.eng.observations()[0].candidate.statement], [spread, spread], "what a release before 0.7.0 left");
+  assert.deepEqual(compared(ctx.eng.all(), ctx.eng.observations()).map((r) => r.state), ["same"]);
+  const [again] = ingest(ctx, [candidate({ statement: spread })], at("b", "2026-09-23T02:00:00Z"));
+  assert.deepEqual([again.outcome, again.finding, ctx.eng.all()[0].statement], ["confirm", null, candidate().statement]);
+  assert.deepEqual(compared(ctx.eng.all(), ctx.eng.observations()).map((r) => r.say), ["the journal re-derives exactly this"]);
+  assert.equal(ingest(ctx, [candidate({ statement: "Queries go through\nrepositories" })], at("c", "2026-09-23T03:00:00Z"))[0].finding.kind, "engineering-restated", "other words are still other words");
+});
+
 test("a torn journal line costs that line, never the journal", () => {
   const { ctx, io } = world();
   ingest(ctx, [candidate()], at("a", "2026-09-23T01:00:00Z"));

@@ -2,7 +2,7 @@
 // give, a run to reconcile, work that can never start as configured -- each pinned to the version it was raised against,
 // deduplicated by a key (one open item per subject), resolved by the command of the context that owns the subject.
 import { Inject, Injectable } from "@nestjs/common";
-import type { InboxCategory, InboxCounts, InboxItem, InboxKind } from "@orbit-web/contracts";
+import { NOTICE_KINDS, type InboxCategory, type InboxCounts, type InboxItem, type InboxKind } from "@orbit-web/contracts";
 import { randomUUID } from "node:crypto";
 import { Db, jsonParam, type Row } from "../../../infra/db/db.js";
 
@@ -37,6 +37,20 @@ export interface OpenDecision {
   dedupKey: string;
 }
 
+// Open items by kind, as counts by category: a notice is never a decision, so it is never in `total`.
+export function countsOf(rows: readonly Row[]): InboxCounts {
+  const c: InboxCounts = { total: 0, reviews: 0, clarifications: 0, other: 0, notices: 0 };
+  for (const r of rows) {
+    const kind = String(r.kind) as InboxKind;
+    const n = Number(r.n ?? 0);
+    if (NOTICE_KINDS.includes(kind)) c.notices += n;
+    else if (kind === "acceptance") c.reviews += n;
+    else if (kind === "information") c.clarifications += n;
+    else c.other += n;
+  }
+  return { ...c, total: c.reviews + c.clarifications + c.other };
+}
+
 @Injectable()
 export class DecisionRepository {
   constructor(@Inject(Db) private readonly db: Db) {}
@@ -60,22 +74,31 @@ export class DecisionRepository {
     await this.db.query("UPDATE workforce.decisions SET state = 'withdrawn', resolution = $3, resolved_at = $4, version = version + 1 WHERE account_id = $1 AND assignment_id = $2 AND state = 'open'", [orbitId, assignmentId, resolution.slice(0, 300), new Date().toISOString()]);
   }
 
+  // Open items by category -- `all` is every open DECISION, notices apart (0.8.2) -- or the history, every kind.
   async list(orbitId: string, open: boolean, cursor: string | null, limit: number, category: InboxCategory = "all"): Promise<InboxItem[]> {
-    const kindClause =
-      category === "reviews"
-        ? "AND kind = 'acceptance'"
-        : category === "clarifications"
-          ? "AND kind = 'information'"
-          : category === "other"
-            ? "AND kind NOT IN ('acceptance', 'information')"
-            : "";
+    const kinds: Record<InboxCategory, string> = {
+      all: "AND NOT (kind = ANY($4::text[]))",
+      reviews: "AND kind = 'acceptance'",
+      clarifications: "AND kind = 'information'",
+      other: "AND kind NOT IN ('acceptance', 'information') AND NOT (kind = ANY($4::text[]))",
+      notices: "AND kind = ANY($4::text[])",
+    };
     const rows = await this.db.query(
-      `SELECT * FROM workforce.decisions WHERE account_id = $1 AND ${open ? "state = 'open'" : "state <> 'open'"} ${kindClause}
+      `SELECT * FROM workforce.decisions WHERE account_id = $1 AND ${open ? `state = 'open' ${kinds[category]}` : "state <> 'open'"}
          AND ($2::uuid IS NULL OR (created_at, id) < (SELECT created_at, id FROM workforce.decisions WHERE account_id = $1 AND id = $2::uuid))
        ORDER BY created_at DESC, id DESC LIMIT $3`,
-      [orbitId, cursor, limit],
+      open && category !== "reviews" && category !== "clarifications" ? [orbitId, cursor, limit, [...NOTICE_KINDS]] : [orbitId, cursor, limit],
     );
     return rows.map(decisionOf);
+  }
+
+  // A notice read by the person it was delivered to: resolved as read. Null: no such open notice of this account.
+  async acknowledge(orbitId: string, id: string, by: string): Promise<InboxItem | null> {
+    const row = await this.db.one(
+      "UPDATE workforce.decisions SET state = 'resolved', resolution = 'read', resolved_by = $3, resolved_at = $4, version = version + 1 WHERE account_id = $1 AND id = $2 AND state = 'open' AND kind = ANY($5::text[]) RETURNING *",
+      [orbitId, id, by, new Date().toISOString(), [...NOTICE_KINDS]],
+    );
+    return row === null ? null : decisionOf(row);
   }
 
   async openCount(orbitId: string): Promise<number> {
@@ -83,17 +106,6 @@ export class DecisionRepository {
   }
 
   async openCounts(orbitId: string): Promise<InboxCounts> {
-    const rows = await this.db.query("SELECT kind, count(*) AS n FROM workforce.decisions WHERE account_id = $1 AND state = 'open' GROUP BY kind", [orbitId]);
-    let reviews = 0;
-    let clarifications = 0;
-    let other = 0;
-    for (const r of rows) {
-      const kind = String(r.kind);
-      const n = Number(r.n ?? 0);
-      if (kind === "acceptance") reviews += n;
-      else if (kind === "information") clarifications += n;
-      else other += n;
-    }
-    return { total: reviews + clarifications + other, reviews, clarifications, other };
+    return countsOf(await this.db.query("SELECT kind, count(*) AS n FROM workforce.decisions WHERE account_id = $1 AND state = 'open' GROUP BY kind", [orbitId]));
   }
 }

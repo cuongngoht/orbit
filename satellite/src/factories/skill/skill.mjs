@@ -14,9 +14,10 @@ export const SKILL_SCHEMA = 1;
 
 export const skillIdOf = (capability) => `skl-${String(capability).toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "")}`.slice(0, 52).replace(/-+$/, "");
 
-// Whether a project playbook may serve a mission NOW: verified and in place, not switched off, retired or broken by a
-// person. A pin never outranks that.
-export const servable = (ports, orbitPin) => ((row) => Boolean(row?.loadable) && ["active", "verified"].includes(row.status))(quietly(() => ports.factory?.pinned(orbitPin)));
+// Whether a project playbook may serve a mission NOW: active and in place, not switched off, retired or broken by a
+// person -- and not one that still WAITS for a person, as what came from another machine does once it is registered
+// (0.7.0, src/skill-factory/policy.mjs activationOf). A pin never outranks that.
+export const servable = (ports, orbitPin) => ((row) => Boolean(row?.loadable) && row.status === "active")(quietly(() => ports.factory?.pinned(orbitPin)));
 
 const stillServed = (ports, own) => (own.record.content.orbitPin ? servable(ports, own.record.content.orbitPin) : quietly(() => ports.resolve(own.record.content.capability))?.provider?.key === own.record.content.provider?.key);
 
@@ -24,9 +25,13 @@ const factoryAllows = (ports, lw) => (ports.limits.values.skillFactory?.maxSkill
 
 const LABEL_OF = { decision: "APPROVAL_REQUIRED", impaired: "ENVIRONMENT_GAP", gap: "POLICY_GAP", "cannot-tell": "CAPABILITY_GAP" };
 
+// A gap the resolver would close by ENABLING something is no gap in what is here: a person switched the provider off, or
+// has not switched it on yet, and drafting another in its place would decide that for them.
+const isWithheld = (r) => r?.remedy === "enable";
+
 const RESOLUTION = [
   { word: "WRAP", label: "REUSABLE", when: (r) => r?.outcome === "provided" },
-  { word: "GENERATE", label: "WORKFLOW_GAP", when: (r, ports, lw) => r?.outcome === "gap" && factoryAllows(ports, lw) },
+  { word: "GENERATE", label: "WORKFLOW_GAP", when: (r, ports, lw) => r?.outcome === "gap" && !isWithheld(r) && factoryAllows(ports, lw) },
   { word: "BLOCKED", label: null, when: () => true },
 ];
 

@@ -15,7 +15,7 @@ import { splitPath } from "../../src/frontend/composite.mjs";
 
 export function memorySource(files, opts = {}) {
   const state = { files: { ...files }, commit: opts.commit ?? "abc1234", branch: opts.branch ?? "main", dirty: new Set(opts.dirty ?? []) };
-  const calls = { files: 0, read: 0, search: 0, fingerprints: 0, paths: [] };
+  const calls = { files: 0, read: 0, search: 0, says: 0, fingerprints: 0, paths: [] };
   return { root: "/repo", state, calls, ...api(state, calls), write: (p, text) => void (state.files[p] = text), remove: (p) => void delete state.files[p] };
 }
 
@@ -25,6 +25,7 @@ const api = (state, calls) => ({
   files: () => (calls.files++, Object.keys(state.files).sort()),
   read: (p) => (calls.read++, calls.paths.push(p), state.files[p] ?? null),
   search: (pattern) => (calls.search++, hits(state, new RegExp(pattern))),
+  says: (word) => (calls.says++, Object.values(state.files).some((text) => String(text).toLowerCase().split(/[^\p{L}\p{N}_.-]+/u).includes(word.toLowerCase()))),
   fingerprints: (scopes) => (calls.fingerprints++, Object.fromEntries(scopes.map((s) => [s, printOf(state, s)]))),
   changed: () => [],
 });

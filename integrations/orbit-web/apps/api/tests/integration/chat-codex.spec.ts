@@ -2,6 +2,7 @@
 // connection's own catalog, and its codex (a stand-in speaking `exec --json`) runs in the chat's workspace, in that
 // connection's home, with the message on stdin; its events become the chat's, and the next message resumes its thread.
 import assert from "node:assert/strict";
+import { realpathSync } from "node:fs";
 import { join } from "node:path";
 import { after, before, describe, test } from "node:test";
 import type { AnySessionEvent, RuntimeConnection, SessionDetail, SessionSummary } from "@orbit-web/contracts";
@@ -70,8 +71,8 @@ describe("a chat on OpenAI Codex", () => {
     assert.deepEqual(Object.keys(run.call.env).filter((k) => /^(ANTHROPIC_|CLAUDE_)/.test(k)), [], "nothing of Claude's reaches Codex");
     // Its commands are confined: nothing of Orbit Web's data -- no account's sign-ins, keys or workspaces -- but the chat's own room.
     const profile = run.call.args.find((a) => a.startsWith("permissions=")) ?? "";
-    assert.ok(profile.includes(`${JSON.stringify(h.config.data.root)}="none"`), profile);
-    assert.ok(profile.includes(`${JSON.stringify(join(h.config.data.workspaces, session.id))}="write"`), profile);
+    assert.ok(profile.includes(`${JSON.stringify(realpathSync(h.config.data.root))}="none"`), profile);
+    assert.ok(profile.includes(`${JSON.stringify(realpathSync(join(h.config.data.workspaces, session.id)))}="write"`), profile);
     assert.ok(run.call.args.includes('default_permissions="orbit_chat"'));
   });
 

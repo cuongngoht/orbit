@@ -3,20 +3,27 @@
 // limits applied (docker inspect) and observed (the container's cgroup files) and behaving (an OOM kill, a fork loop
 // stopped); storage refusing a write past its quota (or said to be SOFT/UNSUPPORTED, with why); the connection's login
 // and another employee's desk invisible from the tool plane; no way out but the proxy; one attempt per dispatch key,
-// found again by a fresh process, stopped and removed -- removal read back. Skipped, saying why, without a runtime.
+// found again by a fresh process, stopped and removed -- removal read back; an employee's managed repository synced,
+// mounted read-only, cloned, promoted and kept against a moving upstream by real git in the workstation image. Skipped,
+// saying why, without a runtime.
 //
 //   npm run test:sandbox -w @orbit-web/api
 import assert from "node:assert/strict";
-import { randomBytes, randomUUID } from "node:crypto";
+import { spawnSync } from "node:child_process";
+import { createHash, randomBytes, randomUUID } from "node:crypto";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { after, before, describe, test, type TestContext } from "node:test";
 import { DEFAULT_PRESETS, type ResourceProfile } from "@orbit-web/contracts";
 import { Allocator } from "../../src/allocator/allocator.js";
 import { allocatorServer } from "../../src/allocator/server.js";
-import type { AttemptHandle, AttemptSpec, HostCapabilities } from "../../src/contexts/execution/application/sandbox.port.js";
+import type { AttemptHandle, AttemptSpec, HostCapabilities, RepositoryPromoted, RepositorySynced, RepositoryTransfer } from "../../src/contexts/execution/application/sandbox.port.js";
 import { AllocatorClient } from "../../src/contexts/execution/infrastructure/sandbox/allocator-client.js";
-import { AllocatorError } from "../../src/contexts/execution/infrastructure/sandbox/allocator-protocol.js";
+import { AllocatorError, experienceRefused } from "../../src/contexts/execution/infrastructure/sandbox/allocator-protocol.js";
 import type { ContainerSandboxProvider } from "../../src/contexts/execution/infrastructure/sandbox/container-provider.js";
-import { attemptNetworks, runnerToken } from "../../src/contexts/execution/infrastructure/sandbox/ids.js";
+import { attemptNetworks, deskArea, employeeDir, runnerToken } from "../../src/contexts/execution/infrastructure/sandbox/ids.js";
+import { TOOL_PLANE } from "../../src/contexts/execution/infrastructure/sandbox/layout.js";
 import { RunnerProcessPort } from "../../src/infra/process/runner-port.js";
 import { createLab, dockerUnavailable, ensureImages, type Lab } from "./harness.js";
 
@@ -249,7 +256,7 @@ print(len(pids), err)
   test("employee A's desk is unreadable from employee B's attempt, over the signed wire", async () => {
     const marker = `desk-of-a-${randomBytes(6).toString("hex")}`;
     await provider.writeFile(handle, "/work/private.txt", Buffer.from(marker));
-    const published = await provider.publishWorkspace(idsA(), "asg-a", 0);
+    const published = await provider.publishWorkspace(idsA(), "asg-a", 0, 1);
     assert.deepEqual([published.published, published.deskVersion], [true, 1]);
     // B's whole attempt through the allocator's HTTP door, signed.
     const server = allocatorServer(lab.allocator, lab.secret);
@@ -338,12 +345,16 @@ print(len(pids), err)
     assert.equal((await provider.removeWorkspace(idsB(), "asg-b3")).gone, true);
   });
 
-  test("publish: refused on a stale desk version; the same assignment's retry gets its answer again", async () => {
-    const stale = await provider.publishWorkspace(idsA(), "asg-other", 0);
-    assert.deepEqual([stale.published, stale.deskVersion], [false, 1]);
+  test("publish: refused on a stale desk version, the same answer to its claim again; the same assignment's retry gets its answer again", async () => {
+    await provider.prepareWorkspace(idsA(), "asg-other", 256);
+    const stale = await provider.publishWorkspace(idsA(), "asg-other", 0, 1);
+    assert.deepEqual([stale.published, stale.deskVersion, stale.refusal, stale.digest], [false, 1, "moved", null]);
     assert.match(stale.reason ?? "", /version 1, not 0/);
-    const retry = await provider.publishWorkspace(idsA(), "asg-a", 0);
-    assert.deepEqual([retry.published, retry.deskVersion], [true, 1]);
+    assert.deepEqual(await provider.publishWorkspace(idsA(), "asg-other", 0, 1), stale, "a claim asked again gets the answer it had");
+    assert.equal((await provider.removeWorkspace(idsA(), "asg-other")).gone, true);
+    const retry = await provider.publishWorkspace(idsA(), "asg-a", 0, 2);
+    assert.deepEqual([retry.published, retry.deskVersion, retry.refusal], [true, 1, null]);
+    assert.match(String(retry.digest), /^[0-9a-f]{64}$/, "the digest of what the desk took, said again on a retry");
     assert.ok(retry.changed.includes("private.txt"));
   });
 
@@ -391,7 +402,7 @@ print(len(pids), err)
     assert.match(w.stdout, /ok/, w.stderr);
     await provider.stop(hc, 1000);
     assert.equal((await provider.remove(hc)).gone, true);
-    assert.equal((await provider.publishWorkspace(idsC(), "asg-c", 0)).deskVersion, 1);
+    assert.equal((await provider.publishWorkspace(idsC(), "asg-c", 0, 1)).deskVersion, 1);
     assert.equal((await provider.removeWorkspace(idsC(), "asg-c")).gone, true);
 
     const top = await timed("list the desk", () => provider.listDesk(idsC(), "", 100));
@@ -412,6 +423,160 @@ print(len(pids), err)
     assert.deepEqual([left.includes("big"), left.includes("passwd-link"), left.includes("etc-link"), left.includes("private.txt"), left.includes("toolbox")], [false, false, true, true, true]);
     const after = (await provider.measure(idsC())).find((a) => a.area === "desk")?.usedMiB ?? null;
     if (before !== null && after !== null) assert.ok(after < before, `the desk's measured use went down (${before} → ${after} MiB)`);
+  });
+
+  test("the notes an employee keeps: its own folder in its desk's area, read back by digest, out of every attempt's reach; refused for room past the desk's quota; a frozen desk takes none and loses none", async (t: TestContext) => {
+    // An employee of its own: its desk is filled to its quota below.
+    const idsD = () => ({ orbitId: lab.orbitA, employeeId: "emp-d", sandboxId: "sbx-d" });
+    const N = randomUUID();
+    const sha = (b: Buffer): string => createHash("sha256").update(b).digest("hex");
+    assert.equal((await timed("provision D", () => provider.provisionEmployee(idsD(), { deskMiB: 256, cacheMiB: 0 }))).state, "READY");
+    const st = await lab.allocator.storage.ensure();
+    const volume = st.volume as string;
+    const owner = () => lab.allocator.storage.worker(employeeDir(idsD()), [{ volume, subpath: deskArea(idsD()), target: "/area", readOnly: true }], ["stat", "-c", "%u:%g %a", "/area/experience"]);
+    assert.equal((await owner()).stdout.toString().trim(), `${TOOL_PLANE.uid}:${TOOL_PLANE.gid} 700`, "the employee's own folder, open to nobody else, made with the desk: a note's first write needs no room for it");
+    assert.deepEqual(await provider.readExperience(idsD(), [N]), [{ id: N, data: null, bytes: 0, digest: null, tooLarge: false }], "nothing kept yet");
+    const note = Buffer.from(`{"kind":"lesson"}\n---\n${"x".repeat(1000)}\n`);
+    assert.deepEqual(await timed("keep a note", () => provider.putExperience(idsD(), N, note)), { written: true, bytes: note.length, digest: sha(note) });
+    assert.deepEqual((await timed("read kept notes", () => provider.readExperience(idsD(), [N])))[0]?.data, note);
+    assert.equal((await owner()).stdout.toString().trim(), `${TOOL_PLANE.uid}:${TOOL_PLANE.gid} 700`, "a write leaves it so");
+
+    // An attempt of the employee: nothing it mounts holds the note.
+    await provider.prepareWorkspace(idsD(), "asg-d", 256);
+    const hd = await timed("start attempt (notes)", () => provider.startAttempt(spec(idsD(), "run-d:1", "asg-d")));
+    await provider.open(hd);
+    const look = await run(lab, provider, hd, `find / -xdev -name '${N}*' 2>/dev/null; find /work /toolbox /input /output -name '${N}*' 2>/dev/null; echo end`);
+    assert.equal(look.stdout.trim(), "end", `a kept note is within an attempt's reach: ${look.stdout}`);
+    await provider.stop(hd, 1000);
+    assert.equal((await provider.remove(hd)).gone, true);
+    assert.equal((await provider.removeWorkspace(idsD(), "asg-d")).gone, true);
+
+    // Past the desk's quota, as the employee: no room for a note -- said, never thrown; room made, it is written.
+    const fill = (script: string) => lab.allocator.storage.worker(employeeDir(idsD()), [{ volume, subpath: `${deskArea(idsD())}/files`, target: "/desk", readOnly: false }], ["sh", "-c", script], null, 120_000);
+    await fill("head -c 400000000 /dev/zero > /desk/fill; sync; true");
+    const M = randomUUID();
+    const full = await timed("a note past the quota", () => provider.putExperience(idsD(), M, note));
+    t.diagnostic(`a note on a full desk: ${JSON.stringify(full)}; storage per area: ${caps.storage.perArea}`);
+    if (caps.storage.perArea === "HARD_ENFORCED") {
+      assert.deepEqual(full, experienceRefused("quota"));
+      assert.equal((await provider.readExperience(idsD(), [M]))[0]?.data, null, "nothing of it is left");
+    } else assert.equal(full.written, true);
+    await fill("rm -f /desk/fill");
+    assert.equal((await provider.putExperience(idsD(), M, note)).written, true);
+    assert.deepEqual(await provider.removeExperience(idsD(), [M, randomUUID()]), { removed: [M], frozen: false });
+
+    await provider.archiveEmployee(idsD());
+    assert.deepEqual(await provider.putExperience(idsD(), M, note), experienceRefused("frozen"));
+    assert.deepEqual(await provider.removeExperience(idsD(), [N]), { removed: [], frozen: true });
+    assert.deepEqual((await provider.readExperience(idsD(), [N]))[0]?.data, note, "a frozen desk's notes are still read");
+  });
+
+  test("an employee's managed repository, in real containers: the upstream's own commits taken in by a worker with no network; nothing moved twice; a pack cut short changes nothing; an attempt sees it read-only and clones it; accepted work promoted and kept when the upstream moves against it; removed only once no workspace holds a clone", async (t: TestContext) => {
+    // An employee of its own; the upstream and the control plane's mirror are this host's git, as RepositoryMirror runs it.
+    const idsE = () => ({ orbitId: lab.orbitA, employeeId: "emp-e", sandboxId: "sbx-e" });
+    const REPO = randomUUID();
+    const committer = { name: "Nam", email: "emp-e@employees.orbit-web.invalid" };
+    const home = mkdtempSync(join(tmpdir(), "managed-repository-"));
+    const upstream = join(home, "upstream");
+    const mirror = join(home, "mirror.git");
+    const env = { ...process.env, GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: "/dev/null" };
+    const git = (cwd: string, args: string[], input?: string): string => {
+      const r = spawnSync("git", ["-c", "core.hooksPath=/dev/null", "-c", "user.name=Upstream Dev", "-c", "user.email=dev@upstream.example", ...args], { cwd, input, encoding: "utf8", env });
+      if (r.status !== 0) throw new Error(`git ${args.join(" ")}: ${r.stderr}`);
+      return r.stdout.trim();
+    };
+    const commit = (files: Record<string, string>, message: string): string => {
+      for (const [p, content] of Object.entries(files)) writeFileSync(join(upstream, p), content);
+      git(upstream, ["add", "-A"]);
+      git(upstream, ["commit", "-q", "--no-verify", "-m", message]);
+      return git(upstream, ["rev-parse", "HEAD"]);
+    };
+    // What a copy lacks (`have`: the upstream revision it holds), never thin, with the boundary commits the pack carries.
+    const handOver = (have: string | null): RepositoryTransfer => {
+      git(mirror, ["fetch", "--quiet", "--no-tags", "--depth=2", "--", `file://${upstream}`, "+refs/heads/main:refs/heads/main"]);
+      const tip = git(mirror, ["rev-parse", "refs/heads/main"]);
+      if (have === tip) return { tip, shallow: [], pack: Buffer.alloc(0) };
+      const revs = `${tip}\n${have === null ? "" : `^${have}\n`}`;
+      const pack = spawnSync("git", ["pack-objects", "--revs", "--stdout", "--quiet"], { cwd: mirror, input: revs, env }).stdout;
+      const commits = new Set(git(mirror, ["rev-list", "--stdin"], revs).split("\n").filter(Boolean));
+      const shallow = existsSync(join(mirror, "shallow")) ? readFileSync(join(mirror, "shallow"), "utf8").split("\n").filter((c) => commits.has(c)) : [];
+      return { tip, shallow, pack };
+    };
+    const synced = (r: RepositorySynced): Extract<RepositorySynced, { synced: true }> => {
+      assert.equal(r.synced, true, JSON.stringify(r));
+      return r as Extract<RepositorySynced, { synced: true }>;
+    };
+    try {
+      mkdirSync(upstream);
+      git(upstream, ["init", "-q", "-b", "main"]);
+      const tips = [1, 2, 3].map((n) => commit({ [`${n}.txt`]: `${n}\n`, ...(n === 1 ? { "app.txt": "alpha\nbeta\ngamma\n" } : {}) }, `upstream ${n}`));
+      git(home, ["init", "-q", "--bare", mirror]);
+      assert.equal((await timed("provision E", () => provider.provisionEmployee(idsE(), { deskMiB: 256, cacheMiB: 0 }))).state, "READY");
+
+      // First use: the upstream's own commits, two deep, its boundary kept.
+      const first = handOver(null);
+      const made = synced(await timed("first sync", () => provider.syncRepository(idsE(), REPO, "main", 64, first)));
+      assert.deepEqual([made.created, made.transferred, made.state, made.upstream, made.local, made.ahead, made.behind, made.shallow], [true, true, "READY", tips[2], tips[2], 0, 0, 1]);
+      // The upstream did not move: nothing handed over, nothing taken in.
+      const again = handOver(tips[2] as string);
+      assert.equal(again.pack.length, 0);
+      const kept = synced(await timed("sync, upstream unchanged", () => provider.syncRepository(idsE(), REPO, "main", 64, again)));
+      assert.deepEqual([kept.created, kept.transferred, kept.state, kept.upstream, kept.local], [false, false, "READY", tips[2], tips[2]]);
+      assert.ok(made.bytes > 0, "what the copy takes on disk, as the worker measured it (the control plane accounts it)");
+
+      // An attempt given it: read-only where it is mounted, a clone in the work tree that borrows its objects -- and no
+      // credential anywhere in either.
+      await provider.prepareWorkspace(idsE(), "asg-e", 256);
+      const clones = await timed("clone into the work tree", () => provider.cloneRepositories(idsE(), "asg-e", [{ id: REPO, leaf: "app", branch: "main" }], committer));
+      assert.deepEqual(clones.map((c) => [c.leaf, c.cloned, c.head, c.upstream]), [["app", true, tips[2], tips[2]]]);
+      const he = await timed("start attempt (repository)", () => provider.startAttempt(spec(idsE(), "run-e:1", "asg-e", { repositories: [{ id: REPO, leaf: "app" }] })));
+      await provider.open(he);
+      const looked = await run(lab, provider, he, [
+        "cd /work/repos/app",
+        "git rev-parse HEAD upstream/main",
+        "git log --format=%an -1",
+        "touch /repos/app.git/x 2>/dev/null && echo writable || echo read-only",
+        "git config --get remote.managed.url",
+        "cat .git/objects/info/alternates",
+        "grep -ciE 'url *=|extraheader|credential|token|password' /repos/app.git/config || true",
+      ].join("; "));
+      assert.deepEqual(looked.stdout.trim().split("\n"), [tips[2], tips[2], "Upstream Dev", "read-only", "/repos/app.git", "/repos/app.git/objects", "0"], looked.stderr);
+      const worked = await run(lab, provider, he, "cd /work/repos/app && printf 'alpha\\nbeta, as the employee wrote it\\ngamma\\n' > app.txt && git commit -q -am 'employee work' && git rev-parse HEAD && git log --format='%an <%ae>' -1");
+      const [own, author] = worked.stdout.trim().split("\n");
+      assert.match(String(own), /^[0-9a-f]{40}$/, worked.stderr);
+      assert.equal(author, `${committer.name} <${committer.email}>`);
+      await provider.stop(he, 1000);
+      assert.equal((await provider.remove(he)).gone, true);
+
+      // Accepted: promoted into the local line, the line it replaced kept.
+      const promoted = await timed("promote", () => provider.promoteRepository(idsE(), "asg-e", { id: REPO, leaf: "app", branch: "main", version: 1, waiting: [] }, committer));
+      assert.equal(promoted.refusal, null, JSON.stringify(promoted));
+      const p = promoted as Extract<RepositoryPromoted, { refusal: null }>;
+      assert.deepEqual([p.promoted, p.how, p.state, p.commit, p.previous, p.local, p.ahead, p.behind], [true, "fast-forward", "LOCAL_CHANGES", own, tips[2], own, 1, 0]);
+
+      // The upstream moves against it. A pack cut short in transfer takes nothing in and moves nothing.
+      const tip4 = commit({ "app.txt": "alpha\nbeta, as upstream wrote it\ngamma\n" }, "upstream 4");
+      const moved = handOver(tips[2] as string);
+      t.diagnostic(`bytes handed over: first use ${first.pack.length}, upstream unchanged ${again.pack.length}, one upstream commit ${moved.pack.length}`);
+      assert.ok(moved.pack.length > 0 && moved.pack.length < first.pack.length, "only what the copy lacks");
+      const cut = { ...moved, pack: moved.pack.subarray(0, Math.floor(moved.pack.length / 2)) };
+      const broken = await provider.syncRepository(idsE(), REPO, "main", 64, cut).then((r) => JSON.stringify(r), (e: unknown) => String(e));
+      assert.doesNotMatch(broken, /"synced":true/, broken);
+      const still = synced(await provider.syncRepository(idsE(), REPO, "main", 64, { tip: tips[2] as string, shallow: [], pack: Buffer.alloc(0) }));
+      assert.deepEqual([still.transferred, still.upstream, still.local, still.state], [false, tips[2], own, "LOCAL_CHANGES"], "the cut transfer moved nothing");
+      // Whole, it arrives -- the upstream's real commit id -- and the accepted work is kept: a conflict, said, never resolved.
+      const after = synced(await timed("sync, upstream moved", () => provider.syncRepository(idsE(), REPO, "main", 64, moved)));
+      assert.deepEqual([after.transferred, after.upstream, after.local, after.state, after.ahead, after.behind], [true, tip4, own, "CONFLICTED", 1, 1]);
+
+      // Removed only once no workspace holds a clone of it, read back.
+      const held = await provider.removeRepository(idsE(), REPO);
+      assert.deepEqual([held.gone, /asg-e/.test(held.detail)], [false, true], held.detail);
+      assert.equal((await provider.removeWorkspace(idsE(), "asg-e")).gone, true);
+      const gone = await provider.removeRepository(idsE(), REPO);
+      assert.equal(gone.gone, true, gone.detail);
+    } finally {
+      rmSync(home, { recursive: true, force: true });
+    }
   });
 
   test("an archived employee's sandbox is frozen: no new workspace", async () => {

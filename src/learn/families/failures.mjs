@@ -11,7 +11,7 @@
 // teach the next session to distrust a working product.
 import { notesAbout } from "../evidence.mjs";
 import { LEDGER_CANNOT } from "../evidence.mjs";
-import { byTime, finding, groupBy, plural, runRow, tally } from "./shared.mjs";
+import { byTime, finding, groupBy, onMachines, passedLater, runRow, seenOn, tally } from "./shared.mjs";
 
 const BAD = new Set(["FAIL", "BLOCKED", "INCONCLUSIVE", "REFUSED"]);
 const PASSED = new Set(["PASS", "SKIP"]);
@@ -53,8 +53,8 @@ function shaped(f) {
     key: f.what,
     scope: { hosts: f.counted.hostNames, control: controlOf(f.runs) },
     statement: sentence(f, blocked),
-    applies: [`case ${f.caseId}`, ...commitLine(f.counted), `machines ${f.counted.hostNames.join(", ")}`],
-    notWhen: f.against.for ? [`${plural(f.against.for, "later session")} of this case passed on ${f.against.hostNames.join(", ")}`] : [],
+    applies: [`case ${f.caseId}`, ...commitLine(f.counted), onMachines(f.counted.hostNames)],
+    notWhen: f.against.for ? [passedLater(f.against.for, f.against.hostNames)] : [],
     for: f.counted.for,
     against: f.against.for,
     hosts: f.counted.hosts,
@@ -70,8 +70,8 @@ function shaped(f) {
   });
 }
 
-const BLOCKED_IS = "why it was BLOCKED — that is a precondition nobody could establish, not a product defect, and the reason is in the run log";
+export const BLOCKED_IS = "why it was BLOCKED — that is a precondition nobody could establish, not a product defect, and the reason is in the run log";
 
-const sentence = (f, blocked) => (blocked ? `${f.caseId} keeps being BLOCKED on ${f.counted.hostNames.join(" and ")} — something this machine needs is not there.` : `${f.caseId} stops at ${f.what}, on ${f.counted.hostNames.join(" and ")}.`);
+const sentence = (f, blocked) => (blocked ? `${f.caseId} keeps being BLOCKED on ${f.counted.hostNames.join(" and ")} — something this machine needs is not there.` : `${f.caseId} stops at ${f.what}${seenOn(f.counted.hostNames)}`);
 
 const commitLine = (counted) => (counted.fe_commit ? [`frontend ${counted.fe_commit}`] : []);

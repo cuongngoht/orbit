@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { branchFromApi, ndjson, parseAuthHosts, parseUser, repositoryFromApi, repositoryFromList } from "./gh.gateway.js";
+import { GhGateway, branchFromApi, ndjson, parseAuthHosts, parseUser, repositoryFromApi, repositoryFromList } from "./gh.gateway.js";
 import { readGhLogin } from "./github-auth.service.js";
 
 test("gh auth status --json: signed out, signed in, and a broken sign-in", () => {
@@ -31,4 +31,11 @@ test("repository and branch rows from the API and from gh repo list", () => {
   assert.deepEqual(repositoryFromApi(rows[0] as Record<string, unknown>), { source: "github", id: "o/r", fullName: "o/r", owner: "o", project: null, name: "r", private: true, defaultBranch: "main", updatedAt: "2026-01-01T00:00:00Z", archived: false, fork: true });
   assert.deepEqual(repositoryFromList({ nameWithOwner: "o/s", isPrivate: false, defaultBranchRef: { name: "trunk" }, updatedAt: null, isArchived: true, isFork: false }), { source: "github", id: "o/s", fullName: "o/s", owner: "o", project: null, name: "s", private: false, defaultBranch: "trunk", updatedAt: null, archived: true, fork: false });
   assert.deepEqual(branchFromApi({ name: "main", protected: true, sha: "abc" }, "main"), { name: "main", protected: true, commit: "abc", isDefault: true });
+});
+
+test("gh auth login requests workflow scope so feature branches touching .github/workflows/* can push", () => {
+  const gw = new GhGateway({} as never, {} as never);
+  const args = gw.loginArgs();
+  const idx = args.indexOf("--scopes");
+  assert.ok(idx >= 0 && args[idx + 1] === "workflow", `expected --scopes workflow in ${JSON.stringify(args)}`);
 });

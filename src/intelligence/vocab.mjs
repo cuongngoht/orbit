@@ -52,9 +52,13 @@ export const SOURCES = [
   { name: "project-config", verified: true, doc: "ui-tests/project.json — what the project declared about itself" },
   { name: "test-suite", verified: true, doc: "the tests and the gates the project runs on itself" },
   { name: "generated-schema", verified: true, doc: "an artefact this engine generates and can regenerate" },
-  { name: "claude-memory", verified: false, doc: "what the host's own project memory says. Useful context; nobody checked it against the code" },
+  { name: "claude-memory", verified: false, host: true, doc: "what the host's own project memory says. Useful context; nobody checked it against the code" },
   { name: "human-declared-memory", verified: false, doc: "what a person told this tool. An instruction, never an inference" },
+  // One vocabulary of provenance across three tables. None of THESE facts is ever imported: a deterministic scan derives
+  // them again from the checkout, which is worth more than another machine's answer.
+  { name: IMPORTED, verified: false, stamped: true, doc: "read on ANOTHER machine and carried here in a package (0.7.0)" },
 ];
+import { IMPORTED } from "../portable.mjs";
 
 export const CONFIDENCE = [
   { name: "certain", routes: true, doc: "a comparison this tool can show: a manifest declares it, the code names the client and the operation" },

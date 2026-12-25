@@ -17,15 +17,16 @@ import { dirname, join, resolve as resolvePath } from "node:path";
 import { homedir } from "node:os";
 import { Blocked, Refused } from "../errors.mjs";
 import { realIo } from "./io.mjs";
-import { writeAtomic } from "./atomic.mjs";
+import { writeSurely } from "./atomic.mjs";
 import { withLock } from "./lock.mjs";
 import { STORE_LAYOUT, STORE_FILE } from "../project/paths.mjs";
 import { guardedIo } from "./guard.mjs";
 import { prepareRepository, repositoryStore } from "./repository.mjs";
 
+// `sink` is where a store's own room writes down what it could not read, and `deps.heard` whoever is to say it as well.
 export function machineContext(ctx, env = process.env, deps = {}) {
   const sink = { note: () => {} };
-  const io = deps.io ?? realIo({ note: (f) => sink.note(f) });
+  const io = deps.io ?? realIo({ note: (f) => (deps.heard?.(f), sink.note(f)), durable: deps.durable, strict: deps.strict });
   const found = repositoryStore(ctx.project);
   return writableContext(found, io, sink);
 }
@@ -41,6 +42,10 @@ function writableContext(store, io, sink) {
 // The writers that make a file, each of which labels the store first.
 const preparedWriters = (target, prepare) => Object.fromEntries(["write", "append", "writePrivate"].map((name) => [name, (...args) => (prepare(), target[name](...args))]));
 
+// For a room whose writers take a turn before they write (src/store/lock.mjs): a turn begins by making the room's folder,
+// so the store is asked there, as before any file, whether it can be written to at all, and says so in its own words.
+export const askedFirst = ({ io, prepare }) => ({ ...io, ensureDir: (dir) => (prepare(), io.ensureDir(dir)) });
+
 function prepareStore(store, raw, target) {
   prepareRepository(store, raw);
   return stampStore(store, target);
@@ -55,7 +60,7 @@ function stampStore(store, io) {
 
 function writeStamp(store, file, io) {
   if (io.exists(file)) return;
-  return writeAtomic(file, `${JSON.stringify({ layout: STORE_LAYOUT, key: store.key, at: io.now() }, null, 2)}\n`, io, false);
+  return writeSurely(file, `${JSON.stringify({ layout: STORE_LAYOUT, key: store.key, at: io.now() }, null, 2)}\n`, io);
 }
 
 // Walked rather than asked of git: a child process spawning git to decide where

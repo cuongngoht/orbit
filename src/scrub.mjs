@@ -23,14 +23,17 @@
 // `pat` (a personal access token) and `credential` joined in 1.6.0, with the
 // project-report connections: `GITHUB_PAT`, `ado_pat` and `credential` are how
 // such a key is actually spelled, and the boundary below keeps `path` and
-// `patch` out of it.
-const SECRET_WORDS = "bearer|authorization|api[-_ ]?key|password|pwd|secret|token|pat|credentials?";
+// `patch` out of it. A password has its Vietnamese word too (0.7.0), with its
+// marks or typed without them.
+const SECRET_WORDS = "bearer|authorization|api[-_ ]?key|password|pwd|secret|token|pat|credentials?|m[ậa]t[-_ ]?kh[ẩa]u";
 
 // `basic` comes BEFORE `named`: "Authorization: Basic <base64>" otherwise has
 // its first word masked by `named` and its base64 -- the credential itself --
 // left standing after it.
 export const SECRETS = [
-  { name: "jwt", re: /eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]*/g, as: "[token]" },
+  // Of a run holding many `eyJ`, only the first is tried: a later one ends where the first does, so it could match only
+  // where the first already has. Tried from each of them, a run with no `.` after it cost the square of its length.
+  { name: "jwt", re: /eyJ(?<!eyJ[A-Za-z0-9_-]*?eyJ)[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]*/g, as: "[token]" },
   { name: "basic", re: /\bbasic\s+[A-Za-z0-9+/]{8,}={0,2}/gi, as: "Basic [redacted]" },
   { name: "named", re: new RegExp(`\\b(${SECRET_WORDS})\\b["']?\\s*[:=]\\s*(?:bearer\\s+)?(?:"[^"]*"|'[^']*'|[^\\s,;}]+)`, "gi"), as: "$1 [redacted]" },
   { name: "bearer", re: /\bbearer\s+(?!\[redacted\])[^\s,;"'}]+/gi, as: "Bearer [redacted]" },
@@ -39,6 +42,10 @@ export const SECRETS = [
   // inside `GITHUB_PAT`. A shell dump or an error quoting an env line is the
   // likeliest way a token reaches a log.
   { name: "assign", re: /\b([A-Z][A-Z0-9_]*(?:PAT|TOKEN|SECRET|PASSWORD|PWD|API_?KEY|CREDENTIALS?))\s*=\s*(?!\[redacted\])[^\s,;"'}]+/g, as: "$1=[redacted]" },
+  // The same word at the end of any longer name, `client_secret=…` and `db_password: …`: a key is asked this way already
+  // (SECRET_NAME below), and a sentence says the name as the key spells it. A quoted value only where it closes on its
+  // line: one still open is `named`'s to hold back (openSecretLine).
+  { name: "joined", re: new RegExp(`(?<=[a-z0-9]_)(${SECRET_WORDS})\\b["']?\\s*[:=]\\s*(?!\\[redacted\\])(?:"[^"\\n]*"|'[^'\\n]*'|[^\\s,;"'}]+)`, "gi"), as: "$1=[redacted]" },
   { name: "conn", re: /\b(Server|Data Source|User ID|Uid|Pwd|Password)=[^;\s]+/gi, as: "$1=[redacted]" },
   // Anchored at the start of a run of the characters a local part may hold: a leftmost match begins there anyway, so what
   // is masked is unchanged, and a long run with no `@` in it (a token, a base64 blob) is tried once instead of from every

@@ -22,6 +22,7 @@
 //   every row SAYS what it decided   -- `store.mjs`'s `considered`: a tool that
 //                                       decides silently cannot be audited.
 import { movedScopes } from "../freshness.mjs";
+import { MANY, listed } from "../portable.mjs";
 
 // `scan` names WHAT would be read, and is the only thing that costs anything:
 //   none    the snapshot answers it
@@ -52,8 +53,8 @@ export const DECISIONS = [
     name: "BOOTSTRAP",
     scan: "all",
     writes: true,
-    when: (f) => !f.model && !f.count,
-    say: () => "nothing has scanned this project yet — reading it once, so nothing after this has to",
+    when: (f) => !f.model && (!f.count || f.brought > 0),
+    say: (f) => `nothing here has scanned this project yet — reading it once, so nothing after this has to${f.brought ? `. The ${f.brought} fact(s) from another machine stay as they are marked, and one this reading finds for itself becomes this machine's own` : ""}`,
   },
   {
     name: "UNREADABLE_STATE",
@@ -77,14 +78,14 @@ export const DECISIONS = [
     scan: "scopes",
     writes: true,
     when: (f) => f.moved.length > 0,
-    say: (f) => `${f.moved.length} scope(s) moved or cannot be settled: ${f.moved.join(", ")} — re-reading those and nothing else`,
+    say: (f) => `${f.moved.length} scope(s) moved or cannot be settled: ${listed(f.moved, MANY)} — re-reading those and nothing else`,
   },
   {
     name: "CURRENT",
     scan: "none",
     writes: false,
     when: () => true,
-    say: (f) => `${f.count} fact(s), every scope still where the snapshot left it`,
+    say: (f) => `${f.count} fact(s), every scope still where the snapshot left it${f.outdated > 0 ? ` — and ${f.outdated} from another machine say what was there before it moved` : ""}`,
   },
 ];
 

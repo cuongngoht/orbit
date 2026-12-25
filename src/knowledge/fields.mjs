@@ -8,6 +8,7 @@
 // (model.mjs `said`). What prose a claim does carry -- why, and what it could
 // not settle -- is scrubbed on the way in.
 import { ID } from "../extensions/knowledge-v1.mjs";
+import { ORIGIN_FIELD } from "../portable.mjs";
 import { CONFIDENCE_NAMES, LAYER_NAMES, SOURCE_NAMES, STATUS_NAMES, STRENGTH_NAMES } from "./vocab.mjs";
 
 // A context holds at most this many dimensions: a claim that needs more is
@@ -44,11 +45,12 @@ export const CLAIM_FIELDS = {
   at: { type: "string", doc: "When it was recorded. Stamped." },
   commit: { type: "string", doc: "The source commit it was recorded against. Stamped, never masked." },
   fingerprint: { type: "string", doc: "What its scope hashed to when recorded. Compared, never interpreted." },
+  origin: ORIGIN_FIELD,
 };
 
 // What the engine owns. A candidate carrying any of these is claiming to have
 // been checked, repeated or dated by filling a field in.
-export const STAMPED = ["v", "id", "at", "commit", "status", "fingerprint", "support", "lastSeenBy", "adoptedBy", "confidence"];
+export const STAMPED = ["v", "id", "at", "commit", "status", "fingerprint", "support", "lastSeenBy", "adoptedBy", "confidence", "origin"];
 
 export const REQUIRED = ["v", "id", "subject", "relation", "object", "context", "evidence", "source", "strength", "layer", "confidence"];
 
@@ -59,6 +61,6 @@ export const ENVELOPE_FIELDS = {
   contradicts: { type: "string", pattern: "^k-[0-9a-f]{12}$", doc: "The id of the claim this observation says is wrong — which must be this candidate's own claim." },
 };
 
-// What the prose fields may never carry into a claim: the scrubber masks them
-// on the way in (src/scrub.mjs KNOW_TEXT).
+// What is SAID in a claim, beside its triple: masked on the way in
+// (src/scrub.mjs KNOW_TEXT), and kept on one line, however it was written.
 export const PROSE = ["because", "unknowns"];

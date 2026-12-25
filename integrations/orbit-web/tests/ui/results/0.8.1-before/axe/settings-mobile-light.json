@@ -1,0 +1,23 @@
+[
+  {
+    "id": "color-contrast",
+    "impact": "serious",
+    "help": "Elements must meet minimum color contrast ratio thresholds",
+    "nodes": 2,
+    "targets": [
+      "#avatar-_r_4___initials",
+      ".___1a8925u"
+    ]
+  },
+  {
+    "id": "label-content-name-mismatch",
+    "impact": "serious",
+    "help": "Elements must have their visible text as part of their accessible name",
+    "nodes": 3,
+    "targets": [
+      "button[aria-label=\"Account and settings\"]",
+      ".___clmgih0",
+      ".___1p9l3d4.f1dmdbja.f18p0k4z:nth-child(2)"
+    ]
+  }
+]

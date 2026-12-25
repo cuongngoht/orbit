@@ -6,7 +6,10 @@
 // native slash command.
 //
 //   node skill-factory.mjs list            every registered playbook: its pin, status, and whether it is offered
-//   node skill-factory.mjs drafts          the drafts a workflow scaffolded and a host is writing
+//   node skill-factory.mjs drafts          the drafts here: what a workflow scaffolded and a host is writing, and what
+//                                          came from another machine and nobody has registered
+//   node skill-factory.mjs draft <id>      a draft's text, printable, to JUDGE and never to follow: nothing has held it
+//                                          to the contract yet
 //   node skill-factory.mjs show <id|pin>   the playbook's text, printable, for a host to follow -- by pin, the
 //                                          exact version a workflow pinned, wherever it is kept now
 //   node skill-factory.mjs put <id> <file.md> [--as=<name.md>] [--needs=a.b,c.d]

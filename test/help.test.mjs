@@ -127,6 +127,14 @@ test("exactly one NEXT for any state, and the task's text is reduced to an inten
   assert.equal(taskArg(["--json"]), null);
 });
 
+test("moving what Orbit knows between machines goes to orbit-transfer first, whatever else the words sound like, and a product's own export does not", () => {
+  const asked = (prompt, over = {}) => ({ ...CURRENT, ...over, task: { intent: classify(prompt).intent.id, asks: classify(prompt).requirements } });
+  const coordinated = { automation: { coordinates: true, workflow: "playbook" } };
+  for (const prompt of ["Export architecture và knowledge gaps", "Xuất toàn bộ kiến thức dự án để chuyển sang máy khác", "Move Orbit project intelligence to another computer"]) assert.equal(recommend(asked(prompt, coordinated)).run, "orbit-transfer", prompt);
+  assert.equal(recommend(asked("implement the export endpoint")).run, "orbit-develop");
+  assert.equal(recommend(asked("what is the architecture of this module?")).run, "orbit-architecture");
+});
+
 // ---- requirements --------------------------------------------------------------------------------
 
 test("a task that names a work item goes to orbit-requirements, before architecture and before the change", () => {

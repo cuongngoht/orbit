@@ -32,7 +32,7 @@ import { taskArguments } from "../src/process/task-input.mjs";
 import { readFileSync as readTaskStdin } from "node:fs";
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
-import { Blocked, EXIT, Refused } from "../src/run/errors.mjs";
+import { Blocked, EXIT, Refused, outcomeOf } from "../src/run/errors.mjs";
 import { COMMANDS, runArchitecture } from "../src/architecture/index.mjs";
 import { architectureContext } from "../src/architecture/context.mjs";
 import { storeBase } from "../src/project/repository.mjs";
@@ -83,7 +83,8 @@ function help() {
   console.log(lines.slice(0, end).join("\n"));
 }
 
-function stopped(e) {
+function stopped(error) {
+  const e = outcomeOf(error);
   if (e instanceof Refused) return exitWith("REFUSED", e.message);
   if (e instanceof Blocked) return exitWith("BLOCKED", `BLOCKED: ${e.message}`);
   throw e;

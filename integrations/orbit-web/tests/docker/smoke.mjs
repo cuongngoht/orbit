@@ -278,6 +278,8 @@ async function main() {
   const shipped = exec("sh", "-c", "test -f /opt/orbit/plugin/.claude-plugin/plugin.json && test ! -e /opt/orbit/plugin/evaluator && test ! -e /opt/orbit/plugin/integrations && echo ok");
   check("   ...as git archive made it (no evaluator/, no integrations/)", shipped.stdout.trim() === "ok");
   check("   ...and the API reads it", health.body.orbitPlugin?.ok === true, JSON.stringify(health.body.orbitPlugin));
+  const unifiedRoles = exec("sh", "-c", "id -u employee | grep -qx 20001 && test -L /toolbox && test -x /usr/local/libexec/orbit-web/runtime-canary && test -f /opt/orbit/engine/manifest.json && test ! -e /opt/orbit/engine/hooks && test ! -e /opt/orbit/engine/hooks.json && test ! -e /opt/orbit/engine/.mcp.json && test ! -e /etc/claude-code && test ! -e /connection && ! command -v sudo >/dev/null 2>&1 && command -v jq >/dev/null && command -v mkfs.xfs >/dev/null && command -v xfs_quota >/dev/null && command -v btrfs >/dev/null && command -v losetup >/dev/null && echo ok");
+  check("   unified image carries workstation, model-plane and storage-helper invariants (employee 20001, canary, Engine subset, jq, xfs/btrfs tools, no /connection, no /etc/claude-code, no sudo)", unifiedRoles.stdout.trim() === "ok", (unifiedRoles.stdout + unifiedRoles.stderr).trim().slice(0, 200));
 
   const id = exec("id", "-u");
   check("   the container runs as a non-root user", id.status === 0 && id.stdout.trim() !== "0", `uid ${id.stdout.trim()}`);
@@ -333,7 +335,7 @@ async function main() {
   if (keyed.status === 201 && usable?.ready === true) {
     const activated = await web(port, "/api/office/setup", { method: "POST", body: JSON.stringify({ name: "Smoke company" }) });
     const roster = await web(port, "/api/office/roster");
-    check("   a Codex API-key connection its CLI reports signed in activates the company -- EMPTY (placeholder key: readiness is the CLI's own status, no provider asked)", activated.status === 200 && roster.body?.office?.name === "Smoke company" && roster.body?.departments?.length === 0 && roster.body?.employees?.length === 0, `HTTP ${activated.status}; uses ${JSON.stringify(usable.uses)}`);
+    check("   a Codex API-key connection its CLI reports signed in activates the company with only the built-in Software Factory department and zero employees (placeholder key: readiness is the CLI's own status, no provider asked)", activated.status === 200 && roster.body?.office?.name === "Smoke company" && roster.body?.departments?.length === 1 && roster.body?.departments?.[0]?.systemKind === "SOFTWARE_FACTORY" && roster.body?.employees?.length === 0, `HTTP ${activated.status}; uses ${JSON.stringify(usable.uses)}`);
   } else {
     blocked("activating the company with a usable AI connection, in the real image", `the Codex connection with a placeholder key is ${keyed.body?.auth ?? `HTTP ${keyed.status}`} (${keyed.body?.reason ?? keyed.body?.error?.message ?? "no reason"}); the success path needs a real AI connection here -- it is covered with scripted CLIs in office-activation.spec.ts`);
   }

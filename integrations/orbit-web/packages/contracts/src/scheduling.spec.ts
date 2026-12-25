@@ -1,0 +1,34 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { HELD_FOR_REVIEWS, RUN_PURPOSES, SCHEDULING_CLASSES, SCHEDULING_CLASS_TEXT, isRunPurpose, isSchedulingClass, schedulingClassOf, schedulingRank } from "./scheduling.js";
+
+test("the classes come in the order admission takes them: recovery, reviews, what unblocks work, integration, work under way, new work, background", () => {
+  assert.deepEqual([...SCHEDULING_CLASSES], ["SECURITY_RECOVERY", "REVIEW", "REVISION_UNBLOCK", "FINALIZATION_PUBLICATION", "EXISTING_WORK_CONTINUATION", "NEW_WORK", "BACKGROUND"]);
+  assert.ok(schedulingRank("REVIEW") < schedulingRank("NEW_WORK"));
+  assert.ok(schedulingRank("SECURITY_RECOVERY") < schedulingRank("REVIEW"));
+  assert.equal(schedulingRank("BACKGROUND"), SCHEDULING_CLASSES.length - 1);
+  for (const c of SCHEDULING_CLASSES) assert.ok(SCHEDULING_CLASS_TEXT[c].length > 0);
+});
+
+test("every purpose has one class; work asked for again after an earlier attempt continues existing work", () => {
+  const of = (purpose: (typeof RUN_PURPOSES)[number], attemptNo = 1) => schedulingClassOf({ purpose, attemptNo });
+  assert.equal(of("recovery"), "SECURITY_RECOVERY");
+  assert.equal(of("review"), "REVIEW");
+  assert.equal(of("review", 4), "REVIEW", "a review stays a review whatever attempt it is");
+  assert.equal(of("revision", 2), "REVISION_UNBLOCK");
+  assert.equal(of("answer", 3), "REVISION_UNBLOCK");
+  assert.equal(of("information", 2), "REVISION_UNBLOCK");
+  assert.equal(of("integration", 5), "FINALIZATION_PUBLICATION");
+  assert.equal(of("resume", 2), "EXISTING_WORK_CONTINUATION");
+  assert.equal(of("retry", 2), "EXISTING_WORK_CONTINUATION");
+  assert.equal(of("work"), "NEW_WORK");
+  assert.equal(of("work", 2), "EXISTING_WORK_CONTINUATION");
+  for (const p of RUN_PURPOSES) assert.ok(isSchedulingClass(of(p)));
+});
+
+test("only what is new waits for reviews: nothing under way, nothing a review or an answer unblocks", () => {
+  assert.deepEqual([...HELD_FOR_REVIEWS], ["NEW_WORK", "BACKGROUND"]);
+  assert.equal(isRunPurpose("review"), true);
+  assert.equal(isRunPurpose("its team handed in: review"), false, "a sentence is never a purpose");
+  assert.equal(isSchedulingClass("review"), false);
+});

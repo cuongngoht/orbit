@@ -62,4 +62,8 @@ export function relevant(notes, about) {
 
 const matches = (have, want) => have === want || have.endsWith(`:${want}`) || have.startsWith(`${want}/`) || have.startsWith(`${want}:`);
 
-export const isStale = (note, head) => Boolean(head && note.fe_commit && note.fe_commit !== head);
+// `git rev-parse --short` answers with as many characters as THIS clone needs, so one commit is spelled shorter in one
+// checkout than in another: a spelling that the other begins with is the same build, and nothing written at it is stale.
+const sameBuild = (a, b) => String(a).startsWith(b) || String(b).startsWith(a);
+
+export const isStale = (note, head) => Boolean(head && note.fe_commit && !sameBuild(note.fe_commit, head));

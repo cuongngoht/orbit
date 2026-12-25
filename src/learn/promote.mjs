@@ -15,22 +15,32 @@
 // `firstSeen` is carried over from the lesson already on disk. Re-deriving it
 // from the window being analysed would reset the date every time somebody ran
 // `analyse --since=`, and a lesson that claims to be new every week is a lesson
-// nobody can weigh.
+// nobody can weigh. One a PACKAGE brought (0.7.0, transfer.mjs) lends nothing:
+// no run here is behind it, so what this machine's own sessions show is new.
+//
+// What is to be written is decided once more in the turn it is written in: a
+// person may have forgotten one since, or an import be about to bring it.
+import { established } from "../memory/carried.mjs";
 import { gradeOf, worthKeeping } from "./confidence.mjs";
 import { lessonId } from "./fingerprint.mjs";
 import { priorFrom, suppressed } from "./forget.mjs";
 import { makeLesson } from "./lesson.mjs";
 
 export function promote(store, findings, opts = {}) {
+  const seen = weighed(store, findings, opts);
+  if (opts.dry || !seen.some((d) => d.keep)) return counted(seen, []);
+  return store.transact(() => ((decided) => counted(decided, write(store, decided, opts)))(weighed(store, findings, opts)));
+}
+
+function weighed(store, findings, opts) {
   const prior = new Map(store.all().map((l) => [l.id, l]));
   const tombs = store.tombstones();
-  const decided = findings.filter((f) => !f.failed).map((f) => decide(f, prior, tombs, opts));
-  return opts.dry ? counted(decided, []) : counted(decided, write(store, decided, opts));
+  return findings.filter((f) => !f.failed).map((f) => decide(f, prior, tombs, opts));
 }
 
 function decide(f, prior, tombs, opts) {
   const id = lessonId(f);
-  const was = prior.get(id) ?? null;
+  const was = established(prior.get(id));
   const tomb = suppressed({ ...f, id }, tombs);
   const graded = gradeOf(f, priorFrom(tombs, id) ?? carried(was), opts.head);
   return { finding: f, id, was, tomb, ...graded, keep: !tomb.yes && worthKeeping(f, graded.state) };

@@ -6,7 +6,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import { Refused } from "../src/errors.mjs";
+import { Blocked, Refused } from "../src/errors.mjs";
 import { startWork } from "../src/work/actions.mjs";
 import { modelOf } from "../src/work/model.mjs";
 import { workOf } from "../src/work/store.mjs";
@@ -83,6 +83,26 @@ test("--ref names the item's own work: the requirement's when one is kept, else 
   assert.equal(bare.work, other.work);
   assert.equal(bare.work, refWorkId("BUG-218"));
   assert.equal(w.works.read(bare.work)[0].objective, "work item BUG-218");
+});
+
+// A work whose making ends in this error -- after somebody else has made it, where `meanwhile` does.
+const unmade = (w, error, meanwhile = () => {}) => ({ ...w.ctx(), works: { ...w.works, create: (row) => { meanwhile(row); throw error; } } });
+
+test("two sessions that track one item in the same moment have one work, and each is bound to it", (t) => {
+  const w = trackWorld(t);
+  const late = track(unmade(w, new Refused("work already exists"), (row) => w.works.create(row)), { ref: "BUG-218" });
+  assert.deepEqual([late.work, late.created, late.changed], [refWorkId("BUG-218"), false, true]);
+  assert.deepEqual(kindsOf(w, late.work), ["created", "bound"]);
+});
+
+test("a store that cannot be written to is one line, a full disk is said as that where the command ends, and a defect keeps its trace", (t) => {
+  const w = trackWorld(t);
+  const refused = Object.assign(new Error("EROFS: read-only file system, mkdir '/store/work/w-1'"), { code: "EROFS", syscall: "mkdir" });
+  assert.throws(() => track(unmade(w, refused), { ref: "BUG-218" }), (e) => e instanceof Refused && e.message === refused.message);
+  for (const kept of [Object.assign(new Error("ENOSPC: no space left on device, write"), { code: "ENOSPC", syscall: "write" }), new Blocked("another session is writing this work"), new TypeError("undefined is not a function")]) {
+    assert.throws(() => track(unmade(w, kept), { ref: "BUG-218" }), (e) => e === kept);
+  }
+  assert.deepEqual(w.works.list(), []);
 });
 
 test("no session mark and no --ref or --continue: nothing is tracked, nothing is created, and it is not an error", (t) => {

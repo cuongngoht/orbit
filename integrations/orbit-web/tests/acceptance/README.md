@@ -46,7 +46,7 @@ Needs: Docker, a Claude account (a subscription, or a Console API key), a GitHub
 Expected time: 10 minutes (20 with the optional steps).
 
 1. **Start Orbit Web**: `cd integrations/orbit-web/docker`, write the two database passwords into `.env`, make
-   `allocator.secret` and build the employees' three images (README, *Run it*), `docker compose up -d --build`;
+   `allocator.secret` (README, *Run it*), `docker compose up -d --build`;
    `docker compose ps` says `postgres`, `orbit-web` and `orbit-allocator` running (the first two healthy), and
    `curl -s localhost:3000/api/health` says the database ok with pgvector.
 2. **Open the application**: http://localhost:3000 shows *Set up Orbit Web* and nothing else: no sidebar, no chats;
@@ -75,7 +75,7 @@ Expected time: 10 minutes (20 with the optional steps).
 10. **Send**: `Fix the incorrect addition in sum.mjs so the existing test passes. Do not modify the test.`
 11. **The real Claude CLI runs**: the chat shows *Started Claude Code 2.1.328 · claude-sonnet-… · Medium effort ·
     Autonomous*.
-12. **Orbit is active**: the same line shows *Orbit 0.6.0 loaded*.
+12. **Orbit is active**: the same line shows *Orbit 0.7.0 loaded*.
 13. **The source changed**: *Changes* (top right) lists `sum.mjs` (M, +1 −1) and nothing else.
 14. **The test passes**: a tool card `$ node --test …` shows `pass 1`, `fail 0` in its output; or
     `docker exec orbit-web sh -c 'cd /data/workspaces/*/repository && node --test'`.

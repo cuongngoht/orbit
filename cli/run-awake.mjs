@@ -20,7 +20,7 @@ import { fromEnv, varName } from "../src/project/env.mjs";
 import { closeAll, groupCases, identitiesOf, openAll, runAll } from "../src/awake/run-awake.mjs";
 import { stayAwake } from "../src/awake/inhibit.mjs";
 import { createContext } from "../src/run/context.mjs";
-import { Refused } from "../src/run/errors.mjs";
+import { Blocked, EXIT, Refused, outcomeOf } from "../src/run/errors.mjs";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const LABEL = { 0: "OK", 1: "FAIL", 2: "REFUSED", 3: "BLOCKED", 4: "INCONCLUSIVE" };
@@ -43,15 +43,10 @@ function run(ctx, groups, needBrowser) {
 }
 
 function open(ctx, groups) {
-  try {
-    const opened = openAll(ctx, identitiesOf(ctx, groups), say);
-    process.env[varName("RUN_DIR")] = opened[0].runDir;
-    process.env[varName("ORIGIN")] = new URL(opened[0].target).origin;
-    return opened;
-  } catch (e) {
-    if (e instanceof Refused) return refuse(e.message);
-    throw e;
-  }
+  const opened = openAll(ctx, identitiesOf(ctx, groups), say);
+  process.env[varName("RUN_DIR")] = opened[0].runDir;
+  process.env[varName("ORIGIN")] = new URL(opened[0].target).origin;
+  return opened;
 }
 
 function summarise(groups, results, opened) {
@@ -61,9 +56,19 @@ function summarise(groups, results, opened) {
   process.exit(Math.max(...results.map((r) => r.code)));
 }
 
-function refuse(msg) {
-  console.error(msg);
-  process.exit(2);
+// A stop ENDS the process here, where an exit code alone would leave it running: what keeps the machine awake is a child
+// that lives until this one exits.
+function stopped(error) {
+  const e = outcomeOf(error);
+  if (e instanceof Refused) return refuse(e.message);
+  if (e instanceof Blocked) return refuse(`BLOCKED: ${e.message}`, EXIT.BLOCKED);
+  throw e;
 }
 
-main();
+function refuse(msg, code = EXIT.REFUSED) {
+  console.error(msg);
+  process.exit(code);
+}
+
+try { main(); }
+catch (e) { stopped(e); }

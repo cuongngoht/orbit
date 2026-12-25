@@ -54,6 +54,16 @@ describe("a remote MCP server, asked as JSON", () => {
     const wrong = { url: kb.url, credential: { header: "Authorization", value: "Bearer wrong-token" } };
     await assert.rejects(listMcpTools(wrong, optionsFor(kb.port)), (err: Error) => err instanceof McpError && /401/.test(err.message) && !err.message.includes("wrong-token"));
   });
+
+  test("a call whose session never opens -- its credential refused -- was never sent: it is not told as asked", async () => {
+    let told = 0;
+    const wrong = { url: kb.url, credential: { header: "Authorization", value: "Bearer wrong-token" } };
+    const asked = (): void => {
+      told += 1;
+    };
+    await assert.rejects(callMcpTool(wrong, "search", { query: "x" }, optionsFor(kb.port, { asked })), McpError);
+    assert.equal(told, 0);
+  });
 });
 
 describe("a remote MCP server, asked over an event stream", () => {
@@ -70,6 +80,16 @@ describe("a remote MCP server, asked over an event stream", () => {
 
   test("an error the server answers is said as its own", async () => {
     await assert.rejects(callMcpTool({ url: kb.url, credential: null }, "boom", {}, optionsFor(kb.port)), (err: Error) => err instanceof McpError && err.message.includes("the index is rebuilding"));
+  });
+
+  test("asked is told once, as a tool's call is sent, whatever comes back -- never for a listing or a refused address", async () => {
+    const told: string[] = [];
+    const tell = (what: string): Partial<McpOptions> => ({ asked: () => told.push(what) });
+    await callMcpTool({ url: kb.url, credential: null }, "search", { query: "x" }, optionsFor(kb.port, tell("answered")));
+    await assert.rejects(callMcpTool({ url: kb.url, credential: null }, "boom", {}, optionsFor(kb.port, tell("its own error"))), McpError);
+    await listMcpTools({ url: kb.url, credential: null }, optionsFor(kb.port, tell("a listing")));
+    await assert.rejects(callMcpTool({ url: kb.url, credential: null }, "search", {}, { policy: mcpAddressPolicy([]), timeoutMs: 5000, maxBytes: 65536, ...tell("a refused address") }), McpError);
+    assert.deepEqual(told, ["answered", "its own error"]);
   });
 
   test("an answer larger than the bound is refused", async () => {

@@ -40,11 +40,12 @@ export function gatherState(ctx, task = null) {
 const contextStatus = (ctx, s) => keptStatus({ bound: knownCheckout(ctx.project), architecture: s.architecture, engineering: s.engineering.total, sessions: s.workingSet.sessions, blocked: ctx.seat?.status === "blocked" ? ctx.seat.because : null });
 
 // What a named task is ABOUT, as the prompt router's table classifies it -- an
-// intent word and a confidence, never the task's text, which is dropped here.
+// intent word, a confidence and the capabilities it asks for, never the task's
+// text, which is dropped here.
 function taskState(task) {
   if (!task) return null;
-  const { intent } = classify(task);
-  return { intent: intent.id, confidence: intent.confidence };
+  const { intent, requirements } = classify(task);
+  return { intent: intent.id, confidence: intent.confidence, asks: requirements };
 }
 
 // Read-only: how many pieces of work are in progress here, and how many rest on a requirement

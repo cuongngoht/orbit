@@ -4,7 +4,9 @@
 //   - the CEO gives work to the managers in office (a department, which goes to its manager);
 //   - a department's manager gives work to the working members of its department;
 //   - anyone gives work to whom a person granted it: an employee, or a department (through its manager);
-//   - never to itself, nor to anyone above it in this mission's chain of leads.
+//   - never to itself, nor to anyone above it in this mission's chain of leads;
+//   - (0.8.2) the root of a mission given from a CEO's plan the owner confirmed (several departments, each for its own
+//     contribution) gives parts only to THOSE departments -- through their managers, or to someone in them a grant names.
 //
 // ONE function feeds what the attempt is told, whether its delegate tool is offered at all, and what its plan is held to.
 
@@ -22,6 +24,15 @@ export interface AuthorityFacts {
   departments: readonly { id: string; name: string }[];
   // The delegation grants it holds that are active.
   grants: readonly ({ kind: "employee"; employeeId: string } | { kind: "department"; departmentId: string })[];
+  // The plan the owner confirmed for this mission, when this assignment is its root (absent or null: no such limit).
+  confirmed?: readonly ConfirmedDepartment[] | null;
+}
+
+export interface ConfirmedDepartment {
+  departmentId: string;
+  name: string;
+  contribution: string;
+  deliverable: string;
 }
 
 export type Via = "ceo" | "manager" | "grant";
@@ -40,11 +51,15 @@ export interface ScopeDepartment {
   // Who takes work given to it: its manager in office (null: none -- it takes nothing).
   manager: { employeeId: string; name: string; appointmentId: string; slotRevision: number } | null;
   via: Via;
+  // What the owner confirmed it for, when a plan holds this work to its departments.
+  plan?: { contribution: string; deliverable: string };
 }
 
 export interface DelegationScope {
   employees: ScopeEmployee[];
   departments: ScopeDepartment[];
+  // The departments a confirmed plan holds this work to, by name (absent: no plan).
+  confirmed?: string[];
 }
 
 export const scopeIsEmpty = (s: DelegationScope): boolean => s.employees.length === 0 && s.departments.length === 0;
@@ -78,8 +93,23 @@ export function delegationScope(f: AuthorityFacts): DelegationScope {
     if (g.kind === "employee") addEmployee(g.employeeId, "grant");
     else addDepartment(g.departmentId, "grant");
   }
-  return { employees: [...employees.values()], departments: [...departments.values()] };
+  const scope = { employees: [...employees.values()], departments: [...departments.values()] };
+  return f.confirmed === undefined || f.confirmed === null ? scope : heldToPlan(scope, f, f.confirmed);
 }
+
+// What a confirmed plan leaves of a scope: its departments (each told what it was confirmed for) and the people in them.
+function heldToPlan(scope: DelegationScope, f: AuthorityFacts, plan: readonly ConfirmedDepartment[]): DelegationScope {
+  const planned = new Map(plan.map((p) => [p.departmentId, p]));
+  const departmentOf = (id: string) => f.working.find((w) => w.employeeId === id)?.departmentId ?? null;
+  return {
+    employees: scope.employees.filter((e) => planned.has(departmentOf(e.id) ?? "")),
+    departments: scope.departments.filter((d) => planned.has(d.id)).map((d) => ({ ...d, plan: { contribution: planned.get(d.id)?.contribution ?? "", deliverable: planned.get(d.id)?.deliverable ?? "" } })),
+    confirmed: plan.map((p) => p.name),
+  };
+}
+
+const outsidePlan = (scope: DelegationScope, named: string): string | null =>
+  scope.confirmed === undefined ? null : `"${named}" is outside the departments the owner confirmed for this mission (${scope.confirmed.join(", ")}): give the part to one of them, or do it yourself.`;
 
 export interface ResolvedTarget {
   employeeId: string;
@@ -93,7 +123,7 @@ const same = (a: string, b: string): boolean => a.trim().toLowerCase() === b.tri
 export function resolveTarget(scope: DelegationScope, to: { employee?: string; department?: string }): ResolvedTarget | { problem: string } {
   if (to.department !== undefined && to.department.trim() !== "") {
     const d = scope.departments.find((x) => x.id === to.department || same(x.name, to.department ?? ""));
-    if (d === undefined) return { problem: `"${to.department}" is not a department you may give work to.` };
+    if (d === undefined) return { problem: outsidePlan(scope, to.department) ?? `"${to.department}" is not a department you may give work to.` };
     if (d.manager === null) return { problem: `${d.name} has no manager in office: nobody there can take it.` };
     return { employeeId: d.manager.employeeId, target: { kind: "department", departmentId: d.id, appointmentId: d.manager.appointmentId, appointmentRevision: d.manager.slotRevision } };
   }
@@ -101,7 +131,8 @@ export function resolveTarget(scope: DelegationScope, to: { employee?: string; d
   const e = scope.employees.find((x) => x.id === who || same(x.name, who));
   if (e === undefined) {
     const hint = scope.departments.length > 0 ? ` Give it to a department instead (${scope.departments.map((d) => d.name).join(", ")}): it goes to its manager.` : "";
-    return { problem: `"${who}" is not someone you may give work to.${hint}` };
+    const plan = scope.confirmed === undefined ? "" : ` The plan the owner confirmed for this mission holds it to ${scope.confirmed.join(", ")}.`;
+    return { problem: `"${who}" is not someone you may give work to.${plan}${hint}` };
   }
   return { employeeId: e.id, target: { kind: "employee", departmentId: null, appointmentId: null, appointmentRevision: null } };
 }

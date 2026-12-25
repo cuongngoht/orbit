@@ -88,5 +88,6 @@ export const relationKey = (raw) => `${raw.from} ${raw.relation} ${raw.to}`;
 
 const KIND_RULES = { node: NODE_RULES, relation: RELATION_RULES };
 
-// Every rule a node or a relation is held to beyond the field table; nothing for any other kind.
-export const graphFactFindings = (raw, where) => (KIND_RULES[raw?.kind] ?? []).flatMap((rule) => rule(raw, where));
+// Every rule a node or a relation is held to beyond the field table; nothing for any other kind -- asked of the table's
+// own rows, because a kind is a word somebody else wrote and `constructor` answers on every object.
+export const graphFactFindings = (raw, where) => (Object.hasOwn(KIND_RULES, raw?.kind) ? KIND_RULES[raw.kind] : []).flatMap((rule) => rule(raw, where));

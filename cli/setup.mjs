@@ -15,6 +15,7 @@
 // not, and this says so rather than pretending.
 //
 // Nothing is installed without --install. Exit 0 = everything usable, 2 = not.
+import { command } from "../src/project/command.mjs";
 import { doctorFindings } from "../src/query/doctor.mjs";
 import { createContext } from "../src/run/context.mjs";
 
@@ -72,4 +73,4 @@ function done(said) {
   process.exit(0);
 }
 
-main();
+command(main);

@@ -8,9 +8,9 @@
 import { createHash, createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 import { readFileSync, statSync } from "node:fs";
 import { posix } from "node:path";
-import { checkDeskClean, checkResourceProfile, type UsageView } from "@orbit-web/contracts";
-import type { AreaState, AttemptEvidence, AttemptSpec, DeskCleaned, DeskCleanOrder, DeskListing, DeskRead, ExecRequest, ExecResult, FileEntry, HostCapabilities, ProvisionResult, SandboxIds } from "../../application/sandbox.port.js";
-import { checkDispatchKey, checkEmployeeIds, checkId, connectionSubpath, SandboxInputError, type SessionPlaces } from "./ids.js";
+import { checkDeskClean, checkResourceProfile, isBranchName, type UsageView } from "@orbit-web/contracts";
+import type { AreaState, AttemptEvidence, AttemptSpec, DeskCleaned, DeskCleanOrder, DeskListing, DeskRead, ExecRequest, ExecResult, ExperienceFile, ExperiencePut, ExperienceRemoved, FileEntry, HostCapabilities, ProvisionResult, RepositoryClone, RepositoryCloned, RepositoryPromoted, RepositoryPromotion, RepositoryPromotionRefusal, RepositorySynced, RepositorySyncRefusal, RepositoryTransfer, SandboxIds } from "../../application/sandbox.port.js";
+import { checkDispatchKey, checkEmployeeIds, checkId, checkLeaf, connectionSubpath, SandboxInputError, type SessionPlaces } from "./ids.js";
 import { isRuntimeControlId, isRuntimeMode } from "@orbit-web/governance-core";
 import type { ProtectionEvidence } from "@orbit-web/contracts";
 import type { AttemptRuntimeSecurity, OpenedAttempt, RuntimePull } from "./runtime-security-wire.js";
@@ -73,6 +73,33 @@ export interface AttestRequest {
 // every answer and record crosses a bounded channel (the storage helper's 4 MiB, a storage worker's 16 MiB).
 export const CHANGED_PATHS = 500;
 
+// Why a work tree was not published -- each a definite answer: the desk moved since the tree was made from it
+// (published now, it would put back what later accepted work changed), the desk's quota cannot hold it, the tree holds
+// what its own employee cannot read (a folder it cannot list, a file it cannot open), the publish failed before it
+// wrote the desk -- or the desk is frozen (its employee archived) --, or the assignment has no workspace at all. Every
+// refusal but the last two is kept with the workspace and given again to the same claim (an answer lost); a provider
+// that gives no answer at all, or a publish cut short while it wrote the desk, is asked again.
+export const PUBLISH_REFUSALS = ["moved", "quota", "unreadable", "failed", "no_workspace"] as const;
+export type PublishRefusal = (typeof PUBLISH_REFUSALS)[number];
+
+// Where a publish says on the desk, before it writes it, whose tree it writes and what it changes -- and after, that it
+// has (syncScript): under the desk's files, in the folder no work tree is seeded from or publishes into.
+export const PUBLISH_MARKER = ".orbit/publishing.json";
+
+// The phase of a marker that is this assignment's own (null: none, another's, or not a marker).
+export const ownPhase = (m: { assignment: string; phase: "writing" | "written" } | null, assignmentId: string): "writing" | "written" | null => (m !== null && m.assignment === assignmentId ? m.phase : null);
+
+// Whose publish a marker read back from a desk names (null: none, or not a marker).
+export const markerOf = (raw: Buffer | string | null): { assignment: string; phase: "writing" | "written" } | null => {
+  if (raw === null) return null;
+  try {
+    const m = JSON.parse(raw.toString()) as { assignment?: unknown; phase?: unknown } | null;
+    return m !== null && typeof m.assignment === "string" && (m.phase === "writing" || m.phase === "written") ? { assignment: m.assignment, phase: m.phase } : null;
+  } catch {
+    return null;
+  }
+};
+
 export interface PublishResult {
   published: boolean;
   deskVersion: number;
@@ -80,7 +107,86 @@ export interface PublishResult {
   changed: string[];
   changedTotal: number;
   reason: string | null;
+  // Why it was not published (null when it was).
+  refusal: PublishRefusal | null;
+  // What the desk holds after the publish, by digest (null when nothing was published).
+  digest: string | null;
 }
+
+// The words of a refusal for a tree made from an older desk, the same from every provider.
+export const movedSince = (seeded: number, now: number): string => `this work tree was made from the desk at version ${seeded}, and the desk is at version ${now} now: published, it would put back what later accepted work changed`;
+
+// The words of a refusal for a tree that holds what its employee cannot read, the same from every provider: `denied`
+// is what the sync script named (printable ASCII, bounded).
+export const unreadableTree = (denied: string): string => `the work tree holds what its employee cannot read (${denied.slice(0, 300)}): nothing was published`;
+
+// The words of a refusal for a publish that failed before it wrote the desk: `code` is what its sync script named, or
+// how its worker ended.
+export const failedPublish = (code: string): string => `the publish failed before it wrote the desk (${code.replace(/[^\x20-\x7e]/g, "?").slice(0, 200)}): nothing was published`;
+
+// The words of a refusal for a desk that is frozen -- its employee archived -- by what this tree's own marker on it says:
+// none (nothing of the tree was published), `writing` (cut short while it wrote the desk: part of it may be there), or
+// `written` (all of it is there; only the desk's version was never recorded).
+export const frozenDesk = (own: "writing" | "written" | null): string => {
+  if (own === "written") return "the employee is archived and its desk frozen: this tree's publish wrote all of it to the desk, but the desk's version was never recorded";
+  if (own === "writing") return "the employee is archived and its desk frozen: this tree's publish was cut short while it wrote the desk, so part of it may be there";
+  return "the employee is archived and its desk frozen: nothing of this tree was published";
+};
+
+// Why a publish cut short while it wrote the desk could not be finished when its assignment asked again (the sync
+// script's exit 10): the room the desk has not got, what the work tree holds that its employee cannot read, or another
+// error -- with what the script named (a code, or a path and a code).
+export type PartWayCause = "quota" | "unreadable" | "failed";
+export const partWayOf = (stdout: string): { cause: PartWayCause; detail: string } | null => {
+  try {
+    const said = JSON.parse(stdout) as { partWay?: unknown; cause?: unknown };
+    if (typeof said.partWay !== "string") return null;
+    return { cause: said.cause === "quota" || said.cause === "unreadable" ? said.cause : "failed", detail: said.partWay };
+  } catch {
+    return null;
+  }
+};
+
+// The words every provider gives -- thrown, never a refusal: part of the tree is on the desk, so only finishing it
+// answers, and a refusal would let the tree go -- for a publish cut short that could not be finished, saying what a
+// person does when there is something to do.
+export const cutShort = (p: { cause: PartWayCause; detail: string } | null): string => {
+  const detail = p === null ? "" : p.detail.replace(/[^\x20-\x7e]/g, "?").slice(0, 200);
+  if (p?.cause === "quota") return "the desk's quota cannot hold the rest of this work tree, and part of it is on the desk already: give the desk room (the employee's resources), and Orbit finishes it";
+  if (p?.cause === "unreadable") return `the work tree now holds what its employee cannot read (${detail}), and part of it is on the desk already: Orbit asks again until it can finish it`;
+  return `publishing it was cut short while it wrote the desk${p === null ? "" : ` (${detail})`}: asked again, it is finished`;
+};
+
+// What a publish's sync script named when it failed before it wrote the desk (exit 9): its code, or a fixed word.
+export const failedOf = (stdout: string): string => {
+  try {
+    const said = JSON.parse(stdout) as { failed?: unknown };
+    return typeof said.failed === "string" ? said.failed : "an error it did not name";
+  } catch {
+    return "an error it did not name";
+  }
+};
+
+// When a seed ended, as its sync script said (epoch ms); 0 when it did not say -- then a publish compares every file by
+// its bytes.
+export const seededAtOf = (stdout: string): number => {
+  try {
+    const at = (JSON.parse(stdout) as { at?: unknown }).at;
+    return typeof at === "number" && Number.isSafeInteger(at) && at > 0 ? at : 0;
+  } catch {
+    return 0;
+  }
+};
+
+// What a publish's sync script said when it refused a tree it cannot read (exit 8): its words, or a fixed sentence.
+export const deniedOf = (stdout: string): string => {
+  try {
+    const said = JSON.parse(stdout) as { unreadable?: unknown };
+    return typeof said.unreadable === "string" ? said.unreadable : "a path it cannot read";
+  } catch {
+    return "a path it cannot read";
+  }
+};
 
 // A chat's or a research session's run in a sandbox of its own: ids and switches, nothing else (the allocator works out
 // the image, the mounts and the limits).
@@ -102,11 +208,20 @@ export interface AllocatorApi {
   deleteEmployee(ids: SandboxIds): Promise<{ gone: boolean; detail: string }>;
   measure(ids: SandboxIds): Promise<AreaState[]>;
   prepareWorkspace(ids: SandboxIds, assignmentId: string, scratchMiB: number): Promise<AreaState>;
-  publishWorkspace(ids: SandboxIds, assignmentId: string, expectedDeskVersion: number): Promise<PublishResult>;
+  publishWorkspace(ids: SandboxIds, assignmentId: string, expectedDeskVersion: number, claim: number): Promise<PublishResult>;
   removeWorkspace(ids: SandboxIds, assignmentId: string): Promise<{ gone: boolean; detail: string }>;
   listDesk(ids: SandboxIds, dir: string, maxEntries: number): Promise<DeskListing>;
   readDesk(ids: SandboxIds, path: string, maxBytes: number): Promise<DeskRead>;
   cleanDesk(ids: SandboxIds, order: DeskCleanOrder, expectedDeskVersion: number): Promise<DeskCleaned>;
+  // (0.8.2) The notes an employee keeps, in its desk's experience folder (sandbox.port.ts).
+  putExperience(ids: SandboxIds, experienceId: string, content: Buffer): Promise<ExperiencePut>;
+  readExperience(ids: SandboxIds, experienceIds: readonly string[]): Promise<ExperienceFile[]>;
+  removeExperience(ids: SandboxIds, experienceIds: readonly string[]): Promise<ExperienceRemoved>;
+  // (0.8.2) An employee's managed repositories (sandbox.port.ts).
+  syncRepository(ids: SandboxIds, repositoryId: string, branch: string, quotaMiB: number, transfer: RepositoryTransfer): Promise<RepositorySynced>;
+  cloneRepositories(ids: SandboxIds, assignmentId: string, repositories: readonly RepositoryClone[], committer: Committer): Promise<RepositoryCloned[]>;
+  promoteRepository(ids: SandboxIds, assignmentId: string, promotion: RepositoryPromotion, committer: Committer): Promise<RepositoryPromoted>;
+  removeRepository(ids: SandboxIds, repositoryId: string): Promise<{ gone: boolean; detail: string }>;
   startAttempt(spec: AllocatorAttemptSpec): Promise<AttemptRecord>;
   // The gate (ADR 0063): the model plane's runner credential, released only once the attempt's required protection is
   // proven -- the tool plane's shell is refused until then.
@@ -128,7 +243,7 @@ export interface AllocatorApi {
   runtimeSecurityPull(cursor: { epoch: string | null; seq: number }, max: number): Promise<RuntimePull>;
 }
 
-export const OPERATIONS = ["probe", "provisionEmployee", "archiveEmployee", "deleteEmployee", "measure", "prepareWorkspace", "publishWorkspace", "removeWorkspace", "listDesk", "readDesk", "cleanDesk", "startAttempt", "openAttempt", "findAttempt", "attest", "exec", "readFile", "writeFile", "list", "usage", "stop", "remove", "startSession", "removeSession", "sweepSessions", "runtimeSecurityPull"] as const;
+export const OPERATIONS = ["probe", "provisionEmployee", "archiveEmployee", "deleteEmployee", "measure", "prepareWorkspace", "publishWorkspace", "removeWorkspace", "listDesk", "readDesk", "cleanDesk", "putExperience", "readExperience", "removeExperience", "syncRepository", "cloneRepositories", "promoteRepository", "removeRepository", "startAttempt", "openAttempt", "findAttempt", "attest", "exec", "readFile", "writeFile", "list", "usage", "stop", "remove", "startSession", "removeSession", "sweepSessions", "runtimeSecurityPull"] as const;
 export type Operation = (typeof OPERATIONS)[number];
 
 // An error the allocator says on purpose: a code a caller can act on, and words.
@@ -221,6 +336,38 @@ export function checkDeskOrder(v: unknown): DeskCleanOrder {
   return c.value;
 }
 
+// (0.8.2) Why a desk did not take a kept note: the same words from every provider.
+export const experienceRefused = (refusal: "quota" | "frozen"): ExperiencePut => ({
+  written: false,
+  refusal,
+  reason: refusal === "frozen" ? "the employee is archived and its desk frozen: the note was not written" : "the desk's quota has no room for the note: it was not written",
+});
+
+// (0.8.2) A kept note's file as it travels (and as the storage worker's program answers it): bytes as base64.
+export interface WireExperienceFile {
+  id: string;
+  base64: string | null;
+  bytes: number;
+  digest: string | null;
+  tooLarge: boolean;
+}
+export const experienceFileOf = (f: WireExperienceFile): ExperienceFile => ({ id: f.id, data: f.base64 === null ? null : Buffer.from(f.base64, "base64"), bytes: f.bytes, digest: f.digest, tooLarge: f.tooLarge });
+export const wireExperienceFile = (f: ExperienceFile): WireExperienceFile => ({ id: f.id, base64: f.data === null ? null : f.data.toString("base64"), bytes: f.bytes, digest: f.digest, tooLarge: f.tooLarge });
+
+// (0.8.2) The kept notes one read or removal names: 1 to `max` experience ids, each once.
+export function checkExperienceIds(v: unknown, max: number): string[] {
+  if (!Array.isArray(v) || v.length === 0 || v.length > max) return bad(`experienceIds must be a list of 1 to ${max} ids`);
+  const ids = v.map((id: unknown, n) => checkId(id, `experienceIds[${n}]`));
+  if (new Set(ids).size !== ids.length) bad("experienceIds names an id twice");
+  return ids;
+}
+
+// (0.8.2) A kept note's content as a desk holds it: bytes, at most what one note may be.
+export function checkExperienceContent(v: unknown, maxBytes: number): Buffer {
+  if (!Buffer.isBuffer(v) || v.length === 0 || v.length > maxBytes) return bad(`content must be 1 to ${maxBytes} bytes`);
+  return v;
+}
+
 export function checkQuotas(v: unknown): { deskMiB: number; cacheMiB: number } {
   if (!isRecord(v)) return bad("quotas must be an object");
   return { deskMiB: intIn(v.deskMiB, 16, 4 * 1024 * 1024, "quotas.deskMiB"), cacheMiB: intIn(v.cacheMiB, 0, 4 * 1024 * 1024, "quotas.cacheMiB") };
@@ -257,7 +404,9 @@ export function checkAttestSpec(v: unknown): AttestSpec {
     const t = isRecord(v.teamRoom) ? v.teamRoom : bad("teamRoom must be an object or null");
     teamRoom = { id: checkId(t.id, "teamRoom.id"), quotaMiB: intIn(t.quotaMiB, 16, 4 * 1024 * 1024, "teamRoom.quotaMiB") };
   }
+  const repositories = checkAttemptRepositories(v.repositories);
   return {
+    ...(repositories.length > 0 ? { repositories } : {}),
     ...ids,
     runtimeSecurity: checkRuntimeSecurity(v.runtimeSecurity),
     runId: checkId(v.runId, "runId"),
@@ -269,6 +418,124 @@ export function checkAttestSpec(v: unknown): AttestSpec {
     egress: { proxyHost: checkHost(eg.proxyHost, "egress.proxyHost"), proxyPort: intIn(eg.proxyPort, 1, 65535, "egress.proxyPort"), runToken: checkToken(eg.runToken, "egress.runToken") },
     bridge: { url: checkUrl(br.url, "bridge.url"), runToken: checkToken(br.runToken, "bridge.runToken") },
     teamRoom,
+  };
+}
+
+// (0.8.2) THE LIMITS OF A MANAGED REPOSITORY'S OPERATIONS (sandbox.port.ts): what one sync may hand over (the wire carries
+// a 64 MiB file as base64), how many commits a shallow boundary may name, how many repositories one attempt is given, and
+// how many accepted commits waiting to be merged one promotion is asked about.
+export const REPOSITORY_LIMITS = { packBytes: 64 * 1024 * 1024, shallowCommits: 10_000, perAttempt: 32, waiting: 100 } as const;
+const COMMIT = /^[0-9a-f]{40}(?:[0-9a-f]{24})?$/;
+export const isCommitId = (v: unknown): v is string => typeof v === "string" && COMMIT.test(v);
+const checkCommit = (v: unknown, name: string): string => (isCommitId(v) ? v : bad(`${name} must be a commit id (40 or 64 hexadecimal digits)`));
+export const checkBranch = (v: unknown, name = "branch"): string => (isBranchName(v) && v.toUpperCase() !== "HEAD" ? v : bad(`${name} must be a branch name`));
+
+// Who commits a merge in a managed repository, and in a clone: the employee, by name and an address of Orbit's own.
+export interface Committer {
+  name: string;
+  email: string;
+}
+const EMAIL = /^[A-Za-z0-9._+-]{1,64}@[A-Za-z0-9.-]{1,190}$/;
+// A name git writes into a commit's header: printable, no angle bracket (the address's), no line break.
+const personName = (v: unknown): v is string => typeof v === "string" && v.trim() !== "" && v.length <= 200 && [...v].every((c) => c.charCodeAt(0) >= 0x20 && c.charCodeAt(0) !== 0x7f && c !== "<" && c !== ">");
+export function checkCommitter(v: unknown): Committer {
+  if (!isRecord(v) || !personName(v.name)) return bad("committer.name must be a name of 1 to 200 printable characters");
+  if (typeof v.email !== "string" || !EMAIL.test(v.email)) return bad("committer.email must be an address");
+  return { name: v.name, email: v.email };
+}
+
+// The managed repositories an attempt is given: each an id and the plain name it goes by there, each once.
+export function checkAttemptRepositories(v: unknown): { id: string; leaf: string }[] {
+  if (v === undefined || v === null) return [];
+  if (!Array.isArray(v) || v.length > REPOSITORY_LIMITS.perAttempt) return bad(`repositories must be a list of at most ${REPOSITORY_LIMITS.perAttempt}`);
+  const out = v.map((r: unknown, n) => (isRecord(r) ? { id: checkId(r.id, `repositories[${n}].id`), leaf: checkLeaf(r.leaf, `repositories[${n}].leaf`) } : bad(`repositories[${n}] must be {id, leaf}`)));
+  if (new Set(out.map((r) => r.id)).size !== out.length || new Set(out.map((r) => r.leaf.toLowerCase())).size !== out.length) bad("repositories names a repository, or a leaf, twice");
+  return out;
+}
+
+export function checkRepositoryClones(v: unknown): RepositoryClone[] {
+  if (!Array.isArray(v) || v.length === 0 || v.length > REPOSITORY_LIMITS.perAttempt) return bad(`repositories must be a list of 1 to ${REPOSITORY_LIMITS.perAttempt}`);
+  const out = v.map((r: unknown, n) => (isRecord(r) ? { id: checkId(r.id, `repositories[${n}].id`), leaf: checkLeaf(r.leaf, `repositories[${n}].leaf`), branch: checkBranch(r.branch, `repositories[${n}].branch`) } : bad(`repositories[${n}] must be {id, leaf, branch}`)));
+  if (new Set(out.map((r) => r.id)).size !== out.length || new Set(out.map((r) => r.leaf.toLowerCase())).size !== out.length) bad("repositories names a repository, or a leaf, twice");
+  return out;
+}
+
+export function checkPromotion(v: unknown): RepositoryPromotion {
+  if (!isRecord(v)) return bad("promotion must be an object");
+  const waiting = v.waiting === undefined ? [] : Array.isArray(v.waiting) && v.waiting.length <= REPOSITORY_LIMITS.waiting ? v.waiting.map((c: unknown, n) => checkCommit(c, `waiting[${n}]`)) : bad(`waiting must be a list of at most ${REPOSITORY_LIMITS.waiting} commit ids`);
+  return { id: checkId(v.id, "promotion.id"), leaf: checkLeaf(v.leaf, "promotion.leaf"), branch: checkBranch(v.branch, "promotion.branch"), version: intIn(v.version, 1, Number.MAX_SAFE_INTEGER, "promotion.version"), waiting: [...new Set(waiting)] };
+}
+
+// What the control plane hands over: a tip, the shallow boundary's commits the pack holds, the pack (bounded).
+export function checkTransfer(v: unknown): RepositoryTransfer {
+  if (!isRecord(v)) return bad("transfer must be an object");
+  if (!Buffer.isBuffer(v.pack) || v.pack.length > REPOSITORY_LIMITS.packBytes) return bad(`transfer.pack must be at most ${REPOSITORY_LIMITS.packBytes} bytes`);
+  if (!Array.isArray(v.shallow) || v.shallow.length > REPOSITORY_LIMITS.shallowCommits) return bad(`transfer.shallow must be a list of at most ${REPOSITORY_LIMITS.shallowCommits} commit ids`);
+  return { tip: checkCommit(v.tip, "transfer.tip"), shallow: v.shallow.map((c: unknown, n) => checkCommit(c, `transfer.shallow[${n}]`)), pack: v.pack };
+}
+
+// The pack on the wire: base64, beside the tip and the shallow boundary.
+export interface WireTransfer {
+  tip: string;
+  shallow: string[];
+  base64: string;
+}
+
+// What the repository program (repositoryScript) said by its exit code, as a sync's or a promotion's refusal -- the same
+// words from every provider. Null: not a refusal (the caller says what failed).
+export function syncRefusalOf(code: number | null, said: string): { refusal: RepositorySyncRefusal; reason: string } | null {
+  const why = said.replace(/[^\x20-\x7e]/g, "?").trim().slice(0, 300);
+  if (code === 7) return { refusal: "quota", reason: "the employee's repositories quota has no room for what the upstream holds: nothing was taken in" };
+  if (code === 11) return { refusal: "disconnected", reason: `what was handed over does not connect to what the repository holds${why === "" ? "" : ` (${why})`}` };
+  if (code === 13) return { refusal: "occupied", reason: `something that is not the repository stands in its place${why === "" ? "" : ` (${why})`}` };
+  return null;
+}
+export const syncRefused = (refusal: RepositorySyncRefusal, reason: string): RepositorySynced => ({ synced: false, refusal, reason });
+export const FROZEN_REPOSITORIES = "the employee is archived: its managed repositories are frozen";
+
+export function promotionRefusalOf(code: number | null, said: string): { refusal: RepositoryPromotionRefusal; reason: string } | null {
+  const why = said.replace(/[^\x20-\x7e]/g, "?").trim().slice(0, 300);
+  if (code === 7) return { refusal: "quota", reason: "the employee's repositories quota has no room for the accepted work: nothing was promoted" };
+  if (code === 12) return { refusal: "unreadable", reason: `the work tree's committed work could not be taken${why === "" ? "" : ` (${why})`}: nothing was promoted` };
+  if (code === 13) return { refusal: "occupied", reason: `something that is not the repository stands in its place${why === "" ? "" : ` (${why})`}` };
+  return null;
+}
+export const promotionRefused = (refusal: RepositoryPromotionRefusal, reason: string): RepositoryPromoted => ({ refusal, promoted: false, reason });
+
+// The repository program's answers, held to their shape before anything reads them (a worker's output is data).
+const lines = (o: Record<string, unknown>) => ({
+  upstream: isCommitId(o.upstream) ? o.upstream : null,
+  local: isCommitId(o.local) ? o.local : null,
+  ahead: Number.isSafeInteger(o.ahead) ? (o.ahead as number) : 0,
+  behind: Number.isSafeInteger(o.behind) ? (o.behind as number) : 0,
+  bytes: Number.isSafeInteger(o.bytes) ? (o.bytes as number) : 0,
+});
+export function syncedOf(stdout: string, created: boolean): RepositorySynced {
+  const o = JSON.parse(stdout) as Record<string, unknown>;
+  const state = o.state === "READY" || o.state === "LOCAL_CHANGES" || o.state === "CONFLICTED" ? o.state : null;
+  if (state === null || !isCommitId(o.upstream) || !isCommitId(o.local)) throw new AllocatorError("internal", "the repository program's answer is not a sync's");
+  return { synced: true, state, ...lines(o), transferred: o.transferred === true, created, shallow: Number.isSafeInteger(o.shallow) ? (o.shallow as number) : 0 };
+}
+export function clonedOf(stdout: string): RepositoryCloned[] {
+  const o = JSON.parse(stdout) as { clones?: unknown };
+  if (!Array.isArray(o.clones)) throw new AllocatorError("internal", "the repository program's answer is not a clone's");
+  return o.clones.map((c: Record<string, unknown>) => ({ leaf: String(c.leaf), cloned: c.cloned === true, head: isCommitId(c.head) ? c.head : null, upstream: isCommitId(c.upstream) ? c.upstream : null, reason: typeof c.reason === "string" ? c.reason.slice(0, 300) : null }));
+}
+const HOW = new Set(["fast-forward", "merge", "already", "conflicted", "nothing"]);
+export function promotedOf(stdout: string): RepositoryPromoted {
+  const o = JSON.parse(stdout) as Record<string, unknown>;
+  const state = o.state === "READY" || o.state === "LOCAL_CHANGES" || o.state === "CONFLICTED" ? o.state : null;
+  if (typeof o.how !== "string" || !HOW.has(o.how) || state === null) throw new AllocatorError("internal", "the repository program's answer is not a promotion's");
+  return {
+    refusal: null,
+    how: o.how as Extract<RepositoryPromoted, { refusal: null }>["how"],
+    state,
+    promoted: o.promoted === true,
+    reason: typeof o.reason === "string" ? o.reason.slice(0, 300) : null,
+    commit: isCommitId(o.commit) ? o.commit : null,
+    previous: isCommitId(o.previous) ? o.previous : null,
+    settled: Array.isArray(o.settled) ? o.settled.filter(isCommitId) : [],
+    ...lines(o),
   };
 }
 

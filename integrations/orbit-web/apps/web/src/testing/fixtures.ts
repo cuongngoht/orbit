@@ -386,6 +386,7 @@ export function approval(over: Partial<ApprovalView> = {}): ApprovalView {
     decidedAt: null,
     consumedAt: null,
     outcome: null,
+    result: null,
     change: { files: 1, insertions: 1, deletions: 1, commits: 1, diffstat: " sum.mjs | 2 +-\n 1 file changed, 1 insertion(+), 1 deletion(-)\n" },
     ...over,
   };
@@ -402,13 +403,19 @@ export const DEPARTMENT_ID = DEPT_ACCOUNTING;
 export const DEPARTMENT_DIGEST = "8".repeat(64);
 export const DEPARTMENT_DRAFT_DIGEST = "7".repeat(64);
 
-// The company's policy: the governed deployment's default, delegating to its departments.
+// The company's policy: a restricted baseline delegating tool.web and repository.push to its departments.
 export function delegatingPolicy(): AccountPolicy {
   const policy = defaultAccountPolicy(ACCOUNT_ID, "governed");
   return {
     ...policy,
     delegation: { departments: { actions: { "tool.web": "allow", "repository.push": "require_approval" }, employeeNetwork: { mode: "RESTRICTED", allowWithin: ["*.example.com"] }, models: { allow: ["claude:sonnet", "claude:opus"] } } },
-    rules: policy.rules.map((r) => (r.id === "web-tools" ? { ...r, binding: "default" as const } : r)),
+    rules: policy.rules.map((r) =>
+      r.id === "web-tools"
+        ? { ...r, effect: "deny" as const, binding: "default" as const }
+        : r.id === "git-push"
+          ? { ...r, effect: "require_approval" as const }
+          : r,
+    ),
   };
 }
 

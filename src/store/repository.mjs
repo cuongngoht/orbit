@@ -2,7 +2,7 @@ import { accessSync, constants, existsSync, readFileSync, statSync } from "node:
 import { dirname, join } from "node:path";
 import { Blocked, Refused } from "../errors.mjs";
 import { storePath } from "./guard.mjs";
-import { writeAtomic } from "./atomic.mjs";
+import { writeSurely } from "./atomic.mjs";
 import { withLock } from "./lock.mjs";
 import { STORE_FILE } from "../project/paths.mjs";
 
@@ -27,7 +27,12 @@ export function prepareRepository(store, io) {
   return prepareBinding(project, io);
 }
 
+// Every write in the store comes through here, and only the first of a checkout has a binding to make: the lock is the
+// whole machine's, so taking it to find that out again had fifty thousand claims arriving in one project keep every other
+// project's sessions waiting for it (0.7.0). A binding is made whole by one rename and is never written again, so one
+// that is there is the answer; one that is not is asked about once more under the lock.
 function prepareBinding(project, io) {
+  if (io.exists(project.bindingFile)) return;
   const file = storePath(project.storeBase, project.bindingFile);
   io.ensureDir(dirname(file));
   return withLock(dirname(file), () => saveBinding(project, file, io), io);
@@ -35,7 +40,7 @@ function prepareBinding(project, io) {
 
 function saveBinding(project, file, io) {
   if (io.exists(file)) return;
-  return writeAtomic(file, `${JSON.stringify({ key: project.storeKey, root: project.root })}\n`, io, false);
+  return writeSurely(file, `${JSON.stringify({ key: project.storeKey, root: project.root })}\n`, io);
 }
 
 function writableStore(store) {
@@ -56,7 +61,7 @@ function checkWritable(path) {
 // (a context's prepare() stamps it first), so a decision can never invent a layout or erase one.
 export function restamp(storeRoot, patch, io) {
   const file = storePath(storeRoot, join(storeRoot, STORE_FILE));
-  return withLock(storeRoot, () => writeAtomic(file, `${JSON.stringify({ ...stampOf(file, io), ...patch, at: io.now() }, null, 2)}\n`, io, false), io);
+  return withLock(storeRoot, () => writeSurely(file, `${JSON.stringify({ ...stampOf(file, io), ...patch, at: io.now() }, null, 2)}\n`, io), io);
 }
 
 function stampOf(file, io) {

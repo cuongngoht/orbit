@@ -13,12 +13,12 @@
 // its own roots. One port, two bindings, one definition of `commit()`.
 import { createSourceTree } from "../frontend/composite.mjs";
 import { createArchitecture } from "./store.mjs";
-import { machineContext } from "../store/context.mjs";
+import { askedFirst, machineContext } from "../store/context.mjs";
 import { withStoredConfig } from "./source.mjs";
 
 export function architectureContext(ctx, env = process.env, deps = {}) {
-  const { store, io, sink } = machineContext(ctx, env, deps);
-  const arch = createArchitecture(store.root, io);
+  const { store, io, sink, prepare } = machineContext(ctx, env, deps);
+  const arch = createArchitecture(store.root, askedFirst({ io, prepare }));
   sink.note = (f) => arch.addFinding(f);
   return { ...ctx, arch, store, io, source: withStoredConfig(deps.source ?? createSourceTree(scanRoots(ctx)), ctx.project) };
 }

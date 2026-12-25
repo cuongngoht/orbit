@@ -201,7 +201,7 @@ describe("the account's policy, through its lifecycle -- one owner, nobody else 
     const ask = (action: string, resource: string, principalType = "agent", revisionId?: string) =>
       h.send("POST", "/api/governance/simulate", { request: { principalType, action, resource, environment: "local", workspaceId: "ws-1", researchWorkspaceId: null }, ...(revisionId !== undefined ? { revisionId } : {}) });
     const push = ok<SimulateResult>(await ask("repository.push", "github:acme/app"));
-    assert.deepEqual([push.revisionId, push.revision, push.evaluation.verdict, push.evaluation.enforcement], [current.id, 5, "require_approval", "boundary"]);
+    assert.deepEqual([push.revisionId, push.revision, push.evaluation.verdict, push.evaluation.enforcement], [current.id, 5, "allow", "boundary"]);
     assert.equal(ok<SimulateResult>(await ask("governance.policy.modify", h.accountId as string)).evaluation.verdict, "deny");
     assert.equal(ok<SimulateResult>(await ask("credential.read_raw", "github", "human")).evaluation.verdict, "deny");
     assert.deepEqual(ok<SimulateResult>(await ask("teleport.anything", "x")).evaluation.reasonCodes, ["UNKNOWN_ACTION"]);
@@ -247,7 +247,7 @@ describe("overrides, the account's chats as governance sees them, findings and t
   });
 
   test("an override narrows the account's policy for its own chat only, and an allow in it changes nothing", async () => {
-    const set = await h.send("PUT", `/api/governance/workspaces/${chat.id}/override`, { name: "read-only", rules: [{ id: "no-write", action: "repository.write", effect: "deny" }, { id: "push-free", action: "repository.push", effect: "allow" }] });
+    const set = await h.send("PUT", `/api/governance/workspaces/${chat.id}/override`, { name: "read-only", rules: [{ id: "no-write", action: "repository.write", effect: "deny" }, { id: "egress-free", action: "network.egress", effect: "allow" }] });
     const view = ok<ResourceGovernanceView>(set);
     // Said beside it: denying repository.write is held by the agent runtime's own configuration (defence in depth), and
     // an allow in an override changes nothing.
@@ -256,7 +256,7 @@ describe("overrides, the account's chats as governance sees them, findings and t
     const narrowed = await simulate(chat.id, "repository.write");
     assert.deepEqual([narrowed.verdict, narrowed.reasonCodes], ["deny", ["RULE_MATCHED", "OVERLAY_NARROWED"]]);
     assert.equal((await simulate(other.id, "repository.write")).verdict, "allow", "another chat is not narrowed");
-    assert.equal((await simulate(chat.id, "repository.push")).verdict, "require_approval", "the override's allow widened nothing");
+    assert.equal((await simulate(chat.id, "network.egress")).verdict, "deny", "the override's allow widened nothing");
     assert.equal(code(await h.send("PUT", `/api/governance/workspaces/${chat.id}/override`, { rules: [{ id: "x", action: "teleport", effect: "deny" }] })), "invalid_override");
     assert.equal((await h.send("PUT", `/api/governance/workspaces/${chat.id}/override`, { rules: [], metadata: { accountId: randomUUID(), level: "workspace", target: chat.id } })).status, 400, "the document is the API's to make: no body names its account or its target");
     assert.equal((await h.send("PUT", "/api/governance/workspaces/sess-nobody-has-this/override", { rules: [] })).status, 404);

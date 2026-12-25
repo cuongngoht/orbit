@@ -2,12 +2,13 @@
 // the way a time, a digest or a principal is written.
 import { Badge, MessageBar, MessageBarBody, Text, makeStyles, mergeClasses, shorthands, tokens, type FieldControlProps } from "@fluentui/react-components";
 import { ChevronDown16Regular, ChevronRight16Regular } from "@fluentui/react-icons";
-import type { EmployeeDeskList, Roster } from "@orbit-web/contracts";
+import type { AutomationGrantView, DestinationView, EmployeeDeskList, MissionTemplateView, Roster, ServiceAccountView, TriggerRuleView } from "@orbit-web/contracts";
 import { useMemo, type ReactNode } from "react";
 import { IconBadge, type IconTone } from "../../components/SectionIcons";
 import { useResource } from "../../hooks/useResource";
 import { t as tr, useI18n, type MessageKey } from "../../i18n";
 import { get } from "../../services/api";
+import { useOfficeRead } from "../office/api";
 
 export const useParts = makeStyles({
   page: {
@@ -530,12 +531,30 @@ export function hasEmployeeRef(value: string | null | undefined): boolean {
   return value.startsWith("employee:") || value.startsWith("agent:employee:") || UUID_RE.test(value);
 }
 
+// (0.8.2) The names a label is said by beside an employee's: an external system's service account, an automation's grant.
+export interface ByWhomNames {
+  serviceAccounts?: ReadonlyMap<string, string>;
+  grants?: ReadonlyMap<string, string>;
+}
+
 // How a record names who did something (`owner:<account>`, `agent:<id>`, `system:<what>`), said for the account's owner
 // reading it: the owner is "you", Orbit Web's own work is Orbit Web's, an agent is named by its id or employee name.
-export function byWhom(label: string | null | undefined, employeeNames?: ReadonlyMap<string, string>): string {
+export function byWhom(label: string | null | undefined, employeeNames?: ReadonlyMap<string, string>, names?: ByWhomNames): string {
   if (!label) return "—";
   if (label.startsWith("owner:")) return tr("governance.parts.byWhom.you");
+  // (0.8.2) Automation, under one of the owner's grants (`system:automation:<grant>`): named by its grant.
+  if (label.startsWith("system:automation:")) {
+    const id = label.slice("system:automation:".length);
+    const name = names?.grants?.get(id);
+    return name ? tr("governance.parts.byWhom.automationNamed", { name }) : tr("governance.parts.byWhom.automation", { id: short(id, 8) });
+  }
   if (label.startsWith("system:")) return tr("governance.parts.byWhom.orbitWeb");
+  // (0.8.2) An external system, by a key of one of the account's service accounts: named by its service account.
+  if (label.startsWith("external:")) {
+    const id = label.slice("external:".length);
+    const name = names?.serviceAccounts?.get(id);
+    return name ? tr("governance.parts.byWhom.externalNamed", { name }) : tr("governance.parts.byWhom.external", { id: short(id, 8) });
+  }
   if (label.startsWith("agent:employee:") || label.startsWith("employee:")) {
     const empId = label.startsWith("agent:employee:") ? label.slice("agent:employee:".length) : label.slice("employee:".length);
     const name = employeeNames?.get(empId);
@@ -570,6 +589,34 @@ export function useGovernanceNames(needed: boolean): {
   return { employeeNames, departmentNames, settled };
 }
 
+// (0.8.2) The names of what an external system's request, an automation's match or a delivery names -- the account's
+// service accounts, mission templates, automation grants, trigger rules and delivery destinations -- each list read only
+// when something names one, and read again when the office says it changed (a grant made after the page opened is
+// named, not shown as an id).
+export interface WorkNames {
+  serviceAccountNames: ReadonlyMap<string, string>;
+  templateNames: ReadonlyMap<string, string>;
+  grantNames: ReadonlyMap<string, string>;
+  ruleNames: ReadonlyMap<string, string>;
+  destinationNames: ReadonlyMap<string, string>;
+}
+
+const namesById = (list: readonly { id: string; name: string }[] | null): ReadonlyMap<string, string> => new Map((list ?? []).map((x) => [x.id, x.name]));
+
+export function useWorkNames(want: { serviceAccounts: boolean; templates: boolean; grants: boolean; rules: boolean; destinations: boolean }): WorkNames {
+  const accounts = useOfficeRead<ServiceAccountView[]>(want.serviceAccounts ? () => get("/api/enterprise/service-accounts") : null, [want.serviceAccounts], ["enterprise"]);
+  const templates = useOfficeRead<MissionTemplateView[]>(want.templates ? () => get("/api/automation/templates") : null, [want.templates], ["automation"]);
+  const grants = useOfficeRead<AutomationGrantView[]>(want.grants ? () => get("/api/automation/grants") : null, [want.grants], ["automation"]);
+  const rules = useOfficeRead<TriggerRuleView[]>(want.rules ? () => get("/api/automation/rules") : null, [want.rules], ["automation"]);
+  const destinations = useOfficeRead<DestinationView[]>(want.destinations ? () => get("/api/automation/destinations") : null, [want.destinations], ["automation"]);
+  const serviceAccountNames = useMemo(() => namesById(accounts.data), [accounts.data]);
+  const templateNames = useMemo(() => namesById(templates.data), [templates.data]);
+  const grantNames = useMemo(() => namesById(grants.data), [grants.data]);
+  const ruleNames = useMemo(() => namesById(rules.data), [rules.data]);
+  const destinationNames = useMemo(() => namesById(destinations.data), [destinations.data]);
+  return { serviceAccountNames, templateNames, grantNames, ruleNames, destinationNames };
+}
+
 export function useEmployeeNames(needed: boolean): ReadonlyMap<string, string> {
   return useGovernanceNames(needed).employeeNames;
 }
@@ -600,7 +647,15 @@ export function principalOf(type: string, id: string, agentId: string | null, em
     return tr("governance.parts.principal.agent", { id: short(raw, 16) });
   }
   if (type === "system" || type === "service") return tr("governance.parts.principal.orbitWeb", { id });
+  if (type === "external") return tr("governance.parts.principal.external", { id: id.startsWith("external:") ? id.slice("external:".length) : id });
   return tr("governance.parts.principal.unverified");
+}
+
+// The kind of principal a rule is kept for, in words: "you", "agents", "Orbit Web's own tasks", "external systems".
+export function principalsLabel(type: string): string {
+  if (type === "human") return tr("governance.parts.principal.you");
+  if (type === "agent" || type === "service" || type === "external") return tr(`governance.policy.principals.${type}`);
+  return type;
 }
 
 export function ErrorBar({ text }: { text: string | null }) {

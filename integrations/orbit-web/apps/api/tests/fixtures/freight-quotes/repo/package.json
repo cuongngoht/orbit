@@ -1,0 +1,7 @@
+{
+  "name": "synthetic-freight-quotes-fixture",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Synthetic Orbit Web acceptance fixture (ADR 0065 §14). Never part of product-neutral Orbit Engine."
+}

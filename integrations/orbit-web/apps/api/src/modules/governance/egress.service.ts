@@ -13,11 +13,17 @@
 // Runtime security (ADR 0063): an attempt held to enforce reaches nothing while its protection is not proven and fresh
 // (protectionHolds -- the allocator's own gate, held again here), so a lost proof is refused at its next connection,
 // before the allocator's containment deadline. Such a refusal is no policy decision: it is kept in the run's network log.
+//
+// Orbit Web's own names (0.8.2): a run never reaches Orbit Web by a name the operator lets it answer to
+// (ORBIT_WEB_ALLOWED_HOSTS -- the Enterprise API's public host among them), whatever its policy allows: a run reaches
+// Orbit Web through its own doors only, never as an external system. Refused before any decision, like a lost proof;
+// the loopback names are the addresses' to refuse, as before.
 import { Inject, Injectable, Logger, type OnApplicationBootstrap, type OnApplicationShutdown } from "@nestjs/common";
 import type { Server } from "node:http";
 import { protectionHolds } from "@orbit-web/contracts";
 import type { AppConfig } from "../../config/config.js";
 import { egressConfig } from "../../config/egress-config.js";
+import { LOOPBACK_HOSTS } from "../../config/config.js";
 import { AGENT_PROCESS_PORT, APP_CONFIG } from "../../core/tokens.js";
 import { Db } from "../../infra/db/db.js";
 import { RunConnectionLog } from "../../infra/egress/connection-log.js";
@@ -39,6 +45,8 @@ import { scopeOf } from "./run-governance.service.js";
 // How many runs' bindings are kept for recording a refused address as the run's (the newest).
 const KEPT_BINDINGS = 1024;
 
+const hostName = (host: string): string => host.trim().toLowerCase().replace(/\.$/, "");
+
 @Injectable()
 export class EgressService implements OnApplicationBootstrap, OnApplicationShutdown {
   private readonly logger = new Logger("Egress");
@@ -48,6 +56,8 @@ export class EgressService implements OnApplicationBootstrap, OnApplicationShutd
   // The bindings of the employees' runs the proxy decided for lately.
   private readonly recent = new Map<string, RunBinding>();
   private employees: Server | null = null;
+  // The names Orbit Web answers to beyond loopback (normalized: lower case, no final dot).
+  private readonly ownNames: ReadonlySet<string>;
 
   constructor(
     @Inject(APP_CONFIG) private readonly config: AppConfig,
@@ -60,6 +70,7 @@ export class EgressService implements OnApplicationBootstrap, OnApplicationShutd
   ) {
     this.log = new RunConnectionLog(db);
     this.security = new SecurityRepository(db);
+    this.ownNames = new Set(config.allowedHosts.map(hostName).filter((h) => !LOOPBACK_HOSTS.includes(h)));
   }
 
   async onApplicationBootstrap(): Promise<void> {
@@ -109,6 +120,9 @@ export class EgressService implements OnApplicationBootstrap, OnApplicationShutd
     const binding = ask.token === null ? null : await this.bindings.live(sha256(ask.token));
     const unprotected = binding?.kind === "assignment" ? await this.unprotected(binding) : null;
     if (binding !== null && unprotected !== null) return { allow: false, reason: unprotected, run: { id: binding.runId, accountId: binding.accountId, employee: true, limits: null } };
+    if (binding !== null && this.ownNames.has(hostName(ask.host))) {
+      return { allow: false, reason: `this connection is refused: ${ask.host} is Orbit Web's own address -- a run reaches Orbit Web through its own doors only.`, run: { id: binding.runId, accountId: binding.accountId, employee: binding.kind === "assignment", limits: null } };
+    }
     const principal: Principal = binding === null ? { kind: "anonymous", agentNetwork: true } : { kind: "agent", binding };
     const ctx = contextOf(principal, `egress:${binding?.runId ?? "none"}`);
     const decision = await this.policy.decide(ctx, { action: "network.egress", resource: `${ask.host}:${ask.port}`, scope: binding === null ? "ACCOUNT" : scopeOf(binding), params: { host: ask.host, port: ask.port } });

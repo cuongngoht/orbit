@@ -29,6 +29,9 @@ export const TETRAGON_ARGS: readonly string[] = [
   "--field-filters", JSON.stringify({ fields: "process.arguments,parent.arguments", action: "EXCLUDE" }),
 ];
 
+// The label the compose override puts on the sensor's container: how the allocator counts the sensors on this host.
+export const SENSOR_LABEL = { key: "orbit-web.runtime-security", value: "sensor" } as const;
+
 const MODES: Record<string, InstalledPolicy["mode"]> = { TP_MODE_ENFORCE: "enforce", TP_MODE_MONITOR: "monitor", TP_MODE_MONITOR_ONLY: "monitor" };
 
 export function parsePolicyList(json: string): InstalledPolicy[] | null {
@@ -82,14 +85,24 @@ export class TetragonBackend implements RuntimeSecurityBackend {
       const v = await this.tetra(["version"]).catch(() => null);
       this.versionOf = { generation, version: v !== null && v.code === 0 ? (/v\d+\.\d+\.\d+\S*/.exec(v.out)?.[0] ?? null) : null };
     }
+    const others = await this.otherSensors(c.Id);
     return {
-      state: healthy ? "HEALTHY" : "DEGRADED",
+      state: healthy && others === 0 ? "HEALTHY" : "DEGRADED",
       generation,
       since: c.State.StartedAt,
       version: this.versionOf?.generation === generation ? this.versionOf.version : null,
       image: c.Config.Image,
-      detail: healthy ? "the sensor answers on its socket" : `the sensor does not report running: ${(s.err || s.out).slice(0, 300)}`,
+      detail: !healthy ? `the sensor does not report running: ${(s.err || s.out).slice(0, 300)}` : others > 0 ? `${others + 1} runtime security sensors run on this host, and exactly one may (${this.o.sensor}): stop the others -- nothing is proven while they run` : "the sensor answers on its socket",
     };
+  }
+
+  // (0.8.2) ONE sensor per host: another one loads programs of its own into the same kernel, and what then refuses an
+  // attempt's program -- or reports it, to whom -- is no longer this sensor's to prove. The running containers the
+  // override's label names, other than this one; a list the runtime cannot answer counts none (the canary still proves
+  // what holds).
+  private async otherSensors(selfId: string): Promise<number> {
+    const listed = await this.o.engine.containerList({ [SENSOR_LABEL.key]: SENSOR_LABEL.value }).catch(() => []);
+    return listed.filter((x) => x.Id !== selfId && x.State === "running").length;
   }
 
   async policies(): Promise<InstalledPolicy[] | null> {

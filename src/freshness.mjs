@@ -48,7 +48,7 @@ export const answerFor = (now, scope) => (now && Object.hasOwn(now, scope) && no
 export function scopeState(now, was) {
   if (now?.gone) return { state: UNKNOWN, hash: null, gone: true, say: "the index holds nothing there now — deleted or moved away; what was read there no longer describes the tree" };
   if (!now) return { state: UNKNOWN, hash: null, say: "nothing could be asked: there is no checkout here, or it could not answer" };
-  if (now.dirty) return { state: UNKNOWN, hash: now.hash, say: `${now.dirty} uncommitted change(s) there — the index cannot settle whether it moved` };
+  if (now.dirty) return { state: UNKNOWN, hash: now.hash, dirty: true, say: `${now.dirty} uncommitted change(s) there — the index cannot settle whether it moved` };
   return { hash: now.hash, ...settled(now, was) };
 }
 
@@ -59,10 +59,25 @@ const settled = (now, was) => (!was ? { state: UNKNOWN, say: "nothing recorded w
 // src/qa/states.mjs uses over its own references, for the same reason -- one
 // reference that moved is enough to owe a re-read.
 export function factState(fact, scopes) {
-  const states = (fact.scope ?? []).map((s) => scopes[s]?.state ?? UNKNOWN);
+  const states = (fact.scope ?? []).map((s) => stateFor(fact.origin, s, scopes[s]));
   if (states.includes(STALE)) return STALE;
   return states.length && states.every((s) => s === FRESH) ? FRESH : UNKNOWN;
 }
+
+// A record IMPORTED from another machine (0.7.0, ADR 0066) says what each of its scopes hashed to when it was read
+// THERE, and is held to that and never to this store's own baseline: the baseline is shared by every fact citing a
+// scope and moves when a local scan re-reads it, so a fact nobody here has looked at again would read as fresh the
+// moment its neighbour was. With nothing recorded for a scope it is `unknown`, as for any other record.
+const stateFor = (origin, scope, measured) => (origin?.scopes ? carriedState(measured, origin.scopes[scope]) : measured?.state ?? UNKNOWN);
+
+function carriedState(measured, was) {
+  if (!measured?.hash || measured.dirty || !was) return UNKNOWN;
+  return measured.hash === was ? FRESH : STALE;
+}
+
+// The baseline ONE record is held to, in the shape `measure` reads a model's: its own when it was imported. For a reader
+// that says each scope beside the record's state -- "unchanged" next to `stale` would be two stories about one file.
+export const baselineOf = (fact, model) => (fact?.origin?.scopes ? { scopes: Object.fromEntries(Object.entries(fact.origin.scopes).map(([s, hash]) => [s, { hash }])) } : model);
 
 // Which scopes a rescan would have to cover: the ones that moved, plus the ones
 // nothing can speak for. Never every scope -- that is a bootstrap, and it is a

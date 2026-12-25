@@ -2,9 +2,10 @@
 // PROJECT KNOWLEDGE: what this project's concepts have to do with one another,
 // in which context, on what evidence -- and what it would take to prove a change.
 //
-//   node knowledge.mjs claims [--for="…"] [--subject=a,b] [--context=k=v,…] [--json]
+//   node knowledge.mjs claims [--for="…"] [--subject=a,b] [--context=k=v,…] [--json [--rows=<n>]]
 //                                          the few answers a task touches, settled per subject and
-//                                          relation in that context, each with its authority
+//                                          relation in that context, each with its authority; --rows
+//                                          lists at most that many a side, and `counts` says how many
 //   node knowledge.mjs why <claim-id>       one claim: evidence, authority, freshness now, rivals
 //   node knowledge.mjs record [<file>] [--human] [--dry]
 //                                          candidate claims, one JSON object per line (stdin when
@@ -47,6 +48,7 @@ import { resolveHookHost } from "../skills/orbit-learn/hosts/index.mjs";
 import { refreshDue } from "../skills/orbit-learn/native.mjs";
 import { realWorld } from "../skills/orbit-control/world.mjs";
 import { scanRoots } from "../src/architecture/context.mjs";
+import { gatesOf } from "../src/architecture/model.mjs";
 import { createArchitecture } from "../src/architecture/store.mjs";
 import { loadCases } from "../src/dsl/load.mjs";
 import { trackedSet } from "../src/engineering/record.mjs";
@@ -108,14 +110,14 @@ function stored(base) {
 function taught(base) {
   const ctx = stored(base);
   const layers = offerLayers(ctx.parts, [catalogLayer(PLUGIN_ROOT, ctx.io), ...roomLayers(ctx.io, ctx.organization.vocabulary, "organization"), ...roomLayers(ctx.io, ctx.know.paths.vocabulary, "project")]);
-  return { ...ctx, vocabularyLayers: layers, tracked: () => trackedSet(ctx.source.files() ?? []), readable: () => ctx.source.files() !== null, gates: () => gatesOf(ctx), declared: () => declaredClaims(ctx.io, ctx.organization.claims, "organization"), near: () => sessionOf(base).scopes, changed: () => sessionOf(base).changed };
+  return { ...ctx, vocabularyLayers: layers, tracked: () => trackedSet(ctx.source.files() ?? []), readable: () => ctx.source.files() !== null, gates: () => gatesHere(ctx), declared: () => declaredClaims(ctx.io, ctx.organization.claims, "organization"), near: () => sessionOf(base).scopes, changed: () => sessionOf(base).changed };
 }
 
 // The SAME recipe cli/context.mjs and the prompt router build the registry with,
 // so what knowledge calls provided is what they call usable.
 const resourced = (base) => ({ ...taught(base), effective: () => effectiveResourcesOf({ ...realWorld({ pluginRoot: PLUGIN_ROOT, projectRoot: process.cwd(), env: ENV, nativeFactory }), capabilities: () => base.capabilities.list() }) });
 
-const gatesOf = (ctx) => new Set(createArchitecture(ctx.store.root, ctx.io).all().filter((f) => f.kind === "invariant").flatMap((f) => f.evidence ?? []));
+const gatesHere = (ctx) => gatesOf(createArchitecture(ctx.store.root, ctx.io).all());
 
 // The session a shell command is working in, as far as anything can tell: the
 // working set written most recently in this checkout. Only ever used to rank

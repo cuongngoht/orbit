@@ -33,7 +33,8 @@ const extensionOf = (name: string): string => {
   return dot === -1 ? "" : name.slice(dot).toLowerCase();
 };
 
-function confirm(expected: ResearchMediaType, bytes: Buffer, said: string): Detected {
+// Whether bytes are the kind something said they are (`said` begins the reason when they are not: "x.pdf is named as").
+export function confirmKind(expected: ResearchMediaType, bytes: Buffer, said: string): Detected {
   if (bytes.length === 0) return { ok: false, reason: "The file is empty." };
   if (expected === "pdf") return isPdf(bytes) ? { ok: true, mediaType: "pdf" } : { ok: false, reason: `${said} a PDF, but it is not one.` };
   if (expected === "docx") return isZip(bytes) ? { ok: true, mediaType: "docx" } : { ok: false, reason: `${said} a Word document (.docx), but it is not one.` };
@@ -41,10 +42,13 @@ function confirm(expected: ResearchMediaType, bytes: Buffer, said: string): Dete
   return { ok: true, mediaType: expected };
 }
 
+// The kind a file's name says it is, when it is one Orbit Web reads (what its bytes must then confirm).
+export const mediaTypeByName = (fileName: string): ResearchMediaType | null => EXTENSIONS[extensionOf(fileName)] ?? null;
+
 export function detectUpload(fileName: string, bytes: Buffer): Detected {
-  const expected = EXTENSIONS[extensionOf(fileName)];
-  if (expected === undefined) return { ok: false, reason: `${fileName} is not a kind of file research reads: it reads ${RESEARCH_UPLOAD_EXTENSIONS.join(", ")}.` };
-  return confirm(expected, bytes, `${fileName} is named as`);
+  const expected = mediaTypeByName(fileName) ?? undefined;
+  if (expected === undefined) return { ok: false, reason: `${fileName} is not a kind of file Orbit Web reads: it reads ${RESEARCH_UPLOAD_EXTENSIONS.join(", ")}.` };
+  return confirmKind(expected, bytes, `${fileName} is named as`);
 }
 
 // What a URL answered: its content type says what to expect (a generic one -- octet-stream -- defers to the URL's
@@ -55,5 +59,5 @@ export function detectFetched(contentType: string | null, url: string, bytes: Bu
   const byName = type === "" || type === "application/octet-stream" ? EXTENSIONS[extensionOf(new URL(url).pathname)] : undefined;
   const expected = byType ?? byName;
   if (expected === undefined) return { ok: false, reason: `The page answered with ${type || "no content type"}, which research does not read (it reads web pages, PDF, Word, text and Markdown).` };
-  return confirm(expected, bytes, "The page was said to be");
+  return confirmKind(expected, bytes, "The page was said to be");
 }

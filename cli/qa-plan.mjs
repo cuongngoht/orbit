@@ -21,7 +21,7 @@
 // them can find the product wrong.
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
-import { Blocked, EXIT, Refused } from "../src/run/errors.mjs";
+import { Blocked, EXIT, Refused, outcomeOf } from "../src/run/errors.mjs";
 import { COMMANDS, runQaPlan } from "../src/qa/index.mjs";
 import { createContext } from "../src/run/context.mjs";
 import { withExtensions } from "../src/extensions/index.mjs";
@@ -73,7 +73,8 @@ function answeredWith(out) {
   if (!out.ok) process.exitCode = EXIT.REFUSED;
 }
 
-function stopped(e) {
+function stopped(error) {
+  const e = outcomeOf(error);
   if (e instanceof Refused) return exitWith(EXIT.REFUSED, e.message);
   if (e instanceof Blocked) return exitWith(EXIT.BLOCKED, `BLOCKED: ${e.message}`);
   throw e;

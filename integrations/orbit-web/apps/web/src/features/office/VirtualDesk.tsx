@@ -2,9 +2,8 @@
 // (10 hair colors × 6 hairstyles × 8 outfit colors × 4 outfit styles × 5 accessories × 5 skin tones × 3 desk props),
 // animated working/loading displays, compact portraits, and floating thought bubbles.
 import { tokens } from "@fluentui/react-components";
-import type { WorkLabel } from "@orbit-web/contracts";
 import { useId, type CSSProperties } from "react";
-import { t, type MessageKey } from "../../i18n";
+import type { DeskPose } from "./presence";
 import { AVATAR_HAIRS, AVATAR_SHIRTS, type AvatarAccessory, type AvatarCustomization, type AvatarHairStyle } from "./floorPrefs";
 
 export interface PersonaPalette {
@@ -103,54 +102,9 @@ export function personaFor(name: string, custom?: AvatarCustomization, seed?: st
   };
 }
 
-export type DeskPresenceKind = "working" | "ready" | "waiting" | "paused" | "offline";
-
-export function presenceKindOf(label: WorkLabel): DeskPresenceKind {
-  if (label === "working") return "working";
-  if (label === "ready") return "ready";
-  if (label === "not_ready") return "offline";
-  if (label === "paused") return "paused";
-  return "waiting";
-}
-
-export function presenceStatusColor(label: WorkLabel): string {
-  const kind = presenceKindOf(label);
-  if (kind === "working") return tokens.colorBrandForeground1;
-  if (kind === "ready") return tokens.colorPaletteGreenForeground1;
-  if (kind === "offline") return tokens.colorPaletteRedForeground1;
-  if (kind === "paused") return tokens.colorNeutralForeground3;
-  return tokens.colorPaletteDarkOrangeForeground1;
-}
-
-const MOOD_KEYS: Record<WorkLabel, MessageKey> = {
-  working: "office.desk.mood.working",
-  ready: "office.desk.mood.ready",
-  waiting_review: "office.desk.mood.waiting_review",
-  waiting_info: "office.desk.mood.waiting_info",
-  waiting_resources: "office.desk.mood.waiting_resources",
-  waiting_team: "office.desk.mood.waiting_team",
-  paused: "office.desk.mood.paused",
-  cancelling: "office.desk.mood.cancelling",
-  reconciling: "office.desk.mood.reconciling",
-  not_ready: "office.desk.mood.not_ready",
-};
-
-const CUE_KEYS: Record<WorkLabel, MessageKey> = {
-  working: "office.desk.cue.working",
-  ready: "office.desk.cue.ready",
-  waiting_review: "office.desk.cue.waiting_review",
-  waiting_info: "office.desk.cue.waiting_info",
-  waiting_resources: "office.desk.cue.waiting_resources",
-  waiting_team: "office.desk.cue.waiting_team",
-  paused: "office.desk.cue.paused",
-  cancelling: "office.desk.cue.cancelling",
-  reconciling: "office.desk.cue.reconciling",
-  not_ready: "office.desk.cue.not_ready",
-};
-
-export const deskMoodText = (label: WorkLabel): string => t(MOOD_KEYS[label]);
-
-export const deskShortCue = (label: WorkLabel): string => t(CUE_KEYS[label]);
+// What the art draws for an employee: the pose of the one presence vocabulary (presence.ts `deskPoseOf`), never a label of
+// its own.
+export type DeskPresenceKind = DeskPose;
 
 interface LampPalette {
   glow: string;
@@ -400,21 +354,21 @@ function ChibiHeadAndTorso({
 
 export function ChibiAvatarSvg({
   name,
-  workLabel,
+  pose,
   size = 54,
   avatarStyle,
   seed,
   executive = false,
 }: {
   name: string;
-  workLabel: WorkLabel;
+  pose: DeskPose;
   size?: number;
   avatarStyle?: AvatarCustomization;
   seed?: string;
   executive?: boolean;
 }) {
   const p = personaFor(name, avatarStyle, seed);
-  const kind = presenceKindOf(workLabel);
+  const kind = pose;
   return (
     <svg width={size} height={size} viewBox="80 6 68 86" fill="none" aria-hidden="true" style={{ display: "block", flexShrink: 0 }}>
       <ellipse cx="114" cy="88.5" rx="18" ry="3.5" fill="currentColor" opacity="0.14" />
@@ -531,7 +485,7 @@ const trimThought = (text: string, max = 26): string => {
 
 export function EmployeeDeskScene({
   name,
-  workLabel,
+  pose,
   holdingTitle = null,
   compact = false,
   avatarStyle,
@@ -539,7 +493,7 @@ export function EmployeeDeskScene({
   executive = false,
 }: {
   name: string;
-  workLabel: WorkLabel;
+  pose: DeskPose;
   holdingTitle?: string | null;
   compact?: boolean;
   avatarStyle?: AvatarCustomization;
@@ -548,7 +502,7 @@ export function EmployeeDeskScene({
 }) {
   const uid = useId().replace(/:/g, "");
   const p = personaFor(name, avatarStyle, seed);
-  const kind = presenceKindOf(workLabel);
+  const kind = pose;
   const lamp = LAMP_PALETTES[kind];
   const haloId = `orbit-desk-halo-${uid}`;
   const deskId = `orbit-desk-top-${uid}`;

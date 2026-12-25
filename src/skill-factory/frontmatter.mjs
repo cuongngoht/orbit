@@ -39,7 +39,8 @@ function valueOf(head, rest) {
 // one-line description in a list needs.
 const blockOf = (style, rest) => rest.map((l) => l.trim()).filter(Boolean).join(style === ">" ? " " : "\n");
 
-const scalar = (head) => QUOTED.exec(head)?.[2] ?? head.replace(/\s+#.*$/, "");
+// The lookbehind changes nothing it finds and keeps a long run of spaces from being tried from each of them.
+const scalar = (head) => QUOTED.exec(head)?.[2] ?? head.replace(/(?<!\s)\s+#.*$/, "");
 
 function listOf(rest) {
   const items = rest.map((l) => ITEM.exec(l)?.[1]).filter((v) => v !== undefined);

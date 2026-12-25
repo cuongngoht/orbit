@@ -254,7 +254,7 @@ describe("a team's mission", () => {
     expect(dialog.textContent).toContain("Ana holds it now.");
     const who = await within(dialog).findByRole("combobox", { name: /^Hand it over to/ });
     // Never the one who holds it now.
-    expect(within(who).getAllByRole("option").map((o) => o.textContent)).toEqual(["Choose an employee", "Bao — Legal analyst (Working)"]);
+    expect(within(who).getAllByRole("option").map((o) => o.textContent)).toEqual(["Choose an employee", "Bao — Legal analyst (Executing its work)"]);
     expect(within(dialog).getByRole("button", { name: "Hand over" })).toBeDisabled();
     await userEvent.selectOptions(who, EMP_BAO);
     await userEvent.type(within(dialog).getByRole("textbox", { name: /^Reason/ }), "Ana moved to Legal");
@@ -297,7 +297,7 @@ describe("a team's mission", () => {
     await userEvent.click(screen.getByRole("menuitem", { name: "Hand over…" }));
     const dialog = await screen.findByRole("dialog", { name: "Hand over “Research the contracts”" });
     const who = await within(dialog).findByRole("combobox", { name: /^Hand it over to/ });
-    expect(within(who).getAllByRole("option").map((o) => o.textContent)).toEqual(["Choose an employee", "Ana — Accountant (Ready)"]);
+    expect(within(who).getAllByRole("option").map((o) => o.textContent)).toEqual(["Choose an employee", "Ana — Accountant (Available)"]);
     await userEvent.selectOptions(who, EMP_ANA);
     await userEvent.click(within(dialog).getByRole("button", { name: "Hand over" }));
     await waitFor(() => expect(api.calls.some((c) => c.path === `/api/assignments/${PART_ID}/hand-over`)).toBe(true));
@@ -347,6 +347,28 @@ describe("a team's mission", () => {
     expect(within(runTab).getByText("It ran past its limit of 60 minutes and was stopped.")).toBeInTheDocument();
     expect(runTab.textContent).toContain("tool calls 7");
     expect(runTab.textContent).toContain("exit 1");
+  });
+
+  test("a blocked part surfaces inline Retry, Repin, and employee profile recovery actions directly on the mission tree", async () => {
+    const api = fakeApi()
+      .on("GET", `/api/missions/${MISSION_ID}`, () =>
+        teamMission({
+          part: {
+            employeeName: "Khoa",
+            state: "BLOCKED",
+            reason: "AI model quota reached (resets in 33h58m10s).",
+            waitingOn: "owner",
+            actions: ["retry", "pause", "hand_over", "repin", "cancel"],
+          },
+        }),
+      )
+      .on("POST", `/api/assignments/${PART_ID}/retry`, () => done(PART_ID));
+    show("overview");
+    const parts = await screen.findByRole("group", { name: "Parts of “Q3 team report”" });
+    expect(within(parts).getByRole("button", { name: "Repin…" })).toBeInTheDocument();
+    expect(within(parts).getByRole("button", { name: "Open Khoa's profile" })).toBeInTheDocument();
+    await userEvent.click(within(parts).getByRole("button", { name: "Retry" }));
+    await waitFor(() => expect(api.calls.some((c) => c.path === `/api/assignments/${PART_ID}/retry`)).toBe(true));
   });
 });
 

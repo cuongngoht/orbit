@@ -5,9 +5,9 @@ import type { ResearchMediaType } from "@orbit-web/contracts";
 import { ExtractionError } from "./blocks.js";
 import { processDocument } from "./process.js";
 
-const job = workerData as { mediaType: ResearchMediaType; bytes: Uint8Array };
+const job = workerData as { mediaType: ResearchMediaType; bytes: Uint8Array; whole: boolean };
 
-processDocument(job.mediaType, Buffer.from(job.bytes.buffer, job.bytes.byteOffset, job.bytes.byteLength)).then(
+processDocument(job.mediaType, Buffer.from(job.bytes.buffer, job.bytes.byteOffset, job.bytes.byteLength), { whole: job.whole }).then(
   (processed) => parentPort?.postMessage({ ok: true, processed }),
   (err: unknown) => parentPort?.postMessage({ ok: false, reason: err instanceof ExtractionError ? err.message : `It could not be read (${err instanceof Error ? err.name : "error"}).` }),
 );

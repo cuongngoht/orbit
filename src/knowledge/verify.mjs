@@ -27,11 +27,12 @@ export const MAX_CAPABILITIES = 12;
 
 // What became of one capability, ordered, the last always matching. A resolver
 // status added one day falls through to `cannot-tell` -- never into a gap by
-// default. `unknown` (a candidate nobody has checked) is never "missing".
+// default. `unknown` (a candidate nobody has checked) is never "missing". `met`:
+// something here provides it, whatever that provider still waits for itself.
 export const OUTCOMES = [
   { outcome: "cannot-tell", gap: false, when: (top) => !top, why: () => "the resolver answered nothing for it" },
-  { outcome: "impaired", gap: false, when: (top, nodes) => provided(top) && unmet(nodes).length > 0, why: (top, nodes) => `${top.provider.id} provides it, but its own need ${unmet(nodes).map((n) => n.requirement).join(", ")} is unmet here — \`query doctor\` or Orbit Control` },
-  { outcome: "provided", gap: false, when: (top) => provided(top), why: (top) => (top.status === "approval" ? `${top.provider.id} provides it, once a person approves it` : `${top.provider.id} provides it`) },
+  { outcome: "impaired", gap: false, met: true, when: (top, nodes) => provided(top) && unmet(nodes).length > 0, why: (top, nodes) => `${top.provider.id} provides it, but its own need ${unmet(nodes).map((n) => n.requirement).join(", ")} is unmet here — \`query doctor\` or Orbit Control` },
+  { outcome: "provided", gap: false, met: true, when: (top) => provided(top), why: (top) => (top.status === "approval" ? `${top.provider.id} provides it, once a person approves it` : `${top.provider.id} provides it`) },
   { outcome: "decision", gap: false, when: (top) => top.status === "blocked", why: (top) => top.why ?? "Orbit policy blocks what could provide it — a person's decision, not a gap" },
   { outcome: "gap", gap: true, remedy: "prepare", when: (top) => top.status === "unprovided", why: () => "nothing here provides it — an opportunity to prepare a reusable capability" },
   { outcome: "gap", gap: true, remedy: "enable", when: (top) => top.status === "missing", why: (top) => `${top.provider?.id ?? "a known provider"} could provide it, but is not usable here (${top.why ?? "not ready"}) — enable it in Orbit Control` },
@@ -57,7 +58,7 @@ function judged(capability, needs, resources, grams) {
   const graph = expandGraph([{ requirement: capability, level: "conditional", because: `proves ${needs.map((n) => n.proves.consequence ?? n.proves.subject).join(", ")}` }], { resources, grams });
   const top = graph.nodes.find((n) => n.requirement === capability && !n.transitive) ?? null;
   const row = OUTCOMES.find((o) => o.when(top, graph.nodes));
-  return { capability, outcome: row.outcome, gap: row.gap, remedy: row.remedy ?? null, status: top?.status ?? null, provider: top?.provider ? providerOf(top.provider) : null, why: row.why(top, graph.nodes), needs, candidates: top?.candidates ?? [] };
+  return { capability, outcome: row.outcome, gap: row.gap, met: row.met === true, remedy: row.remedy ?? null, status: top?.status ?? null, provider: top?.provider ? providerOf(top.provider) : null, why: row.why(top, graph.nodes), needs, candidates: top?.candidates ?? [] };
 }
 
 // A provider as a decision names it -- never the whole resource record.

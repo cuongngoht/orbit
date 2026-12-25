@@ -45,6 +45,9 @@ export interface McpOptions {
   // For one answer.
   maxBytes: number;
   resolve?: (host: string) => Promise<string[]>;
+  // Told just before a tool's call is sent: from then on its server was asked (an employee's use of a grant,
+  // ToolAnswer.uses), whatever comes back. Nothing refused before that -- an address, the session -- tells it.
+  asked?: () => void;
 }
 
 export interface McpToolInfo {
@@ -124,6 +127,7 @@ async function post(t: McpTarget, o: McpOptions, session: Session, message: Json
       clearTimeout(timer);
       reject(err instanceof McpError ? err : new McpError(`The server could not be reached (${(err as { code?: string }).code ?? err.message}).`));
     });
+    if (message.method === "tools/call") o.asked?.();
     req.end(body);
   });
 }

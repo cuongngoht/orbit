@@ -83,6 +83,8 @@ describe("research sessions in the sidebar", () => {
     await userEvent.type(box, "Egress, renamed{Enter}");
     await waitFor(() => expect(p.onResearchRenamed).toHaveBeenCalledWith(expect.objectContaining({ title: "Egress, renamed" })));
     expect(a.calls.find((c) => c.method === "PATCH")?.path).toBe(`/api/research/sessions/${RESEARCH_ID}`);
+    // The dialog tells the sidebar before it closes: the list behind it is reachable once it is gone.
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
     await userEvent.click(screen.getByRole("button", { name: "Actions for Egress research" }));
     await userEvent.click(await screen.findByRole("menuitem", { name: "Delete" }));
     expect(await screen.findByText(/keeps its sources, notes and findings/)).toBeInTheDocument();

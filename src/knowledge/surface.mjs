@@ -12,7 +12,7 @@
 //
 //   a person already decided          ignored · accepted -- never re-asked
 //   nothing to ask                    resolved · stale
-//   not worth asking                  implied only by a hint or an inference
+//   not worth asking                  implied only by a hint, an inference or another machine
 //   already asked here                this session, this workflow
 //   a verification NEEDS it           demanded -- including one deferred:
 //                                     deferred means "not now", never "never"
@@ -22,13 +22,14 @@
 //                                     subjects would be proved through it
 //   otherwise                         kept and listed, quietly
 import { knownIn } from "../memory/session.mjs";
-import { demandsProof, rankOf, TIERS } from "./vocab.mjs";
+import { demandsProof, rankOf } from "./vocab.mjs";
 
 const day = (at) => String(at ?? "").slice(0, 10) || "an unknown day";
 
 // What an opportunity is worth: the STRONGEST tier among its needs, each of
-// which is only as strong as the weakest claim on its path.
-export const tierOf = (o) => (o.needs ?? []).map((n) => n.tier).reduce((best, t) => (rankOf(t) < rankOf(best) ? t : best), TIERS.at(-1));
+// which is only as strong as the weakest claim on its path. One with no need
+// left rests on nothing anybody said, here or elsewhere.
+export const tierOf = (o) => (o.needs ?? []).map((n) => n.tier).sort((a, b) => rankOf(a) - rankOf(b))[0] ?? "inference";
 
 const cited = (o) => [...new Set((o.needs ?? []).flatMap((n) => n.because ?? []))].slice(0, 2).join(", ") || "no claim";
 
@@ -47,7 +48,7 @@ export const SURFACE = [
   { row: "RESOLVED", asks: false, when: (o) => o.state === "resolved", say: (o) => `${o.resolvedBy ?? "a provider"} provides ${o.capability} now — nothing to ask` },
   { row: "STALE", asks: false, when: (o) => o.state === "stale", say: () => "the claims that implied it no longer do — nothing to ask until knowledge implies it again" },
   { row: "ACCEPTED", asks: false, when: (o) => o.state === "accepted", say: (o) => `accepted on ${day(o.decided?.at)} and still unprovided — the team's work now, not a question` },
-  { row: "WEAK", asks: false, when: (o) => rankOf(tierOf(o)) > rankOf("confirmed"), say: (o) => `implied only by ${tierOf(o)} knowledge (${cited(o)}) — confirm it against source first; an inference never raises a question on its own` },
+  { row: "WEAK", asks: false, when: (o) => rankOf(tierOf(o)) > rankOf("confirmed"), say: (o) => `implied only by ${tierOf(o)} knowledge (${cited(o)}) — confirm it against source first; on its own that never raises a question` },
   { row: "ASKED_HERE", asks: false, when: (o, w) => askedHere(o, w), say: (o, w) => `already offered in this session for ${w.workflow} — never asked twice` },
   { row: "DEMANDED", asks: true, when: (o, w) => demandsProof(w.purpose) && holdsNow(o, w), say: (o, w) => `${w.workflow} has to prove ${provesText(o)}, and nothing here can observe it — ${REMEDY[o.remedy] ?? REMEDY.prepare}` },
   { row: "DEFERRED", asks: false, when: (o) => o.state === "deferred", say: () => "deferred by a person — it comes back when a verification actually needs it" },

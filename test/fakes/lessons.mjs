@@ -12,8 +12,12 @@ export function fakeLessons({ lessons = [], tombstones = [], auto = true } = {})
 const api = (kept, buried, state) => ({
   all: () => [...kept.values()],
   find: (id) => kept.get(id) ?? null,
+  read: (id) => kept.get(id) ?? null,
+  has: (id) => kept.has(id),
   save: (l) => saved(kept, l),
   remove: (id) => kept.delete(id),
+  transact: (fn, still) => (still?.(), fn()),
+  quiet: () => null,
   tombstones: () => buried,
   addTombstone: (t) => buried.push({ at: "2026-09-20T00:00:00.000Z", ...t }),
   ...control(state),

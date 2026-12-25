@@ -44,7 +44,7 @@ export function useResourceSummary() {
   useAppEvent("office.changed", (e) => {
     if (e.data.areas.includes("roster") || e.data.areas.includes("missions")) setChanged((x) => x + 1);
   });
-  return useResource<ResourceSummary>(() => get("/api/office/resources"), [generation, changed]);
+  return useResource<ResourceSummary>(() => get("/api/office/resources"), [], { refreshKey: `${generation}:${changed}` });
 }
 
 function Stat({ label, value }: { label: string; value: string | number }) {
@@ -159,7 +159,7 @@ function BudgetForm({ budget, onSaved, onLoadLatest }: { budget: AccountResource
   const [error, setError] = useState<{ text: string; stale: boolean } | null>(null);
   const values = LIMITS.map((l) => ({ l, value: l.toApi(Number(draft[l.key])), typed: draft[l.key] }));
   const invalid = values.filter((v) => v.typed.trim() === "" || !Number.isFinite(Number(v.typed)) || v.value < 0);
-  const above = values.filter((v) => !invalid.includes(v) && v.value > v.l.authorized(budget));
+  const above = values.filter((v) => !invalid.includes(v) && v.typed.trim() !== opened[v.l.key].trim() && v.value > v.l.authorized(budget));
   const change: UpdateBudgetRequest = {};
   const perEmployee: Partial<PerEmployeeCeiling> = {};
   for (const v of values) {
@@ -359,9 +359,14 @@ export function ComputeStorageSection() {
             {t(LEVEL_KEYS[cap.storage.hostProtection])}
           </Badge>
         </div>
-        <Text size={200} className={s.muted}>
-          {t("settings.resources.mechanism", { mechanism: cap.storage.mechanism, evidence: cap.storage.evidence, when: when(cap.storage.probedAt) })}
-        </Text>
+        <details style={{ fontSize: tokens.fontSizeBase200, color: tokens.colorNeutralForeground3 }}>
+          <summary style={{ cursor: "pointer", userSelect: "none" }}>
+            Storage mechanism: {cap.storage.mechanism} (probed {when(cap.storage.probedAt)}) — technical details
+          </summary>
+          <Text size={200} className={s.muted} block style={{ marginTop: "6px" }}>
+            {t("settings.resources.mechanism", { mechanism: cap.storage.mechanism, evidence: cap.storage.evidence, when: when(cap.storage.probedAt) })}
+          </Text>
+        </details>
       </section>
 
       <section className={s.block} aria-label={t("settings.resources.accountBudget.title")}>

@@ -3,7 +3,7 @@
 // for the assignment. Work registers its implementation, so Execution imports nothing of Work.
 import type { ClarificationKind, EmployeeProfile, HireAssistantRequest, RunState } from "@orbit-web/contracts";
 import type { Actor } from "../../shared/application/commands.js";
-import type { AttemptRepository } from "./repository-bundles.port.js";
+import type { AttemptRepository } from "./managed-repositories.port.js";
 
 export interface StagedArtifact {
   name: string;
@@ -26,6 +26,8 @@ export interface SubmittedHandoff {
   claims: { text: string; sources: { label: string; sourceId: string; revisionId: string; locator: string; excerpt: string }[]; supported: boolean; web?: { url: string; readAt: string } | null }[];
   // Idempotency of a submission: the same key never makes a second handoff.
   submissionKey: string;
+  // Software Factory diagnostic-only report (records incomplete evidence without claiming verified completion).
+  diagnosticOnly?: boolean;
 }
 
 export interface RunEnd {
@@ -33,8 +35,9 @@ export interface RunEnd {
   // Why, in words (masked).
   detail: string | null;
   // The run ended because Orbit stopped it for this reason (a pause, a cancel, a lost lease, a dispatch refusal).
+  // `reconciled`: an unknown run was verified gone by reconciliation (Work exits RECOVERING and retries or blocks).
   // `handed_over`: its work ended by design (it delegated, asked, answered): a success, the assignment already moved on.
-  stoppedFor: "pause" | "cancel" | "recover" | "timeout" | "refused" | "handed_over" | null;
+  stoppedFor: "pause" | "cancel" | "recover" | "reconciled" | "timeout" | "refused" | "handed_over" | null;
   // When the attempt started running (null: it never did): what it could have been shown.
   startedAt?: string | null;
   // The parts in AWAITING_ACCEPTANCE (key + handoff digest) that were actually shown in this attempt's prompt/inputs.
@@ -66,9 +69,16 @@ export interface GrantedHandoffInput {
   digest: string;
   summary: string;
   mode: "summary" | "full";
-  origin: "share" | "supervision";
+  origin: "mission" | "share" | "supervision";
   ref: string | null;
   artifacts: { name: string; sha256: string }[];
+}
+
+// The input a template's mission was given (0.8.2): the request it was made for, read by its root's attempts while the
+// mission is open, as /input/request.json -- data to work with, never instructions.
+export interface MissionInputRef {
+  missionId: string;
+  digest: string;
 }
 
 // WHAT THIS ATTEMPT MAY READ (ADR 0061 §9), worked out again at every look: what it stages, what each read of an input
@@ -80,6 +90,8 @@ export interface AttemptData {
   repositories: boolean;
   // A share that gives nothing (yet), and why -- said to the employee.
   withheld: string[];
+  // The mission's input (its root only, while the mission is open; null: none).
+  input: MissionInputRef | null;
 }
 
 // The assignment as an attempt sees it, and the employee it runs as -- re-checked at every dispatch.
@@ -96,8 +108,8 @@ export interface AttemptContext {
   // The research sources THIS attempt may read, in the mission's labelled order (S1, S2 ...): the mission's own for its
   // root, what its lead shared for a part.
   sources: GrantedSourceInput[];
-  // The hand-ins it may read, and the shares that give nothing yet.
-  data: Pick<AttemptData, "handoffs" | "withheld">;
+  // The hand-ins it may read, the shares that give nothing yet, and the mission's input (its root's).
+  data: Pick<AttemptData, "handoffs" | "withheld" | "input">;
   // The repositories the mission brings in (the root assignment's attempts only).
   repositories: AttemptRepository[];
   // Its team: whether this employee may give parts of the work to colleagues (and who they are), the parts it gave and
@@ -118,7 +130,7 @@ export interface AttemptContext {
     // are engaged now, and how many more it may engage for this mission.
     assistants: { max: number; engaged: number; left: number } | null;
     // Whom: employees (by appointment or grant) and departments (each to its manager in office).
-    scope: { employees: { id: string; name: string; title: string; departmentName: string | null; via: string }[]; departments: { id: string; name: string; managerName: string | null; via: string }[] };
+    scope: { employees: { id: string; name: string; title: string; departmentName: string | null; via: string }[]; departments: { id: string; name: string; managerName: string | null; via: string; plan?: { contribution: string; deliverable: string } | null }[] };
     units: { key: string; assignmentId: string; employeeId: string; employeeName: string; state: string; dependsOn: string[]; handoff: { revision: number; digest: string; summary: string; artifacts: { name: string; sha256: string }[] } | null }[];
     // The questions its team asked it, still open (each answered with answer_question, or moved up).
     questions: { id: string; askerName: string; unitKey: string | null; question: string; askedAt: string }[];
@@ -169,6 +181,9 @@ export interface RunOutcomes {
   question(actor: Actor, assignmentId: string, fence: number, question: string): Promise<void>;
   ended(actor: Actor, assignmentId: string, fence: number, end: RunEnd): Promise<void>;
   recovering(actor: Actor, assignmentId: string, fence: number, reason: string): Promise<void>;
+  // Level-triggered safety net: called when an acting assignment has no run for its current fence or a CANCELLING
+  // assignment has no live/pending run left; Work re-verifies under lock and settles or re-requests idempotently.
+  settleOrphaned(actor: Actor, assignmentId: string, fence: number): Promise<void>;
   // A manager's plan: parts of its assignment given to colleagues -- and the assistants it engaged for them, by name
   // (refused whole, with why).
   delegate(actor: Actor, assignmentId: string, fence: number, units: DelegatedUnit[]): Promise<{ parts: number; engaged: string[] }>;

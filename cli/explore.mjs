@@ -16,6 +16,7 @@
 // Exit 0 = written · 2 = usage, or a file with no charter in it.
 import { existsSync, mkdirSync, readFileSync } from "node:fs";
 import { dirname, join, relative } from "node:path";
+import { command } from "../src/project/command.mjs";
 import { hasCharter, readObservations, writeExplore } from "../src/report/explore.mjs";
 import { REPORT_ROOMS } from "../src/tests-tree.mjs";
 import { createContext } from "../src/run/context.mjs";
@@ -61,4 +62,4 @@ const options = (ctx) => ({
   generated: new Date(ctx.now()).toISOString().slice(0, 16).replace("T", " "),
 });
 
-main();
+command(main);

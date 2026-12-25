@@ -6,8 +6,9 @@
 // happens to its connections. No real AI account: the Claude Code CLI is the harness's fake.
 import assert from "node:assert/strict";
 import { after, before, describe, test } from "node:test";
-import type { AiConnectionsView, Office, Roster, RuntimeConnection } from "@orbit-web/contracts";
-import { startHarness, type Browser, type Harness } from "../../src/testing/harness.js";
+import type { AiConnectionsView, Office, OfficeChangedData, OfficeOperations, Roster, RuntimeConnection } from "@orbit-web/contracts";
+import { EventBus } from "../../src/core/events/event-bus.js";
+import { eventually, startHarness, type Browser, type Harness } from "../../src/testing/harness.js";
 
 const code = (r: { body: unknown }): string | undefined => (r.body as { error?: { code?: string } } | null)?.error?.code;
 const details = (r: { body: unknown }): Record<string, unknown> => ((r.body as { error?: { details?: Record<string, unknown> } } | null)?.error?.details ?? {}) as Record<string, unknown>;
@@ -90,7 +91,11 @@ describe("activating a company: empty, after a usable AI connection, once", () =
     assert.equal(Number((await h.sql("SELECT count(*) AS n FROM workforce.events WHERE account_id = $1 AND type = 'OfficeSetUp'", [accountId]))[0]?.n), 1);
     const roster = (await b.get("/api/office/roster")).body as Roster;
     assert.equal(roster.office?.id, (one.body as Office).id);
-    assert.deepEqual([roster.departments.length, roster.employees.length], [0, 0], "no department, no employee");
+    assert.deepEqual(
+      [roster.departments.length, roster.departments.filter((d) => d.systemKind === null).length, roster.departments.filter((d) => d.systemKind === "SOFTWARE_FACTORY").length, roster.employees.length],
+      [0, 0, 0, 0],
+      "company starts genuinely empty: zero business departments, optional Software Factory not auto-provisioned, zero employees",
+    );
     assert.equal(Number((await h.sql("SELECT count(*) AS n FROM workforce.missions WHERE account_id = $1", [accountId]))[0]?.n), 0, "no mission");
     assert.equal((await h.sql("SELECT account_id FROM workforce.budgets WHERE account_id = $1", [accountId])).length, 1, "the budget is made with the company");
     const policy = await h.sql("SELECT count(*) AS n FROM governance.policy_revisions WHERE account_id = $1 AND state = 'PUBLISHED'", [accountId]);
@@ -100,8 +105,21 @@ describe("activating a company: empty, after a usable AI connection, once", () =
   test("a company once active stays active: a disconnected provider changes readiness, and a retry answers the same company", async () => {
     const [connection] = ((await b.get("/api/connections")).body as AiConnectionsView).connections;
     assert.ok(connection !== undefined);
+    // Readiness is read from the connection, so the office hears of the change: its version moves and `office.changed`
+    // names "connections", and every page that shows who is ready reads it again (0.8.2; before, nothing told it).
+    const told: OfficeChangedData[] = [];
+    const stop = h.app.get(EventBus).subscribe({ stream: "app" }, (e, audience) => {
+      if (e.type === "office.changed" && audience?.kind === "account" && audience.accountId === accountId) told.push(e.data as OfficeChangedData);
+    });
+    const before = ((await b.get("/api/office/operations")).body as OfficeOperations).version;
     const disconnected = await b.send("POST", `/api/connections/${connection.id}/disconnect`, {});
     assert.equal(disconnected.status, 200, JSON.stringify(disconnected.body));
+    try {
+      await eventually(() => told, (t) => t.some((d) => d.areas.includes("connections") && d.version > before), 5_000);
+    } finally {
+      stop();
+    }
+    assert.ok(((await b.get("/api/office/operations")).body as OfficeOperations).version > before, "the office's version moved");
     const view = (await b.get("/api/connections")).body as AiConnectionsView;
     assert.equal(view.activation.ready, false, "nothing could activate a company now");
     const again = await b.send("POST", "/api/office/setup", { name: "Another name" });

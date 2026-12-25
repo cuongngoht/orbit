@@ -4,6 +4,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { Refused } from "../src/errors.mjs";
+import { architectureContext } from "../src/architecture/context.mjs";
+import { learnContext } from "../src/learn/context.mjs";
 import { insideRepo, machineContext } from "../src/store/context.mjs";
 import { STORE_LAYOUT as LAYOUT, STORE_FILE } from "../src/project/paths.mjs";
 import { explicitProjectPaths } from "../src/project/repository.mjs";
@@ -46,5 +48,19 @@ test("store validation follows symlinks and refuses a file used as a directory",
   assert.throws(() => explicitProjectPaths(join(base, "ui-tests"), { ORBIT_STORE_DIR: join(base, "link") }), /inside the repository/);
   writeFileSync(join(base, "file"), "not a directory");
   assert.throws(() => machineContext({ ...ctx, project: explicitProjectPaths(join(base, "ui-tests"), { ORBIT_STORE_DIR: join(base, "file") }) }).prepare(), (e) => e instanceof Refused && /cannot be written|not a directory|ENOTDIR/.test(e.message));
+  rmSync(base, { recursive: true, force: true });
+});
+
+// A lesson and a fact are written in a turn, and a turn begins by making a folder: what a store that cannot be written to
+// says of itself has to come before that, or a command ends in a stack trace.
+test("whoever writes a lesson or a fact where no store can be is told so by the store, before any turn is taken", () => {
+  const base = mkdtempSync(join(tmpdir(), "orbit-closed-"));
+  writeFileSync(join(base, "file"), "not a directory");
+  const ctx = { config: { name: "Acme", origin: "https://acme.test", frontend: { roots: [] } }, project: { root: base, ...explicitProjectPaths(join(base, "ui-tests"), { ORBIT_STORE_DIR: join(base, "file") }) } };
+  const { learn } = learnContext(ctx, {});
+  const { arch } = architectureContext(ctx, {}, { source: {} });
+  for (const writes of [() => learn.transact(() => {}), () => arch.transact(() => {}), () => arch.saveAll([{ id: "arch-module-00000000" }])]) {
+    assert.throws(writes, (e) => e instanceof Refused && /cannot be written to$/.test(e.message));
+  }
   rmSync(base, { recursive: true, force: true });
 });

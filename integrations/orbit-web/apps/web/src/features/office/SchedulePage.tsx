@@ -7,7 +7,6 @@ import { Add16Regular, CalendarClock20Regular, Pause16Regular, Play16Regular } f
 import { ScheduleIcon } from "../../components/SectionIcons";
 import {
   ASSIGNMENT_STATE_TEXT,
-  DELIVERY_STATE_TEXT,
   MISSED_POLICIES,
   SCHEDULE_KINDS,
   checkCreateSchedule,
@@ -30,6 +29,7 @@ import { useResource } from "../../hooks/useResource";
 import { t as tr, useI18n, type MessageKey } from "../../i18n";
 import { errorText } from "../../services/api";
 import { NOT_SERVED, office, unlessNotServed, useOfficeRead } from "./api";
+import { DELIVERY_STATE_KEYS } from "./deliveryWords";
 import { AsOf, EmployeeAvatar, EmptyState, ProblemBar, useAction, useOfficeStyles } from "./parts";
 
 type Go = (page: OfficePage, item?: string | null, tab?: string | null) => void;
@@ -100,7 +100,8 @@ export function RunLine({ run, timezone }: { run: ScheduleRun; timezone: string 
   );
 }
 
-const deliveryText = (o: OccurrenceView): string => (o.delivery === "none" ? tr("office.schedule.noDelivery") : DELIVERY_STATE_TEXT[o.delivery]);
+// In the words a mission's deliveries say it (deliveryWords.ts): a report is received only with its receiver's receipt.
+const deliveryText = (o: OccurrenceView): string => (o.delivery === "none" ? tr("office.schedule.noDelivery") : tr(DELIVERY_STATE_KEYS[o.delivery]));
 
 function Occurrences({ schedule, go }: { schedule: ScheduleView; go: Go }) {
   const { t } = useI18n();
@@ -202,6 +203,7 @@ function ScheduleItem({ s: schedule, go, onChanged, onLoadLatest }: { s: Schedul
           {t("office.schedule.lastPeriod", { key: schedule.lastOccurrence.periodKey, delivery: deliveryText(schedule.lastOccurrence) })}
         </Text>
       )}
+      {schedule.failures > 0 && <Failing schedule={schedule} />}
       <ProblemBar problem={act.problem} onLoadLatest={onLoadLatest} />
       {showing && (
         <div className={st.occurrencesWrap}>
@@ -210,6 +212,21 @@ function ScheduleItem({ s: schedule, go, onChanged, onLoadLatest }: { s: Schedul
         </div>
       )}
     </li>
+  );
+}
+
+// A schedule whose runs fail is set aside and tried again later (0.8.2): said with the error the API kept and when it
+// is tried again -- every other schedule runs meanwhile.
+function Failing({ schedule }: { schedule: ScheduleView }) {
+  const { t } = useI18n();
+  const error = schedule.lastError ?? t("office.schedule.failingUnknown");
+  const failed = schedule.failures === 1 ? t("office.schedule.failingOne", { error }) : t("office.schedule.failingMany", { count: schedule.failures, error });
+  return (
+    <MessageBar intent="warning" layout="multiline">
+      <MessageBarBody>
+        {failed} {schedule.retryAt !== null && schedule.state === "active" ? t("office.schedule.retryAt", { retry: utc(schedule.retryAt) }) : null}
+      </MessageBarBody>
+    </MessageBar>
   );
 }
 
@@ -459,7 +476,7 @@ export function SchedulePage({ go, account }: { go: Go; account: AuthAccount | n
   return (
     <div className={o.page}>
       <div className={o.between}>
-        <AsOf at={list.loadedAt} />
+        <AsOf at={list.loadedAt} refreshError={list.refreshError} />
         {!creating && (
           <Button className={o.touch} appearance="primary" icon={<Add16Regular />} onClick={() => setCreating(true)}>
             {t("office.schedule.newTitle")}

@@ -1,7 +1,7 @@
 // SETTINGS → MCP SERVERS: the account's knowledge bases and other remote MCP servers (Streamable HTTP) its employees may
-// ask -- each turned on per employee on its Access page. Orbit Web connects, with the sign-in given here: a token is typed
-// once and never shown again, and it never enters an employee's sandbox. Employees are offered only the tools allowed
-// here: one its server marks read-only is allowed when the server is added, any other only once a person checks it.
+// ask -- open to employees by default and narrowed on the Access page. Orbit Web connects, with the sign-in given here:
+// a token is typed once and never shown again, and it never enters an employee's sandbox. Employees are offered only the
+// tools allowed here: all discovered tools are allowed on first read until a person unchecks them.
 import { Badge, Button, Checkbox, Field, Input, Link, MessageBar, MessageBarBody, Radio, RadioGroup, Spinner, Text, makeStyles, shorthands, tokens } from "@fluentui/react-components";
 import { ArrowClockwise16Regular, Delete16Regular } from "@fluentui/react-icons";
 import { MCP_AUTH_KINDS, MCP_AUTH_LABELS, type McpAuthKind, type McpServerList, type McpServerView } from "@orbit-web/contracts";

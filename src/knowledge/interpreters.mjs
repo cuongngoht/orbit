@@ -16,11 +16,12 @@
 // own answer, and anything it returns that does not hold to the contract is
 // dropped with a reason rather than trusted.
 import { CAPABILITY_ID } from "../capability/contract-v1.mjs";
+import { ownFirst } from "../portable.mjs";
 import { quote } from "../quote.mjs";
 import { scrub } from "../scrub.mjs";
 import { merged } from "./applies.mjs";
 import { isObject } from "./model.mjs";
-import { weaker } from "./vocab.mjs";
+import { isCarried, weaker } from "./vocab.mjs";
 
 export const MAX_INTERPRETED_NEEDS = 12;
 export const MAX_NOTES = 8;
@@ -29,7 +30,7 @@ export const MAX_NOTES = 8;
 // derives is only as strong as the weakest claim it cites.
 export function interpreted(parts, claims, ask, info) {
   const results = parts.interpreters().map((i) => guarded(i, claims.filter((c) => i.understands.includes(c.relation)), ask, info));
-  return { needs: results.flatMap((r) => r.needs).slice(0, MAX_INTERPRETED_NEEDS), notes: results.flatMap((r) => r.notes).slice(0, MAX_NOTES), problems: results.flatMap((r) => r.problems), understood: results.filter((r) => r.handed).map((r) => r.id) };
+  return { needs: ownFirst(results.flatMap((r) => r.needs), isCarried).slice(0, MAX_INTERPRETED_NEEDS), notes: results.flatMap((r) => r.notes).slice(0, MAX_NOTES), problems: results.flatMap((r) => r.problems), understood: results.filter((r) => r.handed).map((r) => r.id) };
 }
 
 function guarded(interpreter, handed, ask, info) {
@@ -41,7 +42,7 @@ function guarded(interpreter, handed, ask, info) {
 const frozen = (claims) => Object.freeze(claims.map((c) => Object.freeze({ ...c, context: Object.freeze({ ...c.context }), evidence: Object.freeze([...(c.evidence ?? [])]) })));
 
 function checked(interpreter, out, handed, info) {
-  const given = new Set(handed.map((c) => c.id));
+  const given = new Map(handed.map((c, at) => [c.id, at]));
   const judged = (Array.isArray(out?.needs) ? out.needs : []).map((n) => needOf(interpreter, n, { given, handed, info }));
   const notes = (Array.isArray(out?.notes) ? out.notes : []).slice(0, MAX_NOTES).map((n) => `${interpreter.id}: ${quote(scrub(String(n)), 200)}`);
   return { needs: judged.filter((j) => j.need).map((j) => j.need), notes, problems: judged.filter((j) => j.why).map((j) => j.why) };
@@ -58,7 +59,7 @@ function needOf(interpreter, raw, world) {
 }
 
 function shapedNeed(interpreter, raw, capability, because, world) {
-  const cited = world.handed.filter((c) => because.includes(c.id));
+  const cited = [...new Set(because)].map((id) => world.given.get(id)).sort((a, b) => a - b).map((at) => world.handed[at]);
   const context = cited.reduce((ctx, c) => (ctx ? merged(ctx, c.context) : null), {});
   const tier = cited.map((c) => world.info.get(c.id)?.tier ?? "inference").reduce(weaker, "rule");
   return { capability, proves: provesOf(raw?.proves, cited[0]), context: context ?? {}, conditional: cited.some((c) => world.info.get(c.id)?.grade === "conditional"), tier, because, session: cited.some((c) => c.layer === "session"), by: interpreter.id };

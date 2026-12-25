@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
-import { Blocked, EXIT, Refused } from "../src/run/errors.mjs";
+import { Blocked, EXIT, Refused, outcomeOf } from "../src/run/errors.mjs";
 import { createDrafts } from "../src/draft/index.mjs";
 import { draftPlans } from "../src/draft/plans.mjs";
 import { errors } from "../src/qa/finding.mjs";
@@ -40,7 +40,8 @@ function help() {
   console.log("Commands: list, show <id>, discard <id>, promote <id>, promote --all, write — each covers draft cases and draft plans (an id is unique across both)");
 }
 
-function stopped(e) {
+function stopped(error) {
+  const e = outcomeOf(error);
   if (e instanceof Refused) return exitWith("REFUSED", e.message);
   if (e instanceof Blocked) return exitWith("BLOCKED", `BLOCKED: ${e.message}`);
   throw e;

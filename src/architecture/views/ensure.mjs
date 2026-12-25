@@ -15,6 +15,8 @@ import { capabilitiesOf } from "../../qa/capability.mjs";
 import { decide } from "../ensure.mjs";
 import { ensureFacts } from "../facts.mjs";
 import { layerFacts, look } from "../capability.mjs";
+import { verifiedAgainstSource } from "../model.mjs";
+import { MANY, listed, ownFirst } from "../../portable.mjs";
 import { CONFIG_FILE } from "../../project/config.mjs";
 import { basename } from "node:path";
 import { out } from "../../query/format.mjs";
@@ -37,30 +39,38 @@ function carried(ctx, facts, decision, args) {
 }
 
 // What is already known that bears on the question, before any scanning. This is
-// the answer in the common case, and it is printed first for that reason.
+// the answer in the common case, and it is printed first for that reason -- what
+// was read here before what a package brought, since only so much is shown.
 function known(ctx, facts, decision) {
-  const relevant = facts.facts.filter((f) => f.kind === "capability").slice(0, 8);
+  const relevant = ownFirst(facts.facts.filter((f) => f.kind === "capability")).slice(0, 8);
   if (!relevant.length) return;
   out("relevant knowledge:");
   for (const f of relevant) out(`  ${marked(f)}${f.statement}`);
 }
 
-// A fact nobody checked against the code is MARKED, never hidden -- the habit
-// src/learn/recall.mjs keeps for a stale lesson, for the same reason.
-const marked = (f) => (f.source === "claude-memory" || f.source === "human-declared-memory" ? "[unverified] " : "");
+// A fact nobody here checked against the code is MARKED, never hidden -- the habit
+// src/learn/recall.mjs keeps for a stale lesson, for the same reason. Asked of the
+// source's own row, so a source added to the table is marked from its first day.
+const marked = (f) => (verifiedAgainstSource(f) ? "" : "[unverified] ");
 
 function performed(ctx, facts, decision, args) {
   const opts = { scopes: facts.moved, layerTools: capabilitiesOf(ctx.config) };
   const done = scan(ctx, decision, opts);
   const extra = capabilityFacts(ctx, facts, done, opts);
   reported(decision, done, extra.facts);
-  written(ctx, decision, folded(done, extra), extra.facts, args);
+  written(ctx, decision, folded(done, extra, lookedOver(facts, decision)), extra.facts);
 }
 
 // A capability fact's scopes have to reach the state file too, or the next call
 // finds a scope nothing recorded, calls it unknown, and rescans forever. That
 // was a real bug: asking the same capability question twice scanned twice.
-const folded = (done, extra) => ({ ...done, scopes: { ...done.scopes, ...extra.scopes } });
+const folded = (done, extra, over) => ({ ...done, scopes: { ...over, ...done.scopes, ...extra.scopes } });
+
+// So does a path only a package's facts cite (0.7.0), once this look has been over it, whatever it found there to write
+// down: those facts stay dated by what THEY were read from, and the next call has nothing to go back for.
+const OVER = { all: (facts) => facts.theirs, scopes: (facts) => ((moved) => facts.theirs.filter((s) => moved.has(s)))(new Set(facts.moved)) };
+
+const lookedOver = (facts, decision) => Object.fromEntries((OVER[decision.scan]?.(facts) ?? []).map((s) => [s, facts.scopes[s]]));
 
 // The capability question is answered from the same listing the scan just read,
 // so asking it costs nothing extra -- and a `layer:` fact per verification layer
@@ -93,18 +103,18 @@ function configPath(ctx, files) {
 function reported(decision, done, extra) {
   out(`\nscan:\n  ${done.analysers.join(", ") || "nothing"} · ${done.facts.length + extra.length} fact(s)`);
   for (const f of extra) out(`  ${f.confidence.padEnd(8)} ${f.statement}`);
-  if (decision.skipped.length) out(`  skipped: ${decision.skipped.join(", ")} moved and ${decision.skipped.length === 1 ? "was" : "were"} not re-read`);
+  if (decision.skipped.length) out(`  skipped: ${listed(decision.skipped, MANY)} moved and ${decision.skipped.length === 1 ? "was" : "were"} not re-read`);
   for (const u of done.unknowns.slice(0, 6)) out(`  could not tell: ${u}`);
 }
 
-function written(ctx, decision, done, extra, args) {
+function written(ctx, decision, done, extra) {
   if (!decision.writes) return void out(`\n--dry: ${done.facts.length + extra.length} fact(s) would be recorded — nothing written`);
   saved(ctx, [...done.facts, ...extra]);
   stateInto(ctx, done);
   out(`\n${done.facts.length + extra.length} fact(s) recorded · \`architecture facts\` lists them`);
 }
 
-const saved = (ctx, facts) => facts.forEach((f) => ctx.arch.save(f));
+const saved = (ctx, facts) => ctx.arch.saveAll(facts);
 
 function stateInto(ctx, done) {
   const was = ctx.arch.model().model ?? ctx.arch.emptyModel(ctx.now?.() ?? new Date().toISOString());

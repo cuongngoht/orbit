@@ -1,0 +1,35 @@
+[
+  {
+    "id": "aria-hidden-focus",
+    "impact": "serious",
+    "help": "ARIA hidden element must not be focusable or contain focusable elements",
+    "nodes": 2,
+    "targets": [
+      "i:nth-child(1)",
+      "i:nth-child(5)"
+    ]
+  },
+  {
+    "id": "color-contrast",
+    "impact": "serious",
+    "help": "Elements must meet minimum color contrast ratio thresholds",
+    "nodes": 4,
+    "targets": [
+      "div[role=\"presentation\"] > .___1mv1gbp.fnsq08h.fcpl73t",
+      "nav > .___5ix16l0.fbtff6s.f1gbmcue > .___1mv1gbp.fnsq08h.fcpl73t",
+      "li",
+      "#avatar-_r_5___initials"
+    ]
+  },
+  {
+    "id": "label-content-name-mismatch",
+    "impact": "serious",
+    "help": "Elements must have their visible text as part of their accessible name",
+    "nodes": 3,
+    "targets": [
+      "#menu_r_4_",
+      ".___1a0a8hx",
+      "#menu_r_b_"
+    ]
+  }
+]

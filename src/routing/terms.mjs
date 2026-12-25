@@ -14,25 +14,47 @@ export const GRAM_LIMIT = 3;
 
 const TERM = /\.?[\p{L}\p{N}][\p{L}\p{N}.#+_-]*/gu;
 
-export function termsOf(text) {
-  const found = String(text ?? "").slice(0, TEXT_LIMIT).normalize("NFC").toLowerCase().match(TERM) ?? [];
-  return found.map((t) => t.replace(/[._-]+$/, "")).filter(Boolean);
+// Each term, and whether it is a hidden name inside a path: `~/.orbit` is a place, where `.orbit` on its own may be a kind
+// of file.
+function readIn(text) {
+  const from = String(text ?? "").slice(0, TEXT_LIMIT).normalize("NFC").toLowerCase();
+  return [...from.matchAll(TERM)].map((m) => ({ term: m[0].replace(/[._-]+$/, ""), hidden: m[0].startsWith(".") && "/\\".includes(from[m.index - 1] ?? " ") }));
 }
+
+export const termsOf = (text) => readIn(text).map((t) => t.term);
+
+// A FILE is named by what somebody called it, which no table can list, and by its KIND, which one can (0.7.0): a cue
+// written `*.orbit` is any term that ends so and has a name before it, so the folder `~/.orbit` is no file of that kind.
+// Only a cue with the star asks for a kind: `api.example.net` stays a host, and never says the `.net` a technology's own
+// signal means.
+const KIND = /(?<=.)\.[\p{L}\p{N}]+$/u;
+const STARRED = /^\*\.[\p{L}\p{N}]+$/u;
+
+const kindOf = (term) => (term.match(KIND) ?? []).map((ext) => `*${ext}`);
 
 // How a table entry is spelled once normalised -- the same reduction, so a cue
 // written "Pull Request" matches a prompt that says "pull request".
-export const keyOf = (phrase) => termsOf(phrase).join(" ");
+export const keyOf = (phrase) => (STARRED.test(phrase) ? phrase.toLowerCase() : termsOf(phrase).join(" "));
 
+// Every gram, and the terms it begins at (0.7.0): most tables ask only whether one is there, and a verb's row asks whether
+// it stands before what it acts on.
 export function gramsOf(text) {
-  const terms = termsOf(text);
-  const grams = new Set();
-  terms.forEach((_, at) => added(grams, terms, at));
+  const terms = readIn(text);
+  const grams = new Map();
+  terms.forEach(({ term }, at) => [...kindOf(term), ...runsAt(terms, at)].forEach((gram) => noted(grams, gram, at)));
   return grams;
 }
 
-function added(grams, terms, at) {
-  for (let n = 1; n <= GRAM_LIMIT && at + n <= terms.length; n++) grams.add(terms.slice(at, at + n).join(" "));
+// Up to a hidden name, and never with it: "the file ~/.orbit/x.html" says nothing of a "file .orbit".
+function runsAt(terms, at) {
+  const run = terms.slice(at, at + GRAM_LIMIT);
+  const ends = run.findIndex((t, n) => n > 0 && t.hidden);
+  return Array.from({ length: ends < 0 ? run.length : ends }, (_, n) => run.slice(0, n + 1).map((t) => t.term).join(" "));
 }
+
+const noted = (grams, gram, at) => (grams.has(gram) ? grams.get(gram).push(at) : grams.set(gram, [at]));
+
+export const placesOf = (grams, phrase) => grams.get(keyOf(phrase)) ?? [];
 
 export const mentions = (grams, phrase) => grams.has(keyOf(phrase));
 

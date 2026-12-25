@@ -255,7 +255,8 @@ Several things about it were wrong at first, and independent readings found most
   `src/knowledge/opportunities.mjs`). Whoever takes something away has examined nothing. So a rollback leaves such a gap as
   it is, and its account names it with the run that settles it, until one has looked again (`foundSince`,
   `src/knowledge/transfer/gaps.mjs`). That run has to know where it did not look: past the bounds of its walk, of its needs
-  or of what it asks about, it closed gaps it had never come to, and leaves them now.
+  or of what it asks about, it closed gaps it had never come to, and leaves them now. Whoever runs what the accounts name
+  is left with the gaps something here implies, and with no other: `test/transfer-gaps.test.mjs`, histories drawn by lot.
   A gap a package told of is still the package's when a run here only finds it again (`origin` on a gap means that its
   reasons are, word for word, what a package said), and goes with it. Reasons two packages gave for one gap are kept until
   the later one is taken back too, though the claims of the earlier are gone by then.

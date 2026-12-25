@@ -192,23 +192,41 @@ Several things about it were wrong at first, and independent readings found most
   from being finished *and* from being taken back, and with it every later import from beginning. Going on still needs the
   plan and the package, because both say what is to be written; going back needs only what was, and the journal is what
   says it.
-- **What is put back is what stood before every import that is gone** (`src/transfer/beneath.mjs`). Two packages from one
-  project hold much the same records, so a later import writes over what an earlier one left. The earlier one, taken back
-  first, has to leave those. Putting them back when the later one goes too would strand them for good, and with them
-  whatever a person had let the earlier one replace. So a rollback looks beneath: where what it would put back is the
-  record of an import that is gone, it puts back what stood before that one. Which of two came first is a number each is
-  given under the lock when it begins, and not a time: a clock is set back between two imports, and then a playbook
-  somebody had edited here, and let a package replace, was not put back. It is held to a model anybody can check, in which
-  a record is a pile of what was written there and a rollback takes its own layer out of it, over histories drawn by lot
-  (`test/transfer-order.test.mjs`).
-- **Nothing there is not the same as changed.** A record an import had put in the place of another could be gone by the
-  time the import was taken back: a file deleted by hand, or empty. It was called changed here and left alone, and what
-  it had replaced stayed in the import's journal, where nobody looks. Putting that back writes over nothing, so it is
-  put back, also where the journal no longer says whether the import had come to the record (`leftAlone`,
-  `src/portable.mjs`; `SETTLED`, `src/transfer/apply.mjs`). Two things are not that. A file that cannot be read is
-  something, and is left as it is. And where a record goes by somebody's word its owner keeps a note of it, and asks
-  that first: a lesson forgotten since stays forgotten, and a playbook's draft that was put back, and has been
-  registered since, stays registered.
+- **What stands after a rollback is what would stand had that import never come** (`src/transfer/beneath.mjs`). Two
+  packages from one project hold much the same records, so a later import writes over what an earlier one left, and
+  somebody here may write between the two. Think of a record as a pile. An import lays a layer on it; what is written
+  here takes the place of what was written here right below it; a rollback takes out its own import's layer, wherever in
+  the pile that lies; and what stands is the top of it. All that is asked of a rollback follows. Imported and taken back
+  at once is as before. Several imports may be taken back in any order, and end the same: an earlier one, taken back
+  first, leaves what a later one has written over it, and goes along when that one goes. What was written here and
+  stands is never touched, and what an import had taken the place of comes back, though never the record of an import
+  that is gone. It was a chain of cases at first, one for each order somebody had met, and every reading of it found
+  another that none was written for: an older draft came back in the place of a newer one, and a word of this machine's
+  was lost for good. Now it is read off the journals, which say who wrote over what, and it is held to that very pile,
+  over histories drawn by lot in which people import, write, delete, register, forget and take back, the last of these
+  cut short as well (`test/transfer-order.test.mjs`).
+- **An order is counted, never timed and never guessed.** Which of two imports came first is a number each is given
+  under the lock when it begins. A clock is set back between two of them, and then a playbook somebody had edited here,
+  and let a package replace, was not put back. When a rollback begins it writes down how many had begun by then, so
+  whether one import was still there when another came is something to read.
+- **Nothing there is not the same as changed, and what was decided here is looked up where it is kept.** The record of
+  an import can be gone by the time that one is taken back: a file deleted by hand, or empty. It was called changed here
+  and left alone, and what it had replaced stayed in the import's journal, where nobody looks. Putting that back writes
+  over nothing, so it is put back (`leftAlone`, `src/portable.mjs`). But a draft that has been registered since, and a
+  lesson that has been forgotten since, leave an empty place too, and there nothing comes back. Which of the two it is
+  was inferred at first, from a time and from whose package a version had come out of, and both were wrong in some
+  order. So an import notes beside each record how far such decisions had come, the number of versions a playbook has
+  been given and how often a lesson was forgotten, and nothing is put back where that has moved. What nobody can tell
+  apart is a file deleted by hand after a rollback was over from one the power took with it: that rollback, run once
+  more, puts the record back.
+- **One at a time.** While an import or a rollback is not over, no other begins: with two of them half done nothing can
+  say which had left a record the way it is, as a database recovers what was cut short before it takes the next. Seeing
+  that and beginning are one turn under the lock, because somebody else began between them when they were two.
+- **What nobody can read is something.** A damaged file is left as it is by every strategy and every rollback, and
+  named, and it stops nothing that is not about it. The commands about gaps refuse a room one damaged file is in, and so
+  every transfer did, a rollback that had never touched a gap among them; now a transfer reads what can be read
+  (`legible`, `src/knowledge/store.mjs`). Knowledge and engineering are the exception to the first half: their rooms put
+  such a file right from their own journal before anything else is done with that record, whoever is about to do it.
 - **What was read off an import goes with it.** Asking a question here writes down the gaps it finds, and one found off a
   package's claims stayed when they were taken back: open for good, for a reason nobody could look up, about subjects no
   claim was left to name. Two rules answer it. A gap a package told of is still the package's when a run here only finds

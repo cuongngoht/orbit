@@ -355,7 +355,8 @@ by then. (Stopped for a minute or longer in the very instant between asking and 
 record; [the decision](adr/0066-what-a-project-learned-travels-and-what-a-machine-or-a-person-decided-stays.md#one-order-lets-it-be-finished-or-taken-back)
 says why no more can be promised.)
 
-Until one of the two is done, no other import starts, and `list`, `export` and `inspect` say UNFINISHED beside what they
+Until one of the two is done, no other import starts and no other one is taken back: with two of them half done, nothing
+could say which had left a record the way it is. And `list`, `export` and `inspect` say UNFINISHED beside what they
 count: some of its records may be among these and some not, so a file made then may hold half of what it brought.
 Importing the very same file again finishes it too, and is the way where the import's own copy of the package is gone.
 **Taking it back takes its journal and nothing else**: so where its plan or its copy is damaged, `rollback` is still a
@@ -374,16 +375,20 @@ run that rollback again, and it takes them out.
 forgotten since stays as they left it, no session is counted, no playbook gets another version, and no second transfer is
 begun.
 
-**A rollback** takes back each record that is still exactly as the import left it. A record that somebody changed, a
-claim that a session here has since confirmed and a playbook that was registered since are **kept, and named**. It puts
-back what a `replace` or a refresh had replaced, also where nothing stands in its place any more; but a lesson somebody
-has forgotten since stays forgotten, and a file nobody can read is left as it is, and named. And where a session here
-has since read a gap off a claim that goes, that gap closes with it (`stale`), unless a claim of yours implies it too or
-a person has decided about it.
+**A rollback** leaves each record as it would be if that import had never come. What is still as the import left it
+goes, and what a `replace` or a refresh had taken the place of comes back, also where nothing stands there any more.
+What somebody here has written or decided since is **kept, and named**: a record that was changed, a claim that a
+session here has since confirmed. A playbook that was registered since stays registered and a lesson that was forgotten
+since stays forgotten: nothing is put back beside them. And where a session here has since read a gap off a claim that
+goes, that gap closes with it (`stale`), unless a claim of yours implies it too or a person has decided about it.
 
-Two imports can be taken back in **either order**. The later one wrote over some of what the earlier one brought, so the
-earlier one, taken back first, has to leave those. They go when the later one does (its account says so under ALONG), and
-what stands then is what stood before the earlier one.
+A file nobody can read is left as it is, and named. Of a claim or an engineering fact, though, its room keeps a journal,
+and puts such a file right from that before the rollback comes to it, as it does whenever something is recorded about
+it. What the file held is then in the `.bak` beside it.
+
+Imports can be taken back in **any order**. Where a later one has written over what an earlier one brought, the earlier
+one, taken back first, leaves that to it, and says so (WRITTEN OVER). It goes when the later one does (whose account
+says so under ALONG), and what stands then is what stood before the earlier one.
 
 You have only the file, and not the `trf-…`? `inspect <file>` says under BEFORE which imports brought it in here, when,
 and whether they still stand.
@@ -514,7 +519,7 @@ A refusal says what is wrong, writes nothing, and where there is a way on it end
 | *only a person can say that it is* · *only a person decides that* | an identity, or `--strategy=replace` | a person runs the printed line in a terminal of their own |
 | *--human needs a terminal a person is typing in* | an agent's shell has none, and neither has a pipe | the same |
 | *what an import would do here is not what that preview said* | something moved between the preview and the apply | preview again, and read what changed |
-| *an import that is not finished, and nothing else is brought in until it is over* | an earlier import was cut short, or another session is at it now | look at it twice with `status <trf-…>`: where what it WROTE grows, wait. Otherwise finish it or take it back: both lines are printed |
+| *not finished, and nothing else is brought in or taken back until it is over* | an earlier import, or taking one back, was cut short, or another session is at it now | look at it twice with `status <trf-…>`: where its counts grow, wait. Otherwise run a line it prints: it finishes that one, or takes it back |
 | *the package is not whole* · *not written the way Orbit writes one* | the file changed after it was made: a hand, an editor, a bad copy | copy it again, or export again. A package cannot be repaired by hand |
 | *not valid JSON* · *not valid UTF-8 text* · *not an Orbit transfer package* | it is something else, or half of one | check that the copy finished |
 | *this engine cannot read this package* · *does not read what the package holds* | a newer Orbit made it | update Orbit here, or ask for the categories it can read with `--only` |
@@ -524,6 +529,8 @@ A refusal says what is wrong, writes nothing, and where there is a way on it end
 | *that place is inside a repository* · *something else is already there* · *no place to write a package* | `--output` | name a folder outside every repository |
 | *there is no room left on the disk* · *a sandbox or the file's permissions refuse it* · *cannot be written here* | the machine refused it, not Orbit (exit 3). Of a file in Orbit's store: it belongs to somebody else, most often because something once ran under `sudo` | see to that, and run the line it prints if it prints one: without one, nothing was begun |
 | *there is not room for all of it* | the project would hold more claims or gaps than one project may | import part of it with `--only` |
+| *is not a gap this engine can read* · *is not in the shape this tool writes* (DAMAGED) | one file of Orbit's store was cut short, or changed by hand | for a transfer, nothing: that record stays out of it, whatever the strategy, and everything else goes on. Another command may refuse until the file is right; where there is a `.bak` beside it, that holds what was there before |
+| *state file is not a JSON object* · *state was written by schema …* · *Unsupported generated-playbook registry schema* | the file a room keeps its own account in is damaged, or a newer Orbit wrote it | leave that room out with `--only=`, or put the `.bak` beside the file in its place |
 | *is missing or damaged, so it cannot be finished* | the plan of an unfinished import was changed or lost | `rollback <trf-…>` takes back what came of it, and then the file can be imported again |
 | *the package it was bringing in is gone from here* | its copy of the package was removed, or its journal was restored from a copy that was cut short | import the very same file again: that finishes it, and a rollback then takes back all of it. Without the file, a rollback takes back what can still be told for the import's |
 | *nothing left of this import shows whether it wrote what stands there* | a rollback without its plan or its copy of the package, for records its journal does not account for | they are left as they are, marked as the other machine's word |

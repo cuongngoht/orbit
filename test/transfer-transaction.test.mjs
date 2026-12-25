@@ -153,8 +153,8 @@ for (const strategy of ["preserve-local", "merge", "replace"]) {
     const disk = copyOf(before);
     const run = bring(disk);
     for (const [category, records] of outcomesOf(run.fold)) {
-      const wrote = [...records.values()].filter((o) => o.after).map((o) => o.id);
-      assert.ok(wrote.length, category);
+      const wrote = [...records.values()].filter((o) => o.after && !o.found).map((o) => o.id);
+      assert.ok(wrote.length || (category === "skills" && strategy !== "replace"), category);
       for (const { id, image } of by(ownersOn(disk), category).images(wrote)) assert.ok(JSON.stringify(image).includes(run.by.package), `${category} ${id}`);
     }
   });
@@ -191,7 +191,7 @@ test("33, 35: a gap read here off an import's claims closes when they are taken 
   carriedOut(whole, packageOf(ownersOn(before), LATER), "preserve-local");
   const claims = (io) => ownersOn(io).know.all().map((c) => c.id);
   const [first, second] = [[before, alone], [whole, before]].map(([after, was]) => claims(after).filter((id) => !claims(was).includes(id)));
-  assert.deepEqual([first.length, second.length], [1, 2], "each import brought claims of its own");
+  assert.deepEqual([first.length, second.length], [2, 2], "each import brought claims of its own");
   readOff(whole, [...second, ...first]);
   const back = (io) => takenBack(io, newestOf(whole, before));
   const left = (io) => ((doc) => [doc.state, doc.needs.flatMap((n) => n.because)])(ownersOn(io).know.opportunity(opportunityId(LEDGER)));
@@ -333,9 +333,9 @@ test("a limit an owner has is known before the first write: nothing of an import
   const disk = diskOf();
   const owners = ownersOn(disk);
   const doc = packageOf(owners, LATER);
-  const full = owners.providers.map((p) => (p.category === "knowledge" ? { ...p, bound: () => ({ most: 3, held: 1 }) } : p));
+  const full = owners.providers.map((p) => (p.category === "knowledge" ? { ...p, bound: () => ({ most: 4, held: 1 }) } : p));
   const dying = processOn(disk);
-  assert.throws(() => importedBy(ownersOn(dying.io).t, full, bringing(full, doc)), (e) => e.code === "NO_ROOM" && /holds 1 of at most 3, and this adds 4/.test(e.message));
+  assert.throws(() => importedBy(ownersOn(dying.io).t, full, bringing(full, doc)), (e) => e.code === "NO_ROOM" && /holds 1 of at most 4, and this adds 5/.test(e.message));
   assert.deepEqual([[...disk.files.keys()], [...disk.dirs], ownersOn(disk).t.list()], [[], [], []], "not so much as a folder is made to find that out");
 });
 
@@ -419,7 +419,7 @@ test("36: what changed here after an import is this machine's, and taking the im
   meddled(disk);
   const here = stands(disk);
   const back = takenBack(disk, run.id);
-  const stayed = [...outcomesOf(back.fold)].flatMap(([category, m]) => [...m].filter(([, o]) => o.after && !o.reverted).map(([, o]) => [category, o.stayed]));
+  const stayed = [...outcomesOf(back.fold)].flatMap(([category, m]) => [...m].filter(([, o]) => o.after && !o.found && !o.reverted).map(([, o]) => [category, o.stayed]));
   assert.deepEqual(stayed.map(([category]) => category).sort(), ["architecture", "gaps", "knowledge", "skills"]);
   assert.equal(stayed.every(([, says]) => /changed here after the import/.test(says)), true, JSON.stringify(stayed));
   assert.deepEqual(mine(stands(disk)), mine(here));

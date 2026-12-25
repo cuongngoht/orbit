@@ -719,7 +719,7 @@ export const arrivingDraft = (d) => ({ files: [{ name: MANIFEST, text: json({ ..
 // left beneath it, mark: what `givenOut` answered before it } -> { id, reverted } | { id, kept }
 export const putBackDraft = (store, id, s, still) => locked(store, () => takenBack(store, draftOf(store, id), { id, ...s }), still);
 
-const REGISTERED_SINCE = "it was registered here since, so what becomes of it is a person's to say in Orbit Control";
+export const REGISTERED_SINCE = "it was registered here since, so what becomes of it is a person's to say in Orbit Control";
 
 // A draft goes by being registered, or staged as the next version, and by nothing else Orbit does. So where none stands and
 // another version has been given out since, that is what became of it, or of the one it stood in the place of. One that

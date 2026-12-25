@@ -15,7 +15,7 @@
 // (lifecycle.mjs importDraft, policy.mjs activationOf).
 import { Refused } from "../errors.mjs";
 import { MANY, breaks, imagesOf, listed, present, remembered, revisionOf } from "../portable.mjs";
-import { arrivingDraft, draftOf, givenOut, idFor, importDraft, keptOf, listOf, pinned, putBackDraft, puttable, registeredAt, settleDrafts } from "./lifecycle.mjs";
+import { REGISTERED_SINCE, arrivingDraft, draftOf, givenOut, idFor, importDraft, keptOf, listOf, pinned, putBackDraft, puttable, registeredAt, settleDrafts } from "./lifecycle.mjs";
 import { CAPABILITY, FIELDS, STAMPED, arrivedIn, manifestFindings } from "./manifest.mjs";
 import { readinessOf, unmetOf } from "./readiness.mjs";
 import { digestOf, filesIn } from "./store.mjs";
@@ -253,7 +253,7 @@ const arriving = (c) => ({
   recover: () => settleDrafts(c.store),
   images: (ids) => (settleDrafts(c.store), imagesOf(ids, (id) => draftOf(c.store, id))),
   verify: (steps, by) => steps.map((s) => ((now) => ({ id: s.id, revision: now, stands: now === revisionOf(arrived(s.value, by.package)) }))(revisionOf(draftOf(c.store, s.id)))),
-  decided: (ids) => ids.map((id) => ({ id, mark: givenOut(c.store, id) })),
+  decided: (ids) => ids.map((id) => ({ id, mark: givenOut(c.store, id), says: REGISTERED_SINCE })),
   revert: (steps, by) => steps.map((s) => putBackDraft(c.store, s.id, s, by.still)),
   report: (ids) => ids.map((id) => reported(c, id)).filter(Boolean),
 });
@@ -273,6 +273,9 @@ function offeredIn(entries, doc) {
   const offered = new Map([...offers(doc?.categories?.skills?.entries ?? [], false), ...offers(entries, true)]);
   return (id) => (cap) => ((other) => (other && other.id !== id ? other : null))(offered.get(cap));
 }
+
+// Whether what stands as the draft is another, whatever is registered: only of the draft does an import say anything.
+const isAnother = (x) => x.draft !== null && x.here.digest !== x.digest;
 
 // Everything about one of them that decides what it is here.
 function factsOf(c, e, w) {
@@ -307,7 +310,7 @@ const WEIGHED = [
 function rowOf(c, e, w) {
   const x = factsOf(c, e, w);
   const weighed = WEIGHED.find((r) => r.when(x));
-  return { id: e.id, state: weighed.state, says: weighed.says(x), before: revisionOf(x.draft), registered: registeredAt(c.store, e.id), draft: x.draft !== null, imported: x.here?.imported === true, holds: x.found.length === 0, stood: e.origin.stood ?? null, readiness: x.readiness };
+  return { id: e.id, state: weighed.state, says: weighed.says(x), before: revisionOf(x.draft), elsewhere: isAnother(x), registered: registeredAt(c.store, e.id), draft: x.draft !== null, imported: x.here?.imported === true, holds: x.found.length === 0, stood: e.origin.stood ?? null, readiness: x.readiness };
 }
 
 // What this room will not do about one, and why. Nothing any strategy asks for touches a playbook that is registered.

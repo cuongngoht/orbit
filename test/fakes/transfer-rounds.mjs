@@ -10,6 +10,7 @@ import { claimId } from "../../src/knowledge/model.mjs";
 import { replayed } from "../../src/knowledge/replay.mjs";
 import { makeLesson } from "../../src/learn/lesson.mjs";
 import { promote } from "../../src/learn/promote.mjs";
+import { accountOf } from "../../src/transfer/account.mjs";
 import { importedBy, takenBackBy } from "../../src/transfer/apply.mjs";
 import { outcomesOf, stageOf } from "../../src/transfer/journal.mjs";
 import { GOOD, manifestFor } from "./playbook.mjs";
@@ -34,9 +35,27 @@ const told = (statement, over = {}) => ({ kind: "said", family: "notes", topic: 
 
 export const playbook = (n) => ({ manifest: { ...manifestFor(), engine: ">=0.6.0" }, files: [{ name: "SKILL.md", text: GOOD.replace("Never mark a row", `Never (${n}) mark a row`) }] });
 
+// The same one, for something else.
+const [ONE, ANOTHER] = ["release-checklist-verification", "release-notes-verification"];
+
+function another({ manifest, files }) {
+  return { manifest: { ...manifest, id: ANOTHER, provides: ["release.notes.verification"] }, files: files.map(({ name, text }) => ({ name, text: text.replaceAll(ONE, ANOTHER) })) };
+}
+
 export const by = (owners, category) => owners.providers.find((p) => p.category === category);
 
 const readFrom = (owners, value) => ({ scopes: Object.fromEntries([...(value.scope ?? value.evidence)].map((s) => [s, owners.source.fingerprints([s])[s].hash])) });
+
+// What either of two imports brings, word for word: it is here when the later one comes, and that one writes nothing of it.
+const BOTH = [
+  ["architecture", { ...module("orders", "An order is placed here and nowhere else"), key: "src/orders/place.mjs" }, readFrom],
+  ["knowledge", claim({ object: "order.numbered" }), readFrom],
+  ["gaps", { ...gap([claimId(claim({ object: "order.numbered" }))]), capability: "ledger.view.read" }],
+  ["skills", another(playbook(1)), () => ({ version: "1.0.0" })],
+  ["vocabulary", { id: "follows", role: "observation", cardinality: "many", doc: "what comes after it" }],
+  ["engineering", practice("names-say-what", "A function is named for what it gives"), readFrom],
+  ["lessons", told("Close the ledger last")],
+];
 
 const EARLIER = [
   ["architecture", module("stock", "Stock is kept here, an earlier reading"), () => ({ scopes: { "src/stock": HASH } })],
@@ -46,6 +65,7 @@ const EARLIER = [
   ["vocabulary", { id: "guards", role: "observation", cardinality: "one", doc: "an earlier meaning" }],
   ["engineering", practice("one-operation-one-file", "Each operation is a file, an earlier reading"), () => ({ scopes: { "src/orders": HASH } })],
   ["lessons", told("Seed the ledger first", { notWhen: ["an earlier word"] }), () => ({ commit: "1234567" })],
+  ...BOTH,
 ];
 
 export const LATER = [
@@ -67,6 +87,7 @@ export const LATER = [
   ["lessons", seen("case:place-order")],
   ["lessons", seen("case:refund-order"), () => ({ commit: "1234567" })],
   ["lessons", told("Run it after the import", { notWhen: ["never"] })],
+  ...BOTH,
 ];
 
 // And what the same machine says of the same things later still.
@@ -163,8 +184,12 @@ export const newestOf = (io, before) => ownersOn(io).t.list().find((id) => !owne
 // Every record by what it is known by, with all that is said of it.
 export const everyRecord = (s) => new Map([...["facts", "claims", "gaps", "building", "lessons"].flatMap((room) => s[room].map((r) => [r.id, JSON.stringify(r)])), ...s.drafts.map(([id, files]) => [id, JSON.stringify(files)]), ...s.words.map(([, text]) => [JSON.parse(text).relations[0].id, text])]);
 
-// What an import could not take back, and why, as its own account has it.
-export const reasonsLeft = (io, id) => ((owners) => [...outcomesOf(owners.t.fold(id)).values()].flatMap((m) => [...m.values()].map((o) => o.stayed)).filter(Boolean))(ownersOn(io));
+// What an import could not take back of all it had brought, and why, as its own account has it.
+export function reasonsLeft(io, id) {
+  const { t, providers } = ownersOn(io);
+  const brought = outcomesOf(t.fold(id));
+  return accountOf({ t, providers, files: io }, id).came.flatMap((c) => [...c.left, ...c.passed, ...c.stayed].filter((r) => brought.get(c.category).get(r.id).after !== null).map((r) => r.why));
+}
 
 // A transfer's own files, and one of them gone (null) or no longer what it was.
 export const fileOf = (io, id, name) => `${ownersOn(io).t.room}/${id}/${name}`;

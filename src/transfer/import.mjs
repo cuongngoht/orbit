@@ -128,7 +128,8 @@ async function begun(world, x) {
   const now = lookedOver(world, x);
   if (now.again) return null;
   const outcome = OUTCOMES.find((o) => o.when(now));
-  return { state: outcome.state, ...now.look, ...(await outcome.does(world, now)) };
+  const done = await outcome.does(world, now);
+  return done && { state: outcome.state, ...now.look, ...done };
 }
 
 // Everything an import of it would do, and what holds it up once that is known.
@@ -187,10 +188,11 @@ const applying = (x) => (x.look.full.length ? [] : [{ ...x.request.again(...flag
 async function applied(world, x) {
   await authorised(world, x);
   const { doc, plan, asked, about, ports } = x;
-  const run = importedBy(ports.t, ports.providers, { doc, text: packageText(doc), plan, asked, match: about.match.name, door: world.door, source: { commit: doc.project.commit, branch: doc.project.branch, at: doc.createdAt, engine: doc.engine } });
-  const transfer = accountOf(ports, run.id);
-  return { state: transfer.stage, resumed: run.resumed, transfer, next: transfer.next };
+  const run = importedBy(ports.t, ports.providers, { doc, text: packageText(doc), plan, asked, match: about.match.name, door: world.door, source: { commit: doc.project.commit, branch: doc.project.branch, at: doc.createdAt, engine: doc.engine }, meanwhile: ports.meanwhile });
+  return run && broughtIn(run, accountOf(ports, run.id));
 }
+
+const broughtIn = ({ resumed }, transfer) => ({ state: transfer.stage, resumed, transfer, next: transfer.next });
 
 async function authorised(world, x) {
   const theirs = PERSONS.filter((p) => p.when(x));

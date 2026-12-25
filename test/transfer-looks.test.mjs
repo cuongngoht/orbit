@@ -178,6 +178,20 @@ test("33, 35: an import another session takes back while this one is at it is to
   assert.deepEqual(await came(FILE, disk), ["IMPORTED, begun anew", "ROLLED_BACK, begun anew"]);
 });
 
+// What an import finds here already it does not write, and says it is here. So it has to be here when the import begins, and
+// not only when somebody looked.
+test("34, 35: what an import finds here already stands once it is over, though another session takes back what had brought it", async () => {
+  const disk = diskOf();
+  const doc = given(disk, FILE);
+  const other = given(disk, OTHER, [["architecture", module("orders", "Orders are placed here")], ...ONE_OF_EACH]);
+  const start = after(disk, brings(doc));
+  const earlier = idIn(start);
+  const goes = (io) => ((error) => assert.ok(!error || error.code === "TRANSFER_UNFINISHED", error?.message))(survived(() => takenBack(io, earlier)).error);
+  const lacking = (d) => ownersOn(d).providers.flatMap((p) => (other.categories[p.category]?.entries ?? []).filter((e) => !p.has(e.id)).map((e) => e.id));
+  const told = await atEveryLook({ start, does: (io) => goes(io) }, (d, io) => outcomeOf(["import", OTHER, "--apply"], d, io));
+  for (const { at, disk: d, came } of told) assert.deepEqual([came.answer.state, lacking(d)], ["IMPORTED", []], `the earlier one was taken back right before look ${at}`);
+});
+
 // ---- and what is no reason to look again ---------------------------------------------------------------------------------
 
 // Whoever looks beside a script that keeps on exporting, or beside an import of sixty thousand records, would else not be

@@ -118,11 +118,16 @@ const MEANINGS = [
 ];
 
 function rowOf(ctx, e, usesHere) {
-  const file = fileOf(ctx, e.id);
-  const had = ctx.parts.relation(e.id) ?? broughtRow(file, e.id);
-  const x = { had, file, value: e.value, pair: !had && !file && competes(e.value.cardinality) ? sideBySide(usesHere(e.id)) : null };
+  const x = foundOf(ctx, e, usesHere);
   const row = MEANINGS.find((m) => m.when(x));
-  return { id: e.id, state: row.state, says: row.says(x), before: revisionOf(x.file), imported: isImported(x.file) && x.had?.from === broughtFrom(e.id), here: x.had ? meaningOf(x.had) : null };
+  return { id: e.id, state: row.state, says: row.says(x), before: revisionOf(x.file), elsewhere: !(x.brought && sameMeaning(x.brought, e.value)), imported: isImported(x.file) && x.had?.from === broughtFrom(e.id), here: x.had ? meaningOf(x.had) : null };
+}
+
+function foundOf(ctx, { id, value }, usesHere) {
+  const file = fileOf(ctx, id);
+  const brought = broughtRow(file, id);
+  const had = ctx.parts.relation(id) ?? brought;
+  return { had, file, brought, value, pair: !had && !file && competes(value.cardinality) ? sideBySide(usesHere(id)) : null };
 }
 
 const DECLINES = {

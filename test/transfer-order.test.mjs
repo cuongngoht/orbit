@@ -11,11 +11,12 @@ import { claimId } from "../src/knowledge/model.mjs";
 import { tombstoneFor } from "../src/learn/forget.mjs";
 import { makeLesson } from "../src/learn/lesson.mjs";
 import { arrivingDraft, draftOf } from "../src/skill-factory/lifecycle.mjs";
+import { accountOf } from "../src/transfer/account.mjs";
 import { importedBy, takenBackBy, unfinishedIn } from "../src/transfer/apply.mjs";
 import { foldOf, grown, outcomesOf, stageOf } from "../src/transfer/journal.mjs";
 import { GOOD, PLAYBOOK_ID, manifestFor } from "./fakes/playbook.mjs";
 import { bringing } from "./fakes/transfer.mjs";
-import { LATER, LATEST, astray, carriedOut, cutShort, deaths, destination, lifeOf, newestOf, packageOf, playbook, reasonsLeft, stands, survived, takenBack, unsaid, untouched } from "./fakes/transfer-rounds.mjs";
+import { LATER, LATEST, astray, carriedOut, cutShort, deaths, destination, fileOf, lifeOf, newestOf, packageOf, playbook, reasonsLeft, stands, survived, takenBack, unsaid, untouched } from "./fakes/transfer-rounds.mjs";
 import { asked, commandWorld, copyOf, diskOf, later, ownersOn, packageHolding, processOn, registered, restored, sleepyOn } from "./fakes/transfer-world.mjs";
 
 // ---- a model of it -------------------------------------------------------------------------------------------------------
@@ -23,6 +24,8 @@ import { asked, commandWorld, copyOf, diskOf, later, ownersOn, packageHolding, p
 // A record is a pile of what was written there, one on another, and taking an import back takes ITS layer out of the pile,
 // wherever in it that lies. What stands is what lies on top.
 //
+//   found there        an import that finds what another had brought, and brings the very same, writes nothing: the layer is
+//                      both of theirs from then on, and goes with the last of them. What somebody here wrote is nobody else's
 //   written here       lies on top; what somebody had written here themselves, and wrote over, is nowhere any more
 //   deleted by hand    an import's layer lies there still, with nothing in it. A word of somebody's own goes with its layer,
 //                      and the one beneath it was as good as gone already: neither leaves a trace that anything could tell by
@@ -101,32 +104,42 @@ const standing = (m) => ((o) => Object.fromEntries(CATEGORIES.map((c) => [c, pro
 
 const HERE = Object.freeze({ gone: false });
 
-const lying = (pile) => ((left) => left.filter((layer, i) => layer.by !== HERE || left[i + 1]?.by !== HERE))(pile.filter((layer) => !layer.by.gone));
+const isMine = (layer) => layer?.by.includes(HERE) ?? false;
+
+const lying = (pile) => ((left) => left.filter((layer, i) => !isMine(layer) || !isMine(left[i + 1])))(pile.filter((layer) => layer.by.some((by) => !by.gone)));
 
 const top = (pile) => lying(pile).at(-1)?.revision ?? null;
 
-const withoutMine = (pile) => (pile.at(-1)?.by === HERE ? pile.slice(0, -1) : pile);
+const withoutMine = (pile) => (isMine(pile.at(-1)) ? pile.slice(0, -1) : pile);
 
 const emptied = (pile) => ((left) => [...left.slice(0, -1), ...left.slice(-1).map((layer) => ({ ...layer, revision: null }))])(withoutMine(lying(pile)));
 
-// What an act wrote, laid on the pile of each record it changed.
-function laid(m, by, act) {
+// What an act wrote, laid on the pile of each record it changed; `says` is which package's words those are.
+function laid(m, by, act, says = null) {
   const before = standing(m);
   act();
   const after = standing(m);
-  for (const c of CATEGORIES.filter((x) => after[x] !== before[x])) m.piles[c].push({ by, revision: after[c] });
+  for (const c of CATEGORIES.filter((x) => after[x] !== before[x])) m.piles[c].push({ by: [by], revision: after[c], says });
+}
+
+// An import that finds the very same there shares the layer it lies in. A playbook is here already where it is registered
+// too, and the draft beside that one is another.
+function shares(m, by, nth, rows) {
+  const same = rows.filter((r) => r.state === "IDENTICAL").map((r) => [r.category, lying(m.piles[r.category]).at(-1)]);
+  for (const [, layer] of same.filter(([c, on]) => on && !isMine(on) && (c !== "skills" || on.says === nth))) layer.by.push(by);
 }
 
 // What is done to it, each act on its own.
 function brings(m, nth, strategy, only) {
   const [o, by] = [ownersNow(m), { id: null, gone: false }];
-  laid(m, by, () => { by.id = importedBy(o.t, o.providers, bringing(o.providers, m.packages[nth], { strategy, only }))?.id ?? null; });
-  if (by.id) m.imports.push(by);
+  const x = bringing(o.providers, m.packages[nth], { strategy, only });
+  laid(m, by, () => { by.id = importedBy(o.t, o.providers, x)?.id ?? null; }, nth);
+  if (by.id) (m.imports.push(by), shares(m, by, nth, x.plan.rows));
   m.told.push(`${by.id ? `import ${m.imports.length}` : "nothing"} of package ${nth + 1} (${strategy}: ${only.join(", ")})`);
 }
 
-function writes(m, category) {
-  laid(m, HERE, () => written[category](ownersOn(m.disk), `is ours ${m.told.length}`, "2026-12-19T09:00:00.000Z", m.disk));
+function writes(m, category, word = `is ours ${m.told.length}`) {
+  laid(m, HERE, () => written[category](ownersOn(m.disk), word, "2026-12-19T09:00:00.000Z", m.disk));
   m.told.push(`here: ${category}`);
 }
 
@@ -186,7 +199,31 @@ const ACTS = [
 
 const held = (m, seed) => m.open || assert.deepEqual(standing(m), Object.fromEntries(CATEGORIES.map((c) => [c, top(m.piles[c])])), `seed ${seed}: ${m.told.join(" · ")}`);
 
-test("33, 35, 36: whatever was brought here, changed, deleted or decided here and taken back again, in any order, what stands is what lies on top", () => {
+// The same machine once more, for whoever wants to know what would have come of it another way.
+function twin(m) {
+  const theirs = new Map(m.imports.map((by) => [by, { ...by }]));
+  const pileOf = (pile) => pile.map((layer) => ({ ...layer, by: layer.by.map((by) => theirs.get(by) ?? by) }));
+  return { ...m, disk: copyOf(m.disk), told: [...m.told], imports: [...theirs.values()], piles: Object.fromEntries(CATEGORIES.map((c) => [c, pileOf(m.piles[c])])) };
+}
+
+// What the account of each import says is here still of all it had written, and why.
+function accounts(m) {
+  const { t, providers } = ownersOn(m.disk);
+  const wrote = (id, c) => (r) => !outcomesOf(t.fold(id)).get(c.category).get(r.id).found;
+  return m.imports.map(({ id }) => accountOf({ t, providers, files: m.disk }, id).came.flatMap((c) => [...c.passed, ...c.stayed].filter(wrote(id, c)).map((r) => [r.id, r.why])));
+}
+
+function allBack(m, order, seed) {
+  for (const n of order) {
+    back(m, m.imports[n]);
+    held(m, seed);
+  }
+  return accounts(m);
+}
+
+const shuffled = (m, list) => list.map((x) => [m.random(), x]).sort((a, b) => a[0] - b[0]).map(([, x]) => x);
+
+test("33, 35, 36: whatever was brought here, changed, deleted or decided here and taken back again, in any order, what stands is what lies on top, and what is said of it the same", () => {
   for (let seed = 1; seed <= 150; seed += 1) {
     const m = machine(seed);
     for (let n = 0; n < 9; n += 1) {
@@ -195,10 +232,11 @@ test("33, 35, 36: whatever was brought here, changed, deleted or decided here an
       held(m, seed);
     }
     if (m.open) back(m, m.open);
-    for (const left = m.imports.filter((by) => !by.gone); left.length;) {
-      back(m, left.splice(Math.floor(m.random() * left.length), 1)[0]);
-      held(m, seed);
-    }
+    const order = shuffled(m, [...m.imports.keys()].filter((n) => !m.imports[n].gone));
+    const other = twin(m);
+    const said = allBack(m, order, seed);
+    assert.deepEqual(said, allBack(other, order.toReversed(), seed), `seed ${seed}: ${m.told.join(" · ")}`);
+    assert.doesNotMatch(JSON.stringify(said), /it was left to/, `seed ${seed}: all of them are gone, ${m.told.join(" · ")}`);
   }
 });
 
@@ -206,16 +244,19 @@ test("33, 35, 36: whatever was brought here, changed, deleted or decided here an
 //
 // What came out wrong once, or would without one clause of the rule, act by act: each of them held to the pile again, and
 // what is left in the end said outright, a word that was written here, by which of them it was, or nothing. `+1` puts what
-// package 1 says in the place of whatever stands, `&1` beside it (what a playbook that is registered takes), `-1` takes the
-// first import back, and `restored` is a version of a playbook put back by a person, beside a draft that stays. Each act is
-// done on a clock that says it was a day before the last one.
+// package 1 says in the place of whatever stands, `&1` beside it (what a playbook that is registered takes), `=1` finds it
+// there and brings something else too, `-1` takes the first import back, `same1` is written here and says what package 1
+// does, and `restored` is a version of a playbook put back by a person, beside a draft that stays. Each act is done on a
+// clock that says it was a day before the last one.
 const AN_ACT = {
   own: (m, category) => writes(m, category),
   gone: (m, category) => deletes(m, category),
   decided: (m, category) => decides(m, category),
+  same: (m, category, n) => writes(m, category, WORDS[n - 1]),
   restored: (m, category) => restored(ownersOn(m.disk), m.ids[category]),
   "+": (m, category, n) => brings(m, n - 1, "replace", [category]),
   "&": (m, category, n) => brings(m, n - 1, "merge", [category]),
+  "=": (m, category, n) => brings(m, n - 1, "replace", [category, ASKED.filter((c) => c !== category)[m.imports.length]]),
   "-": (m, category, n) => back(m, m.imports[n - 1]),
 };
 
@@ -232,20 +273,61 @@ const MET = [
   { says: "a draft of this machine's own that was registered does not come back with an import that came after that", on: "skills", acts: "own +1 decided &2 -1 -2", left: null },
   { says: "what an import found that was gone before the next one came is not what goes back for that one", on: "architecture", acts: "+1 +2 -2 gone +1 -3", left: null },
   { says: "a version that was put back between two imports has decided nothing about the draft beside it", on: "skills", acts: "own decided own decided own +1 restored +2 -1 -2", left: 3 },
+  { says: "what a later import had brought too stays when the earlier one goes, and goes with that one", on: "knowledge", acts: "+1 =1 -1 -2", left: null },
+  { says: "and of three, with the last of them, whichever that is", on: "architecture", acts: "+1 =1 =1 -3 -1 -2", left: null },
+  { says: "what the first of two had put itself in the place of comes back with the last of them", on: "architecture", acts: "own +1 =1 -1 -2", left: 1 },
+  { says: "a later word of somebody's here stays, though two had brought what it was written over", on: "lessons", acts: "+1 =1 own -1 -2", left: 1 },
+  { says: "a file two imports had brought, and somebody took away, does not come back while one of them is here", on: "architecture", acts: "own +1 =1 gone -1 -2", left: 1 },
+  { says: "what two had brought, and a third wrote over, goes with the last of the three", on: "gaps", acts: "+1 =1 +2 -1 -3 -2", left: null },
+  { says: "a draft two had brought, and that was registered since, is nobody's to bring back", on: "skills", acts: "own +1 =1 decided -1 -2", left: null },
+  { says: "what one import found was written here already, and a later one took the place of, comes back with that one, whoever had found it", on: "architecture", acts: "same1 =1 +2 -1 -2", left: 1 },
+  { says: "and with the later one first", on: "skills", acts: "same1 =1 +2 -2 -1", left: 1 },
+  { says: "what is found again after another had written over it is one layer on another, and each goes with its own", on: "architecture", acts: "+1 +2 +1 =1 -3 -1 -4 -2", left: null },
+  { says: "a word of one's own between two that brought the same is what comes back for the later one", on: "architecture", acts: "+1 own +1 =1 -3 -1 -2", left: 1 },
+  { says: "what two had brought stays with the one that is here still, however often the other is taken back", on: "architecture", acts: "own +1 =1 -1 -1 -2 -2 -1", left: 1 },
+  { says: "and the later one of them, however often", on: "lessons", acts: "+1 =1 -2 -2 -1 -1 -2", left: null },
 ];
 
 const setBack = (day) => () => `2026-12-${String((day -= 1)).padStart(2, "0")}T09:00:00.000Z`;
 
+// One such history, with what somebody here had written by the end of it, the first word first.
+function lived(on, acts) {
+  const [m, ours] = [{ ...machine(1), clock: setBack(23) }, []];
+  for (const act of acts.split(" ")) {
+    AN_ACT[act.match(/^[a-z]+|^[+&=-]/)[0]](m, on, Number(act.match(/\d*$/)[0]));
+    if (OWN.includes(act.match(/^[a-z]*/)[0])) ours.push(standing(m)[on]);
+    held(m, acts);
+  }
+  return { m, ours };
+}
+
+const OWN = ["own", "same"];
+
 for (const { says: name, on, acts, left } of MET) {
   test(`35, 36: ${name} (${acts})`, () => {
-    const [m, ours] = [{ ...machine(1), clock: setBack(23) }, []];
-    for (const act of acts.split(" ")) {
-      AN_ACT[act.match(/^[a-z]+|^[+&-]/)[0]](m, on, Number(act.slice(1)));
-      if (act === "own") ours.push(standing(m)[on]);
-      held(m, acts);
-    }
+    const { m, ours } = lived(on, acts);
     assert.equal(standing(m)[on], left === null ? null : ours[left - 1]);
     assert.equal(new Set(ours).size, ours.length);
+  });
+}
+
+// What was done here between two imports is why the earlier one's record is not here as it had left it, and that is what its
+// account says, whichever of the two is taken back first: not that it had been left to an import which is gone itself.
+const SAID = [
+  { of: "a word written here between two imports", on: "architecture", acts: "+1 own +2", says: "it was changed here after the import" },
+  { of: "a playbook that was registered between two imports", on: "skills", acts: "+1 decided &2", says: "it was registered here since, so what becomes of it is a person's to say in Orbit Control" },
+  { of: "a word written here after two had brought the same", on: "lessons", acts: "+1 =1 own", says: "it was changed here after the import" },
+  { of: "a word written here between two that brought the same", on: "architecture", acts: "+1 own +1", says: "it was changed here after the import" },
+  { of: "a playbook that two had brought, and was registered then", on: "skills", acts: "+1 =1 decided", says: "it was registered here since, so what becomes of it is a person's to say in Orbit Control" },
+];
+
+for (const { of, on, acts, says: words } of SAID) {
+  test(`35, 36: what is said of ${of} is the same whichever import is taken back first (${acts})`, () => {
+    for (const order of ["-1 -2", "-2 -1"]) {
+      const { m } = lived(on, `${acts} ${order}`);
+      assert.deepEqual(accounts(m)[0], [[m.ids[on], words]], order);
+      assert.doesNotMatch(JSON.stringify(accounts(m)), /it was left to/, order);
+    }
   });
 }
 
@@ -335,6 +417,41 @@ test("35, 36: nor does anybody say a draft had been registered, where it is gone
   deletes(m, "skills");
   back(m, m.imports[0]);
   assert.deepEqual([standing(m).skills, reasonsLeft(m.disk, m.imports[0].id)], [null, []]);
+});
+
+test("35, 36: a record is not said to be left to a later import whose own journal has lost what it found there: that one cannot take it back", () => {
+  const LOST = "the journal no longer says what stood there before, and nothing is put back that nobody knows";
+  for (const order of [[0, 1], [1, 0]]) {
+    const { m } = lived("architecture", "+1 +2");
+    const theirs = standing(m).architecture;
+    unsaid(m.disk, m.imports[1].id, "intent");
+    for (const n of order) back(m, m.imports[n]);
+    assert.deepEqual([standing(m).architecture, ...m.imports.map(({ id }) => reasonsLeft(m.disk, id))], [theirs, ["it was changed here after the import"], [LOST]], `import ${order[0] + 1} first`);
+  }
+});
+
+test("35, 36: an import whose journal has lost that it had found a record here has no part in it: it goes with the one that wrote it, in either order", () => {
+  for (const order of [[0, 1], [1, 0]]) {
+    const { m, ours } = lived("architecture", "own +1 =1");
+    unsaid(m.disk, m.imports[1].id, "found");
+    for (const n of order) back(m, m.imports[n]);
+    assert.deepEqual([standing(m).architecture, ...m.imports.map(({ id }) => reasonsLeft(m.disk, id))], [ours[0], [], []], `import ${order[0] + 1} first`);
+  }
+});
+
+test("35: where a damaged journal names an import that is none, or two name each other, an account ends all the same, with what that journal says", () => {
+  const { m } = lived("architecture", "+1 +2 =2 -1 -2");
+  const [first, second, third] = m.imports.map((by) => by.id);
+  const renamed = (id, to) => ((file) => m.disk.write(file, m.disk.read(file).replace(/"to":("[^"]*"|\d+)/g, `"to":${JSON.stringify(to)}`)))(fileOf(m.disk, id, "journal.jsonl"));
+  const [over, beside] = [`it was left to ${third}, a later import that had written it since`, `it was left to ${third}, another import that had brought it too`];
+  assert.deepEqual([first, second].map((id) => reasonsLeft(m.disk, id)), [[over], [beside]]);
+  for (const to of ["", "trf-000000000000", "../../elsewhere", 7, first]) {
+    renamed(first, to);
+    assert.deepEqual(reasonsLeft(m.disk, first), [over], String(to));
+  }
+  renamed(first, second);
+  renamed(second, first);
+  assert.deepEqual([first, second].map((id) => reasonsLeft(m.disk, id)), [[over], [beside]]);
 });
 
 // ---- 35: two imports, taken back in either order -------------------------------------------------------------------------

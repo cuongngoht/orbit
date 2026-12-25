@@ -107,7 +107,7 @@ const arriving = (c) => ({
   recover: () => c.learn.quiet(),
   images: (ids) => imagesOf(ids, (id) => here(c, id)),
   verify: (steps, by) => steps.map((s) => stood(s, standsAs(revisionOf(here(c, s.id)), () => c.learn.damaged(s.id)), by)),
-  decided: (ids) => ((times) => ids.map((id) => ({ id, mark: times(id) })))(forgottenBy(c)),
+  decided: (ids) => ((times) => ids.map((id) => ({ id, mark: times(id), says: STAYS_FORGOTTEN })))(forgottenBy(c)),
   revert: (steps, by) => c.learn.transact(() => ((times) => steps.map((s) => reverted(c, s, times(s.id))))(forgottenBy(c)), by.still),
 });
 

@@ -7,18 +7,21 @@
 //   nthOf(x)             the how-manieth transfer of this project it is
 //   placeOf(id, x)       where it stands among the others, as text that sorts
 //   begunBy(x)           how many of them had been begun when it was taken back
-//   writtenBy(x, name)   the records of a batch the import wrote
-//   outcomesOf(x)        every record it began to act on, and what became of it: Map(category -> Map(id -> outcome))
+//   broughtBy(x, name)   the records of a batch the import wrote, or had found
+//   outcomesOf(x)        every record it found, or began to act on, and what became of it: Map(category -> Map(id -> outcome))
 //
 //   an outcome           { id, batch, action, before, image    what was to be done, and what stood there: its revision and it
+//                          found                               it stood there already and said the very same, so nothing was
+//                                                              done: `before` and `after` are one
 //                          mark                                what its owner had decided about it by then, as one word
 //                                                              (src/transfer/providers.mjs `decided`)
 //                          untold                              no line says what stood there, and nobody may guess at it
 //                          settled, after | kept               whether its batch is over, and what it was left as, or why not
 //                          reverted | stayed                   what became of it when the import was taken back: `to` names
-//                          to, away                            the later import it was left to, and it is `away` where it is
-//                                                              gone and was not put back either
-//                          with, past }                        src/transfer/beneath.mjs
+//                          to, away                            the import it was left to, and it is `away` where it is gone
+//                                                              and was not put back either
+//                          past }                              the imports that had had to leave it to this one, and went
+//                                                              with it (src/transfer/beneath.mjs)
 import { JOURNAL_SCHEMA, LINES, STAGES, UNREADABLE } from "./vocab.mjs";
 
 const NOTHING = Object.freeze({ steps: null, results: null, reverted: null });
@@ -32,9 +35,12 @@ function togetherOf(had, more, done) {
   return [...all.values()];
 }
 
+const foundThere = ([id, before, mark = null]) => [id, { action: null, before, image: null, mark, found: true }];
+
 // What stood there before is what the FIRST line said, which was written before anything of the batch was: a session that
 // woke up in the middle of saying it again may have read what the import itself had put there meanwhile.
 const ABOUT_A_BATCH = {
+  found: (line) => ({ steps: new Map(line.steps.map(foundThere)), results: line.steps.map(([id, after]) => ({ id, after })) }),
   intent: (line, was) => ({ steps: was.steps ?? new Map(line.steps.map(([id, action, before = null, image = null, mark = null]) => [id, { action, before, image, mark }])) }),
   done: (line, was) => ({ results: togetherOf(was.results, line.results, "after") }),
   reverted: (line, was) => ({ reverted: togetherOf(was.reverted, line.results, "reverted") }),
@@ -67,7 +73,9 @@ const about = (line, field, idOf) => typeof line.batch === "string" && Array.isA
 
 const byItsRows = (line) => about(line, "results", (r) => r.id);
 
-const SHAPES = { intent: (line) => about(line, "steps", (s) => s[0]), done: byItsRows, reverted: byItsRows };
+const byItsSteps = (line) => about(line, "steps", (s) => s[0]);
+
+const SHAPES = { found: byItsSteps, intent: byItsSteps, done: byItsRows, reverted: byItsRows };
 
 // One this engine can fold: of a kind it writes, and saying what that kind says.
 export const isLine = (line) => typeof line === "object" && line !== null && Object.hasOwn(LINES, line.kind) && (SHAPES[line.kind]?.(line) ?? true);
@@ -92,9 +100,9 @@ export const begunBy = (x) => ((n) => (Number.isSafeInteger(n) ? n : 0))(x.lines
 // A batch is named for its category: `knowledge/3`.
 export const categoryOf = (batch) => batch.slice(0, batch.lastIndexOf("/"));
 
-const LOST = Object.freeze({ action: null, before: null, image: null });
+const LOST = Object.freeze({ action: null, before: null, image: null, mark: null });
 
-const isUntold = (step) => step === LOST || (step.before !== null && step.image === null);
+const isUntold = (step) => step === LOST || (step.before !== null && step.image === null && !step.found);
 
 const byItsId = (rows) => new Map((rows ?? []).map((r) => [r.id, r]));
 
@@ -104,11 +112,13 @@ function outcomesIn(x, name) {
   return [...new Set([...(steps?.keys() ?? []), ...done.keys()])].map((id) => ({ id, batch: name, ...outcomeOf(steps?.get(id) ?? LOST, done.get(id), back.get(id)) }));
 }
 
-const outcomeOf = (step, done, back) => ({ ...step, untold: isUntold(step), settled: done !== undefined, after: done?.after ?? null, kept: done?.kept ?? null, reverted: back?.reverted === true, stayed: back?.kept ?? null, to: back?.to ?? null, away: back?.gone === true, with: back?.with ?? null, past: back?.past ?? [] });
+const outcomeOf = (step, done, back) => ({ ...step, untold: isUntold(step), settled: done !== undefined, after: done?.after ?? null, kept: done?.kept ?? null, reverted: back?.reverted === true, stayed: back?.kept ?? null, to: back?.to ?? null, away: back?.gone === true, past: back?.past ?? [] });
 
-export const writtenBy = (x, name) => outcomesIn(x, name).filter((o) => o.after);
+export const broughtBy = (x, name) => outcomesIn(x, name).filter((o) => o.after);
 
+// Nothing, of a journal in another engine's shape.
 export function outcomesOf(x) {
+  if (!readable(x)) return new Map();
   const became = new Map([...x.batches.keys()].map((name) => [categoryOf(name), new Map()]));
   for (const name of x.batches.keys()) for (const o of outcomesIn(x, name)) became.get(categoryOf(name)).set(o.id, o);
   return became;

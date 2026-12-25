@@ -116,7 +116,7 @@ function stagedIn(c, id) {
 // ---- writing -----------------------------------------------------------------------------------------------------
 
 const writing = (c) => ({
-  begin: (id, kind, record, files = {}) => begun(c, id, { kind, record, files }),
+  begin: (id, kind, record, { found = [], ...files } = {}) => begun(c, id, { kind, record, found, files }),
   append: (id, kind, record) => appended(c, c.journal(id), kind, record),
   madeSure: (id) => madeSure(c, id),
   unstage: (id) => unstaged(c, id),
@@ -135,14 +135,21 @@ function quietly(clears) {
   catch { /* the next import sweeps it away, and why this one was not begun is what has to be said */ }
 }
 
-// files: { staged: the package's text, plan: the rows of the plan } -> the fold of what it wrote, and not of what is there
-// by the time it says so
-function made(c, id, { kind, record, files }) {
-  const dir = c.making(id);
+// files: { staged: the package's text, plan: the rows of the plan }, found: [{ batch, steps }] of what an import found here
+// -> the fold of what it wrote, and not of what is there by the time it says so
+function made(c, id, { kind, record, found, files }) {
+  const [dir, journal] = [c.making(id), join(c.making(id), FILES.journal)];
   for (const [name, content] of Object.entries(files)) staged(c, join(dir, FILES[name]), TEXT[name](content));
-  const { line, bytes } = appended(c, join(dir, FILES.journal), kind, { schema: JOURNAL_SCHEMA, nth: nextIn(c), ...record });
+  const lines = [appended(c, journal, kind, { schema: JOURNAL_SCHEMA, nth: nextIn(c), ...record }), ...foundThere(c, journal, found)];
   placed(c, id);
-  return readOf([line], { lost: 0, size: bytes });
+  return readOf(lines.map((l) => l.line), { lost: 0, size: lines.reduce((sum, l) => sum + l.bytes, 0) });
+}
+
+// Waited for once, however many lines they are: until the transfer has its name there is none to go by any of them.
+function foundThere(c, journal, found) {
+  const lines = found.map((batch) => appended(c, journal, "found", batch));
+  if (lines.length) c.io.flush(journal);
+  return lines;
 }
 
 // The how-manieth transfer of this project it is, counted while nobody else begins one. Which one another was is in its

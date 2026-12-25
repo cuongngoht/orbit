@@ -18,7 +18,7 @@ import { doctor } from "../src/engineering/views/doctor.mjs";
 import { facts, why } from "../src/engineering/views/facts.mjs";
 import { journal } from "../src/engineering/views/journal.mjs";
 import { excludedCounts } from "../src/transfer/gather.mjs";
-import { writtenBy } from "../src/transfer/journal.mjs";
+import { broughtBy } from "../src/transfer/journal.mjs";
 import { providersOf } from "../src/transfer/providers.mjs";
 import { fakeIo } from "./fakes/io.mjs";
 import { memorySource } from "./fakes/source.mjs";
@@ -307,7 +307,7 @@ test("the journal, played again, ends where the store does: an import, a session
 test("a rollback cut short and run again says the same, and nothing is put back twice", () => {
   const b = computer({ host: "laptop-z" });
   const { run } = brought(b.providers, sent(packed(computer({ facts: [FILES] }).providers)));
-  const steps = run.batches.flatMap((batch) => writtenBy(run.fold, batch.name));
+  const steps = run.batches.flatMap((batch) => broughtBy(run.fold, batch.name));
   assert.deepEqual(withdraw(b, steps, { operation: run.id }), [{ id: factId(FILES), reverted: true }]);
   const lines = b.eng.observations().length;
   assert.deepEqual(withdraw(b, steps, { operation: run.id }), [{ id: factId(FILES), reverted: true }]);

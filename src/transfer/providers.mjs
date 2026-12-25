@@ -11,7 +11,8 @@
 //              serialize(row)        -> { id, value, origin }: what it says, and how it was read
 //   arriving   validate(entry)       -> sentences; any one of them and it is INVALID
 //              compare(entries, doc) -> { id, state, says, before, ... } for each, reading this store once; `doc` is the
-//                                    whole package, for an owner whose records mean something only beside others
+//                                    whole package, for an owner whose records mean something only beside others. One that
+//                                    is IDENTICAL is what `before` is of, or it is here `elsewhere`, and that is another
 //              plan(row, action, asked)  -> null when the owner takes the action, else why it does not
 //              apply(steps, by)      -> { id, after } or { id, kept }: writes one only while it is still at `before`
 //              verify(steps, by)     -> { id, revision, stands }: is what stands there now what this import writes?
@@ -29,11 +30,11 @@
 // a step was decided in the transfer's turn, and is worth nothing once that is another session's.
 //
 // Optional: `bound` (-> { most, held }: how many records its room takes, so an import that would not fit is refused before
-// any of it is written), `decided(ids)` (-> { id, mark }, for an owner whose records also go by what somebody decides about
-// them -- a draft that is registered, a lesson that is forgotten: a word that is another after each time, or null. It is
-// asked before a record is written and handed back as `mark` when it is taken back, so nothing that was decided about since
-// is brought back, and nothing else is taken for decided: a file that is gone says nothing of who took it, and a clock
-// nothing of what came first), `reasons` (its own words for what stays behind), `under` (the category it is asked for with),
+// any of it is written), `decided(ids)` (-> { id, mark, says }, for an owner whose records also go by what somebody decides
+// about them -- a draft that is registered, a lesson that is forgotten: `mark` is a word that is another after each time, or
+// null. It is asked before a record is written and handed back when it is taken back, so nothing that was decided about
+// since is brought back, and nothing else is taken for decided: a file that is gone says nothing of who took it, and a clock
+// nothing of what came first. `says` is what is told of one that was), `reasons` (its own words for what stays behind), `under` (the category it is asked for with),
 // `projectFree` (its records belong to no project, so one asked for by name may cross), `offers(value)` (what a record is
 // good for to another, in the words of src/transfer/graph.mjs), `lines(value)` (what of a record is shown a line at a time,
 // for an owner whose records hold whole documents too), `report(ids)` (what each record that landed still waits for: a

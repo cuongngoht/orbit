@@ -128,6 +128,9 @@ export function weighed(x) {
 // What a record is kept for when it moved between the look and the write.
 export const MOVED = "what stands here is no longer what this was planned on";
 
+// And when an import is taken back, and what it had left there is not what stands there now.
+export const CHANGED = "it was changed here after the import";
+
 // What stands under a name, as one word: its revision, or that there is something there which nothing here can read, or
 // null. What cannot be read is not nothing, and is asked about only where nothing was read.
 const UNREAD = "unread";
@@ -145,7 +148,7 @@ export const standsAs = (revision, unread) => revision ?? (unread() ? UNREAD : n
 const ALONE = [
   { when: (x) => x.is === UNREAD, then: { kept: "what is kept here under its name cannot be read, so it is left exactly as it is" } },
   { when: (x) => x.is === x.was, then: { reverted: true } },
-  { when: (x) => x.is !== null && !x.left.includes(x.is), then: { kept: "it was changed here after the import" } },
+  { when: (x) => x.is !== null && !x.left.includes(x.is), then: { kept: CHANGED } },
 ];
 
 export function leftAlone(here, step, volatile = [], unread = () => false) {

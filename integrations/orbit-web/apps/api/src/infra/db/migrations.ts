@@ -5208,6 +5208,131 @@ CREATE INDEX external_identities_by_user ON app.external_identities (account_id,
 CREATE TRIGGER external_identities_account_fixed BEFORE UPDATE ON app.external_identities FOR EACH ROW EXECUTE FUNCTION app.account_never_moves();
 `;
 
+// THE OWNER'S DAY AND THEIR CEO (Orbit Web 0.9.0, ADR 0067 F6): what of Orbit Today the CEO may be given, and the plans of
+// the day it writes.
+//
+// - executive.day_settings: what the owner allows, one row for an account, made by their first save. Until then the CEO is
+//   given nothing.
+// - executive.day_plans: a plan of one day. By itself the CEO has one for each briefing, however often it is prepared
+//   again; and each answer in CEO Chat that wrote one has its own. It keeps the CEO's checked words by reference: the keys
+//   of what they speak of.
+// - executive.day_tries: every run of the CEO's AI for such a plan. It is what the owner's limit of runs a day counts.
+// - given_items, of a plan, a try and an answer in CEO Chat (executive.messages): the things at a provider whose text went
+//   to whoever wrote it. What was written from a thing's text goes when that text does (today.items.emptied_at). Of a
+//   message, null: nothing of Orbit Today was given; empty: only what waited inside Orbit itself.
+// - workforce.conversation_runs.purpose: what a bounded answer of the CEO is for. Its class says who goes first.
+const EXECUTIVE_DAY = String.raw`
+ALTER TABLE workforce.conversation_runs
+  ADD COLUMN purpose text NOT NULL DEFAULT 'answer' CHECK (purpose IN ('answer', 'day_plan'));
+
+ALTER TABLE executive.messages
+  ADD COLUMN given_items uuid[],
+  -- When its words went with what they were written from.
+  ADD COLUMN emptied_at timestamptz,
+  ADD CONSTRAINT message_given_items CHECK (given_items IS NULL OR role = 'ceo');
+CREATE INDEX messages_given_items ON executive.messages USING gin (given_items) WHERE emptied_at IS NULL;
+
+CREATE TABLE executive.day_settings (
+  account_id uuid PRIMARY KEY REFERENCES app.accounts (id),
+  reads_today boolean NOT NULL,
+  -- Whose work goes along; what waits inside Orbit always does.
+  providers text[] NOT NULL CHECK (providers <@ ARRAY['github', 'azure_devops', 'microsoft_teams']::text[]),
+  -- The one AI that may be given it: a runtime, and the connection it answers through. A choice, compared with what the CEO
+  -- runs on -- never followed, so a connection that is gone leaves a choice nothing matches.
+  receiver_runtime text CHECK (receiver_runtime IN ('claude', 'codex', 'agy')),
+  receiver_connection uuid,
+  plans_day boolean NOT NULL,
+  -- ISO weekdays; and the local time a plan is not made before (null: with the briefing).
+  plan_days integer[] NOT NULL CHECK (cardinality(plan_days) BETWEEN 1 AND 7 AND plan_days <@ ARRAY[1, 2, 3, 4, 5, 6, 7]),
+  plan_at text CHECK (plan_at ~ '^([01][0-9]|2[0-3]):[0-5][0-9]$'),
+  runs_a_day integer NOT NULL CHECK (runs_a_day BETWEEN 1 AND 10),
+  language text NOT NULL CHECK (length(language) BETWEEN 2 AND 35),
+  -- Since when plans are made by themselves: a briefing made before that is followed by none.
+  plans_since timestamptz,
+  created_at timestamptz NOT NULL,
+  updated_at timestamptz NOT NULL,
+  updated_by text NOT NULL,
+  version integer NOT NULL DEFAULT 1 CHECK (version >= 1),
+  CONSTRAINT day_settings_receiver CHECK ((receiver_runtime IS NULL) = (receiver_connection IS NULL) AND (NOT reads_today OR receiver_runtime IS NOT NULL)),
+  CONSTRAINT day_settings_plans CHECK ((NOT plans_day OR reads_today) AND plans_day = (plans_since IS NOT NULL))
+);
+CREATE TRIGGER day_settings_account_fixed BEFORE UPDATE ON executive.day_settings FOR EACH ROW EXECUTE FUNCTION app.account_never_moves();
+
+CREATE TABLE executive.day_plans (
+  id uuid PRIMARY KEY,
+  account_id uuid NOT NULL REFERENCES app.accounts (id),
+  -- The local date it is for, in that time zone.
+  period text NOT NULL CHECK (period ~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}$'),
+  timezone text NOT NULL,
+  -- What it came of: the briefing of the day, or an answer in CEO Chat.
+  briefing_id uuid,
+  message_id uuid,
+  -- The CEO's words, checked; what they were made from, by reference; a digest of the very lines that were given; and the
+  -- things at a provider among those. Without words: none came yet, or they went with what they were written from.
+  words jsonb CHECK (jsonb_typeof(words) = 'object' AND octet_length(words::text) <= 65536),
+  given jsonb CHECK (jsonb_typeof(given) = 'object' AND octet_length(given::text) <= 65536),
+  digest text CHECK (digest ~ '^[0-9a-f]{64}$'),
+  given_items uuid[] NOT NULL DEFAULT '{}',
+  -- Who wrote them, as it was then.
+  employee_id uuid,
+  author_name text,
+  appointment_id uuid,
+  appointment_revision integer,
+  made_at timestamptz,
+  emptied_at timestamptz,
+  -- What the owner did with them.
+  settled text CHECK (settled IN ('applied', 'dismissed')),
+  settled_at timestamptz,
+  settled_by text,
+  created_at timestamptz NOT NULL,
+  updated_at timestamptz NOT NULL,
+  version integer NOT NULL DEFAULT 1 CHECK (version >= 1),
+  UNIQUE (account_id, id),
+  FOREIGN KEY (account_id, briefing_id) REFERENCES today.briefings (account_id, id) ON DELETE CASCADE,
+  FOREIGN KEY (account_id, message_id) REFERENCES executive.messages (account_id, id),
+  FOREIGN KEY (account_id, employee_id) REFERENCES workforce.employees (account_id, id),
+  FOREIGN KEY (account_id, appointment_id) REFERENCES workforce.appointments (account_id, id),
+  CONSTRAINT day_plan_comes_of_one CHECK ((briefing_id IS NULL) <> (message_id IS NULL)),
+  CONSTRAINT day_plan_words CHECK (words IS NULL OR (given IS NOT NULL AND digest IS NOT NULL AND employee_id IS NOT NULL AND author_name IS NOT NULL AND appointment_id IS NOT NULL AND appointment_revision IS NOT NULL AND made_at IS NOT NULL)),
+  CONSTRAINT day_plan_settled CHECK ((settled IS NULL) = (settled_at IS NULL) AND (settled IS NULL) = (settled_by IS NULL))
+);
+CREATE UNIQUE INDEX day_plans_one_a_day ON executive.day_plans (account_id, period) WHERE message_id IS NULL;
+CREATE UNIQUE INDEX day_plans_one_an_answer ON executive.day_plans (account_id, message_id) WHERE message_id IS NOT NULL;
+CREATE INDEX day_plans_of_day ON executive.day_plans (account_id, period, made_at);
+CREATE TRIGGER day_plans_account_fixed BEFORE UPDATE ON executive.day_plans FOR EACH ROW EXECUTE FUNCTION app.account_never_moves();
+
+CREATE TABLE executive.day_tries (
+  id uuid PRIMARY KEY,
+  account_id uuid NOT NULL,
+  plan_id uuid NOT NULL,
+  run_id uuid NOT NULL,
+  -- By itself, once the day's briefing was made; because the owner asked; or again by itself, after a run that was cut off
+  -- without its fault. And under which version of what the owner allows.
+  asked_for text NOT NULL CHECK (asked_for IN ('briefing', 'person', 'again')),
+  settings_version integer NOT NULL,
+  -- The owner's own calendar day it counts in.
+  day text NOT NULL CHECK (day ~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}$'),
+  asked_at timestamptz NOT NULL,
+  -- When its AI was started, and the things at a provider it was given.
+  began_at timestamptz,
+  given_items uuid[] NOT NULL DEFAULT '{}',
+  ended_at timestamptz,
+  outcome text CHECK (outcome IN ('made', 'failed', 'interrupted', 'cancelled')),
+  code text,
+  detail text,
+  UNIQUE (account_id, id),
+  UNIQUE (account_id, run_id),
+  FOREIGN KEY (account_id, plan_id) REFERENCES executive.day_plans (account_id, id) ON DELETE CASCADE,
+  FOREIGN KEY (account_id, run_id) REFERENCES workforce.conversation_runs (account_id, id),
+  CONSTRAINT day_try_ended CHECK ((ended_at IS NULL) = (outcome IS NULL))
+);
+-- One plan is prepared at a time.
+CREATE UNIQUE INDEX day_tries_one_live ON executive.day_tries (account_id) WHERE ended_at IS NULL;
+CREATE INDEX day_tries_of_day ON executive.day_tries (account_id, day);
+CREATE INDEX day_tries_of_plan ON executive.day_tries (account_id, plan_id, asked_at);
+CREATE TRIGGER day_tries_account_fixed BEFORE UPDATE ON executive.day_tries FOR EACH ROW EXECUTE FUNCTION app.account_never_moves();
+`;
+
 // 0.8.0 is Orbit Web's first PostgreSQL release: ONE initial migration (the owner's decision -- no database of an earlier
 // build is upgraded; `cli/db.js reset` empties one). Later releases add migrations after it. 0.8.2 and 0.9.0 start from an
 // empty database too (their owner's decision): each changed the initial migration, so a database of 0.8.2 or before is
@@ -5358,5 +5483,10 @@ ALTER TABLE workforce.assignments
     version: 24,
     name: "microsoft_app",
     sql: MICROSOFT_APP,
+  },
+  {
+    version: 25,
+    name: "executive_day",
+    sql: EXECUTIVE_DAY,
   },
 ];

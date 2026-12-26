@@ -307,10 +307,12 @@ export async function startHarness(o: HarnessOptions = {}): Promise<Harness> {
   const url = `http://127.0.0.1:${port}`;
   const db = app.get(Db);
   const identities = claudeIdentities(fake);
-  identities.fallback = async (accountId) => {
+  const before = identities.fallback;
+  const fallback: ClaudeIdentities["fallback"] = async (accountId) => {
     const first = (await db.query("SELECT username FROM users WHERE account_id = $1 ORDER BY created_at, id LIMIT 1", [accountId]))[0];
     return first === undefined ? null : claudeIdentityOf(String(first.username));
   };
+  identities.fallback = fallback;
   const users = new Map<string, TestUser>();
   const anonymous = browserAt(url);
 
@@ -416,6 +418,8 @@ export async function startHarness(o: HarnessOptions = {}): Promise<Harness> {
     sql: (text, params = []) => db.query(text, params),
     close: async (keepData = false) => {
       await app.close();
+      // A server beside another one of the same installation: that one goes on answering for the accounts.
+      if (identities.fallback === fallback) identities.fallback = before;
       if (keepData) return;
       rmSync(dataDir, { recursive: true, force: true });
       await database.drop();

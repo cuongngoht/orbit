@@ -21,8 +21,9 @@
 //                               reading of its sources 14 days after it ended; what changed of an issue or a pull request
 //                               after 90 days; and, that long after one was handled -- or could no longer be seen -- what
 //                               the provider had said of it (its row stays: what was done for it still names it); a
-//                               briefing 90 days after it was made (never an account's newest: the next is counted from
-//                               it); a reminder that long after it was told or taken back; and what a person planned with
+//                               briefing 90 days after it was made, with the CEO's plan of its day (never an account's
+//                               newest: the next is counted from it), and a plan the CEO wrote in CEO Chat as long after
+//                               (the answer it came with stays); a reminder that long after it was told or taken back; and what a person planned with
 //                               something of Orbit's own, once nothing of that has held for as long. Never an office
 //                               event, an audit record, a dead job or a dead delivery. What it removed is itself
 //                               recorded.
@@ -68,6 +69,7 @@ export interface RetentionResult {
   todayBriefings: number;
   todayReminders: number;
   todayPlans: number;
+  ceoPlans: number;
 }
 
 const brief = (err: unknown): string => (err instanceof Error ? err.message : String(err)).slice(0, 300);
@@ -230,10 +232,12 @@ export class Maintenance implements OnModuleInit, OnApplicationBootstrap, OnAppl
           WHERE item_id IS NULL AND NOT pinned AND waiting_on IS NULL AND updated_at < $1 AND coalesce(slot_end < $1, true) AND coalesce(snoozed_until < $1, true) LIMIT ${BATCH})`,
       [todayBefore],
     );
-    const result = { inbox, idempotencyKeys, jobs, rateWindows, eventFields, events, signIns, outboundDrafts, outboundTexts, grantUses, todayRuns, todayEvents, todayItems, todayBriefings, todayReminders, todayPlans };
+    // The CEO's plan of a briefing's day went with the briefing.
+    const ceoPlans = await this.batched(`DELETE FROM executive.day_plans WHERE id IN (SELECT id FROM executive.day_plans WHERE message_id IS NOT NULL AND created_at < $1 LIMIT ${BATCH})`, [todayBefore]);
+    const result = { inbox, idempotencyKeys, jobs, rateWindows, eventFields, events, signIns, outboundDrafts, outboundTexts, grantUses, todayRuns, todayEvents, todayItems, todayBriefings, todayReminders, todayPlans, ceoPlans };
     if (Object.values(result).some((n) => n > 0)) {
       this.logger.log(
-        `retention removed ${inbox} handled-event record(s), ${idempotencyKeys} expired idempotency key(s), ${jobs} finished job(s), ${rateWindows} rate window(s), the fields of ${eventFields} incoming event(s), ${events} incoming event(s), ${signIns} unfinished sign-in(s) to a mailbox or a Teams account, the text of ${outboundTexts} settled mail(s), ended ${outboundDrafts} draft(s) nobody proposed, and removed ${grantUses} old grant-use record(s), ${todayRuns} reading(s) of Today's sources, ${todayEvents} change(s) of what Today found, the text of ${todayItems} thing(s) handled long ago, ${todayBriefings} briefing(s), ${todayReminders} settled reminder(s) and ${todayPlans} plan(s) nothing holds of`,
+        `retention removed ${inbox} handled-event record(s), ${idempotencyKeys} expired idempotency key(s), ${jobs} finished job(s), ${rateWindows} rate window(s), the fields of ${eventFields} incoming event(s), ${events} incoming event(s), ${signIns} unfinished sign-in(s) to a mailbox or a Teams account, the text of ${outboundTexts} settled mail(s), ended ${outboundDrafts} draft(s) nobody proposed, and removed ${grantUses} old grant-use record(s), ${todayRuns} reading(s) of Today's sources, ${todayEvents} change(s) of what Today found, the text of ${todayItems} thing(s) handled long ago, ${todayBriefings} briefing(s), ${todayReminders} settled reminder(s), ${todayPlans} plan(s) nothing holds of and ${ceoPlans} plan(s) of days long past the CEO wrote`,
       );
       await this.audit.record(systemContext("orbit-web", null), { type: "maintenance.retention", outcome: "removed", accountId: null, data: { ...result, inboxBefore, jobsBefore } });
     }

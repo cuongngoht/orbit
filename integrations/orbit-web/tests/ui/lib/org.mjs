@@ -12,6 +12,9 @@ export function ok(r, what) {
   return r.body;
 }
 
+// What was read, to be sent back changed: without what the server alone says beside it.
+export const without = (read, ...names) => Object.fromEntries(Object.entries(read).filter(([k]) => !names.includes(k)));
+
 // Every employee's CLI, of every account the harness holds: ONE scripted router per sandbox provider, whose first
 // handler matching the prompt runs. A run no handler matches ends having done nothing (the engine then blocks its
 // work, which a scenario never wants -- so every mission's goal names its handler).

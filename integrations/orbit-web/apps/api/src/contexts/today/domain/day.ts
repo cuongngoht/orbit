@@ -44,10 +44,10 @@ export function instantAt(zone: string, day: string, time: string): number {
 const utcOf = (day: string): number => Date.parse(`${day}T00:00:00.000Z`);
 export const addDays = (day: string, n: number): string => new Date(utcOf(day) + n * DAY).toISOString().slice(0, 10);
 
-export function isWorkDay(p: WorkDays, day: string): boolean {
-  const weekday = ((new Date(utcOf(day)).getUTCDay() + 6) % 7) + 1;
-  return p.workDays.includes(weekday) && !p.daysOff.includes(day);
-}
+// Which day of the week a date is, 1 (Monday) to 7 (Sunday).
+export const weekdayOf = (day: string): number => ((new Date(utcOf(day)).getUTCDay() + 6) % 7) + 1;
+
+export const isWorkDay = (p: WorkDays, day: string): boolean => p.workDays.includes(weekdayOf(day)) && !p.daysOff.includes(day);
 
 const periodOn = (p: WorkDays, day: string): Period => ({ period: day, at: instantAt(p.timezone, day, p.briefingAt) });
 

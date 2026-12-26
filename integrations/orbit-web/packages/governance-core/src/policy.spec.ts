@@ -354,7 +354,7 @@ test("an action nothing asks a person to approve is said so: approvalSupported, 
 // never an employee's and never an external system's, whatever a rule says.
 test("Orbit Today: a person connects, reads, plans and hands over; Orbit Web's own tasks only sync and prepare; an agent and an external system do none of it", () => {
   const people = ["today.source.manage", "today.read", "today.plan.change", "today.delegate"] as const;
-  const tasks = ["today.sync", "executive.plan.prepare", "review.prepare"] as const;
+  const tasks = ["today.sync", "executive.plan.prepare", "executive.today.read", "review.prepare"] as const;
   const verdictOf = (p: Constitution, principalType: Rule["principalType"], action: Rule["action"]) => evaluate(policy(p), ask({ principalType, principalId: "p", workspaceId: null, action, resource: "x" })).verdict;
   for (const deployment of ["single", "governed"] as const) {
     const p = defaultAccountPolicy(ACCOUNT, deployment);

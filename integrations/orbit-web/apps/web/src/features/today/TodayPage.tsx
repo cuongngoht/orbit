@@ -1,7 +1,7 @@
 // ORBIT TODAY (0.9.0, F3 and F4): what a person has to do and why, before anything else is said -- how many things need
 // them, what presses, who waits, and how much of it could be read; and then the things themselves, in the five groups of
-// whose move they are. What Orbit has to tell them (the briefing of the day, the reminders whose time has come) and the
-// time they set aside stand beside the groups where there is room for both; on a narrower page a few lines of the first
+// whose move they are. What Orbit has to tell them (the briefing of the day, the plan their CEO made of it, the reminders
+// whose time has come) and the time they set aside stand beside the groups where there is room for both; on a narrower page a few lines of the first
 // come before the groups, and the other after them. Reading it asks no model, and settles nothing: each thing is dealt
 // with where it is kept.
 //
@@ -32,6 +32,7 @@ import { usePagedList } from "../office/pagedList";
 import { AsOf, EmptyState, useOfficeStyles } from "../office/parts";
 import { Agenda } from "./Agenda";
 import { BriefingCard } from "./Briefing";
+import { CeoDayCard } from "./CeoDay";
 import { useVisit } from "./Conversation";
 import { Coverage } from "./Coverage";
 import { briefingKey } from "./day";
@@ -351,6 +352,7 @@ function Shown({ board, filter, onFilter, refreshError, busy, reload, go }: { bo
   const told = (
     <div key="told" className={mergeClasses(s.stack, !narrow && s.beside)}>
       <BriefingCard board={board} m={m} go={go} onChanged={reload} />
+      {board.setup.company && <CeoDayCard m={m} go={go} onChanged={reload} />}
       <Reminders m={m} go={go} />
       {!narrow && agenda}
     </div>

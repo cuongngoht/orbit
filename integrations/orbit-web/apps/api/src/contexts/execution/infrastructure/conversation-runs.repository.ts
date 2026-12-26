@@ -1,8 +1,9 @@
 // CONVERSATION RUNS (Execution, ADR 0062): one bounded inference of an employee with no tool -- the CEO answering in CEO
-// Chat. Requested by the executive context, admitted by the same pass as the attempts (admission.service.ts), driven by
+// Chat, or (0.9.0, ADR 0067) preparing the plan of its owner's day. Requested by the executive context, admitted by the same pass as the attempts (admission.service.ts), driven by
 // the process its lease names, and released once its process is gone. Every write is held to the state it moves from,
 // so two processes never both drive one.
 import { Inject, Injectable } from "@nestjs/common";
+import type { ConversationPurpose } from "@orbit-web/contracts";
 import { randomUUID } from "node:crypto";
 import { Db, jsonParam, type Row } from "../../../infra/db/db.js";
 
@@ -26,6 +27,8 @@ export interface ConversationRunRecord {
   id: string;
   orbitId: string;
   employeeId: string;
+  // What it is for: who runs it, and its place among everything that waits to start, follow from this.
+  purpose: ConversationPurpose;
   state: ConversationRunState;
   requested: ConversationRunRequest;
   priority: number;
@@ -51,6 +54,7 @@ export function conversationRunOf(r: Row): ConversationRunRecord {
     id: String(r.id),
     orbitId: String(r.account_id),
     employeeId: String(r.employee_id),
+    purpose: String(r.purpose) as ConversationPurpose,
     state: String(r.state) as ConversationRunState,
     requested: r.requested as ConversationRunRequest,
     priority: Number(r.priority),
@@ -74,12 +78,12 @@ export function conversationRunOf(r: Row): ConversationRunRecord {
 export class ConversationRunRepository {
   constructor(@Inject(Db) private readonly db: Db) {}
 
-  async request(o: { orbitId: string; employeeId: string; requested: ConversationRunRequest; priority?: number }): Promise<ConversationRunRecord> {
+  async request(o: { orbitId: string; employeeId: string; requested: ConversationRunRequest; purpose?: ConversationPurpose; priority?: number }): Promise<ConversationRunRecord> {
     const at = new Date().toISOString();
     const row = await this.db.one(
-      `INSERT INTO workforce.conversation_runs (id, account_id, employee_id, state, requested, priority, waiting_since, created_at, updated_at)
-       VALUES ($1, $2, $3, 'requested', $4::jsonb, $5, $6, $6, $6) RETURNING *`,
-      [randomUUID(), o.orbitId, o.employeeId, jsonParam(o.requested), o.priority ?? 5, at],
+      `INSERT INTO workforce.conversation_runs (id, account_id, employee_id, state, requested, purpose, priority, waiting_since, created_at, updated_at)
+       VALUES ($1, $2, $3, 'requested', $4::jsonb, $5, $6, $7, $7, $7) RETURNING *`,
+      [randomUUID(), o.orbitId, o.employeeId, jsonParam(o.requested), o.purpose ?? "answer", o.priority ?? 5, at],
     );
     return conversationRunOf(row as Row);
   }
@@ -92,6 +96,12 @@ export class ConversationRunRepository {
   // Whether any conversation run waits to be admitted (the worker asks before a pass).
   async anyPending(): Promise<boolean> {
     return (await this.db.one("SELECT 1 AS x FROM workforce.conversation_runs WHERE state IN ('requested', 'waiting') LIMIT 1")) !== null;
+  }
+
+  // Those asked to stop before they were admitted -- their connection was disconnected while they waited. The pass takes
+  // them for no candidate, so nothing would ever end them.
+  async stoppedWaiting(): Promise<ConversationRunRecord[]> {
+    return (await this.db.query("SELECT * FROM workforce.conversation_runs WHERE state IN ('requested', 'waiting') AND stop_requested IS NOT NULL ORDER BY waiting_since, id LIMIT 100")).map(conversationRunOf);
   }
 
   // The live one of an employee (starting or running), if any.

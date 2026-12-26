@@ -207,9 +207,25 @@ describe("maintenance", () => {
         [accountId, subject, position, snoozedFor, daysAgo],
       );
     }
+    // What the CEO wrote of a day (F6): the plan of a briefing goes with its briefing -- with every run made for it -- and one
+    // that came of CEO Chat as long after; the answer it came with stays.
+    const [office, conversation, user] = [randomUUID(), randomUUID(), owner.userId as string];
+    await h.sql("INSERT INTO workforce.offices (id, account_id, name, created_by, created_at, updated_at) VALUES ($1, $2, 'Retained', 'test', now(), now())", [office, accountId]);
+    await h.sql("INSERT INTO executive.conversations (id, account_id, office_id, title, created_by_user, created_at, updated_at) VALUES ($1, $2, $3, 'Days', $4, now(), now())", [conversation, accountId, office, user]);
+    for (const [period, briefed] of [["2026-01-02", true], ["2026-01-03", true], ["2026-02-01", false], ["2026-02-02", false]] as const) {
+      const message = randomUUID();
+      if (!briefed) await h.sql("INSERT INTO executive.messages (id, account_id, conversation_id, position, role, author_name, text, created_at) VALUES ($1, $2, $3, $4, 'system', 'Orbit', 'A plan.', now())", [message, accountId, conversation, Number(period.slice(-1))]);
+      await h.sql(
+        `INSERT INTO executive.day_plans (id, account_id, period, timezone, briefing_id, message_id, created_at, updated_at)
+         VALUES (gen_random_uuid(), $1, $2, 'UTC', CASE WHEN $3 THEN (SELECT id FROM today.briefings WHERE account_id = $1 AND period = $2) END, CASE WHEN $3 THEN NULL ELSE $4::uuid END, now() - make_interval(days => $5), now())`,
+        [accountId, period, briefed, message, period === "2026-02-01" ? 91 : 89],
+      );
+    }
     const eventsBefore = Number((await h.sql("SELECT count(*) AS n FROM workforce.events"))[0]?.n);
 
-    assert.deepEqual(await maintenance.retention(), { inbox: 2, idempotencyKeys: 1, jobs: 2, rateWindows: 1, eventFields: 1, events: 1, signIns: 2, outboundDrafts: 0, outboundTexts: 0, grantUses: 0, todayRuns: 1, todayEvents: 3, todayItems: 2, todayBriefings: 2, todayReminders: 2, todayPlans: 1 });
+    assert.deepEqual(await maintenance.retention(), { inbox: 2, idempotencyKeys: 1, jobs: 2, rateWindows: 1, eventFields: 1, events: 1, signIns: 2, outboundDrafts: 0, outboundTexts: 0, grantUses: 0, todayRuns: 1, todayEvents: 3, todayItems: 2, todayBriefings: 2, todayReminders: 2, todayPlans: 1, ceoPlans: 1 });
+    assert.deepEqual((await h.sql("SELECT period FROM executive.day_plans ORDER BY period")).map((r) => r.period), ["2026-01-03", "2026-02-02"]);
+    assert.equal(Number((await h.sql("SELECT count(*) AS n FROM executive.messages"))[0]?.n), 2, "an answer outlives its plan");
     assert.deepEqual((await h.sql("SELECT account_id = $1 AS own, period FROM today.briefings ORDER BY own DESC, period", [accountId])).map((r) => [r.own, r.period]), [[true, "2026-01-03"], [false, "2026-01-01"]], "an account's newest is what its next one is counted from");
     assert.deepEqual((await h.sql("SELECT subject FROM today.reminders ORDER BY subject")).map((r) => r.subject), ["orbit:decision:lately", "orbit:decision:to-come"]);
     assert.deepEqual((await h.sql("SELECT subject FROM today.personal_states ORDER BY subject")).map((r) => r.subject), ["orbit:decision:lately", "orbit:decision:pinned", "orbit:decision:put-off"]);
@@ -242,10 +258,10 @@ describe("maintenance", () => {
     assert.equal(said.length, 1, "on the deployment's chain");
     assert.equal(said[0]?.principal_type, "system");
     const data = said[0]?.data as Record<string, unknown>;
-    assert.deepEqual([data.inbox, data.idempotencyKeys, data.jobs, data.rateWindows, data.eventFields, data.events, data.signIns, data.grantUses, data.todayRuns, data.todayEvents, data.todayItems, data.todayBriefings, data.todayReminders, data.todayPlans], [2, 1, 2, 1, 1, 1, 2, 0, 1, 3, 2, 2, 2, 1]);
+    assert.deepEqual([data.inbox, data.idempotencyKeys, data.jobs, data.rateWindows, data.eventFields, data.events, data.signIns, data.grantUses, data.todayRuns, data.todayEvents, data.todayItems, data.todayBriefings, data.todayReminders, data.todayPlans, data.ceoPlans], [2, 1, 2, 1, 1, 1, 2, 0, 1, 3, 2, 2, 2, 1, 1]);
     assert.equal(typeof data.inboxBefore, "string");
 
-    assert.deepEqual(await maintenance.retention(), { inbox: 0, idempotencyKeys: 0, jobs: 0, rateWindows: 0, eventFields: 0, events: 0, signIns: 0, outboundDrafts: 0, outboundTexts: 0, grantUses: 0, todayRuns: 0, todayEvents: 0, todayItems: 0, todayBriefings: 0, todayReminders: 0, todayPlans: 0 });
+    assert.deepEqual(await maintenance.retention(), { inbox: 0, idempotencyKeys: 0, jobs: 0, rateWindows: 0, eventFields: 0, events: 0, signIns: 0, outboundDrafts: 0, outboundTexts: 0, grantUses: 0, todayRuns: 0, todayEvents: 0, todayItems: 0, todayBriefings: 0, todayReminders: 0, todayPlans: 0, ceoPlans: 0 });
     assert.equal((await h.sql("SELECT count(*) AS n FROM governance.audit_events WHERE event_type = 'maintenance.retention'"))[0]?.n, 1, "a run that removes nothing says nothing");
   });
 

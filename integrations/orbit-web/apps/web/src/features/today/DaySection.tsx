@@ -16,7 +16,8 @@ import { calendarDay, localIn, momentIn, momentText, weekday } from "./words";
 const WEEK = [1, 2, 3, 4, 5, 6, 7];
 const QUIET = { from: "19:00", until: "07:30" };
 
-const useStyles = makeStyles({
+// (Settings → Your CEO is laid out as this is.)
+export const useDayStyles = makeStyles({
   root: { display: "flex", flexDirection: "column", gap: "26px", maxWidth: "640px", minWidth: 0 },
   group: { display: "flex", flexDirection: "column", gap: "12px", minWidth: 0 },
   // Two beside each other where they fit, one under the other on a phone.
@@ -66,8 +67,8 @@ interface PartProps {
   set: (change: Partial<Form>) => void;
 }
 
-function Group({ title, about, children }: { title: string; about?: string; children: ReactNode }) {
-  const s = useStyles();
+export function Group({ title, about, children }: { title: string; about?: string; children: ReactNode }) {
+  const s = useDayStyles();
   const o = useOfficeStyles();
   const id = useId();
   return (
@@ -87,8 +88,8 @@ function Group({ title, about, children }: { title: string; about?: string; chil
   );
 }
 
-function Amount({ label, unit, value, min = 1, max, onChange }: { label: string; unit: string; value: string; min?: number; max: number; onChange: (v: string) => void }) {
-  const s = useStyles();
+export function Amount({ label, unit, value, min = 1, max, onChange }: { label: string; unit: string; value: string; min?: number; max: number; onChange: (v: string) => void }) {
+  const s = useDayStyles();
   const o = useOfficeStyles();
   return (
     <Field label={label} required>
@@ -110,11 +111,36 @@ function Amount({ label, unit, value, min = 1, max, onChange }: { label: string;
   );
 }
 
+// Some days of the week, at least one.
+export function WeekDays({ label, days, onChange }: { label: string; days: readonly number[]; onChange: (days: number[]) => void }) {
+  const { t } = useI18n();
+  const s = useDayStyles();
+  const o = useOfficeStyles();
+  const id = useId();
+  const none = days.length === 0;
+  return (
+    // Not a Field: that would give each of the seven its own label in place of the day's name.
+    <div role="group" aria-labelledby={`${id}-label`} aria-describedby={none ? `${id}-none` : undefined}>
+      <Label id={`${id}-label`}>{label}</Label>
+      <div className={s.week}>
+        {WEEK.map((n) => (
+          <Checkbox key={n} label={weekday(n)} checked={days.includes(n)} onChange={(_, d) => onChange(d.checked === true ? [...days, n].sort((a, b) => a - b) : days.filter((x) => x !== n))} />
+        ))}
+      </div>
+      {none && (
+        <Text id={`${id}-none`} role="alert" size={200} className={o.danger}>
+          {t("today.day.workDaysNone")}
+        </Text>
+      )}
+    </div>
+  );
+}
+
 // ---- which days, and where ---------------------------------------------------------------------------------------------------
 
 function DaysOff({ f, set }: PartProps) {
   const { t } = useI18n();
-  const s = useStyles();
+  const s = useDayStyles();
   const o = useOfficeStyles();
   const [day, setDay] = useState("");
   const full = f.daysOff.length >= TODAY_LIMITS.daysOff;
@@ -150,30 +176,12 @@ function DaysOff({ f, set }: PartProps) {
 
 function Days({ f, set }: PartProps) {
   const { t } = useI18n();
-  const s = useStyles();
-  const o = useOfficeStyles();
-  const id = useId();
-  const none = f.workDays.length === 0;
-  const works = (n: number, on: boolean): void => set({ workDays: on ? [...f.workDays, n].sort((a, b) => a - b) : f.workDays.filter((d) => d !== n) });
   return (
     <Group title={t("today.day.days")}>
       <Field label={t("today.day.timezone")}>
         <TimeZoneSelect value={f.timezone} onChange={(timezone) => set({ timezone })} />
       </Field>
-      {/* Not a Field: that would give each of the seven its own label in place of the day's name. */}
-      <div role="group" aria-labelledby={`${id}-label`} aria-describedby={none ? `${id}-none` : undefined}>
-        <Label id={`${id}-label`}>{t("today.day.workDays")}</Label>
-        <div className={s.week}>
-          {WEEK.map((n) => (
-            <Checkbox key={n} label={weekday(n)} checked={f.workDays.includes(n)} onChange={(_, d) => works(n, d.checked === true)} />
-          ))}
-        </div>
-        {none && (
-          <Text id={`${id}-none`} role="alert" size={200} className={o.danger}>
-            {t("today.day.workDaysNone")}
-          </Text>
-        )}
-      </div>
+      <WeekDays label={t("today.day.workDays")} days={f.workDays} onChange={(workDays) => set({ workDays })} />
       <DaysOff f={f} set={set} />
     </Group>
   );
@@ -183,7 +191,7 @@ function Days({ f, set }: PartProps) {
 
 function Briefing({ f, set }: PartProps) {
   const { t } = useI18n();
-  const s = useStyles();
+  const s = useDayStyles();
   return (
     <Group title={t("today.day.briefing")} about={t("today.day.briefingAbout")}>
       <Switch label={t("today.day.briefingOn")} checked={f.briefingOn} onChange={(_, d) => set({ briefingOn: d.checked })} />
@@ -201,7 +209,7 @@ const isQuietNever = (f: Form): boolean => f.quietOn && f.quiet.from === f.quiet
 
 function Reminders({ f, set }: PartProps) {
   const { t } = useI18n();
-  const s = useStyles();
+  const s = useDayStyles();
   const wrong = isQuietNever(f);
   return (
     <Group title={t("today.day.reminders")} about={t("today.day.remindersAbout")}>
@@ -231,7 +239,7 @@ function Reminders({ f, set }: PartProps) {
 
 function Reading({ f, set }: PartProps) {
   const { t } = useI18n();
-  const s = useStyles();
+  const s = useDayStyles();
   return (
     <Group title={t("today.day.reading")} about={t("today.day.readingAbout")}>
       <Switch label={t("today.day.readingOn")} checked={f.discoveryOn} onChange={(_, d) => set({ discoveryOn: d.checked })} />
@@ -261,7 +269,7 @@ function Standing({ p }: { p: TodayPreferencesView }) {
 
 function DayForm({ p, onRead }: { p: TodayPreferencesView; onRead: (p: TodayPreferencesView) => void }) {
   const { t } = useI18n();
-  const s = useStyles();
+  const s = useDayStyles();
   const o = useOfficeStyles();
   const act = useAction();
   const [f, setF] = useState(() => formOf(p));

@@ -101,6 +101,9 @@ function inZone<V>(timezone: string, of: (timeZone: string | undefined) => V): V
     return of(undefined);
   }
 }
+// A time of day (HH:MM) as a person writes it, and the time from one to another.
+const clockText = (time: string): string => new Date(`2024-01-01T${time}:00Z`).toLocaleTimeString(undefined, { timeStyle: "short", timeZone: "UTC" });
+export const hoursText = ({ from, until }: { from: string; until: string }): string => `${clockText(from)}–${clockText(until)}`;
 const clock = (at: string, timezone: string): string => inZone(timezone, (timeZone) => new Date(at).toLocaleTimeString(undefined, { timeStyle: "short", timeZone }));
 export const exactly = (at: string, timezone: string): string => inZone(timezone, (timeZone) => new Date(at).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short", timeZone }));
 

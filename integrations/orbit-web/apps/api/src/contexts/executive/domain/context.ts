@@ -4,8 +4,9 @@
 // what it may read and write, its work, the reviews it owes, the last 30 days of its results, its objectives, its records)
 // and the company's registered repositories, and the capacity there is now. Here those facts become the lines the CEO
 // reads, each bounded, one fact per line, each under a LABEL (R1 a record, M1 a mission, D1 a department, G1 a
-// repository): the model names what it stands on by label, and the server maps a label back to what it names with the
-// map kept on the turn. No id, path, credential or desk is ever written into a line.
+// repository; and, when the owner allows it, W1 a thing that waits for them on Orbit Today: day-context.ts): the model
+// names what it stands on by label, and the server maps a label back to what it names with the map kept on the turn. No
+// id, path, credential or desk is ever written into a line.
 import type { MissionRepositoryRequest } from "@orbit-web/contracts";
 
 export const CONTEXT_LIMITS = {
@@ -101,9 +102,12 @@ export interface ContextLabels {
   missions: Record<string, { id: string; title: string; state: string }>;
   departments: Record<string, { id: string; name: string }>;
   repositories: Record<string, { request: MissionRepositoryRequest; fullName: string }>;
+  // (0.9.0) Each thing of the owner's day by its key there -- never its title, which is theirs to see only for as long as
+  // Orbit Today may show it.
+  work: Record<string, { key: string }>;
 }
 
-export const NO_LABELS: ContextLabels = { records: {}, missions: {}, departments: {}, repositories: {} };
+export const NO_LABELS: ContextLabels = { records: {}, missions: {}, departments: {}, repositories: {}, work: {} };
 
 export interface CeoContext {
   sections: { records: string[]; missions: string[]; departments: string[]; repositories: string[]; capacity: string[] };
@@ -199,6 +203,7 @@ export function contextOf(f: ContextFacts): CeoContext {
     missions: Object.fromEntries(missions.map((m, i) => [`M${i + 1}`, { id: m.id, title: m.title, state: m.state }])),
     departments: Object.fromEntries(departments.map((d, i) => [`D${i + 1}`, { id: d.id, name: d.name }])),
     repositories: Object.fromEntries(repositories.map((r, i) => [`G${i + 1}`, { request: { source: r.source, id: r.externalId, branch: null }, fullName: r.fullName }])),
+    work: {},
   };
   return {
     sections: {
@@ -234,10 +239,12 @@ export function searchWords(asked: readonly string[], limit: number = CONTEXT_LI
 // "reports"). Null: no word to search by.
 export const tsQueryOf = (words: readonly string[]): string | null => (words.length === 0 ? null : words.map((w) => (w.length >= 4 ? `${w}:*` : w)).join(" | "));
 
+export type LabelPrefix = "R" | "M" | "D" | "G" | "W";
+
 // A label as the model may write it ("r1", "[R1]", " R1 "): the label, or null.
-export function labelOf(v: unknown, prefix: "R" | "M" | "D" | "G"): string | null {
+export function labelOf(v: unknown, prefix: LabelPrefix): string | null {
   if (typeof v !== "string") return null;
-  const m = /^\s*\[?\s*([RMDG])\s*(\d{1,3})\s*\]?\s*$/i.exec(v);
+  const m = /^\s*\[?\s*([RMDGW])\s*(\d{1,3})\s*\]?\s*$/i.exec(v);
   return m !== null && (m[1] ?? "").toUpperCase() === prefix ? `${prefix}${Number(m[2])}` : null;
 }
 
@@ -246,5 +253,5 @@ export function labelsOf(v: unknown): ContextLabels {
   const isRecord = (x: unknown): x is Record<string, unknown> => typeof x === "object" && x !== null && !Array.isArray(x);
   if (!isRecord(v)) return NO_LABELS;
   const part = <T>(k: keyof ContextLabels): Record<string, T> => (isRecord(v[k]) ? (v[k] as Record<string, T>) : {});
-  return { records: part("records"), missions: part("missions"), departments: part("departments"), repositories: part("repositories") };
+  return { records: part("records"), missions: part("missions"), departments: part("departments"), repositories: part("repositories"), work: part("work") };
 }

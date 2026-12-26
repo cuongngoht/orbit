@@ -121,6 +121,12 @@ export class TodayBoardReader {
     return rows.map(recordOf);
   }
 
+  // Those of these whose text is still kept, whether it may be shown or not.
+  async kept(orbitId: string, itemIds: readonly string[]): Promise<string[]> {
+    if (itemIds.length === 0) return [];
+    return (await this.db.query("SELECT id FROM today.items WHERE account_id = $1 AND id = ANY($2::uuid[]) AND emptied_at IS NULL", [orbitId, itemIds])).map((r) => String(r.id));
+  }
+
   // How many that were the person's when they were last read are not shown: none of these sources finds them, and one the
   // person still wants read did.
   async hidden(orbitId: string, sources: readonly string[]): Promise<number> {

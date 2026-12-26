@@ -2,12 +2,13 @@
 // `/`: `#/` is a new session, `#/chat/<id>` an open chat, `#/research/<id>` an open research session,
 // `#/governance/<page>[/<item>]` the Governance console, `#/office[/<page>[/<item>[/<tab>]]]` the virtual office,
 // `#/ceo[/<conversationId>]` CEO Chat (a company's: the page sends a person with no company back to `#/`; a new conversation
-// may begin about one thing of Orbit Today, `#/ceo?about=<key>`, 0.9.0),
+// may begin about one thing of Orbit Today, `#/ceo?about=<key>`, or with a question about the day, `#/ceo?ask=<name>`,
+// 0.9.0),
 // `#/ceo/desk[/<page>[/<id>]]` the CEO Desk (the company's records and what it decided; a company's too), and
 // `?settings=<section>` opens Settings over any of them.
 import { useCallback, useEffect, useState } from "react";
 
-export const SETTINGS_SECTIONS = ["account", "appearance", "code", "today", "ai-connections", "compute", "connections", "connectors", "mcp-servers", "claude-connectors", "skills", "plugins", "api-access", "system"] as const;
+export const SETTINGS_SECTIONS = ["account", "appearance", "code", "today", "ceo", "ai-connections", "compute", "connections", "connectors", "mcp-servers", "claude-connectors", "skills", "plugins", "api-access", "system"] as const;
 
 export type SettingsSection = (typeof SETTINGS_SECTIONS)[number];
 
@@ -21,7 +22,7 @@ export type GovernancePage = (typeof GOVERNANCE_PAGES)[number];
 
 // The pages of the office: Orbit Today (0.9.0: what waits for the person, `#/office/today`, filtered by
 // `?origin=&source=&kind=&state=`; one thing of it is `#/office/today/<key>`, the briefing of a day
-// `#/office/today/briefing:<day>`; it opens with no company too), the overview
+// `#/office/today/briefing:<day>`, a plan of the CEO's `#/office/today/plan:<id>`; it opens with no company too), the overview
 // (`#/office`), the workforce (its employees on the floor or in a list, filtered
 // by `?department=&status=&waitingFor=&view=`), the work (`#/office/work[/<section>]`), what needs the owner
 // (`?category=`), automation
@@ -109,8 +110,8 @@ export type View =
   | { view: "governance"; page: GovernancePage; item: string | null }
   | { view: "office"; page: OfficePage; item: string | null; tab: string | null; params?: OfficeParams | null }
   | { view: "objectives"; item: string | null }
-  // `about`: the thing of Orbit Today a new conversation begins with (absent: with nothing).
-  | { view: "ceo"; conversationId: string | null; about?: string | null }
+  // What a new conversation begins with, if anything: a thing of Orbit Today, or a question about the day.
+  | { view: "ceo"; conversationId: string | null; about?: string | null; ask?: string | null }
   | { view: "desk"; page: DeskPage; item: string | null };
 
 const isGovernancePage = (v: string | undefined): v is GovernancePage => v !== undefined && (GOVERNANCE_PAGES as readonly string[]).includes(v);
@@ -155,14 +156,15 @@ function deskOf(parts: string[]): View {
 }
 
 // What a conversation is about is said as it begins: an open one says it itself.
-function ceoOf(id: string | undefined, about: string | null): View {
+function ceoOf(id: string | undefined, about: string | null, ask: string | null): View {
   if (id) return { view: "ceo", conversationId: decodeURIComponent(id) };
-  return about ? { view: "ceo", conversationId: null, about } : { view: "ceo", conversationId: null };
+  return { view: "ceo", conversationId: null, ...(about ? { about } : ask ? { ask } : {}) };
 }
 
-function ceoPath({ conversationId, about }: Extract<View, { view: "ceo" }>): string {
+function ceoPath({ conversationId, about, ask }: Extract<View, { view: "ceo" }>): string {
   if (conversationId !== null) return `#/ceo/${encodeURIComponent(conversationId)}`;
-  return about ? `#/ceo?about=${encodeURIComponent(about)}` : "#/ceo";
+  if (about) return `#/ceo?about=${encodeURIComponent(about)}`;
+  return ask ? `#/ceo?ask=${encodeURIComponent(ask)}` : "#/ceo";
 }
 
 function viewOf(parts: string[], query: URLSearchParams): View {
@@ -172,7 +174,7 @@ function viewOf(parts: string[], query: URLSearchParams): View {
   if (parts[0] === "office") return officeOf(parts, query);
   if (parts[0] === "objectives") return { view: "objectives", item: parts[1] ? decodeURIComponent(parts[1]) : null };
   if (parts[0] === "ceo" && parts[1] === "desk") return deskOf(parts);
-  if (parts[0] === "ceo") return ceoOf(parts[1], query.get("about"));
+  if (parts[0] === "ceo") return ceoOf(parts[1], query.get("about"), query.get("ask"));
   return { view: "new" };
 }
 

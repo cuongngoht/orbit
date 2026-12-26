@@ -9,7 +9,7 @@ import { FakeEventSource } from "./testing/fakeEventSource";
 import { pushApp } from "./testing/events";
 import { SESSION_ID, TRIAL, authStatus, authUser, governanceOverview, sessionDetail, sessionSummary, sessionViews, settings, setupRequired, setupStatus, signedOut, sources } from "./testing/fixtures";
 import { EMP_ANA, connectionsView, employeeCard, employeeDetail, inbox, inboxItem, resourceSummary, roster } from "./testing/officeFixtures";
-import { BRIEFING, briefingSummary, briefingView, ITEM_ISSUE, itemDetail, reminderView, reviewItem, syncRuns, TODAY_DAY, todayBoard, todayItem, todayNotices, todayPreferences } from "./testing/todayFixtures";
+import { BRIEFING, briefingSummary, briefingView, CEO_PLAN, ceoDaySettings, ceoDayView, ceoPlanView, ITEM_ISSUE, itemDetail, reminderView, reviewItem, syncRuns, TODAY_DAY, todayBoard, todayItem, todayNotices, todayPreferences } from "./testing/todayFixtures";
 
 const refused = (status: number, code: string, message: string) => withStatus(status, { error: { code, message } });
 
@@ -435,6 +435,26 @@ describe("signed in: the workspace, as in Claude Code", () => {
     window.location.hash = "#/office/today?settings=today";
     const dialog = await screen.findByRole("dialog", { name: "Settings" });
     expect(await within(dialog).findByRole("heading", { name: "Daily briefing" })).toBeInTheDocument();
+  });
+
+  test("a plan the CEO made of the day has an address of its own, reached from the list and left for it; what the CEO is given is in Settings", async () => {
+    window.location.hash = "#/office/today";
+    const api = signedIn()
+      .on("GET", "/api/today", () => todayBoard([todayItem()]))
+      .on("GET", "/api/today/sync-runs", () => syncRuns())
+      .on("GET", "/api/executive/day", () => ceoDayView({ plan: ceoPlanView() }))
+      .on("GET", "/api/executive/day/settings", () => ceoDaySettings())
+      .on("GET", `/api/executive/day/plans/${CEO_PLAN}`, () => ceoPlanView());
+    render(<App />);
+    await userEvent.click(await screen.findByRole("button", { name: "Change it first" }));
+    expect(await screen.findByRole("heading", { name: "An's plan for Friday, November 20" })).toBeInTheDocument();
+    expect(window.location.hash).toBe(`#/office/today/${encodeURIComponent(`plan:${CEO_PLAN}`)}`);
+    await userEvent.click(screen.getByRole("button", { name: "Back" }));
+    await waitFor(() => expect(window.location.hash).toBe("#/office/today"));
+    window.location.hash = "#/office/today?settings=ceo";
+    const dialog = await screen.findByRole("dialog", { name: "Settings" });
+    expect(await within(dialog).findByRole("heading", { name: "What An is given" })).toBeInTheDocument();
+    expect(changes(api)).toEqual([]);
   });
 
   test("the Workforce's filters and Needs me's category are written back to the address in place: the page keeps its controls, and Back from an employee comes back to them", async () => {

@@ -36,6 +36,8 @@ export const TURN_FAILURES = {
   connection_disconnected: "The CEO's AI connection was disconnected while it answered.",
   time_limit: "The answer took longer than an answer may, and was stopped where it was.",
   lost: "The process that ran this answer was lost: it was cut off, and is not resumed on its own.",
+  // (0.9.0) What it was given of the owner's day (Orbit Today) may not be given any more, or not be shown.
+  withdrawn: "What the CEO was given of your day may not be used any more, so its answer was not kept: ask again.",
 } as const;
 
 export type TurnFailure = keyof typeof TURN_FAILURES;

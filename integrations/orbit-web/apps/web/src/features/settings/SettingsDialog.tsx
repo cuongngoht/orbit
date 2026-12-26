@@ -3,7 +3,7 @@
 // a reload or a link comes back to it. The connectors' status is read here, and again whenever the app stream says a
 // connector changed (or reopens, since it replays nothing).
 import { Button, Dialog, DialogSurface, DialogTitle, SearchBox, Spinner, Text, makeStyles, mergeClasses, shorthands, tokens } from "@fluentui/react-components";
-import { Apps20Regular, ArrowLeft20Regular, BookDatabase20Regular, BrainCircuit20Regular, CalendarCheckmark20Regular, ChevronRight16Regular, Code20Regular, DataUsage20Regular, Dismiss20Regular, Key20Regular, Lightbulb20Regular, PaintBrush20Regular, PeopleLink20Regular, Person20Regular, PlugConnected20Regular, PuzzlePiece20Regular, Server20Regular } from "@fluentui/react-icons";
+import { Apps20Regular, ArrowLeft20Regular, BookDatabase20Regular, BrainCircuit20Regular, CalendarCheckmark20Regular, ChevronRight16Regular, Code20Regular, DataUsage20Regular, Dismiss20Regular, Key20Regular, Lightbulb20Regular, PaintBrush20Regular, PeopleLink20Regular, Person20Regular, PersonStar20Regular, PlugConnected20Regular, PuzzlePiece20Regular, Server20Regular } from "@fluentui/react-icons";
 import type { AuthStatus, AuthUser, ConnectorName, SetupStatus, Settings } from "@orbit-web/contracts";
 import { useCallback, useEffect, useRef, useState, type ReactElement } from "react";
 import type { SettingsSection } from "../../hooks/useHashRoute";
@@ -16,6 +16,7 @@ import type { SignOut } from "../auth/useSignOut";
 import { AiConnectionsSection } from "../connections/AiConnectionsSection";
 import { ComputeStorageSection } from "../resources/ComputeStorageSection";
 import { ConnectionsSection } from "../today/ConnectionsSection";
+import { CeoSection } from "../today/CeoSection";
 import { DaySection } from "../today/DaySection";
 import { AccessLinkCard } from "./AccessLinkCard";
 import { ApiAccessSection } from "./ApiAccessSection";
@@ -26,6 +27,9 @@ import { McpServersSection } from "./McpServersSection";
 import { PluginsSection, SkillsSection } from "./CustomizeSections";
 import { AppearanceSection, CodeSection } from "./PreferenceSections";
 import { SystemCard } from "./SystemCard";
+
+// The section that is open is in sight in the list of them, wherever it was opened from.
+const inSight = (el: HTMLButtonElement | null) => el?.scrollIntoView?.({ block: "nearest" });
 
 const useStyles = makeStyles({
   surface: { width: "min(1040px, 96vw)", maxWidth: "min(1040px, 96vw)", height: "min(760px, 92dvh)", borderRadius: "16px", backgroundColor: "var(--orbit-card-bg)", paddingTop: 0, paddingRight: 0, paddingBottom: 0, paddingLeft: 0, display: "flex", overflow: "hidden" },
@@ -62,6 +66,9 @@ const useStyles = makeStyles({
     paddingRight: "10px",
     paddingBottom: "18px",
     paddingLeft: "10px",
+    // More sections than a low window holds: they are scrolled to.
+    minHeight: 0,
+    overflowY: "auto",
     backgroundColor: tokens.colorNeutralBackground2,
     borderRight: `1px solid ${tokens.colorNeutralStroke2}`,
   },
@@ -201,6 +208,7 @@ const SECTIONS: Section[] = [
   { id: "appearance", group: "workspace", labelKey: "settings.dialog.section.appearance.label", icon: <PaintBrush20Regular />, aboutKey: "settings.dialog.section.appearance.about", wordsKey: "settings.dialog.section.appearance.words" },
   { id: "code", group: "workspace", labelKey: "settings.dialog.section.code.label", icon: <Code20Regular />, aboutKey: "settings.dialog.section.code.about", wordsKey: "settings.dialog.section.code.words" },
   { id: "today", group: "workspace", labelKey: "settings.dialog.section.today.label", icon: <CalendarCheckmark20Regular />, aboutKey: "settings.dialog.section.today.about", wordsKey: "settings.dialog.section.today.words" },
+  { id: "ceo", group: "workspace", labelKey: "settings.dialog.section.ceo.label", icon: <PersonStar20Regular />, aboutKey: "settings.dialog.section.ceo.about", wordsKey: "settings.dialog.section.ceo.words" },
   { id: "ai-connections", group: "integrations", labelKey: "settings.dialog.section.aiConnections.label", icon: <BrainCircuit20Regular />, aboutKey: "settings.dialog.section.aiConnections.about", wordsKey: "settings.dialog.section.aiConnections.words" },
   { id: "compute", group: "integrations", labelKey: "settings.dialog.section.compute.label", icon: <DataUsage20Regular />, aboutKey: "settings.dialog.section.compute.about", wordsKey: "settings.dialog.section.compute.words" },
   { id: "connections", group: "integrations", labelKey: "settings.dialog.section.connections.label", icon: <PeopleLink20Regular />, aboutKey: "settings.dialog.section.connections.about", wordsKey: "settings.dialog.section.connections.words" },
@@ -250,6 +258,7 @@ function Body({ p, status, reloadStatus }: { p: SettingsDialogProps; status: Set
       </>
     );
   if (p.section === "today") return <DaySection />;
+  if (p.section === "ceo") return <CeoSection />;
   if (p.section === "ai-connections") return <AiConnectionsSection />;
   if (p.section === "compute") return <ComputeStorageSection />;
   if (p.section === "connections") return <ConnectionsSection />;
@@ -374,7 +383,7 @@ export function SettingsDialog(p: SettingsDialogProps) {
                     <Text weight="semibold">{t(GROUP_KEYS[x.group])}</Text>
                   </div>
                 )}
-                <Button className={mergeClasses(s.item, x.id === p.section && s.itemSelected)} appearance="subtle" icon={x.icon} aria-current={x.id === p.section ? "page" : undefined} onClick={() => p.onSection(x.id)}>
+                <Button ref={x.id === p.section ? inSight : undefined} className={mergeClasses(s.item, x.id === p.section && s.itemSelected)} appearance="subtle" icon={x.icon} aria-current={x.id === p.section ? "page" : undefined} onClick={() => p.onSection(x.id)}>
                   {t(x.labelKey)}
                 </Button>
               </div>

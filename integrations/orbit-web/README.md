@@ -1000,7 +1000,8 @@ Office's own hire and appointment dialogs; nobody is appointed for you.
   records that match them (the company's and its departments' -- published and *internal* only: a record you marked
   *restricted* and every employee's private desk are never given), the missions open and lately ended, each department
   (what it is responsible for, its manager and people, what it may read, its work and reviews, its last 30 days, its
-  objectives), the registered repositories and the capacity there is -- each fact under a label, never an id. The CEO
+  objectives), the registered repositories and the capacity there is -- each fact under a label, never an id. What waits
+  for you on [Orbit Today](#a-plan-of-your-day-from-your-ceo) is given only once you allowed that. The CEO
   cites the records it stands on (*[R1]*, a link to the record on the CEO Desk, with when it was accepted: history, not
   what is true now) and says what its answer is: an answer, a record, a follow-up of a mission (linked, nothing new
   made), a question for you, a mission plan, or a change only you make (a budget, access, a policy, staffing, a
@@ -1343,6 +1344,35 @@ no briefing is made.
   zone or set of days moves what is to come and repeats nothing.
 - A briefing keeps references and the names of Orbit's own things, not a provider's texts. Opened later, it names only
   what you may still see. It is kept for 90 days, the newest always.
+
+### A plan of your day, from your CEO
+
+The briefing says what there is. If you have a [company with a CEO](#ceo-chat), that CEO can say what to do first. Nothing
+of your day is given to it until you allow that under **Settings → Your CEO**, or from the card on Today.
+
+- **You allow one AI, by name.** The page says what is sent, to which AI CLI and through which connection. If your CEO runs
+  on another one later, nothing goes there until you allow that one too. You choose whose work goes along (GitHub, Azure
+  DevOps); Microsoft Teams is a choice of its own, and off until you make it.
+- **What it is given** is a line for each of the first thirty things that wait for you: what it is called, where it is, why
+  it is there, who waits, until when, and the mission that works on it. Of Teams: who wrote, how much, and how the last
+  message begins. Descriptions, comments and code never go, and the CEO has no tool to look further.
+- **Ask it.** The card on Today and CEO Chat have four questions to begin with, from *What should I handle before 10:00?* to
+  *Plan my afternoon*: you read one before you send it, or ask in your own words. The answer names your things by what they
+  are called now, and links to them. A question makes no mission.
+- **A plan by itself**, on the days you choose, as soon as the day's briefing is made or not before an hour you set, with
+  no browser open. It waits behind every review and every mission of your company, and is dropped once your day is over.
+  *Runs of its AI, at most* is what plans may cost you a day, those you ask for included; questions in CEO Chat are not
+  counted.
+- **Whose word is whose.** The order, the reasons, the minutes, the department that could take something and what is not
+  known are your CEO's. What each thing is called, its state, its due date and which times are free are Orbit's, as they
+  are when you look. What the CEO named and was never given is left out, and the page says so.
+- **Take it, change it, or put it away.** *Look closer* shows every reason, lets you leave things out and move the times,
+  and says when a time runs into something. Taking it sets those times aside in [your plan](#your-plan) and does nothing
+  else: no mission, no answer, no approval. *Give it to …* opens the same preview as [anywhere](#giving-it-to-somebody-in-orbit).
+- **When there is none**, the briefing stands, and the card says what is in the way: no company, no CEO, another AI than the
+  one you allowed, the policy (`executive.today.read`, `executive.plan.prepare`), nothing that waits, or no run left today.
+- **What it wrote goes when its source goes.** Disconnect a provider, or stop watching a place, and every plan and every
+  answer in CEO Chat that was written from it loses its words. Plans are kept for 90 days.
 
 ### Messages in Microsoft Teams
 
@@ -1711,6 +1741,11 @@ For one person, on their own machine, by default:
   receiver's own access, asked again in the transaction that makes the mission, and goes along as data
   (`/input/request.json`), never as a word of the mission's title or goal. Of a conversation only the messages its person
   chose go, read again from Teams for that. The account's record says which fields went, not what stood in them.
+- **Your CEO's AI is given your day only by your word** (0.9.0): to one runtime through one connection, decided by the
+  policy for each run, and recorded. It is given lines Orbit writes, in which every word somebody else wrote is quoted as
+  data; it answers with labels, and Orbit alone turns those into names, dates and links. What it writes changes nothing:
+  the most a plan can do is be taken by you, into your own calendar here. If the CEO, your permission or a thing it was
+  given is gone by the time it has answered, the answer is thrown away.
 - **Changes need proof of origin**: every POST/PUT/PATCH/DELETE needs the `X-Orbit-Web` header (a cross-site page
   cannot send it without a CORS preflight, which is never answered), the session's CSRF token (`X-Orbit-Csrf`), a
   matching Origin when the browser sends one, and a JSON body; bodies are limited to 256 KB. An API answer is never
@@ -1877,6 +1912,8 @@ For one person, on their own machine, by default:
 | *Sign in with Microsoft* is not on the sign-in page | no account was let in yet: Settings → Connections, *Also signs me in to Orbit Web*. The password always works |
 | no briefing is made, and nothing reminds you | nothing is set until **Settings → Today** is saved once; a day off, and the days you do not work, have none. It says when the next one is |
 | *Reminders Orbit could not check* | their time has come and the source they are in gives no answer: it is named there, with why. Orbit asks again every quarter of an hour, and reminds you once it knows |
+| there is no plan of the day | the card on Today says what is in the way, and where to put it right. No card: nothing was allowed yet and *Not now* was pressed, so go to **Settings → Your CEO** |
+| an answer in CEO Chat says *This answer was written from work that may not be shown now* | the connection it came from was ended, or the place is watched no more: its words went with it |
 | *Today* says *n things found earlier are not shown* | the repository or project they are in was not read for 72 hours, or your access to it ended: see it in Settings → Connections, then *Read now* |
 | *Nothing of it goes along* when you give a thing to a department | the company has not registered the repository or project, or that department may not read it: Company settings → Repositories, or the department's Access page. Watching a repository yourself gives nobody in the company access to it |
 | A repository or project in *Connections* says *No access* | the provider shows it to your sign-in no more (removed from the team, single sign-on not authorized, another tenant): get the access back, then *Check now* |

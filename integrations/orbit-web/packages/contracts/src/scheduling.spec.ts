@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { HELD_FOR_REVIEWS, RUN_PURPOSES, SCHEDULING_CLASSES, SCHEDULING_CLASS_TEXT, isRunPurpose, isSchedulingClass, schedulingClassOf, schedulingRank } from "./scheduling.js";
+import { conversationClassOf, HELD_FOR_REVIEWS, RUN_PURPOSES, SCHEDULING_CLASSES, SCHEDULING_CLASS_TEXT, isRunPurpose, isSchedulingClass, schedulingClassOf, schedulingRank } from "./scheduling.js";
 
 test("the classes come in the order admission takes them: recovery, reviews, what unblocks work, integration, work under way, new work, background", () => {
   assert.deepEqual([...SCHEDULING_CLASSES], ["SECURITY_RECOVERY", "REVIEW", "REVISION_UNBLOCK", "FINALIZATION_PUBLICATION", "EXISTING_WORK_CONTINUATION", "NEW_WORK", "BACKGROUND"]);
@@ -31,4 +31,10 @@ test("only what is new waits for reviews: nothing under way, nothing a review or
   assert.equal(isRunPurpose("review"), true);
   assert.equal(isRunPurpose("its team handed in: review"), false, "a sentence is never a purpose");
   assert.equal(isSchedulingClass("review"), false);
+});
+
+test("an answer a person waits for continues work under way; a plan nobody waits for comes last, after reviews", () => {
+  assert.equal(conversationClassOf("answer"), "EXISTING_WORK_CONTINUATION");
+  assert.equal(conversationClassOf("day_plan"), "BACKGROUND");
+  assert.ok(HELD_FOR_REVIEWS.includes(conversationClassOf("day_plan")) && !HELD_FOR_REVIEWS.includes(conversationClassOf("answer")));
 });

@@ -137,14 +137,14 @@ export function DeedButton({ item, go, primary = false, deed = deedOf(item) }: {
 const line = (...parts: (string | null)[]): string => parts.filter((p) => p !== null && p !== "").join(" · ");
 
 // What it is and where, in one line.
-function about(i: TodayItemView, t: T): string {
+export function aboutText(i: TodayItemView, t: T): string {
   if (i.origin === "orbit") return line(whatItIs(i, t), i.mission === null || i.mission.title === i.title ? null : t("today.row.mission", { title: i.mission.title }));
   if (i.talk !== null) return line(i.place, whatItIs(i, t), i.talk.account === null ? null : t("today.talk.to", { account: i.talk.account }));
   return line(i.place, whatItIs(i, t), i.state, i.reason === null || i.done !== null ? null : t(REASON[i.reason]), i.author === null ? null : t("today.item.by", { author: i.author }));
 }
 
 // Until when, since when and for whom.
-function times(i: TodayItemView, m: Moment, t: T): string {
+export function timesText(i: TodayItemView, m: Moment, t: T): string {
   const { now } = m;
   const due = untilText(i, m, t);
   if (i.done !== null) return line(t("today.ended.when", { how: endedText(i.done.how, i.done.said, t), ago: ago(i.done.at, now, t) }), due);
@@ -230,7 +230,7 @@ export function ItemRow({ item, m, pinnedAt, go, onChanged }: ItemRowProps) {
           <TierBadge item={item} />
         </div>
         <Text size={200} className={o.muted}>
-          {about(item, t)}
+          {aboutText(item, t)}
         </Text>
         {item.said !== null && item.said !== "" && (
           <div className={s.said}>
@@ -239,7 +239,7 @@ export function ItemRow({ item, m, pinnedAt, go, onChanged }: ItemRowProps) {
         )}
         {excerpt !== null && <Text className={s.said}>{t("today.talk.excerpt", { text: excerpt })}</Text>}
         <Text size={200} title={exactly(item.done?.at ?? item.talk?.lastAt ?? item.since.at, m.timezone)}>
-          {times(item, m, t)}
+          {timesText(item, m, t)}
         </Text>
         {item.done === null && <PlanLine item={item} m={m} />}
         {item.needs.map((n) => (

@@ -57,3 +57,4 @@ export * from "./today-delegation.js";
 export * from "./today-plan.js";
 export * from "./today-reminders.js";
 export * from "./today-briefings.js";
+export * from "./executive-day.js";

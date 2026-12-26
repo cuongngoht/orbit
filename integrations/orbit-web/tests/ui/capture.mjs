@@ -68,8 +68,8 @@ const SCREENS = [
   { id: "governance", hash: () => "#/governance/overview" },
   { id: "settings", hash: () => "?settings=account#/" },
   // Orbit Today (0.9.0): the day, one thing at a provider, what would be given of it, one that was given away with the
-  // mission that came of it, a question inside Orbit, the day's briefing; the person's own sign-ins with what is watched,
-  // and how their day runs.
+  // mission that came of it, a question inside Orbit, the day's briefing, the plan her CEO made of it; the person's own
+  // sign-ins with what is watched, how their day runs, and what their CEO is given; and CEO Chat, asked about the day.
   { id: "today", hash: () => "#/office/today", since: "0.9.0", who: "ann" },
   { id: "today-item", hash: (_, d) => `#/office/today/${encodeURIComponent(d.item)}`, since: "0.9.0", who: "ann", when: "opened" },
   { id: "today-give", hash: (_, d) => `#/office/today/${encodeURIComponent(d.item)}`, since: "0.9.0", who: "ann", when: "opened", act: toWhatIsGiven },
@@ -78,8 +78,12 @@ const SCREENS = [
   { id: "today-question", hash: (_, d) => `#/office/today/${encodeURIComponent(d.question)}`, since: "0.9.0", who: "ann", when: "opened" },
   { id: "today-conversation", hash: (_, d, m) => `#/office/today/${encodeURIComponent(m.conversation)}`, since: "0.9.0", who: "ann", when: "opened" },
   { id: "today-briefing", hash: (_, d) => `#/office/today/${encodeURIComponent(d.briefing)}`, since: "0.9.0", who: "ann", when: "opened" },
+  { id: "today-plan", hash: (_, d) => `#/office/today/${encodeURIComponent(d.plan)}`, since: "0.9.0", who: "ann", when: "opened" },
   { id: "settings-connections", hash: () => "#/?settings=connections", since: "0.9.0", who: "ann" },
   { id: "settings-today", hash: () => "#/?settings=today", since: "0.9.0", who: "ann" },
+  { id: "settings-ceo", hash: () => "#/?settings=ceo", since: "0.9.0", who: "ann" },
+  { id: "ceo-home", hash: () => "#/ceo", since: "0.9.0", who: "ann" },
+  { id: "ceo-asked", hash: (_, d) => `#/ceo/${d.conversation}`, since: "0.9.0", who: "ann", when: "opened" },
   // Microsoft (0.9.0): the installation's app while its certificate waits, and once it works; a person's own accounts; and
   // the sign-in page, now that one of them signs its person in.
   { id: "settings-microsoft-certificate", hash: () => "#/?settings=connections", since: "0.9.0", when: "certificate", act: toTeams },

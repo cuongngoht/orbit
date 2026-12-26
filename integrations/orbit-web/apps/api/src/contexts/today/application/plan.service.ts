@@ -22,6 +22,12 @@ import { TodayReminderKeeper } from "./reminder-keeper.js";
 
 const PINS = "today:pins";
 
+export interface TodayTimeTaken {
+  key: string;
+  version: number;
+  slot: NonNullable<ChangeTodayPlan["slot"]>;
+}
+
 @Injectable()
 export class TodayPlanService {
   constructor(
@@ -64,6 +70,14 @@ export class TodayPlanService {
       await this.plans.ordered(orbitId, keys, new Date(now).toISOString());
       await this.governance.recorded(actor, "today.plan.order", "today_plan", PINS, 1, `${keys.length} pinned`);
       return { keys };
+    });
+  }
+
+  // Several times set aside at once, as the person takes them from a plan somebody proposed: all of them, or none. Each is
+  // set against the version of their own plan of it they read. `taken` says which, once everything is held.
+  async setAside(actor: Actor, name: string, subject: string, taken: (list: TodayList, now: number) => Promise<readonly TodayTimeTaken[]>): Promise<void> {
+    await this.command(actor, name, subject, async (orbitId, list, now) => {
+      for (const { key, version, slot } of await taken(list, now)) await this.write(orbitId, list, key, { slot }, now, version);
     });
   }
 

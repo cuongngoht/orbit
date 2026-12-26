@@ -189,8 +189,8 @@ function Part({ part, clocks: { then, now }, go }: { part: TodayBriefingPart; cl
   );
 }
 
-// What it could not know.
-function Missing({ b, m }: { b: TodayBriefingView; m: Moment }) {
+// What it could not know -- the briefing, or a plan that was made from it.
+export function Missing({ of: b, m }: { of: Pick<TodayBriefingView, "sources" | "complete">; m: Moment }) {
   const { t } = useI18n();
   const s = useStyles();
   const { watched, updated, paused, hidden, behind } = b.sources;
@@ -287,7 +287,7 @@ function Shown({ b, refreshError, go }: { b: TodayBriefingView; refreshError: st
         <Text size={400}>{needText(b, t)}</Text>
         <Text size={300}>{newsText(b, then, t)}</Text>
       </section>
-      <Missing b={b} m={then} />
+      <Missing of={b} m={then} />
       {b.top.length > 0 && (
         <Section title={t("today.briefing.top")} about={t("today.briefing.topAbout")}>
           <ol className={o.list}>

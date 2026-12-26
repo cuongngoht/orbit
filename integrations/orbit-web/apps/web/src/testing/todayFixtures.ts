@@ -1,11 +1,15 @@
 // Orbit Today as the owner's pages read it (0.9.0): who the person is at each provider, a sign-in under way, what is
 // watched, what can be, how a reading goes -- and what waits for them, one thing of it, what was made of it and what could
-// be, how much of it was read, what they were reminded of, and the briefing of a day.
+// be, how much of it was read, what they were reminded of, the briefing of a day, and the plan their CEO made of it.
 import {
   NO_TODAY_PLAN,
   TODAY_GROUPS,
   TODAY_NEEDS_YOU,
   TODAY_TIERS,
+  type CeoDaySettingsView,
+  type CeoDayView,
+  type CeoPlanLineView,
+  type CeoPlanView,
   type LoginSnapshot,
   type MicrosoftAppView,
   type MicrosoftCertificateView,
@@ -546,5 +550,90 @@ export const briefingView = (over: Partial<TodayBriefingView> = {}): TodayBriefi
   ],
   sources: { watched: 2, updated: 2, paused: 0, hidden: 0, behind: [] },
   asOf: TODAY_NOW,
+  ...over,
+});
+
+// ---- their day with their CEO -----------------------------------------------------------------------------------------------
+
+export const CEO_AN = { employeeId: "e1000000-0000-4000-8000-000000000001", name: "An" };
+export const CEO_PLAN = "da000000-0000-4000-8000-000000000001";
+export const CLAUDE_TEAM = "ac000000-0000-4000-8000-000000000001";
+
+// The issue comes first, and the half hour from ten is free for it.
+export const ceoPlanLine = (over: Partial<CeoPlanLineView> = {}): CeoPlanLineView => ({
+  key: ITEM_ISSUE,
+  item: todayItem(),
+  why: "Nobody can sign in until it is fixed.",
+  minutes: 30,
+  department: null,
+  evidence: [],
+  standing: "free",
+  slot: { day: TODAY_DAY, from: "10:00", until: "10:30" },
+  ...over,
+});
+
+// And the review after it.
+export const ceoReviewLine = (over: Partial<CeoPlanLineView> = {}): CeoPlanLineView => ceoPlanLine({ key: ITEM_REVIEW, item: reviewItem(), why: "Bob waits for it.", minutes: 45, slot: { day: TODAY_DAY, from: "10:30", until: "11:15" }, ...over });
+
+// What An wrote of a day with two things in it, both of which it was given.
+export const ceoPlanView = (over: Partial<CeoPlanView> = {}): CeoPlanView => ({
+  id: CEO_PLAN,
+  period: TODAY_DAY,
+  timezone: browserTimeZone(),
+  author: CEO_AN,
+  madeAt: "2026-11-20T08:01:00.000Z",
+  conversationId: null,
+  summary: "The login first: it holds everybody up.",
+  unclear: [],
+  lines: [ceoPlanLine(), ceoReviewLine()],
+  busy: [],
+  given: 2,
+  waited: 2,
+  withheld: [],
+  sources: { watched: 2, updated: 2, paused: 0, hidden: 0, behind: [] },
+  complete: true,
+  notes: [],
+  open: true,
+  settled: null,
+  version: 1,
+  asOf: TODAY_NOW,
+  ...over,
+});
+
+// They allowed An to read it, and no plan was made yet.
+export const ceoDayView = (over: Partial<CeoDayView> = {}): CeoDayView => ({
+  day: TODAY_DAY,
+  timezone: browserTimeZone(),
+  chosen: true,
+  readsToday: true,
+  plansDay: true,
+  ceo: CEO_AN,
+  blocked: null,
+  next: null,
+  preparing: null,
+  failed: null,
+  plan: null,
+  runs: { used: 0, allowed: 2 },
+  asOf: TODAY_NOW,
+  ...over,
+});
+
+// What Orbit suggests to a person who is connected to GitHub and Azure DevOps and has An for a CEO.
+export const ceoDaySettings = (over: Partial<CeoDaySettingsView> = {}): CeoDaySettingsView => ({
+  readsToday: false,
+  providers: ["github", "azure_devops"],
+  receiver: null,
+  plansDay: false,
+  planDays: [1, 2, 3, 4, 5],
+  planAt: null,
+  runsADay: 2,
+  language: "en",
+  saved: false,
+  updatedAt: null,
+  version: 0,
+  runsOn: { ...CEO_AN, runtime: "claude", connectionId: CLAUDE_TEAM, connectionName: "Claude (team)" },
+  noneRuns: null,
+  connected: ["github", "azure_devops"],
+  briefing: { on: true, at: "08:00" },
   ...over,
 });

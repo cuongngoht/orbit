@@ -54,7 +54,7 @@ export class TodayBriefingsService {
         day: list.moment.day,
         top: d.top.map(shown),
         parts: d.parts.map((p) => ({ ...p, lines: p.lines.map(shown) })),
-        sources: { ...d.sources, behind: d.sources.behind.map((s) => ({ ...s, ...named(list, s.sourceId) })) },
+        sources: { ...d.sources, behind: d.sources.behind.map((s) => ({ ...s, ...namedSource(list, s.sourceId) })) },
         asOf: new Date(now).toISOString(),
       };
     });
@@ -90,7 +90,7 @@ function lineOf(l: BriefingLine, item: TodayItemView | null, events: ReadonlyMap
 }
 
 // A source by its name, as it is watched now.
-function named(list: TodayList, sourceId: string): Pick<TodayBriefingView["sources"]["behind"][number], "provider" | "title"> {
+export function namedSource(list: TodayList, sourceId: string): Pick<TodayBriefingView["sources"]["behind"][number], "provider" | "title"> {
   const s = list.sources.find((x) => x.view.id === sourceId);
   return s === undefined ? { provider: null, title: null } : { provider: s.view.provider, title: behindOf(s).title };
 }

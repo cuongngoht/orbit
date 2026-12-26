@@ -331,6 +331,8 @@ interface Already {
 export interface DelegateDialogProps {
   item: TodayItemView;
   choices: TodayDelegationChoices;
+  // The department it is meant for, when somebody named one: it is chosen already, if it can take the work.
+  meant?: string | null;
   messages: readonly TodayMessageView[];
   m: Moment;
   go: OfficeGo;
@@ -339,13 +341,18 @@ export interface DelegateDialogProps {
   onDone: (word: string) => void;
 }
 
-export function DelegateDialog({ item, choices: c, messages, m, go, onClose, onDone }: DelegateDialogProps) {
+const receiverOf = ({ departments }: TodayDelegationChoices, meant: string | null): string => {
+  const able = departments.filter((d) => d.closed === null);
+  return (able.find((d) => d.id === meant) ?? able[0])?.id ?? "";
+};
+
+export function DelegateDialog({ item, choices: c, meant = null, messages, m, go, onClose, onDone }: DelegateDialogProps) {
   const { t } = useI18n();
   const s = useStyles();
   const o = useOfficeStyles();
   const { isMobile } = useViewport();
   const once = useOnce();
-  const [f, setF] = useState<Form>(() => ({ how: c.departments.length > 0 ? "own" : "template", departmentId: c.departments.find((d) => d.closed === null)?.id ?? "", words: {}, day: "", time: END_OF_DAY, share: true, messages: [], copy: false, templateId: c.templates[0]?.id ?? "", typed: {} }));
+  const [f, setF] = useState<Form>(() => ({ how: c.departments.length > 0 ? "own" : "template", departmentId: receiverOf(c, meant), words: {}, day: "", time: END_OF_DAY, share: true, messages: [], copy: false, templateId: c.templates[0]?.id ?? "", typed: {} }));
   const [shown, setShown] = useState<Shown | null>(null);
   const [already, setAlready] = useState<Already | null>(null);
   // How often they went on without something that has to be said, since they last changed anything.

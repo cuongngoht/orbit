@@ -3,7 +3,7 @@
 // browser can be pointed at the result. Nothing here talks to a model or a provider: every employee is scripted, GitHub
 // and Azure DevOps are the tests' own, answering as their CLIs print them (`github`, `azure`), and so is Microsoft with its
 // Teams, in place of the public internet (`microsoft`; what a browser meets there is lib/microsoft.mjs). It calls this
-// Orbit Web too, as things are written there.
+// Orbit Web too, as things are written there. A CEO's AI answers what the flow says it does (`ceo`, lib/ceo.mjs).
 //
 // It needs what the deterministic tier builds: the API's compiled tests (`npm run test:compile -w @orbit-web/api`) and
 // the web app's production build (`npm run build -w @orbit-web/web`), and ORBIT_WEB_TEST_DATABASE_URL naming a server
@@ -35,12 +35,14 @@ export async function boot(o = {}) {
   const { FakeGitHub } = await load("src/testing/fake-github.js");
   const { FakeAzureDevOps } = await load("src/testing/fake-azure-devops.js");
   const { FakeTeams } = await load("src/testing/fake-teams.js");
+  const { executiveAnswer, executiveRun } = await load("src/testing/executive-fixtures.js");
   const { SANDBOX_PROVIDER } = await load("src/contexts/execution/application/sandbox.port.js");
   const { AttemptInputs } = await load("src/contexts/execution/application/attempt-inputs.js");
   const { CLOCK } = await load("src/core/clock.js");
   const { PUBLIC_HTTPS } = await load("src/core/tokens.js");
   const { JobQueue } = await load("src/contexts/shared/infrastructure/jobs.js");
   const { TodayDayKeeper } = await load("src/contexts/today/application/day-keeper.js");
+  const { DayPlanner } = await load("src/contexts/executive/application/day-planner.js");
   const { TodaySyncRunner } = await load("src/contexts/today/application/sync-runner.js");
   const sandbox = new FakeSandboxProvider();
   if (o.host) sandbox.host = { ...o.host };
@@ -52,6 +54,13 @@ export async function boot(o = {}) {
   const azure = new FakeAzureDevOps().install(fake);
   const microsoft = new FakeTeams();
   github.now = azure.now = microsoft.now = clock.now;
+  // What a CEO's AI is asked, what it answers, and what it waits for half-way.
+  const ceo = { asked: [], answer: () => "I have nothing to say.", waits: async () => undefined };
+  const answerOf = (prompt) => {
+    ceo.asked.push(prompt);
+    return ceo.answer(prompt);
+  };
+  fake.on(executiveRun, { spawn: executiveAnswer(answerOf, { gate: () => ceo.waits() }) });
   const env = { ...FAST, ORBIT_WEB_STATIC_DIR: WEB_DIST, ORBIT_WEB_PUBLIC_ORIGIN: PUBLIC_ORIGIN, ORBIT_WEB_ALLOWED_HOSTS: new URL(PUBLIC_ORIGIN).hostname };
   const h = await startHarness({ fake, overrides: [[SANDBOX_PROVIDER, sandbox], [CLOCK, clock], [PUBLIC_HTTPS, microsoft.http]], env: { ...env, ...(o.env ?? {}) } });
   microsoft.reach = () => h.url;
@@ -63,11 +72,12 @@ export async function boot(o = {}) {
     const line = (full_name) => JSON.stringify({ full_name, name: full_name.split("/")[1], owner: full_name.split("/")[0], private: true, default_branch: "main", updated_at: "2026-11-01T00:00:00Z", archived: false, fork: false });
     fake.on((file, args) => program("gh", "api")(file, args) && !args.includes("--include") && args.some((a) => a.startsWith("user/repos?")), { run: { stdout: ["octo/sum-fixture", "acme/tools", ...names].map(line).join("\n") } });
   };
-  // What Orbit Today does by the clock at this minute, done to its end. Twice: a round that was under way had looked at the
-  // clock before it was moved.
+  // What Orbit Today does by the clock at this minute, done to its end, and then what the CEO's plan of the day does: a run it
+  // asks for goes on by itself. Twice: a round that was under way had looked at the clock before it was moved.
   const minute = async () => {
     for (let i = 0; i < 2; i += 1) await h.app.get(TodayDayKeeper).tick();
     await h.app.get(JobQueue).drained(30_000);
+    for (let i = 0; i < 2; i += 1) await h.app.get(DayPlanner).tick();
   };
   // So many minutes later: what has come due to be read meanwhile is read.
   const later = async (minutes) => {
@@ -75,5 +85,5 @@ export async function boot(o = {}) {
     await h.app.get(TodaySyncRunner).tick();
     await h.app.get(JobQueue).drained(30_000);
   };
-  return { h, sandbox, github, azure, microsoft, publicOrigin: PUBLIC_ORIGIN, installationLists, clock, minute, later, eventually, scriptedEmployee, program };
+  return { h, sandbox, github, azure, microsoft, ceo, publicOrigin: PUBLIC_ORIGIN, installationLists, clock, minute, later, eventually, scriptedEmployee, program };
 }

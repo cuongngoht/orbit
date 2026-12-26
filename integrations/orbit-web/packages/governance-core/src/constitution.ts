@@ -316,6 +316,7 @@ const NO_APPROVAL_FLOW: readonly ActionKind[] = [
   "today.plan.change",
   "today.delegate",
   "executive.plan.prepare",
+  "executive.today.read",
   "review.prepare",
 ];
 
@@ -374,6 +375,7 @@ export const UPGRADE_ACTIONS: readonly ActionKind[] = [
   "today.plan.change",
   "today.delegate",
   "executive.plan.prepare",
+  "executive.today.read",
   "review.prepare",
 ];
 
@@ -498,6 +500,7 @@ export function defaultAccountPolicy(accountId: string, deployment: PolicyDeploy
       { id: "today-plan", action: "today.plan.change", effect: "allow" },
       { id: "today-delegate", action: "today.delegate", effect: "allow" },
       { id: "executive-plan", action: "executive.plan.prepare", effect: "allow" },
+      { id: "executive-today", action: "executive.today.read", effect: "allow" },
       { id: "review-prepare", action: "review.prepare", effect: "allow" },
     ],
   };

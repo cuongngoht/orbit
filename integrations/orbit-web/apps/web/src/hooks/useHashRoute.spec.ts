@@ -59,6 +59,7 @@ describe("the page's place, in the URL hash", () => {
       `#/ceo/${MISSION}`,
       "#/ceo?settings=compute",
       `#/ceo?about=item%3A${EMP}`,
+      "#/ceo?ask=afternoon",
       "#/ceo/desk",
       `#/ceo/desk/records/${MISSION}`,
       "#/ceo/desk/departments",
@@ -147,6 +148,9 @@ describe("the page's place, in the URL hash", () => {
     // A new one may begin about a thing of Orbit Today; one that is open says itself what it is about.
     expect(parseRoute(`#/ceo?about=item:${EMP}`).view).toEqual({ view: "ceo", conversationId: null, about: `item:${EMP}` });
     expect(parseRoute(`#/ceo/${MISSION}?about=item:${EMP}`).view).toEqual({ view: "ceo", conversationId: MISSION });
+    // Or with a question of the day; a thing and a question at once is the thing.
+    expect(parseRoute("#/ceo?ask=waiting").view).toEqual({ view: "ceo", conversationId: null, ask: "waiting" });
+    expect(parseRoute(`#/ceo?about=item:${EMP}&ask=waiting`).view).toEqual({ view: "ceo", conversationId: null, about: `item:${EMP}` });
   });
 
   test("the CEO Desk: its pages, one record, and an unknown page is its records", () => {

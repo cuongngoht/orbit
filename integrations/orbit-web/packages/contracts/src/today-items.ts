@@ -18,7 +18,7 @@ import {
 import type { TodayBriefingSummary } from "./today-briefings.js";
 import type { TodayTalk } from "./today-conversations.js";
 import type { TodayLinkView, TodayNamedMission } from "./today-delegation.js";
-import type { TodayAgendaEntry, TodayPlan } from "./today-plan.js";
+import { isTodayKey, type TodayAgendaEntry, type TodayPlan } from "./today-plan.js";
 import type { TodayTrouble } from "./today-sources.js";
 import type { Checked } from "./validate.js";
 import { isWorkforceId, type MissionState } from "./workforce.js";
@@ -60,8 +60,9 @@ export const TODAY_PROOF_HOURS = 72;
 export const TODAY_DONE_DAYS = 7;
 export const TODAY_TALK_DONE_HOURS = 24;
 
-// How much of each group one look brings, and at most; how much of an item's history; how many sources that are behind.
-export const TODAY_LIST_LIMITS = { first: 20, max: 100, history: 50, behind: 10 } as const;
+// How much of each group one look brings, and at most; how much of an item's history; how many sources that are behind;
+// how many things a page asks for by their keys.
+export const TODAY_LIST_LIMITS = { first: 20, max: 100, history: 50, behind: 10, named: 30 } as const;
 
 export interface TodayPerson {
   name: string;
@@ -317,6 +318,13 @@ export interface TodayItemDetail extends TodayClock {
   asOf: string;
 }
 
+// Some things by their keys, for a page that names them somewhere else (an answer in CEO Chat). What may not be shown, and
+// what left the list, is not among them.
+export interface TodayNamed extends TodayClock {
+  items: TodayItemView[];
+  asOf: string;
+}
+
 // ---- what is asked ----------------------------------------------------------------------------------------------------------
 
 const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
@@ -354,6 +362,12 @@ export function checkTodayQuery(q: Record<string, unknown>): Checked<TodayQuery>
   const limit = given(q.limit) ? Number(q.limit) : TODAY_LIST_LIMITS.first;
   if (!Number.isInteger(limit) || limit < 1 || limit > TODAY_LIST_LIMITS.max) errors.push(`limit must be 1-${TODAY_LIST_LIMITS.max}`);
   return errors.length > 0 ? { ok: false, errors } : { ok: true, value: { group, filter, cursor, limit } };
+}
+
+// Which things are asked for by their keys: ?keys=item:…,orbit:…
+export function checkTodayNamed(q: Record<string, unknown>): Checked<{ keys: string[] }> {
+  const keys = typeof q.keys === "string" ? [...new Set(q.keys.split(","))] : [];
+  return keys.length > 0 && keys.length <= TODAY_LIST_LIMITS.named && keys.every(isTodayKey) ? { ok: true, value: { keys } } : { ok: false, errors: [`keys must name 1 to ${TODAY_LIST_LIMITS.named} things of Orbit Today, with commas between them`] };
 }
 
 // How far the person has seen an item's history, and when they last did.

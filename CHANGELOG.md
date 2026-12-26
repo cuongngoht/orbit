@@ -60,6 +60,16 @@ at start and left exactly as it is, with how to back up and start afresh.
   the work. A result accepted, a record published and a ticket closed are told as three facts (`GET
   /api/today/items/:key/delegation`, `POST …/delegation-preview`, `…/delegate`, `…/link` and `…/requirement`, `POST
   /api/today/links/:id/confirm` and `…/end`, `GET /api/today/missions/:id`).
+- **Your CEO can plan your day with you.** Under **Settings → Your CEO** you let the CEO you appointed read what waits for
+  you, by name: which AI, through which connection, and whose work goes along. Then ask it from Today or in CEO Chat --
+  *What should I handle before 10:00?*, *Who is waiting for me?*, *Which of my work already has a mission?*, *Plan my
+  afternoon* -- and, if you turn that on, it writes a plan from each day's briefing by itself, with no page open: in which
+  order, why, how long each may take, who else could do it, and what it does not know. Names, due dates and links are
+  Orbit's own, and so are the free times it lays the plan out in. You change it, take it, which sets those times aside for
+  you and does nothing else, or put it away. It is given names and dates, never a description, a comment or a diff, has
+  no tool, and runs behind every review and mission, as often a day as you allow. What it wrote from your GitHub, Azure
+  DevOps or Teams goes when you disconnect them. With no company, no CEO or no AI your briefing is as it was, and Today
+  says why there is no plan (`/api/executive/day`, `GET /api/today/named`).
 - **A software requirement can wait as a draft.** The dialog that freezes one saves it, goes on with it later and changes
   an accepted one as a new revision. A refused acceptance no longer drafts a second requirement.
 - **Microsoft Teams accounts, through one app and a certificate (Settings → Connections).** The first account of an
@@ -86,9 +96,16 @@ at start and left exactly as it is, with how to back up and start afresh.
   app elsewhere.
 - **A public address, from `.env`.** The three compose files pass `ORBIT_WEB_PUBLIC_ORIGIN`, `ORBIT_WEB_ALLOWED_HOSTS`,
   `ORBIT_WEB_COOKIE_SECURE` and the mailbox registrations on to Orbit Web. Before, a value written there did nothing.
-- **Seven new policy actions.** Reading Today, managing its sources, changing a personal plan and handing work over are a
-  person's alone. Discovering work, preparing the CEO's daily plan and preparing a review draft may also run as Orbit's
-  own background work, never as an agent or an outside system.
+- **Eight new policy actions.** Reading Today, managing its sources, changing a personal plan and handing work over are a
+  person's alone. Discovering work, giving what waits for a person to the AI their CEO runs on, preparing the CEO's daily
+  plan and preparing a review draft may also run as Orbit's own background work, never as an agent or an outside system.
+
+### Fixed
+
+- **An answer of the CEO ends when it should.** One that still waited for room when its AI connection was disconnected
+  waited for ever; one a person stopped while it was starting ran on, unseen; and one that took long to start could be
+  taken for lost, because its claim was only renewed once the AI ran.
+- **Giving a mission from CEO Chat can no longer lock up with another change of the same account** made at that moment.
 
 ## 0.7.0
 

@@ -5,6 +5,8 @@
 //                                                             everything, who waits, and how much of it was read
 //                                                             (?origin=&source=&kind=&state=&limit=)
 //   GET    /api/today/items                                   more of one group, or of everything in turn (?group=&cursor=, and those)
+//   GET    /api/today/named                                   what these are called, wherever they are named {?keys=}: those the
+//                                                             person may see now
 //   GET    /api/today/items/:key                              one of them: what became of it, and the missions made from it
 //   POST   /api/today/items/:key/seen                         the person has seen its history {upTo} (reading alone never says so)
 //   GET    /api/today/items/:key/messages                     a conversation as it is at Microsoft now; nothing of it is kept
@@ -74,6 +76,7 @@ import {
   type TodayItemPage,
   type TodayLinkChanged,
   type TodayMissionSources,
+  type TodayNamed,
   type TodayNotices,
   type TodayPins,
   type TodayPlanChanged,
@@ -132,6 +135,11 @@ export class TodayController {
   @Get("items")
   listItems(@Query() query: Record<string, unknown>): Promise<TodayItemPage> {
     return this.today.page(ownerActor(), query);
+  }
+
+  @Get("named")
+  listNamed(@Query() query: Record<string, unknown>): Promise<TodayNamed> {
+    return this.today.named(ownerActor(), query);
   }
 
   @Get("items/:key")

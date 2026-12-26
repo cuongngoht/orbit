@@ -7,6 +7,7 @@
 // nothing changes its place between two pages. What may be shown is always decided now.
 import { Inject, Injectable } from "@nestjs/common";
 import {
+  checkTodayNamed,
   checkTodayQuery,
   checkTodaySeen,
   TODAY_DELEGATION_LIMITS,
@@ -16,6 +17,7 @@ import {
   TODAY_LIST_LIMITS,
   TODAY_ORIGINS,
   TODAY_PLAN_LIMITS,
+  TODAY_PROVIDERS,
   TODAY_TALK_DONE_HOURS,
   TODAY_TIERS,
   type TodayBoard,
@@ -26,8 +28,10 @@ import {
   type TodayItemPage,
   type TodayItemView,
   type TodayLinkView,
+  type TodayNamed,
   type TodayPage,
   type TodayPreferences,
+  type TodayProvider,
   type TodaySeen,
   type TodaySourceBehind,
   type TodaySourceStanding,
@@ -196,6 +200,19 @@ export class TodayBoardService {
     });
   }
 
+  // What things are called that something else names by their keys (a CEO's answer, its plan of the day): those the person
+  // may see now, on the list or not.
+  async named(actor: Actor, q: Record<string, unknown>): Promise<TodayNamed> {
+    const { keys } = accepted(checkTodayNamed(q));
+    const orbitId = await this.reading(actor);
+    return this.db.snapshot(async () => {
+      const now = this.clock.now().getTime();
+      const list = await this.list(orbitId, now);
+      const views = await this.views(orbitId, list, keys);
+      return { day: list.moment.day, timezone: list.moment.timezone, items: keys.flatMap((k) => views.get(k) ?? []), asOf: iso(now) };
+    });
+  }
+
   // The person has seen what happened to an item up to there; what they were reminded of about it, they know now.
   async seen(actor: Actor, key: string, body: unknown): Promise<TodaySeen> {
     const { upTo } = accepted(checkTodaySeen(body));
@@ -280,11 +297,17 @@ export class TodayBoardService {
     });
   }
 
-  async coverage(orbitId: string, { sources, preferences, cut }: TodayList): Promise<TodayCoverage> {
+  // How many things at these providers were the person's when they were last read, and are not shown.
+  async hidden(orbitId: string, { sources }: TodayList, providers: readonly TodayProvider[] = TODAY_PROVIDERS): Promise<number> {
+    return this.kept.hidden(orbitId, sources.filter((s) => s.proven || !providers.includes(s.view.provider)).map((s) => s.view.id));
+  }
+
+  async coverage(orbitId: string, list: TodayList): Promise<TodayCoverage> {
+    const { sources, preferences, cut } = list;
     const paused = sources.filter((s) => s.standing === "paused").length;
     const behind = sources.filter((s) => !["paused", "updated"].includes(s.standing)).sort((a, b) => PRESSING.indexOf(a.standing) - PRESSING.indexOf(b.standing));
     const wanted = sources.length - paused;
-    const hidden = await this.kept.hidden(orbitId, provenIds(sources));
+    const hidden = await this.hidden(orbitId, list);
     const read = sources.flatMap((s) => s.view.lastSuccessAt ?? []).sort();
     return {
       sources: wanted,
@@ -319,6 +342,15 @@ export class TodayBoardService {
     const sources = await this.watched(orbitId, (await this.preferences.inEffect(orbitId)).syncMinutes, now);
     const items = await this.kept.items(orbitId, provenIds(sources), EVER, itemIds);
     return new Map(items.map((i) => [i.found.id, i.found]));
+  }
+
+  // Those of these whose text is kept, but may not be shown now: nothing proves the right to it, or the provider says there
+  // is none any more.
+  async withheld(orbitId: string, itemIds: readonly string[], now: number): Promise<Set<string>> {
+    const kept = await this.kept.kept(orbitId, itemIds);
+    if (kept.length === 0) return new Set();
+    const showing = await this.showing(orbitId, kept, now);
+    return new Set(kept.filter((id) => !showing.has(id)));
   }
 
   // What was made of an item, with what became of it since.

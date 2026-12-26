@@ -160,6 +160,8 @@ export const ACTIONS = {
   "today.plan.change": { summary: "Change a person's own plan of their day: pin, order, time, snooze or set work aside, and choose how briefings and reminders run.", subject: "resources", enforcement: "control", sensitive: false, ceiling: PEOPLE_ONLY, fingerprint: ["subject"] },
   "today.delegate": { summary: "Make a mission or a software requirement from work Today found, or tie it to one that is there.", subject: "execution", enforcement: "control", sensitive: false, ceiling: PEOPLE_ONLY, fingerprint: ["item", "round", "purpose"] },
   "executive.plan.prepare": { summary: "Have the CEO prepare a plan of the owner's day by itself, from their briefing and the work they let it read: text for a person to use, never an action.", subject: "execution", enforcement: "control", sensitive: true, ceiling: { agent: "deny", external: "deny" }, fingerprint: ["period", "employee", "briefing"] },
+  // Its resource names the AI: a rule can keep one of them from ever being given it (runtime:codex).
+  "executive.today.read": { summary: "Give the CEO, on the AI its owner allowed, what waits for the owner on Orbit Today: the work at the providers they chose, and what waits for them inside Orbit.", subject: "resources", enforcement: "control", sensitive: true, ceiling: { agent: "deny", external: "deny" }, fingerprint: ["runtime", "connection"] },
   "review.prepare": { summary: "Have a department prepare the draft of a pull request's review because a rule matched, within an automation grant: never posted.", subject: "execution", enforcement: "control", sensitive: true, ceiling: { agent: "deny", external: "deny" }, fingerprint: ["grant", "rule", "repository", "pullRequest", "headSha"] },
 } as const satisfies Record<string, ActionSpec>;
 

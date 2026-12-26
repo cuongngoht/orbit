@@ -33,6 +33,7 @@ import { useState, type ReactNode } from "react";
 import { browserTimeZone } from "../../components/TimeZoneSelect";
 import { useI18n } from "../../i18n";
 import { ProblemBar, useAction, useOfficeStyles, type Problem } from "../office/parts";
+import { minutesOf, timeOf } from "./day";
 import { useOpener } from "./keyboard";
 import { useSaid } from "./toasts";
 import { today } from "./todayApi";
@@ -145,9 +146,6 @@ interface SlotFields {
   from: string;
   until: string;
 }
-
-const minutesOf = (time: string): number => Number(time.slice(0, 2)) * HOUR + Number(time.slice(3, 5));
-const timeOf = (minutes: number): string => `${String(Math.floor(minutes / HOUR)).padStart(2, "0")}:${String(minutes % HOUR).padStart(2, "0")}`;
 
 // The next half hour that begins in the person's day, or the next morning once the day is nearly over.
 function nextSlot(m: Moment): SlotFields {

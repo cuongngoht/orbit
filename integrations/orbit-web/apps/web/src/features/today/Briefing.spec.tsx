@@ -8,7 +8,7 @@ import { pushApp } from "../../testing/events";
 import { fakeApi, withStatus } from "../../testing/fakeApi";
 import { authSession } from "../../testing/fixtures";
 import { renderLive } from "../../testing/render";
-import { agendaEntry, BRIEFING, briefingLine, briefingSummary, briefingView, DECISION, historyEntry, ITEM_ISSUE, orbitItem, reminderView, reviewItem, SOURCE_APP, SOURCE_DOCS, syncRun, syncRuns, TODAY_DAY, TODAY_NOW, todayBoard, todayItem, todayNotices, todayPreferences } from "../../testing/todayFixtures";
+import { agendaEntry, BRIEFING, briefingLine, briefingSummary, briefingView, ceoDayView, DECISION, historyEntry, ITEM_ISSUE, orbitItem, reminderView, reviewItem, SOURCE_APP, SOURCE_DOCS, syncRun, syncRuns, TODAY_DAY, TODAY_NOW, todayBoard, todayItem, todayNotices, todayPreferences } from "../../testing/todayFixtures";
 import { TodayBriefingPage } from "./Briefing";
 import { TodayNoticesProvider } from "./Notices";
 import { TodayPage } from "./TodayPage";
@@ -118,25 +118,33 @@ describe("where each part of Orbit Today stands", () => {
         return { matches: max !== null && px <= Number(max[1]), media: query, onchange: null, addEventListener: () => {}, removeEventListener: () => {} };
       },
     });
-  const regions = async () => {
+  const regions = async (company = true) => {
     fakeApi()
       .on("GET", "/api/today/sync-runs", () => syncRuns(syncRun()))
+      .on("GET", "/api/executive/day", () => ceoDayView())
       .on("GET", "/api/today/reminders", () => todayNotices({ reminders: [reminderView()] }))
-      .on("GET", "/api/today", () => todayBoard([orbitItem(), todayItem()], { briefing: briefingSummary(), agenda: [agendaEntry(todayItem(), "2026-11-20T10:00:00.000Z", "2026-11-20T11:00:00.000Z")] }));
+      .on("GET", "/api/today", () => todayBoard([orbitItem(), todayItem()], { briefing: briefingSummary(), setup: { company, connections: 1, day: true, certificateRunsOutAt: null }, agenda: [agendaEntry(todayItem(), "2026-11-20T10:00:00.000Z", "2026-11-20T11:00:00.000Z")] }));
     openList();
     await screen.findByRole("region", { name: "Reminders" });
+    if (company) await screen.findByRole("region", { name: CEO });
     return screen.getAllByRole("region").map((r) => r.getAttribute("aria-labelledby")!.split(" ").map((id) => document.getElementById(id)!.textContent).join(" "));
   };
   const BRIEFED = "Your briefing of Friday, November 20 is ready";
+  const CEO = "Your day with An";
 
   test("on a wide window the things themselves come first, and what is told stands beside them", async () => {
     wide(1440);
-    expect(await regions()).toEqual(["2 things need you", "Needs your decision", "Today", BRIEFED, "Reminders", "Time you set aside"]);
+    expect(await regions()).toEqual(["2 things need you", "Needs your decision", "Today", BRIEFED, CEO, "Reminders", "Time you set aside"]);
   });
 
   test("on a narrower one what is told comes before them, and the time set aside after", async () => {
     wide(390);
-    expect(await regions()).toEqual(["2 things need you", BRIEFED, "Reminders", "Needs your decision", "Today", "Time you set aside"]);
+    expect(await regions()).toEqual(["2 things need you", BRIEFED, CEO, "Reminders", "Needs your decision", "Today", "Time you set aside"]);
+  });
+
+  test("with no company there is no CEO to speak of", async () => {
+    wide(390);
+    expect(await regions(false)).toEqual(["2 things need you", BRIEFED, "Reminders", "Needs your decision", "Today", "Time you set aside"]);
   });
 });
 

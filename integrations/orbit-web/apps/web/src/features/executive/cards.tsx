@@ -5,13 +5,18 @@
 // its own record.
 import { Badge, Button, Checkbox, Field, Input, Link, MessageBar, MessageBarBody, Spinner, Text, Textarea, makeStyles, tokens } from "@fluentui/react-components";
 import { Briefcase20Regular, Checkmark16Regular, DataBarVertical20Regular, Lightbulb20Regular } from "@fluentui/react-icons";
-import { checkMissionFields, type ExecutiveIntent, type ExecutiveMessage, type ExecutiveReport, type ExpectedAssignee, type MissionDetail, type MissionTarget, type MissionTargetPreview } from "@orbit-web/contracts";
+import { checkMissionFields, type ExecutiveIntent, type ExecutiveMessage, type ExecutiveReport, type ExpectedAssignee, type MissionDetail, type MissionTarget, type MissionTargetPreview, type TodayNamed } from "@orbit-web/contracts";
 import { useEffect, useRef, useState } from "react";
+import { officeHref } from "../../hooks/useHashRoute";
 import { useI18n } from "../../i18n";
 import { ApiError, errorCode, errorText, newIdempotencyKey } from "../../services/api";
 import { useAppEvent } from "../../services/events/AppEvents";
 import { office, useOfficeRead } from "../office/api";
 import { StateBadge } from "../office/parts";
+import { PlanInChat } from "../today/CeoPlan";
+import { useTodayRead } from "../today/reads";
+import { today } from "../today/todayApi";
+import { momentIn, untilText } from "../today/words";
 import { executive } from "./api";
 
 const useStyles = makeStyles({
@@ -317,13 +322,43 @@ function PlanDepartments({ intent, selectedIds, onToggle }: { intent: ExecutiveI
   );
 }
 
+// (0.9.0) What of the owner's day it speaks of, each thing called and due as it is now. One they may not see now, or that
+// left the list, is only said to be one.
+function OfTheDay({ work }: { work: ExecutiveIntent["work"] }) {
+  const { t } = useI18n();
+  const s = useStyles();
+  const keys = work.map((w) => w.key);
+  const read = useTodayRead<TodayNamed>((signal) => today.named(keys, signal), [keys.join(",")], true);
+  if (read.data === null && read.error === null) return <Spinner size="tiny" />;
+  const { items = [], asOf = "", timezone = "UTC" } = read.data ?? {};
+  return (
+    <ul className={s.items} aria-label={t("executive.intent.work")}>
+      {work.map(({ key, label }) => {
+        const i = items.find((x) => x.key === key);
+        const due = i === undefined ? null : untilText(i, momentIn(asOf, timezone), t);
+        return (
+          <li key={key}>
+            {i === undefined ? <Text className={s.muted}>{`[${label}] ${t("today.ceo.plan.unnamed")}`}</Text> : <Link href={officeHref("today", key)}>{`[${label}] ${i.title}`}</Link>}
+            {due !== null && (
+              <Text size={200} className={s.muted}>
+                {" "}
+                — {due}
+              </Text>
+            )}
+          </li>
+        );
+      })}
+    </ul>
+  );
+}
+
 // What an answer IS beyond its words (0.8.2): the accepted records it stands on (history, with when each was accepted),
 // the missions it follows up rather than proposing again, the question it waits on, a change only a person makes (and
-// where), and what Orbit could not take from it. Nothing here acts: each is a link to where a person looks or acts.
+// where), a plan of the owner's day (0.9.0), and what Orbit could not take from it. Nothing here acts: each is a link to where a person looks or acts.
 export function IntentCard({ intent }: { intent: ExecutiveIntent }) {
   const { t } = useI18n();
   const s = useStyles();
-  const empty = intent.records.length === 0 && intent.missions.length === 0 && intent.action === null && intent.question === null && intent.notes.length === 0;
+  const empty = intent.records.length === 0 && intent.missions.length === 0 && intent.work.length === 0 && intent.dayPlan === null && intent.action === null && intent.question === null && intent.notes.length === 0;
   if (intent.kind === "DIRECT_ANSWER" && empty) return null;
   return (
     <section className={s.card} aria-label={t("executive.intent.title")}>
@@ -357,6 +392,8 @@ export function IntentCard({ intent }: { intent: ExecutiveIntent }) {
           ))}
         </ul>
       )}
+      {intent.work.length > 0 && <OfTheDay work={intent.work} />}
+      {intent.dayPlan !== null && <PlanInChat id={intent.dayPlan} />}
       {intent.question !== null && <Text size={200}>{t("executive.intent.question", { text: intent.question })}</Text>}
       {intent.action !== null && (
         <MessageBar intent="info" layout="multiline">

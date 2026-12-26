@@ -131,6 +131,16 @@ import { ExecutiveReports } from "./executive/application/executive-reports.js";
 import { ExecutiveService } from "./executive/application/executive.service.js";
 import { ExecutiveNotices } from "./executive/application/notices.consumer.js";
 import { TurnRunner } from "./executive/application/turn-runner.js";
+import { CeoDispatch } from "./executive/application/ceo-dispatch.js";
+import { CeoRuns } from "./executive/application/ceo-runs.js";
+import { DayGate } from "./executive/application/day-gate.js";
+import { DayKeepings } from "./executive/application/day-keepings.js";
+import { DayPlanRunner } from "./executive/application/day-plan-runner.js";
+import { DayPlanner } from "./executive/application/day-planner.js";
+import { DayReading } from "./executive/application/day-reading.js";
+import { DayService } from "./executive/application/day.service.js";
+import { DaySettingsService } from "./executive/application/day-settings.service.js";
+import { DayRepository } from "./executive/infrastructure/day.repository.js";
 import { StaffingRunner } from "./executive/application/staffing.js";
 import { ProfileDrafts } from "./executive/application/drafts.js";
 import { TurnTasks } from "./executive/application/turn-tasks.js";
@@ -139,6 +149,7 @@ import { StaffingRepository } from "./executive/infrastructure/staffing.reposito
 import { ExecutiveTurns } from "./executive/application/turns.js";
 import { ExecutiveRepository } from "./executive/infrastructure/executive.repository.js";
 import { ExecutiveStream } from "./executive/infrastructure/executive-stream.js";
+import { ExecutiveDayController } from "./executive/presentation/day.controller.js";
 import { ExecutiveController } from "./executive/presentation/executive.controller.js";
 import { EventSourcesService } from "./automation/application/event-sources.service.js";
 import { EventKeeper } from "./automation/application/event-keeper.js";
@@ -253,6 +264,7 @@ import { SourceReading } from "./today/application/source-reading.js";
 import { TodaySourcesService } from "./today/application/sources.service.js";
 import { TodaySyncRunner } from "./today/application/sync-runner.js";
 import { TodaySyncService } from "./today/application/sync.service.js";
+import { TODAY_WRITINGS } from "./today/application/writings.port.js";
 import { TeamsAccess } from "./today/application/teams-access.js";
 import { TeamsNotificationsService } from "./today/application/teams-notifications.service.js";
 import { TeamsSignInService } from "./today/application/teams-sign-in.service.js";
@@ -418,7 +430,20 @@ const PROVIDERS: Provider[] = [
   TurnRunner,
   ExecutiveService,
   ExecutiveNotices,
-  { provide: CONVERSATION_DISPATCH, useExisting: TurnRunner },
+  // The owner's day and their CEO (0.9.0, ADR 0067 F6): what of Orbit Today it is given, the plan it prepares, and what
+  // goes of its words when what they were written from does.
+  DayRepository,
+  CeoRuns,
+  DayReading,
+  DayGate,
+  DayPlanRunner,
+  DayPlanner,
+  DaySettingsService,
+  DayService,
+  DayKeepings,
+  { provide: TODAY_WRITINGS, useExisting: DayKeepings },
+  CeoDispatch,
+  { provide: CONVERSATION_DISPATCH, useExisting: CeoDispatch },
   // employee intelligence (0.8.2): the notes a hand-in takes, what its mission's end makes of them, the grants an
   // attempt used, the notes a person accepted kept in their employee's desk, what an employee recalls of them, their
   // lifecycle sweep, and what the owner inspects and moderates.
@@ -579,7 +604,7 @@ export class OfficeModule {
       module: OfficeModule,
       imports: [GovernanceModule, ConnectionsModule, EmployeeAccessModule, MicrosoftModule, SourcesModule],
       providers: [...PROVIDERS, AttemptInputs, ...defaults, ...bindings],
-      controllers: [OfficeController, AppointmentsController, DeskController, RepositoriesController, MissionsController, ReviewsController, SchedulesController, TemplatesController, EventSourcesController, AutomationGrantsController, TriggerRulesController, TriggerExecutionsController, HooksController, EmailController, DestinationsController, DeliveriesController, ServiceAccountsController, EnterpriseApiController, EnterpriseRequestsController, ToolsController, ExecutiveController, RuntimeSecurityController, DeadLettersController, ExperiencesController, PerformanceController, ObjectivesController, RecordsController, FactoryController, DbIntelligenceController, TodayController, TeamsHookController],
+      controllers: [OfficeController, AppointmentsController, DeskController, RepositoriesController, MissionsController, ReviewsController, SchedulesController, TemplatesController, EventSourcesController, AutomationGrantsController, TriggerRulesController, TriggerExecutionsController, HooksController, EmailController, DestinationsController, DeliveriesController, ServiceAccountsController, EnterpriseApiController, EnterpriseRequestsController, ToolsController, ExecutiveController, RuntimeSecurityController, DeadLettersController, ExperiencesController, PerformanceController, ObjectivesController, RecordsController, FactoryController, DbIntelligenceController, TodayController, TeamsHookController, ExecutiveDayController],
       exports: [Outbox, EventDispatcher, JobQueue, ResourcesService, ExecutionWorker, SandboxProvisioner, MissionsService, SchedulesService, MissionTemplatesService, ArtifactStore, ResearchInputs, AttemptInputs, RuntimeSecurityService, RuntimeSecurityIngestion, ExperienceLifecycle, PerformanceService, ObjectivesService, ObjectiveEvaluator, RecordsService, FactoryProvisioningService, FactoryRequirementsService, EngineToolsService, FactoryOrchestratorService, FactoryVerifierService, PgBrokerService, PgWriteBrokerService, CapabilityFactoryService, RuntimeSelectorService, ExternalEffectsService, ReleasePipelineService, FactoryMetricsService],
     };
   }

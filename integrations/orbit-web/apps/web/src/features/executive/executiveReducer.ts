@@ -68,5 +68,18 @@ export function executiveReducer(s: ExecutiveView, a: ExecutiveAction): Executiv
   return { ...durable(s, e), lastSeq: e.seq };
 }
 
+// What an answer on its way says to the person. What the CEO writes for Orbit to read -- a mission it proposes, a plan, what
+// its answer is -- is shown as what it is once the answer is whole, never as it is being typed.
+const FENCE = "```";
+const FOR_ORBIT = /```orbit-[\w-]*[ \t]*\r?\n[\s\S]*?\r?\n?```/g;
+export function spoken(text: string): string {
+  const said = text.replace(FOR_ORBIT, "");
+  const pieces = said.split(FENCE);
+  const last = pieces.at(-1) ?? "";
+  // An odd number of fences: the last one is still open -- and is Orbit's, as far as it can be told.
+  const open = pieces.length % 2 === 0 && (last.startsWith("orbit-") || "orbit-".startsWith(last));
+  return (open ? pieces.slice(0, -1).join(FENCE) : said).trimEnd();
+}
+
 // The turns not ended, and the newest one.
 export const openTurns = (s: ExecutiveView): ExecutiveTurn[] => s.turns.filter((t) => t.state === "queued" || t.state === "waiting" || t.state === "running");

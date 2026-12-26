@@ -256,6 +256,7 @@ export class ExecutionWorker implements OnApplicationBootstrap, OnModuleDestroy 
   private async tick(): Promise<void> {
     try {
       await this.stopRequested();
+      await this.stopWaitingConversations();
       if ((await this.runs.pending(1)).length > 0 || (await this.conversationRuns?.anyPending()) === true) {
         const pass = await this.admission.pass(this.owner, { agingMinutes: this.timings.agingMinutes, guardMinutes: this.timings.guardMinutes }, this.timings.leaseMs);
         for (const a of pass.admitted) {
@@ -280,6 +281,15 @@ export class ExecutionWorker implements OnApplicationBootstrap, OnModuleDestroy 
     // Nobody here runs conversations: it never starts, and what it reserved goes back.
     await this.conversationRuns?.move(orbitId, runId, ["starting"], "failed", { detail: "Nothing in this installation answers a conversation run.", endedAt: new Date().toISOString() });
     await this.admission.releaseConversation(orbitId, runId, "nothing runs conversations here");
+  }
+
+  // A conversation run asked to stop before it was admitted: it holds nothing, and its caller is told why it ended.
+  private async stopWaitingConversations(): Promise<void> {
+    for (const run of (await this.conversationRuns?.stoppedWaiting()) ?? []) {
+      const reason = run.stopRequested ?? "stopped";
+      if (!(await this.conversationRuns?.move(run.orbitId, run.id, ["requested", "waiting"], "cancelled", { detail: `It was asked to stop before it started (${reason}).`, endedAt: new Date().toISOString() }))) continue;
+      await this.conversations?.interrupted(run.orbitId, run.id, reason).catch((err: unknown) => this.logger.warn(`A conversation run stopped while it waited was not told: ${this.messageOf(err)}`));
+    }
   }
 
   // A conversation run whose process is gone (its lease ran out): interrupted, released, its caller told -- never run

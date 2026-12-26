@@ -15,7 +15,7 @@ export ORBIT_WEB_TEST_DATABASE_URL=…   # node scripts/test-db.mjs starts one i
 | Command | What it writes |
 |---|---|
 | `node tests/ui/capture.mjs --out=tests/ui/results/<label> [--release=<v>] [--screens=…] [--viewports=…] [--themes=…]` | every listed screen, as whom it names (`who`: Ann, nobody yet, or the acceptance organization's owner) and when (`when`), at 1440×900, 834×1112 and 390×844, light and dark (`screens/`), the browser's console errors, and axe-core's automated WCAG 2.x A/AA findings per screen (`axe/`, `REPORT.md`, `evidence.json`). axe is an evaluation aid: passing it is not conformance. |
-| `node tests/ui/flows.mjs [--only=teams,messages,delegation] [--out=…]` | whole flows through the pages, each on an Orbit Web booted for it alone. It ends with 1 when a flow does not come to its end, or when a page threw, broke its own content policy or got a 5xx on the way, and then leaves a picture of every open page in `--out` (`tests/ui/results/flows`, which is not committed). |
+| `node tests/ui/flows.mjs [--only=teams,messages,delegation,ceo-day] [--out=…]` | whole flows through the pages, each on an Orbit Web booted for it alone. It ends with 1 when a flow does not come to its end, or when a page threw, broke its own content policy or got a 5xx on the way, and then leaves a picture of every open page in `--out` (`tests/ui/results/flows`, which is not committed). |
 | `node tests/ui/floor-perf.mjs --out=… [--sizes=10,50,100,200] [--seconds=10]` | the Office overview's cost in a real Chromium at each office size: main-thread script/task/layout/style time per second (Chrome's own metrics), long tasks, frame times, DOM size (`FLOOR.md`, `floor.json`, a screenshot per size) |
 | `node tests/ui/upgrade-fixture.mjs --out=…` | the next release's upgrade fixture: a database as THIS release left it (run on the release's own tree) |
 
@@ -39,10 +39,13 @@ gave one issue to Engineering, whose lead handed in what she found; an issue was
 repository is paused, one project is no longer hers to read, and one repository's last reading got no answer, so the page
 has to say that its list is not all there is.
 
-Her day runs in Ho Chi Minh City. She turned her briefing on the day before, so there are two, the newest not read. One
+It is morning where she lives, whenever this runs: of five cities, the first where it is. She turned her briefing on the day before, so there are two, the newest not read. One
 thing is pinned, two have a time set aside that run into each other, one waits for somebody, and one she put off has
 come back with its reminder. The server's clock is moved through that day (`boot().clock`, `minute()`); nothing is
 written past the routes. The seed checks how many things stand in each group before anything is captured.
+
+An is her CEO, and she let An read what waits for her. An wrote a plan of the day from its briefing, which she has not
+taken yet, and answered *Which of my work already has a mission?* (`lib/ceo.mjs` writes what the CEO's AI would).
 
 ## Microsoft (`lib/microsoft.mjs`)
 
@@ -73,6 +76,14 @@ may read of it; exactly what would be given; the ticket changes before the press
 at again; the mission says where it came from; a later change comes back to its person and changes nothing of the work; the
 result is accepted, and the ticket is still open; a mission made in the office is tied to a ticket and untied; the CEO is
 asked in the person's own words; a requirement is drafted, gone on with and accepted, and nobody is set to work by it.
+
+## A plan of the day (`flows/ceo-day.mjs`)
+
+Twelve steps on two mornings: what the CEO could do is offered, and allowed in Settings, where the AI that would be given
+the day is named; the next morning, with no page open, one plan is written from the briefing; its person looks closer,
+gives one thing to the department it named, leaves one out, moves a time into another, and takes the rest; asks a
+question from Today and has the afternoon planned in the conversation; limits the runs of the AI; disconnects GitHub, and
+everything written from it is gone; and takes the permission back.
 
 ## The floor organizations
 

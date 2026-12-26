@@ -8,7 +8,8 @@
 // RELEASE is idempotent (a reservation is released once: `released_at IS NULL`), and is done only once the attempt's
 // containers are verified gone -- never because a lease ran out.
 //
-// CONVERSATION RUNS (ADR 0062: the CEO's answer in CEO Chat, with no tool) are candidates of the same pass, under the
+// CONVERSATION RUNS (ADR 0062: the CEO's answer in CEO Chat, with no tool; ADR 0067: its plan of the owner's day, which
+// nobody waits for and so comes last) are candidates of the same pass, under the
 // same locks and the same decision, and count in the same budget (their demand: their runtime's model plane). ONE RUN
 // OF AN EMPLOYEE AT A TIME, both ways: a conversation run waits while an attempt of its employee is live, an attempt
 // waits while a conversation run of its employee is, and one pass admits at most one run of an employee. One that can
@@ -34,7 +35,7 @@
 // while a command that held that chain waited for one of those runs: PostgreSQL aborted one of the two for a deadlock.
 // Releasing an attempt's compute takes the account's chain before its budget for the same reason (release).
 import { Inject, Injectable, Logger, Optional } from "@nestjs/common";
-import { SCHEDULING_CLASSES, type AccountResourceBudget, type ResourceAllocationStrategy, type ResourceProfile, type SchedulingClass } from "@orbit-web/contracts";
+import { conversationClassOf, SCHEDULING_CLASSES, type AccountResourceBudget, type ResourceAllocationStrategy, type ResourceProfile, type SchedulingClass } from "@orbit-web/contracts";
 import { Db, jsonParam, type Row } from "../../../infra/db/db.js";
 import { AuditService } from "../../../modules/governance/audit.service.js";
 import { systemActor } from "../../shared/application/commands.js";
@@ -75,7 +76,8 @@ interface PendingConversation {
   busy: boolean;
 }
 
-const EMPLOYEE_RUNNING = "Its employee is running work now: this answer starts once that run ends.";
+// (The CEO's own context says it in its words: executive/application.)
+export const EMPLOYEE_RUNNING = "Its employee is running work now: this starts once that run ends.";
 // An attempt of an employee whose other run (an attempt, or its answer in CEO Chat) is live: it waits, and says so (0.8.2;
 // before, it was left out of the pass and showed no wait at all).
 const ATTEMPT_BEHIND = "Its employee is running other work now: this attempt starts once that run ends.";
@@ -232,11 +234,11 @@ export class AdmissionService {
             schedulingClass: p.schedulingClass,
           };
         }),
-        // A conversation run needs its runtime's model plane alone: it has no tool plane and no scratch. A person waits
-        // in CEO Chat for it: work under way, never held for reviews.
+        // A conversation run needs its runtime's model plane alone: it has no tool plane and no scratch. Its class is
+        // what it is for: a person who waits in CEO Chat is never held for reviews, and a plan of the day is.
         ...free.map((c): Candidate => {
           const mp = this.resources.modelPlane(c.run.requested.runtime);
-          return { runId: c.run.id, orbitId: c.run.orbitId, priority: c.run.priority, waitingSince: c.run.waitingSince, demand: { cpuMillis: mp.cpuMillis, memoryMiB: mp.memoryMiB, scratchMiB: 0 }, employeeId: c.run.employeeId, schedulingClass: "EXISTING_WORK_CONTINUATION" };
+          return { runId: c.run.id, orbitId: c.run.orbitId, priority: c.run.priority, waitingSince: c.run.waitingSince, demand: { cpuMillis: mp.cpuMillis, memoryMiB: mp.memoryMiB, scratchMiB: 0 }, employeeId: c.run.employeeId, schedulingClass: conversationClassOf(c.run.purpose) };
         }),
       ];
       const verdicts = decideAdmissions(candidates, accounts, host, { now: Date.now(), ...policy }, reviews);

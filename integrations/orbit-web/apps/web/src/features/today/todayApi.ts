@@ -2,7 +2,7 @@
 // reminds them of and briefs them on, what work is made of it, who they are at each provider, what of theirs is watched,
 // and how its readings go. Every route is the signed-in person's own; a change names the version it was made against
 // (`If-Match`), and what may not be made twice the key of the one time it is meant (`Idempotency-Key`).
-import type { AskTodaySync, ChangeTodayPlan, ChosenTodaySources, DelegateTodayItem, FinishMicrosoftSignIn, HandledTodayConversation, SetTodaySignsIn, StartedMicrosoftSignIn, StartTodaySignIn, TodayBoard, TodayBriefingPage, TodayBriefingSummary, TodayBriefingView, TodayCliProvider, TodayConnectionsView, TodayConnectionView, TodayConversationView, TodayDelegated, TodayDelegationAsk, TodayDelegationChoices, TodayDelegationPreview, TodayFilter, TodayGroup, TodayItemDetail, TodayItemPage, TodayLinkChanged, TodayLinkView, TodayMissionSources, TodayNotices, TodayPins, TodayPlanChanged, TodayPreferences, TodayPreferencesView, TodayRequirementDrafted, TodayScopePage, TodayScopePreview, TodayScopeRef, TodaySeen, TodaySignInView, TodaySourceRetried, TodaySourceView, TodaySyncAccepted, TodaySyncRunPage, TodayVisited } from "@orbit-web/contracts";
+import type { AskTodaySync, ChangeTodayPlan, ChosenTodaySources, DelegateTodayItem, FinishMicrosoftSignIn, HandledTodayConversation, SetTodaySignsIn, StartedMicrosoftSignIn, StartTodaySignIn, TodayBoard, TodayBriefingPage, TodayBriefingSummary, TodayBriefingView, TodayCliProvider, TodayConnectionsView, TodayConnectionView, TodayConversationView, TodayDelegated, TodayDelegationAsk, TodayDelegationChoices, TodayDelegationPreview, TodayFilter, TodayGroup, TodayItemDetail, TodayItemPage, TodayLinkChanged, TodayLinkView, TodayMissionSources, TodayNamed, TodayNotices, TodayPins, TodayPlanChanged, TodayPreferences, TodayPreferencesView, TodayRequirementDrafted, TodayScopePage, TodayScopePreview, TodayScopeRef, TodaySeen, TodaySignInView, TodaySourceRetried, TodaySourceView, TodaySyncAccepted, TodaySyncRunPage, TodayVisited } from "@orbit-web/contracts";
 import { get, idempotent, ifMatch, send } from "../../services/api";
 import type { DraftFactoryRequirementInput } from "../office/factoryApi";
 
@@ -27,6 +27,8 @@ export const today = {
   board: (filter: TodayFilter, signal?: AbortSignal) => get<TodayBoard>(`${BASE}${query({ ...filter })}`, signal),
   more: (group: TodayGroup, filter: TodayFilter, cursor: string, signal?: AbortSignal) => get<TodayItemPage>(`${BASE}/items${query({ group, ...filter, cursor })}`, signal),
   item: (key: string, signal?: AbortSignal) => get<TodayItemDetail>(item(key), signal),
+  // Some things by their keys, as they are now: those the person may not see, and those that are gone, are not among them.
+  named: (keys: readonly string[], signal?: AbortSignal) => get<TodayNamed>(`${BASE}/named${query({ keys: keys.join(",") })}`, signal),
   seen: (key: string, upTo: number) => send<TodaySeen>("POST", `${item(key)}/seen`, { upTo }),
   // What was written in a conversation, read from where it is kept; and that the person is done with it, up to what was
   // written when they were shown it.

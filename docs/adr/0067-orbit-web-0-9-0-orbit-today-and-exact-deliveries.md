@@ -234,17 +234,38 @@ There is no second mission engine, approval ledger, scheduler or audit log.
 
 ### F6. The CEO may prepare a plan, and only a plan
 
-- Off until a person turns it on with a schedule, a budget, a data scope and the runtime that may receive it. At most one
-  plan per account and period, its own record, bound to the CEO's appointment and revision, to the briefing and to a
-  digest of the snapshot. A plan is never written as a message of the person.
-- Its run is admitted as `BACKGROUND`, after internal reviews, and expires with its period. It has no tool, no connector
-  and no desk. A changed CEO, a withdrawn permission or a lost connection discards the result.
-- Work is labelled `W1`, `W2`, …, beside records, missions, departments and repositories. Counts, due dates and links
-  come from the server. An answer that names a label it was not given, or a department that does not exist, is refused.
-- Titles, descriptions and diffs are quoted as data. Accepting a plan's schedule approves no mission, transfer, mail or
-  outside action.
-- With no company, CEO, runtime or budget, or an unusable answer, the briefing stands and the page says why there is no
-  analysis. Another provider is never chosen in place of the one a person allowed.
+- **Two things a person allows, each off until then** (Settings → Your CEO). That their CEO is given what waits for them,
+  naming the AI that receives it -- its runtime and its connection -- and whose work goes along; and that it plans their
+  day by itself, on which days, not before which hour, for how many runs of that AI a day. The policy decides the first
+  with an action whose resource is that AI (`executive.today.read`, `runtime:<kind>`), so that a rule can keep one of
+  them from ever having it. A CEO who runs on another AI by then is given nothing until the person allows that one:
+  another provider is never chosen in place of theirs.
+- **What is given** is Orbit Today's own list, in its own order, read a moment before the AI is asked: at most thirty
+  things, one line each, under a label (`W1`, `W2`, …) beside records, missions, departments and repositories. A line says
+  what the thing is called, where it is, why it is there, who waits, until when and which mission works on it. A
+  description, a comment, a diff, an address or an id is never in it. What was written by somebody else stands in
+  quotation marks, as data. Microsoft Teams is a choice of its own, left out until a person makes it.
+- **One plan made by itself for each briefing**, its own record (`executive.day_plans`), bound to that briefing, to the
+  CEO's appointment and revision, and to a digest of what was given. A run that was cut off by no fault of its own is
+  asked for again; any other end waits for the person. Its run is a kind of its own (`conversation_runs.purpose`),
+  admitted as `BACKGROUND` behind every review and every mission, and stopped once the person's day is over. Nothing is
+  written as a message of theirs. It has no tool, no connector and no desk.
+- **The AI advises, the server knows.** Of its answer are kept an order, a reason, the minutes a thing may take, a
+  department that could do it, what a reason stands on, and what the CEO does not know. A time of day, a date, a count or a
+  link it writes is not read: each thing's name, state, due date and address are Orbit's, as they are when the plan is
+  opened, and so are the free times, laid out between what the person set aside already. A label or a department that was
+  not given is left out, and the page says so. An answer that names nothing it was given is no plan.
+- **Kept only while what it stands on holds.** With the account's things held, it is asked again: the CEO is in office as
+  they were, the person still allows that AI, and each thing may still be shown. Else the result is thrown away.
+- **What was written from a thing goes when that thing's text goes.** Today says which things it let go of -- a connection
+  was ended, a place is watched no more -- through a port of its own (`TODAY_WRITINGS`), in the same transaction, and an
+  answer in CEO Chat or a plan that was written from one of them loses its words with it: a summary of a thing says what
+  the thing says. Text that Today lets go of for its age alone leaves an answer as it is: that is the person's own
+  conversation.
+- **Taking a plan sets times aside in the person's own day, and nothing else.** It approves no mission, no transfer, no
+  mail and no outside action. *Give it to …* opens F5's preview, where all of that is decided.
+- **The briefing never waits for it.** With no company, no CEO, no AI, no run left or an answer that cannot be used, the
+  briefing stands, and Today says the first thing that is in the way and where it is put right.
 
 ### F7. A review draft is prepared, never posted
 
@@ -403,6 +424,7 @@ changes something is recorded either way.
 | `today.plan.change` | people | pin, order, slot, snooze, waiting, preferences |
 | `today.delegate` | people | confirming a delegation or a link |
 | `today.sync` | people and services | reading a provider for a source |
+| `executive.today.read` | people and services | giving what waits for a person to the AI their CEO runs on, which is its resource |
 | `executive.plan.prepare` | people and services | the CEO's daily plan |
 | `review.prepare` | people and services | preparing a review draft |
 

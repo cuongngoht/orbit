@@ -9,6 +9,10 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { after, before, describe, test } from "node:test";
 import {
+  CEO_DAY_LIMITS,
+  CEO_PLAN_ENDINGS,
+  CONVERSATION_PURPOSES,
+  RUNTIME_KINDS,
   TODAY_CONNECTION_ENDINGS,
   TODAY_CONNECTION_STATES,
   TODAY_EVENT_TYPES,
@@ -114,17 +118,26 @@ describe("Orbit Today: its data, its permissions, and how a person's day runs", 
       ["today.reminders", "kind", TODAY_REMINDER_KINDS],
       ["today.reminders", "state", TODAY_REMINDER_STATES],
       ["today.links", "purpose", TODAY_LINK_PURPOSES],
+      ["workforce.conversation_runs", "purpose", CONVERSATION_PURPOSES],
+      ["executive.day_settings", "providers", TODAY_PROVIDERS],
+      ["executive.day_settings", "receiver_runtime", RUNTIME_KINDS],
+      ["executive.day_plans", "settled", CEO_PLAN_ENDINGS],
     ];
+    const checksOf = async (table: string, column: string): Promise<string[]> =>
+      (
+        await h.sql(
+          `SELECT pg_get_constraintdef(c.oid) AS def FROM pg_constraint c
+            WHERE c.contype = 'c' AND c.conrelid = $1::regclass
+              AND c.conkey = ARRAY[(SELECT a.attnum FROM pg_attribute a WHERE a.attrelid = c.conrelid AND a.attname = $2)]`,
+          [table, column],
+        )
+      ).map((r) => String(r.def));
     for (const [table, column, words] of held) {
-      const checks = await h.sql(
-        `SELECT pg_get_constraintdef(c.oid) AS def FROM pg_constraint c
-          WHERE c.contype = 'c' AND c.conrelid = $1::regclass
-            AND c.conkey = ARRAY[(SELECT a.attnum FROM pg_attribute a WHERE a.attrelid = c.conrelid AND a.attname = $2)]`,
-        [table, column],
-      );
-      const listed = checks.map((r) => String(r.def)).filter((d) => d.includes("ANY")).flatMap((d) => [...d.matchAll(/'([^']+)'/g)].map((m) => m[1] as string));
+      const listed = (await checksOf(table, column)).filter((d) => /ANY|<@/.test(d)).flatMap((d) => [...d.matchAll(/'([^']+)'/g)].map((m) => m[1] as string));
       assert.deepEqual([...listed].sort(), [...words].sort(), `${table}.${column}`);
     }
+    const [most] = await checksOf("executive.day_settings", "runs_a_day");
+    assert.deepEqual([...(most ?? "").matchAll(/\d+/g)].map((m) => Number(m[0])), [1, CEO_DAY_LIMITS.runsMax], "executive.day_settings.runs_a_day");
   });
 
   test("before a first save: a suggestion in the account's own zone, nothing scheduled, version 0", async () => {

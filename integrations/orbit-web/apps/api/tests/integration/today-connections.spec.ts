@@ -439,7 +439,7 @@ describe("Personal Connections: a person's own sign-in at each provider", () => 
       [item, orbitId, old.id, `github:issue:${app.id}:7`],
     );
     await h.sql("INSERT INTO today.rounds (account_id, item_id, number, reason, started_at, started_basis) VALUES ($1, $2, 1, 'assigned', now(), 'observed')", [orbitId, item]);
-    await h.sql("INSERT INTO today.personal_states (account_id, subject, item_id, pinned, snoozed_until, updated_at) VALUES ($1, $2, $3, true, now() + interval '1 hour', now())", [orbitId, `item:${item}`, item]);
+    await h.sql("INSERT INTO today.personal_states (account_id, subject, item_id, round, pinned, position, snoozed_until, updated_at, version) VALUES ($1, $2, $3, 1, true, 1, now() + interval '1 hour', now(), 1)", [orbitId, `item:${item}`, item]);
 
     const now = await connectGitHub(ann, caraAtGitHub, { replace: true });
     assert.deepEqual([now.login, now.generation, now.state], ["cara-codes", 2, "connected"]);

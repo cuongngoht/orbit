@@ -1,11 +1,12 @@
 // THE SIDEBAR, as in Claude Code: Orbit and a collapse button; New session, Today (what waits for the person, with or
-// without a company), Search (it filters the recents), Customize (Settings → Skills); the recent sessions of both kinds -- a chat (code icon, its source) or a research session (book
+// without a company, and how much of it they were told and have not read), Search (it filters the recents), Customize (Settings → Skills); the recent sessions of both kinds -- a chat (code icon, its source) or a research session (book
 // icon, its workspace), each with a dot while it works or when it failed, a mark when another account shared it, and a
 // menu to rename or delete it -- filtered by kind, kept current by the app stream; and at the bottom the person signed in
 // to Orbit, by their full name, whose menu opens Settings or signs out.
 import {
   Avatar,
   Button,
+  CounterBadge,
   Dialog,
   DialogActions,
   DialogBody,
@@ -126,6 +127,10 @@ const useStyles = makeStyles({
   filter: { paddingTop: 0, paddingRight: "8px", paddingBottom: "4px", paddingLeft: "8px" },
   kindIcon: { flexShrink: 0, color: tokens.colorNeutralForeground3 },
   shared: { flexShrink: 0, color: tokens.colorNeutralForeground3 },
+  // How much there is to be read: after the word of an entry, or over its icon when the sidebar is folded.
+  navText: { flexGrow: 1, textAlign: "left" },
+  countWrap: { position: "relative", display: "inline-flex" },
+  countOver: { position: "absolute", top: "1px", right: "1px", pointerEvents: "none" },
   srOnly: { position: "absolute", width: "1px", height: "1px", overflow: "hidden", clip: "rect(0 0 0 0)", whiteSpace: "nowrap" },
 });
 
@@ -162,6 +167,8 @@ export interface SidebarProps {
   onSettings: () => void;
   // Orbit Today is open (and its entry is the current page).
   today?: boolean;
+  // How many reminders and briefings there are to be read.
+  todayCount?: number;
   onToday?: () => void;
   // The office is open, on another page than Today (and its entry is the current page).
   office?: boolean;
@@ -286,6 +293,9 @@ export function Sidebar(p: SidebarProps) {
   }, [allEntries, query, activeFilter]);
   const anyFailed = allEntries.some(isFailed);
   const anyWorking = allEntries.some(isWorking);
+  // What there is to be read of Orbit Today: a number to be seen, and what it counts to be heard.
+  const toRead = p.todayCount ?? 0;
+  const toReadText = toRead === 0 ? null : t(toRead === 1 ? "today.nav.unreadOne" : "today.nav.unread", { n: toRead });
 
   if (p.collapsed)
     return (
@@ -300,9 +310,12 @@ export function Sidebar(p: SidebarProps) {
             <Button appearance="subtle" className={mergeClasses(s.accountCollapsed, isNewSession && s.navSelected)} icon={<Add20Regular />} aria-current={isNewSession ? "page" : undefined} onClick={p.onNew} />
           </Tooltip>
           {p.onToday && (
-            <Tooltip content={t("today.nav")} relationship="label">
-              <Button appearance="subtle" className={mergeClasses(s.accountCollapsed, p.today && s.navSelected)} icon={<CalendarCheckmark20Regular />} aria-current={p.today ? "page" : undefined} onClick={p.onToday} />
-            </Tooltip>
+            <span className={s.countWrap}>
+              <Tooltip content={toReadText === null ? t("today.nav") : `${t("today.nav")}, ${toReadText}`} relationship="label">
+                <Button appearance="subtle" className={mergeClasses(s.accountCollapsed, p.today && s.navSelected)} icon={<CalendarCheckmark20Regular />} aria-current={p.today ? "page" : undefined} onClick={p.onToday} />
+              </Tooltip>
+              {toRead > 0 && <CounterBadge aria-hidden count={toRead} size="small" color="brand" className={s.countOver} />}
+            </span>
           )}
           <Tooltip content={t("common.sidebar.searchShortcut")} relationship="label">
             <Button
@@ -421,7 +434,11 @@ export function Sidebar(p: SidebarProps) {
         </Button>
         {p.onToday && (
           <Button className={mergeClasses(s.navItem, p.today && s.navSelected)} appearance="subtle" icon={<CalendarCheckmark20Regular />} aria-current={p.today ? "page" : undefined} onClick={p.onToday}>
-            {t("today.nav")}
+            <span className={s.navText}>
+              {t("today.nav")}
+              {toReadText !== null && <span className={s.srOnly}>, {toReadText}</span>}
+            </span>
+            {toRead > 0 && <CounterBadge aria-hidden count={toRead} size="small" color="brand" />}
           </Button>
         )}
         {searching ? (

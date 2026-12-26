@@ -37,6 +37,11 @@ work item is due today, three reviews wait for her, an employee stopped at a que
 issue was closed and one review is given. One repository is paused, one project is no longer hers to read, and one
 repository's last reading got no answer, so the page has to say that its list is not all there is.
 
+Her day runs in Ho Chi Minh City. She turned her briefing on the day before, so there are two, the newest not read. One
+thing is pinned, two have a time set aside that run into each other, one waits for somebody, and one she put off has
+come back with its reminder. The server's clock is moved through that day (`boot().clock`, `minute()`); nothing is
+written past the routes. The seed checks how many things stand in each group before anything is captured.
+
 ## The floor organizations
 
 `seedFloor(size)`: departments of ten, a third of the employees with a run executing (held open until the measurement

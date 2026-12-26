@@ -11,6 +11,8 @@ import {
   type RevisionView,
   type TodayConnectionsView,
   type TodayConnectionView,
+  type TodayItemDetail,
+  type TodayPlanChanged,
   type TodayPreferences,
   type TodayPreferencesView,
   type TodayProvider,
@@ -22,6 +24,8 @@ import {
 } from "@orbit-web/contracts";
 import type { ActionKind, Constitution } from "@orbit-web/governance-core";
 import { CLOCK } from "../contexts/shared/application/clock.js";
+import { JobQueue } from "../contexts/shared/infrastructure/jobs.js";
+import { TodayDayKeeper } from "../contexts/today/application/day-keeper.js";
 import type { Row } from "../infra/db/db.js";
 import { NodeProcessPort } from "../infra/process/node-process.js";
 import { FakeAzureDevOps, type AzureOrganization, type AzurePerson, type AzureRepo, type AzureTeamProject } from "./fake-azure-devops.js";
@@ -55,6 +59,19 @@ export class TodayKit {
 
   later(minutes: number): void {
     this.ahead += minutes * 60_000;
+  }
+
+  // Moves the clock to this instant.
+  goTo(at: string): void {
+    this.ahead += Date.parse(at) - this.now().getTime();
+  }
+
+  // What Orbit Today does by the clock at this minute, done to its end -- by these servers at once (none: the one this kit
+  // started). Twice: a round that was under way had looked at the clock before it was moved.
+  async minute(...servers: Harness[]): Promise<void> {
+    const apps = (servers.length === 0 ? [this.h] : servers).map((h) => h.app);
+    for (let i = 0; i < 2; i += 1) await Promise.all(apps.map((a) => a.get(TodayDayKeeper).tick()));
+    await Promise.all(apps.map((a) => a.get(JobQueue).drained(30_000)));
   }
 
   // Starts it, or -- of the directory and the database one kept -- starts it again.
@@ -112,6 +129,12 @@ export class TodayKit {
 
   async move(b: Browser, s: TodaySourceView, what: "pause" | "resume" | "confirm" | "remove" | "retry"): Promise<Reply> {
     return b.send("POST", `/api/today/sources/${s.id}/${what}`, undefined, ifMatch((await this.source(b, s.id)).version));
+  }
+
+  // Plans something with one thing on the browser's list, against the plan it has now.
+  async plan(b: Browser, key: string, change: Record<string, unknown>): Promise<TodayPlanChanged> {
+    const { item } = ok<TodayItemDetail>(await b.get(`/api/today/items/${key}`));
+    return ok(await b.send("PATCH", `/api/today/items/${key}/plan`, change, ifMatch(item.plan.version)));
   }
 
   // Asks for these sources of one connection to be read now. Returns the run, which may be under way.

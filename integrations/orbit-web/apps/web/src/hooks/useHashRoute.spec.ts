@@ -12,6 +12,8 @@ describe("the page's place, in the URL hash", () => {
       "#/office/today?origin=github&source=50000000-0000-4000-8000-000000000001&kind=issue&state=In+Progress",
       "#/office/today?kind=pull_request&settings=connections",
       `#/office/today/item%3A${EMP}`,
+      "#/office/today/briefing%3A2026-11-20",
+      "#/office/today?kind=issue&settings=today",
       "#/office",
       "#/office/work",
       "#/office/inbox",
@@ -70,6 +72,7 @@ describe("the page's place, in the URL hash", () => {
   test("Orbit Today: what is shown is in its address, one thing of it has its own, and a link carries no other page's filter", () => {
     expect(parseRoute("#/office/today?origin=orbit&kind=approval&waitingFor=owner").view).toEqual({ view: "office", page: "today", item: null, tab: null, params: { origin: "orbit", kind: "approval" } });
     expect(parseRoute(`#/office/today/orbit:decision:${EMP}`).view).toEqual({ view: "office", page: "today", item: `orbit:decision:${EMP}`, tab: null });
+    expect(parseRoute("#/office/today/briefing:2026-11-20").view).toEqual({ view: "office", page: "today", item: "briefing:2026-11-20", tab: null });
     expect(officeHref("today", `item:${EMP}`)).toBe(`#/office/today/item%3A${EMP}`);
     expect(officeHref("today", null, null, { origin: "github", category: "notices" })).toBe("#/office/today?origin=github");
   });

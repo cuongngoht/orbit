@@ -1,13 +1,14 @@
-// ORBIT TODAY, AS THE OWNER'S PAGES ASK FOR IT (0.9.0): what waits for the person, who they are at each provider, what of
-// theirs is watched, and how its readings go.
+// ORBIT TODAY, AS THE OWNER'S PAGES ASK FOR IT (0.9.0): what waits for the person, what they plan with it, what Orbit
+// reminds them of and briefs them on, who they are at each provider, what of theirs is watched, and how its readings go.
 // Every route is the signed-in person's own; a change names the version it was made against (`If-Match`).
-import type { AskTodaySync, ChosenTodaySources, StartTodaySignIn, TodayBoard, TodayConnectionsView, TodayConnectionView, TodayFilter, TodayGroup, TodayItemDetail, TodayItemPage, TodayPreferencesView, TodayProvider, TodayScopePage, TodayScopePreview, TodayScopeRef, TodaySeen, TodaySignInView, TodaySourceRetried, TodaySourceView, TodaySyncAccepted, TodaySyncRunPage } from "@orbit-web/contracts";
+import type { AskTodaySync, ChangeTodayPlan, ChosenTodaySources, StartTodaySignIn, TodayBoard, TodayBriefingPage, TodayBriefingSummary, TodayBriefingView, TodayConnectionsView, TodayConnectionView, TodayFilter, TodayGroup, TodayItemDetail, TodayItemPage, TodayNotices, TodayPins, TodayPlanChanged, TodayPreferences, TodayPreferencesView, TodayProvider, TodayScopePage, TodayScopePreview, TodayScopeRef, TodaySeen, TodaySignInView, TodaySourceRetried, TodaySourceView, TodaySyncAccepted, TodaySyncRunPage } from "@orbit-web/contracts";
 import { get, ifMatch, send } from "../../services/api";
 
 const BASE = "/api/today";
 const connection = (id: string): string => `${BASE}/connections/${encodeURIComponent(id)}`;
 const source = (id: string): string => `${BASE}/sources/${encodeURIComponent(id)}`;
 const item = (key: string): string => `${BASE}/items/${encodeURIComponent(key)}`;
+const briefing = (period: string): string => `${BASE}/briefings/${encodeURIComponent(period)}`;
 const signInAt = (provider: TodayProvider): string => `${BASE}/connections/${provider}/sign-in`;
 
 const query = (fields: Record<string, string | null | undefined>): string => {
@@ -24,7 +25,17 @@ export const today = {
   more: (group: TodayGroup, filter: TodayFilter, cursor: string, signal?: AbortSignal) => get<TodayItemPage>(`${BASE}/items${query({ group, ...filter, cursor })}`, signal),
   item: (key: string, signal?: AbortSignal) => get<TodayItemDetail>(item(key), signal),
   seen: (key: string, upTo: number) => send<TodaySeen>("POST", `${item(key)}/seen`, { upTo }),
+  // `version`: of the plan that was read (0: nothing was planned with it yet).
+  plan: (key: string, change: ChangeTodayPlan, version: number) => send<TodayPlanChanged>("PATCH", `${item(key)}/plan`, change, ifMatch(version)),
+  order: (keys: string[]) => send<TodayPins>("PUT", `${BASE}/pins`, { keys }),
+  notices: (signal?: AbortSignal) => get<TodayNotices>(`${BASE}/reminders`, signal),
+  gotReminders: (ids: string[]) => send<TodayNotices>("POST", `${BASE}/reminders/read`, { ids }),
+  briefings: (cursor: string | null, signal?: AbortSignal) => get<TodayBriefingPage>(`${BASE}/briefings${query({ cursor })}`, signal),
+  briefing: (period: string, signal?: AbortSignal) => get<TodayBriefingView>(briefing(period), signal),
+  readBriefing: (period: string) => send<TodayBriefingSummary>("POST", `${briefing(period)}/read`),
   preferences: (signal?: AbortSignal) => get<TodayPreferencesView>(`${BASE}/preferences`, signal),
+  // `version`: of the preferences that were read (0: they were never saved).
+  savePreferences: (p: TodayPreferences, version: number) => send<TodayPreferencesView>("PUT", `${BASE}/preferences`, p, ifMatch(version)),
   connections: (signal?: AbortSignal) => get<TodayConnectionsView>(`${BASE}/connections`, signal),
   signIn: (provider: TodayProvider, signal?: AbortSignal) => get<TodaySignInView>(signInAt(provider), signal),
   startSignIn: (provider: TodayProvider, asked: StartTodaySignIn) => send<TodaySignInView>("POST", signInAt(provider), asked),

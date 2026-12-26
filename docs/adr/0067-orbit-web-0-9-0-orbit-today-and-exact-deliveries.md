@@ -176,14 +176,26 @@ There is no second mission engine, approval ledger, scheduler or audit log.
 
 ### F4. Briefings and reminders run on the server, without AI
 
+- **Nothing is set until a person says so.** Orbit suggests 08:00 on weekdays; no briefing is made before a first save.
 - `UNIQUE (account, period)` makes one briefing per local working day, on the time-zone arithmetic Work already has. It
-  never passes through `SchedulesService`. After downtime only the latest period is made up. A changed schedule moves
-  the future and repeats nothing.
-- What changed is counted from each source's own event sequence since the last briefing that saw that source, so a source
-  that failed and came back loses no change.
-- A reminder is a row (`UNIQUE` by subject, round, kind and mark) with a job behind it. When it is due, the subject is
-  read again first: closed or withdrawn, it is cancelled; unverifiable, the source's own warning is shown instead.
-- Snoozing changes a person's plan, never an external due date and never a required approval in Needs me.
+  never passes through `SchedulesService`, which would create missions. The briefing and the next hour it is due are
+  written in one transaction, so its job may run twice, die or be cleared away. After downtime only the latest period is
+  made up. A changed schedule moves the future and repeats nothing.
+- What changed is counted from each item's own events since the last briefing that could show it. A briefing keeps, for
+  each source it could show, how far that source had been told of, and for one it could not, what the briefing before it
+  kept. So a source that failed and came back loses no change, and tells none twice.
+- **The plan is a person's own record**, apart from the provider's state: pinned and in which order, a slot, put off until,
+  waiting for whom. It belongs to one round of the item and ends with it. Putting off changes no external due date and no
+  required approval in Needs me. A new order names every pinned item, or is refused: another page's pin is not overruled.
+- **A reminder is worked out, not scheduled.** Each minute, what an account is to be reminded of is worked out anew from
+  its list, and the rows (`UNIQUE` by subject, round, kind and mark) are made to say that. There is no job for each: a
+  sweep needs none to be moved or cancelled, and a server that was away finds what is due.
+- **What is told was looked at again first.** Two minutes before its time an item is read at its provider through the same
+  door as any reading, and it is told only if that answer is at most five minutes old. Closed or withdrawn, it is
+  cancelled. Unverifiable, it is held, asked for again every quarter of an hour, and the source's warning is shown instead.
+- **A person's own time and Orbit's own reminder are two things.** A time a person chose is told when it comes, at any
+  hour, even with reminders turned off. Orbit's own (a due date, a long wait, a change that matters) keep to working days
+  and quiet hours, and speak only of what came about since they were turned on.
 - Briefings hold references, and access is asked again when an old one is opened. Nothing is mailed or posted.
 
 ### F5. A confirmed delegation creates exactly one mission

@@ -2,9 +2,10 @@
 // missions they were linked to, and what the person has seen of each. Read only, and always by the account; WHICH sources
 // prove it is decided before (domain/showing.ts) and named to every query here.
 import { Inject, Injectable } from "@nestjs/common";
-import type { MissionState, TodayEventType, TodayHistoryEntry, TodayItemKind, TodayLinkPurpose, TodayLinkView, TodayMission, TodayProvider, TodayReason, TodayRoundBasis, TodayRoundEnding, TodayRoundView } from "@orbit-web/contracts";
+import type { MissionState, TodayHistoryEntry, TodayItemKind, TodayLinkPurpose, TodayLinkView, TodayMission, TodayProvider, TodayReason, TodayRoundBasis, TodayRoundEnding, TodayRoundView } from "@orbit-web/contracts";
 import { Db, type Row } from "../../../infra/db/db.js";
 import type { FoundItem } from "../domain/entry.js";
+import { changeOf } from "./happenings.reader.js";
 
 const maybe = (v: unknown): string | null => (v === null || v === undefined ? null : String(v));
 
@@ -40,7 +41,9 @@ const recordOf = (r: Row): ItemRecord => ({
     dueFrom: maybe(r.due_from),
     unsure: r.status === "unknown",
     checkedAt: String(r.verified_at),
+    firstSeenAt: String(r.first_seen_at),
     round: {
+      number: Number(r.round),
       reason: String(r.reason) as TodayReason,
       startedAt: String(r.started_at),
       basis: String(r.started_basis) as TodayRoundBasis,
@@ -71,16 +74,16 @@ export class TodayBoardReader {
   constructor(@Inject(Db) private readonly db: Db) {}
 
   // The items that are the person's now, and those that ended since then, as far as one of these sources finds them -- or,
-  // of one that ended, found it. What a connection's end took is not among them. `only`: one of them.
-  async items(orbitId: string, sources: readonly string[], endedSince: string, only: string | null = null): Promise<ItemRecord[]> {
-    if (sources.length === 0) return [];
+  // of one that ended, found it. What a connection's end took is not among them. `only`: these of them.
+  async items(orbitId: string, sources: readonly string[], endedSince: string, only: readonly string[] | null = null): Promise<ItemRecord[]> {
+    if (sources.length === 0 || only?.length === 0) return [];
     const rows = await this.db.query(
       `SELECT i.*, r.reason, r.started_at, r.started_basis, r.ended_at, r.ended_reason, f.source_ids
          FROM today.items i
          JOIN today.rounds r ON r.account_id = i.account_id AND r.item_id = i.id AND r.number = i.round
          CROSS JOIN LATERAL (SELECT array_agg(DISTINCT m.source_id::text) AS source_ids FROM today.item_matches m
                               WHERE m.account_id = i.account_id AND m.item_id = i.id AND m.source_id = ANY($2::uuid[]) AND (m.matching OR r.ended_at IS NOT NULL)) f
-        WHERE i.account_id = $1 AND i.emptied_at IS NULL AND f.source_ids IS NOT NULL AND ($4::uuid IS NULL OR i.id = $4)
+        WHERE i.account_id = $1 AND i.emptied_at IS NULL AND f.source_ids IS NOT NULL AND ($4::uuid[] IS NULL OR i.id = ANY($4))
           AND ((i.status IN ('open', 'unknown') AND r.ended_at IS NULL) OR (i.status <> 'access_lost' AND r.ended_at >= $3 AND r.ended_reason <> 'connection_ended'))`,
       [orbitId, sources, endedSince, only],
     );
@@ -99,6 +102,17 @@ export class TodayBoardReader {
       [orbitId, sources],
     );
     return Number(r?.n ?? 0);
+  }
+
+  // The sources that find each of these, whatever they prove now.
+  async foundBy(orbitId: string, itemIds: readonly string[]): Promise<Map<string, string[]>> {
+    if (itemIds.length === 0) return new Map();
+    const rows = await this.db.query(
+      `SELECT m.item_id, array_agg(DISTINCT m.source_id::text) AS source_ids FROM today.item_matches m JOIN today.sources s ON s.account_id = m.account_id AND s.id = m.source_id AND s.state <> 'removed'
+        WHERE m.account_id = $1 AND m.item_id = ANY($2::uuid[]) AND m.matching GROUP BY m.item_id`,
+      [orbitId, itemIds],
+    );
+    return new Map(rows.map((r) => [String(r.item_id), r.source_ids as string[]]));
   }
 
   // The mission each of these was linked to: one still at work, else one that came to a result, else the last there was.
@@ -140,7 +154,7 @@ export class TodayBoardReader {
   // What happened to it, the last first; what came after `readSeq` the person has not seen.
   async history(orbitId: string, itemId: string, readSeq: number, limit: number): Promise<TodayHistoryEntry[]> {
     const rows = await this.db.query("SELECT seq, round, type, detail, observed_at FROM today.item_events WHERE account_id = $1 AND item_id = $2 ORDER BY seq DESC LIMIT $3", [orbitId, itemId, limit]);
-    return rows.map((r) => ({ seq: Number(r.seq), round: Number(r.round), type: String(r.type) as TodayEventType, detail: r.detail as TodayHistoryEntry["detail"], at: String(r.observed_at), unseen: Number(r.seq) > readSeq }));
+    return rows.map((r) => ({ ...changeOf(r), unseen: Number(r.seq) > readSeq }));
   }
 
   async links(orbitId: string, itemId: string): Promise<TodayLinkView[]> {

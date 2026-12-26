@@ -4637,7 +4637,9 @@ CREATE TABLE today.preferences (
   work_days smallint[] NOT NULL CHECK (cardinality(work_days) BETWEEN 1 AND 7 AND work_days <@ ARRAY[1, 2, 3, 4, 5, 6, 7]::smallint[]),
   days_off date[] NOT NULL DEFAULT '{}' CHECK (cardinality(days_off) <= 60),
   reminders_on boolean NOT NULL,
-  -- Local times between which nothing reminds (a reminder due then waits for the end); from after until: over midnight.
+  -- Since when Orbit reminds of something by itself (null: it does not): what was so before is not told now.
+  remind_from timestamptz,
+  -- Local times between which it does not (what is due then waits for the end); from after until: over midnight.
   quiet_from text CHECK (quiet_from ~ '^([01][0-9]|2[0-3]):[0-5][0-9]$'),
   quiet_until text CHECK (quiet_until ~ '^([01][0-9]|2[0-3]):[0-5][0-9]$'),
   review_wait_hours integer NOT NULL CHECK (review_wait_hours BETWEEN 1 AND 336),
@@ -4652,7 +4654,8 @@ CREATE TABLE today.preferences (
   version integer NOT NULL DEFAULT 1 CHECK (version >= 1),
   CHECK ((quiet_from IS NULL) = (quiet_until IS NULL)),
   CHECK (quiet_from IS DISTINCT FROM quiet_until OR quiet_from IS NULL),
-  CHECK (briefing_on OR next_briefing_at IS NULL)
+  CHECK (briefing_on OR next_briefing_at IS NULL),
+  CHECK (reminders_on = (remind_from IS NOT NULL))
 );
 CREATE INDEX preferences_due ON today.preferences (next_briefing_at) WHERE next_briefing_at IS NOT NULL;
 CREATE TRIGGER preferences_account_fixed BEFORE UPDATE ON today.preferences FOR EACH ROW EXECUTE FUNCTION app.account_never_moves();
@@ -4764,7 +4767,7 @@ CREATE TABLE today.sync_runs (
   id uuid PRIMARY KEY,
   account_id uuid NOT NULL,
   connection_id uuid NOT NULL,
-  reason text NOT NULL CHECK (reason IN ('schedule', 'manual', 'webhook', 'retry', 'resume')),
+  reason text NOT NULL CHECK (reason IN ('schedule', 'manual', 'webhook', 'retry', 'resume', 'reminder')),
   state text NOT NULL CHECK (state IN ('queued', 'running', 'completed', 'partial', 'failed', 'cancelled')),
   requested_by text NOT NULL,
   correlation_id text NOT NULL,
@@ -4908,6 +4911,7 @@ CREATE TABLE today.item_events (
 CREATE INDEX item_events_by_item ON today.item_events (account_id, item_id, seq);
 CREATE INDEX item_events_by_account ON today.item_events (account_id, seq);
 CREATE INDEX item_events_by_age ON today.item_events (observed_at);
+CREATE INDEX item_events_lately ON today.item_events (account_id, observed_at);
 CREATE TRIGGER item_events_account_fixed BEFORE UPDATE ON today.item_events FOR EACH ROW EXECUTE FUNCTION app.account_never_moves();
 
 CREATE TABLE today.personal_states (
@@ -4915,11 +4919,14 @@ CREATE TABLE today.personal_states (
   -- item:<id>, or a decision inside Orbit by its own key (orbit:<kind>:<id>), which no row here repeats.
   subject text NOT NULL CHECK (length(subject) BETWEEN 3 AND 200),
   item_id uuid,
+  -- The round of the item what is planned here is for (0: Orbit's own, which has one): one that came back is planned anew.
+  round integer NOT NULL DEFAULT 0 CHECK (round >= 0),
   pinned boolean NOT NULL DEFAULT false,
-  -- Its place among the pinned and planned, lowest first (null: the ranking's own).
-  position double precision,
+  -- Its place among the pinned, lowest first.
+  position integer CHECK (position >= 1),
   slot_start timestamptz,
   slot_end timestamptz,
+  -- Put off until then; and whom the person waits for with it, since when.
   snoozed_until timestamptz,
   waiting_on text CHECK (length(waiting_on) BETWEEN 1 AND 200),
   waiting_since timestamptz,
@@ -4927,14 +4934,15 @@ CREATE TABLE today.personal_states (
   read_seq bigint NOT NULL DEFAULT 0 CHECK (read_seq >= 0),
   read_at timestamptz,
   updated_at timestamptz NOT NULL,
-  version integer NOT NULL DEFAULT 1 CHECK (version >= 1),
+  -- How often a person changed what is planned (0: they only saw it).
+  version integer NOT NULL DEFAULT 0 CHECK (version >= 0),
   PRIMARY KEY (account_id, subject),
   FOREIGN KEY (account_id, item_id) REFERENCES today.items (account_id, id),
   CHECK ((item_id IS NULL) = (subject NOT LIKE 'item:%')),
+  CHECK (pinned = (position IS NOT NULL)),
   CHECK ((slot_start IS NULL) = (slot_end IS NULL) AND slot_end > slot_start),
   CHECK ((waiting_on IS NULL) = (waiting_since IS NULL))
 );
-CREATE INDEX personal_states_slots ON today.personal_states (account_id, slot_start) WHERE slot_start IS NOT NULL;
 CREATE TRIGGER personal_states_account_fixed BEFORE UPDATE ON today.personal_states FOR EACH ROW EXECUTE FUNCTION app.account_never_moves();
 
 CREATE TABLE today.briefings (
@@ -4945,8 +4953,9 @@ CREATE TABLE today.briefings (
   due_at timestamptz NOT NULL,
   timezone text NOT NULL,
   first boolean NOT NULL,
-  -- What it says, by reference: subjects, reasons, counts, and how far it had read each source's events.
+  -- What it says, by reference: subjects, reasons, counts, and how far each source's items had been told of.
   document jsonb NOT NULL CHECK (jsonb_typeof(document) = 'object' AND octet_length(document::text) <= 262144),
+  -- The last of the account's events there was when it was made.
   read_upto bigint NOT NULL CHECK (read_upto >= 0),
   made_at timestamptz NOT NULL,
   read_at timestamptz,
@@ -4965,6 +4974,8 @@ CREATE TABLE today.reminders (
   -- What it marks: the time a person chose, the due date it is about, the event that mattered.
   mark text NOT NULL CHECK (length(mark) BETWEEN 1 AND 120),
   due_at timestamptz NOT NULL,
+  -- When what it is about was last asked for at its provider, to know whether it still holds.
+  asked_at timestamptz,
   state text NOT NULL CHECK (state IN ('scheduled', 'told', 'cancelled')),
   settled_at timestamptz,
   settled_reason text CHECK (length(settled_reason) <= 200),

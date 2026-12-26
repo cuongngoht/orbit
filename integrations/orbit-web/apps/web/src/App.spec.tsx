@@ -9,7 +9,7 @@ import { FakeEventSource } from "./testing/fakeEventSource";
 import { pushApp } from "./testing/events";
 import { SESSION_ID, TRIAL, authStatus, authUser, governanceOverview, sessionDetail, sessionSummary, sessionViews, settings, setupRequired, setupStatus, signedOut, sources } from "./testing/fixtures";
 import { EMP_ANA, connectionsView, employeeCard, employeeDetail, inbox, inboxItem, resourceSummary, roster } from "./testing/officeFixtures";
-import { ITEM_ISSUE, itemDetail, reviewItem, syncRuns, todayBoard, todayItem } from "./testing/todayFixtures";
+import { BRIEFING, briefingSummary, briefingView, ITEM_ISSUE, itemDetail, reminderView, reviewItem, syncRuns, TODAY_DAY, todayBoard, todayItem, todayNotices, todayPreferences } from "./testing/todayFixtures";
 
 const refused = (status: number, code: string, message: string) => withStatus(status, { error: { code, message } });
 
@@ -383,6 +383,37 @@ describe("signed in: the workspace, as in Claude Code", () => {
     await userEvent.click(screen.getByRole("button", { name: "Back" }));
     await waitFor(() => expect(window.location.hash).toBe("#/office/today"));
     expect(await screen.findByRole("heading", { name: "1 thing needs you" })).toBeInTheDocument();
+  });
+
+  test("what there is to be told is counted beside Today and said on whatever page is open; the briefing has an address of its own, and how the day runs is in Settings", async () => {
+    let notices = todayNotices({ reminders: [reminderView()], briefing: { id: BRIEFING, period: TODAY_DAY } });
+    const api = signedIn()
+      .on("GET", "/api/today/reminders", () => notices)
+      .on("GET", "/api/today", () => todayBoard([todayItem()], { briefing: briefingSummary() }))
+      .on("GET", "/api/today/sync-runs", () => syncRuns())
+      .on("GET", `/api/today/briefings/${TODAY_DAY}`, () => briefingView())
+      .on("GET", "/api/today/briefings", () => ({ briefings: [briefingSummary()], nextCursor: null, asOf: "2026-11-20T09:30:00.000Z" }))
+      .on("POST", `/api/today/briefings/${TODAY_DAY}/read`, () => ((notices = todayNotices({ reminders: [reminderView()] })), briefingSummary({ readAt: "2026-11-20T09:30:00.000Z" })))
+      .on("GET", "/api/today/preferences", () => todayPreferences());
+    render(<App />);
+    const sidebar = await screen.findByRole("navigation", { name: "Orbit" });
+    // Nothing was opened, and what waits is known: two to read, neither of them said again as if it had just come.
+    const today = await within(sidebar).findByRole("button", { name: "Today , 2 to read" });
+    expect(screen.queryByText("Back again: Fix the login")).toBeNull();
+    notices = todayNotices({ ...notices, reminders: [reminderView(), reminderView({ id: "4e000000-0000-4000-8000-0000000000ff", title: "Renew the certificate", kind: "due_soon" })] });
+    pushApp("office.changed", { areas: ["today"], version: 5, missionId: null });
+    expect(await screen.findByText("Due soon: Renew the certificate")).toBeInTheDocument();
+    await userEvent.click(today);
+    await userEvent.click(await screen.findByRole("button", { name: "Read it" }));
+    expect(await screen.findByRole("heading", { name: "Briefing of Friday, November 20" })).toBeInTheDocument();
+    expect(window.location.hash).toBe(`#/office/today/${encodeURIComponent(`briefing:${TODAY_DAY}`)}`);
+    // Opened, it is read: that is all that was changed.
+    await waitFor(() => expect(changes(api)).toEqual([`POST /api/today/briefings/${TODAY_DAY}/read`]));
+    await userEvent.click(screen.getByRole("button", { name: "Back" }));
+    await waitFor(() => expect(window.location.hash).toBe("#/office/today"));
+    window.location.hash = "#/office/today?settings=today";
+    const dialog = await screen.findByRole("dialog", { name: "Settings" });
+    expect(await within(dialog).findByRole("heading", { name: "Daily briefing" })).toBeInTheDocument();
   });
 
   test("the Workforce's filters and Needs me's category are written back to the address in place: the page keeps its controls, and Back from an employee comes back to them", async () => {

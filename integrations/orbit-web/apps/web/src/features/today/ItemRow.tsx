@@ -1,15 +1,18 @@
 // ONE THING ON A PERSON'S LIST (0.9.0): where it is from, what it is, why it stands where it does, whose move it is, until
-// when, how fresh that is -- and the one place it is dealt with. A thing at a provider is dealt with there; a decision
-// inside Orbit where Orbit has always decided it: nothing is settled from this list, so nothing can be settled twice.
+// when, how fresh that is, what the person plans with it -- and the one place it is dealt with. A thing at a provider is
+// dealt with there; a decision inside Orbit where Orbit has always decided it: nothing is settled from this list, so
+// nothing can be settled twice.
 import { Badge, Button, Link, Text, makeStyles, mergeClasses, shorthands, tokens } from "@fluentui/react-components";
+import { Pin16Filled } from "@fluentui/react-icons";
 import type { TodayItemView } from "@orbit-web/contracts";
 import type { MouseEvent, ReactNode } from "react";
 import { FriendlyErrorText } from "../../components/FriendlyError";
 import { SourceMark } from "../../components/SourceMark";
 import { hrefOf, officeHref, settingsHref, type OfficeGo } from "../../hooks/useHashRoute";
 import { useI18n, type I18nContextValue, type MessageKey } from "../../i18n";
-import { useOfficeStyles, when } from "../office/parts";
-import { ago, endedText, MISSION_STATE, originName, outside, PROVIDER_MARK, REASON, sinceText, TIER, untilText, whatItIs } from "./words";
+import { ProblemBar, useOfficeStyles } from "../office/parts";
+import { PlanLine, PlanMenu, usePlan, type PinnedAt } from "./Planning";
+import { ago, endedText, exactly, MISSION_STATE, originName, outside, PROVIDER_MARK, REASON, sinceText, TIER, untilText, whatItIs, type Moment } from "./words";
 
 type T = I18nContextValue["t"];
 
@@ -36,8 +39,10 @@ const useStyles = makeStyles({
   label: { color: tokens.colorNeutralForeground3, fontWeight: tokens.fontWeightRegular, fontVariantNumeric: "tabular-nums" },
   dot: { width: "7px", height: "7px", borderRadius: "9999px", backgroundColor: tokens.colorBrandForeground1, flexShrink: 0 },
   said: { display: "-webkit-box", WebkitLineClamp: "2", WebkitBoxOrient: "vertical", overflow: "hidden" },
-  act: { flexShrink: 0, "@media (max-width: 639px)": { gridColumnStart: "2", justifySelf: "start" } },
+  act: { display: "flex", alignItems: "center", flexWrap: "wrap", gap: "4px", flexShrink: 0, "@media (max-width: 639px)": { gridColumnStart: "2", justifySelf: "start" } },
   news: { color: tokens.colorBrandForeground1 },
+  pin: { display: "inline-flex", color: tokens.colorBrandForeground1, flexShrink: 0 },
+  problem: { gridColumnStart: "2", gridColumnEnd: "-1" },
 });
 
 export function OriginMark({ item }: { item: Pick<TodayItemView, "origin"> }) {
@@ -135,8 +140,9 @@ function about(i: TodayItemView, t: T): string {
 }
 
 // Until when, since when and for whom.
-function times(i: TodayItemView, today: string, now: string, t: T): string {
-  const due = untilText(i, today, t);
+function times(i: TodayItemView, m: Moment, t: T): string {
+  const { now } = m;
+  const due = untilText(i, m, t);
   if (i.done !== null) return line(t("today.ended.when", { how: endedText(i.done.how, i.done.said, t), ago: ago(i.done.at, now, t) }), due);
   return line(due, i.waiting === null ? null : t("today.row.waits", { name: i.waiting.name }), i.turn === null ? null : t("today.row.turn", { name: i.turn.name }), sinceText(i.since, i.reason, now, t));
 }
@@ -158,6 +164,16 @@ export function TierBadge({ item }: { item: TodayItemView }) {
   );
 }
 
+function Pinned() {
+  const { t } = useI18n();
+  const s = useStyles();
+  return (
+    <span className={s.pin} role="img" aria-label={t("today.plan.pinned")} title={t("today.plan.pinned")}>
+      <Pin16Filled aria-hidden />
+    </span>
+  );
+}
+
 // Whether the person has opened it, and what happened to it since.
 function News({ item }: { item: TodayItemView }) {
   const { t } = useI18n();
@@ -173,18 +189,30 @@ function News({ item }: { item: TodayItemView }) {
   );
 }
 
-export function ItemRow({ item, today, now, go }: { item: TodayItemView; today: string; now: string; go: OfficeGo }) {
+export interface ItemRowProps {
+  item: TodayItemView;
+  m: Moment;
+  // Where it stands among the pinned that are shown with it.
+  pinnedAt: PinnedAt;
+  go: OfficeGo;
+  // What is planned with it was changed: the list is to be read again.
+  onChanged: () => Promise<void>;
+}
+
+export function ItemRow({ item, m, pinnedAt, go, onChanged }: ItemRowProps) {
   const { t } = useI18n();
   const s = useStyles();
   const o = useOfficeStyles();
-  const fresh = freshness(item, now, t);
+  const plan = usePlan(item, onChanged);
+  const fresh = freshness(item, m.now, t);
   const mission = item.origin === "orbit" ? null : item.mission;
   return (
-    <li className={s.row}>
+    <li className={s.row} data-key={item.key}>
       <OriginMark item={item} />
       <div className={s.body}>
         <div className={s.head}>
           <News item={item} />
+          {item.plan.pinned && item.done === null && <Pinned />}
           <OfficeLink to={["today", item.key]} go={go} className={mergeClasses(s.title, item.look?.seen === false && item.done === null && s.unopened)}>
             {item.label !== null && <span className={s.label}>{item.label}</span>} {item.title}
           </OfficeLink>
@@ -198,9 +226,10 @@ export function ItemRow({ item, today, now, go }: { item: TodayItemView; today: 
             <FriendlyErrorText raw={item.said} />
           </div>
         )}
-        <Text size={200} title={when(item.done?.at ?? item.since.at)}>
-          {times(item, today, now, t)}
+        <Text size={200} title={exactly(item.done?.at ?? item.since.at, m.timezone)}>
+          {times(item, m, t)}
         </Text>
+        {item.done === null && <PlanLine item={item} m={m} />}
         {item.needs.map((n) => (
           <Text key={n.key} size={200}>
             <OfficeLink to={["today", n.key]} go={go}>
@@ -223,7 +252,13 @@ export function ItemRow({ item, today, now, go }: { item: TodayItemView; today: 
       </div>
       <div className={s.act}>
         <DeedButton item={item} go={go} primary={item.group === "decide"} />
+        {item.done === null && <PlanMenu item={item} m={m} plan={plan} pinnedAt={pinnedAt} onChanged={onChanged} />}
       </div>
+      {plan.problem !== null && (
+        <div className={s.problem}>
+          <ProblemBar problem={plan.problem} onLoadLatest={() => void onChanged()} />
+        </div>
+      )}
     </li>
   );
 }

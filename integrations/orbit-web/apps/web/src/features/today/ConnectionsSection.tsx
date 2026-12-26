@@ -58,10 +58,10 @@ function AskAgain({ title, what, go, busy, problem, tenant, onGo, onKeep }: { ti
             <ProblemBar problem={problem} />
           </DialogContent>
           <DialogActions>
-            <Button appearance="primary" disabled={busy} onClick={onGo}>
+            <Button appearance="primary" disabledFocusable={busy} onClick={onGo}>
               {go}
             </Button>
-            <Button disabled={busy} onClick={onKeep}>
+            <Button disabledFocusable={busy} onClick={onKeep}>
               {t("today.connections.keep")}
             </Button>
           </DialogActions>
@@ -162,18 +162,18 @@ function Connected({ c, sources, usual, signIn, onStart, onChanged }: { c: Today
       {!signIn.active && (
         <div className={s.buttons}>
           {c.state === "connected" ? (
-            <Button size="small" className={s.touch} disabled={busy} onClick={() => void check()}>
+            <Button size="small" className={s.touch} disabledFocusable={busy} onClick={() => void check()}>
               {t("today.connections.check")}
             </Button>
           ) : (
-            <Button size="small" appearance="primary" className={s.touch} disabled={busy} onClick={() => void onStart(c.tenant, false)}>
+            <Button size="small" appearance="primary" className={s.touch} disabledFocusable={busy} onClick={() => void onStart(c.tenant, false)}>
               {t("today.connections.signInAgain")}
             </Button>
           )}
-          <Button size="small" className={s.touch} disabled={busy} onClick={() => ask("another")}>
+          <Button size="small" className={s.touch} disabledFocusable={busy} onClick={() => ask("another")}>
             {t("today.connections.another")}
           </Button>
-          <Button size="small" className={s.touch} disabled={busy} onClick={() => ask("disconnect")}>
+          <Button size="small" className={s.touch} disabledFocusable={busy} onClick={() => ask("disconnect")}>
             {t("today.connections.disconnect")}
           </Button>
           {busy && <Spinner size="extra-tiny" aria-label={t("today.connections.checking", { provider })} />}
@@ -185,7 +185,7 @@ function Connected({ c, sources, usual, signIn, onStart, onChanged }: { c: Today
           {t("today.sources.title")}
         </Text>
         {c.state === "connected" && sources.some((x) => x.state === "active") && (
-          <Button size="small" className={s.touch} disabled={reads.busy || reading.live} onClick={() => void readNow()}>
+          <Button size="small" className={s.touch} disabledFocusable={reads.busy || reading.live} onClick={() => void readNow()}>
             {t("today.readings.now")}
           </Button>
         )}
@@ -258,7 +258,7 @@ function ProviderCard({ p, sources, usual, onChanged }: { p: TodayProviderView; 
           <Text size={200}>{t(azure ? "today.connections.noneAzure" : "today.connections.noneGithub")}</Text>
           {azure && <TenantField value={tenant} onChange={setTenant} />}
           <div>
-            <Button appearance="primary" className={s.touch} disabled={busy} onClick={() => void start(tenantOf(tenant), false)}>
+            <Button appearance="primary" className={s.touch} disabledFocusable={busy} onClick={() => void start(tenantOf(tenant), false)}>
               {t("today.connections.connect", { provider })}
             </Button>
           </div>

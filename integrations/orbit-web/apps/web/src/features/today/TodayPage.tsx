@@ -1,10 +1,13 @@
-// ORBIT TODAY (0.9.0, F3): what a person has to do and why, before anything else is said -- how many things need them,
-// what presses, who waits, and how much of it could be read -- and then the things themselves, in the five groups of whose
-// move they are. Reading it asks no model, and settles nothing: each thing is dealt with where it is kept.
+// ORBIT TODAY (0.9.0, F3 and F4): what a person has to do and why, before anything else is said -- how many things need
+// them, what presses, who waits, and how much of it could be read; and then the things themselves, in the five groups of
+// whose move they are. What Orbit has to tell them (the briefing of the day, the reminders whose time has come) and the
+// time they set aside stand beside the groups where there is room for both; on a narrower page a few lines of the first
+// come before the groups, and the other after them. Reading it asks no model, and settles nothing: each thing is dealt
+// with where it is kept.
 //
 // What is shown is chosen in the address, so a reload, a link and Back come back to it.
-import { Badge, Button, Field, MessageBar, MessageBarActions, MessageBarBody, Select, Spinner, Text, makeStyles, mergeClasses } from "@fluentui/react-components";
-import { CalendarCheckmark20Regular, LockClosed20Regular, PlugConnected20Regular } from "@fluentui/react-icons";
+import { Badge, Button, Field, MessageBar, MessageBarBody, Select, Text, makeStyles, mergeClasses } from "@fluentui/react-components";
+import { CalendarCheckmark20Regular, PlugConnected20Regular } from "@fluentui/react-icons";
 import {
   isWorkforceId,
   NO_TODAY_FILTER,
@@ -19,16 +22,24 @@ import {
   type TodayPage as Page,
   type TodayTier,
 } from "@orbit-web/contracts";
-import { Fragment, useEffect, useId, useState, type ReactNode } from "react";
-import { hrefOf, settingsHref, type OfficeGo, type OfficeKeep, type OfficeParams } from "../../hooks/useHashRoute";
+import { Fragment, useEffect, useId, useRef, useState } from "react";
+import { browserTimeZone } from "../../components/TimeZoneSelect";
+import { settingsHref, type OfficeGo, type OfficeKeep, type OfficeParams } from "../../hooks/useHashRoute";
+import { useViewport } from "../../hooks/useViewport";
 import { useI18n, type I18nContextValue } from "../../i18n";
 import { usePagedList } from "../office/pagedList";
 import { AsOf, EmptyState, useOfficeStyles } from "../office/parts";
+import { Agenda } from "./Agenda";
+import { BriefingCard } from "./Briefing";
 import { Coverage } from "./Coverage";
+import { briefingKey } from "./day";
 import { ItemRow, OfficeLink } from "./ItemRow";
+import { Reminders } from "./Notices";
+import type { PinnedAt } from "./Planning";
 import { useMoment, useTodayRead } from "./reads";
+import { Denied, NotYet } from "./states";
 import { today } from "./todayApi";
-import { GROUP, kindName, longDay, originName, TIER } from "./words";
+import { exactly, GROUP, kindName, longDay, originName, TIER, type Moment } from "./words";
 
 const WAITERS = 5;
 
@@ -38,6 +49,11 @@ const useStyles = makeStyles({
   filters: { display: "grid", gridTemplateColumns: "repeat(4, minmax(0, 200px)) auto", gap: "10px", alignItems: "end", minWidth: 0, "@media (max-width: 899px)": { gridTemplateColumns: "repeat(2, minmax(0, 1fr))" } },
   rows: { listStyleType: "none", marginTop: 0, marginBottom: 0, paddingLeft: 0, minWidth: 0 },
   section: { gap: "4px" },
+  sides: { display: "flex", alignItems: "flex-start", gap: "12px", minWidth: 0 },
+  // What holds nothing takes no room.
+  stack: { display: "flex", flexDirection: "column", gap: "12px", minWidth: 0, ":empty": { display: "none" } },
+  things: { flexGrow: 1, flexBasis: 0 },
+  beside: { flexGrow: 0, flexShrink: 0, flexBasis: "clamp(300px, 26vw, 380px)" },
 });
 
 // ---- the choice, in the address ------------------------------------------------------------------------------------------
@@ -116,14 +132,22 @@ function Head({ board, now, refreshError, onRead, go }: { board: TodayBoard; now
   const o = useOfficeStyles();
   const id = useId();
   const day = longDay(board.day);
-  const here = new Intl.DateTimeFormat().resolvedOptions().timeZone;
+  const { briefing } = board;
   return (
     <section className={o.heroCard} aria-labelledby={id}>
       <div className={o.between}>
         <Text size={300} className={o.muted}>
-          {board.timezone === here ? day : t("today.page.inTimeZone", { day, timezone: board.timezone })}
+          {board.timezone === browserTimeZone() ? day : t("today.page.inTimeZone", { day, timezone: board.timezone })}
+          {briefing !== null && briefing.readAt !== null && (
+            <>
+              {" · "}
+              <OfficeLink to={["today", briefingKey(briefing.period)]} go={go}>
+                {briefing.period === board.day ? t("today.briefing.ofToday") : t("today.briefing.of", { day: longDay(briefing.period) })}
+              </OfficeLink>
+            </>
+          )}
         </Text>
-        <AsOf at={board.asOf} refreshError={refreshError} />
+        <AsOf at={board.asOf} refreshError={refreshError} say={(at) => exactly(at, board.timezone)} />
       </div>
       <Text as="h2" id={id} size={600} weight="semibold" className={s.headline}>
         {headline(board, t)}
@@ -192,7 +216,24 @@ function noneOf(group: TodayGroup, board: TodayBoard, t: I18nContextValue["t"]):
   return t(board.coverage.complete || board.coverage.sources === 0 ? "today.group.todayNone" : "today.group.todayNoneYet");
 }
 
-function Group({ group, board, filter, now, go }: { group: TodayGroup; board: TodayBoard; filter: TodayFilter; now: string; go: OfficeGo }) {
+// The things of a group that are pinned, each between the pinned it is shown among: a move changes places with one of them.
+function pinnedAmong(items: readonly TodayItemView[], pins: readonly string[]): (key: string) => PinnedAt {
+  const shown = items.filter((i) => i.plan.pinned).map((i) => i.key);
+  return (key) => {
+    const at = shown.indexOf(key);
+    return { pins, above: at > 0 ? shown[at - 1]! : null, below: at >= 0 ? (shown[at + 1] ?? null) : null };
+  };
+}
+
+interface GroupsProps {
+  board: TodayBoard;
+  filter: TodayFilter;
+  m: Moment;
+  go: OfficeGo;
+  onChanged: () => Promise<void>;
+}
+
+function Group({ group, board, filter, m, go, onChanged }: GroupsProps & { group: TodayGroup }) {
   const { t } = useI18n();
   const s = useStyles();
   const o = useOfficeStyles();
@@ -200,8 +241,18 @@ function Group({ group, board, filter, now, go }: { group: TodayGroup; board: To
   const first = board.groups[group];
   const list = usePagedList<Page, TodayItemView>(first, { itemsOf: (p) => p.items, cursorOf: (p) => p.nextCursor, fetchPage: (cursor, signal) => today.more(group, filter, cursor, signal), idOf: (i) => i.key });
   const all = board.counts[group];
+  const pinnedAt = pinnedAmong(list.items, board.pins);
+  const section = useRef<HTMLElement>(null);
+  // The keyboard goes on from the thing that was planned, in its new place; or from its group, once it has left that.
+  const changed = async (key: string): Promise<void> => {
+    await onChanged();
+    window.requestAnimationFrame(() => {
+      if (document.activeElement !== document.body) return;
+      (section.current?.querySelector<HTMLElement>(`[data-key="${key}"] [data-plan]`) ?? section.current)?.focus();
+    });
+  };
   return (
-    <section className={mergeClasses(o.card, s.section)} aria-labelledby={id}>
+    <section ref={section} tabIndex={-1} className={mergeClasses(o.card, s.section)} aria-labelledby={id}>
       <div className={o.row}>
         <Text as="h2" id={id} size={400} weight="semibold" className={o.headingReset}>
           {t(GROUP[group].title)}
@@ -220,7 +271,7 @@ function Group({ group, board, filter, now, go }: { group: TodayGroup; board: To
       ) : (
         <ul className={s.rows} aria-labelledby={id}>
           {list.items.map((i) => (
-            <ItemRow key={i.key} item={i} today={board.day} now={now} go={go} />
+            <ItemRow key={i.key} item={i} m={m} pinnedAt={pinnedAt(i.key)} go={go} onChanged={() => changed(i.key)} />
           ))}
         </ul>
       )}
@@ -231,7 +282,7 @@ function Group({ group, board, filter, now, go }: { group: TodayGroup; board: To
       )}
       {list.hasMore && (
         <div>
-          <Button size="small" className={o.touch} disabled={list.loadingMore} aria-label={t("today.group.moreAria", { group: t(GROUP[group].title) })} onClick={list.loadMore}>
+          <Button size="small" className={o.touch} disabledFocusable={list.loadingMore} aria-label={t("today.group.moreAria", { group: t(GROUP[group].title) })} onClick={list.loadMore}>
             {t(list.loadingMore ? "today.group.loading" : "today.group.more")}
           </Button>
         </div>
@@ -257,22 +308,33 @@ function Nothing({ board }: { board: TodayBoard }) {
   return <EmptyState icon={<CalendarCheckmark20Regular />} tone={done ? "success" : "neutral"} title={t(done ? "today.page.emptyTitle" : "today.page.emptyPartTitle")} body={t(done ? "today.page.emptyBody" : "today.page.emptyPartBody")} />;
 }
 
-function Groups({ board, filter, now, go }: { board: TodayBoard; filter: TodayFilter; now: string; go: OfficeGo }) {
+function Groups(p: GroupsProps) {
+  const { counts } = p.board;
   // The two that are the person's to do are always there; the others, once they hold something.
-  const groups = TODAY_GROUPS.filter((g) => g === "decide" || g === "today" || board.counts[g] > 0);
-  if (TODAY_GROUPS.every((g) => board.counts[g] === 0)) return <Nothing board={board} />;
-  return groups.map((g) => <Group key={g} group={g} board={board} filter={filter} now={now} go={go} />);
+  const groups = TODAY_GROUPS.filter((g) => g === "decide" || g === "today" || counts[g] > 0);
+  if (TODAY_GROUPS.every((g) => counts[g] === 0)) return <Nothing board={p.board} />;
+  return groups.map((g) => <Group key={g} group={g} {...p} />);
 }
 
 function Shown({ board, filter, onFilter, refreshError, busy, reload, go }: { board: TodayBoard; filter: TodayFilter; onFilter: (f: TodayFilter) => void; refreshError: string | null; busy: boolean; reload: () => Promise<void>; go: OfficeGo }) {
   const { t } = useI18n();
+  const s = useStyles();
   const o = useOfficeStyles();
+  const { isNarrowDesktop: narrow } = useViewport();
   const now = useMoment(board.asOf, reload);
-  return (
-    <div className={o.page} aria-busy={busy}>
-      <Head board={board} now={now} refreshError={refreshError} onRead={() => void reload()} go={go} />
+  const m: Moment = { day: board.day, timezone: board.timezone, now };
+  const agenda = <Agenda key="agenda" agenda={board.agenda} m={m} go={go} />;
+  const told = (
+    <div key="told" className={mergeClasses(s.stack, !narrow && s.beside)}>
+      <BriefingCard board={board} m={m} go={go} onChanged={reload} />
+      <Reminders m={m} go={go} />
+      {!narrow && agenda}
+    </div>
+  );
+  const things = (
+    <div key="things" className={mergeClasses(s.stack, s.things)}>
       <Filters board={board} filter={filter} onFilter={onFilter} />
-      <Groups board={board} filter={filter} now={now} go={go} />
+      <Groups board={board} filter={filter} m={m} go={go} onChanged={reload} />
       {!board.setup.company && (
         <Text size={200} className={o.muted}>
           {t("today.page.noCompany")}{" "}
@@ -283,41 +345,12 @@ function Shown({ board, filter, onFilter, refreshError, busy, reload, go }: { bo
       )}
     </div>
   );
-}
-
-// ---- before it can be shown ------------------------------------------------------------------------------------------------------
-
-// The account's own rules say no: that is said, with where they are changed.
-export function Denied({ why }: { why: string }) {
-  const { t } = useI18n();
-  const policy = hrefOf({ view: { view: "governance", page: "policy", item: null }, settings: null });
+  // In the order they are seen, whichever that is: the keyboard and a reader go the same way.
   return (
-    <EmptyState
-      icon={<LockClosed20Regular />}
-      tone="warning"
-      title={t("today.page.deniedTitle")}
-      body={why}
-      action={
-        <Button as="a" href={policy}>
-          {t("today.page.deniedOpen")}
-        </Button>
-      }
-    />
-  );
-}
-
-export function NotYet({ error, reading, onAgain }: { error: string | null; reading: string; onAgain: () => void }): ReactNode {
-  const { t } = useI18n();
-  if (error === null) return <Spinner label={reading} />;
-  return (
-    <MessageBar intent="error" layout="multiline">
-      <MessageBarBody>{error}</MessageBarBody>
-      <MessageBarActions>
-        <Button size="small" onClick={onAgain}>
-          {t("today.page.tryAgain")}
-        </Button>
-      </MessageBarActions>
-    </MessageBar>
+    <div className={o.page} aria-busy={busy}>
+      <Head board={board} now={now} refreshError={refreshError} onRead={() => void reload()} go={go} />
+      <div className={narrow ? s.stack : s.sides}>{narrow ? [told, things, agenda] : [things, told]}</div>
+    </div>
   );
 }
 

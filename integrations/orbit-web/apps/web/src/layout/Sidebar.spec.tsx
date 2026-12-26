@@ -130,6 +130,19 @@ describe("the sidebar", () => {
     expect(p.onToggle).toHaveBeenCalled();
   });
 
+  test("Today says how much there is to be read, as a number to be seen and in words to be heard, open or folded", () => {
+    fakeApi();
+    show({ onToday: vi.fn(), todayCount: 3 });
+    const today = screen.getByRole("button", { name: "Today , 3 to read" });
+    expect(within(today).getByText("3")).toHaveAttribute("aria-hidden", "true");
+    cleanup();
+    show({ onToday: vi.fn(), todayCount: 1, collapsed: true });
+    expect(screen.getByRole("button", { name: "Today, 1 to read" })).toBeInTheDocument();
+    cleanup();
+    show({ onToday: vi.fn(), todayCount: 0 });
+    expect(screen.getByRole("button", { name: "Today" })).toBeInTheDocument();
+  });
+
   test("Today opens what waits for the person, with or without a company, open or folded, and is the current page while it is open", async () => {
     fakeApi();
     const p = show({ onToday: vi.fn(), onOffice: vi.fn(), today: true, selected: null, company: null });

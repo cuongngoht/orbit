@@ -78,12 +78,12 @@ export class TodayPreferencesService {
   }
 
   // What is due next under what a person just said. The schedule goes on counting from where it did while briefings were
-  // on, and from now when they were not: nothing is owed for the time they were off.
+  // on, and from now when they were not: nothing is owed for the time they were off. So do Orbit's own reminders.
   private scheduleOf(p: TodayPreferences, before: KeptPreferences | null, made: string | null): PreferenceSchedule {
     const now = this.clock.now().getTime();
     const from = before !== null && before.preferences.briefingOn ? Math.min(Date.parse(before.scheduleFrom), now) : now;
     const { owed, next } = owedBriefing(p, from, now, made);
     const due = owed ?? next;
-    return { nextBriefingAt: due === null ? null : iso(due.at), scheduleFrom: iso(from) };
+    return { nextBriefingAt: due === null ? null : iso(due.at), scheduleFrom: iso(from), remindFrom: p.remindersOn ? (before?.remindFrom ?? iso(now)) : null };
   }
 }

@@ -221,12 +221,18 @@ import { GhTransport } from "../infra/providers/gh.transport.js";
 import { GitHubApi } from "../infra/providers/github.api.js";
 import { ProviderProfiles } from "../infra/providers/profiles.js";
 import { TodayBoardService } from "./today/application/board.service.js";
+import { TodayBriefingMaker } from "./today/application/briefing-maker.js";
+import { TodayBriefingsService } from "./today/application/briefings.service.js";
 import { ConnectionAccess } from "./today/application/connection-access.js";
 import { TodayConnectionsService } from "./today/application/connections.service.js";
 import { OrbitWorkReader } from "./today/application/orbit-work.js";
+import { TodayDayKeeper } from "./today/application/day-keeper.js";
+import { TodayNoticesService } from "./today/application/notices.service.js";
+import { TodayPlanService } from "./today/application/plan.service.js";
 import { TodayPreferencesService } from "./today/application/preferences.service.js";
 import { TodayProviderEvents } from "./today/application/provider-events.js";
 import { TODAY_PROVIDER_PORTS, type TodayProviderPort } from "./today/application/provider.port.js";
+import { TodayReminderKeeper } from "./today/application/reminder-keeper.js";
 import { TodaySignInService } from "./today/application/sign-in.service.js";
 import { SourceReading } from "./today/application/source-reading.js";
 import { TodaySourcesService } from "./today/application/sources.service.js";
@@ -234,12 +240,15 @@ import { TodaySyncRunner } from "./today/application/sync-runner.js";
 import { TodaySyncService } from "./today/application/sync.service.js";
 import { AzureTodayAdapter } from "./today/infrastructure/azure.adapter.js";
 import { TodayBoardReader } from "./today/infrastructure/board.reader.js";
+import { TodayBriefingRepository } from "./today/infrastructure/briefings.repository.js";
 import { TodayConnectionRepository } from "./today/infrastructure/connections.repository.js";
 import { GitHubTodayAdapter } from "./today/infrastructure/github.adapter.js";
+import { TodayHappeningsReader } from "./today/infrastructure/happenings.reader.js";
 import { TodayItemRepository } from "./today/infrastructure/items.repository.js";
 import { TodayKeepings } from "./today/infrastructure/keepings.repository.js";
 import { TodayPlanRepository } from "./today/infrastructure/plans.repository.js";
 import { TodayPreferencesRepository } from "./today/infrastructure/preferences.repository.js";
+import { TodayReminderRepository } from "./today/infrastructure/reminders.repository.js";
 import { TodayRunRepository } from "./today/infrastructure/runs.repository.js";
 import { TodaySourceRepository } from "./today/infrastructure/sources.repository.js";
 import { WorkPlacesReader } from "./today/infrastructure/work-places.reader.js";
@@ -450,8 +459,17 @@ const PROVIDERS: Provider[] = [
   OrbitWorkReader,
   // ... and all of it as one list, made each time it is looked at.
   TodayBoardReader,
+  TodayHappeningsReader,
   TodayPlanRepository,
+  TodayReminderRepository,
+  TodayBriefingRepository,
   TodayBoardService,
+  TodayReminderKeeper,
+  TodayPlanService,
+  TodayNoticesService,
+  TodayBriefingMaker,
+  TodayBriefingsService,
+  TodayDayKeeper,
 ];
 
 @Module({})

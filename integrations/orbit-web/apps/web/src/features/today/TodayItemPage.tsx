@@ -1,18 +1,21 @@
-// ONE THING OF ORBIT TODAY (0.9.0), at an address of its own: what it is and why it is the person's, what happened to it
-// since they last looked, each time it was theirs, and what of it Orbit works on. That the page was looked at is said to
-// the server once it is shown, up to what was shown; what was new when it was opened stays marked until it is left.
+// ONE THING OF ORBIT TODAY (0.9.0), at an address of its own: what it is and why it is the person's, what they plan with
+// it, what happened to it since they last looked, each time it was theirs, and what of it Orbit works on. That the page was
+// looked at is said to the server once it is shown, up to what was shown; what was new when it was opened stays marked until
+// it is left. A reminder of it is read with it.
 import { Badge, Button, Link, Text, makeStyles, mergeClasses, tokens } from "@fluentui/react-components";
 import { TODAY_DONE_DAYS, TODAY_LIST_LIMITS, type TodayHistoryEntry, type TodayItemDetail, type TodayItemView, type TodayLinkView } from "@orbit-web/contracts";
 import { useEffect, useId, useState, type ReactNode } from "react";
 import { FriendlyErrorText } from "../../components/FriendlyError";
 import type { OfficeGo } from "../../hooks/useHashRoute";
 import { useI18n, type I18nContextValue } from "../../i18n";
-import { AsOf, EmptyState, useOfficeStyles, when } from "../office/parts";
+import { AsOf, EmptyState, ProblemBar, useOfficeStyles } from "../office/parts";
 import { DeedButton, OfficeLink, OriginMark, TierBadge } from "./ItemRow";
+import { useTodayNotices } from "./Notices";
+import { PlanLine, PlanMenu, usePlan } from "./Planning";
 import { useMoment, useTodayRead } from "./reads";
-import { Denied, NotYet } from "./TodayPage";
+import { Denied, NotYet } from "./states";
 import { today } from "./todayApi";
-import { ago, approvalFor, endedText, eventText, MISSION_STATE, originName, outside, REASON, sinceText, untilText, whatItIs } from "./words";
+import { ago, approvalFor, endedText, eventText, exactly, MISSION_STATE, originName, outside, planTexts, REASON, sinceText, untilText, whatItIs, type Moment } from "./words";
 
 const SHA = 12;
 
@@ -46,6 +49,16 @@ function useLook(d: TodayItemDetail): Look {
   return { before, news };
 }
 
+// What was reminded of it is known to whoever opens it.
+function useReminded(key: string): void {
+  const { view, got } = useTodayNotices();
+  const ids = (view?.reminders ?? []).filter((r) => r.key === key).map((r) => r.id).join(",");
+  useEffect(() => {
+    // Not said, it is only told again on Orbit Today.
+    if (ids !== "") got(ids.split(",")).catch(() => undefined);
+  }, [ids, got]);
+}
+
 function Fact({ name, children }: { name: string; children: ReactNode }) {
   const o = useOfficeStyles();
   return (
@@ -62,7 +75,7 @@ function Fact({ name, children }: { name: string; children: ReactNode }) {
 
 // ---- what is known of it --------------------------------------------------------------------------------------------------
 
-function AtProvider({ d, now }: { d: TodayItemDetail; now: string }) {
+function AtProvider({ d, m: { now, timezone } }: { d: TodayItemDetail; m: Moment }) {
   const { t } = useI18n();
   const { item: i } = d;
   return (
@@ -77,10 +90,10 @@ function AtProvider({ d, now }: { d: TodayItemDetail; now: string }) {
       {i.kind !== "pull_request" && <Fact name={t("today.one.assignee")}>{i.assignee ?? t("today.one.nobody")}</Fact>}
       {d.baseRef !== null && <Fact name={t("today.one.base")}>{d.baseRef}</Fact>}
       {d.headSha !== null && <Fact name={t("today.one.head")}>{d.headSha.slice(0, SHA)}</Fact>}
-      {d.createdAt !== null && <Fact name={t("today.one.created")}>{when(d.createdAt)}</Fact>}
+      {d.createdAt !== null && <Fact name={t("today.one.created")}>{exactly(d.createdAt, timezone)}</Fact>}
       {i.checkedAt !== null && (
         <Fact name={t("today.one.checked")}>
-          {i.unsure ? t("today.row.unsure", { ago: ago(i.checkedAt, now, t) }) : `${ago(i.checkedAt, now, t)} (${when(i.checkedAt)})`}
+          {i.unsure ? t("today.row.unsure", { ago: ago(i.checkedAt, now, t) }) : `${ago(i.checkedAt, now, t)} (${exactly(i.checkedAt, timezone)})`}
         </Fact>
       )}
     </>
@@ -121,21 +134,44 @@ function InOrbit({ item: i, go }: { item: TodayItemView; go: OfficeGo }) {
   );
 }
 
-function About({ d, now, go }: { d: TodayItemDetail; now: string; go: OfficeGo }) {
+function About({ d, m, go }: { d: TodayItemDetail; m: Moment; go: OfficeGo }) {
   const { t } = useI18n();
   const o = useOfficeStyles();
   const { item: i } = d;
+  const { now, timezone } = m;
   return (
     <dl className={o.dl} aria-label={t("today.one.about")}>
-      {i.done !== null && <Fact name={t("today.one.ended")}>{`${t("today.ended.when", { how: endedText(i.done.how, i.done.said, t), ago: ago(i.done.at, now, t) })} (${when(i.done.at)})`}</Fact>}
+      {i.done !== null && <Fact name={t("today.one.ended")}>{`${t("today.ended.when", { how: endedText(i.done.how, i.done.said, t), ago: ago(i.done.at, now, t) })} (${exactly(i.done.at, timezone)})`}</Fact>}
       {i.done === null && i.reason !== null && <Fact name={t("today.one.why")}>{t(REASON[i.reason])}</Fact>}
-      {i.done === null && <Fact name={t("today.one.since")}>{`${sinceText(i.since, i.reason, now, t)} (${when(i.since.at)})`}</Fact>}
+      {i.done === null && <Fact name={t("today.one.since")}>{`${sinceText(i.since, i.reason, now, t)} (${exactly(i.since.at, timezone)})`}</Fact>}
       <Fact name={t("today.one.due")}>{untilText(i, null, t) ?? t("today.one.noDue")}</Fact>
       {i.waiting !== null && (
         <Fact name={t("today.one.waiting")}>{i.waiting.employeeId === null ? i.waiting.name : <OfficeLink to={["employee", i.waiting.employeeId]} go={go}>{i.waiting.name}</OfficeLink>}</Fact>
       )}
-      {i.origin === "orbit" ? <InOrbit item={i} go={go} /> : <AtProvider d={d} now={now} />}
+      {i.origin === "orbit" ? <InOrbit item={i} go={go} /> : <AtProvider d={d} m={m} />}
     </dl>
+  );
+}
+
+// ---- what is planned with it --------------------------------------------------------------------------------------------------
+
+function Plan({ item, m, reload }: { item: TodayItemView; m: Moment; reload: () => Promise<void> }) {
+  const { t } = useI18n();
+  const o = useOfficeStyles();
+  const plan = usePlan(item, reload);
+  const none = !item.plan.pinned && planTexts(item.plan, m, t).length === 0;
+  return (
+    <Section title={t("today.plan.title")} about={t("today.plan.about")}>
+      <div className={o.between}>
+        <div className={o.stack}>
+          {item.plan.pinned && <Text size={300}>{t("today.plan.pinnedIs")}</Text>}
+          <PlanLine item={item} m={m} />
+          {none && <Text size={300}>{t("today.plan.none")}</Text>}
+        </div>
+        <PlanMenu item={item} m={m} plan={plan} onChanged={reload} />
+      </div>
+      <ProblemBar problem={plan.problem} onLoadLatest={() => void reload()} />
+    </Section>
   );
 }
 
@@ -168,7 +204,7 @@ function newsText({ before, news }: Look, now: string, t: I18nContextValue["t"])
   return t(news.size === 1 ? "today.one.newsOne" : "today.one.newsMany", { n: news.size, ago: at });
 }
 
-function Event({ e, isNew, now }: { e: TodayHistoryEntry; isNew: boolean; now: string }) {
+function Event({ e, isNew, m: { now, timezone } }: { e: TodayHistoryEntry; isNew: boolean; m: Moment }) {
   const { t } = useI18n();
   const s = useStyles();
   const o = useOfficeStyles();
@@ -184,7 +220,7 @@ function Event({ e, isNew, now }: { e: TodayHistoryEntry; isNew: boolean; now: s
           </Badge>
         )}
       </span>
-      <Text size={200} className={o.muted} title={when(e.at)}>
+      <Text size={200} className={o.muted} title={exactly(e.at, timezone)}>
         {ago(e.at, now, t)}
       </Text>
     </li>
@@ -212,7 +248,7 @@ function Rounds({ d, now }: { d: TodayItemDetail; now: string }) {
   );
 }
 
-function Linked({ link, go }: { link: TodayLinkView; go: OfficeGo }) {
+function Linked({ link, timezone, go }: { link: TodayLinkView; timezone: string; go: OfficeGo }) {
   const { t } = useI18n();
   const o = useOfficeStyles();
   return (
@@ -226,7 +262,7 @@ function Linked({ link, go }: { link: TodayLinkView; go: OfficeGo }) {
           </OfficeLink>
         )}
         <Text size={200} className={o.muted}>
-          {t(`today.one.purpose.${link.purpose}`)} · {when(link.linkedAt)}
+          {t(`today.one.purpose.${link.purpose}`)} · {exactly(link.linkedAt, timezone)}
         </Text>
       </span>
       {link.changedSince && (
@@ -244,7 +280,9 @@ function Detail({ d, refreshError, reload, go }: { d: TodayItemDetail; refreshEr
   const o = useOfficeStyles();
   const look = useLook(d);
   const now = useMoment(d.asOf, reload);
-  const { item: i } = d;
+  const { item: i, day, timezone } = d;
+  const m: Moment = { day, timezone, now };
+  useReminded(i.key);
   const href = outside(i);
   return (
     <div className={o.page}>
@@ -257,7 +295,7 @@ function Detail({ d, refreshError, reload, go }: { d: TodayItemDetail; refreshEr
             </Text>
             <TierBadge item={i} />
           </span>
-          <AsOf at={d.asOf} refreshError={refreshError} />
+          <AsOf at={d.asOf} refreshError={refreshError} say={(at) => exactly(at, d.timezone)} />
         </div>
         <Text as="h2" size={500} weight="semibold" className={s.title}>
           {i.label !== null && <span className={o.muted}>{i.label}</span>} {i.title}
@@ -273,13 +311,14 @@ function Detail({ d, refreshError, reload, go }: { d: TodayItemDetail; refreshEr
         </div>
       </article>
       <section className={o.card}>
-        <About d={d} now={now} go={go} />
+        <About d={d} m={m} go={go} />
       </section>
+      {i.done === null && <Plan item={i} m={m} reload={reload} />}
       {i.look !== null && (
         <Section title={t("today.one.history")} about={newsText(look, now, t)}>
           <ul className={s.list}>
             {d.history.map((e) => (
-              <Event key={e.seq} e={e} isNew={look.news.has(e.seq)} now={now} />
+              <Event key={e.seq} e={e} isNew={look.news.has(e.seq)} m={m} />
             ))}
           </ul>
           {d.history.length === TODAY_LIST_LIMITS.history && (
@@ -294,7 +333,7 @@ function Detail({ d, refreshError, reload, go }: { d: TodayItemDetail; refreshEr
         <Section title={t("today.one.linked")} about={t("today.one.twoStates")}>
           <ul className={s.list}>
             {d.links.map((l) => (
-              <Linked key={l.id} link={l} go={go} />
+              <Linked key={l.id} link={l} timezone={timezone} go={go} />
             ))}
           </ul>
         </Section>

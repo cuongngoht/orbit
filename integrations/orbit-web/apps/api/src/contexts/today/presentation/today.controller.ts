@@ -7,6 +7,14 @@
 //   GET    /api/today/items                                   more of one group, or of everything in turn (?group=&cursor=, and those)
 //   GET    /api/today/items/:key                              one of them: what became of it, and the missions made from it
 //   POST   /api/today/items/:key/seen                         the person has seen its history {upTo} (reading alone never says so)
+//   PATCH  /api/today/items/:key/plan             (If-Match)  what the person plans with it: pinned, a time set aside, put off,
+//                                                             waiting for somebody ("0" when nothing is yet) (today.plan.change)
+//   PUT    /api/today/pins                                    the pinned, in the order the person wants them {keys} (today.plan.change)
+//   GET    /api/today/reminders                               what was told and not read, what could not be checked, a new briefing
+//   POST   /api/today/reminders/read                          the person has read these {ids}
+//   GET    /api/today/briefings                               the briefings, the last first (?cursor=)
+//   GET    /api/today/briefings/:period                       one day's: what it names is looked up as it is read
+//   POST   /api/today/briefings/:period/read                  the person has read it
 //   GET    /api/today/preferences                             how the account's day runs; before a first save, what Orbit suggests
 //   PUT    /api/today/preferences                 (If-Match)  all of them, replaced ("0" before the first save) (today.plan.change)
 //   GET    /api/today/connections                             who the person is at each provider, and a sign-in under way
@@ -32,10 +40,16 @@ import { Body, Controller, Get, HttpCode, HttpStatus, Inject, Param, Patch, Post
 import type {
   ChosenTodaySources,
   TodayBoard,
+  TodayBriefingPage,
+  TodayBriefingSummary,
+  TodayBriefingView,
   TodayConnectionsView,
   TodayConnectionView,
   TodayItemDetail,
   TodayItemPage,
+  TodayNotices,
+  TodayPins,
+  TodayPlanChanged,
   TodayPreferencesView,
   TodayScopePage,
   TodayScopePreview,
@@ -51,7 +65,10 @@ import type { Request } from "express";
 import { ownerActor } from "../../shared/application/commands.js";
 import { expectedVersion } from "../../shared/presentation/http.js";
 import { TodayBoardService } from "../application/board.service.js";
+import { TodayBriefingsService } from "../application/briefings.service.js";
 import { TodayConnectionsService } from "../application/connections.service.js";
+import { TodayNoticesService } from "../application/notices.service.js";
+import { TodayPlanService } from "../application/plan.service.js";
 import { TodayPreferencesService } from "../application/preferences.service.js";
 import { TodaySignInService } from "../application/sign-in.service.js";
 import { TodaySourcesService } from "../application/sources.service.js";
@@ -61,6 +78,9 @@ import { TodaySyncService } from "../application/sync.service.js";
 export class TodayController {
   constructor(
     @Inject(TodayBoardService) private readonly today: TodayBoardService,
+    @Inject(TodayPlanService) private readonly plans: TodayPlanService,
+    @Inject(TodayNoticesService) private readonly reminders: TodayNoticesService,
+    @Inject(TodayBriefingsService) private readonly briefings: TodayBriefingsService,
     @Inject(TodayPreferencesService) private readonly preferences: TodayPreferencesService,
     @Inject(TodayConnectionsService) private readonly connections: TodayConnectionsService,
     @Inject(TodaySignInService) private readonly signIns: TodaySignInService,
@@ -87,6 +107,43 @@ export class TodayController {
   @HttpCode(HttpStatus.OK)
   itemSeen(@Param("key") key: string, @Body() body: unknown): Promise<TodaySeen> {
     return this.today.seen(ownerActor(), key, body);
+  }
+
+  @Patch("items/:key/plan")
+  changePlan(@Param("key") key: string, @Body() body: unknown, @Req() req: Request): Promise<TodayPlanChanged> {
+    return this.plans.change(ownerActor(), key, body, expectedVersion(req));
+  }
+
+  @Put("pins")
+  orderPins(@Body() body: unknown): Promise<TodayPins> {
+    return this.plans.order(ownerActor(), body);
+  }
+
+  @Get("reminders")
+  listReminders(): Promise<TodayNotices> {
+    return this.reminders.notices(ownerActor());
+  }
+
+  @Post("reminders/read")
+  @HttpCode(HttpStatus.OK)
+  remindersRead(@Body() body: unknown): Promise<TodayNotices> {
+    return this.reminders.read(ownerActor(), body);
+  }
+
+  @Get("briefings")
+  listBriefings(@Query("cursor") cursor?: string): Promise<TodayBriefingPage> {
+    return this.briefings.list(ownerActor(), cursor);
+  }
+
+  @Get("briefings/:period")
+  readBriefing(@Param("period") period: string): Promise<TodayBriefingView> {
+    return this.briefings.one(ownerActor(), period);
+  }
+
+  @Post("briefings/:period/read")
+  @HttpCode(HttpStatus.OK)
+  briefingRead(@Param("period") period: string): Promise<TodayBriefingSummary> {
+    return this.briefings.read(ownerActor(), period);
   }
 
   @Get("preferences")

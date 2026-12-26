@@ -31,7 +31,7 @@ function Pace({ s, usual, busy, onPace }: { s: TodaySourceView; usual: number | 
   const own = s.syncMinutes === null || PACES.includes(s.syncMinutes) ? PACES : [...PACES, s.syncMinutes].sort((a, b) => a - b);
   const said = (m: number): string => (m % 60 === 0 ? t(m === 60 ? "today.sources.everyHour" : "today.sources.everyHours", { n: m / 60 }) : t("today.sources.everyMinutes", { n: m }));
   return (
-    <Select size="small" disabled={busy} aria-label={t("today.sources.paceAria", { source: placeOf(s) })} value={s.syncMinutes === null ? "" : String(s.syncMinutes)} onChange={(_, d) => onPace(d.value === "" ? null : Number(d.value))}>
+    <Select size="small" aria-label={t("today.sources.paceAria", { source: placeOf(s) })} value={s.syncMinutes === null ? "" : String(s.syncMinutes)} onChange={(_, d) => !busy && onPace(d.value === "" ? null : Number(d.value))}>
       <option value="">{usual === null ? t("today.sources.everyDefault") : t("today.sources.everyDefaultIs", { pace: said(usual) })}</option>
       {own.map((m) => (
         <option key={m} value={m}>
@@ -64,7 +64,7 @@ function SourceRow({ s, usual, reading, readable, onChanged }: { s: TodaySourceV
   };
   const move = (what: SourceMove) => void act(() => today.move(s, what));
   const button = (what: SourceMove, primary = false) => (
-    <Button key={what} size="small" className={c.touch} appearance={primary ? "primary" : "secondary"} disabled={busy} aria-label={t(`today.sources.${what}Aria`, { source: placeOf(s) })} onClick={() => move(what)}>
+    <Button key={what} size="small" className={c.touch} appearance={primary ? "primary" : "secondary"} disabledFocusable={busy} aria-label={t(`today.sources.${what}Aria`, { source: placeOf(s) })} onClick={() => move(what)}>
       {t(`today.sources.${what}`)}
     </Button>
   );
@@ -91,7 +91,7 @@ function SourceRow({ s, usual, reading, readable, onChanged }: { s: TodaySourceV
       </div>
       <div className={c.buttons}>
         {readable && failed(s) && (
-          <Button size="small" className={c.touch} disabled={busy || reading !== undefined} aria-label={t("today.sources.retryAria", { source: placeOf(s) })} onClick={() => void act(() => today.retry(s))}>
+          <Button size="small" className={c.touch} disabledFocusable={busy || reading !== undefined} aria-label={t("today.sources.retryAria", { source: placeOf(s) })} onClick={() => void act(() => today.retry(s))}>
             {t("today.sources.retry")}
           </Button>
         )}
@@ -138,7 +138,7 @@ export function SourceList({ connection, sources, usual, reading, onChanged }: {
           <MessageBarBody>{t("today.sources.unconfirmedWhat", { login: connection.login })}</MessageBarBody>
           {waiting.length > 1 && (
             <MessageBarActions>
-              <Button size="small" disabled={busy} onClick={() => void confirmAll()}>
+              <Button size="small" disabledFocusable={busy} onClick={() => void confirmAll()}>
                 {t("today.sources.confirmAll", { n: waiting.length })}
               </Button>
             </MessageBarActions>

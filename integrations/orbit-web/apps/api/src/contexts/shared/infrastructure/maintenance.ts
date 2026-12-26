@@ -20,9 +20,12 @@
 //                               and subject stay: what was sent, and to whom, is still said). Of Orbit Today (0.9.0): a
 //                               reading of its sources 14 days after it ended; what changed of an issue or a pull request
 //                               after 90 days; and, that long after one was handled -- or could no longer be seen -- what
-//                               the provider had said of it (its row stays: what was done for it still names it). Never
-//                               an office event, an audit record, a dead job or a dead delivery. What it removed is
-//                               itself recorded.
+//                               the provider had said of it (its row stays: what was done for it still names it); a
+//                               briefing 90 days after it was made (never an account's newest: the next is counted from
+//                               it); a reminder that long after it was told or taken back; and what a person planned with
+//                               something of Orbit's own, once nothing of that has held for as long. Never an office
+//                               event, an audit record, a dead job or a dead delivery. What it removed is itself
+//                               recorded.
 //     maintenance.audit-verify  checks every audit chain from its first record and moves its checkpoint (a start checks
 //                               only what was recorded since)
 import { Inject, Injectable, Logger, type OnApplicationBootstrap, type OnApplicationShutdown, type OnModuleInit } from "@nestjs/common";
@@ -62,6 +65,9 @@ export interface RetentionResult {
   todayRuns: number;
   todayEvents: number;
   todayItems: number;
+  todayBriefings: number;
+  todayReminders: number;
+  todayPlans: number;
 }
 
 const brief = (err: unknown): string => (err instanceof Error ? err.message : String(err)).slice(0, 300);
@@ -210,10 +216,23 @@ export class Maintenance implements OnModuleInit, OnApplicationBootstrap, OnAppl
          SELECT id FROM today.items WHERE status NOT IN ('open', 'unknown') AND status_at < $1 AND emptied_at IS NULL LIMIT ${BATCH} FOR NO KEY UPDATE SKIP LOCKED)`,
       [todayBefore, now.toISOString()],
     );
-    const result = { inbox, idempotencyKeys, jobs, rateWindows, eventFields, events, signIns, outboundDrafts, outboundTexts, grantUses, todayRuns, todayEvents, todayItems };
+    const todayBriefings = await this.batched(
+      `DELETE FROM today.briefings WHERE id IN (
+         SELECT b.id FROM today.briefings b WHERE b.made_at < $1 AND EXISTS (SELECT 1 FROM today.briefings n WHERE n.account_id = b.account_id AND n.period > b.period) LIMIT ${BATCH})`,
+      [todayBefore],
+    );
+    // Every reminder is told, or let go, well within that time: none is made again for having been forgotten.
+    const todayReminders = await this.batched(`DELETE FROM today.reminders WHERE id IN (SELECT id FROM today.reminders WHERE settled_at < $1 LIMIT ${BATCH})`, [todayBefore]);
+    const todayPlans = await this.batched(
+      `DELETE FROM today.personal_states WHERE (account_id, subject) IN (
+         SELECT account_id, subject FROM today.personal_states
+          WHERE item_id IS NULL AND NOT pinned AND waiting_on IS NULL AND updated_at < $1 AND coalesce(slot_end < $1, true) AND coalesce(snoozed_until < $1, true) LIMIT ${BATCH})`,
+      [todayBefore],
+    );
+    const result = { inbox, idempotencyKeys, jobs, rateWindows, eventFields, events, signIns, outboundDrafts, outboundTexts, grantUses, todayRuns, todayEvents, todayItems, todayBriefings, todayReminders, todayPlans };
     if (Object.values(result).some((n) => n > 0)) {
       this.logger.log(
-        `retention removed ${inbox} handled-event record(s), ${idempotencyKeys} expired idempotency key(s), ${jobs} finished job(s), ${rateWindows} rate window(s), the fields of ${eventFields} incoming event(s), ${events} incoming event(s), ${signIns} unfinished mailbox sign-in(s), the text of ${outboundTexts} settled mail(s), ended ${outboundDrafts} draft(s) nobody proposed, and removed ${grantUses} old grant-use record(s), ${todayRuns} reading(s) of Today's sources, ${todayEvents} change(s) of what Today found and the text of ${todayItems} thing(s) handled long ago`,
+        `retention removed ${inbox} handled-event record(s), ${idempotencyKeys} expired idempotency key(s), ${jobs} finished job(s), ${rateWindows} rate window(s), the fields of ${eventFields} incoming event(s), ${events} incoming event(s), ${signIns} unfinished mailbox sign-in(s), the text of ${outboundTexts} settled mail(s), ended ${outboundDrafts} draft(s) nobody proposed, and removed ${grantUses} old grant-use record(s), ${todayRuns} reading(s) of Today's sources, ${todayEvents} change(s) of what Today found, the text of ${todayItems} thing(s) handled long ago, ${todayBriefings} briefing(s), ${todayReminders} settled reminder(s) and ${todayPlans} plan(s) nothing holds of`,
       );
       await this.audit.record(systemContext("orbit-web", null), { type: "maintenance.retention", outcome: "removed", accountId: null, data: { ...result, inboxBefore, jobsBefore } });
     }

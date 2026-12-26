@@ -18,7 +18,9 @@ const flag = (name) => process.argv.includes(`--${name}`);
 const list = (name, all) => (arg(name, null) ?? all.join(",")).split(",").filter((x) => all.includes(x));
 
 // Every screen of the release's acceptance, by the hash it opens (`since`: the release that first has it; `day`: it is
-// the page of a person's own day, taken as Ann, lib/today.mjs -- every other, as the acceptance organization's owner).
+// the page of a person's own day, taken as Ann, lib/today.mjs -- every other, as the acceptance organization's owner;
+// `opened`: opening it changes what her list says -- that was seen, this was read -- so it is taken after the list was, at
+// every size).
 const SCREENS = [
   { id: "office", hash: () => "#/office" },
   { id: "workforce", hash: () => "#/office/workforce", since: "0.8.2" },
@@ -40,12 +42,14 @@ const SCREENS = [
   { id: "employee-access", hash: (s) => `#/office/employee/${s.org.ids.Oanh}/access`, since: "0.8.2" },
   { id: "governance", hash: () => "#/governance/overview" },
   { id: "settings", hash: () => "?settings=account#/" },
-  // Orbit Today (0.9.0): the day, one thing at a provider, a question inside Orbit; and the person's own sign-ins with
-  // what is watched.
+  // Orbit Today (0.9.0): the day, one thing at a provider, a question inside Orbit, the day's briefing; the person's own
+  // sign-ins with what is watched, and how their day runs.
   { id: "today", hash: () => "#/office/today", since: "0.9.0", day: true },
-  { id: "today-item", hash: (_, d) => `#/office/today/${encodeURIComponent(d.item)}`, since: "0.9.0", day: true },
-  { id: "today-question", hash: (_, d) => `#/office/today/${encodeURIComponent(d.question)}`, since: "0.9.0", day: true },
+  { id: "today-item", hash: (_, d) => `#/office/today/${encodeURIComponent(d.item)}`, since: "0.9.0", day: true, opened: true },
+  { id: "today-question", hash: (_, d) => `#/office/today/${encodeURIComponent(d.question)}`, since: "0.9.0", day: true, opened: true },
+  { id: "today-briefing", hash: (_, d) => `#/office/today/${encodeURIComponent(d.briefing)}`, since: "0.9.0", day: true, opened: true },
   { id: "settings-connections", hash: () => "#/?settings=connections", since: "0.9.0", day: true },
+  { id: "settings-today", hash: () => "#/?settings=today", since: "0.9.0", day: true },
 ];
 
 const out = resolve(arg("out", "tests/ui/results/latest"));
@@ -168,8 +172,12 @@ try {
   const seeded = others.length === 0 ? null : await seedAcceptance(ctx);
   browser = await chromium.launch();
   const axe = axeSource();
-  const people = [...(seeded === null ? [] : [{ user: ctx.h.user, screens: others }]), ...(day === null ? [] : [{ user: await ctx.h.account(day.username), screens: days }])];
-  const passes = themes.flatMap((theme) => viewports.flatMap((vp) => people.map((p) => ({ theme, vp, ...p }))));
+  const ann = day === null ? null : await ctx.h.account(day.username);
+  const rounds = [
+    [...(seeded === null ? [] : [{ user: ctx.h.user, screens: others }]), { user: ann, screens: days.filter((s) => s.opened !== true) }],
+    [{ user: ann, screens: days.filter((s) => s.opened === true) }],
+  ].map((people) => people.filter((p) => p.screens.length > 0));
+  const passes = rounds.flatMap((people) => themes.flatMap((theme) => viewports.flatMap((vp) => people.map((p) => ({ theme, vp, ...p })))));
   for (const { theme, vp, user, screens: theirs } of passes) {
     const { context, page, problems } = await signedInPage(browser, ctx.h, { viewport: VIEWPORTS[vp], theme, user });
     for (const s of theirs) {

@@ -1,11 +1,17 @@
 // Orbit Today as the owner's pages read it (0.9.0): who the person is at each provider, a sign-in under way, what is
-// watched, what can be, how a reading goes -- and what waits for them, one thing of it, and how much of it was read.
+// watched, what can be, how a reading goes -- and what waits for them, one thing of it, how much of it was read, what they
+// were reminded of, and the briefing of a day.
 import {
+  NO_TODAY_PLAN,
   TODAY_GROUPS,
   TODAY_NEEDS_YOU,
   TODAY_TIERS,
   type LoginSnapshot,
+  type TodayAgendaEntry,
   type TodayBoard,
+  type TodayBriefingLine,
+  type TodayBriefingSummary,
+  type TodayBriefingView,
   type TodayConnectionsView,
   type TodayConnectionView,
   type TodayCoverage,
@@ -13,9 +19,12 @@ import {
   type TodayHistoryEntry,
   type TodayItemDetail,
   type TodayItemView,
+  type TodayNotices,
+  type TodayPlan,
   type TodayPreferencesView,
   type TodayPreviewItem,
   type TodayProviderView,
+  type TodayReminderView,
   type TodayScopePage,
   type TodayScopePreview,
   type TodayScopeView,
@@ -26,6 +35,7 @@ import {
   type TodaySyncRunView,
   type TodaySyncSourceView,
 } from "@orbit-web/contracts";
+import { browserTimeZone } from "../components/TimeZoneSelect";
 
 export const CONN_GITHUB = "c0000000-0000-4000-8000-000000000001";
 export const CONN_AZURE = "c0000000-0000-4000-8000-000000000002";
@@ -146,10 +156,13 @@ export const scopePreview = (scope: TodayScopeView, items: TodayPreviewItem[], m
 
 // The moment a list is made at, half an hour after the last reading.
 export const TODAY_NOW = "2026-11-20T09:30:00.000Z";
+export const TODAY_DAY = "2026-11-20";
 export const ITEM_ISSUE = "item:16000000-0000-4000-8000-000000000001";
 export const ITEM_REVIEW = "item:16000000-0000-4000-8000-000000000002";
 export const DECISION = "orbit:decision:de000000-0000-4000-8000-000000000001";
 export const TODAY_MISSION = "a1000000-0000-4000-8000-0000000000f1";
+
+export const planOf = (over: Partial<TodayPlan> = {}): TodayPlan => ({ ...NO_TODAY_PLAN, version: 1, ...over });
 
 // An issue of the person's at GitHub, opened before and not changed since.
 export const todayItem = (over: Partial<TodayItemView> = {}): TodayItemView => ({
@@ -179,6 +192,7 @@ export const todayItem = (over: Partial<TodayItemView> = {}): TodayItemView => (
   mission: null,
   look: { seen: true, changes: 0 },
   notice: false,
+  plan: NO_TODAY_PLAN,
   done: null,
   ...over,
 });
@@ -231,16 +245,19 @@ export function todayBoard(items: TodayItemView[], over: Partial<TodayBoard> = {
   const waiting = new Map<string, TodayBoard["waitingForYou"][number]>();
   for (const { waiting: w } of todo) if (w !== null) waiting.set(w.name, { ...w, items: (waiting.get(w.name)?.items ?? 0) + 1 });
   return {
-    day: "2026-11-20",
-    timezone: new Intl.DateTimeFormat().resolvedOptions().timeZone,
+    day: TODAY_DAY,
+    timezone: browserTimeZone(),
     groups,
     counts: perGroup((g) => groups[g].total),
     needsYou: todo.length,
     pressing: Object.fromEntries(TODAY_TIERS.map((x) => [x, todo.filter((i) => i.tier === x).length])) as TodayBoard["pressing"],
     waitingForYou: [...waiting.values()],
     choices: { origins: [...new Set(items.map((i) => i.origin))], sources: [], kinds: [...new Set(items.map((i) => i.kind))], states: [...new Set(items.map((i) => i.state).filter((x) => x !== null))] },
+    agenda: [],
+    pins: items.filter((i) => i.plan.pinned).map((i) => i.key),
+    briefing: null,
     coverage: todayCoverage(),
-    setup: { company: true, connections: 1 },
+    setup: { company: true, connections: 1, day: true },
     asOf: TODAY_NOW,
     ...over,
   };
@@ -249,6 +266,8 @@ export function todayBoard(items: TodayItemView[], over: Partial<TodayBoard> = {
 export const historyEntry = (seq: number, over: Partial<TodayHistoryEntry> = {}): TodayHistoryEntry => ({ seq, round: 1, type: "found", detail: { reason: "assigned", at: "2026-11-18T09:30:00.000Z", basis: "provider", by: null }, at: "2026-11-18T10:00:00.000Z", unseen: false, ...over });
 
 export const itemDetail = (over: Partial<TodayItemDetail> = {}): TodayItemDetail => ({
+  day: TODAY_DAY,
+  timezone: browserTimeZone(),
   item: todayItem(),
   baseRef: null,
   headSha: null,
@@ -260,6 +279,77 @@ export const itemDetail = (over: Partial<TodayItemDetail> = {}): TodayItemDetail
   upTo: 11,
   lookedAt: "2026-11-19T09:30:00.000Z",
   links: [],
+  asOf: TODAY_NOW,
+  ...over,
+});
+
+export const agendaEntry = (item: TodayItemView, start: string, end: string, overlaps: string[] = []): TodayAgendaEntry => ({ key: item.key, origin: item.origin, label: item.label, title: item.title, start, end, overlaps });
+
+// ---- what the person is told ---------------------------------------------------------------------------------------------
+
+export const REMINDER_ONE = "4e000000-0000-4000-8000-000000000001";
+export const REMINDER_TWO = "4e000000-0000-4000-8000-000000000002";
+
+// The issue was put off until half past nine, and that is now.
+export const reminderView = (over: Partial<TodayReminderView> = {}): TodayReminderView => ({
+  id: REMINDER_ONE,
+  kind: "snooze",
+  key: ITEM_ISSUE,
+  origin: "github",
+  label: "#12",
+  title: "Fix the login",
+  place: "acme/app",
+  at: TODAY_NOW,
+  due: null,
+  change: null,
+  dueAt: TODAY_NOW,
+  toldAt: TODAY_NOW,
+  behind: null,
+  ...over,
+});
+
+export const todayNotices = (over: Partial<TodayNotices> = {}): TodayNotices => ({
+  day: TODAY_DAY,
+  timezone: browserTimeZone(),
+  reminders: [],
+  unread: over.reminders?.length ?? 0,
+  unchecked: [],
+  briefing: null,
+  asOf: TODAY_NOW,
+  ...over,
+});
+
+// ---- the briefing of a day -------------------------------------------------------------------------------------------------
+
+export const BRIEFING = "b0000000-0000-4000-8000-000000000001";
+
+export const briefingSummary = (over: Partial<TodayBriefingSummary> = {}): TodayBriefingSummary => ({
+  id: BRIEFING,
+  period: TODAY_DAY,
+  timezone: browserTimeZone(),
+  dueAt: "2026-11-20T08:00:00.000Z",
+  madeAt: "2026-11-20T08:00:00.000Z",
+  readAt: null,
+  first: false,
+  since: "2026-11-19T08:00:00.000Z",
+  needsYou: 2,
+  pressing: { blocking: 1, overdue: 0, due_today: 0, review: 1, new: 0, follow_up: 0 },
+  news: { new: 1, changed: 1, done: 0 },
+  complete: true,
+  ...over,
+});
+
+export const briefingLine = (item: TodayItemView, over: Partial<TodayBriefingLine> = {}): TodayBriefingLine => ({ key: item.key, tier: item.tier, pinned: false, due: null, item, title: null, changes: [], ended: null, stillSince: null, ...over });
+
+export const briefingView = (over: Partial<TodayBriefingView> = {}): TodayBriefingView => ({
+  ...briefingSummary(),
+  day: TODAY_DAY,
+  top: [briefingLine(orbitItem()), briefingLine(reviewItem())],
+  parts: [
+    { section: "decide", total: 1, lines: [briefingLine(orbitItem())] },
+    { section: "review", total: 1, lines: [briefingLine(reviewItem())] },
+  ],
+  sources: { watched: 2, updated: 2, paused: 0, hidden: 0, behind: [] },
   asOf: TODAY_NOW,
   ...over,
 });

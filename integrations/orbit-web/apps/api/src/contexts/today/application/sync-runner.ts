@@ -137,6 +137,17 @@ export class TodaySyncRunner implements OnModuleInit, OnApplicationBootstrap, On
     }
   }
 
+  // Reads these now, whether or not anything is read by itself: something is about to be said of what they hold. It never
+  // fails who asks: what cannot be read now is not said.
+  async verify(a: RunAsked): Promise<void> {
+    try {
+      const c = await this.connections.get(a.orbitId, a.connectionId);
+      if (c !== null && this.canBeRead(c)) await this.ask(a);
+    } catch (err) {
+      this.logger.warn(`what a reminder is about could not be asked for: ${err instanceof Error ? err.message : String(err)}`);
+    }
+  }
+
   private canBeRead(c: TodayConnection): boolean {
     try {
       this.access.usable(c);

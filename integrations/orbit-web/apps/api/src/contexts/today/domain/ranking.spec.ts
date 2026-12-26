@@ -3,7 +3,8 @@ import { test } from "node:test";
 import { NO_TODAY_FILTER, TODAY_TIERS, type TodayMission } from "@orbit-web/contracts";
 import { ofItem, ofOrbitWork, type Entry, type FoundItem } from "./entry.js";
 import { orbitKey, type OrbitWork } from "./orbit-work.js";
-import { isTheirs, momentOf, passes, placed, type Placed } from "./ranking.js";
+import { planned, type KeptPlan } from "./plan.js";
+import { byRank, isTheirs, momentOf, passes, placed, type Placed } from "./ranking.js";
 
 const HCM = "Asia/Ho_Chi_Minh";
 // Monday 28 December 2026, 08:00 in Ho Chi Minh City.
@@ -16,8 +17,8 @@ const LONG_AGO = "2026-11-02T02:00:00.000Z";
 
 const item = (n: number, o: Partial<FoundItem> = {}, round: Partial<FoundItem["round"]> = {}): FoundItem => ({
   id: id(n), provider: "github", kind: "issue", label: `#${n}`, title: `Item ${n}`, url: `https://github.com/acme/app/issues/${n}`, place: "acme/app", itemType: null, providerState: "open", draft: false, author: "lan", assignee: "ann",
-  dueAt: null, dueFrom: null, unsure: false, checkedAt: new Date(NOW).toISOString(), sources: [id(900)], mission: null, ...o,
-  round: { reason: "assigned", startedAt: LONG_AGO, basis: "provider", ended: null, ...round },
+  dueAt: null, dueFrom: null, unsure: false, checkedAt: new Date(NOW).toISOString(), firstSeenAt: LONG_AGO, sources: [id(900)], mission: null, ...o,
+  round: { number: 1, reason: "assigned", startedAt: LONG_AGO, basis: "provider", ended: null, ...round },
 });
 const work = (n: number, o: Partial<OrbitWork> = {}): OrbitWork => ({
   key: orbitKey("decision", id(n)), kind: "decision", type: "delivery_channel", title: `Decision ${n}`, reason: null, mission: { id: id(500), title: "A mission", state: "open" }, assignmentId: null, turn: null, waiting: null, needs: [],
@@ -103,6 +104,28 @@ test("an item with a mission at work on it is delegated; once the mission ended 
   const mission = (state: TodayMission["state"]): TodayMission => ({ id: id(500), title: "A mission", state, purpose: "delegation" });
   assert.equal(only(listOf([item(1, { mission: mission("open"), dueAt: "2026-12-27T00:00:00Z" })])), "delegated/overdue");
   for (const state of ["completed", "cancelled", "failed"] as const) assert.equal(only(listOf([item(1, { mission: mission(state) })])), "today/follow_up", state);
+});
+
+test("what the person put off waits; what they pinned stands first in its group, as they ordered it", () => {
+  const plan = (o: Partial<KeptPlan>): KeptPlan => ({ round: 1, position: null, slot: null, snoozedUntil: null, waitingOn: null, version: 1, ...o });
+  const key = (n: number): string => `item:${id(n)}`;
+  const decision = orbitKey("decision", id(9));
+  const plans = new Map([
+    [key(1), plan({ snoozedUntil: "2026-12-28T02:00:00.000Z" })],
+    [key(2), plan({ snoozedUntil: "2026-12-28T00:59:00.000Z" })], // its time has come
+    [key(3), plan({ waitingOn: { who: "Cara", since: FRIDAY } })],
+    [key(5), plan({ position: 12 })],
+    [key(6), plan({ position: 2 })],
+    [decision, plan({ round: 0, snoozedUntil: "2026-12-29T01:00:00.000Z" })],
+  ]);
+  const entries = listOf([item(1, { dueAt: "2026-12-27T00:00:00Z" }), item(2), item(3), item(4, { dueAt: "2026-12-27T00:00:00Z" }), item(5), item(6)], [work(9, { type: "blocked" }), work(10)]);
+  const list = placed(planned(entries, plans, NOW), MOMENT);
+  assert.deepEqual(list.map((p) => [p.view.title, said(p)]), [
+    ["Decision 10", "decide/follow_up"],
+    ["Item 6", "today/follow_up"], ["Item 5", "today/follow_up"], ["Item 4", "today/overdue"], ["Item 2", "today/follow_up"],
+    ["Decision 9", "waiting/blocking"], ["Item 1", "waiting/overdue"], ["Item 3", "waiting/follow_up"],
+  ]);
+  assert.deepEqual([...list].sort(byRank).slice(0, 5).map((p) => p.view.title), ["Item 6", "Item 5", "Decision 9", "Item 1", "Item 4"], "of everything: the pinned, then what presses most, whatever its group");
 });
 
 test("what ended is among the handled, the last first", () => {

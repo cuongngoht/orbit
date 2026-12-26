@@ -21,6 +21,7 @@ import { CeoChatView } from "./features/executive/CeoChatView";
 import { CeoDeskView } from "./features/records/CeoDeskView";
 import { ResearchPage } from "./features/research/ResearchPage";
 import { SettingsDialog } from "./features/settings/SettingsDialog";
+import { TodayNoticesProvider, useTodayNotices } from "./features/today/Notices";
 import { useHashRoute, type GovernancePage, type OfficePage, type OfficeParams } from "./hooks/useHashRoute";
 import { useResearchSessions, useSessions, useSources } from "./hooks/useLive";
 import { useResource, type Resource } from "./hooks/useResource";
@@ -131,6 +132,7 @@ function Workspace({ auth, settings, onAuth, reloadAuth, signOut }: WorkspacePro
   const sessions = useSessions();
   const researchSessions = useResearchSessions();
   const sources = useSources();
+  const notices = useTodayNotices();
   const [collapsed, toggle] = useCollapsed();
   const [drawerOpen, setDrawerOpen] = useState(false);
   // The connector a page sent the person to Settings to connect, opened there.
@@ -205,6 +207,7 @@ function Workspace({ auth, settings, onAuth, reloadAuth, signOut }: WorkspacePro
     onCustomize: closeDrawer(() => openSettings("skills")),
     onSettings: closeDrawer(() => openSettings("account")),
     today,
+    todayCount: notices.count,
     onToday: closeDrawer(() => goOffice("today")),
     office: office !== null && !today,
     onOffice: closeDrawer(() => goOffice("overview")),
@@ -369,7 +372,9 @@ function Gate({ auth, settings }: { auth: Resource<AuthStatus>; settings: Resour
   return (
     <AppEventsProvider key={`${status.session.orbitId}:${user.id}`}>
       <ModelCatalogProvider>
-        <Workspace auth={{ ...status, user }} settings={settings} onAuth={setAuth} reloadAuth={reload} signOut={signOut} />
+        <TodayNoticesProvider>
+          <Workspace auth={{ ...status, user }} settings={settings} onAuth={setAuth} reloadAuth={reload} signOut={signOut} />
+        </TodayNoticesProvider>
       </ModelCatalogProvider>
     </AppEventsProvider>
   );

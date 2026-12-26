@@ -1,9 +1,10 @@
 // ONE THING ON A PERSON'S LIST (pure): what was found at a provider, and what waits inside Orbit, said in the same words --
 // and, beside what is shown of it, the few facts its place on the list is worked out from (ranking.ts). Whether something
 // is a decision, a review or holds up work is what it IS; nothing here reads a title or guesses.
-import type { InboxKind, TodayItemKind, TodayItemView, TodayMission, TodayNeed, TodayProvider, TodayReason, TodayRoundBasis, TodayRoundEnding } from "@orbit-web/contracts";
+import { NO_TODAY_PLAN, type InboxKind, type TodayItemKind, type TodayItemView, type TodayMission, type TodayNeed, type TodayProvider, type TodayReason, type TodayRoundBasis, type TodayRoundEnding } from "@orbit-web/contracts";
 import { dueAtProvider, dueInOrbit } from "./due.js";
 import type { EmployeeNamed, OrbitWork } from "./orbit-work.js";
+import type { KeptPlan } from "./plan.js";
 
 export interface Entry {
   // All that is shown of it but its place, and what the person has seen of it.
@@ -11,6 +12,11 @@ export interface Entry {
   // The item it is (null: Orbit's own), and the sources that find it.
   itemId: string | null;
   sources: readonly string[];
+  // Which time it is the person's (0: Orbit's own, which is theirs once), and when Orbit first saw it.
+  round: number;
+  firstSeenAt: string;
+  // What they planned with it this time (null: nothing). Until plan.ts says otherwise, nothing.
+  planned: KeptPlan | null;
   // A decision inside Orbit; a review; and whether nothing goes on until it is settled.
   decides: boolean;
   reviews: boolean;
@@ -36,7 +42,8 @@ export interface FoundItem {
   // The last time it was asked for, it could not be read.
   unsure: boolean;
   checkedAt: string;
-  round: { reason: TodayReason; startedAt: string; basis: TodayRoundBasis; ended: { at: string; how: TodayRoundEnding } | null };
+  firstSeenAt: string;
+  round: { number: number; reason: TodayReason; startedAt: string; basis: TodayRoundBasis; ended: { at: string; how: TodayRoundEnding } | null };
   sources: string[];
   mission: TodayMission | null;
 }
@@ -75,10 +82,14 @@ export function ofItem(i: FoundItem, timezone: string): Entry {
       unsure: i.unsure,
       mission: i.mission,
       notice: false,
+      plan: NO_TODAY_PLAN,
       done: ended === null ? null : { ...ended, said: null },
     },
     itemId: i.id,
     sources: i.sources,
+    round: i.round.number,
+    firstSeenAt: i.firstSeenAt,
+    planned: null,
     decides: false,
     reviews,
     blocks: false,
@@ -124,10 +135,14 @@ function entryOf(w: OrbitWork, needs: TodayNeed[], timezone: string): Entry {
       unsure: false,
       mission: w.mission === null ? null : { ...w.mission, purpose: null },
       notice: w.notice,
+      plan: NO_TODAY_PLAN,
       done: settled === null ? null : { at: settled.at, how: "settled", said: settled.how },
     },
     itemId: null,
     sources: [],
+    round: 0,
+    firstSeenAt: w.since,
+    planned: null,
     decides: w.turn === null && !w.notice,
     reviews: w.kind === "review" || w.type === "acceptance",
     blocks: holdsUp(w),

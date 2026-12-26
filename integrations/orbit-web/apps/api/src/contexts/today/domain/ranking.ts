@@ -1,12 +1,14 @@
 // WHERE EACH THING STANDS ON A PERSON'S LIST (pure). One function decides it, for the page, its counts, the briefing and
 // what the CEO is told, so none of them can say something else than the others.
 //
-// A thing is in the group of whose move it is, at the first tier of TODAY_TIERS that holds for it. Within a tier the
-// nearest due date comes first, then what has waited longest, then the key -- so two looks at the same facts at the same
-// moment give the same order, and a page that goes on from another (`order`) skips nothing and repeats nothing.
+// A thing is in the group of whose move it is, at the first tier of TODAY_TIERS that holds for it. What the person pinned
+// comes first, as they ordered it. Within a tier the nearest due date comes first, then what has waited longest, then the
+// key -- so two looks at the same facts at the same moment give the same order, and a page that goes on from another
+// (`order`) skips nothing and repeats nothing.
 import { TODAY_GROUPS, TODAY_TIERS, type TodayFilter, type TodayGroup, type TodayTier } from "@orbit-web/contracts";
 import { addDays, instantAt, isWorkDay, localOf, type WorkDays } from "./day.js";
 import type { Entry } from "./entry.js";
+import { isPutOff } from "./plan.js";
 
 // The moment a list is made for, in the person's day.
 export interface Moment {
@@ -20,8 +22,10 @@ export interface Moment {
 export interface Placed extends Entry {
   group: TodayGroup;
   tier: TodayTier;
-  // What the list is sorted by, as one text: a page ends at one, and the next begins after it.
+  // What the list is sorted by, as one text: a page ends at one, and the next begins after it. And the same without its
+  // group: which of all that is theirs comes first.
   order: string;
+  rank: string;
 }
 
 export function momentOf(p: WorkDays, now: number): Moment {
@@ -33,7 +37,7 @@ export function momentOf(p: WorkDays, now: number): Moment {
 
 function groupOf(e: Entry): TodayGroup {
   if (e.view.done !== null) return "done";
-  if (e.view.turn !== null) return "waiting";
+  if (e.view.turn !== null || isPutOff(e)) return "waiting";
   if (e.decides) return "decide";
   return e.itemId !== null && e.view.mission?.state === "open" ? "delegated" : "today";
 }
@@ -57,13 +61,18 @@ const instant = (at: string): string => new Date(at).toISOString();
 // The last that ended comes first: a later moment is a smaller text.
 const lastFirst = (at: string): string => String(9_999_999_999_999 - Date.parse(at)).padStart(13, "0");
 
-function orderOf(e: Entry, group: TodayGroup, tier: TodayTier, m: Moment): string {
+// What is pinned stands before everything that is not ("p" is a smaller text than "~").
+const pinPart = (e: Entry): string => (e.planned === null || e.planned.position === null ? "~" : `p${String(e.planned.position).padStart(10, "0")}`);
+
+function rankOf(e: Entry, tier: TodayTier, m: Moment): string {
   const { done, since, key } = e.view;
-  const within = done === null ? [TODAY_TIERS.indexOf(tier), duePart(e.view, m), instant(since.at)] : [lastFirst(done.at)];
-  return [TODAY_GROUPS.indexOf(group), ...within, key].join("|");
+  return (done === null ? [pinPart(e), TODAY_TIERS.indexOf(tier), duePart(e.view, m), instant(since.at), key] : [lastFirst(done.at), key]).join("|");
 }
 
-export const byOrder = (a: Placed, b: Placed): number => (a.order < b.order ? -1 : a.order > b.order ? 1 : 0);
+const textOrder = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0);
+export const byOrder = (a: Placed, b: Placed): number => textOrder(a.order, b.order);
+// What comes first of all of it, whatever group it is in.
+export const byRank = (a: Placed, b: Placed): number => textOrder(a.rank, b.rank);
 
 // Every one in its place, in order. A decision that somebody's review needs first holds that review up, whatever it is.
 export function placed(entries: readonly Entry[], m: Moment): Placed[] {
@@ -72,7 +81,8 @@ export function placed(entries: readonly Entry[], m: Moment): Placed[] {
     .map((e) => {
       const group = groupOf(e);
       const tier = tierOf(e, needed.has(e.view.key), m);
-      return { ...e, group, tier, order: orderOf(e, group, tier, m) };
+      const rank = rankOf(e, tier, m);
+      return { ...e, group, tier, rank, order: `${TODAY_GROUPS.indexOf(group)}|${rank}` };
     })
     .sort(byOrder);
 }

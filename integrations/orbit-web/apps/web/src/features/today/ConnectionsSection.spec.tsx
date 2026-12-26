@@ -172,7 +172,7 @@ describe("Settings › Connections", () => {
     await userEvent.click(await within(github).findByRole("button", { name: "Read now" }));
     expect(sent(api)).toEqual([{ method: "POST", path: "/api/today/sync", body: { connectionId: CONN_GITHUB }, ifMatch: undefined }]);
     expect(await within(github).findByText("Reading… 0 done so far.")).toBeInTheDocument();
-    expect(within(github).getByRole("button", { name: "Read now" })).toBeDisabled();
+    expect(within(github).getByRole("button", { name: "Read now" })).toHaveAttribute("aria-disabled", "true");
     const [app, docs] = within(within(github).getByRole("list", { name: "Watched as ann-codes" })).getAllByRole("listitem") as [HTMLElement, HTMLElement];
     expect(app.textContent).toContain("being read now");
     expect(docs.textContent).toContain("about to be read");

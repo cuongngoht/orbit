@@ -7,7 +7,8 @@ import { pushApp } from "../../testing/events";
 import { fakeApi, withStatus, type FakeApi } from "../../testing/fakeApi";
 import { authSession } from "../../testing/fixtures";
 import { renderLive } from "../../testing/render";
-import { DECISION, historyEntry, ITEM_ISSUE, ITEM_REVIEW, itemDetail, orbitItem, reviewItem, SOURCE_DOCS, TODAY_MISSION, todayItem } from "../../testing/todayFixtures";
+import { DECISION, historyEntry, ITEM_ISSUE, ITEM_REVIEW, itemDetail, orbitItem, REMINDER_ONE, REMINDER_TWO, reminderView, reviewItem, SOURCE_DOCS, TODAY_MISSION, todayItem, todayNotices } from "../../testing/todayFixtures";
+import { TodayNoticesProvider } from "./Notices";
 import { TodayItemPage } from "./TodayItemPage";
 import { calendarDay } from "./words";
 
@@ -104,6 +105,24 @@ describe("one thing of Orbit Today", () => {
     expect(await screen.findByText("You have not opened this before.")).toBeInTheDocument();
     expect(screen.queryByText("new to you")).toBeNull();
     await waitFor(() => expect(told(first.a)).toEqual([[seen(ITEM_ISSUE), { upTo: 11 }]]));
+  });
+
+  test("opening it reads what was reminded of it, and of nothing else", async () => {
+    let reminders = [reminderView(), reminderView({ id: REMINDER_TWO, key: ITEM_REVIEW, title: "Rework the cache" })];
+    const { a } = kept(itemDetail());
+    a.on("GET", "/api/today/reminders", () => todayNotices({ reminders })).on("POST", "/api/today/reminders/read", () => {
+      reminders = reminders.slice(1);
+      return todayNotices({ reminders });
+    });
+    renderLive(
+      <TodayNoticesProvider>
+        <TodayItemPage itemKey={ITEM_ISSUE} go={vi.fn()} />
+      </TodayNoticesProvider>,
+    );
+    await waitFor(() => expect(told(a)).toEqual([["/api/today/reminders/read", { ids: [REMINDER_ONE] }]]));
+    changed();
+    await waitFor(() => expect(a.calls.filter((c) => c.path === "/api/today/reminders").length).toBe(2));
+    expect(told(a)).toHaveLength(1);
   });
 
   test("one that nothing happened to since says that, and nothing is said back", async () => {

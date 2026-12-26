@@ -31,12 +31,25 @@ export async function boot(o = {}) {
   const { FakeAzureDevOps } = await load("src/testing/fake-azure-devops.js");
   const { SANDBOX_PROVIDER } = await load("src/contexts/execution/application/sandbox.port.js");
   const { AttemptInputs } = await load("src/contexts/execution/application/attempt-inputs.js");
+  const { CLOCK } = await load("src/contexts/shared/application/clock.js");
+  const { JobQueue } = await load("src/contexts/shared/infrastructure/jobs.js");
+  const { TodayDayKeeper } = await load("src/contexts/today/application/day-keeper.js");
   const sandbox = new FakeSandboxProvider();
   if (o.host) sandbox.host = { ...o.host };
   const fake = signedIn(new FakeProcessPort(new NodeProcessPort()));
+  // The clock Orbit Today and both providers go by: this machine's, `ahead` of it. A seed sets it back to make what
+  // happened before now, and ends with it at 0.
+  const clock = { ahead: 0, now: () => new Date(Date.now() + clock.ahead) };
   const github = new FakeGitHub().install(fake);
   const azure = new FakeAzureDevOps().install(fake);
-  const h = await startHarness({ fake, overrides: [[SANDBOX_PROVIDER, sandbox]], env: { ...FAST, ORBIT_WEB_STATIC_DIR: WEB_DIST, ...(o.env ?? {}) } });
+  github.now = azure.now = clock.now;
+  const h = await startHarness({ fake, overrides: [[SANDBOX_PROVIDER, sandbox], [CLOCK, clock]], env: { ...FAST, ORBIT_WEB_STATIC_DIR: WEB_DIST, ...(o.env ?? {}) } });
   sandbox.readInput = (p) => h.app.get(AttemptInputs).read(p);
-  return { h, sandbox, github, azure, eventually, scriptedEmployee, program };
+  // What Orbit Today does by the clock at this minute, done to its end. Twice: a round that was under way had looked at the
+  // clock before it was moved.
+  const minute = async () => {
+    for (let i = 0; i < 2; i += 1) await h.app.get(TodayDayKeeper).tick();
+    await h.app.get(JobQueue).drained(30_000);
+  };
+  return { h, sandbox, github, azure, clock, minute, eventually, scriptedEmployee, program };
 }

@@ -119,7 +119,7 @@ function Scopes({ connectionId, first, chosen, onToggle }: { connectionId: strin
       )}
       {paged.hasMore && (
         <div>
-          <Button size="small" className={s.touch} disabled={paged.loadingMore} onClick={paged.loadMore}>
+          <Button size="small" className={s.touch} disabledFocusable={paged.loadingMore} onClick={paged.loadMore}>
             {t(paged.loadingMore ? "today.picker.loading" : "today.picker.more")}
           </Button>
         </div>
@@ -146,7 +146,7 @@ function ByName({ label, hint, action, busy, valid, onName }: { label: string; h
       <Field className={s.field} label={label}>
         <Input value={name} placeholder={hint} autoComplete="off" spellCheck={false} onChange={(_, d) => setName(d.value)} />
       </Field>
-      <Button type="submit" className={s.touch} disabled={busy || !valid(typed)}>
+      <Button type="submit" className={s.touch} disabled={!valid(typed)} disabledFocusable={busy}>
         {action}
       </Button>
     </form>
@@ -250,10 +250,10 @@ export function SourcePicker({ connection, onChanged, onClose }: { connection: T
       )}
       <ProblemBar problem={problem} />
       <div className={s.row}>
-        <Button appearance="primary" className={s.touch} icon={busy ? <Spinner size="extra-tiny" /> : undefined} disabled={busy || chosen.size === 0} onClick={() => void watch([...chosen.values()])}>
+        <Button appearance="primary" className={s.touch} icon={busy ? <Spinner size="extra-tiny" /> : undefined} disabled={chosen.size === 0} disabledFocusable={busy} onClick={() => void watch([...chosen.values()])}>
           {t(chosen.size === 0 ? "today.picker.watchNone" : "today.picker.watch", { n: chosen.size })}
         </Button>
-        <Button className={s.touch} disabled={busy} onClick={onClose}>
+        <Button className={s.touch} disabledFocusable={busy} onClick={onClose}>
           {t("today.picker.close")}
         </Button>
         {chosen.size >= TODAY_SOURCE_LIMITS.choose && (

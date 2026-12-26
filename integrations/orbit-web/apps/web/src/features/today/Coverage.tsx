@@ -100,7 +100,7 @@ export function Coverage({ coverage, now, onRead }: { coverage: TodayCoverage; n
         </div>
         <div className={o.row}>
           {coverage.sources > 0 && (
-            <Button size="small" className={o.touch} icon={<ArrowSync16Regular />} disabled={act.busy || reading.live} onClick={readNow}>
+            <Button size="small" className={o.touch} icon={<ArrowSync16Regular />} disabledFocusable={act.busy || reading.live} onClick={readNow}>
               {t(reading.live ? "today.coverage.readingNow" : "today.coverage.readNow")}
             </Button>
           )}

@@ -53,7 +53,7 @@ describe("Orbit Today", () => {
     expect(within(group("Needs your decision")).getAllByRole("listitem")).toHaveLength(1);
     const mine = within(group("Today"));
     expect(mine.getAllByRole("listitem").map((li) => within(li).getAllByRole("link")[0]!.textContent)).toEqual(["#9 Renew the certificate", "#101 Reconcile the payments", "#34 Rework the cache"]);
-    expect(within(group("Waiting for others")).getAllByRole("listitem")).toHaveLength(1);
+    expect(within(group("Waiting")).getAllByRole("listitem")).toHaveLength(1);
     expect(screen.queryByRole("region", { name: "Handed over" })).toBeNull();
 
     // The question: what it is, whose mission, why it waits, who waits and since when.
@@ -126,7 +126,7 @@ describe("Orbit Today", () => {
     api().on("GET", "/api/today", () => todayBoard([orbitItem(), LEAD_REVIEW], { waitingForYou: [{ name: "Lan", employeeId: LAN, items: 2 }] }));
     const { go } = open();
     expect(await screen.findByRole("heading", { name: "1 thing needs you" })).toBeInTheDocument();
-    const review = within(group("Waiting for others"));
+    const review = within(group("Waiting"));
     expect(review.getByRole("listitem")).toHaveTextContent("Lan waits for this · Mai's move");
     expect(review.getByRole("listitem")).toHaveTextContent("Waiting for resources");
     await userEvent.click(review.getByRole("link", { name: "First decide: Which market comes first?" }));
@@ -323,7 +323,7 @@ describe("how much of it was read", () => {
       });
     open();
     await userEvent.click(await screen.findByRole("button", { name: "Read now" }));
-    expect(await screen.findByRole("button", { name: "Reading…" })).toBeDisabled();
+    expect(await screen.findByRole("button", { name: "Reading…" })).toHaveAttribute("aria-disabled", "true");
     expect(screen.getByText("Azure DevOps: Sign in again.")).toBeInTheDocument();
     expect(a.calls.filter((c) => c.method === "POST").map((c) => [c.path, c.body])).toEqual([["/api/today/sync", {}]]);
     state = "completed";
@@ -339,10 +339,23 @@ describe("how much of it was read", () => {
     expect(screen.getByText("Everything you watch is up to date, and nothing in Orbit needs a decision.")).toBeInTheDocument();
   });
 
+  test("its header says when the page was read by the person's own clock, whatever zone the browser is in", async () => {
+    let timezone = "Asia/Ho_Chi_Minh";
+    api().on("GET", "/api/today", () => todayBoard([todayItem()], { timezone }));
+    open();
+    const said = () => screen.getByText(/^Data as of/).textContent!.replace(/\s+/g, " ");
+    // The same moment, 09:30 UTC, in two places.
+    await screen.findByText(/^Data as of/);
+    expect(said()).toContain("4:30 PM");
+    timezone = "America/New_York";
+    changed(["today"]);
+    await waitFor(() => expect(said()).toContain("4:30 AM"));
+  });
+
   test("before anything is set up it says what to do first, and what a company would add -- and makes none", async () => {
     const nothing = todayCoverage({ sources: 0, updated: 0, complete: false, lastReadAt: null });
     let connections = 0;
-    const a = api().on("GET", "/api/today", () => todayBoard([], { coverage: nothing, setup: { company: false, connections } }));
+    const a = api().on("GET", "/api/today", () => todayBoard([], { coverage: nothing, setup: { company: false, connections, day: false } }));
     const { go } = open();
     expect(await screen.findByText("Connect where your work is")).toBeInTheDocument();
     expect(screen.getByRole("link", { name: "Open Connections" })).toHaveAttribute("href", "#/?settings=connections");

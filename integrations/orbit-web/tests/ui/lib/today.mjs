@@ -1,18 +1,33 @@
 // A PERSON'S OWN DAY, for the UI evidence (0.9.0): Ann, who runs a small company of her own on the same installation, and
 // whose work is in three repositories, two projects and Orbit itself. She signs in at both providers through the pages'
 // own routes and chooses what is watched -- one repository paused, one project she can no longer read, one repository whose
-// last reading got no answer -- so her day is never quite complete, and the page has to say so.
+// last readings got no answer -- so her day is never quite complete, and the page has to say so.
 //
 // What is hers: an overdue issue that changed since she looked at it, an issue with a milestone, two reviews asked of her
 // at GitHub and one in Azure Repos, a work item due today, a question an employee stopped at, and a result that waits for
-// her. What ended: an issue that was closed, and a review she gave. Nothing here writes a row: the work is made in the
-// providers' fakes and by the scripted employees, and Orbit finds it by its own readings.
+// her. What ended: an issue that was closed, and a review she gave.
+//
+// What she planned with it: the payments first, an hour tomorrow for one review and half an hour that runs into it for
+// another, one put off until ten minutes ago, one that waits for somebody. Her briefing is made each day at the hour it is
+// now where she is: yesterday's was her first, today's says what happened since. The clock she lives by is set back for
+// what was before, and is this machine's again at the end.
+//
+// Nothing here writes a row: the work is made in the providers' fakes and by the scripted employees, and Orbit finds it by
+// its own readings, and tells what is due by its own rounds.
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { handIn, ok, Org } from "./org.mjs";
 
-const DAY_MS = 86_400_000;
-const inDays = (n) => new Date(Date.now() + n * DAY_MS).toISOString().slice(0, 10);
+const MINUTE = 60_000;
+const DAY = 1_440 * MINUTE;
+const ZONE = "Asia/Ho_Chi_Minh";
+
+// The day and the hour it is where she is, at an instant.
+const inHers = (at) => {
+  const p = Object.fromEntries(new Intl.DateTimeFormat("en-CA", { timeZone: ZONE, year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).formatToParts(at).map((x) => [x.type, x.value]));
+  return { day: `${p.year}-${p.month}-${p.day}`, time: `${p.hour}:${p.minute}` };
+};
+const inDays = (n) => inHers(Date.now() + n * DAY).day;
 const milestone = (title, days) => ({ title, dueOn: `${inDays(days)}T08:00:00Z` });
 
 async function signIn(ctx, b, provider, enter) {
@@ -34,7 +49,7 @@ async function seedCompany(ctx, b) {
   org.on("[day-pricing]", (t) => t.call("ask_question", { question: "The market summary names two price points, 19 and 29 a month. Which one do we enter with?" }));
   org.on("[day-vendors]", (t) => handIn(t, "vendors.md", "Three payment providers compared"));
   const pricing = await org.mission("Price the starter plan", "[day-pricing] Propose a price for the starter plan.", { kind: "employee", name: "Lan" });
-  const vendors = await org.mission("Compare the payment providers", "[day-vendors] Compare the three payment providers we could use.", { kind: "employee", name: "Khoa" }, "vendors.md", new Date(Date.now() + DAY_MS).toISOString());
+  const vendors = await org.mission("Compare the payment providers", "[day-vendors] Compare the three payment providers we could use.", { kind: "employee", name: "Khoa" }, "vendors.md", new Date(Date.now() + DAY).toISOString());
   const state = (id) => async () => (await org.missionDetail(id)).assignments[0].state;
   await ctx.eventually(state(pricing), (s) => s === "BLOCKED", 30_000);
   await ctx.eventually(state(vendors), (s) => s === "AWAITING_ACCEPTANCE", 30_000);
@@ -68,55 +83,116 @@ function seedAzure(azure) {
   return { ann, people };
 }
 
+// Her side of it, as the pages do it.
+class HerDay {
+  constructor(ctx, b) {
+    Object.assign(this, { ctx, b });
+  }
+
+  // It is this many minutes before now, for her.
+  before(minutes) {
+    this.ctx.clock.ahead = -minutes * MINUTE;
+  }
+
+  board = async () => ok(await this.b.get("/api/today"), "today");
+  over = () => this.ctx.eventually(async () => ok(await this.b.get("/api/today/sync-runs"), "readings").runs, (runs) => runs.length > 0 && runs.every((r) => !["queued", "running"].includes(r.state)), 30_000);
+
+  async choose(connectionId, scopes) {
+    const { sources } = ok(await this.b.send("POST", "/api/today/sources", { connectionId, scopes }), "choose sources");
+    await this.over();
+    return sources;
+  }
+
+  async read(asked = {}) {
+    ok(await this.b.send("POST", "/api/today/sync", asked), "read now");
+    await this.over();
+  }
+
+  async prefer(change) {
+    const { version, ...now } = ok(await this.b.get("/api/today/preferences"), "preferences");
+    // What the server says beside them is not hers to send back.
+    for (const said of ["saved", "nextBriefing", "updatedAt"]) delete now[said];
+    ok(await this.b.send("PUT", "/api/today/preferences", { ...now, ...change }, { "if-match": `"${version}"` }), "how her day runs");
+  }
+
+  async named(title) {
+    const { groups } = await this.board();
+    const found = Object.values(groups).flatMap((g) => g.items).find((i) => i.title === title);
+    assert.ok(found, `"${title}" is on her list`);
+    return found;
+  }
+
+  async plan(title, change) {
+    const { key, plan } = await this.named(title);
+    ok(await this.b.send("PATCH", `/api/today/items/${encodeURIComponent(key)}/plan`, change, { "if-match": `"${plan.version}"` }), `plan "${title}"`);
+  }
+}
+
 export async function seedToday(ctx) {
   const { github, azure } = ctx;
+  const now = Date.now();
   const b = await ctx.h.as("ann", { fullName: "Ann Nguyen" });
-  await seedCompany(ctx, b);
+  const her = new HerDay(ctx, b);
+  // Three days ago it was given to her.
+  her.before(4_320);
   const hers = seedGitHub(github);
   const atWork = seedAzure(azure);
 
-  const choose = async (connectionId, scopes) => ok(await b.send("POST", "/api/today/sources", { connectionId, scopes }), "choose sources").sources;
-  const over = () => ctx.eventually(async () => ok(await b.get("/api/today/sync-runs"), "readings").runs, (runs) => runs.length > 0 && runs.every((r) => !["queued", "running"].includes(r.state)), 30_000);
-  const read = async (asked = {}) => {
-    ok(await b.send("POST", "/api/today/sync", asked), "read now");
-    await over();
-  };
+  // Yesterday, half an hour before her first briefing: what is watched at GitHub, one repository of it paused.
+  her.before(1_470);
+  await her.prefer({ timezone: ZONE, workDays: [1, 2, 3, 4, 5, 6, 7], briefingAt: inHers(now).time, quietHours: null });
   const hub = await signIn(ctx, b, "github", (code) => github.approve(code, hers.ann));
   const repository = (name) => ({ kind: "github_repository", organization: "kite-commerce", project: null, name, scopeKey: null });
-  const watched = await choose(hub.id, ["storefront", "pricing-service", "warehouse-sync"].map(repository));
-  await over();
-  const paused = watched.find((s) => s.name === "warehouse-sync");
-  const now = ok(await b.get("/api/today/sources"), "sources").find((s) => s.id === paused.id);
-  ok(await b.send("POST", `/api/today/sources/${now.id}/pause`, undefined, { "if-match": `"${now.version}"` }), "pause");
+  const watched = await her.choose(hub.id, ["storefront", "pricing-service", "warehouse-sync"].map(repository));
+  const paused = ok(await b.get("/api/today/sources"), "sources").find((s) => s.id === watched.find((w) => w.name === "warehouse-sync").id);
+  ok(await b.send("POST", `/api/today/sources/${paused.id}/pause`, undefined, { "if-match": `"${paused.version}"` }), "pause");
+  her.before(1_439);
+  await ctx.minute();
 
   // She looked at the overdue issue, and then its date moved; the banner was closed, and she gave her review.
-  const items = ok(await b.get("/api/today"), "today").groups.today.items;
-  const late = items.find((i) => i.title === "The invoice cuts a long address");
+  const late = await her.named("The invoice cuts a long address");
   const at = `/api/today/items/${encodeURIComponent(late.key)}`;
   ok(await b.send("POST", `${at}/seen`, { upTo: ok(await b.get(at), "one thing").upTo }), "seen");
+  her.before(60);
   github.work.edit(hers.address, { title: "The invoice cuts a long address on every template", milestone: milestone("December release", -1) });
   github.work.close(hers.banner);
   github.work.review(hers.cache, hers.ann);
-  await read({ connectionId: hub.id });
+  await her.read({ connectionId: hub.id });
+  const back = inHers(now - 10 * MINUTE);
+  await her.plan("Keep the discount with the cart", { snooze: { day: back.day, time: back.time } });
+  await her.plan("Checkout loses the discount when the cart changes", { waitingOn: "the payments provider" });
 
   const ops = await signIn(ctx, b, "azure_devops", (code) => azure.approve(code, atWork.ann));
-  await choose(ops.id, [
+  await her.choose(ops.id, [
     { kind: "azure_project", organization: "kite-commerce", project: null, name: "Order platform", scopeKey: null },
     { kind: "azure_repository", organization: "kite-commerce", project: "Order platform", name: "order-api", scopeKey: null },
     { kind: "azure_project", organization: "kite-commerce", project: null, name: "People portal", scopeKey: null },
   ]);
-  await over();
+  await her.plan("Reconcile yesterday's payments", { pinned: true });
+  await her.plan("Retry a payment once, and only once", { slot: { day: inDays(1), from: "09:00", until: "10:00" } });
+  await her.plan("Round prices the way the invoice does", { slot: { day: inDays(1), from: "09:30", until: "10:00" } });
+
+  // Now: her company's work, one more reading, and what is due at this minute -- what she put off is hers again, and the
+  // day's briefing is made.
+  her.before(0);
+  await seedCompany(ctx, b);
+  await her.read();
+  await ctx.minute();
+
+  // And since: a project that is no longer hers to read, and a repository about which GitHub gives no answer any more.
   atWork.people.readers = new Set();
   ok(await b.send("POST", `/api/today/connections/${ops.id}/check`), "check");
+  await her.over();
+  github.fault(/repos\/kite-commerce\/pricing-service\/pulls/, "drop", 1_000);
+  await her.read({ connectionId: hub.id });
 
-  // One more reading at GitHub ends with no answer about one repository.
-  await over();
-  github.fault(/repos\/kite-commerce\/pricing-service\/pulls/, "drop", 1);
-  await read({ connectionId: hub.id });
-
-  const board = ok(await b.get("/api/today"), "today");
+  const board = await her.board();
   const count = (g) => board.counts[g];
-  assert.deepEqual([count("decide"), count("today"), count("done")], [2, 6, 2], "her day is what the evidence says it is");
+  assert.deepEqual([count("decide"), count("today"), count("waiting"), count("done")], [2, 5, 1, 2], "her day is what the evidence says it is");
   assert.equal(board.coverage.complete, false);
-  return { username: "ann", item: late.key, question: board.groups.decide.items.find((i) => i.type === "information").key };
+  const { reminders, briefing } = ok(await b.get("/api/today/reminders"), "reminders");
+  assert.ok(reminders.some((r) => r.kind === "snooze"), "she is told that what she put off is hers again");
+  const { briefings } = ok(await b.get("/api/today/briefings"), "briefings");
+  assert.deepEqual([briefings.length, briefings.map((x) => x.first), briefing.period], [2, [false, true], briefings[0].period], "one briefing a day, and today's is not read yet");
+  return { username: "ann", item: late.key, question: board.groups.decide.items.find((i) => i.type === "information").key, briefing: `briefing:${briefing.period}` };
 }

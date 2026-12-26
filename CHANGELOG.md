@@ -37,6 +37,19 @@ at start and left exactly as it is, with how to back up and start afresh.
   provider's own page, Needs me, Governance. Filters stay in the address, each thing has an address of its own with what
   changed since you last looked, and an empty list is never called a finished day while something could not be read. It
   works with no company and no AI (`GET /api/today`, `/api/today/items`, `/api/today/items/:key`, `POST …/seen`).
+- **Your own plan.** Pin what comes first and order it, set some of a day aside for a thing, put it off until an hour, a
+  time or your next working day, or say whom you wait for. It is yours alone: no due date moves at a provider, nothing is
+  booked elsewhere, two times that run into each other are said, and a decision you put off is still asked for in Needs
+  me (`PATCH /api/today/items/:key/plan`, `PUT /api/today/pins`).
+- **A briefing for each working day.** Once you turn it on (**Settings → Today**), the server makes one at your hour, with
+  no browser open and no AI: how things stand the first time; later what became yours, what changed and what ended since
+  the one before, what is overdue, due, waiting for a review or not moving, which sources could not be read, and the
+  three things that came first, with why. A source that was away loses no news; after a stopped server only the newest is
+  made; another hour or zone repeats nothing (`/api/today/briefings`).
+- **Reminders that hold.** A time you chose, a due date that is near or past, a review that waits longer than you said and
+  a change that matters are told in Orbit Web, once, by however many servers run. Each is looked at again at its provider
+  first: what was closed at 13:20 is not told at 13:30, and what could not be checked is said to be so. Orbit's own keep
+  to your working days and quiet hours. Nothing is mailed or posted (`/api/today/reminders`).
 - **Seven new policy actions.** Reading Today, managing its sources, changing a personal plan and handing work over are a
   person's alone. Discovering work, preparing the CEO's daily plan and preparing a review draft may also run as Orbit's
   own background work, never as an agent or an outside system.

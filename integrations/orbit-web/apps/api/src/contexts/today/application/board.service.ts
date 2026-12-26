@@ -14,19 +14,19 @@ import {
   TODAY_GROUPS,
   TODAY_LIST_LIMITS,
   TODAY_ORIGINS,
+  TODAY_PLAN_LIMITS,
   TODAY_TIERS,
   type TodayBoard,
   type TodayCoverage,
   type TodayFilter,
   type TodayFilterChoices,
-  type TodayHistoryEntry,
   type TodayItemDetail,
   type TodayItemPage,
   type TodayItemView,
   type TodayPage,
   type TodayPreferences,
-  type TodayProvider,
   type TodaySeen,
+  type TodaySourceBehind,
   type TodaySourceStanding,
 } from "@orbit-web/contracts";
 import { accepted } from "../../../common/errors.js";
@@ -35,25 +35,29 @@ import { CLOCK, type Clock } from "../../shared/application/clock.js";
 import { assertPerson, OfficeGovernance, type Actor } from "../../shared/application/commands.js";
 import { instantOf, invalid, missing } from "../../shared/domain.js";
 import { Outbox } from "../../shared/infrastructure/outbox.js";
-import { dayAtProvider } from "../domain/due.js";
+import { inDays } from "../domain/due.js";
 import { itemIdOf, ofItem, ofOrbitWork, type Entry } from "../domain/entry.js";
 import { orbitKeyOf } from "../domain/orbit-work.js";
-import { isTheirs, momentOf, passes, placed, type Moment, type Placed } from "../domain/ranking.js";
+import { agendaOf, planned } from "../domain/plan.js";
+import { byRank, isTheirs, momentOf, passes, placed, type Moment, type Placed } from "../domain/ranking.js";
 import { sourceTitle } from "../domain/scopes.js";
 import { proves, standingOf } from "../domain/showing.js";
 import { TodayBoardReader, type ItemRecord } from "../infrastructure/board.reader.js";
+import { summaryOf, TodayBriefingRepository } from "../infrastructure/briefings.repository.js";
 import { TodayConnectionRepository } from "../infrastructure/connections.repository.js";
 import { TodayPlanRepository } from "../infrastructure/plans.repository.js";
 import { TodayPreferencesRepository } from "../infrastructure/preferences.repository.js";
+import { TodayReminderRepository } from "../infrastructure/reminders.repository.js";
 import { TodaySourceRepository, type TodaySource } from "../infrastructure/sources.repository.js";
 import { OrbitWorkReader } from "./orbit-work.js";
 
 const DAY = 86_400_000;
 const RESOURCE = "today:items";
 const ITEM = "The item";
+const EVER = new Date(0).toISOString();
 const iso = (ms: number): string => new Date(ms).toISOString();
 
-interface WatchedSource extends TodaySource {
+export interface WatchedSource extends TodaySource {
   standing: TodaySourceStanding;
   // What it found may be shown.
   proven: boolean;
@@ -102,6 +106,8 @@ export class TodayBoardService {
     @Inject(TodaySourceRepository) private readonly sources: TodaySourceRepository,
     @Inject(TodayBoardReader) private readonly kept: TodayBoardReader,
     @Inject(TodayPlanRepository) private readonly plans: TodayPlanRepository,
+    @Inject(TodayReminderRepository) private readonly reminders: TodayReminderRepository,
+    @Inject(TodayBriefingRepository) private readonly briefings: TodayBriefingRepository,
     @Inject(OrbitWorkReader) private readonly own: OrbitWorkReader,
     @Inject(OfficeGovernance) private readonly governance: OfficeGovernance,
     @Inject(Outbox) private readonly outbox: Outbox,
@@ -121,6 +127,7 @@ export class TodayBoardService {
       const pages = TODAY_GROUPS.map((g) => pageOf(asked.filter((e) => e.group === g), limit, now));
       const looks = await this.kept.looks(orbitId, pages.flatMap((p) => p.entries.flatMap((e) => e.itemId ?? [])));
       const theirs = list.entries.filter(isTheirs);
+      const briefing = await this.briefings.newest(orbitId);
       return {
         day: list.moment.day,
         timezone: list.moment.timezone,
@@ -129,9 +136,12 @@ export class TodayBoardService {
         needsYou: theirs.length,
         pressing: byName(TODAY_TIERS, (t) => theirs.filter((e) => e.tier === t).length),
         waitingForYou: whoWaits(theirs),
+        agenda: agendaOf(list.entries).slice(0, TODAY_PLAN_LIMITS.agenda),
+        pins: pinnedOn(list),
+        briefing: briefing === null ? null : summaryOf(briefing),
         choices: choicesOf(list, filter),
         coverage: await this.coverage(orbitId, list),
-        setup: { company: await this.kept.company(orbitId), connections: (await this.connections.live(orbitId)).length },
+        setup: { company: await this.kept.company(orbitId), connections: (await this.connections.live(orbitId)).length, day: (await this.preferences.get(orbitId)) !== null },
         asOf: iso(now),
       };
     });
@@ -145,7 +155,7 @@ export class TodayBoardService {
       const now = this.clock.now().getTime();
       const cursor = query.cursor === null ? null : readCursor(query.cursor, now);
       const at = cursor?.at ?? now;
-      const { entries } = await this.list(orbitId, now, at);
+      const { entries } = await this.list(orbitId, now, { at });
       const asked = entries.filter((e) => passes(e, query.filter) && (query.group === null || e.group === query.group));
       const page = pageOf(cursor === null ? asked : asked.filter((e) => e.order > cursor.after), query.limit, at);
       const looks = await this.kept.looks(orbitId, page.entries.flatMap((e) => e.itemId ?? []));
@@ -164,7 +174,7 @@ export class TodayBoardService {
     });
   }
 
-  // The person has seen what happened to an item up to there.
+  // The person has seen what happened to an item up to there; what they were reminded of about it, they know now.
   async seen(actor: Actor, key: string, body: unknown): Promise<TodaySeen> {
     const { upTo } = accepted(checkTodaySeen(body));
     const orbitId = await this.reading(actor);
@@ -173,7 +183,8 @@ export class TodayBoardService {
     return this.db.tx(async () => {
       const at = this.clock.now().getTime();
       if ((await this.found(orbitId, itemId, at)) === null) throw missing(ITEM);
-      if (await this.plans.seen(orbitId, itemId, upTo, iso(at))) await this.outbox.touched(orbitId, ["today"]);
+      const [moved, told] = [await this.plans.seen(orbitId, itemId, upTo, iso(at)), await this.reminders.readOf(orbitId, key, iso(at))];
+      if (moved || told > 0) await this.outbox.touched(orbitId, ["today"]);
       const look = (await this.kept.looks(orbitId, [itemId])).get(itemId);
       return { upTo: look?.readSeq ?? 0, lookedAt: look?.at ?? iso(at) };
     });
@@ -187,17 +198,42 @@ export class TodayBoardService {
 
   // ---- the list ---------------------------------------------------------------------------------------------------------
 
-  // Everything on an account's list, in order. `now` decides what may be shown; `at`, where each stands.
-  async list(orbitId: string, now: number, at: number = now): Promise<TodayList> {
+  // Everything on an account's list, in order. `now` decides what may be shown; `at`, where each stands; `doneSince`, how
+  // far back what ended goes (at least TODAY_DONE_DAYS).
+  async list(orbitId: string, now: number, { at = now, doneSince = at }: { at?: number; doneSince?: number } = {}): Promise<TodayList> {
     const preferences = await this.preferences.inEffect(orbitId);
     const sources = await this.watched(orbitId, preferences.syncMinutes, now);
-    const since = iso(at - TODAY_DONE_DAYS * DAY);
+    const since = iso(Math.min(doneSince, at - TODAY_DONE_DAYS * DAY));
     const items = await this.withMissions(orbitId, await this.kept.items(orbitId, provenIds(sources), since));
     const { work, more } = await this.own.waiting(orbitId);
     const own = [...work, ...(await this.own.settled(orbitId, since))];
     const moment = momentOf(preferences, at);
     const entries: Entry[] = [...items.map((i) => ofItem(i.found, preferences.timezone)), ...ofOrbitWork(own, preferences.timezone)];
-    return { entries: placed(entries, moment), moment, preferences, sources, cut: more };
+    return { entries: await this.placed(orbitId, entries, moment), moment, preferences, sources, cut: more };
+  }
+
+  // Each in its place, with what the person planned for it.
+  private async placed(orbitId: string, entries: readonly Entry[], moment: Moment): Promise<Placed[]> {
+    return placed(planned(entries, await this.plans.all(orbitId), moment.now), moment);
+  }
+
+  // These items, also those that ended before a list goes back to: as far as they may be shown now.
+  async older(orbitId: string, { sources, preferences, moment }: TodayList, itemIds: readonly string[]): Promise<Placed[]> {
+    const items = await this.withMissions(orbitId, await this.kept.items(orbitId, provenIds(sources), EVER, itemIds));
+    return this.placed(orbitId, items.map((i) => ofItem(i.found, preferences.timezone)), moment);
+  }
+
+  // What these keys name, as it is now: only what may be shown of them.
+  async views(orbitId: string, list: TodayList, keys: readonly string[]): Promise<Map<string, TodayItemView>> {
+    const on = new Map(list.entries.map((e) => [e.view.key, e]));
+    const entries = [...keys.flatMap((k) => on.get(k) ?? []), ...(await this.older(orbitId, list, keys.flatMap((k) => (on.has(k) ? [] : (itemIdOf(k) ?? [])))))];
+    const looks = await this.kept.looks(orbitId, entries.flatMap((e) => e.itemId ?? []));
+    return new Map(entries.map((e) => [e.view.key, viewOf(e, looks)]));
+  }
+
+  // What the account watches, each with how it stands now.
+  async watching(orbitId: string): Promise<WatchedSource[]> {
+    return this.watched(orbitId, (await this.preferences.inEffect(orbitId)).syncMinutes, this.clock.now().getTime());
   }
 
   private async watched(orbitId: string, usualMinutes: number, now: number): Promise<WatchedSource[]> {
@@ -213,7 +249,7 @@ export class TodayBoardService {
     return records.map((r) => ({ ...r, found: { ...r.found, mission: missions.get(r.found.id) ?? null } }));
   }
 
-  private async coverage(orbitId: string, { sources, preferences, cut }: TodayList): Promise<TodayCoverage> {
+  async coverage(orbitId: string, { sources, preferences, cut }: TodayList): Promise<TodayCoverage> {
     const paused = sources.filter((s) => s.standing === "paused").length;
     const behind = sources.filter((s) => !["paused", "updated"].includes(s.standing)).sort((a, b) => PRESSING.indexOf(a.standing) - PRESSING.indexOf(b.standing));
     const wanted = sources.length - paused;
@@ -222,7 +258,7 @@ export class TodayBoardService {
     return {
       sources: wanted,
       updated: wanted - behind.length,
-      behind: behind.slice(0, TODAY_LIST_LIMITS.behind).map(({ view: v, standing }) => ({ sourceId: v.id, connectionId: v.connectionId, provider: v.provider, title: sourceTitle(v), standing, trouble: v.trouble, lastSuccessAt: v.lastSuccessAt })),
+      behind: behind.slice(0, TODAY_LIST_LIMITS.behind).map(behindOf),
       paused,
       readingOn: preferences.discoveryOn,
       hidden,
@@ -236,7 +272,7 @@ export class TodayBoardService {
   private async found(orbitId: string, itemId: string, now: number): Promise<{ record: ItemRecord; preferences: TodayPreferences; sources: WatchedSource[] } | null> {
     const preferences = await this.preferences.inEffect(orbitId);
     const sources = await this.watched(orbitId, preferences.syncMinutes, now);
-    const [record] = await this.withMissions(orbitId, await this.kept.items(orbitId, provenIds(sources), iso(now - TODAY_DONE_DAYS * DAY), itemId));
+    const [record] = await this.withMissions(orbitId, await this.kept.items(orbitId, provenIds(sources), iso(now - TODAY_DONE_DAYS * DAY), [itemId]));
     return record === undefined ? null : { record, preferences, sources };
   }
 
@@ -247,9 +283,12 @@ export class TodayBoardService {
     const looks = await this.kept.looks(orbitId, [itemId]);
     const look = looks.get(itemId);
     const history = await this.kept.history(orbitId, itemId, look?.readSeq ?? 0, TODAY_LIST_LIMITS.history);
-    const [entry] = placed([ofItem(record.found, preferences.timezone)], momentOf(preferences, now));
+    const moment = momentOf(preferences, now);
+    const [entry] = await this.placed(orbitId, [ofItem(record.found, preferences.timezone)], moment);
     return {
       item: viewOf(entry as Placed, looks),
+      day: moment.day,
+      timezone: moment.timezone,
       baseRef: record.baseRef,
       headSha: record.headSha,
       fork: record.fork,
@@ -269,20 +308,20 @@ export class TodayBoardService {
     if (orbitKeyOf(key) === null) throw missing(ITEM);
     const preferences = await this.preferences.inEffect(orbitId);
     const own = [...(await this.own.waiting(orbitId)).work, ...(await this.own.settled(orbitId, iso(now - TODAY_DONE_DAYS * DAY)))];
-    const entry = placed(ofOrbitWork(own, preferences.timezone), momentOf(preferences, now)).find((e) => e.view.key === key);
+    const moment = momentOf(preferences, now);
+    const entry = (await this.placed(orbitId, ofOrbitWork(own, preferences.timezone), moment)).find((e) => e.view.key === key);
     if (entry === undefined) throw missing(ITEM);
-    return { item: viewOf(entry, new Map()), baseRef: null, headSha: null, fork: false, createdAt: null, foundIn: [], rounds: [], history: [], upTo: 0, lookedAt: null, links: [], asOf: iso(now) };
+    return { item: viewOf(entry, new Map()), day: moment.day, timezone: moment.timezone, baseRef: null, headSha: null, fork: false, createdAt: null, foundIn: [], rounds: [], history: [], upTo: 0, lookedAt: null, links: [], asOf: iso(now) };
   }
 }
+
+// All that is pinned and not over, as the person ordered it.
+export const pinnedOn = (list: TodayList): string[] => list.entries.filter((e) => e.view.done === null && e.view.plan.pinned).sort(byRank).map((e) => e.view.key);
 
 // What keeps a source from being up to date, what needs a person first.
 const PRESSING: readonly TodaySourceStanding[] = ["signed_out", "access_lost", "unconfirmed", "failing", "late", "reading"];
 
-// A date it was due, in its history as on the list: the day it is.
-function inDays(e: TodayHistoryEntry, provider: TodayProvider, timezone: string): TodayHistoryEntry {
-  if (e.type !== "due") return e;
-  return { ...e, detail: Object.fromEntries(Object.entries(e.detail).map(([k, v]) => [k, typeof v === "string" ? dayAtProvider(provider, v, timezone) : v])) };
-}
+export const behindOf = ({ view: v, standing }: WatchedSource): TodaySourceBehind => ({ sourceId: v.id, connectionId: v.connectionId, provider: v.provider, title: sourceTitle(v), standing, trouble: v.trouble, lastSuccessAt: v.lastSuccessAt });
 
 const provenIds = (sources: readonly WatchedSource[]): string[] => sources.filter((s) => s.proven).map((s) => s.view.id);
 

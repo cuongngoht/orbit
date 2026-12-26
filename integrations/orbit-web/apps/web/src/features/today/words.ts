@@ -1,5 +1,6 @@
 // THE WORDS ORBIT TODAY IS SAID IN (0.9.0), wherever a page shows it. What Orbit does not know is not said: a time it was
-// given is that time, one it only noticed is "noticed", and a thing found already there was "first seen".
+// given is that time, one it only noticed is "noticed", and a thing found already there was "first seen". A time of day is
+// said by the person's own clock, whatever zone the browser is in.
 import type { BadgeProps } from "@fluentui/react-components";
 import {
   INBOX_KIND_TEXT,
@@ -7,16 +8,22 @@ import {
   type MissionState,
   type RepositorySource,
   type ReviewStatusCode,
+  type TodayBriefingSection,
+  type TodayChange,
+  type TodayClock,
   type TodayConnectionState,
   type TodayDue,
   type TodayGroup,
-  type TodayHistoryEntry,
   type TodayItemView,
   type TodayOrigin,
+  type TodayPlan,
   type TodayProvider,
   type TodayReason,
+  type TodayReminderKind,
+  type TodayReminderView,
   type TodayRoundEnding,
   type TodaySince,
+  type TodaySlot,
   type TodaySourceKind,
   type TodaySourceState,
   type TodayTier,
@@ -62,14 +69,54 @@ export const REASON: Readonly<Record<TodayReason, MessageKey>> = {
 
 // ---- days and times ---------------------------------------------------------------------------------------------------
 
+// The moment a page is read at, by the person's own clock.
+export interface Moment extends TodayClock {
+  now: string;
+}
+
+const MINUTE = 60_000;
+const DAY = 86_400_000;
+
 // A day of the calendar (YYYY-MM-DD) as a person writes it: the same day wherever the browser is.
 const noon = (day: string): Date => new Date(`${day}T12:00:00Z`);
 export const calendarDay = (day: string): string => noon(day).toLocaleDateString(undefined, { dateStyle: "medium", timeZone: "UTC" });
 export const longDay = (day: string): string => noon(day).toLocaleDateString(undefined, { weekday: "long", day: "numeric", month: "long", timeZone: "UTC" });
-const clock = (at: string): string => new Date(at).toLocaleTimeString(undefined, { timeStyle: "short" });
+// A day of the week, by its number (1 Monday to 7 Sunday).
+export const weekday = (n: number): string => new Date(Date.UTC(2024, 0, n)).toLocaleDateString(undefined, { weekday: "long", timeZone: "UTC" });
+const shortDay = (day: string): string => noon(day).toLocaleDateString(undefined, { weekday: "short", day: "numeric", month: "short", timeZone: "UTC" });
+export const daysLater = (day: string, n: number): string => new Date(noon(day).getTime() + n * DAY).toISOString().slice(0, 10);
+const daysBetween = (from: string, to: string): number => Math.round((noon(to).getTime() - noon(from).getTime()) / DAY);
 
-const MINUTE = 60_000;
-const DAY = 86_400_000;
+// An instant by a clock of that zone; by the browser's own, when it does not know the zone.
+function inZone<V>(timezone: string, of: (timeZone: string | undefined) => V): V {
+  try {
+    return of(timezone);
+  } catch {
+    return of(undefined);
+  }
+}
+const clock = (at: string, timezone: string): string => inZone(timezone, (timeZone) => new Date(at).toLocaleTimeString(undefined, { timeStyle: "short", timeZone }));
+export const exactly = (at: string, timezone: string): string => inZone(timezone, (timeZone) => new Date(at).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short", timeZone }));
+
+// The day and the time of day an instant is there, as an input takes them (YYYY-MM-DD, HH:MM).
+export function localIn(at: string, timezone: string): { day: string; time: string } {
+  const how: Intl.DateTimeFormatOptions = { year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", hourCycle: "h23" };
+  const parts = inZone(timezone, (timeZone) => new Intl.DateTimeFormat("en-US", { ...how, timeZone }).formatToParts(new Date(at)));
+  const of = (type: Intl.DateTimeFormatPartTypes): string => parts.find((p) => p.type === type)?.value ?? "";
+  return { day: `${of("year")}-${of("month")}-${of("day")}`, time: `${of("hour")}:${of("minute")}` };
+}
+
+export const momentIn = (now: string, timezone: string): Moment => ({ now, timezone, day: localIn(now, timezone).day });
+
+// A time as a person names it from the day they are in: today's by its hour alone, any other with its day.
+function onDay(day: string, time: string, m: Moment, t: T): string {
+  const days = daysBetween(m.day, day);
+  if (days === 0) return time;
+  if (days === 1) return t("today.at.tomorrow", { time });
+  return days === -1 ? t("today.at.yesterday", { time }) : t("today.at.day", { day: shortDay(day), time });
+}
+export const momentText = (at: string, m: Moment, t: T): string => onDay(localIn(at, m.timezone).day, clock(at, m.timezone), m, t);
+export const slotText = ({ start, end }: TodaySlot, m: Moment, t: T): string => onDay(localIn(start, m.timezone).day, `${clock(start, m.timezone)}–${clock(end, m.timezone)}`, m, t);
 
 // How long before `now` something was.
 export function ago(at: string, now: string, t: T): string {
@@ -82,23 +129,25 @@ export function ago(at: string, now: string, t: T): string {
   return t(days === 1 ? "today.ago.day" : "today.ago.days", { n: days });
 }
 
-// When something is due, against the person's day (null: not known here), with what gives it the date.
-export function dueText(due: TodayDue, today: string | null, t: T): string {
-  const said = dueAgainst(due, today === null ? null : Math.round((noon(due.day).getTime() - noon(today).getTime()) / DAY), t);
+// When something is due, from where the person is (null: only the day it is), with what gives it the date.
+export function dueText(due: TodayDue, m: Moment | null, t: T): string {
+  const said = m === null ? t("today.due.day", { day: calendarDay(due.day) }) : dueFrom(due, m, t);
   return due.from === null ? said : t("today.due.from", { due: said, from: due.from });
 }
 
-function dueAgainst(due: TodayDue, days: number | null, t: T): string {
-  if (days === 0) return due.at === null ? t("today.due.today") : t("today.due.todayAt", { time: clock(due.at) });
+function dueFrom(due: TodayDue, m: Moment, t: T): string {
+  const days = daysBetween(m.day, due.day);
+  if (days === 0 && due.at !== null) return t(Date.parse(due.at) <= Date.parse(m.now) ? "today.due.todayPast" : "today.due.todayAt", { time: clock(due.at, m.timezone) });
+  if (days === 0) return t("today.due.today");
   if (days === 1) return t("today.due.tomorrow");
   if (days === -1) return t("today.due.yesterday");
-  return t(days !== null && days < 0 ? "today.due.past" : "today.due.day", { day: calendarDay(due.day) });
+  return t(days < 0 ? "today.due.past" : "today.due.day", { day: calendarDay(due.day) });
 }
 
 // Until when a thing on the list waits: an approval nobody gave by then is no longer asked.
-export function untilText(i: TodayItemView, today: string | null, t: T): string | null {
+export function untilText(i: TodayItemView, m: Moment | null, t: T): string | null {
   if (i.due === null) return null;
-  const said = dueText(i.due, i.done === null ? today : null, t);
+  const said = dueText(i.due, i.done === null ? m : null, t);
   return i.kind === "approval" ? t("today.due.expires", { due: said }) : said;
 }
 
@@ -110,6 +159,47 @@ export function sinceText(since: TodaySince, reason: TodayReason | null, now: st
   if (reason === null) return t("today.since.opened", when);
   return t(reason === "review_requested" ? "today.since.asked" : "today.since.assigned", when);
 }
+
+// ---- what the person plans, and is told ----------------------------------------------------------------------------------
+
+// What they plan with a thing, a few words each.
+export function planTexts(p: TodayPlan, m: Moment, t: T): string[] {
+  const out: string[] = [];
+  if (p.slot !== null) out.push(t("today.plan.slotIs", { when: slotText(p.slot, m, t) }));
+  if (p.snoozedUntil !== null) out.push(t("today.plan.putOffIs", { when: momentText(p.snoozedUntil, m, t) }));
+  if (p.waitingOn !== null) out.push(t("today.plan.waitingIs", { who: p.waitingOn.who, when: momentText(p.waitingOn.since, m, t) }));
+  return out;
+}
+
+// Why Orbit speaks of it.
+export const REMINDER: Readonly<Record<TodayReminderKind, StateWord>> = {
+  snooze: { key: "today.notices.kind.snooze", color: "brand" },
+  slot: { key: "today.notices.kind.slot", color: "brand" },
+  due_soon: { key: "today.notices.kind.dueSoon", color: "warning" },
+  overdue: { key: "today.notices.kind.overdue", color: "danger" },
+  review_wait: { key: "today.notices.kind.reviewWait", color: "warning" },
+  changed: { key: "today.notices.kind.changed", color: "informative" },
+};
+
+// What it says of it. Of a thing that may not be shown now, only that.
+export function reminderText(r: TodayReminderView, m: Moment, t: T): string {
+  if (r.kind === "changed") return r.change === null ? t("today.notices.changed") : eventText(r.change, t);
+  if (r.kind === "due_soon" || r.kind === "overdue") return r.due === null ? t("today.notices.due") : dueText(r.due, m, t);
+  const when = momentText(r.at ?? r.dueAt, m, t);
+  if (r.kind === "snooze") return t("today.notices.snooze", { when });
+  return t(r.kind === "slot" ? "today.notices.slot" : "today.notices.reviewWait", { when });
+}
+
+export const BRIEFING_SECTION: Readonly<Record<TodayBriefingSection, MessageKey>> = {
+  decide: "today.briefing.section.decide",
+  overdue: "today.briefing.section.overdue",
+  due_today: "today.briefing.section.dueToday",
+  review: "today.briefing.section.review",
+  new: "today.briefing.section.new",
+  changed: "today.briefing.section.changed",
+  done: "today.briefing.section.done",
+  stale: "today.briefing.section.stale",
+};
 
 // ---- where things are, and what they are ---------------------------------------------------------------------------------
 
@@ -176,7 +266,7 @@ function dueEvent(from: unknown, to: unknown, t: T): string {
 const reasonText = (v: unknown, t: T): string => (v === "assigned" || v === "review_requested" ? t(REASON[v]) : "");
 const SHA = 12;
 
-export function eventText(e: TodayHistoryEntry, t: T): string {
+export function eventText(e: TodayChange, t: T): string {
   const { from, to } = e.detail;
   const nobody = t("today.one.nobody");
   switch (e.type) {

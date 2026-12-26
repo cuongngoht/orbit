@@ -15,6 +15,8 @@ import {
   type TodayRoundBasis,
   type TodayRoundEnding,
 } from "./today.js";
+import type { TodayBriefingSummary } from "./today-briefings.js";
+import type { TodayAgendaEntry, TodayPlan } from "./today-plan.js";
 import type { TodayTrouble } from "./today-sources.js";
 import type { Checked } from "./validate.js";
 import { isWorkforceId, type MissionState } from "./workforce.js";
@@ -22,7 +24,7 @@ import { isWorkforceId, type MissionState } from "./workforce.js";
 // WHOSE MOVE IT IS.
 //   decide     a decision inside Orbit that is the person's
 //   today      theirs to do: work and reviews at a provider, and what was delivered to them to read
-//   waiting    somebody else's move, which they wait for
+//   waiting    somebody else's move, which they wait for; and what they put off themselves, until its time comes
 //   delegated  theirs at the provider, with a mission of Orbit's working on it
 //   done       what ended in the last days, and how
 export const TODAY_GROUPS = ["decide", "today", "waiting", "delegated", "done"] as const;
@@ -130,6 +132,8 @@ export interface TodayItemView {
   look: { seen: boolean; changes: number } | null;
   // Something to read and put away: nothing is decided, and nobody waits.
   notice: boolean;
+  // What the person plans with it.
+  plan: TodayPlan;
   // How it ended, once it did: at the provider, or settled inside Orbit -- with the word of whoever settled it (accepted,
   // rejected, answered).
   done: { at: string; how: TodayRoundEnding | "settled"; said: string | null } | null;
@@ -181,9 +185,19 @@ export interface TodaySetup {
   company: boolean;
   // How many providers the person connected an identity of theirs at.
   connections: number;
+  // Whether they said how their day runs (TodayPreferences): until then no briefing is made, and Orbit reminds of nothing
+  // by itself.
+  day: boolean;
 }
 
 // ---- the list -----------------------------------------------------------------------------------------------------------
+
+// The person's own clock as something was read: the day it is for them, and the time zone every time of day is said in --
+// whatever zone the browser that shows it is in.
+export interface TodayClock {
+  day: string;
+  timezone: string;
+}
 
 export interface TodayFilter {
   origin: TodayOrigin | null;
@@ -216,10 +230,7 @@ export interface TodayItemPage extends TodayPage {
   asOf: string;
 }
 
-export interface TodayBoard {
-  // The person's local day.
-  day: string;
-  timezone: string;
+export interface TodayBoard extends TodayClock {
   groups: Record<TodayGroup, TodayPage>;
   // Of everything, whatever the filter: how many each group holds; how many are the person's to do (what was only
   // delivered to them to read is not one), and why those stand where they do; who waits for them, the one with the most
@@ -228,6 +239,12 @@ export interface TodayBoard {
   needsYou: number;
   pressing: Record<TodayTier, number>;
   waitingForYou: (TodayPerson & { items: number })[];
+  // The times set aside that are not over, the next first (at most TODAY_PLAN_LIMITS.agenda).
+  agenda: TodayAgendaEntry[];
+  // All that is pinned, whatever group it is in, as the person ordered it: what a change of that order names whole.
+  pins: string[];
+  // The newest briefing (null: none was made).
+  briefing: TodayBriefingSummary | null;
   choices: TodayFilterChoices;
   coverage: TodayCoverage;
   setup: TodaySetup;
@@ -245,7 +262,8 @@ export interface TodayRoundView {
   ended: TodayRoundEnding | null;
 }
 
-export interface TodayHistoryEntry {
+// Something that happened to an item.
+export interface TodayChange {
   seq: number;
   round: number;
   type: TodayEventType;
@@ -253,11 +271,14 @@ export interface TodayHistoryEntry {
   detail: Record<string, string | number | boolean | null>;
   // When Orbit saw it.
   at: string;
+}
+
+export interface TodayHistoryEntry extends TodayChange {
   // Not seen by the person yet.
   unseen: boolean;
 }
 
-export interface TodayItemDetail {
+export interface TodayItemDetail extends TodayClock {
   item: TodayItemView;
   // Of a pull request: the branch it goes into, its newest commit, whether it comes from a fork.
   baseRef: string | null;

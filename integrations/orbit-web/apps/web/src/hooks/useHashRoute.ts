@@ -6,7 +6,7 @@
 // `?settings=<section>` opens Settings over any of them.
 import { useCallback, useEffect, useState } from "react";
 
-export const SETTINGS_SECTIONS = ["account", "appearance", "code", "ai-connections", "compute", "connections", "connectors", "mcp-servers", "claude-connectors", "skills", "plugins", "api-access", "system"] as const;
+export const SETTINGS_SECTIONS = ["account", "appearance", "code", "today", "ai-connections", "compute", "connections", "connectors", "mcp-servers", "claude-connectors", "skills", "plugins", "api-access", "system"] as const;
 
 export type SettingsSection = (typeof SETTINGS_SECTIONS)[number];
 
@@ -19,7 +19,8 @@ export const GOVERNANCE_PAGES = ["overview", "policy", "departments", "workspace
 export type GovernancePage = (typeof GOVERNANCE_PAGES)[number];
 
 // The pages of the office: Orbit Today (0.9.0: what waits for the person, `#/office/today`, filtered by
-// `?origin=&source=&kind=&state=`; one thing of it is `#/office/today/<key>`; it opens with no company too), the overview
+// `?origin=&source=&kind=&state=`; one thing of it is `#/office/today/<key>`, the briefing of a day
+// `#/office/today/briefing:<day>`; it opens with no company too), the overview
 // (`#/office`), the workforce (its employees on the floor or in a list, filtered
 // by `?department=&status=&waitingFor=&view=`), the work (`#/office/work[/<section>]`), what needs the owner
 // (`?category=`), automation
@@ -70,7 +71,8 @@ export const officeParamsKey = (params: OfficeParams | null | undefined): string
 // The pages that show one record and need its id.
 const OFFICE_DETAIL: readonly OfficePage[] = ["employee", "department", "mission"];
 
-// Whether a place of the office is one record's own screen, with a way back: a detail page, or one thing of Today.
+// Whether a place of the office is one record's own screen, with a way back: a detail page, or one thing or one briefing of
+// Today.
 export const isOfficeDetail = (page: OfficePage, item: string | null | undefined): boolean => OFFICE_DETAIL.includes(page) || (page === "today" && typeof item === "string");
 
 // The sections of Company settings (0.8.2), each its own address (#/office/company/<section>): what every employee may use

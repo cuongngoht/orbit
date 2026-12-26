@@ -433,7 +433,8 @@ export function humanizeWaitingOn(raw: string, tr: I18nContextValue["t"]): strin
 // When the page's data was read -- or, once the live connection was open and is not now, since when it is lost and that
 // it is reconnecting (the data shown may be behind until it is back) -- and, when a re-read failed, that what is shown is
 // the last good read (`refreshError`): kept, never replaced by an error or by nothing.
-export function AsOf({ at, refreshError = null }: { at: string | null; refreshError?: string | null }) {
+// `say`: how a time is written, for a page that has a clock of its own.
+export function AsOf({ at, refreshError = null, say = when }: { at: string | null; refreshError?: string | null; say?: (at: string) => string }) {
   const { t: tr } = useI18n();
   const s = useOfficeStyles();
   const { connected, generation, lostAt } = useAppStream();
@@ -442,7 +443,7 @@ export function AsOf({ at, refreshError = null }: { at: string | null; refreshEr
       <span className={s.asOfRow}>
         <span className={s.lostDot} aria-hidden />
         <Text size={200} className={s.warn} role="status">
-          {lostAt !== null && at !== null ? tr("office.shared.connectionLostSince", { since: when(lostAt), at: when(at) }) : tr("office.shared.connectionLost")}
+          {lostAt !== null && at !== null ? tr("office.shared.connectionLostSince", { since: say(lostAt), at: say(at) }) : tr("office.shared.connectionLost")}
         </Text>
       </span>
     );
@@ -451,7 +452,7 @@ export function AsOf({ at, refreshError = null }: { at: string | null; refreshEr
       <span className={s.asOfRow}>
         <span className={s.lostDot} aria-hidden />
         <Text size={200} className={s.warn} role="status">
-          {tr("office.shared.refreshFailed", { at: when(at), error: refreshError })}
+          {tr("office.shared.refreshFailed", { at: say(at), error: refreshError })}
         </Text>
       </span>
     );
@@ -459,7 +460,7 @@ export function AsOf({ at, refreshError = null }: { at: string | null; refreshEr
     <span className={s.asOfRow}>
       <span className={s.liveDot} aria-hidden />
       <Text size={200} className={s.muted}>
-        {at ? tr("office.shared.dataAsOf", { at: when(at) }) : tr("office.shared.reading")}
+        {at ? tr("office.shared.dataAsOf", { at: say(at) }) : tr("office.shared.reading")}
       </Text>
     </span>
   );

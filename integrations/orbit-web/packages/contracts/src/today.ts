@@ -48,7 +48,8 @@ export const STREAMS_OF: Record<TodaySourceKind, readonly TodayStream[]> = {
 
 export const PROVIDER_OF_SOURCE: Record<TodaySourceKind, TodayProvider> = { github_repository: "github", azure_project: "azure_devops", azure_repository: "azure_devops" };
 
-export const TODAY_SYNC_REASONS = ["schedule", "manual", "webhook", "retry", "resume"] as const;
+// reminder: a reminder is due, and what it is about is asked for again before it is told.
+export const TODAY_SYNC_REASONS = ["schedule", "manual", "webhook", "retry", "resume", "reminder"] as const;
 export type TodaySyncReason = (typeof TODAY_SYNC_REASONS)[number];
 
 // partial: some sources were read and some were not.
@@ -124,7 +125,9 @@ export interface TodayPreferences {
   // One briefing for each working day, made at this local time. It is also when a snoozed item comes back that day.
   briefingOn: boolean;
   briefingAt: string;
-  // Reminders, and the local hours nothing reminds in (from after until: over midnight). Null: none.
+  // Whether Orbit reminds of something by itself, and the local hours in which it does not (from after until: over
+  // midnight; null: none). It does not on a day off either. A time the person chose is told when it comes, whatever is
+  // set here.
   remindersOn: boolean;
   quietHours: { from: string; until: string } | null;
   // How long a review waits before it is said to wait long; how long an item has not moved before that is said; and how
@@ -135,7 +138,8 @@ export interface TodayPreferences {
 }
 
 export interface TodayPreferencesView extends TodayPreferences {
-  // False until a person saved them: what is shown is what Orbit suggests, and neither a briefing nor a reminder is made.
+  // False until a person saved them: what is shown is what Orbit suggests. No briefing is made, and Orbit reminds of
+  // nothing by itself -- only when a time comes that the person chose.
   saved: boolean;
   // The next briefing: when, and the local date it is for. Null: none is due (not saved, or briefings are off).
   nextBriefing: { at: string; period: string } | null;

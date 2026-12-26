@@ -22,6 +22,8 @@ import {
 import { isAutomationPage, isOfficeDetail, officeParamsKey, type AutomationPage as AutomationPlace, type OfficeGo, type OfficeKeep, type OfficePage, type OfficeParams } from "../../hooks/useHashRoute";
 import { useViewport } from "../../hooks/useViewport";
 import { useI18n, type MessageKey } from "../../i18n";
+import { TodayBriefingPage } from "../today/Briefing";
+import { briefingIn } from "../today/day";
 import { TodayItemPage } from "../today/TodayItemPage";
 import { TodayPage } from "../today/TodayPage";
 import { CompanySettingsPage } from "./CompanySettingsPage";
@@ -164,6 +166,8 @@ const useStyles = makeStyles({
 // `opened` keys a page with filters: the filters it was opened with, by a link, Back or a reload -- never those it wrote
 // back itself, so writing them never opens it again.
 function Page({ page, item, tab, params, opened, go, keep, account }: { page: OfficePage; item: string | null; tab: string | null; params: OfficeParams | null; opened: string; go: Go; keep: OfficeKeep; account: AuthAccount | null }) {
+  const briefing = page === "today" && item !== null ? briefingIn(item) : null;
+  if (briefing !== null) return <TodayBriefingPage key={briefing} period={briefing} go={go} />;
   if (page === "today" && item !== null) return <TodayItemPage key={item} itemKey={item} go={go} />;
   if (page === "today") return <TodayPage key={opened} params={params} go={go} keep={keep} />;
   if (page === "employee" && item !== null) return <EmployeePage key={item} id={item} tab={tab} go={go} />;

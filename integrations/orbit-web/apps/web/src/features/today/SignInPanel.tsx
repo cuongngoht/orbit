@@ -95,7 +95,7 @@ export function SignInPanel({ view, busy, focus, onCancel }: { view: TodaySignIn
   const { flow } = view;
   const cancel = (
     <div>
-      <Button size="small" className={s.touch} disabled={busy} onClick={onCancel}>
+      <Button size="small" className={s.touch} disabledFocusable={busy} onClick={onCancel}>
         {t(view.mine ? "today.signIn.cancel" : "today.signIn.cancelOther")}
       </Button>
     </div>

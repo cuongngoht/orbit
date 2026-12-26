@@ -31,6 +31,9 @@
 // event again under whatever delivery id it comes; Azure DevOps signs nothing (its password is the secret), and its
 // event's id is its own, read from its body, so a retry of it is the same event whatever its bytes.
 //
+// A GitHub or an Azure DevOps event that is new and taken is also a hint to whoever reads that provider for the account
+// (provider-signals.port.ts), once it is kept: where it happened, never what. It changes nothing here.
+//
 // An event that passed is kept even when nothing will come of it -- so a replay is still known -- as IGNORED, saying why:
 // its source is paused (as it stands when the event is kept: an owner's change and an event being kept wait for each
 // other), it is larger than the source takes (`too_large`: its digest and size, nothing of what it said), it is not a
@@ -51,6 +54,7 @@ import { AuthHooks } from "../../../modules/auth/auth-hooks.js";
 import { contextOf } from "../../../modules/auth/principal.js";
 import { limited } from "../../shared/domain.js";
 import { Outbox } from "../../shared/infrastructure/outbox.js";
+import { placeOf, type EventPlace } from "../domain/event-place.js";
 import { projectPayload } from "../domain/projection.js";
 import { IncomingEventRepository, type PriorEvent } from "../infrastructure/events.repository.js";
 import { readBody, tooLarge, type BodyReading, type HookRequest } from "../infrastructure/hook-body.js";
@@ -58,6 +62,7 @@ import { azureEventOf, MAX_DEPTH, readHeaders, sameHex, sameSecret, withinTolera
 import { sourceSecretBinding } from "../infrastructure/source-secrets.js";
 import { EventSourceRepository, type HookSource } from "../infrastructure/sources.repository.js";
 import { EventKeeper } from "./event-keeper.js";
+import { PROVIDER_SIGNALS, type ProviderSignal, type ProviderSignalListener } from "./provider-signals.port.js";
 
 const MINUTE_MS = 60_000;
 // How often the operator is told, per source, that its secret cannot be opened.
@@ -81,6 +86,8 @@ interface EventRead {
   causalDepth: number;
   // Why nothing may come of it whatever its source's state (null: something may).
   ignored: IgnoredReason | null;
+  // The provider it is of, and where it happened there (null: another kind of source).
+  place: (EventPlace & { provider: ProviderSignal["provider"] }) | null;
 }
 
 const unmapped = (address: string): string => (address.startsWith("::ffff:") ? address.slice(7) : address);
@@ -103,6 +110,7 @@ export class HookIntakeService {
     @Inject(EventKeeper) private readonly keeper: EventKeeper,
     @Inject(Outbox) private readonly outbox: Outbox,
     @Inject(AuthHooks) private readonly hooks: AuthHooks,
+    @Inject(PROVIDER_SIGNALS) private readonly listeners: readonly ProviderSignalListener[],
   ) {}
 
   async take(sourceId: string, req: HookRequest): Promise<TakenEvent> {
@@ -131,7 +139,16 @@ export class HookIntakeService {
     const at = new Date().toISOString();
     this.within(await this.rates.count(src.accountId, `hook:${src.id}`, at, { limit: this.config.enterpriseApi.hooksPerSourcePerMinute, windowMs: MINUTE_MS }), "events from this source");
     this.within(await this.rates.count(src.accountId, "hooks", at, { limit: this.config.enterpriseApi.perAccountPerMinute, windowMs: MINUTE_MS }), "events for this account");
-    return this.keep(src, event, body, at);
+    const taken = await this.keep(src, event, body, at);
+    if (taken.created && taken.state === "received" && event.place !== null) await this.told({ orbitId: src.accountId, eventType: event.eventType, eventId: taken.eventId, ...event.place });
+    return taken;
+  }
+
+  // Whoever reads the provider hears of it. A hint that is lost costs a while: what it was about is read at its interval.
+  private async told(signal: ProviderSignal): Promise<void> {
+    for (const l of this.listeners) {
+      await l.heard(signal).catch((err: unknown) => this.logger.warn(`event ${signal.eventId} woke nothing: ${err instanceof Error ? err.message : String(err)}`));
+    }
   }
 
   // The source's secret, and the one it replaced while that still verifies. A secret that cannot be opened (the secrets
@@ -237,6 +254,7 @@ function eventOf(src: HookSource, h: HeaderReading, body: BodyReading, form: boo
   const parsed = body.kept === null ? undefined : parseJson(form ? (new URLSearchParams(body.kept.toString("utf8")).get("payload") ?? "") : body.kept.toString("utf8"));
   const azure = src.kind === "azure_devops" && parsed !== undefined ? azureEventOf(parsed) : null;
   const projection: EventProjection | null = parsed === undefined ? null : projectPayload(parsed);
+  const provider = src.kind === "github" || src.kind === "azure_devops" ? src.kind : null;
   return {
     externalEventId: src.kind === "azure_devops" ? (azure?.externalEventId ?? `sha256:${body.digest}`) : (h.externalEventId as string),
     eventType: src.kind === "azure_devops" ? (azure?.eventType ?? "unknown") : (h.eventType as string),
@@ -246,6 +264,7 @@ function eventOf(src: HookSource, h: HeaderReading, body: BodyReading, form: boo
     correlationId: h.correlationId,
     causalDepth: h.causalDepth,
     ignored: body.kept === null ? "too_large" : projection === null ? "unparseable" : h.causalDepth > MAX_DEPTH ? "too_deep" : null,
+    place: provider === null ? null : { provider, ...placeOf(provider, parsed) },
   };
 }
 

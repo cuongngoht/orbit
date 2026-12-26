@@ -2,7 +2,7 @@
 // when they ask, and ended when they say. What is ended is gone at once: the sign-in is deleted, whatever was being read
 // with it stops, and what Orbit kept of what it read is emptied (infrastructure/keepings.repository.ts).
 import { Inject, Injectable } from "@nestjs/common";
-import { isWorkforceId, TODAY_PROVIDERS, type TodayConnectionsView, type TodayConnectionView, type TodayProvider, type TodayProviderView } from "@orbit-web/contracts";
+import { isWorkforceId, TODAY_PROVIDERS, type TodayConnectionsView, type TodayConnectionView, type TodayProvider, type TodayProviderView, type TodaySourceView } from "@orbit-web/contracts";
 import { Db } from "../../../infra/db/db.js";
 import { ProviderError } from "../../../infra/providers/transport.js";
 import type { Owner } from "../../../modules/auth/principal.js";
@@ -13,11 +13,13 @@ import { Outbox } from "../../shared/infrastructure/outbox.js";
 import { sourceTitle } from "../domain/scopes.js";
 import { TodayConnectionRepository, type TodayConnection } from "../infrastructure/connections.repository.js";
 import { TodayKeepings } from "../infrastructure/keepings.repository.js";
+import { TodayRunRepository } from "../infrastructure/runs.repository.js";
 import { NO_SOURCES, TodaySourceRepository, type TodaySource } from "../infrastructure/sources.repository.js";
-import { ConnectionAccess } from "./connection-access.js";
+import { ANOTHER_IDENTITY, ConnectionAccess } from "./connection-access.js";
 import type { FoundScope, ProviderIdentity } from "./provider.port.js";
 import { asRequestError, isAccessLost, ofTheSignIn, troubleOf } from "./provider-refusals.js";
 import { TodaySignInService } from "./sign-in.service.js";
+import { TodaySyncRunner } from "./sync-runner.js";
 
 const CONNECTION = "The connection";
 
@@ -27,9 +29,11 @@ export class TodayConnectionsService {
     @Inject(Db) private readonly db: Db,
     @Inject(TodayConnectionRepository) private readonly connections: TodayConnectionRepository,
     @Inject(TodaySourceRepository) private readonly sources: TodaySourceRepository,
+    @Inject(TodayRunRepository) private readonly runs: TodayRunRepository,
     @Inject(TodayKeepings) private readonly keepings: TodayKeepings,
     @Inject(TodaySignInService) private readonly signIns: TodaySignInService,
     @Inject(ConnectionAccess) private readonly access: ConnectionAccess,
+    @Inject(TodaySyncRunner) private readonly runner: TodaySyncRunner,
     @Inject(OfficeGovernance) private readonly governance: OfficeGovernance,
     @Inject(Outbox) private readonly outbox: Outbox,
     @Inject(CLOCK) private readonly clock: Clock,
@@ -58,9 +62,9 @@ export class TodayConnectionsService {
     await this.governance.authorize(actor, "today.source.manage", `today:connection:${c.view.provider}`, { target: c.view.provider });
     const watched = (await this.sources.of(orbitId, id)).filter((s) => s.view.state === "active" || s.view.state === "access_lost");
     try {
-      const read = await this.access.use(c, async ({ provider, profile, signal }) => {
-        const identity = await provider.identify(profile, { signal });
-        return { identity, scopes: identity.key === c.identityKey ? await provider.find(profile, watched.map((s) => s.view), { signal }) : [] };
+      const read = await this.access.use(c, async ({ provider, profile, ask }) => {
+        const identity = await provider.identify(profile, ask);
+        return { identity, scopes: identity.key === c.identityKey ? await provider.find(profile, watched.map((s) => s.view), ask) : [] };
       });
       await this.checked(actor, c, watched, read.identity, read.scopes);
     } catch (err) {
@@ -75,30 +79,35 @@ export class TodayConnectionsService {
     const { orbitId } = c;
     const used = c.profile as string;
     const at = new Date().toISOString();
-    if (identity.key !== c.identityKey) return this.access.lose(c, used, { code: "another_identity", message: "This sign-in is another person's now: sign in again." });
-    await this.db.tx(async () => {
+    if (identity.key !== c.identityKey) return this.access.lose(c, used, ANOTHER_IDENTITY);
+    const back = await this.db.tx(async () => {
       await this.governance.holdChain(actor);
-      if (!(await this.connections.verified(orbitId, c.view.id, used, identity, at))) return;
-      const gone = await this.compared(orbitId, watched, scopes, at);
+      if (!(await this.connections.verified(orbitId, c.view.id, used, identity, at))) return [];
+      const { lost, regained } = await this.compared(orbitId, watched, scopes, at);
+      await this.keepings.accessLost(orbitId, lost.map((v) => v.id), at);
       await this.outbox.touched(orbitId, ["today"]);
-      if (gone.length > 0) await this.governance.recorded(actor, "today.source.access_lost", "today_connection", c.view.id, c.view.version, gone.join(", "));
+      if (lost.length > 0) await this.governance.recorded(actor, "today.source.access_lost", "today_connection", c.view.id, c.view.version, lost.map(sourceTitle).join(", "));
+      return regained;
     });
+    await this.runner.soon({ orbitId, connectionId: c.view.id, reason: "resume", by: actor.command.actor, correlationId: actor.command.correlationId, sourceIds: back });
   }
 
-  // Each watched source beside what the provider said of it: its names now, its access lost, or back. Returns those lost.
-  private async compared(orbitId: string, watched: TodaySource[], scopes: FoundScope[], at: string): Promise<string[]> {
-    const lost: string[] = [];
-    for (const [i, s] of watched.entries()) {
-      const { view } = s;
+  // Each watched source beside what the provider said of it: its names now, its access lost, or back. Returns those it
+  // lost, and the ids of those it regained.
+  private async compared(orbitId: string, watched: TodaySource[], scopes: FoundScope[], at: string): Promise<{ lost: TodaySourceView[]; regained: string[] }> {
+    const [lost, regained]: [TodaySourceView[], string[]] = [[], []];
+    for (const [i, { view }] of watched.entries()) {
       const answer = scopes[i] as FoundScope;
-      if (answer.found !== null && view.state === "access_lost") await this.sources.activate(orbitId, view.id, answer.found, at, this.clock.now().toISOString());
-      else if (answer.found !== null) await this.sources.renamed(orbitId, view.id, answer.found, at);
+      if (answer.found !== null && view.state === "access_lost") {
+        await this.sources.activate(orbitId, view.id, answer.found, at, this.clock.now().toISOString());
+        regained.push(view.id);
+      } else if (answer.found !== null) await this.sources.renamed(orbitId, view.id, answer.found, at);
       else if (view.state !== "access_lost" && isAccessLost(answer.why)) {
         await this.sources.stop(orbitId, view.id, "access_lost", answer.why, at);
-        lost.push(sourceTitle(view));
+        lost.push(view);
       }
     }
-    return lost;
+    return { lost, regained };
   }
 
   // A check that failed for a reason other than the sign-in's own (written by whoever used it) is said on the connection.
@@ -119,6 +128,7 @@ export class TodayConnectionsService {
       if (c.view.state === "ended") return null;
       const at = new Date().toISOString();
       await this.connections.end(orbitId, id, "disconnected", actor.command.actor, at);
+      await this.runs.cancelQueued(orbitId, id, at);
       const stopped = await this.sources.removeAll(orbitId, id, at);
       await this.keepings.connectionEnded(orbitId, id, at);
       await this.outbox.touched(orbitId, ["today"]);

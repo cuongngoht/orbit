@@ -17,8 +17,12 @@
 //                               they ran out (a start lets go of its own account's; this, of every account's). A mail an
 //                               employee drafted and nobody proposed in EMAIL_LIMITS.outboundTextDays ends expired, and
 //                               a settled mail's text is cleared that long after it was settled (its digest, addresses
-//                               and subject stay: what was sent, and to whom, is still said). Never an office event, an
-//                               audit record, a dead job or a dead delivery. What it removed is itself recorded.
+//                               and subject stay: what was sent, and to whom, is still said). Of Orbit Today (0.9.0): a
+//                               reading of its sources 14 days after it ended; what changed of an issue or a pull request
+//                               after 90 days; and, that long after one was handled -- or could no longer be seen -- what
+//                               the provider had said of it (its row stays: what was done for it still names it). Never
+//                               an office event, an audit record, a dead job or a dead delivery. What it removed is
+//                               itself recorded.
 //     maintenance.audit-verify  checks every audit chain from its first record and moves its checkpoint (a start checks
 //                               only what was recorded since)
 import { Inject, Injectable, Logger, type OnApplicationBootstrap, type OnApplicationShutdown, type OnModuleInit } from "@nestjs/common";
@@ -28,6 +32,7 @@ import { SYSTEM_ACCOUNT_ID } from "../../../infra/accounts/stores.js";
 import { systemContext } from "../../../modules/auth/principal.js";
 import { ApprovalService } from "../../../modules/governance/approvals.service.js";
 import { AuditService } from "../../../modules/governance/audit.service.js";
+import { EMPTY } from "../../today/infrastructure/keepings.repository.js";
 import { JobQueue } from "./jobs.js";
 
 const DAY_MS = 86_400_000;
@@ -35,6 +40,8 @@ export const INBOX_KEPT_DAYS = 30;
 export const JOBS_KEPT_DAYS = 14;
 export const EVENT_FIELDS_KEPT_DAYS = 30;
 export const EVENTS_KEPT_DAYS = 400;
+export const TODAY_RUNS_KEPT_DAYS = 14;
+export const TODAY_HISTORY_KEPT_DAYS = 90;
 const RATE_WINDOWS_KEPT_MS = 3_600_000;
 const TICK_MS = 60_000;
 const BATCH = 5000;
@@ -52,6 +59,9 @@ export interface RetentionResult {
   outboundDrafts: number;
   outboundTexts: number;
   grantUses: number;
+  todayRuns: number;
+  todayEvents: number;
+  todayItems: number;
 }
 
 const brief = (err: unknown): string => (err instanceof Error ? err.message : String(err)).slice(0, 300);
@@ -187,10 +197,23 @@ export class Maintenance implements OnModuleInit, OnApplicationBootstrap, OnAppl
          LIMIT ${BATCH})`,
       [new Date(now.getTime() - EVENTS_KEPT_DAYS * DAY_MS).toISOString()],
     );
-    const result = { inbox, idempotencyKeys, jobs, rateWindows, eventFields, events, signIns, outboundDrafts, outboundTexts, grantUses };
-    if (inbox + idempotencyKeys + jobs + rateWindows + eventFields + events + signIns + outboundDrafts + outboundTexts + grantUses > 0) {
+    // Orbit Today's readings that are over (each with what it read of each source), what changed of what it found, and the
+    // text of what was handled long ago. An object being written right now is left for the next day.
+    const todayRuns = await this.batched(
+      `DELETE FROM today.sync_runs WHERE id IN (SELECT id FROM today.sync_runs WHERE finished_at < $1 LIMIT ${BATCH})`,
+      [new Date(now.getTime() - TODAY_RUNS_KEPT_DAYS * DAY_MS).toISOString()],
+    );
+    const todayBefore = new Date(now.getTime() - TODAY_HISTORY_KEPT_DAYS * DAY_MS).toISOString();
+    const todayEvents = await this.batched(`DELETE FROM today.item_events WHERE seq IN (SELECT seq FROM today.item_events WHERE observed_at < $1 LIMIT ${BATCH})`, [todayBefore]);
+    const todayItems = await this.batched(
+      `UPDATE today.items SET ${EMPTY}, emptied_at = $2, version = version + 1 WHERE id IN (
+         SELECT id FROM today.items WHERE status NOT IN ('open', 'unknown') AND status_at < $1 AND emptied_at IS NULL LIMIT ${BATCH} FOR NO KEY UPDATE SKIP LOCKED)`,
+      [todayBefore, now.toISOString()],
+    );
+    const result = { inbox, idempotencyKeys, jobs, rateWindows, eventFields, events, signIns, outboundDrafts, outboundTexts, grantUses, todayRuns, todayEvents, todayItems };
+    if (Object.values(result).some((n) => n > 0)) {
       this.logger.log(
-        `retention removed ${inbox} handled-event record(s), ${idempotencyKeys} expired idempotency key(s), ${jobs} finished job(s), ${rateWindows} rate window(s), the fields of ${eventFields} incoming event(s), ${events} incoming event(s), ${signIns} unfinished mailbox sign-in(s), the text of ${outboundTexts} settled mail(s), ended ${outboundDrafts} draft(s) nobody proposed, and removed ${grantUses} old grant-use record(s)`,
+        `retention removed ${inbox} handled-event record(s), ${idempotencyKeys} expired idempotency key(s), ${jobs} finished job(s), ${rateWindows} rate window(s), the fields of ${eventFields} incoming event(s), ${events} incoming event(s), ${signIns} unfinished mailbox sign-in(s), the text of ${outboundTexts} settled mail(s), ended ${outboundDrafts} draft(s) nobody proposed, and removed ${grantUses} old grant-use record(s), ${todayRuns} reading(s) of Today's sources, ${todayEvents} change(s) of what Today found and the text of ${todayItems} thing(s) handled long ago`,
       );
       await this.audit.record(systemContext("orbit-web", null), { type: "maintenance.retention", outcome: "removed", accountId: null, data: { ...result, inboxBefore, jobsBefore } });
     }

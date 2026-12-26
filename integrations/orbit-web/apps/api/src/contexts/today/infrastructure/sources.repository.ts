@@ -2,7 +2,7 @@
 // with. Every method takes the account first. A source's version counts what a person changed and what became of its
 // access; a reading moves none.
 import { Inject, Injectable } from "@nestjs/common";
-import { PROVIDER_OF_SOURCE, type TodaySourceCounts, type TodaySourceKind, type TodaySourceState, type TodaySourceView, type TodayTrouble } from "@orbit-web/contracts";
+import { PROVIDER_OF_SOURCE, type TodaySourceCounts, type TodaySourceKind, type TodaySourceState, type TodaySourceView, type TodayStream, type TodayTrouble } from "@orbit-web/contracts";
 import { randomUUID } from "node:crypto";
 import { Db, type Row } from "../../../infra/db/db.js";
 import type { ProviderScope } from "../application/provider.port.js";
@@ -42,6 +42,20 @@ const recordOf = (r: Row): TodaySource => {
     member: maybe(r.member),
   };
 };
+
+// Where one kind of reading of a source stands (today.source_streams).
+export interface SourceStream {
+  // The pass under way, or the last one: its number, when it began, and the next page to read (null: none is under way).
+  pass: number;
+  passStartedAt: string | null;
+  cursor: string | null;
+  etag: string | null;
+  // When a pass last came to the end of the list (null: never), and when its last page was read.
+  lastSuccessAt: string | null;
+  readAt: string | null;
+}
+
+const NOT_READ_YET: SourceStream = { pass: 0, passStartedAt: null, cursor: null, etag: null, lastSuccessAt: null, readAt: null };
 
 export const NO_SOURCES: TodaySourceCounts = { active: 0, paused: 0, unconfirmed: 0, accessLost: 0, failing: 0 };
 
@@ -104,13 +118,15 @@ export class TodaySourceRepository {
     );
   }
 
-  // Read again from now on, as the provider has it now.
+  // Read again from now on, as the provider has it now -- from the start: where its last reading stood says nothing of what
+  // happened while it was not read.
   async activate(orbitId: string, id: string, s: ProviderScope, at: string, dueAt: string): Promise<void> {
     await this.db.run(
       `UPDATE today.sources SET state = 'active', organization = $3, project = $4, name = $5, member = $6, next_sync_at = $7, failures = 0, error_code = NULL, last_error = NULL, updated_at = $8, version = version + 1
         WHERE account_id = $1 AND id = $2`,
       [orbitId, id, s.organization, s.project, s.name, s.member, dueAt, at],
     );
+    await this.db.run("UPDATE today.source_streams SET cursor = NULL, etag = NULL, updated_at = $3 WHERE account_id = $1 AND source_id = $2", [orbitId, id, at]);
   }
 
   // Its names as the provider has them now (shown, and sent in a request's path; never what it is known by).
@@ -146,5 +162,151 @@ export class TodaySourceRepository {
       "UPDATE today.sources SET sync_minutes = $3, next_sync_at = LEAST(next_sync_at, $4::timestamptz), updated_at = $5, version = version + 1 WHERE account_id = $1 AND id = $2",
       [orbitId, id, syncMinutes, latest, at],
     );
+  }
+
+  // The account reads sooner from now on: so are those that go by its pace.
+  async pacedByAccount(orbitId: string, latest: string): Promise<void> {
+    await this.db.run("UPDATE today.sources SET next_sync_at = $2 WHERE account_id = $1 AND state = 'active' AND sync_minutes IS NULL AND next_sync_at > $2", [orbitId, latest]);
+  }
+
+  // ---- when they are read ---------------------------------------------------------------------------------------------
+
+  // Due now, because somebody said so.
+  async due(orbitId: string, ids: readonly string[], at: string): Promise<void> {
+    await this.db.run("UPDATE today.sources SET next_sync_at = LEAST(next_sync_at, $3::timestamptz) WHERE account_id = $1 AND id = ANY($2::uuid[]) AND state = 'active'", [orbitId, ids, at]);
+  }
+
+  // The provider said that something happened in these scopes: they are read again now -- or, read a moment ago, a little
+  // later (`rest` ms after that reading began), so that a burst of events is one reading. One that fails keeps to its own
+  // pause. A scope is named by its key, or by Azure DevOps's id of the repository or the project, which no two share
+  // whatever their organization. Returns each connection with something due now because of it.
+  async woken(orbitId: string, scopes: { scopeKeys: readonly string[]; azureIds: readonly string[] }, now: string, rest: number): Promise<{ connectionId: string; sourceIds: string[] }[]> {
+    const rows = await this.db.query(
+      `UPDATE today.sources SET next_sync_at = LEAST(next_sync_at, GREATEST($4::timestamptz, coalesce(last_read_at + make_interval(secs => $5), $4::timestamptz)))
+        WHERE account_id = $1 AND state = 'active' AND failures = 0 AND (scope_key = ANY($2::text[]) OR (kind IN ('azure_project', 'azure_repository') AND split_part(scope_key, ':', 4) = ANY($3::text[])))
+        RETURNING id, connection_id, next_sync_at <= $4::timestamptz AS due`,
+      [orbitId, scopes.scopeKeys, scopes.azureIds, now, rest / 1000],
+    );
+    const due = new Map<string, string[]>();
+    for (const r of rows) if (r.due === true) due.set(String(r.connection_id), [...(due.get(String(r.connection_id)) ?? []), String(r.id)]);
+    return [...due].map(([connectionId, sourceIds]) => ({ connectionId, sourceIds }));
+  }
+
+  // The connections of every account with something due that can be read now, the longest overdue first, and that nobody
+  // reads already.
+  async dueConnections(now: string, limit: number): Promise<{ orbitId: string; connectionId: string }[]> {
+    const rows = await this.db.query(
+      `SELECT s.account_id, s.connection_id, min(s.next_sync_at) AS since FROM today.sources s
+         JOIN app.accounts a ON a.id = s.account_id AND a.status = 'active'
+         JOIN today.connections c ON c.account_id = s.account_id AND c.id = s.connection_id AND c.state = 'connected' AND (c.wait_until IS NULL OR c.wait_until <= $1)
+         LEFT JOIN today.preferences p ON p.account_id = s.account_id
+        WHERE s.state = 'active' AND s.next_sync_at <= $1 AND (s.lease_until IS NULL OR s.lease_until <= $1) AND coalesce(p.discovery_on, true)
+          AND NOT EXISTS (SELECT 1 FROM today.sync_runs r WHERE r.account_id = s.account_id AND r.connection_id = s.connection_id AND r.state IN ('queued', 'running'))
+        GROUP BY s.account_id, s.connection_id ORDER BY since, s.connection_id LIMIT $2`,
+      [now, limit],
+    );
+    return rows.map((r) => ({ orbitId: String(r.account_id), connectionId: String(r.connection_id) }));
+  }
+
+  // ---- while one is read ----------------------------------------------------------------------------------------------
+
+  // Takes one source of a connection that nobody reads: of those a run was asked for (`run`), then -- when what is due by
+  // itself is read too (`all`) -- the longest overdue. From here on only `holder` writes what it brings; its next reading
+  // is a whole interval after this one began. Null: there is none.
+  async take(orbitId: string, connectionId: string, o: { run: string; all: boolean; holder: string; now: string; until: string; usualMinutes: number }): Promise<TodaySource | null> {
+    const r = await this.db.one(
+      `UPDATE today.sources SET lease_holder = $5, lease_until = $6, last_read_at = $4, next_sync_at = $4::timestamptz + make_interval(mins => coalesce(sync_minutes, $7))
+        WHERE account_id = $1 AND id = (
+          SELECT s.id FROM today.sources s
+            LEFT JOIN today.sync_run_sources q ON q.account_id = s.account_id AND q.source_id = s.id AND q.run_id = $3 AND q.state = 'queued'
+           WHERE s.account_id = $1 AND s.connection_id = $2 AND s.state = 'active' AND (s.lease_until IS NULL OR s.lease_until <= $4) AND (q.run_id IS NOT NULL OR ($8 AND s.next_sync_at <= $4))
+           ORDER BY q.run_id IS NULL, s.next_sync_at, s.id LIMIT 1 FOR NO KEY UPDATE OF s SKIP LOCKED)
+        RETURNING *`,
+      [orbitId, connectionId, o.run, o.now, o.holder, o.until, o.usualMinutes, o.all],
+    );
+    return r === null ? null : recordOf(r);
+  }
+
+  // Whether `holder` still reads it: its row is held to the end of the transaction, so nothing a reading writes there is
+  // written once a person stopped it, or another reading took it. The lease goes on until `until`.
+  async held(orbitId: string, id: string, holder: string, until: string): Promise<boolean> {
+    return (await this.db.run("UPDATE today.sources SET lease_until = $4 WHERE account_id = $1 AND id = $2 AND lease_holder = $3 AND state = 'active'", [orbitId, id, holder, until])) > 0;
+  }
+
+  // Read to the end. `whole`: everything that had been there and was not listed was asked for too.
+  async wasRead(orbitId: string, id: string, holder: string, whole: boolean, at: string): Promise<boolean> {
+    const n = await this.db.run(
+      `UPDATE today.sources SET lease_holder = NULL, lease_until = NULL, failures = 0, error_code = NULL, last_error = NULL, complete = true, last_success_at = $4, last_full_at = CASE WHEN $5 THEN $4 ELSE last_full_at END, updated_at = $4
+        WHERE account_id = $1 AND id = $2 AND lease_holder = $3`,
+      [orbitId, id, holder, at, whole],
+    );
+    return n > 0;
+  }
+
+  // It could not be read: said on it, and tried again at `nextAt`. Returns how often it failed in a row (0: not held).
+  async wasNotRead(orbitId: string, id: string, holder: string, why: TodayTrouble, nextAt: string, at: string): Promise<number> {
+    const r = await this.db.one(
+      `UPDATE today.sources SET lease_holder = NULL, lease_until = NULL, failures = failures + 1, error_code = $4, last_error = $5, complete = false, next_sync_at = $6, updated_at = $7
+        WHERE account_id = $1 AND id = $2 AND lease_holder = $3 RETURNING failures`,
+      [orbitId, id, holder, why.code.slice(0, 60), why.message.slice(0, 500), nextAt, at],
+    );
+    return r === null ? 0 : Number(r.failures);
+  }
+
+  // The reading stopped before its end for a reason that is not the source's: it goes on where it stood, as soon as it can.
+  async letGo(orbitId: string, id: string, holder: string, now: string): Promise<void> {
+    await this.db.run("UPDATE today.sources SET lease_holder = NULL, lease_until = NULL, complete = false, next_sync_at = LEAST(next_sync_at, $4::timestamptz) WHERE account_id = $1 AND id = $2 AND lease_holder = $3", [orbitId, id, holder, now]);
+  }
+
+  // Every reading of the connection that stopped without a word (its worker ended): what it held can be read again.
+  async reclaim(orbitId: string, connectionId: string, now: string): Promise<void> {
+    await this.db.run("UPDATE today.sources SET lease_holder = NULL, lease_until = NULL, next_sync_at = LEAST(next_sync_at, $3::timestamptz) WHERE account_id = $1 AND connection_id = $2 AND lease_holder IS NOT NULL AND state = 'active'", [orbitId, connectionId, now]);
+  }
+
+  // Nothing of the connection could be read: what is due is tried again sooner than its interval, later each time it fails
+  // (domain/pace.ts, for them all at once), and says why.
+  async failedAll(orbitId: string, connectionId: string, why: TodayTrouble, now: string, usualMinutes: number): Promise<void> {
+    await this.db.run(
+      `UPDATE today.sources SET failures = failures + 1, complete = false, error_code = $3, last_error = $4, updated_at = $5,
+              next_sync_at = $5::timestamptz + make_interval(secs => LEAST(60 * coalesce(sync_minutes, $6), 60 * power(2, LEAST(failures, 16))) * (0.75 + random() * 0.5))
+        WHERE account_id = $1 AND connection_id = $2 AND state = 'active' AND next_sync_at <= $5`,
+      [orbitId, connectionId, why.code.slice(0, 60), why.message.slice(0, 500), now, usualMinutes],
+    );
+  }
+
+  // Nothing of the connection may be read now: what is due waits its whole interval, and says why.
+  async refusedAll(orbitId: string, connectionId: string, why: TodayTrouble, now: string, usualMinutes: number): Promise<void> {
+    await this.db.run(
+      `UPDATE today.sources SET next_sync_at = $5::timestamptz + make_interval(mins => coalesce(sync_minutes, $6)), complete = false, error_code = $3, last_error = $4, updated_at = $5
+        WHERE account_id = $1 AND connection_id = $2 AND state = 'active' AND next_sync_at <= $5`,
+      [orbitId, connectionId, why.code.slice(0, 60), why.message.slice(0, 500), now, usualMinutes],
+    );
+  }
+
+  // The source of the connection that watches a scope now (null: none does).
+  async watching(orbitId: string, connectionId: string, scopeKey: string): Promise<string | null> {
+    const r = await this.db.one("SELECT id FROM today.sources WHERE account_id = $1 AND connection_id = $2 AND scope_key = $3 AND state = 'active'", [orbitId, connectionId, scopeKey]);
+    return r === null ? null : String(r.id);
+  }
+
+  // ---- where each kind of reading of one stands ------------------------------------------------------------------------
+
+  async stream(orbitId: string, id: string, stream: TodayStream): Promise<SourceStream> {
+    const r = await this.db.one("SELECT * FROM today.source_streams WHERE account_id = $1 AND source_id = $2 AND stream = $3", [orbitId, id, stream]);
+    return r === null ? NOT_READ_YET : { pass: Number(r.pass), passStartedAt: maybe(r.pass_started_at), cursor: maybe(r.cursor), etag: maybe(r.etag), lastSuccessAt: maybe(r.last_success_at), readAt: maybe(r.updated_at) };
+  }
+
+  // `restarted`: a pass that had not ended was given up for this one.
+  async advanced(orbitId: string, id: string, stream: TodayStream, s: SourceStream, restarted: boolean, at: string): Promise<void> {
+    await this.db.run(
+      `INSERT INTO today.source_streams (account_id, source_id, stream, pass, pass_started_at, cursor, etag, last_success_at, restarts, updated_at) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
+       ON CONFLICT (account_id, source_id, stream) DO UPDATE SET pass = $4, pass_started_at = $5, cursor = $6, etag = $7, last_success_at = $8, restarts = today.source_streams.restarts + $9, updated_at = $10`,
+      [orbitId, id, stream, s.pass, s.passStartedAt, s.cursor, s.etag, s.lastSuccessAt, restarted ? 1 : 0, at],
+    );
+  }
+
+  // The list a pass read is not all there is to say of the source: the next one is asked for whole.
+  async forgetList(orbitId: string, id: string, stream: TodayStream): Promise<void> {
+    await this.db.run("UPDATE today.source_streams SET etag = NULL WHERE account_id = $1 AND source_id = $2 AND stream = $3 AND etag IS NOT NULL", [orbitId, id, stream]);
   }
 }

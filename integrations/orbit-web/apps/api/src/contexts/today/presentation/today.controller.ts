@@ -10,13 +10,33 @@
 //   POST   /api/today/connections/:id/check                   asks the provider now who it is and what it still reads
 //   POST   /api/today/connections/:id/disconnect  (If-Match)  ends it: its sign-in is deleted, its reads stop
 //   GET    /api/today/connections/:id/scopes                  what can be watched with it (?organization=&cursor=)
+//   GET    /api/today/connections/:id/preview                 what is the person's in one scope now, before it is chosen
+//                                                             (?kind=&organization=&project=&name=&scopeKey=); nothing is kept
 //   GET    /api/today/sources                                 what is watched
 //   POST   /api/today/sources                                 watches the scopes {connectionId, scopes}, each read at the provider first
 //   PATCH  /api/today/sources/:id                 (If-Match)  how often it is read {syncMinutes}
 //   POST   /api/today/sources/:id/pause|resume|confirm|remove (If-Match)
-// Every change of a connection or a source is `today.source.manage`, a person's alone.
+//   POST   /api/today/sources/:id/retry           (If-Match)  202  reads it now; one whose access was lost is asked for first
+//   POST   /api/today/sync                                    202  reads now {connectionId, sourceIds}: all that is watched when neither
+//                                                             is named, each connection by itself
+//   GET    /api/today/sync-runs                               the readings, the last asked for first (?connectionId=&cursor=&limit=)
+//   GET    /api/today/sync-runs/:id                           one of them: how far it is, what became of each source
+// Every change of a connection or a source is `today.source.manage`, a person's alone; a reading is `today.sync`.
 import { Body, Controller, Get, HttpCode, HttpStatus, Inject, Param, Patch, Post, Put, Query, Req } from "@nestjs/common";
-import type { ChosenTodaySources, TodayConnectionsView, TodayConnectionView, TodayPreferencesView, TodayScopePage, TodaySignInView, TodaySourceView } from "@orbit-web/contracts";
+import type {
+  ChosenTodaySources,
+  TodayConnectionsView,
+  TodayConnectionView,
+  TodayPreferencesView,
+  TodayScopePage,
+  TodayScopePreview,
+  TodaySignInView,
+  TodaySourceRetried,
+  TodaySourceView,
+  TodaySyncAccepted,
+  TodaySyncRunPage,
+  TodaySyncRunView,
+} from "@orbit-web/contracts";
 import type { Request } from "express";
 import { ownerActor } from "../../shared/application/commands.js";
 import { expectedVersion } from "../../shared/presentation/http.js";
@@ -24,6 +44,7 @@ import { TodayConnectionsService } from "../application/connections.service.js";
 import { TodayPreferencesService } from "../application/preferences.service.js";
 import { TodaySignInService } from "../application/sign-in.service.js";
 import { TodaySourcesService } from "../application/sources.service.js";
+import { TodaySyncService } from "../application/sync.service.js";
 
 @Controller("today")
 export class TodayController {
@@ -32,6 +53,7 @@ export class TodayController {
     @Inject(TodayConnectionsService) private readonly connections: TodayConnectionsService,
     @Inject(TodaySignInService) private readonly signIns: TodaySignInService,
     @Inject(TodaySourcesService) private readonly sources: TodaySourcesService,
+    @Inject(TodaySyncService) private readonly sync: TodaySyncService,
   ) {}
 
   @Get("preferences")
@@ -82,6 +104,11 @@ export class TodayController {
     return this.sources.scopes(ownerActor(), id, { organization, cursor });
   }
 
+  @Get("connections/:id/preview")
+  previewScope(@Param("id") id: string, @Query() query: Record<string, unknown>): Promise<TodayScopePreview> {
+    return this.sources.preview(ownerActor(), id, query);
+  }
+
   @Get("sources")
   listSources(): Promise<TodaySourceView[]> {
     return this.sources.list(ownerActor());
@@ -120,5 +147,27 @@ export class TodayController {
   @HttpCode(HttpStatus.OK)
   removeSource(@Param("id") id: string, @Req() req: Request): Promise<TodaySourceView> {
     return this.sources.remove(ownerActor(), id, expectedVersion(req));
+  }
+
+  @Post("sources/:id/retry")
+  @HttpCode(HttpStatus.ACCEPTED)
+  retrySource(@Param("id") id: string, @Req() req: Request): Promise<TodaySourceRetried> {
+    return this.sync.retry(ownerActor(), id, expectedVersion(req));
+  }
+
+  @Post("sync")
+  @HttpCode(HttpStatus.ACCEPTED)
+  readNow(@Body() body: unknown): Promise<TodaySyncAccepted> {
+    return this.sync.ask(ownerActor(), body);
+  }
+
+  @Get("sync-runs")
+  listRuns(@Query("connectionId") connectionId?: string, @Query("cursor") cursor?: string, @Query("limit") limit?: string): Promise<TodaySyncRunPage> {
+    return this.sync.runs(ownerActor(), { connectionId, cursor, limit });
+  }
+
+  @Get("sync-runs/:id")
+  readRun(@Param("id") id: string): Promise<TodaySyncRunView> {
+    return this.sync.run(ownerActor(), id);
   }
 }

@@ -1,25 +1,33 @@
 // WHAT TODAY WATCHES (Settings › Connections, F1): the repositories and projects a person chose with their own connection.
 // Choosing one reads it at the provider first, with that connection, and keeps the ids found there -- never what the page
 // said it was. It gives nobody anything: no repository is registered, no employee, department or Factory order may read
-// it for that.
+// it for that. What is watched from now on is read at once, not at its next turn (sync-runner.ts).
 import { Inject, Injectable } from "@nestjs/common";
 import {
   checkChangeTodaySource,
   checkChooseTodaySources,
+  checkPreviewScope,
   isAzureOrganization,
   isWorkforceId,
+  STREAMS_OF,
+  TODAY_PREVIEW_ITEMS,
   TODAY_SOURCE_LIMITS,
   type ChosenTodaySources,
+  type TodayPreviewItem,
   type TodayScopePage,
+  type TodayScopePreview,
   type TodayScopeRef,
   type TodayScopeView,
   type TodaySourceView,
+  type TodayStream,
+  type TodaySyncReason,
 } from "@orbit-web/contracts";
 import { accepted, badRequest } from "../../../common/errors.js";
 import { CLOCK, type Clock } from "../../shared/application/clock.js";
 import { assertPerson, OfficeGovernance, type Actor } from "../../shared/application/commands.js";
 import { conflictWith, missing, stale } from "../../shared/domain.js";
 import { Outbox } from "../../shared/infrastructure/outbox.js";
+import type { Observation } from "../domain/observation.js";
 import { suggestedPreferences } from "../domain/preferences.js";
 import { isScopeOf, PROVIDER_LABELS, sourceTitle } from "../domain/scopes.js";
 import { TodayConnectionRepository, type TodayConnection } from "../infrastructure/connections.repository.js";
@@ -29,9 +37,12 @@ import { TodaySourceRepository, type TodaySource } from "../infrastructure/sourc
 import { ConnectionAccess, type SignInInUse } from "./connection-access.js";
 import { TodayConnectionsService } from "./connections.service.js";
 import type { FoundScope, ProviderScope } from "./provider.port.js";
-import { asRequestError, isAccessLost } from "./provider-refusals.js";
+import { asRequestError, asScopeError, isAccessLost } from "./provider-refusals.js";
+import { REASON_OF } from "./source-reading.js";
+import { TodaySyncRunner } from "./sync-runner.js";
 
 const SOURCE = "The source";
+const CHANGED = "This source changed since you read it: reload and try again.";
 const CURSOR = /^[1-9]\d{0,3}$/;
 const now = (): string => new Date().toISOString();
 
@@ -46,6 +57,7 @@ export class TodaySourcesService {
     @Inject(TodayPreferencesRepository) private readonly preferences: TodayPreferencesRepository,
     @Inject(TodayKeepings) private readonly keepings: TodayKeepings,
     @Inject(ConnectionAccess) private readonly access: ConnectionAccess,
+    @Inject(TodaySyncRunner) private readonly runner: TodaySyncRunner,
     @Inject(OfficeGovernance) private readonly governance: OfficeGovernance,
     @Inject(Outbox) private readonly outbox: Outbox,
     @Inject(CLOCK) private readonly clock: Clock,
@@ -67,9 +79,39 @@ export class TodaySourcesService {
     const orbitId = actor.command.orbitId;
     const c = await this.connections.record(orbitId, connectionId);
     await this.governance.authorizeRead(actor, "today.read", `today:connection:${c.view.provider}`);
-    const page = await this.asked(c, (s) => s.provider.scopes(s.profile, { organization, cursor }, { signal: s.signal }));
+    const page = await this.asked(c, (s) => s.provider.scopes(s.profile, { organization, cursor }, s.ask));
     const watched = new Map((await this.sources.of(orbitId, connectionId)).map((s) => [s.view.scopeKey, s.view.id]));
     return { connectionId, organizations: page.organizations, organization: page.organization, scopes: page.scopes.map((s) => scopeView(s, watched.get(s.scopeKey) ?? null)), nextCursor: page.nextCursor };
+  }
+
+  // A look at a scope before it is chosen: what is the person's there now, by the first page of each thing Today would
+  // read. Nothing of it is kept.
+  async preview(actor: Actor, connectionId: string, query: Record<string, unknown>): Promise<TodayScopePreview> {
+    assertPerson(actor, "chooses what Orbit Today watches");
+    const ref = accepted(checkPreviewScope(query));
+    const orbitId = actor.command.orbitId;
+    const c = await this.connections.record(orbitId, connectionId);
+    await this.governance.authorizeRead(actor, "today.read", `today:connection:${c.view.provider}`);
+    assertIsAt(c, [ref]);
+    const { scope, lists } = await this.asked(c, (s) => this.looked(c, s, ref));
+    const watched = (await this.sources.of(orbitId, connectionId)).find((s) => s.view.scopeKey === scope.scopeKey);
+    return {
+      scope: scopeView(scope, watched?.view.id ?? null),
+      items: lists.flatMap((l) => l.found.slice(0, TODAY_PREVIEW_ITEMS).map((o) => previewOf(o, l.stream))),
+      more: lists.some((l) => l.more || l.found.length > TODAY_PREVIEW_ITEMS),
+      asOf: now(),
+    };
+  }
+
+  private async looked(c: TodayConnection, s: SignInInUse, ref: TodayScopeRef): Promise<{ scope: ProviderScope; lists: { stream: TodayStream; found: Observation[]; more: boolean }[] }> {
+    const [who, [one]] = await Promise.all([this.access.identified(c, s), s.provider.find(s.profile, [ref], s.ask) as Promise<[FoundScope]>]);
+    if (one.found === null) throw asScopeError(one.why);
+    const reader = await s.provider.open(s.profile, one.found, who, s.ask);
+    const list = async (stream: TodayStream): Promise<{ stream: TodayStream; found: Observation[]; more: boolean }> => {
+      const page = await reader.page(stream, { cursor: null, etag: null });
+      return { stream, found: page?.found ?? [], more: page !== null && page.next !== null };
+    };
+    return { scope: reader.scope, lists: await Promise.all(STREAMS_OF[ref.kind].map(list)) };
   }
 
   // Each scope is read at the provider with the person's own connection; those found are watched from now on.
@@ -79,17 +121,17 @@ export class TodaySourcesService {
     const orbitId = actor.command.orbitId;
     const c = await this.connections.record(orbitId, connectionId);
     await this.governance.authorize(actor, "today.source.manage", `today:connection:${c.view.provider}`, { target: c.view.provider });
-    const other = scopes.find((s) => !isKindOf(c, s));
-    if (other !== undefined) throw badRequest(`${other.name} is not at ${PROVIDER_LABELS[c.view.provider]}`);
-    const read = await this.asked(c, (s) => s.provider.find(s.profile, scopes, { signal: s.signal }));
+    assertIsAt(c, scopes);
+    const read = await this.asked(c, (s) => s.provider.find(s.profile, scopes, s.ask));
     const found = distinct(read.flatMap((r) => (r.found === null ? [] : [r.found])));
-    if (found.length > 0) await this.watch(actor, c, found);
+    if (found.length > 0) await this.readSoon(actor, connectionId, "manual", await this.watch(actor, c, found));
     const keys = new Set(found.map((s) => s.scopeKey));
     const sources = (await this.sources.of(orbitId, connectionId)).map((s) => s.view).filter((v) => keys.has(v.scopeKey));
     return { sources, refused: read.flatMap((r, i) => (r.found === null ? [{ scope: scopes[i] as TodayScopeRef, ...r.why }] : [])) };
   }
 
-  private watch(actor: Actor, read: TodayConnection, found: ProviderScope[]): Promise<void> {
+  // Returns the sources that are read from now on and were not.
+  private watch(actor: Actor, read: TodayConnection, found: ProviderScope[]): Promise<string[]> {
     const orbitId = read.orbitId;
     return this.governance.command(actor, "today.source.choose", read.view.id, async () => {
       await this.governance.holdChain(actor);
@@ -102,13 +144,24 @@ export class TodaySourcesService {
       if ((await this.sources.count(orbitId)) + fresh.length > TODAY_SOURCE_LIMITS.sources) throw conflictWith("source_limit", `Orbit Today watches at most ${TODAY_SOURCE_LIMITS.sources} repositories and projects for an account: remove some first.`);
       const at = now();
       const dueAt = this.clock.now().toISOString();
-      for (const s of fresh) await this.sources.insert(orbitId, c.view.id, s, actor.command.actor, at, dueAt);
+      const ids: string[] = [];
+      for (const s of fresh) ids.push(await this.sources.insert(orbitId, c.view.id, s, actor.command.actor, at, dueAt));
       // One chosen again that waited for a person's word, or had been lost, is read again.
       const again = found.filter((s) => ["unconfirmed", "access_lost"].includes(before.get(s.scopeKey)?.state ?? ""));
-      for (const s of again) await this.sources.activate(orbitId, (before.get(s.scopeKey) as TodaySourceView).id, s, at, dueAt);
+      for (const s of again) {
+        const { id } = before.get(s.scopeKey) as TodaySourceView;
+        await this.sources.activate(orbitId, id, s, at, dueAt);
+        ids.push(id);
+      }
       await this.outbox.touched(orbitId, ["today"]);
-      await this.governance.recorded(actor, "today.source.choose", "today_connection", c.view.id, c.view.version, `${fresh.length + again.length}: ${[...fresh, ...again].map(sourceTitle).join(", ")}`);
+      await this.governance.recorded(actor, "today.source.choose", "today_connection", c.view.id, c.view.version, `${ids.length}: ${[...fresh, ...again].map(sourceTitle).join(", ")}`);
+      return ids;
     });
+  }
+
+  private readSoon(actor: Actor, connectionId: string, reason: TodaySyncReason, sourceIds: readonly string[]): Promise<void> {
+    const { orbitId, actor: by, correlationId } = actor.command;
+    return this.runner.soon({ orbitId, connectionId, reason, by, correlationId, sourceIds });
   }
 
   // How often one is read (null: as the account's preferences say).
@@ -123,7 +176,7 @@ export class TodaySourcesService {
   }
 
   pause = (actor: Actor, id: string, expected: number): Promise<TodaySourceView> => this.move(actor, "pause", id, expected);
-  resume = (actor: Actor, id: string, expected: number): Promise<TodaySourceView> => this.move(actor, "resume", id, expected);
+  resume = async (actor: Actor, id: string, expected: number): Promise<TodaySourceView> => this.begun(actor, "resume", await this.move(actor, "resume", id, expected));
   remove = (actor: Actor, id: string, expected: number): Promise<TodaySourceView> => this.move(actor, "remove", id, expected);
 
   private move(actor: Actor, move: Move, id: string, expected: number): Promise<TodaySourceView> {
@@ -143,21 +196,53 @@ export class TodaySourcesService {
     });
   }
 
+  // It is read from now on: at once, when it can be.
+  private async begun(actor: Actor, reason: TodaySyncReason, view: TodaySourceView): Promise<TodaySourceView> {
+    if (view.state === "active") await this.readSoon(actor, view.connectionId, reason, [view.id]);
+    return view;
+  }
+
   // A person's word that a scope chosen with the identity before is to be watched with this one: read with it first.
   async confirm(actor: Actor, id: string, expected: number): Promise<TodaySourceView> {
     assertPerson(actor, "changes what Orbit Today watches");
     const orbitId = actor.command.orbitId;
     const s = await this.source(orbitId, id);
-    const c = await this.connections.record(orbitId, s.view.connectionId);
     if (s.view.state !== "unconfirmed") throw conflictWith("source_state", `${sourceTitle(s.view)} is ${s.view.state.replace("_", " ")}: there is nothing to confirm.`);
-    await this.governance.authorize(actor, "today.source.manage", `today:source:${id}`, { target: s.view.scopeKey });
-    const [read] = (await this.asked(c, (u) => u.provider.find(u.profile, [s.view], { signal: u.signal }))) as [FoundScope];
-    if (read.found === null && !isAccessLost(read.why)) throw conflictWith("source_unread", `${read.why.message} Nothing was changed: try again.`);
-    return this.changed(actor, "today.source.confirm", id, expected, async (_, at) => {
+    const read = await this.reread(actor, s);
+    const view = await this.changed(actor, "today.source.confirm", id, expected, async (_, at) => {
       if (read.found !== null) await this.sources.activate(orbitId, id, read.found, at, this.clock.now().toISOString());
       else await this.sources.stop(orbitId, id, "access_lost", read.why, at);
       return read.found === null ? "this identity cannot read it" : "";
     });
+    return this.begun(actor, "manual", view);
+  }
+
+  // A source a person wants tried again, as it can be read now. One whose access was lost is asked for first: given back,
+  // it is watched again; refused still, it stays as it was and the answer says why.
+  async readable(actor: Actor, id: string, expected: number): Promise<TodaySourceView> {
+    assertPerson(actor, "changes what Orbit Today watches");
+    const orbitId = actor.command.orbitId;
+    const s = await this.source(orbitId, id);
+    if (s.view.version !== expected) throw stale(CHANGED);
+    if (s.view.state === "active") return s.view;
+    if (s.view.state !== "access_lost") throw conflictWith("source_state", `${sourceTitle(s.view)} is ${s.view.state}: ${s.view.state === "paused" ? "resume" : "confirm"} it first.`);
+    const read = await this.reread(actor, s);
+    if (read.found === null) throw asScopeError(read.why);
+    const { found } = read;
+    return this.changed(actor, "today.source.regain", id, expected, async (_, at) => {
+      await this.sources.activate(orbitId, id, found, at, this.clock.now().toISOString());
+      return "";
+    });
+  }
+
+  // One source as the provider has it now, read with its connection's own sign-in. That it may not be read is an answer;
+  // that the provider could not say is none.
+  private async reread(actor: Actor, s: TodaySource): Promise<FoundScope> {
+    const c = await this.connections.record(actor.command.orbitId, s.view.connectionId);
+    await this.governance.authorize(actor, "today.source.manage", `today:source:${s.view.id}`, { target: s.view.scopeKey });
+    const [read] = (await this.asked(c, (u) => u.provider.find(u.profile, [s.view], u.ask))) as [FoundScope];
+    if (read.found === null && !isAccessLost(read.why)) throw conflictWith("source_unread", `${read.why.message} Nothing was changed: try again.`);
+    return read;
   }
 
   // One change of one source, made against the version a person read.
@@ -168,7 +253,7 @@ export class TodaySourcesService {
       await this.governance.holdChain(actor);
       const s = (await this.sources.get(orbitId, id, true)) as TodaySource;
       await this.governance.authorize(actor, "today.source.manage", `today:source:${id}`, { target: s.view.scopeKey });
-      if (s.view.version !== expected) throw stale("This source changed since you read it: reload and try again.");
+      if (s.view.version !== expected) throw stale(CHANGED);
       const detail = await change(s, now());
       await this.outbox.touched(orbitId, ["today"]);
       await this.governance.recorded(actor, command, "today_source", id, expected + 1, [sourceTitle(s.view), detail].filter((d) => d !== "").join(", "));
@@ -197,7 +282,14 @@ const KINDS = { github: ["github_repository"], azure_devops: ["azure_project", "
 // Whether a scope is of the connection's provider, and its key of the kind it is said to be.
 const isKindOf = (c: TodayConnection, s: TodayScopeRef): boolean => (KINDS[c.view.provider] as readonly string[]).includes(s.kind) && (s.scopeKey === null || isScopeOf(s.kind, s.scopeKey));
 
+function assertIsAt(c: TodayConnection, scopes: readonly TodayScopeRef[]): void {
+  const other = scopes.find((s) => !isKindOf(c, s));
+  if (other !== undefined) throw badRequest(`${other.name} is not at ${PROVIDER_LABELS[c.view.provider]}`);
+}
+
 // As the page is given it: the identity's own id there stays here.
 const scopeView = (s: ProviderScope, sourceId: string | null): TodayScopeView => ({ kind: s.kind, scopeKey: s.scopeKey, organization: s.organization, project: s.project, name: s.name, archived: s.archived, sourceId });
+
+const previewOf = ({ kind, facts: f }: Observation, stream: TodayStream): TodayPreviewItem => ({ kind, label: f.label, title: f.title, url: f.url, reason: REASON_OF[stream], state: f.providerState, author: f.author, dueAt: f.dueAt, dueFrom: f.dueFrom });
 
 const distinct = (scopes: ProviderScope[]): ProviderScope[] => [...new Map(scopes.map((s) => [s.scopeKey, s])).values()];

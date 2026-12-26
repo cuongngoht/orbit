@@ -8,23 +8,26 @@
 import { Inject, Injectable, Logger } from "@nestjs/common";
 import type { TodayTrouble } from "@orbit-web/contracts";
 import { ProviderProfiles } from "../../../infra/providers/profiles.js";
-import { ProviderError } from "../../../infra/providers/transport.js";
+import { ProviderError, RequestMeter } from "../../../infra/providers/transport.js";
 import { CLOCK, type Clock } from "../../shared/application/clock.js";
 import { conflictWith, limited } from "../../shared/domain.js";
 import { Outbox } from "../../shared/infrastructure/outbox.js";
 import { PROVIDER_LABELS } from "../domain/scopes.js";
 import { TodayConnectionRepository, type TodayConnection } from "../infrastructure/connections.repository.js";
-import { TODAY_PROVIDER_PORTS, type TodayProviderPort, type TodayProviderRegistry } from "./provider.port.js";
+import { TODAY_PROVIDER_PORTS, type AskOptions, type ProviderIdentity, type TodayProviderPort, type TodayProviderRegistry } from "./provider.port.js";
 import { troubleOf } from "./provider-refusals.js";
 
 // How long a connection waits when the provider asks for it without saying how long.
 const WAIT_MS = 60_000;
 
+export const ANOTHER_IDENTITY: TodayTrouble = { code: "another_identity", message: "This sign-in is another person's now: sign in again." };
+
 export interface SignInInUse {
   provider: TodayProviderPort;
   // The directory the provider's CLI finds the sign-in in: handed to an adapter, and to nothing else.
   profile: string;
-  signal: AbortSignal;
+  // What every question asked with it carries: it is stopped with the sign-in, and counted.
+  ask: Required<AskOptions>;
 }
 
 @Injectable()
@@ -54,9 +57,12 @@ export class ConnectionAccess {
     return c.profile;
   }
 
-  // Works with the connection's sign-in. A failure that is the sign-in's own is written on the connection, then thrown.
-  async use<T>(c: TodayConnection, work: (s: SignInInUse) => Promise<T>, signal?: AbortSignal): Promise<T> {
+  // Works with the connection's sign-in. A failure that is the sign-in's own is written on the connection, then thrown; so
+  // is a pause the provider asked for, whether or not the work ended before it had to be waited out. Work that ends early
+  // leaves no request of its own under way.
+  async use<T>(c: TodayConnection, work: (s: SignInInUse) => Promise<T>, o: AskOptions = {}): Promise<T> {
     const profile = this.usable(c);
+    const { signal, meter = new RequestMeter(c.view.provider) } = o;
     const stop = new AbortController();
     const relay = (): void => stop.abort();
     signal?.addEventListener("abort", relay, { once: true });
@@ -64,15 +70,27 @@ export class ConnectionAccess {
     const held = this.using.get(profile) ?? new Set();
     this.using.set(profile, held.add(stop));
     try {
-      return await work({ provider: this.provider(c), profile: this.profiles.dirOf(c.orbitId, profile), signal: stop.signal });
+      const done = await work({ provider: this.provider(c), profile: this.profiles.dirOf(c.orbitId, profile), ask: { signal: stop.signal, meter } });
+      if (meter.pauseMs !== null) await this.learnt(c, profile, meter.pause());
+      return done;
     } catch (err) {
       if (err instanceof ProviderError) await this.learnt(c, profile, err);
       throw err;
     } finally {
       signal?.removeEventListener("abort", relay);
+      stop.abort();
       held.delete(stop);
       if (held.size === 0) this.using.delete(profile);
     }
+  }
+
+  // Who the sign-in is now, as the provider says. Somebody else than the connection is for: it is given up, and nothing is
+  // read with it.
+  async identified(c: TodayConnection, s: SignInInUse): Promise<ProviderIdentity> {
+    const who = await s.provider.identify(s.profile, s.ask);
+    if (who.key === c.identityKey) return who;
+    await this.lose(c, c.profile as string, ANOTHER_IDENTITY);
+    throw new ProviderError(c.view.provider, ANOTHER_IDENTITY.message, { problem: "stopped", hint: ANOTHER_IDENTITY.code });
   }
 
   // Ends every request under way with a sign-in that is no longer kept, and deletes the sign-in.

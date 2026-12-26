@@ -7,9 +7,11 @@ import { APP_CONFIG } from "../../../core/tokens.js";
 import { ghEnv } from "../../../infra/process/env.js";
 import { GitHubApi, type GitHubRepository } from "../../../infra/providers/github.api.js";
 import { readGhLogin } from "../../../modules/github/github-auth.service.js";
-import type { AskOptions, FoundScope, ProviderIdentity, ProviderScope, ProviderScopePage, ScopeRef, SignInCommand, TodayProviderPort } from "../application/provider.port.js";
+import { ProviderError } from "../../../infra/providers/transport.js";
+import type { AskOptions, FoundScope, ProviderIdentity, ProviderScope, ProviderScopePage, ScopeReader, ScopeRef, SignInCommand, TodayProviderPort } from "../application/provider.port.js";
 import { inParallel, refusalOf } from "../application/provider-refusals.js";
-import { githubIdentity, githubRepositoryScope } from "../domain/scopes.js";
+import { githubIdentity, githubRepositoryScope, githubUserOf } from "../domain/scopes.js";
+import { GitHubScopeReader } from "./github.reader.js";
 
 const PARALLEL = 4;
 
@@ -46,14 +48,23 @@ export class GitHubTodayAdapter implements TodayProviderPort {
     return inParallel(refs, PARALLEL, (ref) => this.one(profile, ref, o));
   }
 
+  async open(profile: string, scope: Omit<ProviderScope, "archived">, who: ProviderIdentity, o: AskOptions = {}): Promise<ScopeReader> {
+    return new GitHubScopeReader({ api: this.api, profile, scope: await this.named(profile, scope, o), me: { id: githubUserOf(who.key), login: who.login }, ask: o });
+  }
+
   private async one(profile: string, ref: ScopeRef, o: AskOptions): Promise<FoundScope> {
     if (!isOwnerName(ref.organization) || !isRepoName(ref.name)) return { found: null, why: { code: "not_a_name", message: `${ref.organization}/${ref.name} is not a GitHub repository's name.` } };
     try {
-      const found = scopeOf(await this.api.repository(profile, ref.organization, ref.name, o));
-      if (ref.scopeKey === null || ref.scopeKey === found.scopeKey) return { found };
-      return { found: null, why: { code: "scope_moved", message: `${ref.organization}/${ref.name} is another repository now: the one that was chosen is not under that name any more.` } };
+      return { found: await this.named(profile, ref, o) };
     } catch (err) {
       return { found: null, why: refusalOf(err) };
     }
+  }
+
+  // The repository of that name -- GitHub follows a renamed one to its new name -- and the one that was chosen.
+  private async named(profile: string, ref: ScopeRef, o: AskOptions): Promise<ProviderScope> {
+    const found = scopeOf(await this.api.repository(profile, ref.organization, ref.name, o));
+    if (ref.scopeKey === null || ref.scopeKey === found.scopeKey) return found;
+    throw new ProviderError("github", `${ref.organization}/${ref.name} is another repository now: the one that was chosen is not under that name any more.`, { problem: "not_found", hint: "scope_moved" });
   }
 }

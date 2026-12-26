@@ -4716,6 +4716,8 @@ CREATE TABLE today.sources (
   -- A reading of it under way holds it until then: what a reading writes back is written only while it still holds it.
   lease_holder uuid,
   lease_until timestamptz,
+  -- When its last reading began: what the provider says happened there wakes the next one no sooner than a while after.
+  last_read_at timestamptz,
   failures integer NOT NULL DEFAULT 0 CHECK (failures >= 0),
   error_code text CHECK (length(error_code) <= 60),
   last_error text CHECK (length(last_error) <= 500),
@@ -4768,10 +4770,16 @@ CREATE TABLE today.sync_runs (
   finished_at timestamptz,
   provider_calls integer NOT NULL DEFAULT 0 CHECK (provider_calls >= 0),
   retries integer NOT NULL DEFAULT 0 CHECK (retries >= 0),
+  -- What stopped the run itself (a source's own trouble is on its row).
+  error_code text CHECK (length(error_code) <= 60),
+  error text CHECK (length(error) <= 500),
   UNIQUE (account_id, id),
   FOREIGN KEY (account_id, connection_id) REFERENCES today.connections (account_id, id),
-  CHECK ((state IN ('queued', 'running')) = (finished_at IS NULL))
+  CHECK ((state IN ('queued', 'running')) = (finished_at IS NULL)),
+  CHECK ((error_code IS NULL) = (error IS NULL))
 );
+-- A connection is read by one run at a time: whoever asks while one is live is answered by it.
+CREATE UNIQUE INDEX sync_runs_one_live ON today.sync_runs (account_id, connection_id) WHERE state IN ('queued', 'running');
 CREATE INDEX sync_runs_by_account ON today.sync_runs (account_id, requested_at DESC, id);
 CREATE INDEX sync_runs_by_age ON today.sync_runs (requested_at);
 CREATE TRIGGER sync_runs_account_fixed BEFORE UPDATE ON today.sync_runs FOR EACH ROW EXECUTE FUNCTION app.account_never_moves();
@@ -4866,9 +4874,10 @@ CREATE TABLE today.rounds (
   item_id uuid NOT NULL,
   number integer NOT NULL CHECK (number >= 1),
   reason text NOT NULL CHECK (reason IN ('assigned', 'review_requested')),
-  -- When it became the person's, and who says so: the provider, or only that Orbit first saw it then.
+  -- When it became the person's, and who says so: the provider; or only that Orbit first saw it then -- between two
+  -- readings (observed), or already there at the first (found: it began some time before).
   started_at timestamptz NOT NULL,
-  started_basis text NOT NULL CHECK (started_basis IN ('provider', 'observed')),
+  started_basis text NOT NULL CHECK (started_basis IN ('provider', 'observed', 'found')),
   requested_by text CHECK (length(requested_by) <= 200),
   ended_at timestamptz,
   ended_reason text CHECK (ended_reason IN ('unassigned', 'request_withdrawn', 'reviewed', 'closed', 'moved', 'connection_ended')),

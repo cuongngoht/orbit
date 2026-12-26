@@ -11,7 +11,7 @@ import type { AppConfig } from "../../config/config.js";
 import { APP_CONFIG, PROCESS_PORT } from "../../core/tokens.js";
 import { ghEnv } from "../process/env.js";
 import type { ProcessPort, RunResult } from "../process/process.port.js";
-import { bodyOf, ProviderError, refusedAnswer, retryAfter, unanswered, type ProviderAnswer, type ProviderRequest, type ProviderTransport } from "./transport.js";
+import { bodyOf, ProviderError, refusedAnswer, RequestLanes, retryAfter, unanswered, type ProviderAnswer, type ProviderRequest, type ProviderTransport } from "./transport.js";
 
 // The version of the REST API every request names (GitHub supports each for at least 24 months after the next).
 export const GITHUB_API_VERSION = "2022-11-28";
@@ -20,6 +20,8 @@ const HOST = "github.com";
 const TIMEOUT_MS = 30_000;
 const MAX_ANSWER = 24 * 1024 * 1024;
 const NOT_SIGNED_IN = 4;
+// Requests under way at once.
+export const GITHUB_LANES = 6;
 
 // What `gh api --include` printed: null when there is no status line.
 export function parseGhAnswer(stdout: string): { status: number; headers: Map<string, string>; text: string } | null {
@@ -39,13 +41,19 @@ export function parseGhAnswer(stdout: string): { status: number; headers: Map<st
 @Injectable()
 export class GhTransport implements ProviderTransport {
   readonly provider = "github" as const;
+  private readonly lanes = new RequestLanes("github", GITHUB_LANES);
 
   constructor(
     @Inject(APP_CONFIG) private readonly config: AppConfig,
     @Inject(PROCESS_PORT) private readonly process: ProcessPort,
   ) {}
 
-  async send(profile: string, request: ProviderRequest): Promise<ProviderAnswer> {
+  send(profile: string, request: ProviderRequest): Promise<ProviderAnswer> {
+    return this.lanes.run(request, () => this.sent(profile, request));
+  }
+
+  private async sent(profile: string, request: ProviderRequest): Promise<ProviderAnswer> {
+    request.meter?.next();
     const r = await this.run(profile, request);
     if (request.signal?.aborted === true) throw unanswered("github", request, "stopped", "Orbit Web stopped waiting for it");
     const parsed = parseGhAnswer(r.stdout);
@@ -54,6 +62,7 @@ export class GhTransport implements ProviderTransport {
     const { status, headers, text } = parsed;
     const answer: ProviderAnswer = { status, headers, body: status === 304 ? null : bodyOf("github", request, status, headers, text), retryAfterMs: retryAfter(headers.get("retry-after")) };
     if (status >= 400 || (status >= 300 && status !== 304)) throw refusedAnswer("github", request, answer);
+    request.meter?.heard(answer);
     return answer;
   }
 

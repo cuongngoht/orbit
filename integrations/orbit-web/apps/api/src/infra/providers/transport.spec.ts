@@ -12,7 +12,7 @@ import { NodeProcessPort } from "../process/node-process.js";
 import type { RunResult } from "../process/process.port.js";
 import { AzTransport, azNeedsSignIn, parseAzAccount, parseAzAnswer } from "./az.transport.js";
 import { GhTransport, parseGhAnswer } from "./gh.transport.js";
-import { ProviderError, retryAfter, type ProviderRequest, type ProviderTransport } from "./transport.js";
+import { ProviderError, RequestLanes, RequestMeter, retryAfter, type ProviderAnswer, type ProviderRequest, type ProviderTransport } from "./transport.js";
 
 const root = mkdtempSync(join(tmpdir(), "orbit-web-providers-"));
 after(() => rmSync(root, { recursive: true, force: true }));
@@ -212,6 +212,85 @@ describe("a request nobody waits for any more", () => {
     assert.ok(Date.now() - began < 5_000);
     const never = await new NodeProcessPort().run(process.execPath, ["-e", "setInterval(() => {}, 1000)"], { cwd: root, env: { PATH: process.env.PATH ?? "" }, timeoutMs: 30_000, signal: AbortSignal.abort() });
     assert.equal(never.signal, "SIGTERM", "one stopped before it began ends as well");
+  });
+});
+
+describe("how many are under way at once, and when to wait", () => {
+  const answer = (retryAfterMs: number | null): ProviderAnswer => ({ status: 200, headers: new Map(), body: null, retryAfterMs });
+  const thrown = (work: () => void): ProviderError => {
+    try {
+      work();
+    } catch (err) {
+      return err as ProviderError;
+    }
+    return assert.fail("it was not refused");
+  };
+
+  test("a pause the provider asks for -- with a refusal, or with an answer it gave -- is the longest one asked, and nothing more goes out", () => {
+    const m = new RequestMeter("azure_devops");
+    m.next();
+    m.heard(answer(null));
+    m.next();
+    m.heard(answer(30_000));
+    m.heard(new ProviderError("azure_devops", "wait", { problem: "rate_limited", retryAfterMs: 12_000 }));
+    assert.deepEqual([m.calls, m.pauseMs], [2, 30_000]);
+    const refused = thrown(() => m.next());
+    assert.deepEqual([refused.problem, refused.retryAfterMs, m.calls], ["rate_limited", 30_000, 2]);
+  });
+
+  test("a limit that says no time is a minute; any other refusal asks for no pause", () => {
+    const m = new RequestMeter("github");
+    m.heard(new ProviderError("github", "gone", { problem: "not_found" }));
+    m.heard(new ProviderError("github", "down", { problem: "unavailable", retryAfterMs: 5_000 }));
+    m.next();
+    m.heard(new ProviderError("github", "slow down", { problem: "rate_limited" }));
+    assert.equal(m.pauseMs, 60_000);
+  });
+
+  test("a place is given in the order it was asked for; one nobody waits for any more goes unsent and takes nobody's", async () => {
+    const lanes = new RequestLanes("github", 2);
+    const sent: string[] = [];
+    const ends = new Map<string, () => void>();
+    const send = (name: string, signal?: AbortSignal): Promise<string> =>
+      lanes.run({ target: name, ...(signal === undefined ? {} : { signal }) }, async () => {
+        sent.push(name);
+        await new Promise<void>((resolve) => ends.set(name, resolve));
+        if (name === "b") throw new Error("b failed");
+        return name;
+      });
+    const turn = (): Promise<void> => new Promise((resolve) => setImmediate(resolve));
+    const stop = new AbortController();
+    const [a, b, c, d, e] = [send("a"), send("b"), send("c"), send("d", stop.signal), send("e")];
+    await turn();
+    assert.deepEqual(sent, ["a", "b"]);
+    stop.abort();
+    const given = await d.then(() => null, (err: unknown) => err);
+    assert.ok(given instanceof ProviderError && given.problem === "stopped" && !given.mayHaveHappened, String(given));
+    // A failure gives its place back as an answer does.
+    ends.get("b")?.();
+    await assert.rejects(b, /b failed/);
+    await turn();
+    assert.deepEqual(sent, ["a", "b", "c"]);
+    ends.get("a")?.();
+    assert.equal(await a, "a");
+    await turn();
+    assert.deepEqual(sent, ["a", "b", "c", "e"]);
+    for (const name of ["c", "e"]) ends.get(name)?.();
+    assert.deepEqual(await Promise.all([c, e]), ["c", "e"]);
+    await assert.rejects(send("f", AbortSignal.abort()), /stopped before it asked GitHub/);
+    const g = send("g");
+    await turn();
+    ends.get("g")?.();
+    assert.equal(await g, "g", "every place came back");
+  });
+
+  test("a request that waits for its place is not counted before it goes out", async () => {
+    const fake = new FakeProcessPort().on(program("gh", "api"), { run: { stdout: gh("200 OK", "{}", "Retry-After: 7\r\n") } });
+    const t = new GhTransport(config, fake);
+    const meter = new RequestMeter("github");
+    await t.send("/profile", { target: "user", meter });
+    const refused = await refusal(t, { target: "user", meter });
+    assert.deepEqual([refused.problem, refused.retryAfterMs, meter.calls, fake.calls.length], ["rate_limited", 7_000, 1, 1], "GitHub was not asked again");
   });
 });
 

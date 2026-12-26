@@ -1,9 +1,10 @@
-// GITHUB FOR TESTS, as `gh` 2.89 prints it: people, repositories and who reads them, asked through `gh api --include` and
-// signed in to through `gh auth login --web`. Who a request is from is read in the directory the call names
-// (GH_CONFIG_DIR), from the file gh keeps its sign-in in.
+// GITHUB FOR TESTS, as `gh` 2.89 prints it: people, repositories and who reads them, and what goes on in each
+// (fake-github-work.ts), asked through `gh api --include` and signed in to through `gh auth login --web`. Who a request is
+// from is read in the directory the call names (GH_CONFIG_DIR), from the file gh keeps its sign-in in.
 import { createHash, randomBytes } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { GitHubWork } from "./fake-github-work.js";
 import { program, type Call, type FakeChild, type FakeProcessPort } from "./fake-process.js";
 import { FakeProvider, type Asked, type Told, type WaitingSignIn } from "./fake-provider.js";
 
@@ -44,16 +45,21 @@ export type Route = (a: Asked, m: RegExpExecArray, person: GitHubPerson) => Told
 export class FakeGitHub extends FakeProvider {
   readonly people = new Map<number, GitHubPerson>();
   readonly repositories = new Map<number, GitHubRepo>();
+  // The issues and the pull requests.
+  readonly work: GitHubWork = new GitHubWork(this);
+  // The names repositories had before: GitHub answers under them until another repository takes one.
+  private readonly formerly = new Map<string, GitHubRepo>();
   // Every token GitHub ever gave (a test asserts that none is found anywhere else), and whose each one still is.
   readonly secrets: string[] = [];
   private readonly tokens = new Map<string, number>();
   private readonly waiting = new Map<string, { child: FakeChild; call: Call }>();
   private serial = 1000;
 
-  protected readonly routes: [string, RegExp, Route][] = [
+  private readonly routes: [string, RegExp, Route][] = [
     ["GET", /^\/user$/, (_a, _m, me) => ({ status: 200, headers: { "X-Oauth-Scopes": me.scopes.join(", ") }, body: { login: me.login, id: me.id, node_id: `U_${me.id}`, type: "User", site_admin: false, name: me.name, email: null } })],
     ["GET", /^\/user\/repos$/, (a, _m, me) => this.paged(a, [...this.repositories.values()].filter((r) => r.readers.has(me.id)).sort((x, y) => `${x.owner}/${x.name}`.localeCompare(`${y.owner}/${y.name}`)).map((r) => this.repositoryBody(r, me)))],
     ["GET", /^\/repos\/([^/]+)\/([^/]+)$/, (_a, m, me) => this.inRepository(m, me, (r) => ({ status: 200, body: this.repositoryBody(r, me) }))],
+    ...this.work.routes,
   ];
 
   person(login: string, o: Partial<GitHubPerson> = {}): GitHubPerson {
@@ -70,7 +76,12 @@ export class FakeGitHub extends FakeProvider {
     return r;
   }
 
-  protected next(): number {
+  rename(r: GitHubRepo, name: string): void {
+    this.formerly.set(`${r.owner}/${r.name}`.toLowerCase(), r);
+    r.name = name;
+  }
+
+  next(): number {
     this.serial += 1;
     return this.serial;
   }
@@ -184,15 +195,17 @@ export class FakeGitHub extends FakeProvider {
     return NOT_FOUND;
   }
 
-  // The repository a path names, for somebody who can read it; to anybody else it does not exist.
-  protected inRepository(m: RegExpExecArray, person: GitHubPerson, then: (r: GitHubRepo) => Told): Told {
+  // The repository a path names, for somebody who can read it; to anybody else it does not exist. (Under a name it had
+  // before, GitHub redirects, and gh follows.)
+  inRepository(m: RegExpExecArray, person: GitHubPerson, then: (r: GitHubRepo) => Told): Told {
     const [, owner, name] = m.map((s) => decodeURIComponent(s)) as [string, string, string];
-    const found = [...this.repositories.values()].find((r) => r.owner.toLowerCase() === owner.toLowerCase() && r.name.toLowerCase() === name.toLowerCase());
+    const path = `${owner}/${name}`.toLowerCase();
+    const found = [...this.repositories.values()].find((r) => `${r.owner}/${r.name}`.toLowerCase() === path) ?? this.formerly.get(path);
     return found === undefined || (found.private && !found.readers.has(person.id)) ? NOT_FOUND : then(found);
   }
 
   // One page of a list, with GitHub's own Link header.
-  protected paged(a: Asked, list: unknown[]): Told {
+  paged(a: Asked, list: unknown[]): Told {
     const size = Number(a.url.searchParams.get("per_page") ?? 30);
     const page = Number(a.url.searchParams.get("page") ?? 1);
     const last = Math.max(1, Math.ceil(list.length / size));

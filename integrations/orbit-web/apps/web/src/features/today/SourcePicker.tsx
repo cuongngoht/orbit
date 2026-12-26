@@ -1,13 +1,14 @@
 // CHOOSING WHAT TODAY WATCHES (0.9.0): the repositories -- and, at Azure DevOps, the projects -- the connected person can
-// read, as the provider lists them now. Several are chosen at once; the server reads each again before it is watched, and
-// says of each it could not why. One not in the list is named by hand.
-import { Badge, Button, Checkbox, Field, Input, MessageBar, MessageBarBody, SearchBox, Select, Spinner, Text, makeStyles, shorthands, tokens } from "@fluentui/react-components";
+// read, as the provider lists them now. Each can be looked into first. Several are chosen at once; the server reads each
+// again before it is watched, and says of each it could not why. One not in the list is named by hand.
+import { Badge, Button, Checkbox, Field, Input, MessageBar, MessageBarBody, SearchBox, Select, Spinner, Text, makeStyles, mergeClasses, shorthands, tokens } from "@fluentui/react-components";
 import { TODAY_SOURCE_LIMITS, type ChosenTodaySources, type TodayConnectionView, type TodayScopePage, type TodayScopeRef, type TodayScopeView, type TodaySourceKind } from "@orbit-web/contracts";
-import { useEffect, useRef, useState } from "react";
+import { Fragment, useEffect, useRef, useState } from "react";
 import { useResource } from "../../hooks/useResource";
 import { useI18n, type MessageKey } from "../../i18n";
 import { ProblemBar, useAction } from "../office/parts";
 import { usePagedList } from "../office/pagedList";
+import { ScopePreview } from "./ScopePreview";
 import { placeOf } from "./SourceList";
 import { today } from "./todayApi";
 
@@ -15,6 +16,10 @@ const useStyles = makeStyles({
   root: { display: "flex", flexDirection: "column", gap: "12px", minWidth: 0, paddingTop: "12px", paddingRight: "14px", paddingBottom: "14px", paddingLeft: "14px", borderRadius: "10px", ...shorthands.border("1px", "solid", tokens.colorNeutralStroke2), backgroundColor: tokens.colorNeutralBackground2 },
   list: { display: "flex", flexDirection: "column", maxHeight: "320px", overflowY: "auto", minWidth: 0 },
   row: { display: "flex", alignItems: "center", gap: "8px", flexWrap: "wrap", minWidth: 0 },
+  // What can be done with one of them stays on its own line, however long its name is.
+  scope: { display: "flex", alignItems: "center", gap: "8px", minWidth: 0 },
+  aside: { flexShrink: 0 },
+  choice: { minWidth: 0, overflowWrap: "anywhere" },
   form: { display: "flex", alignItems: "flex-end", gap: "8px", flexWrap: "wrap" },
   field: { flexGrow: 1, flexBasis: "200px", minWidth: 0 },
   muted: { color: tokens.colorNeutralForeground3 },
@@ -35,25 +40,34 @@ type Chosen = ReadonlyMap<string, TodayScopeRef>;
 const refOf = (s: TodayScopeView): TodayScopeRef => ({ kind: s.kind, organization: s.organization, project: s.project, name: s.name, scopeKey: s.scopeKey });
 
 // Inside one organization of Azure DevOps, its name is not said again on every row.
-function ScopeRows({ scopes, chosen, onToggle }: { scopes: TodayScopeView[]; chosen: Chosen; onToggle: (s: TodayScopeView, on: boolean) => void }) {
+const shortly = (x: TodayScopeView): string => placeOf(x.kind === "github_repository" ? x : { ...x, organization: null });
+
+// Looked into one at a time: each look is read at the provider.
+function ScopeRows({ connectionId, scopes, chosen, looked, onToggle, onLook }: { connectionId: string; scopes: TodayScopeView[]; chosen: Chosen; looked: string | null; onToggle: (s: TodayScopeView, on: boolean) => void; onLook: (scopeKey: string | null) => void }) {
   const { t } = useI18n();
   const s = useStyles();
   return (
     <>
       {scopes.map((x) => (
-        <div key={x.scopeKey} className={s.row}>
-          <Checkbox checked={x.sourceId !== null || chosen.has(x.scopeKey)} disabled={x.sourceId !== null || (!chosen.has(x.scopeKey) && chosen.size >= TODAY_SOURCE_LIMITS.choose)} label={placeOf(x.kind === "github_repository" ? x : { ...x, organization: null })} onChange={(_, d) => onToggle(x, d.checked === true)} />
-          {x.sourceId !== null && (
-            <Badge appearance="tint" color="informative">
-              {t("today.picker.watched")}
-            </Badge>
-          )}
-          {x.archived && (
-            <Badge appearance="tint" color="subtle">
-              {t("today.picker.archived")}
-            </Badge>
-          )}
-        </div>
+        <Fragment key={x.scopeKey}>
+          <div className={s.scope}>
+            <Checkbox className={s.choice} checked={x.sourceId !== null || chosen.has(x.scopeKey)} disabled={x.sourceId !== null || (!chosen.has(x.scopeKey) && chosen.size >= TODAY_SOURCE_LIMITS.choose)} label={shortly(x)} onChange={(_, d) => onToggle(x, d.checked === true)} />
+            {x.sourceId !== null && (
+              <Badge className={s.aside} appearance="tint" color="informative">
+                {t("today.picker.watched")}
+              </Badge>
+            )}
+            {x.archived && (
+              <Badge className={s.aside} appearance="tint" color="subtle">
+                {t("today.picker.archived")}
+              </Badge>
+            )}
+            <Button size="small" appearance="subtle" className={mergeClasses(s.aside, s.touch)} aria-expanded={looked === x.scopeKey} aria-label={t("today.picker.previewAria", { source: shortly(x) })} onClick={() => onLook(looked === x.scopeKey ? null : x.scopeKey)}>
+              {t("today.picker.preview")}
+            </Button>
+          </div>
+          {looked === x.scopeKey && <ScopePreview connectionId={connectionId} scope={refOf(x)} />}
+        </Fragment>
       ))}
     </>
   );
@@ -63,6 +77,7 @@ function Scopes({ connectionId, first, chosen, onToggle }: { connectionId: strin
   const { t } = useI18n();
   const s = useStyles();
   const [filter, setFilter] = useState("");
+  const [looked, setLooked] = useState<string | null>(null);
   const paged = usePagedList(first, {
     itemsOf: (p: TodayScopePage) => p.scopes,
     cursorOf: (p: TodayScopePage) => p.nextCursor,
@@ -88,7 +103,7 @@ function Scopes({ connectionId, first, chosen, onToggle }: { connectionId: strin
               <Text size={200} weight="semibold">
                 {t(g.title)}
               </Text>
-              <ScopeRows scopes={g.scopes} chosen={chosen} onToggle={onToggle} />
+              <ScopeRows connectionId={connectionId} scopes={g.scopes} chosen={chosen} looked={looked} onToggle={onToggle} onLook={setLooked} />
             </div>
           ))}
         {shown.length === 0 && (

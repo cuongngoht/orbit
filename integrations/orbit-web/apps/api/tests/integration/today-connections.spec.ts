@@ -9,6 +9,8 @@
 //   - a disconnect in the middle of a read, a sign-in that ended, one project lost, a provider that asks to wait: each is
 //     said, and costs the rest nothing;
 //   - no token, one-time code or sign-in directory is in a log, a record, a stream, a job, or another browser's answer.
+// Discovery is off here, so that every request counted is one a person's action made; what is read by itself, and when, is
+// today-sync.spec.ts's.
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, readdirSync, statSync, utimesSync } from "node:fs";
@@ -16,7 +18,7 @@ import { join } from "node:path";
 import { after, before, describe, test } from "node:test";
 import { Logger } from "@nestjs/common";
 import { LOGIN_ACTIVE } from "@orbit-web/contracts";
-import type { ChosenTodaySources, PolicyOverview, RevisionView, TodayConnectionsView, TodayConnectionView, TodayProvider, TodayProviderView, TodayScopePage, TodayScopeRef, TodaySignInView, TodaySourceView } from "@orbit-web/contracts";
+import type { ChosenTodaySources, PolicyOverview, RevisionView, TodayConnectionsView, TodayConnectionView, TodayPreferencesView, TodayProvider, TodayProviderView, TodayScopePage, TodayScopeRef, TodaySignInView, TodaySourceView } from "@orbit-web/contracts";
 import type { Constitution } from "@orbit-web/governance-core";
 import { CLOCK } from "../../src/contexts/shared/application/clock.js";
 import { NodeProcessPort } from "../../src/infra/process/node-process.js";
@@ -118,7 +120,15 @@ describe("Personal Connections: a person's own sign-in at each provider", () => 
     return existsSync(room) ? readdirSync(room) : [];
   };
 
-  before(() => begin());
+  async function readNothing(b: Browser): Promise<void> {
+    const { saved: _saved, nextBriefing: _next, updatedAt: _at, version, ...now } = ok<TodayPreferencesView>(await b.get("/api/today/preferences"));
+    ok(await b.send("PUT", "/api/today/preferences", { ...now, discoveryOn: false }, ifMatch(version)));
+  }
+
+  before(async () => {
+    await begin();
+    for (const b of [ann, bob]) await readNothing(b);
+  });
   after(async () => {
     for (const s of streams) s.close();
     await h.close();
@@ -280,10 +290,11 @@ describe("Personal Connections: a person's own sign-in at each provider", () => 
     const s = named(await sources(ann), "app");
     const under = [["/api/today/connections/:id", c.id, c.version], ["/api/today/sources/:id", s.id, s.version]] as const;
     const routes = routesOf(h).filter((r) => under.some(([prefix]) => r.path.startsWith(prefix)));
-    assert.ok(routes.length >= 8, `every route under them was read (${routes.length})`);
+    assert.ok(routes.length >= 10, `every route under them was read (${routes.length})`);
     for (const r of routes) {
       const [, id, version] = under.find(([prefix]) => r.path.startsWith(prefix)) as (typeof under)[number];
-      const ask = (of: string): Promise<Reply> => (r.method === "GET" ? bob.get(filled(r.path, { id: of })) : bob.send(r.method, filled(r.path, { id: of }), { syncMinutes: 60 }, ifMatch(version)));
+      const query = r.path.endsWith("/preview") ? "?kind=github_repository&organization=acme&name=app" : "";
+      const ask = (of: string): Promise<Reply> => (r.method === "GET" ? bob.get(filled(r.path, { id: of }) + query) : bob.send(r.method, filled(r.path, { id: of }), { syncMinutes: 60 }, ifMatch(version)));
       for (const of of [id, randomUUID(), "not-an-id"]) {
         const said = await ask(of);
         assert.deepEqual([said.status, code(said)], [404, "not_found"], `${r.method} ${r.path}`);
@@ -335,8 +346,9 @@ describe("Personal Connections: a person's own sign-in at each provider", () => 
 
   test("disconnected during a read: the read ends at once, its sign-in is deleted, and nothing it would have brought is kept", async () => {
     const c = await connection(bob, "github");
-    const [profile] = profilesOf(bob);
-    assert.ok(profile !== undefined);
+    const profile = String((await h.sql("SELECT profile FROM today.connections WHERE id = $1", [c.id]))[0]?.profile);
+    const kept = profilesOf(bob);
+    assert.deepEqual([kept.length, kept.includes(profile)], [2, true]);
     const held = github.hold(/^GET api\.github\.com\/repos\/acme\/shared/);
     const choosing = choose(bob, c.id, [repo(shared)]);
     await held.reached;
@@ -347,7 +359,7 @@ describe("Personal Connections: a person's own sign-in at each provider", () => 
     assert.deepEqual([cut.status, code(cut)], [409, "connection_changed"]);
     assert.deepEqual(await sources(bob), []);
     assert.deepEqual((await h.sql("SELECT count(*) AS n FROM today.sources WHERE connection_id = $1", [c.id]))[0]?.n, 0);
-    assert.equal(existsSync(join(h.config.data.control, "provider-profiles", String(bob.accountId), profile)), false);
+    assert.deepEqual(profilesOf(bob), kept.filter((p) => p !== profile));
     // What the page still holds of it opens nothing.
     assert.deepEqual([code(await bob.get(`/api/today/connections/${c.id}/scopes`)), code(await choose(bob, c.id, [repo(shared)]))], ["connection_ended", "connection_ended"]);
     assert.deepEqual([(await at(bob, "github")).connection, (await connections(bob)).ended.map((e) => e.id)], [null, [c.id]]);

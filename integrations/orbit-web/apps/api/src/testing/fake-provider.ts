@@ -43,6 +43,8 @@ const hits = (on: On, a: Asked): boolean => (on instanceof RegExp ? on.test(`${a
 
 export abstract class FakeProvider {
   readonly exchanges: Exchange[] = [];
+  // The provider's own clock (a test may move it).
+  now = (): Date => new Date();
   // How many requests were under way at once, at most.
   peak = 0;
   private underWay = 0;

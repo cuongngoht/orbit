@@ -25,6 +25,8 @@ export interface ProviderRequest {
   etag?: string | null;
   signal?: AbortSignal;
   timeoutMs?: number;
+  // Counts it, and refuses it once the provider asked for a pause (RequestMeter).
+  meter?: RequestMeter;
 }
 
 export interface ProviderAnswer {
@@ -71,6 +73,81 @@ export class ProviderError extends Error {
 
 export const providerName = (p: ProviderName): string => NAMES[p];
 
+// THE REQUESTS ONE PIECE OF WORK MAKES with a sign-in, counted -- and stopped once the provider asked for a pause: with a
+// refusal, or with an answer it accepted (Azure DevOps slows a sign-in down so before it refuses it; that answer is used).
+// Several of them under way at once stop together. Whoever holds the meter says the pause on the connection.
+export class RequestMeter {
+  calls = 0;
+  // The pause that was asked for (null: none).
+  pauseMs: number | null = null;
+
+  constructor(private readonly provider: ProviderName) {}
+
+  // Before each request.
+  next(): void {
+    if (this.pauseMs !== null) throw this.pause();
+    this.calls += 1;
+  }
+
+  // After each: the answer that was accepted, or the refusal.
+  heard(back: ProviderAnswer | ProviderError): void {
+    const asked = !(back instanceof ProviderError) ? back.retryAfterMs : back.problem === "rate_limited" ? (back.retryAfterMs ?? MINUTE) : null;
+    if (asked !== null && asked > 0) this.pauseMs = Math.max(this.pauseMs ?? 0, asked);
+  }
+
+  pause(): ProviderError {
+    return new ProviderError(this.provider, `${NAMES[this.provider]} asks to wait before the next request`, { problem: "rate_limited", retryAfterMs: this.pauseMs });
+  }
+}
+
+// HOW MANY REQUESTS TO ONE PROVIDER ARE UNDER WAY AT ONCE, whoever's they are: each is a process of the provider's CLI on
+// this server, and both providers ask for few at a time. One that nobody waits for any more gives its place up unsent.
+export class RequestLanes {
+  private readonly waiting: (() => void)[] = [];
+
+  constructor(
+    private readonly provider: ProviderName,
+    private free: number,
+  ) {}
+
+  async run<T>(request: ProviderRequest, send: () => Promise<T>): Promise<T> {
+    if (!(await this.enter(request.signal))) throw new ProviderError(this.provider, `Orbit Web stopped before it asked ${NAMES[this.provider]}`, { problem: "stopped" });
+    try {
+      return await send();
+    } finally {
+      this.leave();
+    }
+  }
+
+  // True once there is a place; false when the request was given up on first.
+  private enter(signal: AbortSignal | undefined): Promise<boolean> {
+    if (signal?.aborted === true) return Promise.resolve(false);
+    if (this.free > 0) {
+      this.free -= 1;
+      return Promise.resolve(true);
+    }
+    return new Promise((resolve) => {
+      const go = (): void => {
+        signal?.removeEventListener("abort", stop);
+        resolve(true);
+      };
+      const stop = (): void => {
+        this.waiting.splice(this.waiting.indexOf(go), 1);
+        resolve(false);
+      };
+      this.waiting.push(go);
+      signal?.addEventListener("abort", stop, { once: true });
+    });
+  }
+
+  // The place passes to the one that waited longest.
+  private leave(): void {
+    const next = this.waiting.shift();
+    if (next === undefined) this.free += 1;
+    else next();
+  }
+}
+
 // What carries requests to one provider with one sign-in: `profile` is the directory that sign-in is kept in, named with
 // every request -- two people's requests never share a setting of this process.
 export interface ProviderTransport {
@@ -79,6 +156,8 @@ export interface ProviderTransport {
 }
 
 const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
+
+const MINUTE = 60_000;
 
 // One line of what a provider said, short and with nothing secret-shaped in it.
 export function said(text: unknown): string | null {
@@ -109,6 +188,12 @@ export function unanswered(provider: ProviderName, request: ProviderRequest, pro
 
 // An answer whose status says no.
 export function refusedAnswer(provider: ProviderName, request: ProviderRequest, answer: ProviderAnswer): ProviderError {
+  const err = refusalIn(provider, request, answer);
+  request.meter?.heard(err);
+  return err;
+}
+
+function refusalIn(provider: ProviderName, request: ProviderRequest, answer: ProviderAnswer): ProviderError {
   const { status, headers, retryAfterMs } = answer;
   const message = messageOf(answer.body);
   const tell = (text: string): string => `${NAMES[provider]} ${text}${message === null ? "" : `: ${message}`}`;
@@ -124,8 +209,6 @@ export function refusedAnswer(provider: ProviderName, request: ProviderRequest, 
   if (status >= 500 || status === 408) return new ProviderError(provider, tell(`answered with an error of its own (HTTP ${status})`), { problem: "unavailable", status, retryAfterMs, mayHaveHappened: changes(request.method) });
   return new ProviderError(provider, tell(`refused the request (HTTP ${status})`), { problem: "refused", status });
 }
-
-const MINUTE = 60_000;
 
 // How long a refusal asks to wait, or null when it is no limit. GitHub answers a limit with 403 or 429: its primary one
 // names when it resets, its secondary one a Retry-After or only its words (then: at least a minute).

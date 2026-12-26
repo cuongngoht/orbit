@@ -3,7 +3,9 @@
 ## Status
 
 Accepted (Orbit Web 0.9.0), 2026-12-26, on branch `0.9.0` from `main` at `b4e41e2129277f415ddf0066c49dd7754e7597ed`
-(PR #26). Extends [ADR 0064](0064-orbit-web-0-8-2-operational-hardening.md) and amends
+(PR #26). **The scope changed once**: the release was to have no Microsoft Teams; after P02 its owner asked for Teams in
+this same release, as a connector on a par with GitHub and Azure DevOps. It is F9 below, and everything else of the
+release's specification stands as it was. Extends [ADR 0064](0064-orbit-web-0-8-2-operational-hardening.md) and amends
 [ADR 0065](0065-orbit-web-0-8-2-governed-software-factory.md) for how a Factory pull request is opened and what
 `PR_VERIFIED` means. [ADR 0060](0060-orbit-web-a-browser-host-around-the-official-clis.md) stands: Orbit Web asks no CLI
 for a token. The Orbit plugin keeps its own version; nothing under `src/`, `cli/`, `skills/`, `hooks/` or `agents/`
@@ -46,10 +48,11 @@ Five facts decide the design.
 
 ## Decision
 
-One release, eight features (F1 to F8), fresh installs only. Three new pieces, everything else reuses its owner:
+One release, nine features (F1 to F9), fresh installs only. Three new pieces, everything else reuses its owner:
 
 - `contexts/today`: the connections, the observed work, the person's own plan, briefings, reminders and links;
-- `infra/providers`: typed reading and writing at GitHub and Azure DevOps, through the official CLIs;
+- `infra/providers`: typed reading and writing at GitHub and Azure DevOps, through the official CLIs, and reading at
+  Microsoft Graph, which has no such CLI, through Orbit Web's own OAuth client;
 - the schema `today`, and additions to `automation`, `executive`, `workforce` and `factory`.
 
 There is no second mission engine, approval ledger, scheduler or audit log.
@@ -131,8 +134,20 @@ There is no second mission engine, approval ledger, scheduler or audit log.
   lost, unknown. A failure closes nothing.
 - An older observation never overwrites a newer one: the provider's own order decides (an update time, a revision), then
   the moment the read was asked.
-- A verified webhook wakes a read of its source and is never itself evidence. Polling alone is enough, every 30 minutes
+- A round says who says when it began: the provider (a review's request, an assignment it dates), Orbit's own two looks
+  between which it began, or nobody, when the first look found it there already. The last is never shown as a wait.
+- **One reading of a connection at a time**, whoever asked for it: a second request joins it, and an event that arrives
+  while its repository is being read has it read once more. A source is held by a lease with the reading's own id, and
+  nothing is written of it by anyone else; a reading cut short goes on, within a quarter of an hour, at the page where
+  it stood. A source that fails is tried again after a minute, later each time, with jitter, and never before a pause
+  the provider asked for; the others are read meanwhile.
+- A list that says it has not changed (an `ETag`) is believed for a day, and then read whole again.
+- A verified webhook wakes a read of its source and is never itself evidence. It comes through the event sources the
+  account already has in Automation, whose rules see the same event as before. Polling alone is enough, every 30 minutes
   unless a person says otherwise, so an installation behind NAT needs no public address.
+- **Orbit's own work is read, not discovered.** Open decisions and notices, approvals still in time, reviews an employee
+  owes, and mail whose sending nobody could confirm are read together from their owners, in one snapshot, each time they
+  are asked for. Each says whose turn it is and which decision of the person's, if any, comes first.
 - **What may be shown must be provable.** An outside item is listed only while its connection is signed in and a source
   that matched it was read successfully within the last 72 hours. Inside that window a failing source shows its items as
   last verified, with the time; past it, or once the sign-in or the access is gone, they are hidden and counted. A paused
@@ -242,6 +257,30 @@ There is no second mission engine, approval ledger, scheduler or audit log.
   that is a diagnosis says so and never claims the target. A later commit rewrites no past acceptance.
 - The timeline, Today, Needs me and the delivery review read one state.
 
+### F9. Microsoft Teams is a connector like the others
+
+- **A person signs in at Microsoft in their browser** and consents to what Orbit may read for them (delegated permission,
+  authorization code with PKCE). There is no Teams app, tab or bot, so no token is exchanged on anybody's behalf inside
+  Teams. The rules of F1 hold: the identity is the tenant and the object id, one per account, and another person's sign-in
+  inherits nothing.
+- The refresh token is sealed like a mailbox's; an access token lives in memory only. The registration is the operator's
+  own. Without it, nothing about Teams is offered and the rest works as it did.
+- **A conversation is one item.** A round begins with the first message that waits for the person and ends when they
+  answered or read it in Teams. Ten messages are one notice; a mention gives one of its own. Being told needs no AI, goes
+  no further than Orbit Web, and respects the quiet hours: the notice waits, the item does not.
+- **Microsoft calls Orbit Web; Orbit Web does not keep asking.** A subscription without message content wakes a read of
+  the message by its id, with the person's own sign-in. It is renewed before it ends and made again when it was lost, and
+  one whole reading a day finds what no call told. Where Microsoft cannot reach the installation, Settings says so.
+- **What is kept is who, where and when, and a short excerpt.** The conversation is read live when it is opened. Its text
+  is never in an event, a log, a job or the page's stream.
+- **Signing in to Orbit Web with Microsoft** works only for a Microsoft account its person linked while signed in, with
+  their Orbit password. It is found by tenant and object id, never by an address, and makes no account for a stranger.
+  The password keeps working.
+- A rule may start work on a message, inside the owner's grant and off by default; its event carries facts, never the
+  text. An employee reads only a conversation it was granted, and may only propose a message. `teams.send` waits for a
+  person's approval of exactly that text to exactly that conversation; what a rule started waits for one even where the
+  policy would allow it; and a message whose fate is unknown is never sent again.
+
 ## Who may do what
 
 | Actor | Reads Today | Connections, scopes, limits, rules | Synchronizes | Plans the day | Creates a mission | Pushes, opens a pull request |
@@ -274,7 +313,7 @@ Lock order is ADR 0064's: capacity, then an account's audit chain, then its rows
 or a model call. A long job holds a lease with its own id, and what it writes back is written only while it still holds
 it.
 
-## F1 to F8 against the source
+## F1 to F9 against the source
 
 Paths are under `integrations/orbit-web/apps/api/src/` unless they start with `packages/` or `apps/web/`.
 
@@ -288,6 +327,7 @@ Paths are under `integrations/orbit-web/apps/api/src/` unless they start with `p
 | F6 | CEO Chat with `R`, `M`, `D` and `G` labels, tool-less runs (`contexts/executive`) | Work labels, a plan on a schedule, `BACKGROUND` admission, a budget | The context, the runner, admission and the runtime proofs |
 | F7 | Event sources, rules, grants, templates, executions (`contexts/automation`) | A rule that comes due, a claim per head, a snapshot, findings held to the diff | The engine, `research-inputs.ts`, `access-watch.ts`, the artifact store |
 | F8 | Intents, attempts, leases, readback, receipts and gates (`contexts/factory`), proved with fakes | A real driver, one path, server-side CI evidence, a gate on the exact head | The tables and the protocol; `connector-writes.ts` for building the change |
+| F9 | Microsoft as a mailbox only (`contexts/email`): OAuth, sealed tokens, per-mailbox grants, a send that is reconciled | Teams as a connection, a source, a notice, a trigger, a sign-in | The mailboxes' OAuth, sealing, grants and outbound protocol; F1 and F2's identity rules and reading engine |
 
 ## Behaviour that changes from 0.8.2
 
@@ -304,6 +344,7 @@ Paths are under `integrations/orbit-web/apps/api/src/` unless they start with `p
 | `requiredWorkflows` | the caller of `propose` says | on the versioned binding, the owner's |
 | Accepting `PR_VERIFIED` | verification receipts only | the tree, the pull request and required CI, green on the current head, asked again right before |
 | A pull request by a connector outside the Factory | `connector.write` | unchanged |
+| Signing in to Orbit Web | user name and password | the same; and with Microsoft, for an account its person linked, where the operator registered it |
 
 ## Fresh installs only
 
@@ -324,6 +365,7 @@ Every tier is reported by itself; a fake's PASS is never called live.
 | Browser | the 08:00 journey, keyboard, deep links, sizes, accessibility | `tests/ui`, Playwright and axe |
 | Sandbox | limits, inputs without credentials | `apps/api/tests/sandbox`, real containers |
 | Real CLIs | how the pinned `gh` and `az` answer | `gh api` and `az rest`, run for real |
+| Microsoft | consent, renewal, a lost or forged notification, a lost answer after a send | a stateful fake behind the same HTTP port, which calls the installation's own hook |
 | Live providers | a real account, repository and project | `npm run test:live`, opt-in, never part of CI |
 
 What each phase must show is in [the acceptance report's matrix](../../integrations/orbit-web/docs/0.9.0-acceptance.md).

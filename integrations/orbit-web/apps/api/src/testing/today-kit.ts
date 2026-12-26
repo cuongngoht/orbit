@@ -1,0 +1,181 @@
+// ORBIT TODAY FOR TESTS: an Orbit Web whose GitHub and Azure DevOps are the fakes beside it, on a clock a test moves, with
+// the connections and the sources of each person made as a page makes them. What Today kept is read from its tables where
+// no route shows it.
+//
+// Nothing is read by itself unless a test turns discovery on: what was read, and when, is what the test asked for.
+import assert from "node:assert/strict";
+import {
+  LOGIN_ACTIVE,
+  type ChosenTodaySources,
+  type PolicyOverview,
+  type RevisionView,
+  type TodayConnectionsView,
+  type TodayConnectionView,
+  type TodayPreferences,
+  type TodayPreferencesView,
+  type TodayProvider,
+  type TodayScopeRef,
+  type TodaySignInView,
+  type TodaySourceView,
+  type TodaySyncAccepted,
+  type TodaySyncRunView,
+} from "@orbit-web/contracts";
+import type { ActionKind, Constitution } from "@orbit-web/governance-core";
+import { CLOCK } from "../contexts/shared/application/clock.js";
+import type { Row } from "../infra/db/db.js";
+import { NodeProcessPort } from "../infra/process/node-process.js";
+import { FakeAzureDevOps, type AzureOrganization, type AzurePerson, type AzureRepo, type AzureTeamProject } from "./fake-azure-devops.js";
+import { FakeGitHub, type GitHubPerson, type GitHubRepo } from "./fake-github.js";
+import { FakeProcessPort } from "./fake-process.js";
+import { eventually, signedIn, startHarness, type Browser, type Harness, type HarnessOptions, type Reply } from "./harness.js";
+
+export const ifMatch = (v: number): Record<string, string> => ({ "if-match": `"${v}"` });
+export const codeOf = (r: Reply): string => (r.body as { error: { code: string } }).error.code;
+
+// The answer's body, of a request that must have been taken.
+export function ok<T>(r: Reply, status = 200): T {
+  assert.equal(r.status, status, JSON.stringify(r.body));
+  return r.body as T;
+}
+
+export class TodayKit {
+  readonly github = new FakeGitHub();
+  readonly azure = new FakeAzureDevOps();
+  readonly fake: FakeProcessPort;
+  // How far ahead of this machine's the clock is that Orbit Web and both providers go by.
+  private ahead = 0;
+  readonly now = (): Date => new Date(Date.now() + this.ahead);
+  h!: Harness;
+
+  constructor() {
+    this.fake = signedIn(new FakeProcessPort(new NodeProcessPort()));
+    this.github.install(this.fake).now = this.now;
+    this.azure.install(this.fake).now = this.now;
+  }
+
+  later(minutes: number): void {
+    this.ahead += minutes * 60_000;
+  }
+
+  // Starts it, or -- of the directory and the database one kept -- starts it again.
+  async start(o: HarnessOptions = {}): Promise<Harness> {
+    this.h = await this.another(o);
+    return this.h;
+  }
+
+  // Another server of the same installation, beside this one.
+  another(o: HarnessOptions = {}): Promise<Harness> {
+    return startHarness({ fake: this.fake, account: { connect: false }, ...o, overrides: [[CLOCK, { now: this.now }], ...(o.overrides ?? [])] });
+  }
+
+  async restart(o: HarnessOptions = {}): Promise<Harness> {
+    const { dataDir, database } = this.h;
+    await this.h.close(true);
+    return this.start({ dataDir, database, ...o });
+  }
+
+  // ---- as a page does it ---------------------------------------------------------------------------------------------
+
+  async prefer(b: Browser, change: Partial<TodayPreferences>): Promise<TodayPreferencesView> {
+    const { saved: _saved, nextBriefing: _next, updatedAt: _at, version, ...now } = ok<TodayPreferencesView>(await b.get("/api/today/preferences"));
+    return ok(await b.send("PUT", "/api/today/preferences", { ...now, ...change }, ifMatch(version)));
+  }
+
+  async connection(b: Browser, provider: TodayProvider): Promise<TodayConnectionView | null> {
+    return ok<TodayConnectionsView>(await b.get("/api/today/connections")).providers.find((p) => p.provider === provider)?.connection ?? null;
+  }
+
+  // Signs `person` in at the provider for the browser's account.
+  async connect(b: Browser, person: GitHubPerson | AzurePerson, body: unknown = {}): Promise<TodayConnectionView> {
+    const provider: TodayProvider = "upn" in person ? "azure_devops" : "github";
+    const path = `/api/today/connections/${provider}/sign-in`;
+    const flow = async (): Promise<TodaySignInView> => ok(await b.get(path));
+    ok(await b.send("POST", path, body), 201);
+    const code = (await eventually(flow, (v) => v.flow.code !== null)).flow.code as string;
+    if ("upn" in person) this.azure.approve(code, person);
+    else this.github.approve(code, person);
+    const done = await eventually(flow, (v) => !LOGIN_ACTIVE.includes(v.flow.state));
+    assert.equal(done.flow.state, "connected", done.flow.message ?? "");
+    return (await this.connection(b, provider)) as TodayConnectionView;
+  }
+
+  // Watches these with a connection. Returns them as they are kept.
+  async watch(b: Browser, c: TodayConnectionView, ...scopes: TodayScopeRef[]): Promise<TodaySourceView[]> {
+    const chosen = ok<ChosenTodaySources>(await b.send("POST", "/api/today/sources", { connectionId: c.id, scopes }));
+    assert.deepEqual(chosen.refused, []);
+    return scopes.map((s) => chosen.sources.find((x) => x.name === s.name && x.kind === s.kind) as TodaySourceView);
+  }
+
+  async source(b: Browser, id: string): Promise<TodaySourceView> {
+    return ok<TodaySourceView[]>(await b.get("/api/today/sources")).find((s) => s.id === id) as TodaySourceView;
+  }
+
+  async move(b: Browser, s: TodaySourceView, what: "pause" | "resume" | "confirm" | "remove" | "retry"): Promise<Reply> {
+    return b.send("POST", `/api/today/sources/${s.id}/${what}`, undefined, ifMatch((await this.source(b, s.id)).version));
+  }
+
+  // Asks for these sources of one connection to be read now. Returns the run, which may be under way.
+  async ask(b: Browser, ...sources: TodaySourceView[]): Promise<TodaySyncRunView> {
+    const accepted = ok<TodaySyncAccepted>(await b.send("POST", "/api/today/sync", { sourceIds: sources.map((s) => s.id) }), 202);
+    assert.deepEqual([accepted.runs.length, accepted.refused], [1, []]);
+    return accepted.runs[0] as TodaySyncRunView;
+  }
+
+  // Reads them now, and waits until that is over.
+  async read(b: Browser, ...sources: TodaySourceView[]): Promise<TodaySyncRunView> {
+    return this.over(b, (await this.ask(b, ...sources)).id);
+  }
+
+  run = async (b: Browser, id: string): Promise<TodaySyncRunView> => ok(await b.get(`/api/today/sync-runs/${id}`));
+  over = (b: Browser, id: string): Promise<TodaySyncRunView> => eventually(() => this.run(b, id), (r) => r.finishedAt !== null, 20_000);
+
+  // Publishes the account's policy with this effect for an action. Returns what puts it back.
+  async policy(b: Browser, action: ActionKind, effect: "allow" | "deny" | "require_approval"): Promise<() => Promise<void>> {
+    const effective = async (): Promise<RevisionView> => ok<PolicyOverview>(await b.get("/api/governance/policy")).effective as RevisionView;
+    const publish = async (document: Constitution): Promise<void> => {
+      const base = (await effective()).id;
+      const { id } = ok<RevisionView>(await b.send("POST", "/api/governance/revisions", { document }), 201);
+      ok(await b.send("POST", `/api/governance/revisions/${id}/validate`));
+      const made = ok<RevisionView>(await b.get(`/api/governance/revisions/${id}`));
+      ok(await b.send("POST", `/api/governance/revisions/${id}/publish`, { digest: made.digest, base, acknowledgedRisk: made.impact?.risk ?? "high" }));
+    };
+    const before = (await effective()).document as Constitution;
+    await publish({ ...before, rules: [...before.rules.filter((r) => r.action !== action), { id: "test-rule", action, effect }] });
+    return () => publish(before);
+  }
+
+  repo = (r: GitHubRepo): TodayScopeRef => ({ kind: "github_repository", organization: r.owner, project: null, name: r.name, scopeKey: `github:repo:${r.id}` });
+  project = (o: AzureOrganization, p: AzureTeamProject): TodayScopeRef => ({ kind: "azure_project", organization: o.name, project: null, name: p.name, scopeKey: `azure:project:${o.id}:${p.id}` });
+  azureRepo = (o: AzureOrganization, p: AzureTeamProject, name: string): TodayScopeRef => ({ kind: "azure_repository", organization: o.name, project: p.name, name, scopeKey: `azure:repo:${o.id}:${(p.repositories.find((r) => r.name === name) as AzureRepo).id}` });
+
+  // ---- as it is kept ---------------------------------------------------------------------------------------------------
+
+  // What was found for the browser's account in these sources (none: anywhere), each with its last round.
+  async items(b: Browser, ...sources: TodaySourceView[]): Promise<Row[]> {
+    const where = sources.length === 0 ? "" : "AND EXISTS (SELECT 1 FROM today.item_matches m WHERE m.account_id = i.account_id AND m.item_id = i.id AND m.source_id = ANY($2::uuid[]))";
+    return this.h.sql(
+      `SELECT i.*, r.reason, r.started_at, r.started_basis, r.requested_by, r.ended_at, r.ended_reason FROM today.items i JOIN today.rounds r ON r.account_id = i.account_id AND r.item_id = i.id AND r.number = i.round
+        WHERE i.account_id = $1 ${where} ORDER BY i.object_key`,
+      [b.accountId, ...(sources.length === 0 ? [] : [sources.map((s) => s.id)])],
+    );
+  }
+
+  // One of them, by what the provider calls it (#12, !34).
+  async item(b: Browser, s: TodaySourceView, label: string): Promise<Row> {
+    const found = (await this.items(b, s)).filter((i) => i.label === label);
+    assert.equal(found.length, 1, `${label} is kept once`);
+    return found[0] as Row;
+  }
+
+  // What happened to one, in order: what is told of it.
+  async told(item: Row): Promise<string[]> {
+    return (await this.h.sql("SELECT type FROM today.item_events WHERE item_id = $1 ORDER BY seq", [String(item.id)])).map((e) => String(e.type));
+  }
+
+  // What nobody may have done because something was found: no mission, no run of an employee or of a model, and no
+  // request that changes anything at a provider.
+  async assertOnlyRead(): Promise<void> {
+    for (const table of ["workforce.missions", "workforce.runs", "workforce.conversation_runs", "executive.turns"]) assert.equal(Number((await this.h.sql(`SELECT count(*) AS n FROM ${table}`))[0]?.n), 0, table);
+    assert.deepEqual([...this.github.writes(), ...this.azure.writes()].map((x) => `${x.method} ${x.url.pathname}`), []);
+  }
+}

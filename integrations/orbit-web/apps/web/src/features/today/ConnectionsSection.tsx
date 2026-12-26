@@ -1,7 +1,8 @@
 // SETTINGS › CONNECTIONS (0.9.0): who the person is at GitHub and at Azure DevOps -- by signing in there themselves, never
 // the sign-in this installation has under Connectors -- and which of their repositories and projects Orbit watches to find
 // their work. Each connection says as whom, whether it works and when it was last checked, and offers a check, a sign-in
-// again, another account and a disconnect; the last two say what they end, and are asked once more first.
+// again, another account and a disconnect; the last two say what they end, and are asked once more first. What is watched
+// is read by itself at its own pace, and when the person asks; how the last reading went is said beside it.
 import { Badge, Button, Dialog, DialogActions, DialogBody, DialogContent, DialogSurface, DialogTitle, Field, Input, MessageBar, MessageBarBody, Spinner, Text, makeStyles, shorthands, tokens } from "@fluentui/react-components";
 import type { TodayConnectionsView, TodayConnectionView, TodayPreferencesView, TodayProviderView, TodaySourceView } from "@orbit-web/contracts";
 import { useCallback, useEffect, useRef, useState } from "react";
@@ -9,6 +10,7 @@ import { SourceMark } from "../../components/SourceMark";
 import { useI18n } from "../../i18n";
 import { useOfficeRead } from "../office/api";
 import { ProblemBar, useAction, when } from "../office/parts";
+import { ReadingLine, useLastReading } from "./Readings";
 import { SignInPanel, useSignIn, type FollowedSignIn } from "./SignInPanel";
 import { SourceList } from "./SourceList";
 import { SourcePicker } from "./SourcePicker";
@@ -124,6 +126,12 @@ function Connected({ c, sources, usual, signIn, onStart, onChanged }: { c: Today
   }, [choosing]);
   const [tenant, setTenant] = useState("");
   const { busy, problem, setProblem, run } = useAction();
+  const reads = useAction();
+  const reading = useLastReading(c.id);
+  const moved = (): void => {
+    onChanged();
+    void reading.reload();
+  };
   const provider = t(PROVIDER_NAME[c.provider]);
   const azure = c.provider === "azure_devops";
   const ask = (what: "another" | "disconnect" | null): void => {
@@ -138,6 +146,10 @@ function Connected({ c, sources, usual, signIn, onStart, onChanged }: { c: Today
   const disconnect = async (): Promise<void> => {
     if (await run(() => today.disconnect(c))) setAsked(null);
     onChanged();
+  };
+  const readNow = async (): Promise<void> => {
+    await reads.run(() => today.read({ connectionId: c.id }));
+    moved();
   };
   // Why it could not begin is said on the card, where every sign-in is.
   const another = (): void => {
@@ -168,11 +180,22 @@ function Connected({ c, sources, usual, signIn, onStart, onChanged }: { c: Today
         </div>
       )}
       {asked === null && <ProblemBar problem={problem} onLoadLatest={onChanged} />}
-      <Text weight="semibold">{t("today.sources.title")}</Text>
-      <SourceList connection={c} sources={sources} usual={usual} onChanged={onChanged} />
+      <div className={s.head}>
+        <Text weight="semibold" className={s.title}>
+          {t("today.sources.title")}
+        </Text>
+        {c.state === "connected" && sources.some((x) => x.state === "active") && (
+          <Button size="small" className={s.touch} disabled={reads.busy || reading.live} onClick={() => void readNow()}>
+            {t("today.readings.now")}
+          </Button>
+        )}
+      </div>
+      {(reading.live || c.trouble === null) && <ReadingLine run={reading.run} live={reading.live} />}
+      <ProblemBar problem={reads.problem} />
+      <SourceList connection={c} sources={sources} usual={usual} reading={reading.at} onChanged={moved} />
       {c.state === "connected" &&
         (choosing === "yes" ? (
-          <SourcePicker connection={c} onChanged={onChanged} onClose={() => setChoosing("chosen")} />
+          <SourcePicker connection={c} onChanged={moved} onClose={() => setChoosing("chosen")} />
         ) : (
           <div>
             <Button ref={opener} size="small" className={s.touch} appearance={sources.length === 0 ? "primary" : "secondary"} onClick={() => setChoosing("yes")}>

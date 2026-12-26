@@ -19,13 +19,15 @@ import type { AppConfig } from "../../config/config.js";
 import { APP_CONFIG, PROCESS_PORT } from "../../core/tokens.js";
 import { azureEnv } from "../process/env.js";
 import type { ProcessPort, RunResult } from "../process/process.port.js";
-import { bodyOf, ProviderError, refusedAnswer, retryAfter, unanswered, type ProviderAnswer, type ProviderRequest, type ProviderTransport } from "./transport.js";
+import { bodyOf, ProviderError, refusedAnswer, RequestLanes, retryAfter, unanswered, type ProviderAnswer, type ProviderRequest, type ProviderTransport } from "./transport.js";
 
 // The Azure DevOps resource a token is for (Microsoft Learn: "Issue Entra tokens with Azure CLI").
 export const AZURE_DEVOPS_RESOURCE = "499b84ac-1321-427f-aa17-267ca6975798";
 
 const TIMEOUT_MS = 60_000;
 const MAX_ANSWER = 24 * 1024 * 1024;
+// Requests under way at once: each starts the Azure CLI, about a second of a processor and a hundred megabytes.
+export const AZURE_LANES = 4;
 
 const LINE = "INFO: cli.azure.cli.core.util: ";
 const STATUS = /^INFO: cli\.azure\.cli\.core\.util: Response status: (\d{3})\r?$/;
@@ -76,13 +78,19 @@ export const azNeedsSignIn = (stderr: string): boolean => NEEDS_SIGN_IN.test(azE
 @Injectable()
 export class AzTransport implements ProviderTransport {
   readonly provider = "azure_devops" as const;
+  private readonly lanes = new RequestLanes("azure_devops", AZURE_LANES);
 
   constructor(
     @Inject(APP_CONFIG) private readonly config: AppConfig,
     @Inject(PROCESS_PORT) private readonly process: ProcessPort,
   ) {}
 
-  async send(profile: string, request: ProviderRequest): Promise<ProviderAnswer> {
+  send(profile: string, request: ProviderRequest): Promise<ProviderAnswer> {
+    return this.lanes.run(request, () => this.sent(profile, request));
+  }
+
+  private async sent(profile: string, request: ProviderRequest): Promise<ProviderAnswer> {
+    request.meter?.next();
     const r = await this.run(profile, request);
     if (request.signal?.aborted === true) throw unanswered("azure_devops", request, "stopped", "Orbit Web stopped waiting for it");
     const parsed = parseAzAnswer(r.stderr);
@@ -93,6 +101,7 @@ export class AzTransport implements ProviderTransport {
     const text = status >= 200 && status < 300 ? r.stdout : parsed.text;
     const answer: ProviderAnswer = { status, headers, body: bodyOf("azure_devops", request, status, headers, text), retryAfterMs: retryAfter(headers.get("retry-after")) };
     if (status >= 300) throw refusedAnswer("azure_devops", request, answer);
+    request.meter?.heard(answer);
     return answer;
   }
 

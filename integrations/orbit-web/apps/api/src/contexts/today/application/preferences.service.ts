@@ -4,7 +4,7 @@
 //
 // A change of the hour, the zone or the days concerns what is still to come: a briefing already made is never made again
 // (one per account and local date), and a day whose briefing was not made yet gets it at its new hour -- at once, when that
-// hour is behind.
+// hour is behind. A source that goes by the account's pace is read by the new one from now on.
 import { Inject, Injectable } from "@nestjs/common";
 import { checkTodayPreferences, type TodayPreferences, type TodayPreferencesView } from "@orbit-web/contracts";
 import { accepted } from "../../../common/errors.js";
@@ -15,6 +15,7 @@ import { Outbox } from "../../shared/infrastructure/outbox.js";
 import { nextPeriod } from "../domain/day.js";
 import { owedBriefing, suggestedPreferences } from "../domain/preferences.js";
 import { TodayPreferencesRepository, type KeptPreferences, type PreferenceSchedule } from "../infrastructure/preferences.repository.js";
+import { TodaySourceRepository } from "../infrastructure/sources.repository.js";
 
 const RESOURCE = "today:preferences";
 const iso = (ms: number): string => new Date(ms).toISOString();
@@ -37,6 +38,7 @@ const viewOf = (k: KeptPreferences): TodayPreferencesView => ({
 export class TodayPreferencesService {
   constructor(
     @Inject(TodayPreferencesRepository) private readonly repo: TodayPreferencesRepository,
+    @Inject(TodaySourceRepository) private readonly sources: TodaySourceRepository,
     @Inject(OfficeGovernance) private readonly governance: OfficeGovernance,
     @Inject(Outbox) private readonly outbox: Outbox,
     @Inject(CLOCK) private readonly clock: Clock,
@@ -68,6 +70,7 @@ export class TodayPreferencesService {
       const at = new Date().toISOString();
       const saved = before === null ? await this.repo.insert(orbitId, p, schedule, actor.command.actor, at) : await this.repo.update(orbitId, expected, p, schedule, actor.command.actor, at);
       if (!saved) throw stale("How Orbit Today runs was changed somewhere else since you read it: reload and try again.");
+      await this.sources.pacedByAccount(orbitId, iso(this.clock.now().getTime() + p.syncMinutes * 60_000));
       await this.outbox.touched(orbitId, ["today"]);
       await this.governance.recorded(actor, "today.preferences.save", "today_preferences", orbitId, expected + 1, `${p.timezone}, briefing ${p.briefingOn ? p.briefingAt : "off"}, sources ${p.discoveryOn ? `every ${p.syncMinutes} min` : "off"}, reminders ${p.remindersOn ? "on" : "off"}`);
     });

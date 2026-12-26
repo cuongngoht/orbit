@@ -20,6 +20,15 @@ at start and left exactly as it is, with how to back up and start afresh.
   chooses the repositories and projects to watch (up to 200, each paused, paced or removed on its own). Orbit Web asks no
   CLI for a token and writes nothing at a provider with it. Another identity ends the connection instead of inheriting it,
   and what it watched waits until a person confirms each. Watching a repository gives nobody access to it.
+- **Orbit finds your work by itself.** The open issues assigned to you, the pull requests that ask for your review by
+  name, the Azure Boards items assigned to you and the Azure Repos pull requests where your vote is owed are read in every
+  repository and project you chose: when you choose it, every 30 minutes unless you say otherwise, on **Read now**, and
+  when a verified webhook the account already receives says something happened there (polling alone is enough, so nothing
+  has to be reachable from outside). Something missing from a list is asked for by its id before Orbit says it was closed,
+  reassigned, withdrawn, reviewed, moved or hidden; a source that fails says so, closes nothing, and never costs the
+  others their reading. A preview shows what is yours in a repository before you choose it. No AI is asked, no mission is
+  created and nothing is written at a provider (`/api/today/sync`, `/api/today/sync-runs`,
+  `/api/today/sources/:id/retry`, `/api/today/connections/:id/preview`).
 - **Seven new policy actions.** Reading Today, managing its sources, changing a personal plan and handing work over are a
   person's alone. Discovering work, preparing the CEO's daily plan and preparing a review draft may also run as Orbit's
   own background work, never as an agent or an outside system.

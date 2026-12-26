@@ -12,9 +12,10 @@ import { azureEnv } from "../../../infra/process/env.js";
 import { AzureDevOpsApi, type AzureMembership, type AzureProject, type AzureRepository } from "../../../infra/providers/azure-devops.api.js";
 import { ProviderError } from "../../../infra/providers/transport.js";
 import { readAzLogin } from "../../../modules/azure-auth/azure-auth.service.js";
-import type { AskOptions, FoundScope, ProviderIdentity, ProviderScope, ProviderScopePage, ScopeRef, SignInCommand, TodayProviderPort } from "../application/provider.port.js";
+import type { AskOptions, FoundScope, ProviderIdentity, ProviderScope, ProviderScopePage, ScopeReader, ScopeRef, SignInCommand, TodayProviderPort } from "../application/provider.port.js";
 import { inParallel, refusalOf } from "../application/provider-refusals.js";
-import { azureIdentity, azureProjectScope, azureRepositoryScope } from "../domain/scopes.js";
+import { azureIdentity, azureProjectScope, azureRepositoryScope, organizationIdOf, scopeIdOf } from "../domain/scopes.js";
+import { AzureProjectReader, AzureRepositoryReader } from "./azure.reader.js";
 
 const PARALLEL = 4;
 
@@ -67,6 +68,22 @@ export class AzureTodayAdapter implements TodayProviderPort {
       const found = known.find((s) => matches(ref, s));
       return found === undefined ? { found: null, why: GONE } : { found };
     });
+  }
+
+  // The project or the repository by its own id, whatever it is called now. The person's id inside the organization is the
+  // one found when the scope was chosen; it is asked for when none was kept.
+  async open(profile: string, scope: Omit<ProviderScope, "archived">, _: ProviderIdentity, o: AskOptions = {}): Promise<ScopeReader> {
+    const { organization, scopeKey } = scope;
+    const inOrganization = <T>(ask: () => Promise<T>): Promise<T> => this.inOrganization(profile, organization, o, ask);
+    const member = scope.member ?? (await inOrganization(() => this.api.membership(profile, organization, o))).member;
+    const m: AzureMembership = { organizationId: organizationIdOf(scopeKey), member };
+    const at = { api: this.api, profile, member: m.member, ask: o, inOrganization };
+    if (scope.kind === "azure_project") {
+      const project = await inOrganization(() => this.api.project(profile, organization, scopeIdOf(scopeKey), o));
+      return new AzureProjectReader({ ...at, scope: projectScope(organization, m, project) });
+    }
+    const repository = await inOrganization(() => this.api.repository(profile, organization, scopeIdOf(scopeKey), o));
+    return new AzureRepositoryReader({ ...at, scope: repositoryScope(organization, m, repository) }, repository);
   }
 
   // What one organization has of the kinds asked for; or why it says nothing.

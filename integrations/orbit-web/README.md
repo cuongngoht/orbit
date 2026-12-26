@@ -1243,6 +1243,24 @@ employees and the Software Factory use. Neither ever stands in for the other.
   the repository catalog, and no employee, department or Factory order may read a repository for being watched.
 - **Check now** asks the provider who the sign-in is and whether it still reads each thing it watches: one you can no
   longer read says so and is not read; one you can read again comes back.
+- **What is found.** In a GitHub repository, the open issues assigned to you and the open pull requests that ask for your
+  review by name (a team's request names nobody). In an Azure DevOps project, the work items assigned to you that your
+  process does not call done, whatever its states are named. In an Azure Repos repository, the active pull requests where
+  your own vote is still owed. **Preview**, in the picker, shows what is yours in one before you choose it, and keeps
+  nothing of it.
+- **When it is read.** As soon as you choose it, then every 30 minutes unless you say otherwise (5 minutes to a day, for
+  all or for one), and with **Read now**. Nothing has to be open in a browser, and no address of yours has to be reachable
+  from outside. If the account already receives GitHub's or Azure DevOps's events under **Automation → Sources**, an event
+  about a watched repository or project also wakes its reading; the event itself is never taken as the news.
+- **When something is not listed any more** Orbit asks for it by its id, and says what that answer says: closed, given to
+  somebody else, the request withdrawn, reviewed, moved, or no longer yours to see. A provider that does not answer closes
+  nothing.
+- **When a source cannot be read** it says why beside it, keeps what was read before, and is tried again after a minute,
+  then later each time; **Try again** does so at once. The others are read meanwhile. Where a provider asks to wait, Orbit
+  waits. Up to four repositories or projects of a connection are read at once.
+- **What is kept** is what names the work: its number, title, address, state, who made it, who has it, its due date and
+  its commits. Never a description, a comment or a diff. What happened to it is kept for 90 days, the list of readings for
+  14. Finding work calls no AI, starts no work and writes nothing at a provider.
 - **Another account.** A connection belongs to one identity, by the provider's stable id. Signing in again as the same
   person goes on where it was. Another person's sign-in is refused, unless you asked for *Use another account…*: the
   connection you had then ends, with all it had found, and the repositories and projects it watched wait, unread, until you

@@ -1,6 +1,7 @@
-// ORBIT TODAY, AS THE OWNER'S PAGES ASK FOR IT (0.9.0): who the person is at each provider and what of theirs is watched.
+// ORBIT TODAY, AS THE OWNER'S PAGES ASK FOR IT (0.9.0): who the person is at each provider, what of theirs is watched, and
+// how its readings go.
 // Every route is the signed-in person's own; a change names the version it was made against (`If-Match`).
-import type { ChosenTodaySources, StartTodaySignIn, TodayConnectionsView, TodayConnectionView, TodayPreferencesView, TodayProvider, TodayScopePage, TodayScopeRef, TodaySignInView, TodaySourceView } from "@orbit-web/contracts";
+import type { AskTodaySync, ChosenTodaySources, StartTodaySignIn, TodayConnectionsView, TodayConnectionView, TodayPreferencesView, TodayProvider, TodayScopePage, TodayScopePreview, TodayScopeRef, TodaySignInView, TodaySourceRetried, TodaySourceView, TodaySyncAccepted, TodaySyncRunPage } from "@orbit-web/contracts";
 import { get, ifMatch, send } from "../../services/api";
 
 const BASE = "/api/today";
@@ -26,8 +27,12 @@ export const today = {
   check: (c: TodayConnectionView) => send<TodayConnectionView>("POST", `${connection(c.id)}/check`),
   disconnect: (c: TodayConnectionView) => send<TodayConnectionView>("POST", `${connection(c.id)}/disconnect`, undefined, ifMatch(c.version)),
   scopes: (connectionId: string, at: { organization?: string | null; cursor?: string | null }, signal?: AbortSignal) => get<TodayScopePage>(`${connection(connectionId)}/scopes${query(at)}`, signal),
+  preview: (connectionId: string, s: TodayScopeRef, signal?: AbortSignal) => get<TodayScopePreview>(`${connection(connectionId)}/preview${query({ ...s })}`, signal),
   sources: (signal?: AbortSignal) => get<TodaySourceView[]>(`${BASE}/sources`, signal),
   choose: (connectionId: string, scopes: TodayScopeRef[]) => send<ChosenTodaySources>("POST", `${BASE}/sources`, { connectionId, scopes }),
   pace: (s: TodaySourceView, syncMinutes: number | null) => send<TodaySourceView>("PATCH", source(s.id), { syncMinutes }, ifMatch(s.version)),
   move: (s: TodaySourceView, what: SourceMove) => send<TodaySourceView>("POST", `${source(s.id)}/${what}`, undefined, ifMatch(s.version)),
+  retry: (s: TodaySourceView) => send<TodaySourceRetried>("POST", `${source(s.id)}/retry`, undefined, ifMatch(s.version)),
+  read: (asked: Partial<AskTodaySync>) => send<TodaySyncAccepted>("POST", `${BASE}/sync`, asked),
+  runs: (at: { connectionId?: string; cursor?: string | null; limit?: number }, signal?: AbortSignal) => get<TodaySyncRunPage>(`${BASE}/sync-runs${query({ ...at, limit: at.limit === undefined ? null : String(at.limit) })}`, signal),
 };

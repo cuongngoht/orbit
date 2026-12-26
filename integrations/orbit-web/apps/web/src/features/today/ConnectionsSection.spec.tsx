@@ -1,21 +1,25 @@
 // SETTINGS › CONNECTIONS (0.9.0): each provider says as whom the person is connected and whether that works; the one-time
 // code of a sign-in is shown where it was started and nowhere else, and the page follows it to its end; another account,
-// and a disconnect, say what they end and are asked once more; what is watched is changed against the version shown; and
-// several repositories or projects are chosen at once, each the server refuses said with why.
+// and a disconnect, say what they end and are asked once more; what is watched is changed against the version shown, read
+// when the person asks, and tried again where a reading failed; and several repositories or projects are chosen at once,
+// each looked into first if the person wants, and each the server refuses said with why.
 import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import type { TodayConnectionsView, TodayScopePage, TodaySourceView } from "@orbit-web/contracts";
+import type { TodayConnectionsView, TodayScopePage, TodaySourceView, TodaySyncRunPage, TodaySyncRunView } from "@orbit-web/contracts";
 import { afterEach, beforeEach, describe, expect, test } from "vitest";
 import { rememberSession } from "../../services/account";
 import { fakeApi, withStatus } from "../../testing/fakeApi";
 import { authSession } from "../../testing/fixtures";
 import { renderLive } from "../../testing/render";
-import { azureConnection, CONN_AZURE, CONN_GITHUB, connectionsOf, loginFlow, scopePage, scopeView, signInView, SOURCE_APP, SOURCE_DOCS, todayConnection, todayPreferences, todaySource } from "../../testing/todayFixtures";
+import { azureConnection, CONN_AZURE, CONN_GITHUB, connectionsOf, loginFlow, previewItem, readingOf, scopePage, scopePreview, scopeView, signInView, SOURCE_APP, SOURCE_DOCS, syncRun, syncRuns, todayConnection, todayPreferences, todaySource } from "../../testing/todayFixtures";
+import { when } from "../office/parts";
 import { ConnectionsSection } from "./ConnectionsSection";
+import { day } from "./words";
 
 const SIGN_IN = "/api/today/connections/github/sign-in";
 
-const page = (connections: () => TodayConnectionsView, sources: () => TodaySourceView[] = () => []) => fakeApi().on("GET", "/api/today/connections", connections).on("GET", "/api/today/sources", sources).on("GET", "/api/today/preferences", () => todayPreferences());
+const page = (connections: () => TodayConnectionsView, sources: () => TodaySourceView[] = () => [], runs: () => TodaySyncRunPage = () => syncRuns()) =>
+  fakeApi().on("GET", "/api/today/connections", connections).on("GET", "/api/today/sources", sources).on("GET", "/api/today/preferences", () => todayPreferences()).on("GET", "/api/today/sync-runs", runs);
 const card = (name = "GitHub") => screen.findByRole("region", { name });
 const sent = (api: ReturnType<typeof fakeApi>) => api.calls.filter((c) => c.method !== "GET").map((c) => ({ method: c.method, path: c.path, body: c.body, ifMatch: c.headers["if-match"] }));
 
@@ -150,6 +154,118 @@ describe("Settings › Connections", () => {
     await userEvent.click(within(first).getByRole("button", { name: "Pause acme/app" }));
     expect(await within(first).findByRole("button", { name: "Resume acme/app" })).toBeInTheDocument();
     expect(sent(api)[1]?.ifMatch).toBe('"6"');
+  });
+
+  test("read now: every source of the connection, followed to its end, and then what it found", async () => {
+    let run: TodaySyncRunView | null = null;
+    const sources = [todaySource(), todaySource({ id: SOURCE_DOCS, name: "docs", scopeKey: "github:repo:43" })];
+    const api = page(
+      () => connectionsOf({ connection: todayConnection() }),
+      () => sources,
+      () => (run === null ? syncRuns() : syncRuns(run)),
+    ).on("POST", "/api/today/sync", () => {
+      run = syncRun({ state: "running", finishedAt: null, sources: [readingOf({ state: "running", finishedAt: null }), readingOf({ sourceId: SOURCE_DOCS, title: "acme/docs", state: "queued", startedAt: null, finishedAt: null })] });
+      return { runs: [run], refused: [] };
+    });
+    renderLive(<ConnectionsSection />);
+    const github = await card();
+    await userEvent.click(await within(github).findByRole("button", { name: "Read now" }));
+    expect(sent(api)).toEqual([{ method: "POST", path: "/api/today/sync", body: { connectionId: CONN_GITHUB }, ifMatch: undefined }]);
+    expect(await within(github).findByText("Reading… 0 done so far.")).toBeInTheDocument();
+    expect(within(github).getByRole("button", { name: "Read now" })).toBeDisabled();
+    const [app, docs] = within(within(github).getByRole("list", { name: "Watched as ann-codes" })).getAllByRole("listitem") as [HTMLElement, HTMLElement];
+    expect(app.textContent).toContain("being read now");
+    expect(docs.textContent).toContain("about to be read");
+    // The page asks again by itself: nothing says that one source of a reading is done.
+    run = syncRun({ sources: [readingOf({ changed: 2 }), readingOf({ sourceId: SOURCE_DOCS, title: "acme/docs", state: "failed", trouble: { code: "provider_unavailable", message: "GitHub gave no answer." } })] });
+    expect(await within(github).findByText(`Read ${when(run.finishedAt)}: one of 2 could not be read, as said beside it. 2 items are new or changed.`, undefined, { timeout: 4_000 })).toBeInTheDocument();
+    expect(app.textContent).toContain("last read");
+    expect(within(github).getByRole("button", { name: "Read now" })).toBeEnabled();
+  });
+
+  test("read now, refused: why is said, and nothing is offered where nothing is read", async () => {
+    const wait = "GitHub asks to wait before the next request: ask again in a few minutes.";
+    const api = page(
+      () => connectionsOf({ connection: todayConnection() }, { connection: azureConnection() }),
+      () => [todaySource(), todaySource({ connectionId: CONN_AZURE, provider: "azure_devops", kind: "azure_project", state: "paused", organization: "fabrikam", name: "Payments" })],
+    ).on("POST", "/api/today/sync", () => withStatus(429, { error: { code: "provider_throttled", message: wait } }));
+    renderLive(<ConnectionsSection />);
+    const github = await card();
+    await userEvent.click(await within(github).findByRole("button", { name: "Read now" }));
+    expect(await within(github).findByText(wait)).toBeInTheDocument();
+    expect(sent(api)).toHaveLength(1);
+    expect(within(await card("Azure DevOps")).queryByRole("button", { name: "Read now" })).toBeNull();
+  });
+
+  test("a source whose reading failed: when Orbit tries again, and trying now; one whose access was lost too", async () => {
+    const at = "2026-11-20T10:00:00.000Z";
+    const failing = todaySource({ failures: 2, nextSyncAt: at, trouble: { code: "provider_unavailable", message: "GitHub gave no answer." } });
+    const lost = todaySource({ id: SOURCE_DOCS, name: "docs", state: "access_lost", trouble: { code: "not_found", message: "GitHub shows this account nothing there." }, version: 2 });
+    let sources = [failing, lost];
+    const api = page(
+      () => connectionsOf({ connection: todayConnection() }),
+      () => sources,
+    ).on("POST", /\/api\/today\/sources\/.*\/retry/, (_, url) => {
+      sources = url.pathname.includes(SOURCE_APP) ? [todaySource({ version: 6 }), lost] : sources;
+      return url.pathname.includes(SOURCE_APP) ? { source: sources[0], run: syncRun() } : withStatus(403, { error: { code: "provider_forbidden", message: "GitHub still shows this account nothing there." } });
+    });
+    renderLive(<ConnectionsSection />);
+    const github = await card();
+    expect(await within(github).findByText(`GitHub gave no answer. Orbit tries again ${when(at)}.`)).toBeInTheDocument();
+    await userEvent.click(within(github).getByRole("button", { name: "Try again: acme/app" }));
+    await waitFor(() => expect(within(github).queryByRole("button", { name: "Try again: acme/app" })).toBeNull());
+    expect(within(github).queryByText(/GitHub gave no answer/)).toBeNull();
+    await userEvent.click(within(github).getByRole("button", { name: "Try again: acme/docs" }));
+    expect(await within(github).findByText("GitHub still shows this account nothing there.")).toBeInTheDocument();
+    expect(sent(api).map((c) => [c.path, c.ifMatch])).toEqual([[`/api/today/sources/${SOURCE_APP}/retry`, '"5"'], [`/api/today/sources/${SOURCE_DOCS}/retry`, '"2"']]);
+  });
+
+  test("a connection that no longer works offers no reading: only the sign-in brings it back", async () => {
+    const trouble = { code: "sign_in_ended", message: "GitHub no longer accepts this sign-in: sign in again." };
+    page(
+      () => connectionsOf({ connection: todayConnection({ state: "reauth_required", trouble }) }),
+      () => [todaySource({ failures: 1, trouble })],
+      () => syncRuns(syncRun({ state: "failed", trouble })),
+    );
+    renderLive(<ConnectionsSection />);
+    const github = await card();
+    expect(await within(github).findByRole("button", { name: "Pause acme/app" })).toBeInTheDocument();
+    expect(within(github).queryByRole("button", { name: /Read now|Try again/ })).toBeNull();
+    expect(within(github).queryByText(/did not finish/)).toBeNull();
+    expect(within(github).queryByText(/tries again/)).toBeNull();
+  });
+
+  test("a look before choosing: what is the person's there now, one at a time, and nothing is watched by it", async () => {
+    const app = scopeView("app", { scopeKey: "github:repo:1" });
+    const docs = scopeView("docs", { scopeKey: "github:repo:2" });
+    const due = "2026-11-27T08:00:00.000Z";
+    const api = page(() => connectionsOf({ connection: todayConnection() }))
+      .on("GET", `/api/today/connections/${CONN_GITHUB}/scopes`, () => scopePage([app, docs]))
+      .on("GET", `/api/today/connections/${CONN_GITHUB}/preview`, (_, url) =>
+        url.searchParams.get("scopeKey") === "github:repo:2"
+          ? scopePreview(docs, [])
+          : scopePreview(app, [previewItem({ dueAt: due, dueFrom: "v2" }), previewItem({ kind: "pull_request", label: "#9", title: "Add the page", url: "https://github.com/acme/app/pull/9", reason: "review_requested", author: null })], true),
+      );
+    renderLive(<ConnectionsSection />);
+    const github = await card();
+    await userEvent.click(within(github).getByRole("button", { name: "Choose repositories" }));
+    const picker = await within(github).findByRole("region", { name: "Choose what to watch" });
+    const look = await within(picker).findByRole("button", { name: "Preview acme/app" });
+    expect(look).toHaveAttribute("aria-expanded", "false");
+    await userEvent.click(look);
+    const list = await within(picker).findByRole("list", { name: "Yours in acme/app now" });
+    expect(look).toHaveAttribute("aria-expanded", "true");
+    const [issue, pull] = within(list).getAllByRole("listitem") as [HTMLElement, HTMLElement];
+    expect(within(issue).getByRole("link", { name: "#7 Fix the login" })).toHaveAttribute("href", "https://github.com/acme/app/issues/7");
+    expect(issue.textContent).toContain(`assigned to you · open · by bob · due ${day(due)} (v2)`);
+    expect(pull.textContent).toContain("asks for your review · open");
+    expect(within(picker).getByText("There is more than is shown here.")).toBeInTheDocument();
+    await userEvent.click(within(picker).getByRole("button", { name: "Preview acme/docs" }));
+    expect(await within(picker).findByText("Nothing of yours is open there now.")).toBeInTheDocument();
+    expect(within(picker).queryByRole("list", { name: "Yours in acme/app now" })).toBeNull();
+    expect(api.calls.filter((c) => c.path.includes("/preview")).map((c) => c.path.split("?")[1])).toEqual(["app", "docs"].map((name, i) => `kind=github_repository&organization=acme&name=${name}&scopeKey=github%3Arepo%3A${i + 1}`));
+    expect(sent(api)).toEqual([]);
+    expect(within(picker).getByRole("button", { name: "Watch" })).toBeDisabled();
   });
 
   test("what another account had chosen waits: confirmed one by one, or all, and one refused stops nothing else", async () => {

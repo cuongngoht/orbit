@@ -76,8 +76,11 @@ export type TodayItemStatus = (typeof TODAY_ITEM_STATUSES)[number];
 export const TODAY_REASONS = ["assigned", "review_requested"] as const;
 export type TodayReason = (typeof TODAY_REASONS)[number];
 
-// When a round began: the provider said so, or only that Orbit first saw it then.
-export const TODAY_ROUND_BASES = ["provider", "observed"] as const;
+// When a round began, and who says so.
+//   provider   the provider named the time
+//   observed   Orbit read the source before it and after it: it began between the two, and this is when Orbit first saw it
+//   found      it was so already when Orbit first read the source: it began some time before, nobody here knows when
+export const TODAY_ROUND_BASES = ["provider", "observed", "found"] as const;
 export type TodayRoundBasis = (typeof TODAY_ROUND_BASES)[number];
 
 export const TODAY_ROUND_ENDINGS = ["unassigned", "request_withdrawn", "reviewed", "closed", "moved", "connection_ended"] as const;

@@ -1,6 +1,6 @@
 // Orbit Today as the owner's pages read it (0.9.0): who the person is at each provider, a sign-in under way, what is
-// watched, and what can be.
-import type { LoginSnapshot, TodayConnectionsView, TodayConnectionView, TodayPreferencesView, TodayProviderView, TodayScopePage, TodayScopeView, TodaySignInView, TodaySourceView } from "@orbit-web/contracts";
+// watched, what can be, and how a reading goes.
+import type { LoginSnapshot, TodayConnectionsView, TodayConnectionView, TodayPreferencesView, TodayPreviewItem, TodayProviderView, TodayScopePage, TodayScopePreview, TodayScopeView, TodaySignInView, TodaySourceView, TodaySyncRunPage, TodaySyncRunView, TodaySyncSourceView } from "@orbit-web/contracts";
 
 export const CONN_GITHUB = "c0000000-0000-4000-8000-000000000001";
 export const CONN_AZURE = "c0000000-0000-4000-8000-000000000002";
@@ -91,3 +91,28 @@ export const todaySource = (over: Partial<TodaySourceView> = {}): TodaySourceVie
 export const scopeView = (name: string, over: Partial<TodayScopeView> = {}): TodayScopeView => ({ kind: "github_repository", scopeKey: `github:repo:${name.length * 7}`, organization: "acme", project: null, name, archived: false, sourceId: null, ...over });
 
 export const scopePage = (scopes: TodayScopeView[], over: Partial<TodayScopePage> = {}): TodayScopePage => ({ connectionId: CONN_GITHUB, organizations: [], organization: null, scopes, nextCursor: null, ...over });
+
+export const readingOf = (over: Partial<TodaySyncSourceView> = {}): TodaySyncSourceView => ({ sourceId: SOURCE_APP, title: "acme/app", state: "completed", startedAt: MADE, finishedAt: MADE, pages: 1, seen: 1, changed: 0, trouble: null, ...over });
+
+export const syncRun = (over: Partial<TodaySyncRunView> = {}): TodaySyncRunView => ({
+  id: "70000000-0000-4000-8000-000000000001",
+  connectionId: CONN_GITHUB,
+  provider: "github",
+  reason: "manual",
+  state: "completed",
+  requestedBy: "owner:1",
+  requestedAt: MADE,
+  startedAt: MADE,
+  finishedAt: MADE,
+  providerCalls: 3,
+  retries: 0,
+  trouble: null,
+  sources: [readingOf()],
+  ...over,
+});
+
+export const syncRuns = (...runs: TodaySyncRunView[]): TodaySyncRunPage => ({ runs, nextCursor: null, asOf: MADE });
+
+export const previewItem = (over: Partial<TodayPreviewItem> = {}): TodayPreviewItem => ({ kind: "issue", label: "#7", title: "Fix the login", url: "https://github.com/acme/app/issues/7", reason: "assigned", state: "open", author: "bob", dueAt: null, dueFrom: null, ...over });
+
+export const scopePreview = (scope: TodayScopeView, items: TodayPreviewItem[], more = false): TodayScopePreview => ({ scope, items, more, asOf: MADE });

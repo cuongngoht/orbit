@@ -1,5 +1,7 @@
 // THE OWNER'S OWN DAY, for the UI evidence (0.9.0): the acceptance organization's owner signs in at both providers through
-// the pages' own routes, and chooses what is watched -- one repository paused, one project they can no longer read.
+// the pages' own routes, and chooses what is watched -- one repository paused, one project they can no longer read, and
+// one repository whose last reading got no answer. What is theirs there: an issue with a milestone, a review asked of them,
+// a work item with its due date, and a review in Azure Repos.
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 
@@ -22,11 +24,19 @@ export async function seedToday(ctx) {
   const { github, azure } = ctx;
   const { owner } = ctx.h;
   const ann = github.person("ann-codes", { name: "Ann Nguyen" });
-  for (const name of ["northwind/storefront", "northwind/pricing-service", "northwind/warehouse-sync", "ann-codes/notes"]) github.repository(name, { writers: [ann], private: !name.startsWith("ann-codes/") });
+  const binh = github.person("binh-codes", { name: "Binh Tran" });
+  const [storefront, pricing] = ["northwind/storefront", "northwind/pricing-service", "northwind/warehouse-sync", "ann-codes/notes"].map((name) => github.repository(name, { writers: [ann], private: !name.startsWith("ann-codes/") }));
+  const inDays = (n) => new Date(Date.now() + n * 86_400_000).toISOString().slice(0, 10);
+  github.work.issue(storefront, "Checkout loses the discount when the cart changes", { by: binh, assignees: [ann], milestone: { title: "December release", dueOn: `${inDays(1)}T08:00:00Z` }, type: "Bug" });
+  github.work.pullRequest(storefront, "Keep the discount with the cart", { by: binh, reviewers: [ann] });
+  github.work.pullRequest(pricing, "Round prices the way the invoice does", { by: binh, reviewers: [ann] });
   const tenant = randomUUID();
   const annAtWork = azure.person("ann@northwind.example", "Ann Nguyen", { tenant });
   const org = azure.organization("northwind", { tenant, members: [annAtWork] });
-  azure.project(org, "Order platform", { repositories: ["order-api", "order-worker"] });
+  const orders = azure.project(org, "Order platform", { repositories: ["order-api", "order-worker"] });
+  const cuong = azure.person("cuong@northwind.example", "Cuong Le", { tenant });
+  azure.work.item(org, orders, "Reconcile yesterday's payments", { by: cuong, assignedTo: annAtWork, dates: { "Microsoft.VSTS.Scheduling.DueDate": `${inDays(0)}T00:00:00Z` } });
+  azure.work.pullRequest(org, orders, "order-api", "Retry a payment once, and only once", { by: cuong, reviewers: [annAtWork] });
   const hr = azure.project(org, "People portal", { readers: [annAtWork], repositories: ["portal"] });
 
   const choose = async (connectionId, scopes) => ok(await owner.send("POST", "/api/today/sources", { connectionId, scopes })).sources;
@@ -44,4 +54,11 @@ export async function seedToday(ctx) {
   ]);
   hr.readers = new Set();
   ok(await owner.send("POST", `/api/today/connections/${ops.id}/check`));
+
+  // The readings that choosing them began are over, and one more at GitHub ends with no answer about one repository.
+  const over = () => ctx.eventually(async () => ok(await owner.get("/api/today/sync-runs")).runs, (runs) => runs.length > 0 && runs.every((r) => !["queued", "running"].includes(r.state)), 30_000);
+  await over();
+  github.fault(/repos\/northwind\/pricing-service\/pulls/, "drop", 1);
+  ok(await owner.send("POST", "/api/today/sync", { connectionId: hub.id }));
+  await over();
 }

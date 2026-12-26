@@ -1,10 +1,11 @@
-// AZURE DEVOPS FOR TESTS, as the Azure CLI 2.91 prints it: people, organizations, projects and repositories, asked through
-// `az rest --debug` and signed in to through `az login --use-device-code`. Who a request is from is read in the directory
-// the call names (AZURE_CONFIG_DIR), from the files the CLI keeps its sign-in in. The answers are only in the debug output
-// when Azure DevOps refuses, as they are with the real CLI.
+// AZURE DEVOPS FOR TESTS, as the Azure CLI 2.91 prints it: people, organizations, projects and repositories, and what goes
+// on in each (fake-azure-work.ts), asked through `az rest --debug` and signed in to through `az login --use-device-code`.
+// Who a request is from is read in the directory the call names (AZURE_CONFIG_DIR), from the files the CLI keeps its
+// sign-in in. The answers are only in the debug output when Azure DevOps refuses, as they are with the real CLI.
 import { randomBytes, randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { AzureWork } from "./fake-azure-work.js";
 import { program, type Call, type FakeChild, type FakeProcessPort } from "./fake-process.js";
 import { FakeProvider, type Asked, type Told, type WaitingSignIn } from "./fake-provider.js";
 
@@ -65,14 +66,25 @@ export type AzureRoute = (a: Asked, m: RegExpExecArray, c: AzureContext) => Told
 export class FakeAzureDevOps extends FakeProvider {
   readonly people = new Map<string, AzurePerson>();
   readonly organizations = new Map<string, AzureOrganization>();
+  // The work items and the pull requests.
+  readonly work: AzureWork = new AzureWork(this);
   readonly secrets: string[] = [];
   private readonly tokens = new Map<string, { person: string; tenant: string }>();
   private readonly waiting = new Map<string, { child: FakeChild; call: Call }>();
 
   // Inside https://dev.azure.com/<organization>/, for a member.
-  protected readonly routes: [string, RegExp, AzureRoute][] = [
-    ["GET", /^_apis\/projects$/, (a, _m, c) => this.listed(a, this.seen(c).map((p) => ({ id: p.id, name: p.name, url: `https://dev.azure.com/${c.organization.name}/_apis/projects/${p.id}`, state: "wellFormed", revision: 11, visibility: "private" })))],
+  private readonly routes: [string, RegExp, AzureRoute][] = [
+    ["GET", /^_apis\/projects$/, (a, _m, c) => this.listed(a, this.seen(c).map((p) => this.projectBody(c.organization, p)))],
+    ["GET", /^_apis\/projects\/([^/]+)$/, (_a, m, c) => {
+      const p = this.seen(c).find((x) => x.id === m[1] || x.name === m[1]);
+      return p === undefined ? refusal(404, `TF200016: The following project does not exist: ${m[1]}. Verify that the name of the project is correct and that the project exists on the specified Azure DevOps Server.`, "Microsoft.TeamFoundation.Core.WebApi.ProjectDoesNotExistWithNameException, Microsoft.TeamFoundation.Core.WebApi") : { status: 200, body: this.projectBody(c.organization, p) };
+    }],
     ["GET", /^_apis\/git\/repositories$/, (_a, _m, c) => this.values(this.seen(c).flatMap((p) => p.repositories.map((r) => this.repositoryBody(c.organization, p, r))))],
+    ["GET", /^_apis\/git\/repositories\/([^/]+)$/, (_a, m, c) => {
+      const [found] = this.seen(c).flatMap((p) => p.repositories.filter((r) => r.id === m[1]).map((r) => this.repositoryBody(c.organization, p, r)));
+      return found === undefined ? refusal(404, `TF401019: The Git repository with name or identifier ${m[1]} does not exist or you do not have permissions for the operation you are attempting.`, "Microsoft.TeamFoundation.Git.Server.GitRepositoryNotFoundException, Microsoft.TeamFoundation.Git.Server") : { status: 200, body: found };
+    }],
+    ...this.work.routes,
   ];
 
   person(upn: string, name: string, o: Partial<AzurePerson> = {}): AzurePerson {
@@ -188,6 +200,10 @@ export class FakeAzureDevOps extends FakeProvider {
     return { code: 0, stdout: json ? `${JSON.stringify(told.body, null, 2)}\n` : text, stderr };
   }
 
+  protected override readsWithPost(a: Asked): boolean {
+    return AzureWork.reads(a);
+  }
+
   protected answer(a: Asked): Told {
     const [personId, tenant] = String(a.who).split("@") as [string, string];
     const me = this.people.get(personId);
@@ -225,21 +241,25 @@ export class FakeAzureDevOps extends FakeProvider {
   // ---- what the routes are made of ---------------------------------------------------------------------------------
 
   // The projects of the organization this person can see.
-  protected seen(c: AzureContext): AzureTeamProject[] {
+  seen(c: AzureContext): AzureTeamProject[] {
     return c.organization.projects.filter((p) => p.readers === null || p.readers.has(c.me.id));
   }
 
-  protected values(value: unknown[]): Told {
+  values(value: unknown[]): Told {
     return { status: 200, body: { count: value.length, value } };
   }
 
   // One page of a list asked with $top and $skip.
-  protected listed(a: Asked, list: unknown[]): Told {
+  listed(a: Asked, list: unknown[]): Told {
     const skip = Number(a.url.searchParams.get("$skip") ?? 0);
     return this.values(list.slice(skip, skip + Number(a.url.searchParams.get("$top") ?? 100)));
   }
 
-  protected repositoryBody(org: AzureOrganization, p: AzureTeamProject, r: AzureRepo): Record<string, unknown> {
+  private projectBody(org: AzureOrganization, p: AzureTeamProject): Record<string, unknown> {
+    return { id: p.id, name: p.name, url: `https://dev.azure.com/${org.name}/_apis/projects/${p.id}`, state: "wellFormed", revision: 11, visibility: "private" };
+  }
+
+  repositoryBody(org: AzureOrganization, p: AzureTeamProject, r: AzureRepo): Record<string, unknown> {
     const web = `https://dev.azure.com/${encodeURIComponent(org.name)}/${encodeURIComponent(p.name)}/_git/${encodeURIComponent(r.name)}`;
     return { id: r.id, name: r.name, url: `https://dev.azure.com/${org.name}/${p.id}/_apis/git/repositories/${r.id}`, project: { id: p.id, name: p.name, state: "wellFormed", revision: 11, visibility: "private" }, defaultBranch: `refs/heads/${r.defaultBranch}`, size: 728, remoteUrl: web, webUrl: web, isDisabled: r.disabled, isInMaintenance: false };
   }

@@ -28,6 +28,7 @@ import { Outbox } from "../../shared/infrastructure/outbox.js";
 import { PROVIDER_LABELS } from "../domain/scopes.js";
 import { TodayConnectionRepository, type TodayConnection } from "../infrastructure/connections.repository.js";
 import { TodayKeepings } from "../infrastructure/keepings.repository.js";
+import { TodayRunRepository } from "../infrastructure/runs.repository.js";
 import { TodaySourceRepository } from "../infrastructure/sources.repository.js";
 import { ConnectionAccess } from "./connection-access.js";
 import { TODAY_PROVIDER_PORTS, type ProviderIdentity, type TodayProviderPort, type TodayProviderRegistry } from "./provider.port.js";
@@ -68,6 +69,7 @@ export class TodaySignInService implements OnApplicationBootstrap, OnModuleDestr
     @Inject(TODAY_PROVIDER_PORTS) private readonly providers: TodayProviderRegistry,
     @Inject(TodayConnectionRepository) private readonly connections: TodayConnectionRepository,
     @Inject(TodaySourceRepository) private readonly sources: TodaySourceRepository,
+    @Inject(TodayRunRepository) private readonly runs: TodayRunRepository,
     @Inject(TodayKeepings) private readonly keepings: TodayKeepings,
     @Inject(ConnectionAccess) private readonly access: ConnectionAccess,
     @Inject(AccountsService) private readonly accounts: AccountsService,
@@ -224,6 +226,7 @@ export class TodaySignInService implements OnApplicationBootstrap, OnModuleDestr
     if (live !== null) await this.connections.end(orbitId, live.view.id, "identity_changed", by, at);
     await this.connections.insert(orbitId, id, a.provider, identity, a.profile, by, at);
     if (live !== null) {
+      await this.runs.cancelQueued(orbitId, live.view.id, at);
       await this.sources.carryUnconfirmed(orbitId, live.view.id, id, by, at);
       await this.sources.removeAll(orbitId, live.view.id, at);
       await this.keepings.connectionEnded(orbitId, live.view.id, at);

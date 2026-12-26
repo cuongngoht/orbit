@@ -1,6 +1,6 @@
 // THE WORDS ORBIT TODAY'S STATES ARE SHOWN IN (0.9.0), wherever a page shows one.
 import type { BadgeProps } from "@fluentui/react-components";
-import type { RepositorySource, TodayConnectionState, TodayProvider, TodaySourceKind, TodaySourceState } from "@orbit-web/contracts";
+import type { RepositorySource, TodayConnectionState, TodayProvider, TodayReason, TodaySourceKind, TodaySourceState } from "@orbit-web/contracts";
 import type { MessageKey } from "../../i18n";
 
 export interface StateWord {
@@ -29,6 +29,15 @@ export const SOURCE_STATE: Readonly<Record<TodaySourceState, StateWord>> = {
   access_lost: { key: "today.sources.state.accessLost", color: "danger" },
   removed: { key: "today.sources.state.removed", color: "subtle" },
 };
+
+// Why something is the person's.
+export const REASON: Readonly<Record<TodayReason, MessageKey>> = {
+  assigned: "today.item.assigned",
+  review_requested: "today.item.reviewRequested",
+};
+
+// A day, as a person writes it: what a due date is.
+export const day = (iso: string): string => new Date(iso).toLocaleDateString(undefined, { dateStyle: "medium" });
 
 // What of a source is the person's work.
 export const SOURCE_KIND: Readonly<Record<TodaySourceKind, MessageKey>> = {

@@ -6,6 +6,7 @@
 // does not hold, at the start, on the owner's check and in the installation's terminal.
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
+import { randomUUID } from "node:crypto";
 import { fileURLToPath } from "node:url";
 import { after, before, describe, test } from "node:test";
 import type { ChainVerification, FindingList } from "@orbit-web/contracts";
@@ -166,9 +167,29 @@ describe("maintenance", () => {
         [accountId, digit, ranOut],
       );
     }
+    // Orbit Today (0.9.0): a reading that ended long ago goes, and what changed of what was found; what was handled long
+    // ago keeps its row and loses its text. What still waits, however old, keeps both.
+    const connection = randomUUID();
+    await h.sql("INSERT INTO today.connections (id, account_id, provider, generation, identity_key, login, state, profile, connected_at, connected_by, created_at, updated_at) VALUES ($1, $2, 'github', 1, 'github:1', 'octo', 'connected', gen_random_uuid(), now(), 'test', now(), now())", [connection, accountId]);
+    for (const daysAgo of [15, 13]) await h.sql("INSERT INTO today.sync_runs (id, account_id, connection_id, reason, state, requested_by, correlation_id, requested_at, finished_at) VALUES (gen_random_uuid(), $1, $2, 'manual', 'completed', 'test', 'c', now() - make_interval(days => $3), now() - make_interval(days => $3))", [accountId, connection, daysAgo]);
+    await h.sql("INSERT INTO today.sync_runs (id, account_id, connection_id, reason, state, requested_by, correlation_id, requested_at) VALUES (gen_random_uuid(), $1, $2, 'manual', 'queued', 'test', 'c', now() - interval '20 days')", [accountId, connection]);
+    for (const [key, status, daysAgo] of [["handled-old", "closed", 91], ["handled-lately", "closed", 89], ["waits-long", "open", 200], ["not-seen", "access_lost", 91]] as const) {
+      const item = randomUUID();
+      await h.sql(
+        `INSERT INTO today.items (id, account_id, connection_id, provider, kind, object_key, label, title, url, place, provider_state, revision, revision_order, asked_at, status, status_at, first_seen_at, last_seen_at, verified_at)
+         VALUES ($1, $2, $3, 'github', 'issue', $4, '#1', $4, 'https://github.com/o/r/issues/1', 'o/r', 'open', 'r', 1, now(), $5, now() - make_interval(days => $6), now(), now(), now())`,
+        [item, accountId, connection, key, status, daysAgo],
+      );
+      await h.sql("INSERT INTO today.item_events (account_id, item_id, round, type, detail, observed_at) VALUES ($1, $2, 1, 'title', '{}', now() - make_interval(days => $3))", [accountId, item, daysAgo]);
+    }
     const eventsBefore = Number((await h.sql("SELECT count(*) AS n FROM workforce.events"))[0]?.n);
 
-    assert.deepEqual(await maintenance.retention(), { inbox: 2, idempotencyKeys: 1, jobs: 2, rateWindows: 1, eventFields: 1, events: 1, signIns: 1, outboundDrafts: 0, outboundTexts: 0, grantUses: 0 });
+    assert.deepEqual(await maintenance.retention(), { inbox: 2, idempotencyKeys: 1, jobs: 2, rateWindows: 1, eventFields: 1, events: 1, signIns: 1, outboundDrafts: 0, outboundTexts: 0, grantUses: 0, todayRuns: 1, todayEvents: 3, todayItems: 2 });
+    assert.deepEqual((await h.sql("SELECT EXTRACT(day FROM now() - requested_at)::int AS days FROM today.sync_runs WHERE account_id = $1 ORDER BY days", [accountId])).map((r) => Number(r.days)), [13, 20], "a reading that was not over is kept, however old");
+    assert.deepEqual(
+      (await h.sql("SELECT object_key, title FROM today.items WHERE account_id = $1 ORDER BY object_key", [accountId])).map((r) => [r.object_key, r.title]),
+      [["handled-lately", "handled-lately"], ["handled-old", ""], ["not-seen", ""], ["waits-long", "waits-long"]],
+    );
     assert.deepEqual((await h.sql("SELECT state_digest FROM email.sign_ins WHERE account_id = $1", [accountId])).map((r) => String(r.state_digest)[0]), ["b"], "a sign-in still under way is kept");
     const incoming = await h.sql("SELECT external_event_id, projection IS NOT NULL AS said, projection_cleared_at IS NOT NULL AS cleared FROM automation.incoming_events WHERE source_id = $1 ORDER BY external_event_id", [source]);
     assert.deepEqual(
@@ -192,10 +213,10 @@ describe("maintenance", () => {
     assert.equal(said.length, 1, "on the deployment's chain");
     assert.equal(said[0]?.principal_type, "system");
     const data = said[0]?.data as Record<string, unknown>;
-    assert.deepEqual([data.inbox, data.idempotencyKeys, data.jobs, data.rateWindows, data.eventFields, data.events, data.signIns], [2, 1, 2, 1, 1, 1, 1]);
+    assert.deepEqual([data.inbox, data.idempotencyKeys, data.jobs, data.rateWindows, data.eventFields, data.events, data.signIns, data.grantUses, data.todayRuns, data.todayEvents, data.todayItems], [2, 1, 2, 1, 1, 1, 1, 0, 1, 3, 2]);
     assert.equal(typeof data.inboxBefore, "string");
 
-    assert.deepEqual(await maintenance.retention(), { inbox: 0, idempotencyKeys: 0, jobs: 0, rateWindows: 0, eventFields: 0, events: 0, signIns: 0, outboundDrafts: 0, outboundTexts: 0, grantUses: 0 });
+    assert.deepEqual(await maintenance.retention(), { inbox: 0, idempotencyKeys: 0, jobs: 0, rateWindows: 0, eventFields: 0, events: 0, signIns: 0, outboundDrafts: 0, outboundTexts: 0, grantUses: 0, todayRuns: 0, todayEvents: 0, todayItems: 0 });
     assert.equal((await h.sql("SELECT count(*) AS n FROM governance.audit_events WHERE event_type = 'maintenance.retention'"))[0]?.n, 1, "a run that removes nothing says nothing");
   });
 

@@ -103,7 +103,7 @@ describe("employee and department performance (P7)", () => {
     assert.equal(office.company.firstPassAcceptanceRate, null);
     assert.equal(office.company.onTimeRate, null);
     assert.equal(office.company.medianTurnaroundMs, null);
-    assert.equal(office.departments.length, 3, "Engineering, Operations, and the built-in Software Factory");
+    assert.equal(office.departments.length, 2, "Engineering and Operations: the Software Factory is there only once the owner sets it up");
 
     const badWindow = await b.get("/api/performance?window=999d");
     assert.equal(badWindow.status, 400);

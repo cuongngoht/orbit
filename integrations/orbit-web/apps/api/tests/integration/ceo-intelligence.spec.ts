@@ -330,10 +330,13 @@ describe("CEO intelligence: the CEO answers from the company's records and deleg
   });
 
   test("a plan a department cannot carry cannot be given -- no manager in office, a repository it may not read -- and the same work still open is given only when the owner says it is not the same", async () => {
-    // A registered repository Research may read, and Legal may not.
+    // A registered repository Research may read, and Legal may not: registering opens it to the whole company, so the
+    // owner closes the company's default first.
     const registered = await b.send("POST", "/api/company/repositories", { source: "azure", id: AZURE_REPOSITORY });
     assert.equal(registered.status, 201, JSON.stringify(registered.body));
     const repository = registered.body as RepositoryCatalogEntry;
+    const closed = await b.send("PUT", "/api/company/access", { rules: [{ kind: "repository", resourceId: repository.id, mode: "NO_ACCESS" }] });
+    assert.equal(closed.status, 200, JSON.stringify(closed.body));
     const access = await b.send("PUT", `/api/departments/${dept.Research}/access`, { rules: [{ kind: "repository", resourceId: repository.id, mode: "READ_ONLY" }] });
     assert.equal(access.status, 200, JSON.stringify(access.body));
     const an = await seen("kind=ceo");

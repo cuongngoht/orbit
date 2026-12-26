@@ -171,6 +171,8 @@ describe("experience: a note the owner accepted is written into its employee's d
     b = h.owner as Browser;
     assert.equal((await b.send("POST", "/api/office/setup", { name: "Kept notes office" })).status, 200);
     server = ok<McpServerView>(await b.send("POST", "/api/mcp-servers", { name: "Team KB", url: kb.url, auth: { kind: "none" } }));
+    // Adding a server opens it to the whole company: closed here, so that what an employee holds is its own rule's.
+    ok(await b.send("PUT", "/api/company/access", { rules: [{ kind: "mcp_server", resourceId: server.id, mode: "NO_ACCESS" }] }));
     const connection = ((await b.get("/api/connections")).body as { connections: RuntimeConnection[] }).connections.find((c) => c.runtime === "claude" && c.auth === "connected") as RuntimeConnection;
     const model = connection.catalog.models[0] as { id: string; efforts: string[] };
     sandbox.cli.on(program("claude"), {

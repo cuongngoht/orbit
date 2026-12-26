@@ -6,7 +6,8 @@
 //   Q1. After expiring idempotency keys, repeating transfer of the same accepted revision is still refused (permanent DB uniqueness).
 //   Q2. Mid-transaction crash injected after MissionsService.create and before factory.orders link rolls back cleanly (0 orphans).
 //   R1. Drift between preview and execution: stale project binding digest, withdrawn provider export permission, stale requirement
-//       digest, unsupported delivery target (PRODUCTION_VERIFIED), and stale expectedAssignee are all rejected.
+//       digest, a delivery target the account's policy closes (PRODUCTION_VERIFIED, once production is denied), and stale
+//       expectedAssignee are all rejected.
 //   R2. Source evidence drift: pending Records publication or reclassifying a cited record to 'restricted' blocks transfer.
 import assert from "node:assert/strict";
 import { after, before, describe, test } from "node:test";
@@ -17,7 +18,9 @@ import type {
   FactoryRequirementView,
   FactoryTransferResult,
   ProjectBindingView,
+  RevisionView,
 } from "@orbit-web/contracts";
+import type { Constitution } from "@orbit-web/governance-core";
 import { FACTORY_TRANSFER_FAULT, type FactoryTransferFault } from "../../src/contexts/factory/application/factory-requirements.service.js";
 import { eventually, startHarness, type Browser, type Harness } from "../../src/testing/harness.js";
 
@@ -222,7 +225,13 @@ describe("Scenarios C, Q, R: frozen requirements, exactly-once transfer, rollbac
     const draft = (await b.send("POST", "/api/factory/requirements", draftPayload("Drift test requirement", { projectBindingId: binding.id }))).body as FactoryRequirementView;
     const acc = (await b.send("POST", `/api/factory/requirements/${draft.id}/accept`, { revisionId: draft.revisionId, digest: draft.digest }, { "if-match": `"${draft.version}"` })).body as FactoryRequirementView;
 
-    // Unsupported delivery target (PRODUCTION_VERIFIED not yet enabled) -> 409 delivery_target_not_supported.
+    // A delivery target the account's policy closes (production denied by its owner) -> 409 delivery_target_not_supported.
+    const denial = (await b.send("POST", "/api/governance/revisions", {})).body as RevisionView;
+    const closed = (c: Constitution): Constitution => ({ ...c, rules: c.rules.map((r) => (r.action === "deployment.production" || r.action === "database.production.migrate" ? { ...r, effect: "deny" as const } : r)) });
+    assert.equal((await b.send("PUT", `/api/governance/revisions/${denial.id}`, { document: closed(denial.document as Constitution), expectedDigest: denial.digest })).status, 200);
+    const validated = (await b.send("POST", `/api/governance/revisions/${denial.id}/validate`, {})).body as RevisionView;
+    const published = await b.send("POST", `/api/governance/revisions/${denial.id}/publish`, { digest: validated.digest, base: validated.base, acknowledgedRisk: validated.impact?.risk ?? null });
+    assert.equal(published.status, 200, JSON.stringify(published.body));
     const prodBlocked = await b.send(
       "POST",
       `/api/factory/requirements/${draft.id}/transfer`,

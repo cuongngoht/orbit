@@ -76,6 +76,9 @@ describe("a mission's repositories", () => {
     const registered = await b.send("POST", "/api/company/repositories", { source: "azure", id: AZURE_REPOSITORY });
     assert.equal(registered.status, 201, JSON.stringify(registered.body));
     repository = registered.body as RepositoryCatalogEntry;
+    // Registering opens it to the whole company; the owner closes the company's default, and the hire holds nothing.
+    const closed = await b.send("PUT", "/api/company/access", { rules: [{ kind: "repository", resourceId: repository.id, mode: "NO_ACCESS" }] });
+    assert.equal(closed.status, 200, JSON.stringify(closed.body));
     const r = await give("Read the web app", [{ source: "azure", id: AZURE_REPOSITORY }]);
     assert.equal(r.status, 403, JSON.stringify(r.body));
     assert.equal((r.body as { error?: { code?: string } }).error?.code, "repository_not_granted");
@@ -227,11 +230,13 @@ describe("CEO-routed repository attachment and per-assignee authorization (Issue
 
     assert.equal((await b.send("POST", "/api/office/appointments", { role: "ceo", employeeId: ceo.id })).status, 201);
     assert.equal((await b.send("POST", "/api/office/appointments", { role: "manager", departmentId: dept, employeeId: manager.id })).status, 201);
-    // The company registers the repository and lets Engineering read it; a person restricts the manager and Linh, so of
-    // Engineering only Nam may read it -- and the CEO, in no department, holds nothing of it.
+    // The company registers the repository, closes its default (registering opens it to everyone) and lets Engineering
+    // read it; a person restricts the manager and Linh, so of Engineering only Nam may read it -- and the CEO, in no
+    // department, holds nothing of it.
     const registered = await b.send("POST", "/api/company/repositories", { source: "azure", id: AZURE_REPOSITORY });
     assert.equal(registered.status, 201, JSON.stringify(registered.body));
     const repositoryId = (registered.body as RepositoryCatalogEntry).id;
+    assert.equal((await b.send("PUT", "/api/company/access", { rules: [{ kind: "repository", resourceId: repositoryId, mode: "NO_ACCESS" }] })).status, 200);
     assert.equal((await b.send("PUT", `/api/departments/${dept}/access`, { rules: [{ kind: "repository", resourceId: repositoryId, mode: "READ_ONLY" }] })).status, 200);
     for (const emp of [manager, unauthorized]) {
       assert.equal((await b.send("PUT", `/api/employees/${emp.id}/access`, { rules: [{ kind: "repository", resourceId: repositoryId, mode: "NO_ACCESS" }] })).status, 200);

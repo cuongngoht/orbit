@@ -537,7 +537,7 @@ describe("the engine keeps going: schedules, teams and attempts", () => {
     const running = await until(id, (x) => root(x).state === "RUNNING");
     const assignmentId = root(running).id;
     // Queue a second mission behind Tuan while he holds the first.
-    const q = await b.send("POST", "/api/missions", { title: "Queued behind orphan", goal: "Finish quickly.", targetEmployeeId: ids.Tuan, whenBusy: "queue", deliverables: [{ name: "report.md", required: true }], acceptanceCriteria: ["Correct"] }, key());
+    const q = await b.send("POST", "/api/missions", { title: "Queued behind orphan", goal: "Finish quickly.", targetEmployeeId: ids.Tuan, whenBusy: "enqueue", deliverables: [{ name: "report.md", required: true }], acceptanceCriteria: ["Correct"] }, key());
     assert.equal(q.status, 202, JSON.stringify(q.body));
     const queuedMissionId = (q.body as MissionAccepted).missionId;
     // Pause and let the live attempt stop cleanly, then plant an orphaned CANCELLING state (still holding reservation)

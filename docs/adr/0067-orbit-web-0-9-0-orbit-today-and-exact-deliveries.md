@@ -1,0 +1,335 @@
+# ADR 0067 — Orbit Web 0.9.0: Orbit Today, prepared work, and deliveries proved at the exact revision
+
+## Status
+
+Accepted (Orbit Web 0.9.0), 2026-12-26, on branch `0.9.0` from `main` at `b4e41e2129277f415ddf0066c49dd7754e7597ed`
+(PR #26). Extends [ADR 0064](0064-orbit-web-0-8-2-operational-hardening.md) and amends
+[ADR 0065](0065-orbit-web-0-8-2-governed-software-factory.md) for how a Factory pull request is opened and what
+`PR_VERIFIED` means. [ADR 0060](0060-orbit-web-a-browser-host-around-the-official-clis.md) stands: Orbit Web asks no CLI
+for a token. The Orbit plugin keeps its own version; nothing under `src/`, `cli/`, `skills/`, `hooks/` or `agents/`
+changes. What ran, and where, is in [the acceptance report](../../integrations/orbit-web/docs/0.9.0-acceptance.md).
+
+## Context
+
+Orbit Web 0.8.2 gives work to AI employees, reviews it and keeps the record. Read at the baseline, the code shows three
+gaps.
+
+1. **Orbit does not know who the person is at a provider.** `ghEnv` and `azureEnv` (`infra/process/env.ts`) name one
+   `GH_CONFIG_DIR` and one `AZURE_CONFIG_DIR` for the installation. `GitHubAuthService` and `AzureAuthService` run one
+   sign-in for every account. Whoever signed in last is "GitHub" for everybody, so "assigned to me" cannot be asked.
+2. **No screen says what a person must do today.** Decisions are in Needs me (`InboxItem`, whose `missionId` is
+   required), approvals in Governance, reviews in the Office, and the rest in GitHub and Azure DevOps. `SchedulesService`
+   creates a mission for every period it runs; `JobQueue` deduplicates only while a job's row exists, and a done row is
+   deleted after 14 days. Neither can hold "one briefing per day".
+3. **The CEO answers and never prepares.** CEO Chat reads a bounded context and has no tool. Every conversation run is
+   admitted as `EXISTING_WORK_CONTINUATION` (`admission.service.ts`); `BACKGROUND` is declared and nothing maps to it.
+   `REVIEW` serves a lead reviewing a handoff inside the company, not a pull request outside it.
+4. **The Factory's durable effects are proved with fakes only.** `ExternalEffectsService` has intents, attempts, leases
+   and readback, and `office.module.ts` binds `DefaultExternalEffectDriver`, which answers `failed` to everything. Real
+   pull requests go another way: `ConnectorWrites` clones, commits, pushes and opens the request with no durable intent
+   and no readback, under the action `connector.write`, which the default policy allows.
+5. **A flag turns an approval into permission.** `ORBIT_WEB_FACTORY_AUTO_PR` is on when unset, and `connector-writes.ts`
+   executes at once when the policy says `require_approval` and the flag is on.
+6. **CI evidence is the client's word.** `POST /api/factory/orders/:id/ci-receipts` takes `trusted` from the body, the
+   caller of `propose` names `requiredWorkflows`, and the highest attempt number wins across different runs. Nothing
+   reads CI from a provider, and `PR_VERIFIED` checks no pull request, no head and no CI.
+
+Five facts decide the design.
+
+| Fact | What follows from it |
+|---|---|
+| A work item's state lives at its provider. Orbit holds an observation, made at a moment. | Absence from a list is never "closed": the object is read again by its id. Every row says how fresh it is. |
+| A permission is true only when it is used. | It is asked again when data is read, before a sensitive step, and before a result is shown. Unproved access hides the data. |
+| No answer does not mean nothing happened. | A write outside has three ends: done, not done, unknown. Unknown is read back, never sent again. |
+| A key that prevents a duplicate must live as long as the fact it protects. | Uniqueness is a constraint on the domain row, never a job's key. |
+| Each decision has one authority. | Today points at Needs me, Governance and the Factory; the server settles which evidence is trusted; a model only proposes. |
+
+## Decision
+
+One release, eight features (F1 to F8), fresh installs only. Three new pieces, everything else reuses its owner:
+
+- `contexts/today`: the connections, the observed work, the person's own plan, briefings, reminders and links;
+- `infra/providers`: typed reading and writing at GitHub and Azure DevOps, through the official CLIs;
+- the schema `today`, and additions to `automation`, `executive`, `workforce` and `factory`.
+
+There is no second mission engine, approval ledger, scheduler or audit log.
+
+### Data flow
+
+```
+ a person's own sign-in                       the installation's sign-in (Chat, Office, Factory), unchanged
+ gh / az, one profile per connection          gh / az, /data/github and /data/azure
+          |                                                        |
+          v                                                        v
+ infra/providers: `gh api --include`, `az rest`: status, headers and JSON in, typed answers out, no token out
+          |                                                        |
+ verified webhook --(wakes a read, nothing else)--+                |
+          v                                       v                |
+ today.sync  (lease per source; a page and its cursor in one transaction)
+          |
+          v
+ items - matches - rounds - events        Needs me - approvals - reviews - blocked missions - unreconciled effects
+          |                                        (read live from their owners, never copied)
+          +-----------------------+----------------+
+                                  v
+                       one pure ranking function
+                                  |
+      +-------------+-------------+---------------+--------------------------+
+      v             v             v               v                          v
+ #/office/today  briefing     reminder      delegation preview         a review's due job
+                 (no AI)      (re-reads     (digest) --confirm-->      (rule, grant, claim)
+                    |         first)              |                          |
+                    v                             v                          v
+            CEO daily plan               MissionsService.create      TriggerDispatch -> mission
+            (BACKGROUND, no tool)        FactoryRequirementsService  snapshot in /input, draft out
+
+ Factory: verified candidate -> proposal -> policy / approval -> intent -> leased worker
+          -> create-only push -> pull request -> readback -> CI on that head -> PR_VERIFIED gate -> owner accepts
+```
+
+### F1. A connection is one verified identity
+
+- Each account signs in for itself, in **Settings › Connections**. A sign-in always runs in a new profile directory,
+  `<data.control>/provider-profiles/<account>/<profile>/` (0700). It replaces the connection's profile only after the
+  provider has said who signed in, so a sign-in that fails or is abandoned costs the working one nothing.
+- The shared profiles (`/data/github`, `/data/azure`) stay what Chat, the Office and the Factory use. Today never falls
+  back to them, and Today's sign-in never touches them. No process-wide variable changes: a child is given its profile
+  in its own environment.
+- **The identity is the provider's stable id, never a name or an address.** GitHub: the numeric user id. Azure DevOps:
+  the tenant and the profile id Azure DevOps answers for the sign-in, and for each organization the identity id that
+  organization uses for the same person, because reviewers and assignees carry that one.
+- Another identity never takes over a connection. The old connection ends and its generation with it: its jobs stop, its
+  items, plans and rules are not carried over. A new connection starts at the next generation, and the scopes the
+  account had chosen wait there, unconfirmed and unread, until a person confirms each one.
+- A sign-in that expired is not an identity that ended: the connection asks its person to sign in again and goes on where
+  it was. A person who disconnects ends it. The profile is deleted, queued reads are cancelled, reminders stop, and the
+  outside text Orbit kept (titles, addresses, names) is emptied; the ids and the audit record stay.
+- Watching a repository gives nobody anything: it registers nothing in the repository catalog and grants no department,
+  employee or Factory order access.
+- **No token leaves the CLI.** Requests go through `gh api --include` and `az rest`, whose answers carry the status, the
+  headers and the body. Orbit Web runs neither `gh auth token` nor `az account get-access-token`, as ADR 0060 decided.
+  A model, a sandbox, a log, the audit record, an event and a job never carry a profile's path or a device code.
+
+### F2. Discovery observes, and an absence is a question
+
+- A source is one scope at its stable id: a GitHub repository, an Azure DevOps project (work items) or an Azure Repos
+  repository (pull requests). Each has its own streams, cursor, lease, schedule, completeness and error.
+- Four typed readers: open issues assigned to me; open pull requests that name me as a requested reviewer; work items
+  assigned to me, by WIQL and then in bounded batches; active pull requests with me as a reviewer whose vote is owed.
+  They compare identity ids. A team's review request is not mine unless it names me.
+- An object's key is its provider, its stable scope and its own id. A project move keeps an Azure work item's key,
+  because its number belongs to the organization. The object, the round (one assignment or one request), the revision
+  and the head SHA are four separate things.
+- A page's items and its cursor are stored in one transaction. Only a full pass that read every page may ask about what
+  it did not see, and it asks **by id**. The answers stay apart: no longer assigned, request withdrawn, closed, access
+  lost, unknown. A failure closes nothing.
+- An older observation never overwrites a newer one: the provider's own order decides (an update time, a revision), then
+  the moment the read was asked.
+- A verified webhook wakes a read of its source and is never itself evidence. Polling alone is enough, every 30 minutes
+  unless a person says otherwise, so an installation behind NAT needs no public address.
+- **What may be shown must be provable.** An outside item is listed only while its connection is signed in and a source
+  that matched it was read successfully within the last 72 hours. Inside that window a failing source shows its items as
+  last verified, with the time; past it, or once the sign-in or the access is gone, they are hidden and counted. A paused
+  source's items are kept and not listed.
+- Finding work calls no model, creates no mission and writes nothing outside.
+
+### F3. Today is a projection with one ranking
+
+- Outside work is stored; work inside Orbit is read live from its owner each time. Nothing is copied that could disagree
+  with its authority, and no mission is invented to give an item a `missionId`.
+- One pure function groups and ranks: decide, today, waiting, delegated, done; inside them blocking decisions, overdue,
+  due today, reviews waiting, newly assigned, follow-up; then the nearest due date, the longest wait, the id. The list,
+  the counts, the briefing and the CEO's context all use it, so they cannot disagree.
+- One decision is counted once, whichever screens show it. A lead's review is the owner's work only when the pending
+  review itself says a decision is theirs.
+- Nothing is invented: no due date, no start of a wait. A time Orbit only observed is labelled as first seen.
+- "All done" is never said while a source is incomplete; the page says "4 of 5 sources updated" instead.
+
+### F4. Briefings and reminders run on the server, without AI
+
+- `UNIQUE (account, period)` makes one briefing per local working day, on the time-zone arithmetic Work already has. It
+  never passes through `SchedulesService`. After downtime only the latest period is made up. A changed schedule moves
+  the future and repeats nothing.
+- What changed is counted from each source's own event sequence since the last briefing that saw that source, so a source
+  that failed and came back loses no change.
+- A reminder is a row (`UNIQUE` by subject, round, kind and mark) with a job behind it. When it is due, the subject is
+  read again first: closed or withdrawn, it is cancelled; unverifiable, the source's own warning is shown instead.
+- Snoozing changes a person's plan, never an external due date and never a required approval in Needs me.
+- Briefings hold references, and access is asked again when an old one is opened. Nothing is mailed or posted.
+
+### F5. A confirmed delegation creates exactly one mission
+
+- The preview says what would be shared, with whom, why them, the goal, the outputs, the acceptance criteria, the due
+  date, the access needed and the limits, and returns a digest over the item's revision, the manager, the template, the
+  access and the shared fields. Confirming recomputes the digest under lock; a different one is refused with what
+  changed.
+- The mission and its link are written in one transaction, and the link is unique for its item, round and purpose. Two
+  tabs with two idempotency keys make one mission. A reopened item starts a new round and may be delegated again.
+- A department that may not read the source gets no source data. A mission accepted, a record published and a ticket
+  closed stay three facts.
+- Software work goes the Factory's way and no other: a draft, an accepted revision (no order, no mission, no run), a
+  transfer preview, the owner's transfer. `factory-guard` is unchanged.
+
+### F6. The CEO may prepare a plan, and only a plan
+
+- Off until a person turns it on with a schedule, a budget, a data scope and the runtime that may receive it. At most one
+  plan per account and period, its own record, bound to the CEO's appointment and revision, to the briefing and to a
+  digest of the snapshot. A plan is never written as a message of the person.
+- Its run is admitted as `BACKGROUND`, after internal reviews, and expires with its period. It has no tool, no connector
+  and no desk. A changed CEO, a withdrawn permission or a lost connection discards the result.
+- Work is labelled `W1`, `W2`, …, beside records, missions, departments and repositories. Counts, due dates and links
+  come from the server. An answer that names a label it was not given, or a department that does not exist, is refused.
+- Titles, descriptions and diffs are quoted as data. Accepting a plan's schedule approves no mission, transfer, mail or
+  outside action.
+- With no company, CEO, runtime or budget, or an unusable answer, the briefing stands and the page says why there is no
+  analysis. Another provider is never chosen in place of the one a person allowed.
+
+### F7. A review draft is prepared, never posted
+
+- A rule of a new kind in the existing Automation engine, off by default: *when a pull request in these repositories has
+  waited for my review for more than N hours, have this department prepare a draft*. A due job evaluates it with no
+  further webhook. Rules, executions, templates, grants, limits and history are the engine's own.
+- One claim per account, repository, pull request and head SHA, whichever rule fires. It stays an ordinary mission in the
+  `NEW_WORK` class and never takes the lead's `REVIEW` priority, and it is never routed to the Factory.
+- The control plane pins base and head and hands over a read-only snapshot in `/input`. The employee gets no credential,
+  and unreviewed code never enters its desk. The execution connection builds the snapshot, and only while the department
+  may read that repository.
+- The request, the head, the rule, the grant and the limits are asked again at dispatch, at start and before the draft
+  is shown. A new head makes the old draft stale. A closed pull request, a withdrawn request, a disabled rule or a
+  revoked grant stops the work through the cancel that exists.
+- A finding must name a file and a line of the pinned diff, or it is not shown as a finding. The draft can be read,
+  edited and copied. There is no button that posts it.
+
+### F8a. One durable way to push a branch and open a pull request
+
+- A Factory order's pull request tool proposes to `ExternalEffectsService`, under `repository.pull_request`. Ordinary
+  connector pull requests keep their path and their action. A branch is pushed by one worker, never by a tool as well.
+- Real drivers replace the default for GitHub and Azure Repos. Where a capability is missing the unconfigured driver
+  still refuses, and says so.
+- `deny` stops. `require_approval` always waits for the approval of exactly that action. A pull request opens by itself
+  only when the policy allows it, `ORBIT_WEB_FACTORY_AUTO_PR` is set explicitly, the binding allows it, the target fits
+  and the independent verification passed.
+- The commit is computed before anything is sent, from pinned inputs, so the same intent always means the same SHA and a
+  readback can prove whose branch it is. The push creates a branch or fails: never a force, never an existing branch,
+  never the default or a protected one.
+- The approval is consumed and the intent stored in one transaction, with no network in it. The worker records its
+  attempt under a lease and a fence before it calls the provider. "Branch pushed" and "pull request opened" are recorded
+  apart.
+- A lost answer or an expired lease is `UNKNOWN`. Readback is read-only. It links the pull request that exists; finds the
+  right branch without one; or finds evidence that is missing or ambiguous, which goes to Needs me. Opening the missing
+  pull request is a separate, leased step that asks for permission and approval again. A refresh button never writes.
+- A cancelled order, a suspended Factory or a withdrawn write access starts nothing new, and reading back stays possible.
+
+### F8b. CI counts only for the exact revision
+
+- The owner keeps the required workflows or pipelines on the project binding, versioned, by provider, repository and
+  definition id. A caller cannot shorten the list, and an empty list never passes.
+- The server fetches the evidence and decides what is trusted. What a person types is a note.
+- A receipt is bound to the account, order, repository, pull request, head SHA, definition, run, attempt, status,
+  conclusion, times and URL. The newest **run** is chosen first and then its newest attempt; an attempt number is never
+  compared across runs. An older observation never replaces a newer one.
+- Two ways to match, and no third: the commit that was built is the head itself; or it is a merge whose two parents are
+  the pinned base and the head. Everything else is "not verified".
+- Only success counts. Pending, missing, skipped, cancelled, timed out, failed, unknown and stale do not.
+- The local gate (before a pull request) and the `PR_VERIFIED` gate (after it, with CI) are two gates, so neither waits
+  for the other. The second is asked again at the handoff and once more right before the owner's acceptance. A handoff
+  that is a diagnosis says so and never claims the target. A later commit rewrites no past acceptance.
+- The timeline, Today, Needs me and the delivery review read one state.
+
+## Who may do what
+
+| Actor | Reads Today | Connections, scopes, limits, rules | Synchronizes | Plans the day | Creates a mission | Pushes, opens a pull request |
+|---|---|---|---|---|---|---|
+| The account's owner, in a browser session | yes | yes | asks for it | yes | confirms one | approves one exact action |
+| A background job of Orbit Web (a service principal, named) | no | no | yes, while the source, its connection and `today.sync` allow it | fires reminders that are due | no | runs a stored intent, under a lease |
+| A trigger rule, under the owner's grant | no | no | no | no | one review draft per claim, inside the grant | no |
+| The CEO's model | only the labels it was handed | no | no | proposes | no | no |
+| An employee (a department's AI) | no | no | no | no | only as its work already allows | no |
+| The Factory engineer | no | no | no | no | no | proposes one, for its own order |
+| An Enterprise API client | no | no | no | no | as in 0.8.2, never through Today | no |
+| A webhook's sender | no | no | wakes a read | no | as in 0.8.2, through its own rules | no |
+
+New policy actions. Every one is refused to agents and to external systems. A policy allows or denies them; none can be
+sent to an approval, and none grants what another action guards. Reading Today is decided on every request and recorded
+only when it is refused: the page is read many times a day, and a line for each would bury the record. Everything that
+changes something is recorded either way.
+
+| Action | Who, at most | Guards |
+|---|---|---|
+| `today.read` | people | reading Today, an item, a briefing |
+| `today.source.manage` | people | connections, scopes, schedules, pause, resume |
+| `today.plan.change` | people | pin, order, slot, snooze, waiting, preferences |
+| `today.delegate` | people | confirming a delegation or a link |
+| `today.sync` | people and services | reading a provider for a source |
+| `executive.plan.prepare` | people and services | the CEO's daily plan |
+| `review.prepare` | people and services | preparing a review draft |
+
+Lock order is ADR 0064's: capacity, then an account's audit chain, then its rows. No transaction is held across a network
+or a model call. A long job holds a lease with its own id, and what it writes back is written only while it still holds
+it.
+
+## F1 to F8 against the source
+
+Paths are under `integrations/orbit-web/apps/api/src/` unless they start with `packages/` or `apps/web/`.
+
+| | In 0.8.2 | Missing | Reused in 0.9.0 |
+|---|---|---|---|
+| F1 | One sign-in per provider for the installation: `modules/github`, `modules/azure-auth`, `infra/process/env.ts` | An identity per account, scopes, isolation | `common/login-flow.ts`; the one-browser rule of `modules/connections/connection-sign-in.service.ts` |
+| F2 | Repository and branch lists (`modules/sources`); connector tools that print text for a model | Typed reading of issues, reviews and work items; cursors; reconciliation | The lease and cursor design of `contexts/email/application/mail-sync.ts`; the verified hooks of `contexts/automation` |
+| F3 | Needs me, approvals and pending reviews on three screens | One place, one order, outside work | `contexts/work/application/pending-reviews.queries.ts`, `contexts/work/infrastructure/decisions.ts`, `modules/governance/approvals.service.ts` |
+| F4 | Schedules that create missions | A briefing, reminders, a personal plan | `contexts/work/domain/schedule.ts`, `JobQueue`, the due-job design of `contexts/objectives` |
+| F5 | `MissionsService.create`, templates, the CEO's confirm, Factory requirements and transfer | A preview with a digest, a link that is unique per decision | All of them, unchanged as authorities |
+| F6 | CEO Chat with `R`, `M`, `D` and `G` labels, tool-less runs (`contexts/executive`) | Work labels, a plan on a schedule, `BACKGROUND` admission, a budget | The context, the runner, admission and the runtime proofs |
+| F7 | Event sources, rules, grants, templates, executions (`contexts/automation`) | A rule that comes due, a claim per head, a snapshot, findings held to the diff | The engine, `research-inputs.ts`, `access-watch.ts`, the artifact store |
+| F8 | Intents, attempts, leases, readback, receipts and gates (`contexts/factory`), proved with fakes | A real driver, one path, server-side CI evidence, a gate on the exact head | The tables and the protocol; `connector-writes.ts` for building the change |
+
+## Behaviour that changes from 0.8.2
+
+| Situation | 0.8.2 | 0.9.0 |
+|---|---|---|
+| The action that decides a Factory pull request | `connector.write`, allowed by default: opened at once | `repository.pull_request` |
+| `ORBIT_WEB_FACTORY_AUTO_PR` unset | on | off: the owner confirms |
+| The policy says `require_approval`, the flag is on | opened at once | waits for the approval |
+| The policy says `allow`, the flag is on | opened at once | opened only if the binding allows it, the target fits and verification passed |
+| The policy says `deny` | refused | refused |
+| The base branch moved | rebuilt on the old base and opened | the old decision is void; the candidate is verified again |
+| An answer lost after the push or after the request was made | an error; a retry is refused because the branch exists | `UNKNOWN`, read back, linked or finished under a new lease, or Needs me |
+| `trusted` on a CI receipt | the client says | the server decides; what a person enters is a note |
+| `requiredWorkflows` | the caller of `propose` says | on the versioned binding, the owner's |
+| Accepting `PR_VERIFIED` | verification receipts only | the tree, the pull request and required CI, green on the current head, asked again right before |
+| A pull request by a connector outside the Factory | `connector.write` | unchanged |
+
+## Fresh installs only
+
+0.9.0 supports a new installation. There is no upgrade migration, backfill or dual read. `migration 1` changes in the
+tree, so its recorded checksum no longer matches a 0.8.x database: Orbit Web refuses to start on one before it writes
+anything, and says how to back it up and start afresh. It deletes nothing by itself.
+
+## How it is tested
+
+Every tier is reported by itself; a fake's PASS is never called live.
+
+| Tier | What it proves | Where |
+|---|---|---|
+| Pure domain | keys, ordering, rounds, periods over daylight saving, digests, CI matching | `*.spec.ts` beside the code; `packages/*` |
+| PostgreSQL | uniqueness, leases, two workers, restarts, retention, account isolation, refused databases | `apps/api/tests/integration`, on PostgreSQL 17 with pgvector |
+| Providers | paging, throttling, faults, a lost answer after a write | stateful fakes of GitHub and Azure DevOps behind the same `gh` and `az` commands |
+| Git | create-only push, foreign branches, a moved base | real temporary repositories |
+| Browser | the 08:00 journey, keyboard, deep links, sizes, accessibility | `tests/ui`, Playwright and axe |
+| Sandbox | limits, inputs without credentials | `apps/api/tests/sandbox`, real containers |
+| Real CLIs | how the pinned `gh` and `az` answer | `gh api` and `az rest`, run for real |
+| Live providers | a real account, repository and project | `npm run test:live`, opt-in, never part of CI |
+
+What each phase must show is in [the acceptance report's matrix](../../integrations/orbit-web/docs/0.9.0-acceptance.md).
+
+## Consequences
+
+- An owner sees fewer pull requests open by themselves, and has to confirm more of them, until they opt in.
+- A busy base branch makes a Factory candidate be verified again more often. That is the price of a decision that means
+  the exact revision.
+- A project with no required workflow configured cannot reach `PR_VERIFIED`. The page says what to configure.
+- Every request to a provider starts a CLI process, and `az` is the slower of the two. Calls are bounded and few; what
+  they cost is measured in the acceptance report.
+- A GitHub sign-in made with `gh` carries the scopes GitHub CLI asks for, which include writing. Today shows that, and
+  only reads.
+- One identity per provider and account for now. Two GitHub users in one account need two accounts.

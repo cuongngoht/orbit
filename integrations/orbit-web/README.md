@@ -277,7 +277,7 @@ uid 10001) and private to it (mode 0700):
 | `/data/sessions/<session>/runs/` | a masked, bounded copy of each run's stream, for troubleshooting | Orbit Web |
 | `/data/home` | the user's home (caches the agent's tools make) | — |
 | `/data/repos/<session>.git` | Orbit Web's own bare copy of a chat's repository: what a push is made from (and, governed, what the workspace is cloned and fetched from) | git |
-| `/data/control` | the control plane's own room: its HOME for the CLIs it runs with a credential (governed), a push's bundles in passing, and `credentials/` -- an API-key connection's key, one 0600 file each, never mounted where an agent runs | Orbit Web |
+| `/data/control` | the control plane's own room: its HOME for the CLIs it runs with a credential (governed), a push's bundles in passing, and `credentials/` -- an API-key connection's key, one 0600 file each, never mounted where an agent runs -- and `provider-profiles/<OrbitId>/<profile>/`: each person's own GitHub or Azure DevOps sign-in ([Connections](#connections-who-you-are-at-github-and-azure-devops)), a 0700 directory for each, written by GitHub CLI or the Azure CLI alone | Orbit Web |
 
 In the governed deployment the agent's container mounts only `connections`, `workspaces`, `sessions`, `orbit` and `home`
 (and `repos` read-only); a run's log is kept in `/data/app/run-logs/` instead of `/data/sessions/<session>/runs/`. `research`
@@ -310,8 +310,9 @@ docker compose start orbit-web
 To restore, stop Orbit Web, restore the dump into an empty database where pgvector is enabled
 (`pg_restore -U orbit -d orbit --clean --if-exists < …dump`), empty the volume and unpack the archive into it with the
 owner kept (`tar -C /data --same-owner -xzf …`, as root in the helper container), then start it. A backup holds the CLIs'
-sign-ins (`/data/connections`, `/data/github`, `/data/azure`), the API keys (`/data/control/credentials`) and every research
-document: keep it as you would those. The employees' storage is the allocator's volume: back it up the same way, beside
+sign-ins (`/data/connections`, `/data/github`, `/data/azure`), each person's own provider sign-ins
+(`/data/control/provider-profiles`), the API keys (`/data/control/credentials`) and every research document: keep it as you
+would those. The employees' storage is the allocator's volume: back it up the same way, beside
 the database, while no attempt runs. The
 database and `/data/research` go together -- the database names research's files by hash, and the files are nothing
 without it.
@@ -1220,6 +1221,39 @@ loss counters, and how many running attempts each protection state holds -- coun
 - *Events lost / unattributed* on the page: the allocator's ring overflowed before Orbit Web read it (said, never
   hidden), or a container Orbit did not make was seen (expected: only Orbit's containers belong to an account).
 
+## Connections: who you are at GitHub and Azure DevOps
+
+**Settings → Connections** (0.9.0) is where the person of an account signs in at GitHub and at Azure DevOps *as
+themselves*, and chooses the repositories and projects Orbit watches to find their work. It is not
+[Connectors](#connectors-github-and-azure-devops): that sign-in is the installation's, shared, and is what chats,
+employees and the Software Factory use. Neither ever stands in for the other.
+
+- **Signing in** runs the provider's own CLI in a new directory of its own under `/data/control/provider-profiles`; the
+  page shows the address and the one-time code to the browser session that asked, and to nothing else. Who signed in is
+  then asked of the provider with that sign-in. A sign-in that fails, is cancelled or runs out of time (or whose Orbit
+  Web session has ended meanwhile) leaves the connection you had as it was. Orbit Web asks no CLI for a token: every
+  question goes through `gh api` and `az rest`, and it only reads.
+- **What GitHub is asked for.** GitHub CLI has no narrower sign-in than its usual scopes (`repo`, `read:org`, `gist`), so
+  the page says when a sign-in could also change things. For Azure DevOps, name a tenant if your organization belongs to
+  another Microsoft Entra tenant than the account you sign in with.
+- **What is watched.** GitHub repositories (issues and pull requests), Azure DevOps projects (work items) and Azure Repos
+  repositories (pull requests), up to 200 for an account, chosen from the provider's list or by name. Each is kept by the
+  provider's own id, so a rename is followed and another repository under an old name is not taken for the one you chose.
+  Each can be paused, removed, or read at a pace of its own. **Watching gives nobody access**: nothing is registered in
+  the repository catalog, and no employee, department or Factory order may read a repository for being watched.
+- **Check now** asks the provider who the sign-in is and whether it still reads each thing it watches: one you can no
+  longer read says so and is not read; one you can read again comes back.
+- **Another account.** A connection belongs to one identity, by the provider's stable id. Signing in again as the same
+  person goes on where it was. Another person's sign-in is refused, unless you asked for *Use another account…*: the
+  connection you had then ends, with all it had found, and the repositories and projects it watched wait, unread, until you
+  confirm each for the new identity.
+- **Disconnect** deletes the sign-in, stops what was being read with it, and empties the titles, addresses and names Orbit
+  kept. That there was a connection, who ended it and when stays in the audit record. The provider keeps its own
+  authorization of the CLI until you revoke it there.
+
+One person of GitHub and one of Azure DevOps per account. What an account connects here is its own: another account's
+page does not show it and its ids answer *not found*.
+
 ## Connectors: GitHub and Azure DevOps
 
 **Settings → Connectors** is a table of the two repository sources -- connector, type (the CLI that signs in),
@@ -1568,6 +1602,9 @@ For one person, on their own machine, by default:
 | The repository picker says *Connect* | that source is not connected: Settings → Connectors |
 | GitHub: `x509: certificate signed by unknown authority` | you are behind a TLS-inspecting proxy: mount its CA and set `SSL_CERT_FILE` (and `NODE_EXTRA_CA_CERTS`) to it |
 | GitHub sign-in expired | Connect GitHub again; chats and workspaces stay |
+| *Connections* says *Sign in again* | the provider no longer accepts your own sign-in (it expired, was revoked, or the password changed): sign in again as the same person; what was watched goes on |
+| A sign-in in *Connections* ends with *You signed in as …, and this account is connected as …* | somebody else signed in than the person connected: sign in as the one connected, or start again with *Use another account…* |
+| A repository or project in *Connections* says *No access* | the provider shows it to your sign-in no more (removed from the team, single sign-on not authorized, another tenant): get the access back, then *Check now* |
 | A GitHub repository is missing | *Refresh*; an organisation that restricts OAuth apps must approve GitHub CLI for your account |
 | Azure DevOps lists nothing, or not every organisation | the account must be a member of the organisation (the list reads at most 50); an organisation that needs another tenant: connect again naming its tenant; *Refresh* |
 | Azure DevOps clone fails with an authentication error | sign out of Azure DevOps and connect again (the helper asks the Azure CLI for a token each time); for an organisation of another tenant, name that tenant when you connect |

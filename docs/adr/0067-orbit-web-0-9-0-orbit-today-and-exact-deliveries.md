@@ -91,19 +91,25 @@ There is no second mission engine, approval ledger, scheduler or audit log.
 
 - Each account signs in for itself, in **Settings › Connections**. A sign-in always runs in a new profile directory,
   `<data.control>/provider-profiles/<account>/<profile>/` (0700). It replaces the connection's profile only after the
-  provider has said who signed in, so a sign-in that fails or is abandoned costs the working one nothing.
+  provider has said who signed in, so a sign-in that fails or is abandoned costs the working one nothing. It is kept as
+  the person who asked, while the Orbit Web session they asked from still stands, and as the policy is at that moment.
 - The shared profiles (`/data/github`, `/data/azure`) stay what Chat, the Office and the Factory use. Today never falls
   back to them, and Today's sign-in never touches them. No process-wide variable changes: a child is given its profile
   in its own environment.
 - **The identity is the provider's stable id, never a name or an address.** GitHub: the numeric user id. Azure DevOps:
   the tenant and the profile id Azure DevOps answers for the sign-in, and for each organization the identity id that
   organization uses for the same person, because reviewers and assignees carry that one.
-- Another identity never takes over a connection. The old connection ends and its generation with it: its jobs stop, its
-  items, plans and rules are not carried over. A new connection starts at the next generation, and the scopes the
-  account had chosen wait there, unconfirmed and unread, until a person confirms each one.
+- Another identity never takes over a connection. A sign-in that turns out to be somebody else's is refused and changes
+  nothing, unless the person had said that is what they want. Then the old connection ends and its generation with it: its
+  jobs stop, its items, plans and rules are not carried over. A new connection starts at the next generation, and the
+  scopes the account had chosen wait there, unconfirmed and unread, until a person confirms each one.
 - A sign-in that expired is not an identity that ended: the connection asks its person to sign in again and goes on where
   it was. A person who disconnects ends it. The profile is deleted, queued reads are cancelled, reminders stop, and the
   outside text Orbit kept (titles, addresses, names) is emptied; the ids and the audit record stay.
+- A scope is kept as the provider answered it, never as the page named it, and by its stable id: a renamed repository is
+  followed, and another one under the old name is refused. A repository, project or organization that this identity can
+  no longer read loses its access; the sign-in's own failure (it ended, it was asked to wait) is the connection's. An Azure
+  DevOps organization that answers a good sign-in as it answers a stranger is told apart by asking the person's own profile.
 - Watching a repository gives nobody anything: it registers nothing in the repository catalog and grants no department,
   employee or Factory order access.
 - **No token leaves the CLI.** Requests go through `gh api --include` and `az rest`, whose answers carry the status, the

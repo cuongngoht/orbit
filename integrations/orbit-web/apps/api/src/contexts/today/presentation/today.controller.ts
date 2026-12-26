@@ -1,18 +1,38 @@
 // ORBIT TODAY'S ROUTES (0.9.0, ADR 0067). Everything here is the signed-in person's own: the account is the session's,
 // never one a request names, and an id of another account's record answers as one that does not exist.
 //
-//   GET    /api/today/preferences                 how the account's day runs; before a first save, what Orbit suggests
-//   PUT    /api/today/preferences     (If-Match)  all of them, replaced ("0" before the first save) (today.plan.change)
-import { Body, Controller, Get, Inject, Put, Req } from "@nestjs/common";
-import type { TodayPreferencesView } from "@orbit-web/contracts";
+//   GET    /api/today/preferences                             how the account's day runs; before a first save, what Orbit suggests
+//   PUT    /api/today/preferences                 (If-Match)  all of them, replaced ("0" before the first save) (today.plan.change)
+//   GET    /api/today/connections                             who the person is at each provider, and a sign-in under way
+//   POST   /api/today/connections/:provider/sign-in           starts the provider's own sign-in {tenant, replace}
+//   GET    /api/today/connections/:provider/sign-in           how it stands (its address and code: only for the browser that started it)
+//   POST   /api/today/connections/:provider/sign-in/cancel
+//   POST   /api/today/connections/:id/check                   asks the provider now who it is and what it still reads
+//   POST   /api/today/connections/:id/disconnect  (If-Match)  ends it: its sign-in is deleted, its reads stop
+//   GET    /api/today/connections/:id/scopes                  what can be watched with it (?organization=&cursor=)
+//   GET    /api/today/sources                                 what is watched
+//   POST   /api/today/sources                                 watches the scopes {connectionId, scopes}, each read at the provider first
+//   PATCH  /api/today/sources/:id                 (If-Match)  how often it is read {syncMinutes}
+//   POST   /api/today/sources/:id/pause|resume|confirm|remove (If-Match)
+// Every change of a connection or a source is `today.source.manage`, a person's alone.
+import { Body, Controller, Get, HttpCode, HttpStatus, Inject, Param, Patch, Post, Put, Query, Req } from "@nestjs/common";
+import type { ChosenTodaySources, TodayConnectionsView, TodayConnectionView, TodayPreferencesView, TodayScopePage, TodaySignInView, TodaySourceView } from "@orbit-web/contracts";
 import type { Request } from "express";
 import { ownerActor } from "../../shared/application/commands.js";
 import { expectedVersion } from "../../shared/presentation/http.js";
+import { TodayConnectionsService } from "../application/connections.service.js";
 import { TodayPreferencesService } from "../application/preferences.service.js";
+import { TodaySignInService } from "../application/sign-in.service.js";
+import { TodaySourcesService } from "../application/sources.service.js";
 
 @Controller("today")
 export class TodayController {
-  constructor(@Inject(TodayPreferencesService) private readonly preferences: TodayPreferencesService) {}
+  constructor(
+    @Inject(TodayPreferencesService) private readonly preferences: TodayPreferencesService,
+    @Inject(TodayConnectionsService) private readonly connections: TodayConnectionsService,
+    @Inject(TodaySignInService) private readonly signIns: TodaySignInService,
+    @Inject(TodaySourcesService) private readonly sources: TodaySourcesService,
+  ) {}
 
   @Get("preferences")
   readPreferences(): Promise<TodayPreferencesView> {
@@ -22,5 +42,83 @@ export class TodayController {
   @Put("preferences")
   savePreferences(@Body() body: unknown, @Req() req: Request): Promise<TodayPreferencesView> {
     return this.preferences.save(ownerActor(), body, expectedVersion(req));
+  }
+
+  @Get("connections")
+  listConnections(): Promise<TodayConnectionsView> {
+    return this.connections.list(ownerActor());
+  }
+
+  @Post("connections/:provider/sign-in")
+  startSignIn(@Param("provider") provider: string, @Body() body: unknown): Promise<TodaySignInView> {
+    return this.signIns.start(ownerActor(), provider, body);
+  }
+
+  @Get("connections/:provider/sign-in")
+  readSignIn(@Param("provider") provider: string): Promise<TodaySignInView> {
+    return this.signIns.read(ownerActor(), provider);
+  }
+
+  @Post("connections/:provider/sign-in/cancel")
+  @HttpCode(HttpStatus.OK)
+  cancelSignIn(@Param("provider") provider: string): TodaySignInView {
+    return this.signIns.cancel(ownerActor(), provider);
+  }
+
+  @Post("connections/:id/check")
+  @HttpCode(HttpStatus.OK)
+  checkConnection(@Param("id") id: string): Promise<TodayConnectionView> {
+    return this.connections.check(ownerActor(), id);
+  }
+
+  @Post("connections/:id/disconnect")
+  @HttpCode(HttpStatus.OK)
+  disconnect(@Param("id") id: string, @Req() req: Request): Promise<TodayConnectionView> {
+    return this.connections.disconnect(ownerActor(), id, expectedVersion(req));
+  }
+
+  @Get("connections/:id/scopes")
+  listScopes(@Param("id") id: string, @Query("organization") organization?: string, @Query("cursor") cursor?: string): Promise<TodayScopePage> {
+    return this.sources.scopes(ownerActor(), id, { organization, cursor });
+  }
+
+  @Get("sources")
+  listSources(): Promise<TodaySourceView[]> {
+    return this.sources.list(ownerActor());
+  }
+
+  @Post("sources")
+  @HttpCode(HttpStatus.OK)
+  chooseSources(@Body() body: unknown): Promise<ChosenTodaySources> {
+    return this.sources.choose(ownerActor(), body);
+  }
+
+  @Patch("sources/:id")
+  changeSource(@Param("id") id: string, @Body() body: unknown, @Req() req: Request): Promise<TodaySourceView> {
+    return this.sources.change(ownerActor(), id, body, expectedVersion(req));
+  }
+
+  @Post("sources/:id/pause")
+  @HttpCode(HttpStatus.OK)
+  pauseSource(@Param("id") id: string, @Req() req: Request): Promise<TodaySourceView> {
+    return this.sources.pause(ownerActor(), id, expectedVersion(req));
+  }
+
+  @Post("sources/:id/resume")
+  @HttpCode(HttpStatus.OK)
+  resumeSource(@Param("id") id: string, @Req() req: Request): Promise<TodaySourceView> {
+    return this.sources.resume(ownerActor(), id, expectedVersion(req));
+  }
+
+  @Post("sources/:id/confirm")
+  @HttpCode(HttpStatus.OK)
+  confirmSource(@Param("id") id: string, @Req() req: Request): Promise<TodaySourceView> {
+    return this.sources.confirm(ownerActor(), id, expectedVersion(req));
+  }
+
+  @Post("sources/:id/remove")
+  @HttpCode(HttpStatus.OK)
+  removeSource(@Param("id") id: string, @Req() req: Request): Promise<TodaySourceView> {
+    return this.sources.remove(ownerActor(), id, expectedVersion(req));
   }
 }

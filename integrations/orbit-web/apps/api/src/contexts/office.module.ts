@@ -214,8 +214,23 @@ import { RuntimeSelectorService } from "./factory/application/runtime-selector.s
 import { FactoryRepository } from "./factory/infrastructure/factory.repository.js";
 import { FactoryController } from "./factory/presentation/factory.controller.js";
 import { CLOCK, systemClock } from "./shared/application/clock.js";
+import { AzTransport } from "../infra/providers/az.transport.js";
+import { AzureDevOpsApi } from "../infra/providers/azure-devops.api.js";
+import { GhTransport } from "../infra/providers/gh.transport.js";
+import { GitHubApi } from "../infra/providers/github.api.js";
+import { ProviderProfiles } from "../infra/providers/profiles.js";
+import { ConnectionAccess } from "./today/application/connection-access.js";
+import { TodayConnectionsService } from "./today/application/connections.service.js";
 import { TodayPreferencesService } from "./today/application/preferences.service.js";
+import { TODAY_PROVIDER_PORTS, type TodayProviderPort } from "./today/application/provider.port.js";
+import { TodaySignInService } from "./today/application/sign-in.service.js";
+import { TodaySourcesService } from "./today/application/sources.service.js";
+import { AzureTodayAdapter } from "./today/infrastructure/azure.adapter.js";
+import { TodayConnectionRepository } from "./today/infrastructure/connections.repository.js";
+import { GitHubTodayAdapter } from "./today/infrastructure/github.adapter.js";
+import { TodayKeepings } from "./today/infrastructure/keepings.repository.js";
 import { TodayPreferencesRepository } from "./today/infrastructure/preferences.repository.js";
+import { TodaySourceRepository } from "./today/infrastructure/sources.repository.js";
 import { TodayController } from "./today/presentation/today.controller.js";
 
 const PROVIDERS: Provider[] = [
@@ -393,9 +408,25 @@ const PROVIDERS: Provider[] = [
   FactoryProvisioningService,
   FactoryRequirementsService,
   { provide: FACTORY_TRANSFER_FAULT, useValue: null },
-  // orbit today (0.9.0, ADR 0067): a person's own day -- how it runs, and what Orbit found for them.
+  // the providers' own APIs (0.9.0, ADR 0067), asked through their CLIs with the sign-in each request names.
+  GhTransport,
+  AzTransport,
+  GitHubApi,
+  AzureDevOpsApi,
+  ProviderProfiles,
+  // orbit today (0.9.0, ADR 0067): a person's own day -- how it runs, who they are at each provider and what is watched
+  // there, and what Orbit found for them.
   TodayPreferencesRepository,
   TodayPreferencesService,
+  GitHubTodayAdapter,
+  AzureTodayAdapter,
+  TodayConnectionRepository,
+  TodaySourceRepository,
+  TodayKeepings,
+  ConnectionAccess,
+  TodaySignInService,
+  TodayConnectionsService,
+  TodaySourcesService,
 ];
 
 @Module({})
@@ -426,6 +457,8 @@ export class OfficeModule {
       ...(bound.has(FACTORY_TRANSFERRED_RECORDS) ? [] : [{ provide: FACTORY_TRANSFERRED_RECORDS, useExisting: FactoryTransferredRecordsAdapter }]),
       ...(bound.has(EXTERNAL_EFFECT_DRIVER) ? [] : [{ provide: EXTERNAL_EFFECT_DRIVER, useFactory: () => new DefaultExternalEffectDriver() }]),
       ...(bound.has(EXTERNAL_EFFECT_FAULT) ? [] : [{ provide: EXTERNAL_EFFECT_FAULT, useValue: null }]),
+      // Where Orbit Today finds a person's work, by provider.
+      ...(bound.has(TODAY_PROVIDER_PORTS) ? [] : [{ provide: TODAY_PROVIDER_PORTS, useFactory: (...ports: TodayProviderPort[]) => new Map(ports.map((p) => [p.provider, p])), inject: [GitHubTodayAdapter, AzureTodayAdapter] }]),
       // The mailbox providers this installation registered Orbit Web with (a test binds fakes).
       ...(bound.has(EMAIL_PROVIDERS) ? [] : [{ provide: EMAIL_PROVIDERS, useFactory: (config: AppConfig) => emailProvidersOf(config), inject: [APP_CONFIG] }]),
       // The folder an email source watches, kept and read by the email context.

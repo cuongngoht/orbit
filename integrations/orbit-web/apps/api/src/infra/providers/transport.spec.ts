@@ -1,0 +1,224 @@
+// REQUESTS THROUGH THE PROVIDERS' OWN CLIS: what `gh api --include` and `az rest --debug` print is read as they print it.
+// The texts here are the real programs' (gh 2.89.0, azure-cli 2.91.0), captured against a local server: a status in a
+// title, a quote in a header, a refusal whose headers are only in the debug output, a lost connection.
+import assert from "node:assert/strict";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { after, describe, test } from "node:test";
+import { loadConfig } from "../../config/config.js";
+import { FakeProcessPort, program } from "../../testing/fake-process.js";
+import { NodeProcessPort } from "../process/node-process.js";
+import type { RunResult } from "../process/process.port.js";
+import { AzTransport, azNeedsSignIn, parseAzAccount, parseAzAnswer } from "./az.transport.js";
+import { GhTransport, parseGhAnswer } from "./gh.transport.js";
+import { ProviderError, retryAfter, type ProviderRequest, type ProviderTransport } from "./transport.js";
+
+const root = mkdtempSync(join(tmpdir(), "orbit-web-providers-"));
+after(() => rmSync(root, { recursive: true, force: true }));
+const config = loadConfig({ ORBIT_WEB_DATA_DIR: root, ORBIT_WEB_DATABASE_URL: "postgres://nobody@127.0.0.1:1/none", GH_TOKEN: "ghp_never", AZURE_DEVOPS_EXT_PAT: "never" });
+
+const refusal = async (t: ProviderTransport, request: ProviderRequest): Promise<ProviderError> => {
+  const err = await t.send("/profile", request).then(() => null, (e: unknown) => e);
+  assert.ok(err instanceof ProviderError, String(err));
+  return err;
+};
+
+// ---- GitHub CLI --------------------------------------------------------------------------------------------------------
+
+const GH_HEADERS = [
+  "Access-Control-Allow-Origin: *",
+  "Content-Type: application/json; charset=utf-8",
+  'Etag: W/"ea040436f5d201a0dd991fd726f791b6188aeeea62fa396f1d76cdc0844935a2"',
+  "X-Github-Api-Version-Selected: 2022-11-28",
+  "X-Oauth-Scopes: gist, read:org, repo",
+  "X-Ratelimit-Limit: 5000",
+  "X-Ratelimit-Remaining: 4995",
+  "X-Ratelimit-Reset: 1798249308",
+].join("\r\n");
+
+const gh = (status: string, body: string, more = ""): string => `HTTP/1.1 ${status}\n${GH_HEADERS}\r\n${more}\r\n${body}`;
+const github = (r: Partial<RunResult>): { t: GhTransport; fake: FakeProcessPort } => {
+  const fake = new FakeProcessPort().on(program("gh", "api"), { run: r });
+  return { t: new GhTransport(config, fake), fake };
+};
+
+describe("GitHub, through gh api", () => {
+  test("an answer is its status, its headers and its JSON; the request names the version, the host and the sign-in's directory", async () => {
+    const { t, fake } = github({ stdout: gh("200 OK", '[{"id":1,"title":"HTTP/1.1 500\\r\\n\\r\\nnot a header"}]', 'Link: <https://api.github.com/user/repos?per_page=100&page=2>; rel="next"\r\n') });
+    const a = await t.send("/profile", { target: "user/repos?per_page=100", etag: 'W/"abc"' });
+    assert.equal(a.status, 200);
+    assert.deepEqual(a.body, [{ id: 1, title: "HTTP/1.1 500\r\n\r\nnot a header" }]);
+    assert.match(a.headers.get("link") ?? "", /rel="next"/);
+    assert.equal(a.headers.get("x-oauth-scopes"), "gist, read:org, repo");
+    const call = fake.calls[0]!;
+    assert.deepEqual(call.args, ["api", "--include", "--hostname", "github.com", "--method", "GET", "-H", "Accept: application/vnd.github+json", "-H", "X-GitHub-Api-Version: 2022-11-28", "-H", 'If-None-Match: W/"abc"', "user/repos?per_page=100"]);
+    assert.equal(call.env.GH_CONFIG_DIR, "/profile");
+    assert.equal(call.env.GH_TOKEN, undefined, "a token of the server's own never stands in for the sign-in");
+  });
+
+  test("an unchanged answer is 304 with no body, though gh exits 1", async () => {
+    const { t } = github({ code: 1, stdout: `HTTP/1.1 304 Not Modified\n${GH_HEADERS}\r\n\r\n`, stderr: "gh: HTTP 304\n" });
+    const a = await t.send("/profile", { target: "repos/octo/one/issues", etag: 'W/"abc"' });
+    assert.deepEqual([a.status, a.body], [304, null]);
+  });
+
+  test("a body goes in on the standard input, never on the command line", async () => {
+    const { t, fake } = github({ stdout: gh("201 Created", '{"number":7}') });
+    await t.send("/profile", { method: "POST", target: "repos/octo/one/pulls", body: { title: "Sửa lỗi" } });
+    assert.equal(fake.calls[0]!.input, '{"title":"Sửa lỗi"}');
+    assert.deepEqual(fake.calls[0]!.args.slice(-3), ["--input", "-", "repos/octo/one/pulls"]);
+  });
+
+  test("each refusal says what is wrong, and a write that got a refusal did not happen", async () => {
+    const not = (status: string, body: string, more = "") => refusal(github({ code: 1, stdout: gh(status, body, more), stderr: "gh: …" }).t, { method: "POST", target: "repos/octo/one/pulls", body: {} });
+    assert.deepEqual([(await not("404 Not Found", '{"message":"Not Found","status":"404"}')).problem, (await not("401 Unauthorized", '{"message":"Bad credentials"}')).problem], ["not_found", "unauthorized"]);
+    const sso = await not("403 Forbidden", '{"message":"Resource protected by organization SAML enforcement."}', "X-Github-Sso: required; url=https://github.com/orgs/x/sso\r\n");
+    assert.deepEqual([sso.problem, sso.hint, sso.mayHaveHappened], ["forbidden", "sso_required", false]);
+    const invalid = await not("422 Unprocessable Entity", '{"message":"Validation Failed"}');
+    assert.deepEqual([invalid.problem, invalid.mayHaveHappened], ["refused", false]);
+    assert.match(invalid.message, /Validation Failed/);
+  });
+
+  test("a limit is a wait: Retry-After when it is said, the reset of a spent quota, a minute when only the words say it", async () => {
+    const limit = (body: string, more: string) => refusal(github({ code: 1, stdout: gh("403 Forbidden", body, more) }).t, { target: "user" });
+    assert.equal((await limit('{"message":"You have exceeded a secondary rate limit."}', "Retry-After: 73\r\n")).retryAfterMs, 73_000);
+    assert.equal((await limit('{"message":"You have exceeded a secondary rate limit."}', "")).retryAfterMs, 60_000);
+    const spent = await refusal(github({ code: 1, stdout: `HTTP/1.1 403 Forbidden\nX-Ratelimit-Remaining: 0\r\nX-Ratelimit-Reset: ${Math.floor(Date.now() / 1000) + 900}\r\n\r\n{"message":"API rate limit exceeded"}` }).t, { target: "user" });
+    assert.equal(spent.problem, "rate_limited");
+    assert.ok(Math.abs((spent.retryAfterMs ?? 0) - 900_000) < 5_000, String(spent.retryAfterMs));
+  });
+
+  test("no status is no answer: whether a write happened is not known; nobody signed in is said as that", async () => {
+    const lost = await refusal(github({ code: 1, stderr: "error connecting to api.github.com\n" }).t, { method: "POST", target: "repos/octo/one/pulls", body: {} });
+    assert.deepEqual([lost.problem, lost.mayHaveHappened], ["unavailable", true]);
+    const read = await refusal(github({ code: null, signal: "SIGTERM", timedOut: true }).t, { target: "user" });
+    assert.deepEqual([read.problem, read.mayHaveHappened], ["unavailable", false]);
+    const out = await refusal(github({ code: 4, stderr: "To get started with GitHub CLI, please run:  gh auth login\n" }).t, { target: "user" });
+    assert.equal(out.problem, "unauthorized");
+    const broken = await refusal(github({ code: 1, stdout: gh("502 Bad Gateway", "<html>Unicorn!</html>") }).t, { method: "POST", target: "repos/octo/one/pulls", body: {} });
+    assert.deepEqual([broken.problem, broken.mayHaveHappened], ["unavailable", true]);
+  });
+
+  test("an answer cut short is refused, never half read", async () => {
+    const e = await refusal(github({ stdout: gh("200 OK", '[{"id":1},{"id'), truncated: true }).t, { target: "user/repos" });
+    assert.equal(e.problem, "invalid_answer");
+    assert.equal(parseGhAnswer("gh: something else entirely"), null);
+  });
+});
+
+// ---- the Azure CLI -----------------------------------------------------------------------------------------------------
+
+const LINE = "INFO: cli.azure.cli.core.util: ";
+const REQUEST = [
+  "DEBUG: cli.knack.cli: Command arguments: ['rest', '--debug', '--method', 'get', '--url', 'https://dev.azure.com/fabrikam/_apis/projects']",
+  `${LINE}Request URL: 'https://dev.azure.com/fabrikam/_apis/projects'`,
+  `${LINE}Request method: 'POST'`,
+  `${LINE}Request headers:`,
+  `${LINE}    'Authorization': 'Bearer eyJ0eXAiOiJKV...'`,
+  `${LINE}Request body:`,
+  `${LINE}{"title": "Response status: 200\\nResponse headers:\\n    'retry-after': '9'"}`,
+  "DEBUG: urllib3.connectionpool: Starting new HTTPS connection (1): dev.azure.com:443",
+].join("\n");
+const az = (status: number, headers: string[], body: string): string => [REQUEST, `${LINE}Response status: ${status}`, `${LINE}Response headers:`, ...headers.map((h) => `${LINE}    ${h}`), `${LINE}Response content:`, `${LINE}${body}`, "DEBUG: cli.knack.cli: Event: CommandInvoker.OnTransformResult []", "INFO: cli.__main__: Command ran in 1.225 seconds (init: 1.071, invoke: 0.154)", ""].join("\n");
+const azure = (r: Partial<RunResult>): { t: AzTransport; fake: FakeProcessPort } => {
+  const fake = new FakeProcessPort().on(program("az"), { run: r });
+  return { t: new AzTransport(config, fake), fake };
+};
+const PROJECTS = "https://dev.azure.com/fabrikam/_apis/projects?api-version=7.1";
+
+describe("Azure DevOps, through az rest", () => {
+  test("an answer is its first status line, its headers and what the CLI printed; the token is the CLI's own business", async () => {
+    const { t, fake } = azure({ stdout: '{\n  "count": 1,\n  "value": [\n    {\n      "title": "Response status: 500"\n    }\n  ]\n}\n', stderr: az(200, ["'content-type': 'application/json; charset=utf-8'", `'x-ms-continuationtoken': "abc'def"`, "'x-ratelimit-remaining': '17'"], '{"count":1,"value":[{"title":"Response status: 500\\nResponse headers:\\n    \'Retry-After\': \'9\'"}]}') });
+    const a = await t.send("/profile", { target: PROJECTS });
+    assert.deepEqual([a.status, a.body, a.retryAfterMs], [200, { count: 1, value: [{ title: "Response status: 500" }] }, null]);
+    assert.equal(a.headers.get("x-ms-continuationtoken"), "abc'def");
+    const call = fake.calls[0]!;
+    assert.deepEqual(call.args, ["rest", "--debug", "--method", "get", "--url", PROJECTS, "--resource", "499b84ac-1321-427f-aa17-267ca6975798", "--output", "json"]);
+    assert.equal(call.env.AZURE_CONFIG_DIR, "/profile");
+    assert.equal(call.env.AZURE_LOGGING_ENABLE_LOG_FILE, "false", "the CLI keeps no log of what was asked");
+    assert.equal(call.env.AZURE_DEVOPS_EXT_PAT, undefined);
+  });
+
+  test("a body goes in on the standard input; nothing at all came back from a 204", async () => {
+    const { t, fake } = azure({ stderr: az(204, [], "") });
+    const a = await t.send("/profile", { method: "POST", target: PROJECTS, body: { name: "x" } });
+    assert.deepEqual([a.status, a.body], [204, null]);
+    assert.equal(fake.calls[0]!.input, '{"name":"x"}');
+    assert.deepEqual(fake.calls[0]!.args.slice(8), ["--body", "@-", "--headers", "Content-Type=application/json", "--output", "json"]);
+  });
+
+  test("a refusal is read from the debug output, where the CLI leaves it", async () => {
+    const gone = await refusal(azure({ code: 1, stderr: `${az(404, ["'content-type': 'application/json'"], '{"message":"VS800075: The project does not exist."}')}ERROR: cli.azure.cli.core.azclierror: Not Found({"message":"VS800075: The project does not exist."})\n` }).t, { target: PROJECTS });
+    assert.equal(gone.problem, "not_found");
+    assert.match(gone.message, /VS800075/);
+    const wait = await refusal(azure({ code: 1, stderr: az(429, ["'retry-after': '37'"], '{"message":"TF400733: The request has been canceled."}') }).t, { target: PROJECTS });
+    assert.deepEqual([wait.problem, wait.retryAfterMs], ["rate_limited", 37_000]);
+    const busy = await refusal(azure({ code: 1, stderr: az(503, ["'content-type': 'text/plain'"], "busy") }).t, { method: "POST", target: PROJECTS, body: {} });
+    assert.deepEqual([busy.problem, busy.mayHaveHappened], ["unavailable", true]);
+  });
+
+  test("a page in the place of an answer asks for a sign-in", async () => {
+    const page = "<html><title>Azure DevOps Services | Sign In</title></html>";
+    const e = await refusal(azure({ stdout: page, stderr: az(203, ["'content-type': 'text/html; charset=utf-8'"], page) }).t, { target: PROJECTS });
+    assert.equal(e.problem, "unauthorized");
+  });
+
+  test("a lost connection has no status: a write may have happened. No sign-in: nothing was sent", async () => {
+    const lost = await refusal(azure({ code: 1, stderr: `${REQUEST}\nERROR: cli.azure.cli.core.azclierror: ('Connection aborted.', RemoteDisconnected('Remote end closed connection without response'))\n` }).t, { method: "POST", target: PROJECTS, body: {} });
+    assert.deepEqual([lost.problem, lost.mayHaveHappened], ["unavailable", true]);
+    const out = await refusal(azure({ code: 1, stderr: "ERROR: cli.azure.cli.core.azclierror: Please run 'az login' to setup account.\n" }).t, { method: "POST", target: PROJECTS, body: {} });
+    assert.deepEqual([out.problem, out.mayHaveHappened], ["unauthorized", false]);
+    assert.equal(azNeedsSignIn(`DEBUG: a request that says "az login"\n`), false, "the request's own words decide nothing");
+    assert.equal(azNeedsSignIn("ERROR: cli.azure.cli.core.azclierror: AADSTS70043: The refresh token has expired or is invalid due to sign-in frequency checks.\n"), true);
+    assert.equal(parseAzAnswer(REQUEST), null);
+  });
+
+  test("nothing of the debug output -- a header, a token, the request -- is in what a failure says", async () => {
+    for (const r of [{ code: 1, stderr: REQUEST }, { code: 1, stderr: az(500, [], "{}") }]) {
+      const e = await refusal(azure(r).t, { target: PROJECTS });
+      assert.doesNotMatch(JSON.stringify([e.message, { ...e }]), /Bearer|eyJ|Response status|_apis/);
+    }
+  });
+
+  test("whose sign-in a profile holds is the CLI's own word", async () => {
+    const account = { id: "sub", name: "N/A(tenant level account)", tenantId: "72F988BF-86F1-41AF-91AB-2D7CD011DB47", user: { name: "ann@fabrikam.example", type: "user" } };
+    const { t, fake } = azure({ stdout: JSON.stringify(account) });
+    assert.deepEqual(await t.account("/profile"), { tenant: "72f988bf-86f1-41af-91ab-2d7cd011db47", user: "ann@fabrikam.example" });
+    assert.equal(fake.calls[0]!.env.AZURE_CONFIG_DIR, "/profile");
+    const none = await azure({ code: 1, stderr: "ERROR: Please run 'az login' to setup account.\n" }).t.account("/profile").then(() => null, (e: unknown) => e);
+    assert.ok(none instanceof ProviderError && none.problem === "unauthorized", String(none));
+    assert.equal(parseAzAccount('{"tenantId":"not-a-guid","user":{"name":"x"}}'), null);
+  });
+});
+
+describe("a request nobody waits for any more", () => {
+  test("is stopped: the program ends, and what it would have said is not used", async () => {
+    const stop = new AbortController();
+    const fake = new FakeProcessPort().on(program("gh", "api"), { run: () => new Promise(() => undefined) });
+    const asked = refusal(new GhTransport(config, fake), { target: "user", signal: stop.signal });
+    stop.abort();
+    assert.equal((await asked).problem, "stopped");
+  });
+
+  test("a real program gets the signal at once", async () => {
+    const stop = new AbortController();
+    const began = Date.now();
+    const run = new NodeProcessPort().run(process.execPath, ["-e", "setInterval(() => {}, 1000)"], { cwd: root, env: { PATH: process.env.PATH ?? "" }, timeoutMs: 30_000, signal: stop.signal });
+    setTimeout(() => stop.abort(), 200);
+    const r = await run;
+    assert.equal(r.signal, "SIGTERM");
+    assert.equal(r.timedOut, false);
+    assert.ok(Date.now() - began < 5_000);
+    const never = await new NodeProcessPort().run(process.execPath, ["-e", "setInterval(() => {}, 1000)"], { cwd: root, env: { PATH: process.env.PATH ?? "" }, timeoutMs: 30_000, signal: AbortSignal.abort() });
+    assert.equal(never.signal, "SIGTERM", "one stopped before it began ends as well");
+  });
+});
+
+test("Retry-After is seconds or a date, and anything else says nothing", () => {
+  assert.equal(retryAfter("120"), 120_000);
+  assert.equal(retryAfter("Sat, 26 Dec 2026 01:01:00 GMT", Date.parse("2026-12-26T01:00:00Z")), 60_000);
+  assert.equal(retryAfter("Sat, 26 Dec 2026 00:00:00 GMT", Date.parse("2026-12-26T01:00:00Z")), 0);
+  assert.equal(retryAfter("soon"), null);
+  assert.equal(retryAfter(undefined), null);
+});

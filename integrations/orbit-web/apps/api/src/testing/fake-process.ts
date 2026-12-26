@@ -12,7 +12,8 @@ export interface Call {
   input: string | undefined;
 }
 
-export type Matcher = (file: string, args: string[]) => boolean;
+// By the program and its arguments, and, where one program answers differently for two sign-ins, by the environment.
+export type Matcher = (file: string, args: string[], env: Record<string, string>) => boolean;
 
 export type RunAnswer = Partial<RunResult> | ((call: Call) => Partial<RunResult> | Promise<Partial<RunResult>>);
 
@@ -124,16 +125,24 @@ export class FakeProcessPort implements ProcessPort {
   }
 
   callsOf(match: Matcher): Call[] {
-    return this.calls.filter((c) => match(c.file, c.args));
+    return this.calls.filter((c) => match(c.file, c.args, c.env));
   }
 
   async run(file: string, args: readonly string[], options: RunOptions): Promise<RunResult> {
     const call: Call = { file, args: [...args], cwd: options.cwd, env: options.env, input: options.input };
     this.calls.push(call);
-    const script = this.scripts.find((s) => s.run !== undefined && s.match(file, call.args));
-    if (script?.run !== undefined) return result(typeof script.run === "function" ? await script.run(call) : script.run);
+    const script = this.scripts.find((s) => s.run !== undefined && s.match(file, call.args, call.env));
+    if (script?.run !== undefined) return this.unlessStopped(options.signal, (async () => result(typeof script.run === "function" ? await script.run(call) : (script.run as Partial<RunResult>)))());
     if (this.real !== null) return this.real.run(file, args, options);
     return result({ code: null, spawnError: "ENOENT" });
+  }
+
+  // A scripted program that is asked to stop ends as the real one does: by the signal, whatever it was about to say.
+  private unlessStopped(signal: AbortSignal | undefined, answer: Promise<RunResult>): Promise<RunResult> {
+    if (signal === undefined) return answer;
+    const stopped = result({ code: null, signal: "SIGTERM" });
+    if (signal.aborted) return Promise.resolve(stopped);
+    return Promise.race([answer, new Promise<RunResult>((resolve) => signal.addEventListener("abort", () => resolve(stopped), { once: true }))]);
   }
 
   // Bytes out (a git bundle): always the real program when there is one -- recorded like any other call.
@@ -146,7 +155,7 @@ export class FakeProcessPort implements ProcessPort {
   spawn(file: string, args: readonly string[], options: SpawnOptions): ProcessHandle {
     const call: Call = { file, args: [...args], cwd: options.cwd, env: options.env, input: undefined };
     this.calls.push(call);
-    const script = this.scripts.find((s) => s.spawn !== undefined && s.match(file, call.args));
+    const script = this.scripts.find((s) => s.spawn !== undefined && s.match(file, call.args, call.env));
     if (script?.spawn === undefined && this.real !== null) return this.real.spawn(file, args, options);
     const child = new FakeChild();
     this.children.push({ call, child });
@@ -158,4 +167,4 @@ export class FakeProcessPort implements ProcessPort {
   }
 }
 
-export const program = (name: string, ...prefix: string[]): Matcher => (file, args) => (file === name || file.endsWith(`/${name}`)) && prefix.every((p, i) => args[i] === p);
+export const program = (name: string, ...prefix: string[]): ((file: string, args: string[]) => boolean) => (file, args) => (file === name || file.endsWith(`/${name}`)) && prefix.every((p, i) => args[i] === p);

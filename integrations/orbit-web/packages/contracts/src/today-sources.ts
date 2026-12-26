@@ -1,0 +1,222 @@
+// ORBIT TODAY'S CONNECTIONS AND SOURCES (Orbit Web 0.9.0, ADR 0067): who the person is at GitHub and at Azure DevOps,
+// proved by signing in there themselves, and what of theirs Today watches. A connection is one identity; a source is one
+// repository or project chosen with it. Neither gives anybody else anything: watching a repository registers nothing and
+// lets no employee, department or Factory order read it.
+//
+// Nothing here ever carries a token, a sign-in's directory or, to any browser but the one that is signing in, its code.
+import type { LoginSnapshot } from "./dto.js";
+import { TODAY_LIMITS, TODAY_SOURCE_KINDS, type TodayConnectionEnding, type TodayConnectionState, type TodayProvider, type TodaySourceKind, type TodaySourceState } from "./today.js";
+import { isTenant, type Checked } from "./validate.js";
+import { isWorkforceId } from "./workforce.js";
+
+const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
+const NOT_OBJECT: Checked<never> = { ok: false, errors: ["the body must be a JSON object"] };
+const unknownFields = (body: Record<string, unknown>, allowed: readonly string[]): string[] =>
+  Object.keys(body).filter((k) => !allowed.includes(k)).map((k) => `${k} is not a field of this request`);
+const checked = <T>(errors: string[], value: () => T): Checked<T> => (errors.length > 0 ? { ok: false, errors } : { ok: true, value: value() });
+// eslint-disable-next-line no-control-regex -- control characters are what is refused
+const CONTROL = /[\u0000-\u001f\u007f]/;
+
+export const TODAY_SOURCE_LIMITS = {
+  // Sources of an account that are not removed, and how many one request chooses.
+  sources: 200,
+  choose: 50,
+  // The ended connections a page lists, newest first.
+  endedListed: 10,
+} as const;
+
+// What went wrong, as a person is told it: a stable code, and one sentence with no provider output in it.
+export interface TodayTrouble {
+  code: string;
+  message: string;
+}
+
+export interface TodayConnectionView {
+  id: string;
+  provider: TodayProvider;
+  // 1 for the account's first identity at the provider, one more for each after it.
+  generation: number;
+  // What the provider calls them (never what two sign-ins are compared by).
+  login: string;
+  displayName: string | null;
+  // Azure DevOps: the Microsoft Entra tenant they signed in at.
+  tenant: string | null;
+  state: TodayConnectionState;
+  // Whether the sign-in itself could change things there (null: the provider does not say). Today only ever reads.
+  canWrite: boolean | null;
+  checkedAt: string | null;
+  trouble: TodayTrouble | null;
+  // The provider asked Orbit Web to wait until then.
+  waitUntil: string | null;
+  connectedAt: string;
+  connectedBy: string;
+  endedAt: string | null;
+  endedReason: TodayConnectionEnding | null;
+  version: number;
+}
+
+// A sign-in under way (or how the last one ended): its address and code only in the browser session that started it.
+export interface TodaySignInView {
+  provider: TodayProvider;
+  mine: boolean;
+  startedBy: string | null;
+  // Whether it is to put another identity in the place of the connected one.
+  replace: boolean;
+  flow: LoginSnapshot;
+}
+
+export interface TodaySourceCounts {
+  active: number;
+  paused: number;
+  unconfirmed: number;
+  accessLost: number;
+  // Of the active ones, how many could not be read the last time.
+  failing: number;
+}
+
+export interface TodayProviderView {
+  provider: TodayProvider;
+  // The identity in use, or null: nobody of this account is connected there.
+  connection: TodayConnectionView | null;
+  sources: TodaySourceCounts;
+  signIn: TodaySignInView | null;
+}
+
+export interface TodayConnectionsView {
+  providers: TodayProviderView[];
+  ended: TodayConnectionView[];
+  asOf: string;
+}
+
+export interface StartTodaySignIn {
+  // Azure DevOps: the Microsoft Entra tenant to sign in at (null: the person's own).
+  tenant: string | null;
+  // Another identity may take the connected one's place. False: only the connected person, signing in again.
+  replace: boolean;
+}
+
+export function checkStartTodaySignIn(body: unknown, provider: TodayProvider): Checked<StartTodaySignIn> {
+  const b = body ?? {};
+  if (!isRecord(b)) return NOT_OBJECT;
+  const errors = unknownFields(b, ["tenant", "replace"]);
+  const tenant = typeof b.tenant === "string" ? b.tenant.trim() : (b.tenant ?? null);
+  if (tenant !== null && tenant !== "" && provider !== "azure_devops") errors.push("tenant is only for Azure DevOps");
+  if (tenant !== null && tenant !== "" && !isTenant(tenant)) errors.push("tenant must be a tenant id (GUID) or a domain name");
+  if (b.replace !== undefined && typeof b.replace !== "boolean") errors.push("replace must be true or false");
+  return checked(errors, () => ({ tenant: tenant === "" ? null : (tenant as string | null), replace: b.replace === true }));
+}
+
+// One scope a connection's identity can read, as the provider lists it now.
+export interface TodayScopeView {
+  kind: TodaySourceKind;
+  // github:repo:<id> · azure:project:<organization id>:<project id> · azure:repo:<organization id>:<repository id>.
+  scopeKey: string;
+  // GitHub: the owner. Azure DevOps: the organization.
+  organization: string;
+  // Azure Repos: the project the repository is in.
+  project: string | null;
+  name: string;
+  archived: boolean;
+  // The source that watches it already.
+  sourceId: string | null;
+}
+
+export interface TodayScopePage {
+  connectionId: string;
+  // Azure DevOps: the organizations of the identity, listed when none is named; GitHub lists repositories at once.
+  organizations: string[];
+  organization: string | null;
+  scopes: TodayScopeView[];
+  nextCursor: string | null;
+}
+
+// A scope a person chose: where it is, and the id it was listed with (null: typed by name). The server reads it again
+// from the provider, with the person's own connection, and keeps only what it finds there.
+export interface TodayScopeRef {
+  kind: TodaySourceKind;
+  organization: string;
+  project: string | null;
+  name: string;
+  scopeKey: string | null;
+}
+
+export interface ChooseTodaySources {
+  connectionId: string;
+  scopes: TodayScopeRef[];
+}
+
+const isKind = (v: unknown): v is TodaySourceKind => typeof v === "string" && (TODAY_SOURCE_KINDS as readonly string[]).includes(v);
+const isName = (v: unknown, max: number): v is string => typeof v === "string" && v.trim().length > 0 && v.length <= max && !CONTROL.test(v);
+
+export const SCOPE_KEY = /^(?:github:repo:[1-9]\d{0,18}|azure:(?:project|repo):[0-9a-f-]{36}:[0-9a-f-]{36})$/;
+
+function scopeErrors(v: unknown, at: number): string[] {
+  const where = `scopes[${at}]`;
+  if (!isRecord(v)) return [`${where} must be an object`];
+  const errors = unknownFields(v, ["kind", "organization", "project", "name", "scopeKey"]).map((e) => `${where}: ${e}`);
+  if (!isKind(v.kind)) errors.push(`${where}.kind must be one of ${TODAY_SOURCE_KINDS.join(", ")}`);
+  if (!isName(v.organization, 120)) errors.push(`${where}.organization must be 1 to 120 characters`);
+  if (!isName(v.name, 200)) errors.push(`${where}.name must be 1 to 200 characters`);
+  if (v.kind === "azure_repository" ? !isName(v.project, 200) : v.project !== null && v.project !== undefined) errors.push(`${where}.project ${v.kind === "azure_repository" ? "must be 1 to 200 characters" : "is only for an Azure Repos repository"}`);
+  if (v.scopeKey !== null && v.scopeKey !== undefined && (typeof v.scopeKey !== "string" || !SCOPE_KEY.test(v.scopeKey))) errors.push(`${where}.scopeKey is not one`);
+  return errors;
+}
+
+export function checkChooseTodaySources(body: unknown): Checked<ChooseTodaySources> {
+  if (!isRecord(body)) return NOT_OBJECT;
+  const errors = unknownFields(body, ["connectionId", "scopes"]);
+  if (!isWorkforceId(body.connectionId)) errors.push("connectionId must be a connection's id");
+  const max = TODAY_SOURCE_LIMITS.choose;
+  if (!Array.isArray(body.scopes) || body.scopes.length === 0 || body.scopes.length > max) errors.push(`scopes must list 1 to ${max} scopes`);
+  else errors.push(...body.scopes.flatMap(scopeErrors));
+  return checked(errors, () => ({
+    connectionId: body.connectionId as string,
+    scopes: (body.scopes as Record<string, unknown>[]).map((s) => ({ kind: s.kind as TodaySourceKind, organization: (s.organization as string).trim(), project: typeof s.project === "string" ? s.project.trim() : null, name: (s.name as string).trim(), scopeKey: typeof s.scopeKey === "string" ? s.scopeKey : null })),
+  }));
+}
+
+export interface TodaySourceView {
+  id: string;
+  connectionId: string;
+  provider: TodayProvider;
+  kind: TodaySourceKind;
+  scopeKey: string;
+  organization: string;
+  project: string | null;
+  name: string;
+  // Its page at the provider.
+  url: string;
+  state: TodaySourceState;
+  // How often it is read (null: as the account's preferences say).
+  syncMinutes: number | null;
+  nextSyncAt: string | null;
+  // The last reading that read all it asked for, and whether the last one did.
+  lastSuccessAt: string | null;
+  lastFullAt: string | null;
+  complete: boolean;
+  failures: number;
+  trouble: TodayTrouble | null;
+  createdAt: string;
+  createdBy: string;
+  version: number;
+}
+
+// What choosing came to, scope by scope: those watched now (a scope already watched is one of them), and those that are
+// not, each with why.
+export interface ChosenTodaySources {
+  sources: TodaySourceView[];
+  refused: { scope: TodayScopeRef; code: string; message: string }[];
+}
+
+export interface ChangeTodaySource {
+  syncMinutes: number | null;
+}
+
+export function checkChangeTodaySource(body: unknown): Checked<ChangeTodaySource> {
+  if (!isRecord(body)) return NOT_OBJECT;
+  const errors = unknownFields(body, ["syncMinutes"]);
+  const v = body.syncMinutes;
+  const { syncMinutesMin: min, syncMinutesMax: max } = TODAY_LIMITS;
+  if (v !== null && !(typeof v === "number" && Number.isInteger(v) && v >= min && v <= max)) errors.push(`syncMinutes must be null (the account's) or a whole number from ${min} to ${max}`);
+  return checked(errors, () => ({ syncMinutes: v as number | null }));
+}

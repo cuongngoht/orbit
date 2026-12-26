@@ -1,0 +1,66 @@
+import assert from "node:assert/strict";
+import { describe, test } from "node:test";
+import { checkChangeTodaySource, checkChooseTodaySources, checkStartTodaySignIn, SCOPE_KEY, TODAY_LIMITS, TODAY_SOURCE_LIMITS, type Checked } from "./index.js";
+
+const ID = "6f1a7a52-3f5b-4a2e-9d0c-2b8a4f0c1d11";
+const ORG = "0a6f6f8e-5a0f-4c3b-8f43-1c1a7c1f7a10";
+const errorsOf = (r: Checked<unknown>): string[] => (r.ok ? [] : r.errors);
+
+const REPO = { kind: "github_repository", organization: "acme", name: "app", scopeKey: "github:repo:42" };
+
+describe("today's connections and sources, as a page asks for them", () => {
+  test("a sign-in: a tenant only for Azure DevOps, and another identity only when it is said", () => {
+    assert.deepEqual(checkStartTodaySignIn(undefined, "github"), { ok: true, value: { tenant: null, replace: false } });
+    assert.deepEqual(checkStartTodaySignIn({ tenant: " fabrikam.example ", replace: true }, "azure_devops"), { ok: true, value: { tenant: "fabrikam.example", replace: true } });
+    assert.deepEqual(checkStartTodaySignIn({ tenant: "" }, "github"), { ok: true, value: { tenant: null, replace: false } });
+    assert.deepEqual(errorsOf(checkStartTodaySignIn({ tenant: "fabrikam.example" }, "github")), ["tenant is only for Azure DevOps"]);
+    assert.deepEqual(errorsOf(checkStartTodaySignIn({ tenant: "a b", replace: "yes", token: "x" }, "azure_devops")), ["token is not a field of this request", "tenant must be a tenant id (GUID) or a domain name", "replace must be true or false"]);
+    assert.equal(checkStartTodaySignIn([], "github").ok, false);
+  });
+
+  test("scopes are chosen by where they are, and by the id they were listed with when it is known", () => {
+    const r = checkChooseTodaySources({ connectionId: ID, scopes: [REPO, { kind: "azure_repository", organization: " fabrikam ", project: " Payments ", name: "ledger" }] });
+    assert.deepEqual(r, {
+      ok: true,
+      value: {
+        connectionId: ID,
+        scopes: [
+          { ...REPO, project: null },
+          { kind: "azure_repository", organization: "fabrikam", project: "Payments", name: "ledger", scopeKey: null },
+        ],
+      },
+    });
+  });
+
+  test("each scope that is wrong is named by its place", () => {
+    const wrong = checkChooseTodaySources({
+      connectionId: "mine",
+      scopes: [{ ...REPO, project: "x" }, { kind: "azure_repository", organization: "fabrikam", name: "ledger" }, { kind: "gitlab", organization: "", name: "a\nb", scopeKey: "42", url: "https://x" }, "acme/app"],
+    });
+    assert.deepEqual(errorsOf(wrong), [
+      "connectionId must be a connection's id",
+      "scopes[0].project is only for an Azure Repos repository",
+      "scopes[1].project must be 1 to 200 characters",
+      "scopes[2]: url is not a field of this request",
+      "scopes[2].kind must be one of github_repository, azure_project, azure_repository",
+      "scopes[2].organization must be 1 to 120 characters",
+      "scopes[2].name must be 1 to 200 characters",
+      "scopes[2].scopeKey is not one",
+      "scopes[3] must be an object",
+    ]);
+    const many = Array.from({ length: TODAY_SOURCE_LIMITS.choose + 1 }, () => REPO);
+    for (const scopes of [[], many, REPO]) assert.deepEqual(errorsOf(checkChooseTodaySources({ connectionId: ID, scopes })), [`scopes must list 1 to ${TODAY_SOURCE_LIMITS.choose} scopes`]);
+  });
+
+  test("a scope's key is made of ids alone", () => {
+    for (const key of ["github:repo:1", `azure:project:${ORG}:${ID}`, `azure:repo:${ORG}:${ID}`]) assert.match(key, SCOPE_KEY);
+    for (const key of ["github:repo:0", "github:repo:acme/app", `azure:project:fabrikam:${ID}`, `azure:repo:${ORG}`, `x azure:repo:${ORG}:${ID}`]) assert.doesNotMatch(key, SCOPE_KEY);
+  });
+
+  test("how often a source is read: the account's own time, or one within bounds", () => {
+    assert.deepEqual(checkChangeTodaySource({ syncMinutes: null }), { ok: true, value: { syncMinutes: null } });
+    assert.deepEqual(checkChangeTodaySource({ syncMinutes: 5 }), { ok: true, value: { syncMinutes: 5 } });
+    for (const syncMinutes of [TODAY_LIMITS.syncMinutesMin - 1, TODAY_LIMITS.syncMinutesMax + 1, 7.5, "30", undefined]) assert.equal(errorsOf(checkChangeTodaySource({ syncMinutes })).length, 1, String(syncMinutes));
+    assert.equal(checkChangeTodaySource({ syncMinutes: 30, state: "active" }).ok, false);
+  });
+});

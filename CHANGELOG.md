@@ -14,6 +14,12 @@ at start and left exactly as it is, with how to back up and start afresh.
   when work is stale are kept for each account, in an IANA time zone, across daylight saving (`GET` and `PUT
   /api/today/preferences`, with `If-Match`). Before a first save the server suggests 08:00 on weekdays and schedules
   nothing.
+- **Your own GitHub and Azure DevOps (Settings → Connections).** Each account signs in at the providers as itself, in a
+  profile of its own that no chat, employee, Factory order or other account can use, and never in the installation's
+  shared one. It sees who it is there, whether the sign-in could write, when it was last checked and what is wrong, and
+  chooses the repositories and projects to watch (up to 200, each paused, paced or removed on its own). Orbit Web asks no
+  CLI for a token and writes nothing at a provider with it. Another identity ends the connection instead of inheriting it,
+  and what it watched waits until a person confirms each. Watching a repository gives nobody access to it.
 - **Seven new policy actions.** Reading Today, managing its sources, changing a personal plan and handing work over are a
   person's alone. Discovering work, preparing the CEO's daily plan and preparing a review draft may also run as Orbit's
   own background work, never as an agent or an outside system.

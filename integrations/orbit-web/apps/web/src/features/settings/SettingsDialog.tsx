@@ -1,9 +1,9 @@
 // SETTINGS, over whatever page is open: on the left a search and the sections -- Account, Appearance, Code, AI
-// Connections, Compute & storage, Connectors, Claude connectors, Skills, Plugins, System -- and on the right the one chosen. Which one is open is the URL's (`?settings=<section>`), so
+// Connections, Compute & storage, Connections, Connectors, Claude connectors, Skills, Plugins, System -- and on the right the one chosen. Which one is open is the URL's (`?settings=<section>`), so
 // a reload or a link comes back to it. The connectors' status is read here, and again whenever the app stream says a
 // connector changed (or reopens, since it replays nothing).
 import { Button, Dialog, DialogSurface, DialogTitle, SearchBox, Spinner, Text, makeStyles, mergeClasses, shorthands, tokens } from "@fluentui/react-components";
-import { Apps20Regular, ArrowLeft20Regular, BookDatabase20Regular, BrainCircuit20Regular, ChevronRight16Regular, Code20Regular, DataUsage20Regular, Dismiss20Regular, Key20Regular, Lightbulb20Regular, PaintBrush20Regular, Person20Regular, PlugConnected20Regular, PuzzlePiece20Regular, Server20Regular } from "@fluentui/react-icons";
+import { Apps20Regular, ArrowLeft20Regular, BookDatabase20Regular, BrainCircuit20Regular, ChevronRight16Regular, Code20Regular, DataUsage20Regular, Dismiss20Regular, Key20Regular, Lightbulb20Regular, PaintBrush20Regular, PeopleLink20Regular, Person20Regular, PlugConnected20Regular, PuzzlePiece20Regular, Server20Regular } from "@fluentui/react-icons";
 import type { AuthStatus, AuthUser, ConnectorName, SetupStatus, Settings } from "@orbit-web/contracts";
 import { useCallback, useEffect, useRef, useState, type ReactElement } from "react";
 import type { SettingsSection } from "../../hooks/useHashRoute";
@@ -15,6 +15,7 @@ import { useAppEvent, useAppStream } from "../../services/events/AppEvents";
 import type { SignOut } from "../auth/useSignOut";
 import { AiConnectionsSection } from "../connections/AiConnectionsSection";
 import { ComputeStorageSection } from "../resources/ComputeStorageSection";
+import { ConnectionsSection } from "../today/ConnectionsSection";
 import { AccessLinkCard } from "./AccessLinkCard";
 import { ApiAccessSection } from "./ApiAccessSection";
 import { AccountSection } from "./AccountSection";
@@ -200,6 +201,7 @@ const SECTIONS: Section[] = [
   { id: "code", group: "workspace", labelKey: "settings.dialog.section.code.label", icon: <Code20Regular />, aboutKey: "settings.dialog.section.code.about", wordsKey: "settings.dialog.section.code.words" },
   { id: "ai-connections", group: "integrations", labelKey: "settings.dialog.section.aiConnections.label", icon: <BrainCircuit20Regular />, aboutKey: "settings.dialog.section.aiConnections.about", wordsKey: "settings.dialog.section.aiConnections.words" },
   { id: "compute", group: "integrations", labelKey: "settings.dialog.section.compute.label", icon: <DataUsage20Regular />, aboutKey: "settings.dialog.section.compute.about", wordsKey: "settings.dialog.section.compute.words" },
+  { id: "connections", group: "integrations", labelKey: "settings.dialog.section.connections.label", icon: <PeopleLink20Regular />, aboutKey: "settings.dialog.section.connections.about", wordsKey: "settings.dialog.section.connections.words" },
   { id: "connectors", group: "integrations", labelKey: "settings.dialog.section.connectors.label", icon: <PlugConnected20Regular />, aboutKey: "settings.dialog.section.connectors.about", wordsKey: "settings.dialog.section.connectors.words" },
   { id: "mcp-servers", group: "integrations", labelKey: "settings.dialog.section.mcpServers.label", icon: <BookDatabase20Regular />, aboutKey: "settings.dialog.section.mcpServers.about", wordsKey: "settings.dialog.section.mcpServers.words" },
   { id: "claude-connectors", group: "integrations", labelKey: "settings.dialog.section.claudeConnectors.label", icon: <Apps20Regular />, aboutKey: "settings.dialog.section.claudeConnectors.about", wordsKey: "settings.dialog.section.claudeConnectors.words" },
@@ -247,6 +249,7 @@ function Body({ p, status, reloadStatus }: { p: SettingsDialogProps; status: Set
     );
   if (p.section === "ai-connections") return <AiConnectionsSection />;
   if (p.section === "compute") return <ComputeStorageSection />;
+  if (p.section === "connections") return <ConnectionsSection />;
   if (p.section === "connectors") return <ConnectorsSection status={status} onChanged={reloadStatus} initial={p.connector ?? null} />;
   if (p.section === "mcp-servers") return <McpServersSection />;
   if (p.section === "claude-connectors") return <ClaudeConnectorsSection />;

@@ -66,10 +66,12 @@ export function gitEnv(config: AppConfig, base: Record<string, string> = baseEnv
   };
 }
 
-export function ghEnv(config: AppConfig): Record<string, string> {
+// `profile`: the directory of the sign-in this one command is given -- the installation's own, or the personal one of an
+// account's connection (infra/providers/profiles.ts). It is an argument, never a setting of this process.
+export function ghEnv(config: AppConfig, profile = config.data.github): Record<string, string> {
   return {
     ...gitEnv(config, controlEnv(config)),
-    GH_CONFIG_DIR: config.data.github,
+    GH_CONFIG_DIR: profile,
     GH_NO_UPDATE_NOTIFIER: "1",
     GH_NO_EXTENSION_UPDATE_NOTIFIER: "1",
     GH_SPINNER_DISABLED: "1",
@@ -81,7 +83,8 @@ export function ghEnv(config: AppConfig): Record<string, string> {
 
 // The Azure CLI as Orbit itself pins it (catalog/tools.json, the azure-cli row): no broker, no new login experience
 // (whose subscription picker would wait for a keyboard), no telemetry, a plain-file token cache (a container has no
-// keyring) -- and its profile in /data/azure, Orbit Web's own, never Orbit's (Orbit keeps a profile of its own).
+// keyring) and no log of its commands kept in the profile -- and its profile in /data/azure, Orbit Web's own, never
+// Orbit's (Orbit keeps a profile of its own).
 const AZURE_PINS = {
   AZURE_CORE_ENABLE_BROKER_ON_WINDOWS: "false",
   AZURE_CORE_ENABLE_BROKER_ON_MAC: "false",
@@ -89,10 +92,12 @@ const AZURE_PINS = {
   AZURE_CORE_COLLECT_TELEMETRY: "false",
   AZURE_CORE_ENCRYPT_TOKEN_CACHE: "false",
   AZURE_CORE_NO_COLOR: "true",
+  AZURE_LOGGING_ENABLE_LOG_FILE: "false",
 };
 
-export function azureEnv(config: AppConfig): Record<string, string> {
-  return { ...controlEnv(config), ...AZURE_PINS, AZURE_CONFIG_DIR: config.data.azure, BROWSER: "true" };
+// `profile`: as for gh above.
+export function azureEnv(config: AppConfig, profile = config.data.azure): Record<string, string> {
+  return { ...controlEnv(config), ...AZURE_PINS, AZURE_CONFIG_DIR: profile, BROWSER: "true" };
 }
 
 // Git cloning an Azure Repos repository: git's own hardening, and the Azure CLI's profile for the one-shot credential

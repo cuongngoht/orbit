@@ -11,6 +11,7 @@ import { join, resolve } from "node:path";
 import { boot } from "./lib/boot.mjs";
 import { chromium, signedInPage, THEMES, VIEWPORTS, visit } from "./lib/browser.mjs";
 import { seedAcceptance } from "./lib/scenario.mjs";
+import { seedToday } from "./lib/today.mjs";
 
 const arg = (name, fallback) => process.argv.find((a) => a.startsWith(`--${name}=`))?.slice(name.length + 3) ?? fallback;
 const flag = (name) => process.argv.includes(`--${name}`);
@@ -38,6 +39,8 @@ const SCREENS = [
   { id: "employee-access", hash: (s) => `#/office/employee/${s.org.ids.Oanh}/access`, since: "0.8.2" },
   { id: "governance", hash: () => "#/governance/overview" },
   { id: "settings", hash: () => "?settings=account#/" },
+  // The person's own sign-ins and what is watched with them (0.9.0).
+  { id: "settings-connections", hash: () => "#/?settings=connections", since: "0.9.0" },
 ];
 
 const out = resolve(arg("out", "tests/ui/results/latest"));
@@ -155,6 +158,7 @@ const rows = [];
 let browser = null;
 try {
   const seeded = await seedAcceptance(ctx);
+  await seedToday(ctx);
   browser = await chromium.launch();
   const axe = axeSource();
   for (const theme of themes) {
